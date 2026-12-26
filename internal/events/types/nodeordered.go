@@ -1,11 +1,15 @@
 package types
 
-import "github.com/crewlet/crewlet/internal/events"
+import (
+	"github.com/crewlet/crewlet/internal/events"
+	"github.com/crewlet/crewlet/internal/words"
+)
 
 func init() { events.Register[NodeOrdered]() }
 
-// NodeOrdered is one node told to restart, to drain or to start by a person, through
-// whichever node took the request, refused ones included.
+// NodeOrdered is one node told to restart, to drain, to stop or to start by a person, or to
+// change its settings file and restart with that, through whichever node took the request,
+// refused ones included.
 //
 // ITS OWN EVENT, as a backup's is ([BackupRequested]): a REST verb, whose only other
 // record says who is away now and is gone once the node is back.
@@ -19,8 +23,10 @@ type NodeOrdered struct {
 	// Ordered is the node that was told, and the envelope's `node` the one that took
 	// the request.
 	Ordered string `json:"ordered_node"`
-	// Action is what it was told: `restart`, `drain` or `start`.
+	// Action is what it was told: `restart`, `drain`, `stop`, `start` or `change`.
 	Action string `json:"action"`
+	// Settings is the path of each setting that a `change` names, and never a value.
+	Settings []string `json:"settings,omitempty"`
 	// Mode is what the next start was to run as, empty where the order named none.
 	Mode string `json:"mode,omitempty"`
 	// Now is a node told not to wait for the work it ran, and Force one sent although
@@ -38,6 +44,9 @@ type NodeOrdered struct {
 	Failed  bool         `json:"failed"`
 }
 
+// settingsSaid is how many of the settings a summary names, which is a line of a list.
+const settingsSaid = 3
+
 // EventType is the "node_ordered" wire type.
 func (NodeOrdered) EventType() string { return "node_ordered" }
 
@@ -47,6 +56,13 @@ func (e NodeOrdered) Actor() string { return e.ActorName }
 // SummaryFor says what the node was told, and what became of it where it does not do it.
 func (e NodeOrdered) SummaryFor(actor string) string {
 	said := "told " + e.Ordered + " to " + e.Action
+	if len(e.Settings) > 0 {
+		paths := make([]words.Said, len(e.Settings))
+		for i, path := range e.Settings {
+			paths[i] = words.Said(path)
+		}
+		said += " " + words.AndMore(paths, settingsSaid)
+	}
 	if e.Mode != "" {
 		said += " in " + e.Mode + " mode"
 	}

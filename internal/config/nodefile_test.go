@@ -135,6 +135,39 @@ func TestANodesFileIsShownWhateverItHolds(t *testing.T) {
 	}
 }
 
+// WHOSE FILE IT IS CAN BE READ WHERE NOTHING ELSE CAN: the node is the one that starts with it, in a file that says no
+// more than that right as well.
+//
+// Mutations: go by the file alone, or by the variable alone; read the whole of it first.
+func TestTheNodeOfAFileIsTheOneThatStartsWithIt(t *testing.T) {
+	t.Parallel()
+	named := strings.Replace(nodeText, "  id: 0123\n", "  id: ${OWN_NAME}\n", 1)
+	unnamed := strings.Replace(nodeText, "  id: 0123\n", "", 1)
+	env := nodeEnv(t).Ahead(MapSource{NodeIDEnvVar: "node-7", "OWN_NAME": "node-8"})
+	for _, tc := range []struct {
+		text string
+		env  *Resolver
+		want string
+	}{{nodeText, env, "0123"}, {named, env, "node-8"}, {unnamed, env, "node-7"}, {unnamed, nodeEnv(t), DefaultNodeID}} {
+		id, err := parsedNode(t, tc.text).NodeID(tc.env)
+		b, wrong := ParseBootstrap([]byte(tc.text), tc.env)
+		if err != nil || wrong != nil || id != tc.want {
+			t.Errorf("the file is %q's (%v, %v), want %q's", id, err, wrong, tc.want)
+			continue
+		}
+		if starts, err := ResolveNodeID(b, tc.env); err != nil || starts != id {
+			t.Errorf("%q starts with the file of %q (%v)", starts, id, err)
+		}
+	}
+	wrong := strings.Replace(nodeText, "max_concurrent: 0x10", "max_concurrent: -1", 1)
+	if id, err := parsedNode(t, wrong).NodeID(env); err != nil || id != "0123" {
+		t.Errorf("a file that nothing starts with is %q's (%v)", id, err)
+	}
+	if id, err := parsedNode(t, strings.Replace(nodeText, "0123", "no name", 1)).NodeID(env); err == nil {
+		t.Errorf("a file whose node has no name is %q's", id)
+	}
+}
+
 // A TEXT THAT IS NO DOCUMENT IS REFUSED, and one that would unfold without end is refused at once.
 func TestATextThatIsNoFileIsRefused(t *testing.T) {
 	t.Parallel()

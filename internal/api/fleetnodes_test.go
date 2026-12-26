@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -20,12 +21,15 @@ import (
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
-// fakeFleetNodes is the seam a node is told through: the orders it was given, and the
-// refusal it answers them with.
+// fakeFleetNodes is the seam a node is told through: the orders it was given, the
+// refusal it answers them with, what a node asked for its settings says, and what comes of a
+// change of those.
 type fakeFleetNodes struct {
-	orders []toldNode
-	refuse error
-	away   []engine.AwayNode
+	orders   []toldNode
+	refuse   error
+	away     []engine.AwayNode
+	settings func(node string) (engine.NodeSettings, error)
+	change   func(node string, c engine.SettingsChange) (engine.SettingsChanged, error)
 }
 
 type toldNode struct {
@@ -43,6 +47,20 @@ func (f *fakeFleetNodes) Order(_ context.Context, node string, order engine.Node
 }
 
 func (f *fakeFleetNodes) Away(context.Context) ([]engine.AwayNode, error) { return f.away, nil }
+
+func (f *fakeFleetNodes) Settings(_ context.Context, node string) (engine.NodeSettings, error) {
+	if f.settings == nil {
+		return engine.NodeSettings{Node: node}, nil
+	}
+	return f.settings(node)
+}
+
+func (f *fakeFleetNodes) Change(_ context.Context, node string, c engine.SettingsChange) (engine.SettingsChanged, error) {
+	if f.change == nil {
+		return engine.SettingsChanged{Node: node}, nil
+	}
+	return f.change(node, c)
+}
 
 // AN ORDER REACHES THE ENGINE AS IT WAS ASKED, for the node the path names and by whoever
 // asked, once the node was named twice: a person's slip on a list of nodes hands back
@@ -193,7 +211,7 @@ func TestEveryRefusalOfAnOrderIsAnsweredAndRecordedAsItIs(t *testing.T) {
 		want := types.NewNodeOrdered(types.NodeOrdered{ActorName: "token:founder", ActorKind: string(iam.ActorOperator),
 			OperatorID: "token:founder", Ordered: "node-b", Action: "restart", Mode: "seal", Now: true, Force: true,
 			Remote: "192.0.2.1", Outcome: tc.outcome, Refusal: tc.refusal})
-		if got, ok := audit.records[0].(*types.NodeOrdered); !ok || *got != want {
+		if got, ok := audit.records[0].(*types.NodeOrdered); !ok || !reflect.DeepEqual(*got, want) {
 			t.Errorf("%v is recorded as %+v, want %+v", tc.err, audit.records[0], want)
 		}
 	}

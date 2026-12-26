@@ -15,8 +15,10 @@
 // beside that skill, and those of one it clones,
 // reaches its shell and the seat's tools, takes a person's note, tells in its
 // transcript what a colleague said to it in a meet, is charged what it spent, says
-// where a request of its was lost, a reply broken off here once, answers in its
-// model's words once where a reply was cut short and asked for again, and is held to its
+// where a request of its was lost, a reply broken off here once, and a sub-agent's too
+// where the harness's stream says nothing of that one ([rig.delegates]), answers in its
+// model's words once where a reply was cut short and asked for again, waits for what its
+// memory asks of a turn once it is answered, and is held to its
 // cap; its session, kept with every field its harness wrote and carried into
 // another box, remembered there, sent whole just short of the point its box says
 // it compacts at and compacted first at that point; where its session is what shows a

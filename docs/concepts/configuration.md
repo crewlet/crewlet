@@ -193,6 +193,10 @@ Free-form facts about where this process runs, matched by a seat's [`role.placem
 
 Nothing here means anything to the engine on its own: the org decides what to select on.
 
+#### `node.managed_by`
+
+The tool that writes this file, where one does: `ansible`, or whatever your people call it, in at most 64 printable characters. Crewlet then changes nothing in the file and sends whoever asks to the tool ([When another tool writes the file](../guides/node-settings.md#when-another-tool-writes-the-file)).
+
 ### Tier B example (`company.yaml`)
 
 Everything that defines the company — see [examples/nimbus.company.yaml](https://github.com/crewlet/crewlet/blob/main/examples/nimbus.company.yaml) for a complete working document, and the [configuration reference](../getting-started/configuration.md) for every field including the ones that example does not use.

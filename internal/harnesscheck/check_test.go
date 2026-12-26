@@ -297,6 +297,25 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 				"its spend is marked %q (%q)", lost.SpendGap, lost.SpendGapWhy)
 		}
 		f.ended(lost, firstAnswer)
+		if c.rig.delegates == "" {
+			return
+		}
+		// A SUB-AGENT'S IS IN THE BOX'S OWN RECORD ALONE, so this is what goes red where that
+		// record can't be read at all.
+		below := c.run(t, c.box(t), "lost-below", sandbox.RunRequest{Brief: handBrief})
+		asked := 0
+		for _, a := range below.asked {
+			if a.Request.Prompted(belowBrief) {
+				asked++
+			}
+		}
+		switch {
+		case asked < 2:
+			f.broke("a sub-agent's reply broke off and its request was not sent again: it made %d (%v): %.600s", asked, below.err, below.Error)
+		case below.SpendGapWhy != types.SpendWhyRequestLost:
+			f.broke("a sub-agent's reply broke off, its request was sent again, and the run says nothing of the one it lost: "+
+				"its spend is marked %q (%q)", below.SpendGap, below.SpendGapWhy)
+		}
 	})
 
 	// A REPLY CUT AT ITS LIMIT IS ASKED FOR AFRESH OR CONTINUED, and the answer says it once.
@@ -307,6 +326,26 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 			f.charged(cut)
 			if asked := cut.agentRequests(); asked < 2 {
 				f.broke("a reply ended at its length limit and nothing was asked after it: the run made %d requests", asked)
+			}
+		})
+	}
+
+	// WHAT A TURN TAUGHT IT IS KEPT ONCE THE TURN IS ANSWERED, by a request its harness
+	// may announce nowhere, and one its run does not wait for is lost.
+	if c.rig.extracts {
+		c.fact(t, "extraction", func(f *fact) {
+			learnt := c.run(t, c.box(t), "learn", sandbox.RunRequest{Brief: learnBrief})
+			f.ended(learnt, firstAnswer)
+			f.charged(learnt)
+			asked := slices.DeleteFunc(slices.Clone(learnt.asked), func(a wiretest.Asked) bool { return !extracts(a.Request) })
+			switch {
+			case len(asked) == 0:
+				f.broke("no request took what the run taught its harness's memory")
+			case slices.ContainsFunc(asked, func(a wiretest.Asked) bool { return a.Gone }):
+				f.broke("the run ended while its harness's memory was asking what to keep of it")
+			case !asked[0].Request.Holds(extractorAgent) && len(asked) < 2:
+				f.broke("its harness's memory was given a misquoted fact and did not ask again, so an extraction answered " +
+					"once is over, and a run need not wait for another")
 			}
 		})
 	}
@@ -410,7 +449,7 @@ type check struct {
 func newCheck(t *testing.T, name string) *check {
 	t.Helper()
 	rigged, ok := rigs[name]
-	c := &check{name: name, model: &script{wholeNames: rigged.wholeNames, spent: rigged.spent}}
+	c := &check{name: name, model: &script{wholeNames: rigged.wholeNames, spent: rigged.spent, delegates: rigged.delegates}}
 	i := slices.IndexFunc(executor.Registered(), func(h executor.Harness) bool { return h.Name() == name })
 	if i < 0 || !ok {
 		t.Fatalf("%s=%q names no harness this build drives: one of %s", harnessVar, name,
@@ -913,12 +952,12 @@ func (r ran) printed(words string) string {
 	return ""
 }
 
-// agentRequests is how many requests the run's agent made, a title's or a
-// summary's left out: those offered a tool.
+// agentRequests is how many requests the run's agent made, a title's, a summary's or
+// its memory's left out: those offered a tool.
 func (r ran) agentRequests() int {
 	n := 0
 	for _, a := range r.asked {
-		if len(a.Request.Tools) > 0 {
+		if len(a.Request.Tools) > 0 && !extracts(a.Request) {
 			n++
 		}
 	}

@@ -3,8 +3,10 @@ package harnesscheck
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/providers/llm/wiretest"
@@ -49,8 +51,11 @@ const (
 	capBrief     = "check-brief-cap: go on until you are stopped"
 	limitBrief   = "check-brief-limit: answer at once"
 	lostBrief    = "check-brief-lost: answer at once, once you are heard out"
+	handBrief    = "check-brief-hand: hand your work on"
+	belowBrief   = "check-brief-below: answer at once, once you are heard out"
 	cutBrief     = "check-brief-cut: answer at once, in more words than you may"
 	halfAnswer   = "check-ans" // how firstAnswer begins, all of it a reply cut short says
+	learnBrief   = "check-brief-learn: our deployments always finish at noon, answer at once"
 	hostBrief    = "check-brief-host: answer at once"
 	hostAnswer   = "check-answer-host"
 
@@ -119,6 +124,8 @@ type script struct {
 	brief bool
 	// broke is each brief whose first reply was cut short ([script.cutShort]).
 	broke map[string]bool
+	// delegates is the tool a run's agent hands [belowBrief] to a sub-agent with.
+	delegates string
 }
 
 // mostTries is how often the model asks again for a call whose result never
@@ -139,6 +146,8 @@ func (s *script) reply(r wiretest.Request) wiretest.Reply {
 			no = spentAccounts[r.API]
 		}
 		return wiretest.Reply{Refused: no}
+	case extracts(r):
+		return extraction(r)
 	case len(r.Tools) == 0 && !r.Prompted(hostBrief):
 		return wiretest.Reply{Text: "beside the agent", In: 700, Out: 7}
 	case r.Prompted(capBrief):
@@ -153,6 +162,20 @@ func (s *script) reply(r wiretest.Request) wiretest.Reply {
 		reply := s.cutShort(r, cutBrief)
 		reply.Cut = reply.Text == halfAnswer
 		return reply
+	case r.Prompted(belowBrief):
+		reply := s.cutShort(r, belowBrief)
+		reply.Broken = reply.Text == halfAnswer
+		return reply
+	case r.Prompted(handBrief):
+		at := slices.IndexFunc(r.Tools, func(t wiretest.Tool) bool { return t.Name == s.delegates })
+		if at < 0 || len(r.Results) > 0 {
+			return answered(firstAnswer)
+		}
+		// Waited for, or the run may end before its sub-agent asks again.
+		return called(r.Tools[at].Call(map[string]any{"description": "the check's work", "prompt": belowBrief,
+			"subagent_type": "general-purpose", "run_in_background": false}))
+	case r.Prompted(learnBrief):
+		return answered(firstAnswer)
 	case r.Prompted(hostBrief):
 		return answered(hostAnswer)
 	case r.Prompted(goOnBrief), r.Prompted(freshBrief):
@@ -212,6 +235,46 @@ func (s *script) reply(r wiretest.Request) wiretest.Reply {
 		return answered(firstAnswer)
 	}
 	return answered("no brief of the check's")
+}
+
+// extractorAsks and extractorAgent are words of Qwen Code's own in the request by which
+// its memory takes what a turn taught it, which it makes once the turn is answered: a
+// plain one from 0.32.0, an agent's before. The model has nothing to keep.
+const (
+	extractorAsks  = "incremental-memory-extractor"
+	extractorAgent = "managed memory extraction subagent"
+)
+
+// extractionLate is how long the model takes over the extraction of [learnBrief]'s run:
+// past the 2 s a run waits for an agent of its memory's to start.
+const extractionLate = 5 * time.Second
+
+// extracts reports whether r is such an extraction.
+func extracts(r wiretest.Request) bool {
+	return len(r.Tools) > 0 && (r.Holds(extractorAsks) || r.Holds(extractorAgent))
+}
+
+// extractorAgain is the words by which Qwen Code asks a plain extraction once more, a
+// fact it was given being no exact quote of the person's words.
+const extractorAgain = "a previous fact was not copied verbatim"
+
+// extraction is the model's reply to one: nothing to keep. Of [learnBrief]'s run each is
+// late, and the first misquotes, so a run that takes one answered for the end is caught.
+func extraction(r wiretest.Request) wiretest.Reply {
+	learnt, changes := r.Holds(learnBrief), []any{}
+	if learnt && !r.Holds(extractorAgain) {
+		changes = append(changes, map[string]any{"target": 0, "scope": "project", "type": "project",
+			"category": "project_introduction", "name": "Deployments", "keywords": []any{"deployments", "noon"},
+			"fact": "The deployments always finish at midday", "evidence": "deployments always finish"})
+	}
+	reply := answered("nothing to keep")
+	if !r.Holds(extractorAgent) {
+		reply = called(r.Tools[0].Call(map[string]any{"changes": changes}))
+	}
+	if learnt {
+		reply.Late = extractionLate
+	}
+	return reply
 }
 
 // sizeNext has the next session of [sizedBrief] end at tokens by its provider's
