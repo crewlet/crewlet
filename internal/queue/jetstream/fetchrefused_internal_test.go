@@ -63,7 +63,7 @@ type pullAnswer struct {
 // inside the loop rather than hanging.
 const spunPulls = 64
 
-func (c *scriptedConsumer) take(context.Context, int, int, time.Duration) ([]mail, pullEnd, error) {
+func (c *scriptedConsumer) take(_ context.Context, _, _ int, wait time.Duration) ([]mail, pullEnd, error) {
 	c.fetches = append(c.fetches, time.Now())
 	if len(c.fetches) > spunPulls {
 		c.t.Fatalf("the broker was asked %d times and the loop never rested", len(c.fetches))
@@ -76,8 +76,9 @@ func (c *scriptedConsumer) take(context.Context, int, int, time.Duration) ([]mai
 	if answer.refusal == nil && !answer.presumed {
 		end = pullAnswered
 	}
-	if end.answered() && len(answer.delivered) == 0 {
-		c.emptied = uint64(len(c.fetches))
+	if end.answered() && len(answer.delivered) == 0 && wait <= 0 {
+		// Only a read that waits for nothing is told so.
+		end, c.emptied = pullNone, uint64(len(c.fetches))
 	}
 	if answer.lateEmpty {
 		c.emptied = max(c.emptied, uint64(len(c.fetches)-1))

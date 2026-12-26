@@ -118,8 +118,14 @@ func (a *attachment) drain(ctx context.Context, opts *queue.BatchOptions) []deli
 	}
 	a.takeReadmitted(false, g.take)
 	if len(g.batch) == 0 {
-		//nolint:contextcheck // a fetch runs on the attachment's fetch scope, never the loop's: see [attachment.fetching]
-		end, err := g.fetch(a.q.fetchWait())
+		end, err := pullAnswered, error(nil)
+		for _, wait := range a.firstWaits() {
+			//nolint:contextcheck // a fetch runs on the attachment's fetch scope, never the loop's: see [attachment.fetching]
+			end, err = g.fetch(wait)
+			if err != nil || len(g.batch) > 0 || end != pullAnswered || ctx.Err() != nil || !a.asksForNone() {
+				break
+			}
+		}
 		if err != nil && len(g.batch) == 0 {
 			a.logFetchErr(ctx, err)
 			return nil
@@ -136,7 +142,7 @@ func (a *attachment) drain(ctx context.Context, opts *queue.BatchOptions) []deli
 			return g.batch
 		}
 		if len(g.batch) == 0 {
-			if end.answered() {
+			if end == pullNone {
 				a.sendSpaced()
 				a.behindUnlessHead(nil, g.take)
 				return g.batch

@@ -2,6 +2,7 @@ package jetstream
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 	"testing/synctest"
@@ -66,6 +67,70 @@ func TestMailThatLoadsSlowerThanAPollIsHandedOut(t *testing.T) {
 					}
 				case <-ctx.Done():
 					t.Fatalf("message %d never came: the broker holds it and answers every poll with nothing", n)
+				}
+			}
+		})
+	}
+}
+
+// A RETURN GOES BACK BEHIND MAIL THAT LOADS SLOWER THAN A POLL, as behind any other that
+// waits: a poll that ran out is no word that none does ([jsapi.RanOut]). One message at a
+// time, so that no drain holds both.
+//
+// Mutation: send what is owed once a poll ran out, and the passed message is out again
+// ahead of the one that waited.
+func TestAReturnGoesBackBehindMailThatLoadsSlowerThanAPoll(t *testing.T) {
+	t.Parallel()
+	for name, attach := range map[string]func(q *Queue, topic string, h queue.Handler) error{
+		"one at a time": func(q *Queue, topic string, h queue.Handler) error {
+			return q.Subscribe(t.Context(), topic, "g", h)
+		},
+		"a batch": func(q *Queue, topic string, h queue.Handler) error {
+			return q.SubscribeBatch(t.Context(), topic, "g", func(ctx context.Context, evs []*events.Event) queue.Result {
+				return h(ctx, evs[0])
+			}, func(*events.Event) string { return "c" }, queue.NewBatchOptions(0, 1))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			const topic = "returns.slow"
+			srv := externaltest.Start(t, queue.MaxPayloadBytes)
+			cfg := testTimings(Config{URL: srv.URL(), Token: externaltest.Token})
+			cfg.NakDelay, cfg.NakCeiling = time.Millisecond, time.Millisecond
+			q := newQueueWith(t, cfg)
+			if _, err := q.EnsureSubscription(t.Context(), topic, "g"); err != nil {
+				t.Fatal(err)
+			}
+			jsapitest.SlowLoads(t, srv.NATS(), jsapitest.ConsumerNext(q.mustStream(t, topic)), nats.Token(externaltest.Token))
+			passed, waiting := ev(1), ev(2)
+			if err := q.Publish(t.Context(), topic, passed); err != nil {
+				t.Fatal(err)
+			}
+			ran, seen := make(chan *events.Event, 8), 0
+			if err := attach(q, topic, func(ctx context.Context, e *events.Event) queue.Result {
+				if seen++; seen == 1 {
+					if err := q.Publish(ctx, topic, waiting); err != nil {
+						t.Errorf("publish the one that waits: %v", err)
+					}
+				}
+				ran <- e
+				if seen == 1 {
+					return queue.Pass("newer_record", errors.New("a peer reads it"))
+				}
+				return queue.Ack()
+			}); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			defer cancel()
+			for i, want := range []*events.Event{passed, waiting, passed} {
+				select {
+				case e := <-ran:
+					if e.ID != want.ID {
+						t.Fatalf("message %d to run was %s, want %s: what was passed goes back behind what waited", i+1, e.ID, want.ID)
+					}
+				case <-ctx.Done():
+					t.Fatalf("message %d never ran", i+1)
 				}
 			}
 		})

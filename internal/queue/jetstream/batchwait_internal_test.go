@@ -226,6 +226,9 @@ func (b *clockedBox) take(ctx context.Context, n, _ int, wait time.Duration) (go
 			return due
 		})
 		left := time.Until(until) //fixedwait:measure the broker played here hands out by the bubble's clock
+		if len(got) == 0 && wait <= 0 {
+			return nil, pullNone, nil
+		}
 		if len(got) == n || left <= 0 {
 			return got, pullAnswered, nil
 		}
