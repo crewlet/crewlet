@@ -87,7 +87,9 @@ func (s *Service) PostPasswordReset(w http.ResponseWriter, r *http.Request) {
 		httpjson.UnknownOutcome(w, auth.RetryIdentity(nil), opID,
 			issued.Unvouched, httpjson.Detail{"detail": resetUnknown})
 		return
-	case err != nil || !ownLanding(issued):
+	case s.answerUnshown(w, r, err, id, resetEnded, resetUnshown):
+		return
+	case err != nil || !landed(issued):
 		s.answerWrite(w, r, opID, issued, err, map[string]any{"id": person})
 		return
 	}
@@ -108,6 +110,13 @@ func (s *Service) PostPasswordReset(w http.ResponseWriter, r *http.Request) {
 
 // resetUnknown is what an unknown issue's 503 says to do: issue again.
 const resetUnknown = "Couldn't confirm the link was created. Issue a new one."
+
+// What an issue is answered whose link was created and can't be shown
+// ([Service.answerUnshown]).
+const (
+	resetEnded   = "The link was created and has since been used, replaced or ended. Issue a new one."
+	resetUnshown = "The link was created, but this server can't show it. Issue a new one, which ends it."
+)
 
 // resetURL is the link a person follows, built as an invitation's is
 // ([Service.inviteURL]): the dashboard's reset screen, with `<id>.<secret>` in

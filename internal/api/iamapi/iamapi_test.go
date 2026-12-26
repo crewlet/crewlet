@@ -446,6 +446,10 @@ type fakeWriter struct {
 	// never run.
 	collapsed map[string]bool
 
+	// readBack is what the domain says of a credential such a call added, nil for
+	// one that stands ([iamdomain.ErrEndedSince], [iamdomain.ErrCollapsed]).
+	readBack error
+
 	// ops is the operation id every call was asked under, by call, in
 	// order.
 	ops map[string][]string
@@ -555,9 +559,13 @@ func (w *fakeWriter) IssuePasswordLink(_ context.Context,
 	in iamdomain.PasswordLinkIssue) (statelog.Result, error) {
 
 	w.reason("update", in.Reason)
-	return w.update(in.OpID, func(p iamdomain.Person) (iamdomain.Person, error) {
+	result, err := w.update(in.OpID, func(p iamdomain.Person) (iamdomain.Person, error) {
 		return in.On(p, at, w.MayConfer)
 	})
+	if err == nil && result.Collapsed {
+		err = w.readBack
+	}
+	return result, err
 }
 
 // update is one record of the person's own document.
@@ -638,10 +646,8 @@ func (w *fakeWriter) MintToken(_ context.Context, in iamdomain.TokenMint) (
 	w.minted = in
 	w.op("mint", in.OpID)
 	result, err := w.did("mint")
-	if err == nil && result.Collapsed {
-		// THE DOMAIN'S OWN ANSWER to a collapsed mint: what it granted is
-		// the decide's, and none of it is handed back.
-		return iamdomain.TokenMinted{Result: result}, iamdomain.ErrCollapsed
+	if err == nil && result.Collapsed && w.readBack != nil {
+		return iamdomain.TokenMinted{Result: result}, w.readBack
 	}
 	// The domain stamps the expiry from the lifetime, on the rig's clock.
 	return iamdomain.TokenMinted{Result: result, Grants: in.Grants,

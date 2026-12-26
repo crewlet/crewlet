@@ -279,7 +279,7 @@ func (w *Writer) announce(ctx context.Context, result statelog.Result, err error
 // ErrCollapsed reports a gesture whose operation LANDED but whose answer this
 // call cannot give: the answer (a bearer's counters, a token's grants) is
 // computed inside a decide, and the call was answered with a copy it cannot
-// prove its own ([statelog.Result.Collapsed]).
+// prove its own ([statelog.Result.Collapsed]), nor read back ([Writer.landedAs]).
 //
 // Unavailable, not unknown, since it did land: a caller handed another
 // decision's value would build a credential on it, and a bearer at an epoch its
@@ -287,6 +287,11 @@ func (w *Writer) announce(ctx context.Context, result statelog.Result, err error
 // copy is held by nobody and expires; a fresh operation mints another.
 var ErrCollapsed = fmt.Errorf("this change can't be confirmed. Send it again "+
 	"with a new key: %w", statelog.ErrUnavailable)
+
+// ErrEndedSince reports a credential a write added, whose repeat found it revoked,
+// ended or gone. IT IS AN [ErrCollapsed], which is what a node that doesn't know this
+// one reads: either way nothing is handed out, and a fresh operation makes another.
+var ErrEndedSince = fmt.Errorf("this credential was created and has ended since: %w", ErrCollapsed)
 
 // errNothingToPublish is what a decide returns when its snapshot shows the
 // write has nothing left to do, such as a conditional revocation whose epoch

@@ -1260,6 +1260,8 @@ administrative record written through a token. The answer is `201` with
 | `403 unauthorized` | A service account's token asked for without `admin`; a permission the caller does not hold (`grants` names it) |
 | `403 forbidden` | A **person's** token asked for by anybody but that person; a permission the owner does not hold; an owner who may not act; the row that binds a Tier A token (`token:<id>`) — `detail` says which |
 | `404` | Nobody by that id |
+| `409 stale` | The token was created and has since been revoked or ended, before its value could be shown. `credential` names it; create another |
+| `503 unavailable` (`credential`) | The token was created and this node can't show it. Revoke the one `credential` names and create another |
 
 **`Idempotency-Key` is ignored here, deliberately.** A retry of a mint that
 landed would hand back the first attempt's record (whose secret was shown to
@@ -1370,7 +1372,7 @@ Where the node sets [`platform_mail`](../guides/platform-mail.md), a cancellatio
 - A machine is `409` (no password; mint it a token). So is a person `suspended` or `retired`, naming the `stage`: reactivate them first, since a link would hand back an account somebody stopped.
 - A person holding a permission the caller does not is `403 unauthorized` naming it, judged in the record's own snapshot: whoever issues the link could spend it, so it is held to the rule an invitation and an edit are, that nobody hands out what they do not hold. An administrator holds every app, so what reaches that refusal today is a name this build does not know, kept on the row; no permission would make it one, so it is `403 forbidden`, naming the name in `detail`.
 
-**Shown once, and no key is read.** A replay could not hand back a secret its first attempt never showed, so the route ignores `Idempotency-Key`. An issue whose outcome is unknown is `503` naming its `op_id`, with no link; issue again, which revokes the one that may have landed. Each issue is an `iam_password_reset_issued` event (for whom, by whom, until when; never the link). **Spending it** is `POST /auth/reset/{id}`, among the `/auth` routes above: it sets the password, ends every session and machine token the person held, and signs nobody in.
+**Shown once, and no key is read.** A replay could not hand back a secret its first attempt never showed, so the route ignores `Idempotency-Key`. An issue whose outcome is unknown is `503` naming its `op_id`, with no link; issue again, which revokes the one that may have landed. One that was created and can't be shown names its `credential`: `409 stale` where the link has been used, replaced or ended since, `503 unavailable` where this node can't say. Each issue is an `iam_password_reset_issued` event (for whom, by whom, until when; never the link). **Spending it** is `POST /auth/reset/{id}`, among the `/auth` routes above: it sets the password, ends every session and machine token the person held, and signs nobody in.
 
 #### `GET /iam/people` pages on a key the applier writes
 
