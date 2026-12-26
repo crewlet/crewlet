@@ -29,6 +29,9 @@ const (
 	// one step differs on many sessions for one reason.
 	resumesNamed = 20
 	resumeAsk    = "Go on from here."
+	// resumeGiven is a word of the instructions each resume is handed by a directory of
+	// its own, as a run of the engine's is (executor's claudeInstructionsSwitch).
+	resumeGiven = "whimbrel-in-the-directory"
 	// resumesRecord names the file the sessions are written to with this release's
 	// requests in them, for a person to read and commit; unset, none is.
 	resumesRecord = "CREWLET_CHECK_RECORD"
@@ -117,8 +120,11 @@ func resumed(t *testing.T, model string, session resumes.Session, flags string) 
 	})
 	home := t.TempDir()
 	config := filepath.Join(home, ".claude")
-	seeded := map[string]string{filepath.Join(config, "projects", "crewlet", session.ID+".jsonl"): strings.Join(
-		session.Lines, "\n") + "\n"}
+	given := filepath.Join(home, "given")
+	seeded := map[string]string{
+		filepath.Join(config, "projects", "crewlet", session.ID+".jsonl"): strings.Join(session.Lines, "\n") + "\n",
+		filepath.Join(given, "CLAUDE.md"):                                 "The directory's word is " + resumeGiven + ".\n",
+	}
 	if set := resumes.Flags[flags]; set != nil {
 		now := time.Now().UnixMilli()
 		raw, err := json.Marshal(map[string]any{"hasCompletedOnboarding": true, "cachedGrowthBookFeatures": set,
@@ -140,13 +146,13 @@ func resumed(t *testing.T, model string, session resumes.Session, flags string) 
 	defer cancel()
 	//nolint:gosec // the harness on PATH, which is what the check runs
 	run := exec.CommandContext(ctx, "claude", "-p", resumeAsk, "--resume", session.ID, "--model", model,
-		"--max-turns", "1", "--output-format", "json")
+		"--max-turns", "1", "--output-format", "json", "--add-dir", given)
 	run.Dir = home
 	// No way out but the stand-in: a resume asks its vendor's servers for flags too.
 	run.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "CLAUDE_CONFIG_DIR=" + config,
 		"CLAUDE_CODE_PROJECT_DIR_NAME=crewlet", "DISABLE_AUTOUPDATER=1", "ANTHROPIC_BASE_URL=" + server.URL,
 		"ANTHROPIC_API_KEY=" + key, "HTTPS_PROXY=http://127.0.0.1:9", "HTTP_PROXY=http://127.0.0.1:9",
-		"NO_PROXY=127.0.0.1", "LANG=C.UTF-8"}
+		"NO_PROXY=127.0.0.1", "LANG=C.UTF-8", "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1"}
 	said, err := run.CombinedOutput()
 	for _, a := range server.Asked() {
 		if !a.Request.Prompted(resumeAsk) {
@@ -156,7 +162,11 @@ func resumed(t *testing.T, model string, session resumes.Session, flags string) 
 		if readErr != nil {
 			return []string{readErr.Error()}, ""
 		}
-		return session.Differs(flags, read), read
+		differs = session.Differs(flags, read)
+		if !bytes.Contains(a.Request.Body, []byte(resumeGiven)) {
+			differs = append(differs, "its request does not hold the instructions of the directory it was handed")
+		}
+		return differs, read
 	}
 	return []string{fmt.Sprintf("it made no request (%v): %.300q", err, tail(said, 300))}, ""
 }
