@@ -86,7 +86,8 @@ const (
 
 // verified is proof that a delivery authenticated.
 //
-// Only [Receiver.authenticate] mints one and [Receiver.accept] requires one, so
+// Only a check mints one ([Receiver.authenticate], Forge's route, and
+// [Receiver.prove] for a module) and [Receiver.accept] requires one, so
 // a handler cannot reach the event store or the queue without having checked a
 // provider credential first. The compiler holds an ordering that was previously
 // a convention, and conventions are what the two regressions in this package's
@@ -174,6 +175,11 @@ type Options struct {
 	// to bind a Forge token to it. REQUIRED, and the engine's own, so the
 	// route and the node's passes share one lookup.
 	CloudIDs CloudIDSource
+
+	// Modules answers for the company's modules, whose deliveries arrive at
+	// `/webhooks/{connection}`. The zero value is a company with none; one
+	// that has a Definition has the rest, or [New] refuses it.
+	Modules Modules
 }
 
 // Receiver serves the inbound edge.
@@ -185,6 +191,7 @@ type Receiver struct {
 	now        func() time.Time
 	forge      *forgeVerifier
 	cloudIDs   CloudIDSource
+	modules    Modules
 	appFlow    AppCompleter
 
 	slackInstalls SlackInstaller
@@ -219,6 +226,9 @@ func New(opts Options) (*Receiver, error) {
 		{"Configured", opts.Configured == nil},
 		{"AppFlow", opts.AppFlow == nil},
 		{"CloudIDs", opts.CloudIDs == nil},
+		{"Modules.Place", opts.Modules.Definition != nil && opts.Modules.Place == nil},
+		{"Modules.Keep", opts.Modules.Definition != nil && opts.Modules.Keep == nil},
+		{"Modules.Address", opts.Modules.Definition != nil && opts.Modules.Address == nil},
 	} {
 		if field.absent {
 			missing = append(missing, "Options."+field.name)
@@ -243,6 +253,7 @@ func New(opts Options) (*Receiver, error) {
 		configured:    opts.Configured,
 		now:           opts.Now,
 		cloudIDs:      opts.CloudIDs,
+		modules:       opts.Modules,
 	}
 	if r.now == nil {
 		r.now = func() time.Time { return time.Now().UTC() }
@@ -258,24 +269,48 @@ func New(opts Options) (*Receiver, error) {
 // everything else — a nested handler would put the exemption and the routes in
 // two places that have to agree.
 func (r *Receiver) Routes(mux httpjson.Router) {
-	mux.HandleFunc("POST /webhooks/github", r.github)
+	// The built-in addresses, on the caller's mux and by themselves, for a
+	// request at one of their names that none of them takes.
+	builtIn, names := http.NewServeMux(), map[string]bool{}
+	handle := func(pattern string, h http.HandlerFunc) {
+		mux.HandleFunc(pattern, h)
+		builtIn.HandleFunc(pattern, h)
+		names[strings.Split(pattern, "/")[2]] = true
+	}
+	handle("POST /webhooks/github", r.github)
 	// The seat form, for an app belonging to one agent. Same handler:
 	// what differs is only whether the path names a seat.
-	mux.HandleFunc("POST /webhooks/github/{handle}", r.github)
-	mux.HandleFunc("POST /webhooks/gitlab", r.gitlab)
-	mux.HandleFunc("POST /webhooks/jira", r.jira)
-	mux.HandleFunc("POST /webhooks/datadog", r.datadog)
-	mux.HandleFunc("POST /webhooks/confluence", r.confluence)
+	handle("POST /webhooks/github/{handle}", r.github)
+	handle("POST /webhooks/gitlab", r.gitlab)
+	handle("POST /webhooks/jira", r.jira)
+	handle("POST /webhooks/datadog", r.datadog)
+	handle("POST /webhooks/confluence", r.confluence)
 	// The Cloud form, one path per event. Registered after the bare one
 	// so a reader sees the pair together; the mux matches on the pattern,
 	// not the order.
-	mux.HandleFunc("POST /webhooks/confluence/{event}", r.confluenceCloud)
-	mux.HandleFunc("POST /webhooks/slack/{handle}", r.slack)
-	mux.HandleFunc("POST /webhooks/forge", r.forgeWebhook)
-	mux.HandleFunc("GET /webhooks/slack-oauth", r.slackOAuthLanding)
-	mux.HandleFunc("GET /webhooks/github-app", r.githubAppLanding)
-	mux.HandleFunc("GET /webhooks/mcp-oauth", r.mcpOAuthLanding)
-	mux.HandleFunc("GET /webhooks/mcp-oauth/client-metadata.json", r.mcpClientMetadata)
+	handle("POST /webhooks/confluence/{event}", r.confluenceCloud)
+	handle("POST /webhooks/slack/{handle}", r.slack)
+	handle("POST /webhooks/forge", r.forgeWebhook)
+	handle("GET /webhooks/slack-oauth", r.slackOAuthLanding)
+	handle("GET /webhooks/github-app", r.githubAppLanding)
+	handle("GET /webhooks/mcp-oauth", r.mcpOAuthLanding)
+	handle("GET /webhooks/mcp-oauth/client-metadata.json", r.mcpClientMetadata)
+	// THE COMPANY'S MODULES, at every name nothing above has. The mux takes the
+	// more exact pattern, but a GET at a built-in's POST address would still
+	// land here: it is answered by the built-ins alone, a 405 as ever, so a
+	// connection of that name gets nothing through either method.
+	own := httpjson.Mux(builtIn)
+	module := func(w http.ResponseWriter, req *http.Request) {
+		if names[req.PathValue("connection")] {
+			own.ServeHTTP(w, req)
+			return
+		}
+		r.module(w, req)
+	}
+	mux.HandleFunc("POST /webhooks/{connection}", module)
+	mux.HandleFunc("POST /webhooks/{connection}/{agent}", module)
+	mux.HandleFunc("GET /webhooks/{connection}", module)
+	mux.HandleFunc("GET /webhooks/{connection}/{agent}", module)
 }
 
 // --- the shared pipeline ---------------------------------------------------
@@ -402,6 +437,10 @@ type delivery struct {
 
 	// headers are the request's, credential-bearing ones redacted.
 	headers map[string]string
+
+	// query is what the address carried beyond the path, without the value
+	// that proves the delivery. Only a module's file reads one.
+	query map[string]string
 }
 
 // accept claims, republishes, records and answers one verified delivery.
@@ -462,6 +501,7 @@ func (r *Receiver) accept(w http.ResponseWriter, req *http.Request, v verified, 
 	ev := events.New(types.RawWebhook{
 		Body:             routed,
 		Headers:          d.headers,
+		Query:            d.query,
 		BodyRaw:          d.raw,
 		Handle:           d.handle,
 		ForgeAtlassianID: d.forgeID,
