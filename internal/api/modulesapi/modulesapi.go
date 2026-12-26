@@ -92,11 +92,15 @@ type Module struct {
 	Digest  string `json:"digest"`
 
 	Asks asks.Asks `json:"asks"`
+
+	// Connections is the name of every connection to it. It can't be removed
+	// while it has one.
+	Connections []string `json:"connections"`
 }
 
 func moduleOf(name string, m config.Module, d *module.Definition) Module {
 	return Module{Name: name, Title: d.Title, Summary: d.Summary, Category: d.Category,
-		Source: m.Source, Version: m.Version, Digest: m.Digest, Asks: asks.Of(d)}
+		Source: m.Source, Version: m.Version, Digest: m.Digest, Asks: asks.Of(d), Connections: []string{}}
 }
 
 // Installed is what the list answers, by name.
@@ -162,7 +166,13 @@ func (s *Service) installed() []Module {
 	for _, name := range slices.Sorted(maps.Keys(company.Modules)) {
 		// A COMPANY THAT RUNS HAS EVERY DEFINITION, so none is missing.
 		if d, ok := company.Module(name); ok {
-			out = append(out, moduleOf(name, company.Modules[name], d))
+			m := moduleOf(name, company.Modules[name], d)
+			for _, connection := range company.Connections() {
+				if cmp.Or(company.Integrations.Connections[connection].Module, connection) == name {
+					m.Connections = append(m.Connections, connection)
+				}
+			}
+			out = append(out, m)
 		}
 	}
 	return out

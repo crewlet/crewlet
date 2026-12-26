@@ -362,6 +362,9 @@ func moduleRemove(environ config.Source, args []string, stdin io.Reader, stdout,
 		return err
 	case m == nil:
 		return fmt.Errorf("this company installed no module named %s", name)
+	case len(m.Connections) > 0:
+		return fmt.Errorf("%s is connected as %s; disconnect it first, on the dashboard's Integrations page",
+			m.Title, strings.Join(m.Connections, " and "))
 	}
 	if err := agree(stdin, stdout, fmt.Sprintf("Remove %s %s (%s)?", m.Title, m.Version, name), yes); err != nil {
 		return err

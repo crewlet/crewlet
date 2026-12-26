@@ -1054,7 +1054,7 @@ The node fetches the package from its public registry, or takes the file, and th
 crewlet module remove NAME [-yes]
 ```
 
-Asks, then removes it from the company's settings. The package is kept for as long as [an older revision can be activated again](../getting-started/configuration.md#modules).
+Asks, then removes it from the company's settings. One that is still connected is refused, naming what to disconnect first. The package is kept for as long as [an older revision can be activated again](../getting-started/configuration.md#modules).
 
 ### `crewlet module pack`
 

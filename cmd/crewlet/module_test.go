@@ -208,6 +208,12 @@ func TestAModuleIsRemovedByName(t *testing.T) {
 		n.summary != "Remove Acme Tracker 1.4.0" {
 		t.Errorf("%v, sent %s as %q\n%s", err, n.patched, n.summary, out)
 	}
+	n = &moduleNode{installed: n.installed}
+	n.installed[0].Connections = []string{"tracker", "tracker_eu"}
+	if _, err := moduleCmd(t, n, "", "remove", "tracker", "-yes"); err == nil || n.patched != "" ||
+		!strings.Contains(err.Error(), "tracker and tracker_eu") {
+		t.Errorf("removing a connected one: %v, sent %q", err, n.patched)
+	}
 	if out, err := moduleCmd(t, n, "", "list"); err != nil || !strings.Contains(out, "ghcr.io/acme/tracker") {
 		t.Errorf("%v\n%s", err, out)
 	}
