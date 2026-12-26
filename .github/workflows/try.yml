@@ -14,8 +14,8 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'say ./internal/engine Reanchor|Rebuilt|Replaced|AnotherLog|NeverRead|Evict|Floor 1'
-          - 'brkset zy-never-read-is-left-out zy-floor-elsewhere-unread zy-word-elsewhere-unread x-below-elsewhere-unsaid zf-engine-says-no-floor zt-floor-unread'
+          - 'cases'
+          - 'brkset zv-back-again-unsaid zv-named-below-the-log'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -24,7 +24,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 128be5d6c75dc2e4976ed8a5bc21bf99bb9f2471
+          ref: 231ee5ec30c34c2798b6a1cb4def14969ecee168
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
