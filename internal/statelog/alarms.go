@@ -703,12 +703,15 @@ type Reading struct {
 	// the most: StoppedWritesAll for a broker that switched every stream off, else its
 	// stream, "" for the broker's own list of streams, and the consumer, "" unless it is
 	// a consumer's position. StoppedWritesCopies is how many copies the stream has, zero
-	// where unread.
+	// where unread. StoppedWritesAside is a broker that switched them off by itself because its list
+	// of streams stopped, and StoppedWritesKept what keeps one with such a list from that.
 	StoppedWrites         int
 	StoppedWritesAll      bool
 	StoppedWritesStream   string
 	StoppedWritesConsumer string
 	StoppedWritesCopies   int
+	StoppedWritesAside    bool
+	StoppedWritesKept     string
 
 	// BoxLineHarness is the harness this node's company runs in boxes on its
 	// host whose run resuming the largest session it resumes would hold more
@@ -2200,7 +2203,10 @@ var table = []rule{
 		remedy: "Look at the volume under stream.store_dir: whether it is full, read-only or failing. The node's log " +
 			"has the broker's own error, on the broker_writes_stopped line and the lines before it. Once the " +
 			"volume is well, restart the node. The broker refuses the writes until then, even with the disk " +
-			"repaired, and goes on answering reads. A refused write gets no answer, so what depends on it ends " +
+			"repaired, and goes on answering reads. One that no longer writes its list of streams switches all of " +
+			"them off by itself where the others can spare it, and restarting its node is no less urgent: of three " +
+			"members the next one that fails stops the fleet. Where it can't, do first what the alarm says keeps it; " +
+			"with two such nodes, restart either one first. A refused write gets no answer, so what depends on it ends " +
 			"at its deadline and names the wait, not the disk. Where a stream has several copies, restart one " +
 			"node at a time and keep the others running: a second copy that stops ends the stream's writes for " +
 			"everybody. Restart it even while another node raises stream_copy_short, a refill under way included, " +
@@ -3358,10 +3364,17 @@ func Evaluate(r Reading) []Alarm {
 func (r Reading) stoppedWritesSaid() string {
 	var said string
 	switch {
+	case r.StoppedWritesAside:
+		return "this node's broker could no longer write its list of streams, so it switched its streams off: the fleet " +
+			"goes on without it, with one copy fewer, and this node runs on as a client of the others"
 	case r.StoppedWritesAll:
 		return "this node's broker switched all its streams off: it writes and reads none of them"
 	case r.StoppedWritesStream == "":
-		said = "this node's broker no longer writes its copy of the list of streams"
+		said = "this node's broker no longer writes its copy of the list of streams, and refuses nearly every request " +
+			"about streams and consumers for the whole fleet: turns stand still on every node"
+		if r.StoppedWritesKept != "" {
+			said += ". It can't step aside: " + r.StoppedWritesKept
+		}
 	case r.StoppedWritesConsumer != "":
 		said = fmt.Sprintf("this node's broker no longer writes its copy of where consumer %s of stream %s stands",
 			r.StoppedWritesConsumer, r.StoppedWritesStream)

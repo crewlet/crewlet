@@ -1,0 +1,581 @@
+// Package brokerleave decides whether a member of the embedded broker's cluster may leave it
+// now: one whose own list of streams stopped (internal/stoppedwrites), which steps aside while
+// its engine runs on, and a healthy one whose node was told to restart or stop.
+//
+// # Why the members ask each other
+//
+// Each stream, and the list of them, needs a majority of its copies. Two members that leave at
+// once can take it, though each could be spared alone. The coordination store can't say who is
+// about to go: a member whose list stopped answers its reads with a refusal. The system account
+// is never refused, so the question goes there, and each member answers out of its own process.
+//
+// # The rule
+//
+// A member leaves when a majority of ALL voters, itself not counted, answered, write their list
+// and stay, and the same holds of the copies of each stream it holds. "All" is the largest
+// number that anybody names: a stopped list doesn't hear of a change. Silence is no yes. So with
+// one or two voters nobody leaves by it. A member whose streams are off already has nothing to ask:
+// it writes no list, so nobody counts it as staying ([Member.Goes]).
+//
+// # Several at once
+//
+// Each says that it is [Asking] BEFORE it asks, counts everybody who isn't [Here] as gone, and
+// takes only answers to the asking it is in. So of all that leave, take the one whose asking
+// began last. Each of the others was asking or had left by the time it was asked, or gave no
+// answer, so none of them was counted. What was counted stays, and that is a majority. The same
+// goes for a stream, among those that hold a copy of it.
+//
+// Two that ask at once would keep each other so. There is one order that everybody knows: a
+// broken member goes before a healthy one, which would otherwise keep it in, refusing everybody's
+// requests, for as long as its restart takes; then the lower peer id. One that isn't spared ends
+// its asking, unless only members that come after it are in the way: those it asks again, until
+// they have ended theirs. THE ORDER DECIDES WHO WAITS, NEVER WHO COUNTS AS STAYING. Counting one
+// that comes later as staying, since it will count me as gone, holds between two members. Three
+// can each rely on the next one in a circle, and all go.
+//
+// Force, a signal and a crash ask nobody. They can come after an answer was relied on, and no
+// question could prevent that.
+//
+// An answer or a question that is lost only makes somebody stay. The orders of events between
+// two and three members are walked through by this package's tests.
+//
+// # Who goes in the end
+//
+// The first in the order, if the rest can spare it. One that comes later and isn't spared at its
+// first look ([askAgain]) ends its asking, whoever is still silent, and the first finds it staying
+// within the same asking. Where the first is kept for a reason of its own, it stops asking for a
+// while too, and the later one goes then: each pauses for a time that is drawn anew ([Pause]), or two
+// that pause equally long could meet at every asking. This rests on time, unlike the rule: on
+// answers that come while the asking lasts. Without that somebody asks once more.
+//
+// # Who can ask and answer
+//
+// The membership code of a member's own process, alone: no other key is let onto the system
+// account (internal/queue/jetstream, judgeInProcess), and a route takes the fleet's own. A
+// member that said it stays and doesn't would make another one leave.
+//
+// # Other builds
+//
+// One that doesn't know the question says nothing, and isn't counted.
+package brokerleave
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/nats-io/nats.go"
+
+	"github.com/crewlet/crewlet/internal/words"
+)
+
+const (
+	// subject is asked on the system account, and every member answers it.
+	subject = "crewlet.broker.standing"
+
+	// AnswerWithin is how long the others have to answer. An answer comes out of a member's
+	// memory, over a route, within milliseconds; the time is for one that is loaded, or
+	// whose disk is slow to answer the server's own health check. A member whose list stopped
+	// refuses everybody's requests meanwhile, and has some 45 s before its agents' seats lapse.
+	AnswerWithin = 4 * time.Second
+
+	// askAgain is the time between two looks at who else asks: one that comes later in the order is
+	// asked again, and one that comes earlier has this member end its own asking. An answer takes
+	// milliseconds, so by then the others' are here.
+	askAgain = 50 * time.Millisecond
+)
+
+// The shortest and the longest pause between two askings of one member. The draw is as wide as the
+// longest asking ([AnswerWithin]), so that two that met needn't again, and what is waited for takes
+// many seconds.
+const (
+	pauseMin = 3 * time.Second
+	pauseMax = 7 * time.Second
+)
+
+// Pause is how long a member that wasn't spared waits before it asks again. EACH TIME ANOTHER, as draw
+// gives one below its argument, so that nobody meets an earlier one's asking every time (package doc,
+// "Who goes in the end").
+func Pause(draw func(below time.Duration) time.Duration) time.Duration {
+	return pauseMin + draw(pauseMax-pauseMin)
+}
+
+// State is where a member stands.
+type State string
+
+const (
+	// Here is a member that stays.
+	Here State = "here"
+	// Asking is one that waits for the others' answers.
+	Asking State = "asking"
+	// Leaving is one that goes, or has gone aside: its answers still come.
+	Leaving State = "leaving"
+)
+
+// Valid reports whether s is one that this build knows.
+func (s State) Valid() bool { return s == Here || s == Asking || s == Leaving }
+
+// List is how a member's own copy of the list of streams stands.
+type List string
+
+const (
+	// ListLevel is one that is written and level with its leader.
+	ListLevel List = "level"
+	// ListBehind is one that isn't level, or knows no leader, as every one where most have stopped.
+	ListBehind List = "behind"
+	// ListStopped is one that is no longer written, until its member starts again.
+	ListStopped List = "stopped"
+	// ListOff is one of a member whose streams are switched off, until it starts again.
+	ListOff List = "off"
+)
+
+// Valid reports whether l is one that this build knows.
+func (l List) Valid() bool {
+	return l == ListLevel || l == ListBehind || l == ListStopped || l == ListOff
+}
+
+// Own is what a member says of its own copies.
+type Own struct {
+	// Voters is how many the list's group counts, zero where it doesn't count this member.
+	Voters int  `json:"voters"`
+	List   List `json:"list"`
+	// Stopped is the streams whose copies it no longer writes.
+	Stopped []string `json:"stopped,omitempty"`
+}
+
+// rank is a member's place among those that ask at once.
+type rank struct {
+	Peer string `json:"peer"`
+	Name string `json:"name"`
+	// Broken is a member whose own list stopped.
+	Broken bool `json:"broken,omitempty"`
+}
+
+// before reports whether r goes before o.
+func (r rank) before(o rank) bool {
+	if r.Broken != o.Broken {
+		return r.Broken
+	}
+	return r.Peer < o.Peer
+}
+
+// question is what a member that wants to leave asks: everybody, or the one it asks again.
+type question struct {
+	Peer string `json:"peer"`
+	To   string `json:"to,omitempty"`
+}
+
+// answer is one member's.
+type answer struct {
+	rank
+	State State `json:"state"`
+	Own
+}
+
+// Need is what has to go on without the member that asks.
+type Need struct {
+	// Broken is whether the member's own list stopped.
+	Broken bool
+	// Voters is the others in the list's group: each one's name by its peer id.
+	Voters map[string]string
+	// Streams is those it holds a copy of.
+	Streams []Stream
+}
+
+// Stream is one that the member holds a copy of.
+type Stream struct {
+	Name string
+	// Copies is how many it has, the member's own among them.
+	Copies int
+	// Whole is the other members that show a copy which lacks no messages for good, by peer id. One
+	// that is only behind counts: it catches up from the rest.
+	Whole []string
+}
+
+// round is one asking, from the question to the decision.
+type round struct {
+	me rank
+	// said is what the others answered since it began. Only the asking itself touches it.
+	said map[string]answer
+}
+
+// stays reports whether the member that gave the answer goes on without the one that asks. A
+// [State] of another build's is no yes.
+func (a answer) stays() bool { return a.State == Here && a.List == ListLevel && a.Voters > 0 }
+
+// later is the members that keep this one only for as long as they ask themselves, and come after it.
+func (r *round) later() (peers []string) {
+	for peer, a := range r.said {
+		if a.State == Asking && r.me.before(a.rank) {
+			peers = append(peers, peer)
+		}
+	}
+	return peers
+}
+
+// yields reports whether one that comes before this member asks too.
+func (r *round) yields() bool {
+	for _, a := range r.said {
+		if a.State == Asking && a.before(r.me) {
+			return true
+		}
+	}
+	return false
+}
+
+// judge is nil where the rest go on without this member.
+func (r *round) judge(need Need) *NotSpared {
+	no := &NotSpared{Voters: len(need.Voters) + 1}
+	staying := map[string]answer{}
+	for peer, a := range r.said {
+		no.Voters = max(no.Voters, a.Voters)
+		switch {
+		case a.stays():
+			staying[peer] = a
+		case a.State != Here:
+			no.Leaving = append(no.Leaving, a.Name)
+		case a.List == ListStopped:
+			no.Stopped = append(no.Stopped, a.Name)
+		case a.List == ListOff:
+			no.Off = append(no.Off, a.Name)
+		default:
+			no.Behind = append(no.Behind, a.Name)
+		}
+	}
+	for peer, name := range need.Voters {
+		if _, answered := r.said[peer]; !answered {
+			no.Silent = append(no.Silent, cmp.Or(name, peer))
+		}
+	}
+	no.Staying = len(staying)
+	for _, s := range need.Streams {
+		whole := 0
+		for _, peer := range s.Whole {
+			if a, stays := staying[peer]; stays && !slices.Contains(a.Stopped, s.Name) {
+				whole++
+			}
+		}
+		if whole*2 <= s.Copies {
+			no.Streams = append(no.Streams, s.Name)
+		}
+	}
+	if no.Staying*2 > no.Voters && len(no.Streams) == 0 {
+		return nil
+	}
+	for _, names := range [][]string{no.Leaving, no.Stopped, no.Off, no.Behind, no.Silent, no.Streams} {
+		slices.Sort(names)
+	}
+	return no
+}
+
+// NotSpared is a member that the others can't do without.
+type NotSpared struct {
+	// Staying is how many of the Voters stay, the member itself not counted.
+	Staying, Voters int
+	// Leaving is the members that go themselves or ask to; Stopped, Off and Behind those whose copy of
+	// the list of streams stands so ([List]); and Silent those that gave no answer.
+	Leaving, Stopped, Off, Behind, Silent []string
+	// Streams is those that would be left with too few copies.
+	Streams []string
+}
+
+func (n *NotSpared) Error() string { return "brokerleave: " + n.Why() }
+
+// Kind is which kinds of reason keep the member, whoever and however many each names: what has to
+// change for the answer to be news.
+func (n *NotSpared) Kind() string {
+	var kinds []string
+	for _, of := range []struct {
+		kind  string
+		names []string
+	}{{"leaving", n.Leaving}, {"stopped", n.Stopped}, {"off", n.Off}, {"behind", n.Behind}, {"silent", n.Silent}, {"streams", n.Streams}} {
+		if len(of.names) > 0 {
+			kinds = append(kinds, of.kind)
+		}
+	}
+	return strings.Join(kinds, " ")
+}
+
+// namesSaid is how many names a sentence takes before it counts the rest.
+const namesSaid = 3
+
+// Why is what keeps the member, in a sentence's words.
+func (n *NotSpared) Why() string {
+	var why []words.Said
+	add := func(names []string, one, more string) {
+		if len(names) == 0 {
+			return
+		}
+		said := more
+		if len(names) == 1 {
+			said = one
+		}
+		why = append(why, words.Said(words.AndMore(names, namesSaid)+said))
+	}
+	add(n.Leaving, " is about to leave the broker's cluster itself", " are about to leave the broker's cluster themselves")
+	add(n.Stopped, "'s broker no longer writes the list of streams", "'s brokers no longer write the list of streams")
+	add(n.Off, "'s broker has its streams switched off", "'s brokers have their streams switched off")
+	add(n.Behind, "'s broker isn't level with the list of streams, or finds no leader for it",
+		"'s brokers aren't level with the list of streams, or find no leader for it")
+	add(n.Silent, "'s broker gave no answer", "'s brokers gave no answer")
+	if len(n.Streams) > 0 {
+		why = append(why, words.Said(words.Count(len(n.Streams), "stream", "streams")+" would have too few whole copies left"))
+	}
+	if len(why) == 0 {
+		return fmt.Sprintf("the broker has %s, too few to go on without one", words.Count(n.Voters, "member", "members"))
+	}
+	return words.And(why)
+}
+
+// wire takes a question to every member, and their answers back.
+type wire interface {
+	// opens has got take what is sent to an address of its own, until shut.
+	opens(got func(answer []byte)) (address string, shut func(), err error)
+	// asks sends question to every member that answers, itself among them, the answers to address.
+	asks(address string, question []byte) error
+}
+
+// systemWire is a broker's system account.
+type systemWire struct{ conn *nats.Conn }
+
+func (w systemWire) opens(got func([]byte)) (string, func(), error) {
+	inbox := w.conn.NewInbox()
+	sub, err := w.conn.Subscribe(inbox, func(msg *nats.Msg) { got(msg.Data) })
+	return inbox, func() { _ = sub.Unsubscribe() }, err
+}
+
+func (w systemWire) asks(address string, question []byte) error {
+	return w.conn.PublishRequest(subject, address, question)
+}
+
+// Member is one member's part in it: it answers the others, and asks them.
+type Member struct {
+	me   rank
+	own  func() Own
+	wire wire
+	// ends stops the answers.
+	ends func()
+	// asks is held by the one asking at a time.
+	asks chan struct{}
+
+	mu sync.Mutex
+	// leaves is how many had this member leave and didn't take it back: its own stopped list and an
+	// order for its node can both, and neither ends the other's.
+	leaves int
+	round  *round
+}
+
+// Join has the member called name, with that peer id, answer on system, a connection to its
+// broker's system account that stays the caller's. own is asked for each answer.
+func Join(system *nats.Conn, name, peer string, own func() Own) (*Member, error) {
+	m := newMember(name, peer, own)
+	m.wire = systemWire{system}
+	sub, err := system.Subscribe(subject, func(msg *nats.Msg) {
+		if body := m.answers(msg.Data); body != nil {
+			_ = msg.Respond(body) // Lost, it counts as silence.
+		}
+	})
+	if err == nil {
+		m.ends = func() { _ = sub.Unsubscribe() }
+		err = system.Flush()
+	}
+	if err != nil {
+		return nil, fmt.Errorf("brokerleave: answer the members that want to leave: %w", err)
+	}
+	return m, nil
+}
+
+func newMember(name, peer string, own func() Own) *Member {
+	return &Member{me: rank{Peer: peer, Name: name}, own: own, asks: make(chan struct{}, 1), ends: func() {}}
+}
+
+// answers is the answer to body, or nil for a question that isn't this member's to answer.
+func (m *Member) answers(body []byte) []byte {
+	var q question
+	if json.Unmarshal(body, &q) != nil || q.Peer == m.me.Peer || q.To != "" && q.To != m.me.Peer {
+		return nil
+	}
+	a := m.stands()
+	a.Own = m.own()
+	said, err := json.Marshal(a)
+	if err != nil {
+		return nil
+	}
+	return said
+}
+
+// stands is this member's answer as far as its memory goes.
+func (m *Member) stands() answer {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	switch {
+	case m.leaves > 0:
+		return answer{rank: m.me, State: Leaving}
+	case m.round != nil:
+		return answer{rank: m.round.me, State: Asking}
+	}
+	return answer{rank: m.me, State: Here}
+}
+
+// begin starts an asking, with no answer to an earlier one, false where the member leaves already.
+func (m *Member) begin(broken bool) (*round, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.leaves > 0 {
+		return nil, false
+	}
+	me := m.me
+	me.Broken = broken
+	m.round = &round{me: me, said: map[string]answer{}}
+	return m.round, true
+}
+
+// take keeps an answer to r.
+func (m *Member) take(r *round, a answer) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	r.said[a.Peer] = a
+}
+
+// decide is nil where the member may go, and has it [Leaving] from then on. Else it is who keeps
+// it, and which of them to ask again.
+func (m *Member) decide(r *round, need Need) (no *NotSpared, again []string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if no = r.judge(need); no != nil {
+		return no, r.later()
+	}
+	m.leaves, m.round = m.leaves+1, nil
+	return nil, nil
+}
+
+// stay ends an asking that came to nothing.
+func (m *Member) stay() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.round = nil
+}
+
+// back takes one leave back.
+func (m *Member) back() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.leaves--
+}
+
+// Leave is a member's word that it goes.
+type Leave struct{ back func() }
+
+// Back takes it back, where the member stays after all. IT HAS TO BE CALLED THEN: everybody
+// else would count the member as gone, and stay for it. More than once does nothing more, and a
+// member that somebody else had leave goes on leaving.
+func (l *Leave) Back() { l.back() }
+
+func (m *Member) leave() *Leave { return &Leave{back: sync.OnceFunc(m.back)} }
+
+// Ask asks the others whether they go on without this member, and has it leave where they do.
+// A [*NotSpared] says who keeps it. WHOEVER ASKS AGAIN WAITS SOME SECONDS FIRST: a member that comes
+// before this one can go only once this one is no longer asking. One that leaves already asks
+// nobody.
+func (m *Member) Ask(ctx context.Context, need Need) (*Leave, error) {
+	select {
+	case m.asks <- struct{}{}:
+		defer func() { <-m.asks }()
+	case <-ctx.Done():
+		return nil, fmt.Errorf("brokerleave: wait for this member's other question: %w", ctx.Err())
+	}
+	r, stays := m.begin(need.Broken)
+	if !stays {
+		return m.Goes(), nil
+	}
+	if err := m.put(ctx, r, need); err != nil {
+		m.stay()
+		return nil, err
+	}
+	return m.leave(), nil
+}
+
+// put puts the question and waits for the answers that decide it.
+func (m *Member) put(ctx context.Context, r *round, need Need) error {
+	answers := make(chan answer, 16)
+	over, done := context.WithTimeout(ctx, AnswerWithin)
+	defer done()
+	// OF THIS ASKING ALONE: an answer to the last one can be older than its member's own asking.
+	address, shut, err := m.wire.opens(func(body []byte) {
+		var a answer
+		if json.Unmarshal(body, &a) != nil || a.Peer == "" {
+			return
+		}
+		select {
+		case answers <- a:
+		case <-over.Done():
+		}
+	})
+	if err != nil {
+		return fmt.Errorf("brokerleave: ask the other members: %w", err)
+	}
+	defer shut()
+	if err = m.publish(address, question{Peer: r.me.Peer}); err != nil {
+		return err
+	}
+	tick := time.NewTicker(askAgain)
+	defer tick.Stop()
+	for {
+		no, again := m.decide(r, need)
+		if no == nil {
+			return nil
+		}
+		if len(again) == 0 && len(no.Silent) == 0 {
+			return no
+		}
+		select {
+		case a := <-answers:
+			m.take(r, a)
+		case <-tick.C:
+			if r.yields() {
+				return no
+			}
+			for _, peer := range again {
+				if err = m.publish(address, question{Peer: r.me.Peer, To: peer}); err != nil {
+					return err
+				}
+			}
+		case <-over.Done():
+			if ctx.Err() != nil {
+				return fmt.Errorf("brokerleave: ask the other members: %w", ctx.Err())
+			}
+			return no
+		}
+	}
+}
+
+func (m *Member) publish(address string, q question) error {
+	body, err := json.Marshal(q)
+	if err == nil {
+		err = m.wire.asks(address, body)
+	}
+	if err != nil {
+		return fmt.Errorf("brokerleave: ask the other members: %w", err)
+	}
+	return nil
+}
+
+// Goes has the member leave whatever the others say. Whoever asks from now on hears of it.
+func (m *Member) Goes() *Leave {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.leaves++
+	return m.leave()
+}
+
+// Close ends the answers.
+func (m *Member) Close() {
+	if m != nil {
+		m.ends()
+	}
+}

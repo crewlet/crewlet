@@ -24,14 +24,24 @@ const (
 	lacksWithin = 3 * lacksFor
 )
 
-// OthersLack is the streams another member of the cluster holds fewer messages of than
-// this one, each with the members that do, by name, or by peer id where nobody knows it; and
-// the process that runs each member that answered, by peer id ([RunBy]): for whoever wants to
-// stop this member (package doc). It asks now and knows within four seconds, and who isn't
-// heard by then has said nothing. A nil watch has no others to compare with.
-func (w *Watch) OthersLack(ctx context.Context) (lacking map[string][]string, heard map[string]string, err error) {
+// Others is what the other members say of their copies.
+type Others struct {
+	// Lacking is the members whose copies hold fewer messages than this one's, by stream: each by
+	// name, or by peer id where nobody knows it.
+	Lacking map[string][]string
+	// Heard is the process that runs each member that answered, by its peer id ([RunBy]), and
+	// Aside those of them whose server has switched its streams off, until it is started again.
+	// Who isn't heard in time has said nothing.
+	Heard map[string]string
+	Aside []string
+}
+
+// OthersLack is what the other members' copies lack of this one's, for whoever wants to stop
+// it (package doc). It asks now and knows within four seconds. A nil watch has no others to
+// compare with.
+func (w *Watch) OthersLack(ctx context.Context) (Others, error) {
 	if w == nil {
-		return nil, nil, nil
+		return Others{}, nil
 	}
 	found := map[pair]difference{}
 	var asked time.Time
@@ -42,10 +52,10 @@ func (w *Watch) OthersLack(ctx context.Context) (lacking map[string][]string, he
 		asked = w.hear(ctx, w.voters()...)
 		own, unread := w.ownCopies()
 		if ctx.Err() != nil {
-			return nil, nil, fmt.Errorf("shortcopy: compare the other members' copies with this one's: %w", ctx.Err())
+			return Others{}, fmt.Errorf("shortcopy: compare the other members' copies with this one's: %w", ctx.Err())
 		}
 		if unread != nil {
-			return nil, nil, unread
+			return Others{}, unread
 		}
 		now := time.Now()
 		w.mu.Lock()
@@ -68,16 +78,19 @@ func (w *Watch) OthersLack(ctx context.Context) (lacking map[string][]string, he
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	lacking, heard = map[string][]string{}, map[string]string{}
+	out := Others{Lacking: map[string][]string{}, Heard: map[string]string{}}
 	for stream, members := range lacks {
-		lacking[stream] = w.record.names.list(members)
+		out.Lacking[stream] = w.record.names.list(members)
 	}
 	for member, said := range w.record.said {
 		if !said.at.Before(asked) {
-			heard[string(member)] = w.record.processes[member]
+			out.Heard[string(member)] = w.record.processes[member]
+			if said.off {
+				out.Aside = append(out.Aside, string(member))
+			}
 		}
 	}
-	return lacking, heard, nil
+	return out, nil
 }
 
 // voters is the members the cluster's metadata group counts and has lately heard from. One
