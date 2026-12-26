@@ -14,8 +14,8 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'brkset b-stray-gate-is-its-own b-opener-gone-unsaid b-opener-gone-whatever b-opener-gone-not-in-plan'
-          - 'brkset b-opener-gone-one-side b-opener-gone-meanwhile b-opener-gone-of-evicted'
+          - 'hang ./internal/chatlet TestProbeEvictAtABadRecord 300s'
+          - 'hang ./internal/chatlet TestProbeEvictAtABadRecord/missing 90s'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -24,7 +24,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 042cff94088a67cf38fd15c2b69b1e11a8c6751b
+          ref: e8495cfcae6541fdaf36d3000c9af1109e94442e
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
