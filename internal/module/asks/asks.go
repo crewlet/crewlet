@@ -8,6 +8,8 @@
 package asks
 
 import (
+	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -127,20 +129,13 @@ func secrets(p module.Party, agents bool) []Secret {
 func hosts(d *module.Definition) []string {
 	var out []string
 	for _, h := range d.Hosts {
-		// EACH CHOICE ONCE, however many of its places the host names: one
-		// answer fills them all.
-		var choices []*module.Setting
+		answers := []map[string]string{{}}
 		for _, place := range h.Places() {
-			setting, _ := settingOf(d, place)
-			if setting != nil && setting.Kind == module.SettingChoice && !slices.Contains(choices, setting) {
-				choices = append(choices, setting)
-			}
+			answers = answer(d, place, answers)
 		}
-		for _, picked := range picks(choices) {
-			host, err := h.Fill(func(place string) (string, error) { return fills(d, place, picked), nil })
-			// A HOST AN ANSWER LEAVES INCOMPLETE is none: that option has no
-			// value for the place, so no request goes there.
-			if err == nil && !strings.Contains(host, "\x00") && !slices.Contains(out, host) {
+		for _, given := range answers {
+			host, err := h.Fill(func(place string) (string, error) { return stands(d, place, given) })
+			if err == nil && !slices.Contains(out, host) {
 				out = append(out, host)
 			}
 		}
@@ -148,56 +143,64 @@ func hosts(d *module.Definition) []string {
 	return out
 }
 
-// picks is every way to answer choices, by the setting's name.
-func picks(choices []*module.Setting) []map[string]module.Option {
-	all := []map[string]module.Option{{}}
-	for _, setting := range choices {
-		var next []map[string]module.Option
-		for _, picked := range all {
-			for _, o := range setting.Options {
-				one := maps.Clone(picked)
-				one[setting.Name] = o
-				next = append(next, one)
-			}
-		}
-		all = next
-	}
-	return all
-}
-
-// fills is what stands at a place of a host once the choices are picked.
-func fills(d *module.Definition, place string, picked map[string]module.Option) string {
-	setting, further := settingOf(d, place)
+// answer is every one of answers with each way to answer what decides place: a
+// choice, and before it the setting that says whether it is asked.
+func answer(d *module.Definition, place string, answers []map[string]string) []map[string]string {
+	setting, _ := d.Find(place)
 	if setting == nil {
-		return "<" + place + ">"
+		return answers
 	}
-	option, chosen := picked[setting.Name]
-	switch {
-	case !chosen:
-		return "<" + setting.Label + ">"
-	case further == "":
-		return option.Value
+	half, _, _ := strings.Cut(place, ".")
+	if setting.Only != nil {
+		answers = answer(d, half+"."+setting.Only.Setting, answers)
 	}
-	for _, w := range option.With {
-		if w.Name == further {
-			return w.Value
+	var options []string
+	switch setting.Kind {
+	case module.SettingToggle:
+		options = []string{"true", "false"}
+	case module.SettingChoice:
+		for _, o := range setting.Options {
+			options = append(options, o.Value)
+		}
+	default:
+		return answers
+	}
+	name := half + "." + setting.Name
+	// ONCE, however many places read it: one answer fills them all.
+	if _, answered := answers[0][name]; answered {
+		return answers
+	}
+	var next []map[string]string
+	for _, given := range answers {
+		for _, o := range options {
+			one := maps.Clone(given)
+			one[name] = o
+			next = append(next, one)
 		}
 	}
-	return "\x00"
+	return next
 }
 
-// settingOf is the company setting a place reads, and the further value of its
-// answer the place names, if any.
-func settingOf(d *module.Definition, place string) (*module.Setting, string) {
-	half, rest, _ := strings.Cut(place, ".")
-	name, further, _ := strings.Cut(rest, ".")
-	if half != "company" {
-		return nil, ""
-	}
-	for i := range d.Company.Settings {
-		if d.Company.Settings[i].Name == name {
-			return &d.Company.Settings[i], further
+// errNothing is a place an answer leaves empty, so no request goes there.
+var errNothing = errors.New("nothing stands here")
+
+// stands is what stands at a place of a host once given is answered: what
+// somebody types stands there by its label.
+func stands(d *module.Definition, place string, given map[string]string) (string, error) {
+	v, ok, err := d.Value(place, func(name string) (any, bool, error) {
+		if o, ok := given[name]; ok {
+			return o, true, nil
 		}
+		if setting, _ := d.Find(name); setting != nil {
+			return "<" + setting.Label + ">", true, nil
+		}
+		return "<" + name + ">", true, nil
+	})
+	if err != nil {
+		return "", err
 	}
-	return nil, ""
+	if !ok {
+		return "", errNothing
+	}
+	return fmt.Sprint(v), nil
 }
