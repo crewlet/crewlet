@@ -29,16 +29,21 @@ type BoxKeeper struct {
 }
 
 const (
-	// boxKeeperWait is how long a holder waits for a living host that says nothing of the keep:
-	// twelve of the host's passes ([DefaultPollInterval]), each of which starts one it finds.
+	// boxKeeperWait is how long a holder waits, over looks that were answered, for a living host
+	// that says nothing of the keep: twelve of the host's passes ([DefaultPollInterval]), each of
+	// which starts one it finds, or says again that it is at it.
 	boxKeeperWait = 3 * time.Minute
 	// boxKeeperSays is how often a host at work says so again, and boxKeeperSilent the age at which
-	// what it said counts for nothing: three renewals missed, and the time a slow pass takes.
+	// it is counted as one that says nothing: three renewals missed, and the time a slow pass takes.
 	boxKeeperSays   = 5 * time.Minute
 	boxKeeperSilent = 20 * time.Minute
 	// boxHostLook is how often a holder looks: a few small reads, and at most this much added to
 	// what the conversation's next message waits.
 	boxHostLook = 10 * time.Second
+	// boxHostGap is how far apart two answered looks may lie and still be of one count: six looks.
+	// In a longer gap nobody heard whether the host said anything, and a store that kept its word
+	// from the holder most likely took none from the host either.
+	boxHostGap = 6 * boxHostLook
 )
 
 // errHostKeeps is a settled ending whose box its host still has to decide on.
@@ -54,10 +59,10 @@ type BoxHost struct {
 }
 
 // hostWait is a holder's wait for a box's host: whether it was said, and the count of a living process
-// that names no keeper, from the first answered look that found it without one.
+// that says nothing of the keep, from the first answered look that found it so to the last (heard).
 type hostWait struct {
 	handle, process string
-	since           time.Time
+	since, heard    time.Time
 	said            bool
 }
 
@@ -80,7 +85,7 @@ func (c *Coordinator) waitsForHost(run PendingRun) bool {
 }
 
 // awaitHost is one look at what run's host makes of its box: nil lets the box go, [errHostKeeps]
-// waits. run is the row as just read. NO ANSWER DECIDES NOTHING, and starts the count over.
+// waits. run is the row as just read. NO ANSWER DECIDES NOTHING, nor counts ([Coordinator.hostWaited]).
 func (c *Coordinator) awaitHost(ctx context.Context, run PendingRun) error {
 	// THE SESSION FIRST, as a keep's: nothing in the box acts as the seat meanwhile.
 	if c.ended != nil {
@@ -90,12 +95,10 @@ func (c *Coordinator) awaitHost(ctx context.Context, run PendingRun) error {
 	defer done()
 	now, err := c.pending.RunsNow(readCtx)
 	if err != nil {
-		c.forgetHostCount(run.TurnID)
 		return c.hostStill(ctx, run, fmt.Errorf("the runs bucket's clock: %w", err))
 	}
 	host, err := c.boxHost(readCtx, run.LaunchNode)
 	if err != nil {
-		c.forgetHostCount(run.TurnID)
 		return c.hostStill(ctx, run, fmt.Errorf("where node %s is: %w", run.LaunchNode, err))
 	}
 	var why string
@@ -104,24 +107,29 @@ func (c *Coordinator) awaitHost(ctx context.Context, run PendingRun) error {
 	case run.BoxSince.StoodFor(now, KeptBoxMaxAge):
 		why = "the box is past the age a box is continued in"
 	case host.Boot == "" && host.Returns:
-		c.forgetHostCount(run.TurnID)
 		return c.hostStill(ctx, run, fmt.Errorf("node %s is starting again", run.LaunchNode))
 	case host.Boot == "":
 		why = "its node, which alone keeps it, is gone"
 	case keeper != nil && keeper.Boot == host.Boot && !keeper.At.StoodFor(now, boxKeeperSilent):
-		c.forgetHostCount(run.TurnID)
 		return c.hostStill(ctx, run, fmt.Errorf("node %s is at it", run.LaunchNode))
-	case keeper != nil && keeper.Boot == host.Boot:
-		why = fmt.Sprintf("its node has said nothing of the keep for %s", boxKeeperSilent)
 	default:
+		// A SILENT KEEPER ONLY STARTS THE COUNT: its word is as old after a silence of the store,
+		// in which it could renew none.
+		began := keeper != nil && keeper.Boot == host.Boot
 		waited, first := c.hostWaited(run, host.Boot)
 		if first {
 			c.tellHost(ctx, run) // AT ONCE, not at its next pass
 		}
-		if waited < boxKeeperWait {
+		switch {
+		case waited < boxKeeperWait && began:
+			return c.hostStill(ctx, run, fmt.Errorf("node %s has said nothing of it for %s", run.LaunchNode, boxKeeperSilent))
+		case waited < boxKeeperWait:
 			return c.hostStill(ctx, run, fmt.Errorf("node %s has yet to begin", run.LaunchNode))
+		case began:
+			why = fmt.Sprintf("its node runs and has said nothing of the keep for more than %s", boxKeeperSilent)
+		default:
+			why = fmt.Sprintf("its node runs and did not begin to keep it within %s", boxKeeperWait)
 		}
-		why = fmt.Sprintf("its node runs and did not begin to keep it within %s", boxKeeperWait)
 	}
 	c.forgetHostWait(run.TurnID)
 	log.WarnContext(ctx, "sandbox_box_not_kept", "turn_id", run.TurnID, "sandbox_id", run.SandboxID,
@@ -130,18 +138,22 @@ func (c *Coordinator) awaitHost(ctx context.Context, run PendingRun) error {
 	return nil
 }
 
-// hostWaited is how long run's holder has found the given process of its host naming no keeper, and
-// whether this look is the first that did.
+// hostWaited is how long run's holder has found the given process of its host saying nothing of the
+// keep, and whether this look is the first that did. ONLY ANSWERED LOOKS COUNT, each at most
+// [boxHostGap] after the one before, whichever read of a look failed in between, and wherever; so
+// nothing has to start the count over, a host that said something in between included.
 func (c *Coordinator) hostWaited(run PendingRun, process string) (waited time.Duration, first bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	w := c.hostWaits[run.TurnID]
-	if w.process != process {
-		w.handle, w.process, w.since = run.AgentHandle, process, c.now()
-		c.hostWaits[run.TurnID] = w
-		return 0, true
+	now := c.now()
+	first = w.process != process || now.Sub(w.heard) > boxHostGap
+	if first {
+		w.handle, w.process, w.since = run.AgentHandle, process, now
 	}
-	return c.now().Sub(w.since), false
+	w.heard = now
+	c.hostWaits[run.TurnID] = w
+	return now.Sub(w.since), first
 }
 
 // hostStill is a look that waits on, for why. A WAIT IS SAID ONCE, with its node and its way out: one for
@@ -160,16 +172,6 @@ func (c *Coordinator) hostStill(ctx context.Context, run PendingRun, why error) 
 				"back ends the wait and lets the box go, with what the turn left uncommitted")
 	}
 	return fmt.Errorf("%w: %w", errHostKeeps, why)
-}
-
-// forgetHostCount starts the count of a wait over, and leaves the wait said.
-func (c *Coordinator) forgetHostCount(turnID string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if w, on := c.hostWaits[turnID]; on {
-		w.process, w.since = "", time.Time{}
-		c.hostWaits[turnID] = w
-	}
 }
 
 func (c *Coordinator) forgetHostWait(turnID string) {

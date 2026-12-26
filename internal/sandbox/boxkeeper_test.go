@@ -9,6 +9,8 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/crewlet/crewlet/internal/coord"
 )
 
 // movedSeat is a settled run whose box is on node-a and whose seat node-b holds by now: host is the
@@ -20,6 +22,8 @@ type movedSeat struct {
 	provider     *keepingProvider
 	records      *keptStore
 	run          PendingRun
+	// store is the holder's, for a case that silences it.
+	store *mutedStore
 	// at is where the holder finds the host, atErr why it can't say.
 	at    BoxHost
 	atErr error
@@ -49,6 +53,8 @@ func movedSeatAfter(t *testing.T, meanwhile func(*coordRig)) *movedSeat {
 	s.host.incarnation, s.host.lease = hostBoot, notLeased
 
 	opts, lease := rig.opts, Fence{Owner: "node-b:1", Epoch: rigLease.Epoch + 1}
+	s.store = &mutedStore{PendingStore: opts.Pending}
+	opts.Pending = s.store
 	opts.Lease = leased(lease)
 	opts.BoxHost = func(context.Context, string) (BoxHost, error) { return s.at, s.atErr }
 	holder, err := NewCoordinator(opts)
@@ -73,6 +79,55 @@ func movedSeatAfter(t *testing.T, meanwhile func(*coordRig)) *movedSeat {
 func (s *movedSeat) look(d time.Duration) {
 	s.now = s.now.Add(d)
 	s.fireRetries()
+}
+
+// looks is every look the holder makes in d, the last at its end.
+func (s *movedSeat) looks(d time.Duration) {
+	for ; d > boxHostLook; d -= boxHostLook {
+		s.look(boxHostLook)
+	}
+	s.look(d)
+}
+
+// mutedStore is the holder's runs store, which while muted answers the first answers calls of a look
+// alone: of the read of the row, the decision made again, the row's read after it and the clock's.
+type mutedStore struct {
+	PendingStore
+	muted   bool
+	answers int
+	asked   int
+}
+
+func (s *mutedStore) silent() bool {
+	if !s.muted {
+		return false
+	}
+	if s.asked++; s.asked <= s.answers {
+		return false
+	}
+	s.asked = 0
+	return true
+}
+
+func (s *mutedStore) Get(ctx context.Context, turnID string) (PendingRun, bool, error) {
+	if s.silent() {
+		return PendingRun{}, false, errStoreUnanswered
+	}
+	return s.PendingStore.Get(ctx, turnID)
+}
+
+func (s *mutedStore) DecideEnding(ctx context.Context, turnID string, d Decision) (PendingRun, bool, error) {
+	if s.silent() {
+		return PendingRun{}, false, errStoreUnanswered
+	}
+	return s.PendingStore.DecideEnding(ctx, turnID, d)
+}
+
+func (s *mutedStore) RunsNow(ctx context.Context) (coord.StoreNow[coord.InRuns], error) {
+	if s.silent() {
+		return coord.StoreNow[coord.InRuns]{}, errStoreUnanswered
+	}
+	return s.PendingStore.RunsNow(ctx)
 }
 
 // pass is one pass of the host's waiter over the runs, its keeps run to their end.
@@ -135,10 +190,14 @@ func TestABoxIsKeptByItsHostWhenItsSeatHasMoved(t *testing.T) {
 // A HOLDER WAITS FOR AS LONG AS SOMEBODY MAY KEEP THE BOX, AND NO LONGER. Each case is a series of
 // its looks.
 //
-// Mutations: count from the holder's first look, or go on counting over another process or a
-// silent store, and a host that just came back loses the box; take a node that starts again, or one
-// that can't be read, for gone, and the same; take a keeper's word for ever, and a stuck one holds
-// the conversation until the box's age.
+// ONLY TIME IN WHICH IT WAS ANSWERED COUNTS, whichever of its reads failed: a store silent for the
+// holder took no word from the host either.
+//
+// Mutations: count from the holder's first look, or go on counting over another process, a silent
+// store or a holder that stood still, and a host that lives loses the box; let the box go at a
+// keeper's old word alone, and the same; take a node that starts again, or one that can't be read,
+// for gone, and the same; take a keeper's word for ever, and a stuck one holds the conversation until
+// the box's age.
 func TestAHolderWaitsForABoxsHostAsLongAsItMayKeepIt(t *testing.T) {
 	t.Parallel()
 	const moment = time.Second
@@ -156,11 +215,19 @@ func TestAHolderWaitsForABoxsHostAsLongAsItMayKeepIt(t *testing.T) {
 			}
 		}
 	}
+	mute := func(answers int) func(*movedSeat) {
+		return func(s *movedSeat) { s.store.muted, s.store.answers, s.store.asked = true, answers, 0 }
+	}
+	answered := func(s *movedSeat) { s.store.muted = false }
 	type step struct {
 		after time.Duration
 		do    func(*movedSeat)
+		// once is one look at the end of after, by a holder that made none before.
+		once  bool
 		waits bool
 	}
+	// counted is a count from here to its end.
+	counted := []step{{after: boxKeeperWait - moment, waits: true}, {after: moment}}
 	for name, steps := range map[string][]step{
 		"a host that never begins": {
 			{do: runs(hostBoot), waits: true}, {after: boxKeeperWait - moment, waits: true}, {after: moment}},
@@ -170,23 +237,44 @@ func TestAHolderWaitsForABoxsHostAsLongAsItMayKeepIt(t *testing.T) {
 			{do: starting, waits: true}, {after: 10 * boxKeeperWait, waits: true},
 			{after: moment, do: runs("node-a:2"), waits: true}, {after: boxKeeperWait - moment, waits: true},
 			{after: moment}},
-		"another process of the host": {
-			{do: runs(hostBoot), waits: true}, {after: boxKeeperWait - moment, do: runs("node-a:2"), waits: true},
-			{after: boxKeeperWait - moment, waits: true}, {after: moment}},
+		"another process of the host": append([]step{
+			{do: runs(hostBoot), waits: true}, {after: boxKeeperWait - moment, waits: true},
+			{after: moment, do: runs("node-a:2"), waits: true}}, counted...),
 		"a host that can't be read": {
 			{do: unread, waits: true}, {after: 10 * boxKeeperWait, waits: true}, {after: moment, do: gone}},
-		"a silence in between": {
-			{do: runs(hostBoot), waits: true}, {after: boxKeeperWait - moment, do: unread, waits: true},
-			{after: moment, do: runs(hostBoot), waits: true}, {after: boxKeeperWait - moment, waits: true},
-			{after: moment}},
-		"a keeper at work": {
-			{do: says(hostBoot), waits: true}, {after: boxKeeperSilent - moment, waits: true}, {after: moment}},
-		"a keeper that says so again": {
+		"a silence in between": append([]step{
+			{do: runs(hostBoot), waits: true}, {after: 2 * time.Minute, waits: true},
+			{after: 65 * time.Second, do: unread, waits: true}, {after: moment, do: runs(hostBoot), waits: true}}, counted...),
+		"a silence too short to matter": {
+			{do: runs(hostBoot), waits: true}, {after: 2 * time.Minute, waits: true},
+			{after: 50 * time.Second, do: unread, waits: true}, {after: 10 * time.Second, do: runs(hostBoot)}},
+		"a store silent for all that time": append([]step{
+			{do: runs(hostBoot), waits: true}, {after: boxKeeperWait, do: mute(0), waits: true},
+			{after: moment, do: answered, waits: true}}, counted...),
+		"a store silent from a look's decision on": append([]step{
+			{do: runs(hostBoot), waits: true}, {after: boxKeeperWait, do: mute(1), waits: true},
+			{after: moment, do: answered, waits: true}}, counted...),
+		"a store silent from a look's second read on": append([]step{
+			{do: runs(hostBoot), waits: true}, {after: boxKeeperWait, do: mute(2), waits: true},
+			{after: moment, do: answered, waits: true}}, counted...),
+		"a store silent at its clock": append([]step{
+			{do: runs(hostBoot), waits: true}, {after: boxKeeperWait, do: mute(3), waits: true},
+			{after: moment, do: answered, waits: true}}, counted...),
+		"a holder that stood still": append([]step{
+			{do: runs(hostBoot), waits: true}, {after: boxKeeperWait, once: true, waits: true}}, counted...),
+		"a keeper at work": append([]step{
+			{do: says(hostBoot), waits: true}, {after: boxKeeperSilent - moment, waits: true},
+			{after: moment, waits: true}}, counted...),
+		"a keeper that says so again": append([]step{
 			{do: says(hostBoot), waits: true}, {after: boxKeeperSilent - moment, waits: true}, {do: says(hostBoot), waits: true},
-			{after: boxKeeperSilent - moment, waits: true}, {after: moment}},
+			{after: boxKeeperSilent - moment, waits: true}, {after: moment, waits: true}}, counted...),
+		"a keeper that could say nothing to a silent store": append([]step{
+			{do: says(hostBoot), waits: true}, {after: boxKeeperSilent, do: mute(0), waits: true},
+			{after: moment, do: answered, waits: true}, {after: boxKeeperWait - moment, waits: true},
+			{do: says(hostBoot), waits: true}, {after: boxKeeperSilent, waits: true}}, counted...),
 		"a keeper whose process ended": {
 			{do: says("node-a:0"), waits: true}, {after: boxKeeperWait - moment, waits: true}, {after: moment}},
-		"a box past its age": {{do: starting, waits: true}, {after: KeptBoxMaxAge}},
+		"a box past its age": {{do: starting, waits: true}, {after: KeptBoxMaxAge, once: true}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -196,7 +284,11 @@ func TestAHolderWaitsForABoxsHostAsLongAsItMayKeepIt(t *testing.T) {
 					if step.do != nil {
 						step.do(s)
 					}
-					s.look(step.after)
+					if step.once {
+						s.look(step.after)
+					} else {
+						s.looks(step.after)
+					}
 					if got := s.waits(); got != step.waits {
 						t.Fatalf("at look %d the holder waits %v, want %v", i+1, got, step.waits)
 					}
