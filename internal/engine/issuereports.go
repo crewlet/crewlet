@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/runner"
 	"github.com/crewlet/crewlet/internal/config"
@@ -11,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/origin"
 	"github.com/crewlet/crewlet/internal/panics"
 	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/seat"
 	"github.com/crewlet/crewlet/internal/version"
 )
 
@@ -87,6 +89,26 @@ func (e *Engine) applyIssueReports(ctx context.Context, c *Company) {
 	}
 	for _, signal := range left {
 		e.issueReports.Observe(ctx, signal)
+	}
+}
+
+// watchSeats arms the watchdog over the host of this node's seats, and what it leaves
+// for the next start where the host hangs.
+func (e *Engine) watchSeats(host interface {
+	seat.Pulse
+	TTL() time.Duration
+}) {
+	e.watchdog = seat.NewWatchdog(host.TTL())
+	e.watchdog.Watch("seat-host", host)
+	e.watchdog.OnWedge(e.leaveWedged(issuereport.WedgedSeats))
+}
+
+// leaveWedged keeps that this node ends itself because duty hangs, for its next start.
+func (e *Engine) leaveWedged(duty issuereport.WedgedDuty) func(seat.Stall) {
+	return func(s seat.Stall) {
+		if err := e.nextStart.Wedged(duty, s.Stacks); err != nil {
+			log.Warn("issue_reports_wedge_unkept", "error", err.Error())
+		}
 	}
 }
 

@@ -2156,6 +2156,12 @@ var wiredSignals = []wiredSignal{
 		read, _ := parseCrash("[signal SIGSEGV: segmentation violation]\n\ngoroutine 9 [running]:\n")
 		r.report.Observe(context.Background(), crashSignal(read))
 	}},
+	{"a heartbeat that hung", ClassProcessWedged, func(r *rig) {
+		r.report.Observe(context.Background(), wedgeSignal(wedgeOf(WedgedSeats, []byte(hungHeartbeat))))
+	}},
+	{"a stop that hung where nothing was found", ClassProcessWedged, func(r *rig) {
+		r.report.Observe(context.Background(), wedgeSignal(wedgeOf(WedgedStop, nil)))
+	}},
 	{"a failed migration at its file", ClassMigrationFailed, func(r *rig) {
 		r.report.Observe(context.Background(), migrationSignal(t0Migration))
 	}},
@@ -2514,7 +2520,7 @@ func TestTheExportCarriesWhatTheRelayEnforces(t *testing.T) {
 		}
 	}
 	if want := []string{string(ClassFailureLoop), string(ClassEnginePanicked), string(ClassProcessCrashed),
-		string(ClassMigrationFailed)}; !slices.Equal(varying, want) {
+		string(ClassProcessWedged), string(ClassMigrationFailed)}; !slices.Equal(varying, want) {
 		t.Errorf("classes whose site varies = %v, want %v", varying, want)
 	}
 	version := regexp.MustCompile(export.Patterns["engine.version"])
@@ -2544,6 +2550,7 @@ var liveSites = map[Site]string{
 	"internal/engine.(*Dispatcher).Dispatch":         "internal/engine.(*Dispatcher).Dispatch",
 	"internal/panics.Recovered":                      "internal/panics.Recovered",
 	"internal/issuereport.readCrash":                 "internal/issuereport.readCrash",
+	"internal/seat.(*Watchdog).check":                "internal/seat.(*Watchdog).check",
 	"internal/store.(*DB).migrate":                   "internal/store.(*DB).migrate",
 	"internal/sandbox.(*Coordinator).settleFailed":   "internal/sandbox.(*Coordinator).settleFailed",
 }

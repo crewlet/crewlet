@@ -2574,8 +2574,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	// ordering that watches anything. At the host's own TTL, the lease its seats
 	// are held under ([seat.Watchdog] argues the two are one number): asked of
 	// the host, which resolved it, not e.leaseTTL.
-	e.watchdog = seat.NewWatchdog(n.Host().TTL())
-	e.watchdog.Watch("seat-host", n.Host())
+	e.watchSeats(n.Host())
 	// And the broker, whose death ends the process through the same exit as soon
 	// as there is a watchdog to end it ([Engine.watchBroker]).
 	e.watchBroker(ctx, backends.death)

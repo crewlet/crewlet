@@ -29,6 +29,11 @@
 // first revision reads it and deletes it. A crash anybody outside could steer is
 // held in the company's record, never sent, and its place stays held from then on.
 //
+// SO IS A NODE THAT ENDED ITSELF BECAUSE IT HUNG ([NextStart.Wedged]), which leaves
+// the duty and where it stood, and is judged as a crash is. A host that starves or
+// pauses the whole process leaves none, and a disk that hangs mostly takes the mark
+// with it, since it cannot be written there.
+//
 // A class's shape is immutable once a reporting tag ships it
 // (`schema/issue-report-history/`), and a site is a stable token a test maps to a
 // live function, so an older release's reports keep validating at the relay.

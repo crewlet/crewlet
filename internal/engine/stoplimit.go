@@ -5,6 +5,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/issuereport"
 	"github.com/crewlet/crewlet/internal/seat"
 	"github.com/crewlet/crewlet/internal/store"
 )
@@ -31,7 +32,8 @@ func (e *Engine) Closing(ctx context.Context) {
 	if e.backends != nil {
 		db = e.backends.Store
 	}
-	e.stopGuard.begin(ctx, stopLimit(e.LeaseTTL()), func() bool { return e.awaitsCopy.Load() || db.Copying() })
+	e.stopGuard.begin(ctx, stopLimit(e.LeaseTTL()), func() bool { return e.awaitsCopy.Load() || db.Copying() },
+		e.leaveWedged(issuereport.WedgedStop))
 }
 
 // stopGuard watches one stop, from [Engine.Closing] until it is over.
@@ -42,8 +44,9 @@ type stopGuard struct {
 }
 
 // begin has the process end unless [stopGuard.end] comes within limit, counted from the last
-// moment held was true: while a database is copied, which nothing can cut. Once.
-func (g *stopGuard) begin(ctx context.Context, limit time.Duration, held func() bool) {
+// moment held was true: while a database is copied, which nothing can cut. wedged is told as
+// it ends ([seat.Watchdog.OnWedge]). Once.
+func (g *stopGuard) begin(ctx context.Context, limit time.Duration, held func() bool, wedged func(seat.Stall)) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.over || g.watchdog != nil {
@@ -51,6 +54,7 @@ func (g *stopGuard) begin(ctx context.Context, limit time.Duration, held func() 
 	}
 	g.watchdog = seat.NewStopWatchdog(limit)
 	g.watchdog.Watch("the node's stop", &stopPulse{held: held, last: time.Now()})
+	g.watchdog.OnWedge(wedged)
 	g.watchdog.Start(context.WithoutCancel(ctx))
 }
 

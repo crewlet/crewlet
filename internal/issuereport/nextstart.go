@@ -15,7 +15,8 @@ import (
 )
 
 // NextStartDir is where a node keeps, beside its own database, what one process
-// leaves for the next: the output of a crash, and a migration that failed.
+// leaves for the next: the output of a crash, a migration that failed, and what hung
+// in a node that ended itself for it.
 const NextStartDir = "issue-reports"
 
 const (
@@ -25,11 +26,13 @@ const (
 	leftCrashFile = "crash.left"
 	// migrationFile is a failed migration, kept for the next successful start.
 	migrationFile = "migration"
+	// wedgeFile is why a node ended itself ([NextStart.Wedged]).
+	wedgeFile = "wedge"
 )
 
 // NextStart is what a node keeps on its own disk between one process and the
-// next, for the defects a process cannot report itself: its crash, and a
-// migration that stopped it starting.
+// next, for the defects a process cannot report itself: its crash, a migration
+// that stopped it starting, and a duty that hung until it ended itself.
 //
 // KEPT WHATEVER THE SETTING, as every other defect is counted: the setting says who
 // is told, and the company always is. The runtime writes the same crash to the
@@ -84,7 +87,11 @@ func (n *NextStart) Left() ([]Signal, error) {
 	if failed != nil {
 		out = append(out, *failed)
 	}
-	return out, errors.Join(err, markErr)
+	wedged, wedgeErr := n.leftWedge()
+	if wedged != nil {
+		out = append(out, *wedged)
+	}
+	return out, errors.Join(err, markErr, wedgeErr)
 }
 
 func (n *NextStart) leftCrash() (*Signal, error) {
@@ -122,33 +129,47 @@ func (n *NextStart) MigrationFailed(err error) error {
 		!slices.Contains(store.MigrationFailures(), failed.Failure) {
 		return nil
 	}
-	body, err := json.Marshal(migrationMark{Estate: failed.Estate, Version: failed.Version, From: failed.From,
+	return n.keep(migrationFile, migrationMark{Estate: failed.Estate, Version: failed.Version, From: failed.From,
 		Failure: failed.Failure})
+}
+
+// keep writes a mark for the next start, WHOLE OR NOT AT ALL, so a process that
+// dies writing it leaves no half.
+func (n *NextStart) keep(name string, mark any) error {
+	body, err := json.Marshal(mark)
 	if err != nil {
-		return fmt.Errorf("issuereport: keep the failed migration: %w", err)
+		return fmt.Errorf("issuereport: keep the %s: %w", name, err)
 	}
-	// WRITTEN WHOLE OR NOT AT ALL, so a process that dies writing it leaves no half.
-	temp := n.path(migrationFile + ".new")
+	temp := n.path(name + ".new")
 	if err := os.WriteFile(temp, body, 0o600); err != nil {
-		return fmt.Errorf("issuereport: keep the failed migration: %w", err)
+		return fmt.Errorf("issuereport: keep the %s: %w", name, err)
 	}
-	if err := os.Rename(temp, n.path(migrationFile)); err != nil {
-		return fmt.Errorf("issuereport: keep the failed migration: %w", err)
+	if err := os.Rename(temp, n.path(name)); err != nil {
+		return fmt.Errorf("issuereport: keep the %s: %w", name, err)
 	}
 	return nil
+}
+
+// taken reads a mark a process left and deletes it, nil where there is none.
+func (n *NextStart) taken(name string) ([]byte, error) {
+	raw, err := os.ReadFile(n.path(name))
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil, nil
+	case err != nil:
+		return nil, fmt.Errorf("issuereport: read the kept %s: %w", name, err)
+	}
+	if err := removeIfThere(n.path(name)); err != nil {
+		return nil, err
+	}
+	return raw, nil
 }
 
 // leftMigration is the failed migration a process left, held to its shape:
 // the file is this node's, and still nothing in it reaches a report unchecked.
 func (n *NextStart) leftMigration() (*Signal, error) {
-	raw, err := os.ReadFile(n.path(migrationFile))
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		return nil, nil
-	case err != nil:
-		return nil, fmt.Errorf("issuereport: read the failed migration: %w", err)
-	}
-	if err := removeIfThere(n.path(migrationFile)); err != nil {
+	raw, err := n.taken(migrationFile)
+	if err != nil || raw == nil {
 		return nil, err
 	}
 	mark, ok := markOf(raw)
@@ -210,19 +231,7 @@ func removeIfThere(path string) error {
 // that reads outside input or runs a tool call on a model's arguments is held,
 // never sent: whoever can raise it can stop every node.
 func crashSignal(c crash) Signal {
-	var at Location
-	if len(c.frames) > 0 {
-		at = LocationOf(c.frames[0].Function, c.frames[0].File)
-	}
-	frames := make([]Frame, 0, maxFrames)
-	for _, f := range c.frames {
-		if len(frames) == maxFrames {
-			break
-		}
-		if frame, ok := FrameOf(f.Function, f.File, f.Line); ok {
-			frames = append(frames, frame)
-		}
-	}
+	at, frames := placeOfStack(c.frames)
 	facts := map[FactKey]FactValue{FactFatalKind: enumFact(string(c.kind))}
 	if c.kind == FatalPanic {
 		facts[FactPanicKind] = enumFact(string(c.panicKind))
@@ -231,18 +240,41 @@ func crashSignal(c crash) Signal {
 		Frames: frames, Facts: facts, Held: exposedCrash(c.frames)}
 }
 
+// placeOfStack is a stack's place, its top module frame, and the few frames a report
+// carries from there: neither where that frame is of no shape a report may hold.
+func placeOfStack(stack []panics.Frame) (Location, []Frame) {
+	if len(stack) == 0 {
+		return Location{}, nil
+	}
+	at := LocationOf(stack[0].Function, stack[0].File)
+	if at.Site == "" {
+		return at, nil
+	}
+	frames := make([]Frame, 0, maxFrames)
+	for _, f := range stack {
+		if len(frames) == maxFrames {
+			break
+		}
+		if frame, ok := FrameOf(f.Function, f.File, f.Line); ok {
+			frames = append(frames, frame)
+		}
+	}
+	return at, frames
+}
+
 // exposedCrash says a crash is held: any of the crashing goroutine's module
 // frames, not only the few a report carries, is in code an outside party or a
 // model's arguments can reach.
 func exposedCrash(frames []panics.Frame) bool {
 	for _, f := range frames {
-		site := SiteOf(f.Function)
-		if site == "" {
-			continue
-		}
-		if pkg := site.Package(); BeforeAuthentication(pkg) || ExecutesToolCalls(pkg) {
+		if site := SiteOf(f.Function); site != "" && exposedSite(site) {
 			return true
 		}
 	}
 	return false
+}
+
+func exposedSite(site Site) bool {
+	pkg := site.Package()
+	return BeforeAuthentication(pkg) || ExecutesToolCalls(pkg)
 }
