@@ -73,7 +73,7 @@ func runClaudeSignIn(_ context.Context, f flags, stdin io.Reader, _, stderr io.W
 // settings at file. WHAT THE FILE NAMES ALREADY STAYS: the script wrote the entry's
 // own address there.
 func holdSignIn(config, file string, getenv func(string) string) error {
-	c, _, dir, err := startedIn(config)
+	c, dir, err := startedIn(config)
 	if err != nil || dir == "" {
 		return err
 	}
@@ -261,19 +261,20 @@ func switchedOn(value string) bool {
 	return !slices.Contains([]string{"", "0", "false", "no", "off"}, strings.ToLower(value))
 }
 
-// startedIn is the launch config at config, the directory its checkouts sit in, and
-// the checkout the run starts in, by its path, "" for the workspace.
-func startedIn(config string) (c launchConfig, work, dir string, err error) {
-	if c, work, err = readStart(config); err != nil {
-		return c, "", "", err
+// startedIn is the launch config at config, and the checkout the run starts in, by its
+// path, "" for the workspace.
+func startedIn(config string) (c launchConfig, dir string, err error) {
+	c, work, err := readStart(config)
+	if err != nil {
+		return c, "", err
 	}
 	raw, err := readBounded(filepath.Join(c.State, startFile), maxConfig)
 	if err != nil || len(raw) == 0 {
-		return c, work, "", err
+		return c, "", err
 	}
 	name, err := filepath.Rel(work, string(raw))
 	if err != nil || !filepath.IsLocal(name) || name == "." || strings.ContainsRune(name, filepath.Separator) {
-		return c, "", "", errors.New("the run started in " + string(raw) + ", which is no checkout of " + work)
+		return c, "", errors.New("the run started in " + string(raw) + ", which is no checkout of " + work)
 	}
-	return c, work, string(raw), nil
+	return c, string(raw), nil
 }

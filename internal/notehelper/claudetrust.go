@@ -112,11 +112,11 @@ func distrustStart(record string, stderr io.Writer) error {
 		return os.Remove(record)
 	}
 	err = editState(added.File, func(raw []byte) ([]byte, error) {
-		next, changed, err := claudeTrusted(raw, added.Folder, false)
+		next, changed, unread := claudeTrusted(raw, added.Folder, false)
 		if !changed {
-			return nil, err
+			return nil, unread
 		}
-		return next, err
+		return next, unread
 	})
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err

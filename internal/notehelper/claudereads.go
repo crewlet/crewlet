@@ -161,13 +161,13 @@ func readTexts(root, real string, slots []instructionSlot, handed bool, said *sk
 	var found []readFile
 	seen := map[string]bool{}
 	add := func(path string, info os.FileInfo) {
-		file, real, why := inCheckout(path, root, info)
+		file, whole, why := inCheckout(path, root, info)
 		if why != "" {
 			said.say("the instructions %s are left out: %s", path, why)
 			return
 		}
 		defer func() { _ = file.Close() }()
-		texts, why := followedTexts(file, real, root, seen)
+		texts, why := followedTexts(file, whole, root, seen)
 		if why != "" {
 			said.say("the instructions %s are left out: %s", path, why)
 		}

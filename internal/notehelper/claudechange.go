@@ -61,7 +61,7 @@ func runClaudeConfigChange(_ context.Context, f flags, stdin io.Reader, stdout, 
 // answer is of the whole checkout, whatever file the change is in: a file of the
 // home's may only be taken up beside a checkout that may be.
 func changedConfig(config string, getenv func(string) string, stderr io.Writer) (why string, err error) {
-	c, _, dir, err := startedIn(config)
+	c, dir, err := startedIn(config)
 	if err != nil {
 		return "", err
 	}
