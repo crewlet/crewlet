@@ -14,12 +14,7 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'cases'
-          - 'suite ./internal/statelog/ ./internal/engine/'
-          - 'histp 10000048 10000155 9002403'
-          - 'seeds 10000000-10000500'
-          - 'seeds 9002000-9002500'
-          - 'brkset zh-asks-for-half r-reopens-uncounted'
+          - 'histp 8000077 8000465'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -28,7 +23,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 7f264cb1661cc443cf3ba92dafbf681c92466cd6
+          ref: a55dd6247c591cf0cb0fbe2ef2cc45a06ae5a102
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
