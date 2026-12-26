@@ -121,8 +121,8 @@ const (
 	// months.
 	//
 	// NO BARRIER TERM, by declaration: no identity read is `linearizable`, so the
-	// domain declares a read rate of zero (statelog.ReadModel); a reader that starts
-	// at that level makes `census_drift` name this field.
+	// domain declares a read rate of zero (statelog.ReadModel). A lagging node's
+	// checks for the log's end (statelog.EndChecksPerDay) are 400 KiB a day.
 	DefaultIamLogMaxBytes int64 = 512 << 20
 
 	// IamLogMaxBytesFloor is 64 MiB, not the gibibyte [engine.MinDomainCeiling]

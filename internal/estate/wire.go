@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -312,6 +313,12 @@ type request struct {
 	// operation's own domain. See the package doc.
 	Floors []statelog.Position `json:"floors,omitempty"`
 
+	// Seen is the identity rows the asking node's last answer about who may act
+	// came from ([Session.Seen]), for an operation that answers that
+	// ([op.decidesWhoMayAct]): the serving node's are no older, or it answers
+	// nothing.
+	Seen iamdomain.Through `json:"seen,omitzero"`
+
 	// Deadline is the asker's instant, which binds and admits the request
 	// (internal/signedask) and nothing else — REQUIRED, because it is also
 	// how long a serving node remembers [request.ID]: a request that arrives
@@ -481,6 +488,15 @@ type reply struct {
 	// reason: a full answer budget, or an applier that stopped meanwhile.
 	Waited []statelog.Position `json:"waited,omitempty"`
 
+	// Through is how far the identity rows an answer about who may act came from
+	// went, read before them, so it may say too little and never too much.
+	Through iamdomain.Through `json:"through,omitzero"`
+
+	// End is where the identity log ends, on a reply to a request whose
+	// [request.Seen] lies past it, whatever else the reply says: the asker lowers
+	// what it saw to it ([Session.Lower]).
+	End iamdomain.Through `json:"end,omitzero"`
+
 	// Written is every work item the operation's writes COMMITTED to on this
 	// node, for a request whose actor asked ([Actor.Records]): what a writer
 	// in the asking process would have reported into the turn's
@@ -536,6 +552,10 @@ type opSpec struct {
 	// ungated operations run on a node that is a worse one to ask ([worse]):
 	// they ask the copy's own gate themselves ([opPing]).
 	ungated bool
+
+	// decides is a read of who may act ([op.decidesWhoMayAct]), whose answer is
+	// from rows no older than the last such answer's.
+	decides bool
 
 	// git is an operation asked of the GITLET nodes ([op.keyedOnGit]): its
 	// domain is [GitCopy], so it reads no domain's copy, carries no floor
@@ -654,6 +674,18 @@ func (o op[A, R]) attemptBy(of func(A, Timing) time.Duration) op[A, R] {
 // waits [CallerAttempt] on one node, not a whole read's attempt.
 func (o op[A, R]) checksACaller() op[A, R] {
 	o.spec.attempt = func(_ any, t Timing) time.Duration { return min(t.ReadAttempt, CallerAttempt) }
+	return o
+}
+
+// decidesWhoMayAct declares an identity read a right is decided on. No such answer
+// is from before one the asking node already had ([Session.Seen]), whichever node
+// gives it: what one said was over, revoked or suspended stays so. The people pages
+// hold their own reader to what it was shown, and declare nothing here.
+func (o op[A, R]) decidesWhoMayAct() op[A, R] {
+	if o.spec.class != opRead || o.spec.domain != identityDomain {
+		panic(fmt.Sprintf("estate: %s is no read of the identity rows, which who may act is decided on", o.spec.name))
+	}
+	o.spec.decides = true
 	return o
 }
 

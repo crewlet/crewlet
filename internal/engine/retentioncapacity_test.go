@@ -753,7 +753,8 @@ roles:
 //
 // The collector pins every domain a declared table names, hourly and in a
 // daily audit, and ONE runs in the fleet: its count, never one per member; on
-// any other log, or a node running no object store, nothing.
+// any other log but the identity estate's, or a node running no object store,
+// nothing.
 func TestTheEnginesOwnReadsAreTheCollectorsPins(t *testing.T) {
 	t.Parallel()
 	if got := (&Engine{}).backgroundBarriers(worklet.Domain{}.Name()); got != 0 {
@@ -767,6 +768,14 @@ func TestTheEnginesOwnReadsAreTheCollectorsPins(t *testing.T) {
 		if got := e.backgroundBarriers(other.Name()); got != 0 {
 			t.Errorf("the collector puts %d a day on the %s log, which no declared "+
 				"table names", got, other.Name())
+		}
+	}
+	// THE IDENTITY LOG'S ARE A LAGGING NODE'S CHECKS for its end, whatever the node
+	// keeps: left out, a declared rate of zero alarms at the first.
+	for name, e := range map[string]*Engine{"with": e, "without": {}} {
+		if got := e.backgroundBarriers((iamdomain.Domain{}).Name()); got != statelog.EndChecksPerDay {
+			t.Errorf("a node %s an object store counts %d a day on the identity log, want %d",
+				name, got, statelog.EndChecksPerDay)
 		}
 	}
 	perDay := int(24*time.Hour/collect.CollectInterval) + int(24*time.Hour/collect.AuditInterval)

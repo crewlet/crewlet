@@ -252,14 +252,17 @@ func TestACallersFactsNeverComeFromRowsOlderThanTheAskers(t *testing.T) {
 		} {
 			f.nodes["data-a"].set(func(n *fakeNode) { n.directory = old })
 			f.nodes["data-b"].set(func(n *fakeNode) { n.directory = step.b })
+			// AN ASKER OF ITS OWN, answered nothing yet: one is never answered from
+			// rows older than its last answer's, and a step's are.
+			asker := f.router(t, "agent-2", nil)
 			for name, ask := range asks {
-				err := ask(f.client.Callers(at(log, 40)))
+				err := ask(asker.Callers(at(log, 40)))
 				var unserved *ErrUnserved
 				if step.served && err != nil || !step.served && !errors.As(err, &unserved) {
 					t.Errorf("%s, %s: %v, want served = %v", step.name, name, err, step.served)
 				}
 				// A NODE HOLDING NO ROWS OF ITS OWN asks for no position.
-				if err := ask(f.client.Callers(iamdomain.Through{})); err != nil {
+				if err := ask(asker.Callers(iamdomain.Through{})); err != nil {
 					t.Errorf("%s, %s asked with no rows of its own: %v", step.name, name, err)
 				}
 			}

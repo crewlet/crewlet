@@ -275,6 +275,15 @@ func (s server) answer(ctx context.Context, l lane, raw []byte) []byte {
 		out.Unserved, out.Detail, out.Waited = reason, detail, waited
 		return s.encodeReply(out)
 	}
+	if spec.decides {
+		rows := sinceSeen(ctx, s.self, b, req.Seen, spent)
+		out.End = rows.end
+		if rows.why != "" {
+			out.Unserved, out.Detail, out.Waited = unservedBehind, rows.why, rows.waited
+			return s.encodeReply(out)
+		}
+		out.Through = rows.through
+	}
 	// A PAGE OR A CAPPED LIST HOLDS ITS WEIGHT of the node's answer budget
 	// from before it reads until its reply is written; a node whose budget
 	// stays full answers behind, as one that cannot answer inside its budget.

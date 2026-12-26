@@ -727,6 +727,22 @@ func (e *Engine) WaitReached(ctx context.Context, at statelog.Position) error {
 	return running.runner.WaitReached(ctx, at)
 }
 
+// beyondEnd reports whether at lies past the end of the log it names, and where that
+// is ([statelog.Reader.Beyond]).
+func (e *Engine) beyondEnd(ctx context.Context, at statelog.Position, asked time.Time) (
+	statelog.Position, bool, error) {
+
+	s, err := e.stateLogOf()
+	if err != nil {
+		return statelog.Position{}, false, err
+	}
+	running := s.logOf(at.Stream)
+	if running == nil || running.reader == nil {
+		return statelog.Position{}, false, fmt.Errorf("engine: this node follows no log %s", at.Stream)
+	}
+	return running.reader.Beyond(ctx, at, asked)
+}
+
 // stateLogOf is the core runtime's state log, or [errNoCoreRuntime].
 func (e *Engine) stateLogOf() (*stateLog, error) {
 	c := e.core.Load()

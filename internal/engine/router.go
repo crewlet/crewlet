@@ -473,7 +473,7 @@ func (l *localEstate) refresh(ctx context.Context, c *core, done chan struct{}) 
 func (e *Engine) estateBackend(c *core, n *native) estate.Backend {
 	b := estate.Backend{
 		Usage: usage.Reader{Estate: e.usageEstate()}, Current: e.admits,
-		Reached: e.WaitReached,
+		Reached: e.WaitReached, Beyond: e.beyondEnd,
 		Admits: func(ctx context.Context) bool {
 			ok, refusal := c.log.Established(ctx, true)
 			if !ok && refusal != "" {

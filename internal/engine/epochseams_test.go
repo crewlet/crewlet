@@ -167,6 +167,7 @@ var classified = map[string]struct {
 	"estate.Backend.Advisor": {seamNone, "the advisor log's reader and writer, over the copy's rows " +
 		"and its log, which read no revision"},
 	"estate.Backend.Reached": {seamNone, "the applier's position"},
+	"estate.Backend.Beyond":  {seamNone, "the end of the log the applier follows"},
 	"estate.Backend.Answers": {seamNone, "the copy's distance from its log"},
 	"estate.Backend.Admits":  {seamNone, "the copy's establishment, for a seat's admission"},
 	"estate.Backend.Current": {seamGate, "whether this node serves the company's configuration"},

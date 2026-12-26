@@ -653,7 +653,7 @@ var opIdentityBinding = define("identity.binding", opRead, identityDomain, false
 			return bound{}, err
 		}
 		return bound{Binding: bindingOf(seen), Vouch: vouch}, nil
-	}).oneAnswer().checksACaller()
+	}).oneAnswer().checksACaller().decidesWhoMayAct()
 
 // WHO HOLDS EACH HUMAN SEAT, read whole in one snapshot — the party registry is
 // rebuilt whole from it, never patched — and refused past the answer's bytes
@@ -667,7 +667,7 @@ var opSeatHolders = define("identity.seat_holders", opRead, identityDomain, fals
 			return nil, errNoHalf
 		}
 		return b.Identity.SeatHoldersHeld(ctx)
-	}).rowsTo(statelog.AnswerBytes)
+	}).rowsTo(statelog.AnswerBytes).decidesWhoMayAct()
 
 // seatArgs names the one seat a requester question is about, on rows that hold
 // everything NotBefore names ([callerDirectory]).
@@ -724,7 +724,7 @@ var opRequester = define("identity.requester", opRead, identityDomain, false,
 			return heldRequester{}, err
 		}
 		return heldRequester{Requester: requester, Held: held}, nil
-	}).oneAnswer().checksACaller()
+	}).oneAnswer().checksACaller().decidesWhoMayAct()
 
 // heldAccount is a service account question's answer, read in one snapshot with
 // how far the serving node could vouch for it.
@@ -754,7 +754,7 @@ var opServiceAccount = define("identity.service_account", opRead, identityDomain
 			return heldAccount{}, err
 		}
 		return heldAccount{Account: iamdomain.ServiceAccountOf(seen), Vouch: vouch}, nil
-	}).oneAnswer().checksACaller()
+	}).oneAnswer().checksACaller().decidesWhoMayAct()
 
 // WHAT A PRESENTED MACHINE TOKEN IS CHECKED AGAINST, read in one snapshot (the
 // credential, its owner, how far this node vouches for both) and answered
@@ -783,7 +783,7 @@ var opIdentityMachineToken = define("identity.machine_token", opRead, identityDo
 			return TokenFacts{}, err
 		}
 		return factsOf(row, key, a.Nonce), nil
-	}).oneAnswer().checksACaller()
+	}).oneAnswer().checksACaller().decidesWhoMayAct()
 
 // sessionArgs names one session and the person its bearer says holds it.
 type sessionArgs struct {
@@ -805,7 +805,7 @@ var opIdentitySession = define("identity.session", opRead, identityDomain, false
 			return session.Identity{}, err
 		}
 		return directory.Resolve(ctx, a.Lineage, a.Person)
-	}).oneAnswer().checksACaller()
+	}).oneAnswer().checksACaller().decidesWhoMayAct()
 
 // sessionStandingArgs names one session, and the identity log's last sequence
 // as the asker read it before asking.
@@ -827,4 +827,4 @@ var opIdentitySessionStanding = define("identity.session_standing", opRead, iden
 			return iamdomain.HeldSession{}, err
 		}
 		return directory.SessionStanding(ctx, a.Lineage, a.End)
-	}).oneAnswer().checksACaller()
+	}).oneAnswer().checksACaller().decidesWhoMayAct()
