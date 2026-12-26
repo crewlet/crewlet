@@ -118,7 +118,7 @@ Every state log but the usage log grants it.
 |---|---|---|
 | The tracker (`CREWLET_TRACKER_LOG`) | Yes | It encodes the barrier as one of its own records. |
 | The knowledge base (`CREWLET_PAGES_LOG`) | Yes | Likewise. |
-| The identity estate (`CREWLET_IAM_LOG`) | Yes | Likewise; no surface reads it that way (identity answers are a node's own rows with their lag), so its declared read rate is zero (below). |
+| The identity estate (`CREWLET_IAM_LOG`) | Yes | Likewise; no surface reads it that way (identity answers are a node's own rows with their lag), so its declared read rate is zero (below). A data node still behind what another answered from appends one to learn where the log ends. |
 | The artifacts log (`CREWLET_ARTIFACTS_LOG`) | Yes | Likewise: an artifact's head, versions, shares and history are read at a position, and a seat tool reads them at `linearizable`. |
 | The artifact datastore (`CREWLET_ARTIFACT_DATA_LOG`) | Yes | Likewise: a store's rows, history and state digest are read at a position, and every datastore read takes the same freshness parameters as other estate reads. |
 | Ask Crewlet's log (`CREWLET_ASSISTANT_LOG`) | Yes | Likewise. No surface asks for it (a person reads their own conversation through the node their writes waited on; an approval is arbitrated at the broker); the barrier is what the gate reserve on this identity-claiming log is proved against. Declared read rate zero (below). |

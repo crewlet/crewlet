@@ -453,6 +453,12 @@ type Backend struct {
 	// barrier's own commit is nothing the request reads.
 	Reached func(ctx context.Context, at statelog.Position) error
 
+	// Beyond reports whether at, a position on a log this node follows that
+	// somebody held before asked, lies past that log's end, and where the end is
+	// ([statelog.ReadIndex.Beyond]); an error is a node that can't say. Nil says
+	// it can't.
+	Beyond func(ctx context.Context, at statelog.Position, asked time.Time) (end statelog.Position, beyond bool, err error)
+
 	// Answers is whether this copy OF THE OPERATION'S DOMAIN may answer a
 	// request now ([statelog.Health.Answers]): serving (drained since its
 	// applier started and within the snapshot slack of its log's end) or

@@ -334,8 +334,9 @@ func register() []registration {
 			},
 			Barrier: iamdomain.EncodeBarrier,
 			Trimmed: iamdomain.EncodeTrimmed,
-			// ZERO, COUNTED: only a `linearizable` read appends a barrier,
-			// and nothing reads this domain that way. [iamdomain.Reader]
+			// ZERO, COUNTED: no seat's read appends a barrier here. The
+			// engine's own checks for the log's end do, counted apart
+			// ([Engine.backgroundBarriers]). [iamdomain.Reader]
 			// answers from this node's rows with their lag, and an unapplied
 			// session is waited for at its bearer's stated position.
 			// [config.DefaultIamLogMaxBytes] assumes the same; a reader that

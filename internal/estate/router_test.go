@@ -128,6 +128,10 @@ type fakeNode struct {
 	// runtime is not up.
 	directory IdentityReader
 
+	// applier, where set, is what the node's identity rows follow: it says where
+	// they and their log are, in place of behind and release.
+	applier *applier
+
 	// people is the same directory as the people pages read it.
 	people PeopleReader
 
@@ -496,8 +500,11 @@ func (f fakeUsage) RepoReadsElided(context.Context, usage.RepoReadsQuery) (int64
 func (f *fakeNode) backend() Backend {
 	b := f.halves()
 	f.mu.Lock()
-	rooms := f.rooms
+	rooms, applier := f.rooms, f.applier
 	f.mu.Unlock()
+	if applier != nil {
+		b.Identity, b.Reached, b.Beyond = applier, applier.reached, applier.beyond
+	}
 	if rooms != nil {
 		b.Chat, b.ChatWriter, b.ChatSearch = rooms, rooms, rooms
 	}

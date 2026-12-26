@@ -1177,6 +1177,9 @@ func (r *Router) askFor(ctx context.Context, spec *opSpec, actor *Actor, x excha
 		}
 		req.Actor = encoded
 	}
+	if spec.decides {
+		req.Seen = r.session.Seen()
+	}
 	if !spent.IsZero() {
 		req.Spent = &spent
 	}
@@ -1186,6 +1189,7 @@ func (r *Router) askFor(ctx context.Context, spec *opSpec, actor *Actor, x excha
 	}
 	if got.answered() {
 		x.record(rep)
+		r.session.Lower(req.Seen, rep.End)
 	}
 	return rep, got, nil
 }
@@ -1351,6 +1355,7 @@ func (r *Router) settle(ctx context.Context, spec *opSpec, x exchange, node stri
 		w.note("%s: unvouched", node)
 		return nil, false, nil
 	}
+	r.session.Saw(rep.Through)
 	return value, true, nil
 }
 
@@ -1418,7 +1423,20 @@ func (r *Router) runLocal(ctx context.Context, spec *opSpec, b Backend, x exchan
 		w.waitedOut(waited)
 		return nil, reason, detail, nil
 	}
+	var rows identityRows
+	if spec.decides {
+		seen := r.session.Seen()
+		rows = sinceSeen(ctx, r.self, b, seen, w.spent)
+		r.session.Lower(seen, rows.end)
+		if rows.why != "" {
+			w.waitedOut(rows.waited)
+			return nil, unservedBehind, rows.why, nil
+		}
+	}
 	value, err = x.local(readSpent(ctx, spec, w.spent), b)
+	if err == nil {
+		r.session.Saw(rows.through)
+	}
 	switch {
 	case errors.Is(err, errNoHalf):
 		return nil, unservedNoBackend, ranNothingDetail(r.self, spec.name, err), nil

@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync"
 
+	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -21,6 +22,10 @@ type Session struct {
 	mu sync.Mutex
 	// highWater is the furthest position observed on each stream.
 	highWater map[string]statelog.Position
+	// seen is the furthest identity rows an answer about who may act came from
+	// ([opSpec.decides]). Apart from highWater, which nothing lowers: a write is
+	// this node's own, and an answer only somebody else's reading of the log.
+	seen iamdomain.Through
 }
 
 // NewSession is an empty session: no write observed yet.
@@ -65,4 +70,43 @@ func (s *Session) Floors(streams []string) []statelog.Position {
 		}
 	}
 	return out
+}
+
+// Saw raises what answers about who may act were read from to at, so none that
+// comes later is from before one this node already gave. An answer arriving out of
+// order raises nothing.
+func (s *Session) Saw(at iamdomain.Through) {
+	if s == nil || !at.Known() {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.seen.Known() || at.Supersedes(s.seen) {
+		s.seen = at
+	}
+}
+
+// Seen is the rows the next answer about who may act must come from, or later ones,
+// and unknown before the first.
+func (s *Session) Seen() iamdomain.Through {
+	if s == nil {
+		return iamdomain.Through{}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.seen
+}
+
+// Lower takes what was seen down from a position past the log's end to that end
+// ([reply.End]), ONLY WHILE IT IS STILL from: an answer heard meanwhile raised it to
+// one the log holds. To the end and no further, which every node comes to hold.
+func (s *Session) Lower(from, end iamdomain.Through) {
+	if s == nil || !end.Known() || end.At.Generation != from.At.Generation || end.At.Seq > from.At.Seq {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.seen.At == from.At && s.seen.KeyedTo.Equal(from.KeyedTo) {
+		s.seen = end
+	}
 }

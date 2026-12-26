@@ -753,3 +753,35 @@ func (h *servedHalves) For(context.Context, string) (estate.Backend, bool) {
 	}
 	return b, true
 }
+
+// A DATA NODE SAYS WHERE THE IDENTITY LOG ENDS from a barrier of its own, and comes
+// to hold it: a position past the end is found past it, and one it has written is
+// not. Of a log it doesn't follow it can say nothing. Mutation: leave Beyond off the
+// backend.
+func TestADataNodeSaysWhereTheIdentityLogEnds(t *testing.T) {
+	t.Parallel()
+	e := bootDirectoryNode(t, nil)
+	written, err := e.IAMWriter().InvalidateAll(t.Context(), statelog.NewOpID(time.Now(), "log-end"), "a record")
+	if err != nil {
+		t.Fatalf("write a record to the identity log: %v", err)
+	}
+	b := e.estateBackend(e.core.Load(), e.native.Load())
+	lost := written.Position
+	lost.Seq += 1 << 20
+	end, beyond, err := b.Beyond(t.Context(), lost, time.Now())
+	if err != nil || !beyond || end.Seq <= written.Position.Seq {
+		t.Fatalf("a position past the end = %s, %v, %v, want the end, after %s", end, beyond, err, written.Position)
+	}
+	if err := b.Reached(t.Context(), end); err != nil {
+		t.Fatalf("reach the log's end: %v", err)
+	}
+	if at := b.Identity.Through().At; at.Packed() < end.Packed() {
+		t.Errorf("the identity rows are at %s once the end at %s is reached", at, end)
+	}
+	if _, beyond, err := b.Beyond(t.Context(), written.Position, time.Now()); err != nil || beyond {
+		t.Errorf("a position the log holds = %v, %v, want it not past the end", beyond, err)
+	}
+	if _, _, err := b.Beyond(t.Context(), statelog.Position{Stream: "CREWLET_NO_LOG", Seq: 1}, time.Now()); err == nil {
+		t.Error("a log this node doesn't follow was answered for")
+	}
+}

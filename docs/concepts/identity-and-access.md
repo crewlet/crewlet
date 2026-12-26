@@ -1765,10 +1765,11 @@ to. The first verdict that finds the copy sound again ends it.
 - **An answer older than this node's own rows is not used**, nor one from
   another history of the identity log, so a revocation this node has honoured
   once holds whichever node answers.
-- **Where no other node answers, this node's own rows are read** and the tables
-  refuse what they cannot vouch for, so one record a node cannot read does not
-  sign everybody out of a company with one data node. A row missing from that
-  copy is `503`, never "not signed in".
+- **Where no other node answers, this node's own rows are read**, which may be
+  older than the last answer another node gave, and the tables refuse what they
+  cannot vouch for, so one record a node cannot read does not sign everybody out
+  of a company with one data node. A row missing from that copy is `503`, never
+  "not signed in".
 - **A turn is held to the apps of whoever it is worked for the same way**, a
   person, a token or a service account. Where neither another node nor this copy
   can answer for them, the agent is told to try again: they are never read as
@@ -2623,15 +2624,20 @@ node out at once.
 
 **Every data node runs this domain, whatever its other roles; a node without
 `data` runs none.** A data node applies every state log, the identity directory
-included, from boot, company or none, so it answers sign-ins, sessions and tokens
-from its own rows while they are in service, which is why the `ingress` role requires `data`. A seats node
-without data holds no copy and runs no applier, but still routes inbound
-deliveries by who holds each human seat. So it asks a data node, through the
-[estate router](scaling.md#how-a-request-reaches-the-estate), for a login's
-binding row, for the apps a service account uses and for who holds each seat,
-floored on the identity log so an answer is never from before a change it made
-itself. The request and reply are signed under the fleet keyring in a key domain
-of their own
+included, from boot, company or none, so it answers sign-ins, sessions and
+tokens from its own rows while they are in service, which is why the `ingress`
+role requires `data`. A seats node without data holds no copy and runs no
+applier, but still routes inbound deliveries by who holds each human seat. So it
+asks a data node, through the [estate
+router](scaling.md#how-a-request-reaches-the-estate), for a login's binding row,
+for the apps a service account uses and for who holds each seat, floored on the
+identity log so an answer is never from before a change it made itself, nor
+older than one it already had, whichever node gives it: what one answer said was
+suspended or revoked stays so. A broker restored from an older copy can lose the
+end of the log, and no node reaches what was answered from it. The node asked
+then says where the log ends, and answers go on from there
+(`estate_seen_past_log_end`). The request and reply are signed under the fleet
+keyring in a key domain of their own
 ([ADR-0031](../../adr/0031-every-state-log-record-is-signed.md)); the chart and
 that node's own Tier A tokens are applied on the asking side. Its party registry
 rereads the directory every thirty seconds, and until its first read it
@@ -2654,8 +2660,9 @@ sign-in frequency, not your volume.
 
 Sessions size it. People, credentials and invitations are hundreds of records a
 year; a session writes one record when it opens and one when it closes. Read
-barriers add nothing: no read of the identity estate is `linearizable`, so none
-appends one, and the log's census is zero (see [Retention § The storage
+barriers add next to nothing: no read of the identity estate is `linearizable`,
+so none appends one. A data node that lags the log checks where it ends, once a
+minute at most, some 400 KiB a day (see [Retention § The storage
 forecast](../guides/retention.md#the-storage-forecast)). Unset, it is a flat
 **512 MiB**: about eighteen months of a *completely blocked* trim at a
 pessimistic rate for a few hundred people, and about five years at a realistic
