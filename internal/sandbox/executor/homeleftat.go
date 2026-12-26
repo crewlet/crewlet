@@ -32,6 +32,9 @@ func checkoutLeft(h checkoutHome, k sandbox.HomeLeftKind) (string, bool) {
 }
 
 func (c ClaudeCode) homeLeft(p Paths, k sandbox.HomeLeftKind) (string, string, bool) {
+	if k == sandbox.HomeLeftSettings {
+		return "Claude Code", p.ClaudeState(), true
+	}
 	at, ok := checkoutLeft(c.checkoutHome(p), k)
 	return "Claude Code", at, ok
 }

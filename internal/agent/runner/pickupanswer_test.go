@@ -25,7 +25,7 @@ import (
 func TestAPickupsCollectedRoundCarriesItsTypedAnswer(t *testing.T) {
 	t.Parallel()
 	launched := time.Now().Add(-time.Hour).UTC()
-	collect := func(reply turn.Reply, read func(context.Context) (types.PickupAnswer, error)) turn.Work {
+	collect := func(reply turn.Reply, read func(context.Context, turn.Reply) (types.PickupAnswer, error)) turn.Work {
 		t.Helper()
 		r, _ := buildWith(t, []phase.Entry{{Key: "default", Provider: &scriptedProvider{}}}, buildOpts{
 			reply: reply, answer: read,
@@ -47,8 +47,8 @@ func TestAPickupsCollectedRoundCarriesItsTypedAnswer(t *testing.T) {
 	pickup := turn.ToolReply("")
 	pickup.Item = "w-1"
 	reads := 0
-	answer := func(a types.PickupAnswer, err error) func(context.Context) (types.PickupAnswer, error) {
-		return func(context.Context) (types.PickupAnswer, error) { reads++; return a, err }
+	answer := func(a types.PickupAnswer, err error) func(context.Context, turn.Reply) (types.PickupAnswer, error) {
+		return func(context.Context, turn.Reply) (types.PickupAnswer, error) { reads++; return a, err }
 	}
 	// A run that submitted nothing is a rescued round; its `done` is overturned.
 	if w := collect(pickup, answer(types.PickupUnanswered, nil)); w.Answer != types.PickupUnanswered {

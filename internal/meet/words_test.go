@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/meet"
 	"github.com/crewlet/crewlet/internal/named"
 )
@@ -31,19 +32,19 @@ func threeIn(t *testing.T) meet.Meet {
 // A CHANGE THE REST MUST HEAR OWES THEM ITS WORD IN THE SAME WRITE: a leave that
 // leaves two owes both the word that says so, a fresh session owes everybody in the
 // meet, the leave that leaves one closes the meet and owes its closing word alone,
-// and a seat's close owes everybody but the closer.
+// and a close owes everybody but the one whose call says it.
 //
-// Mutation: owe the one who left or closed, owe a leave's word beside the closing one,
-// or leave the meet open with one in it, and a case goes red.
+// Mutation: owe the one who left or was told, owe a leave's word beside the closing
+// one, or leave the meet open with one in it, and a case goes red.
 func TestAChangeOwesTheRestItsWord(t *testing.T) {
 	t.Parallel()
 	at := opened.Add(time.Minute)
 	m := threeIn(t)
-	left, err := m.LeaveSaid("eng", meet.ReasonLeft, at)
-	if err != nil {
-		t.Fatalf("LeaveSaid: %v", err)
+	left, row, err := m.LeaveSaid("eng", meet.ReasonLeft, at)
+	if err != nil || row != nil {
+		t.Fatalf("LeaveSaid: %v, with a row of its own %+v; want its word alone to say it", err, row)
 	}
-	last, err := left.LeaveSaid("ops", meet.ReasonEnded, at.Add(time.Minute))
+	last, _, err := left.LeaveSaid("ops", meet.ReasonEnded, at.Add(time.Minute))
 	if err != nil {
 		t.Fatalf("the last LeaveSaid: %v", err)
 	}
@@ -51,9 +52,13 @@ func TestAChangeOwesTheRestItsWord(t *testing.T) {
 	if err != nil {
 		t.Fatalf("FreshSessionSaid: %v", err)
 	}
-	closed, err := m.CloseSaid("eng", meet.CloseOutcome, at)
+	closed, err := m.CloseSaid("eng", meet.CloseOutcome, "eng", at)
 	if err != nil {
 		t.Fatalf("CloseSaid: %v", err)
+	}
+	idle, err := m.CloseSaid("", meet.CloseIdle, "", at)
+	if err != nil {
+		t.Fatalf("the engine's CloseSaid: %v", err)
 	}
 	word := func(kind meet.WordKind, about string, why meet.Reason, seq int, to ...string) meet.Word {
 		return meet.Word{Seq: seq, Kind: kind, About: about, Reason: why, To: to, At: at}
@@ -69,6 +74,7 @@ func TestAChangeOwesTheRestItsWord(t *testing.T) {
 			[]meet.Word{leaves, {Seq: m.Seq + 2, Kind: meet.WordClosing, To: []string{"lead"}, At: at.Add(time.Minute)}}},
 		"a fresh session": {fresh, true, []meet.Word{word(meet.WordFreshSession, "eng", "", m.Seq+1, "lead", "eng", "ops")}},
 		"a close":         {closed, false, []meet.Word{word(meet.WordClosing, "", "", m.Seq+1, "lead", "ops")}},
+		"an idle close":   {idle, false, []meet.Word{word(meet.WordClosing, "", "", m.Seq+1, "lead", "eng", "ops")}},
 	} {
 		if c.got.Open() != c.open || !reflect.DeepEqual(c.got.Unsent, c.want) {
 			t.Errorf("%s: open %v, owes\n%+v\nwant open %v, owing\n%+v", name, c.got.Open(), c.got.Unsent, c.open, c.want)
@@ -122,7 +128,7 @@ func TestAWordSentIsTakenOffByItsNumber(t *testing.T) {
 // Mutation: drop the oldest word whatever it says, or none, and this goes red.
 func TestAFullMeetLetsAFreshSessionWordGoAndNeverALeave(t *testing.T) {
 	t.Parallel()
-	m, err := threeIn(t).LeaveSaid("eng", meet.ReasonLeft, opened)
+	m, _, err := threeIn(t).LeaveSaid("eng", meet.ReasonLeft, opened)
 	for i := 0; err == nil && i < coord.MaxMeetUnsent; i++ {
 		m, err = m.FreshSessionSaid("ops", opened)
 	}
@@ -144,7 +150,7 @@ func TestAFullMeetLetsAFreshSessionWordGoAndNeverALeave(t *testing.T) {
 func TestAParticipantThatKeepsLeavingLosesNobodyElsesLeave(t *testing.T) {
 	t.Parallel()
 	out := func(m meet.Meet, key string) (meet.Meet, error) {
-		m, err := m.LeaveSaid(key, meet.ReasonLeft, opened)
+		m, _, err := m.LeaveSaid(key, meet.ReasonLeft, opened)
 		if err == nil {
 			m, _, err = m.Join(key, meet.HowRun, "job-again", "turn-again", opened)
 		}
@@ -176,7 +182,7 @@ func TestAParticipantThatKeepsLeavingLosesNobodyElsesLeave(t *testing.T) {
 		}
 	}
 	if err == nil {
-		full, err = full.CloseSaid("", meet.CloseIdle, opened)
+		full, err = full.CloseSaid("", meet.CloseIdle, "", opened)
 	}
 	if err != nil {
 		t.Fatalf("the full meet: %v", err)
@@ -188,6 +194,43 @@ func TestAParticipantThatKeepsLeavingLosesNobodyElsesLeave(t *testing.T) {
 	if len(full.Unsent) != coord.MaxMeetUnsent || len(about) != coord.MaxMeetParticipants+1 {
 		t.Errorf("the closed meet owes %+v, want a word that each of the %d was out, and the close", full.Unsent,
 			coord.MaxMeetParticipants)
+	}
+}
+
+// WHOM A MEET WAITS FOR IS SAID ONCE HOWEVER OFTEN IT CHANGED UNSENT, so it costs
+// nobody's leave its room: at the most words a meet holds, an older word that it waits
+// goes where a newer one says for whom it does now.
+//
+// Mutation: leave such a word out of what a newer one says again, and eng's leave is
+// what goes.
+func TestAFullMeetKeepsALeaveOverAnOlderWordOfWhomItWaitsFor(t *testing.T) {
+	t.Parallel()
+	m, _, err := threeIn(t).LeaveSaid("eng", meet.ReasonLeft, opened)
+	if err != nil {
+		t.Fatalf("eng leaves: %v", err)
+	}
+	m = outcome(t, m, "lead")
+	for i := 0; i < coord.MaxMeetUnsent; i++ {
+		// ops waits having read all there is, lead still to answer it; lead answers eng.
+		if m, _, err = m.Send("ops", nil, false, "", opened); err != nil {
+			t.Fatalf("ops speaks: %v", err)
+		}
+		if m, err = m.Wait("ops", "job-ops", time.Time{}, opened, m.Seq, nil); err != nil {
+			t.Fatalf("ops waits: %v", err)
+		}
+		m.Budget++
+		if m, _, err = m.DoneSaid("lead", opened); err != nil {
+			t.Fatalf("lead says its outcome stands: %v", err)
+		}
+	}
+	kinds := map[meet.WordKind]int{}
+	for _, w := range m.Unsent {
+		kinds[w.Kind]++
+	}
+	if len(m.Unsent) != coord.MaxMeetUnsent || kinds[meet.WordLeft] != 1 ||
+		m.Unsent[len(m.Unsent)-1].Kind != meet.WordAwaited {
+		t.Errorf("the meet owes %+v, want %d words, eng's leave among them and the newest that it waits for ops",
+			m.Unsent, coord.MaxMeetUnsent)
 	}
 }
 
@@ -216,31 +259,36 @@ func TestNoTransitionMovesAParticipant(t *testing.T) {
 		},
 		"Decline":     func(m meet.Meet) (meet.Meet, error) { return first(m.Decline("zoe", meet.ReasonLost, at)) },
 		"DeclineSaid": func(m meet.Meet) (meet.Meet, error) { return m.DeclineSaid("zoe", meet.ReasonLost, at) },
-		"Send":        func(m meet.Meet) (meet.Meet, error) { return first(m.Send("lead", nil, true, false, at)) },
+		"Send":        func(m meet.Meet) (meet.Meet, error) { return first(m.Send("lead", nil, true, "", at)) },
 		"FreshSessionSaid": func(m meet.Meet) (meet.Meet, error) {
 			return m.FreshSessionSaid("ops", at)
 		},
+		"SendSaid": func(m meet.Meet) (meet.Meet, error) {
+			return first(m.SendSaid("lead", nil, false, types.MeetKindOutcome, at))
+		},
 		"Leave":     func(m meet.Meet) (meet.Meet, error) { return first(m.Leave("eng", meet.ReasonLeft, at)) },
-		"LeaveSaid": func(m meet.Meet) (meet.Meet, error) { return m.LeaveSaid("eng", meet.ReasonLeft, at) },
+		"LeaveSaid": func(m meet.Meet) (meet.Meet, error) { return first(m.LeaveSaid("eng", meet.ReasonLeft, at)) },
 		"Told": func(m meet.Meet) (meet.Meet, error) {
 			return m.Told([]meet.Sent{{Seq: m.Unsent[0].Seq, To: []string{"lead"}, Recorded: true}})
 		},
 		"Wait": func(m meet.Meet) (meet.Meet, error) {
 			return m.Wait("ops", "job", at.Add(time.Minute), at, 0, func(meet.Participant) bool { return true })
 		},
-		"Unwait":    func(m meet.Meet) (meet.Meet, error) { return m.Unwait("ops", "job", at) },
-		"HoldClose": func(m meet.Meet) (meet.Meet, error) { return m.HoldClose("ops", 0, at) },
-		"Answer":    func(m meet.Meet) (meet.Meet, error) { return first(m.Answer("ops", meet.VerdictConfirm, at)) },
+		"Unwait":     func(m meet.Meet) (meet.Meet, error) { return m.Unwait("ops", "job", at) },
+		"HoldUnread": func(m meet.Meet) (meet.Meet, error) { return m.HoldUnread("ops", 0, at) },
+		"SayDone":    func(m meet.Meet) (meet.Meet, error) { return first(m.SayDone("ops", at)) },
+		"DoneSaid":   func(m meet.Meet) (meet.Meet, error) { return first(m.DoneSaid("ops", at)) },
+		"CloseNow":   func(m meet.Meet) (meet.Meet, error) { return m.CloseNow("ops", at) },
 		"PostOutcome": func(m meet.Meet) (meet.Meet, error) {
 			return first(m.PostOutcome("lead", named.Ref{Kind: named.WorkItem, ID: "t-1", Text: "ENG-1"}))
 		},
 		"Close":     func(m meet.Meet) (meet.Meet, error) { return first(m.Close("lead", meet.CloseOutcome, at)) },
-		"CloseSaid": func(m meet.Meet) (meet.Meet, error) { return m.CloseSaid("lead", meet.CloseOutcome, at) },
+		"CloseSaid": func(m meet.Meet) (meet.Meet, error) { return m.CloseSaid("lead", meet.CloseOutcome, "lead", at) },
 	}
 	// What each needs done first.
 	before := map[string][]string{"FreshSessionSaid": {"Join"}, "Told": {"Join", "FreshSessionSaid"},
-		"Wait": {"Join"}, "Unwait": {"Join", "Wait"}, "HoldClose": {"Join", "Send"}, "Answer": {"Join", "CloseSaid"},
-		"PostOutcome": {"CloseSaid"}}
+		"Wait": {"Join"}, "Unwait": {"Join", "Wait"}, "HoldUnread": {"Join", "Send"}, "SayDone": {"Join", "SendSaid"},
+		"DoneSaid": {"Join", "SendSaid"}, "CloseNow": {"Join", "SendSaid"}, "PostOutcome": {"CloseSaid"}}
 	keys := func(m meet.Meet) (out []string) {
 		for _, p := range m.Participants {
 			out = append(out, p.Key())

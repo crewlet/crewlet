@@ -48,6 +48,21 @@ type fleetLog struct {
 	lose int
 	// before runs once as the next append leaves, and after once it's answered.
 	before, after func()
+	// answers is how many more reads the broker answers before none, 0 for every one ([fleetLog.gone]).
+	answers int
+}
+
+// errUnread is a read the broker didn't answer.
+var errUnread = errors.New("the broker did not answer the read")
+
+// gone is whether the broker answers this read no more: from the read [fleetLog.answers] runs out
+// at, every one until that is 0 again. counted is a read that comes one at a time: the ones a walk
+// asks for at once count for nothing, or which of them fails would be another one each run.
+func (l *fleetLog) gone(counted bool) bool {
+	if counted && l.answers > 1 {
+		l.answers--
+	}
+	return l.answers == 1
 }
 
 // instant is the next record's, on the log's own clock: a leader's, which another leads with
@@ -88,6 +103,23 @@ func (l *fleetLog) lastOn(subject string) uint64 {
 func (l *fleetLog) Append(_ context.Context, subject, id string, expect *uint64, body []byte) (uint64, bool, error) {
 	l.once(&l.before)
 	seq, dup, err := l.put(subject, id, expect, body)
+	l.once(&l.after)
+	return seq, dup, err
+}
+
+// AppendAfter lands as the next record after end or not at all, compared with the log's end first as a
+// broker does.
+func (l *fleetLog) AppendAfter(_ context.Context, subject, id string, end uint64, body []byte) (uint64, bool, error) {
+	l.once(&l.before)
+	l.mu.Lock()
+	moved := uint64(len(l.recs)) != end
+	l.mu.Unlock()
+	if moved {
+		return 0, false, &natsjs.APIError{ErrorCode: natsjs.JSErrCodeStreamWrongLastSequence, Code: 400,
+			Description: "wrong last sequence"}
+	}
+	first := uint64(0)
+	seq, dup, err := l.put(subject, id, &first, body)
 	l.once(&l.after)
 	return seq, dup, err
 }
@@ -133,6 +165,9 @@ func (l *fleetLog) put(subject, id string, expect *uint64, body []byte) (uint64,
 func (l *fleetLog) LastSeq(_ context.Context, subject string) (uint64, bool, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.gone(true) {
+		return 0, false, errUnread
+	}
 	seq := l.lastOn(subject)
 	return seq, seq > 0, nil
 }
@@ -140,6 +175,9 @@ func (l *fleetLog) LastSeq(_ context.Context, subject string) (uint64, bool, err
 func (l *fleetLog) Next(_ context.Context, filter string, from uint64) (uint64, bool, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.gone(true) {
+		return 0, false, errUnread
+	}
 	for seq := max(l.first, from, 1); seq <= uint64(len(l.recs)); seq++ {
 		if server.SubjectMatchesFilter(l.recs[seq-1].subject, filter) {
 			return seq, true, nil
@@ -151,6 +189,9 @@ func (l *fleetLog) Next(_ context.Context, filter string, from uint64) (uint64, 
 func (l *fleetLog) Span(context.Context) (time.Time, uint64, uint64, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.gone(true) {
+		return time.Time{}, 0, 0, errUnread
+	}
 	return l.created, l.first, uint64(len(l.recs)), nil
 }
 
@@ -167,6 +208,9 @@ func (l *fleetLog) CreatedAt(ctx context.Context) (time.Time, error) {
 func (l *fleetLog) At(_ context.Context, seq uint64) (string, []byte, time.Time, bool, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.gone(false) {
+		return "", nil, time.Time{}, false, errUnread
+	}
 	if seq < l.first || seq == 0 || seq > uint64(len(l.recs)) {
 		return "", nil, time.Time{}, false, nil
 	}
@@ -258,17 +302,69 @@ type fleetNode struct {
 	// for none on the log as it is now.
 	wentOn uint64
 	walks  statelog.GoneWalks
+	// was is the rows n had when its database was last replaced, and follows whether n went on in
+	// a generation that stood open since ([fleetWorld.asBefore]); neither once it took a peer's.
+	was     *fleetNode
+	follows bool
+	// unsaid is what n's operator was told as it went on in a generation another node opened, until
+	// its rows have read that ([fleetNode.dropsUnsaid]).
+	unsaid *fleetUnsaid
+	// had is the rooms in the rows that n had since it last took a peer's, before its database was
+	// replaced, and went what its operator was told as it last re-anchored ([fleetNode.wentWithout]).
+	had  map[string]bool
+	went *fleetWent
+	// began is the record of the log created then after which the rows begin, where they held nothing and their
+	// operator accepted that a trim had taken what came before; none for rows that read the log from its start.
+	began fleetSpot
+}
+
+// fleetWent is a re-anchor that was done on the log created then: up to which record of it something
+// was named as given up, whether the operator gave the force flag, and who was evicted when they decided, with
+// how many of such nodes' records the answer counts as void: the re-anchor's own record can make the eviction void.
+type fleetWent struct {
+	created time.Time
+	upTo    uint64
+	forced  bool
+	gone    []string
+	void    int
+}
+
+type fleetShown struct {
+	id, by string
+	at     time.Time // a restore gives a generation's number, and its record's id, out again
+}
+
+// fleetRoom is a room as it was opened, applied once its writer's own rows held it, and given once
+// somebody was told that it's gone.
+type fleetRoom struct {
+	by, op, name   string
+	seq            uint64
+	created        time.Time
+	applied, given bool
+	// shown is the generation records written from rows that held it, and by whom.
+	shown []fleetShown
+}
+
+// fleetUnsaid is the records of the log created then after one and up to another, of which nobody
+// was told that any is dropped but for given of nodes evicted before.
+type fleetUnsaid struct {
+	created     time.Time
+	after, last int
+	given       int
 }
 
 type fleetWorld struct {
 	t        *testing.T
 	log      *fleetLog
 	nodes    []*fleetNode
+	copies   []*fleetNode // [fleetNode.copied]
 	register map[string]fleetStands
 	signer   *recordseal.Signer
 	verifier *recordseal.Verifier
 	said     []string
 	accepted []fleetAccepted
+	rooms    []*fleetRoom
+	outs     int // how many nodes were left alone, evicted by one evicted itself
 	// evicts is every eviction that landed, taken or not, and opened how many had as each
 	// generation's record did.
 	evicts []fleetEviction
@@ -278,6 +374,25 @@ type fleetWorld struct {
 	// it evicted, or did ([fleetWorld.evictedBefore]), and its operator was told of no such thing.
 	unasked []string
 	ops     int
+	// floor is what the last trim published, and quiet the nodes whose heartbeat reaches the
+	// register no more: their rows there stay as they were.
+	floor fleetStands
+	quiet map[string]bool
+	// floorBy published it, floors is every one before, floorUnread that a verb can't read it, and
+	// floorStays that a restore of the log leaves it: a whole broker's brings back that of the copy.
+	floorBy                 string
+	floors                  []fleetFloor
+	floorUnread, floorStays bool
+	// runs is every node a re-anchor finds running beside it, and seenUnread that it can't tell.
+	runs       map[string]bool
+	seenUnread bool
+}
+
+// fleetFloor is what a trim published while the log ended at seq at.
+type fleetFloor struct {
+	fleetStands
+	by string
+	at int
 }
 
 type fleetAccepted struct {
@@ -315,7 +430,7 @@ func (w *fleetWorld) say(format string, args ...any) {
 
 func newFleetWorld(t *testing.T, names ...string) *fleetWorld {
 	w := &fleetWorld{t: t, log: &fleetLog{clock: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)},
-		register: map[string]fleetStands{}, opened: map[uint32]int{},
+		register: map[string]fleetStands{}, opened: map[uint32]int{}, quiet: map[string]bool{},
 		passed: map[uint32]fleetPassed{}, signer: testSigner(t), verifier: testVerifier(t)}
 	w.log.rebuild()
 	for _, id := range names {
@@ -373,7 +488,7 @@ func (n *fleetNode) build() {
 			}
 		},
 		Evicted: func(ctx context.Context, node string) (bool, error) {
-			out, err := n.goneOn(ctx, false, 0, node)
+			out, err := n.goneOn(ctx, false, node)
 			return out[node], err
 		},
 	})
@@ -388,6 +503,12 @@ func (n *fleetNode) build() {
 			if at.gen > gen && sameLog(at.created, n.runner.StreamCreatedAt()) {
 				return 0, fmt.Errorf("%w: %s published it at %d and this node is on %d", statelog.ErrFloorAhead, id, at.gen, gen)
 			}
+		}
+		if w.floor.gen > gen && sameLog(w.floor.created, n.runner.StreamCreatedAt()) {
+			return 0, fmt.Errorf("%w: a trim published it at %d and this node is on %d", statelog.ErrFloorAhead, w.floor.gen, gen)
+		}
+		if w.floor.gen == gen && sameLog(w.floor.created, n.runner.StreamCreatedAt()) {
+			return w.floor.seq, nil
 		}
 		return 0, nil
 	}
@@ -429,11 +550,14 @@ func (r fleetWaiter) WaitApplied(ctx context.Context, _ statelog.ScopeSet, p sta
 	return r.WaitReached(ctx, p)
 }
 
-// publish is the node's row on the register.
+// publish is the node's row on the register, an empty database's at 0 of the log it reads, as the engine's is.
 func (n *fleetNode) publish() {
 	cp, found, err := statelog.CheckpointOf(n.w.t.Context(), n.estate, chatlet.Domain{}.Stream().Name)
 	n.w.must(err)
-	if found {
+	if !found {
+		cp.KeyedTo = n.runner.KeyedTo()
+	}
+	if !n.w.quiet[n.id] {
 		n.w.register[n.id] = fleetStands{cp.At.Generation, cp.At.Seq, cp.StoredAt, cp.KeyedTo, cp.Opener}
 	}
 }
@@ -451,7 +575,7 @@ func (n *fleetNode) sync() {
 	}
 	fleet := uint32(0)
 	ids := slices.Sorted(maps.Keys(w.register))
-	evicted, err := n.goneOn(ctx, false, 0, ids...)
+	evicted, err := n.goneOn(ctx, false, ids...)
 	w.must(err)
 	for id, r := range w.register {
 		if id != n.id && !evicted[id] && sameLog(r.created, created) && n.keyed(created) {
@@ -467,7 +591,7 @@ func (n *fleetNode) sync() {
 			given = max(given, r.gen)
 		}
 	}
-	_, _, err = n.runner.RecheckPassed(ctx, statelog.GenerationHolders{Fleet: fleet, Evicted: given,
+	_, _, err = n.runner.RecheckPassed(ctx, statelog.GenerationHolders{Fleet: fleet, Evicted: given, Log: w.log,
 		Runs: func(context.Context, string) (bool, error) { return true, nil },
 		Openers: func(ctx context.Context, above uint32) (map[uint32]string, error) {
 			return statelog.GenerationOpeners(ctx, chatlet.Domain{}, chatlet.Domain{}.Stream(), chatlet.GenerationRecord{},
@@ -484,7 +608,88 @@ func (n *fleetNode) sync() {
 			break
 		}
 	}
+	n.dropsUnsaid(created)
+	for _, room := range w.rooms {
+		room.applied = room.applied || room.by == n.id && n.holdsOp(room.op)
+	}
+	n.wentWithout(created)
 	n.publish()
+}
+
+// wentWithout finds the rooms somebody was told are applied and n's rows went on without, where its
+// operator was told of no such thing. ONE THE LOG STILL HOLDS is named as given up, or its writer
+// is evicted. One it doesn't is asked about where n's own rows had it, and a generation record on
+// the log was written from rows that did: nothing else shows that it ever was.
+func (n *fleetNode) wentWithout(created time.Time) {
+	w, went := n.w, n.went
+	if went == nil || !n.up() {
+		return
+	}
+	if n.went = nil; !went.created.Equal(created) {
+		return
+	}
+	var writers []string
+	for _, room := range w.rooms {
+		writers = append(writers, room.by)
+		for _, by := range room.shown {
+			writers = append(writers, by.by)
+		}
+	}
+	evicted, err := n.evictedOn(w.t.Context(), writers...)
+	w.must(err)
+	rooms, rows := n.rooms(), n.rows()
+	for _, room := range w.rooms {
+		if !room.applied || room.given || n.holdsOp(room.op) || slices.Contains(rooms, room.name) {
+			continue
+		}
+		on := func(is func(fleetRecord) bool) bool {
+			at := slices.IndexFunc(w.log.recs, is)
+			return at >= 0 && uint64(at)+1 >= w.log.first
+		}
+		held := sameLog(room.created, created) && on(func(rec fleetRecord) bool { return rec.id == room.op })
+		// AN EVICTED NODE'S RECORD shows nothing that its eviction didn't give up.
+		shows := func(by fleetShown) bool {
+			return on(func(rec fleetRecord) bool { return rec.id == by.id && rec.at.Equal(by.at) }) &&
+				(by.by == n.id || !evicted[by.by])
+		}
+		switch {
+		case !held && (!n.had[room.op] || !slices.ContainsFunc(room.shown, shows)):
+			continue
+		case evicted[room.by] || rows[room.by]:
+		case held && went.void > 0 && slices.Contains(went.gone, room.by):
+			went.void-- // IN THE COUNT that the answer gives, as many as there are
+		case held && room.seq <= went.upTo || !held && went.forced:
+		default:
+			w.unasked = append(w.unasked, fmt.Sprintf("LOST: %s was told that its %s at %d is applied, and %s went on without it "+
+				"with nobody told", room.by, room.name, room.seq, n.id))
+		}
+		room.given = true
+	}
+}
+
+// dropsUnsaid finds the rooms that n's rows went past without, where its operator went on in another
+// node's generation and was told of no such thing. BY WHAT THE ROWS HOLD, never by who was evicted.
+func (n *fleetNode) dropsUnsaid(created time.Time) {
+	u, w := n.unsaid, n.w
+	if u == nil || n.runner.Stopped() != nil {
+		return
+	}
+	if n.unsaid = nil; !u.created.Equal(created) || len(w.log.recs) < u.last {
+		return
+	}
+	var gone []string
+	for i := u.after; i < u.last; i++ {
+		body, err := statelog.OpenRecord(w.verifier, w.log.recs[i].frame)
+		w.must(err)
+		env, err := chatlet.Domain{}.Envelope(body)
+		w.must(err)
+		if !(chatlet.Domain{}).NodeGate(env) && !strings.HasPrefix(w.log.recs[i].subject, openerSubject) && !n.holdsOp(env.OpID) {
+			gone = append(gone, fmt.Sprintf("%s's at %d", env.Writer, i+1))
+		}
+	}
+	if len(gone) > u.given {
+		w.unasked = append(w.unasked, fmt.Sprintf("UNSAID: %s went on without %v, and was told of %d", n.id, gone, u.given))
+	}
 }
 
 // pastEnd is whether the log ends below what the rows were read from, their own generation record
@@ -582,12 +787,17 @@ func (n *fleetNode) evictedOn(ctx context.Context, nodes ...string) (map[string]
 }
 
 // goneOn is internal/engine's stateLog.goneOn.
-func (n *fleetNode) goneOn(ctx context.Context, passing bool, below uint64, nodes ...string) (map[string]bool, error) {
+func (n *fleetNode) goneOn(ctx context.Context, passing bool, nodes ...string) (map[string]bool, error) {
+	return n.goneOver(ctx, statelog.Register{Passing: passing}, 0, nodes...)
+}
+
+func (n *fleetNode) goneOver(ctx context.Context, by statelog.Register, below uint64, nodes ...string) (map[string]bool, error) {
+	by.Stands, by.Walks = n.w.standsOn, &n.walks
 	out := map[string]bool{}
 	s, err := statelog.NewStandings(ctx, chatlet.Domain{}, chatlet.Domain{}.Stream(), n.w.standing(), n.estate.Reader())
 	for _, node := range nodes {
 		if err == nil {
-			out[node], err = s.Gone(ctx, node, statelog.Register{Stands: n.w.standsOn, Walks: &n.walks, Passing: passing}, below)
+			out[node], err = s.Gone(ctx, node, by, below)
 		}
 	}
 	return out, err
@@ -676,6 +886,12 @@ func (n *fleetNode) opensRoom(z int) (op string) {
 		w.say("  %s opens no room: it isn't on the log", n.id)
 		return ""
 	}
+	return n.writesUnread(z)
+}
+
+// writesUnread is [fleetNode.opensRoom] from where n's rows stand, whatever landed since it last read.
+func (n *fleetNode) writesUnread(z int) (op string) {
+	w := n.w
 	at, name := n.stands(), "room-"+strconv.Itoa(z)
 	rec := applyCreateRoom(fmt.Sprintf("00000000-0000-7000-8000-%012d", z), name)
 	rec.OpID, rec.Gen, rec.Writer = w.op(), at.gen, n.id
@@ -687,6 +903,8 @@ func (n *fleetNode) opensRoom(z int) (op string) {
 	seq, _, err := w.log.Append(w.t.Context(), subject, rec.OpID, nil, w.signer.Seal(body))
 	w.must(err)
 	w.say("  %s opens %s at %d", n.id, name, seq)
+	created, _ := w.log.CreatedAt(w.t.Context())
+	w.rooms = append(w.rooms, &fleetRoom{by: n.id, op: rec.OpID, name: name, seq: seq, created: created})
 	return rec.OpID
 }
 
@@ -701,8 +919,8 @@ type fleetStream struct {
 	signer *recordseal.Signer
 }
 
-func (r fleetStream) Append(ctx context.Context, subject, id string, expect *uint64, body []byte) (uint64, bool, error) {
-	return r.l.Append(ctx, subject, id, expect, r.signer.Seal(body))
+func (r fleetStream) AppendAfter(ctx context.Context, subject, id string, end uint64, body []byte) (uint64, bool, error) {
+	return r.l.AppendAfter(ctx, subject, id, end, r.signer.Seal(body))
 }
 func (r fleetStream) LastSeq(ctx context.Context, s string) (uint64, bool, error) {
 	return r.l.LastSeq(ctx, s)
@@ -764,14 +982,17 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 	w, d, spec := n.w, chatlet.Domain{}, chatlet.Domain{}.Stream()
 	enc := chatlet.GenerationRecord{}
 	db := n.estate.Reader()
-	created, first, last, _ := w.log.Span(ctx)
+	created, first, last, err := w.log.Span(ctx)
+	if err != nil {
+		return statelog.ReanchorInputs{}, err
+	}
 	cp, _ := n.checkpoint(ctx)
 	in := statelog.ReanchorInputs{Node: n.id, Stream: spec.Name, StreamCreatedAt: created, KeyedTo: cp.KeyedTo,
 		FirstSeq: first, LastSeq: last, Generation: cp.At.Generation, Position: cp.At.Seq, ClaimsIdentity: true, RegisterReadable: true}
-	var err error
 	if _, in.Diverged, err = statelog.CheckpointDiverged(ctx, w.log, cp, nil); err != nil {
 		return in, err
 	}
+	onLog := !in.Diverged
 	in.Diverged = in.Diverged || n.runner.Diverged()
 	if in.Opener = cp.Opener.Seq; in.Opener > 0 {
 		stands := cp
@@ -780,6 +1001,7 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 		if err != nil {
 			return in, err
 		}
+		onLog = !another
 		earlier, err := statelog.EarlierOpeners(ctx, db, cp)
 		if err != nil {
 			return in, err
@@ -797,6 +1019,15 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 			candidates = append(candidates, id)
 		}
 	}
+	in.FloorUnread = w.floorUnread
+	if w.floorBy != "" && !w.floorUnread && sameLog(w.floor.created, created) && w.floor.seq+1 >= first {
+		in.Trim = statelog.TrimmedAt{Known: true, Generation: w.floor.gen, Own: w.floorBy == n.id,
+			Before: w.floor.seq > last, Floor: w.floor.seq}
+	}
+	floorPast := w.floorBy != "" && !w.floorUnread && past.passed(w.floor)
+	if floorPast && w.floorBy != n.id {
+		candidates = append(candidates, w.floorBy)
+	}
 	openers, err := statelog.GenerationOpeners(ctx, d, spec, enc, w.standing(), past.after())
 	if err != nil {
 		return in, err
@@ -805,11 +1036,12 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 	if err != nil {
 		return in, err
 	}
-	rebuilt, err := standings.Rebuilt(ctx)
+	rebuilt, err := standings.Rebuilt(ctx, n.id)
 	if err != nil {
 		return in, err
 	}
 	in.Trimmed, in.Unplaced, in.Lasting = rebuilt.Trimmed, rebuilt.Unplaced, rebuilt.Lasting
+	in.Out = rebuilt.Out
 	for _, gen := range rebuilt.Dropped {
 		delete(openers, gen)
 		in.Abandon(gen)
@@ -821,13 +1053,76 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 			candidates = append(candidates, writer)
 		}
 	}
-	evicted, err := n.goneOn(ctx, true, 0, candidates...)
+	if in.OwnOpened > in.Generation {
+		if in.OwnElsewhere, err = statelog.OpenedOverOthers(ctx, d, spec, enc, w.standing(), db, in.StreamCreatedAt,
+			in.OwnOpened); err != nil {
+			return in, err
+		}
+	}
+	// WHERE internal/engine reads them, which spares a healthy log the walk ([stateLog.stampsPast]).
+	stamps := statelog.Stamps{}
+	short := in.Diverged || max(in.Position, in.Opener) > last
+	if past.rebuilt || short || len(openers) > 0 || !statelog.Replayable(in.Position, first) || errors.Is(n.runner.StreamIdentity(), statelog.ErrGenerationPassed) {
+		after := max(first, 1) - 1
+		if !past.rebuilt && !short {
+			after = max(after, in.Position)
+		}
+		if stamps, err = statelog.StampsPast(ctx, d, spec, enc, db, w.standing(), in.Generation, past.after(), after,
+			last); err != nil {
+			return in, err
+		}
+	}
+	unopened := stamps.Unopened(openers)
+	for _, gen := range unopened {
+		candidates = append(candidates, stamps[gen]...)
+	}
+	evicted, err := n.goneOn(ctx, true, candidates...)
 	if err != nil {
 		return in, err
 	}
+	for _, gen := range unopened {
+		live := slices.IndexFunc(stamps[gen], func(id string) bool { return id != n.id && !evicted[id] })
+		if live < 0 {
+			in.Abandon(gen)
+			continue
+		}
+		openers[gen] = stamps[gen][live]
+	}
+	if in.Followed, err = statelog.FollowOf(ctx, d, spec, enc, w.standing(), db, in, statelog.FollowFacts{OnLog: onLog,
+		Wrote:   func(gen uint32) bool { return stamps.Of(gen, n.id) },
+		Stamped: slices.Collect(maps.Keys(stamps)),
+		In: func(gen uint32) []string {
+			seen := slices.Clone(stamps[gen])
+			for id, at := range w.register {
+				if at.gen == gen && sameLog(at.created, created) {
+					seen = append(seen, id)
+				}
+			}
+			return seen
+		},
+		Evictions: func(ctx context.Context) ([]statelog.EvictionRow, error) {
+			return chatlet.Domain{}.Evictions(ctx, n.estate.Reader())
+		},
+		Gone: func(ctx context.Context, node string) (bool, error) {
+			out, err := n.goneOn(ctx, false, node)
+			return out[node], err
+		}}); err != nil {
+		return in, err
+	}
+	if in.Followed != nil {
+		if evicted, err = n.goneOver(ctx, in.Followed.Register(),
+			0, candidates...); err != nil {
+			return in, err
+		}
+	}
+	if from := in.Followed.PassesFrom(); from > 0 {
+		past = fleetPast{from - 1, created, created, false}
+		maps.DeleteFunc(openers, func(gen uint32, _ string) bool { return gen < from })
+	}
+	highest := in.Generation
 	for _, id := range slices.Sorted(maps.Keys(w.register)) {
 		at := w.register[id]
-		if id == n.id || evicted[id] || at.gen != in.Generation ||
+		if id == n.id || evicted[id] || !in.Beside(at.gen) ||
 			(!in.KeyedTo.IsZero() && !sameLog(at.created, in.KeyedTo)) {
 			continue
 		}
@@ -835,18 +1130,30 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 		if err != nil {
 			return in, err
 		}
+		peer := statelog.GivenUp{Node: id, Generation: at.gen, Seq: at.seq, StoredAt: at.stored}
 		if on {
+			in.OnLog = append(in.OnLog, peer)
 			continue
 		}
-		in.Ahead = append(in.Ahead, statelog.GivenUp{Node: id, Generation: at.gen, Seq: at.seq, StoredAt: at.stored})
-		if at.seq > in.Highest {
-			in.Highest, in.HighestPeer = at.seq, id
+		holds, err := statelog.RowsHold(ctx, d, spec, db, peer)
+		if err != nil {
+			return in, err
+		}
+		in.Ahead = append(in.Ahead, statelog.AheadPeer{GivenUp: peer, Held: holds})
+		if at.gen > highest || at.gen == highest && at.seq > in.Highest {
+			highest, in.Highest = at.gen, at.seq
 		}
 	}
 	for id, at := range w.register {
 		if evicted[id] && past.passed(at) {
 			in.AbandonStood(at.gen, openers, evicted)
 		}
+	}
+	if floorPast && evicted[w.floorBy] {
+		in.AbandonStood(w.floor.gen, openers, evicted)
+	}
+	if floorPast && sameLog(w.floor.created, created) {
+		in.PassedAt = max(in.PassedAt, w.floor.gen)
 	}
 	live := map[string]bool{}
 	for id, at := range w.register {
@@ -907,6 +1214,16 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 		}
 		in.Passed = append(in.Passed, statelog.GivenUp{Node: id, Generation: unlisted[id], Seq: in.LastSeq, StoredAt: at})
 	}
+	var peers []statelog.PeerStanding
+	for _, id := range slices.Sorted(maps.Keys(w.register)) {
+		if at := w.register[id]; id != n.id && !evicted[id] {
+			peers = append(peers, statelog.PeerStanding{Live: sameLog(at.created, created),
+				GivenUp: statelog.GivenUp{Node: id, Generation: at.gen, Seq: at.seq, StoredAt: at.stored}})
+		}
+	}
+	if err = in.Weigh(ctx, w.log, peers, openers, evicted); err != nil {
+		return in, err
+	}
 	if in.Through, err = statelog.WentThrough(ctx, db, d, spec, enc, w.standing(), in.Generation); err != nil {
 		return in, err
 	}
@@ -930,11 +1247,14 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 		return in, err
 	}
 	in.Unheld, err = statelog.UnheldTail(ctx, d, spec, db, w.standing(), in.Generation, in.FirstSeq, bound)
+	if err == nil && in.Unheld != nil && in.FirstSeq > 1 {
+		in.HoldsNone, err = statelog.HoldsNone(ctx, d, spec, db, w.standing(), in.Generation, in.FirstSeq, bound)
+	}
 	return in, err
 }
 
-func (n *fleetNode) peerGone(ctx context.Context, node string, below uint64) (bool, error) {
-	out, err := n.goneOn(ctx, true, below, node)
+func (n *fleetNode) peerGone(ctx context.Context, node string, over uint32, below uint64) (bool, error) {
+	out, err := n.goneOver(ctx, statelog.Register{Passing: true, Over: over}, below, node)
 	return out[node], err
 }
 
@@ -947,7 +1267,7 @@ type fleetDry struct {
 	opens *fleetRecord
 }
 
-func (d fleetDry) Append(_ context.Context, subject, id string, _ *uint64, body []byte) (uint64, bool, error) {
+func (d fleetDry) AppendAfter(_ context.Context, subject, id string, _ uint64, body []byte) (uint64, bool, error) {
 	*d.opens = fleetRecord{subject: subject, id: id, frame: d.signer.Seal(body), at: d.l.last.Add(time.Millisecond)}
 	return 0, false, errDry
 }
@@ -981,6 +1301,22 @@ func (n *fleetNode) reanchorDeps(stream statelog.ReanchorStream, consumer statel
 		DB:      n.estate, By: "ops", ByKind: iam.ActorHuman, OperatorID: "session:ops", NodeID: n.id}
 }
 
+// sees is internal/engine's runningPast, over the nodes that run here.
+func (w *fleetWorld) sees(in *statelog.ReanchorInputs) {
+	if w.seenUnread {
+		in.RunningUnread = errUnread
+		return
+	}
+	for _, id := range in.Passes() {
+		if w.runs[id] {
+			in.Running = append(in.Running, statelog.SeenPeer{Node: id, NodeSeen: statelog.NodeSeen{Live: true}})
+		}
+	}
+	if u := in.Unheld; u != nil && u.Writer != in.Node && w.runs[u.Writer] {
+		in.Writing = &statelog.SeenPeer{Node: u.Writer, NodeSeen: statelog.NodeSeen{Live: true}}
+	}
+}
+
 func (n *fleetNode) reanchors(force bool) error { return n.reanchorsUntil(force, false) }
 
 // reanchorsUntil is n's re-anchor, where dies stopped once its record is on the log and before
@@ -995,20 +1331,35 @@ func (n *fleetNode) reanchorsUntil(force, dies bool) error {
 func (n *fleetNode) reanchorsAs(force, dies, discard bool) (statelog.ReanchorPlan, error) {
 	w, ctx := n.w, n.w.t.Context()
 	in, err := n.inputs(ctx)
+	if errors.Is(err, errUnread) {
+		w.log.answers = 0
+		w.say("  %s re-anchors: %v", n.id, err)
+		return statelog.ReanchorPlan{}, err
+	}
 	w.must(err)
+	w.sees(&in)
 	landed := len(w.log.recs)
 	guard := fleetGuard(in, force)
 	guard.Discard = discard
 	plan, err := statelog.Reanchor(ctx, n.reanchorDeps(n.stream(), fleetReset{dies}), in, guard)
+	w.log.answers = 0
 	for _, rec := range w.log.recs[min(landed, len(w.log.recs)):] {
 		if gen, opens := strings.CutPrefix(rec.subject, openerSubject); opens {
 			number, _ := strconv.ParseUint(gen, 10, 32)
 			w.opened[uint32(number)] = len(w.evicts)
 			w.passed[uint32(number)] = fleetPassed{in.StreamCreatedAt, len(w.accepted), force}
+			for _, room := range w.rooms {
+				if n.holdsOp(room.op) || slices.Contains(n.rooms(), room.name) {
+					room.shown = append(room.shown, fleetShown{rec.id, n.id, rec.at})
+				}
+			}
 		}
 	}
 	for i := range w.accepted {
-		if a := &w.accepted[i]; force && err == nil {
+		a := &w.accepted[i]
+		// THE QUESTION BEFORE A DISCARD named the newest of what it drops.
+		dropped := plan.Discarded != nil && sameLog(a.created, in.StreamCreatedAt) && a.seq <= plan.Discarded.Seq
+		if err == nil && (force || dropped) {
 			a.given = true
 			from := plan.From
 			if plan.Case == statelog.ReanchorRecreated {
@@ -1022,7 +1373,25 @@ func (n *fleetNode) reanchorsAs(force, dies, discard bool) (statelog.ReanchorPla
 		return plan, err
 	}
 	w.say("  %s re-anchors (%s) into %d from %d at %d", n.id, plan.Case, plan.Generation, plan.From, plan.Cursor)
+	if n.unsaid = nil; in.Followed != nil && in.Followed.Another && plan.Discarded == nil {
+		n.unsaid = &fleetUnsaid{in.StreamCreatedAt, int(in.Followed.Seq), landed, plan.VoidOfEvicted}
+	}
+	if n.went == nil || !n.went.created.Equal(in.StreamCreatedAt) {
+		n.went = &fleetWent{created: in.StreamCreatedAt}
+	}
+	n.went.gone, n.went.void = append(n.went.gone, in.GonePeers...), n.went.void+plan.VoidOfEvicted
+	if n.went.forced = n.went.forced || force; plan.Discarded != nil {
+		n.went.upTo = max(n.went.upTo, plan.Discarded.Seq)
+	}
+	for _, room := range w.rooms {
+		// TOLD NOW, though n may stop before it reads on: whoever goes on in that generation has it so.
+		if room.applied && sameLog(room.created, in.StreamCreatedAt) && room.seq <= min(plan.Cursor, n.went.upTo) &&
+			!n.holdsOp(room.op) {
+			room.given = true
+		}
+	}
 	n.astray, n.wentOn = false, w.openedAt(plan.Generation)
+	n.follows = plan.Case == statelog.ReanchorReplaced
 	n.build()
 	out, err := n.evictedOn(ctx, n.id)
 	if w.must(err); !force && (out[n.id] || w.evictedBefore(n, in.StreamCreatedAt, w.openedAt(plan.Generation))) {
@@ -1052,7 +1421,7 @@ func (w *fleetWorld) evictedBefore(n *fleetNode, created time.Time, seq uint64) 
 }
 
 var fleetTables = []string{"chat_evictions", "chat_ops", "chat_log_generations", "statelog_cursor", "statelog_anchor",
-	"statelog_consumed", "statelog_reanchored"}
+	"statelog_consumed", "statelog_reanchored", "chat_channels", "chat_channel_names", "chat_autojoin", "chat_members"}
 
 // adopts installs from's rows, as a snapshot of them does.
 func (n *fleetNode) adopts(from *fleetNode) {
@@ -1099,7 +1468,8 @@ func (n *fleetNode) adopts(from *fleetNode) {
 		return nil
 	}))
 	n.astray, n.shared, n.took, n.wentOn = from.astray, from.shared, maps.Clone(from.took), 0
-	n.left, n.given = maps.Clone(from.left), maps.Clone(from.given)
+	n.left, n.given, n.was, n.follows = maps.Clone(from.left), maps.Clone(from.given), nil, false
+	n.had, n.went, n.began = nil, nil, from.began
 	n.build()
 }
 
@@ -1114,14 +1484,22 @@ func (n *fleetNode) alone() (found []string) {
 	out, err := n.evictedOn(w.t.Context(), n.id)
 	w.must(err)
 	if !out[n.id] && !n.rows()[n.id] {
-		return n.goesOnAlone()
+		var no *statelog.Unavailable
+		found, last := n.goesOnAlone()
+		if last != nil && strings.Contains(last.Error(), "readmit this node on it") {
+			return n.isReadmitted()
+		}
+		if !errors.As(last, &no) || no.Reason != statelog.ReasonEvicted {
+			return found
+		}
+		// GOING PAST THE PEER makes void what counted it again, so it's told of the same way out.
 	}
 	e := w.join("e")
 	w.say("  %s IS EVICTED: e starts with an empty database", n.id)
 	if e.sync(); !e.up() {
 		e.adopts(n)
 	}
-	if found = e.goesOnAlone(n.id); len(found) > 0 || !e.up() {
+	if found, _ = e.goesOnAlone(n.id); len(found) > 0 || !e.up() {
 		return found
 	}
 	if _, err := e.gates(n.id, true, w.op()); err != nil {
@@ -1131,7 +1509,27 @@ func (n *fleetNode) alone() (found []string) {
 		e.sync()
 		n.beat(true, map[string]bool{e.id: true})
 	}
-	return n.goesOnAlone(e.id)
+	found, _ = n.goesOnAlone(e.id)
+	return found
+}
+
+// isReadmitted is what the operator of n does, left alone and evicted by one evicted itself, who is told
+// to start a node empty and readmit n on it.
+func (n *fleetNode) isReadmitted() []string {
+	w, e := n.w, n.w.join("e")
+	w.outs++
+	w.say("  %s COUNTS ONLY FURTHER ON: e starts with an empty database", n.id)
+	if w.log.first > 1 {
+		e.adopts(n)
+	}
+	if e.sync(); e.up() && e.stands().gen > n.stands().gen {
+		n.adopts(e)
+		n.sync()
+	} else if _, err := e.gates(n.id, true, w.op()); err != nil {
+		return []string{fmt.Sprintf("DEAD END: %s is told to start e, which can't readmit it: %v", n.id, err)}
+	}
+	found, _ := n.goesOnAlone(e.id)
+	return found
 }
 
 // up is whether n stands on the log and follows it.
@@ -1140,37 +1538,21 @@ func (n *fleetNode) up() bool {
 	return at.live && !at.stopped && !n.pastEnd() && at.seq+1 >= n.w.log.first
 }
 
-// goesOnAlone is [fleetNode.alone] of a node that counts, which evicts every other, and spared
-// too once a refusal still stands: it names whoever its operator has to evict again.
-func (n *fleetNode) goesOnAlone(spared ...string) (found []string) {
+// goesOnAlone is [fleetNode.alone] of a node that counts, whose operator does what each refusal names
+// and nothing else ([fleetNode.goesByWord]), and evicts spared too once nothing else is left. It
+// answers the last refusal too, nil once it went on.
+func (n *fleetNode) goesOnAlone(spared ...string) (found []string, last error) {
 	w := n.w
-	var last error
-	for try := range 3 {
-		w.log.forget() // each try is minutes after the one before
-		n.sync()
-		if at := n.stands(); at.live && !at.stopped && !n.pastEnd() {
-			break
-		}
-		for _, m := range w.nodes {
-			if m != n && (try > 0 || !slices.Contains(spared, m.id)) {
-				_, _ = n.gates(m.id, false, w.op())
-			}
-		}
-		if last = n.reanchors(false); last != nil {
-			last = n.reanchors(true)
-		}
+	if _, last = n.goesByWord(spared...); last != nil && len(spared) > 0 {
+		_, last = n.goesByWord()
 	}
-	n.sync()
-	if at := n.stands(); at.live && !at.stopped && at.seq+1 < w.log.first {
-		return nil
-	}
-	if at := n.stands(); !at.live || at.stopped || n.pastEnd() {
-		return []string{fmt.Sprintf("DEAD END: %s is alone and nothing brings it on: %v", n.id, last)}
+	if !n.up() {
+		return []string{fmt.Sprintf("DEAD END: %s is alone and no answer it gets names a way on: %v", n.id, last)}, last
 	}
 	if res, err := n.gates("z-alone", false, w.op()); err != nil || res.Outcome != statelog.OutcomeApplied {
-		return []string{fmt.Sprintf("DEAD END: %s is alone and its write is %s (%v)", n.id, res.Outcome, err)}
+		return []string{fmt.Sprintf("DEAD END: %s is alone and its write is %s (%v)", n.id, res.Outcome, err)}, nil
 	}
-	return nil
+	return nil, nil
 }
 
 // ---- what is compared -------------------------------------------------- //
@@ -1186,6 +1568,29 @@ func (n *fleetNode) stands() fleetAt {
 	created, _ := n.w.log.CreatedAt(n.w.t.Context())
 	cp, _ := n.checkpoint(n.w.t.Context())
 	return fleetAt{n.keyed(created), n.runner.Stopped() != nil, cp.At.Generation, cp.At.Seq}
+}
+
+// trims is the trim removing what is below first. IT PUBLISHES ITS FLOOR BEFORE THAT, at the generation
+// the fleet is on: a node left behind publishes none ([internal/engine.nextFloor]).
+func (w *fleetWorld) trims(first uint64) {
+	created, _ := w.log.CreatedAt(w.t.Context())
+	var by *fleetNode
+	for _, n := range w.nodes {
+		if cp, found := n.checkpoint(w.t.Context()); found && sameLog(cp.KeyedTo, created) &&
+			(by == nil || n.stands().gen > by.stands().gen) {
+			by = n
+		}
+	}
+	if w.log.first = first; by == nil {
+		return
+	}
+	w.floor, w.floorBy = by.stands().floor(created, first-1), by.id
+	w.floors = append(w.floors, fleetFloor{w.floor, by.id, len(w.log.recs)})
+}
+
+// floor is what a trim of the log created then publishes from rows that stand at a.
+func (a fleetAt) floor(created time.Time, seq uint64) fleetStands {
+	return fleetStands{gen: a.gen, seq: seq, created: created}
 }
 
 func (w *fleetWorld) line() string {
@@ -1242,6 +1647,15 @@ func (w *fleetWorld) truths() []*fleetNode {
 func (w *fleetWorld) shorten(recs []fleetRecord, ids map[string]uint64, first uint64) {
 	w.log.recs, w.log.ids, w.log.first = recs, ids, first
 	created, _ := w.log.CreatedAt(w.t.Context())
+	if !w.floorStays && sameLog(w.floor.created, created) {
+		w.floors = slices.DeleteFunc(w.floors, func(f fleetFloor) bool {
+			return f.at > len(recs) || !sameLog(f.created, created) || f.seq >= first
+		})
+		w.floor, w.floorBy = fleetStands{}, ""
+		if last := len(w.floors) - 1; last >= 0 {
+			w.floor, w.floorBy = w.floors[last].fleetStands, w.floors[last].by
+		}
+	}
 	for _, m := range w.nodes {
 		if m.wentOn > uint64(len(recs)) {
 			m.wentOn = 0
@@ -1253,6 +1667,11 @@ func (w *fleetWorld) shorten(recs []fleetRecord, ids map[string]uint64, first ui
 			m.astray, m.shared = true, last
 		}
 		m.build()
+	}
+	for _, m := range w.copies {
+		if cp, _ := m.checkpoint(w.t.Context()); m.keyed(created) && max(cp.At.Seq, cp.Opener.Seq) > uint64(len(recs)) {
+			m.astray, m.shared = true, min(m.shared, uint64(len(recs)))
+		}
 	}
 }
 
@@ -1367,7 +1786,8 @@ func (w *fleetWorld) judge() (found []string) {
 			}
 		}
 	}
-	return append(append(append(found, w.unasked...), w.pastEachOther()...), w.turnedAway()...)
+	found = append(append(append(found, w.asBefore()...), w.alike()...), w.unasked...)
+	return append(append(found, w.pastEachOther()...), w.turnedAway()...)
 }
 
 // turnedAway is every node that was told it went on, and whose rows then evict it by a gate from
@@ -1409,7 +1829,8 @@ func (w *fleetWorld) pastEachOther() (found []string) {
 		if at := n.stands(); at.live && !at.stopped {
 			continue
 		}
-		if rec, goes := n.would(false); goes {
+		// ONE THAT GOES ON IN AN OPEN GENERATION writes nothing that another could pass.
+		if rec, goes := n.would(false); goes && rec.subject != "" {
 			opens[n] = rec
 		}
 	}

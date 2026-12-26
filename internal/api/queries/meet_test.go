@@ -71,15 +71,15 @@ func publish(t *testing.T, log *store.EventLog, id string, at time.Time, e inter
 // A MEET IS READ WHOLE, ACROSS THE FLEET, IN ITS OWN ORDER.
 //
 // Its rows are split across data nodes whose clocks are not its order: the
-// meet numbers every message (`seq`). The record says who was called and
-// where each stands, a run of the caller's seat by its turn id and with no
-// verdict of its own; the rows say what was said, the outcome and why a seat
-// objected, which the record keeps no words of.
+// meet numbers every message (`seq`). The record says who was called, where
+// each stands and who is done with the outcome, a run of the caller's seat by
+// its turn id and in its own right; the rows say what was said, the outcome and
+// what is missing among it, which the record keeps no words of.
 //
 // Mutation: read the rows from the asker's store alone, order the messages by
-// time, file a confirmation as an objection, leave the verdicts off the
-// participants, drop a run's turn id, or give a run its seat's verdict, and a
-// case fails.
+// time, drop what a message is in its meet, leave out who is done or which
+// message the outcome is, drop a run's turn id, or give a run its seat's word, and
+// a case fails.
 func TestAMeetIsReadWholeAcrossTheFleetInItsOwnOrder(t *testing.T) {
 	t.Parallel()
 	fleet, a, b := twoNodes(t)
@@ -89,9 +89,10 @@ func TestAMeetIsReadWholeAcrossTheFleetInItsOwnOrder(t *testing.T) {
 		m.Participants[1].State, m.Participants[1].How, m.Participants[1].TurnID = meet.StateJoined,
 			meet.HowRun, "turn-eng"
 		m.Participants[2].State, m.Participants[2].Reason = meet.StateDeclined, meet.ReasonConversationHeld
+		m.Participants[3].State, m.Participants[3].How = meet.StateJoined, meet.HowRun
+		m.Outcome = &meet.Outcome{Seq: 5, By: "lead", At: at.Add(6 * time.Minute)}
+		m.Participants[0].Done, m.Participants[1].Done = 5, 5
 		m.ClosedAt, m.ClosedBy, m.CloseReason = at.Add(10*time.Minute), "lead", meet.CloseOutcome
-		m.Confirmations = []meet.Confirmation{{Seat: "eng", Verdict: meet.VerdictObject, At: at.Add(11 * time.Minute)},
-			{Seat: "lead", Verdict: meet.VerdictConfirm, At: at.Add(11 * time.Minute)}}
 	})
 	other := uuid.New()
 	// Message 1 is written LATER by node-b's clock than message 2 by node-a's.
@@ -102,14 +103,15 @@ func TestAMeetIsReadWholeAcrossTheFleetInItsOwnOrder(t *testing.T) {
 	publish(t, a, "said-3", at.Add(4*time.Minute), types.MeetMessageSent{MeetID: m.ID, Seq: 3,
 		Content: "qa could not join"})
 	publish(t, b, "said-4", at.Add(5*time.Minute), types.MeetMessageSent{MeetID: m.ID, Seq: 4,
-		Sender: "lead/turn-lead-2", To: []string{"eng"}, Content: "the rollback is merged", Closing: true,
-		TurnID: "turn-lead-2"})
+		Sender: "lead/turn-lead-2", To: []string{"eng"}, Content: "the rollback is merged", TurnID: "turn-lead-2"})
+	publish(t, a, "put", at.Add(6*time.Minute), types.MeetMessageSent{MeetID: m.ID, Seq: 5, Sender: "lead",
+		Content: "ship monday, rollback first", Kind: types.MeetKindOutcome, TurnID: "turn-lead"})
+	publish(t, b, "missing", at.Add(7*time.Minute), types.MeetMessageSent{MeetID: m.ID, Seq: 6,
+		Sender: "lead/turn-lead-2", Content: "monday is a freeze", Kind: types.MeetKindMissing, TurnID: "turn-lead-2"})
+	publish(t, b, "done", at.Add(8*time.Minute), types.MeetDone{MeetID: m.ID, Seat: "eng", OutcomeSeq: 5,
+		TurnID: "turn-eng"})
 	publish(t, b, "closed", at.Add(10*time.Minute), types.MeetClosed{MeetID: m.ID, ClosedBy: "lead",
-		CloseReason: string(meet.CloseOutcome), Outcome: "ship monday, rollback first", MessageCount: 3})
-	publish(t, a, "agreed", at.Add(11*time.Minute), types.MeetConfirmed{MeetID: m.ID, Seat: "lead",
-		Verdict: string(meet.VerdictConfirm), Reason: "fine by me"})
-	publish(t, b, "objected", at.Add(11*time.Minute), types.MeetConfirmed{MeetID: m.ID, Seat: "eng",
-		Verdict: string(meet.VerdictObject), Reason: "monday is a freeze"})
+		CloseReason: string(meet.CloseOutcome), OutcomeSeq: 5, Without: []string{"lead/turn-lead-2"}, MessageCount: 6})
 	publish(t, a, "elsewhere", at.Add(2*time.Minute), types.MeetMessageSent{MeetID: other, Seq: 1,
 		Sender: "pm", Content: "another meet"})
 
@@ -120,21 +122,21 @@ func TestAMeetIsReadWholeAcrossTheFleetInItsOwnOrder(t *testing.T) {
 		t.Errorf("coverage %+v (cut %v), want both nodes, complete and uncut", got.Coverage, got.Cut)
 	}
 	var seqs []int
-	var from []string
+	var from, kinds []string
 	for _, msg := range got.Messages {
-		seqs, from = append(seqs, msg.Seq), append(from, msg.From)
+		seqs, from, kinds = append(seqs, msg.Seq), append(from, msg.From), append(kinds, msg.Kind)
 		if msg.To == nil {
 			t.Errorf("message %d's to is null, which the wire declares a list", msg.Seq)
 		}
 	}
-	if !slices.Equal(seqs, []int{1, 2, 3, 4}) || !slices.Equal(from, []string{"lead", "eng", "", "lead/turn-lead-2"}) {
-		t.Errorf("messages %v from %v, want 1 to 4 from lead, eng, the engine and lead's run", seqs, from)
+	if !slices.Equal(seqs, []int{1, 2, 3, 4, 5, 6}) ||
+		!slices.Equal(from, []string{"lead", "eng", "", "lead/turn-lead-2", "lead", "lead/turn-lead-2"}) {
+		t.Fatalf("messages %v from %v, want 1 to 6 from lead, eng, the engine, lead's run, lead and its run", seqs, from)
 	}
-	if len(got.Objections) != 1 || got.Objections[0].Seat != "eng" || got.Objections[0].Reason != "monday is a freeze" {
-		t.Errorf("objections %+v, want eng's alone, with its reason", got.Objections)
-	}
-	if got.Outcome != "ship monday, rollback first" {
-		t.Errorf("outcome %q, want the closing row's", got.Outcome)
+	if !slices.Equal(kinds, []string{"", "", "", "", "outcome", "missing"}) ||
+		got.Messages[4].Words != "ship monday, rollback first" {
+		t.Errorf("the messages are %q, the fifth saying %q; want lead's outcome fifth, then what is missing", kinds,
+			got.Messages[4].Words)
 	}
 	if got.Meet == nil || !got.Available {
 		t.Fatalf("the record answered %+v (available %v), want the meet", got.Meet, got.Available)
@@ -147,14 +149,18 @@ func TestAMeetIsReadWholeAcrossTheFleetInItsOwnOrder(t *testing.T) {
 		}
 		byseat[key] = p
 	}
-	if run := byseat["lead/turn-lead-2"]; run.Seat != "lead" || run.Verdict != "" || byseat["lead"].Verdict != "confirm" {
-		t.Errorf("lead's run %+v beside lead %+v, want the run named by its turn id with no verdict, "+
-			"and lead's own confirming", run, byseat["lead"])
+	if run := byseat["lead/turn-lead-2"]; run.Seat != "lead" || run.Done || !byseat["lead"].Done {
+		t.Errorf("lead's run %+v beside lead %+v, want the run named by its turn id and not done, "+
+			"and lead itself done", run, byseat["lead"])
 	}
-	if byseat["eng"].Verdict != "object" || byseat["qa"].Reason != "conversation_held" ||
+	if want := (queries.MeetOutcome{Seq: 5, By: "lead", At: got.Messages[4].At}); got.Meet.Outcome == nil ||
+		*got.Meet.Outcome != want {
+		t.Errorf("the outcome is %+v, want %+v", got.Meet.Outcome, want)
+	}
+	if !byseat["eng"].Done || byseat["qa"].Done || byseat["qa"].Reason != "conversation_held" ||
 		got.Meet.CloseReason != "outcome" || got.Meet.Status != "closed" {
-		t.Errorf("the record as served: %+v, want eng objecting, qa declined on conversation_held, "+
-			"closed with an outcome", got.Meet)
+		t.Errorf("the record as served: %+v, want eng done, qa declined on conversation_held and not done, "+
+			"closed on an outcome", got.Meet)
 	}
 }
 

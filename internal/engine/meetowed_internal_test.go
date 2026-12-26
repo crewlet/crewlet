@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
@@ -179,6 +180,9 @@ func owedCases() []owedCase {
 	leaves := func(seat string) func(*testing.T, *owedRig) {
 		return func(t *testing.T, r *owedRig) { r.e.leaveMeet(t.Context(), r.m.ID, seat, meet.ReasonEnded) }
 	}
+	endsAs := func(call meetEnds) func(*testing.T, *owedRig) {
+		return func(t *testing.T, r *owedRig) { _, _ = r.sweEnds(t, call) }
+	}
 	return []owedCase{
 		{"a leave", nil, leaves("qa"), []string{"cto", "swe"}, "qa left", types.MeetLeft{}.EventType()},
 		{"the leave that closes", func(t *testing.T, r *owedRig) { r.m = r.open(t, "swe") }, leaves("swe"),
@@ -189,11 +193,28 @@ func owedCases() []owedCase {
 			}, []string{"cto", "swe"}, "qa cannot join", types.MeetDeclined{}.EventType()},
 		{"an idle close", nil, func(t *testing.T, r *owedRig) {
 			_, _ = r.e.closeIdleMeet(t.Context(), r.m.ID, time.Now().Add(time.Minute))
-		}, []string{"cto", "swe", "qa"}, meetIdleWord, types.MeetClosed{}.EventType()},
+		}, []string{"cto", "swe", "qa"}, "Nothing was said in this meet for an hour", types.MeetClosed{}.EventType()},
 		{"the budget's close", func(t *testing.T, r *owedRig) { r.spend(t) }, func(t *testing.T, r *owedRig) {
 			_, _ = r.e.sendMeet(t.Context(), meetWriter{Seat: "cto", TurnID: "cto-turn"}, r.stored(t),
 				types.MeetMessage{From: "cto", FromTurn: "cto-turn", Text: "the last one"})
-		}, []string{"cto", "swe", "qa"}, meetBudgetWord, types.MeetClosed{}.EventType()},
+		}, []string{"swe", "qa"}, "This meet's messages are spent", types.MeetClosed{}.EventType()},
+		{"the done that closes", func(t *testing.T, r *owedRig) {
+			r.launch(t, "swe", false)
+			r.puts(t, "cto", "qa")
+		}, endsAs(saysDone), []string{"cto", "qa"}, "Everyone in this meet is done with the outcome in message 1",
+			types.MeetClosed{}.EventType()},
+		{"a close on the rest", func(t *testing.T, r *owedRig) {
+			r.launch(t, "swe", false)
+			r.puts(t, "swe")
+		}, endsAs(closesNow), []string{"cto", "qa"}, "swe closed this meet on the outcome in message 1, without " +
+			"waiting for", types.MeetClosed{}.EventType()},
+		{"the done after which the rest only wait", func(t *testing.T, r *owedRig) {
+			r.launch(t, "swe", false)
+			r.puts(t, "cto")
+			r.changes(t, func(m meet.Meet) (meet.Meet, error) {
+				return m.Wait("qa", "job-qa", time.Time{}, time.Now(), m.Seq, nil)
+			})
+		}, endsAs(saysDone), []string{"qa"}, meetAwaitedWord, types.MeetMessageSent{}.EventType()},
 		{"a fresh session", func(t *testing.T, r *owedRig) { r.launch(t, "swe", true) },
 			func(t *testing.T, r *owedRig) {
 				run, _, _ := r.e.runSteers.store.Get(t.Context(), "swe-turn")
@@ -202,10 +223,20 @@ func owedCases() []owedCase {
 	}
 }
 
+// changes applies change to the meet's record.
+func (r *owedRig) changes(t *testing.T, change func(meet.Meet) (meet.Meet, error)) {
+	t.Helper()
+	m, err := r.e.meets.Update(t.Context(), r.m.ID, change)
+	if err != nil {
+		t.Fatalf("changing the meet's record: %v", err)
+	}
+	r.m = m
+}
+
 // call puts seat back to called, as its start is still on its way.
 func (r *owedRig) call(t *testing.T, seat string) {
 	t.Helper()
-	m, err := r.e.meets.Update(t.Context(), r.m.ID, func(m meet.Meet) (meet.Meet, error) {
+	r.changes(t, func(m meet.Meet) (meet.Meet, error) {
 		m.Participants = slices.Clone(m.Participants)
 		for i, p := range m.Participants {
 			if p.Seat == seat {
@@ -214,21 +245,38 @@ func (r *owedRig) call(t *testing.T, seat string) {
 		}
 		return m, nil
 	})
-	if err != nil {
-		t.Fatalf("calling %s: %v", seat, err)
-	}
-	r.m = m
 }
 
 // spend leaves one message of the meet's budget.
 func (r *owedRig) spend(t *testing.T) {
 	t.Helper()
-	if _, err := r.e.meets.Update(t.Context(), r.m.ID, func(m meet.Meet) (meet.Meet, error) {
+	r.changes(t, func(m meet.Meet) (meet.Meet, error) {
 		m.Used = m.Budget - 1
 		return m, nil
-	}); err != nil {
-		t.Fatalf("spending the budget: %v", err)
-	}
+	})
+}
+
+// puts has by put the meet's outcome, message 1, and done say they are done with it, on
+// the record alone.
+func (r *owedRig) puts(t *testing.T, by string, done ...string) {
+	t.Helper()
+	now := time.Now()
+	r.changes(t, func(m meet.Meet) (meet.Meet, error) {
+		m, _, err := m.SendSaid(by, nil, false, types.MeetKindOutcome, now)
+		for _, key := range done {
+			if err == nil {
+				m, _, err = m.DoneSaid(key, now)
+			}
+		}
+		return m, err
+	})
+}
+
+// sweEnds makes call from swe's run.
+func (r *owedRig) sweEnds(t *testing.T, call meetEnds) (builtin.MeetEnding, error) {
+	t.Helper()
+	run := mustRow(t, r.e.runSteers.store, "swe-turn")
+	return call(t.Context(), newMeetDesk(r.e), &turnctx.Turn{RunID: "swe-turn"}, run.LaunchID, r.m.ID)
 }
 
 // settled holds the rig to c told once: each of c.hears heard the engine's word once,
@@ -290,21 +338,21 @@ func (r *owedRig) sweep(t *testing.T) {
 
 // A WORD THE BROKER DID NOT TAKE STAYS OWED TO WHOEVER IT DID NOT REACH, and a sweep
 // sends it: whether the broker refused everything or one participant's wake alone,
-// everybody ends up told once and the history has one row.
+// everybody ends up told once and the history has one row, a member's close among them.
 //
 // Mutation: clear a word whose wake failed, or have the sweep send only what an open
 // meet owes, and cases go red.
 func TestAWordTheBrokerRefusedIsSentByTheSweepOnce(t *testing.T) {
 	t.Parallel()
-	refusals := map[string]func(*events.Event) bool{
-		"everything": func(ev *events.Event) bool { return true },
-		"cto's wake": func(ev *events.Event) bool {
-			msg, wake := events.DataAs[*types.MeetMessage](ev)
-			return wake && msg.For == "cto"
-		},
-	}
 	for _, c := range owedCases() {
-		for broker, refuse := range refusals {
+		first := c.hears[0]
+		for broker, refuse := range map[string]func(*events.Event) bool{
+			"everything": func(*events.Event) bool { return true },
+			"one wake": func(ev *events.Event) bool {
+				msg, wake := events.DataAs[*types.MeetMessage](ev)
+				return wake && msg.For == first
+			},
+		} {
 			t.Run(c.name+"/"+broker, func(t *testing.T) {
 				t.Parallel()
 				r := newOwedRig(t)
@@ -313,8 +361,8 @@ func TestAWordTheBrokerRefusedIsSentByTheSweepOnce(t *testing.T) {
 				}
 				r.q.refuse = refuse
 				c.change(t, r)
-				if m := r.stored(t); len(m.Unsent) != 1 || !slices.Contains(m.Unsent[0].To, "cto") {
-					t.Fatalf("the meet owes %+v, want the word still owed to cto", m.Unsent)
+				if m := r.stored(t); len(m.Unsent) != 1 || !slices.Contains(m.Unsent[0].To, first) {
+					t.Fatalf("the meet owes %+v, want the word still owed to %s", m.Unsent, first)
 				}
 				r.q.refuse = nil
 				r.sweep(t)
@@ -347,79 +395,36 @@ func TestTwoNodesSendingOneWordAreHeardOnce(t *testing.T) {
 	r.settled(t, c, "after both")
 }
 
-// AN OUTCOME IS THE CLOSER'S TO RECORD: a close whose answer was lost tells everyone
-// else and leaves its row waiting for the outcome, which the closer's own next call of
-// it brings; once the closer's run is gone the sweep records the close without one.
+// A CALL THAT CLOSED THE MEET IS ANSWERED SO THOUGH THE STORE'S ANSWER WAS LOST: the
+// change is on the record, so the run is told the meet is over, as it would have been.
 //
-// Mutation: let a sweep record the close while its closer's run works, or refuse the
-// closer's next call as a closed meet's, and this goes red.
-func TestACloseCutShortIsTakenUpByItsCloser(t *testing.T) {
-	t.Parallel()
-	outcomes := func(r *owedRig) (out []string) {
-		for _, ev := range r.q.took {
-			if row, ok := events.DataAs[*types.MeetClosed](ev); ok {
-				out = append(out, row.Outcome)
-			}
-		}
-		return out
-	}
-	cut := func(t *testing.T, r *owedRig) {
-		t.Helper()
-		if _, err := r.e.meets.Update(t.Context(), r.m.ID, func(m meet.Meet) (meet.Meet, error) {
-			return m.CloseSaid("swe", meet.CloseOutcome, time.Now())
-		}); err != nil {
-			t.Fatalf("the close: %v", err)
-		}
-		r.sweep(t)
-	}
-	t.Run("the closer calls again", func(t *testing.T) {
-		t.Parallel()
-		r := newOwedRig(t)
-		run := r.launch(t, "swe", false)
-		cut(t, r)
-		if words, _ := r.heard(); len(words["cto"]) != 1 || len(words["qa"]) != 1 || len(words["swe"]) != 0 {
-			t.Errorf("the close was told %v, want cto and qa once and never swe", words)
-		}
-		if got := outcomes(r); len(got) != 0 {
-			t.Fatalf("the sweep recorded the close (%q) while swe's run may still bring its outcome", got)
-		}
-		if _, err := newMeetDesk(r.e).Close(t.Context(), &turnctx.Turn{RunID: "swe-turn"}, run.LaunchID, r.m.ID,
-			"ship on Friday", 0); err != nil {
-			t.Fatalf("swe's next close_meet: %v", err)
-		}
-		if got := outcomes(r); !slices.Equal(got, []string{"ship on Friday"}) {
-			t.Errorf("the close is recorded with %q, want its outcome once", got)
-		}
-		if m := r.stored(t); len(m.Unsent) != 0 {
-			t.Errorf("the meet still owes %+v", m.Unsent)
-		}
-	})
-	t.Run("the closer's run is gone", func(t *testing.T) {
-		t.Parallel()
-		r := newOwedRig(t)
-		cut(t, r)
-		if got := outcomes(r); !slices.Equal(got, []string{""}) {
-			t.Errorf("the close is recorded as %q, want once with no outcome", got)
-		}
-	})
-}
-
-// A CLOSE THAT LANDED UNHEARD IS A CLOSE TO ITS CALLER: the seat is answered as if the
-// store had, and the outcome is on the row.
-//
-// Mutation: answer the store's error where the close is on the record, and this goes
+// Mutation: answer the store's error where the change is on the record, and this goes
 // red.
-func TestACloseWhoseAnswerWasLostIsAnsweredAsClosed(t *testing.T) {
+func TestACallThatClosedTheMeetIsAnsweredSoThoughTheStoresAnswerWasLost(t *testing.T) {
 	t.Parallel()
-	r := newOwedRig(t)
-	run := r.launch(t, "swe", false)
-	r.meets.unsure = true
-	if _, err := newMeetDesk(r.e).Close(t.Context(), &turnctx.Turn{RunID: "swe-turn"}, run.LaunchID, r.m.ID,
-		"ship on Friday", 0); err != nil {
-		t.Fatalf("close_meet: %v", err)
+	for name, c := range map[string]struct {
+		puts, done, says string
+		call             meetEnds
+	}{
+		"the last done":       {"cto", "qa", "Everyone in this meet is done", saysDone},
+		"a close on the rest": {"swe", "qa", "You closed this meet on the outcome in message 1", closesNow},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newOwedRig(t)
+			r.launch(t, "swe", false)
+			r.puts(t, c.puts, c.done)
+			r.meets.unsure = true
+			got, err := r.sweEnds(t, c.call)
+			if err != nil || len(got.Heard.Messages) != 1 || got.Heard.Messages[0].Kind != types.MeetKindClosing ||
+				!strings.HasPrefix(got.Heard.Messages[0].Text, c.says) {
+				t.Errorf("the call answered %+v, %v; want the closing word, %q", got, err, c.says)
+			}
+			if r.meets.unsure || r.stored(t).Open() {
+				t.Errorf("no answer was lost (%v), or the meet is open", r.meets.unsure)
+			}
+		})
 	}
-	r.settled(t, owedCase{hears: []string{"cto", "qa"}, says: "swe", row: types.MeetClosed{}.EventType()},
-		"after the close")
 }
 
 // A MEMBER'S MESSAGE SENDS WHAT THE MEET STILL OWES: whoever decides it does not wait
@@ -436,7 +441,7 @@ func TestAMembersMessageSendsWhatTheMeetOwes(t *testing.T) {
 	r.q.refuse = nil
 	owing := r.stored(t)
 	decide := func(from string) {
-		msg := owing.Message(owing.Seq, from, "", nil, "words", false, false)
+		msg := owing.Message(owing.Seq, from, "", nil, "words", false, "")
 		msg.For = "swe"
 		r.e.meetOf(t.Context(), "swe", events.New(msg, tracing.TraceOf(t.Context())), &msg)
 	}
@@ -558,7 +563,7 @@ func TestACallThatReachedNobodyIsAnsweredClosed(t *testing.T) {
 		c := standingCall{caller: caller, invites: []meetInvite{{Seat: "gone"}, {Seat: "other"}},
 			answers: map[string]meetSeatAnswer{"gone": {Seat: "gone", State: meet.StateCalled},
 				"other": {Seat: "other", State: meet.StateCalled}}}
-		got := r.e.beginMeet(t.Context(), m, c, m.Message(1, "lead", "lead-turn", nil, "Ship it?", false, false))
+		got := r.e.beginMeet(t.Context(), m, c, m.Message(1, "lead", "lead-turn", nil, "Ship it?", false, ""))
 		in := slices.Contains(r.row(t, "lead-turn").Meets, id)
 		if got.Closed == reached || r.meetOf(t, id).Open() != reached || in != reached {
 			t.Errorf("other reached %v: the call is answered closed %v, its meet open %v, lead's run in it %v",

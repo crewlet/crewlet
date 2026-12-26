@@ -313,9 +313,10 @@ func (f foldedGates) readmits(node string) bool {
 
 // brought is what a generation record's writer says of an eviction of node that its rows hold
 // from sequence from on: whether the log lost its record since, and whether it is of a log
-// deleted before this one ([CarriedEviction]). settled is what those rows read.
+// deleted before this one ([CarriedEviction]). hasRead is what those rows read: NOT WHAT THEY KNOW THE END OF
+// ([Standings.settled]), since a stray gate of a void generation can stand where the lost record did.
 func (f foldedGates) brought(ctx context.Context, node string, from uint64,
-	settled func(context.Context, standingRecord) (bool, error)) (lost, older bool, err error) {
+	hasRead func(context.Context, standingRecord) (bool, error)) (lost, older bool, err error) {
 
 	if from < f.first {
 		return false, true, nil // trimmed, so nothing says it isn't
@@ -324,7 +325,7 @@ func (f foldedGates) brought(ctx context.Context, node string, from uint64,
 		if e.seq != from {
 			continue
 		}
-		read, err := settled(ctx, e.standingRecord)
+		read, err := hasRead(ctx, e.standingRecord)
 		switch {
 		case err != nil:
 			return false, false, err
