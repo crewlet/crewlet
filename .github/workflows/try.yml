@@ -14,13 +14,8 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'histp 9001941'
-          - 'histp 9002403'
-          - 'histp 9002034'
-          - 'histp 9002020'
-          - 'histp 9002224'
-          - 'histp 9001298 9002489'
-          - 'histp 9002432 9002301'
+          - 'suite ./internal/chatlet'
+          - 'suite ./internal/statelog/... ./cmd/crewlet'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -29,7 +24,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: e51245318525f867c4a3e0d439de99acad9325e7
+          ref: c26c9fc713602876f026f6a5cdb1a2c5a62e7fb8
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
