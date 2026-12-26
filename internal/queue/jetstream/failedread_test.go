@@ -146,7 +146,6 @@ func TestMailKeptPastFailedReadsKeepsItsPlace(t *testing.T) {
 	var mu sync.Mutex
 	var ran []string
 	seen, lefts := map[string]bool{}, map[string]int{}
-	asides := func() int { mu.Lock(); defer mu.Unlock(); return len(seen) }
 	handler := func(hctx context.Context, evs []*events.Event) queue.Result {
 		mu.Lock()
 		defer mu.Unlock()
@@ -179,7 +178,7 @@ func TestMailKeptPastFailedReadsKeepsItsPlace(t *testing.T) {
 		queue.NewBatchOptions(0, 2)); err != nil {
 		t.Fatalf("SubscribeBatch: %v", err)
 	}
-	waitUntil(t, "all three to be set aside", func() bool { return asides() == 3 })
+	waitUntil(t, "all three to be set aside", func() bool { return heldAside(q.lookup(topic, group)[0]) == 3 })
 	between.Store(0)
 	at, err := q.Attachment(ctx, topic, group)
 	if err != nil {

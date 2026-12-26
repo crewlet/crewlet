@@ -106,9 +106,7 @@ func TestLaneMailWaitsForTheRoomToJoin(t *testing.T) {
 				t.Fatalf("the drain's first turn holds %v, want 0", numbers(part.Items))
 			}
 			left.Ran(part, queue.OutcomeAck)
-			if later := left.Join(tc.lane, nil); len(later) != 0 {
-				t.Errorf("with nothing kept, %v were told to wait for a later drain", numbers(later))
-			}
+			left.Join(tc.lane)
 			if got, want := len(left.Rest()), 2+len(tc.lane); got != want {
 				t.Errorf("%d are left to dispatch, want %d", got, want)
 			}
@@ -116,7 +114,7 @@ func TestLaneMailWaitsForTheRoomToJoin(t *testing.T) {
 				t.Errorf("the next lane read may take %d, want %d", events, tc.laneFor)
 			}
 			last := tc.lane[len(tc.lane)-1]
-			if !left.Replace(func(l *letter) bool { return l == last }, last) {
+			if !left.Replace(func(l *letter) bool { return l == last }, func(l *letter) *letter { return l }) {
 				t.Errorf("the lane's %d is not found to be replaced", last.n)
 			}
 			var turns [][]int
@@ -131,50 +129,63 @@ func TestLaneMailWaitsForTheRoomToJoin(t *testing.T) {
 	}
 }
 
-// LANE MAIL FOLLOWS WHAT IS KEPT OF ITS OWN CONVERSATION, and joins ahead of what is kept
-// of any other. Kept lane mail holds none up: it came after what is joining.
+// NOTHING OVERTAKES WITHIN A CONVERSATION: what is kept of one the drain holds mail of
+// goes in with it, oldest first, up to a turn's count and bytes, and what came after that
+// leaves the drain for the consumer to keep. Another conversation's kept mail is neither
+// taken nor waited for, and a person whose message has to leave still goes before the rest.
 //
-// Mutations, each red: join it all; have it follow whatever is kept; count kept lane mail.
-func TestLaneMailFollowsItsConversationsKeptMail(t *testing.T) {
+// Mutations, each red: take kept mail of any conversation; take it in the order it is
+// kept; take more than a turn; run what came after mail that had no room; leave the
+// person's turn its place among the others.
+func TestKeptMailGoesWithItsConversation(t *testing.T) {
 	t.Parallel()
-	lane := func(n int) *letter {
+	conversations := map[int]string{1: "one", 2: "one", 3: "one", 4: "one", 5: "two", 6: "one", 0: "two"}
+	const people = 6 // from here on, a person's
+	of := func(n int) *letter {
 		l := newLetter(n)
-		queue.Prioritize(l.ev)
+		if n >= people {
+			queue.Prioritize(l.ev)
+		}
 		return l
 	}
-	conv := func(ev *events.Event) string {
-		for n, of := range map[int]string{1: "one", 2: "one", 3: "one", 4: "two", 5: "one"} {
-			if newLetter(n).ev.Timestamp.Equal(ev.Timestamp) {
-				return of
-			}
+	all := func(ns []int) []*letter {
+		ls := make([]*letter, len(ns))
+		for i, n := range ns {
+			ls[i] = of(n)
 		}
-		return ""
+		return ls
 	}
 	for name, tc := range map[string]struct {
-		kept, later []int
-		laneKept    bool
-		turns       [][]int
+		holds, kept  []int
+		large        int // the one that fills a turn alone
+		joins, later []int
+		turns        [][]int
 	}{
-		"some of its own is kept": {kept: []int{2}, later: []int{3}, turns: [][]int{{4}, {1}}},
-		"its own lane mail is":    {kept: []int{5}, laneKept: true, turns: [][]int{{1, 3}, {4}}},
-		"nothing is":              {turns: [][]int{{1, 3}, {4}}},
+		"it goes in, oldest first":      {holds: []int{5, 3}, kept: []int{2, 1}, joins: []int{1, 2}, turns: [][]int{{1, 2, 3}, {5}}},
+		"another's stays":               {holds: []int{5}, kept: []int{1, 2}, turns: [][]int{{5}}},
+		"what came after waits":         {holds: []int{5, 3, 4}, kept: []int{1, 2}, joins: []int{1, 2}, later: []int{4}, turns: [][]int{{1, 2, 3}, {5}}},
+		"for want of bytes too":         {holds: []int{5, 3}, kept: []int{1, 2}, large: 1, joins: []int{1}, later: []int{3}, turns: [][]int{{1}, {5}}},
+		"newer kept mail stays kept":    {holds: []int{1, 2, 3}, kept: []int{4}, turns: [][]int{{1, 2, 3}}},
+		"a person's turn takes it":      {holds: []int{0, 6}, kept: []int{1}, joins: []int{1}, turns: [][]int{{1, 6}, {0}}},
+		"and goes first with none left": {holds: []int{0, 6}, kept: []int{1, 2, 3}, joins: []int{1, 2, 3}, later: []int{6}, turns: [][]int{{1, 2, 3}, {0}}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			left := queue.NewDispatch([]*letter{newLetter(1)}, conv, func(l *letter) *events.Event { return l.ev },
+			left := queue.NewDispatch(all(tc.holds), func(ev *events.Event) string {
+				return conversations[ev.Timestamp.Second()]
+			}, func(l *letter) *events.Event { return l.ev },
 				func(l *letter) queue.Attempt { return queue.Attempt{Nth: l.nth, Budget: 25} },
-				(*letter).size, &queue.TriedAlone{})
-			var kept []*letter
-			for _, n := range tc.kept {
-				if l := newLetter(n); tc.laneKept {
-					kept = append(kept, lane(n))
-				} else {
-					kept = append(kept, l)
-				}
+				func(l *letter) int {
+					if l.n == tc.large {
+						return queue.MaxDrainBytes
+					}
+					return 1
+				}, &queue.TriedAlone{})
+			joins, later := left.Gather(all(tc.kept), 3)
+			if !slices.Equal(numbers(joins), tc.joins) || !slices.Equal(numbers(later), tc.later) {
+				t.Errorf("%v go in and %v wait, want %v and %v", numbers(joins), numbers(later), tc.joins, tc.later)
 			}
-			if later := numbers(left.Join([]*letter{lane(3), lane(4)}, kept)); !slices.Equal(later, tc.later) {
-				t.Errorf("%v wait behind what is kept, want %v", later, tc.later)
-			}
+			left.Take(joins)
 			var turns [][]int
 			for part, ok := left.Next(); ok; part, ok = left.Next() {
 				turns = append(turns, numbers(part.Items))

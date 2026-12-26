@@ -734,7 +734,8 @@ type Unsubscribe func(ctx context.Context) error
 // partitions on the thread, since merging it with unrelated top-level pings
 // would hand one digest a reply target naming only one. internal/queue cannot
 // import internal/notify, so the producer stamps both values and the caller
-// hands the partition one down (node.partitionKey, over notify.KeyOf).
+// hands the partition one down (node.partitionKey, over notify.KeyOf). It says it of the
+// event alone and never calls the queue, which may ask it under a lock of its own.
 type BatchKeyFunc func(ev *events.Event) string
 
 // PublishListener is invoked inline on every publish. Listeners run in the

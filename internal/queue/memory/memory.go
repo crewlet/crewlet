@@ -307,7 +307,7 @@ type subscription struct {
 	// stopped its drain with, and what a Readmit put back. Unspent, as the broker's
 	// attachment keeps them, and charged should that consumer be dropped before they
 	// run. KEPT UNTIL IT RUNS, not until a drain takes it: one cut off again leaves
-	// it its place ahead of its conversation's lane mail ([queue.Dispatch.Follows]).
+	// it its place ahead of its conversation's lane mail ([queue.Dispatch.Gather]).
 	keptBy map[*events.Event]*consumer
 
 	// arrived is when this subscription received each event it holds, by

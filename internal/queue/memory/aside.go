@@ -72,6 +72,20 @@ func (s *subscription) keepLocked(m *consumer, evs []*events.Event) {
 	}
 }
 
+// putOffLocked keeps evs, which m's drain took and had no room for, unspent and behind
+// what else is kept.
+func (s *subscription) putOffLocked(m *consumer, evs []*events.Event) {
+	undrainLocked(s, evs)
+	at := 0
+	for i, ev := range s.mail {
+		if s.keptBy[ev] != nil {
+			at = i + 1
+		}
+	}
+	s.keepLocked(m, evs)
+	s.mail = slices.Insert(s.mail, at, evs...)
+}
+
 // inArrival is entries' events in the order their subscription received them.
 func inArrival(entries []asideEntry) []*events.Event {
 	sorted := slices.Clone(entries)

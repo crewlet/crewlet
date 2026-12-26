@@ -34,12 +34,19 @@ import (
 // ([Dispatch.Join]).
 
 // AND BUT FOR MAIL THE CONSUMER KEEPS, taken in hand and not run: readmitted, held, or in
-// a drain a read cut off. The next drain takes that first, and a lane event of a
-// conversation it keeps mail of follows that ([Dispatch.Follows]), however many drains it
-// takes. It is kept until it runs. A lane event of any other conversation goes ahead of
-// all of it. MAIL AT THE BROKER HAS NO SUCH PLACE, handed back there or never read: a
-// read the broker REFUSES ends the collecting and not the drain, for a refusal may last
-// and would hold the person up too, so a turn can run on part of its conversation's mail.
+// a drain a read cut off. NOTHING OVERTAKES IT WITHIN ITS CONVERSATION: before every
+// partition, what is kept of the conversations the drain holds goes in with them
+// ([Dispatch.Gather]), so a person waits for their own older mail and nobody else's. What
+// has no room is kept behind it, for as many turns as that takes. Background mail that is
+// kept waits for a gap in the lane, as it would at the broker.
+
+// THE CONSUMER KEEPS NO MORE OF THE LANE THAN TWO DRAINS TAKE: past a drain's worth the
+// lane is not read until some of it has run, and a person of another conversation whose
+// message is behind that in the lane waits so long.
+
+// MAIL AT THE BROKER HAS NO SUCH PLACE, handed back there or never read. A read the broker
+// REFUSES ends the collecting and not the drain, for a refusal may last and would hold the
+// person up too, so a turn can run on part of its conversation's mail.
 
 // AN EVENT STORED AND NOT YET COUNTED (Waiting may trail a Publish) is taken by the
 // first read that counts it: no reader can order its own Publish against another

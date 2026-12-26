@@ -301,32 +301,61 @@ func TestAHandlersAnswerSettlesTheDeliveryThatCameMeanwhile(t *testing.T) {
 	}
 }
 
-// AND ITS PLACE AS KEPT MAIL: a drain that began with the older delivery has not read
-// the lane yet, and knows it by that delivery ([attachment.dispatchBatch]).
+// AND ITS PLACE AS KEPT MAIL, so that a stop met before it runs keeps it rather than
+// charging it ([attachment.setBack]): whether the drain that takes the older one is
+// brought the newer by its own read, or by the lane's before a later partition.
 //
-// Mutation: leave the newer unmarked, and a person's message in the lane waits a turn.
+// Mutation: leave the newer unmarked, by either read.
 func TestANewerDeliveryIsKeptMailAsTheOlderWas(t *testing.T) {
 	t.Parallel()
-	older := conversationMsg(t, "again", "again", 7, 1, false)
-	newer := &answeredMsg{data: older.data,
-		md: &jetstream.MsgMetadata{NumDelivered: 2, Sequence: older.md.Sequence}}
-	a := spacingAttachment(t, &scriptedConsumer{t: t, answers: []pullAnswer{{delivered: []mail{newer}}, {}}})
-	person := conversationMsg(t, "person", "other", 8, 1, true)
-	a.lane = &scriptedConsumer{t: t, answers: []pullAnswer{{delivered: []mail{person}}, {}, {}}}
-	d, ok := a.toDelivery(older)
-	if !ok {
-		t.Fatal("the older delivery does not decode")
+	key := func(ev *events.Event) string { c, _ := ev.Payload["conversation"].(string); return c }
+	for name, person := range map[string]bool{"its own drain's read": false, "the lane's between partitions": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			older := conversationMsg(t, "again", "again", 7, 1, person)
+			newer := &answeredMsg{data: older.data,
+				md: &jetstream.MsgMetadata{NumDelivered: 2, Sequence: older.md.Sequence}}
+			brings := &scriptedConsumer{t: t, answers: []pullAnswer{{delivered: []mail{newer}}, {}}}
+			a := spacingAttachment(t, brings)
+			if person {
+				a.cons = &scriptedConsumer{t: t, answers: []pullAnswer{{}}}
+			}
+			d, ok := a.toDelivery(older)
+			if !ok {
+				t.Fatal("the older delivery does not decode")
+			}
+			a.keepForNextDrain([]delivery{d})
+			opts := queue.DefaultBatchOptions()
+			var held []delivery
+			if person {
+				a.lane = &scriptedConsumer{t: t, answers: []pullAnswer{{}}}
+				left := queue.NewDispatch(a.drain(t.Context(), opts), key, eventOf, a.attemptOf, delivery.size, &a.tried)
+				a.lane = brings
+				a.gatherWaiting(t.Context(), left, opts.EffectiveMaxBatch(), true)
+				held = left.Rest()
+			} else {
+				held = a.drain(t.Context(), opts)
+			}
+			if len(held) != 1 || nthDelivery(held[0].msg) != 2 || !held[0].readmitted {
+				t.Errorf("the drain holds %v, want the newer delivery alone, marked as kept", held)
+			}
+		})
 	}
-	a.keepForNextDrain([]delivery{d})
-	var got []string
-	opts := queue.DefaultBatchOptions()
-	a.dispatchBatch(t.Context(), a.drain(t.Context(), opts), func(_ context.Context, evs []*events.Event) queue.Result {
-		for _, ev := range evs {
-			got = append(got, ev.Type)
+}
+
+// NO TURN RUNS ON A GATHERING A GATE CUT SHORT, though the gate has opened again by the
+// time the turn is due: the lane was not read, and a person's message may wait there.
+//
+// Mutation: say all was asked, and the turn runs ahead of that message.
+func TestAShutGateIsNoGathering(t *testing.T) {
+	t.Parallel()
+	a := spacingAttachment(t, &scriptedConsumer{t: t, answers: []pullAnswer{{}}})
+	left := queue.NewDispatch([]delivery{}, func(*events.Event) string { return "" }, eventOf,
+		a.attemptOf, delivery.size, &a.tried)
+	for _, shut := range []bool{true, false} {
+		a.quiesced.Store(shut)
+		if gathered, answered := a.gatherWaiting(t.Context(), left, 1, true); gathered == shut || !answered {
+			t.Errorf("with the gate shut %v, gathered is %v and answered %v, want %v and true", shut, gathered, answered, !shut)
 		}
-		return queue.Ack()
-	}, func(ev *events.Event) string { c, _ := ev.Payload["conversation"].(string); return c }, opts)
-	if want := []string{"person", "again"}; !slices.Equal(got, want) {
-		t.Errorf("the turns ran %v, want %v", got, want)
 	}
 }

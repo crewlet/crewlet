@@ -502,7 +502,7 @@ func TestLaneMailRunsBetweenTheTurnsOfATrial(t *testing.T) {
 
 	person := newLetter(50)
 	queue.Prioritize(person.ev)
-	left.Join([]*letter{person}, nil)
+	left.Join([]*letter{person})
 	var got [][]int
 	for {
 		part, ok := left.Next()
