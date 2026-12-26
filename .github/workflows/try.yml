@@ -14,6 +14,9 @@ jobs:
       fail-fast: false
       matrix:
         what:
+          - 'one TestTheBetterRowsOpenTheNextOverEveryWorseGeneration'
+          - 'one TestTheAnswerCountsWhatAnEvictedPeerWrote'
+          - 'brkone r-plan-counts-no-evicted TestTheAnswerCountsWhatAnEvictedPeerWrote'
           - 'hist 3000074'
           - 'seeds 3000000-3000500'
     steps:
@@ -24,7 +27,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: cad319ddbc7fc1d77b6c9f621beec2a045b428d6
+          ref: e19c66bea0dfe876953aa1e739e6d5e77ca2ddeb
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
