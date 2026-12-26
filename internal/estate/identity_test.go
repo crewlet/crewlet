@@ -178,18 +178,20 @@ func liveHeld(vouch iamdomain.Vouch) iamdomain.HeldSession {
 // session the company's invalidation ended is opened by its view ticket.
 func TestANamedSessionsStandingCrossesWhole(t *testing.T) {
 	t.Parallel()
-	f := newFleet(t, "data-a")
-	vouch := iamdomain.Vouch{Lag: 3 * time.Second, Deferred: true}
-	f.nodes["data-a"].set(func(n *fakeNode) { n.directory = directory{vouch: vouch} })
-	callers := f.client.Callers(iamdomain.Through{})
-	got, err := callers.SessionStanding(t.Context(), sessionLineage, tokenApplied)
-	if want := liveHeld(vouch); err != nil || !reflect.DeepEqual(got, want) {
-		t.Errorf("a held session = (%+v, %v), want %+v", got, err, want)
-	}
-	if got, err := callers.SessionStanding(t.Context(), "018f3a9c-0000-7000-8000-00000000dead",
-		tokenApplied); err != nil || got.Owner != "" {
-		t.Errorf("a session nobody holds = (%+v, %v), want nobody's", got, err)
-	}
+	inBubble(t, func(t *testing.T) {
+		f := newFleet(t, "data-a")
+		vouch := iamdomain.Vouch{Lag: 3 * time.Second, Deferred: true}
+		f.nodes["data-a"].set(func(n *fakeNode) { n.directory = directory{vouch: vouch} })
+		callers := f.client.Callers(iamdomain.Through{})
+		got, err := callers.SessionStanding(t.Context(), sessionLineage, tokenApplied)
+		if want := liveHeld(vouch); err != nil || !reflect.DeepEqual(got, want) {
+			t.Errorf("a held session = (%+v, %v), want %+v", got, err, want)
+		}
+		if got, err := callers.SessionStanding(t.Context(), "018f3a9c-0000-7000-8000-00000000dead",
+			tokenApplied); err != nil || got.Owner != "" {
+			t.Errorf("a session nobody holds = (%+v, %v), want nobody's", got, err)
+		}
+	})
 }
 
 // NO ANSWER ABOUT A CALLER COMES FROM ROWS OLDER THAN THE ASKER'S OWN: every
@@ -199,54 +201,56 @@ func TestANamedSessionsStandingCrossesWhole(t *testing.T) {
 // from any one of the four operations and that one is answered by the old rows.
 func TestACallersFactsNeverComeFromRowsOlderThanTheAskers(t *testing.T) {
 	t.Parallel()
-	log := time.Unix(1000, 0).UTC()
-	at := func(keyedTo time.Time, seq uint64) iamdomain.Through {
-		return iamdomain.Through{KeyedTo: keyedTo,
-			At: statelog.Position{Stream: identityStream, Generation: 1, Seq: seq}}
-	}
-	f := newFleet(t, "data-a", "data-b")
-	old := directory{through: at(log, 39)}
-	asks := map[string]func(Callers) error{
-		"session": func(c Callers) error {
-			_, err := c.Session(t.Context(), sessionLineage, sessionPerson)
-			return err
-		},
-		"session standing": func(c Callers) error {
-			_, err := c.SessionStanding(t.Context(), sessionLineage, tokenApplied)
-			return err
-		},
-		"machine token": func(c Callers) error {
-			_, err := c.MachineToken(t.Context(), presentedToken())
-			return err
-		},
-		"binding": func(c Callers) error {
-			_, _, err := c.BindingByLogin(t.Context(), "jane.doe")
-			return err
-		},
-	}
-	for _, step := range []struct {
-		name   string
-		b      directory
-		served bool
-	}{
-		{"one node's rows cover the asker's", directory{through: at(log, 40)}, true},
-		{"both are older", old, false},
-		{"the other is on another log", directory{through: at(log.Add(time.Hour), 900)}, false},
-	} {
-		f.nodes["data-a"].set(func(n *fakeNode) { n.directory = old })
-		f.nodes["data-b"].set(func(n *fakeNode) { n.directory = step.b })
-		for name, ask := range asks {
-			err := ask(f.client.Callers(at(log, 40)))
-			var unserved *ErrUnserved
-			if step.served && err != nil || !step.served && !errors.As(err, &unserved) {
-				t.Errorf("%s, %s: %v, want served = %v", step.name, name, err, step.served)
-			}
-			// A NODE HOLDING NO ROWS OF ITS OWN asks for no position.
-			if err := ask(f.client.Callers(iamdomain.Through{})); err != nil {
-				t.Errorf("%s, %s asked with no rows of its own: %v", step.name, name, err)
+	inBubble(t, func(t *testing.T) {
+		log := time.Unix(1000, 0).UTC()
+		at := func(keyedTo time.Time, seq uint64) iamdomain.Through {
+			return iamdomain.Through{KeyedTo: keyedTo,
+				At: statelog.Position{Stream: identityStream, Generation: 1, Seq: seq}}
+		}
+		f := newFleet(t, "data-a", "data-b")
+		old := directory{through: at(log, 39)}
+		asks := map[string]func(Callers) error{
+			"session": func(c Callers) error {
+				_, err := c.Session(t.Context(), sessionLineage, sessionPerson)
+				return err
+			},
+			"session standing": func(c Callers) error {
+				_, err := c.SessionStanding(t.Context(), sessionLineage, tokenApplied)
+				return err
+			},
+			"machine token": func(c Callers) error {
+				_, err := c.MachineToken(t.Context(), presentedToken())
+				return err
+			},
+			"binding": func(c Callers) error {
+				_, _, err := c.BindingByLogin(t.Context(), "jane.doe")
+				return err
+			},
+		}
+		for _, step := range []struct {
+			name   string
+			b      directory
+			served bool
+		}{
+			{"one node's rows cover the asker's", directory{through: at(log, 40)}, true},
+			{"both are older", old, false},
+			{"the other is on another log", directory{through: at(log.Add(time.Hour), 900)}, false},
+		} {
+			f.nodes["data-a"].set(func(n *fakeNode) { n.directory = old })
+			f.nodes["data-b"].set(func(n *fakeNode) { n.directory = step.b })
+			for name, ask := range asks {
+				err := ask(f.client.Callers(at(log, 40)))
+				var unserved *ErrUnserved
+				if step.served && err != nil || !step.served && !errors.As(err, &unserved) {
+					t.Errorf("%s, %s: %v, want served = %v", step.name, name, err, step.served)
+				}
+				// A NODE HOLDING NO ROWS OF ITS OWN asks for no position.
+				if err := ask(f.client.Callers(iamdomain.Through{})); err != nil {
+					t.Errorf("%s, %s asked with no rows of its own: %v", step.name, name, err)
+				}
 			}
 		}
-	}
+	})
 }
 
 // A SILENT NODE COSTS A PERSON'S PAGE THREE SECONDS ONCE: the first request
@@ -314,30 +318,32 @@ func liveSession() session.Identity {
 // last case sees no error.
 func TestASessionsFactsCrossWhole(t *testing.T) {
 	t.Parallel()
-	f := newFleet(t, "data-a")
-	vouch := iamdomain.Vouch{Lag: 3 * time.Second, Deferred: true}
-	f.nodes["data-a"].set(func(n *fakeNode) { n.directory = directory{vouch: vouch} })
-	want := liveSession()
-	want.Lag, want.Deferred = vouch.Lag, vouch.Deferred
-	got, err := f.client.Callers(iamdomain.Through{}).Session(t.Context(), sessionLineage, sessionPerson)
-	if err != nil || !got.Session.ProvedAt.Shown().Equal(want.Session.ProvedAt.Shown()) {
-		t.Fatalf("a session's facts = (%+v, %v), want %+v", got, err, want)
-	}
-	got.Session.ProvedAt = want.Session.ProvedAt
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("a session's facts = %+v, want %+v", got, want)
-	}
+	inBubble(t, func(t *testing.T) {
+		f := newFleet(t, "data-a")
+		vouch := iamdomain.Vouch{Lag: 3 * time.Second, Deferred: true}
+		f.nodes["data-a"].set(func(n *fakeNode) { n.directory = directory{vouch: vouch} })
+		want := liveSession()
+		want.Lag, want.Deferred = vouch.Lag, vouch.Deferred
+		got, err := f.client.Callers(iamdomain.Through{}).Session(t.Context(), sessionLineage, sessionPerson)
+		if err != nil || !got.Session.ProvedAt.Shown().Equal(want.Session.ProvedAt.Shown()) {
+			t.Fatalf("a session's facts = (%+v, %v), want %+v", got, err, want)
+		}
+		got.Session.ProvedAt = want.Session.ProvedAt
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("a session's facts = %+v, want %+v", got, want)
+		}
 
-	nobody, err := f.client.Callers(iamdomain.Through{}).Session(t.Context(), "018f3a9c-0000-7000-8000-00000000dead", sessionPerson)
-	if err != nil || nobody.Session.Found || nobody.Applied != tokenApplied {
-		t.Fatalf("a session nobody holds = (%+v, %v), want it absent at position %d",
-			nobody, err, tokenApplied)
-	}
+		nobody, err := f.client.Callers(iamdomain.Through{}).Session(t.Context(), "018f3a9c-0000-7000-8000-00000000dead", sessionPerson)
+		if err != nil || nobody.Session.Found || nobody.Applied != tokenApplied {
+			t.Fatalf("a session nobody holds = (%+v, %v), want it absent at position %d",
+				nobody, err, tokenApplied)
+		}
 
-	f.nodes["data-a"].set(func(n *fakeNode) { n.directory = directory{err: store.ErrNoEstate} })
-	if got, err := f.client.Callers(iamdomain.Through{}).Session(t.Context(), sessionLineage, sessionPerson); !errors.Is(err, store.ErrNoEstate) {
-		t.Fatalf("an unreadable directory's session = (%+v, %v), want its error", got, err)
-	}
+		f.nodes["data-a"].set(func(n *fakeNode) { n.directory = directory{err: store.ErrNoEstate} })
+		if got, err := f.client.Callers(iamdomain.Through{}).Session(t.Context(), sessionLineage, sessionPerson); !errors.Is(err, store.ErrNoEstate) {
+			t.Fatalf("an unreadable directory's session = (%+v, %v), want its error", got, err)
+		}
+	})
 }
 
 // machineID is the one machine token the directory holds, minted at
@@ -382,41 +388,43 @@ func liveToken() credential.TokenRow {
 // verifier on the broker is a value an observer would want.
 func TestABindingCrossesWithoutItsCredentials(t *testing.T) {
 	t.Parallel()
-	f := newFleet(t, "data-a")
-	vouch := iamdomain.Vouch{Lag: 3 * time.Second, Deferred: true}
-	f.nodes["data-a"].set(func(n *fakeNode) { n.directory = directory{vouch: vouch} })
+	inBubble(t, func(t *testing.T) {
+		f := newFleet(t, "data-a")
+		vouch := iamdomain.Vouch{Lag: 3 * time.Second, Deferred: true}
+		f.nodes["data-a"].set(func(n *fakeNode) { n.directory = directory{vouch: vouch} })
 
-	binding, vouched, err := f.client.Identity().BindingByLogin(t.Context(), "jane.doe")
-	if err != nil {
-		t.Fatalf("binding: %v", err)
-	}
-	want := Binding{ID: "p-1", Kind: iam.KindPerson, Stage: iam.StageActive,
-		Login: "jane.doe", Seat: "jane"}
-	if binding != want || vouched != vouch {
-		t.Fatalf("binding = (%+v, %+v), want (%+v, %+v)", binding, vouched, want, vouch)
-	}
-
-	// THE WIRE ITSELF, not the decoded answer: what the serving node sent.
-	srv := server{self: "data-a", incarnation: bootOf("data-a"), local: f.nodes["data-a"], env: fleetEnvelopes,
-		now: time.Now, seen: fleetEnvelopes.guard()}
-	req, sealed := signed(t, fleetEnvelopes, request{Op: opIdentityBinding.spec.name,
-		To: bootOf("data-a"), Args: json.RawMessage(`{"Login":"jane.doe"}`)})
-	rep, why, err := fleetEnvelopes.openReply(srv.answer(t.Context(), laneShared, sealed), req.ID)
-	if err != nil || why != "" || rep.Err != nil || rep.Unserved != "" {
-		t.Fatalf("the binding was answered (%+v, %q, %v)", rep, why, err)
-	}
-	for _, leaked := range []string{verifier, string(iam.GrantAdmin), "Credentials", "Grants"} {
-		if strings.Contains(string(rep.Result), leaked) {
-			t.Errorf("the binding's answer carries %q: %s", leaked, rep.Result)
+		binding, vouched, err := f.client.Identity().BindingByLogin(t.Context(), "jane.doe")
+		if err != nil {
+			t.Fatalf("binding: %v", err)
 		}
-	}
+		want := Binding{ID: "p-1", Kind: iam.KindPerson, Stage: iam.StageActive,
+			Login: "jane.doe", Seat: "jane"}
+		if binding != want || vouched != vouch {
+			t.Fatalf("binding = (%+v, %+v), want (%+v, %+v)", binding, vouched, want, vouch)
+		}
 
-	// A LOGIN NOBODY HOLDS is the zero binding and no error, as the
-	// directory answers it.
-	if nobody, _, err := f.client.Identity().BindingByLogin(t.Context(), "nobody"); err != nil ||
-		nobody != (Binding{}) {
-		t.Fatalf("a login nobody holds = (%+v, %v), want the zero binding", nobody, err)
-	}
+		// THE WIRE ITSELF, not the decoded answer: what the serving node sent.
+		srv := server{self: "data-a", incarnation: bootOf("data-a"), local: f.nodes["data-a"], env: fleetEnvelopes,
+			now: time.Now, seen: fleetEnvelopes.guard()}
+		req, sealed := signed(t, fleetEnvelopes, request{Op: opIdentityBinding.spec.name,
+			To: bootOf("data-a"), Args: json.RawMessage(`{"Login":"jane.doe"}`)})
+		rep, why, err := fleetEnvelopes.openReply(srv.answer(t.Context(), laneShared, sealed), req.ID)
+		if err != nil || why != "" || rep.Err != nil || rep.Unserved != "" {
+			t.Fatalf("the binding was answered (%+v, %q, %v)", rep, why, err)
+		}
+		for _, leaked := range []string{verifier, string(iam.GrantAdmin), "Credentials", "Grants"} {
+			if strings.Contains(string(rep.Result), leaked) {
+				t.Errorf("the binding's answer carries %q: %s", leaked, rep.Result)
+			}
+		}
+
+		// A LOGIN NOBODY HOLDS is the zero binding and no error, as the
+		// directory answers it.
+		if nobody, _, err := f.client.Identity().BindingByLogin(t.Context(), "nobody"); err != nil ||
+			nobody != (Binding{}) {
+			t.Fatalf("a login nobody holds = (%+v, %v), want the zero binding", nobody, err)
+		}
+	})
 }
 
 // WHO HOLDS EACH SEAT CROSSES WHOLE, a removal's tombstone included: the party
@@ -425,16 +433,18 @@ func TestABindingCrossesWithoutItsCredentials(t *testing.T) {
 // chart.
 func TestSeatHoldersCrossWhole(t *testing.T) {
 	t.Parallel()
-	f := newFleet(t, "data-a")
-	f.nodes["data-a"].set(func(n *fakeNode) { n.directory = directory{} })
-	holders, err := f.client.Identity().SeatHolders(t.Context())
-	if err != nil {
-		t.Fatalf("seat holders: %v", err)
-	}
-	want, _ := directory{}.SeatHolders(t.Context())
-	if !reflect.DeepEqual(holders, want) {
-		t.Fatalf("seat holders = %+v, want %+v", holders, want)
-	}
+	inBubble(t, func(t *testing.T) {
+		f := newFleet(t, "data-a")
+		f.nodes["data-a"].set(func(n *fakeNode) { n.directory = directory{} })
+		holders, err := f.client.Identity().SeatHolders(t.Context())
+		if err != nil {
+			t.Fatalf("seat holders: %v", err)
+		}
+		want, _ := directory{}.SeatHolders(t.Context())
+		if !reflect.DeepEqual(holders, want) {
+			t.Fatalf("seat holders = %+v, want %+v", holders, want)
+		}
+	})
 }
 
 // ONE SEAT'S REQUESTER CROSSES AS ITS OWN QUESTION — the seat named on the
@@ -445,34 +455,36 @@ func TestSeatHoldersCrossWhole(t *testing.T) {
 // turn would read as one the chart alone speaks for.
 func TestARequesterCrossesAsOneSeatsAnswer(t *testing.T) {
 	t.Parallel()
-	f := newFleet(t, "data-a")
-	f.nodes["data-a"].set(func(n *fakeNode) { n.directory = directory{} })
-	for _, tc := range []struct {
-		seat   string
-		want   iamdomain.SeatHolder
-		grants []iam.Grant
-		held   bool
-	}{
-		{"jane", iamdomain.SeatHolder{Seat: "jane", Person: "p-1", Stage: iam.StageSuspended},
-			[]iam.Grant{iam.GrantAdmin}, true},
-		{"sam", iamdomain.SeatHolder{Seat: "sam", Person: "p-2", Removed: true}, nil, true},
-		{"nobody", iamdomain.SeatHolder{}, nil, false},
-	} {
-		got, held, err := f.client.Identity().Requester(t.Context(), tc.seat)
-		if err != nil || held != tc.held || got.SeatHolder != tc.want || !slices.Equal(got.Grants, tc.grants) {
-			t.Errorf("seat %s's requester = (%+v, %v, %v), want (%+v with %v, %v)", tc.seat,
-				got, held, err, tc.want, tc.grants, tc.held)
+	inBubble(t, func(t *testing.T) {
+		f := newFleet(t, "data-a")
+		f.nodes["data-a"].set(func(n *fakeNode) { n.directory = directory{} })
+		for _, tc := range []struct {
+			seat   string
+			want   iamdomain.SeatHolder
+			grants []iam.Grant
+			held   bool
+		}{
+			{"jane", iamdomain.SeatHolder{Seat: "jane", Person: "p-1", Stage: iam.StageSuspended},
+				[]iam.Grant{iam.GrantAdmin}, true},
+			{"sam", iamdomain.SeatHolder{Seat: "sam", Person: "p-2", Removed: true}, nil, true},
+			{"nobody", iamdomain.SeatHolder{}, nil, false},
+		} {
+			got, held, err := f.client.Identity().Requester(t.Context(), tc.seat)
+			if err != nil || held != tc.held || got.SeatHolder != tc.want || !slices.Equal(got.Grants, tc.grants) {
+				t.Errorf("seat %s's requester = (%+v, %v, %v), want (%+v with %v, %v)", tc.seat,
+					got, held, err, tc.want, tc.grants, tc.held)
+			}
 		}
-	}
 
-	f.nodes["data-a"].set(func(n *fakeNode) {
-		n.directory = directory{err: store.ErrNoEstate}
+		f.nodes["data-a"].set(func(n *fakeNode) {
+			n.directory = directory{err: store.ErrNoEstate}
+		})
+		if got, held, err := f.client.Identity().Requester(t.Context(), "jane"); !errors.Is(err,
+			store.ErrNoEstate) || held || got.SeatHolder != (iamdomain.SeatHolder{}) || got.Grants != nil {
+			t.Fatalf("an unreadable directory's requester = (%+v, %v, %v), want its error",
+				got, held, err)
+		}
 	})
-	if got, held, err := f.client.Identity().Requester(t.Context(), "jane"); !errors.Is(err,
-		store.ErrNoEstate) || held || got.SeatHolder != (iamdomain.SeatHolder{}) || got.Grants != nil {
-		t.Fatalf("an unreadable directory's requester = (%+v, %v, %v), want its error",
-			got, held, err)
-	}
 }
 
 // A REQUESTER CARRIES THE GRANTS AND NOTHING ELSE OF THE PERSON: the wire's
@@ -515,17 +527,19 @@ func TestTheRequesterReadCarriesGrantsAndNothingElse(t *testing.T) {
 // not a reshaped answer.
 func TestARetiredIdentityQuestionIsLeftUnserved(t *testing.T) {
 	t.Parallel()
-	f := newFleet(t, "data-a")
-	f.nodes["data-a"].set(func(n *fakeNode) { n.directory = directory{} })
-	args, err := json.Marshal(seatArgs{Seat: "jane"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	rep := askSignedOn(t, f.start(t), Subject("data-a"),
-		request{Op: "identity.seat_holder", Args: args, From: "agent-9"})
-	if rep.Unserved != unservedNoBackend || !strings.Contains(rep.Detail, `"identity.seat_holder"`) {
-		t.Errorf("identity.seat_holder answered %+v, want it unserved, naming the operation", rep)
-	}
+	inBubble(t, func(t *testing.T) {
+		f := newFleet(t, "data-a")
+		f.nodes["data-a"].set(func(n *fakeNode) { n.directory = directory{} })
+		args, err := json.Marshal(seatArgs{Seat: "jane"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rep := askSignedOn(t, f.start(t), Subject("data-a"),
+			request{Op: "identity.seat_holder", Args: args, From: "agent-9"})
+		if rep.Unserved != unservedNoBackend || !strings.Contains(rep.Detail, `"identity.seat_holder"`) {
+			t.Errorf("identity.seat_holder answered %+v, want it unserved, naming the operation", rep)
+		}
+	})
 }
 
 // A DIRECTORY THAT CANNOT BE READ IS UNKNOWN, NEVER EMPTY: "nobody is bound to
@@ -535,21 +549,23 @@ func TestARetiredIdentityQuestionIsLeftUnserved(t *testing.T) {
 // and the estate is unserved rather than empty.
 func TestAnUnreadableDirectoryIsUnknownAndNeverEmpty(t *testing.T) {
 	t.Parallel()
-	f := newFleet(t, "data-a")
-	f.nodes["data-a"].set(func(n *fakeNode) {
-		n.directory = directory{err: store.ErrNoEstate}
-	})
-	holders, err := f.client.Identity().SeatHolders(t.Context())
-	if !errors.Is(err, store.ErrNoEstate) || holders != nil {
-		t.Fatalf("an unreadable directory = (%+v, %v), want its error", holders, err)
-	}
+	inBubble(t, func(t *testing.T) {
+		f := newFleet(t, "data-a")
+		f.nodes["data-a"].set(func(n *fakeNode) {
+			n.directory = directory{err: store.ErrNoEstate}
+		})
+		holders, err := f.client.Identity().SeatHolders(t.Context())
+		if !errors.Is(err, store.ErrNoEstate) || holders != nil {
+			t.Fatalf("an unreadable directory = (%+v, %v), want its error", holders, err)
+		}
 
-	f.nodes["data-a"].set(func(n *fakeNode) { n.directory = nil })
-	_, _, err = f.client.Identity().BindingByLogin(t.Context(), "jane.doe")
-	var unserved *ErrUnserved
-	if !errors.As(err, &unserved) || !strings.Contains(unserved.Detail, "no native backend") {
-		t.Fatalf("a node with no directory = %v, want the estate unserved", err)
-	}
+		f.nodes["data-a"].set(func(n *fakeNode) { n.directory = nil })
+		_, _, err = f.client.Identity().BindingByLogin(t.Context(), "jane.doe")
+		var unserved *ErrUnserved
+		if !errors.As(err, &unserved) || !strings.Contains(unserved.Detail, "no native backend") {
+			t.Fatalf("a node with no directory = %v, want the estate unserved", err)
+		}
+	})
 }
 
 // A DIRECTORY READ WAITS FOR THE IDENTITY LOG, and for no other: a rebind this
@@ -557,32 +573,34 @@ func TestAnUnreadableDirectoryIsUnknownAndNeverEmpty(t *testing.T) {
 // tracker's log — which no identity row is derived from — holds nothing.
 func TestADirectoryReadIsFlooredOnTheIdentityLog(t *testing.T) {
 	t.Parallel()
-	f := newFleet(t, "data-a")
-	node := f.nodes["data-a"]
-	node.set(func(n *fakeNode) { n.directory = directory{} })
-	identity := statelog.Position{Stream: identityStream, Generation: 1, Seq: 12}
-	f.client.Observe(identity)
-	f.client.Observe(statelog.Position{Stream: trackerStream, Generation: 1, Seq: 40})
+	inBubble(t, func(t *testing.T) {
+		f := newFleet(t, "data-a")
+		node := f.nodes["data-a"]
+		node.set(func(n *fakeNode) { n.directory = directory{} })
+		identity := statelog.Position{Stream: identityStream, Generation: 1, Seq: 12}
+		f.client.Observe(identity)
+		f.client.Observe(statelog.Position{Stream: trackerStream, Generation: 1, Seq: 40})
 
-	if _, err := f.client.Identity().SeatHolders(t.Context()); err != nil {
-		t.Fatalf("seat holders: %v", err)
-	}
-	node.mu.Lock()
-	waited := slices.Clone(node.floors)
-	node.mu.Unlock()
-	if !slices.Equal(waited, []statelog.Position{identity}) {
-		t.Fatalf("the directory read waited on %v, want only the identity log's %v",
-			waited, identity)
-	}
+		if _, err := f.client.Identity().SeatHolders(t.Context()); err != nil {
+			t.Fatalf("seat holders: %v", err)
+		}
+		node.mu.Lock()
+		waited := slices.Clone(node.floors)
+		node.mu.Unlock()
+		if !slices.Equal(waited, []statelog.Position{identity}) {
+			t.Fatalf("the directory read waited on %v, want only the identity log's %v",
+				waited, identity)
+		}
 
-	// AND A NODE BEHIND IT SAYS SO rather than answer from before it — its
-	// floor wait ends a reply's margin inside its asker's attempt
-	// (statelog.WithReplyMargin), so it says so while the asker is still
-	// listening.
-	node.set(func(n *fakeNode) { n.behindOn = identityStream })
-	_, _, err := f.client.Identity().BindingByLogin(t.Context(), "jane.doe")
-	var unserved *ErrUnserved
-	if !errors.As(err, &unserved) || !strings.Contains(unserved.Detail, "has not applied") {
-		t.Fatalf("a directory read behind the identity floor = %v, want it unserved as behind", err)
-	}
+		// AND A NODE BEHIND IT SAYS SO rather than answer from before it — its
+		// floor wait ends a reply's margin inside its asker's attempt
+		// (statelog.WithReplyMargin), so it says so while the asker is still
+		// listening.
+		node.set(func(n *fakeNode) { n.behindOn = identityStream })
+		_, _, err := f.client.Identity().BindingByLogin(t.Context(), "jane.doe")
+		var unserved *ErrUnserved
+		if !errors.As(err, &unserved) || !strings.Contains(unserved.Detail, "has not applied") {
+			t.Fatalf("a directory read behind the identity floor = %v, want it unserved as behind", err)
+		}
+	})
 }

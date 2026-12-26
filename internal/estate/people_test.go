@@ -167,29 +167,31 @@ func TestAPeoplePageComesFromRowsHoldingWhatItMust(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			f := newFleet(t, "data-a", "data-b")
-			_, first := f.first(t, f.client)
-			first.set(func(n *fakeNode) { n.people = &peopleRows{name: "first", through: tc.first} })
-			f.other(first).set(func(n *fakeNode) { n.people = &peopleRows{name: "next", through: tc.next} })
-			var held iamdomain.Through
-			saw := func(at iamdomain.Through) { held = at }
-			people := f.client.People(tc.asked, saw)
-			if tc.whatever {
-				people = f.client.AnyPeople(saw)
-			}
-			page, err := people.People(t.Context(), iamdomain.PeopleQuery{})
-			if tc.from == "" {
-				if err == nil {
-					t.Fatalf("the page was answered as %+v, want it refused", page)
+			inBubble(t, func(t *testing.T) {
+				f := newFleet(t, "data-a", "data-b")
+				_, first := f.first(t, f.client)
+				first.set(func(n *fakeNode) { n.people = &peopleRows{name: "first", through: tc.first} })
+				f.other(first).set(func(n *fakeNode) { n.people = &peopleRows{name: "next", through: tc.next} })
+				var held iamdomain.Through
+				saw := func(at iamdomain.Through) { held = at }
+				people := f.client.People(tc.asked, saw)
+				if tc.whatever {
+					people = f.client.AnyPeople(saw)
 				}
-				return
-			}
-			if err != nil || len(page.People) != 1 || page.People[0].Login != tc.from {
-				t.Fatalf("the page = %+v, %v, want the %s node's", page, err, tc.from)
-			}
-			if want := map[string]iamdomain.Through{"first": tc.first, "next": tc.next}[tc.from]; held != want {
-				t.Errorf("the page's rows are said to hold %+v, want %+v", held, want)
-			}
+				page, err := people.People(t.Context(), iamdomain.PeopleQuery{})
+				if tc.from == "" {
+					if err == nil {
+						t.Fatalf("the page was answered as %+v, want it refused", page)
+					}
+					return
+				}
+				if err != nil || len(page.People) != 1 || page.People[0].Login != tc.from {
+					t.Fatalf("the page = %+v, %v, want the %s node's", page, err, tc.from)
+				}
+				if want := map[string]iamdomain.Through{"first": tc.first, "next": tc.next}[tc.from]; held != want {
+					t.Errorf("the page's rows are said to hold %+v, want %+v", held, want)
+				}
+			})
 		})
 	}
 }
@@ -227,33 +229,35 @@ func TestANodeBeforeThePeopleReadsIsPassedOver(t *testing.T) {
 	for name, read := range reads {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			f := newFleet(t, "data-a", "data-b")
-			_, first := f.first(t, f.client)
-			met := make(chan struct{}, 4)
-			before := func(n *fakeNode) {
-				n.people = &peopleRows{through: peopleAt(50)}
-				n.olderBuild = func(r request) request {
-					if r.Op == name {
-						r.Op += ".undeclared"
-						met <- struct{}{}
+			inBubble(t, func(t *testing.T) {
+				f := newFleet(t, "data-a", "data-b")
+				_, first := f.first(t, f.client)
+				met := make(chan struct{}, 4)
+				before := func(n *fakeNode) {
+					n.people = &peopleRows{through: peopleAt(50)}
+					n.olderBuild = func(r request) request {
+						if r.Op == name {
+							r.Op += ".undeclared"
+							met <- struct{}{}
+						}
+						return r
 					}
-					return r
 				}
-			}
-			first.set(before)
-			f.other(first).set(func(n *fakeNode) { n.people = &peopleRows{through: peopleAt(50)} })
-			people := f.client.People(peopleAt(50), nil)
-			if err := read(t.Context(), people); err != nil {
-				t.Errorf("with one node of the older build: %v, want the other node's answer", err)
-			}
-			if len(met) != 1 {
-				t.Errorf("the older node was asked %d times, want once before the other", len(met))
-			}
-			f.other(first).set(before)
-			var unserved *ErrUnserved
-			if err := read(t.Context(), people); !errors.As(err, &unserved) {
-				t.Errorf("with both of the older build: %v, want it unserved", err)
-			}
+				first.set(before)
+				f.other(first).set(func(n *fakeNode) { n.people = &peopleRows{through: peopleAt(50)} })
+				people := f.client.People(peopleAt(50), nil)
+				if err := read(t.Context(), people); err != nil {
+					t.Errorf("with one node of the older build: %v, want the other node's answer", err)
+				}
+				if len(met) != 1 {
+					t.Errorf("the older node was asked %d times, want once before the other", len(met))
+				}
+				f.other(first).set(before)
+				var unserved *ErrUnserved
+				if err := read(t.Context(), people); !errors.As(err, &unserved) {
+					t.Errorf("with both of the older build: %v, want it unserved", err)
+				}
+			})
 		})
 	}
 }
@@ -263,13 +267,15 @@ func TestANodeBeforeThePeopleReadsIsPassedOver(t *testing.T) {
 // it has applied it. Mutation: drop the wait from holdsPeople and it is refused.
 func TestANodeAMomentBehindIsWaitedForAPeoplePage(t *testing.T) {
 	t.Parallel()
-	f := newFleet(t, "data-a")
-	rows := &peopleRows{name: "data-a", through: peopleAt(49)}
-	f.nodes["data-a"].set(func(n *fakeNode) { n.people = catchesUp{peopleRows: rows, to: peopleAt(50), asked: new(int)} })
-	page, err := f.client.People(peopleAt(50), nil).People(t.Context(), iamdomain.PeopleQuery{})
-	if err != nil || len(page.People) != 1 {
-		t.Errorf("the page = %+v, %v, want the node's once it caught up", page, err)
-	}
+	inBubble(t, func(t *testing.T) {
+		f := newFleet(t, "data-a")
+		rows := &peopleRows{name: "data-a", through: peopleAt(49)}
+		f.nodes["data-a"].set(func(n *fakeNode) { n.people = catchesUp{peopleRows: rows, to: peopleAt(50), asked: new(int)} })
+		page, err := f.client.People(peopleAt(50), nil).People(t.Context(), iamdomain.PeopleQuery{})
+		if err != nil || len(page.People) != 1 {
+			t.Errorf("the page = %+v, %v, want the node's once it caught up", page, err)
+		}
+	})
 }
 
 // catchesUp is rows that reach a position after they are first asked where they
@@ -308,27 +314,29 @@ func TestSessionsJoinedFromPartsHoldEachOnce(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			f := newFleet(t, "data-a", "data-b")
-			_, first := f.first(t, f.client)
-			first.set(func(n *fakeNode) {
-				n.people = &peopleRows{through: peopleAt(60), parts: 2, sessions: []iamdomain.SessionRecord{
-					openedAtMinute(5), openedAtMinute(4), openedAtMinute(3), openedAtMinute(2), openedAtMinute(1), openedAtMinute(0)},
-					after: func(*peopleRows) { first.set(func(n *fakeNode) { n.outOfService = true }) }}
-			})
-			f.other(first).set(func(n *fakeNode) {
-				n.people = &peopleRows{through: tc.next, parts: 2, sessions: []iamdomain.SessionRecord{
-					openedAtMinute(6), openedAtMinute(4), openedAtMinute(3), openedAtMinute(2), openedAtMinute(1), openedAtMinute(0)}}
-			})
-			got, err := f.client.People(peopleAt(50), nil).Sessions(t.Context(), "p-1")
-			if tc.want == nil {
-				if err == nil {
-					t.Fatalf("the sessions were answered as %v from rows older than their first part", lineages(got))
+			inBubble(t, func(t *testing.T) {
+				f := newFleet(t, "data-a", "data-b")
+				_, first := f.first(t, f.client)
+				first.set(func(n *fakeNode) {
+					n.people = &peopleRows{through: peopleAt(60), parts: 2, sessions: []iamdomain.SessionRecord{
+						openedAtMinute(5), openedAtMinute(4), openedAtMinute(3), openedAtMinute(2), openedAtMinute(1), openedAtMinute(0)},
+						after: func(*peopleRows) { first.set(func(n *fakeNode) { n.outOfService = true }) }}
+				})
+				f.other(first).set(func(n *fakeNode) {
+					n.people = &peopleRows{through: tc.next, parts: 2, sessions: []iamdomain.SessionRecord{
+						openedAtMinute(6), openedAtMinute(4), openedAtMinute(3), openedAtMinute(2), openedAtMinute(1), openedAtMinute(0)}}
+				})
+				got, err := f.client.People(peopleAt(50), nil).Sessions(t.Context(), "p-1")
+				if tc.want == nil {
+					if err == nil {
+						t.Fatalf("the sessions were answered as %v from rows older than their first part", lineages(got))
+					}
+					return
 				}
-				return
-			}
-			if err != nil || !slices.Equal(lineages(got), tc.want) {
-				t.Errorf("the sessions = %v, %v, want %v", lineages(got), err, tc.want)
-			}
+				if err != nil || !slices.Equal(lineages(got), tc.want) {
+					t.Errorf("the sessions = %v, %v, want %v", lineages(got), err, tc.want)
+				}
+			})
 		})
 	}
 }
@@ -338,15 +346,17 @@ func TestSessionsJoinedFromPartsHoldEachOnce(t *testing.T) {
 // People.Sessions and the read never ends.
 func TestASessionsPartThatDoesNotGoOnIsRefused(t *testing.T) {
 	t.Parallel()
-	f := newFleet(t, "data-a")
-	f.nodes["data-a"].set(func(n *fakeNode) {
-		n.people = &peopleRows{through: peopleAt(50), parts: 1, stuck: true,
-			sessions: []iamdomain.SessionRecord{openedAtMinute(2), openedAtMinute(1)}}
+	inBubble(t, func(t *testing.T) {
+		f := newFleet(t, "data-a")
+		f.nodes["data-a"].set(func(n *fakeNode) {
+			n.people = &peopleRows{through: peopleAt(50), parts: 1, stuck: true,
+				sessions: []iamdomain.SessionRecord{openedAtMinute(2), openedAtMinute(1)}}
+		})
+		got, err := f.client.People(peopleAt(50), nil).Sessions(t.Context(), "p-1")
+		if err == nil || !strings.Contains(err.Error(), "not past") {
+			t.Errorf("the sessions = %v, %v, want the part that repeats refused", lineages(got), err)
+		}
 	})
-	got, err := f.client.People(peopleAt(50), nil).Sessions(t.Context(), "p-1")
-	if err == nil || !strings.Contains(err.Error(), "not past") {
-		t.Errorf("the sessions = %v, %v, want the part that repeats refused", lineages(got), err)
-	}
 }
 
 // NO PEOPLE READ CARRIES WHAT A SECRET IS CHECKED AGAINST. A login's row crosses
@@ -354,26 +364,28 @@ func TestASessionsPartThatDoesNotGoOnIsRefused(t *testing.T) {
 // Sighting in opPeopleByLogin; drop the blanking in opPeopleInvitations.
 func TestNoPeopleReadCarriesWhatASecretIsCheckedAgainst(t *testing.T) {
 	t.Parallel()
-	f := newFleet(t, "data-a")
-	f.nodes["data-a"].set(func(n *fakeNode) { n.people = &peopleRows{through: peopleAt(50)} })
-	people := f.client.People(peopleAt(50), nil)
-	bound, err := people.PersonByLogin(t.Context(), "jane.doe")
-	if err != nil || bound.ID != "p-1" || bound.Seat != "jane" {
-		t.Fatalf("the binding = %+v, %v", bound, err)
-	}
-	invited, err := people.Invitations(t.Context(), iamdomain.InvitationsQuery{})
-	if err != nil || len(invited.Invitations) != 1 {
-		t.Fatalf("the invitations = %+v, %v", invited, err)
-	}
-	for _, answer := range []any{bound, invited} {
-		raw, err := json.Marshal(answer)
-		if err != nil {
-			t.Fatal(err)
+	inBubble(t, func(t *testing.T) {
+		f := newFleet(t, "data-a")
+		f.nodes["data-a"].set(func(n *fakeNode) { n.people = &peopleRows{through: peopleAt(50)} })
+		people := f.client.People(peopleAt(50), nil)
+		bound, err := people.PersonByLogin(t.Context(), "jane.doe")
+		if err != nil || bound.ID != "p-1" || bound.Seat != "jane" {
+			t.Fatalf("the binding = %+v, %v", bound, err)
 		}
-		if strings.Contains(string(raw), verifier) {
-			t.Errorf("%T crossed with a verifier in it: %s", answer, raw)
+		invited, err := people.Invitations(t.Context(), iamdomain.InvitationsQuery{})
+		if err != nil || len(invited.Invitations) != 1 {
+			t.Fatalf("the invitations = %+v, %v", invited, err)
 		}
-	}
+		for _, answer := range []any{bound, invited} {
+			raw, err := json.Marshal(answer)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(raw), verifier) {
+				t.Errorf("%T crossed with a verifier in it: %s", answer, raw)
+			}
+		}
+	})
 }
 
 // A ROW NO MESSAGE CARRIES IS AN ERROR THAT NAMES THE READ, never an empty page
@@ -381,14 +393,16 @@ func TestNoPeopleReadCarriesWhatASecretIsCheckedAgainst(t *testing.T) {
 // operation's name from askPeople's error.
 func TestARowNoMessageCarriesIsAnErrorNamingTheRead(t *testing.T) {
 	t.Parallel()
-	f := newFleet(t, "data-a")
-	f.nodes["data-a"].set(func(n *fakeNode) { n.people = &peopleRows{through: peopleAt(50)} })
-	people := f.client.People(peopleAt(50), nil)
-	if _, err := people.Person(t.Context(), "p-wide"); !errors.Is(err, queue.ErrTooLarge) ||
-		!strings.Contains(err.Error(), "identity.person ") {
-		t.Errorf("a row too large to cross = %v, want an error naming identity.person", err)
-	}
-	if _, err := people.Person(t.Context(), "p-9"); !errors.Is(err, iamdomain.ErrNotFound) {
-		t.Errorf("a person nobody holds = %v, want it said", err)
-	}
+	inBubble(t, func(t *testing.T) {
+		f := newFleet(t, "data-a")
+		f.nodes["data-a"].set(func(n *fakeNode) { n.people = &peopleRows{through: peopleAt(50)} })
+		people := f.client.People(peopleAt(50), nil)
+		if _, err := people.Person(t.Context(), "p-wide"); !errors.Is(err, queue.ErrTooLarge) ||
+			!strings.Contains(err.Error(), "identity.person ") {
+			t.Errorf("a row too large to cross = %v, want an error naming identity.person", err)
+		}
+		if _, err := people.Person(t.Context(), "p-9"); !errors.Is(err, iamdomain.ErrNotFound) {
+			t.Errorf("a person nobody holds = %v, want it said", err)
+		}
+	})
 }

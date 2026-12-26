@@ -107,57 +107,59 @@ func askMachineToken(t *testing.T, node *fakeNode, id, keyID string,
 // sees it; set the verifier whatever the MAC says and the wrong secret is let in.
 func TestNoVerifierCrossesTheBroker(t *testing.T) {
 	t.Parallel()
-	f := newFleet(t, "data-a")
-	f.nodes["data-a"].set(func(n *fakeNode) { n.directory = directory{} })
-	tap := &tappedBroker{q: f.start(t)}
-	router := f.routerOver(t, "git-1", tap)
-	stored := liveToken()
+	inBubble(t, func(t *testing.T) {
+		f := newFleet(t, "data-a")
+		f.nodes["data-a"].set(func(n *fakeNode) { n.directory = directory{} })
+		tap := &tappedBroker{q: f.start(t)}
+		router := f.routerOver(t, "git-1", tap)
+		stored := liveToken()
 
-	presented := presentedToken()
-	row, err := router.Callers(iamdomain.Through{}).MachineToken(t.Context(), presented)
-	if err != nil {
-		t.Fatalf("machine token: %v", err)
-	}
-	if row.Verifier != stored.Verifier {
-		t.Fatalf("the row came back with verifier %q, want the stored one, which the "+
-			"presented secret implies", row.Verifier)
-	}
-	if check := credential.CheckToken(presented, row, fleettime.New(func() time.Time { return tokenNow }, nil), statelog.StallGrace); check.Answer !=
-		credential.TokenValid {
-		t.Fatalf("a good token checked %s (%s) on a node without the directory, want valid",
-			check.Answer, check.Detail)
-	}
+		presented := presentedToken()
+		row, err := router.Callers(iamdomain.Through{}).MachineToken(t.Context(), presented)
+		if err != nil {
+			t.Fatalf("machine token: %v", err)
+		}
+		if row.Verifier != stored.Verifier {
+			t.Fatalf("the row came back with verifier %q, want the stored one, which the "+
+				"presented secret implies", row.Verifier)
+		}
+		if check := credential.CheckToken(presented, row, fleettime.New(func() time.Time { return tokenNow }, nil), statelog.StallGrace); check.Answer !=
+			credential.TokenValid {
+			t.Fatalf("a good token checked %s (%s) on a node without the directory, want valid",
+				check.Answer, check.Detail)
+		}
 
-	// A WRONG SECRET gets no verifier, and is refused as a data node refuses it.
-	wrong := presented
-	wrong.Secret = strings.Repeat("9f", credential.TokenBytes)
-	row, err = router.Callers(iamdomain.Through{}).MachineToken(t.Context(), wrong)
-	if err != nil {
-		t.Fatalf("machine token: %v", err)
-	}
-	if row.Verifier != "" {
-		t.Fatalf("a wrong secret's row came back with verifier %q, want none", row.Verifier)
-	}
-	if check := credential.CheckToken(wrong, row, fleettime.New(func() time.Time { return tokenNow }, nil), statelog.StallGrace); check.Answer !=
-		credential.TokenRefused {
-		t.Fatalf("a wrong secret checked %s (%s), want refused", check.Answer, check.Detail)
-	}
+		// A WRONG SECRET gets no verifier, and is refused as a data node refuses it.
+		wrong := presented
+		wrong.Secret = strings.Repeat("9f", credential.TokenBytes)
+		row, err = router.Callers(iamdomain.Through{}).MachineToken(t.Context(), wrong)
+		if err != nil {
+			t.Fatalf("machine token: %v", err)
+		}
+		if row.Verifier != "" {
+			t.Fatalf("a wrong secret's row came back with verifier %q, want none", row.Verifier)
+		}
+		if check := credential.CheckToken(wrong, row, fleettime.New(func() time.Time { return tokenNow }, nil), statelog.StallGrace); check.Answer !=
+			credential.TokenRefused {
+			t.Fatalf("a wrong secret checked %s (%s), want refused", check.Answer, check.Detail)
+		}
 
-	carried := tap.messages()
-	if len(carried) < 4 {
-		t.Fatalf("the tap carried %d messages, want both questions and both answers", len(carried))
-	}
-	for i, raw := range carried {
-		for what, value := range map[string]string{
-			"the presented secret": presented.Secret,
-			"the wrong secret":     wrong.Secret,
-			"the stored verifier":  stored.Verifier,
-		} {
-			if bytes.Contains(raw, []byte(value)) {
-				t.Errorf("message %d on the broker carries %s", i, what)
+		carried := tap.messages()
+		if len(carried) < 4 {
+			t.Fatalf("the tap carried %d messages, want both questions and both answers", len(carried))
+		}
+		for i, raw := range carried {
+			for what, value := range map[string]string{
+				"the presented secret": presented.Secret,
+				"the wrong secret":     wrong.Secret,
+				"the stored verifier":  stored.Verifier,
+			} {
+				if bytes.Contains(raw, []byte(value)) {
+					t.Errorf("message %d on the broker carries %s", i, what)
+				}
 			}
 		}
-	}
+	})
 }
 
 // tokenFieldCrossing is whether one fact a machine token is checked against
@@ -232,65 +234,67 @@ func fullToken() credential.TokenRow {
 // the owner's epoch in factsOf, or let the verifier through, and this fails.
 func TestEveryFactATokenIsCheckedOnCrossesButItsVerifier(t *testing.T) {
 	t.Parallel()
-	found := map[string]bool{}
-	for _, ty := range []reflect.Type{reflect.TypeFor[credential.TokenRow](),
-		reflect.TypeFor[credential.TokenOwner]()} {
-		for i := range ty.NumField() {
-			found[ty.Name()+"."+ty.Field(i).Name] = true
-		}
-	}
-	for _, name := range slices.Sorted(maps.Keys(found)) {
-		if _, listed := tokenRowFields[name]; !listed {
-			t.Errorf("%s is a fact a machine token is checked on: say in tokenRowFields "+
-				"whether it crosses to a node holding no identity rows, and why", name)
-		}
-	}
-	for _, name := range slices.Sorted(maps.Keys(tokenRowFields)) {
-		if !found[name] {
-			t.Errorf("tokenRowFields lists %s, which is no fact a token is checked on any more", name)
-		}
-	}
-
-	// EVERY FACT SET, so a field that does not cross cannot hide behind its
-	// zero value.
-	full := fullToken()
-	for _, v := range []reflect.Value{reflect.ValueOf(full), reflect.ValueOf(full.Owner)} {
-		for i := range v.NumField() {
-			if v.Field(i).IsZero() {
-				t.Fatalf("fullToken leaves %s.%s zero", v.Type().Name(), v.Type().Field(i).Name)
+	inBubble(t, func(t *testing.T) {
+		found := map[string]bool{}
+		for _, ty := range []reflect.Type{reflect.TypeFor[credential.TokenRow](),
+			reflect.TypeFor[credential.TokenOwner]()} {
+			for i := range ty.NumField() {
+				found[ty.Name()+"."+ty.Field(i).Name] = true
 			}
 		}
-	}
-	f := newFleet(t, "data-a")
-	node := f.nodes["data-a"]
-	node.set(func(n *fakeNode) { n.directory = directory{token: &full} })
-	rep, facts := askMachineToken(t, node, machineID, fleetRing.ActiveID, [nonceBytes]byte{7})
-	if rep.Err != nil || rep.Unserved != "" {
-		t.Fatalf("the token was not answered: %+v", rep)
-	}
-	if bytes.Contains(rep.Result, []byte(full.Verifier)) {
-		t.Errorf("the answer carries the verifier: %s", rep.Result)
-	}
-	if len(facts.VerifierMAC) == 0 {
-		t.Error("the answer carries no MAC in the verifier's place")
-	}
-	want := full
-	for name, crossing := range tokenRowFields {
-		if crossing.crosses {
-			continue
+		for _, name := range slices.Sorted(maps.Keys(found)) {
+			if _, listed := tokenRowFields[name]; !listed {
+				t.Errorf("%s is a fact a machine token is checked on: say in tokenRowFields "+
+					"whether it crosses to a node holding no identity rows, and why", name)
+			}
 		}
-		owner, field, _ := strings.Cut(name, ".")
-		target := reflect.ValueOf(&want).Elem()
-		if owner == "TokenOwner" {
-			target = target.FieldByName("Owner")
+		for _, name := range slices.Sorted(maps.Keys(tokenRowFields)) {
+			if !found[name] {
+				t.Errorf("tokenRowFields lists %s, which is no fact a token is checked on any more", name)
+			}
 		}
-		withheld := target.FieldByName(field)
-		withheld.Set(reflect.Zero(withheld.Type()))
-	}
-	if !reflect.DeepEqual(facts.Row, want) {
-		t.Errorf("the row arrived as\n%+v\nwant every fact but the withheld ones\n%+v",
-			facts.Row, want)
-	}
+
+		// EVERY FACT SET, so a field that does not cross cannot hide behind its
+		// zero value.
+		full := fullToken()
+		for _, v := range []reflect.Value{reflect.ValueOf(full), reflect.ValueOf(full.Owner)} {
+			for i := range v.NumField() {
+				if v.Field(i).IsZero() {
+					t.Fatalf("fullToken leaves %s.%s zero", v.Type().Name(), v.Type().Field(i).Name)
+				}
+			}
+		}
+		f := newFleet(t, "data-a")
+		node := f.nodes["data-a"]
+		node.set(func(n *fakeNode) { n.directory = directory{token: &full} })
+		rep, facts := askMachineToken(t, node, machineID, fleetRing.ActiveID, [nonceBytes]byte{7})
+		if rep.Err != nil || rep.Unserved != "" {
+			t.Fatalf("the token was not answered: %+v", rep)
+		}
+		if bytes.Contains(rep.Result, []byte(full.Verifier)) {
+			t.Errorf("the answer carries the verifier: %s", rep.Result)
+		}
+		if len(facts.VerifierMAC) == 0 {
+			t.Error("the answer carries no MAC in the verifier's place")
+		}
+		want := full
+		for name, crossing := range tokenRowFields {
+			if crossing.crosses {
+				continue
+			}
+			owner, field, _ := strings.Cut(name, ".")
+			target := reflect.ValueOf(&want).Elem()
+			if owner == "TokenOwner" {
+				target = target.FieldByName("Owner")
+			}
+			withheld := target.FieldByName(field)
+			withheld.Set(reflect.Zero(withheld.Type()))
+		}
+		if !reflect.DeepEqual(facts.Row, want) {
+			t.Errorf("the row arrived as\n%+v\nwant every fact but the withheld ones\n%+v",
+				facts.Row, want)
+		}
+	})
 }
 
 // replayingBroker forwards the first question and keeps its answer, then
@@ -339,51 +343,53 @@ func (b *replayingBroker) Ask(ctx context.Context, subject string, request []byt
 // MAC and the replay is let in.
 func TestAReplayedTokenAnswerFailsAnotherNonce(t *testing.T) {
 	t.Parallel()
-	f := newFleet(t, "data-a")
-	node := f.nodes["data-a"]
-	node.set(func(n *fakeNode) { n.directory = directory{} })
-	presented := presentedToken()
-	stored := liveToken()
+	inBubble(t, func(t *testing.T) {
+		f := newFleet(t, "data-a")
+		node := f.nodes["data-a"]
+		node.set(func(n *fakeNode) { n.directory = directory{} })
+		presented := presentedToken()
+		stored := liveToken()
 
-	replay := &replayingBroker{q: f.start(t)}
-	router := f.routerOver(t, "git-1", replay)
-	first, err := router.Callers(iamdomain.Through{}).MachineToken(t.Context(), presented)
-	if err != nil || first.Verifier != stored.Verifier {
-		t.Fatalf("the first question was answered (verifier %q, %v), want the stored "+
-			"verifier confirmed", first.Verifier, err)
-	}
-	second, err := router.Callers(iamdomain.Through{}).MachineToken(t.Context(), presented)
-	if err != nil {
-		t.Fatalf("the replayed answer: %v", err)
-	}
-	if second.Verifier != "" {
-		t.Fatalf("a replayed answer confirmed verifier %q for a question it does not answer",
-			second.Verifier)
-	}
-	if check := credential.CheckToken(presented, second, fleettime.New(func() time.Time { return tokenNow }, nil), statelog.StallGrace); check.Answer !=
-		credential.TokenRefused {
-		t.Fatalf("a token decided on a replayed answer checked %s, want refused", check.Answer)
-	}
+		replay := &replayingBroker{q: f.start(t)}
+		router := f.routerOver(t, "git-1", replay)
+		first, err := router.Callers(iamdomain.Through{}).MachineToken(t.Context(), presented)
+		if err != nil || first.Verifier != stored.Verifier {
+			t.Fatalf("the first question was answered (verifier %q, %v), want the stored "+
+				"verifier confirmed", first.Verifier, err)
+		}
+		second, err := router.Callers(iamdomain.Through{}).MachineToken(t.Context(), presented)
+		if err != nil {
+			t.Fatalf("the replayed answer: %v", err)
+		}
+		if second.Verifier != "" {
+			t.Fatalf("a replayed answer confirmed verifier %q for a question it does not answer",
+				second.Verifier)
+		}
+		if check := credential.CheckToken(presented, second, fleettime.New(func() time.Time { return tokenNow }, nil), statelog.StallGrace); check.Answer !=
+			credential.TokenRefused {
+			t.Fatalf("a token decided on a replayed answer checked %s, want refused", check.Answer)
+		}
 
-	// AT THE FACTS: confirmed under their own nonce, and under no other nonce or key.
-	asked := [nonceBytes]byte{1, 2, 3}
-	_, facts := askMachineToken(t, node, machineID, fleetRing.ActiveID, asked)
-	key, held := fleetEnvelopes.verifiers.key(fleetRing.ActiveID)
-	if !held {
-		t.Fatal("the fleet's envelopes hold no key for its active entry")
-	}
-	if got := facts.rowFor(presented, key, asked).Verifier; got != stored.Verifier {
-		t.Fatalf("the facts under their own nonce confirmed %q, want the stored verifier", got)
-	}
-	other := asked
-	other[0] ^= 1
-	if got := facts.rowFor(presented, key, other).Verifier; got != "" {
-		t.Errorf("the facts under another nonce confirmed %q", got)
-	}
-	otherKey := newVerifierKeys(recordseal.OneKey("k2", "another fleet's key material"))
-	if alien, _ := otherKey.key("k2"); facts.rowFor(presented, alien, asked).Verifier != "" {
-		t.Error("the facts under another key confirmed a verifier")
-	}
+		// AT THE FACTS: confirmed under their own nonce, and under no other nonce or key.
+		asked := [nonceBytes]byte{1, 2, 3}
+		_, facts := askMachineToken(t, node, machineID, fleetRing.ActiveID, asked)
+		key, held := fleetEnvelopes.verifiers.key(fleetRing.ActiveID)
+		if !held {
+			t.Fatal("the fleet's envelopes hold no key for its active entry")
+		}
+		if got := facts.rowFor(presented, key, asked).Verifier; got != stored.Verifier {
+			t.Fatalf("the facts under their own nonce confirmed %q, want the stored verifier", got)
+		}
+		other := asked
+		other[0] ^= 1
+		if got := facts.rowFor(presented, key, other).Verifier; got != "" {
+			t.Errorf("the facts under another nonce confirmed %q", got)
+		}
+		otherKey := newVerifierKeys(recordseal.OneKey("k2", "another fleet's key material"))
+		if alien, _ := otherKey.key("k2"); facts.rowFor(presented, alien, asked).Verifier != "" {
+			t.Error("the facts under another key confirmed a verifier")
+		}
+	})
 }
 
 // A MACHINE TOKEN NOBODY CAN ANSWER FOR IS UNKNOWN, NEVER "NO SUCH TOKEN": an
@@ -394,37 +400,39 @@ func TestAReplayedTokenAnswerFailsAnotherNonce(t *testing.T) {
 // holds it; a data node's own router answers in-process, MAC'd under its keys.
 func TestAMachineTokenNobodyCanAnswerForIsUnknown(t *testing.T) {
 	t.Parallel()
-	f := newFleet(t, "data-a")
-	node := f.nodes["data-a"]
-	git := f.routerOver(t, "git-1", f.start(t))
+	inBubble(t, func(t *testing.T) {
+		f := newFleet(t, "data-a")
+		node := f.nodes["data-a"]
+		git := f.routerOver(t, "git-1", f.start(t))
 
-	node.set(func(n *fakeNode) { n.directory = directory{err: store.ErrNoEstate} })
-	row, err := git.Callers(iamdomain.Through{}).MachineToken(t.Context(), presentedToken())
-	if !errors.Is(err, store.ErrNoEstate) || !reflect.DeepEqual(row, credential.TokenRow{}) {
-		t.Fatalf("an unreadable directory = (%+v, %v), want its error and no row", row, err)
-	}
+		node.set(func(n *fakeNode) { n.directory = directory{err: store.ErrNoEstate} })
+		row, err := git.Callers(iamdomain.Through{}).MachineToken(t.Context(), presentedToken())
+		if !errors.Is(err, store.ErrNoEstate) || !reflect.DeepEqual(row, credential.TokenRow{}) {
+			t.Fatalf("an unreadable directory = (%+v, %v), want its error and no row", row, err)
+		}
 
-	node.set(func(n *fakeNode) { n.directory = nil })
-	_, err = git.Callers(iamdomain.Through{}).MachineToken(t.Context(), presentedToken())
-	var unserved *ErrUnserved
-	if !errors.As(err, &unserved) || !strings.Contains(unserved.Detail, "no native backend") {
-		t.Fatalf("a node with no directory = %v, want the estate unserved", err)
-	}
+		node.set(func(n *fakeNode) { n.directory = nil })
+		_, err = git.Callers(iamdomain.Through{}).MachineToken(t.Context(), presentedToken())
+		var unserved *ErrUnserved
+		if !errors.As(err, &unserved) || !strings.Contains(unserved.Detail, "no native backend") {
+			t.Fatalf("a node with no directory = %v, want the estate unserved", err)
+		}
 
-	var reads atomic.Int64
-	node.set(func(n *fakeNode) { n.directory = directory{tokenReads: &reads} })
-	rep, _ := askMachineToken(t, node, machineID, "k9", [nonceBytes]byte{})
-	if rep.Unserved != unservedNoBackend || !strings.Contains(rep.Detail, `"k9"`) {
-		t.Fatalf("a key the node does not hold = %+v, want it run nothing, naming the key", rep)
-	}
-	if n := reads.Load(); n != 0 {
-		t.Errorf("a node that could not MAC the answer read the row %d times", n)
-	}
+		var reads atomic.Int64
+		node.set(func(n *fakeNode) { n.directory = directory{tokenReads: &reads} })
+		rep, _ := askMachineToken(t, node, machineID, "k9", [nonceBytes]byte{})
+		if rep.Unserved != unservedNoBackend || !strings.Contains(rep.Detail, `"k9"`) {
+			t.Fatalf("a key the node does not hold = %+v, want it run nothing, naming the key", rep)
+		}
+		if n := reads.Load(); n != 0 {
+			t.Errorf("a node that could not MAC the answer read the row %d times", n)
+		}
 
-	local := f.router(t, "data-a", node)
-	row, err = local.Callers(iamdomain.Through{}).MachineToken(t.Context(), presentedToken())
-	if err != nil || row.Verifier != liveToken().Verifier {
-		t.Fatalf("a data node's own router answered (verifier %q, %v), want the stored "+
-			"verifier confirmed in-process", row.Verifier, err)
-	}
+		local := f.router(t, "data-a", node)
+		row, err = local.Callers(iamdomain.Through{}).MachineToken(t.Context(), presentedToken())
+		if err != nil || row.Verifier != liveToken().Verifier {
+			t.Fatalf("a data node's own router answered (verifier %q, %v), want the stored "+
+				"verifier confirmed in-process", row.Verifier, err)
+		}
+	})
 }
