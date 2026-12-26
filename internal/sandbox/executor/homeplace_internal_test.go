@@ -108,7 +108,7 @@ func (held *heldHome) copied(t *testing.T) *placedHome {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h, since := held.home, time.Since(held.when)
+	h, since := held.home, time.Since(held.when) //fixedwait:measure how much older the copied files are made, deciding nothing
 	moved := func(text string) string { return strings.ReplaceAll(text, held.home.root, root) }
 	h.t, h.root = t, root
 	for _, at := range []*string{&h.live, &h.target, &h.held, &h.theirs, &h.dir} {
@@ -2483,8 +2483,8 @@ func TestAHoldThatStoodStillOverADeadRunsCopyLeavesThePersonsOwn(t *testing.T) {
 	for _, layout := range []string{"a file", "a link", "a link in a linked directory"} {
 		t.Run(layout, func(t *testing.T) {
 			t.Parallel()
-			met, again := 0, 0
-			underLock(t, func(argv []string) (*placedHome, string, string) {
+			met, again, alone := 0, 0, map[string]int{}
+			ready := func(argv []string) (*placedHome, string, string) {
 				h := newPlacedHome(t, argv, layout)
 				died := time.Now().Add(-2 * heldLapseSeconds * time.Second)
 				h.aliveAt(died)
@@ -2492,10 +2492,15 @@ func TestAHoldThatStoodStillOverADeadRunsCopyLeavesThePersonsOwn(t *testing.T) {
 				h.do(os.RemoveAll(filepath.Dir(h.held)))                                           // the dead run's box is gone
 				h.do(errors.Join(os.Chmod(h.target+heldShared, 0o640), os.Chmod(h.target, 0o644))) //nolint:gosec // the test's own files
 				return h, h.target, holdHomeShell(h.live, h.root+"/two/.crewlet/held.json", "two")
-			}, func(h *placedHome, n int, path, cmd string) {
+			}
+			underLock(t, ready, func(h *placedHome, n int, path, cmd string) {
+				if alone[h.argv[0]] == 0 { // how many programs a hold that begins once starts
+					_, _, once := ready(h.argv)
+					_, _, alone[h.argv[0]] = whileProgram(t, h.argv, 1<<20, once, ":", false, true)
+				}
 				two, three := h.root+"/two/.crewlet/held.json", h.root+"/three/.crewlet/held.json"
 				broke := t.TempDir() + "/broke"
-				codes, said, _ := whileProgram(t, h.argv, n, cmd, "[ ! -e "+path+heldShared+".lock ] || : > "+broke+"; ( "+
+				codes, said, started := whileProgram(t, h.argv, n, cmd, "[ ! -e "+path+heldShared+".lock ] || : > "+broke+"; ( "+
 					soonLock(t, holdHomeShell(h.live, three, "three"))+" ) > /dev/null && printf 'the other run' > "+h.live+" && "+
 					soonLock(t, putBackHome(h.live, three, "three", sandbox.HomeLeftSettings)), false, true)
 				if codes[1] != 0 {
@@ -2512,7 +2517,9 @@ func TestAHoldThatStoodStillOverADeadRunsCopyLeavesThePersonsOwn(t *testing.T) {
 					t.Errorf("met behind program %d, exited %d: the file holds %q, its mode %o, want the person's own, 640; said %q", n, codes[0], got, mode, said[0])
 				}
 				if codes[0] == 0 {
-					again++
+					if started > alone[h.argv[0]] {
+						again++
+					}
 					if got := readAt(two); got != h.own {
 						t.Errorf("met behind program %d: the run holds %q, want the person's own; said %q", n, got, said[0])
 					}
@@ -2525,7 +2532,7 @@ func TestAHoldThatStoodStillOverADeadRunsCopyLeavesThePersonsOwn(t *testing.T) {
 				}
 			})
 			if met == 0 || again == 0 {
-				t.Errorf("a lock was broken %d times, the file held all the same %d times: want both", met, again)
+				t.Errorf("a lock was broken %d times, the file looked at from the start again and held %d times: want both", met, again)
 			}
 		})
 	}
