@@ -559,6 +559,13 @@ type SessionCapture struct {
 	// a stamp an older build wrote), each read as ContextTokens.
 	NextRequestTokens int64 `json:"next_request_tokens,omitempty"`
 
+	// OwnCalls is the tools of the harness's own whose calls were under way as
+	// the archive ends, each once ([SessionLeft.OwnCalls]): the round's log
+	// names none of them, and the resume leaves them out, so a launch that
+	// continues a session cut off tells its run each. Nil where none was, the
+	// take read none, or an older build wrote the stamp.
+	OwnCalls []string `json:"own_calls,omitempty"`
+
 	// ResumedCount is what its harness counts the session at before its next
 	// request, as the take read its archive's main thread whole
 	// ([TakenSession.Count], resumed.go): what a launch that continues
@@ -785,6 +792,12 @@ func (c SessionCapture) Bounded() error {
 		return fmt.Errorf("sandbox: its shed plan files are not what a pack names (at most %d, each a path of "+
 			"at most %d bytes): %w", executorkeep.ShedPlansMaxNamed, executorkeep.ShedPathMaxBytes,
 			ErrCaptureUnbounded)
+	}
+	if len(c.OwnCalls) > OwnCallsMax || slices.ContainsFunc(c.OwnCalls, func(name string) bool {
+		return !OwnCallNamed(name)
+	}) {
+		return fmt.Errorf("sandbox: the tools it says were under way are not what a take names (at most %d "+
+			"names of at most %d bytes): %w", OwnCallsMax, ownCallNameMax, ErrCaptureUnbounded)
 	}
 	if len(c.BridgeOpen) > maxOpenPlaces {
 		return fmt.Errorf("sandbox: it names %d open places, past the %d it may: %w", len(c.BridgeOpen),
@@ -2302,6 +2315,16 @@ func (c *Coordinator) spooledWhole(ctx context.Context, by time.Time, run Pendin
 				anchor = taken.CountAnchor()
 			}
 			spooled.stamp.ResumedCount, spooled.stamp.CountAnchor = count.anchored(anchor)
+		}
+	}
+	// AND THE CALLS OF ITS OWN TOOLS IT WAS CUT OFF IN, and whether each kind of
+	// record it holds is one the resume's model knows, which the point's raise
+	// below asks.
+	if taken.Left != nil {
+		left := taken.Left()
+		spooled.stamp.OwnCalls = left.OwnCalls
+		if spooled.places != nil && left.UnknownForm != "" {
+			spooled.places.resumeRead = false
 		}
 	}
 	// AND WHERE ITS RUN BEGAN IN A CHAT FILE, as the take found the box's

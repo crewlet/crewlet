@@ -20,14 +20,20 @@ func (ClaudeCode) meter(ctx context.Context, r io.Reader, session, release strin
 
 	var read meterReading
 	var err error
-	read.tokens, read.count, read.next, err = meterArchive(ctx, r, session, release, large)
+	var left leftReading
+	read.tokens, read.count, read.next, err = meterArchive(ctx, r, session, release, large, &left)
+	// WHAT THE COUNT COULD NOT READ WHOLE says nothing of what the session lacks.
+	if err == nil && read.count.Mark != sandbox.CountUnread {
+		read.left = left.left()
+	}
 	return read, err
 }
 
 // meterArchive is the input of the last request a Claude Code archive's main
 // thread of session records, zero where it records none, what Claude Code
 // counts the session at, and what it estimates the next request at, read off
-// ONE walk of that thread ([walkThread]) by the three readings, under large.
+// ONE walk of that thread ([walkThread]) by the three readings, and beside's,
+// under large.
 // The count is marked where the archive's members say so (measure.go's file comment)
 // and unread where the archive does not read to its end, and the estimate is
 // none where the count is unread or of a release its rules were not read in;
@@ -36,7 +42,7 @@ func (ClaudeCode) meter(ctx context.Context, r io.Reader, session, release strin
 // harness may swap it in, but what it swaps in is smaller than the session it
 // replaces, so the estimate of the session whole is the floor's safe side.
 func meterArchive(ctx context.Context, r io.Reader, session, release string,
-	large *passBudget) (int64, *sandbox.ResumedCount, sandbox.NextRequest, error) {
+	large *passBudget, beside ...threadReading) (int64, *sandbox.ResumedCount, sandbox.NextRequest, error) {
 
 	var (
 		callers countMarks
@@ -93,7 +99,7 @@ func meterArchive(ctx context.Context, r io.Reader, session, release string,
 			continue
 		}
 		walked = true
-		walkThread(ctx, tr, threadPlainMax, large, &figure, &count, &next)
+		walkThread(ctx, tr, threadPlainMax, large, append([]threadReading{&figure, &count, &next}, beside...)...)
 	}
 	if !walked {
 		callers = callers.with(sandbox.CountUnread)

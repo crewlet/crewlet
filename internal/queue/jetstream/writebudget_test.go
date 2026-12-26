@@ -345,9 +345,9 @@ func TestAConnectionsReadsAndWritesArePacedByOneDecision(t *testing.T) {
 		t.Fatalf("open the log: %v", err)
 	}
 	largest := min(q.nc.MaxPayload(), spec.MaxMessageBytes)
-	if want := jsapi.Arrival(int(largest), pace); log.arrival != want {
+	if want := jsprovision.ReadTerm + jsapi.Arrival(int(largest), pace); log.leader.Term() != want {
 		t.Errorf("a record's read is given %v to arrive, want its largest record's arrival at "+
-			"the connection's pace, %v", log.arrival, want)
+			"the connection's pace, %v", log.leader.Term(), want)
 	}
 	// A log read through its copies (records as large as the transport):
 	// from the leader at its reply's arrival where the leaf carries it,
@@ -367,9 +367,10 @@ func TestAConnectionsReadsAndWritesArePacedByOneDecision(t *testing.T) {
 			"across a leaf's link, whose reply of its largest record cannot cross it")
 	}
 	const record = 64 << 10
-	if want := jsapi.Arrival(record, pace); copiedLog.replyArrival(record) != want {
+	own := copiedLog.leader.Timed(jsprovision.Clustered(false).Timing(), record, pace).ReadTerm
+	if want := jsprovision.ReadTerm + jsapi.Arrival(record, pace); own != want {
 		t.Errorf("a record read from the leader is given %v to arrive, want its own reply's "+
-			"arrival at the connection's pace, %v", copiedLog.replyArrival(record), want)
+			"arrival at the connection's pace, %v", own, want)
 	}
 	if want := jsapi.Sending(record, pace); copiedLog.copies.crossing(record) != want {
 		t.Errorf("a record read raw waits %v for its crossing, want its own at the "+

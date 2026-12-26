@@ -75,6 +75,7 @@ func Run(t *testing.T, newRuns func(t *testing.T) (node func() coord.SandboxRuns
 		{"ARelaunchsBoxMovesTheRowToItsCell", testARelaunchsBoxMovesTheRowToItsCell},
 		{"EveryLaunchRecordsTheNodeThatLaunchedIt", testEveryLaunchRecordsTheNodeThatLaunchedIt},
 		{"ALossIsRecordedOnlyOnTheJobItWasJudgedOn", testALossIsRecordedOnlyOnTheJobItWasJudgedOn},
+		{"AJobWhoseResultIsKeptIsNotLost", testAJobWhoseResultIsKeptIsNotLost},
 		{"AClaimsCollectionRecordsItsJobLostOnItsClaimAlone", testAClaimsCollectionRecordsItsJobLostOnItsClaimAlone},
 		{"ARoundCountsItsLostJobsAcrossTheRelaunchesThatCarryItOn", testARoundCountsItsLostJobsAcrossTheRelaunchesThatCarryItOn},
 		{"AHeldReleaseHoldsTheResumeUntilItsConditionLifts", testAHeldReleaseHoldsTheResumeUntilItsConditionLifts},
@@ -303,7 +304,7 @@ func Run(t *testing.T, newRuns func(t *testing.T) (node func() coord.SandboxRuns
 			tc.fn(t, staged, over(staged, nil))
 		})
 	}
-	for _, tc := range noteStagedCases {
+	for _, tc := range slices.Concat(noteStagedCases, lossStagedCases) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			overtaking := &overtakingRuns{records: newRuns(t)()}

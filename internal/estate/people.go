@@ -2,6 +2,7 @@ package estate
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -11,7 +12,7 @@ import (
 )
 
 // THE PEOPLE PAGES THROUGH ANOTHER DATA NODE, for one whose own identity copy is
-// out of service: the directory, one person and what they hold, the
+// out of service, and for a node that holds none: the directory, one person and what they hold, the
 // invitations, the seats and the trail.
 //
 // ROWS CROSS AS THEY ARE STORED: a name and an address sealed, opened on the
@@ -60,6 +61,10 @@ type heldRows[T any] struct {
 type peopleArgs[Q any] struct {
 	Query     Q
 	NotBefore iamdomain.Through
+
+	// Any is a read held to no rows ([Router.AnyPeople]). A build that doesn't
+	// know it refuses the request whole, so none reads it as a position missing.
+	Any bool
 }
 
 // definePeople declares one people read.
@@ -68,7 +73,7 @@ func definePeople[Q, T any](name string, read func(ctx context.Context, p People
 
 	return define(name, opRead, identityDomain, false,
 		func(ctx context.Context, b Backend, _ *Actor, a peopleArgs[Q]) (heldRows[T], error) {
-			if err := holdsPeople(ctx, b, a.NotBefore); err != nil {
+			if err := holdsPeople(ctx, b, a.NotBefore, a.Any); err != nil {
 				return heldRows[T]{}, err
 			}
 			rows, err := read(ctx, b.People, a.Query)
@@ -83,14 +88,22 @@ func definePeople[Q, T any](name string, read func(ctx context.Context, p People
 // names, waited for within a read's budget, and why it answers nothing where it
 // does not: the router asks the next node. Rows on another log are never waited
 // for, since no wait orders two logs, and nothing covers a position nobody knows.
-func holdsPeople(ctx context.Context, b Backend, notBefore iamdomain.Through) error {
+// With whatever it holds asked for (whatever), it need only know what that is, for
+// the next page to be held to.
+func holdsPeople(ctx context.Context, b Backend, notBefore iamdomain.Through, whatever bool) error {
 	reader := b.People.Reader
 	if reader == nil {
 		return errNoHalf
 	}
+	if whatever {
+		if !reader.Through().Known() {
+			return declined{cause: errors.New("it can't say what its identity rows hold")}
+		}
+		return nil
+	}
 	if b.Reached != nil && reader.Through().Behind(notBefore) {
 		// WHAT IT CAME TO is read again below, whatever ended the wait.
-		_, _, _ = waitFloor(ctx, b, notBefore.At, false)
+		_, _ = waitFloor(ctx, b, notBefore.At, false)
 	}
 	if !reader.Through().Covers(notBefore) {
 		return declined{cause: fmt.Errorf("its identity rows are not known to hold "+
@@ -190,6 +203,7 @@ type invitationsQuery struct {
 type People struct {
 	r         *Router
 	notBefore iamdomain.Through
+	whatever  bool
 	saw       func(iamdomain.Through)
 }
 
@@ -200,9 +214,18 @@ func (r *Router) People(notBefore iamdomain.Through, saw func(iamdomain.Through)
 	return People{r: r, notBefore: notBefore, saw: saw}
 }
 
+// AnyPeople is [Router.People] for a node that holds no identity rows and was shown
+// none: whichever data node the router asks first answers, one behind its log only
+// where no other does ([Router.route]). NEVER FOR A NODE WITH A COPY OF ITS OWN,
+// which would be shown rows older than it held.
+func (r *Router) AnyPeople(saw func(iamdomain.Through)) People {
+	return People{r: r, whatever: true, saw: saw}
+}
+
 // askPeople asks one people read, and tells whoever asked what its rows held.
 func askPeople[Q, T any](ctx context.Context, p People, o op[peopleArgs[Q], heldRows[T]], q Q) (T, error) {
-	answer, err := call(ctx, p.r, o, nil, peopleArgs[Q]{Query: q, NotBefore: p.notBefore})
+	answer, err := call(ctx, p.r, o, nil, peopleArgs[Q]{Query: q, NotBefore: p.notBefore,
+		Any: p.whatever})
 	if err != nil {
 		// THE READ IS NAMED, so a page too large to cross says which one it is.
 		var none T
@@ -247,7 +270,7 @@ func (p People) Credentials(ctx context.Context, person string) ([]iamdomain.Cre
 func (p People) Sessions(ctx context.Context, person string) ([]iamdomain.SessionRecord, error) {
 	saw := p.saw
 	p.saw = func(held iamdomain.Through) {
-		p.notBefore = held
+		p.notBefore, p.whatever = held, false
 		if saw != nil {
 			saw(held)
 		}

@@ -475,10 +475,11 @@ type reply struct {
 	Result json.RawMessage `json:"result,omitempty"`
 	Err    *wireError      `json:"error,omitempty"`
 
-	// Obsolete names the streams whose floor this node could never reach —
-	// a position on a generation the log has since abandoned — so the
-	// asker drops them rather than carrying a floor nobody can satisfy.
-	Obsolete []string `json:"obsolete,omitempty"`
+	// Waited is the floor this node waited its whole bound for and did not
+	// reach, on an [unservedBehind] reply, so the nodes the walk asks next only
+	// check it ([statelog.Spent.Waited]). Empty where it was behind for another
+	// reason: a full answer budget, or an applier that stopped meanwhile.
+	Waited []statelog.Position `json:"waited,omitempty"`
 
 	// Written is every work item the operation's writes COMMITTED to on this
 	// node, for a request whose actor asked ([Actor.Records]): what a writer

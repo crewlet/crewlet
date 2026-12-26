@@ -1584,7 +1584,7 @@ func (e *embeddedServer) connect(at watched, as processUser) (*nats.Conn, error)
 	opts = append(opts, watchClose(at, true, "")...)
 	// With a key minted at this start: the authenticator admits nothing
 	// that presents none, in process or not.
-	opts = append(opts, nats.InProcessServer(e.ns), as.option())
+	opts = append(opts, nats.InProcessServer(e.reached()), as.option())
 	nc, err := nats.Connect("", opts...)
 	if err != nil {
 		return nil, err
@@ -1595,6 +1595,27 @@ func (e *embeddedServer) connect(at watched, as processUser) (*nats.Conn, error)
 	at.track(nc)
 	return nc, nil
 }
+
+// reached is this server as a connection in its process dials it: a member's as
+// it is, and a leaf's with the link behind it, whose drop takes the answers on it
+// though the connection stays ([jsapi.Renewing]).
+func (e *embeddedServer) reached() nats.InProcessConnProvider {
+	if meter := e.linkMeter(); meter != nil {
+		return acrossTunnel{InProcessConnProvider: e.ns, meter: meter}
+	}
+	return e.ns
+}
+
+// acrossTunnel is a leaf's own server, counting how often its link was made anew by
+// the sockets the tunnel opened. NOTHING ELSE OPENS ONE: no probe goes through the
+// tunnel, so a link that stands counts none. The lease link is counted with the
+// data link, so its drop costs a read under way one request more, and no answer.
+type acrossTunnel struct {
+	nats.InProcessConnProvider
+	meter *LinkMeter
+}
+
+func (a acrossTunnel) Renewals() uint64 { return uint64(a.meter.Opened()) }
 
 // shutdown stops the server, then lets its store directory go.
 //

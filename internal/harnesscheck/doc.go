@@ -11,17 +11,24 @@
 // Nothing here names a release: the check is of whichever one is on PATH.
 //
 // WHAT IS CHECKED IS WHAT EVERY RUNNER PROMISES, whatever its harness: a run
-// that is handed its repository's instructions, and those of one it clones,
+// that is handed its repository's instructions and its skill, with nothing kept
+// beside that skill, and those of one it clones,
 // reaches its shell and the seat's tools, takes a person's note, tells in its
 // transcript what a colleague said to it in a meet, is charged what it spent, says
 // where a request of its was lost, a reply broken off here once, and is held to its
 // cap; its session, kept with every field its harness wrote and carried into
 // another box, remembered there, sent whole just short of the point its box says
-// it compacts at and compacted first at that point; an account its provider says
+// it compacts at and compacted first at that point; where its session is what shows a
+// note was read, one it compacts right after the note came is read by what the next
+// request held; an account its provider says
 // is spent, read as one; and, on the engine's host, the doctor's own probes
 // and every kind of call a phase makes, offered only the tools of its harness's
 // own that its profile states (harnessprofile.HostTools), whose web fetch reaches
 // nothing of that host, by its address, by name or by a redirect.
+// And a harness whose resume this build models (Claude Code) resumes every recorded
+// session, under every set of its flags, and its first request is held to what the
+// model answers and to what each older release sent (internal/harnesscheck/resumes);
+// a session of its own holds no name the model does not know.
 // What one harness alone does is its runner's suite's, but for what a run goes by of its
 // harness's own state: Claude Code's approval of imports from outside the run's directory.
 // What a runner reads of its

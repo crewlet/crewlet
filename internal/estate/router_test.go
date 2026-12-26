@@ -752,6 +752,16 @@ func unanswered(t *testing.T, why string) error {
 	return errors.New(why)
 }
 
+// onTheTestsClock REFUSES AN OPERATION OF A SHORT ATTEMPT ON THE MACHINE'S CLOCK
+// ([CallerAttempt], [WayInAttempt]): a loaded machine leaves the answering node
+// without a turn for that long, and the case reads it as gone.
+func onTheTestsClock(t *testing.T, op string) {
+	if spec := registry[op]; spec != nil && !spec.git && spec.attempt != nil && time.Now().Year() > 2020 {
+		t.Errorf("%s waits %s on one node, which a loaded machine outlasts: run the case inBubble", op,
+			spec.attempt(nil, Production()))
+	}
+}
+
 // start is one more client of the fleet's broker.
 func (f *fleet) start(t *testing.T) *memory.Queue {
 	t.Helper()
@@ -807,6 +817,7 @@ func (s silencer) Serve(ctx context.Context, subject string, answers int,
 		// Opened as a fleet member reads it: the zero request where it is
 		// not the fleet's.
 		req := opened(raw)
+		onTheTestsClock(s.t, req.Op)
 		s.node.mu.Lock()
 		s.node.requests++
 		if req.AcceptLagging {
@@ -1841,39 +1852,101 @@ func TestEveryDataNodeBehindTheFloorIsAnUnservedEstate(t *testing.T) {
 	}
 }
 
-// A FLOOR ON AN ABANDONED GENERATION IS DROPPED rather than carried for ever:
-// no node will reach it, and a router that kept it would be refused every
-// read until it restarted.
-func TestAFloorNoNodeCanReachIsForgotten(t *testing.T) {
+// A NODE WHOSE APPLIER STOPS WHILE A READ WAITS FOR ITS FLOOR ANSWERS NOTHING:
+// its rows are from before the write the asker made. Another node that has
+// applied the write answers in its place, and the floor holds for the reads
+// after, whichever node takes them. The next node waits its own whole bound,
+// since the one that stopped waited none.
+//
+// Mutations: run the operation on a node whose applier stopped, and its rows are
+// the answer; drop the floor it stopped short of, and the second read takes them;
+// count its wait as a whole one, and the node a moment behind is not waited for.
+func TestANodeThatStopsApplyingNeverAnswersFromBeforeTheWrite(t *testing.T) {
 	t.Parallel()
-	f := newFleet(t, "data-a")
-	f.client.Observe(statelog.Position{Stream: trackerStream, Generation: 1, Seq: 5})
-	f.nodes["data-a"].set(func(n *fakeNode) { n.abandoned = true })
-	if _, err := f.client.Work().Tasks(t.Context(), worklet.Query{}, time.Now()); err != nil {
-		t.Fatalf("tasks: %v", err)
-	}
-	if floors := f.client.Session().Floors([]string{trackerStream}); len(floors) != 0 {
-		t.Errorf("the router still carries %v", floors)
+	for name, local := range map[string]bool{"asked over the wire": false, "the asker's own copy": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				f := newFleet(t, "data-a", "data-b")
+				asker := f.client
+				stopping, other := f.nodes["data-a"], f.nodes["data-b"]
+				if local {
+					asker = f.router(t, "data-a", stopping)
+				} else {
+					_, stopping = f.first(t, asker)
+					other = f.other(stopping)
+				}
+				written := statelog.Position{Stream: trackerStream, Generation: 1, Seq: 5}
+				asker.Observe(written)
+				applied := make(chan struct{})
+				stopping.set(func(n *fakeNode) { n.abandoned = true })
+				other.set(func(n *fakeNode) { n.release = applied })
+				time.AfterFunc(time.Second, func() { close(applied) })
+
+				if _, err := asker.Work().Tasks(t.Context(), worklet.Query{}, time.Now()); err != nil {
+					t.Fatalf("a read another node reaches the floor for = %v, want its answer", err)
+				}
+				if stopping.askedFor("tasks") || !other.askedFor("tasks") {
+					t.Error("the read was not answered by the node that applied the write")
+				}
+
+				other.set(func(n *fakeNode) { n.release, n.abandoned = nil, true })
+				var unserved *ErrUnserved
+				if _, err := asker.Work().Tasks(t.Context(), worklet.Query{}, time.Now()); !errors.As(err, &unserved) {
+					t.Errorf("the next read, with no node that applied the write = %v, want it unserved", err)
+				}
+				if stopping.askedFor("tasks") {
+					t.Error("the next read was answered from before the write")
+				}
+				if got := asker.Session().Floors([]string{trackerStream}); !slices.Equal(got,
+					[]statelog.Position{written}) {
+					t.Errorf("the asker carries %v, want the write it made still: %v", got, written)
+				}
+			})
+		})
 	}
 }
 
-// A FLOOR IS FORGOTTEN BY POSITION, NEVER BY STREAM: a write observed after the
-// request may have raised the floor onto the log's new generation, and dropping
-// the stream would lose it from the next read.
-func TestTheSessionForgetsOnlyTheFloorItWasTold(t *testing.T) {
+// A COMPANY'S ONE DATA NODE STARTING ITS APPLIER ANEW REFUSES READS FOR THAT LONG
+// AND NO LONGER: once its rows hold the write, the read is answered, by its own
+// seats' router as by another node's, with nothing restarted.
+//
+// Mutation: remember the refusal past the applier's return, and the last read is
+// refused.
+func TestTheOnlyDataNodeAnswersAgainOnceItsApplierCatchesUp(t *testing.T) {
 	t.Parallel()
-	s := NewSession()
-	old := statelog.Position{Stream: trackerStream, Generation: 1, Seq: 5}
-	s.Observe(old)
-	newer := statelog.Position{Stream: trackerStream, Generation: 2, Seq: 1}
-	s.Observe(newer)
-	s.Forget(old)
-	if got := s.Floors([]string{trackerStream}); len(got) != 1 || got[0] != newer {
-		t.Fatalf("after forgetting the abandoned floor the session holds %v, want %v", got, newer)
-	}
-	s.Forget(newer)
-	if got := s.Floors([]string{trackerStream}); len(got) != 0 {
-		t.Fatalf("the floor that was reported is still carried: %v", got)
+	for name, local := range map[string]bool{"asked over the wire": false, "its own seats": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				f := newFleet(t, "data-a")
+				node, asker := f.nodes["data-a"], f.client
+				if local {
+					asker = f.router(t, "data-a", node)
+				}
+				asker.Observe(statelog.Position{Stream: trackerStream, Generation: 1, Seq: 5})
+				read := func() error {
+					_, err := asker.Work().Tasks(t.Context(), worklet.Query{}, time.Now())
+					return err
+				}
+				var unserved *ErrUnserved
+				node.set(func(n *fakeNode) { n.abandoned = true })
+				if err := read(); !errors.As(err, &unserved) || unserved.Silent() {
+					t.Errorf("while the applier is stopped = %v, want it unserved by a node that answered", err)
+				}
+				node.set(func(n *fakeNode) { n.abandoned, n.behind = false, true })
+				if err := read(); !errors.As(err, &unserved) {
+					t.Errorf("while the applier catches up = %v, want it unserved", err)
+				}
+				if node.askedFor("tasks") {
+					t.Error("rows from before the write were answered")
+				}
+				node.set(func(n *fakeNode) { n.behind = false })
+				if err := read(); err != nil {
+					t.Errorf("once it has caught up = %v, want the answer", err)
+				}
+			})
+		})
 	}
 }
 
