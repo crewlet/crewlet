@@ -19,7 +19,10 @@ const (
 
 	// maxSettingBytes is the most of it that may stand outside comments, a setting there
 	// costing its readers hundreds of times its size and a comment next to nothing. Those of
-	// the shipped file come to 4 KB: a person has eight times that.
+	// the shipped file come to 4 KB: a person has eight times that. At this size the
+	// costliest file measured takes 0.9 s, and two crafted together, `.env` and the settings,
+	// for every pass to cost 3.1 s, both under 40 MB. Half of it would refuse ordinary files
+	// to spare that pair's own launch.
 	maxSettingBytes = 32 << 10
 
 	// maxValueBytes is the most a variable may come to with its references followed: Linux
