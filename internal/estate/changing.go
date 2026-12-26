@@ -92,7 +92,7 @@ func defineChange[T any](name string,
 			if b.Changes == nil {
 				return none, errNoHalf
 			}
-			if err := holdsPeople(ctx, b, a.NotBefore); err != nil {
+			if err := holdsPeople(ctx, b, a.NotBefore, false); err != nil {
 				return none, err
 			}
 			return wayInHere(run(b.Changes, statelog.WithResolveBudget(ctx, wayInResolve), a.By, a.Change))

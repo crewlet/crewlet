@@ -752,6 +752,16 @@ func unanswered(t *testing.T, why string) error {
 	return errors.New(why)
 }
 
+// onTheTestsClock REFUSES AN OPERATION OF A SHORT ATTEMPT ON THE MACHINE'S CLOCK
+// ([CallerAttempt], [WayInAttempt]): a loaded machine leaves the answering node
+// without a turn for that long, and the case reads it as gone.
+func onTheTestsClock(t *testing.T, op string) {
+	if spec := registry[op]; spec != nil && !spec.git && spec.attempt != nil && time.Now().Year() > 2020 {
+		t.Errorf("%s waits %s on one node, which a loaded machine outlasts: run the case inBubble", op,
+			spec.attempt(nil, Production()))
+	}
+}
+
 // start is one more client of the fleet's broker.
 func (f *fleet) start(t *testing.T) *memory.Queue {
 	t.Helper()
@@ -807,6 +817,7 @@ func (s silencer) Serve(ctx context.Context, subject string, answers int,
 		// Opened as a fleet member reads it: the zero request where it is
 		// not the fleet's.
 		req := opened(raw)
+		onTheTestsClock(s.t, req.Op)
 		s.node.mu.Lock()
 		s.node.requests++
 		if req.AcceptLagging {

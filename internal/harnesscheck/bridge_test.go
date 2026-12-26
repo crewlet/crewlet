@@ -40,8 +40,8 @@ type bridge struct {
 }
 
 // serveBridge opens a session for a run of harness, with the note and the message
-// waiting for it where told says so.
-func serveBridge(t *testing.T, harness string, told bool) *bridge {
+// for it from the told'th time it asks, 0 for none.
+func serveBridge(t *testing.T, harness string, told int) *bridge {
 	t.Helper()
 	server := httptest.NewServer(http.NotFoundHandler())
 	t.Cleanup(server.Close)
@@ -55,7 +55,7 @@ func serveBridge(t *testing.T, harness string, told bool) *bridge {
 	mux.Handle(mcpbridge.SteerPattern, served.SteerHandler())
 	server.Config.Handler = mux
 
-	b := &bridge{tool: &checkTool{}, inbox: &noteInbox{harness: harness, empty: !told}}
+	b := &bridge{tool: &checkTool{}, inbox: &noteInbox{harness: harness, from: told}}
 	registry := tools.NewRegistry()
 	if err = registry.Register(b.tool, tools.OriginBuiltin); err != nil {
 		t.Fatalf("Register: %v", err)
@@ -167,9 +167,12 @@ func (c *checkTool) called() int {
 // that asks, or to the poll of its plugin.
 type noteInbox struct {
 	harness string
-	empty   bool
+	// from is the hook that is handed it, counted from 1, and 0 holds nothing. A
+	// plugin's poll has it at once.
+	from int
 
-	mu sync.Mutex
+	mu    sync.Mutex
+	hooks int
 	// take is the serve as the job's record keeps it, none until a hook or a
 	// poll took the note, and read a plugin's word that its model has it.
 	take *sandbox.AskedTake
@@ -187,7 +190,7 @@ const (
 func (i *noteInbox) Take(_ context.Context, event string, _ *sandbox.NoteCall) string {
 	i.mu.Lock()
 	defer i.mu.Unlock()
-	if i.empty || i.take != nil {
+	if i.hooks++; i.from == 0 || i.hooks < i.from || i.take != nil {
 		return ""
 	}
 	answer := executor.HookAnswer(i.harness, event, noteTake, []executor.HookNote{{By: "ada", Message: noteText},
@@ -212,7 +215,7 @@ func (i *noteInbox) serve(take sandbox.AskedTake) {
 func (i *noteInbox) Wait(_ context.Context, after int) ([]mcpbridge.SteerNote, <-chan struct{}) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
-	if i.empty || after > 0 {
+	if i.from == 0 || after > 0 {
 		return nil, make(chan struct{})
 	}
 	inbox := executor.InboxID(i.harness, checkLaunch, noteID)

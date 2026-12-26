@@ -11,7 +11,7 @@
   - `internal/engine.TestOnlyANodeThatIsNotToWaitLeavesItsBoxesUnread`
   - `internal/engine.TestWhoKeepsTheSeatsOfItsAgents`
   - `internal/engine.TestARunKeepsItsToolsWhileItsNodeGoesDown`
-  - `internal/engine.TestANodeThatStopsServesABoxUntilItsRunWasRead`
+  - `internal/engine.TestANodeThatStopsServesABoxUntilItsRunsResultIsKept`
   - `internal/engine.TestWhatIsLeftOfANodeThatSomebodyStopped`
   - `internal/engine.TestAStoppedNodeSaysSoForAsLongAsSomethingAnswersForIt`
   - `internal/engine.TestAStoppedNodeIsStartedByWhoeverAsks`
@@ -22,6 +22,8 @@
   - `internal/engineparent.TestANodeThatWasStoppedStaysDownUntilSomebodyHasItStarted`
   - `internal/engineparent.TestAStoppedNodeAlwaysHasACaretaker`
   - `internal/sandbox.TestAJobItsNodesStopCutIsCarriedOn`
+  - `internal/sandbox.TestAFinishedJobOutlivesTheNodeItRanOn`
+  - `internal/sandbox.TestWhatAJobCameToHoldsItsNodeUntilItIsKept`
   - `internal/api.TestWhoStoppedANodeIsToldToItsOwnAdminsAlone`
   - `cmd/crewlet.TestAStoppedNodeStaysDownUntilItIsStarted`
 - **Measured:** three servers of a release build on linux/amd64, with twelve agents. Each of nine stops was done 2.1 s after the order, and each start after 4.1 s. An agent that changed hands at a stop was without a server for 0.7 s at the median and 4.8 s at most. After twelve minutes what stands in for a stopped engine held 21 MiB of anonymous memory, where the engine had held 168.
@@ -46,11 +48,11 @@ none of this, since it leaves its agents' jobs at work for the engine that follo
   while the broker keeps something in one copy or two, of which it holds one. ADR-3395 lets a
   restart stop that for its seconds. A person may force either.
 - It waits for the jobs in its boxes, which it alone drives
-  ([ADR-0065](0065-a-local-box-is-driven-by-the-node-that-launched-it.md)), and for each to
-  be read by whoever holds the agent's seat now. Where no other node may take that seat, a
-  job that is over is read once the node is started, and nobody writes it off meanwhile.
-  Told not to wait, the node cuts its jobs: each cut is on the run's row before the job is
-  ended, so its round is carried on elsewhere once.
+  ([ADR-0065](0065-a-local-box-is-driven-by-the-node-that-launched-it.md)), and until the
+  result of each is kept on its run's record, by whoever holds the agent's seat now. Where no
+  other node may take that seat, a job that is over is read once the node is started, and
+  nobody writes it off meanwhile. Told not to wait, the node cuts its jobs: each cut is on the
+  run's row before the job is ended, so its round is carried on elsewhere once.
 - Until then it keeps the seat of an agent whose job works there and which no other node
   would start, since a job's tools are served by the holder of its agent's seat. A drained
   node does too, for as long as it stays up.

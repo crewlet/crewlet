@@ -222,14 +222,14 @@ func TestARunKeepsItsToolsWhileItsNodeGoesDown(t *testing.T) {
 	}
 }
 
-// WHERE ANOTHER NODE TAKES THE AGENT, ITS SEAT GOES BACK AT ONCE AND THE NODE GOES ONCE THE RUN WAS
-// READ from there, over this node's host: neither while its job works, nor as soon as that is over.
-// One that isn't to wait ends the job itself, and says on the run that it did. The record says what
-// the node waits for.
+// WHERE ANOTHER NODE TAKES THE AGENT, ITS SEAT GOES BACK AT ONCE AND THE NODE GOES ONCE THE RUN'S
+// RESULT IS KEPT, read from there over this node's host: neither while its job works, nor as soon as
+// that is over. One that isn't to wait ends the job itself, and says on the run that it did. The
+// record says what the node waits for.
 //
 // Mutation: keep the seat; go once the job is over, or before; end a job that is to be waited for, or
 // leave one at work where nobody is to wait.
-func TestANodeThatStopsServesABoxUntilItsRunWasRead(t *testing.T) {
+func TestANodeThatStopsServesABoxUntilItsRunsResultIsKept(t *testing.T) {
 	t.Parallel()
 	for name, now := range map[string]bool{"told to stop": false, "told not to wait": true} {
 		t.Run(name, func(t *testing.T) {
@@ -275,18 +275,18 @@ func TestANodeThatStopsServesABoxUntilItsRunWasRead(t *testing.T) {
 			if cut := run.Lost != nil && run.Lost.Cause == sandbox.LossNodeStopped && r.runner.Asks() > 0; cut != now {
 				t.Errorf("the job was told to end %d times and the run says %+v, want it cut: %v", r.runner.Asks(), run.Lost, now)
 			}
-			// AS THE SEAT'S NEXT HOLDER READS IT, on node-b.
+			// AS THE SEAT'S NEXT HOLDER COLLECTS IT, on node-b.
 			store := sandbox.NewCoordStore(e.backends.Fleet, e.FleetTime)
 			if _, won, err := store.ClaimForResume(ctx, "t1", sandbox.CompletionTail(run.LaunchID), sandbox.Fence{}); err != nil || !won {
 				t.Fatal(won, err)
 			}
-			if ok, err := store.MarkHarnessEnd(ctx, "t1", run.LaunchID, sandbox.EndRead{End: sandbox.HarnessEndOwnRun}); err != nil || !ok {
-				t.Fatal(ok, err)
+			if err := store.KeepOutcome(ctx, run, sandbox.KeptOutcome{Launch: run.LaunchID}); err != nil {
+				t.Fatal(err)
 			}
 			select {
 			case <-gone:
 			case <-time.After(30 * time.Second): //fixedwait:liveness
-				t.Fatal("the run was read, and the node still waits")
+				t.Fatal("the run's result is kept, and the node still waits")
 			}
 		})
 	}

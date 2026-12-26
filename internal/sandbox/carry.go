@@ -588,6 +588,10 @@ type TakenSession struct {
 	// Nil from a taker that names none.
 	CountAnchor func() string
 
+	// Left is what the same read found the resume leaves out ([SessionLeft]),
+	// once Body has been read to its end. Nil from a taker that reads none.
+	Left func() SessionLeft
+
 	// RunLines is the run start's line count ([RunStart.Lines]) once Body has
 	// been read to its end: Archive.Prefix's Lines where the archive's chat
 	// file holds that many whole lines and their CRC and length are the
