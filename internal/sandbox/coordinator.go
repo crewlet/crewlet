@@ -5525,6 +5525,9 @@ func (c *Coordinator) finishEnding(ctx context.Context, run PendingRun, fence Fe
 			startCtx, started := detached(ctx)
 			c.recordStarted(startCtx, run)
 			started()
+			if c.mayHaveKept(run) {
+				c.keepBegins(ctx, run)
+			}
 			kept, err := c.keepBox(ctx, run)
 			if err != nil {
 				return fmt.Errorf("sandbox: ending run %s: %w", run.TurnID, err)

@@ -6,6 +6,8 @@ import (
 	"slices"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 )
 
 // endUnanswered ends run as its settle does, which a box still to keep never fails.
@@ -236,6 +238,58 @@ func TestAnUnreadableRecordStopsNoWatchOfTheOthers(t *testing.T) {
 		rig.coordinator.WatchKept(t.Context())
 		if !slices.Contains(provider.KilledIDs(), run.SandboxID) {
 			t.Error("a box past its age stays while another box's record does not read")
+		}
+	})
+}
+
+// AN ENDING OWED BEFORE ITS KEEP HOLDS THE SEAT NO LONGER THAN UNTIL THE KEEP: its row did not
+// answer, which holds all the seat's mail, and once it does the scan's minutes hold the run's
+// slot and its conversation alone. A step after the keep that fails owes it again.
+//
+// Mutations: leave the seat owing it, and its mail waits for the scan; lift it for good, and a
+// failed end holds nothing.
+func TestAnEndingOwedBeforeItsKeepFreesTheSeatForTheKeep(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		rig, logbook, provider, records, _, m := keepingNode(t, 32<<30)
+		launchBase(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"), nil)
+		run := decideSettled(t, rig, "t2", CaptureLanded)
+		c := rig.coordinator
+		c.seatCap = func(string) int { return 2 }
+		c.pending = &refusingStore{inner: rig.pending, refuse: []string{"Get"}}
+		again := ending{fence: rigLease, whileIn: Active, launch: EveryLaunch}
+		if _, err := c.endRecord(t.Context(), run, again); !errors.Is(err, errEndingOwed) {
+			t.Fatalf("the premise: an ending whose row does not answer = %v, want it owed", err)
+		}
+		if _, _, seat := keepHolds(rig, run); !seat {
+			t.Fatal("the premise: the seat does not wait for the ending it owes")
+		}
+
+		c.pending = &refusingStore{inner: rig.pending, refuse: []string{"MarkBoxDone"}}
+		provider.onKeep = func(context.Context) error { time.Sleep(keepScanTimeout); return nil }
+		tried := make(chan int, 1)
+		go func() { tried <- rig.fireRetries() }()
+		time.Sleep(time.Second)
+		synctest.Wait()
+		if slots, conversation, seat := keepHolds(rig, run); slots != 1 || !conversation || seat {
+			t.Errorf("while its box is scanned the run holds %d slots, its conversation %v and the whole seat %v, want its "+
+				"slot and its conversation alone", slots, conversation, seat)
+		}
+		if <-tried == 0 {
+			t.Fatal("nothing tries the ending again")
+		}
+		synctest.Wait()
+		if _, _, seat := keepHolds(rig, run); !seat {
+			t.Error("the ending whose row could not be marked holds nothing of the seat")
+		}
+
+		c.pending = rig.pending
+		rig.fireRetries()
+		synctest.Wait()
+		_, recorded := records.record(run.SandboxID)
+		if slots, conversation, seat := keepHolds(rig, run); !recorded || !rig.gone("t2") || slots != 0 || conversation || seat {
+			t.Errorf("at the end the box is recorded %v, the row gone %v, %d slots held, the conversation %v and the seat %v "+
+				"waiting; want it kept and nothing held", recorded, rig.gone("t2"), slots, conversation, seat)
 		}
 	})
 }
