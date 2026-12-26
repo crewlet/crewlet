@@ -55,7 +55,7 @@ func (f *FleetStore) MarkNotice(ctx context.Context, key string, at fleettime.Ha
 			return false, unavailable("read the notice mark", err)
 		}
 		var held noticeMarkRecord
-		if err := json.Unmarshal(entry.Value(), &held); err != nil {
+		if err = json.Unmarshal(entry.Value(), &held); err != nil {
 			return false, fmt.Errorf("coord/kv: decode the notice mark: %w", err)
 		}
 		if value, err = json.Marshal(noticeMarkRecord{At: at.Later(held.At)}); err != nil {
