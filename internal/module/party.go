@@ -157,8 +157,8 @@ type Issued struct {
 	Request Request
 	Value   Path
 
-	// Expires is where the answer says when it ends, and Lasts how long it
-	// lives where the answer does not say. One of the two.
+	// Expires is where the answer says when it ends, read by [Ends], and
+	// Lasts how long it lives where the answer never says. One of the two.
 	Expires Path
 	Lasts   time.Duration
 }
@@ -168,8 +168,9 @@ type Issued struct {
 type Check struct {
 	Request Request
 
-	// Expires is where the answer says when the credential ends, for a
-	// person to be told before it does. Zero for one that never says.
+	// Expires is where the answer says when the credential ends, read by
+	// [Ends], for a person to be told before it does. Zero for one that
+	// never says.
 	Expires Path
 
 	// Account is who an agent's credential is at the vendor. Without it the

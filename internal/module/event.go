@@ -77,7 +77,10 @@ type Audience struct {
 	// Because is why it reaches them, to them: "You were assigned".
 	Because string
 
-	// Waits says that somebody waits for this agent's answer.
+	// Waits says that somebody waits for this agent's answer. On Followers
+	// it holds for those that an entry which waits has named, not for those
+	// that only acted: agents that answer in one place would else owe each
+	// other an answer for ever.
 	Waits bool
 
 	// Otherwise makes the entry count only where none before it named an
@@ -183,7 +186,7 @@ func (a at) audience() Audience {
 		"except":    func(v at) { u.Except = v.pathInto() },
 		"followers": func(v at) { u.Followers = v.flag() },
 		"addressee": func(v at) { u.Addressee = v.flag(); a.r.addressed = append(a.r.addressed, v) },
-		"agent":     func(v at) { u.Agent = v.template(maxLabel, spot{half: companyHalf, agentName: true}) },
+		"agent":     func(v at) { u.Agent = v.template(maxLabel, spot{half: companyHalf, agentName: true, alone: true}) },
 		"because":   func(v at) { u.Because = v.sentence(maxSentence) },
 		"waits":     func(v at) { u.Waits = v.flag() },
 		"otherwise": func(v at) { u.Otherwise = v.flag() },

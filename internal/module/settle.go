@@ -48,6 +48,15 @@ type spot struct {
 	// value for it, so an option may lack one of the others' further values.
 	optional bool
 
+	// alone says the same of a template that is this place and nothing else.
+	alone bool
+
+	// many says that such a template may be a list.
+	many bool
+
+	// header says that it stands in a request's headers.
+	header bool
+
 	// agentName says that it must be a setting holding an agent.
 	agentName bool
 
@@ -57,17 +66,20 @@ type spot struct {
 	// own are the places only this spot has.
 	own []string
 
-	// args reports a tool's argument by name, nil where there is no tool.
-	args func(name string) bool
+	// args is a tool's argument by name, nil for one it does not have. Nil
+	// itself where there is no tool.
+	args func(name string) *Arg
 
 	// auth is the auth it stands in, empty elsewhere.
 	auth string
 }
 
-// use is one place in one template, held until every value is known.
+// use is one place in one template, held until every value is known. only
+// says that the template is this place and nothing else.
 type use struct {
 	at    at
 	place string
+	only  bool
 	spot  spot
 }
 
@@ -105,6 +117,11 @@ type held struct {
 
 func (h *held) secret() bool {
 	return h.setting != nil && h.setting.Kind == SettingSecret || h.keep != nil && h.keep.Secret
+}
+
+// mayLack reports a value a person may leave out. A toggle is on or off.
+func (h *held) mayLack() bool {
+	return h.setting != nil && h.setting.Optional && h.setting.Kind != SettingToggle
 }
 
 // hasFurther reports a choice whose options have a further value of that
@@ -215,8 +232,10 @@ func (r *reader) settleUse(u use, values map[half]map[string]*held) {
 	scope, name, _ := strings.Cut(u.place, ".")
 	switch {
 	case scope == "args" && u.spot.args != nil:
-		if !u.spot.args(name) {
+		if arg := u.spot.args(name); arg == nil {
 			u.at.fail("names {%s}, an argument the tool does not have", u.place)
+		} else {
+			u.settleAbsent(arg.Optional, arg.Kind == ArgList)
 		}
 		return
 	case scope == "header" && u.spot.headers && name != "":
@@ -247,6 +266,21 @@ func (r *reader) settleUse(u use, values map[half]map[string]*held) {
 		u.at.fail("names {%s}, which is no setting of the kind agent", u.place)
 	case u.spot.host:
 		r.settleHost(u, v)
+	default:
+		u.settleAbsent(v.mayLack(), v.setting != nil && v.setting.Kind == SettingList)
+	}
+}
+
+// settleAbsent refuses a value that may be absent, or be several, in a spot
+// that needs one. Found here and not when a request is sent, so a definition
+// does not work for one company and fail for the next.
+func (u use) settleAbsent(mayLack, isList bool) {
+	fine := u.spot.shown || u.spot.optional || u.only && u.spot.alone
+	switch {
+	case mayLack && !fine:
+		u.at.fail("names {%s}, which may have no value, where one is needed: give it a default, or let it stand alone", u.place)
+	case isList && (!u.only || !u.spot.many):
+		u.at.fail("names {%s}, a list, where one value goes: only a query, a form and a body take one, and alone", u.place)
 	}
 }
 
@@ -323,6 +357,9 @@ func (r *reader) settleOutgoing(d *Definition, perAgent map[string]bool) {
 			o.at.fail("is the company's, and goes out as %q, which signs with an agent's own", o.as)
 		}
 		usedAuth[o.as] = true
+		if i := slices.IndexFunc(d.Auths, func(a Auth) bool { return a.Name == o.as }); i >= 0 {
+			o.settleBody(d.Auths[i])
+		}
 	}
 	for i, a := range d.Auths {
 		if !usedAuth[a.Name] {
@@ -335,6 +372,57 @@ func (r *reader) settleOutgoing(d *Definition, perAgent map[string]bool) {
 		}
 	}
 }
+
+// settleBody holds what an auth adds to a request to a place the request has
+// for it, and to a name the request does not use itself.
+func (o outgoing) settleBody(a Auth) {
+	r := o.request
+	switch adds := len(a.Form)+len(a.JSON) > 0; {
+	case r == nil && adds:
+		o.at.fail("goes out as %q, which adds to a request's body, and what a tool server is sent is the engine's own", a.Name)
+	case r == nil:
+	case adds && (r.Method == "GET" || r.Method == "HEAD"):
+		o.at.fail("goes out as %q, which adds to a request's body, and a %s has none", a.Name, r.Method)
+	case a.Form != nil && (r.JSON != nil || !r.Text.IsZero()), a.JSON != nil && (r.Form != nil || !r.Text.IsZero() || r.JSON != nil && r.JSON.kind != jsonObject):
+		o.at.fail("goes out as %q, which adds to another kind of body than this one", a.Name)
+	}
+	if r == nil {
+		return
+	}
+	names := func(fields []Field) (out []string) {
+		for _, f := range fields {
+			out = append(out, f.Name)
+		}
+		return out
+	}
+	var members []string
+	if r.JSON != nil {
+		for _, m := range r.JSON.members {
+			members = append(members, m.name)
+		}
+	}
+	headers := names(a.Headers)
+	if a.Basic != nil {
+		headers = append(headers, "Authorization")
+	}
+	for _, both := range []struct {
+		added, own []string
+		same       func(a, b string) bool
+	}{
+		{headers, names(r.Headers), strings.EqualFold},
+		{names(a.Query), names(r.Query), equal},
+		{names(a.Form), names(r.Form), equal},
+		{names(a.JSON), members, equal},
+	} {
+		for _, name := range both.added {
+			if slices.ContainsFunc(both.own, func(own string) bool { return both.same(own, name) }) {
+				o.at.fail("writes %q itself, which %q adds", name, a.Name)
+			}
+		}
+	}
+}
+
+func equal(a, b string) bool { return a == b }
 
 // settleIssued refuses a credential fetched with itself, through however many
 // others: no request could ever get the first one.

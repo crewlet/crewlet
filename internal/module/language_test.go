@@ -3,10 +3,12 @@ package module
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -271,11 +273,220 @@ func TestTheClosedSetsKnowTheirOwn(t *testing.T) {
 	check("SettingKind", SettingToggle.Valid(), SettingKind("x").Valid())
 	check("Make", MakeHex.Valid(), Make("x").Valid())
 	check("Algorithm", ES256.Valid(), Algorithm("none").Valid())
-	check("WaitUnit", WaitUnix.Valid(), WaitUnit("x").Valid())
 	check("Address", AddressAgent.Valid(), Address("x").Valid())
 	check("ProofKind", ProofToken.Valid(), ProofKind("x").Valid())
 	check("Hash", SHA512.Valid(), Hash("md5").Valid())
-	check("InstantUnit", InstantUnixMS.Valid(), InstantUnit("x").Valid())
 	check("ArgKind", ArgList.Valid(), ArgKind("x").Valid())
 	check("Category", CategoryOther.Valid(), Category("x").Valid())
+}
+
+// TestWhatFillsAnAddressStaysInItsPlace holds that a value chosen outside the
+// definition never adds a segment, a parameter or a host to its address.
+func TestWhatFillsAnAddressStaysInItsPlace(t *testing.T) {
+	for _, c := range []struct{ address, value, want string }{
+		{"https://api.example.com/issues/{x}/comments", "42", "https://api.example.com/issues/42/comments"},
+		{"https://api.example.com/issues/{x}/comments", "42/../../admin?x=1#y", "https://api.example.com/issues/42%2F..%2F..%2Fadmin%3Fx=1%23y/comments"},
+		{"https://api.example.com/issues/{x}", "%2e%2e", "https://api.example.com/issues/%252e%252e"},
+		{"https://api.example.com/search?q={x}&n=5", "a b&n=9", "https://api.example.com/search?q=a+b%26n%3D9&n=5"},
+		{"https://{x}.example.com/api", "Acme-2", "https://acme-2.example.com/api"},
+		{"https://{x}/api", "us5.example.com", "https://us5.example.com/api"},
+		{"https://api.example.com:8443/{x}", "a", "https://api.example.com:8443/a"},
+		{"{x}/api/v4", "https://git.example.com/gitlab/", "https://git.example.com/gitlab/api/v4"},
+		{"{x}/api/v4", "http://10.0.0.7:8080", "http://10.0.0.7:8080/api/v4"},
+		{"{x}?all=1", "https://git.example.com", "https://git.example.com?all=1"},
+
+		{"https://api.example.com/issues/{x}", "..", ""},
+		{"https://api.example.com/issues/.{x}", ".", ""},
+		{"https://api.example.com/issues/{x}", "", ""},
+		{"https://{x}.example.com/api", "evil.example/x#", ""},
+		{"https://{x}.example.com/api", "user@evil", ""},
+		{"https://{x}.example.com/api", "a..b", ""},
+		{"https://{x}.example.com/api", "-", ""},
+		{"{x}/api", "ftp://git.example.com", ""},
+		{"{x}/api", "git.example.com", ""},
+		{"{x}/api", "https://", ""},
+		{"{x}/api", "https://user:pass@git.example.com", ""},
+		{"{x}/api", "https://git.example.com/?a=1", ""},
+		{"{x}/api", "https://git.example.com/#a", ""},
+	} {
+		tpl, err := parseTemplate(c.address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := tpl.Address(func(string) (any, bool, error) { return c.value, true, nil })
+		if got != c.want || (err == nil) != (c.want != "") {
+			t.Errorf("%q in %s gives %q, %v, want %q", c.value, c.address, got, err, c.want)
+		}
+	}
+	tpl, _ := parseTemplate("https://api.example.com/issues/{x}")
+	if _, err := tpl.Address(func(string) (any, bool, error) { return nil, false, nil }); !errors.As(err, new(*Missing)) {
+		t.Errorf("a place with nothing in it says %v", err)
+	}
+	if _, err := tpl.Address(func(string) (any, bool, error) { return []any{"a", "b"}, true, nil }); err == nil {
+		t.Error("a list was put in an address")
+	}
+}
+
+// TestAnEmptyPlaceIsLeftOutOrRefused holds that a place alone is left out where
+// it has nothing, and that among other words it stops the request.
+func TestAnEmptyPlaceIsLeftOutOrRefused(t *testing.T) {
+	values := Values(func(place string) (any, bool, error) {
+		v, ok := map[string]any{"one": "a", "flag": false, "list": []any{"a", json.Number("2"), true}, "deep": []any{map[string]any{}}, "broken": nil}[place]
+		if place == "broken" {
+			return nil, false, errors.New("the store did not answer")
+		}
+		return v, ok, nil
+	})
+	for text, want := range map[string]string{
+		"{one}": "a", "{flag}": "false", "x{one}y{flag}": "xayfalse", "plain": "plain", "{none}": "left out",
+		"x{none}": "missing none", "{list}": "refused", "x{list}": "refused", "{broken}": "refused", "x{broken}": "refused",
+	} {
+		tpl, err := parseTemplate(text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, ok, err := tpl.Text(values)
+		missing := new(Missing)
+		switch {
+		case errors.As(err, &missing):
+			got = "missing " + missing.Place
+		case err != nil:
+			got = "refused"
+		case !ok:
+			got = "left out"
+		}
+		if got != want {
+			t.Errorf("%q is %q, want %q", text, got, want)
+		}
+	}
+	for text, want := range map[string]string{"{one}": "[a]", "{list}": "[a 2 true]", "{none}": "[]", "x{one}": "[xa]", "{deep}": "refused", "{broken}": "refused", "x{none}": "refused"} {
+		tpl, _ := parseTemplate(text)
+		all, err := Field{Name: "f", Value: tpl}.All(values)
+		got := fmt.Sprint(all)
+		if err != nil {
+			got = "refused"
+		}
+		if got != want {
+			t.Errorf("a field of %q is sent as %s, want %s", text, got, want)
+		}
+	}
+}
+
+// TestASettingsValueIsWorkedOut holds what stands in a place where a person
+// filled in something, nothing, or something the form no longer asks.
+func TestASettingsValueIsWorkedOut(t *testing.T) {
+	d := mustParse(t, tracker(t,
+		"    triage: {kind: agent,", "    quiet: {kind: toggle, label: Quiet}\n    loud: {kind: toggle, label: Loud, default: \"true\"}\n    teams: {kind: list, label: Teams, optional: true}\n    triage: {kind: agent,",
+		`headers: {X-Region: "{company.region}"}`, `headers: {X-Region: "{company.region}", X-Quiet: "{company.quiet}", X-Loud: "{company.loud}"}
+    query: {team: "{company.teams}"}`))
+	for _, c := range []struct {
+		place  string
+		stored map[string]any
+		want   any // nil for no value
+	}{
+		{"company.workspace", map[string]any{"company.workspace": "acme"}, "acme"},
+		{"company.workspace", nil, nil},
+		{"company.workspace", map[string]any{"company.workspace": ""}, nil},
+		{"company.plan", nil, "team"},
+		{"company.plan", map[string]any{"company.plan": "enterprise"}, "enterprise"},
+		{"company.region", map[string]any{"company.region": "eu"}, nil},
+		{"company.region", map[string]any{"company.region": "eu", "company.plan": "enterprise"}, "eu"},
+		{"company.region.files", map[string]any{"company.region": "eu", "company.plan": "enterprise"}, "files-eu"},
+		{"company.region.mcp", map[string]any{"company.region": "us", "company.plan": "enterprise"}, nil},
+		{"company.region.files", map[string]any{"company.region": "eu", "company.plan": "team"}, nil},
+		{"company.quiet", nil, false},
+		{"company.quiet", map[string]any{"company.quiet": true}, true},
+		{"company.loud", nil, true},
+		{"company.loud", map[string]any{"company.loud": false}, false},
+		{"company.loud", map[string]any{"company.loud": "true"}, true},
+		{"company.teams", map[string]any{"company.teams": []string{"a", "b"}}, []any{"a", "b"}},
+		{"company.teams", map[string]any{"company.teams": []any{"a"}}, []any{"a"}},
+		{"company.teams", map[string]any{"company.teams": "a"}, []any{"a"}},
+		{"company.teams", map[string]any{"company.teams": []string{}}, nil},
+		{"company.team", map[string]any{"company.team": "Kept"}, "Kept"},
+		{"agent.handle", map[string]any{"agent.handle": "ada"}, "ada"},
+	} {
+		got, ok, err := d.Value(c.place, func(place string) (any, bool, error) { v, ok := c.stored[place]; return v, ok, nil })
+		if err != nil || ok != (c.want != nil) || ok && !reflect.DeepEqual(got, c.want) {
+			t.Errorf("{%s} with %v is %v, %t, %v, want %v", c.place, c.stored, got, ok, err, c.want)
+		}
+	}
+	stale := func(place string) (any, bool, error) { return "gone", true, nil }
+	if _, _, err := d.Value("company.plan", stale); err == nil || !strings.Contains(err.Error(), `Plan holds "gone", which is none of its options`) {
+		t.Errorf("an answer the form no longer offers says %v", err)
+	}
+	down := errors.New("the store did not answer")
+	for _, place := range []string{"company.workspace", "company.region", "company.team"} {
+		if _, _, err := d.Value(place, func(string) (any, bool, error) { return nil, false, down }); !errors.Is(err, down) {
+			t.Errorf("{%s} from a store that is down says %v", place, err)
+		}
+	}
+	for place, want := range map[string]bool{"company.api_key": true, "company.signing_secret": true, "agent.token": true, "company.team": false, "company.workspace": false, "agent.handle": false, "args.issue": false} {
+		if d.Secret(place) != want {
+			t.Errorf("{%s} is a secret: %t, want %t", place, !want, want)
+		}
+	}
+}
+
+// TestAMomentIsReadByItsForm holds that no definition has to say how its vendor
+// writes a time, and that a length is never taken for a moment.
+func TestAMomentIsReadByItsForm(t *testing.T) {
+	now := time.Date(2026, 12, 26, 10, 0, 0, 0, time.UTC)
+	for s, want := range map[string]string{
+		"2026-12-26T12:00:00+02:00":     "2026-12-26T10:00:00Z",
+		"2026-12-26T10:00:00.25Z":       "2026-12-26T10:00:00.25Z",
+		"2026-12-26T10:00:00":           "2026-12-26T10:00:00Z",
+		"2026-12-26 10:00:00 UTC":       "2026-12-26T10:00:00Z",
+		"2026-12-26 12:00:00 +0200":     "2026-12-26T10:00:00Z",
+		"2026-12-26 10:00:00":           "2026-12-26T10:00:00Z",
+		"Sat, 26 Dec 2026 10:00:00 GMT": "2026-12-26T10:00:00Z",
+		"2026-12-26":                    "2026-12-26T00:00:00Z",
+		"1798279200":                    "2026-12-26T10:00:00Z",
+		"1798279200.5":                  "2026-12-26T10:00:00.5Z",
+		" 1798279200000 ":               "2026-12-26T10:00:00Z",
+		"1798279200000000":              "2026-12-26T10:00:00Z",
+		"3600":                          "",
+		"0":                             "",
+		"-1":                            "",
+		"NaN":                           "",
+		"tomorrow":                      "",
+		"":                              "",
+	} {
+		got, ok := Moment(s)
+		if ok != (want != "") || ok && got.Format(time.RFC3339Nano) != want {
+			t.Errorf("%q is %s, %t, want %s", s, got.Format(time.RFC3339Nano), ok, want)
+		}
+	}
+	for s, want := range map[string]time.Duration{"3600": time.Hour, "0.5": time.Second / 2, "1798279260": time.Minute, "0": -1, "-1": -1, "never": -1} {
+		got, ok := Ends(s, now)
+		if ok != (want >= 0) || ok && got.Sub(now) != want {
+			t.Errorf("%q ends %s, %t, want %s from now", s, got, ok, want)
+		}
+	}
+}
+
+// TestABusyAnswerSaysHowLong holds which header counts: the standard one, then
+// the vendor's own in the definition's order.
+func TestABusyAnswerSaysHowLong(t *testing.T) {
+	now := time.Date(2026, 12, 26, 10, 0, 0, 0, time.UTC)
+	a := Answers{Waits: []string{"X-Reset", "X-After"}}
+	for name, c := range map[string]struct {
+		header map[string]string
+		want   time.Duration
+	}{
+		"the standard first":      {map[string]string{"Retry-After": "5", "X-Reset": "1798279260"}, 5 * time.Second},
+		"the vendor's moment":     {map[string]string{"X-Reset": "1798279260", "X-After": "3"}, time.Minute},
+		"the vendor's next":       {map[string]string{"X-After": "3"}, 3 * time.Second},
+		"a moment already past":   {map[string]string{"X-Reset": "1798279100"}, 0},
+		"a header that says none": {map[string]string{"Retry-After": "soon", "X-After": "3"}, 3 * time.Second},
+		"nothing":                 {nil, -1},
+	} {
+		got, ok := a.Wait(message(t, `{}`, c.header), now)
+		if ok != (c.want >= 0) || ok && got != c.want {
+			t.Errorf("%s: it waits %s, %t, want %s", name, got, ok, c.want)
+		}
+	}
+	if _, ok := a.Wait(Doc{}, now); ok {
+		t.Error("an answer without headers said how long")
+	}
 }
