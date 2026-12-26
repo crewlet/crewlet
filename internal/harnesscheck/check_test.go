@@ -77,6 +77,9 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 
 	first := c.box(t)
 	repository(t, first, sandbox.Workspace(first.Home())+"/"+checkedName, checkedFiles())
+	for path, body := range c.rig.startHook {
+		writeFile(t, filepath.Join(first.Home(), path), body)
+	}
 	c.model.source = clonable(t, first)
 	run := c.run(t, first, "run", sandbox.RunRequest{System: standingRule, Brief: firstBrief})
 	c.fact(t, "run", func(f *fact) { f.ended(run, firstAnswer) })
