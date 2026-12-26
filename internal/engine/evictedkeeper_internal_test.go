@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/queue/memory"
+	"github.com/crewlet/crewlet/internal/signedask/signedasktest"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -116,6 +118,49 @@ func TestOneAskAnswersForEveryNodeALookWaitsFor(t *testing.T) {
 		}
 		answers = func(context.Context) ([]string, error) { return []string{"node-d"}, nil }
 		look(t.Context(), "node-d")
+	})
+}
+
+// A DATA NODE THAT HANGS LEAVES TIME FOR THE NEXT ONE within the one ask, so whom the log has evicted is
+// known as long as any data node says it.
+//
+// Mutation: give the operation a whole read's attempt.
+func TestADataNodeThatHangsLeavesTimeForTheNextOne(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		broker, envelopes := memory.NewBroker(), routerEnvelopes(t)
+		hang := make(chan struct{})
+		t.Cleanup(func() { close(hang) })
+		var asked atomic.Int32
+		answers := func(context.Context) ([]string, error) {
+			if asked.Add(1) == 1 {
+				<-hang
+			}
+			return []string{"node-a"}, nil
+		}
+		for _, node := range []string{"data-self", "data-peer"} {
+			stop, err := estate.Serve(t.Context(), startedQueue(t, broker), estate.ServerOptions{
+				Held: signedasktest.Uncounted, Incarnation: testBoot(node), Envelopes: envelopes,
+				Local: &servedEstate{backend: estate.Backend{Executor: estate.ExecutorHalf{Evicted: answers}}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = stop(context.WithoutCancel(t.Context())) })
+		}
+		q := startedQueue(t, broker)
+		e := archiveAsker(t, q, "")
+		var err error
+		if e.router, err = estate.NewRouter(estate.RouterOptions{
+			Self: "node-b", Queue: q, Placement: twoDataNodes{}, Git: noGitletNodes{},
+			Session: estate.NewSession(), Timing: estate.Production(), Envelopes: envelopes,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if !e.evictedKeeper(t.Context(), "node-a") || asked.Load() != 2 {
+			t.Errorf("node-a counts as not evicted after %d data nodes were asked, want the second's word",
+				asked.Load())
+		}
 	})
 }
 

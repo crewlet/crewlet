@@ -176,6 +176,30 @@ func sameHere[R any](t *testing.T, what string, routed, local R, err error) {
 	}
 }
 
+// WHOM THE LOG HAS EVICTED CROSSES WHOLE, in the order the data node said it, and is the same in-process.
+//
+// Mutation: have the operation answer nothing for the half it was handed.
+func TestWhomTheLogEvictedCrossesWhole(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		f := newFleet(t)
+		serveExecutor(t, f.start(t), "data-x", &logbook{})
+		f.placement.set(func(p *fakePlacement) { p.nodes = []string{"data-x"} })
+		local, err := NewRouter(RouterOptions{Self: "data-self", Queue: f.start(t),
+			Placement: &fakePlacement{}, Git: &fakePlacement{}, Session: NewSession(), Timing: Production(),
+			Envelopes: fleetEnvelopes, Local: &logbook{}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		evicted, err := f.client.ExecutorEvicted(t.Context())
+		if err != nil || !slices.Equal(evicted, []string{"node-c", "node-a"}) {
+			t.Errorf("whom the log evicted = (%v, %v)", evicted, err)
+		}
+		here, err := local.ExecutorEvicted(t.Context())
+		sameHere(t, "whom the log evicted", evicted, here, err)
+	})
+}
+
 // serveExecutor makes local answer the fleet as the data node name, on q.
 func serveExecutor(t *testing.T, q Server, name string, local LocalBackends) {
 	t.Helper()
@@ -959,12 +983,6 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 	if got, err := reads.BoxNaming(ctx, boxOf("swe", liveTurn)); !errors.Is(err, executordomain.ErrIncomplete) || got != "" {
 		t.Errorf("a naming the serving node cannot answer crossed as (%q, %v)", got, err)
 	}
-	evicted, err := f.client.ExecutorEvicted(ctx)
-	if err != nil || !slices.Equal(evicted, []string{"node-c", "node-a"}) {
-		t.Errorf("whom the log evicted = (%v, %v)", evicted, err)
-	}
-	hereEvicted, err := local.ExecutorEvicted(ctx)
-	sameHere(t, "whom the log evicted", evicted, hereEvicted, err)
 	aged, err := reads.AgedBoxArchives(ctx, crossedAt, 5)
 	if err != nil || len(aged) != 1 || !aged[0].BoxSince.Equal(crossedAt) || aged[0].ConversationKey != "5" {
 		t.Errorf("aged box archives = (%+v, %v)", aged, err)

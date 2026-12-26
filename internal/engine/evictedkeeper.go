@@ -16,9 +16,9 @@ import (
 // seat that waits may be on a node that holds none of its rows. That one asks a data node, whom the log
 // has evicted and not of one node, so all it waits for are answered by one ask.
 const (
-	// evictionsAsk bounds the ask: a third of [estate.ReadAttempt], for a few rows of the serving
-	// node's own. What waits is looked at again, so the look isn't to wait for a node that is slow.
-	evictionsAsk = estate.ReadAttempt / 3
+	// evictionsAsk bounds the ask: two data nodes' whole attempts, so one that hangs leaves time for
+	// the next, and a second beside them. What waits is looked at again, so the look waits no longer.
+	evictionsAsk = 2*estate.EvictedAttempt + time.Second
 
 	// evictionsStand is how long an answer stands, a failed one too: [sealedWaitFirst], the first wait of
 	// a message, which so late an eviction barely lengthens. A box's holder looks each ten seconds, and

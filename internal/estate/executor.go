@@ -10,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -487,6 +488,11 @@ var opExecutorBoxNaming = define("executor.box_naming", opRead, executorDomain, 
 // the age of a box, which is as long as anybody waits for one (64 KiB of ids at their longest).
 const MostEvicted = 1024
 
+// EvictedAttempt bounds the wait on one node for whom the log has evicted: a second for the few
+// rows it reads, which wait for nothing, and [gitlet.ReplyMargin]. A node silent for longer is
+// asked last from then on, and the caller's time is left for the next one.
+const EvictedAttempt = time.Second + gitlet.ReplyMargin
+
 // Whom the log has evicted, for a node that holds none of its rows and waits for a box on
 // another: as the serving copy stands, since whoever waits asks again.
 var opExecutorEvicted = define("executor.evicted", opRead, executorDomain, false,
@@ -495,7 +501,7 @@ var opExecutorEvicted = define("executor.evicted", opRead, executorDomain, false
 			return nil, errNoHalf
 		}
 		return b.Executor.Evicted(ctx)
-	}).cappedAt(MostEvicted, coord.MaxNodeIDBytes+len(`"",`))
+	}).cappedAt(MostEvicted, coord.MaxNodeIDBytes+len(`"",`)).waitsAtMost(EvictedAttempt)
 
 var opExecutorAgedBoxArchives = define("executor.aged_box_archives", opRead, executorDomain, false,
 	func(ctx context.Context, b Backend, _ *Actor, a executorListingArgs) ([]executorkeep.BoxArchiveRow, error) {
