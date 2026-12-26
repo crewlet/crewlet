@@ -245,7 +245,20 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 			f.broke("a reply broke off, its request was sent again, and the run says nothing of the one it lost: "+
 				"its spend is marked %q (%q)", lost.SpendGap, lost.SpendGapWhy)
 		}
+		f.ended(lost, firstAnswer)
 	})
+
+	// A REPLY CUT AT ITS LIMIT IS ASKED FOR AFRESH OR CONTINUED, and the answer says it once.
+	if c.rig.cutReplies {
+		c.fact(t, "cut", func(f *fact) {
+			cut := c.run(t, c.box(t), "cut", sandbox.RunRequest{Brief: cutBrief})
+			f.ended(cut, firstAnswer)
+			f.charged(cut)
+			if asked := cut.agentRequests(); asked < 2 {
+				f.broke("a reply ended at its length limit and nothing was asked after it: the run made %d requests", asked)
+			}
+		})
+	}
 
 	// LAST, since a call that meets a limit sits the entry out.
 	c.fact(t, "limit", func(f *fact) {

@@ -43,6 +43,8 @@ const (
 	capBrief     = "check-brief-cap: go on until you are stopped"
 	limitBrief   = "check-brief-limit: answer at once"
 	lostBrief    = "check-brief-lost: answer at once, once you are heard out"
+	cutBrief     = "check-brief-cut: answer at once, in more words than you may"
+	halfAnswer   = "check-ans" // how firstAnswer begins, all of it a reply cut short says
 	hostBrief    = "check-brief-host: answer at once"
 	hostAnswer   = "check-answer-host"
 
@@ -100,8 +102,8 @@ type script struct {
 	// ([script.sizeNext]).
 	size  int64
 	brief bool
-	// broke says the reply to [lostBrief] was broken off once.
-	broke bool
+	// broke is each brief whose first reply was cut short ([script.cutShort]).
+	broke map[string]bool
 }
 
 // mostTries is how often the model asks again for a call whose result never
@@ -129,8 +131,12 @@ func (s *script) reply(r wiretest.Request) wiretest.Reply {
 			return called(shell.Run("true"))
 		}
 	case r.Prompted(lostBrief):
-		reply := answered(firstAnswer)
-		reply.Broken, s.broke = !s.broke, true
+		reply := s.cutShort(r, lostBrief)
+		reply.Broken = reply.Text == halfAnswer
+		return reply
+	case r.Prompted(cutBrief):
+		reply := s.cutShort(r, cutBrief)
+		reply.Cut = reply.Text == halfAnswer
 		return reply
 	case r.Prompted(hostBrief):
 		return answered(hostAnswer)
@@ -215,6 +221,26 @@ func called(call wiretest.Call) wiretest.Reply {
 }
 
 func answered(text string) wiretest.Reply { return wiretest.Reply{Text: text, In: 9000, Out: 90} }
+
+// cutShort is the answer to brief of a model whose first reply stops halfway: asked to go on
+// from what it said, it says the rest alone, and asked afresh, all of it. IT COUNTS WHAT
+// IT IS SENT, as a provider does: a harness's record tells the two apart by it.
+func (s *script) cutShort(r wiretest.Request, brief string) wiretest.Reply {
+	reply := answered(firstAnswer)
+	for _, said := range [][]string{{r.System}, r.Prompts, r.Answers, r.Results} {
+		reply.In += len(strings.Join(said, " "))
+	}
+	switch {
+	case !s.broke[brief]:
+		if s.broke == nil {
+			s.broke = map[string]bool{}
+		}
+		s.broke[brief], reply.Text = true, halfAnswer
+	case r.Answered(halfAnswer) || r.Prompted(halfAnswer):
+		reply.Text = strings.TrimPrefix(firstAnswer, halfAnswer)
+	}
+	return reply
+}
 
 // asks reports whether the model asks for the call whose result is word: one
 // the request offers, whose result it does not hold, not asked for too often.
