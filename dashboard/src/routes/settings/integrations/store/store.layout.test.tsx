@@ -66,7 +66,7 @@ function open(hash: string) {
     const [path] = call.path.split("?");
     const m = SHELF[0]!;
     if (path === "/modules/look") {
-      const offered = { ...m, ...m.newest! };
+      const offered = { ...m, ...m.newest!, connections: [] };
       return engineAnswer({ module: offered, installed: null, new: ASKS, reworded: [], stale: [], needed: [] }, 200);
     }
     if (path === "/modules") return engineAnswer({ modules: [] }, 200);

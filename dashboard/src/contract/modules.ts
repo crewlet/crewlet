@@ -69,6 +69,8 @@ export interface ModuleRow {
   version: string;
   digest: string;
   asks: ModuleAsks;
+  /** What it is connected as. It can't be removed while it has one. */
+  connections: string[];
   /** An SVG file, its author's: shown as an image, never put into the page. */
   logo: string;
   /** Markdown. */

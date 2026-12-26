@@ -1056,7 +1056,7 @@ One word names a module of the [store](../getting-started/configuration.md#modul
 crewlet module remove NAME [-yes]
 ```
 
-Asks, then removes it from the company's settings. The package is kept for as long as [an older revision can be activated again](../getting-started/configuration.md#modules).
+Asks, then removes it from the company's settings. One that is still connected is refused, naming what to disconnect first. The package is kept for as long as [an older revision can be activated again](../getting-started/configuration.md#modules).
 
 ### `crewlet module pack`
 

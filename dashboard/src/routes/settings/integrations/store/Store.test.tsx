@@ -58,6 +58,7 @@ const STRIPE: ModuleRow = {
   version: "2.1.0",
   digest: digest("a"),
   asks: ASKS,
+  connections: [],
   logo: '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>',
   readme: "# What it does\n\nIt watches payments.",
   licence: "MIT",
@@ -345,6 +346,20 @@ test("a module is removed by taking its entry out", async () => {
   fireEvent.click(within(await dialog()).getByRole("button", { name: "Remove" }));
   await waitFor(() => expect(location.hash).toBe(STORE));
   expect(saves(calls)[0]!.body).toMatchObject({ modules: { stripe: null } });
+});
+
+test("a connected module names what to disconnect before it can be removed", async () => {
+  const calls = await open(PAGE, {
+    installed: [{ ...STRIPE, connections: ["stripe", "stripe_eu"] }],
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
+  const asked = await dialog();
+  expect(asked.textContent).toContain("To remove it, disconnect stripe and stripe_eu first.");
+  expect(within(asked).getByRole("link", { name: "stripe_eu" }).getAttribute("href")).toBe(
+    "#/company/integrations/stripe_eu",
+  );
+  expect(within(asked).queryByRole("button", { name: "Remove" })).toBeNull();
+  expect(saves(calls)).toHaveLength(0);
 });
 
 // ANOTHER ADDRESS IS ANOTHER PACKAGE: what was found goes with the address it

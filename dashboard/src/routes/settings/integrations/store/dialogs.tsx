@@ -4,7 +4,7 @@
  * remove one.
  */
 
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { Fragment, useEffect, useRef, useState, type FormEvent } from "react";
 import { Button, FilePickButton, FormField, Input } from "@crewlethq/ui";
 import { UploadGlyph } from "@crewlethq/icons/glyphs";
 import type { ModuleOffer, ModuleRow } from "~/contract/modules.ts";
@@ -13,6 +13,7 @@ import { SettingWriteStatus } from "~/components/SettingWriteStatus.tsx";
 import type { SettingWrite } from "~/lib/useSettingWrite.ts";
 import { refusalText } from "~/lib/refusal.ts";
 import { isAbort } from "~/protocol/rest.ts";
+import { href } from "~/app/router.tsx";
 import { installChange, look, newer, removeChange, type Asked } from "./modules.ts";
 import { Answers, Asks, asksNothing, Managed, ModuleLogo, Reworded, Unlisted } from "./parts.tsx";
 
@@ -227,6 +228,27 @@ export function RemoveDialog({
   onClose: () => void;
   onReload: () => void;
 }) {
+  if (m.connections.length > 0) {
+    return (
+      <Modal
+        open
+        onClose={onClose}
+        title={`${m.title} is connected`}
+        footer={<Button onClick={onClose}>Close</Button>}
+      >
+        <p>
+          To remove it, disconnect{" "}
+          {m.connections.map((name, i) => (
+            <Fragment key={name}>
+              {i > 0 && (i === m.connections.length - 1 ? " and " : ", ")}
+              <a href={href(["company", "integrations", name])}>{name}</a>
+            </Fragment>
+          ))}{" "}
+          first.
+        </p>
+      </Modal>
+    );
+  }
   return (
     <Modal
       open
