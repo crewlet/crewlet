@@ -14,8 +14,12 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'one TestWhatASecondTrimTookAgainIsNamed TestCopiesPutBackKeepTheRules'
           - 'suite ./internal/statelog'
+          - 'brkset zg-relost-unsaid zg-relost-is-new zg-relost-on-any-log zg-relost-names-held'
+          - 'brkset zg-relost-not-gone zs-by-numbers-alone zs-past-its-record zs-further-is-certain'
+          - 'brkset zw-lacked-unread zm-unasked zm-not-void zm-void-for-ever'
+          - 'brkset zm-void-past-its-record zw-maybe-for-certain zw-may-is-held zw-shared-missed-too'
+          - 'brkset zm-cut-later-stays zm-both-kinds-joined'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -24,7 +28,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: d46df1b0313edc2fcb99c7ca8c22e30a4edbca74
+          ref: 76b3f9c3cb7104f48c5fa5aad9c483fd4099d2cc
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
