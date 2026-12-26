@@ -1,6 +1,9 @@
 package module
 
-import "slices"
+import (
+	"slices"
+	"time"
+)
 
 // Outcome is what an answer means, whatever the vendor's way of saying it.
 type Outcome string
@@ -15,7 +18,7 @@ const (
 	Forbidden Outcome = "forbidden"
 	// Gone is something that is not there.
 	Gone Outcome = "gone"
-	// Busy is the vendor asking to wait, for [Wait]'s time.
+	// Busy is the vendor asking to wait, for [Answers.Wait]'s time.
 	Busy Outcome = "busy"
 	// Down is the vendor's own fault, worth trying again.
 	Down Outcome = "down"
@@ -37,7 +40,9 @@ type Answers struct {
 	// Says is where an answer holds the vendor's own sentence about it.
 	Says Path
 
-	Waits []Wait
+	// Waits are the headers in which a busy answer says how long to wait,
+	// beside the standard Retry-After.
+	Waits []string
 }
 
 // Rule is an answer the vendor gives, and what it means.
@@ -47,27 +52,22 @@ type Rule struct {
 	When   Condition
 }
 
-// Wait is where a busy answer says how long.
-type Wait struct {
-	Header string
-	Unit   WaitUnit
+// Wait is how long a busy answer asks to wait, and false where it does not
+// say. Retry-After counts first: a vendor sends its own headers with every
+// answer, and that one when it means it.
+func (a Answers) Wait(d Doc, now time.Time) (time.Duration, bool) {
+	if d.Header == nil {
+		return 0, false
+	}
+	for _, name := range slices.Concat([]string{"Retry-After"}, a.Waits) {
+		if s, ok := d.Header(name); ok {
+			if until, ok := Ends(s, now); ok {
+				return max(until.Sub(now), 0), true
+			}
+		}
+	}
+	return 0, false
 }
-
-// WaitUnit is what the number in [Wait.Header] is.
-type WaitUnit string
-
-const (
-	// WaitSeconds counts from the answer.
-	WaitSeconds WaitUnit = "seconds"
-	// WaitUnix is the moment itself, in seconds since 1970.
-	WaitUnix WaitUnit = "unix"
-)
-
-// WaitUnits is every unit.
-var WaitUnits = []WaitUnit{WaitSeconds, WaitUnix}
-
-// Valid reports whether u is a unit this build knows.
-func (u WaitUnit) Valid() bool { return slices.Contains(WaitUnits, u) }
 
 // Read is what an answer with this status means.
 func (a Answers) Read(status int, d Doc) Outcome {
@@ -121,16 +121,7 @@ func (a at) answers() Answers {
 		"busy":      rules(Busy),
 		"down":      rules(Down),
 		"says":      func(v at) { out.Says = v.pathInto() },
-		"wait": func(v at) {
-			v.oneOrMore(4, func(v at) {
-				w := Wait{Unit: WaitSeconds}
-				v.object(keys{
-					"header": func(v at) { w.Header = v.phrase(maxLabel) },
-					"unit":   func(v at) { w.Unit = oneOf(v, WaitUnits) },
-				}, "header")
-				out.Waits = append(out.Waits, w)
-			})
-		},
+		"wait":      func(v at) { v.oneOrMore(4, func(v at) { out.Waits = append(out.Waits, v.phrase(maxLabel)) }) },
 	})
 	return out
 }

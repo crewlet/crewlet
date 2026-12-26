@@ -61,7 +61,7 @@ func (a at) agent() *Agent {
 
 func (a at) box() Box {
 	var b Box
-	s := spot{half: agentHalf, secrets: true, boxed: true, own: []string{boxFolder}}
+	s := spot{half: agentHalf, secrets: true, boxed: true, alone: true, own: []string{boxFolder}}
 	a.object(keys{
 		"env": func(v at) {
 			pairs := v.pairs()
