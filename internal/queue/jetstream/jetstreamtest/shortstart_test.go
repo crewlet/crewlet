@@ -297,6 +297,8 @@ func TestAMemberThatNobodyCanNameIsFilledAtItsStart(t *testing.T) {
 		groups[stream] = s.CachedInfo().Cluster.RaftGroup
 	}
 	settle(t, c, api, away, streams...)
+	lowered := streamConfig(t, api, letGo)
+	lowered.Replicas = 2
 	c.StopMember(away)
 	begunIn := map[string]string{}
 	for _, stream := range streams {
@@ -305,11 +307,15 @@ func TestAMemberThatNobodyCanNameIsFilledAtItsStart(t *testing.T) {
 		}
 		brokertest.LoseBlock(t, c.Configs[away].StoreDir, stream, 1)
 	}
-	lowered := streamConfig(t, api, letGo)
-	lowered.Replicas = 2
-	if _, err := api.UpdateStream(t.Context(), lowered); err != nil {
-		t.Fatalf("lower %s: %v", letGo, err)
-	}
+	// ASKED UNTIL IT IS ANSWERED: the member that stopped may have led the list of streams, and nobody
+	// answers before another one does.
+	eventually(t, time.Minute, letGo+" lowered to two copies", func() bool {
+		_, err := api.UpdateStream(t.Context(), lowered)
+		if err != nil {
+			t.Logf("lower %s: %v", letGo, err)
+		}
+		return err == nil
+	})
 	// listed is whether the leader of stream lists n others, and none by the name of the one away.
 	listed := func(stream string, n int) func() bool {
 		return func() bool {
