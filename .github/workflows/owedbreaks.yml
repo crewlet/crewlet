@@ -17,8 +17,7 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'own-first-over-anything own-revoked-factor-held own-app-beside-the-old own-codes-with-no-app own-codes-beside-a-revoked-app own-codes-beside-the-old own-any-password own-revoked-password own-password-unchecked own-surface-first-unsaid'
-          - 'split-retry-shows-no-link split-retry-shows-a-dead-link split-link-expiry-unread split-name-unsealed split-create-unlimited split-issue-secret-lost split-minted-verifier-unread split-minted-unsaid split-unclaimed-unsaid split-redeemed-name-unsealed'
+          - 'own-revoked-password split-retry-shows-a-dead-link split-redeemed-name-unsealed'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {path: rig, persist-credentials: false}

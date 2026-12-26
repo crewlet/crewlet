@@ -26,11 +26,11 @@ BREAKS=[
 ('own-codes-beside-a-revoked-app',O,'slices.ContainsFunc(held, unrevoked(MethodTOTP))','slices.ContainsFunc(held, func(c Credential) bool { return c.Method == MethodTOTP })',I,OWN),
 ('own-codes-beside-the-old',O,'append(withoutMethod(held, MethodRecovery),','append(slices.Clone(held),',I,OWN),
 ('own-any-password',O,'return c.ID == o.Proved && proved(c)','return proved(c)',I,OWN),
-('own-revoked-password',O,'return c.ID == o.Proved && proved(c)','return c.ID == o.Proved',I,OWN),
+('own-revoked-password',O,'return c.ID == o.Proved && proved(c)','return c.ID == o.Proved || proved(c) && c.ID == o.Proved',I,OWN),
 ('own-password-unchecked',O,'		Check: func(p Person, _ Counters) error { return in.Check(p.Credentials) },\n','',I,OWN),
 ('own-surface-first-unsaid',TO,'FirstFactor: restricted, ','',A,'TestAPasswordNeverEnrolsOverASecondFactor'),
 ('split-retry-shows-no-link',D,'LinkExpiresAt: row.ExpiresAt}, nil','LinkClosed: true}, nil',I,RETRY+'|TestAFirstPasswordLinkIsDerivedFromItsPerson'),
-('split-retry-shows-a-dead-link',D,'found && row.stands(w.Fleet) && row.Verifier','found && row.Verifier',I,'TestAFirstPasswordLinkIsDerivedFromItsPerson|'+RETRY),
+('split-retry-shows-a-dead-link',D,'found && row.stands(w.Fleet) && row.Verifier','found && row.Verifier',I,'Test.*Link.*|Test.*Retr.*|'+RETRY),
 ('split-link-expiry-unread',D,'		link.ExpiresAt = done.LinkExpiresAt\n','',I,RETRY),
 ('split-name-unsealed',D,'nameSealed: in.NameSealed, emailSealed: in.EmailSealed','nameSealed: in.Login, emailSealed: in.EmailSealed',I,'Test.*Seal.*|Test.*Name.*|Test.*PeopleLimit.*|TestThePeople.*|TestASealed.*'),
 ('split-create-unlimited',D,'		if limit, err = w.limitOfPeople(ctx); err != nil {\n			return createdSealed{}, err\n		}\n','',I,'Test.*Seal.*|Test.*Name.*|Test.*PeopleLimit.*|TestThePeople.*|TestASealed.*'),
@@ -38,7 +38,7 @@ BREAKS=[
 ('split-minted-verifier-unread',D,'(in.Minted && stored.Verifier != in.Verifier)','false',I,'TestAMintedLink.*'),
 ('split-minted-unsaid',D,'		Minted: in.Link != nil, Seat: seat,','		Seat: seat,',I,'TestAMintedLink.*'),
 ('split-unclaimed-unsaid',D,'		Unclaimed: in.Unclaimed, OpID: in.OpID','		OpID: in.OpID',I,'TestAMintedLink.*|TestAFirstPersonInvitation.*'),
-('split-redeemed-name-unsealed',D,'nameSealed: sealedName, emailSealed: sealedEmail, blind: blind','nameSealed: in.Login, emailSealed: sealedEmail, blind: blind',I,'Test.*Seal.*|Test.*Name.*|Test.*PeopleLimit.*|TestThePeople.*|TestASealed.*'),
+('split-redeemed-name-unsealed',D,'nameSealed: sealedName, emailSealed: sealedEmail, blind: blind','nameSealed: sealedName[:0] + in.Login, emailSealed: sealedEmail, blind: blind',I,'Test.*Seal.*|Test.*Name.*|Test.*PeopleLimit.*|TestThePeople.*|TestASealed.*'),
 ]
 def run(names):
     bad=0
