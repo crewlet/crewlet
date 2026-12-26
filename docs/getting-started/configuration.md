@@ -1937,7 +1937,9 @@ What there is to install comes from a signed list, the store, which each node re
 
 ### Connecting an installed module
 
-A module is connected under `integrations`, beside the engine's own, with the answers to its form:
+In the dashboard, an administrator presses **Set up** on the module's page and answers its form. Once connected, the integration's **Settings** tab says what is left to do at the app: the module's own steps, the address its events arrive at, and any secret the engine made for you to paste there, shown when you press **Show**. That takes a recent sign-in and is logged. **Connect another** makes a second connection, for a second account at the same app, under a name you choose.
+
+The company's settings hold the same: a module is connected under `integrations`, beside the engine's own, with the answers to its form:
 
 ```yaml
 integrations:

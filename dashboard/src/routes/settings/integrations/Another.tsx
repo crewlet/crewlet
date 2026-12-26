@@ -7,7 +7,7 @@
 import { useRef, useState, type FormEvent } from "react";
 import { Button, FormField, Input, Skeleton } from "@crewlethq/ui";
 import { ObjectHeader } from "~/app/frame/ObjectHeader.tsx";
-import { href, useNavigator } from "~/app/router.tsx";
+import { useNavigator } from "~/app/router.tsx";
 import { QueryState } from "~/components/common.tsx";
 import { Modal } from "~/components/Modal.tsx";
 import type { SetupToolState } from "~/contract/setup.ts";
