@@ -1014,46 +1014,82 @@ func TestOnlyADutyThatHangsIsToldToTheNextStart(t *testing.T) {
 	}
 }
 
+// hangsFor is a store that, once armed, never answers for one seat's renewal, for the node's
+// presence, or for either.
+type hangsFor struct {
+	coord.Backend
+	armed      atomic.Bool
+	seat, node string
+	released   chan struct{}
+}
+
+func (b *hangsFor) Renew(ctx context.Context, resource, owner string, epoch int64, ttl time.Duration) (bool, error) {
+	if b.armed.Load() && resource == b.seat {
+		<-b.released
+	}
+	return b.Backend.Renew(ctx, resource, owner, epoch, ttl)
+}
+
+func (b *hangsFor) TryAcquire(ctx context.Context, resource string, opts coord.AcquireOptions) (*coord.Lease, coord.Refusal, error) {
+	if b.armed.Load() && resource == b.node {
+		<-b.released
+	}
+	return b.Backend.TryAcquire(ctx, resource, opts)
+}
+
 // A HEARTBEAT THAT HANGS SAYS WHERE, through the watchdog, its mark and the next start's
 // reading of it: found by the name of the loop it runs in. Not parallel: a start arms the
 // process's crash output.
 //
-// Mutation: rename [Host.heartbeatLoop], and nothing is found.
+// AT THE RENEWAL OR THE CLAIM THAT HANGS, on goroutines of the pass's own, not at the pass that
+// waits for it, which reads the same whatever hangs.
+//
+// Mutations: rename [Host.heartbeatLoop], and nothing is found; rename [Host.renewAll] or
+// [Host.Heartbeat], and the pass is.
 func TestAWedgedHeartbeatSaysWhereItHangs(t *testing.T) {
 	t.Cleanup(func() { _ = debug.SetCrashOutput(nil, debug.CrashOptions{}) })
-	dir := t.TempDir()
-	next, err := issuereport.OpenNextStart(dir, issuereport.Origin{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	synctest.Test(t, func(t *testing.T) {
-		f := newFleet(t)
-		release := make(chan struct{})
-		h := f.newHost("node-a", Config{Backend: blockingRenew{Backend: f.store, release: release},
-			Seats: seatsNamed("ceo"), Clock: time.Now, SweepInterval: time.Hour})
-		ended := make(chan struct{})
-		w := NewWatchdog(h.TTL())
-		w.onStall = func(s Stall) { sayLast(io.Discard, s, w.onWedge, time.Hour); close(ended) }
-		w.OnWedge(func(s Stall) {
-			if err := next.Wedged(issuereport.WedgedSeats, s.Stacks); err != nil {
-				t.Errorf("the mark was not kept: %v", err)
+	ceo, node := seatResource("ceo"), coord.NodeResource("node-a")
+	for name, c := range map[string]struct {
+		seat, node string
+		want       issuereport.Site
+	}{
+		"one renewal, the others answered": {ceo, "", "internal/seat.(*hangsFor).Renew"},
+		"the presence's claim alone":       {"", node, "internal/seat.(*hangsFor).TryAcquire"},
+		"both, each in its own":            {ceo, node, "internal/seat.(*Host).Heartbeat"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			next, err := issuereport.OpenNextStart(t.TempDir(), issuereport.Origin{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			synctest.Test(t, func(t *testing.T) {
+				f := newFleet(t)
+				store := &hangsFor{Backend: f.store, seat: c.seat, node: c.node, released: make(chan struct{})}
+				h := f.newHost("node-a", Config{Backend: store, Clock: time.Now, SweepInterval: time.Hour})
+				ended := make(chan struct{})
+				w := NewWatchdog(h.TTL())
+				w.onStall = func(s Stall) { sayLast(io.Discard, s, w.onWedge, time.Hour); close(ended) }
+				w.OnWedge(func(s Stall) {
+					if err := next.Wedged(issuereport.WedgedSeats, s.Stacks); err != nil {
+						t.Errorf("the mark was not kept: %v", err)
+					}
+				})
+				w.Watch("seat-host", h)
+				h.Start(f.ctx)
+				store.armed.Store(true)
+				w.Start(f.ctx)
+				<-ended
+				close(store.released)
+				w.Stop()
+				h.Stop(f.ctx)
+			})
+			left, err := next.Left()
+			if err != nil || len(left) != 1 || left[0].Class != issuereport.ClassProcessWedged {
+				t.Fatalf("the next start reads %+v, %v; want one wedge", left, err)
+			}
+			if left[0].Location.Site != c.want {
+				t.Errorf("the heartbeat is said to hang at %q, want %q: %+v", left[0].Location.Site, c.want, left[0].Frames)
 			}
 		})
-		w.Watch("seat-host", h)
-		h.Start(f.ctx)
-		w.Start(f.ctx)
-		<-ended
-		close(release)
-		w.Stop()
-		h.Stop(f.ctx)
-	})
-	left, err := next.Left()
-	if err != nil || len(left) != 1 || left[0].Class != issuereport.ClassProcessWedged {
-		t.Fatalf("the next start reads %+v, %v; want one wedge", left, err)
-	}
-	if !slices.ContainsFunc(left[0].Frames, func(f issuereport.Frame) bool {
-		return f.Function == "internal/seat.(*Host).Heartbeat"
-	}) {
-		t.Errorf("the wedge names %q and frames %+v, want the pass that hangs among them", left[0].Location.Site, left[0].Frames)
 	}
 }

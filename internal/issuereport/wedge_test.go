@@ -4,6 +4,7 @@ import (
 	"context"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -88,6 +89,84 @@ func TestAWedgeNamesTheOneGoroutineItsDutyRunsIn(t *testing.T) {
 	stop := goroutine(modulePrefix+"internal/store.(*DB).Close", dutyFunctions[WedgedStop][1], dutyFunctions[WedgedStop][0], "main.main")
 	if got := wedgeSignal(wedgeOf(WedgedStop, []byte(stop))); got.Location.Site != "internal/store.(*DB).Close" {
 		t.Errorf("a stop is said to hang at %q", got.Location.Site)
+	}
+}
+
+// A HEARTBEAT THAT WAITS FOR ITS PASS HANGS WHERE THE PASS DOES, where all of it that is left
+// stands in one function; and at its own wait otherwise. Held whichever stack is exposed.
+//
+// Mutations, each red: never look at the pass; take the first of several; count a goroutine a
+// hook started; look at the pass of a loop that waits for something else; judge one stack.
+func TestAHeartbeatHangsWhereItsPassDoes(t *testing.T) {
+	t.Parallel()
+	seats := modulePrefix + "internal/seat."
+	loop, renewal := dutyFunctions[WedgedSeats][0], []string{seats + "(*Host).renewOne", seats + "(*Host).renewAll.func1", "sync.(*WaitGroup).Go.func1"}
+	waits := goroutine(heartbeatPass, loop)
+	joins := goroutine("sync.runtime_SemacquireWaitGroup", "sync.(*WaitGroup).Wait", heartbeatPass, loop)
+	locks := goroutine("sync.(*Mutex).Lock", heartbeatPass, loop)
+	renewing := func(at ...string) string {
+		return goroutine(slices.Concat(prefixed(at), renewal)...)
+	}
+	claims := goroutine(modulePrefix+"internal/coord/kv.(*Store).TryAcquire", seats+"(*Host).renewNodePresence", seats+"(*Host).Heartbeat.func1")
+	hooks := goroutine(modulePrefix+"internal/node.(*Node).serve", modulePrefix+"internal/node.(*Node).attach.func1")
+	const pass, store = Site("internal/seat.(*Host).Heartbeat"), "internal/coord/kv.(*Store).Renew"
+	for name, c := range map[string]struct {
+		stacks string
+		site   Site
+		held   bool
+	}{
+		"one renewal, the others answered": {waits + renewing(store), store, false},
+		"several, in one function":         {renewing(store) + waits + renewing(store), store, false},
+		"beside a goroutine of a hook's":   {waits + hooks + renewing(store), store, false},
+		"in two functions":                 {waits + renewing(store) + renewing("internal/jsapi.(*Conn).request"), pass, false},
+		"the presence's claim alone":       {joins + claims, "internal/coord/kv.(*Store).TryAcquire", false},
+		"the claim, and a renewal":         {waits + claims + renewing(store), pass, false},
+		"nothing of the pass is left":      {joins, pass, false},
+		"at a symbol the compiler made up": {waits + renewing("internal/x.init.func1"), pass, false},
+		"on a lock, a renewal still out":   {locks + renewing(store), pass, false},
+		"in a hook, a renewal still out":   {goroutine(modulePrefix+"internal/node.(*Node).lost", heartbeatPass, loop) + renewing(store), "internal/node.(*Node).lost", false},
+		"one of them through exposed code": {waits + renewing(store) + renewing(store, "internal/tools.(*Surface).Call"), store, true},
+		"two loops, and a renewal":         {waits + waits + renewing(store), "", false},
+	} {
+		signal := wedgeSignal(wedgeOf(WedgedSeats, []byte(c.stacks)))
+		if signal.Location.Site != c.site || signal.Held != c.held {
+			t.Errorf("%s: at %q, held %v; want %q, %v", name, signal.Location.Site, signal.Held, c.site, c.held)
+		}
+	}
+	// A STOP STARTED HALF THE ENGINE, so what is left of that proves nothing.
+	stop := goroutine("sync.(*WaitGroup).Wait", modulePrefix+"internal/node.(*Node).Stop", dutyFunctions[WedgedStop][1])
+	if got := wedgeSignal(wedgeOf(WedgedStop, []byte(stop+renewing(store)))).Location.Site; got != "internal/node.(*Node).Stop" {
+		t.Errorf("a stop beside a renewal is said to hang at %q", got)
+	}
+}
+
+// prefixed is functions of the module's as the runtime names them.
+func prefixed(functions []string) []string {
+	out := make([]string, 0, len(functions))
+	for _, fn := range functions {
+		out = append(out, modulePrefix+fn)
+	}
+	return out
+}
+
+// A MARK IS HELD BY WHAT THE BUILD THAT READS IT KNOWS TOO: its writer may have been an older
+// one, which did not yet know the code to be exposed.
+func TestAWedgeIsHeldByTheBuildThatReadsIt(t *testing.T) {
+	t.Parallel()
+	exposed := Frame{Function: "internal/tools.(*Surface).Call", File: "internal/tools/x.go", Line: 4}
+	own := Frame{Function: "internal/a.f", File: "internal/a/x.go", Line: 4}
+	for name, c := range map[string]struct {
+		mark wedgeMark
+		held bool
+	}{
+		"held as written":         {wedgeMark{Duty: WedgedSeats, Frames: []Frame{own}, Held: true}, true},
+		"exposed to its reader":   {wedgeMark{Duty: WedgedSeats, Frames: []Frame{own, exposed}}, true},
+		"exposed to neither":      {wedgeMark{Duty: WedgedSeats, Frames: []Frame{own}}, false},
+		"without a place, unheld": {wedgeMark{Duty: WedgedSeats}, false},
+	} {
+		if got := wedgeSignal(c.mark).Held; got != c.held {
+			t.Errorf("%s: held = %v, want %v", name, got, c.held)
+		}
 	}
 }
 

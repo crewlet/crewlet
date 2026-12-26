@@ -278,7 +278,8 @@ var catalogue = []Entry{{
 	Summary: "A duty the node cannot go on without hung, so the node ended its own process, and its next start " +
 		"found the mark it had left. The `duty` says which: the heartbeat that renews its seats, whose leases had " +
 		"run out by then, or its own stop, once nothing was left that it waits for. The report names the engine " +
-		"function on top of the hung goroutine and up to five of its frames; every goroutine's stack is on the " +
+		"function on top of the hung goroutine and up to five of its frames, for a heartbeat that waits for its " +
+		"renewals the one they all hang in; every goroutine's stack is on the " +
 		"node's stderr alone. A process that stood still as a whole is never reported.",
 	Component: "internal/seat",
 	Site:      "internal/seat.(*Watchdog).check",

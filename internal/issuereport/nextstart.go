@@ -267,13 +267,14 @@ func placeOfStack(stack []panics.Frame) (Location, []Frame) {
 // model's arguments can reach.
 func exposedCrash(frames []panics.Frame) bool {
 	for _, f := range frames {
-		site := SiteOf(f.Function)
-		if site == "" {
-			continue
-		}
-		if pkg := site.Package(); BeforeAuthentication(pkg) || ExecutesToolCalls(pkg) {
+		if site := SiteOf(f.Function); site != "" && exposedSite(site) {
 			return true
 		}
 	}
 	return false
+}
+
+func exposedSite(site Site) bool {
+	pkg := site.Package()
+	return BeforeAuthentication(pkg) || ExecutesToolCalls(pkg)
 }

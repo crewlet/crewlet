@@ -37,7 +37,7 @@ type wedgeMark struct {
 	Duty WedgedDuty `json:"duty"`
 	// Frames starts at the place, empty where the duty's goroutine was not found.
 	Frames []Frame `json:"frames,omitempty"`
-	// Held is [exposedCrash] over the whole stack, of which Frames is the top.
+	// Held is [exposedCrash] over the whole of every stack read, of which Frames is the top.
 	Held bool `json:"held,omitempty"`
 }
 
@@ -53,34 +53,91 @@ func (n *NextStart) Wedged(duty WedgedDuty, stacks []byte) error {
 }
 
 func wedgeOf(duty WedgedDuty, stacks []byte) wedgeMark {
-	hung := hungFrames(dutyFunctions[duty], stacks)
+	hung, held := hungFrames(dutyFunctions[duty], stacks)
 	_, frames := placeOfStack(hung)
-	return wedgeMark{Duty: duty, Frames: frames, Held: exposedCrash(hung)}
+	return wedgeMark{Duty: duty, Frames: frames, Held: held}
 }
 
-// hungFrames is the module's frames of the one goroutine that runs one of functions.
-// NONE WHERE NONE OR SEVERAL DO: a guessed place would send a maintainer to the wrong one.
-func hungFrames(functions []string, stacks []byte) []panics.Frame {
-	var hung []panics.Frame
-	found := 0
+// heartbeatPass is what the seats' loop runs a pass in, and passStarts what the names of the
+// functions begin with that it starts goroutines on: its renewals and the presence's claim. BY
+// NAME, as [dutyFunctions] is, and held by internal/seat's TestAWedgedHeartbeatSaysWhereItHangs.
+const heartbeatPass = modulePrefix + "internal/seat.(*Host).Heartbeat"
+
+var passStarts = []string{heartbeatPass + ".", modulePrefix + "internal/seat.(*Host).renewAll."}
+
+// hungFrames is the module's frames of where a duty hangs, and whether a report of it is held
+// ([exposedCrash]): of the one goroutine that runs one of functions, or of the goroutines of
+// its pass where that is what it waits for. NONE WHERE NONE OR SEVERAL RUN IT: a guessed place
+// would send a maintainer to the wrong one.
+//
+// A HEARTBEAT WAITS FOR ITS RENEWALS, so its own stack reads the same whatever hangs in one.
+// Where every goroutine of the pass that is left stands in one function, that is the place;
+// where they stand in several, the pass that waits is.
+func hungFrames(functions []string, stacks []byte) (hung []panics.Frame, held bool) {
+	runs := func(b traceBlock) bool {
+		return slices.ContainsFunc(functions, func(fn string) bool { return slices.Contains(b.functions, fn) })
+	}
+	var duty, pass []traceBlock
 	for len(stacks) > 0 {
 		var one []byte
 		one, stacks, _ = bytes.Cut(stacks, []byte("\n\n"))
 		// A look at the bytes first: a node may hold a hundred thousand goroutines.
-		if !slices.ContainsFunc(functions, func(fn string) bool { return bytes.Contains(one, []byte(fn+"(")) }) {
+		if !slices.ContainsFunc(slices.Concat(functions, passStarts), func(fn string) bool {
+			return bytes.Contains(one, []byte(fn))
+		}) {
 			continue
 		}
 		for _, block := range traceBlocks(strings.Split(string(one), "\n")) {
-			if slices.ContainsFunc(functions, func(fn string) bool { return slices.Contains(block.functions, fn) }) {
-				hung = block.module
-				found++
+			switch {
+			case runs(block):
+				duty = append(duty, block)
+			case ofPass(block):
+				pass = append(pass, block)
 			}
 		}
 	}
-	if found != 1 {
-		return nil
+	if len(duty) != 1 {
+		return nil, false
 	}
-	return hung
+	hung, held = duty[0].module, exposedCrash(duty[0].module)
+	if !awaitsPass(duty[0]) || !inOneFunction(pass) {
+		return hung, held
+	}
+	return pass[0].module, held || slices.ContainsFunc(pass, func(b traceBlock) bool { return exposedCrash(b.module) })
+}
+
+// ofPass reports whether a goroutine is one a heartbeat's pass started, by what it runs. NOT BY
+// WHO CREATED IT: a hook the loop runs may start goroutines of its own, which outlive the pass.
+func ofPass(b traceBlock) bool {
+	return slices.ContainsFunc(b.functions, func(fn string) bool {
+		return slices.ContainsFunc(passStarts, func(start string) bool { return strings.HasPrefix(fn, start) })
+	})
+}
+
+// awaitsPass reports whether a goroutine stands in the pass's own wait for the goroutines it
+// started, on a channel or a [sync.WaitGroup]: not on a lock, nor in a hook it called.
+func awaitsPass(b traceBlock) bool {
+	at := slices.Index(b.functions, heartbeatPass)
+	return at == 0 || at > 0 && b.functions[at-1] == "sync.(*WaitGroup).Wait"
+}
+
+// inOneFunction reports whether every goroutine stands in one function of the module's, one
+// that a report may name. By function and not by line, as a report's site is.
+func inOneFunction(blocks []traceBlock) bool {
+	var first Site
+	for i, b := range blocks {
+		if len(b.module) == 0 {
+			return false
+		}
+		site := LocationOf(b.module[0].Function, b.module[0].File).Site
+		if i == 0 {
+			first = site
+		}
+		if site == "" || site != first {
+			return false
+		}
+	}
+	return len(blocks) > 0
 }
 
 // leftWedge is what a process that ended itself left, held to its shape again: a file
@@ -114,12 +171,14 @@ func wedgeIn(raw []byte) (wedgeMark, bool) {
 }
 
 // wedgeSignal is a wedge as a signal: the function on top of the hung goroutine as the
-// site, and the class's own where none was found.
+// site, and the class's own where none was found. HELD BY ITS FRAMES TOO, not only as it was
+// written: the process that reads it may be a newer build, which knows more exposed code.
 func wedgeSignal(mark wedgeMark) Signal {
 	var at Location
 	if len(mark.Frames) > 0 {
 		at = Location{Site: mark.Frames[0].Function, File: mark.Frames[0].File}
 	}
 	return Signal{Class: ClassProcessWedged, Subject: string(at.Site), Kind: string(mark.Duty), Location: at,
-		Frames: mark.Frames, Facts: map[FactKey]FactValue{FactDuty: enumFact(string(mark.Duty))}, Held: mark.Held}
+		Frames: mark.Frames, Facts: map[FactKey]FactValue{FactDuty: enumFact(string(mark.Duty))},
+		Held: mark.Held || slices.ContainsFunc(mark.Frames, func(f Frame) bool { return exposedSite(f.Function) })}
 }
