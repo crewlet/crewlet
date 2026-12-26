@@ -81,7 +81,7 @@ func (w wentWithout) all() *GoneRecords { return w.sure.with(w.maybe) }
 // without is what rows through these at generation at went on without, of the log created at live that begins at first,
 // where rows that had read up to held may have read it. EACH REANCHOR WENT ON FROM WHERE ITS ROWS HAD READ, so a trim
 // that had taken what comes next by then left it out, and no row says so. Nothing where held's rows went through the
-// same reanchor, since they lack the same.
+// same reanchor, or read what a restore took and theirs did too, since they lack the same.
 func (rows reanchorRows) without(at uint32, held HeldRecord, live time.Time, first uint64) (out wentWithout) {
 	for _, r := range rows {
 		if r.opened > at {
@@ -96,7 +96,16 @@ func (rows reanchorRows) without(at uint32, held HeldRecord, live time.Time, fir
 		}
 		last := min(held.Seq, max(first, 1)-1, max(r.openerSeq, 1)-1)
 		if r.lacked > 0 {
-			out.sure = out.sure.with(&GoneRecords{From: r.lacked, To: last})
+			// OR BOTH READ THE TAIL THAT THE RESTORE TOOK, and lacked the same: what landed instead of it was
+			// stored after all of it, and below r's own record.
+			lacked := &GoneRecords{From: r.lacked, To: last}
+			switch {
+			case !held.StoredAt.After(r.held.StoredAt) || held.Seq >= r.openerSeq:
+			case held.Seq > r.held.Seq:
+				out.maybe = out.maybe.with(lacked) // further along that tail, or on what landed since
+			default:
+				out.sure = out.sure.with(lacked)
+			}
 			last = min(last, r.lacked-1)
 		}
 		out.maybe = out.maybe.with(&GoneRecords{From: read + 1, To: last})

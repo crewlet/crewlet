@@ -553,6 +553,46 @@ func TestWhatAPeersBackupBroughtBackIsAskedAbout(t *testing.T) {
 	b.hasRooms("room-4", "room-6")
 }
 
+// WHAT BOTH SIDES NEVER READ IS NOT CALLED MISSED. A restore took records 6 to 10, a copy that had read them went on in
+// generation 1 without what landed there since, and another such copy opened 2. Once a trim took all of that, the
+// first one is told nothing of it.
+//
+// Mutation: go by the numbers alone.
+func TestWhatTwoCopiesOfALostTailNeverReadIsNotNamed(t *testing.T) {
+	t.Parallel()
+	w := newFleetWorld(t, "a")
+	a := w.nodes[0]
+	writes := func(from, to int) *fleetNode {
+		for z := from; z <= to; z++ {
+			a.opensRoom(z)
+		}
+		a.sync()
+		return a.copied()
+	}
+	older, tail := writes(1, 4), writes(5, 9)
+	longer := writes(10, 10)
+	w.again(5)
+	a.replaced(older)
+	writes(11, 13) // records 6 to 8
+	a.replaced(longer)
+	if _, err := a.reanchorsAs(false, false, true); err != nil {
+		w.fails("a can't give up what landed since: %v", err)
+	}
+	a.sync()
+	first := writes(14, 14)
+	a.replaced(tail)
+	a.goesOnAsTold()
+	writes(15, 15)
+	w.trimmedTo(9)
+	a.replaced(first)
+	if _, err := a.reanchorsAs(false, false, false); err != nil && strings.Contains(err.Error(), "records 6 to 8") {
+		w.fails("a is told of records 6 to 8, which neither copy ever read: %v", err)
+	}
+	a.goesOnAsTold()
+	a.hasRooms("room-1", "room-2", "room-3", "room-4", "room-5", "room-6", "room-7", "room-8", "room-9", "room-10",
+		"room-14", "room-15")
+}
+
 // WHAT A BACKUP BROUGHT BACK IS NAMED THOUGH THE TRIM TOOK IT, and though these rows stand past that: they began on a
 // log that had lost its first records, an older backup which held those was gone on with since, and nothing else
 // says that they lack them. The answer names them. ROWS THAT LACK THE SAME are told nothing of it.
