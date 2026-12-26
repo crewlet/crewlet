@@ -11,17 +11,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {n: close-1, retry: ''}
-          - {n: close-2, retry: ''}
-          - {n: close-3, retry: ''}
-          - {n: close-4, retry: ''}
+          - {n: close-1, retry: '', slow: ''}
+          - {n: retry-1, retry: '1', slow: '1'}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: rig
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: 60fbbbc4afabd98c45e2280a237a8bffbbb7b010
+          ref: 9da472e3b793268af1d3e321b42ad91164cfbf36
           path: tree
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -30,3 +28,4 @@ jobs:
       - run: bash rig/run.sh
         env:
           ZZ_RETRY: ${{ matrix.retry }}
+          ZZ_SLOW: ${{ matrix.slow }}

@@ -12,6 +12,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
+	"github.com/crewlet/crewlet/internal/queue/jetstream/linktest"
 )
 
 var zzBegan = time.Now()
@@ -55,7 +56,11 @@ func TestZZLost(t *testing.T) {
 	if !ns.ReadyForConnections(30 * time.Second) {
 		t.Fatal("not ready")
 	}
-	q, err := Open(t.Context(), Config{URL: ns.ClientURL(), Token: leaderReadsToken, ServerName: accountNode, Process: accountProcess})
+	url := ns.ClientURL()
+	if os.Getenv("ZZ_SLOW") != "" {
+		url = "nats://" + linktest.SlowEachWay(t, ns.Addr().String(), 768<<10).Addr()
+	}
+	q, err := Open(t.Context(), Config{URL: url, Token: leaderReadsToken, ServerName: accountNode, Process: accountProcess})
 	if err != nil {
 		t.Fatal(err)
 	}
