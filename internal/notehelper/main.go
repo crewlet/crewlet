@@ -137,14 +137,15 @@
 //     link inside followed, none scoped. `agy` (1.5.30): as `grok`, s
 //     case-exact, no link, a file only if always_on (agyrule.go).
 //     A tree past 8 directories deep, 1,024 entries or 32 MiB is left out
-//     whole, said: Copilot walks 9 levels and Claude Code 10 at least
-//     (measured), so a deeper tree is the gap. Names as {"names": [...],
-//     "inside": true} follow a link only inside the checkout, and "once" on
+//     whole, said, though Copilot walks 9 levels and Claude Code 10 at least
+//     (measured). Names as {"names": [...],
+//     "inside": true} follow a link only inside the checkout, "once" on
 //     either kind hands no file an earlier slot did, by real path (Grok's),
 //     and names' "skipBlank" skips a blank file (Kimi's);
-//     `importInstructions` for a harness that reads them itself (Claude Code),
-//     each file then named as one `@<absolute path>` import in place of its
-//     text, no limit applying (checkoutimport.go);
+//     `importInstructions` for a harness that reads them itself (Claude Code):
+//     each file one `@<path>` import, or its text below `linked` for a
+//     checkout linked from elsewhere, listed in state/add-dirs
+//     (checkoutimport.go);
 //   - `skillDirs`: the checkout's skill directories, an earlier one winning a
 //     name (Codex: [".codex/skills",".agents/skills"]), each skill a
 //     directory directly in one. {"dir": <d>, "recursive": true} walks d as

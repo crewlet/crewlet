@@ -217,11 +217,11 @@ func claudeScript(req sandbox.RunRequest, session Session, paths Paths, configPa
 	if req.Steer.Set() {
 		b.WriteString(claudeNotesGate(paths.ClaudeNotesSettings(), paths.ClaudeNotesSystem()))
 	}
-	// THE HOME'S OWN CLAUDE.md BACK HOWEVER THE SCRIPT ENDS from here
+	// THE RUN'S COPIED SKILLS OUT OF THE HOME HOWEVER THE SCRIPT ENDS from here
 	// ([ClaudeCode.homeRestore]): its last line, an exit before the harness
 	// (the NO_PROXY steps, the session gate, a refusal below) or a teardown's
 	// signal, which ends the harness first. Set before the gate, whose own exits
-	// it covers too; the put-back does nothing where nothing is held.
+	// it covers too.
 	line(`chome() { %s; }; trap chome EXIT`, ClaudeCode{}.checkoutHome(paths).restore())
 	// WHAT IT LOST READ, AND THE LOG REMOVED, on a teardown's signal as at its
 	// own end, once the harness is gone.
@@ -231,6 +231,11 @@ func claudeScript(req sandbox.RunRequest, session Session, paths Paths, configPa
 	line("lost() {\n{ %s\nclaudeended; } >> %s\nrm -f %s; }", lostRequestRead(paths.ClaudeDebugLog(), claudeLostLine, claudeLastAttempt),
 		shellword.Quote(paths.ClaudeMarks()), shellword.Quote(paths.ClaudeDebugLog()))
 	line(`trap 'end "$harness"; lost; chome; trap - EXIT; exit 143' TERM; trap 'end "$harness"; lost; chome; trap - EXIT; exit 130' INT; trap 'end "$harness"; lost; chome; trap - EXIT; exit 129' HUP`)
+	// WHERE IT KEEPS ITS STATE, AND BEFORE THE CHECKOUTS' GATE: this links the directory's
+	// `.claude.json` to the home's own, in which the gate's helper reads whether a person
+	// approved outside imports. Behind the gate, a home's first run would read none. The
+	// totals below read the directory's transcripts.
+	b.WriteString(claudeHome(paths, true))
 	// THE CHECKOUTS' INSTRUCTIONS AND SKILLS, and the hook that hands a later
 	// checkout's skills ([claudeCheckoutsGate]), started only where hooks run
 	// or another hook of the engine's has the run refused.
@@ -263,13 +268,12 @@ func claudeScript(req sandbox.RunRequest, session Session, paths Paths, configPa
 	b.WriteString(claudeSessionGate(session, paths, req.FreshWiring != nil && configPath != ""))
 	b.WriteString(claudeMemorySavesRoute(req, session, paths))
 	b.WriteString(claudeHoldRoute(req, session, paths))
-	// WHERE IT KEEPS ITS STATE, before what the totals read off it, and whose
-	// sign-in it uses, before the record that says so: a start refused here leaves
-	// none, or it would count against a session no harness was asked for.
-	b.WriteString(claudeHome(paths, true) + uncheckedShell + claudeSignInSaid(req, paths))
+	// WHOSE SIGN-IN IT USES, before the record that says so.
+	b.WriteString(uncheckedShell + claudeSignInSaid(req, paths))
 	// THE RECORD, before the harness starts, so a run killed before it reported
 	// anything still says which session it took up, and why it began again
-	// where it did. The release last, as the harness printed it
+	// where it did; after every refusal above, or a start refused would count
+	// against a session no harness was asked for. The release last, as the harness printed it
 	// ([parseSessionRecord]).
 	line(`printf 'id %%s\ncontinued %%s\nwhy %%s\nunchecked %%s\nrelease %%s\n' "$s" "$k" "$w" "$unc" "$v" > %s`,
 		shellword.Quote(paths.SessionRecord()))
@@ -1228,9 +1232,9 @@ func newClaudeSettings(env map[string]string) claudeSettings {
 }
 
 // claudeSettingsPin is the `env` block of every pinned settings file
-// ([claudeSettingsPinFloor]): every resume switch ([claudeResumeSwitches]) blank,
-// DISABLE_AUTOUPDATER and [claudeWorkflowsOff] as [claudeSessionLayout] pins it,
-// [claudeWaitCeiling] 0, and the holder of the run's addresses ([claudeAddressPin]).
+// ([claudeSettingsPinFloor]): each of [claudeResumeSwitches] blank, DISABLE_AUTOUPDATER
+// and [claudeWorkflowsOff] as [claudeSessionLayout] pins it, [claudeWaitCeiling] 0,
+// [claudeInstructionsSwitch] 1, and the holder of its addresses ([claudeAddressPin]).
 //
 // THE WRAPPER'S AND SCRIPT'S PINS AGAIN: the harness assigns every settings
 // source's `env` after it starts, a later source winning (2.1.310, 2.1.322), so a
@@ -1240,7 +1244,8 @@ func newClaudeSettings(env map[string]string) claudeSettings {
 // file, and whatever says where the harness compacts, which is the person's or
 // the repository's to set.
 func claudeSettingsPin(workflows bool) map[string]string {
-	pin := map[string]string{claudeAddressHolder: "", "DISABLE_AUTOUPDATER": "1", claudeWaitCeiling: "0"}
+	pin := map[string]string{claudeAddressHolder: "", "DISABLE_AUTOUPDATER": "1", claudeWaitCeiling: "0",
+		claudeInstructionsSwitch: "1"}
 	if !workflows {
 		pin[claudeWorkflowsOff] = "1"
 	}
@@ -2012,7 +2017,7 @@ func (ClaudeCode) artifactFiles(p Paths) []string {
 		p.ClaudeSettings() + ".np", p.ClaudeNotesSettings() + ".np",
 		p.ClaudeSettingsPinned() + ".np", p.ClaudeNotesSettingsPinned() + ".np",
 		p.ClaudeSettingsGuarded() + ".np", p.ClaudeNotesSettingsGuarded() + ".np",
-		p.ClaudeCheckoutLaunch(), p.ClaudeNoteHelper(), p.ClaudeRepoInstructions(),
+		p.ClaudeCheckoutLaunch(), p.ClaudeNoteHelper(),
 		p.ClaudeThreadLines(), p.ClaudeAgentRecords(), p.ClaudeAgentRecords() + ".next",
 		p.ClaudeDebugLog(), p.ClaudeMarks(), p.claudeMemorySeen(),
 		p.memorySavesURL(), p.memorySavesURLFresh(), p.ClaudeTakeConfig(), p.ClaudeTakeConfigFresh(),
@@ -2022,6 +2027,6 @@ func (ClaudeCode) artifactFiles(p Paths) []string {
 // artifactDirs is the directories a Claude Code run leaves in its box of its
 // own.
 func (ClaudeCode) artifactDirs(p Paths) []string {
-	return []string{p.ClaudeSkillsPlugin(), p.ClaudeCheckoutsPlugin(), p.claudeMemoryLooks(),
+	return []string{p.ClaudeSkillsPlugin(), p.ClaudeCheckoutsPlugin(), p.ClaudeInstructions(), p.claudeMemoryLooks(),
 		p.memorySaves(), p.claudeMemoryPlugin(), p.ClaudeHoldPlugin()}
 }
