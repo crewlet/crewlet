@@ -41,7 +41,7 @@ beforeEach(() => {
       if (pathname === "/auth/session") {
         return engineJson({ person: "p-1", lineage, status: "signed_in" }, 200);
       }
-      if (pathname === "/auth/logout") return engineJson({ status: "ended" }, 200);
+      if (pathname === "/auth/logout") return engineJson({ session: "ended" }, 200);
       const body: unknown = init?.body ? JSON.parse(String(init.body)) : undefined;
       return engine.answer(init?.method ?? "GET", pathname, body) ?? engineJson({}, 404);
     }),

@@ -19,13 +19,13 @@ import (
 // A reader that cannot ask the leader for a message reads it through a
 // consumer and keeps only one placed on the leader's server
 // (internal/queue/jetstream's copy reads): the leader's name tells it which
-// copy that is. A stream's info is the leader's except while its group has
-// none, when a member answers from its own copy and names no leader: refused,
-// as is an answer naming no cluster. The read names no subjects, so its answer
-// is the size of a stream's info whatever the stream holds.
+// copy that is. An answer that names no cluster names nobody, and is refused; one of
+// a group with no leader is asked past (TestAnInfoIsAskedAgainWhileItsGroupElects).
+// The read names no subjects, so its answer is the size of a stream's info whatever
+// the stream holds.
 //
-// Mutation: take the answer of a group with no leader, and the case reads a
-// leader named by nobody.
+// Mutation: take the answer that names no cluster, and the case reads a leader
+// named by nobody.
 func TestAStreamsLeaderIsNamedByItsLeaderAndNeverByAMembersCopy(t *testing.T) {
 	t.Parallel()
 	subject := fmt.Sprintf(server.JSApiStreamInfoT, "OBJ")
@@ -61,14 +61,9 @@ func TestAStreamsLeaderIsNamedByItsLeaderAndNeverByAMembersCopy(t *testing.T) {
 		}
 	}
 
-	for name, cluster := range map[string]*server.ClusterInfo{
-		"a group with no leader": {Leader: ""},
-		"no cluster at all":      nil,
-	} {
-		leaderless := fakeBroker(t, subject, led(cluster))
-		if _, _, err := mustLeader(t, leaderless.js).Leading(t.Context()); !errors.Is(err, jsapi.ErrLeaderless) {
-			t.Errorf("a stream's info naming %s = %v, want jsapi.ErrLeaderless", name, err)
-		}
+	nobody := fakeBroker(t, subject, led(nil))
+	if _, _, err := mustLeader(t, nobody.js).Leading(t.Context()); !errors.Is(err, jsapi.ErrLeaderless) {
+		t.Errorf("a stream's info that names no cluster = %v, want jsapi.ErrLeaderless", err)
 	}
 
 	refused := fakeBroker(t, subject, func(int, []byte) any {

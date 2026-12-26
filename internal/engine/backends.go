@@ -1084,9 +1084,9 @@ func floorSeatEpochs(ctx context.Context, epochs *kv.Epochs, fleet coord.Fleet, 
 	// node's own clock, as [Engine.FleetTime]'s is until one does; and reading
 	// the epochs judges no hold.
 	unmeasured := func() fleettime.Clock { return fleettime.New(time.Now, nil) }
-	// AN ELECTION IS WAITED OUT, in the bring-up's one ceiling: the listing is refused
-	// while the runs have no leader, and a node that ended on it met the next one it
-	// brought about by starting again.
+	// AN ELECTION IS WAITED OUT, in the bring-up's one ceiling: the listing itself gives
+	// one up at its own bound, and a node that ended on it met the next one it brought
+	// about by starting again.
 	floors, err := jsprovision.ThroughElection(ctx, "sandbox runs",
 		sandbox.NewCoordStore(fleet, unmeasured).OwnerEpochs)
 	if err != nil {

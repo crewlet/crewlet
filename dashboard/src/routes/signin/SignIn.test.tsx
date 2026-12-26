@@ -641,6 +641,21 @@ describe("a tab whose session ended somewhere else", () => {
   });
 });
 
+// A SIGN-OUT THAT LEFT THE SESSION RUNNING IS SAID WHERE IT LANDS, with what
+// ends it, and a plain sign-in says nothing of the kind. Mutation: drop the
+// callout, or draw it whatever the address says.
+test.each([
+  ["#/login?after=still-open", true],
+  ["#/login", false],
+])("%s says whether the session is still open: %s", async (at, told) => {
+  location.hash = at;
+  engine({ "GET /health": CLAIMED, "GET /auth/session": NOBODY });
+  await mount();
+  await answered();
+  expect(screen.queryByText("Signed out in this browser") !== null).toBe(told);
+  expect(screen.queryByText(/Sign in again and use Sign out everywhere/) !== null).toBe(told);
+});
+
 describe("a browser that is already signed in", () => {
   test("is told whose session it holds, and may carry on as them", async () => {
     engine({

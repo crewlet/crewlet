@@ -5,6 +5,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -84,6 +85,38 @@ func TestAStopSaysWhatItCouldNotList(t *testing.T) {
 	list, readErr = readList(storeDir)
 	if s := list["S"]; readErr != nil || s.Messages != 197 || s.Last != 266 || s.Group != "S-1" || !maps.Equal(s.Members, groupIs(map[string]fullness{"b": copyWhole, "c": copyLacking})) {
 		t.Errorf("listed %+v (%v)", list, readErr)
+	}
+}
+
+// A STREAM IS THIS MEMBER'S ALONE ONLY WHERE ANOTHER COPY WAS SEEN TO LACK MESSAGES and
+// none was seen whole: a node that can't start says so, and one that says it of every
+// stream is believed of none.
+//
+// Mutations: name a stream nobody was compared on; name one that another member holds
+// whole; name one this member lacks messages of; take a copy that is no longer written for a whole one,
+// or this member's for one that lacks messages; remove the list, which the next start reads.
+func TestAStreamHeldAloneIsOneTheOthersLack(t *testing.T) {
+	t.Parallel()
+	storeDir := t.TempDir()
+	of := func(members map[string]fullness) stoppedCopy { return stoppedCopy{Members: groupIs(members)} }
+	if err := writeState(storeDir, listFile, map[string]stoppedCopy{
+		"TWO":     of(map[string]fullness{"b": copyLacking, "c": copyLacking}),
+		"ONE":     of(map[string]fullness{"a": copyWhole, "b": copyLacking, "c": copyUnseen}),
+		"SHARED":  of(map[string]fullness{"b": copyWhole, "c": copyLacking}),
+		"UNSEEN":  of(map[string]fullness{"b": copyUnseen, "c": copyUnseen}),
+		"LACKING": of(map[string]fullness{"a": copyLacking, "b": copyLacking, "c": copyUnseen}),
+		"STILL":   of(map[string]fullness{"a": copyStopped, "b": copyLacking, "c": copyLacking}),
+		"UNSURE":  of(map[string]fullness{"a": copyWhole, "b": copyLacking, "c": copyStopped}),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if got, err := HeldAlone(storeDir, "a"); err != nil || !slices.Equal(got, []string{"ONE", "STILL", "TWO", "UNSURE"}) {
+			t.Errorf("held alone: %v (%v), want ONE, STILL, TWO and UNSURE", got, err)
+		}
+	}
+	if got, err := HeldAlone(t.TempDir(), "a"); err != nil || len(got) != 0 {
+		t.Errorf("held alone after a crash: %v (%v), want none named", got, err)
 	}
 }
 

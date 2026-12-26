@@ -194,7 +194,7 @@ var alarmed = []coord.AlarmMark{{Kind: string(statelog.KindBackupAge), Since: at
 // fleetWith is a fleet of one node for each status, each saying it.
 func fleetWith(t *testing.T, statuses ...coord.NodeStatus) coord.Backend {
 	t.Helper()
-	fleet := coordmemory.New()
+	fleet := queries.StillLeases()
 	for i, status := range statuses {
 		node := fmt.Sprintf("node-%d", i)
 		if _, _, err := fleet.TryAcquire(t.Context(), coord.NodeResource(node), coord.AcquireOptions{

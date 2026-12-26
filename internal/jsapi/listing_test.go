@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"sync"
 	"testing"
@@ -419,61 +420,63 @@ func TestAPageAnsweredAfterADroppedRequestTookWhatItsOwnRequestTook(t *testing.T
 	}
 }
 
-// A PAGE A MEMBER ANSWERED WITHOUT A LEADER IS NO PAGE, AND AN ELECTION.
+// AN INFO ANSWERED WITHOUT A LEADER IS ASKED AGAIN, never taken and never the
+// read's end.
 //
 // A stream's info is the leader's except while its group has none, when every
 // member answers from its own copy — one that had not applied the last writes
-// names less than the quorum holds. A listing during an election is the third
-// answer, never a short one. It is refused AS THE ELECTION IT IS, so a caller
-// asking through [jsprovision.ThroughElection] asks again, and AT ONCE, since
-// one that does not (the dead letters' count, a bucket's key index) answers its
-// own caller without waiting. A member's refusal is never taken for such a page.
+// names less than the quorum holds. The group elects in a moment as a server leaves
+// or comes back, so a read that ended on that answer failed for want of one more
+// request. A listing asks again for that page alone.
 //
-// Mutation: refuse the page with [jsapi.ErrLeaderless] alone, and none is an
-// election; wait one out in the listing, and each asks twice.
-func TestAnInfoAnsweredWithoutALeaderIsRefusedAsAnElection(t *testing.T) {
+// Mutation: read the info once the asking is over ([jsapi.Leader]'s answerTo), and
+// every case ends on its first answer; take what names no leader, and each answers a
+// member's copy.
+func TestAnInfoAnsweredWithoutALeaderIsAskedAgain(t *testing.T) {
 	t.Parallel()
 	list := []string{"log.a", "log.b", "log.c", "log.d", "log.e", "log.f", "log.g"}
-	none := func(map[string]uint64) error { return nil }
+	listed := func(ctx context.Context, l *jsapi.Leader) (any, error) {
+		got, err := listWith(ctx, l)
+		return got, err
+	}
 	for name, c := range map[string]struct {
-		// alone is which request a member answers without a leader.
-		alone int
-		read  func(context.Context, *jsapi.Leader) error
+		// alone is which request a member answers without a leader, and asked
+		// how many the read makes.
+		alone, asked int
+		read         func(context.Context, *jsapi.Leader) (any, error)
+		want         any
 	}{
-		"a listing's first page": {1, func(ctx context.Context, l *jsapi.Leader) error {
-			return l.Subjects(ctx, "log.>", none)
-		}},
-		"a listing's second page": {2, func(ctx context.Context, l *jsapi.Leader) error {
-			return l.Subjects(ctx, "log.>", none)
-		}},
-		"a listing with its sequence": {1, func(ctx context.Context, l *jsapi.Leader) error {
-			_, err := l.SubjectsSince(ctx, "log.>", none)
-			return err
-		}},
-		"a count": {1, func(ctx context.Context, l *jsapi.Leader) error {
-			_, _, err := l.SubjectCount(ctx, "log.>")
-			return err
-		}},
-		"who leads": {1, func(ctx context.Context, l *jsapi.Leader) error {
-			_, _, err := l.Leading(ctx)
-			return err
-		}},
+		"a listing's first page":  {alone: 1, asked: 4, read: listed, want: list},
+		"a listing's second page": {alone: 2, asked: 4, read: listed, want: list},
+		"a listing's last sequence": {alone: 1, asked: 4, read: func(ctx context.Context, l *jsapi.Leader) (any, error) {
+			return l.SubjectsSince(ctx, "log.>", func(map[string]uint64) error { return nil })
+		}, want: uint64(9)},
+		"a count": {alone: 1, asked: 2, read: func(ctx context.Context, l *jsapi.Leader) (any, error) {
+			held, _, err := l.SubjectCount(ctx, "log.>")
+			return held, err
+		}, want: len(list)},
+		"who leads": {alone: 1, asked: 2, read: func(ctx context.Context, l *jsapi.Leader) (any, error) {
+			leader, _, err := l.Leading(ctx)
+			return leader, err
+		}, want: "leader"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			f := fakeBroker(t, jsapitest.StreamInfo("OBJ"), func(n int, req []byte) any {
 				page := subjectsPage(list, offsetOf(req), 3)
+				page.State.LastSeq = 9
 				if n == c.alone {
-					page.Cluster.Leader = ""
+					page = subjectsPage(list[:1], offsetOf(req), 3)
+					page.State.LastSeq, page.Cluster.Leader = 1, ""
 				}
 				return page
 			})
-			err := c.read(t.Context(), mustLeader(t, f.js))
-			if !errors.Is(err, jsapi.ErrLeaderless) || !jsprovision.Leaderless(err) {
-				t.Errorf("answered with no leader = %v, want jsapi.ErrLeaderless, and an election", err)
+			got, err := c.read(t.Context(), mustLeader(t, f.js))
+			if err != nil || !reflect.DeepEqual(got, c.want) {
+				t.Errorf("a read that met an election = %v, %v; want %v", got, err, c.want)
 			}
-			if asked := len(f.offsets(t)); asked != c.alone {
-				t.Errorf("it asked %d times, want %d: whether to wait is its caller's to say", asked, c.alone)
+			if asked := len(f.offsets(t)); asked != c.asked {
+				t.Errorf("it asked %d times, want %d: one more than it has pages", asked, c.asked)
 			}
 		})
 	}
@@ -548,11 +551,10 @@ func TestASubjectListingAnswersItsFirstPagesLastSequence(t *testing.T) {
 
 // A SUBJECT COUNT IS ONE PAGE, whatever the subjects, with the sequence that
 // page states: a listing of a million objects takes one, where the names are
-// ten pages and as many sorts of them all. And a member with no leader counts
-// nothing: its own copy can hold less than the quorum.
+// ten pages and as many sorts of them all.
 //
 // Mutation: ask the page at the listing's start, and the leader sends the names
-// too; take the leaderless answer, and a count of three passes for the stream's.
+// too.
 func TestASubjectCountIsOnePagePastTheNames(t *testing.T) {
 	t.Parallel()
 	list := []string{"log.a", "log.b", "log.c", "log.d", "log.e", "log.f", "log.g"}
@@ -572,18 +574,6 @@ func TestASubjectCountIsOnePagePastTheNames(t *testing.T) {
 	}
 	if offsets := f.offsets(t); len(offsets) != 1 || offsets[0] < len(list) {
 		t.Errorf("the count asked the pages at %v, want one past the last name", offsets)
-	}
-
-	alone := fakeBroker(t, subject, func(int, []byte) any {
-		page := subjectsPage(list[:3], 3, 3)
-		page.Cluster.Leader = ""
-		return page
-	})
-	if leader, err = jsapi.NewLeader(alone.js, "LOG"); err != nil {
-		t.Fatal(err)
-	}
-	if held, _, err = leader.SubjectCount(t.Context(), "log.>"); !errors.Is(err, jsapi.ErrLeaderless) {
-		t.Errorf("a member without a leader counted %d (%v), want %v", held, err, jsapi.ErrLeaderless)
 	}
 }
 

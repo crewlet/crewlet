@@ -197,7 +197,7 @@ func (k known) empty(storeDir string, olds []*aside, needs int64, now time.Time)
 // has the measurement). So where the log stays, a start may go on. [finishHalves] takes it
 // after the blocks where a start was cut off in between.
 func (a *aside) moveIn(storeDir string) error {
-	stream, group := streamDir(storeDir, a.Stream), groupDir(storeDir, a.Group)
+	stream, group := streamDir(storeDir, a.Stream), GroupDir(storeDir, a.Group)
 	blocks := filepath.Join(stream, blocksDir)
 	sizes, err := blockSizes(blocks)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -266,7 +266,7 @@ func (a *aside) takeLog(storeDir string, err error) {
 
 // moveLog moves the raft log beside the blocks set aside.
 func (a *aside) moveLog(storeDir string) error {
-	group := groupDir(storeDir, a.Group)
+	group := GroupDir(storeDir, a.Group)
 	if err := os.Rename(group, filepath.Join(a.dir, logDir)); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil

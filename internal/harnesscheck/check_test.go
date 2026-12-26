@@ -250,26 +250,29 @@ func (c *check) continued(t *testing.T, taken takenSession) {
 	c.fact(t, "count", func(f *fact) {
 		switch count := taken.count; {
 		case count == nil:
-			f.declined("its runner counts no session")
+			f.without("its runner counts no session")
 		case count.Mark == sandbox.CountRelease:
-			f.declined("this build has not read how this release counts a session")
+			f.without("this build has not read how this release counts a session")
 		case count.Mark != "":
 			f.broke("the session could not be counted: %s", count.Mark)
 		}
 	})
+	point := sandbox.BoxPoint{Mark: sandbox.PointUnread, Why: "a box is asked only for a session that was counted"}
 	c.fact(t, "point", func(f *fact) {
 		if taken.count == nil {
-			f.declined("a box is asked only for a session that was counted")
+			f.without("a box is asked only for a session that was counted")
 			return
 		}
 		third := c.box(t)
-		point, err := c.runner.ReadBoxPoint(t.Context(), third, sandbox.PointAsk{Writer: taken.archive.Version,
+		var err error
+		point, err = c.runner.ReadBoxPoint(t.Context(), third, sandbox.PointAsk{Writer: taken.archive.Version,
 			Release: check.Version, Model: c.rig.model, Anchor: taken.anchor, Env: c.env(third)})
 		switch {
 		case err != nil:
 			f.broke("the box could not be asked where its harness summarises a session: %v", err)
+			point.Mark = sandbox.PointUnread
 		case point.Mark == sandbox.PointRelease || point.Mark == sandbox.PointPair:
-			f.declined("%s", point.Why)
+			f.without("%s", point.Why)
 		case point.Mark != "":
 			f.broke("the box says no point at which its harness summarises a session (%s): %s", point.Mark, point.Why)
 		case taken.count.Mark == "" && !point.SendsWhole(taken.count, taken.anchor, goOnBrief):
@@ -277,6 +280,7 @@ func (c *check) continued(t *testing.T, taken takenSession) {
 				"under %q, against a point of %d under %q", taken.count.Tokens, taken.anchor, point.Tokens, point.Anchor)
 		}
 	})
+	c.edgeOf(t, point)
 }
 
 // check is one harness, driven as the engine drives it.

@@ -229,12 +229,12 @@ func (s *Service) RedeemInvite(w http.ResponseWriter, r *http.Request) {
 		auth.UnavailableIdentity(w, err)
 		return
 	}
-	verifier, hashed := s.hash(w, r, in.Password, "invite")
+	digest, hashed := s.hash(w, r, in.Password, "invite")
 	if !hashed {
 		return
 	}
 	person, ok := s.enrolInvited(w, r, held, invitedAs{secret: in.Secret,
-		login: in.Login, name: in.Name, email: email, password: verifier})
+		login: in.Login, name: in.Name, email: email, digest: digest})
 	if !ok {
 		return
 	}
@@ -243,10 +243,10 @@ func (s *Service) RedeemInvite(w http.ResponseWriter, r *http.Request) {
 
 // invitedAs is who a redemption enrols: what the link's holder chose, the
 // address the invitation was issued to, and exactly one credential, a
-// password's verifier or an issuer link ([iamdomain.Redemption.Issuer]).
+// password's digest or an issuer link ([iamdomain.Redemption.Issuer]).
 type invitedAs struct {
 	secret, login, name, email string
-	password                   string
+	digest                     string
 	issuer                     string
 }
 
@@ -265,10 +265,10 @@ func (s *Service) enrolInvited(w http.ResponseWriter, r *http.Request,
 	person := uuid.Must(uuid.NewV7()).String()
 	opID := redemptionOpID(held.ID)
 	var password iamdomain.Credential
-	if in.password != "" {
-		password = iamdomain.Credential{
-			V: iamdomain.DocumentVersion, ID: uuid.New().String(),
-			Method: iamdomain.MethodPassword, Verifier: in.password,
+	if in.digest != "" {
+		var sealed bool
+		if password, sealed = s.sealPassword(w, r, person, in.digest, "invite"); !sealed {
+			return iamdomain.Sighting{}, false
 		}
 	}
 

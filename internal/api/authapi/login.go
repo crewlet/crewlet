@@ -115,8 +115,9 @@ const (
 //
 // Every failure (unknown login, wrong password, suspended or removed person,
 // bad second factor) answers [httpjson.CodeSignInRefused] with a 401 after one
-// derivation, distinguishable only in this node's log. The package doc says
-// why both halves are needed.
+// derivation, distinguishable only in this node's log; the package doc says why
+// both halves are needed. Where a password can't be checked here, every one but
+// the second factor's is [Service.refuseUnchecked]'s 503 instead.
 func (s *Service) Login(w http.ResponseWriter, r *http.Request) {
 	source := s.sourceOf(r)
 
@@ -139,11 +140,28 @@ func (s *Service) Login(w http.ResponseWriter, r *http.Request) {
 	}
 	defer adm.ticket.Release()
 
-	held, method := s.resolve(r.Context(), in.Login)
+	found, method := s.resolve(r.Context(), in.Login)
+	held := found.Person
+	adm.ticket.About(held.ID)
 	// THE ATTEMPT AS THE AUDIT TRAIL COUNTS IT: where it came from and
 	// which door it pushed on, and nothing about who — neither what was
 	// typed nor whom it resolved to.
 	attempt := authevents.Failure{Source: source, Method: types.FailPassword}
+	// WHERE A PASSWORD IS SEALED UNDER A KEY THIS NODE LACKS, EVERY LOGIN'S
+	// REFUSAL SAYS SO, the unknown ones' too: said of its holder alone it
+	// would name them. A password that opens and matches still signs in, or
+	// nobody could come back through a reset link before everybody had.
+	missing := s.missing(found.PasswordKeys)
+	refuse := func(why string) {
+		if len(missing) > 0 {
+			s.refuseUnchecked(w, r, adm, attempt, why, missing,
+				"That password may be wrong, or this server can't check it. If "+
+					"you're sure it's right, ask an administrator for a password "+
+					"reset link.")
+			return
+		}
+		s.refuseSignIn(w, r, adm, attempt, why)
+	}
 	// THE DECOY RUNS ON THE MISS, and it is not optional. Without it the
 	// no-such-login arm returns in microseconds and the wrong-password arm
 	// pays an argon2 verify — a difference a stopwatch reads as a roster.
@@ -151,7 +169,7 @@ func (s *Service) Login(w http.ResponseWriter, r *http.Request) {
 	// it.
 	if held.ID == "" {
 		if s.decoy(w, r, in.Password) {
-			s.refuseSignIn(w, r, adm, attempt, "no such "+method)
+			refuse("no such " + method)
 		}
 		return
 	}
@@ -161,29 +179,29 @@ func (s *Service) Login(w http.ResponseWriter, r *http.Request) {
 		// would learn from the timing alone which accounts had been
 		// turned off, which is the roster again in a different shape.
 		if s.decoy(w, r, in.Password) {
-			s.refuseSignIn(w, r, adm, attempt, "stage "+string(held.Stage))
+			refuse("stage " + string(held.Stage))
 		}
 		return
 	}
 
-	verifier, found := firstCredential(held.Credentials, iamdomain.MethodPassword)
-	if !found {
+	password, holds := firstCredential(held.Credentials, iamdomain.MethodPassword)
+	if !holds {
 		// A PERSON WITH NO PASSWORD — one who never set one, or whose
 		// password was revoked. The decoy again, for the same reason the
 		// stage arm pays it.
 		if s.decoy(w, r, in.Password) {
-			s.refuseSignIn(w, r, adm, attempt, "no password credential")
+			refuse("no password credential")
 		}
 		return
 	}
-	proved, stale, err := s.hasher.Verify(r.Context(), verifier.Verifier,
-		in.Password)
+	proved, stale, err := s.hasher.Verify(r.Context(),
+		s.openPassword(r.Context(), held.ID, password), in.Password)
 	if err != nil {
 		abandoned(w, r, err)
 		return
 	}
 	if !proved {
-		s.refuseSignIn(w, r, adm, attempt, "password mismatch")
+		refuse("password mismatch")
 		return
 	}
 
@@ -214,7 +232,7 @@ func (s *Service) Login(w http.ResponseWriter, r *http.Request) {
 	// DEFERRED, so it starts once this has answered — see
 	// [Service.rehashPassword].
 	if stale {
-		defer s.rehashPassword(r, held.ID, verifier, in.Password)
+		defer s.rehashPassword(r, held.ID, password, in.Password)
 	}
 
 	adm.ticket.Succeed()
@@ -290,6 +308,11 @@ func (s *Service) rewriteVerifier(ctx context.Context, person string,
 			"person", person, "error", err)
 		return
 	}
+	sealed, err := s.sealer.SealCredential(person, stale.ID, iamdomain.FieldPassword, fresh)
+	if err != nil {
+		log.ErrorContext(ctx, "api_password_rehash_seal_failed", "person", person, "error", err)
+		return
+	}
 	// THE BUDGET STARTS AT THE WRITE, never before the derivation: it is the
 	// publisher's own resolve budget, sized for what the write waits on, and
 	// an argon2id derivation at the shipped cost ahead of it is a quarter of
@@ -306,7 +329,7 @@ func (s *Service) rewriteVerifier(ctx context.Context, person string,
 			for i, c := range out {
 				if c.ID == stale.ID && c.Method == iamdomain.MethodPassword &&
 					c.Verifier == stale.Verifier {
-					out[i].Verifier = fresh
+					out[i].Verifier = sealed
 					swapped = true
 				}
 			}
@@ -418,43 +441,40 @@ func (h *rehashes) stop(ctx context.Context) {
 // IT REPORTS WHICH SPELLING IT TRIED, for the log line alone: an operator
 // diagnosing a failed sign-in needs to know whether the value was read as a
 // login or as an address, and the caller is told neither.
-func (s *Service) resolve(ctx context.Context, typed string) (iamdomain.Sighting, string) {
-	if typed == "" {
-		return iamdomain.Sighting{}, "login"
-	}
-	// AN ADDRESS IS TRIED AS AN ADDRESS, by its BLIND. A sign-in runs
-	// before anybody is authenticated, so the lookup must not carry the
-	// address itself — and the blind has to be derived the same way the
-	// chart derives its own index, or one address would reach a seat and a
-	// different person.
+func (s *Service) resolve(ctx context.Context, typed string) (iamdomain.SignIn, string) {
+	login, blind, method := typed, "", "login"
 	if looksLikeAddress(typed) {
-		blinder, err := s.blinder.Blinder(ctx)
-		if err != nil {
-			log.WarnContext(ctx, "api_sign_in_blind_failed", "error", err)
-			return iamdomain.Sighting{}, "address"
-		}
-		blind, err := blinder.Email(typed)
-		if err != nil {
-			log.WarnContext(ctx, "api_sign_in_blind_failed", "error", err)
-			return iamdomain.Sighting{}, "address"
-		}
-		held, err := s.directory.PersonByEmailBlind(ctx, blind)
-		if err != nil {
-			log.WarnContext(ctx, "api_sign_in_lookup_failed", "error", err)
-			return iamdomain.Sighting{}, "address"
-		}
-		return held, "address"
+		login, method = "", "address"
+		blind = s.addressBlind(ctx, typed)
 	}
-	held, err := s.directory.PersonByLogin(ctx, typed)
+	found, err := s.directory.SignIn(ctx, login, blind)
 	if err != nil {
 		// AN ERROR IS NOT "NO SUCH PERSON" and is not reported as one to
 		// the caller either — they get the same refusal as everybody
 		// else, which is correct here for once: telling somebody the
 		// store is down is telling them this login might be real.
 		log.WarnContext(ctx, "api_sign_in_lookup_failed", "error", err)
-		return iamdomain.Sighting{}, "login"
 	}
-	return held, "login"
+	return found, method
+}
+
+// addressBlind is an address as the directory holds it, or empty, logged, where
+// it cannot be derived.
+//
+// BY ITS BLIND: a sign-in runs before anybody is authenticated, so the lookup
+// must not carry the address itself, and the blind is derived the way the chart
+// derives its own index, or one address would reach a seat and a different
+// person.
+func (s *Service) addressBlind(ctx context.Context, address string) string {
+	blinder, err := s.blinder.Blinder(ctx)
+	if err == nil {
+		var blind string
+		if blind, err = blinder.Email(address); err == nil {
+			return blind
+		}
+	}
+	log.WarnContext(ctx, "api_sign_in_blind_failed", "error", err)
+	return ""
 }
 
 // looksLikeAddress reports whether a typed credential is an address.
@@ -978,7 +998,7 @@ func (s *Service) openSignIn(w http.ResponseWriter, r *http.Request,
 		// as somebody else did exactly that to them. Best effort, as a
 		// sign-out is: the sign-in asked for is not refused over a close
 		// of somebody's other session.
-		s.endEveryHeld(r)
+		s.endEveryHeld(r, s.replacing)
 	}
 	restricted := s.enrolmentOnly(how)
 	// THE PERSON SIGNING IN IS THE AUTHOR, through the session it opens;

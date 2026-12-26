@@ -157,9 +157,9 @@
 // `node:` leases, and keeps only the classes ProtocolGateCounts counts rather
 // than trusting which bucket a record was written to. A BARRIER makes it exact:
 // [Store.streamPoint] reads the bucket's last sequence and clock from the
-// stream LEADER, refusing an answer that names no leader, and the gate waits
-// until the view has consumed through that sequence, skipping no record
-// above where it stood when the read began ([gateView.settle]). The view then
+// stream LEADER, never from a member's own copy, and the gate waits until
+// the view has consumed through that sequence, skipping no record above
+// where it stood when the read began ([gateView.settle]). The view then
 // holds the newest record of every key written before the read, whichever
 // member the watch reads. It stops [gateViewIdle] after the last gate. A claim
 // refused [coord.RefusedHeld] and a duty claim run no gate.
@@ -202,8 +202,8 @@
 // did not deliver LIVE is read by itself from the leader ([certify],
 // [leaderReader]). While a group has no leader, every member answers from its
 // own copy, which can name less than the quorum holds, so an answer naming no
-// leader is refused ([errIndexLeaderless]): a listing during an election is
-// the third answer, never a short one.
+// leader is asked again: an election that outlasts the read's bound is the
+// third answer, never a short listing.
 //
 // # A tombstone the pass delivered is not an answer
 //
@@ -1833,7 +1833,7 @@ func streamClock(ctx context.Context, js jetstream.JetStream, stream string) (ti
 	if err != nil {
 		return time.Time{}, unavailable("read the store clock", err)
 	}
-	if info == nil || info.TimeStamp.IsZero() {
+	if info.TimeStamp.IsZero() {
 		return time.Time{}, fmt.Errorf("%w: the broker did not report a stream timestamp",
 			coord.ErrUnavailable)
 	}

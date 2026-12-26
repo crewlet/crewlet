@@ -834,6 +834,11 @@ func TestAJobCarriedOnInItsKeptBoxStartsOnACurrentTokenFile(t *testing.T) {
 		Brief:    "the round's brief, with the question and the answer",
 		Spec:     sandbox.Spec{Placement: sandbox.Direct, Harness: "claude-code"},
 		Continue: &sandbox.Continuation{SessionID: "sess-ask", Brief: "the answer: push it"},
+		// THE FILE IS THIS LAUNCH'S TOO, as [Engine.launchGiven] names it: one the
+		// launch had no credential for would be emptied in the kept box.
+		Given: func(context.Context) (sandbox.Given, error) {
+			return sandbox.Given{IssuedFiles: map[string]bool{path: true}}, nil
+		},
 	})
 	if err != nil {
 		t.Fatalf("Launch: %v", err)

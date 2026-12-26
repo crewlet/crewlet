@@ -21,7 +21,7 @@ import (
 // A HELD CONNECTION IS AUTHENTICATED AS IT OPENS AND ENDED BY WHAT ENDS ITS
 // CREDENTIAL, at no other time: a socket, or a request held open past its
 // answer ([Service.Hold]), stays open for hours, so only the events below
-// decide it again, never a periodic re-check.
+// decide it again, never a periodic re-check, but for one case named below.
 //
 // A MOVE THAT NAMES ITS CREDENTIAL ([Service.CredentialsMoved]) is a committed
 // identity batch that ended its session (by lineage), moved its person's row
@@ -29,7 +29,7 @@ import (
 // token revoked) or the directory row a Tier A token is bound through (by
 // login, `token:<id>`). Only the named connections are decided again, each on
 // its own goroutine, by [auth.Guard.ResolveOpen]. Every node serving the API
-// applies the identity log, so each decides its own; nothing crosses nodes.
+// applies the identity log, so each decides its own; no move crosses nodes.
 
 // A MOVE THAT NAMES NOBODY (the fleet session generation, an unreadable
 // retained identity record, an adopted estate, or this node ceasing to vouch
@@ -38,6 +38,11 @@ import (
 // 503 says not yet). A read per connection would queue one identity read per
 // open tab on the store's one reserved identity connection, ahead of every
 // request's authentication.
+
+// WHILE THIS NODE'S IDENTITY COPY IS OUT OF SERVICE its applier may never hear
+// what ends a credential, which a peer's rows vouched for, so a RECHECK decides
+// every connection again on a clock (internal/engine's openchecks.go), each
+// credential read once for all of its connections.
 
 // A PUBLISHED COMPANY ([Service.CompanyPublished]) is decided IN MEMORY by
 // the guard's seat rule ([auth.Guard.SeatRefusal]): a seat it no longer holds
@@ -182,6 +187,9 @@ type Moved struct {
 	// Everyone is a move no list can name, which ends every held
 	// connection undecided without reading anything.
 	Everyone bool
+
+	// Recheck decides every held connection again, as if it were named.
+	Recheck bool
 }
 
 // opened is what a held connection's credential is, as the identity estate
@@ -390,8 +398,8 @@ func (ls *listeners) each(fn func(*listener)) {
 }
 
 // CredentialsMoved acts on every held connection an identity move reaches: a
-// move naming nobody ends them all undecided, and any other decides again
-// exactly the connections it names.
+// move naming nobody ends them all undecided, a recheck decides them all again,
+// and any other decides again exactly the connections it names.
 //
 // NEVER BLOCKS: its caller is the identity applier's post-commit hook, on the
 // apply loop's own goroutine with the next batch waiting behind it. Each
@@ -401,7 +409,7 @@ func (s *Service) CredentialsMoved(m Moved) {
 		switch {
 		case m.Everyone:
 			signal(l.drop)
-		case l.opened.namedBy(m):
+		case m.Recheck || l.opened.namedBy(m):
 			signal(l.wake)
 		}
 	})

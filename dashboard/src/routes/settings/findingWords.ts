@@ -20,6 +20,7 @@ import { FINDING_KINDS } from "~/contract/identity.ts";
 const FINDING_WORDS: Record<(typeof FINDING_KINDS)[number], { label: string; tone: Tone }> = {
   no_admin_holder: { label: "No admin", tone: "danger" },
   person_without_credential: { label: "Can’t sign in", tone: "warning" },
+  sign_in_key_missing: { label: "Sign-in can’t be checked", tone: "warning" },
   binding_dangling: { label: "Seat removed", tone: "warning" },
   admin_clamped_by_node: { label: "Admin off on this node", tone: "neutral" },
 };

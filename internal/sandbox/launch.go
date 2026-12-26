@@ -225,8 +225,9 @@ type LaunchRequest struct {
 	// environment, setup and tool servers, with every credential in them.
 	// ASKED ONCE, AFTER THE WAIT FOR THE BOX'S MEMORY, and before any box is
 	// taken or made: read as the request was built, a token could be over
-	// before the job began. A kubernetes box's pod may wait for a node after
-	// that. Never asked by a launch that ends waiting; nil gives nothing.
+	// before the job began. What it issues is read again past the box's own
+	// start and its setup ([Given.Renew]). Never asked by a launch that ends
+	// waiting; nil gives nothing.
 	//
 	// An error ends the launch before its box, whatever the read answered: the
 	// box could not be given what it needs (the caller's to say, in its words).
@@ -505,6 +506,9 @@ type LaunchRequest struct {
 	// handed is what the launch has handed its box so far ([launchHanded]).
 	handed *launchHanded
 
+	// renewal reads anew what of given is issued; nil for none.
+	renewal *givenRenewal
+
 	// given is what Given read, the job's servers and credential joined to it:
 	// set by [Coordinator.Launch] alone.
 	given Given
@@ -534,6 +538,30 @@ type Given struct {
 	// is in either is no secret, and scrubbed by value it was lost from every
 	// kept transcript that named it. Nil hands none.
 	Secrets []string
+
+	// Issued is every credential of Env an integration issues for a while, by value:
+	// a variable holding one is handed to each setup command and the job, and never
+	// kept by the box ([Spec.Issued]).
+	Issued []string
+
+	// Minted is each value an integration itself issued, drawn at random: never one the
+	// company holds under the same variable, which a person may have chosen and a digest
+	// would give away. A file holding any other is on no record ([HandedFiles]).
+	Minted []string
+
+	// Renew reads Env, Setup, MCPServers, Secrets and IssuedFiles anew, asking only for what is
+	// issued: everything else is as first read, and Setup has the same steps. Asked
+	// once the box runs, for its setup, and right before the job starts, one after
+	// the other. IT ANSWERS WHATEVER HAPPENS: a credential nobody answered for keeps
+	// the value read before, and one the seat no longer has is left out as the first
+	// read leaves it out. Nil where nothing is issued.
+	Renew func(context.Context) Given
+
+	// IssuedFiles is each file of the box's home kept for a credential issued at use,
+	// and whether the box may keep what it holds: FALSE ONLY ON A CLEAR NO, its
+	// vendor's or the company's, and true where nobody answered. A file an earlier job
+	// was handed one in that is not among them has none either.
+	IssuedFiles map[string]bool
 
 	// SignInID is the sign-in identity of what Env and the box's login sign the
 	// run's harness in with, written onto the job's record by the attach naming
@@ -1310,10 +1338,8 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		opening.fail(ctx, err)
 		return LaunchResult{}, err
 	}
-	if fresh != nil {
-		fresh.MCPServers = withServers(req.given.MCPServers, freshServers)
-	}
-	req.given.MCPServers = withServers(req.given.MCPServers, servers)
+	boxServers := req.given.MCPServers
+	req.given.MCPServers = withServers(boxServers, servers)
 	req.given.Secrets = slices.Concat(req.given.Secrets, tokens)
 	req.Spec.Env = req.given.Env
 	if req.given.NoLogin {
@@ -1332,7 +1358,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		opening.fail(ctx, err)
 		return LaunchResult{}, fmt.Errorf("sandbox: the run's environment: %w", err)
 	}
-	req.Spec.Env = env
+	req.Spec.Env, req.Spec.Issued = env, issuedNames(env, req.given.Issued)
 	gitAccess := added.GitAccess
 	if gitAccess != "" {
 		// THE CREDENTIAL'S FILE, named to the job by its path in the box once the
@@ -1348,8 +1374,12 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	}
 	// WHAT NO CACHED HOME MAY HOLD ([Spec.Secrets]): the launch's own set,
 	// the scrub's, whole and by its JSON strings.
-	req.handed = &launchHanded{c: c, set: handedSecrets(req, req.Spec.Env)}
+	req.handed = &launchHanded{c: c, set: handedSecrets(req.given, req.Spec.CredentialFiles, req.Spec.Env)}
 	req.Spec.Secrets, req.Spec.Handing = req.handed.set.Values, req.handed.login
+	if req.renewal = renewalOf(req, added); req.renewal != nil {
+		req.Spec.Renewing = req.renewal.forSetup
+		req.Spec.Handed = func() []string { return req.handed.set.Values }
+	}
 	// STILL NOT OVER, asked right before a box is taken or made: the read above
 	// may have waited on a vendor. NEXT ONLY AS THE BOX IS PREPARED
 	// ([launchOpening.whilePreparing]): a refusal past a take may cost the box it
@@ -1409,11 +1439,15 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		opening.fail(ctx, err)
 		return LaunchResult{}, err
 	}
+	if req.renewal != nil {
+		req.Spec.Env = req.renewal.env // AS ITS SETUP WAS GIVEN IT
+	}
 	settled, err := c.settleAddresses(ctx, req, box, !reused)
 	if err != nil {
 		// NO JOB CONTINUES IN THIS BOX, a kept one too: left for the next launch,
-		// it would fail that one the same way.
-		opening.unfit, opening.fault = true, true
+		// it would fail that one the same way. NOT WHERE NOBODY ANSWERED, which says
+		// nothing of the box: it holds the turn's work, and the next launch looks again.
+		opening.unfit, opening.fault = dropped.changed() || !unasked(ctx, err), true
 		opening.fail(ctx, err)
 		return LaunchResult{}, err
 	}
@@ -1454,8 +1488,8 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	// names the job's command writes: the refresh runs before that set exists.
 	var renewed HandedSecrets
 	if reused && c.refresh != nil {
-		c.refresh(ctx, m, opened, box, func(ctx context.Context, value string, expires time.Time) error {
-			renewed.record(value, expires)
+		c.refresh(ctx, m, opened, box, func(ctx context.Context, value string, expires time.Time, files ...string) error {
+			renewed.record(value, expires, files...)
 			return req.handed.add(ctx, renewed)
 		})
 	}
@@ -1482,10 +1516,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		browserOut = &outcome
 		if outcome.Server != nil {
 			served := map[string]MCPServer{browser.ServerName: *outcome.Server}
-			req.given.MCPServers = withServers(req.given.MCPServers, served)
-			if fresh != nil {
-				fresh.MCPServers = withServers(fresh.MCPServers, served)
-			}
+			servers, freshServers = withServers(servers, served), withServers(freshServers, served)
 		}
 		// A BROWSER THAT RELAYS ITS SCREEN is told to what serves the box now,
 		// before the job starts, so the relay finds it serving, and only then
@@ -1531,6 +1562,36 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	// SESSIONS, whichever session the run continues or starts (searched.go),
 	// listed after the decision is told, which never waits on the log's read.
 	searched := c.searchedSessions(ctx, req, runner, memory, continued.session)
+	// ITS CREDENTIALS READ ONCE MORE, last of all that takes time: the setup alone
+	// may outlast one ([Given.Renew]). The servers are the box's own as read now,
+	// with what the job and its browser joined over them.
+	if r := req.renewal; r != nil {
+		if err = r.forJob(ctx, box); err != nil {
+			opening.fault = errors.Is(err, errNotEmptied)
+			opening.fail(ctx, err)
+			return LaunchResult{}, err
+		}
+		req.Spec.Env, boxServers, req.given.IssuedFiles = r.env, r.given.MCPServers, r.given.IssuedFiles
+	}
+	if reused {
+		if err = c.emptyWithdrawn(ctx, box, req, opened.Prior); err != nil {
+			// AS AN ADDRESS NOT SETTLED, above.
+			opening.unfit, opening.fault = opening.unfit || !unasked(ctx, err), true
+			opening.fail(ctx, err)
+			return LaunchResult{}, err
+		}
+	}
+	// THE SIGN-IN'S ADDRESSES ONCE MORE, by the files the job starts with: a step's may
+	// have been written anew just now.
+	if err = c.holdToAddresses(ctx, req, box); err != nil {
+		opening.unfit, opening.fault = opening.unfit || !unasked(ctx, err), true
+		opening.fail(ctx, err)
+		return LaunchResult{}, err
+	}
+	req.given.MCPServers = withServers(boxServers, servers)
+	if fresh != nil {
+		fresh.MCPServers = withServers(boxServers, freshServers)
+	}
 	// THE ENVIRONMENT THE JOB IS STARTED WITH, the launch's own with the
 	// run's telemetry and the paths it is handed in this box, read once: it
 	// is what the job is handed, and what its session's capture scrubs out
@@ -1547,7 +1608,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	}
 	// WHAT CAME SINCE THE TAKE, the telemetry token among it, on the box's record
 	// before any of it is in the box.
-	if err = req.handed.add(ctx, handedSecrets(req, jobEnv)); err != nil {
+	if err = req.handed.add(ctx, handedSecrets(req.given, req.Spec.CredentialFiles, jobEnv)); err != nil {
 		opening.fail(ctx, err)
 		return LaunchResult{}, err
 	}
@@ -1570,10 +1631,10 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	// reaches the box.
 	// AND WITH WHAT THE JOB IS HANDED, sealed: an engine gone before the job starts leaves
 	// a box that can still be scrubbed.
-	sealed, short := c.sealHanded(ctx, req, jobEnv, opened.Prior, reused, renewed, dropped)
+	sealed, short, handedFiles := c.sealHanded(ctx, req, jobEnv, opened.Prior, reused, renewed, dropped)
 	ref := BoxRef{SandboxID: box.ID(), Placement: string(req.Spec.Placement), Node: c.node,
 		Harness: req.Spec.Harness, PauseTTLSec: req.Spec.PauseTTLSec, BoxRoom: admission.Holds(),
-		Handed: sealed, HandedShort: short}
+		Handed: sealed, HandedShort: short, HandedFiles: handedFiles}
 	ref.Since = took.since
 	if err = opening.preparing(ctx); err != nil {
 		opening.fail(ctx, err)
@@ -1701,7 +1762,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		// in it: the box holds them still, and the session it resumes their
 		// lines ([PriorBox.Handed]); and the tokens the refresh above wrote
 		// into it.
-		Handed: sealed, HandedShort: short,
+		Handed: sealed, HandedShort: short, HandedFiles: handedFiles,
 		// AND WHICH BRIEF IT WAS HANDED, for the record its collection
 		// publishes beside whether its run did continue the session, with the
 		// launch's verdict on the session it did not.
@@ -1973,6 +2034,9 @@ type LaunchEnv struct {
 	// Env is variables of the run environment, winning over every other
 	// source for the names it sets.
 	Env map[string]string
+	// Over is Env over another run environment, for one whose credentials were read
+	// anew: Env may carry the operator's own words along. Nil is Env over any.
+	Over func(run map[string]string) (map[string]string, error)
 	// GitAccess is the run's Gitlet credential, written into the box at
 	// [GitAccessFile] once it is made or reattached and named to the job by
 	// [GitAccessFileVar], never put in any environment, and kept for the
@@ -2002,11 +2066,12 @@ func launchEnv(req LaunchRequest, launchID string, host EngineHost) (_ map[strin
 			return nil, LaunchEnv{}, err
 		}
 	}
-	out := make(map[string]string, len(req.Spec.Env)+len(added.Env))
-	maps.Copy(out, req.Spec.Env)
-	maps.Copy(out, added.Env)
+	out, err := LaunchEnv{Env: added.Env}.over(req.Spec.Env)
 	// BEFORE ANY BOX: a stored company may carry a name its next save is refused for.
-	if err = handable(out); err != nil {
+	if err == nil {
+		err = handable(out)
+	}
+	if err != nil {
 		return nil, LaunchEnv{}, err
 	}
 	return out, added, nil

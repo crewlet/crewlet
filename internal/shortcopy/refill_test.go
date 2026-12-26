@@ -488,7 +488,7 @@ func TestACopyOnItsWayIsSeenWholeWhereNobodyRefills(t *testing.T) {
 	} {
 		storeDir, msgs := blocksOf(t, "S", map[string]string{"1.blk": "one", "2.blk": "two"})
 		_, err := setAside(storeDir, known{Stream: "S", Group: "S-1", Member: idOf("b"), Missing: 69, Since: noon, Members: groupIs(nil)}, noon)
-		if err := errOf(err, os.RemoveAll(filepath.Dir(msgs)), os.RemoveAll(groupDir(storeDir, "S-1"))); err != nil {
+		if err := errOf(err, os.RemoveAll(filepath.Dir(msgs)), os.RemoveAll(GroupDir(storeDir, "S-1"))); err != nil {
 			t.Fatal(err)
 		}
 		synctest.Test(t, func(t *testing.T) {
@@ -648,7 +648,7 @@ func TestAShortCopyStaysReportedUntilTheNewOneIsWhole(t *testing.T) {
 			err = os.RemoveAll(filepath.Dir(msgs))
 		}
 		if err == nil && !c.onLog {
-			err = os.RemoveAll(groupDir(storeDir, "S-1"))
+			err = os.RemoveAll(GroupDir(storeDir, "S-1"))
 		}
 		if err != nil {
 			t.Fatal(err)
@@ -738,7 +738,7 @@ func TestAnothersShortCopyHoldsUpNoRefillHere(t *testing.T) {
 	t.Parallel()
 	storeDir, msgs := blocksOf(t, "S", map[string]string{"1.blk": "one", "2.blk": "two"})
 	_, err := setAside(storeDir, known{Stream: "S", Group: "S-1", Member: idOf("b"), Missing: 69, Since: noon.Add(-time.Hour)}, noon)
-	if err := errOf(err, os.RemoveAll(filepath.Dir(msgs)), os.RemoveAll(groupDir(storeDir, "S-1"))); err != nil {
+	if err := errOf(err, os.RemoveAll(filepath.Dir(msgs)), os.RemoveAll(GroupDir(storeDir, "S-1"))); err != nil {
 		t.Fatal(err)
 	}
 	m := menderOf(recordOf("a"), storeDir)
@@ -783,7 +783,7 @@ func TestTheNewCopyOnAnotherMemberIsJudgedAlone(t *testing.T) {
 	} {
 		storeDir, msgs := blocksOf(t, "S", map[string]string{"1.blk": "one", "2.blk": "two"})
 		_, err := setAside(storeDir, known{Stream: "S", Group: "S-1", Member: idOf("b"), Missing: 69, Since: noon.Add(-time.Hour), Members: groupIs(nil)}, noon)
-		if err := errOf(err, os.RemoveAll(filepath.Dir(msgs)), os.RemoveAll(groupDir(storeDir, "S-1"))); err != nil {
+		if err := errOf(err, os.RemoveAll(filepath.Dir(msgs)), os.RemoveAll(GroupDir(storeDir, "S-1"))); err != nil {
 			t.Fatal(err)
 		}
 		r, _ := threeCopies(streamCopy{}, whole, c.c, noon)
@@ -941,7 +941,7 @@ func TestTheLastLooksDecideWhetherACopyGoes(t *testing.T) {
 			r, own := threeCopies(with(held("a", 197, 70, 266), func(c *streamCopy) { c.leader = idOf("b") }), leader(held("b", 266, 1, 266)), held("c", 266, 1, 266), now)
 			storeDir, msgs := blocksOf(t, "S", map[string]string{"1.blk": "one"})
 			drop := func() {
-				if err := errors.Join(os.RemoveAll(filepath.Dir(msgs)), os.RemoveAll(groupDir(storeDir, "S-1"))); err != nil {
+				if err := errors.Join(os.RemoveAll(filepath.Dir(msgs)), os.RemoveAll(GroupDir(storeDir, "S-1"))); err != nil {
 					t.Error(err)
 				}
 			}

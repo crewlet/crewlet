@@ -11,7 +11,8 @@ import (
 )
 
 // delivery pairs a decoded event with the message it must be acked through,
-// its stream sequence (zero where its metadata will not parse), whether it is
+// its stream sequence (zero where its metadata will not parse), the wait it came back
+// from where this node handed it back on one ([attachment.gather]), whether it is
 // held for the next drain ([attachment.keepForNextDrain]), so its return spends
 // nothing, and whether it was taken with the gate already shut, over a pull a
 // hold found open ([attachment.setBack]).
@@ -19,6 +20,7 @@ type delivery struct {
 	msg        mail
 	ev         *events.Event
 	seq        uint64
+	wait       sharedWait
 	readmitted bool
 	gateShut   bool
 }
@@ -157,9 +159,11 @@ func (a *attachment) drain(ctx context.Context, opts *queue.BatchOptions) []deli
 	// latency: what piled up while the last handler ran comes back in it.
 	//
 	// A REDELIVERY FIRST IN HAND is given a moment ahead of it, for the messages
-	// that failed with it to come due too ([gatherReturns]).
+	// that failed with it to come due too ([gatherReturns]), unless this node knows
+	// which those are, and waits for them below.
 	returned := !batch[0].readmitted && nthDelivery(batch[0].msg) > 1 && len(batch) < maxBatch
-	if returned && linger < gatherReturns && sleep(ctx, gatherReturns) != nil {
+	known := batch[0].wait != sharedWait{}
+	if returned && !known && linger < gatherReturns && sleep(ctx, gatherReturns) != nil {
 		return batch
 	}
 	clock := a.q.windowClock()
@@ -201,6 +205,11 @@ func (a *attachment) drain(ctx context.Context, opts *queue.BatchOptions) []deli
 			}
 		}
 	}
+	if err := a.gather(ctx, func() []delivery { return batch }, maxBatch, collect); err != nil {
+		a.logTailFetchErr(ctx, err)
+		a.keepPastFailedRead(batch)
+		return nil
+	}
 	a.sendSpaced()
 	return append(batch, a.behindUnlessHead(batch, maxBatch-len(batch))...)
 }
@@ -212,7 +221,7 @@ func (a *attachment) logTailFetchErr(ctx context.Context, err error) {
 		return
 	}
 	a.log.Warn("fetch_failed", "error", err.Error(),
-		"detail", "the broker did not answer the drain's read of the topic within a third "+
+		"detail", "the broker did not answer a drain's last read of its mail within a third "+
 			"of the ack window; the drain ends, and what it held waits, unspent, for the "+
 			"next, which reads the lane first")
 }
@@ -252,7 +261,7 @@ func (a *attachment) toDelivery(msg mail) (delivery, bool) {
 	if md, err := msg.Metadata(); err == nil {
 		d.seq = md.Sequence.Stream
 	}
-	a.supersede(d)
+	d.wait = a.supersede(d)
 	return d, true
 }
 

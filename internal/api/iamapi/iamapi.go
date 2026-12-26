@@ -215,6 +215,10 @@ type Opener interface {
 	// as the INVITATION's own because there is no person yet
 	// ([iamdomain.Sealer.SealInvitation]).
 	OpenInvitation(invitationID, sealed string) (string, error)
+
+	// Holds reports whether this node's keyring has the key a sealed value
+	// names ([iamdomain.Sealer.Holds]).
+	Holds(keyID string) bool
 }
 
 // Audit is where this surface's identity facts go: a credential minted or

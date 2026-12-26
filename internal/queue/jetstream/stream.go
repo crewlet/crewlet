@@ -40,9 +40,9 @@
 //
 // A call waiting on an unreachable broker often ends only on a deadline. Every
 // verb that calls the broker therefore marks its failure with the contract's
-// word before returning ([Queue.brokerFailed]): queue.ErrUnavailable for
-// silence, which layers above answer with "try again"; [ErrConnectionLost],
-// which is queue.ErrNotLive, for a connection closed for good. Unmarked, each
+// word before returning ([Queue.brokerFailed]): queue.ErrUnavailable for silence
+// or an election, which layers above answer "try again"; [ErrConnectionLost],
+// queue.ErrNotLive, for a connection closed for good. Unmarked, each
 // reads above the queue as this node's own fault. The domain-log seam (DomainLog,
 // DomainConsumer) is deliberately not marked: internal/statelog classifies its
 // own appends and reads, and a second classification beneath it would be a
