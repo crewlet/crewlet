@@ -15,7 +15,9 @@ jobs:
       matrix:
         what:
           - 'cases'
-          - 'seeds 10000000-10000250'
+          - 'suite ./internal/statelog/ ./cmd/crewlet/ ./internal/queue/jetstream/ ./internal/worklet/'
+          - 'one TestALoneNodeGoesOnOver'
+          - 'hist 10000021 10000190 10000155 10000015 10000066'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -24,7 +26,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 895a82748fbd2ad6a285563640c4aab81cdbb2c1
+          ref: 00bf60b6f8261db50715ffd95afc2eabddb5f36e
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
