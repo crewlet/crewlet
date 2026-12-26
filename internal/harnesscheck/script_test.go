@@ -3,6 +3,7 @@ package harnesscheck
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 
@@ -43,6 +44,8 @@ const (
 	capBrief     = "check-brief-cap: go on until you are stopped"
 	limitBrief   = "check-brief-limit: answer at once"
 	lostBrief    = "check-brief-lost: answer at once, once you are heard out"
+	handBrief    = "check-brief-hand: hand your work on"
+	belowBrief   = "check-brief-below: answer at once, once you are heard out"
 	hostBrief    = "check-brief-host: answer at once"
 	hostAnswer   = "check-answer-host"
 
@@ -100,8 +103,10 @@ type script struct {
 	// ([script.sizeNext]).
 	size  int64
 	brief bool
-	// broke says the reply to [lostBrief] was broken off once.
-	broke bool
+	// broke says the reply to [lostBrief] was broken off once, brokeBelow the one to
+	// [belowBrief], a sub-agent's, which the tool delegates names is called for.
+	broke, brokeBelow bool
+	delegates         string
 }
 
 // mostTries is how often the model asks again for a call whose result never
@@ -132,6 +137,18 @@ func (s *script) reply(r wiretest.Request) wiretest.Reply {
 		reply := answered(firstAnswer)
 		reply.Broken, s.broke = !s.broke, true
 		return reply
+	case r.Prompted(belowBrief):
+		reply := answered(secondAnswer)
+		reply.Broken, s.brokeBelow = !s.brokeBelow, true
+		return reply
+	case r.Prompted(handBrief):
+		at := slices.IndexFunc(r.Tools, func(t wiretest.Tool) bool { return t.Name == s.delegates })
+		if at < 0 || len(r.Results) > 0 {
+			return answered(firstAnswer)
+		}
+		// Waited for, or the run may end before its sub-agent asks again.
+		return called(r.Tools[at].Call(map[string]any{"description": "the check's work", "prompt": belowBrief,
+			"subagent_type": "general-purpose", "run_in_background": false}))
 	case r.Prompted(hostBrief):
 		return answered(hostAnswer)
 	case r.Prompted(goOnBrief), r.Prompted(freshBrief):

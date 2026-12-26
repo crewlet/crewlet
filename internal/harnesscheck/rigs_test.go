@@ -63,6 +63,10 @@ type rig struct {
 	// handsUnseen is a harness whose stream shows nothing of what it is handed at
 	// work, so a run's transcript has none of a message a colleague sent it there.
 	handsUnseen bool
+	// delegates is the tool that hands a sub-agent its work, for a harness whose stream
+	// says nothing of a request a sub-agent lost: what does is read in the box, and is
+	// held to one a sub-agent loses.
+	delegates string
 	// outsideImports is the state, by path below the home, in which a harness keeps that a
 	// person approved imports from outside {WORK}, the run's directory: what a run reads to
 	// know whether one loads. None for a harness whose run reads no such thing.
@@ -123,6 +127,7 @@ var rigs = map[string]rig{
 		// one read nearer does not. The engine leaves 20,000 tokens for it
 		// (claudeBoxBytes) before it takes a session for whole.
 		edge:           &edge{slack: 200, counts: claudeCounts},
+		delegates:      "Agent",
 		outsideImports: map[string]string{".claude.json": `{"projects":{"{WORK}":{"hasClaudeMdExternalIncludesApproved":true}}}`},
 	},
 	executor.CodexName: {
