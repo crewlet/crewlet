@@ -85,6 +85,7 @@ func (e *Engine) startIntegrations(ctx context.Context) {
 
 	worker, err := integration.New(integration.Options{
 		Registrations: regs,
+		Connections:   e.connectionPasses,
 		Store:         store,
 		// Endpoint, Registration, SettledInterval and Configured read the
 		// applied revision per pass, never a value captured now: an apply can
@@ -156,17 +157,19 @@ func (e *Engine) startIntegrations(ctx context.Context) {
 	worker.Start(context.WithoutCancel(ctx))
 }
 
-// Converges reports whether a reconcile pass converges this surface in this
-// build: a property of the build, read from [Engine.setupPasses] rather than
-// the runner, which is nil on a node with no coordination store. It tells a
-// surface awaiting its first report from one that will never get one.
+// Converges reports whether a reconcile pass converges this surface: this
+// build's own, read from [Engine.setupPasses] rather than the runner, which is
+// nil on a node with no coordination store, or one of the company's connections
+// to an installed module. It tells a surface awaiting its first report from one
+// that will never get one.
 func (e *Engine) Converges(kind integration.Kind) bool {
 	for _, pass := range e.setupPasses() {
 		if pass.Kind() == kind {
 			return true
 		}
 	}
-	return false
+	_, connected := e.connectionPass(kind)
+	return connected
 }
 
 // Integrations exposes the reconcile loop, exported as [Engine.Maintenance]

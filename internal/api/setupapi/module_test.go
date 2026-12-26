@@ -1,0 +1,266 @@
+package setupapi_test
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/api/setupapi"
+	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
+	"github.com/crewlet/crewlet/internal/setup"
+)
+
+// installed is the fixture's company with the made-up support desk installed,
+// and with whatever else rest says at its top.
+func installed(t *testing.T, rest string) *surface {
+	t.Helper()
+	s := newSurface(t)
+	s.seedDocument(t, strings.Replace(companyDoc, `"name": "Acme",`, `"name": "Acme", `+rest+`
+	"modules": {"desk": {"source": "ghcr.io/acme/crewlet-desk", "version": "1.0.0", "digest": "`+moduletest.Digest+`"}},`, 1))
+	return s
+}
+
+// block is what the company's document holds for a connection.
+func (s *surface) block(t *testing.T, name string) map[string]any {
+	t.Helper()
+	res := s.do(t, http.MethodGet, "/config", "", nil)
+	if res.Code != http.StatusOK {
+		t.Fatalf("GET /config = %d: %s", res.Code, res.Body)
+	}
+	integrations, _ := decode(t, res)["integrations"].(map[string]any)
+	held, _ := integrations[name].(map[string]any)
+	return held
+}
+
+// state is the setup state of one integration.
+func (s *surface) state(t *testing.T, kind string) map[string]any {
+	t.Helper()
+	res := s.do(t, http.MethodGet, "/setup/integrations/"+kind, "", nil)
+	if res.Code != http.StatusOK {
+		t.Fatalf("GET %s = %d: %s", kind, res.Code, res.Body)
+	}
+	return decode(t, res)
+}
+
+// AN INSTALLED MODULE IS SET UP LIKE EVERY INTEGRATION THE ENGINE HAS: it is
+// listed with its form before anybody connected it, a save puts the answers in
+// the document and the key in the secret store, and says which module it is of.
+func TestAnInstalledModuleIsConnectedLikeAnyIntegration(t *testing.T) {
+	t.Parallel()
+	s := installed(t, "")
+
+	res := s.do(t, http.MethodGet, "/setup/integrations", "", nil)
+	var listed []string
+	tools, _ := decode(t, res)["tools"].([]any)
+	for _, tool := range tools {
+		listed = append(listed, fmt.Sprint(tool.(map[string]any)["key"]))
+	}
+	if len(listed) != len(integration.Kinds)+1 || listed[len(listed)-1] != "desk" {
+		t.Errorf("the list ends in %q", listed)
+	}
+
+	before := s.state(t, "desk")
+	of, _ := before["module"].(map[string]any)
+	if before["configured"] != false || of["name"] != "desk" || of["version"] != "1.0.0" ||
+		of["title"] != "Acme Desk" || of["category"] != "support" {
+		t.Errorf("before anybody connected it, it is %v of %v", before["configured"], of)
+	}
+	if before["inbound_path"] != "/webhooks/desk" {
+		t.Errorf("its events arrive at %v", before["inbound_path"])
+	}
+
+	s.connect(t, "desk", `{"values": {"connection.module": "desk", "url": "https://desk.example.com", "key": "sk-1", "tags": "a\nb"}}`)
+	held, _ := json.Marshal(s.block(t, "desk"))
+	const want = `{"module":"desk","settings":{"key":"${MODULE_DESK__KEY}","tags":["a","b"],"url":"https://desk.example.com"}}`
+	if string(held) != want {
+		t.Errorf("the document holds\n%s\nwant\n%s", held, want)
+	}
+	if got, _ := s.vault.get("MODULE_DESK__KEY"); got != "sk-1" {
+		t.Errorf("the key is sealed as %q", got)
+	}
+	after := s.state(t, "desk")
+	if after["configured"] != true || after["satisfied"] != true {
+		t.Errorf("once connected, it is configured=%v satisfied=%v", after["configured"], after["satisfied"])
+	}
+	// The address a person pastes at the vendor is theirs to move, so the row
+	// keeps the one it was set up with, and says whose the row is.
+	if row := s.status.states["desk"]; row.Endpoint != fixtureWebhookBase || row.Module != "desk" {
+		t.Errorf("the row says %+v", row)
+	}
+}
+
+// A MODULE IS CONNECTED BEFORE EVERY VALUE IS THERE: a vendor may show its key
+// only once it has the address, which is this connection's.
+func TestAModuleIsConnectedWithNothingAnswered(t *testing.T) {
+	t.Parallel()
+	s := installed(t, "")
+	s.connect(t, "desk", `{"values": {"connection.module": "desk"}}`)
+	if held := s.block(t, "desk"); held["module"] != "desk" {
+		t.Errorf("the document holds %v", held)
+	}
+	if state := s.state(t, "desk"); state["configured"] != true || state["satisfied"] != false {
+		t.Errorf("it is configured=%v satisfied=%v", state["configured"], state["satisfied"])
+	}
+}
+
+// A WRONG ANSWER IS REFUSED AT ITS FIELD, in the module's words, and neither
+// the document nor the secret store has any of it.
+func TestAWrongAnswerToAModuleIsRefusedAtItsField(t *testing.T) {
+	t.Parallel()
+	s := installed(t, "")
+	res := s.do(t, http.MethodPost, "/setup/integrations/desk/inputs",
+		`{"values": {"connection.module": "desk", "country": "Germany", "key": "sk-1"}}`, nil)
+	body := decode(t, res)
+	if res.Code != http.StatusBadRequest || body["path"] != "integrations.desk.settings.country" ||
+		!strings.Contains(fmt.Sprint(body["detail"]), "two small letters") {
+		t.Errorf("it answered %d: %s", res.Code, res.Body)
+	}
+	if _, sealed := s.vault.get("MODULE_DESK__KEY"); sealed || s.block(t, "desk") != nil {
+		t.Error("a refused save left something behind")
+	}
+}
+
+// WHAT THE ENGINE KEEPS IS SHOWN WITH THE STEPS that need it, a secret by its
+// name: it is read through the one route that shows a secret, and never here.
+func TestAModulesKeptSecretIsNamedAndNotShown(t *testing.T) {
+	t.Parallel()
+	s := installed(t, `"integrations": {"desk": {}},`)
+	s.vault.values = map[string]string{"MODULE_DESK__SIGNING_SECRET": "signs-everything", "MODULE_DESK__TEAM": "Acme"}
+	of, _ := s.state(t, "desk")["module"].(map[string]any)
+	said, _ := json.Marshal(of)
+	for _, want := range []string{
+		`{"label":"Signing secret","made":true,"present":true,"secret_name":"MODULE_DESK__SIGNING_SECRET"}`,
+		`{"label":"Team","present":true,"secret_name":"MODULE_DESK__TEAM","value":"Acme"}`,
+		`"announce":[{"done":false,"id":"webhook-1"`,
+	} {
+		if !strings.Contains(string(said), want) {
+			t.Errorf("the module's part has no %s:\n%s", want, said)
+		}
+	}
+	if strings.Contains(string(said), "signs-everything") {
+		t.Errorf("the answer holds the secret:\n%s", said)
+	}
+}
+
+// A MODULE'S TEST ASKS ITS VENDOR with what is typed, and stores nothing.
+func TestAModulesTestAsksItsVendor(t *testing.T) {
+	t.Parallel()
+	var got string
+	vendor := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.URL.Path + " " + r.Header.Get("X-Api-Key")
+		fmt.Fprint(w, `{"team": {"name": "Acme"}}`)
+	}))
+	defer vendor.Close()
+	s := installed(t, "")
+	res := s.do(t, http.MethodPost, "/setup/integrations/desk/verify",
+		`{"field": "key", "value": "sk-typed", "values": {"url": "`+vendor.URL+`"}}`, nil)
+	if body := decode(t, res); res.Code != http.StatusOK || body["outcome"] != string(setup.VerifyWorks) {
+		t.Errorf("it answered %d: %s", res.Code, res.Body)
+	}
+	if got != "/api/team sk-typed" {
+		t.Errorf("the vendor was asked %q", got)
+	}
+	if len(s.vault.values) != 0 || s.block(t, "desk") != nil {
+		t.Error("a test stored what it was given")
+	}
+}
+
+// A MODULE THIS NODE HAS NOT READ IS NOT AN UNKNOWN NAME: the request works
+// again shortly, and nobody is told to look for a misspelling.
+func TestAModuleThisNodeHasNotReadIsTriedAgain(t *testing.T) {
+	t.Parallel()
+	s := newSurface(t)
+	other := strings.ReplaceAll(moduletest.Digest, "1", "2")
+	s.seedDocument(t, strings.Replace(companyDoc, `"name": "Acme",`, `"name": "Acme",
+	"modules": {"unread": {"source": "ghcr.io/acme/unread", "version": "1.0.0", "digest": "`+other+`"}},`, 1))
+	for _, path := range []string{"", "/requirements/key/check"} {
+		res := s.do(t, http.MethodGet, "/setup/integrations/unread"+path, "", nil)
+		if res.Code != http.StatusServiceUnavailable || res.Header().Get("Retry-After") == "" {
+			t.Errorf("GET unread%s = %d (Retry-After %q): %s", path, res.Code, res.Header().Get("Retry-After"), res.Body)
+		}
+	}
+	if res := s.do(t, http.MethodGet, "/setup/integrations", "", nil); res.Code != http.StatusOK {
+		t.Errorf("the list answered %d: %s", res.Code, res.Body)
+	}
+	res := s.do(t, http.MethodGet, "/setup/integrations/unred", "", nil)
+	if hint := fmt.Sprint(decode(t, res)["hint"]); res.Code != http.StatusNotFound || !strings.Contains(hint, "unread") {
+		t.Errorf("a name nobody has answered %d: %s", res.Code, res.Body)
+	}
+}
+
+// A FORCED DISCONNECT NAMES WHAT IT LEAVES: the company's own key, and what the
+// engine made, which only a teardown deletes. An ordinary one leaves the second
+// to the loop, and the row says it is a connection's.
+func TestDisconnectingAModuleNamesWhatStays(t *testing.T) {
+	t.Parallel()
+	connected := func(t *testing.T) *surface {
+		s := installed(t, "")
+		s.connect(t, "desk", `{"values": {"connection.module": "desk", "url": "https://desk.example.com", "key": "sk-1"}}`)
+		s.vault.values["MODULE_DESK__SIGNING_SECRET"] = "signs"
+		return s
+	}
+	orphans := func(res *httptest.ResponseRecorder) []string {
+		var out []string
+		for _, name := range decode(t, res)["orphaned_secrets"].([]any) {
+			out = append(out, name.(string))
+		}
+		return out
+	}
+
+	s := connected(t)
+	res := s.do(t, http.MethodDelete, "/setup/integrations/desk", "", nil)
+	if got := orphans(res); res.Code != http.StatusAccepted || !slices.Equal(got, []string{"MODULE_DESK__KEY"}) {
+		t.Errorf("a disconnect answered %d and names %q", res.Code, got)
+	}
+	if row := s.status.states["desk"]; !row.TearingDown() || row.Module != "desk" {
+		t.Errorf("the row says %+v", row)
+	}
+	if s.block(t, "desk") == nil {
+		t.Error("the block left before the teardown ran")
+	}
+
+	s = connected(t)
+	res = s.do(t, http.MethodDelete, "/setup/integrations/desk", `{"force": true}`, nil)
+	if got := orphans(res); res.Code != http.StatusOK || !slices.Equal(got, []string{"MODULE_DESK__KEY", "MODULE_DESK__SIGNING_SECRET"}) {
+		t.Errorf("a forced disconnect answered %d and names %q", res.Code, got)
+	}
+	if s.block(t, "desk") != nil {
+		t.Error("the block is still there")
+	}
+}
+
+// connectionPass is a connection's pass, which says what module it is to.
+type connectionPass struct{ *recordingPass }
+
+func (connectionPass) Module() string { return "desk" }
+
+// CHECK NOW LOOKS AT A CONNECTION AS THE LOOP DOES, and leaves the row the loop
+// would: one that says it is a connection's, or the loop would take it for a
+// newer build's surface and never let go of it.
+func TestCheckNowLeavesAConnectionsRow(t *testing.T) {
+	t.Parallel()
+	s := installed(t, `"integrations": {"desk": {}},`)
+	pass := connectionPass{&recordingPass{kind: "desk"}}
+	s.mux = http.NewServeMux()
+	s.setup = newService(t, setupapi.Options{
+		Config: s.config, Secrets: s.vault, Access: s.access, Resolve: s.vault.get, Status: s.status,
+		Passes: setup.NewRunner(nil, nil, func() time.Time { return pinned }).
+			WithConnections(func(kind integration.Kind) (setup.Pass, bool) { return pass, kind == "desk" }),
+		Now:         func() time.Time { return pinned },
+		WebhookBase: s.webhookBase, WebhookBaseKey: s.webhookBaseKey,
+	})
+	mount(t, s.mux, s.setup, s.config)
+	res := s.do(t, http.MethodPost, "/setup/integrations/desk/check", "", nil)
+	if res.Code/100 != 2 || len(pass.calls) != 1 || pass.calls[0].Sink != nil {
+		t.Fatalf("it answered %d after %+v: %s", res.Code, pass.calls, res.Body)
+	}
+	if row := s.status.states["desk"]; row.Module != "desk" || row.Report.Phase != integration.PhaseReady {
+		t.Errorf("the row says %+v", row)
+	}
+}

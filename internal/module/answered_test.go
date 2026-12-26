@@ -83,7 +83,7 @@ func TestAnAnswerIsHeldToItsQuestion(t *testing.T) {
 func TestAnAnswerNobodyAskedForIsRefused(t *testing.T) {
 	p := form(t)
 	faults := p.Judge(Answered{Values: map[string]any{"workspce": "acme", "api_key": "k"}})
-	if len(faults) != 1 || faults[0].Setting != "workspce" || !strings.Contains(faults[0].Says, `"workspace", "api_key", "plan", "region" and "triage"`) {
+	if len(faults) != 1 || faults[0].Setting != "workspce" || !strings.Contains(faults[0].Says, `"workspace", "api_key", "plan", "region", "audit_key" and "triage"`) {
 		t.Errorf("a misspelt setting says %+v", faults)
 	}
 	faults = p.Judge(Answered{Values: map[string]any{"workspce": "acme", "api_key": "k"}, NoSecrets: true})
@@ -107,10 +107,10 @@ func TestWhatIsLeftToAnswer(t *testing.T) {
 		{nil, []string{"workspace", "api_key"}},
 		{map[string]any{"workspace": "", "api_key": "k"}, []string{"workspace"}},
 		{map[string]any{"workspace": "acme", "api_key": "k"}, nil},
-		{map[string]any{"workspace": "acme", "api_key": "k", "plan": "enterprise"}, []string{"region"}},
-		{map[string]any{"workspace": "acme", "api_key": "k", "plan": "enterprise", "region": "eu"}, nil},
+		{map[string]any{"workspace": "acme", "api_key": "k", "plan": "enterprise"}, []string{"audit_key"}},
+		{map[string]any{"workspace": "acme", "api_key": "k", "plan": "enterprise", "audit_key": "a"}, nil},
 		// No longer offered: answered, and wrongly, which Judge says.
-		{map[string]any{"workspace": "acme", "api_key": "k", "plan": "enterprise", "region": "asia"}, nil},
+		{map[string]any{"workspace": "acme", "api_key": "k", "region": "asia"}, nil},
 		{map[string]any{"workspace": "acme", "api_key": "k", "plan": "free"}, nil},
 	} {
 		var left []string

@@ -42,9 +42,7 @@ func (s *Service) settings(w http.ResponseWriter, r *http.Request) {
 	}
 	state, ok := s.stateFor(r.Context(), fc.company, fc.roster, kind)
 	if !ok {
-		httpjson.FailWith(w, http.StatusNotFound, httpjson.CodeUnknownKind, map[string]string{
-			"hint": "one of " + words.Or(integration.Kinds),
-		})
+		refuseKind(w, fc.company, kind)
 		return
 	}
 	body, err := httpjson.ReadBody(w, r, MaxBody)
