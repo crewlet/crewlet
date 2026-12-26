@@ -1305,7 +1305,7 @@ Records written to a restored log since are another matter. Where this node's ro
 
 #### After this node's database was replaced
 
-If this node's replicated database was lost, or replaced by an older copy, its rows can be from before a reanchor of a log. While another data node still serves the log, there is nothing to do here: this node takes that one's rows. The rest is for when no other is left, each of them gone for good and evicted.
+If this node's replicated database was lost, or replaced by an older copy, its rows can be from before a reanchor of a log. While another data node still serves the log, there is nothing to do here: this node takes that one's rows. The rest is for when no other is left, each of them gone for good.
 
 Run the verb. It names the `replaced` case and, where nothing is lost, **goes on in the generation that is open already**, whoever opened it. That generation's record says which rows were re-anchored and how far they had read, so this node reads the log again from where the log and its own rows still agree, and drops exactly what every other node dropped. It writes nothing to the log.
 
@@ -1321,11 +1321,11 @@ Run the verb. It names the `replaced` case and, where nothing is lost, **goes on
 
 **It opens the next generation, unasked,** where nothing is lost but these rows hold more than the ones the open generation was opened over, records of a log that is gone for example. Nodes in one generation always hold the same rows. This node first reads every record of the open one, and the answer says why it opened another (`holds_more`). If the trim has removed one that these rows never read, it asks as above.
 
-**A trim can have taken the record that opened that generation.** Where this node wrote there and the log still holds one of those records, it stood in that generation, so it goes on over it the same way: `-force` opens the next one, with every record of it that is left. The answer names the generation as `opener_gone`, and what the trim took as `gone`. Nothing says any more which rows that generation was opened with, so what they held is lost too, and so is any eviction among the removed records: look at `crewlet retention status` afterwards. The verb asks for `-discard` as well where it can't tell whether that generation still counted. It then says which of these it is:
+**A trim can have taken the record that opened that generation.** Where this node wrote there and the log still holds one of those records, it stood in that generation, so it goes on over it the same way: `-force` opens the next one, with every record of it that is left. The answer names the generation as `opener_gone`, and what the trim took as `gone`. Nothing says any more which rows that generation was opened with, so what they held is lost too, and so is any eviction among the removed records: look at `crewlet retention status` afterwards. A node that you retired long ago can count again for that reason. `-force` goes past it like past one that died before you evicted it, keeps what the log holds, and names it in `given_up`. The verb asks for `-discard` as well where it can't tell whether that generation still counted. It then says which of these it is:
 
-- The trim's floor can't be read, or names a later generation in which this node left no record: that one may have made this one's records void. With `-discard` the node goes on over this one all the same and applies them.
+- The trim's floor can't be read, or names a later generation in which this node left no record, or is from before a restore of the log: a later generation may have made this one's records void. With `-discard` the node goes on over this one all the same and applies them.
 - The log holds records stamped with another generation, by a node that isn't evicted. The missing record said whether they count, and they are dropped.
-- The log holds no record of this node in it. A node that was evicted may have opened it, or this node stood there too, only read, and lost that with its database. `-discard` gives up what the others wrote there.
+- The log holds no record of this node in it. A node that was evicted may have opened it, or this node stood there too, only read, and lost that with its database. `-discard` gives up what the others wrote there. If one of them can still come back with its rows, start it instead, and readmit it where it's evicted: this node takes its snapshot, which keeps them.
 
 **The answer can name a second step.** Where only an evicted node went on into a later generation, this node stops again at that one's record, and the answer says so. Run the verb once more then: it names the [`abandoned`](#a-node-a-peer-re-anchored-past) case.
 

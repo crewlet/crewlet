@@ -30,7 +30,8 @@ func nodeXIsGone(_ context.Context, node string, _ uint32, _ uint64) (bool, erro
 // Mutations: leave this node's own out; count an evicted node's with the others; count past
 // this node's own opener; ask in the restored case as well; count one past a stopped reanchor
 // among what that drops too; take a generation whose opening record is there for one whose isn't;
-// ask that of one only evicted nodes wrote in.
+// ask that of one only evicted nodes wrote in; take an evicted node's for given up where a trim took the
+// record that opened its generation, which this node may have read too.
 func TestAReanchorCountsWhatItSkips(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -41,7 +42,7 @@ func TestAReanchorCountsWhatItSkips(t *testing.T) {
 		writers []string
 		evicted int
 
-		openerGone uint32
+		openerGone, unstood uint32
 	}{
 		"this node's and another's": {write: func(t *testing.T, f *reanchorFixture) {
 			openedBy(t, f, 2, "node-x")
@@ -81,6 +82,20 @@ func TestAReanchorCountsWhatItSkips(t *testing.T) {
 				Writer: "node-a", Rows: []statelog.ReanchoredRows{{Opened: 2, From: 1, Seq: 1}}, More: true, Unseen: true}
 		},
 			newest: 2, records: 1, writers: []string{"node-c"}, openerGone: 3},
+		"an evicted node's, in a generation whose opener a trim took": {write: func(t *testing.T, f *reanchorFixture) {
+			openedBy(t, f, 2, "node-x")
+			writtenIn(t, f, 2, "node-x")
+			f.log.forget(1)
+		}, in: func(in *statelog.ReanchorInputs) {
+			in.FirstSeq, in.Position, in.Trim = 2, 1, statelog.TrimmedAt{Known: true, Generation: 2}
+		}, newest: 2, records: 1, writers: []string{"node-x"}, openerGone: 2, unstood: 2},
+		"and in one whose opener a restore took": {write: func(t *testing.T, f *reanchorFixture) {
+			openedBy(t, f, 2, "node-x")
+			writtenIn(t, f, 2, "node-x")
+			f.log.forget(1)
+		}, in: func(in *statelog.ReanchorInputs) {
+			in.FirstSeq, in.Position, in.Trim = 2, 1, statelog.TrimmedAt{Known: true, Generation: 1}
+		}, evicted: 1},
 		"a restored log asks by itself": {write: func(t *testing.T, f *reanchorFixture) { writtenIn(t, f, 2, "node-a") },
 			in: func(in *statelog.ReanchorInputs) { in.Position = 9 }},
 		"and so does one it re-anchors again": {write: func(t *testing.T, f *reanchorFixture) { writtenIn(t, f, 2, "node-a") },
@@ -104,6 +119,9 @@ func TestAReanchorCountsWhatItSkips(t *testing.T) {
 			}
 			if got.OpenerGone != tc.openerGone {
 				t.Errorf("SkippedBy names generation %d as one whose opening record is gone, want %d", got.OpenerGone, tc.openerGone)
+			}
+			if got.Unstood != tc.unstood {
+				t.Errorf("SkippedBy names generation %d as one this node may have stood in, want %d", got.Unstood, tc.unstood)
 			}
 			if newest != tc.newest || got.Records != tc.records || !slices.Equal(got.Writers, tc.writers) ||
 				got.Evicted != tc.evicted || got.AtLeast {
@@ -290,6 +308,46 @@ func TestAReanchorThatSkipsRecordsAsksForTheWord(t *testing.T) {
 	if _, err = statelog.PermitReanchor(in, guard); err == nil || strings.Contains(err.Error(), "discard flag") ||
 		!strings.Contains(err.Error(), "node-c") {
 		t.Errorf("with node-c re-anchored past it PermitReanchor = %v, want node-c named and no word asked for", err)
+	}
+}
+
+// THE WORD FOR ONE GENERATION NAMES THE OWN ONE THAT GOES WITH IT: this node was evicted since its record, by one
+// that a trimmed log can't place, so the run opens the next and gives up what its own earlier generation holds
+// as well. The question that asks for the flag has it, since with the flag nobody is asked again.
+//
+// Mutation: ask about the generations below alone.
+func TestTheWordForOneGenerationNamesTheOwnOneThatGoesWithIt(t *testing.T) {
+	t.Parallel()
+	f := newReanchorFixture(t)
+	seedCursor(t, f.estate, probeStream, statelog.Position{Stream: probeStream, Generation: 1, Seq: 4}, keyedCreated)
+	writtenIn(t, f, 0, "node-b")
+	writtenIn(t, f, 1, "node-c")
+	openedBy(t, f, 2, "node-a")
+	writtenIn(t, f, 2, "node-a")
+	f.log.put(probePrefix+".eviction.node-a", "gate-a", []byte(`{"writer":"node-e","evicts":true}`))
+	f.log.forget(1)
+	deps := f.deps(evictingProbe{})
+	deps.PeerGone = nodeXIsGone
+	deps.Evictions = func(context.Context) ([]statelog.EvictionRow, error) { return nil, nil }
+	in := reanchorInputs()
+	in.Position, in.Highest, in.Through = 4, 4, []uint32{0}
+	in.FirstSeq, in.LastSeq, in.Trimmed, in.OwnOpened, in.Node = 2, 5, true, 2, "node-a"
+	var err error
+	if in.Skipped, err = statelog.SkippedBy(t.Context(), deps.Domain, deps.Spec, deps.Record, f.log, in, nodeXIsGone); err != nil ||
+		in.Skipped.Newest == nil || in.Skipped.Newest.Seq != 2 {
+		t.Fatalf("SkippedBy = %+v (%v), want node-c's record at 2 alone", in.Skipped, err)
+	}
+	guard := confirmed()
+	guard.Force = true
+	_, err = statelog.Reanchor(t.Context(), deps, in, guard)
+	if !errors.Is(err, statelog.ErrReanchorRefused) || !strings.Contains(err.Error(), "discard flag") ||
+		!strings.Contains(err.Error(), "at sequence 4,") || !strings.Contains(err.Error(), `by "node-a" and "node-c"`) {
+		t.Fatalf("Reanchor = %v, want the newest of both generations named", err)
+	}
+	guard.Discard = true
+	plan, err := statelog.Reanchor(t.Context(), deps, in, guard)
+	if err != nil || plan.Generation != 3 || plan.Discarded == nil || plan.Discarded.Seq != 4 {
+		t.Fatalf("on the word Reanchor = %+v (%v), want it into 3, without the record at 4", plan, err)
 	}
 }
 

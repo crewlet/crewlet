@@ -480,10 +480,15 @@ func (in ReanchorInputs) splittingPassed(which ReanchorCase) error {
 			if in.Followed.Asks() {
 				final = " THAT MAKES THE LOSS FINAL."
 			}
+			missing := in.Followed.missing(in)
+			if in.Followed.Gone != nil {
+				missing += fmt.Sprintf(" What that took and only the rows of %s hold may be lost with them.",
+					words.And(in.ReanchoredPeers))
+			}
 			alone = fmt.Sprintf(" From these rows it can evict nobody. So where no other node is left, stop %s and re-run "+
 				"with the force flag, which opens the next generation from what the log holds.%s%s A node that comes "+
 				"back afterwards takes this one's rows, whatever only its own held.", words.And(in.ReanchoredPeers),
-				in.Followed.missing(in), final)
+				missing, final)
 		case in.Followed.Off:
 			alone = " From these rows it can evict nobody. They're all that generation was opened over, so where no " +
 				"other node is left, re-run with the force flag, which gives up nothing."
@@ -1130,7 +1135,8 @@ func (in ReanchorInputs) skipping() error {
 	} else if lost.Unstood > 0 {
 		keeps = fmt.Sprintf("No record of this node stands in generation %d, and a trim removed the one that opened it. So "+
 			"it may have been opened by a node that was evicted, or this node stood there and lost that with its database. "+
-			"%s. ", lost.Unstood, putBack)
+			"%s. If one that wrote there can still come back with its rows, start it, and readmit it where it's evicted: "+
+			"this node then takes its snapshot, which keeps them. ", lost.Unstood, putBack)
 	}
 	return refuseReanchor("%s holds %s by %s that this node's rows don't, in generations this reanchor "+
 		"skips. They'd be applied on no node, and what they wrote is lost to whoever it was acknowledged to. "+

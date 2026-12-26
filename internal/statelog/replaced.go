@@ -334,8 +334,8 @@ func (f FollowFacts) belongs(gates foldedGates, subject string, gen uint32) bool
 }
 
 // FollowOf is the generation of the log these rows go on into, or open the next one over
-// ([Followed.Differs]), nil where there is none: none is past them that this node had a part in or
-// that an evicted node opened, its record says nothing of its rows, the reanchor that opened it
+// ([Followed.Differs]), nil where there is none: none is past them that this node had a part in,
+// whoever opened it, or that an evicted node opened, its record says nothing of its rows, the reanchor that opened it
 // stopped before it committed and is done again, or these rows went another way than the ones it was
 // opened over.
 func FollowOf(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncoder, log StandingLog, db ReadEstate,
@@ -377,8 +377,8 @@ func FollowOf(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEnco
 			if goneErr != nil {
 				return nil, goneErr
 			}
-			if !gone {
-				continue
+			if !gone && !facts.belongs(gates, subject, r.gen) {
+				continue // WHERE THIS NODE STOOD, the peer is gone past as any other ([ReanchorInputs.Splitting])
 			}
 		}
 		says, saysErr := enc.GenerationDecided(r.payload)

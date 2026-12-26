@@ -110,10 +110,11 @@ func TestABackupOfAGenerationWithoutItsOpenerIsTaken(t *testing.T) {
 	}
 	a.sync()
 	a.replaced(backup)
-	a.staysOutUnasked("force flag")
+	a.staysOutUnasked("up to a record nobody kept the name of", "force flag")
 	plan, err := a.reanchorsAs(true, false, false)
-	if a.sync(); err != nil || !a.up() || plan.Generation != gen+2 {
-		w.fails("a goes on with its backup: %v (%v), in generation %d, want %d", a.up(), err, plan.Generation, gen+2)
+	if a.sync(); err != nil || !a.up() || plan.Generation != gen+2 || len(plan.Lost) != 1 {
+		w.fails("a goes on with its backup: %v (%v), in generation %d, want %d, and says %v is lost, want one", a.up(),
+			err, plan.Generation, gen+2, plan.Lost)
 	}
 	a.hasRooms("room-1", "room-2", "room-10", "room-11", "room-12")
 }
@@ -290,5 +291,83 @@ func TestARecordFromBeforeATrimmedOpenerIsAskedAbout(t *testing.T) {
 	a.sync()
 	if a.hasRooms("room-4", "room-5"); a.holdsOp(late) {
 		w.fails("a holds b's record, which counted for nobody")
+	}
+}
+
+// A PEER THAT DIED BEFORE ANYBODY EVICTED IT COSTS NOTHING THE LOG HOLDS EITHER, whether a trim left the record
+// with which it opened the generation both stood in or took it. b can't evict it, since the log begins past b's
+// rows, so the force flag goes past it: the question says so, the answer names it, and b's room is kept.
+//
+// Mutation: go on only over what an evicted node opened, or this one.
+func TestAPeerThatDiedUnevictedCostsNothingTheLogHolds(t *testing.T) {
+	t.Parallel()
+	for name, first := range map[string]uint64{"the opener is on the log": 2, "it's the log's first": 3, "a trim took it": 4} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newFleetWorld(t, "a", "b")
+			a, b := w.nodes[0], w.nodes[1]
+			for z := range 3 {
+				a.opensRoom(1 + z)
+			}
+			a.sync()
+			b.sync()
+			w.again(2)
+			a.goesOn(false)
+			b.adoptsFrom("a")
+			a.opensRoom(4)
+			a.opensRoom(5)
+			b.sync()
+			b.opensRoom(6)
+			a.sync()
+			b.sync()
+			w.trimmedTo(first)
+			w.say("  a IS GONE FOR GOOD, and nobody evicted it")
+			w.nodes = []*fleetNode{b}
+			b.replaced(nil)
+			b.staysOutUnasked(`"a"`, `stop "a"`, "force flag", `only the rows of "a" hold may be lost with them`)
+			plan, err := b.reanchorsAs(true, false, false)
+			if b.sync(); err != nil || !b.up() || plan.Discarded != nil ||
+				!slices.ContainsFunc(plan.GivenUp, func(g statelog.GivenUp) bool { return g.Node == "a" }) {
+				w.fails("with the force flag b goes on: %v (%v), %+v, want nothing on the log dropped and a named", b.up(), err, plan)
+			}
+			for _, room := range []string{"room-4", "room-5", "room-6"} {
+				if !slices.Contains(b.rooms(), room) {
+					w.fails("b holds %q, want %s, which the log holds", b.rooms(), room)
+				}
+			}
+		})
+	}
+}
+
+// A BACKUP THAT WENT ANOTHER WAY BELOW A TRIM holds none of what the log has left, so where the two parted lies
+// among the records the trim took. The question names all of those, not only the ones past the backup's end, of
+// which there are none here. So does the answer.
+//
+// Mutation: name only what was removed past the rows' own position.
+func TestABackupThatPartedBelowATrimIsToldWhatItLacks(t *testing.T) {
+	t.Parallel()
+	w := newFleetWorld(t, "a")
+	a := w.nodes[0]
+	for z := range 4 {
+		a.opensRoom(1 + z)
+	}
+	a.sync()
+	kept := a.copied()
+	w.again(1)
+	a.goesOn(false)
+	for z := range 3 {
+		a.opensRoom(10 + z)
+	}
+	a.sync()
+	w.trimmedTo(4)
+	a.replaced(kept)
+	_, err := a.reanchorsAs(true, false, false)
+	if err == nil {
+		w.fails("a goes on with the force flag alone, over rows the log went another way than")
+	}
+	a.says(err.Error(), "from 1 to 3 are gone", "went another way somewhere below 4", "newest backup", "discard flag")
+	plan, err := a.reanchorsAs(true, false, true)
+	if a.sync(); err != nil || !a.up() || plan.Gone == nil || plan.Gone.From != 1 || plan.Gone.To != 3 {
+		w.fails("with both flags a goes on: %v (%v), %+v, want 1 to 3 named as gone", a.up(), err, plan)
 	}
 }

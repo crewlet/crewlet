@@ -112,6 +112,7 @@ type fleetCopies struct {
 	next    int
 	told    map[string]fleetSpot
 	given   map[string]bool
+	voided  map[string]fleetSpot // by which generation record an operator gave up what the log holds
 	openers []fleetOpenedOver
 	copies  []*fleetNode
 	filled  []bool
@@ -172,9 +173,9 @@ func (p *fleetCopies) writes(n *fleetNode) {
 	}
 }
 
-// missing is what n has to hold and doesn't: what is on the log, and what the rows held that a record
-// still on it was opened over. NOT a tail a restore took after everybody who held it was gone, which
-// nothing shows any more.
+// missing is what n has to hold and doesn't: what is on the log, and what the rows held that a generation
+// record was opened over, on the log or gone from it by a trim. NOT a tail a restore took after everybody
+// who held it was gone, which nothing shows any more.
 func (p *fleetCopies) missing(n *fleetNode) (out map[string]string) {
 	out = map[string]string{}
 	has := p.holds(n)
@@ -189,23 +190,36 @@ func (p *fleetCopies) missing(n *fleetNode) (out map[string]string) {
 			continue
 		}
 		for _, o := range p.openers {
-			if o.rooms[name] && p.on(o.fleetSpot) && o.seq >= p.w.log.first {
-				out[name] = fmt.Sprintf("was held as record %d opened its generation", o.seq)
+			if !o.rooms[name] || !p.on(o.fleetSpot) {
+				continue
 			}
+			if o.seq < p.w.log.first {
+				out[name] = overTrimmed
+				continue
+			}
+			out[name] = fmt.Sprintf("was held as record %d opened its generation", o.seq)
+			break
 		}
 	}
 	return out
 }
 
 const (
-	onTheLog   = "is on the log"
-	trimmedOff = "a trim took from it"
+	onTheLog    = "is on the log"
+	trimmedOff  = "a trim took from it"
+	overTrimmed = "was held as a record that a trim took opened its generation"
 )
 
 // forNothing is whether n, whose rows held had before it went on, gave up the room at spot though the log
 // could have given it back: n wrote in that generation itself, so it stood there, and had held nothing that
-// the log doesn't. FLAGS DON'T EXCUSE THAT: they accept a loss, and here is none to accept.
-func (p *fleetCopies) forNothing(n *fleetNode, had map[string]bool, spot fleetSpot) bool {
+// the log doesn't. FLAGS DON'T EXCUSE THAT: they accept a loss, and here is none to accept. A record that an
+// operator gave up before is void for as long as the generation record that says so stands, so the log gives
+// it back to nobody.
+func (p *fleetCopies) forNothing(n *fleetNode, had map[string]bool, name string) bool {
+	spot := p.told[name]
+	if by, void := p.voided[name]; void && p.on(by) {
+		return false
+	}
 	for name := range had {
 		if was, told := p.told[name]; !told || !p.on(was) {
 			return false
@@ -233,13 +247,28 @@ func (p *fleetCopies) judges(n *fleetNode, had map[string]bool, asked bool, name
 		p.given[name] = true
 		if !asked {
 			p.finds("LOST: %s goes on without %s, which %s, with nobody asked", n.id, name, why)
-		} else if why == onTheLog && p.forNothing(n, had, p.told[name]) {
+		} else if why == onTheLog && p.forNothing(n, had, name) {
 			p.finds("FOR NOTHING: %s goes on without %s, which %s, where its rows held nothing else", n.id, name, why)
-		} else if (why == onTheLog || why == trimmedOff) && !named[why] {
+		} else if said, kind := named[why]; kind && !said {
 			p.finds("UNNAMED: %s goes on without %s, which %s, and its answer doesn't say so", n.id, name, why)
 		}
 	}
+	p.voids(n, asked)
 	p.sameNumber(n)
+}
+
+// voids keeps by which generation record what n lacks of the log was given up, now or before: asked is as for
+// [fleetCopies.judges].
+func (p *fleetCopies) voids(n *fleetNode, asked bool) {
+	if !asked || len(p.openers) == 0 {
+		return
+	}
+	has, by := p.holds(n), p.openers[len(p.openers)-1].fleetSpot
+	for name, spot := range p.told {
+		if was, void := p.voided[name]; !has[name] && p.on(spot) && (!void || !p.on(was)) {
+			p.voided[name] = by
+		}
+	}
 }
 
 // sameNumber puts each copy of n's generation in beside it: two databases under one number that follow
@@ -338,8 +367,9 @@ func (p *fleetCopies) goesOn(n *fleetNode) {
 				ends = 0
 			}
 			p.passes(n, had, beside, ends)
+			trimmed := plan.Gone != nil || len(plan.Lost) > 0 || plan.OpenerGone > 0
 			p.judges(n, had, true, map[string]bool{onTheLog: plan.Discarded != nil || plan.VoidOfEvicted > 0,
-				trimmedOff: plan.Gone != nil || len(plan.Lost) > 0 || plan.OpenerGone > 0})
+				trimmedOff: trimmed, overTrimmed: trimmed})
 			p.repeats(n)
 			return
 		}
@@ -431,6 +461,26 @@ func (p *fleetCopies) leavesAt(i int) {
 	}
 }
 
+// diesAt is one node gone for good before anybody evicted it: what neither the log nor another node's rows
+// hold went with it.
+func (p *fleetCopies) diesAt(i int) {
+	w := p.w
+	gone := w.nodes[i]
+	w.say("  %s IS GONE FOR GOOD, and nobody evicted it", gone.id)
+	w.nodes = slices.Delete(slices.Clone(w.nodes), i, i+1)
+	delete(w.runs, gone.id)
+	for _, n := range w.nodes {
+		n.sync()
+	}
+	for name, spot := range p.told {
+		held := p.on(spot)
+		for _, n := range w.nodes {
+			held = held || p.holds(n)[name]
+		}
+		p.given[name] = p.given[name] || !held
+	}
+}
+
 func (p *fleetCopies) replaces(n *fleetNode) {
 	if i := p.r.Intn(len(p.copies) + 1); i < len(p.copies) && p.filled[i] {
 		p.w.say("  copy %d is put back", i)
@@ -494,8 +544,8 @@ func (p *fleetCopies) trims() {
 }
 
 // alone is a generation that n opens or stands in and writes on in, whose record a trim takes, before or after
-// its peer is gone and evicted and with that eviction or without, and then n's database replaced: by an older
-// copy, by an empty one or, seldom, by one of that generation. Now and then a restore takes that generation
+// its peer is gone, evicted or not, and with that eviction or without, and then n's database replaced: by an older
+// copy, by an empty one or, seldom, by one of that generation. Seldom the trim leaves that record too. Now and then a restore takes that generation
 // first, and in half of them the trim's floor stays as it was.
 func (p *fleetCopies) alone() {
 	w, r := p.w, p.r
@@ -503,7 +553,11 @@ func (p *fleetCopies) alone() {
 	w.floorStays = r.Intn(2) == 0
 	leave := func() {
 		for len(w.nodes) > 1 && r.Intn(4) > 0 {
-			p.leavesAt(0)
+			if r.Intn(3) == 0 {
+				p.diesAt(0)
+			} else {
+				p.leavesAt(0)
+			}
 		}
 	}
 	some := func(least, most int) {
@@ -550,6 +604,9 @@ func (p *fleetCopies) alone() {
 				last = uint64(i + 1)
 			}
 		}
+		if r.Intn(4) == 0 {
+			last = w.log.first // the record stays on the log, or not
+		}
 		if at := n.stands().seq; last > 0 && at > last && last >= w.log.first {
 			w.trimmedTo(last + 1 + uint64(r.Intn(int(at-last))))
 		}
@@ -563,7 +620,7 @@ func (p *fleetCopies) alone() {
 
 func newFleetCopies(t *testing.T, seed int64, names ...string) *fleetCopies {
 	p := &fleetCopies{t: t, w: newFleetWorld(t, names...), r: rand.New(rand.NewSource(seed)), next: 100,
-		told: map[string]fleetSpot{}, given: map[string]bool{}, begins: map[int]uint64{}}
+		told: map[string]fleetSpot{}, given: map[string]bool{}, voided: map[string]fleetSpot{}, begins: map[int]uint64{}}
 	for range 3 {
 		p.copies = append(p.copies, p.side())
 	}

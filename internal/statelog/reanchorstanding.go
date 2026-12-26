@@ -73,6 +73,8 @@ func reanchorStanding(ctx context.Context, d ReanchorDeps, spec StreamSpec, in R
 	if !out {
 		self = after.standing[g.subject(d.NodeID)]
 	}
+	// UNTOLD, an eviction the trimmed log can't place, is for a trim that lands between the two reads: normally
+	// the rule for a generation nobody finished ([Followed]) has opened the next number by then.
 	if _, untold := after.unplaced[d.NodeID]; held && back && (self.evicts || untold) {
 		return says, true, nil // evicted since that record, which these rows would apply after it
 	}

@@ -266,3 +266,54 @@ func TestALoneNodeWhoseDatabaseWasReplacedGoesThroughBothReanchors(t *testing.T)
 		})
 	}
 }
+
+// THE SAME NODE ONCE THE TRIM HAS TAKEN ITS REANCHOR'S OWN RECORD: the floor that it published, and what it wrote
+// since, say that it stood in that generation. So the force flag alone goes on over it, with every record left.
+//
+// Mutations: leave the floor unread, or the generations that the log's records are stamped with.
+func TestALoneNodeGoesOnOverAReanchorWhoseRecordATrimTook(t *testing.T) {
+	t.Parallel()
+	d := stageRestoredBroker(t)
+	e, back := bootNode(t, &d.a, d.cfg)
+	running := findsItsTrackerElsewhere(t, e)
+	reanchorWhatItIsAheadOn(t, e)
+	quietRetention(t, e)
+	_, opened, err := running.log.Bounds(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	addsATask(t, e, "t-a", "ENG", "written after the reanchor")
+	if err = running.log.Purge(t.Context(), opened+1); err != nil {
+		t.Fatal(err)
+	}
+	if err = e.backends.Fleet.PutFloor(t.Context(), coord.TrimFloor{Domain: running.domain.Name(), Generation: 1,
+		TrimTo: opened + 1, Floor: opened + 1, Removed: opened + 1, RemovedFrom: running.runner.StreamCreatedAt(),
+		At: time.Now().UTC(), By: d.a.Node.ID}); err != nil {
+		t.Fatal(err)
+	}
+	stopNode(e, back)
+
+	getsRows(t, &d.a, nil)
+	e, _ = bootNode(t, &d.a, d.cfg)
+	running = e.core.Load().log.Domain(worklet.Domain{}.Name())
+	stream := running.spec.Name
+	var view ReanchorView
+	waitUntil(t, 20*time.Second, "the empty rows to be told of the reanchor before", func() bool {
+		view, err = e.ReanchorStatus(t.Context(), stream)
+		return err == nil && view.Case == statelog.ReanchorReplaced
+	})
+	ask := ReanchorRequest{Stream: stream, Confirm: statelog.ConfirmationOf(view.CreatedAt), By: reanchorOperator}
+	_, err = e.Reanchor(t.Context(), ask)
+	for _, want := range []string{"newest backup", "force flag"} {
+		if !errors.Is(err, statelog.ErrReanchorRefused) || !strings.Contains(err.Error(), want) {
+			t.Fatalf("unasked, the reanchor = %v, want it to refuse and say %q", err, want)
+		}
+	}
+	ask.Force = true
+	if plan, err := e.Reanchor(t.Context(), ask); err != nil || plan.Generation != 2 || plan.OpenerGone != 1 || plan.Discarded != nil {
+		t.Fatalf("the reanchor = %+v (%v), want generation 2 over the first with nothing on the log dropped", plan, err)
+	}
+	waitUntil(t, 20*time.Second, "the task to be back", func() bool {
+		return countRows(t, e, `SELECT COUNT(*) FROM tracker_tasks WHERE id = 't-a'`) == 1
+	})
+}

@@ -279,7 +279,7 @@ type voidWalk struct {
 	newest  uint32
 
 	// unsaid is, by generation, whether a trim took the record that opened it off log, and unstood the newest
-	// such one that an evicted node wrote in.
+	// such one that somebody wrote in.
 	log     GenerationLog
 	unsaid  map[uint32]bool
 	unstood uint32
@@ -322,15 +322,13 @@ func (w *voidWalk) at(ctx context.Context, seq uint64, read loggedRecord) (rec *
 		}
 		w.evicted[env.Writer] = gone
 	}
-	if gone {
+	unsaid, err := w.trimmedOff(ctx, env.Gen)
+	if err != nil {
+		return nil, false, err
+	}
+	if unsaid {
 		// EVICTING ITS WRITER GAVE UP what only that one had, and this node may have read it too.
-		unsaid, openErr := w.trimmedOff(ctx, env.Gen)
-		if openErr != nil {
-			return nil, false, openErr
-		}
-		if gone = !unsaid; unsaid {
-			w.unstood = max(w.unstood, env.Gen)
-		}
+		gone, w.unstood = false, max(w.unstood, env.Gen)
 	}
 	if !gone {
 		w.newest = max(w.newest, env.Gen)
@@ -367,8 +365,8 @@ type SkippedRecords struct {
 	// don't is lost with the records, and can't be named.
 	OpenerGone uint32
 
-	// Unstood is the newest generation counted there whose own record a trim took and in which evicted nodes
-	// wrote and this one didn't, 0 for none: it may have stood there, and lost that with its database.
+	// Unstood is the newest generation counted there whose own record a trim took and in which this node
+	// wrote nothing, 0 for none: it may have stood there, and lost that with its database.
 	Unstood uint32
 }
 
