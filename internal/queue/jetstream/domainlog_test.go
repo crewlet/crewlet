@@ -278,6 +278,43 @@ func TestAnExpectationIsArbitratedAndNilIsNoExpectation(t *testing.T) {
 	}
 }
 
+// AN APPEND AFTER A KNOWN END LANDS AS THE NEXT RECORD OR NOT AT ALL, on a subject that holds nothing: another
+// record of any subject in between rejects it, and leaves nothing on the log.
+//
+// Mutations: compare the subject alone; compare the log's end alone.
+func TestAnAppendAfterTheEndLandsNextOrNotAtAll(t *testing.T) {
+	t.Parallel()
+	q := domainQueue(t, probeDomain())
+	log, err := q.DomainLog(t.Context(), probeDomain().Name)
+	if err != nil {
+		t.Fatalf("open the log: %v", err)
+	}
+	other, subject := "crewlet.probe.log.object.a", "crewlet.probe.log.object.b"
+	read, _, err := log.Append(t.Context(), other, "op-1", nil, []byte("one"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	end, _, err := log.Append(t.Context(), other, "op-2", nil, []byte("two"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var refused *jetstream.APIError
+	if _, _, err = log.AppendAfter(t.Context(), subject, "op-3", read, []byte("three")); !errors.As(err, &refused) ||
+		refused.ErrorCode != jetstream.JSErrCodeStreamWrongLastSequence {
+		t.Fatalf("after %d, on a log that ends at %d: %v, want it rejected", read, end, err)
+	}
+	if _, held, err := log.LastSeq(t.Context(), subject); held || err != nil {
+		t.Fatalf("the rejected record is on the log: %v (%v)", held, err)
+	}
+	at, dup, err := log.AppendAfter(t.Context(), subject, "op-3", end, []byte("three"))
+	if err != nil || dup || at != end+1 {
+		t.Fatalf("after the end it lands at %d (duplicate %v, %v), want %d", at, dup, err, end+1)
+	}
+	if _, _, err = log.AppendAfter(t.Context(), subject, "op-4", at, []byte("four")); !errors.As(err, &refused) {
+		t.Fatalf("on a subject that holds a record: %v, want it rejected", err)
+	}
+}
+
 // watchFilter is the subjects the watch cases watch: one kind of the probe
 // log's objects, so another kind's records are outside it.
 const watchFilter = "crewlet.probe.log.repo.>"

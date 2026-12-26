@@ -198,7 +198,7 @@ func TestALaterMessageOfAMeetTakesItsRoomAsItIsDecidedOrItsAgentLeaves(t *testin
 				r.another(t)
 			}
 			before := r.budget.Held()
-			said := r.tells(t, "swe", m.Message(2, "ops", "ops-turn", nil, "and the canary?", false, false))
+			said := r.tells(t, "swe", m.Message(2, "ops", "ops-turn", nil, "and the canary?", false, ""))
 			ran, waits := r.ran(), r.coordinator.RoomWaits()
 			now, err := r.e.meets.Get(t.Context(), m.ID)
 			if err != nil {

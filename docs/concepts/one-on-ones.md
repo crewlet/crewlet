@@ -16,7 +16,7 @@ The engine ships **no 1:1 code**. An operator provides a schedule and a [playboo
 
 A 1:1 is a live conversation between two agents, which a [meet](meets.md) already is: `call_meet` starts a run on the other seat, both talk in their own sessions without ending a turn, and the meet ends with one outcome. A 1:1 tool wrapping it would be a thin alias, like the engine-side `slack_message` or `jira_comment` wrappers the project avoids over third-party MCP tools.
 
-**The conversation stays in the meet; its outcome goes on the work.** Whoever closes the meet posts the outcome where the work lives ([Ending a meet](meets.md#ending-a-meet)).
+**The conversation stays in the meet; its outcome goes on the work.** Whoever put the outcome posts it where the work lives ([Ending a meet](meets.md#ending-a-meet)).
 
 > **Rule of thumb.** Coaching artifacts (action items, a standing rule that becomes team policy) belong on the work tracker, the knowledge base or chat. The 1:1 *conversation itself* belongs in the meet.
 
@@ -85,7 +85,7 @@ The meet keeps no transcript beside the sessions and its event rows, and closes 
 ## Bounds
 
 - **Convergence** is the playbook's job: put the substance in the *first* message and wrap up with explicit action items rather than trading one question at a time.
-- **Loop safety** is the engine's, twice over. A meet carries at most 16 messages from its members, then closes with no outcome ([Inside a meet](meets.md#inside-a-meet)). Each `call_meet` is charged on the delegation depth (a reply is not), and the turn loop's depth cap stops the chain whatever the LLMs do.
+- **Loop safety** is the engine's, twice over. A meet carries at most 16 messages from its members, then closes ([Inside a meet](meets.md#inside-a-meet)). Each `call_meet` is charged on the delegation depth (a reply is not), and the turn loop's depth cap stops the chain whatever the LLMs do.
 - **Scheduled timeout** bounds only the **kickoff** turn, not the manager's side of the meet, so `timeout_seconds` is not the convergence control.
 
 ---

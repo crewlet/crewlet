@@ -425,6 +425,25 @@ func TestEveryGenerationRecordSaysWhoseRowsItDecidedAbout(t *testing.T) {
 	}
 }
 
+// THE LAST NODE NEVER RUNS OUT OF ROOM FOR ITS RECORD, which names every reanchor its rows stand after:
+// the list only starts again on a log built again. Three hundred of one log fit the smallest limit.
+func TestAGenerationRecordHasRoomForEveryReanchorBefore(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 9, 10, 12, 0, 0, 123_456_789, time.UTC)
+	held := statelog.HeldRecord{StreamCreatedAt: at, Generation: statelog.MaxGeneration, Seq: 1 << 40, StoredAt: at}
+	rows := slices.Repeat([]statelog.ReanchoredRows{{Opened: statelog.MaxGeneration, From: statelog.MaxGeneration, Restored: true,
+		Held: held, Lacked: 1 << 40, Seq: 1 << 40, StoredAt: at}}, 300)
+	for _, entry := range register() {
+		spec := entry.Domain.Stream()
+		rec, keeps, err := entry.Generation.GenerationRecord(statelog.GenerationFacts{Generation: statelog.MaxGeneration,
+			Case: statelog.ReanchorRestored, By: "ops-1", Writer: "node-a", At: at, Rows: rows,
+			Inputs: statelog.ReanchorInputs{Stream: spec.Name, StreamCreatedAt: at, KeyedTo: at}})
+		if err != nil || keeps && int64(len(rec.Payload)) > spec.MaxRecordBytes {
+			t.Errorf("%s's record is %d bytes (%v), and its log takes %d", entry.Domain.Name(), len(rec.Payload), err, spec.MaxRecordBytes)
+		}
+	}
+}
+
 // A WAKE FEED THAT DISAGREES WITH ITS DOMAIN'S DECLARATION FAILS THE BOOT CHECK
 // — on every node and before anything is provisioned, since a node that
 // publishes nothing never starts a feed.

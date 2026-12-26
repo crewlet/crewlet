@@ -239,19 +239,23 @@ func (e *Engine) changeSettings(ctx context.Context, c SettingsChange, from stri
 		return none, err
 	}
 	if err = e.sparesSettings(ctx, judged); err != nil && (!c.Force || isRefused(err)) {
-		return none, err
+		return none, e.unchanged(ctx, err)
 	}
 	starts := func(ctx context.Context) error { return e.startsWith(ctx, judged.text) }
 	if t.again || c.Force {
 		err = undecided(starts(ctx))
 	} else {
-		err = e.mayGo(ctx, t.entry.Reason, starts)
+		err = e.mayGo(ctx, &t, starts)
 	}
-	if _, fails := errors.AsType[*WouldNotStart](err); err != nil && (!c.Force || fails) {
-		return none, err
+	if err != nil && (!c.Force || isRefused(err)) {
+		return none, e.unchanged(ctx, err)
 	}
-	judged.needsKeeping = e.needsKeeping(ctx, judged)
-	out := settingsOutcome{Moves: judged.moves, Warnings: e.settingsWarnings(ctx, judged),
+	// BOUNDED, both at once, or who the others are keeps a node from going whose list of streams stopped: no lease is
+	// read then.
+	others, read := context.WithTimeout(ctx, placeWait)
+	defer read()
+	judged.needsKeeping = e.needsKeeping(others, judged)
+	out := settingsOutcome{Moves: judged.moves, Warnings: e.settingsWarnings(others, judged),
 		NeedsKeeping: judged.needsKeeping}
 	if c.Check {
 		return out, nil
@@ -267,10 +271,20 @@ func (e *Engine) changeSettings(ctx context.Context, c SettingsChange, from stri
 	return out, nil
 }
 
-// isRefused reports whether err is a rule that settings break, which nothing gets past.
+// isRefused reports whether err is a rule that settings break, or a start that they fail, which nothing gets past.
 func isRefused(err error) bool {
-	_, is := errors.AsType[*SettingsInvalid](err)
-	return is
+	_, breaks := errors.AsType[*SettingsInvalid](err)
+	_, fails := errors.AsType[*WouldNotStart](err)
+	return breaks || fails
+}
+
+// unchanged is err, for which this node keeps its settings and doesn't restart, as a restart's refusal is where force gets
+// past it: beside what the node's copies hold.
+func (e *Engine) unchanged(ctx context.Context, err error) error {
+	if isRefused(err) {
+		return err
+	}
+	return e.besideItsCopies(ctx, err)
 }
 
 // sparesSettings is nil where the changed settings leave the company and the broker what they need of this node: a role
@@ -282,8 +296,12 @@ func (e *Engine) sparesSettings(ctx context.Context, judged settingsJudged) erro
 		}
 	}
 	if judged.moved("node.roles") || judged.moved("api.port") {
+		// BOUNDED, as in [Engine.changeSettings], or nothing is left to check the file's start in, which holds a change
+		// that is forced as well.
+		others, read := context.WithTimeout(ctx, placeWait)
+		defer read()
 		roles := judged.is.Profile(e.id).Roles
-		return undecided(e.rolesSpare(ctx, func(role placement.NodeRole) bool {
+		return undecided(e.rolesSpare(others, func(role placement.NodeRole) bool {
 			return roles.Has(role) && (role != placement.RoleIngress || takesRequests(judged.is, e.id))
 		}))
 	}

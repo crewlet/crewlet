@@ -1,9 +1,13 @@
 package engine
 
 import (
+	"context"
+	"errors"
 	"fmt"
 
+	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // brokerLoss is what the engine asks the jetstream queue about the connection
@@ -30,6 +34,25 @@ func lostDuring(q queue.EventQueue, err error) error {
 		return err
 	}
 	return fmt.Errorf("engine: stream: %w", lost.LostDuring(err))
+}
+
+// refusedDuring is err, from a boot over q that ran out of time, naming the members whose brokers
+// refuse what a boot asks for, whoever asks: the step itself only knows of a stream without a
+// leader. Callers ask it BEFORE their cleanup too.
+func refusedDuring(ctx context.Context, q queue.EventQueue, err error) error {
+	b, ok := q.(copyComparer)
+	if !ok || !errors.Is(err, context.DeadlineExceeded) && !jsprovision.Leaderless(err) {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), placeWait)
+	defer cancel()
+	others, unheard := b.OthersLack(ctx)
+	if unheard != nil || len(others.Unlisted) == 0 {
+		return err
+	}
+	return fmt.Errorf("%w; no node gets up while %s no longer %s of streams, since the broker there refuses "+
+		"what a start asks for: restart that node first", err, words.AndMore(others.Unlisted, namesSaid),
+		oneOr(others.Unlisted, "writes its list", "write their lists"))
 }
 
 // Fatal is closed once this node has lost something it cannot run without,

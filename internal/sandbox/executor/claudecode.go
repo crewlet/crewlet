@@ -56,14 +56,14 @@ func (ClaudeCode) Name() string { return ClaudeCodeName }
 // answered whole under a 1050-second bound).
 func (ClaudeCode) MCPCallCeiling() time.Duration { return 0 }
 
-// ResidentPeak is measured on 2.1.330 (residentpeak.go): MiB at one turn, then
+// ResidentPeak is measured on 2.1.358 (residentpeak.go): MiB at one turn, then
 // resuming 16, 64, 128 and 256 MiB of session. SERIES-WIDE, as the runner is
 // (its profile's executor series): Claude Code ships too often to pin one
 // release for a figure alone, so the curve is held to a release of the series
 // past every gate's floor, which runs all a run here does
 // (TestEveryPeakWasMeasuredOnAReleaseItsRunnerDrives).
 func (ClaudeCode) ResidentPeak() ResidentPeak {
-	return measuredPeak("2.1.330", 216, 514, 857, 1747, 2737)
+	return measuredPeak("2.1.358", 152, 317, 846, 1563, 2985)
 }
 
 // resumesOnLaunchRoute: measured ([launchRouted]) on 2.1.310, the carry floor
@@ -155,7 +155,7 @@ func claudeScript(req sandbox.RunRequest, session Session, paths Paths, configPa
 	// THE SYSTEM TEXT IS APPENDED, NOT SUBSTITUTED (never argv, [Paths.System]):
 	// Claude Code's own prompt stays whole, being how to drive its tools. Passed
 	// only for a run that has system text.
-	if req.System != "" && !req.Steer.Set() {
+	if claudeSystemWritten(req) && !req.Steer.Set() {
 		parts = append(parts, "--append-system-prompt-file", shellword.Quote(paths.System()))
 	}
 	// VERBATIM, because the only entry that reaches this runner is a
@@ -222,7 +222,7 @@ func claudeScript(req sandbox.RunRequest, session Session, paths Paths, configPa
 	// (the NO_PROXY steps, the session gate, a refusal below) or a teardown's
 	// signal, which ends the harness first. Set before the gate, whose own exits
 	// it covers too.
-	line(`chome() { %s; }; trap chome EXIT`, ClaudeCode{}.checkoutHome(paths).restore())
+	line(`chome() { %s; }; trap chome EXIT`, ClaudeCode{}.homeRestore(paths))
 	// WHAT IT LOST READ, AND THE LOG REMOVED, on a teardown's signal as at its
 	// own end, once the harness is gone.
 	b.WriteString(claudeTotalsRead)
@@ -257,6 +257,8 @@ func claudeScript(req sandbox.RunRequest, session Session, paths Paths, configPa
 	b.WriteString(claudePinGate(paths, req.Steer.Set(), guarded))
 	// AND WHERE THE RUN SIGNS IN, in whichever file was chosen ([claudeAddressPin]).
 	b.WriteString(claudeAddressPin(paths.ClaudeConfigDir(), req.SeededLogin))
+	// AND WHAT A CHECKOUT IT STARTS IN MAY NOT DECIDE OF THAT ([claudeStartSettings]).
+	b.WriteString(claudeStartSettings(paths))
 	b.WriteString(claudeNoProxyMerge(paths, directHosts(req)))
 	b.WriteString(claudeManagedNoProxy(paths, directHosts(req), claudeManagedSettings))
 	line(`set -- "$@" --settings "$cs"`)
@@ -270,6 +272,8 @@ func claudeScript(req sandbox.RunRequest, session Session, paths Paths, configPa
 	b.WriteString(claudeHoldRoute(req, session, paths))
 	// WHOSE SIGN-IN IT USES, before the record that says so.
 	b.WriteString(uncheckedShell + claudeSignInSaid(req, paths))
+	// AND THE CHECKOUT IT STARTS IN STILL AS IT WAS JUDGED ([claudeStartAgain]).
+	b.WriteString(claudeStartAgain(paths))
 	// THE RECORD, before the harness starts, so a run killed before it reported
 	// anything still says which session it took up, and why it began again
 	// where it did; after every refusal above, or a start refused would count
@@ -910,11 +914,6 @@ func floorArgs(version string) string {
 func (c ClaudeCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest, session Session,
 	paths Paths) (string, error) {
 	box = homeFiles(box)
-	if req.System != "" {
-		if err := box.WriteFile(ctx, paths.System(), []byte(req.System)); err != nil {
-			return "", fmt.Errorf("executor: writing the system prompt: %w", err)
-		}
-	}
 	// THE RUN'S NO_PROXY OVER A SETTINGS FILE'S, both spellings held for the
 	// script's merge ([claudeNoProxyMerge]) where a file sets either.
 	entries, set, err := claudeProxyEntries(ctx, box, paths)
@@ -946,6 +945,12 @@ func (c ClaudeCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sa
 	helped, err := writeClaudeCheckouts(ctx, box, req, paths)
 	if err != nil {
 		return "", err
+	}
+	system := claudeSystem(req, paths, helped)
+	if claudeSystemWritten(req) {
+		if err = box.WriteFile(ctx, paths.System(), []byte(system)); err != nil {
+			return "", fmt.Errorf("executor: writing the system prompt: %w", err)
+		}
 	}
 	if err = writeClaudeMemorySaves(ctx, box, req, session, paths); err != nil {
 		return "", err
@@ -980,7 +985,7 @@ func (c ClaudeCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sa
 			claudeSteerSettings(req.Steer, newClaudeSettings(pin))); err != nil {
 			return "", err
 		}
-		told := withNoteInstruction(req.System, c.NoteInstruction())
+		told := withNoteInstruction(system, c.NoteInstruction())
 		if err = box.WriteFile(ctx, paths.ClaudeNotesSystem(), []byte(told)); err != nil {
 			return "", fmt.Errorf("executor: writing the system prompt told of notes: %w", err)
 		}
@@ -1998,7 +2003,11 @@ func (ClaudeCode) artifactFiles(p Paths) []string {
 		p.ClaudeSettings() + ".np", p.ClaudeNotesSettings() + ".np",
 		p.ClaudeSettingsPinned() + ".np", p.ClaudeNotesSettingsPinned() + ".np",
 		p.ClaudeSettingsGuarded() + ".np", p.ClaudeNotesSettingsGuarded() + ".np",
-		p.ClaudeCheckoutLaunch(), p.ClaudeNoteHelper(),
+		// And with what a checkout may not decide, as it is written ([claudeStartSettings]).
+		p.ClaudeSettings() + ".si", p.ClaudeNotesSettings() + ".si",
+		p.ClaudeSettingsPinned() + ".si", p.ClaudeNotesSettingsPinned() + ".si",
+		p.ClaudeSettingsGuarded() + ".si", p.ClaudeNotesSettingsGuarded() + ".si",
+		p.ClaudeTrustAdded() + ".next", p.ClaudeCheckoutLaunch(), p.ClaudeNoteHelper(),
 		p.ClaudeThreadLines(), p.ClaudeAgentRecords(), p.ClaudeAgentRecords() + ".next",
 		p.ClaudeDebugLog(), p.ClaudeMarks(), p.claudeMemorySeen(),
 		p.memorySavesURL(), p.memorySavesURLFresh(), p.ClaudeTakeConfig(), p.ClaudeTakeConfigFresh(),
@@ -2008,6 +2017,6 @@ func (ClaudeCode) artifactFiles(p Paths) []string {
 // artifactDirs is the directories a Claude Code run leaves in its box of its
 // own.
 func (ClaudeCode) artifactDirs(p Paths) []string {
-	return []string{p.ClaudeSkillsPlugin(), p.ClaudeCheckoutsPlugin(), p.ClaudeInstructions(), p.claudeMemoryLooks(),
+	return []string{p.ClaudeSkillsPlugin(), p.ClaudeCheckoutsPlugin(), p.ClaudeStartPlugin(), p.ClaudeInstructions(), p.claudeMemoryLooks(),
 		p.memorySaves(), p.claudeMemoryPlugin(), p.ClaudeHoldPlugin()}
 }

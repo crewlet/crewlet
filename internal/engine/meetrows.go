@@ -106,7 +106,7 @@ func meetRowBy(by meetWriter, row events.Payload) (events.Payload, error) {
 	case *types.MeetClosed:
 		stamp(&r.TurnID, &r.WorkKey)
 		return r, nil
-	case *types.MeetConfirmed:
+	case *types.MeetDone:
 		stamp(&r.TurnID, &r.WorkKey)
 		return r, nil
 	case *types.MeetOutcomePosted:
