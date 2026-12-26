@@ -268,6 +268,18 @@ func (stubWriter) SetPassword(context.Context, iamdomain.PasswordSet) (statelog.
 	return applied(statelog.Position{}), nil
 }
 
+func (stubWriter) EnrolAuthenticator(context.Context, iamdomain.AuthenticatorEnrolment) (statelog.Result, error) {
+	return applied(statelog.Position{}), nil
+}
+
+func (stubWriter) ReplaceRecoveryCodes(context.Context, iamdomain.RecoveryCodes) (statelog.Result, error) {
+	return applied(statelog.Position{}), nil
+}
+
+func (stubWriter) ChangeOwnPassword(context.Context, iamdomain.OwnPassword) (statelog.Result, error) {
+	return applied(statelog.Position{}), nil
+}
+
 func (stubWriter) SetIssuerLink(context.Context, iamdomain.IssuerLinkEdit) (statelog.Result, error) {
 	return applied(statelog.Position{}), nil
 }
