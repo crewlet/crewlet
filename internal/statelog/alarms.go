@@ -2204,8 +2204,9 @@ var table = []rule{
 			"has the broker's own error, on the broker_writes_stopped line and the lines before it. Once the " +
 			"volume is well, restart the node. The broker refuses the writes until then, even with the disk " +
 			"repaired, and goes on answering reads. One that no longer writes its list of streams switches all of " +
-			"them off by itself where the others can spare it, and restarting its node is no less urgent: the next " +
-			"member that fails stops the fleet. Where it can't, do first what the alarm says keeps it. A refused write gets no answer, so what depends on it ends " +
+			"them off by itself where the others can spare it, and restarting its node is no less urgent: of three " +
+			"members the next one that fails stops the fleet. Where it can't, do first what the alarm says keeps it; " +
+			"with two such nodes, restart either one first. A refused write gets no answer, so what depends on it ends " +
 			"at its deadline and names the wait, not the disk. Where a stream has several copies, restart one " +
 			"node at a time and keep the others running: a second copy that stops ends the stream's writes for " +
 			"everybody. Restart it even while another node raises stream_copy_short, a refill under way included, " +

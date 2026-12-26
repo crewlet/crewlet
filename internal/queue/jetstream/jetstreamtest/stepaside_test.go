@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -205,8 +206,12 @@ func TestTwoWhoseListsStoppedAtOnce(t *testing.T) {
 				if is.Off {
 					t.Fatalf("%s went, and left one of three", f.name(i))
 				}
-				return strings.Contains(is.Kept, f.name(by))
+				return strings.Contains(is.Kept, strconv.Quote(f.name(by))+"'s broker no longer writes the list of streams")
 			})
+			// The third one is well, and isn't named as one more to mend.
+			if is := f.clients[i].SteppedAside(); strings.Contains(is.Kept, "'s brokers no longer write") {
+				t.Errorf("%s stays because %s, want only %s named so", f.name(i), is.Kept, f.name(by))
+			}
 		}
 	})
 	t.Run("of five", func(t *testing.T) {
@@ -269,8 +274,8 @@ func TestAMemberTurnedOffByItsServerGoesWithItsNode(t *testing.T) {
 		}
 		return slices.ContainsFunc(f.clients[off].StoppedWrites(), func(s stoppedwrites.Stop) bool { return s.Scope == stoppedwrites.Broker })
 	})
-	if no := notSpared(t, f.clients[well]); !slices.Equal(no.Unlisted, []string{f.name(off)}) {
-		t.Errorf("another member is kept by %+v, want %s, which writes no list", no, f.name(off))
+	if no := notSpared(t, f.clients[well]); !slices.Equal(no.Off, []string{f.name(off)}) {
+		t.Errorf("another member is kept by %+v, want %s, whose streams are off", no, f.name(off))
 	}
 
 	if _, err := f.clients[off].LeaveCluster(t.Context(), false); err != nil {

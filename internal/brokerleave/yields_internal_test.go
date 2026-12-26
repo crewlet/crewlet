@@ -72,7 +72,10 @@ func newFleet(voters, silent, broken string, slow time.Duration) fleet {
 		}
 		m := newMember(name, name, func() Own {
 			time.Sleep(slow) //fixedwait:simulated a member that is loaded
-			return Own{Voters: len(voters), Level: name != broken}
+			if name == broken {
+				return Own{Voters: len(voters), List: ListStopped}
+			}
+			return Own{Voters: len(voters), List: ListLevel}
 		})
 		m.wire = w
 		f.members[name], w.members = m, append(w.members, m)

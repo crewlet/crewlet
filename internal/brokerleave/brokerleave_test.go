@@ -54,7 +54,11 @@ func (f *fleet) joins(name string, own brokerleave.Own) *brokerleave.Member {
 // up has every voter named in broken join with a stopped list, and the others well.
 func (f *fleet) up(broken string) *fleet {
 	for _, name := range f.voters {
-		f.joins(name, brokerleave.Own{Voters: len(f.voters), Level: !strings.Contains(broken, name)})
+		own := brokerleave.Own{Voters: len(f.voters), List: brokerleave.ListLevel}
+		if strings.Contains(broken, name) {
+			own.List = brokerleave.ListStopped
+		}
+		f.joins(name, own)
 	}
 	return f
 }
@@ -131,7 +135,7 @@ func TestTheFirstInTheOrderGoesAtOnce(t *testing.T) {
 // WHO KEEPS A MEMBER IS SAID BY NAME AND CAUSE: another one that goes, one that no longer writes
 // its list, one that is silent, a fleet too small, and a stream whose other copies aren't enough.
 func TestAMemberIsKeptByName(t *testing.T) {
-	well := brokerleave.Own{Voters: 3, Level: true}
+	well := brokerleave.Own{Voters: 3, List: brokerleave.ListLevel}
 	ask := func(t *testing.T, f *fleet, need brokerleave.Need) error {
 		_, err := f.members["a"].Ask(t.Context(), need)
 		return err
@@ -159,12 +163,24 @@ func TestAMemberIsKeptByName(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	t.Run("one whose list stopped", func(t *testing.T) {
-		f := newFleet(t, "abc").up("ac")
-		if no := kept(t, ask(t, f, f.need("a", true))); !slices.Equal(no.Unlisted, []string{"c"}) || !strings.Contains(no.Why(), `"c"'s broker doesn't keep up`) {
-			t.Errorf("%+v: %s", no, no.Why())
-		}
-	})
+	// WHAT IS WRONG WITH EACH, since two lists that stopped leave the third member without a leader:
+	// told alike, nobody could say which one is well.
+	for list, says := range map[brokerleave.List]string{
+		brokerleave.ListStopped: `"c"'s broker no longer writes the list of streams`,
+		brokerleave.ListOff:     `"c"'s broker has its streams switched off`,
+		brokerleave.ListBehind:  `"c"'s broker isn't level with the list of streams, or finds no leader for it`,
+		"of another build":      `"c"'s broker isn't level with the list of streams, or finds no leader for it`,
+	} {
+		t.Run("one whose list is "+string(list), func(t *testing.T) {
+			f := newFleet(t, "abc")
+			f.joins("a", well)
+			f.joins("b", well)
+			f.joins("c", brokerleave.Own{Voters: 3, List: list})
+			if no := kept(t, ask(t, f, f.need("a", true))); no.Why() != says {
+				t.Errorf("%+v: %s, want %s", no, no.Why(), says)
+			}
+		})
+	}
 	t.Run("one that says nothing", func(t *testing.T) {
 		f := newFleet(t, "abc")
 		f.joins("a", well)
@@ -176,7 +192,7 @@ func TestAMemberIsKeptByName(t *testing.T) {
 	t.Run("one of five that says nothing keeps nobody", func(t *testing.T) {
 		f := newFleet(t, "abcde")
 		for _, name := range []string{"a", "b", "c", "d"} {
-			f.joins(name, brokerleave.Own{Voters: 5, Level: true})
+			f.joins(name, brokerleave.Own{Voters: 5, List: brokerleave.ListLevel})
 		}
 		if err := ask(t, f, f.need("a", true)); err != nil {
 			t.Error(err)
@@ -185,7 +201,7 @@ func TestAMemberIsKeptByName(t *testing.T) {
 	t.Run("a voter that only the others know of", func(t *testing.T) {
 		f := newFleet(t, "abc")
 		f.joins("a", well)
-		f.joins("b", brokerleave.Own{Voters: 5, Level: true})
+		f.joins("b", brokerleave.Own{Voters: 5, List: brokerleave.ListLevel})
 		f.joins("c", well)
 		if no := kept(t, ask(t, f, f.need("a", true))); no.Voters != 5 || no.Staying != 2 {
 			t.Errorf("%+v, want 2 of 5 staying", no)
@@ -210,7 +226,7 @@ func TestAMemberIsKeptByName(t *testing.T) {
 			f := newFleet(t, "abc")
 			f.joins("a", well)
 			f.joins("b", well)
-			f.joins("c", brokerleave.Own{Voters: 3, Level: true, Stopped: c.stopped})
+			f.joins("c", brokerleave.Own{Voters: 3, List: brokerleave.ListLevel, Stopped: c.stopped})
 			need := f.need("a", true)
 			need.Streams = c.streams
 			if no := kept(t, ask(t, f, need)); !slices.Equal(no.Streams, []string{"MAIL"}) || !strings.Contains(no.Why(), "1 stream would have too few") {
@@ -220,11 +236,24 @@ func TestAMemberIsKeptByName(t *testing.T) {
 	}
 }
 
+// WHAT KEEPS A MEMBER IS NEWS BY ITS KIND, not by whom or how many it names, which change from one
+// asking to the next.
+//
+// Mutation: the names in it.
+func TestTheKindOfAReasonNamesNobody(t *testing.T) {
+	one := brokerleave.NotSpared{Silent: []string{"b"}, Streams: []string{"S"}}
+	same := brokerleave.NotSpared{Silent: []string{"c", "d"}, Streams: []string{"S", "T"}}
+	other := brokerleave.NotSpared{Stopped: []string{"b"}, Streams: []string{"S"}}
+	if one.Kind() != same.Kind() || one.Kind() == other.Kind() {
+		t.Errorf("kinds %q, %q and %q, want the first two alike and the third another", one.Kind(), same.Kind(), other.Kind())
+	}
+}
+
 // AN ASKING THAT ENDS LEAVES NOTHING BEHIND: whether the others kept the member or its caller gave
 // up, the next one that asks finds it here.
 func TestAnAskingEndsWithItsCaller(t *testing.T) {
 	f := newFleet(t, "abc")
-	own := brokerleave.Own{Voters: 3, Level: true}
+	own := brokerleave.Own{Voters: 3, List: brokerleave.ListLevel}
 	f.joins("a", own)
 	f.joins("b", own)
 	ctx, cancel := context.WithCancel(t.Context())
@@ -250,8 +279,8 @@ type question struct {
 // Mutation: one inbox for every asking of a member.
 func TestALateAnswerCountsForNothing(t *testing.T) {
 	f := newFleet(t, "abc")
-	f.joins("a", brokerleave.Own{Voters: 3, Level: true})
-	f.joins("b", brokerleave.Own{Voters: 3, Level: true})
+	f.joins("a", brokerleave.Own{Voters: 3, List: brokerleave.ListLevel})
+	f.joins("b", brokerleave.Own{Voters: 3, List: brokerleave.ListLevel})
 	conn, err := nats.Connect(f.url)
 	if err != nil {
 		t.Fatal(err)
@@ -282,7 +311,7 @@ func TestALateAnswerCountsForNothing(t *testing.T) {
 // Mutation: the state set after the question.
 func TestAMemberSaysThatItAsksBeforeItDoes(t *testing.T) {
 	f := newFleet(t, "ab")
-	f.joins("a", brokerleave.Own{Voters: 2, Level: true})
+	f.joins("a", brokerleave.Own{Voters: 2, List: brokerleave.ListLevel})
 	conn, err := nats.Connect(f.url)
 	if err != nil {
 		t.Fatal(err)

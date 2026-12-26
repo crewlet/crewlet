@@ -33,6 +33,9 @@
 // that comes later as staying, since it will count me as gone, holds between two members. Three
 // can each rely on the next one in a circle, and all go.
 //
+// Force, a signal and a crash ask nobody. They can come after an answer was relied on, and no
+// question could prevent that.
+//
 // An answer or a question that is lost only makes somebody stay. The orders of events between
 // two and three members are walked through by this package's tests.
 //
@@ -61,6 +64,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -100,12 +104,30 @@ const (
 // Valid reports whether s is one that this build knows.
 func (s State) Valid() bool { return s == Here || s == Asking || s == Leaving }
 
+// List is how a member's own copy of the list of streams stands.
+type List string
+
+const (
+	// ListLevel is one that is written and level with its leader.
+	ListLevel List = "level"
+	// ListBehind is one that isn't level, or knows no leader, as every one where most have stopped.
+	ListBehind List = "behind"
+	// ListStopped is one that is no longer written, until its member starts again.
+	ListStopped List = "stopped"
+	// ListOff is one of a member whose streams are switched off, until it starts again.
+	ListOff List = "off"
+)
+
+// Valid reports whether l is one that this build knows.
+func (l List) Valid() bool {
+	return l == ListLevel || l == ListBehind || l == ListStopped || l == ListOff
+}
+
 // Own is what a member says of its own copies.
 type Own struct {
 	// Voters is how many the list's group counts, zero where it doesn't count this member.
-	Voters int `json:"voters"`
-	// Level is whether this member writes its list of streams and is level with its leader.
-	Level bool `json:"level"`
+	Voters int  `json:"voters"`
+	List   List `json:"list"`
 	// Stopped is the streams whose copies it no longer writes.
 	Stopped []string `json:"stopped,omitempty"`
 }
@@ -154,7 +176,8 @@ type Stream struct {
 	Name string
 	// Copies is how many it has, the member's own among them.
 	Copies int
-	// Whole is the other members whose copies lack nothing that this one's holds, by peer id.
+	// Whole is the other members that show a copy which lacks no messages for good, by peer id. One
+	// that is only behind counts: it catches up from the rest.
 	Whole []string
 }
 
@@ -167,7 +190,7 @@ type round struct {
 
 // stays reports whether the member that gave the answer goes on without the one that asks. A
 // [State] of another build's is no yes.
-func (a answer) stays() bool { return a.State == Here && a.Level && a.Voters > 0 }
+func (a answer) stays() bool { return a.State == Here && a.List == ListLevel && a.Voters > 0 }
 
 // later is the members that keep this one only for as long as they ask themselves, and come after it.
 func (r *round) later() (peers []string) {
@@ -200,8 +223,12 @@ func (r *round) judge(need Need) *NotSpared {
 			staying[peer] = a
 		case a.State != Here:
 			no.Leaving = append(no.Leaving, a.Name)
+		case a.List == ListStopped:
+			no.Stopped = append(no.Stopped, a.Name)
+		case a.List == ListOff:
+			no.Off = append(no.Off, a.Name)
 		default:
-			no.Unlisted = append(no.Unlisted, a.Name)
+			no.Behind = append(no.Behind, a.Name)
 		}
 	}
 	for peer, name := range need.Voters {
@@ -224,7 +251,7 @@ func (r *round) judge(need Need) *NotSpared {
 	if no.Staying*2 > no.Voters && len(no.Streams) == 0 {
 		return nil
 	}
-	for _, names := range [][]string{no.Leaving, no.Unlisted, no.Silent, no.Streams} {
+	for _, names := range [][]string{no.Leaving, no.Stopped, no.Off, no.Behind, no.Silent, no.Streams} {
 		slices.Sort(names)
 	}
 	return no
@@ -234,14 +261,29 @@ func (r *round) judge(need Need) *NotSpared {
 type NotSpared struct {
 	// Staying is how many of the Voters stay, the member itself not counted.
 	Staying, Voters int
-	// Leaving is the members that go themselves or ask to, Unlisted those that don't write the list of
-	// streams or aren't level with its leader, and Silent those that gave no answer.
-	Leaving, Unlisted, Silent []string
+	// Leaving is the members that go themselves or ask to; Stopped, Off and Behind those whose copy of
+	// the list of streams stands so ([List]); and Silent those that gave no answer.
+	Leaving, Stopped, Off, Behind, Silent []string
 	// Streams is those that would be left with too few copies.
 	Streams []string
 }
 
 func (n *NotSpared) Error() string { return "brokerleave: " + n.Why() }
+
+// Kind is which kinds of reason keep the member, whoever and however many each names: what has to
+// change for the answer to be news.
+func (n *NotSpared) Kind() string {
+	var kinds []string
+	for _, of := range []struct {
+		kind  string
+		names []string
+	}{{"leaving", n.Leaving}, {"stopped", n.Stopped}, {"off", n.Off}, {"behind", n.Behind}, {"silent", n.Silent}, {"streams", n.Streams}} {
+		if len(of.names) > 0 {
+			kinds = append(kinds, of.kind)
+		}
+	}
+	return strings.Join(kinds, " ")
+}
 
 // namesSaid is how many names a sentence takes before it counts the rest.
 const namesSaid = 3
@@ -260,7 +302,10 @@ func (n *NotSpared) Why() string {
 		why = append(why, words.Said(words.AndMore(names, namesSaid)+said))
 	}
 	add(n.Leaving, " is about to leave the broker's cluster itself", " are about to leave the broker's cluster themselves")
-	add(n.Unlisted, "'s broker doesn't keep up with the list of streams", "'s brokers don't keep up with the list of streams")
+	add(n.Stopped, "'s broker no longer writes the list of streams", "'s brokers no longer write the list of streams")
+	add(n.Off, "'s broker has its streams switched off", "'s brokers have their streams switched off")
+	add(n.Behind, "'s broker isn't level with the list of streams, or finds no leader for it",
+		"'s brokers aren't level with the list of streams, or find no leader for it")
 	add(n.Silent, "'s broker gave no answer", "'s brokers gave no answer")
 	if len(n.Streams) > 0 {
 		why = append(why, words.Said(words.Count(len(n.Streams), "stream", "streams")+" would have too few whole copies left"))

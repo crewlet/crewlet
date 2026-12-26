@@ -52,6 +52,8 @@ type stepper struct {
 
 	mu    sync.Mutex
 	stood StepAside
+	// told is the kind of what stood says, as it was last logged.
+	told string
 }
 
 // watchList has the member answer those that want to leave, and look after its own list.
@@ -90,17 +92,28 @@ func (a *stepper) close() (off bool) {
 
 // own is what this member says of its copies, read now.
 func (a *stepper) own() brokerleave.Own {
-	var out brokerleave.Own
+	out := brokerleave.Own{List: brokerleave.ListBehind}
 	info, err := a.e.ns.Jsz(&server.JSzOptions{})
-	if err != nil || info.Disabled || info.Meta == nil {
+	switch {
+	case err != nil:
+		return out
+	case info.Disabled:
+		out.List = brokerleave.ListOff
+		return out
+	case info.Meta == nil:
 		return out
 	}
 	if group := metaGroupOf(info.Meta, a.e.ns.Name(), a.e.ns.Node()); group.Counts(a.e.ns.Node()) {
 		out.Voters = len(group.Peers)
 	}
 	health := a.e.ns.Healthz(&server.HealthzOptions{JSMetaOnly: true})
-	out.Level = health.Error == "" && health.Status == "ok"
-	_, unwritten := a.stops()
+	list, unwritten := a.stops()
+	switch {
+	case list:
+		out.List = brokerleave.ListStopped
+	case health.Error == "" && health.Status == "ok":
+		out.List = brokerleave.ListLevel
+	}
 	for stream := range unwritten {
 		out.Stopped = append(out.Stopped, stream)
 	}
@@ -159,7 +172,7 @@ func (a *stepper) run(ctx context.Context) {
 		}
 		if list, _ := a.stops(); !list {
 			stood = 0
-			a.says(StepAside{})
+			a.says(StepAside{}, "")
 			continue
 		}
 		if stood++; stood < 2 {
@@ -183,12 +196,12 @@ func (a *stepper) goes(ctx context.Context) bool {
 		if ctx.Err() != nil {
 			return false
 		}
-		why := err.Error()
+		why, kind := "the others couldn't be asked", "unasked"
 		if no, kept := errors.AsType[*brokerleave.NotSpared](err); kept {
-			why = no.Why()
+			why, kind = no.Why(), no.Kind()
 		}
-		if a.says(StepAside{Kept: why}) {
-			log.ErrorContext(ctx, "broker_member_stays", "why", why,
+		if a.says(StepAside{Kept: why}, kind) {
+			log.ErrorContext(ctx, "broker_member_stays", "why", why, "error", err,
 				"detail", "this node's broker no longer writes its list of streams, and refuses nearly every request about "+
 					"streams and consumers in the fleet for it. It would switch its streams off, but the others can't "+
 					"go on without its copies. Asked again every few seconds")
@@ -199,11 +212,11 @@ func (a *stepper) goes(ctx context.Context) bool {
 	listed := a.e.copies.LeaveList()
 	if err = a.e.ns.ShutdownJetStream(); err != nil {
 		leave.Back()
-		a.says(StepAside{Kept: "the switch-off failed: " + err.Error()})
+		a.says(StepAside{Kept: "its streams couldn't be switched off"}, "switch")
 		log.ErrorContext(ctx, "broker_member_switch_off_failed", "error", err)
 		return false
 	}
-	a.says(StepAside{Off: true})
+	a.says(StepAside{Off: true}, "off")
 	if err = listed(); err != nil {
 		log.WarnContext(ctx, "stream_blocks_unlisted", "error", err,
 			"detail", "the next start can't tell whether files of this member's streams went missing while it was off")
@@ -215,13 +228,14 @@ func (a *stepper) goes(ctx context.Context) bool {
 	return true
 }
 
-// says keeps how this member stands, and reports whether that is news.
-func (a *stepper) says(is StepAside) bool {
+// says keeps how this member stands, and reports whether its kind is news: a count or a name in the
+// words changes from one asking to the next.
+func (a *stepper) says(is StepAside, kind string) (news bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	was := a.stood
-	a.stood = is
-	return was != is
+	news = a.told != kind
+	a.stood, a.told = is, kind
+	return news
 }
 
 // SteppedAside is how this node's embedded broker stands since its list of streams stopped; the zero

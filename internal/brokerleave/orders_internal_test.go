@@ -197,7 +197,7 @@ func (w *walk) begins(at world, i int) {
 			next.letters = append(next.letters, letter{from: i, to: j, round: next.rounds[i]})
 		} else if j != i {
 			// The quiet ones' answers are always the same, so they are in at once.
-			next.members[i].take(r, answer{rank: rank{Peer: peerOf(j)}, State: Here, Own: Own{Voters: w.voters, Level: true}})
+			next.members[i].take(r, answer{rank: rank{Peer: peerOf(j)}, State: Here, Own: Own{Voters: w.voters, List: ListLevel}})
 		}
 	}
 	w.from(next)
@@ -242,7 +242,10 @@ func (w *walk) arrives(at world, i int) {
 		}
 	} else {
 		a := to.stands()
-		a.Own = Own{Voters: w.voters, Level: !at.broken[l.to]}
+		a.Own = Own{Voters: w.voters, List: ListLevel}
+		if at.broken[l.to] {
+			a.List = ListStopped
+		}
 		next.letters = append(next.letters, letter{from: l.to, to: l.from, round: l.round, answer: &a})
 	}
 	w.from(next)
