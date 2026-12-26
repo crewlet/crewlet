@@ -458,7 +458,8 @@ func TestAPersonNoNoticeCanNameReadsNoMarks(t *testing.T) {
 // A SESSION PUT IN ANOTHER'S PLACE IS AS OLD AS THE ONE IT REPLACES: a notice since
 // that one was opened ends the replacement, whichever gesture asks for it, up to the
 // end of the hour a node behind goes on finishing a logout. One that can't tell is
-// told to try again, its session left alone. Mutations: leave the account off any
+// told to try again, its session left alone; a session no measure dated never tells, so
+// that person is told to sign in again, whatever stands. Mutations: leave the account off any
 // one gesture's person; judge the replacement by the gesture's own beginning; close
 // the replaced session, or store the password or the factor, before the marks are read.
 func TestANoticeEndsTheReplacementOfASessionItEnds(t *testing.T) {
@@ -481,15 +482,17 @@ func TestANoticeEndsTheReplacementOfASessionItEnds(t *testing.T) {
 		}},
 		{"an enrolment", false, true, "/auth/totp", enrolmentBody},
 	} {
-		// open is a rig whose browser holds a session opened just now.
-		open := func(t *testing.T) (*issuerRig, *marks, string) {
+		// openAs is a rig whose browser holds a session opened just now, its sign-in
+		// one no measure dated where undated; open is one that was dated.
+		openAs := func(t *testing.T, undated bool) (*issuerRig, *marks, string) {
 			r, m := marked(t, nil)
 			r.link(t, dana)
 			if gesture.restricted {
 				passwordOnly(r.estate)
 			}
-			return r, m, r.issuerSession(t, gesture.issuer, gesture.restricted, clock)
+			return r, m, r.sessionDated(t, gesture.issuer, gesture.restricted, undated, clock)
 		}
+		open := func(t *testing.T) (*issuerRig, *marks, string) { return openAs(t, false) }
 		t.Run(gesture.name+", marked since", func(t *testing.T) {
 			t.Parallel()
 			r, m, cookie := open(t)
@@ -533,6 +536,36 @@ func TestANoticeEndsTheReplacementOfASessionItEnds(t *testing.T) {
 				t.Error("stored what the person is told to send again")
 			}
 		})
+		t.Run(gesture.name+", undated", func(t *testing.T) {
+			t.Parallel()
+			r, m, cookie := openAs(t, true)
+			// BEFORE THE SESSION, which would be replaced had a measure dated it.
+			if err := m.Fleet.MarkNotice(t.Context(), "oidc-subject|"+r.blindOf(t, issuerClient, dana),
+				happenedAt(clock.Add(-sinceNotice))); err != nil {
+				t.Fatal(err)
+			}
+			rec := r.post(t, gesture.path, gesture.body(t), cookie)
+			if rec.Code != http.StatusForbidden || codeOf(t, rec) != string(httpjson.CodeForbidden) ||
+				!strings.Contains(rec.Body.String(), "Sign in again") || len(rec.Result().Cookies()) != 0 {
+				t.Errorf("answered %d %s, want 403 telling them to sign in again and their cookie left", rec.Code, rec.Body)
+			}
+			if r.startCount() != 1 || len(r.closedLineages()) != 0 || len(r.estate.passwordSets) != 0 ||
+				gesture.restricted && len(r.estate.credentialOps) != 0 {
+				t.Errorf("recorded %d sessions, closed %v or stored what was sent; want the session left alone",
+					r.startCount()-1, r.closedLineages())
+			}
+			if _, failed := r.audit.snapshot(); len(failed) != 0 {
+				t.Errorf("counted %+v as failed, and nothing given was wrong", failed)
+			}
+		})
+		t.Run(gesture.name+", undated and no notice", func(t *testing.T) {
+			t.Parallel()
+			r, _, cookie := openAs(t, true)
+			rec := r.post(t, gesture.path, gesture.body(t), cookie)
+			if rec.Code != http.StatusOK || !saysUndated(rec) {
+				t.Errorf("answered %d %s, want the session replaced by one as undated", rec.Code, rec.Body)
+			}
+		})
 	}
 	t.Run("the issuer's session", func(t *testing.T) {
 		t.Parallel()
@@ -556,6 +589,13 @@ func TestANoticeEndsTheReplacementOfASessionItEnds(t *testing.T) {
 			t.Errorf("left %v open once the node caught up", open)
 		}
 	})
+}
+
+// saysUndated reports whether a response left the browser a session that says no
+// measure dated its sign-in.
+func saysUndated(rec *httptest.ResponseRecorder) bool {
+	c := cookieOf(rec, session.HostCookieName)
+	return c != nil && strings.Contains(c.Value, ".undated.")
 }
 
 // happenedAt is an event stamped at t on a clock that is the fleet's.
@@ -959,7 +999,9 @@ func TestADisableIsMarkedOnTheFleetsTime(t *testing.T) {
 // A SIGN-IN ONE NODE CAN'T DATE IS TOLD TO TRY AGAIN WHERE A NOTICE STANDS, and goes
 // through where none does: a node with no measure of the fleet's time can't say it
 // began since. Nothing was wrong with what the person gave, so it counts against
-// nobody. Mutations: take this node's own clock for it; refuse it as a wrong password.
+// nobody. The session it opens says it was never dated, and one on a measure doesn't.
+// Mutations: take this node's own clock for it; refuse it as a wrong password; leave
+// the session silent about it.
 func TestASignInWithNoMeasuredBeginningIsAskedAgainWhereANoticeStands(t *testing.T) {
 	t.Parallel()
 	for _, stands := range []bool{false, true} {
@@ -986,12 +1028,24 @@ func TestASignInWithNoMeasuredBeginningIsAskedAgainWhereANoticeStands(t *testing
 		if rec.Code != want || stands && rec.Header().Get("Retry-After") == "" {
 			t.Errorf("a notice standing %v: answered %d %s, want %d", stands, rec.Code, rec.Body, want)
 		}
+		if !stands && !saysUndated(rec) {
+			t.Error("the session it opened says nothing of its undated sign-in")
+		}
 		if _, failed := r.audit.snapshot(); len(failed) != 0 {
 			t.Errorf("a notice standing %v: counted %+v as failed", stands, failed)
 		}
 		if stands && len(r.estate.starts) != 0 {
 			t.Errorf("recorded %d sessions, want none", len(r.estate.starts))
 		}
+	}
+	measured := newSignInRigWith(t, func(o *authapi.Options) {
+		o.Signer = signerWith(t, fleettime.New(func() time.Time { return clock },
+			func() (time.Duration, time.Duration, bool) { return 0, fleettime.WindowClockErr, true }).
+			WithMeasured(func() <-chan struct{} { return nil }))
+	})
+	passwordOnly(measured.estate)
+	if rec := measured.signIn(t, "jane.doe", password, ""); !held(rec) || saysUndated(rec) {
+		t.Errorf("on a measure: answered %d %s, want a session that says nothing", rec.Code, rec.Body)
 	}
 }
 
