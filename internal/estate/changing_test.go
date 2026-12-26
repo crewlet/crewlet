@@ -275,7 +275,7 @@ func TestAChangeToPeopleCrossesWithWhoAsksForIt(t *testing.T) {
 // as the asking node's may lack a permission given since, so the next is asked;
 // rows that are newer have the last word, and raise the floor the caller is
 // judged at next; and beside a node that was sent it and said nothing, a refusal
-// is no answer, since that one may have made it.
+// is no answer, since that one may have made it, whichever of the two was asked first.
 //
 // Mutations: drop refusedOnRows from unvouched, and the next node is never asked;
 // hold a refusal on newer rows back too; drop the arm of heldAnswer, and the
@@ -296,14 +296,22 @@ func TestARefusedChangeIsAskedOfTheNextNode(t *testing.T) {
 	for name, tc := range map[string]struct {
 		first, next error
 		silent      bool
+		lost        bool
 		asked       bool
 		want        func(error) bool
 		floor       uint64
 	}{
-		"the next makes it":     {first: missing(false), asked: true, want: func(err error) bool { return err == nil }, floor: 70},
-		"both refuse":           {first: missing(false), next: missing(false), asked: true, want: refused(false)},
-		"the next can't say":    {first: missing(false), next: behind, asked: true, want: refused(false)},
-		"a refusal on newer":    {first: missing(true), want: refused(true), floor: 90},
+		"the next makes it":  {first: missing(false), asked: true, want: func(err error) bool { return err == nil }, floor: 70},
+		"both refuse":        {first: missing(false), next: missing(false), asked: true, want: refused(false)},
+		"the next can't say": {first: missing(false), next: behind, asked: true, want: refused(false)},
+		"a refusal on newer": {first: missing(true), want: refused(true), floor: 90},
+		"the first said nothing": {lost: true, next: missing(true), asked: true,
+			want: func(err error) bool { return errors.Is(err, ErrOutcomeUnknown) }},
+		"the first said nothing, the next made it": {lost: true, asked: true,
+			want: func(err error) bool { return err == nil }, floor: 70},
+		"the first said nothing, the next wrote what it can't read": {lost: true, asked: true,
+			next: &iamdomain.NotReadBack{Result: endedAt.Result}, floor: 70,
+			want: func(err error) bool { return errors.As(err, new(*iamdomain.NotReadBack)) }},
 		"the next says nothing": {first: missing(false), silent: true, want: func(err error) bool { return errors.Is(err, ErrOutcomeUnknown) }},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -314,6 +322,7 @@ func TestARefusedChangeIsAskedOfTheNextNode(t *testing.T) {
 				next := &changer{err: tc.next}
 				first.set(func(n *fakeNode) {
 					n.peopleChanges, n.people = &changer{err: tc.first}, &peopleRows{through: peopleAt(50)}
+					n.silent = tc.lost
 				})
 				f.other(first).set(func(n *fakeNode) {
 					n.peopleChanges, n.people, n.silent = next, &peopleRows{through: peopleAt(50)}, tc.silent

@@ -216,7 +216,7 @@ func (t *scheduleFollowUp) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 		return refusedBy(tools.RefusalUnavailable, waits(), fmt.Sprintf("%s: nothing was scheduled: %v. "+
 			"Try again once every node is upgraded.", tool, err)), nil
 	case err != nil:
-		return nodeFailure(ctx, tool, err, "Could not schedule the follow-up", "Whether it was "+
+		return nodeWriteFailure(ctx, tool, err, "Could not schedule the follow-up", "Whether it was "+
 			"scheduled is unknown; "+ListFollowUpsTool+" says, and calling again with the same "+
 			"arguments is safe."), nil
 	case done.Outcome == statelog.OutcomeUnknown:

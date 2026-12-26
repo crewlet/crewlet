@@ -269,9 +269,9 @@ func (t *codeMergeChange) closeTask(ctx context.Context, cv conversing, op strin
 		before.Task.Project, before.Task.Version, worklet.TaskPatch{Status: &done}, worklet.ChangeStatus,
 		worklet.Wake{Kind: worklet.ChangeStatus, Before: before.Task, After: after}.Notify(nil))
 	switch {
-	case err != nil:
+	case err != nil && !mayHaveLanded(err):
 		return notClosed(fmt.Sprintf("its close was refused (%v)", err))
-	case got.Outcome == statelog.OutcomeUnknown:
+	case err != nil, got.Outcome == statelog.OutcomeUnknown:
 		return notClosed(fmt.Sprintf("nobody can say whether its close landed; read it with %s", worklet.GetWorkItemTool))
 	}
 	return label, ""

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
+	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -60,5 +61,24 @@ func TestAConditionIsToldInAPersonsWords(t *testing.T) {
 			strings.Contains(text, "statelog") || strings.Contains(text, "/var/lib") {
 			t.Errorf("%s carried its error's own text: %s", name, text)
 		}
+	}
+}
+
+// A WRITE NOBODY CAN CONFIRM IS NEITHER A REFUSAL NOR A FAULT: `503` with `outcome:
+// unknown` and the operation the retry is sent under. Mutation: leave it to the
+// fault's `500`.
+func TestAWriteNobodyCanConfirmNamesItsOperation(t *testing.T) {
+	t.Parallel()
+	rec := httptest.NewRecorder()
+	writeFailed(rec, httptest.NewRequest(http.MethodPost, "/artifacts/a/data", nil), "op-1",
+		fmt.Errorf("artifactdata: write: %w (artifactdata.write, asked of data-a)", estate.ErrOutcomeUnknown))
+	var body map[string]any
+	_ = json.Unmarshal(rec.Body.Bytes(), &body)
+	if rec.Code != http.StatusServiceUnavailable || body["outcome"] != "unknown" || body["op_id"] != "op-1" ||
+		rec.Header().Get("Retry-After") == "" {
+		t.Errorf("answered %d %v, Retry-After %q", rec.Code, body, rec.Header().Get("Retry-After"))
+	}
+	if text := rec.Body.String(); strings.Contains(text, "data-a") {
+		t.Errorf("carried its error's own text: %s", text)
 	}
 }
