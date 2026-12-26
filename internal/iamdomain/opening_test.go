@@ -1,6 +1,7 @@
 package iamdomain_test
 
 import (
+	"database/sql"
 	"errors"
 	"testing"
 	"time"
@@ -70,6 +71,50 @@ func TestASignInMadeForAnotherNodeIsJudgedOnTheseRows(t *testing.T) {
 	}
 	if err := open(); !errors.Is(err, iamdomain.ErrProofOver) {
 		t.Errorf("a suspended person's session opened: %v", err)
+	}
+}
+
+// ONE CODE IS USED ONCE, WHICHEVER NODES IT IS TYPED THROUGH: with its use on the
+// log, a second node records none, before its own rows hold the first or after,
+// so the sign-in typed there opens nothing. The CONTROL is that node's next code.
+//
+// Mutation: drop the used step's arm of [iamdomain.FactorSpend.Of].
+func TestOneCodeAtTwoNodesIsUsedOnce(t *testing.T) {
+	t.Parallel()
+	rig := newWriteRig(t)
+	person := enrolForSessions(t, rig)
+	rig.setCredentials(person, func(held []iamdomain.Credential) []iamdomain.Credential {
+		return append(held, iamdomain.TOTPCredential("app", "sealed", 7))
+	})
+	rig.drain()
+	other := rig.stopped(func(*sql.Tx) error { return nil })
+	by := iamdomain.Author{Name: "sarah-chen", Kind: iam.KindPerson, OperatorID: "session:s1"}
+	spend := func(on *iamdomain.Writer, step int64) error {
+		_, err := on.SpendSecondFactorBy(t.Context(), by, iamdomain.FactorSpend{PersonID: person,
+			Credential: "app", Step: step, OpID: operationKey(), Reason: "spent a code"})
+		return err
+	}
+	if err := rig.during(func() error { return spend(rig.node, 8) }); err != nil {
+		t.Fatalf("the first use = %v", err)
+	}
+	used, err := rig.end(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := spend(other.writer, 8); err == nil {
+		t.Error("the same code was used through a node that had not heard of its use")
+	}
+	if err := other.apply(); err != nil {
+		t.Fatal(err)
+	}
+	if err := spend(other.writer, 8); !errors.Is(err, iamdomain.ErrFactorSpent) {
+		t.Errorf("the same code through a node that holds its use = %v, want %v", err, iamdomain.ErrFactorSpent)
+	}
+	if end, err := rig.end(t.Context()); err != nil || end != used {
+		t.Errorf("the log went from %d to %d (%v), want the one use", used, end, err)
+	}
+	if err := spend(other.writer, 9); err != nil {
+		t.Errorf("that node's next code = %v", err)
 	}
 }
 

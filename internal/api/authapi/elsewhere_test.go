@@ -261,6 +261,55 @@ func TestConfirmingAnIssuersSessionIsNeverMadeElsewhere(t *testing.T) {
 	}
 }
 
+// askedElsewhere is [answeredElsewhere] noting what each look-up is asked with.
+type askedElsewhere struct {
+	answeredElsewhere
+	asked *[][2]string
+}
+
+func (d askedElsewhere) SignIn(ctx context.Context, login, blind string) (iamdomain.SignIn, error) {
+	*d.asked = append(*d.asked, [2]string{login, blind})
+	return d.answeredElsewhere.SignIn(ctx, login, blind)
+}
+
+// WHAT A PERSON TYPED STAYS ON THE NODE IT WAS TYPED ON, their login aside: neither
+// the password nor the code is in anything a sign-in asks another node for, an
+// address is asked about by its blind, and a recovery code by its stored digest.
+//
+// Mutation: ask with the address itself; spend the recovery code as typed.
+func TestNoTypedSecretIsInWhatASignInAsks(t *testing.T) {
+	t.Parallel()
+	const address = "jane@example.com"
+	there := &writtenElsewhere{}
+	var asked [][2]string
+	r := newSignInRigWith(t, func(o *authapi.Options) {
+		o.Directory = askedElsewhere{asked: &asked,
+			answeredElsewhere: answeredElsewhere{estate: o.Directory.(*estate), t: t}}
+		o.Elsewhere = there.asPerson
+	})
+	app, recovery := appCode(t, clock), r.recovery[2]
+	for _, code := range []string{app, recovery} {
+		if rec := r.signIn(t, "jane.doe", password, code); rec.Code != http.StatusOK {
+			t.Fatalf("a sign-in answered %d %s", rec.Code, rec.Body)
+		}
+	}
+	r.signIn(t, address, password, app)
+	if len(asked) != 3 || asked[2][0] != "" || asked[2][1] == "" || len(there.spends) != 2 || len(there.starts) != 2 {
+		t.Fatalf("asked %v, spent %d and opened %d, want three look-ups, the last by a blind, and two sign-ins",
+			asked, len(there.spends), len(there.starts))
+	}
+	sent, err := json.Marshal(map[string]any{"asked": asked, "spends": there.spends, "starts": there.starts})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for what, typed := range map[string]string{"password": password, "app's code": app,
+		"recovery code": recovery, "address": address} {
+		if strings.Contains(string(sent), typed) {
+			t.Errorf("the %s is in what was asked: %s", what, sent)
+		}
+	}
+}
+
 // WITH NO ROWS TO SIGN ANYBODY IN ON, EVERY LOGIN IS ANSWERED ALIKE: the right
 // password, a wrong one, a login nobody holds and an address, one status, one body
 // and one set of headers, saying it is this server. Nothing was checked, so
