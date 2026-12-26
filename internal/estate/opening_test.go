@@ -202,9 +202,10 @@ func TestASignInsWritesCrossWhole(t *testing.T) {
 
 // A SESSION OPENS FOR ANOTHER NODE ON A PASSWORD, with the second factor proved
 // beside it or none, and on nothing else: no node that answers makes one, the
-// next is not asked, and the refusal is the one for a proof stated wrong.
+// next is not asked, and the refusal is the one for a proof stated wrong. The issuer's
+// session it stands under is no proof, and refuses nothing.
 //
-// Mutation: drop onAPassword, or any arm of it.
+// Mutation: drop OnAPassword, or any arm of it; refuse one under an issuer's session.
 func TestASessionOpensForAnotherNodeOnAPasswordAlone(t *testing.T) {
 	t.Parallel()
 	at := &iamdomain.Counters{Epoch: 3, Generation: 2}
@@ -221,7 +222,7 @@ func TestASessionOpensForAnotherNodeOnAPasswordAlone(t *testing.T) {
 		"an issuer's word":              {proof: iamdomain.SessionProof{Issuer: "blind", VouchedAt: at}},
 		"a continued sign-in":           {proof: iamdomain.SessionProof{Continues: at, Factor: "c-app"}},
 		"a password and a token":        {proof: iamdomain.SessionProof{Password: "c-1", Token: true}},
-		"a password, an issuer's under": {proof: iamdomain.SessionProof{Password: "c-1"}, under: "blind"},
+		"a password, an issuer's under": {proof: iamdomain.SessionProof{Password: "c-1"}, under: "blind", opens: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

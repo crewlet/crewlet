@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -801,7 +802,8 @@ func TestANoticeEndsASignInWhoseAccountWasLinkedMeanwhile(t *testing.T) {
 
 // A SESSION STAYS UNDER THE ISSUER'S THROUGH EVERY GESTURE THAT REPLACES IT, one after
 // the other: the issuer's logout naming its session ends the last of them. Mutation:
-// open the step-up's or the enrolment's replacement without it.
+// open the step-up's or the enrolment's replacement without it, or refuse it one on the
+// node that opens it.
 func TestAReplacedSessionStaysUnderTheIssuers(t *testing.T) {
 	t.Parallel()
 	t.Run("a password change, then a step-up by password", func(t *testing.T) {
@@ -824,6 +826,37 @@ func TestAReplacedSessionStaysUnderTheIssuers(t *testing.T) {
 		r.deliver(t, auth.PathAuthOIDCLogout, r.logoutFor(t, dana, a.sid, nil), http.StatusOK)
 		if open := r.stillOpen(); r.startCount() != 3 || len(open) != 0 {
 			t.Errorf("of %d sessions left %v open", r.startCount(), open)
+		}
+	})
+	t.Run("a step-up by password through another node", func(t *testing.T) {
+		t.Parallel()
+		there, out := &writtenElsewhere{}, &atomic.Bool{}
+		r, _ := marked(t, func(o *authapi.Options) {
+			there.log = o.Directory.(*estate)
+			o.Directory = goesOut{answeredElsewhere: answeredElsewhere{estate: there.log, t: t}, out: out}
+			o.Elsewhere = there.asPerson
+		})
+		r.link(t, dana)
+		a := r.goAway(t, dana)
+		changed := r.post(t, "/auth/password", codedChange(password, newPassword, appCode(t, clock)),
+			cookieOf(r.comeBack(t, a), session.HostCookieName).Value)
+		if changed.Code != http.StatusOK || !held(changed) {
+			t.Fatalf("the password change answered %d %s", changed.Code, changed.Body)
+		}
+		out.Store(true)
+		r.advance(time.Minute)
+		rec := r.post(t, "/auth/step-up", `{"password":"`+newPassword+`","code":"`+appCode(t, clock.Add(time.Minute))+`"}`,
+			cookieOf(changed, session.HostCookieName).Value)
+		if rec.Code != http.StatusOK || !held(rec) || len(there.starts) != 1 {
+			t.Fatalf("the step-up answered %d %s and opened %d on the other node, want 200 and one",
+				rec.Code, rec.Body, len(there.starts))
+		}
+		if open := r.stillOpen(); len(open) != 1 || open[0] != there.starts[0].Lineage {
+			t.Fatalf("open are %v, want the step-up's alone", open)
+		}
+		r.deliver(t, auth.PathAuthOIDCLogout, r.logoutFor(t, dana, a.sid, nil), http.StatusOK)
+		if open := r.stillOpen(); len(open) != 0 {
+			t.Errorf("the issuer's logout left %v open", open)
 		}
 	})
 	t.Run("an enrolment", func(t *testing.T) {
