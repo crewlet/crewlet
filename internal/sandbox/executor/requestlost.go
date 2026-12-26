@@ -120,14 +120,14 @@ var lostReleases = map[string][]string{
 	KimiName:           {"2.7.2"},
 	MuseName:           {"1.4.25"},
 	OpenCodeName:       {"2.3.2"},
-	PiName:             {"1.6.0"},
+	PiName:             {"1.6.0", "1.12.0"},
 	QwenCodeName:       {"0.28.4"},
 }
 
 // lostWords is the runners that tell a lost request from a refused one by WORDS of
-// their harness, in its stream, in its record or in both, read on [lostReleases]
-// alone. A runner not here, and a side that says false, reads FIELDS (a status, a kind
-// of failure), on every release. ended is the same of a request unanswered as the run
+// their harness in its record, read on [lostReleases] alone. A runner not here, and
+// what any says in its stream, reads FIELDS (a status, a kind of failure, or for pi a
+// failed message and the one after it), on every release. ended is the same of a request unanswered as the run
 // ended or a side request given up (requestended.go). asked is a harness each run asks
 // whether its losses are still told in those words and heard: the answer stands in its
 // release's place. floor is one whose record is read by its form from that release on,
@@ -135,14 +135,13 @@ var lostReleases = map[string][]string{
 // recall's end alone, which its script reads or says unread (qwenrecall.go). NOR IS
 // CODEX: its script says a log in no form it knows ([codexLostRead]).
 var lostWords = map[string]struct {
-	stream, record, ended, asked bool
-	floor                        string
+	record, ended, asked bool
+	floor                string
 }{
 	AntigravityCLIName: {record: true},
 	ClaudeCodeName:     {record: true, floor: claudeLostFloor},
 	GrokName:           {record: true, ended: true},
 	HermesName:         {record: true, asked: true},
-	PiName:             {stream: true},
 }
 
 // lostOn is why the spend of a run of harness, charged result, is short by its lost
@@ -168,7 +167,7 @@ func lostOn(harness string, result sandbox.Result, started bool, signs lostSigns
 		signs.unworded = signs.unworded || !unmeasured && signs.resent && !signs.heard && !signs.unread
 	}
 	switch {
-	case signs.streamed && (!unmeasured || !words.stream), signs.recorded && (!unmeasured || !words.record || words.asked):
+	case signs.streamed, signs.recorded && (!unmeasured || !words.record || words.asked):
 		return types.SpendWhyRequestLost
 	case ((unmeasured || signs.unworded) && !signs.stated || signs.sideUnread) && result.InputTokens+result.OutputTokens != 0:
 		return types.SpendWhyLostUnread

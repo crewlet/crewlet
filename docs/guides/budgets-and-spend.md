@@ -215,7 +215,7 @@ Where Crewlet reads that a request was lost: by a field, or where the harness gi
 | Kimi Code | its server's events, each subagent's included (a retry's `status_code`) | 2.7.2 |
 | Muse Code | its session's `session.jsonl` and each subagent's (`error_kind`, `http_status`) | 1.4.25 |
 | OpenCode | its server's events, through the run's count plugin (a retry's `status`) | 2.3.2 |
-| Pi | **words** of its stream's retries | 1.6.0 |
+| Pi | its stream: a failed message sent again (`stopReason`) whose error names no refusal and no connection never made, so one in words this build doesn't know counts as lost; on every release | 1.6.0, 1.12.0 |
 | Qwen Code | its records of requests (`api_error`, its `status_code`); **words** of its debug log, a memory recall's, which the run switches on for this on this release alone (`QWEN_DEBUG_LOG_FILE`) | 0.28.4 |
 
 - **A connection never made reads as one that broke** in Claude Code, Grok Build and Hermes Agent, and in Muse Code's own retries, so there it marks the run as well.
