@@ -520,13 +520,15 @@ func TestWhatChangedAfterTheRunDiedIsKept(t *testing.T) {
 
 // A DIRECTORY THAT CANNOT BE LOOKED INTO IS NOT ONE THAT IS GONE: the person's copy stays
 // held, which is said and fails no launch, and goes back once it is open. So too where the
-// record of its place is lost.
+// record of its place is lost, and with it, for a copy held as the run's own, every word of
+// where the file lay.
 //
 // Mutations, each red: take a directory closed to the look for another's; a path nothing was
 // found for, too.
 func TestAHomeFileInADirectoryClosedToTheLookStaysHeld(t *testing.T) {
 	t.Parallel()
-	for _, layout := range []string{"a file", "a link", "a linked directory"} {
+	for _, layout := range []string{"a file", "a link", "a linked directory", "a file in a closed directory",
+		"a linked directory closed to new files"} {
 		t.Run(layout, func(t *testing.T) {
 			t.Parallel()
 			underEveryShell(t, func(t *testing.T, argv []string) {
@@ -550,12 +552,14 @@ func TestAHomeFileInADirectoryClosedToTheLookStaysHeld(t *testing.T) {
 }
 
 // A PUT-BACK ASKS NO dirname FOR A DIRECTORY, so one in a box that can't start it just then
-// ends, the file back: where the directory it lay in is gone too, and its record lost. The
-// bound is on the shell's own time, for a look that would go on for ever.
+// ends, the file back: where the directory it lay in is gone too, and its record lost, and for
+// the look that gives back what another box's dead run held. The bound is on the shell's own
+// time, for a look that would go on for ever.
 //
-// Mutation: ask dirname, in the walk up or for the directory made again.
+// Mutation: ask dirname, in the walk up, for the directory made again or for the file led to.
 func TestAPutBackAsksNoDirname(t *testing.T) {
 	t.Parallel()
+	const without = "ulimit -t 2; dirname() { return 1; }; "
 	for _, layout := range []string{"a file", "a link", "a linked directory"} {
 		t.Run(layout, func(t *testing.T) {
 			t.Parallel()
@@ -568,11 +572,19 @@ func TestAPutBackAsksNoDirname(t *testing.T) {
 					case "record lost":
 						h.do(os.Remove(h.held + heldPlace))
 					}
-					code, said := h.runs("ulimit -t 20; dirname() { return 1; }; " + h.putBack(false))
+					code, said := h.runs(without + h.putBack(false))
 					if code != 0 {
 						t.Errorf("%s: the put-back exited %d saying %q", left, code, said)
 					}
 					h.backAsItWas()
+				}
+				h := newPlacedHome(t, argv, layout)
+				h.do(os.Chtimes(h.live, time.Time{}, time.Now().Add(-20*time.Minute)))
+				h.aliveAt(time.Now().Add(-10 * time.Minute))
+				h.do(os.RemoveAll(filepath.Dir(h.held)))
+				code, said := h.runs(without + dropDeadHold(shellword.Quote(h.live)))
+				if got := readAt(h.target); code != 0 || got != h.own {
+					t.Errorf("a dead run's: the look exited %d saying %q, the file reads %q, want %q", code, said, got, h.own)
 				}
 			})
 		})
