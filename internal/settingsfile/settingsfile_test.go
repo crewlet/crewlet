@@ -138,7 +138,7 @@ func TestALockThatCannotBeLookedAtIsAnError(t *testing.T) {
 // A PROCESS THAT DIDN'T GET ITS OWN LOCK can't tell who else goes by the file, and changes nothing in it, until it has
 // it: nobody else sees that one either, and nothing says that the process before it has ended.
 //
-// Mutation: pass over the failure to tell the others, or to make the change.
+// Mutation: pass over the failure to tell the others, to make the change, or to look at one.
 func TestAProcessWithoutItsLockChangesNothing(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -156,6 +156,9 @@ func TestAProcessWithoutItsLockChangesNothing(t *testing.T) {
 	}
 	if err := next.Make("node-a", next.Text(), []byte("node:\n  id: b\n"), byAda()); err == nil {
 		t.Error("without its lock it changes the file")
+	}
+	if err := next.Staged("node-a", []byte("node:\n  id: b\n"), func(string) error { return nil }); err == nil {
+		t.Error("without its lock it puts a copy beside the file")
 	}
 	if now, err := next.Now(); err != nil || !now.Same(next) {
 		t.Errorf("the file holds %q (%v), want it as it was", now.Text(), err)
