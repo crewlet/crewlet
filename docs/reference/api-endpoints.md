@@ -9693,8 +9693,8 @@ GET /fleet/settings/{node}[?defaults=false]
   },
   "effective": [
     {"path": "api.external_url", "value": "https://crewlet.example.com", "from": "file"},
-    {"path": "api.port", "value": 8000, "from": "default"},
-    {"path": "node.roles", "value": ["data", "ingress"], "from": "flag", "by": "-roles"}
+    {"path": "node.roles", "value": ["data", "ingress"], "from": "flag", "by": "-roles"},
+    {"path": "stream.replicas", "value": 1, "from": "default"}
   ],
   "refusal": {
     "error": "node_settings_managed",
@@ -9732,7 +9732,7 @@ GET /fleet/settings/{node}[?defaults=false]
 PATCH /fleet/settings/{node}?confirm={node}[&dry_run=true][&now=true][&force=true]
 Content-Type: application/merge-patch+json
 
-{"settings": {"node": {"max_concurrent": 4, "owner": null}}}
+{"settings": {"node": {"max_concurrent": 4}, "logging": {"level": null}}}
 ```
 
 [Change a node's settings file](../guides/node-settings.md#changing-a-setting) through any node. `settings` is a [JSON Merge Patch](https://www.rfc-editor.org/rfc/rfc7396) of the `settings` that [the `GET`](#a-nodes-settings) answers: what is to change, `null` for what is to go, and a list as a whole. The node judges it, puts the changed file in the place of the old one and restarts. `crewlet fleet set` is a client.
@@ -9751,8 +9751,8 @@ The answer is `202` where the node restarts with the changed file, and `200` for
   "node": "node-b",
   "changed": true,
   "moves": [
-    {"path": "node.max_concurrent", "class": "open", "before": 2, "after": 4},
-    {"path": "node.owner", "class": "open", "before": "platform"}
+    {"path": "logging.level", "class": "open", "before": "debug"},
+    {"path": "node.max_concurrent", "class": "open", "before": 2, "after": 4}
   ],
   "warnings": [],
   "needs_keeping": false,

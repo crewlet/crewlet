@@ -24,8 +24,8 @@ its engine, it goes back to the file it had. `-wait` tells you which of the two 
 [`crewlet fleet settings`](#seeing-what-a-node-runs-with) says so later, with what went wrong.
 
 - **To see what a change would do**, add `-check`. Nothing is changed.
-- **To take a setting out of the file**, give it `null`: `node.owner=null` puts it back at its
-  default.
+- **To take a setting out of the file**, give it `null`: `logging.level=null` puts it back at
+  its default.
 - **A list is given whole, as JSON**: `'node.roles=["seats"]'`. A map takes one key at a time,
   `node.labels.zone=eu`, or JSON where a key has a dot in it: `'node.labels={"example.com/zone": "eu"}'`.
 - **A credential is given as the `${VAR}` that holds it**, never itself: single-quote it, or the
