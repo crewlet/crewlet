@@ -14,8 +14,8 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'one TestAStoppedPeerIsPassedOnlyWhereNoEvictionCounts'
-          - 'brkset zf-an-empty-ones-counts zf-every-floor-counts zf-own-by-first-record'
+          - 'histp 10090179'
+          - 'histp 10090111'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -24,7 +24,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 0e6529050943274efe9ac69ef4b79f3c67878414
+          ref: 118673fd7058efc624227133e4f795916cd8b0c8
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
