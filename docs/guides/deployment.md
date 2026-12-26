@@ -1064,12 +1064,18 @@ The record never reaches the node's applier, and every lease, watch and request 
 write_timeout: retry
 ```
 
-at the top level of the configuration of every server `stream.url` reaches. A batch still crossing is then written on rather than cut; the server closes a connection only when nothing of a batch crosses within `write_deadline`: a dead link, which is what the deadline is for. The cost is the server's memory: a client that has truly stopped reading holds up to the server's `max_pending`, 64 MB by default, until its deadline passes.
+at the top level of the configuration of every server `stream.url` reaches. A batch still crossing is then written on rather than cut. The server still closes a connection in two cases:
 
-Where you keep `close`, the server's `write_deadline` has to outlast the largest batch at the slowest link a node uses. At the floor that is four minutes for one 8 MiB message, more for the reply to a read of one, more again for a batch, so `retry` is the setting to reach for. Neither setting reaches the engine, so a node cannot check them. The server logs each cut:
+- **Nothing of a batch crosses within `write_deadline`**: a dead link, which is what the deadline is for.
+- **More than `max_pending` waits for the connection**, 64 MiB by default, whatever `write_timeout` says. Six replies of 11.2 MB are past it. Where the server's log names it (below), raise `max_pending` on every server `stream.url` reaches. It is also what the setting costs: the most memory the server holds for each client that has stopped reading.
+
+A read whose connection was cut under it is asked again once the node has reconnected, so a cut now and then costs seconds. One that repeats keeps the node behind.
+
+Where you keep `close`, the server's `write_deadline` has to outlast the largest batch at the slowest link a node uses. At the floor that is four minutes for one 8 MiB message, more for the reply to a read of one, more again for a batch, so `retry` is the setting to reach for. Neither setting reaches the engine, so a node cannot check them. The server logs each cut, and which limit it was:
 
 ```text
 Slow Consumer Detected: WriteDeadline of 10s exceeded with <n> chunks of <n> total bytes.
+Slow Consumer Detected: MaxPending of 67108864 Exceeded
 ```
 
 An embedded fleet needs none of this: a node's own connection there is in-process, and its links carry leaf connections and routes, whose policy is already `retry`.
