@@ -10,7 +10,7 @@ import (
 // that nothing sets, and never what may be a key put in its name's place.
 //
 // Mutations, each red: say one reason for all; name no variable; name whatever stands there;
-// hold a quote in a reason.
+// hold a quote in a reason; say a key by its first bytes.
 func TestEachLineThatGoesSaysItsOwnReason(t *testing.T) {
 	t.Parallel()
 	p, _ := Builtin("hermes")
@@ -55,6 +55,13 @@ func TestEachLineThatGoesSaysItsOwnReason(t *testing.T) {
 		if got := string(settled.Content); !strings.Contains(got, "# Commented out by Crewlet ("+tc.why+" and take this mark away): "+short) {
 			t.Errorf("%s: the file holds\n%s\nwant why %s went", name, got, tc.setting)
 		}
+	}
+	// A KEY PUT IN A NAME'S PLACE is said as every log says one, however long the name.
+	key := "sk-ant-" + strings.Repeat("Ab3Cd4", 14)
+	rest, names, err := lessAlone(settings, []byte("providers:\n  "+key+":\n    base_url: https://step.example.com/v1\n    key_env: OPENAI_API_KEY\n"),
+		Launched{Keys: []string{"OPENAI_API_KEY"}, Env: map[string]string{"OPENAI_API_KEY": "sk-launch-2"}})
+	if err != nil || len(names) == 0 || strings.Contains(strings.Join(names, " "), "Ab3Cd4") || !strings.Contains(string(rest), key) {
+		t.Errorf("%q taken out, %v; want the key named by none, and left in the file:\n%s", names, err, rest)
 	}
 	for _, why := range []string{whyAddress, whyKey, whyLent, whyOpen, whyUnalike, whyUnset(""), whyUnset("MINE"), whyNoKey(""), whyNoKey("MINE"), whyUnread, whyOther("GLM_API_KEY"),
 		whyNone("", HoldsText), whyNone("MINE", HoldsText)} {

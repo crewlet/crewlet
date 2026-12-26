@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/crewlet/crewlet/internal/redact"
 )
 
 // addressPlace is a mapping of an [AddressFile] that may say where calls go, with what it
@@ -959,7 +961,8 @@ func pathText(path []any) string {
 			fmt.Fprintf(&b, "[%d]", step)
 			continue
 		}
-		if len(name) > askedNameMax {
+		// WHOLE, since a key somebody wrote in a name's place is known by its length too.
+		if name = redact.Secrets(name); len(name) > askedNameMax {
 			name = name[:askedNameMax] + "…"
 		}
 		if strings.ContainsFunc(name, func(c rune) bool {

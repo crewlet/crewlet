@@ -1038,11 +1038,16 @@ const endpointsOwnKey = "give an endpoint of your own a key of its own, written 
 	"variable that the entry's env, role.sandbox.env or the harness's .env sets"
 
 // takenOut says that names, settings or variables of file, were commented out in it, and
-// in detail why and what keeps them; for none nothing.
+// in detail why and what keeps them; for none nothing. A NAME IS THE FILE'S OWN WORDS, and may
+// be a key that somebody wrote in a name's place, so each is redacted.
 func takenOut(ctx context.Context, to *slog.Logger, box, file string, names []string, detail string) {
 	if len(names) > 0 {
-		to.WarnContext(ctx, "sandbox_sign_in_address_taken_out", "sandbox_id", box, "file", file, "variables", names,
-			"detail", detail)
+		said := make([]string, len(names))
+		for i, name := range names {
+			said[i] = redact.Secrets(name)
+		}
+		to.WarnContext(ctx, "sandbox_sign_in_address_taken_out", "sandbox_id", box, "file", file, "variables", said,
+			"detail", redact.Secrets(detail))
 	}
 }
 
