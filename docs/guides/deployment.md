@@ -1719,10 +1719,10 @@ drain takes about a second on a healthy fleet: letting its consumers' last fetch
 which an open sandbox bridge session spends whole), flushing the auxiliary
 spend, the reads of unit repositories and the day's usage, on a seats pod the sandbox coordinator's own end (a retry still running, whose teardowns are held to one grace from the stop, a session keep still
 uploading, and the stamp of each keep it cuts, thirty seconds each), and closing
-the store. With each step waiting out its own bound it takes up to about 136 s on a member that runs seats and has lost both its
-event stream and its coordination store, about 140 s on a node without
-`data`, and about 46 s on a member that runs none (see
-[Graceful shutdown](../concepts/agent-runtime.md#graceful-shutdown)); the extra 150 s covers that.
+the store. The engine holds all of that to 150 s at the shipped lease TTL and ends a stop
+that takes longer (see
+[Graceful shutdown](../concepts/agent-runtime.md#graceful-shutdown)), which the extra 150 s covers;
+on a pod that runs no seats its steps come to 55 s at most.
 It does not cover a snapshot or backup still copying a large database, which the stop waits for: one copy, about as long as `crewlet backup` takes to copy it. The stop waits for it last, so a pod killed then loses that copy alone.
 So even a deployment whose turns finish in seconds
 needs 150 s, not Kubernetes' 30 s default; 180 s where a pod runs
@@ -2897,7 +2897,7 @@ drops them:
 | What | Why it bypasses the handler |
 |---|---|
 | Everything before the Tier A document is read | The log file is named *by* that document, so it cannot be open yet |
-| The [seat watchdog's](../concepts/seat-ownership.md) exit notice | It writes to stderr directly and calls `os.Exit(75)`; a wedged process has not earned a configured handler. A broker that declared itself dead leaves by the same exit with code `69`, after an `embedded_broker_died` line that does go through the handler |
+| The [seat watchdog's](../concepts/seat-ownership.md) exit notice and every goroutine's stack after it, a stop's that [hangs](../concepts/agent-runtime.md#graceful-shutdown) too | It writes to stderr directly and calls `os.Exit(75)`; a wedged process has not earned a configured handler. A broker that declared itself dead leaves by the same exit with code `69`, after an `embedded_broker_died` line that does go through the handler |
 | "log file *X*: no space left on device" | A sink cannot report its own failure through itself |
 
 **A terminal about to go quiet says so.** Before the switch the engine writes

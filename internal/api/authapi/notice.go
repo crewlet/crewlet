@@ -233,7 +233,7 @@ func (s *Service) resolveLogout(ctx context.Context, p *pendingLogout) error {
 		if err != nil {
 			return err
 		}
-		held, err := s.directory.PersonByIssuer(ctx, blind)
+		held, _, err := s.directory.PersonByIssuer(ctx, blind)
 		if err != nil {
 			return err
 		}
@@ -413,7 +413,7 @@ func (s *Service) revokeForIssuer(w http.ResponseWriter, r *http.Request, disabl
 		abandoned(w, r, err)
 		return false
 	}
-	held, err := s.directory.PersonByIssuer(r.Context(), blind)
+	held, _, err := s.directory.PersonByIssuer(r.Context(), blind)
 	switch {
 	case err != nil:
 		s.releaseNotice(r.Context(), key)

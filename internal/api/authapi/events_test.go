@@ -65,7 +65,7 @@ type estate struct {
 	// passwordKeys are the keys other people's passwords are sealed under.
 	passwordKeys []string
 
-	// before runs against the credential set a SetCredentials decide
+	// before runs against the credential set a write's decide
 	// reads, ahead of the surface's own Apply — the other writer that
 	// landed first in a race.
 	before func([]iamdomain.Credential) []iamdomain.Credential
@@ -76,6 +76,10 @@ type estate struct {
 	// counters are the revocation epoch and session generation a session
 	// is opened at, which the writer reads in its own snapshot.
 	counters iamdomain.SessionOpened
+
+	// sinceProved, where a case sets it, runs as a session is opened, before
+	// it is judged: what somebody else's write did since the proof was read.
+	sinceProved func()
 
 	// starts are the sessions this estate was asked to open, in order.
 	starts []iamdomain.SessionStart
@@ -121,7 +125,7 @@ type estate struct {
 	// revokeOps are the operation ids every Revoke was asked under.
 	revokeOps []string
 
-	// credentialOps are the operation ids every SetCredentials was asked
+	// credentialOps are the operation ids every write of credentials was asked
 	// under, in order.
 	credentialOps []string
 
@@ -181,6 +185,9 @@ func (e *estate) outcome(write, opID string, seq uint64) statelog.Result {
 	result := applied(statelog.Position{Stream: "CREWLET_IAM_LOG", Seq: seq})
 	result.OpID = opID
 	result.Collapsed = e.collapsed[write]
+	if e.pending[write] {
+		result.Outcome = statelog.OutcomePending
+	}
 	return result
 }
 
@@ -255,6 +262,16 @@ func (e *estate) SignIn(ctx context.Context, login, _ string) (iamdomain.SignIn,
 func (e *estate) OpenSession(_ context.Context, in iamdomain.SessionStart) (iamdomain.SessionOpened, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if e.sinceProved != nil {
+		e.sinceProved()
+	}
+	// WHERE A PROOF WAS GIVEN IS JUDGED as the domain judges it, against the
+	// counters as they are when the session opens.
+	for _, at := range []*iamdomain.Counters{in.Proof.VouchedAt, in.Proof.Continues} {
+		if at != nil && (e.counters.Epoch > at.Epoch || e.counters.Generation > at.Generation) {
+			return iamdomain.SessionOpened{}, iamdomain.ErrProofOver
+		}
+	}
 	e.starts = append(e.starts, in)
 	if err := e.refuse["OpenSession"]; err != nil {
 		return iamdomain.SessionOpened{}, err
@@ -272,6 +289,28 @@ func (e *estate) OpenSession(_ context.Context, in iamdomain.SessionStart) (iamd
 func (e *estate) SetCredentials(ctx context.Context, in iamdomain.CredentialSet) (
 	statelog.Result, error) {
 
+	return e.rewriteCredentials(ctx, "SetCredentials", in.OpID, in.Apply)
+}
+
+// SpendSecondFactor records a use as the domain does, by its own verdict on the
+// person this estate holds.
+func (e *estate) SpendSecondFactor(ctx context.Context, in iamdomain.FactorSpend) (
+	spent iamdomain.FactorSpent, err error) {
+
+	spent.Result, err = e.rewriteCredentials(ctx, "SpendSecondFactor", in.OpID,
+		func(held []iamdomain.Credential) (formed []iamdomain.Credential, err error) {
+			formed, spent.Remaining, err = in.Of(iamdomain.Person{
+				Stage: e.person.Stage, Credentials: held})
+			return formed, err
+		})
+	return spent, err
+}
+
+// rewriteCredentials lands what form makes of the person's credentials, as the
+// write named write.
+func (e *estate) rewriteCredentials(ctx context.Context, write, opID string,
+	form func([]iamdomain.Credential) ([]iamdomain.Credential, error)) (statelog.Result, error) {
+
 	// A WRITE ON A CONTEXT THAT HAS ENDED LANDS NOTHING, as the domain's
 	// publisher refuses one — or a write handed no time at all would read
 	// here as one that landed.
@@ -280,26 +319,26 @@ func (e *estate) SetCredentials(ctx context.Context, in iamdomain.CredentialSet)
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.credentialOps = append(e.credentialOps, in.OpID)
-	if err := e.refuse["SetCredentials"]; err != nil {
+	e.credentialOps = append(e.credentialOps, opID)
+	if err := e.refuse[write]; err != nil {
 		return statelog.Result{}, err
 	}
-	if e.collapsed["SetCredentials"] {
+	if e.collapsed[write] {
 		// ANSWERED FROM THE LEDGER BEFORE ANY DECIDE: the Apply this call
 		// formed never runs, and the set the estate holds is a copy's.
-		return e.outcome("SetCredentials", in.OpID, 10), nil
+		return e.outcome(write, opID, 10), nil
 	}
 	held := slices.Clone(e.person.Credentials)
 	if e.before != nil {
 		held = e.before(held)
 	}
-	formed, err := in.Apply(held)
+	formed, err := form(held)
 	if err != nil {
 		// A REFUSAL IN THE SNAPSHOT publishes nothing, as the domain's
 		// decide does.
 		return statelog.Result{}, err
 	}
-	result := e.outcome("SetCredentials", in.OpID, 10)
+	result := e.outcome(write, opID, 10)
 	if result.Outcome == statelog.OutcomeUnknown {
 		// WHETHER IT LANDED IS WHAT NOBODY CAN SAY; the estate here
 		// keeps the set it had, which is the harder of the two for the
@@ -342,9 +381,6 @@ func (e *estate) SetPassword(_ context.Context, in iamdomain.PasswordSet) (
 		}
 	}
 	result := e.outcome("SetPassword", in.OpID, 12)
-	if e.pending["SetPassword"] {
-		result.Outcome = statelog.OutcomePending
-	}
 	if result.Outcome == statelog.OutcomeUnknown {
 		return result, nil
 	}

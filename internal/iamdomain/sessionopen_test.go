@@ -164,7 +164,7 @@ func openSession(t *testing.T, rig *writeRig, person string) (*session.Signer, s
 	if err := rig.draining(func() error {
 		var err error
 		opened, err = rig.writer.OpenSession(t.Context(), iamdomain.SessionStart{
-			Lineage: lineage.String(), Person: person,
+			Lineage: lineage.String(), Person: person, Proof: rig.proved(person),
 			AbsoluteExpiresAt: fleettime.StoredDeadline(expires), OpID: "session:" + lineage.String(),
 		})
 		return err
@@ -215,7 +215,7 @@ func TestASessionsProofIsReadBackAsItsOwnFact(t *testing.T) {
 		lineage := uuid.Must(uuid.NewV7()).String()
 		if err := rig.draining(func() error {
 			_, err := rig.writer.OpenSession(t.Context(), iamdomain.SessionStart{
-				Lineage: lineage, Person: person, ProvedAt: tc.proved,
+				Lineage: lineage, Person: person, ProvedAt: tc.proved, Proof: rig.proved(person),
 				AbsoluteExpiresAt: fleettime.StoredDeadline(time.Now().Add(time.Hour)),
 				OpID:              "session:" + lineage,
 			})

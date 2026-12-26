@@ -317,6 +317,12 @@ const (
 // moves one of them and writes no `revoked_at`.
 type Counters struct{ Epoch, Generation uint64 }
 
+// MovedPast reports whether either counter has moved on since stated, which ends
+// what was stated at it. Counters only move forward.
+func (c Counters) MovedPast(stated Counters) bool {
+	return c.Epoch > stated.Epoch || c.Generation > stated.Generation
+}
+
 // EndedBy reports a credential a COUNTER ended: a machine token minted, or a
 // reset link issued, at an epoch or generation since moved on (the comparison
 // [credential.CheckToken] refuses a token on). Counters only move forward, so
@@ -325,7 +331,7 @@ type Counters struct{ Epoch, Generation uint64 }
 // the password after reactivation.
 func (c Credential) EndedBy(now Counters) bool {
 	return (c.Method == MethodToken || c.Method == MethodReset) &&
-		(now.Epoch > c.Epoch || now.Generation > c.Generation)
+		now.MovedPast(Counters{Epoch: c.Epoch, Generation: c.Generation})
 }
 
 // stampIssued is after with every reset link not in before stamped with the

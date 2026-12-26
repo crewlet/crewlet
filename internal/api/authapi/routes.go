@@ -116,7 +116,8 @@ const tokenLifetime = time.Hour
 // value at once takes a new id. It is STEPPED UP BY CONSTRUCTION, as the
 // bearer is, or break-glass would reach no step-up surface. Only a presented
 // token is exchanged. As every fresh sign-in does ([Service.openSignIn]), it
-// closes the session the old cookie named; the header wins the request.
+// closes the session the old cookie named once its own is open; the header wins
+// the request.
 func (s *Service) Token(w http.ResponseWriter, r *http.Request) {
 	principal, resolution := iam.From(r.Context())
 	switch resolution {
@@ -154,10 +155,10 @@ func (s *Service) Token(w http.ResponseWriter, r *http.Request) {
 	signedIn := s.signer.Clock().Started()
 	expires := signedIn.Deadline(tokenLifetime)
 	opID := sessionOpID(lineage)
-	s.endEveryHeld(r, s.replacing)
 	opened, err := s.behalf(principal).OpenSession(r.Context(), iamdomain.SessionStart{
 		Lineage: lineage.String(), Person: subject,
 		AbsoluteExpiresAt: expires,
+		Proof:             iamdomain.SessionProof{Token: true},
 		UserAgent:         r.UserAgent(), Remote: s.sourceOf(r),
 		OpID:   opID,
 		NoWait: true,
@@ -187,6 +188,7 @@ func (s *Service) Token(w http.ResponseWriter, r *http.Request) {
 		httpjson.Fail(w, http.StatusInternalServerError, httpjson.CodeInternalError)
 		return
 	}
+	s.endEveryHeld(r, s.replacing)
 	session.Issue(w, s.boot.API.ExternalBase(), bearer, expires)
 	log.InfoContext(r.Context(), "api_token_exchanged",
 		"token", entry.ID, "seat", principal.Seat, "expires_at", expires.Shown())
@@ -366,9 +368,9 @@ func (s *Service) StepUp(w http.ResponseWriter, r *http.Request) {
 	// fresh reauth instant on the row every node reads. A field written
 	// locally would be proof on ONE node, and the surface that asks for it
 	// is reached through whichever node a request lands on.
-	adm.ticket.Succeed()
 	s.completeSignIn(w, r, held, signIn{
-		method: types.SignInPassword, factor: factor.factor,
+		adm: adm, method: types.SignInPassword, factor: factor.factor,
+		proof:    iamdomain.SessionProof{Password: verifier.ID, Factor: factor.credential},
 		stepUp:   true,
 		replaces: replaced.Bearer.Lineage.String(),
 		signedIn: replaced.Bearer.SignedInAt,
@@ -405,15 +407,22 @@ func (s *Service) stepUpWithFactor(w http.ResponseWriter, r *http.Request,
 	if !ok {
 		return
 	}
-	adm.ticket.Succeed()
 	s.completeSignIn(w, r, held, signIn{
-		method: types.SignInIssuer, factor: factor.factor, issuer: true,
+		adm: adm, method: types.SignInIssuer, factor: factor.factor, issuer: true,
+		proof:         continues(replaced, factor.credential),
 		issuerSession: replaced.Session.IssuerSession,
 		stepUp:        true,
 		replaces:      replaced.Bearer.Lineage.String(),
 		signedIn:      replaced.Bearer.SignedInAt,
 		absolute:      replaced.Bearer.AbsoluteExpiresAt,
 	})
+}
+
+// continues is the proof of a session that keeps replaced's sign-in and adds the
+// second factor held as credential factor.
+func continues(replaced session.Validation, factor string) iamdomain.SessionProof {
+	return iamdomain.SessionProof{Factor: factor, Continues: &iamdomain.Counters{
+		Epoch: replaced.Bearer.Epoch, Generation: replaced.Bearer.Generation}}
 }
 
 // ownSession is the session person made this request through, validated here,

@@ -790,7 +790,9 @@ the directory refuses (a taken login) writes nothing and the person chooses
 another. The link stays single-use: a redeemed or expired invitation is refused
 before anything is written, the record that creates the person spends it, and an
 address somebody is already enrolled under is refused in that record's own
-snapshot.
+snapshot. Of two submissions of one link at once, one is signed in and the other
+is told the link is spent. A redemption that is saved but not applied on this node
+yet opens no session: the person is told they have joined and signs in.
 
 Absent, redeemed, expired and wrong-secret are **one refusal**: the remedy is
 the same, and telling them apart would send somebody whose link merely aged out
@@ -1268,7 +1270,8 @@ the snapshot that checked them:
 
 Two sign-ins presenting the same code at once are arbitrated like any write to
 the same person: one lands, the other finds it spent and gets the same generic
-error as a wrong code. A sign-in whose spend cannot be recorded (the identity log
+error as a wrong code. So does one whose app or codes were replaced, or whose
+person was suspended, since the code was checked. A sign-in whose spend cannot be recorded (the identity log
 is unreachable) or whose outcome nobody can establish (the broker took the append
 and never answered) is answered 503 rather than opening a session on a code that
 would still work. Presenting the code again decides afresh: a spend that landed
@@ -1279,6 +1282,27 @@ The same holds for every write the sign-in surface and the directory make: an
 can confirm mints no cookie, an invitation no link, a machine token no value, and
 a logout, revocation, removal or reset says nothing on the audit feed until its
 record is durable.
+
+### A session opens only while what was proved for it still holds
+
+Opening a session states what was proved for it, and the write that records the
+session judges that on the rows it is decided from:
+
+| The session opens on | Recorded only while |
+|---|---|
+| a password, or an invitation that set one | it is still that person's password, and they hold no second factor that was not checked |
+| a second factor beside it | that authenticator app or set of recovery codes still stands |
+| the company's identity provider | the account it vouched for is still linked to them, and they have not been signed out everywhere, nor every session invalidated, since it did |
+| a session already open (a step-up on single sign-on, a required enrolment) | they have not been signed out everywhere, nor every session invalidated, since it opened |
+
+In every case the person must be one who may act. Otherwise nothing is recorded:
+a sign-in gets the generic refusal, and a step-up, a password change or an
+enrolment `401 session_revoked`. Either counts as a failed sign-in. A password
+rewritten [at a higher cost](#raising-the-cost-re-hashes-on-the-next-sign-in) is
+still the same password. Where this node cannot write a session's record yet, the
+answer is 503, never a refusal. A Tier A token's session is its config entry's, so
+there is nothing here to judge.
+
 ### A sign-in endpoint is not a roster
 
 The failure to close is an attacker learning **who works here**, in unlimited requests, from which requests were throttled or how long each took. Two mechanisms:
@@ -1475,7 +1499,7 @@ Every other invitation goes with plain parameters, and the engine compares the a
 
 **The request is signed under the keyring.** Each keyring entry derives its own P-256 key, never stored, so every node with the same keyring signs and publishes the same keys; the active entry's key signs, and every entry's is published at `GET /auth/oidc/jwks`, each named by its thumbprint. [Rotating the keyring](secret-store.md#rotating-the-keyring-with-nothing-in-flight-lost) rotates it: the new key is published from the first restart, signs from the flip, and is withdrawn when the old entry is dropped, long after the five minutes a request lives. The engine publishes at most four keys, so a node with an issuer holds at most **four keyring entries** (`crewlet validate` refuses a fifth in `secrets.keys`, and the node refuses one a Vault keyring unwraps at start).
 
-**What the issuer answers** lands an invitation back on its screen, `/dashboard#/invite/<id>` (the link's id, never its secret), and a sign-in on the sign-in, naming why ([API Endpoints](../reference/api-endpoints.md#routes) lists each): the person cancelled or the company is full (`issuer_cancelled`), the issuer refused the signed request (`issuer_invitation_refused`, only for a flight that sent one: this node's clock or the request's claims, for the operator to look into), the issuer is down (`issuer_unavailable`), or it refused the request (`issuer_refused`).
+**What the issuer answers** lands an invitation back on its screen, `/dashboard#/invite/<id>` (the link's id, never its secret), and a sign-in on the sign-in, naming why ([API Endpoints](../reference/api-endpoints.md#routes) lists each): the person cancelled or the company is full (`issuer_cancelled`), the issuer refused the signed request (`issuer_invitation_refused`, only for a flight that sent one: this node's clock or the request's claims, for the operator to look into), the issuer is down (`issuer_unavailable`), or it refused the request (`issuer_refused`). An invitation redeemed on a node that has not applied it yet lands on the sign-in instead (`issuer_joined`): the person signs in through the issuer.
 
 ## The session cookie
 

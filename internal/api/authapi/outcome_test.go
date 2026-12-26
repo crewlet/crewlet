@@ -36,7 +36,7 @@ func TestAnUnknownOutcomeIsNeverBuiltOnOrAnnounced(t *testing.T) {
 		write string
 		do    func(t *testing.T, r *signInRig) *httptest.ResponseRecorder
 	}{{
-		name: "a second factor's spend", write: "SetCredentials",
+		name: "a second factor's spend", write: "SpendSecondFactor",
 		do: func(t *testing.T, r *signInRig) *httptest.ResponseRecorder {
 			return r.signIn(t, "jane.doe", password, appCode(t, clock))
 		},
@@ -110,7 +110,7 @@ func TestAnUnknownOutcomeIsNeverBuiltOnOrAnnounced(t *testing.T) {
 					}
 				}
 			}
-			if tc.write == "SetCredentials" && strings.HasPrefix(tc.name, "a second") {
+			if tc.write == "SpendSecondFactor" {
 				r.estate.mu.Lock()
 				opened := len(r.estate.starts)
 				r.estate.mu.Unlock()

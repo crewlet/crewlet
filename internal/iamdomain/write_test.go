@@ -684,6 +684,10 @@ func (r *writeRig) column(query string, args ...any) []string {
 type rigWaiter struct {
 	mu sync.Mutex
 	at statelog.Position
+
+	// begun, where a case sets it, is what happens once a write has begun and
+	// before its snapshot: whatever a decide reads is read after it.
+	begun func()
 }
 
 func (w *rigWaiter) reach(p statelog.Position) {
@@ -706,8 +710,13 @@ func (w *rigWaiter) Reached() statelog.Position { return w.Committed() }
 
 // StreamIdentity and Truncated are the stream identity the publisher asks
 // before every append: the rig's log is the one its rows came from, always.
-func (w *rigWaiter) StreamIdentity() error { return nil }
-func (w *rigWaiter) Truncated() error      { return nil }
+func (w *rigWaiter) StreamIdentity() error {
+	if w.begun != nil {
+		w.begun()
+	}
+	return nil
+}
+func (w *rigWaiter) Truncated() error { return nil }
 
 // Voided voids nothing: the rig applies by hand and never re-anchors, so no
 // generation is ever abandoned or overtaken under it.

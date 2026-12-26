@@ -253,7 +253,7 @@ func TestALostRaceIsToldInTheWordsOfWhatWasAsked(t *testing.T) {
 		do                func(t *testing.T, r *signInRig) *httptest.ResponseRecorder
 	}{
 		{"a sign-in's session", "OpenSession", authapi.GestureRaced, signIn},
-		{"a sign-in's second factor", "SetCredentials", authapi.GestureRaced, signIn},
+		{"a sign-in's second factor", "SpendSecondFactor", authapi.GestureRaced, signIn},
 		{"signing out everywhere", "Revoke", statelog.LostRace,
 			func(_ *testing.T, r *signInRig) *httptest.ResponseRecorder {
 				return r.asPerson(http.MethodPost, "/auth/logout/all", "")

@@ -204,6 +204,7 @@ var sentinels = []sentinel{
 	{"iamdomain.ErrAssistRefused", iamdomain.ErrAssistRefused},
 	{"iamdomain.ErrClaimed", iamdomain.ErrClaimed},
 	{"iamdomain.ErrCollapsed", iamdomain.ErrCollapsed},
+	{"iamdomain.ErrFactorSpent", iamdomain.ErrFactorSpent},
 	{"iamdomain.ErrInvalid", iamdomain.ErrInvalid},
 	{"iamdomain.ErrInvalidLogin", iamdomain.ErrInvalidLogin},
 	{"iamdomain.ErrInvalidToken", iamdomain.ErrInvalidToken},
@@ -217,6 +218,8 @@ var sentinels = []sentinel{
 	{"iamdomain.ErrNotLinked", iamdomain.ErrNotLinked},
 	{"iamdomain.ErrOperationReused", iamdomain.ErrOperationReused},
 	{"iamdomain.ErrPeopleLimit", iamdomain.ErrPeopleLimit},
+	{"iamdomain.ErrProofOver", iamdomain.ErrProofOver},
+	{"iamdomain.ErrProofUnstated", iamdomain.ErrProofUnstated},
 	{"iamdomain.ErrRefused", iamdomain.ErrRefused},
 	{"iamdomain.ErrSeatRequired", iamdomain.ErrSeatRequired},
 	{"iamdomain.ErrSessionEnded", iamdomain.ErrSessionEnded},
@@ -290,6 +293,7 @@ var sentinels = []sentinel{
 	// took and one named already each mean a different next step for the
 	// engine, so each crosses as itself.
 	{"executordomain.ErrBoxArchiveNamed", executordomain.ErrBoxArchiveNamed},
+	{"executordomain.ErrBoxArchivePassed", executordomain.ErrBoxArchivePassed},
 	{"executordomain.ErrBoxArchiveTaken", executordomain.ErrBoxArchiveTaken},
 	{"executordomain.ErrCarryGone", executordomain.ErrCarryGone},
 	{"executordomain.ErrConflict", executordomain.ErrConflict},

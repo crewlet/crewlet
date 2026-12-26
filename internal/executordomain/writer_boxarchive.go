@@ -107,7 +107,8 @@ func lowerSHA256(s string) bool {
 // objstore.RecordWithin ago ([ErrUploadStale]); a turn whose row names no
 // session or another conversation ([ErrNotFound]); and one that already has
 // an archive ([ErrInvalid]: a box is sealed once). The apply may still write
-// nothing, so it reads the row back: [ErrNotFound] where it did not land.
+// nothing, so it reads the row back: [ErrNotFound] where it did not land, and
+// [ErrBoxArchivePassed] for a repeat whose first landed and whose row is gone since.
 func (w *Writer) NameBoxArchive(ctx context.Context, c Call, n NewBoxArchive) (statelog.Result, error) {
 	if err := c.validate(); err != nil {
 		return statelog.Result{}, err
@@ -153,11 +154,13 @@ func (w *Writer) NameBoxArchive(ctx context.Context, c Call, n NewBoxArchive) (s
 	switch {
 	case err != nil:
 		return res, err
-	case !found || row.Object.Key != n.Object.Key:
-		return res, fmt.Errorf("%w: %s's box of turn %s was not named: its session was released "+
-			"since the decide", ErrNotFound, n.Handle, n.Turn)
+	case found && row.Object.Key == n.Object.Key:
+		return res, nil
+	case res.Collapsed:
+		return res, fmt.Errorf("%w: %s's box of turn %s", ErrBoxArchivePassed, n.Handle, n.Turn)
 	}
-	return res, nil
+	return res, fmt.Errorf("%w: %s's box of turn %s was not named: its session was released "+
+		"since the decide", ErrNotFound, n.Handle, n.Turn)
 }
 
 // BoxTaker is a turn taking one sealed box for its restore, or giving it back.

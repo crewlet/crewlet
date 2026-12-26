@@ -740,6 +740,9 @@ where they are, and whichever node takes each seat runs its turn again, so what 
 turn had done outside Crewlet may be done twice. Asked again with `-now`, a node that
 waits for anything stops waiting.
 
+**A node never hangs halfway down.** Once nothing is left to wait for, one that isn't
+down within [150 s](../concepts/agent-runtime.md#graceful-shutdown) ends itself.
+
 **How far a node has got** is on [`GET /fleet`](../reference/api-endpoints.md#get-fleet)
 (`away`) for as long as it takes no work, whoever sent it away or started it. One that
 restarts and isn't back ten minutes after it went down is **overdue**: look at its

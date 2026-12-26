@@ -347,6 +347,7 @@ func TestTheApplierSignalsTheDirectoryOnlyWhenAStandingMoved(t *testing.T) {
 	}
 	rig.drain()
 	rig.vacantSeat("sarah-desk")
+	proof := rig.proved(person)
 
 	for _, step := range []struct {
 		name  string
@@ -355,7 +356,7 @@ func TestTheApplierSignalsTheDirectoryOnlyWhenAStandingMoved(t *testing.T) {
 	}{
 		{"a sign-in", false, func() error {
 			_, err := rig.writer.OpenSession(t.Context(), iamdomain.SessionStart{
-				Lineage: uuid.NewString(), Person: person, OpID: "op-session",
+				Lineage: uuid.NewString(), Person: person, OpID: "op-session", Proof: proof,
 				AbsoluteExpiresAt: fleettime.StoredDeadline(brokerAt.Add(12 * time.Hour)),
 			})
 			return err

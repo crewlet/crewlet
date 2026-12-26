@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/oidc"
 	"github.com/crewlet/crewlet/internal/runtoken"
 )
@@ -59,6 +60,30 @@ func TestAFlightAnotherNodeBeganIsNeverLostEarly(t *testing.T) {
 		_, err := fs.open(cookie, tc.judge)
 		if lost := errors.Is(err, errFlightLost); lost != tc.lost || (err != nil && !lost) {
 			t.Errorf("%s: open = %v, want lost %v", name, err, tc.lost)
+		}
+	}
+}
+
+// A FACTOR FLIGHT NAMES EVERYTHING ITS SESSION IS PROVED BY: the person, the
+// link the issuer vouched for and where their counters stood when it did. One
+// that leaves any out, a flight of an older build among them, is a sign-in to
+// start again. Mutation: drop any part of the condition and its row is taken.
+func TestAFactorFlightNamesEverythingItsSessionIsProvedBy(t *testing.T) {
+	t.Parallel()
+	whole := flight{Purpose: purposeFactor, Person: "p", Link: "blind", Vouched: &iamdomain.Counters{}}
+	if !whole.provesFactor() {
+		t.Error("a whole factor flight was refused")
+	}
+	for name, without := range map[string]func(*flight){
+		"another purpose":   func(f *flight) { f.Purpose = purposeSignIn },
+		"no person":         func(f *flight) { f.Person = "" },
+		"no link":           func(f *flight) { f.Link = "" },
+		"no telling whence": func(f *flight) { f.Vouched = nil },
+	} {
+		f := whole
+		without(&f)
+		if f.provesFactor() {
+			t.Errorf("a flight with %s was taken", name)
 		}
 	}
 }
