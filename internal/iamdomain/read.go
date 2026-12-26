@@ -1489,9 +1489,9 @@ func requesterIn(ctx context.Context, tx *sql.Tx, seat string) (Requester, bool,
 	if held {
 		// THE HOLDER'S GRANTS: an unreadable document is no answer, never a
 		// person holding nothing, whom the asker would read as using no app.
-		p, err := DecodePerson(document)
-		if err != nil {
-			return Requester{}, false, fmt.Errorf("iamdomain: open seat %s's holder %s: %w", seat, out.Person, err)
+		p, unread := DecodePerson(document)
+		if unread != nil {
+			return Requester{}, false, fmt.Errorf("iamdomain: open seat %s's holder %s: %w", seat, out.Person, unread)
 		}
 		out.Grants = p.Grants
 		return out, true, nil
