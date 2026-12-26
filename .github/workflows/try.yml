@@ -14,9 +14,11 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'histp 7030068'
-          - 'seeds 7030000-7030500'
-          - 'seeds 7030500-7031000'
+          - 'cases'
+          - 'suite ./cmd/crewlet ./internal/worklet'
+          - 'suite ./internal/engine'
+          - 'seeds 7000500-7001000'
+          - 'seeds 0-500'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -25,7 +27,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 4a5273cb638344e128f91ba846c80937dbf99987
+          ref: e528d4edc978b6e5515b37056230eafef210a41a
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
