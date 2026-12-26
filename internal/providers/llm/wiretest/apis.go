@@ -30,16 +30,16 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case strings.HasSuffix(path, ":countTokens"):
 		writeJSON(w, http.StatusOK, object{"totalTokens": countedTokens})
 	case strings.HasSuffix(path, "/messages"):
-		s.serve(w, body, readMessages, s.writeMessages)
+		s.serve(w, r, body, readMessages, s.writeMessages)
 	case strings.HasSuffix(path, "/responses"):
-		s.serve(w, body, readResponses, s.writeResponses)
+		s.serve(w, r, body, readResponses, s.writeResponses)
 	case strings.HasSuffix(path, "/chat/completions"):
-		s.serve(w, body, readCompletions, s.writeCompletions)
+		s.serve(w, r, body, readCompletions, s.writeCompletions)
 	case strings.HasSuffix(path, ":generateContent"), strings.HasSuffix(path, ":streamGenerateContent"):
 		// Its path names the model and whether it streams, never its body.
 		name, _, _ := strings.Cut(path[strings.LastIndex(path, "/")+1:], ":")
 		stream := strings.HasSuffix(path, ":streamGenerateContent")
-		s.serve(w, body, func(raw []byte) (Request, error) {
+		s.serve(w, r, body, func(raw []byte) (Request, error) {
 			req, err := readGemini(raw)
 			req.Model = name
 			return req, err
@@ -81,7 +81,7 @@ type event struct {
 
 // serve reads a request with read, asks the model and writes its reply with
 // write, as a stream where the request asks for one.
-func (s *Server) serve(w http.ResponseWriter, body []byte, read func([]byte) (Request, error),
+func (s *Server) serve(w http.ResponseWriter, r *http.Request, body []byte, read func([]byte) (Request, error),
 	write func(Request, bool, Reply) written) {
 
 	req, err := read(body)
@@ -97,7 +97,10 @@ func (s *Server) serve(w http.ResponseWriter, body []byte, read func([]byte) (Re
 		return
 	}
 	req.Body = body
-	reply := s.answer(req)
+	reply, there := s.answer(r.Context(), req)
+	if !there {
+		return
+	}
 	if no := reply.Refused; no.Status != 0 {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("X-Should-Retry", "false")
