@@ -316,6 +316,22 @@ describe("an order to a node", () => {
     expect(note()).toContain("It’s down, and starts again.");
   });
 
+  // NOBODY ASKED IT TO: it goes back from changed settings that nobody had it keep, and "asked by
+  // engine" would send a reader looking for whoever that is. An operator may well be called so.
+  //
+  // Mutations: name the engine as whoever asked; take an operator of that name for the node.
+  test("says of a node that it restarts by itself", async () => {
+    for (const [by_kind, says] of [
+      ["system", /^By itself, /],
+      ["operator", /^Asked by engine, /],
+    ] as const) {
+      cleanup();
+      const goes = away({ by: "engine", by_kind });
+      mount(<Fleet node="core-1" />, () => Promise.resolve(fleet([node("core-2")], [goes])));
+      expect(await screen.findByText(says)).toBeDefined();
+    }
+  });
+
   // Mutations: count a node that takes no work itself among those that take the seats; say
   // a drained one still has seats to hand over.
   test("says what the company does without the node", () => {

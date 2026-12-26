@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/settingsfile"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -39,9 +40,11 @@ import (
 type FleetNodeControl interface {
 	Order(ctx context.Context, node string, order engine.NodeOrder) (engine.AwayNode, error)
 	Away(ctx context.Context) ([]engine.AwayNode, error)
-	// Settings is what node says of its own settings file, and Change has it change that and restart with it.
+	// Settings is what node says of its own settings file, Change has it change that and restart with it, and
+	// KeepSettings has it keep the change that it is at work with.
 	Settings(ctx context.Context, node string) (engine.NodeSettings, error)
 	Change(ctx context.Context, node string, c engine.SettingsChange) (engine.SettingsChanged, error)
+	KeepSettings(ctx context.Context, node string, keep engine.SettingsKeep) (*settingsfile.Change, error)
 }
 
 // mountFleetNodes registers the orders, and a node's settings, through the mount
@@ -50,6 +53,7 @@ type FleetNodeControl interface {
 func (a *App) mountFleetNodes(mount func(string, authz.Effect, http.HandlerFunc)) {
 	mount("GET "+nodeSettingsPath, "", a.serveNodeSettings)
 	mount("PATCH "+nodeSettingsPath, "", a.changeNodeSettings)
+	mount("POST "+nodeSettingsPath+"/keep", authz.EffectRewrites, a.keepNodeSettings)
 	for _, op := range engine.NodeOps {
 		mount("POST "+fleetNodePath(op)+"{node}", authz.EffectRewrites,
 			func(w http.ResponseWriter, r *http.Request) { a.serveNodeOrder(w, r, op) })
@@ -100,14 +104,23 @@ func nodeOrdered(w http.ResponseWriter, r *http.Request, op engine.NodeOp) (stri
 		Now: asked.Get("now") == "true", Force: asked.Get("force") == "true"}, true
 }
 
-// nodeConfirmed is the node that r names, twice. False is a request that names none so, and is
-// answered.
-func nodeConfirmed(w http.ResponseWriter, r *http.Request) (string, bool) {
+// nodeNamed is the node that r's path names. False is one that names none, and is answered.
+func nodeNamed(w http.ResponseWriter, r *http.Request) (string, bool) {
 	node := r.PathValue("node")
 	if !config.ValidNodeID(node) {
 		httpjson.FailWithFields(w, http.StatusBadRequest, httpjson.CodeNodeOrderInvalid, httpjson.Detail{
 			"detail": node + " is not a node id",
 			"hint":   "name the node by the id GET /fleet lists it under"})
+		return "", false
+	}
+	return node, true
+}
+
+// nodeConfirmed is the node that r names, twice. False is a request that names none so, and is
+// answered.
+func nodeConfirmed(w http.ResponseWriter, r *http.Request) (string, bool) {
+	node, ok := nodeNamed(w, r)
+	if !ok {
 		return "", false
 	}
 	if r.URL.Query().Get("confirm") != node {

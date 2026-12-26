@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/seat/placement"
+	"github.com/crewlet/crewlet/internal/settingsfile"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -30,6 +31,7 @@ type fakeFleetNodes struct {
 	away     []engine.AwayNode
 	settings func(node string) (engine.NodeSettings, error)
 	change   func(node string, c engine.SettingsChange) (engine.SettingsChanged, error)
+	keep     func(node string, k engine.SettingsKeep) (*settingsfile.Change, error)
 }
 
 type toldNode struct {
@@ -60,6 +62,13 @@ func (f *fakeFleetNodes) Change(_ context.Context, node string, c engine.Setting
 		return engine.SettingsChanged{Node: node}, nil
 	}
 	return f.change(node, c)
+}
+
+func (f *fakeFleetNodes) KeepSettings(_ context.Context, node string, k engine.SettingsKeep) (*settingsfile.Change, error) {
+	if f.keep == nil {
+		return &settingsfile.Change{State: settingsfile.ChangeKept}, nil
+	}
+	return f.keep(node, k)
 }
 
 // AN ORDER REACHES THE ENGINE AS IT WAS ASKED, for the node the path names and by whoever
