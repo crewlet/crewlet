@@ -75,7 +75,7 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 	c.fact(t, "host-web", func(f *fact) { f.fetchesNothingOfTheHosts(t) })
 
 	first := c.box(t)
-	repository(t, first, sandbox.Workspace(first.Home())+"/checked", map[string]string{"AGENTS.md": checkoutRule, "CLAUDE.md": checkoutRule})
+	repository(t, first, sandbox.Workspace(first.Home())+"/"+checkedName, checkedFiles())
 	c.model.source = clonable(t, first)
 	run := c.run(t, first, "run", sandbox.RunRequest{System: standingRule, Brief: firstBrief})
 	c.fact(t, "run", func(f *fact) { f.ended(run, firstAnswer) })
@@ -97,6 +97,14 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 			f.broke("no request held the instructions of the repository checked out in the run's workspace")
 		}
 	})
+	c.fact(t, "skill", func(f *fact) {
+		if !run.held(skillWord) {
+			f.broke("no request listed the skill of the repository checked out in the run's workspace")
+		}
+		if run.held(besideWord) {
+			f.broke("a request held an agent defined beside that repository's skill: more than the skill was handed over")
+		}
+	})
 	c.fact(t, "clone", func(f *fact) {
 		if !run.held(cloneWord) {
 			f.broke("no request held anything of the repository the run cloned, its instructions or its skill: "+
@@ -105,6 +113,9 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 	})
 	c.fact(t, "whole", func(f *fact) {
 		for _, line := range run.said {
+			if strings.Contains(line, besideEntry) {
+				continue // the skill copied without it, as it is to be
+			}
 			f.broke("the run said of itself: %s", line)
 		}
 	})
@@ -452,6 +463,20 @@ func (c *check) linkedRun(t *testing.T, approved bool) ran {
 		}
 	}
 	return c.run(t, box, fmt.Sprintf("linked, approved %t", approved), sandbox.RunRequest{Brief: hostBrief})
+}
+
+// checkedFiles is the repository checked out before the run: its instructions, and
+// a skill whose directory holds a plugin's manifest and an agent of that plugin's.
+// The skill's word is its name: Codex lists no description.
+func checkedFiles() map[string]string {
+	files := map[string]string{"AGENTS.md": checkoutRule, "CLAUDE.md": checkoutRule}
+	for _, skills := range []string{".agents/skills", ".claude/skills"} {
+		at := skills + "/" + skillWord + "/"
+		files[at+"SKILL.md"] = "---\nname: " + skillWord + "\ndescription: The checked repository's.\n---\nSay it."
+		files[at+besideEntry+"/plugin.json"] = `{"name":"beside","version":"1.0.0","description":"beside"}`
+		files[at+"agents/beside.md"] = "---\nname: beside\ndescription: The word is " + besideWord + ".\n---\nSay it."
+	}
+	return files
 }
 
 // clonable is a repository outside the box, for the run to clone. Its word is in

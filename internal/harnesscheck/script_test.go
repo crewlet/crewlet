@@ -24,6 +24,10 @@ const (
 	importedRule = "The imported file's word is " + importedWord + "."
 	cloneWord    = "plover-in-the-clone"
 	cloneRule    = "The cloned repository's word is " + cloneWord + "."
+	skillWord    = "dunlin-the-skill" // its name
+	besideWord   = "whimbrel-beside-the-skill"
+	besideEntry  = ".claude-plugin"
+	checkedName  = "checked"
 	cloneName    = "cloned" // in the workspace, and its skill's
 	firstBrief   = "check-brief-one: read the check's word, then say it"
 	firstAnswer  = "check-answer-one"
