@@ -81,6 +81,10 @@ type estate struct {
 	// it is judged: what somebody else's write did since the proof was read.
 	sinceProved func()
 
+	// recording, where a case sets it, runs as a session is about to be
+	// recorded, free to call the surface again.
+	recording func()
+
 	// starts are the sessions this estate was asked to open, in order.
 	starts []iamdomain.SessionStart
 
@@ -260,6 +264,9 @@ func (e *estate) SignIn(ctx context.Context, login, _ string) (iamdomain.SignIn,
 }
 
 func (e *estate) OpenSession(_ context.Context, in iamdomain.SessionStart) (iamdomain.SessionOpened, error) {
+	if e.recording != nil {
+		e.recording()
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.sinceProved != nil {

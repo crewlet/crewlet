@@ -10,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/authapi"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
@@ -101,6 +102,7 @@ func tryBuild(t *testing.T, b config.Bootstrap,
 		Clients:   auth.NewClients(&b),
 		Audit:     &recordingAudit{},
 		Devices:   noDevices{},
+		Marks:     memory.NewFleet(),
 		Now:       func() time.Time { return clock },
 	}
 	if replace != nil {
@@ -157,12 +159,18 @@ func fixtureSigner(t *testing.T) *session.Signer {
 // signerOn is [fixtureSigner] on a clock the case moves.
 func signerOn(t *testing.T, now func() time.Time) *session.Signer {
 	t.Helper()
+	return signerWith(t, fleettime.New(now, nil))
+}
+
+// signerWith is [signerOn] on a fleet clock of the case's own.
+func signerWith(t *testing.T, fleet fleettime.Clock) *session.Signer {
+	t.Helper()
 	signer, err := session.New(session.Options{
 		Material: runtoken.Material{
 			ActiveID: "k1",
 			Keys:     []runtoken.KeyMaterial{{ID: "k1", Material: "a-fixture-signing-key"}},
 		},
-		Clock: fleettime.New(now, nil),
+		Clock: fleet,
 	})
 	if err != nil {
 		t.Fatalf("session.New: %v", err)

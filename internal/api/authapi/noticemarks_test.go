@@ -1,0 +1,664 @@
+package authapi_test
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/api/auth"
+	"github.com/crewlet/crewlet/internal/api/authapi"
+	"github.com/crewlet/crewlet/internal/api/httpjson"
+	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/iam/session"
+	"github.com/crewlet/crewlet/internal/iamdomain"
+	"github.com/crewlet/crewlet/internal/oidc"
+	"github.com/crewlet/crewlet/internal/oidc/oidctest"
+)
+
+// sinceNotice is long enough after a notice that whatever begins then surely began
+// after it, whichever node stamped either: twice the error of each stamp.
+const sinceNotice = 2*fleettime.WindowClockErr + time.Second
+
+// marks is the fleet's marks as a case watches them: what runs before the nth read
+// or a write, and which of them fail.
+type marks struct {
+	*memory.Fleet
+
+	mu    sync.Mutex
+	reads int
+
+	// beforeRead runs ahead of read n, counted from one, and unread reports
+	// whether read n fails.
+	beforeRead func(n int)
+	unread     func(n int) bool
+
+	// beforeMark runs ahead of a write, and unmarked fails it.
+	beforeMark func()
+	unmarked   bool
+}
+
+func (m *marks) NoticeMark(ctx context.Context, key string) (fleettime.Happened, bool, error) {
+	m.mu.Lock()
+	m.reads++
+	n := m.reads
+	m.mu.Unlock()
+	if m.beforeRead != nil {
+		m.beforeRead(n)
+	}
+	if m.unread != nil && m.unread(n) {
+		return fleettime.Happened{}, false, errors.New("the notices bucket is unreachable")
+	}
+	return m.Fleet.NoticeMark(ctx, key)
+}
+
+func (m *marks) MarkNotice(ctx context.Context, key string, at fleettime.Happened) error {
+	if m.beforeMark != nil {
+		m.beforeMark()
+	}
+	m.mu.Lock()
+	unmarked := m.unmarked
+	m.mu.Unlock()
+	if unmarked {
+		return errors.New("the notices bucket is unreachable")
+	}
+	return m.Fleet.MarkNotice(ctx, key, at)
+}
+
+func (m *marks) readCount() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.reads
+}
+
+// marked is an issuer rig with its marks watched, dana's account linked.
+func marked(t *testing.T, replace func(*authapi.Options)) (*issuerRig, *marks) {
+	t.Helper()
+	m := &marks{}
+	r := newIssuerRig(t, func(o *authapi.Options) {
+		m.Fleet = o.Marks.(*memory.Fleet)
+		o.Marks = m
+		if replace != nil {
+			replace(o)
+		}
+	})
+	return r, m
+}
+
+// held reports whether a response left the browser holding a session.
+func held(rec *httptest.ResponseRecorder) bool {
+	c := cookieOf(rec, session.HostCookieName)
+	return c != nil && c.Value != ""
+}
+
+// stillOpen is every session the estate opened and nothing closed.
+func (r *issuerRig) stillOpen() []string {
+	closed := r.closedLineages()
+	r.estate.mu.Lock()
+	defer r.estate.mu.Unlock()
+	var out []string
+	for _, start := range r.estate.starts {
+		if !slices.Contains(closed, start.Lineage) {
+			out = append(out, start.Lineage)
+		}
+	}
+	return out
+}
+
+// away is a sign-in begun and answered by the issuer, its browser not back yet.
+type away struct {
+	query  url.Values
+	flight string
+	sid    string
+}
+
+func (r *issuerRig) goAway(t *testing.T, p oidctest.Person) away {
+	t.Helper()
+	where, flight := r.start(t, auth.PathAuthOIDCStart, "", "")
+	back, err := r.issuer.Authorize(where, p)
+	if err != nil || r.issuer.LastSessionID() == "" {
+		t.Fatalf("authorize under the issuer's session %q: %v", r.issuer.LastSessionID(), err)
+	}
+	return away{query: url.Values{"code": {back.Code}, "state": {back.State}}, flight: flight,
+		sid: r.issuer.LastSessionID()}
+}
+
+func (r *issuerRig) comeBack(t *testing.T, a away) *httptest.ResponseRecorder {
+	t.Helper()
+	return r.returned(t, a.query, a.flight, "")
+}
+
+// notices are the issuer's three, each about dana, as a case delivers it for the
+// issuer's session sid.
+var notices = []struct {
+	name string
+	send func(t *testing.T, r *issuerRig, sid string)
+}{
+	{"a logout of the session", func(t *testing.T, r *issuerRig, sid string) {
+		r.deliver(t, auth.PathAuthOIDCLogout, r.logoutFor(t, dana, sid, nil), http.StatusOK)
+	}},
+	{"a logout of the account", func(t *testing.T, r *issuerRig, _ string) {
+		r.deliver(t, auth.PathAuthOIDCLogout, r.logoutFor(t, dana, "", nil), http.StatusOK)
+	}},
+	{"a disable of the account", func(t *testing.T, r *issuerRig, _ string) {
+		r.deliver(t, auth.PathAuthOIDCEvents, r.disableFor(t, dana, nil), http.StatusAccepted)
+	}},
+}
+
+// deliver sends a notice that is to be answered want.
+func (r *issuerRig) deliver(t *testing.T, path, token string, want int) {
+	t.Helper()
+	if rec := r.push(t, issuerSource, path, token); rec.Code != want {
+		t.Errorf("the notice answered %d (%s), want %d", rec.Code, rec.Body, want)
+	}
+}
+
+// AN ISSUER'S NOTICE ENDS A SIGN-IN STILL UNDER WAY, wherever it has got to when the
+// notice comes: at the issuer, between its answer and the session's record, and
+// between the record and the browser's cookie. The browser is left with none and
+// every session that was recorded is closed. Mutations: leave out the read after the
+// record, or both before it; mark after the log's end is read, or after the
+// epoch moved.
+func TestANoticeEndsASignInStillUnderWay(t *testing.T) {
+	t.Parallel()
+	for _, notice := range notices {
+		for _, at := range []struct {
+			name string
+			// arrange delivers send at its moment, and the sign-in then returns.
+			arrange func(r *issuerRig, m *marks, send func())
+			// answered is whether the return itself refuses it, before the record.
+			answered bool
+		}{
+			{"while the browser is at the issuer", func(_ *issuerRig, _ *marks, send func()) { send() }, true},
+			{"as the session is recorded", func(r *issuerRig, _ *marks, send func()) {
+				r.estate.recording = sync.OnceFunc(send)
+			}, false},
+			{"once the session is recorded", func(r *issuerRig, m *marks, send func()) {
+				once := sync.OnceFunc(send)
+				m.beforeRead = func(int) {
+					if r.startCount() > 0 {
+						once()
+					}
+				}
+			}, false},
+		} {
+			t.Run(notice.name+", "+at.name, func(t *testing.T) {
+				t.Parallel()
+				r, m := marked(t, nil)
+				r.link(t, dana)
+				a := r.goAway(t, dana)
+				at.arrange(r, m, func() { notice.send(t, r, a.sid) })
+				rec := r.comeBack(t, a)
+				if _, outcome := landedOn(t, rec); outcome != string(httpjson.CodeSignInRefused) || held(rec) {
+					t.Errorf("landed naming %q, a session held: %v; want %s and none", outcome, held(rec),
+						httpjson.CodeSignInRefused)
+				}
+				if open := r.stillOpen(); len(open) != 0 {
+					t.Errorf("left %v open", open)
+				}
+				if recorded := r.startCount() > 0; recorded == at.answered {
+					t.Errorf("a session was recorded: %v, want %v", recorded, !at.answered)
+				}
+			})
+		}
+	}
+}
+
+// A NOTICE AFTER THE SIGN-IN IS THROUGH finds its session as it always did, and
+// refuses nothing.
+func TestANoticeAfterTheSignInFindsItsSession(t *testing.T) {
+	t.Parallel()
+	for _, notice := range notices {
+		t.Run(notice.name, func(t *testing.T) {
+			t.Parallel()
+			r, _ := marked(t, nil)
+			r.link(t, dana)
+			a := r.goAway(t, dana)
+			if rec := r.comeBack(t, a); !held(rec) {
+				t.Fatalf("the sign-in landed on %q with no session", rec.Header().Get("Location"))
+			}
+			notice.send(t, r, a.sid)
+			if len(r.stillOpen()) != 0 && len(r.revoked()) == 0 {
+				t.Errorf("left %v open and moved no epoch", r.stillOpen())
+			}
+		})
+	}
+}
+
+// A SIGN-IN BEGUN SINCE THE NOTICE LIVES, one begun by it does not, and a second
+// notice ends the one begun between the two: a mark orders sign-ins, it does not
+// lock an account out. Mutation: keep the first mark, or refuse whoever a mark
+// stands for.
+func TestASignInBegunSinceTheNoticeLives(t *testing.T) {
+	t.Parallel()
+	for _, notice := range notices[1:] {
+		t.Run(notice.name, func(t *testing.T) {
+			t.Parallel()
+			r, _ := marked(t, nil)
+			r.link(t, dana)
+			notice.send(t, r, "")
+			r.advance(sinceNotice)
+			since, between := r.goAway(t, dana), r.goAway(t, dana)
+			if rec := r.comeBack(t, since); !held(rec) {
+				t.Fatalf("a sign-in begun since landed on %q with no session", rec.Header().Get("Location"))
+			}
+			r.advance(sinceNotice)
+			notice.send(t, r, "")
+			if rec := r.comeBack(t, between); held(rec) {
+				t.Error("a sign-in begun between two notices opened a session")
+			}
+		})
+	}
+}
+
+// A LOGOUT THAT NAMES A SESSION ENDS THAT SESSION'S SIGN-IN ALONE, though it names
+// the account beside it: the person's sign-in in another browser goes on. Mutation:
+// mark the account too.
+func TestALogoutOfOneSessionSparesAnothersSignIn(t *testing.T) {
+	t.Parallel()
+	r, _ := marked(t, nil)
+	r.link(t, dana)
+	one, other := r.goAway(t, dana), r.goAway(t, dana)
+	r.deliver(t, auth.PathAuthOIDCLogout, r.logoutFor(t, dana, one.sid, nil), http.StatusOK)
+	if rec := r.comeBack(t, one); held(rec) {
+		t.Error("the sign-in under the session that was signed out opened one here")
+	}
+	if rec := r.comeBack(t, other); !held(rec) {
+		t.Errorf("the other browser's sign-in landed on %q with no session", rec.Header().Get("Location"))
+	}
+}
+
+// AN ACCOUNT NOBODY HERE HOLDS YET IS MARKED TOO: an invitation being redeemed as it
+// is disabled joins nobody. Mutations: mark once the person is found; leave out the
+// read at the return.
+func TestADisableEndsARedemptionUnderWay(t *testing.T) {
+	t.Parallel()
+	r, _ := marked(t, invited)
+	where, flight := r.start(t, auth.PathAuthOIDCStart, `{"invitation":{"id":"`+
+		invitationID+`","secret":"`+invitationSecret+`","login":"dana.lee","name":"Dana Lee"}}`, "")
+	back, err := r.issuer.Authorize(where, dana)
+	if err != nil {
+		t.Fatalf("authorize: %v", err)
+	}
+	r.deliver(t, auth.PathAuthOIDCEvents, r.disableFor(t, dana, nil), http.StatusAccepted)
+	rec := r.returned(t, url.Values{"code": {back.Code}, "state": {back.State}}, flight, "")
+	if _, outcome := landedOn(t, rec); outcome != string(httpjson.CodeSignInRefused) || held(rec) {
+		t.Errorf("landed naming %q, a session held: %v; want %s and none", outcome, held(rec),
+			httpjson.CodeSignInRefused)
+	}
+	if len(r.estate.redemptions) != 0 {
+		t.Errorf("redeemed %+v, want the invitation left as it was", r.estate.redemptions)
+	}
+}
+
+// A SIGN-IN HELD FOR ITS CODE IS OVER BEFORE THE CODE IS SPENT, and began when the
+// person set out for the issuer, never when the code was asked: a notice between the
+// two ends it. Mutations: stamp the factor flight afresh; read the marks after the
+// code.
+func TestANoticeEndsASignInHeldForItsCode(t *testing.T) {
+	t.Parallel()
+	refused := func(t *testing.T, r *issuerRig, flight string) {
+		t.Helper()
+		rec := r.presentFactor(t, flight, appCode(t, r.clock()))
+		if rec.Code != http.StatusUnauthorized || codeOf(t, rec) != string(httpjson.CodeSignInRefused) {
+			t.Errorf("the code answered %d %s, want 401 %s", rec.Code, rec.Body, httpjson.CodeSignInRefused)
+		}
+		if len(r.estate.credentialOps) != 0 || r.startCount() != 0 {
+			t.Errorf("used the code up %d times and recorded %d sessions, want neither",
+				len(r.estate.credentialOps), r.startCount())
+		}
+	}
+	for _, notice := range notices {
+		t.Run(notice.name, func(t *testing.T) {
+			t.Parallel()
+			r := factorRig(t, config.IssuerFactorEveryone, false)
+			a := r.goAway(t, dana)
+			flight := factorFlightOf(r.comeBack(t, a))
+			notice.send(t, r, a.sid)
+			refused(t, r, flight)
+		})
+	}
+	t.Run("a disable between the start and the question", func(t *testing.T) {
+		t.Parallel()
+		r := factorRig(t, config.IssuerFactorEveryone, false)
+		a := r.goAway(t, dana)
+		disabled := r.disableFor(t, dana, nil)
+		r.advance(oidc.Skew + sinceNotice)
+		flight := factorFlightOf(r.comeBack(t, a))
+		r.advance(time.Minute)
+		r.deliver(t, auth.PathAuthOIDCEvents, disabled, http.StatusAccepted)
+		refused(t, r, flight)
+	})
+}
+
+// A MARK NOBODY CAN READ OPENS NOTHING. Before anything is recorded the person is
+// told to try again and keeps what they have; once the session is recorded the read
+// is asked again, for as long as a leader takes to be replaced, and only then is the
+// session closed. Mutations: take an unread mark for none, at either read; give up on
+// the first failure; leave the recorded session open.
+func TestAnUnreadableMarkOpensNothing(t *testing.T) {
+	t.Parallel()
+	t.Run("at the return", func(t *testing.T) {
+		t.Parallel()
+		r, m := marked(t, nil)
+		r.link(t, dana)
+		m.unread = func(int) bool { return true }
+		rec := r.signIn(t, dana)
+		if _, outcome := landedOn(t, rec); outcome != "issuer_unavailable" || held(rec) || r.startCount() != 0 {
+			t.Errorf("landed naming %q with %d sessions recorded, want issuer_unavailable and none",
+				outcome, r.startCount())
+		}
+	})
+	// The rest by password, as a person an account is linked to: its reads are of
+	// the account's mark alone, one before the record and then the ones after it.
+	linked := func(t *testing.T, m *marks) *signInRig {
+		m.Fleet = memory.NewFleet()
+		r := newSignInRigWith(t, func(o *authapi.Options) { o.Marks = m })
+		passwordOnly(r.estate)
+		r.estate.person.IssuerLink = "issuer:dana"
+		return r
+	}
+	for _, tc := range []struct {
+		name   string
+		unread func(n int) bool
+		code   int
+		// opened and closed count the sessions recorded and closed.
+		opened, closed int
+	}{
+		{"before the record", func(n int) bool { return n == 1 }, http.StatusServiceUnavailable, 0, 0},
+		{"after the record, for a moment", func(n int) bool { return n > 1 && n < 10 }, http.StatusOK, 1, 0},
+		{"after the record, for good", func(n int) bool { return n > 1 }, http.StatusServiceUnavailable, 1, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				r := linked(t, &marks{unread: tc.unread})
+				rec := r.signIn(t, "jane.doe", password, "")
+				if rec.Code != tc.code || held(rec) != (tc.code == http.StatusOK) {
+					t.Errorf("answered %d %s, a session held: %v; want %d", rec.Code, rec.Body, held(rec), tc.code)
+				}
+				if tc.code != http.StatusOK && rec.Header().Get("Retry-After") == "" {
+					t.Error("the 503 names no wait")
+				}
+				if len(r.estate.starts) != tc.opened || len(r.estate.closes) != tc.closed {
+					t.Errorf("recorded %d sessions and closed %d, want %d and %d", len(r.estate.starts),
+						len(r.estate.closes), tc.opened, tc.closed)
+				}
+			})
+		})
+	}
+}
+
+// WHOM NO NOTICE CAN NAME READS NO MARK: a person with no account at the issuer signs
+// in and steps up while the marks can't be read. Mutation: read them for everybody.
+func TestAPersonNoNoticeCanNameReadsNoMarks(t *testing.T) {
+	t.Parallel()
+	r, m := marked(t, nil)
+	m.unread = func(int) bool { return true }
+	rec := r.post(t, "/auth/login", `{"login":"jane.doe","password":"`+password+`","code":"`+
+		appCode(t, clock)+`"}`, "")
+	if rec.Code != http.StatusOK {
+		t.Errorf("the sign-in answered %d %s, want 200", rec.Code, rec.Body)
+	}
+	r.estate.mu.Lock()
+	r.estate.person.Credentials = slices.DeleteFunc(r.estate.person.Credentials,
+		func(c iamdomain.Credential) bool { return c.Method.SecondFactor() })
+	r.estate.mu.Unlock()
+	rec = r.post(t, "/auth/step-up", `{"password":"`+password+`"}`,
+		r.issuerSession(t, false, false, clock.Add(-2*time.Hour)))
+	if rec.Code != http.StatusOK || m.readCount() != 0 {
+		t.Errorf("the step-up answered %d %s after %d reads of the marks, want 200 and none",
+			rec.Code, rec.Body, m.readCount())
+	}
+}
+
+// A SESSION PUT IN ANOTHER'S PLACE IS AS OLD AS THE ONE IT REPLACES: a notice since
+// that one was opened ends the replacement, whichever gesture asks for it, up to the
+// end of the hour a node behind goes on finishing a logout. One that can't tell is
+// told to try again, its session left alone. Mutations: leave the account off any
+// one gesture's person; judge the replacement by the gesture's own beginning; close
+// the replaced session, or store the password or the factor, before the marks are read.
+func TestANoticeEndsTheReplacementOfASessionItEnds(t *testing.T) {
+	t.Parallel()
+	for _, gesture := range []struct {
+		name string
+		// issuer is whether the session is one an issuer's sign-in opened.
+		issuer, restricted bool
+		path               string
+		body               func(t *testing.T) string
+	}{
+		{"a step-up by password", false, false, "/auth/step-up", func(t *testing.T) string {
+			return `{"password":"` + password + `","code":"` + appCode(t, clock) + `"}`
+		}},
+		{"a step-up by code", true, false, "/auth/step-up", func(t *testing.T) string {
+			return `{"code":"` + appCode(t, clock) + `"}`
+		}},
+		{"a password change", false, false, "/auth/password", func(t *testing.T) string {
+			return codedChange(password, newPassword, appCode(t, clock))
+		}},
+		{"an enrolment", false, true, "/auth/totp", enrolmentBody},
+	} {
+		// open is a rig whose browser holds a session opened just now.
+		open := func(t *testing.T) (*issuerRig, *marks, string) {
+			r, m := marked(t, nil)
+			r.link(t, dana)
+			if gesture.restricted {
+				passwordOnly(r.estate)
+			}
+			return r, m, r.issuerSession(t, gesture.issuer, gesture.restricted, clock)
+		}
+		t.Run(gesture.name+", marked since", func(t *testing.T) {
+			t.Parallel()
+			r, m, cookie := open(t)
+			// THE MARK ALONE, as a node still behind leaves the session: at the end
+			// of the hour, on a store clock that ran ahead as far as one may.
+			if err := m.Fleet.MarkNotice(t.Context(), "oidc-subject|"+r.blindOf(t, issuerClient, dana),
+				happenedAt(clock.Add(time.Second))); err != nil {
+				t.Fatal(err)
+			}
+			m.Fleet.JumpStoreClock(coord.NoticeFollowUp + 2*time.Hour)
+			rec := r.post(t, gesture.path, gesture.body(t), cookie)
+			if rec.Code != http.StatusUnauthorized || codeOf(t, rec) != string(httpjson.CodeSessionRevoked) || held(rec) {
+				t.Errorf("answered %d %s, want 401 %s and no session", rec.Code, rec.Body, httpjson.CodeSessionRevoked)
+			}
+			if r.startCount() != 1 || len(r.closedLineages()) != 0 {
+				t.Errorf("recorded %d sessions and closed %v, want neither: the notice closes the session",
+					r.startCount()-1, r.closedLineages())
+			}
+		})
+		t.Run(gesture.name+", marked before", func(t *testing.T) {
+			t.Parallel()
+			r, m, cookie := open(t)
+			if err := m.Fleet.MarkNotice(t.Context(), "oidc-subject|"+r.blindOf(t, issuerClient, dana),
+				happenedAt(clock.Add(-sinceNotice))); err != nil {
+				t.Fatal(err)
+			}
+			if rec := r.post(t, gesture.path, gesture.body(t), cookie); rec.Code != http.StatusOK || !held(rec) {
+				t.Errorf("answered %d %s, want the session replaced", rec.Code, rec.Body)
+			}
+		})
+		t.Run(gesture.name+", unread", func(t *testing.T) {
+			t.Parallel()
+			r, m, cookie := open(t)
+			m.unread = func(int) bool { return true }
+			rec := r.post(t, gesture.path, gesture.body(t), cookie)
+			if rec.Code != http.StatusServiceUnavailable || r.startCount() != 1 || len(r.closedLineages()) != 0 {
+				t.Errorf("answered %d %s, recorded %d sessions and closed %v; want 503 and the session left alone",
+					rec.Code, rec.Body, r.startCount()-1, r.closedLineages())
+			}
+			if len(r.estate.passwordSets) != 0 || gesture.restricted && len(r.estate.credentialOps) != 0 {
+				t.Error("stored what the person is told to send again")
+			}
+		})
+	}
+	t.Run("the issuer's session", func(t *testing.T) {
+		t.Parallel()
+		r, _ := marked(t, nil)
+		r.link(t, dana)
+		a := r.goAway(t, dana)
+		cookie := cookieOf(r.comeBack(t, a), session.HostCookieName)
+		r.estate.mu.Lock()
+		r.estate.behind = true // the logout is taken, and finds nothing yet
+		r.estate.mu.Unlock()
+		r.deliver(t, auth.PathAuthOIDCLogout, r.logoutFor(t, dana, a.sid, nil), http.StatusOK)
+		rec := r.post(t, "/auth/step-up", `{"code":"`+appCode(t, clock)+`"}`, cookie.Value)
+		if rec.Code != http.StatusUnauthorized || r.startCount() != 1 {
+			t.Errorf("answered %d %s with %d sessions, want 401 and the one", rec.Code, rec.Body, r.startCount())
+		}
+		r.estate.mu.Lock()
+		r.estate.behind = false
+		r.estate.mu.Unlock()
+		r.awaitFollowUps(t)
+		if open := r.stillOpen(); len(open) != 0 {
+			t.Errorf("left %v open once the node caught up", open)
+		}
+	})
+}
+
+// happenedAt is an event stamped at t on a clock that is the fleet's.
+func happenedAt(t time.Time) fleettime.Happened {
+	at, _ := fleettime.New(func() time.Time { return t }, nil).Happened(context.Background())
+	return at
+}
+
+// A NOTICE MARKS BEFORE IT LOOKS FOR WHAT TO END: a session recorded up to the mark
+// is one its list holds. Mutation: read the log's end first, or move the epoch first.
+func TestANoticeMarksBeforeItLooksForSessions(t *testing.T) {
+	t.Parallel()
+	t.Run("a logout", func(t *testing.T) {
+		t.Parallel()
+		r, m := marked(t, nil)
+		r.link(t, dana)
+		m.beforeMark = func() { r.issuerSession(t, false, false, clock) }
+		r.deliver(t, auth.PathAuthOIDCLogout, r.logoutFor(t, dana, "", nil), http.StatusOK)
+		if open := r.stillOpen(); r.startCount() != 1 || len(open) != 0 {
+			t.Errorf("left %v of %d open: recorded before the mark and missed", open, r.startCount())
+		}
+	})
+	t.Run("a disable", func(t *testing.T) {
+		t.Parallel()
+		r, m := marked(t, nil)
+		r.link(t, dana)
+		m.beforeMark = func() {
+			if got := r.revoked(); len(got) != 0 {
+				t.Errorf("ended what %v hold before the mark", got)
+			}
+		}
+		r.deliver(t, auth.PathAuthOIDCEvents, r.disableFor(t, dana, nil), http.StatusAccepted)
+		if got := r.revoked(); len(got) != 1 {
+			t.Errorf("revoked %v, want dana's alone", got)
+		}
+	})
+}
+
+// A NOTICE THAT CAN'T BE MARKED IS NOT TAKEN AS DONE: a logout, which the issuer sends
+// once, is finished after its 200, mark and sessions both; a disable is a 503 with its
+// claim given back, so the next delivery is taken. Mutation: go on without the mark.
+func TestANoticeThatCannotBeMarkedIsFinishedLater(t *testing.T) {
+	t.Parallel()
+	mend := func(m *marks) {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		m.unmarked = false
+	}
+	t.Run("a logout", func(t *testing.T) {
+		t.Parallel()
+		r, m := marked(t, nil)
+		r.issuerSignIns(t, 1)
+		a := r.goAway(t, dana)
+		m.unmarked = true
+		r.deliver(t, auth.PathAuthOIDCLogout, r.logoutFor(t, dana, "", nil), http.StatusOK)
+		if open := r.stillOpen(); len(open) != 1 {
+			t.Fatalf("%v are open with no mark written, want the one", open)
+		}
+		mend(m)
+		r.awaitFollowUps(t)
+		if open := r.stillOpen(); len(open) != 0 {
+			t.Errorf("left %v open once the mark was written", open)
+		}
+		if rec := r.comeBack(t, a); held(rec) {
+			t.Error("a sign-in under way opened a session after the mark was written")
+		}
+	})
+	t.Run("a disable", func(t *testing.T) {
+		t.Parallel()
+		r, m := marked(t, nil)
+		r.link(t, dana)
+		m.unmarked = true
+		token := r.disableFor(t, dana, nil)
+		rec := r.push(t, issuerSource, auth.PathAuthOIDCEvents, token)
+		if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") == "" || len(r.revoked()) != 0 {
+			t.Errorf("answered %d %s and revoked %v, want a 503 naming a wait and nothing moved", rec.Code,
+				rec.Body, r.revoked())
+		}
+		mend(m)
+		r.deliver(t, auth.PathAuthOIDCEvents, token, http.StatusAccepted)
+	})
+}
+
+// A DISABLE IS MARKED AT ITS OWN INSTANT, NOT ITS DELIVERY'S: delivered again hours
+// later, it spares the sign-in the person has under way since their account was
+// enabled again. Mutation: mark it as it is delivered.
+func TestALateDisableSparesASignInBegunSince(t *testing.T) {
+	t.Parallel()
+	r, _ := marked(t, nil)
+	r.link(t, dana)
+	disabled := r.disableFor(t, dana, nil)
+	r.advance(6 * time.Hour)
+	a := r.goAway(t, dana)
+	r.deliver(t, auth.PathAuthOIDCEvents, disabled, http.StatusAccepted)
+	if rec := r.comeBack(t, a); !held(rec) {
+		t.Errorf("landed on %q with no session", rec.Header().Get("Location"))
+	}
+}
+
+// A SIGN-IN ONE NODE CAN'T DATE IS OVER WHERE A NOTICE STANDS, and goes through where
+// none does: a node with no measure of the fleet's time can't say it began since.
+// Mutation: take this node's own clock for it.
+func TestASignInWithNoMeasuredBeginningIsOverWhereANoticeStands(t *testing.T) {
+	t.Parallel()
+	for _, stands := range []bool{false, true} {
+		fleet := memory.NewFleet()
+		r := newSignInRigWith(t, func(o *authapi.Options) {
+			o.Marks = fleet
+			o.Signer = signerWith(t, fleettime.New(func() time.Time { return clock },
+				func() (time.Duration, time.Duration, bool) { return 0, 0, false }).
+				WithMeasured(func() <-chan struct{} { return nil }))
+		})
+		passwordOnly(r.estate)
+		r.estate.person.IssuerLink = "issuer:dana"
+		if stands {
+			if err := fleet.MarkNotice(t.Context(), "oidc-subject|issuer:dana",
+				happenedAt(clock.Add(-time.Hour))); err != nil {
+				t.Fatal(err)
+			}
+		}
+		want := http.StatusOK
+		if stands {
+			want = http.StatusUnauthorized
+		}
+		if rec := r.signIn(t, "jane.doe", password, ""); rec.Code != want {
+			t.Errorf("a notice standing %v: answered %d %s, want %d", stands, rec.Code, rec.Body, want)
+		}
+	}
+}
+
+// A SURFACE WITH NOWHERE TO READ THE MARKS IS REFUSED, an issuer configured on this
+// node or not: the notice may have come to a node that has one.
+func TestASurfaceNeedsTheMarks(t *testing.T) {
+	t.Parallel()
+	_, err := tryBuild(t, bootstrapFor(t), func(o *authapi.Options) { o.Marks = nil })
+	if err == nil || !strings.Contains(err.Error(), "Options.Marks") {
+		t.Errorf("built with no marks: %v, want a refusal naming Options.Marks", err)
+	}
+}

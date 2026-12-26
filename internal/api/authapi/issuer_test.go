@@ -150,7 +150,7 @@ func newIssuerRigFor(t *testing.T, issuer *oidctest.Issuer, client string,
 		// THE CLAIMS' STORE ON THE RIG'S CLOCK, which a notice's claim lapses on.
 		claims := memory.NewFleet()
 		claims.Clock = r.clock
-		o.Issuer, o.Now, o.Claims = rp, r.clock, claims
+		o.Issuer, o.Now, o.Claims, o.Marks = rp, r.clock, claims, claims
 		// THE FLEET'S TIME ON THE RIG'S CLOCK too, which a flight is aged on.
 		o.Signer = signerOn(t, r.clock)
 		o.Sessions = o.Directory.(*estate)
@@ -189,7 +189,8 @@ func (r *issuerRig) link(t *testing.T, p oidctest.Person) {
 	t.Helper()
 	r.estate.mu.Lock()
 	defer r.estate.mu.Unlock()
-	r.estate.links = map[string]string{r.blindOf(t, issuerClient, p): r.estate.person.ID}
+	r.estate.person.IssuerLink = r.blindOf(t, issuerClient, p)
+	r.estate.links = map[string]string{r.estate.person.IssuerLink: r.estate.person.ID}
 }
 
 // cookieOf is the value of the cookie named name a response set, or empty.

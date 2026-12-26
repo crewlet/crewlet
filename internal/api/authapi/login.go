@@ -119,7 +119,7 @@ const (
 // both halves are needed. Where a password can't be checked here, every one short
 // of a right password is [Service.refuseUnchecked]'s 503 instead.
 func (s *Service) Login(w http.ResponseWriter, r *http.Request) {
-	source := s.sourceOf(r)
+	source, began := s.sourceOf(r), s.begins(r.Context())
 
 	body, err := httpjson.ReadBody(w, r, MaxLoginBodyBytes)
 	if err != nil {
@@ -250,7 +250,7 @@ func (s *Service) Login(w http.ResponseWriter, r *http.Request) {
 	s.completeSignIn(w, r, held, signIn{
 		adm: adm, method: types.SignInPassword, factor: factor.factor,
 		proof:     iamdomain.SessionProof{Password: password.ID, Factor: factor.credential},
-		elsewhere: found.Elsewhere, after: provedOn(found),
+		elsewhere: found.Elsewhere, after: provedOn(found), began: began,
 	})
 }
 
@@ -820,6 +820,12 @@ type signIn struct {
 	// back-channel logout ends it by ([iamdomain.Session.IssuerSession]).
 	issuerSession string
 
+	// began is when the sign-in began, for the issuer's notices to be ordered
+	// against ([signIn.nameable]): at the issuer for one through it, and as the
+	// request came for a password's. Zero is over wherever a notice stands. A
+	// replacement states none, being as old as the session it replaces.
+	began fleettime.Happened
+
 	// enrol opens a session that may only enrol a second factor whatever the
 	// policy: an invitation redeemed through the issuer, whose person enrols
 	// the engine's own factor before anything else (ADR-0185).
@@ -940,6 +946,9 @@ func (s *Service) openSignIn(w http.ResponseWriter, r *http.Request,
 	if !how.absolute.IsZero() {
 		signedIn, expires = how.signedIn, how.absolute
 	}
+	if !s.sparedByNotices(w, r, held, how) {
+		return loginResponse{}, false
+	}
 	if how.replaces != "" {
 		// THE SESSION BEING REPLACED ENDS FIRST, and a failure to end it
 		// fails the gesture. In the other order a close that did not land
@@ -1055,6 +1064,9 @@ func (s *Service) openSignIn(w http.ResponseWriter, r *http.Request,
 		// session that ended — a cookie that signs its holder out on
 		// their first request, beside an event saying they signed in.
 		unresolved(w, r, "api_sign_in_session_unresolved", opened.Result)
+		return loginResponse{}, false
+	}
+	if !s.recordedBeforeNotices(w, r, held, how, lineage) {
 		return loginResponse{}, false
 	}
 	at := opened.Result.Position
