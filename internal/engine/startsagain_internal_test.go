@@ -24,7 +24,7 @@ func TestARefusedStartNamesTheReleaseThatRefusesIt(t *testing.T) {
 		// A program that couldn't be started at all.
 		"": "node-a wouldn't start again: no such key",
 	} {
-		e := &Engine{id: "node-a", checkStart: func(context.Context) error {
+		e := &Engine{id: "node-a", checkStart: func(context.Context, string) error {
 			return &engineparent.WouldFail{Reason: "no such key", Version: says}
 		}}
 		err := e.startsAgain(t.Context())
@@ -53,7 +53,7 @@ func TestTheNextStartIsCheckedWhileTheFleetIsAsked(t *testing.T) {
 			}
 			return false
 		}}
-		e.checkStart = func(ctx context.Context) error {
+		e.checkStart = func(ctx context.Context, _ string) error {
 			close(checked)
 			select {
 			case <-listed:

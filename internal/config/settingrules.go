@@ -85,6 +85,8 @@ var personSettings = []string{
 	"backup.offsite.s3", "platform_mail", "artifacts.render.browser_url", "gitlet.import_allow_private",
 	// A library the engine loads, and a file it appends to and renames, whatever that file is.
 	"dictation.recognizer_dir", "logging.file.path",
+	// Whether the engine leaves the file to a tool.
+	"node.managed_by",
 }
 
 // dataRole is `node.roles` where a change gives the node the data role or takes it away, the one role that
@@ -132,19 +134,53 @@ var settingRules = func() map[string]SettingRule {
 	return out
 }()
 
+// fleetWide are the settings and blocks that every node is to have alike: what they say holds for the company, and whichever
+// node a request or a duty of the fleet falls to goes by its own. What a procedure is for isn't among them: its steps say
+// what else of the fleet changes.
+var fleetWide = func() map[string]bool {
+	out := map[string]bool{}
+	for _, path := range []string{
+		"api.external_url", "api.public.external_url", "api.artifacts.external_url", // What each node builds links on.
+		"api.auth.tokens", "api.auth.oidc", // Who signs in, on whichever node they reach.
+		"artifacts.limits", // The company's, by whichever node takes the write.
+		"platform_mail",    // Queued by the node that invites somebody, and sent by any that runs workers.
+		// When a log is trimmed, by whichever data node does.
+		"stream.tracker_retention.min_age", "stream.tracker_retention.backup_max_age",
+		"stream.tracker_retention.backup_floor",
+	} {
+		out[path] = true
+	}
+	return out
+}()
+
+// FleetWide reports whether the setting at path is one that every node is to have alike.
+func FleetWide(path string) bool {
+	is, _ := nearest(fleetWide, path)
+	return is
+}
+
 // SettingRules is every rule with the setting or the block it is for, in no order.
 func SettingRules() iter.Seq2[string, SettingRule] { return maps.All(settingRules) }
 
 // RuleOf is what a change of the setting at path is held to: its own rule, or that of the nearest block
 // above it. WHERE THERE IS NONE, for a name this build doesn't know, it is a person's.
 func RuleOf(path string) SettingRule {
+	if rule, ok := nearest(settingRules, path); ok {
+		return rule
+	}
+	return SettingRule{Class: SettingPerson}
+}
+
+// nearest is what said has for path, or else for the nearest block above it.
+func nearest[V any](said map[string]V, path string) (V, bool) {
 	for {
-		if rule, ok := settingRules[path]; ok {
-			return rule
+		if v, ok := said[path]; ok {
+			return v, true
 		}
 		above := strings.LastIndexByte(path, '.')
 		if above < 0 {
-			return SettingRule{Class: SettingPerson}
+			var none V
+			return none, false
 		}
 		path = path[:above]
 	}

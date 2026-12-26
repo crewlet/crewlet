@@ -1244,6 +1244,23 @@
             "null"
           ]
         },
+        "managed_by": {
+          "anyOf": [
+            {
+              "maxLength": 64
+            },
+            {
+              "pattern": "\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}"
+            }
+          ],
+          "description": "The tool that writes this file, such as ansible, where one does. The engine then changes nothing in the file, since the tool would write over it, and says to make the change there. At most 64 characters, all of them printable.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
         "max_concurrent": {
           "anyOf": [
             {

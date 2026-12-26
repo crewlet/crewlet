@@ -282,6 +282,26 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 		})
 	}
 
+	// WHAT A TURN TAUGHT IT IS KEPT ONCE THE TURN IS ANSWERED, by a request its harness
+	// may announce nowhere, and one its run does not wait for is lost.
+	if c.rig.extracts {
+		c.fact(t, "extraction", func(f *fact) {
+			learnt := c.run(t, c.box(t), "learn", sandbox.RunRequest{Brief: learnBrief})
+			f.ended(learnt, firstAnswer)
+			f.charged(learnt)
+			asked := slices.DeleteFunc(slices.Clone(learnt.asked), func(a wiretest.Asked) bool { return !extracts(a.Request) })
+			switch {
+			case len(asked) == 0:
+				f.broke("no request took what the run taught its harness's memory")
+			case slices.ContainsFunc(asked, func(a wiretest.Asked) bool { return a.Gone }):
+				f.broke("the run ended while its harness's memory was asking what to keep of it")
+			case !asked[0].Request.Holds(extractorAgent) && len(asked) < 2:
+				f.broke("its harness's memory was given a misquoted fact and did not ask again, so an extraction answered " +
+					"once is over, and a run need not wait for another")
+			}
+		})
+	}
+
 	// LAST, since a call that meets a limit sits the entry out.
 	c.fact(t, "limit", func(f *fact) {
 		f.limited(c.run(t, c.box(t), "limit", sandbox.RunRequest{Brief: limitBrief}))
@@ -676,12 +696,12 @@ func (r ran) printed(words string) string {
 	return ""
 }
 
-// agentRequests is how many requests the run's agent made, a title's or a
-// summary's left out: those offered a tool.
+// agentRequests is how many requests the run's agent made, a title's, a summary's or
+// its memory's left out: those offered a tool.
 func (r ran) agentRequests() int {
 	n := 0
 	for _, a := range r.asked {
-		if len(a.Request.Tools) > 0 {
+		if len(a.Request.Tools) > 0 && !extracts(a.Request) {
 			n++
 		}
 	}

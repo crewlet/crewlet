@@ -20,7 +20,7 @@ import (
 // node that takes work has.
 type RolesNeedNode struct {
 	Node string `json:"node"`
-	// Roles are those, and Alone says that no other node takes work at all.
+	// Roles are those, and Alone says of a node that is to stop that no other one takes work at all.
 	Roles []placement.NodeRole `json:"roles"`
 	Alone bool                 `json:"alone"`
 }
@@ -38,17 +38,21 @@ func (r *RolesNeedNode) Why() string {
 	return "no other node that takes work has the roles " + words.Or(r.Roles)
 }
 
-// rolesSpare is nil where another node does each thing this one does for the company, and a
-// [*RolesNeedNode] where none does; any other error is a fleet that couldn't be read.
-func (e *Engine) rolesSpare(ctx context.Context) error {
+// rolesSpare is nil where another node does each thing this one does for the company and won't once it
+// has only the roles that keeps holds of, nil for none of them, and a [*RolesNeedNode] where none does;
+// any other error is a fleet that couldn't be read.
+func (e *Engine) rolesSpare(ctx context.Context, keeps func(placement.NodeRole) bool) error {
 	others, err := e.othersAtWork(ctx)
 	if err != nil {
 		return err
 	}
-	needs := &RolesNeedNode{Node: e.id, Alone: len(others) == 0}
+	needs := &RolesNeedNode{Node: e.id, Alone: keeps == nil && len(others) == 0}
 	for _, role := range placement.Vocabulary() {
 		does := func(n placement.NodeProfile) bool {
 			return n.Roles.Has(role) && (role != placement.RoleSeats || n.PlacesSeats())
+		}
+		if keeps != nil && keeps(role) {
+			continue
 		}
 		if e.profile.Roles.Has(role) && e.roleNeeded(role) && !slices.ContainsFunc(others, does) {
 			needs.Roles = append(needs.Roles, role)

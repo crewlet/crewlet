@@ -227,7 +227,7 @@ func startQwenHelperAmong(t *testing.T, mode string, held []byte, files map[stri
 	full := map[string]any{"authType": "openai", "qwenHome": run.home, "servers": []string{"probe"},
 		"bridge": "probe", "mcpWaitMs": 60000, "notes": notes, "namespace": "crewlet", "memoryChainMs": 60000,
 		"memoryAnswerMs": 0, "noteRewriteMs": 500, "passIdleMs": 500, "passRetryMs": 500, "passBoundMs": 60000, "passExitMs": 1000,
-		"finishing": run.finishing(), "passesEnded": run.passesEnded()}
+		"limitRecordMs": 60000, "finishing": run.finishing(), "passesEnded": run.passesEnded()}
 	for k, v := range config {
 		full[k] = v
 	}
@@ -716,18 +716,16 @@ func TestAQwenRunStopsWithCancelNeverASignal(t *testing.T) {
 	}
 }
 
-// AFTER QWEN CODE'S OWN 429 FAILURE THE HELPER QUOTES ONLY THE FAILING
-// REQUEST'S RECORD, AND NEVER OTHERWISE. Replayed from 0.28.4's turns that
-// failed on a spent quota and on a rate limit, each after seven attempts,
-// with their own chat files: the helper exits 173 and quotes the provider's
-// words of the request that failed last, the first record naming it, so a
-// record a process of the box appended later under the same request is never
-// read; a turn that finished never reads the chat file, whatever it holds. The
-// records may be in the file beside it, as 0.31.0 keeps them.
+// AFTER QWEN CODE'S OWN 429 FAILURE THE HELPER QUOTES ONLY THE FAILING REQUEST'S
+// RECORD, AND NEVER OTHERWISE. Replayed from 0.28.4's turns that failed on a spent
+// quota and on a rate limit with their chat files: the first record naming the
+// request is quoted, never one appended later under it, from the chat file or, as
+// 0.31.0 keeps it, the file beside it. One written after the answer is waited for,
+// to the bound or a stop.
 //
-// Mutations, each red: quote the last api_error record of the file; quote
-// the last record naming the failed request; read the record on a turn that
-// did not fail; exit 1 on the 429; read either file alone.
+// Mutations, each red: quote the last api_error record, or the last naming the
+// request; read it on a turn that did not fail; exit 1 on the 429; read either file
+// alone; look once; wait without a bound, or past a stop.
 func TestAfterQwensOwn429TheHelperQuotesOnlyTheFailingRequestsRecord(t *testing.T) {
 	t.Parallel()
 	captures := filepath.Join("testdata", "qwen", "0.28.4")
@@ -764,7 +762,9 @@ func TestAfterQwensOwn429TheHelperQuotesOnlyTheFailingRequestsRecord(t *testing.
 	}
 	for name, tc := range map[string]struct {
 		turn, seed string
-		beside     bool // the records are in the file beside the chat file
+		beside     bool   // the records are in the file beside the chat file
+		late       string // when the records are written past the answer (QWEN_FAKE_SEED_LATE)
+		config     map[string]any
 		code       int
 		said       string // the limit line's words, "" for none
 	}{
@@ -772,6 +772,15 @@ func TestAfterQwensOwn429TheHelperQuotesOnlyTheFailingRequestsRecord(t *testing.
 			said: "429 You exceeded your current quota"},
 		"a spent quota recorded beside the chat file": {turn: "acp-quota.jsonl", seed: filepath.Join(captures, "chat-quota.jsonl"),
 			beside: true, code: 173, said: "429 You exceeded your current quota"},
+		"a spent quota recorded after the answer": {turn: "acp-quota.jsonl", seed: filepath.Join(captures, "chat-quota.jsonl"),
+			late: "200", code: 173, said: "429 You exceeded your current quota"},
+		"a spent quota recorded beside the chat file after the answer": {turn: "acp-quota.jsonl",
+			seed: filepath.Join(captures, "chat-quota.jsonl"), beside: true, late: "200", code: 173,
+			said: "429 You exceeded your current quota"},
+		"a spent quota whose record never comes": {turn: "acp-quota.jsonl", seed: filepath.Join(captures, "chat-rate.jsonl"),
+			config: map[string]any{"limitRecordMs": 300}, code: 173},
+		"a stop while its record is waited for": {turn: "acp-quota.jsonl", seed: filepath.Join(captures, "chat-quota.jsonl"),
+			late: "stop", config: map[string]any{"limitRecordMs": 3_600_000}, code: 143},
 		"a rate limit with a quota record appended": {turn: "acp-rate.jsonl", seed: forged, code: 173,
 			said: "429 Rate limit reached"},
 		"a finished turn with quota records": {turn: "acp-note.jsonl",
@@ -787,7 +796,7 @@ func TestAfterQwensOwn429TheHelperQuotesOnlyTheFailingRequestsRecord(t *testing.
 			if tc.beside {
 				into = "QWEN_FAKE_TELEMETRY_SEED="
 			}
-			run := startQwenHelper(t, newQwenBridge(t).steer(), tc.turn, nil, into+seed)
+			run := startQwenHelper(t, newQwenBridge(t).steer(), tc.turn, tc.config, into+seed, "QWEN_FAKE_SEED_LATE="+tc.late)
 			lines, code := run.finish(t)
 			if code != tc.code {
 				t.Errorf("the helper exited %d, want %d", code, tc.code)
@@ -1311,6 +1320,13 @@ type qwenMemoryStep struct {
 	File    string `json:"file,omitempty"`
 	Content string `json:"content,omitempty"`
 
+	// Ended and Failed count that many more requests of the session's as ended, well
+	// or not, unannounced, as an extraction's are from 0.32.0; Record leaves the
+	// record of one that ended well (extracted, in the stand-in).
+	Ended  int    `json:"ended,omitempty"`
+	Failed int    `json:"failed,omitempty"`
+	Record string `json:"record,omitempty"`
+
 	// When is "agent" for a step between two of the main agent's requests, "late" for
 	// one past the start of its last and before the helper can read of it, "turn" for
 	// one between that request and the prompt's answer, "usage" for one past the
@@ -1546,26 +1562,223 @@ func TestAQwenRunWaitsForTheNotesItsRecallRewrites(t *testing.T) {
 			if said := strings.Contains(run.stderr.String(), "had still to rewrite"); said != (tc.ended == "cut") {
 				t.Errorf("that notes were left is said %v, want %v", said, tc.ended == "cut")
 			}
-			if marked := slices.ContainsFunc(run.lines, func(line map[string]any) bool {
-				return string(mustJSON(t, line)) == executor.UnansweredMark
-			}); marked != (tc.ended == "cut") {
+			if marked := run.unanswered(t); marked != (tc.ended == "cut") {
 				t.Errorf("the run is marked short of a request %v, want %v", marked, tc.ended == "cut")
 			}
 		})
 	}
 }
 
+// A QWEN RUN WAITS FOR ITS MEMORY'S EXTRACTION, which 0.32.0 announces nothing of: until
+// its record says that this session's, begun no earlier than the turn's last request,
+// ended well, or it goes over to an agent, waited for as any is. A FAILURE IS TAKEN FOR
+// ONE ONLY WHERE IT CAN BE NOTHING ELSE (extracted, in the helper); all else is waited
+// for until Qwen Code's own limit, the run then marked short of a request. One over as
+// the answer comes leaves no pass and no marker.
+//
+// Mutations, each red: wait for an agent's start alone; loosen or tighten what the
+// record must say, or read it in one form or place alone; take one request answered for
+// a failure, or any with another's or a rewrite's about; drop the count, the limit or
+// the box's own; leave a cut one unsaid; mark one over already; wait with memory off, or
+// where the agent wrote to it, or not where its write failed or was no write of its own.
+func TestAQwenRunWaitsForItsMemorysExtraction(t *testing.T) {
+	t.Parallel()
+	const agent, dream = "managed-auto-memory-extractor-1", "managed-auto-memory-dreamer-1"
+	const note = ".qwen-memory/projects/crewlet-workspace/memory/project/0.md"
+	const bare = "---\nname: n\ntype: project\n---\n\nA note.\n"
+	const whole = "---\nname: n\ntype: project\ncategory: tech_stack\nkeywords: [a, b]\nusage_scenarios: [c]\n---\n\nA note.\n"
+	earlier := `{"sessionId":"` + qwenCapturedSession + `","processedOffset":3,"updatedAt":"2026-01-02T03:04:05.006Z","sessions":{"` +
+		qwenCapturedSession + `":{"processedOffset":3,"updatedAt":"2026-01-02T03:04:05.006Z"}}}`
+	slow := qwenMemoryStep{Ms: 4000, Ended: 1, Record: "this"}
+	never := qwenMemoryStep{Ms: 20_000, Record: "this"}
+	about := func(phase string, ms int) qwenMemoryStep {
+		return qwenMemoryStep{Ms: ms, ID: "d1", Agent: dream, Phase: phase}
+	}
+	// wrote is a call of the agent's that left the file, or failed to.
+	wrote := func(tool, status string, input, meta map[string]any) []any {
+		all := map[string]any{"toolName": tool}
+		maps.Copy(all, meta)
+		return []any{
+			map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "w1", "status": "in_progress", "rawInput": input, "_meta": all},
+			map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "w1", "status": status, "_meta": all}}
+	}
+	noted := map[string]any{"file_path": "<dir>/memory/projects/-a-box/memory/project/1.md"}
+	limited := map[string]any{"memoryExtractMs": 6000}
+	for name, tc := range map[string]struct {
+		steps  []qwenMemoryStep
+		config map[string]any
+		record string // the record the box begins with
+		home   string // the box's own settings
+		note   bool   // whether a note is to be rewritten
+		off    bool
+		calls  []any
+		env    string
+		sent   int
+		ended  string // the memory pass's end, "" for a run that waits for none
+	}{
+		"slower than an agent's start":           {steps: []qwenMemoryStep{slow}, sent: 1, ended: "done"},
+		"begun in the request's own millisecond": {steps: []qwenMemoryStep{{Ms: 4000, Record: "equal"}}, sent: 1, ended: "done"},
+		"ended before the wait":                  {steps: []qwenMemoryStep{{When: "usage", Ended: 1, Record: "this"}, never}, sent: 1},
+		"in the form of 0.28.4":                  {steps: []qwenMemoryStep{{Ms: 4000, Record: "old"}, never}, sent: 1, ended: "done"},
+		"under local memory":                     {env: "QWEN_CODE_MEMORY_LOCAL=1", steps: []qwenMemoryStep{slow, never}, sent: 1, ended: "done"},
+		"a continued session's second turn":      {record: earlier, steps: []qwenMemoryStep{slow}, sent: 1, ended: "done"},
+		"an earlier turn's, ending late":         {steps: []qwenMemoryStep{{Ms: 300, Record: "earlier"}, slow}, sent: 2, ended: "done"},
+		"another session's meanwhile":            {steps: []qwenMemoryStep{{Ms: 300, Record: "other"}, slow}, sent: 2, ended: "done"},
+		"refused":                                {steps: []qwenMemoryStep{{Ms: 300, Failed: 1}, never}, sent: 1, ended: "done"},
+		"asked again for an exact quote":         {steps: []qwenMemoryStep{{Ms: 300, Ended: 1}, slow}, sent: 2, ended: "done"},
+		"asked twice for nothing usable":         {steps: []qwenMemoryStep{{Ms: 300, Ended: 1}, {Ms: 300, Ended: 1}, never}, sent: 2, ended: "done"},
+		"asked twice, its record a moment later": {steps: []qwenMemoryStep{{Ms: 3000, Ended: 2}, {Ms: 300, Record: "this"}, never},
+			config: map[string]any{"passIdleMs": 3000}, sent: 2, ended: "done"},
+		"gone over to an agent that leaves no record": {steps: []qwenMemoryStep{{Ms: 300, ID: "e1", Agent: agent, Phase: "started"},
+			{Ms: 300, ID: "e1", Agent: agent, Phase: "ended"}, never}, sent: 2, ended: "done"},
+		"gone over to an agent, past the request's limit": {steps: []qwenMemoryStep{{Ms: 300, ID: "e1", Agent: agent, Phase: "started"},
+			{Ms: 5000, ID: "e1", Agent: agent, Phase: "ended"}, never}, config: map[string]any{"memoryExtractMs": 3000}, sent: 2, ended: "done"},
+		"refused with another's request begun": {steps: []qwenMemoryStep{about("started", 100), about("ended", 100), {Ms: 100, Failed: 1},
+			{Ms: 4000, Record: "other"}, never}, config: limited, sent: 4, ended: "cut"},
+		"refused with another's request out": {steps: []qwenMemoryStep{{When: "turn", ID: "d1", Agent: dream, Phase: "started"},
+			about("ended", 100), {Ms: 100, Failed: 1}, {Ms: 4000, Record: "other"}, never}, config: limited, sent: 4, ended: "cut"},
+		"beside a note's rewrite": {note: true, steps: []qwenMemoryStep{{Ms: 200, File: "projects/-a-box/memory/project/0.md", Content: whole},
+			{Ms: 10, Ended: 2, Failed: 1}, slow}, sent: 3, ended: "done"},
+		"past Qwen Code's limit": {steps: []qwenMemoryStep{never}, config: map[string]any{"memoryExtractMs": 3000}, ended: "cut"},
+		"past the box's limit":   {steps: []qwenMemoryStep{never}, home: `{"memory":{"agentTimeoutMinutes":0.05}}`, ended: "cut"},
+		"under the box's 0, none": {steps: []qwenMemoryStep{slow}, home: `{"memory":{"agentTimeoutMinutes":0}}`,
+			config: map[string]any{"memoryExtractMs": 500}, sent: 1, ended: "done"},
+		"the memory off":                      {off: true, steps: []qwenMemoryStep{never}},
+		"the agent wrote a note":              {calls: wrote("write_file", "completed", noted, nil), steps: []qwenMemoryStep{never}},
+		"the agent wrote a user's note":       {calls: wrote("edit", "completed", map[string]any{"file_path": "<dir>/memory/memories/user/u.md"}, nil), steps: []qwenMemoryStep{never}},
+		"the agent had it remembered":         {calls: wrote("manage_memory", "completed", map[string]any{"action": "remember", "content": "c"}, nil), steps: []qwenMemoryStep{never}},
+		"the agent had it forgotten":          {calls: wrote("manage_memory", "completed", map[string]any{"action": "forget", "content": "c"}, nil), steps: []qwenMemoryStep{slow}, sent: 1, ended: "done"},
+		"the agent's write failed":            {calls: wrote("write_file", "failed", noted, nil), steps: []qwenMemoryStep{slow}, sent: 1, ended: "done"},
+		"the agent wrote beside its memory":   {calls: wrote("write_file", "completed", map[string]any{"file_path": "<dir>/memory/projects/-a-box/meta.json"}, nil), steps: []qwenMemoryStep{slow}, sent: 1, ended: "done"},
+		"the agent read a note":               {calls: wrote("read_file", "completed", noted, nil), steps: []qwenMemoryStep{slow}, sent: 1, ended: "done"},
+		"a subagent wrote a note of its turn": {calls: wrote("write_file", "completed", noted, map[string]any{"parentToolCallId": "a1"}), steps: []qwenMemoryStep{slow}, sent: 1, ended: "done"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			files := map[string]string{"system.json": fmt.Sprintf(`{"memory":{"enableManagedAutoMemory":%v}}`, !tc.off),
+				"memory/projects/-a-box/memory/MEMORY.md": ""}
+			if tc.record != "" {
+				files["memory/projects/-a-box/extract-cursor.json"] = tc.record
+			}
+			if tc.home != "" {
+				files["home/.qwen/settings.json"] = tc.home
+			}
+			config := map[string]any{"memoryExtractMs": 30_000}
+			if tc.note {
+				files["memory/projects/-a-box/memory/project/0.md"] = bare
+				config["rewriting"], config["noteRewriteMs"] = map[string]any{"project": []string{note}}, 5000
+			}
+			maps.Copy(config, tc.config)
+			env := []string{"HOME=<dir>/home", "QWEN_CODE_MEMORY_BASE_DIR=<dir>/memory", "QWEN_CODE_SYSTEM_SETTINGS_PATH=<dir>/system.json"}
+			if tc.env != "" {
+				env = append(env, tc.env)
+			}
+			if tc.calls != nil {
+				said := string(mustJSON(t, map[string]any{"updates": tc.calls, "asks": []any{map[string]any{"tasks": []any{}}}}))
+				env = append(env, "QWEN_FAKE_BACKGROUND="+strings.NewReplacer(`\u003c`, "<", `\u003e`, ">").Replace(said))
+			}
+			run, sent := qwenMemoryRun(t, tc.steps, files, config, env...)
+			if sent != tc.sent {
+				t.Errorf("Qwen Code's stdin closed once it had taken %d of the steps, want %d", sent, tc.sent)
+			}
+			finishing, ended := run.passes(t)
+			if tc.ended == "" {
+				if finishing != nil || ended != nil {
+					t.Errorf("a run that waits for no extraction left %v and %v, want neither", finishing, ended)
+				}
+				return
+			}
+			if !reflect.DeepEqual(finishing["passes"], []any{"memory"}) || finishing["code"] != 0.0 {
+				t.Errorf("the finishing marker is %v, want the memory's pass over an answer that stands", finishing)
+			}
+			if want := []any{map[string]any{"pass": "memory", "outcome": tc.ended}}; !reflect.DeepEqual(ended["passes"], want) {
+				t.Errorf("the passes ended %v, want %v", ended["passes"], want)
+			}
+			if marked := run.unanswered(t); marked != (tc.ended == "cut") {
+				t.Errorf("the run is marked short of a request %v, want %v", marked, tc.ended == "cut")
+			}
+		})
+	}
+}
+
+// THE EXTRACTION A QWEN RUN WAITS FOR IS OF THE NEWEST TURN QWEN CODE EXTRACTS FROM: a
+// turn after the brief's that ended end_turn, or the brief's where that one wrote to its
+// memory itself or ended at the run's cap, whose own is none.
+//
+// Mutations, each red: go by the newest turn however it ended; go by the brief's; drop
+// the brief's where a later turn wrote.
+func TestAQwenRunWaitsForTheExtractionOfItsNewestTurnThatHasOne(t *testing.T) {
+	t.Parallel()
+	meta := map[string]any{"toolName": "write_file"}
+	wrote := []any{
+		map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "w1", "status": "in_progress",
+			"rawInput": map[string]any{"file_path": "/a/.qwen/team-memory/project/1.md"}, "_meta": meta},
+		map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "w1", "status": "completed", "_meta": meta}}
+	for name, tc := range map[string]struct {
+		background map[string]any
+		sent       int
+	}{
+		"a later turn's":                     {background: map[string]any{}, sent: 2},
+		"the brief's, the later one's wrote": {background: map[string]any{"heldUpdates": wrote}, sent: 1},
+		"the brief's, the later one cut":     {background: map[string]any{"heldStop": "max_turn_requests"}, sent: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			helper, _ := executor.HoldHelper(t, `{"do":"say","say":"HOLD-NOTE-1","said":1}`, `@1 {"do":"end","why":"the engine ended it"}`)
+			maps.Copy(tc.background, map[string]any{"launched": []string{"c1"}, "noDrain": true, "cancelQuiet": "together",
+				"asks": []any{map[string]any{"tasks": []any{qwenTask("agent", "c1", "running")}}}})
+			steps := []qwenMemoryStep{{Ms: 6000, Record: "brief"}, {Ms: 3000, Record: "this"}, {Ms: 20_000, Record: "this"}}
+			run := startQwenHelperAmong(t, "new", nil, map[string]string{"memory/projects/-a-box/memory/MEMORY.md": ""}, "", "acp-note.jsonl",
+				map[string]any{"memoryExtractMs": 60_000, "turnCap": 50, "hold": map[string]any{"helper": helper, "unheardMs": 60_000,
+					"url": "https://engine.example.com/mcp/the-token/hold", "tries": filepath.Join(t.TempDir(), "tries")}},
+				"QWEN_CODE_MEMORY_BASE_DIR=<dir>/memory", "QWEN_FAKE_MEMORY="+string(mustJSON(t, steps)),
+				"QWEN_FAKE_BACKGROUND="+string(mustJSON(t, tc.background)))
+			run.finish(t)
+			if !slices.ContainsFunc(run.standinSaw(t), func(e map[string]any) bool { return e["prompt"] == "HOLD-NOTE-1" }) {
+				t.Fatal("the run had no turn after the brief's")
+			}
+			if sent := run.memorySent(t); sent != tc.sent {
+				t.Errorf("Qwen Code's stdin closed after %d of the records, want %d", sent, tc.sent)
+			}
+			if _, ended := run.passes(t); !reflect.DeepEqual(ended["passes"], []any{map[string]any{"pass": "memory", "outcome": "done"}}) {
+				t.Errorf("the passes ended %v, want the memory's done", ended["passes"])
+			}
+		})
+	}
+}
+
+// unanswered reports whether the helper marked the run short of a request.
+func (r *qwenHelperRun) unanswered(t *testing.T) bool {
+	t.Helper()
+	return slices.ContainsFunc(r.lines, func(line map[string]any) bool {
+		return string(mustJSON(t, line)) == executor.UnansweredMark
+	})
+}
+
 // A STOP OF A QWEN RUN IN ITS PASSES TAKES NOTHING FROM ITS ANSWER: the helper
 // exits with the status its marker stated, the pass said cut, and Qwen Code's
-// stdin is closed.
+// stdin is closed. An agent of memory's and an extraction nothing announces alike,
+// whose marker is out before anything is known of it.
 //
-// Mutation: exit as a stopped run whatever the marker said, and the answer the
-// engine read turns into a stop.
+// Mutations, each red: exit as a stopped run whatever the marker said, and the
+// answer the engine read turns into a stop; write the marker once the extraction
+// ended.
 func TestAStoppedQwenRunInItsPassesKeepsItsAnswersStatus(t *testing.T) {
 	t.Parallel()
-	steps := []qwenMemoryStep{{Ms: 100, ID: "d1", Agent: "managed-auto-memory-dreamer-1", Phase: "started"}}
-	run := startQwenHelper(t, newQwenBridge(t).steer(), "acp-note.jsonl", nil,
-		"QWEN_FAKE_MEMORY="+string(mustJSON(t, steps)))
+	t.Run("an agent", func(t *testing.T) {
+		t.Parallel()
+		stoppedInItsPasses(t, []qwenMemoryStep{{Ms: 100, ID: "d1", Agent: "managed-auto-memory-dreamer-1", Phase: "started"}}, nil)
+	})
+	t.Run("an extraction", func(t *testing.T) {
+		t.Parallel()
+		stoppedInItsPasses(t, []qwenMemoryStep{}, map[string]any{"memoryExtractMs": 60_000})
+	})
+}
+
+func stoppedInItsPasses(t *testing.T, steps []qwenMemoryStep, config map[string]any) {
+	t.Helper()
+	run := startQwenHelper(t, newQwenBridge(t).steer(), "acp-note.jsonl", config,
+		"QWEN_FAKE_MEMORY="+string(mustJSON(t, steps)), "QWEN_CODE_MEMORY_BASE_DIR=<dir>/memory")
 	scanner := bufio.NewScanner(run.stdout)
 	scanner.Buffer(nil, 1<<20)
 	for scanner.Scan() {
@@ -1609,8 +1822,15 @@ func qwenMemoryRun(t *testing.T, steps []qwenMemoryStep, files map[string]string
 	if end := typed(lines, "crewlet_qwen_end"); code != 0 || len(end) != 1 || end[0]["stop_reason"] != "end_turn" {
 		t.Fatalf("the helper exited %d, its turn ending %v; want 0 at end_turn", code, end)
 	}
+	return run, run.memorySent(t)
+}
+
+// memorySent is how many of its memory steps the stand-in took before its stdin
+// closed, which it must have.
+func (r *qwenHelperRun) memorySent(t *testing.T) int {
+	t.Helper()
 	sent, closed := 0, false
-	for _, e := range run.standinSaw(t) {
+	for _, e := range r.standinSaw(t) {
 		switch {
 		case e["memory"] != nil && closed:
 			t.Errorf("the stand-in sent %v after its stdin closed", e)
@@ -1623,7 +1843,7 @@ func qwenMemoryRun(t *testing.T, steps []qwenMemoryStep, files map[string]string
 	if !closed {
 		t.Errorf("Qwen Code's stdin never closed")
 	}
-	return run, sent
+	return sent
 }
 
 // A QWEN RUN HANDS QWEN CODE CREWLET'S DEFAULTS UNDER THE BOX'S OWN. 0.28.4
