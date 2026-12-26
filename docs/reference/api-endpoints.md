@@ -1370,7 +1370,7 @@ Where the node sets [`platform_mail`](../guides/platform-mail.md), a cancellatio
 
 #### `GET /iam/people` pages on a key the applier writes
 
-A person's id is a uuid7, so ordering by it is creation order and `next` is the last id of the page. Nothing sorts on a name or address: both are ciphertext in every row.
+A person's id is a uuid7, so ordering by it is creation order and `next` is the last id of the page, empty on the last one. A page holds at most `?limit=` people and at most 4 MiB, so go by `next`, never by how many came. Nothing sorts on a name or address: both are ciphertext in every row.
 
 `?q=` narrows on the **login and the seat**, the only two identity values held in the clear (a name search would open every person per keystroke).
 
@@ -1453,7 +1453,9 @@ A Tier A token acts under its own login, `token:<id>`, and a directory row holdi
 
 #### `GET /iam/audit` pages by position, never by time
 
-No two nodes' clocks are compared anywhere in this engine, so `since` and `before` are log positions, and any other value, one past the largest a log can have (2^63-1) included, is refused `400 bad_params`. A caller holding a timestamp passes `at=` and the route resolves it **once**, against the rows' own instants. The answer carries the position this node had applied, so a reader can tell a quiet directory from a lagging node.
+A page holds at most `?limit=` entries and at most 4 MiB, so one shorter than its limit is not the last: `next` is the `before=` of the one after it, and `0` says there is none.
+
+No two nodes' clocks are compared anywhere in this engine, so `since` and `before` are log positions, and any other value, one past the largest a log can have (2^63-1) included, is refused `400 bad_params`. A caller holding a timestamp passes `at=` and the route resolves it **once**, against the rows' own instants. The answer carries the position its rows held, so a reader can tell a quiet directory from a lagging node.
 
 Each entry names its `actor` and `actor_kind`, and, where there is one, `operator_id`, the credential the actor acted through: `pat:<id>` for a machine token acting as its owner, `session:<lineage>` for one of their browser sessions, a Tier A token's own login. A token acts as its owner, so `actor` is the owner either way, and `operator_id` tells their token's gesture from their own. A gesture a person makes through the sign-in surface (signing in or out, spending a second factor, redeeming an invitation, setting a password from a reset link, enrolling their own authenticator) is theirs: the node writes it under its own authority, and the entry names the person as `actor` and the session it opened or closed as `operator_id` (their login, where it came through no session yet). An entry the engine decided for itself (a sweep, a re-seal, a password re-hashed at the current cost, a company-wide invalidation) names the node, with `actor_kind` `engine`, and no `operator_id`.
 

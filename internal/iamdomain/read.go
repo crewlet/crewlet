@@ -1477,10 +1477,6 @@ func (r *Reader) SeatHoldersHeld(ctx context.Context) ([]SeatHolder, error) {
 	return r.seatHolders(ctx, statelog.RowsOf(ctx))
 }
 
-// errHoldersPastAnswer refuses a registry past the bytes one read answers.
-var errHoldersPastAnswer = fmt.Errorf("iamdomain: the seat bindings pass the %d bytes one read answers",
-	statelog.AnswerBytes)
-
 // seatHolders reads the registry, held to held's bytes (whole for nil).
 func (r *Reader) seatHolders(ctx context.Context, held *statelog.RowBytes) ([]SeatHolder, error) {
 	var out []SeatHolder
@@ -1500,7 +1496,7 @@ func (r *Reader) seatHolders(ctx context.Context, held *statelog.RowBytes) ([]Se
 			holder.Stage = iam.Stage(stage)
 			if held != nil && !held.TakeEncoded(holder) {
 				_ = rows.Close()
-				return errHoldersPastAnswer
+				return errPastAnswer
 			}
 			out = append(out, holder)
 		}
@@ -1526,7 +1522,7 @@ func (r *Reader) seatHolders(ctx context.Context, held *statelog.RowBytes) ([]Se
 			}
 			if held != nil && !held.TakeEncoded(holder) {
 				_ = removed.Close()
-				return errHoldersPastAnswer
+				return errPastAnswer
 			}
 			out = append(out, holder)
 		}

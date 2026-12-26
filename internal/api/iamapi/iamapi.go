@@ -118,6 +118,10 @@ var log = logging.Get("api.iam")
 type Directory interface {
 	People(ctx context.Context, q iamdomain.PeopleQuery) (iamdomain.PeoplePage, error)
 	Person(ctx context.Context, id string) (iamdomain.PersonRow, error)
+
+	// Holdings is a page of the directory with what each active person proves
+	// themselves with, in one snapshot, which `GET /iam/check` walks.
+	Holdings(ctx context.Context, after string) (iamdomain.HoldingPage, error)
 	Credentials(ctx context.Context, personID string) ([]iamdomain.CredentialRow, error)
 	Sessions(ctx context.Context, personID string) ([]iamdomain.SessionRecord, error)
 	History(ctx context.Context, q iamdomain.HistoryQuery) (iamdomain.HistoryPage, error)
