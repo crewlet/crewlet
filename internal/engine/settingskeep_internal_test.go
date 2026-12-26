@@ -388,19 +388,17 @@ func TestANodeGoesBackFromAChangeThatNobodyKeeps(t *testing.T) {
 // nobody was asked whether that may be lost. Where no look can tell, it goes once it has waited as long as it does since the
 // last one that could, and says what that may lose. NOT PARALLEL, for the process's log.
 //
-// Mutations: go past a copy that lacks messages; wait for good for one that can't be compared; count the time from before the
-// last look that found one lacking; don't say whose copy holds the node; say nothing of what may be lost, or say it where
-// every copy was compared.
+// Mutations: go past a copy that is found to lack messages as the time is up; wait for good for one that can't be compared;
+// count the time from before the last look that found one lacking; don't say whose copy holds the node; say nothing of what
+// may be lost, or say it where every copy was compared.
 func TestANodeThatGoesBackKeepsWhatItsCopiesAloneHold(t *testing.T) {
-	const (
-		never, pause = -time.Second, 5 * time.Second
-		until        = 3 * time.Minute
-	)
+	const never, pause, lacked = -time.Second, 5 * time.Second, 3 * time.Minute
 	lacks, untold := map[string][]string{"A": {"node-c"}}, map[string][]string{"A": {"node-c"}}
 	for name, tc := range map[string]struct {
 		queue comparedQueue
-		// then is what the copies are found as from until on, nil for what they were.
-		then *comparedQueue
+		// then is what the copies are found as once after has passed, nil for what they were.
+		then  *comparedQueue
+		after time.Duration
 		// goes is when the node does, and loses whether that may lose anything.
 		goes  time.Duration
 		loses bool
@@ -410,9 +408,10 @@ func TestANodeThatGoesBackKeepsWhatItsCopiesAloneHold(t *testing.T) {
 		"a copy can't be compared":                  {queue: comparedQueue{uncompared: untold}, goes: returnWithin, loses: true},
 		"no copy can be":                            {queue: comparedQueue{fail: errStoreDown}, goes: returnWithin, loses: true},
 		"one lacks messages, another isn't told of": {queue: comparedQueue{lacking: lacks, uncompared: untold}, goes: never},
-		"a copy lacked messages, and is whole":      {queue: comparedQueue{lacking: lacks}, then: &comparedQueue{}, goes: until + returnWithin},
+		"a copy lacked messages, and is whole":      {queue: comparedQueue{lacking: lacks}, then: &comparedQueue{}, after: lacked, goes: lacked + returnWithin},
 		"a copy lacked messages, and isn't told of any more": {queue: comparedQueue{lacking: lacks},
-			then: &comparedQueue{uncompared: untold}, goes: until + returnWithin, loses: true},
+			then: &comparedQueue{uncompared: untold}, after: lacked, goes: lacked + returnWithin, loses: true},
+		"a copy lacks messages first as the time is up": {then: &comparedQueue{lacking: lacks}, after: returnWithin - time.Second, goes: never},
 	} {
 		t.Run(name, func(t *testing.T) {
 			logs := captureLogs(t)
@@ -430,7 +429,7 @@ func TestANodeThatGoesBackKeepsWhatItsCopiesAloneHold(t *testing.T) {
 				began, queue := time.Now(), tc.queue
 				queue.EventQueue, queue.heard = e.backends.Queue, heardFrom(group)
 				queue.during = func() {
-					if tc.then != nil && time.Since(began) >= until {
+					if tc.then != nil && time.Since(began) >= tc.after {
 						queue.lacking, queue.uncompared = tc.then.lacking, tc.then.uncompared
 					}
 				}
@@ -463,7 +462,7 @@ func TestANodeThatGoesBackKeepsWhatItsCopiesAloneHold(t *testing.T) {
 						waitsForCopy = waitsForCopy || strings.Contains(detail, `"node-c"`)
 					}
 				}
-				if waitsForCopy != (len(tc.queue.lacking) > 0) {
+				if short := len(tc.queue.lacking) > 0 || tc.then != nil && len(tc.then.lacking) > 0; waitsForCopy != short {
 					t.Errorf("it says that it waits for the copy on node-c: %v", waitsForCopy)
 				}
 				if len(said) > 1 || (len(said) == 1) != (tc.goes != never) || len(said) == 1 && strings.Contains(said[0], MayLose) != tc.loses {
