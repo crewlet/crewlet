@@ -26,7 +26,7 @@ export type ModuleCategory =
   | "other";
 
 /** One credential a person hands over. */
-export interface ModuleSecret {
+interface ModuleSecret {
   name: string;
   label: string;
   /** One for each agent, and false for one of the company's. */
@@ -34,7 +34,7 @@ export interface ModuleSecret {
 }
 
 /** One thing that wakes agents: what happened, and what else each reads with it. */
-export interface ModuleEvent {
+interface ModuleEvent {
   did: string;
   told: string[];
   /** Tells two versions of an event apart. Never shown. */
@@ -42,7 +42,7 @@ export interface ModuleEvent {
 }
 
 /** One tool an agent gets. */
-export interface ModuleTool {
+interface ModuleTool {
   name: string;
   about: string;
   writes: boolean;
@@ -98,7 +98,7 @@ export interface ModuleOffer {
 }
 
 /** One version in the store's list. */
-export interface StoreVersion {
+interface StoreVersion {
   version: string;
   source: string;
   digest: string;

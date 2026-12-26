@@ -239,9 +239,9 @@ test("each node says for itself whether it has the module, and why not", async (
   fireEvent.click(within(await dialog()).getByRole("button", { name: "Install" }));
   const nodes = await screen.findByRole("region", { name: "Installing on 3 nodes" });
   expect(within(nodes).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
-    "node-1Ready",
-    "node-2Getting it",
-    "node-3Couldn't get itthe object store is away",
+    "node-1 Ready",
+    "node-2 Getting it",
+    "node-3 Couldn't get itthe object store is away",
   ]);
 });
 
