@@ -657,6 +657,11 @@ func (c *Coordinator) mayHaveKept(run PendingRun) bool {
 	return store != nil && !run.BoxDone && c.mayBeKept(run)
 }
 
+// keepAhead reports whether run's ending has a keep of its box to make here, or to wait for.
+func (c *Coordinator) keepAhead(run PendingRun) bool {
+	return c.mayHaveKept(run) || c.waitsForHost(run)
+}
+
 // keepBox keeps run's box where it ran for its conversation's next turn, in place of the
 // reclaim its settled ending decided, and reports whether it did ([Local.KeepBox]). A box
 // already kept for this turn stays as it is, WHATEVER KEEPS ONE NOW: an attempt cut before
@@ -2317,11 +2322,17 @@ func (c *Coordinator) archiveOff(ctx context.Context) bool {
 // keptOn is this node where it keeps run's box for its conversation's next
 // turn, "" where it keeps none or its record cannot be read: what run's end
 // names ([executorkeep.Ending.KeptOn]), so a next turn launched on another node
-// is told where the box is. An end whose ending another node finishes names
-// none, nor one written while a log reader reads no such end
-// ([Coordinator.keptOnRead]), and that next turn is told nothing of the box. Nor
-// does one whose cell keeps it where every node reaches it ([SelfRecording]).
+// is told where the box is. An end written while a log reader reads no such end
+// ([Coordinator.keptOnRead]) names none, and that next turn is told nothing of the box. Nor
+// does one whose cell keeps it where every node reaches it ([SelfRecording]). One another
+// node kept is named by what the row says ([PendingRun.BoxKeptOn]).
 func (c *Coordinator) keptOn(ctx context.Context, run PendingRun) string {
+	if on := run.BoxKeptOn; on != "" && on != c.node {
+		if _, own := c.keeperOf(Placement(run.Placement)).(SelfRecording); own || !c.keptOnRead(ctx) {
+			return ""
+		}
+		return on
+	}
 	r, found, err := c.keptOf(ctx, run.TurnID)
 	if err != nil || !found || !r.waiting() || r.Box != run.SandboxID || !c.keptOnRead(ctx) {
 		return ""
