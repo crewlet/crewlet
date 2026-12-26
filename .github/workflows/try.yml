@@ -23,7 +23,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 4a2e8cb50f76d1a7343df8d0c4b5558181d39cfc
+          ref: 0f2c0b290c1234e6e31f6cd5a798863554b6b2b9
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
