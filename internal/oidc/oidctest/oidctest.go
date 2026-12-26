@@ -584,7 +584,7 @@ func (i *Issuer) renew(w http.ResponseWriter, form url.Values) {
 	switch {
 	case held == nil || form.Get("client_id") != held.grant.clientID,
 		i.ended[held.grant.sid] && !held.grant.offline,
-		i.refreshing.Idle > 0 && !i.now().Before(held.dies):
+		i.refreshing.Idle > 0 && !i.now().Before(held.dies): //fixedwait:stated the issuer's own clock, by which its tokens die
 		oauthError(w, http.StatusBadRequest, "invalid_grant")
 		return
 	case held.spent:
