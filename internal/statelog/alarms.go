@@ -2301,7 +2301,7 @@ var table = []rule{
 		local: true,
 		title: "An agent's last work cannot be reached",
 		person: "An agent's last work cannot be stored or read back, so its messages may wait. " +
-			"Check that the file storage answers and that every node runs.",
+			"Check that the file storage answers and every node runs.",
 		fires: func(r Reading) (string, bool) {
 			var said []string
 			if r.SealedBoxWaits > 0 && r.SealedBoxFor > SealedBoxAlarm {
