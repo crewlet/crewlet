@@ -14,9 +14,8 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'seeds 9000000-9000500'
-          - 'seeds 9000500-9001000'
-          - 'seeds 9001000-9001500'
+          - 'suite -run TheGenerationAPeerOpened ./internal/engine'
+          - 'brkset r-engine-row-whoever-opened r-engine-floor-whoever-opened'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -25,7 +24,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 75256b7f6d9fc26a2d3c88212a0a6366226b9def
+          ref: c6c7552e82388643b1ad2440e481d0380c5bf5bc
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
