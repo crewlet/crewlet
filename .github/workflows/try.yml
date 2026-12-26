@@ -14,13 +14,11 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'cases'
-          - 'suite ./internal/statelog/ ./cmd/crewlet/ ./internal/worklet/'
-          - 'suite ./internal/engine/'
-          - 'seeds 10000000-10000250'
-          - 'seeds 10000250-10000500'
-          - 'seeds 9000000-9000500'
-          - 'brkset nobody-looked-for-before-the-record nobody-looked-for-behind-the-record nobody-looked-for-a-peer-that-came-back zo-lands-anywhere zo-unnamed-goes zo-stops-at-any zo-void-meanwhile-uncounted zo-writer-unsaid zo-floor-of-before zo-unread-unsaid-standing zt-died-is-in-the-way zt-evicted-gave-up zt-unstood-unsaid zh-parted-unsaid zq-lost-with-it-unsaid w-meanwhile-unasked r-meanwhile-everything-again'
+          - 'histp 10000048'
+          - 'hist 10000155'
+          - 'seeds 10000500-10001000'
+          - 'seeds 9000500-9001000'
+          - 'seeds 8000000-8000500'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -29,7 +27,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: c43937fdefb85d55b15df36c3da5c3de6d04d8d5
+          ref: a673248739ea114e754368cf7bc41033e084229b
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
