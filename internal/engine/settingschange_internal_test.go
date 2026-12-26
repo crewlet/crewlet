@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -17,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
+	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/settingsfile"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -302,6 +304,9 @@ func TestAChangeThatIsOnlyCheckedLeavesNoTrace(t *testing.T) {
 func TestNothingForcesAFileThatTheNodeWouldNotStartWith(t *testing.T) {
 	t.Parallel()
 	const less = `{"stream": {"store_max_bytes": 8589934592}}`
+	takesRequests := func(_ *testing.T, _ *toldFleet, e *Engine) {
+		e.profile.Roles = placement.Roles(placement.RoleSeats, placement.RoleIngress)
+	}
 	for name, tc := range map[string]struct {
 		first func(*testing.T, *toldFleet, *Engine)
 		patch string
@@ -312,7 +317,8 @@ func TestNothingForcesAFileThatTheNodeWouldNotStartWith(t *testing.T) {
 		"another node is away": {func(t *testing.T, f *toldFleet, _ *Engine) {
 			f.started(t, "node-b", nil).DrainAtOnce(t.Context(), ada)
 		}, `{"node": {"max_concurrent": 4}}`, "others_away node-b", true},
-		"no other node runs agents": {nil, `{"node": {"roles": ["data"]}}`, "needed seats", true},
+		"no other node runs agents":                                 {nil, `{"node": {"roles": ["data"]}}`, "needed seats", true},
+		"no other node takes requests, and it would listen nowhere": {takesRequests, `{"api": {"port": 0}}`, "needed ingress", true},
 		"the fleet can't be read": {func(_ *testing.T, f *toldFleet, _ *Engine) {
 			f.unreadWhile(func() bool {
 				time.Sleep(time.Minute) //fixedwait:simulated a store that is slow to say that it can't be read, on the bubble's clock
@@ -347,19 +353,18 @@ func TestNothingForcesAFileThatTheNodeWouldNotStartWith(t *testing.T) {
 		}, `{"node": {"max_concurrent": 4}}`, "", true},
 		"another node runs agents": {func(t *testing.T, f *toldFleet, _ *Engine) { f.started(t, "node-b", nil) },
 			`{"node": {"roles": ["data"]}}`, "", true},
-		"a role that nobody needs": {nil, `{"node": {"roles": ["seats", "data"]}}`, "", true},
+		"a role that nobody needs":          {nil, `{"node": {"roles": ["seats", "data"]}}`, "", true},
+		"it takes requests at another port": {takesRequests, `{"api": {"port": 8001}}`, "", true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				f := newToldFleet()
 				e := f.started(t, "node-a", nil)
-				goesBy(t, e, "node: {roles: [data, seats, workers]}\n")
+				goesBy(t, e, "node: {roles: [data, ingress, seats, workers]}\n")
 				s := e.settingsFile
-				if err := os.WriteFile(s.File.Path(), []byte(strings.Replace(holdsNow(t, s), "stream: {",
-					"stream: {store_max_bytes: 17179869184, ", 1)), 0o600); err != nil {
-					t.Fatal(err)
-				}
+				writeSettings(t, s.File.Path(), strings.NewReplacer("stream: {", "stream: {store_max_bytes: 17179869184, ",
+					listensNowhere, atItsAddress).Replace(holdsNow(t, s)))
 				file, err := settingsfile.Read(s.File.Path())
 				if err != nil {
 					t.Fatal(err)
@@ -608,24 +613,25 @@ func TestAChangeCrossesAsItWasAsked(t *testing.T) {
 }
 
 // WHAT A CHANGE BRINGS IS TOLD FROM WHAT WAS SO BEFORE IT, and each setting that the whole fleet is to have alike is said to
-// be, with who else has to be changed: of nobody, where there is no other.
+// be, with who else has to be changed: of nobody, where there is no other. One that says who gets in is to be tried here
+// before it is on every node.
 //
 // Mutations: call each warning the change's own, or none; say it of a setting that is this node's alone, or to a node that
-// has no other; leave out one that is stopped.
+// has no other; leave out one that is stopped; have one of who gets in be changed everywhere at once, or every one tried.
 func TestWhatAChangeBringsIsToldFromWhatWasSo(t *testing.T) {
 	t.Parallel()
-	const alike = "whichever node a request reaches goes by its own, so the whole fleet should have this alike. Change it on "
+	const alike = "whichever node a request reaches goes by its own, so the whole fleet should have this alike. "
 	for name, tc := range map[string]struct {
 		others []string
 		// stopped is that node-a is one more, which somebody stopped.
 		stopped, lost bool
-		says          string
+		who           string
 	}{
 		"there is no other":    {},
-		"another is at work":   {others: []string{"node-b"}, says: alike + `"node-b" as well, one after another`},
-		"another is stopped":   {stopped: true, says: alike + `"node-a" as well, one after another`},
-		"two more":             {others: []string{"node-b"}, stopped: true, says: alike + `"node-b" and "node-a" as well, one after another`},
-		"who there is is lost": {others: []string{"node-b"}, lost: true, says: alike + "every other node as well, one after another"},
+		"another is at work":   {others: []string{"node-b"}, who: `"node-b"`},
+		"another is stopped":   {stopped: true, who: `"node-a"`},
+		"two more":             {others: []string{"node-b"}, stopped: true, who: `"node-b" and "node-a"`},
+		"who there is is lost": {others: []string{"node-b"}, lost: true, who: "every other node"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -644,20 +650,21 @@ func TestWhatAChangeBringsIsToldFromWhatWasSo(t *testing.T) {
 				}
 				goesBy(t, e, "backup: {enabled: false}\n") // Which nobody is named to make up for.
 				judged, err := e.settingsFile.judge("node-c", true, changes(`{"node": {"max_concurrent": 4},
-					"api": {"external_url": "https://crewlet.example.com"}, "platform_mail": null,
+					"api": {"external_url": "https://crewlet.example.com"}, "artifacts": {"limits": {"artifacts": 500}},
 					"stream": {"store_max_bytes": 8589934592}}`))
 				if err != nil {
 					t.Fatal(err)
 				}
 				was := BootstrapWarnings(judged.was)
-				var brings, held, said []string
+				var brings, held []string
+				said := map[string]string{}
 				for _, w := range e.settingsWarnings(t.Context(), judged) {
 					switch {
 					case strings.HasPrefix(w.Message, alike):
-						if w.Path != "api.external_url" || !w.Introduced {
-							t.Errorf("it says %+v", w)
+						if !w.Introduced {
+							t.Errorf("it says %+v, as if that had been so", w)
 						}
-						said = append(said, w.Message)
+						said[w.Path] = strings.TrimPrefix(w.Message, alike)
 					case w.Introduced:
 						brings = append(brings, w.Path)
 					case !slices.ContainsFunc(was, func(so config.Warning) bool { return so.Message == w.Message }):
@@ -672,8 +679,13 @@ func TestWhatAChangeBringsIsToldFromWhatWasSo(t *testing.T) {
 				if want := []string{"stream.store_max_bytes"}; !slices.Equal(brings, want) {
 					t.Errorf("the change brings a warning about %q, want about %q", brings, want)
 				}
-				if tc.says == "" && len(said) > 0 || tc.says != "" && !slices.Equal(said, []string{tc.says}) {
-					t.Errorf("of the others it says %q, want %q", said, tc.says)
+				want := map[string]string{}
+				if others := tc.who + " as well, one after another"; tc.who != "" {
+					want["artifacts.limits.artifacts"] = "Change it on " + others
+					want["api.external_url"] = "Sign in at this one with it first, then change it on " + others
+				}
+				if !maps.Equal(said, want) {
+					t.Errorf("of the others it says %q, want %q", said, want)
 				}
 			})
 		})

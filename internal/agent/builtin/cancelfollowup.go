@@ -193,7 +193,7 @@ func (t *cancelFollowUp) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 		return refusedBy(tools.RefusalUnavailable, waits(), fmt.Sprintf("%s's follow-up was not "+
 			"cancelled: %v. Try again once every node is upgraded.", seat.Handle(), err)), nil
 	case err != nil:
-		return nodeFailure(ctx, CancelFollowUpTool, err, "Could not cancel "+seat.Handle()+
+		return nodeWriteFailure(ctx, CancelFollowUpTool, err, "Could not cancel "+seat.Handle()+
 			"'s follow-up", "Whether it was cancelled is unknown; its follow-ups say, and cancelling "+
 			"it again is safe."), nil
 	}

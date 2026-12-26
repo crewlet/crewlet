@@ -657,6 +657,11 @@ type CoordinatorOptions struct {
 	// nothing). Nil answers the zero fence, held.
 	Lease func(handle string) (fence Fence, held bool)
 
+	// BoxHost says where the node that hosts a box is, as the fleet sees it, asked by a seat's
+	// holder whose settled run left its box on another node ([Coordinator.awaitHost]). An error is
+	// not known, never gone. Nil is a node with no fleet: such a box is let go.
+	BoxHost func(ctx context.Context, node string) (BoxHost, error)
+
 	// Spent records the deliveries of a recorded answer, or of the message a run
 	// waiting in a meet was carried on with, as WORKED in the completion ledger,
 	// so a later copy of the delivery is dropped, WHATEVER ITS TYPE (an answer by
@@ -1094,6 +1099,12 @@ type Coordinator struct {
 	retries map[string]*answerRetry
 	// scanned are the boxes kept but for their record, by turn id ([keptScan]). Under mu.
 	scanned map[string]keptScan
+	// hostWaits, hosted and unsaid are the keeps waited for on another node, those made here for
+	// other nodes' seats, and the boxes of those whose end is still to be read, by turn id
+	// (boxkeeper.go). Under mu.
+	hostWaits map[string]hostWait
+	hosted    map[string]*hostedKeep
+	unsaid    map[string]unsaidKeep
 	// releases are the claim hand-backs this node is making or owes, by turn id,
 	// recorded before each is sent, each with its write in its run's entry
 	// ([Coordinator.writing]); claiming counts the claims of a job's completion
@@ -1200,6 +1211,8 @@ type Coordinator struct {
 	wasSpent func(ctx context.Context, handle string, ev *events.Event) bool
 	// lease is [CoordinatorOptions.Lease]; see [Coordinator.leaseOf].
 	lease func(handle string) (Fence, bool)
+	// boxHost is [CoordinatorOptions.BoxHost].
+	boxHost func(ctx context.Context, node string) (BoxHost, error)
 
 	// life is the coordinator's own lifetime, which a scheduled retry runs under
 	// (it outlives every delivery) and ends with [Coordinator.Stop], which waits
@@ -1375,6 +1388,9 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 		attempts:     map[answerKey]map[string]answerBudget{},
 		retries:      map[string]*answerRetry{},
 		scanned:      map[string]keptScan{},
+		hostWaits:    map[string]hostWait{},
+		hosted:       map[string]*hostedKeep{},
+		unsaid:       map[string]unsaidKeep{},
 		releases:     map[string]*claimRelease{},
 		claiming:     map[string]int{},
 		writing:      map[string]*runWrites{},
@@ -1407,6 +1423,7 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 		spent:        opts.Spent,
 		wasSpent:     opts.WasSpent,
 		lease:        opts.Lease,
+		boxHost:      opts.BoxHost,
 	}
 	if c.now == nil {
 		c.now = time.Now
@@ -5177,6 +5194,10 @@ type ending struct {
 	// ([Coordinator.finish]).
 	reclaim bool
 
+	// retires is a retirement's ([Coordinator.RetireSeat]), which waits for no keep of the box: no
+	// turn of the seat comes to continue in it.
+	retires bool
+
 	// note is what the ending announces, nil for none ([Coordinator.announceEnding]).
 	note *failureNote
 
@@ -5277,6 +5298,11 @@ func (c *Coordinator) endRun(ctx context.Context, run PendingRun, e ending, mayA
 	c.reportWakes(ctx, decided, e.wakes)
 	e.wakes = nil // Said: an ending kept from here says them no second time.
 	ending := *decided.Ending
+	if e.retires && decided.KeepingBox() {
+		if decided, err = c.letGoRetired(ctx, decided); err != nil {
+			return &ending, c.keepEnding(ctx, decided, e, err)
+		}
+	}
 	finished, err := c.finishOnce(ctx, decided, e.fence, mayAsk, e.counted)
 	switch {
 	case !finished && !mayAsk:
@@ -5291,13 +5317,13 @@ func (c *Coordinator) endRun(ctx context.Context, run PendingRun, e ending, mayA
 		// and job: the retry finishes the decision recorded.
 		kept := e
 		kept.whileIn, kept.launch = Active, EveryLaunch
-		if c.mayHaveKept(decided) {
+		if c.keepAhead(decided) {
 			c.finishKeeping(decided, kept, answerRetryCeiling, false) // A KEEP OF MINUTES, maybe
 			return &ending, nil
 		}
 		c.oweEndingAfter(ctx, decided, kept, answerRetryCeiling)
 		return &ending, nil
-	case !finished && c.mayHaveKept(decided):
+	case !finished && c.keepAhead(decided):
 		// THE OTHER ATTEMPT MAY BE KEEPING ITS BOX, minutes of reading that hold the run's
 		// slot and conversation alone, whichever attempt meets it.
 		c.finishKeeping(decided, e, answerRetryCeiling, false)
@@ -5309,10 +5335,14 @@ func (c *Coordinator) endRun(ctx context.Context, run PendingRun, e ending, mayA
 		// failure.
 		c.oweEndingAfter(ctx, decided, e, 0)
 		return &ending, nil
-	case errors.Is(err, errKeepUnlooked), errors.Is(err, errKeepUndecided):
+	case errors.Is(err, errKeepUnlooked), errors.Is(err, errKeepUndecided), errors.Is(err, errKeepWaits):
 		// ITS BOX IS STILL TO KEEP: tried again as a recovered one is, holding the run's
 		// slot and conversation alone.
 		c.finishKeeping(decided, e, answerRetryCeiling, errors.Is(err, errKeepUnlooked))
+		return &ending, nil
+	case errors.Is(err, errHostKeeps):
+		// AND SO WHERE ANOTHER NODE KEEPS IT, looked at more often: a look is a few reads.
+		c.finishKeeping(decided, e, boxHostLook, false)
 		return &ending, nil
 	case errors.Is(err, errPassesRunning):
 		// THE ENDING WAITS IN FINISHING for its job's passes, holding no slot
@@ -5336,6 +5366,21 @@ func (c *Coordinator) endRun(ctx context.Context, run PendingRun, e ending, mayA
 // the moment it returns.
 var errEndingBusy = errors.New("sandbox: another attempt on this node is finishing the run's ending")
 
+// letGoRetired says on run's row that nobody keeps its box, whose seat left the company. Here, where
+// the retirement has reclaimed it already, its record goes too, or the turn's end would name it. A
+// keep at work on its host finds the row marked, and drops what it kept ([Coordinator.sayBoxDone]).
+func (c *Coordinator) letGoRetired(ctx context.Context, run PendingRun) (PendingRun, error) {
+	said, err := c.sayBoxDone(ctx, run, false)
+	if err != nil {
+		return run, fmt.Errorf("sandbox: ending run %s, whose row does not say yet that its box is let go: %w",
+			run.TurnID, err)
+	}
+	if m := c.mgr(); m != nil && c.hosts(run) {
+		c.forgetKept(ctx, m, KeptBox{Box: run.SandboxID, Placement: Placement(run.Placement)})
+	}
+	return said, nil
+}
+
 // errAwaitsFrame is a decided ending whose turn's end is still its resumed
 // frame's to decide, that frame running on this node ([Coordinator.framing]).
 var errAwaitsFrame = errors.New("sandbox: the run's turn is still running on this node, and decides its own end")
@@ -5356,20 +5401,20 @@ func (c *Coordinator) finishOnce(ctx context.Context, run PendingRun, fence Fenc
 		c.mu.Unlock()
 		return false, nil
 	}
-	if c.finishing == nil {
-		c.finishing = map[string]bool{}
-	}
 	c.finishing[run.TurnID] = true
 	c.mu.Unlock()
-	defer func() {
-		c.mu.Lock()
-		defer c.mu.Unlock()
-		delete(c.finishing, run.TurnID)
-		if r := c.retries[run.TurnID]; r != nil && r.ending != nil && r.stop != nil {
-			c.scheduleOwedLocked(run.TurnID, 0)
-		}
-	}()
+	defer c.endFinishing(run.TurnID)
 	return true, c.finishEnding(ctx, run, fence, mayAsk, counted)
+}
+
+// endFinishing gives a turn's ending back, to this node's own retry of it at once.
+func (c *Coordinator) endFinishing(turnID string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.finishing, turnID)
+	if r := c.retries[turnID]; r != nil && r.ending != nil && r.stop != nil {
+		c.scheduleOwedLocked(turnID, 0)
+	}
 }
 
 // frameBegins and frameEnds bracket a resumed turn's frame on this node
@@ -5439,7 +5484,7 @@ func (c *Coordinator) finishEnding(ctx context.Context, run PendingRun, fence Fe
 	current, found, err := c.pending.Get(readCtx, run.TurnID)
 	readDone()
 	switch {
-	case err != nil && c.mayHaveKept(run):
+	case err != nil && c.keepAhead(run):
 		// THE ONE STEP NOT HARMLESS REPEATED: the box may be its next turn's by
 		// now, which only the row says ([PendingRun.BoxDone]).
 		return fmt.Errorf("sandbox: ending run %s, whose row could not be read for whether its box "+
@@ -5450,6 +5495,9 @@ func (c *Coordinator) finishEnding(ctx context.Context, run PendingRun, fence Fe
 		return nil
 	default:
 		run, rowRead = current, true
+		if run.BoxDone {
+			c.forgetHostWait(run.TurnID) // OVER, however long the end's other steps take
+		}
 	}
 	var handed []string
 	reclaimed, announced, withdrawn, ended, named, leftMeets := false, false, false, false, false, false
@@ -5538,12 +5586,25 @@ func (c *Coordinator) finishEnding(ctx context.Context, run PendingRun, fence Fe
 			startCtx, started := detached(ctx)
 			c.recordStarted(startCtx, run)
 			started()
-			if c.mayHaveKept(run) {
+			if c.keepAhead(run) {
 				c.keepBegins(ctx, run)
+			}
+			if c.waitsForHost(run) {
+				if err := c.awaitHost(ctx, run); err != nil {
+					return fmt.Errorf("sandbox: ending run %s: %w", run.TurnID, err)
+				}
 			}
 			kept, err := c.keepBox(ctx, run)
 			if err != nil {
 				return fmt.Errorf("sandbox: ending run %s: %w", run.TurnID, err)
+			}
+			if !kept && run.KeepingBox() && !c.hosts(run) {
+				// SAID BEFORE ITS HOST IS TOLD, which may have kept it meanwhile.
+				if run, err = c.sayBoxDone(ctx, run, false); err != nil {
+					return fmt.Errorf("sandbox: ending run %s, whose row does not say yet that its box "+
+						"is let go: %w", run.TurnID, err)
+				}
+				kept = run.BoxKeptOn != ""
 			}
 			if !kept {
 				killCtx, cancel := detached(ctx) // AFRESH: a keep that failed may have used minutes
@@ -5553,19 +5614,15 @@ func (c *Coordinator) finishEnding(ctx context.Context, run PendingRun, fence Fe
 				cancel()
 			}
 			reclaimed = true
-			if kept || !run.BoxDone && c.mayBeKept(run) {
+			if !run.BoxDone && (kept || c.mayBeKept(run)) {
 				// BEFORE THE TURN'S END IS RECORDED, which lets a next turn take the
 				// box, or says nobody keeps it: kept after that, it waits for nobody.
 				// ON A NODE THAT KEEPS NONE TOO: until then a board says it is being kept
 				// ([PendingRun.KeepingBox]).
-				markCtx, markDone := c.endingCall(ctx)
-				_, markErr := c.pending.MarkBoxDone(markCtx, run.TurnID, run.Ending.ID)
-				markDone()
-				if markErr != nil {
+				if run, err = c.sayBoxDone(ctx, run, kept); err != nil {
 					return fmt.Errorf("sandbox: ending run %s, whose row does not say yet that its box "+
-						"is kept or let go: %w", run.TurnID, markErr)
+						"is kept or let go: %w", run.TurnID, err)
 				}
-				run.BoxDone = true
 			}
 		}
 		if run.announces() && !announced {
@@ -6276,7 +6333,7 @@ func (c *Coordinator) recoverRun(ctx context.Context, run PendingRun, owner stri
 		// finish on the recorded terms (reply, box, one announcement under its own
 		// identity), never a second ending of its own.
 		kept := ending{fence: Fence{Owner: owner, Epoch: epoch}, whileIn: Active, launch: EveryLaunch}
-		if c.mayHaveKept(run) {
+		if c.keepAhead(run) {
 			// ITS BOX IS STILL TO KEEP, minutes of reading a seat's recovery does not
 			// wait for: this node's retry makes it, the run holding its slot and its
 			// conversation until then as it did before the engine stopped.
@@ -6854,7 +6911,7 @@ func (c *Coordinator) RetireSeat(ctx context.Context, seat uuid.UUID, handle, ow
 		// AND THE SAME ANNOUNCEMENT through the ending's note: a held reply goes
 		// back to the seat's inbox before the record, like every ending's.
 		decided, err := c.endRun(ctx, run, ending{
-			fence: fence, whileIn: Active, launch: EveryLaunch,
+			fence: fence, whileIn: Active, launch: EveryLaunch, retires: true,
 			note: &failureNote{reason: types.ExecutorFailureSeatRemoved,
 				detail: "the seat left the company's agent seats — removed from the chart, or " +
 					"made a person's and not an agent's again within the retirement grace — so " +

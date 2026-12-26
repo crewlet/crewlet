@@ -22,7 +22,7 @@ const was, is = "# Ours.\nnode:\n  id: a\n", "# Ours.\nnode:\n  id: a\n  max_con
 // byAda is who asked for a change, and what it moves.
 func byAda() settingsfile.Asked {
 	return settingsfile.Asked{By: "ada", ByKind: iam.ActorHuman, OperatorID: "session:1",
-		At: time.Date(2031, 4, 2, 3, 4, 5, 0, time.UTC), Settings: []string{"node.max_concurrent"}}
+		At: time.Date(2031, 4, 2, 3, 4, 5, 0, time.UTC), Settings: []string{"node.max_concurrent"}, NeedsKeeping: true}
 }
 
 // changing is a settings file that held was, in a folder of its own, and that its node's process changed to is.
@@ -166,7 +166,7 @@ func TestAChangeStaysOnceTheNodeIsAtWorkWithIt(t *testing.T) {
 // it; lose the reason, or the whole of a long one's bound.
 func TestAChangeTheNodeDidNotGetToWorkWithIsTakenBack(t *testing.T) {
 	t.Parallel()
-	const silent = "its process ended before it was at work"
+	const silent = "its process ended while it tried that"
 	for name, tc := range map[string]struct {
 		as        func(*settingsfile.File, string) (*settingsfile.File, *settingsfile.Change, error)
 		said, why string
@@ -198,6 +198,39 @@ func TestAChangeTheNodeDidNotGetToWorkWithIsTakenBack(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A CHANGE THAT SOMEBODY HAS TO HAVE THE NODE KEEP SAYS BY WHEN, for as long as it is tried and by the process that tries it:
+// nothing else counts that time.
+//
+// Mutations: go on saying it of a change that is kept; say it in the zone of the machine; write it down for others to read.
+func TestAChangeSaysByWhenItHasToBeKept(t *testing.T) {
+	t.Parallel()
+	at, file := changing(t)
+	engine, _ := follows(t, file, at, (*settingsfile.File).Begin)
+	saysBy := func(file *settingsfile.File, want time.Time) {
+		t.Helper()
+		change, err := file.Change("a")
+		if err != nil || change == nil {
+			t.Fatalf("knows of the change %+v (%v)", change, err)
+		}
+		if !change.KeepBy.Equal(want) || change.KeepBy.Location() != time.UTC {
+			t.Errorf("a change that is %s is to be kept by %v, want %v", change.State, change.KeepBy, want)
+		}
+	}
+	saysBy(engine, time.Time{})
+	by := byAda().At.Add(10 * time.Minute)
+	engine.AwaitsKeeping(by.In(time.FixedZone("theirs", 3600)))
+	saysBy(engine, by)
+	another, err := settingsfile.Read(at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saysBy(another, time.Time{})
+	if err = engine.Kept("a"); err != nil {
+		t.Fatal(err)
+	}
+	saysBy(engine, time.Time{})
 }
 
 // WHAT STANDS IN FOR AN ENGINE TRIES NOTHING: a change that no engine was started with is still untried after it.

@@ -233,6 +233,9 @@ func followOrder(ctx context.Context, client *nodeClient, op engine.NodeOp, said
 		}
 		var fleet fleetView
 		if err := client.get(ctx, "/fleet", &fleet); err != nil {
+			if client.movesOn(ctx, node, err) {
+				continue
+			}
 			refused, _ := errors.AsType[*nodeRefusal](err)
 			switch {
 			case refused != nil && refused.Code == string(httpjson.CodeEngineStopped) &&

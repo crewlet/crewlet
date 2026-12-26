@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/raftpeer"
 	"github.com/crewlet/crewlet/internal/recordseal"
+	"github.com/crewlet/crewlet/internal/settingsfile"
 	"github.com/crewlet/crewlet/internal/signedask"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/textcut"
@@ -84,8 +85,8 @@ func newNodeOrderWire(ring recordseal.Keyring) (*nodeOrderWire, error) {
 	return wire, nil
 }
 
-// nodeRequest is one order as it crosses to the node it is for, a question ([nodeSaysSettings]), or a change
-// of the node's settings ([nodeChangesSettings]).
+// nodeRequest is one order as it crosses to the node it is for, a question ([nodeSaysSettings]), a change of the
+// node's settings ([nodeChangesSettings]), or the word that one stays ([nodeKeepsSettings]).
 type nodeRequest struct {
 	// ID and Deadline bind the request ([signedask.Request]), and WaitMS is the same
 	// wait for the asked node to count on its own clock ([signedask.Due]).
@@ -101,8 +102,10 @@ type nodeRequest struct {
 	Now   bool                     `json:"now,omitempty"`
 	Force bool                     `json:"force,omitempty"`
 
-	// Change is what to change, for [nodeChangesSettings].
-	Change *settingsRequest `json:"change,omitempty"`
+	// Change is what to change, for [nodeChangesSettings], and Trusted whether By may change what only a person may,
+	// for that and for [nodeKeepsSettings].
+	Change  *settingsRequest `json:"change,omitempty"`
+	Trusted bool             `json:"trusted,omitempty"`
 
 	// By, ByKind and OperatorID are who asked ([NodeOrder.By]), and From the node
 	// that took the request, for the asked one's log.
@@ -133,10 +136,11 @@ type nodeReply struct {
 	Request string `json:"request,omitempty"`
 
 	Entry *coord.NodeAway `json:"entry,omitempty"`
-	// Settings is the answer to [nodeSaysSettings], and Changed that to [nodeChangesSettings], beside Entry
-	// where the node restarts for it.
-	Settings *NodeSettings    `json:"settings,omitempty"`
-	Changed  *settingsOutcome `json:"changed,omitempty"`
+	// Settings is the answer to [nodeSaysSettings], Changed that to [nodeChangesSettings], beside Entry where the node
+	// restarts for it, and Kept that to [nodeKeepsSettings].
+	Settings *NodeSettings        `json:"settings,omitempty"`
+	Changed  *settingsOutcome     `json:"changed,omitempty"`
+	Kept     *settingsfile.Change `json:"kept,omitempty"`
 
 	Code   nodeOrderCode `json:"code,omitempty"`
 	Detail string        `json:"detail,omitempty"`
@@ -182,6 +186,8 @@ const (
 	nodeCodeSettingsPerson    nodeOrderCode = "settings_person"
 	nodeCodeSettingsInvalid   nodeOrderCode = "settings_invalid"
 	nodeCodeSettingsMoved     nodeOrderCode = "settings_moved"
+	// nodeCodeNothingToKeep is [ErrNothingToKeep].
+	nodeCodeNothingToKeep nodeOrderCode = "nothing_to_keep"
 
 	// nodeCodeAnotherProcess is an ask for a process that has gone since: the node
 	// restarted.
@@ -204,6 +210,7 @@ var nodeOrderRefusals = map[nodeOrderCode]error{
 	nodeCodeUndecided:      ErrNodeUndecided,
 	nodeCodeNotRunning:     ErrNodeNotRunning,
 	nodeCodeSettingsMoved:  ErrSettingsMoved,
+	nodeCodeNothingToKeep:  ErrNothingToKeep,
 	nodeCodeAnotherProcess: ErrNodeRestarted,
 	nodeCodeUntaken:        ErrNodeNotAsked,
 }
@@ -310,9 +317,11 @@ type nodeOrderDesk struct {
 	// take judges an order and carries it out, and answers what the node says of itself from
 	// then on. from is the node that passed it.
 	take func(ctx context.Context, order NodeOrder, from string) (coord.NodeAway, error)
-	// settings is what the node's settings file says, and change changes it, as take does an order.
+	// settings is what the node's settings file says, change changes it, as take does an order, and keep has the change
+	// that the node tries stay.
 	settings func() (NodeSettings, error)
 	change   func(ctx context.Context, c SettingsChange, from string) (settingsOutcome, error)
+	keep     func(ctx context.Context, keep SettingsKeep, from string) (*settingsfile.Change, error)
 }
 
 // does is the answer to req, which is for this process and in time.
@@ -324,6 +333,9 @@ func (d nodeOrderDesk) does(ctx context.Context, req nodeRequest) (nodeReply, er
 	case nodeChangesSettings:
 		out, err := d.change(ctx, req.change(), req.From)
 		return nodeReply{Changed: &out, Entry: out.entry}, err
+	case nodeKeepsSettings:
+		kept, err := d.keep(ctx, SettingsKeep{Trusted: req.Trusted, By: req.order().By}, req.From)
+		return nodeReply{Kept: kept}, err
 	}
 	entry, err := d.take(ctx, req.order(), req.From)
 	return nodeReply{Entry: &entry}, err
@@ -353,8 +365,8 @@ func (d nodeOrderDesk) serve(ctx context.Context, broker nodeOrderServer) (queue
 // started for maintenance has to be told to come back.
 func (e *Engine) serveNodeOrders(ctx context.Context) (err error) {
 	e.stopNodeOrders, err = nodeOrderDesk{node: e.id, process: e.incarnation, wire: e.nodeWire,
-		held: idsHeld(e.metrics), take: e.orderSelf, settings: e.ownSettings,
-		change: e.changeSettings}.serve(ctx, e.backends.Queue)
+		held: idsHeld(e.metrics), take: e.orderSelf, settings: e.ownSettings, change: e.changeSettings,
+		keep: e.keepSettings}.serve(ctx, e.backends.Queue)
 	return err
 }
 

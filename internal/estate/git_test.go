@@ -1898,6 +1898,57 @@ func TestAnEngineWriteThatRanNothingMovesOnWithTheSameWrite(t *testing.T) {
 	}
 }
 
+// A GITLET NODE'S OWN FAILURE ANSWERS FOR NO NODE THAT WAS SENT THE WRITE AND SAID
+// NOTHING, in process as over the wire: the next node is asked, and where none is
+// left nobody knows. After a home that ran nothing it is the answer.
+//
+// Mutation: take this node's own failure as the answer whatever went before.
+func TestThisNodesGitFailureAfterASilentHomeIsNoAnswer(t *testing.T) {
+	t.Parallel()
+	failed := errors.New("the landing failed")
+	stopping := fmt.Errorf("%w: stopping", gitlet.ErrNotServing)
+	for name, tc := range map[string]struct {
+		holders int
+		home    error // nil for a home that says nothing
+		want    func(order []string, res gitlet.EngineWriteResult, err error) bool
+	}{
+		"a third node": {holders: 3, want: func(order []string, res gitlet.EngineWriteResult, err error) bool {
+			return err == nil && res.Commit == order[2]
+		}},
+		"no third node": {holders: 2, want: func(_ []string, _ gitlet.EngineWriteResult, err error) bool {
+			var unserved *ErrUnserved
+			return errors.As(err, &unserved) && unserved.Silent() && !errors.Is(err, failed)
+		}},
+		"a home that ran nothing": {holders: 3, home: stopping,
+			want: func(_ []string, _ gitlet.EngineWriteResult, err error) bool { return errors.Is(err, failed) }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				f := newFleet(t)
+				holders := []string{"git-a", "git-b", "git-c"}[:tc.holders]
+				halves := f.gitletNodes(t, holders)
+				repo := repoID(32)
+				order := rendezvous.Order(repo, holders)
+				if tc.home != nil {
+					halves[order[0]].set(func(g *fakeGit) { g.ranNothing = tc.home })
+				} else {
+					f.nodes[order[0]].set(func(n *fakeNode) { n.silent = true })
+				}
+				halves[order[1]].set(func(g *fakeGit) { g.ranNothing = failed })
+				own := f.gitRouter(t, order[1], gitHalf{node: halves[order[1]]})
+				res, err := own.Code().GitWrite(t.Context(), writeOf(repo))
+				if !tc.want(order, res, err) {
+					t.Errorf("the write = (%+v, %v), asked in the order %v", res, err, order)
+				}
+				if asked := len(halves[order[1]].writes()); asked != 1 {
+					t.Errorf("this node was asked %d writes, want one", asked)
+				}
+			})
+		})
+	}
+}
+
 // AN ENGINE WRITE THE ONE RULE REFUSES IS ASKED OF NO GITLET NODE: the router
 // holds it to gitlet.EngineWrite.Validate, so a malformed write (a branch git
 // refuses, a seat's write naming no turn, a payload past its bound as the wire
