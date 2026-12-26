@@ -92,6 +92,16 @@ func TestADefinitionSaysWhatItsFileSays(t *testing.T) {
 	}
 }
 
+// manyRegions is n options more, so that with one that is there and the two
+// plans a region is asked for, its hosts have 2(n+1) ways to be answered.
+func manyRegions(n int) string {
+	var out strings.Builder
+	for i := range n {
+		fmt.Fprintf(&out, "        - {value: r%d, label: Region %d}\n", i, i)
+	}
+	return out.String()
+}
+
 // TestAWrongDefinitionIsRefusedWithItsLine names, for each rule, one file that
 // breaks it. A rule with no case here is one nobody would notice losing.
 func TestAWrongDefinitionIsRefusedWithItsLine(t *testing.T) {
@@ -130,6 +140,8 @@ func TestAWrongDefinitionIsRefusedWithItsLine(t *testing.T) {
 		"a host with a login":       {[]string{"get: https://{company.workspace}.tracker.example.com/api/team", "get: https://a@mcp.tracker.example.com/api/team"}, "must begin with https://"},
 		"a plain http address":      {[]string{"get: https://{company.workspace}.tracker.example.com/api/team", "get: http://{company.workspace}.tracker.example.com/api/team"}, "must begin with https://"},
 		"a host nothing goes to":    {[]string{"  - mcp.tracker.example.com\n", "  - mcp.tracker.example.com\n  - more.example.com\n"}, "hosts[2] is a host no request goes to"},
+		"a host of many choices": {[]string{"        - {value: us, label: United States, with: {files: files}}\n", manyRegions(33)},
+			"hosts[3] comes to more than 64 hosts"},
 		"a host typed freely":       {[]string{"      shape: {pattern: \"[a-z0-9-]{2,40}\", says: \"small letters, digits and dashes\"}\n", ""}, "may hold a choice, a text with a shape"},
 		"an auth not there":         {[]string{"url: https://mcp.tracker.example.com/v1", "url: https://mcp.tracker.example.com/v1, as: robot"}, `goes out as "robot", and auth has none by that name`},
 		"an auth nothing uses":      {[]string{key, key + "\n  spare:\n    headers: {X: y}"}, "auth.spare signs nothing"},
