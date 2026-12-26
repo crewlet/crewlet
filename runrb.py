@@ -321,6 +321,7 @@ B('zf-first-record-alone','internal/statelog/replaced.go','\tif t.Known && t.Gen
 B('zf-every-floor-counts','internal/statelog/replaced.go','\tif t.Known && t.Generation == gen {\n','\tif t.Known {\n','./internal/chatlet ./internal/statelog','.'),
 B('zf-peer-by-first-record','internal/statelog/reanchorrunning.go','reads && in.Trim.evicts(peer.Generation, peer.Seq, in.FirstSeq)','reads','./internal/chatlet ./internal/statelog','.'),
 B('zf-own-by-first-record','internal/statelog/reanchor.go','|| in.below() || in.belowFloor()\n}','|| in.below()\n}','./internal/chatlet ./internal/statelog','.'),
+B('zf-an-empty-ones-counts','internal/statelog/reanchor.go','	return (in.KeyedTo.IsZero() || IdentityOf(in.KeyedTo, in.StreamCreatedAt, true) == StreamSame) &&\n		Replayable(','	return !in.KeyedTo.IsZero() && IdentityOf(in.KeyedTo, in.StreamCreatedAt, true) == StreamSame &&\n		Replayable(','./internal/chatlet ./internal/statelog','.'),
 B('zf-engine-says-no-floor','internal/engine/reanchor.go','			Floor: floor.Floor,\n','','./internal/engine','TestAReanchorOpensNoGenerationAFloorStandsAt'),
 B('zf-unread-names-one','internal/statelog/reanchorrunning.go','case in.FloorUnread && (!cannot || themselves):','case false && (!cannot || themselves):','./internal/chatlet ./internal/statelog','.'),
 B('zf-unread-unsaid','internal/statelog/reanchor.go','if !in.FloorUnread || in.evictsNobody() ||','if true || in.evictsNobody() ||','./internal/chatlet ./internal/statelog','.'),

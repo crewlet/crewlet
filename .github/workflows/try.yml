@@ -14,10 +14,8 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'say ./internal/chatlet ^TestZZWay$ 1'
-          - 'cases'
-          - 'suite ./internal/statelog'
-          - 'seeds 10090000-10090500 10040000-10040500'
+          - 'one TestAStoppedPeerIsPassedOnlyWhereNoEvictionCounts'
+          - 'brkset zf-an-empty-ones-counts zf-every-floor-counts zf-own-by-first-record'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -26,7 +24,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 4b88e08d77e28f62aafc1996e5856516423d225a
+          ref: 0e6529050943274efe9ac69ef4b79f3c67878414
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
