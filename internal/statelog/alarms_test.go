@@ -226,6 +226,22 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 			"3 box(es) of this node wait to be sealed to make room, the oldest swe's, for 25m, past 10m; " +
 				"what failed last: its home could not be stored",
 		},
+		"sign-ins the issuer refuses to confirm": {
+			statelog.KindIssuerUnconfirmed,
+			statelog.Reading{IssuerSignIns: 5, IssuerUnanswered: 2, IssuerRefusal: "invalid_client"},
+			"the issuer hasn't confirmed 2 of 5 sign-in(s) for over an hour; it last refused with invalid_client",
+		},
+		"sign-ins the issuer gave no refresh token with": {
+			statelog.KindIssuerUnconfirmed,
+			statelog.Reading{IssuerSignIns: 3, IssuerUnasked: 3},
+			"3 of 3 sign-in(s) can't be asked about, since the issuer gave no refresh token or it could not be " +
+				"kept: set `api.auth.oidc.offline_access: true` if the issuer gives one only then",
+		},
+		"sign-ins with no refresh token though offline access is asked": {
+			statelog.KindIssuerUnconfirmed,
+			statelog.Reading{IssuerSignIns: 3, IssuerUnasked: 1, IssuerOffline: true},
+			"kept: `api.auth.oidc.offline_access` is on, so let the issuer give this client one",
+		},
 		"capped runs' counts past the readings' budget": {
 			statelog.KindReadingCountsOver,
 			statelog.Reading{ReadingCounts: 3, ReadingCountsHeld: 180 << 20, ReadingBudget: 100 << 20},

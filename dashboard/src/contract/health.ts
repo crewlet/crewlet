@@ -37,6 +37,21 @@ interface HealthObjects {
 }
 
 /**
+ * What the issuer is asked again about, in sign-ins: `api.HealthIssuerChecks` in Go,
+ * held member for member by the same gate as `EngineHealth`.
+ */
+interface HealthIssuerChecks {
+  /** How many have a live session. */
+  sign_ins: number;
+  /** How many of them the issuer has not confirmed for over an hour. */
+  unanswered: number;
+  /** How many the issuer can't be asked about, no refresh token being kept. */
+  unasked: number;
+  /** What to do where some can't be asked about; absent where none is so. */
+  detail?: string;
+}
+
+/**
  * A node's last concluded apply attempt: `api.ConfigAttempt` in Go, held member
  * for member by the same gate as `EngineHealth`.
  */
@@ -219,4 +234,9 @@ export interface EngineHealth {
    * engine. Absent on a node running no object store.
    */
   objects?: HealthObjects;
+  /**
+   * How the OpenID Connect issuer's hourly word on the sign-ins through it stands.
+   * Absent on every node but the one that asks the issuer.
+   */
+  issuer_checks?: HealthIssuerChecks;
 }

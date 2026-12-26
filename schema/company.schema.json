@@ -6828,6 +6828,13 @@
             "null"
           ]
         },
+        "issuer_grace_seconds": {
+          "description": "How long a session opened through the node's OpenID Connect issuer goes on while the issuer doesn't confirm it, past the hour in which it is asked: 0 to 86400 seconds (none to 1 day). Empty is 14400 (4 hours). At most the node's api.auth.limits.max_issuer_grace.",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
         "issuer_second_factor": {
           "description": "Who must also give their own second factor (an authenticator code) when signing in through the node's OpenID Connect issuer: none, admins (people holding admin) or everyone. Empty is none. The issuer's word about its own factors is never read. At least the node's api.auth.limits.issuer_second_factor.",
           "enum": [

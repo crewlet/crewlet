@@ -601,6 +601,10 @@ type Engine struct {
 	// lease from its build ([Engine.publishSandbox]).
 	sandboxStart sync.Mutex
 
+	// issuerChecked is the duty that asks the issuer again whether its sign-ins stand
+	// ([Engine.IssuerChecks]), nil on a node with no issuer.
+	issuerChecked atomic.Pointer[issuerChecked]
+
 	// sandboxWaiter is this node's completion poll, for the boxes it launched,
 	// which also claims the launch-node watch ([sandbox.Waiter]). It starts
 	// once, on a node that publishes, when a runtime and the node exist.
