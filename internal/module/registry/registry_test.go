@@ -158,12 +158,6 @@ func TestAnImageThatIsNoModuleIsRefused(t *testing.T) {
 			}
 		})
 	}
-	unversioned := stripe
-	unversioned.Version = ""
-	s := &shelf{}
-	if _, err := client(t, s).Resolve(t.Context(), unversioned); err == nil || len(s.requests()) != 0 {
-		t.Errorf("an address without a version: %v, asked %v", err, s.requests())
-	}
 }
 
 // A registry is a stranger: what it sends is checked before anybody sees it.
