@@ -157,7 +157,7 @@ func TestWhatAJobCameToHoldsItsNodeUntilItIsKept(t *testing.T) {
 		},
 		"its box was put to sleep": func(t *testing.T, rig *hostRig, run PendingRun) (bool, error) {
 			t.Helper()
-			return true, rig.pending.MarkBoxPaused(t.Context(), run.TurnID, rig.now)
+			return true, rig.pending.MarkBoxPaused(t.Context(), run.TurnID, run.LaunchID, rig.now)
 		},
 		"its collection was given back": func(t *testing.T, rig *hostRig, run PendingRun) (bool, error) {
 			t.Helper()

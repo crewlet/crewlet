@@ -2818,8 +2818,10 @@ type PendingStore interface {
 	AttachSandbox(ctx context.Context, turnID string, box BoxRef, fence Fence) error
 
 	// MarkBoxPaused and ReleaseBox are the two halves of the box record: paused_at
-	// set means a paused box is held, cleared means the box is gone.
-	MarkBoxPaused(ctx context.Context, turnID string, at time.Time) error
+	// set means a paused box is held, cleared means the box is gone. The pause is the
+	// one that a read of the job launch names made: on the row of any other job, whose
+	// box that read never touched, it says nothing.
+	MarkBoxPaused(ctx context.Context, turnID, launch string, at time.Time) error
 	ReleaseBox(ctx context.Context, turnID string) error
 
 	// MarkRoomWait stamps a launching run, or a claim that reserved a job, as

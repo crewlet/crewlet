@@ -1535,11 +1535,11 @@ func (s *refusingStore) AttachSandbox(ctx context.Context, turnID string, box Bo
 	return s.inner.AttachSandbox(ctx, turnID, box, fence)
 }
 
-func (s *refusingStore) MarkBoxPaused(ctx context.Context, turnID string, at time.Time) error {
+func (s *refusingStore) MarkBoxPaused(ctx context.Context, turnID, launch string, at time.Time) error {
 	if s.called("MarkBoxPaused") {
 		return errRefusedCall
 	}
-	return s.inner.MarkBoxPaused(ctx, turnID, at)
+	return s.inner.MarkBoxPaused(ctx, turnID, launch, at)
 }
 
 func (s *refusingStore) MarkRoomWait(ctx context.Context, turnID string, at time.Time) error {

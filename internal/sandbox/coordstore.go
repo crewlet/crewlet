@@ -2929,10 +2929,13 @@ func (s *CoordStore) MarkRoomWait(ctx context.Context, turnID string, at time.Ti
 	return err
 }
 
-// MarkBoxPaused stamps the box as paused, with the instant the pause TTL runs
-// from.
-func (s *CoordStore) MarkBoxPaused(ctx context.Context, turnID string, at time.Time) error {
+// MarkBoxPaused stamps the box as paused by the read of its job, with the instant
+// the pause TTL runs from. See the contract on [PendingStore].
+func (s *CoordStore) MarkBoxPaused(ctx context.Context, turnID, launch string, at time.Time) error {
 	_, _, err := s.mutate(ctx, turnID, func(run *PendingRun) bool {
+		if run.LaunchID != launch {
+			return false
+		}
 		if at.IsZero() {
 			at = s.clock()
 		}

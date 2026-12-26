@@ -118,6 +118,7 @@ func Run(t *testing.T, newRuns func(t *testing.T) (node func() coord.SandboxRuns
 		{"ALateParkNeverLandsOnAnotherLaunch", testALateParkNeverLandsOnAnotherLaunch},
 		{"ALateParkIsRefusedUnderANewerLease", testALateParkIsRefusedUnderANewerLease},
 		{"AttachingABoxClearsThePauseStamp", testAttachingABoxClearsThePauseStamp},
+		{"APauseIsStampedOnTheJobThatWasRead", testAPauseIsStampedOnTheJobThatWasRead},
 		{"ALaunchWaitsForRoomUntilItsBoxIsAttached", testALaunchWaitsForRoomUntilItsBoxIsAttached},
 		{"ALaunchingRunIsActive", testALaunchingRunIsActive},
 		{"ASeatsRunsAreFoundByItsID", testASeatsRunsAreFoundByItsID},

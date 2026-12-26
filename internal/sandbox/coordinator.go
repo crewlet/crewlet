@@ -2931,7 +2931,7 @@ func warnCancelUnheard(ctx context.Context, run PendingRun, absent []string) {
 func (c *Coordinator) markBoxPaused(ctx context.Context, run PendingRun) error {
 	row, cancel := c.rowContext(ctx, discardGrace)
 	defer cancel()
-	return c.pending.MarkBoxPaused(row, run.TurnID, c.now())
+	return c.pending.MarkBoxPaused(row, run.TurnID, run.LaunchID, c.now())
 }
 
 // markEndedAtDeadline records on run's job's record that its collection saw it

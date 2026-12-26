@@ -905,7 +905,7 @@ type unansweredPauses struct {
 
 func (s *unansweredPauses) RowCrossing() time.Duration { return s.crossing }
 
-func (s *unansweredPauses) MarkBoxPaused(ctx context.Context, _ string, _ time.Time) error {
+func (s *unansweredPauses) MarkBoxPaused(ctx context.Context, _, _ string, _ time.Time) error {
 	<-ctx.Done()
 	return ctx.Err()
 }

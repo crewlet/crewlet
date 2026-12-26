@@ -424,12 +424,12 @@ func testAttachingABoxClearsThePauseStamp(t *testing.T, s sandbox.PendingStore) 
 	// it has to move with the box. A reused box is attached while the row
 	// still carries the stamp from the collect that paused it — and a live
 	// second run then rendered as a paused one for the rest of the turn.
-	mustLaunched(t, s, run("t1"))
+	launch := mustLaunched(t, s, run("t1"))
 	if err := s.AttachSandbox(t.Context(), "t1",
 		sandbox.BoxRef{SandboxID: "box-1", CommandID: "c-1"}, sandbox.Fence{}); err != nil {
 		t.Fatalf("attach: %v", err)
 	}
-	if err := s.MarkBoxPaused(t.Context(), "t1", base); err != nil {
+	if err := s.MarkBoxPaused(t.Context(), "t1", launch, base); err != nil {
 		t.Fatalf("pause: %v", err)
 	}
 	if err := s.AttachSandbox(t.Context(), "t1",
@@ -439,6 +439,27 @@ func testAttachingABoxClearsThePauseStamp(t *testing.T, s sandbox.PendingStore) 
 
 	if got := mustGet(t, s, "t1"); got.Paused() {
 		t.Errorf("a reattached box still reads as a held paused box: paused_at=%s", got.PausedAt)
+	}
+}
+
+// A READ PAUSES THE BOX OF THE JOB IT READ, and may say so once the row holds the
+// next one: that job works in a box nothing paused, and a stamp on it would have
+// it read as over.
+func testAPauseIsStampedOnTheJobThatWasRead(t *testing.T, s sandbox.PendingStore) {
+	read := mustLaunched(t, s, run("t1"))
+	mustClaim(t, s, "t1")
+	next := mustBeginLaunch(t, s, run("t1"))
+	for _, stamp := range []struct {
+		launch string
+		paused bool
+	}{{read, false}, {next, true}} {
+		if err := s.MarkBoxPaused(t.Context(), "t1", stamp.launch, base); err != nil {
+			t.Fatalf("MarkBoxPaused: %v", err)
+		}
+		if got := mustGet(t, s, "t1"); got.LaunchID != next || got.Paused() != stamp.paused {
+			t.Errorf("a pause of job %s's box left the row of job %s paused %t, want %t", stamp.launch,
+				got.LaunchID, got.Paused(), stamp.paused)
+		}
 	}
 }
 
