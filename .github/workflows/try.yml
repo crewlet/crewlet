@@ -15,9 +15,9 @@ jobs:
       matrix:
         what:
           - 'cases'
-          - 'suite ./internal/statelog/...'
-          - 'seeds 9001500-9002000'
-          - 'seeds 7030000-7030500'
+          - 'brkset zy-never-had-them zy-off-is-forgotten'
+          - 'brkset zw-sure-unsaid zw-lacked-is-maybe'
+          - 'brkset b-opener-gone-unsaid'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -26,7 +26,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 87184dcf4363539d447845362cb0da7d1d60197f
+          ref: 3ae2bdaa917181b7048938896b2ba1a43e30f43f
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
