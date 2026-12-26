@@ -277,8 +277,8 @@ done
 gl=${gm#*:}; gk=; gn=
 while IFS= read -r gx; do case "$gx" in ` + strings.Join(names, "|") + `) gk=1; gt=$(printf '%s' "$gx" | tr - _); case "$gl" in *"\"mcp__${gt}__"*) gn=1 ;; esac ;; esac; done < ` + q(paths.MuseServersAdded()) + ` 2> /dev/null
 [ -n "$gk" ] && [ -z "$gn" ] || return 0
-gf=; gd=$(pwd -P); gr=$(git rev-parse --show-toplevel 2> /dev/null)
-while :; do [ ! -f "$gd/.mcp.json" ] || gf="$gf${gf:+, }$gd/.mcp.json"; case "$gr" in ''|"$gd") break ;; esac; [ "$gd" != / ] || break; gd=$(dirname "$gd"); done
+` + dirUp + `gf=; gd=$(pwd -P); gr=$(git rev-parse --show-toplevel 2> /dev/null)
+while :; do [ ! -f "$gd/.mcp.json" ] || gf="$gf${gf:+, }$gd/.mcp.json"; case "$gr" in ''|"$gd") break ;; esac; [ "$gd" != / ] || break; dirup "$gd"; gd=$dru; done
 [ ! -f ` + settings + ` ] || gf="$gf${gf:+, }"` + settings + `
 gh=$(muse mcp list --user --json < /dev/null 2>&1 | grep -e mcp_configuration_fault -e ' failed (' | head -c 400)
 printf 'crewlet: %s%s. The run was ended as it started.\n' "Muse Code started without Crewlet's MCP server, which the run's notes and tools go through: it leaves out every MCP server, saying nothing, where one entry under mcpServers in a file it reads them from is one it does not take (measured on 1.4.25: a type it does not know, a server with no command or url or with both, a field of the wrong kind, a variable it cannot expand in a url or env), or the file is no JSON object, or the home's settings hold mcp_servers beside it, and no setting of the run's undoes that. Fix or remove the entry in ${gf:-the files it reads (each .mcp.json from the root of the repository down to the start directory, and the settings of the home)}" "${gh:+; Muse says of the settings of the home: $gh}" >&2

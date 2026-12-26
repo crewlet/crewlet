@@ -554,12 +554,12 @@ func (h checkoutHome) compose() string {
 		text = `{ rs=; for rf in ` + o + ` ` + home + ` "$rq"; do if [ -s "$rf" ]; then printf "$rs"; cat "$rf"; rs='\n\n'; fi; done; }`
 	}
 	return fmt.Sprintf(`if %s && [ -n "$ra" ]; then %s > "$rq.all" && `+
-		`{ rmd=$(dirname "$ra"); while [ ! -e "$rmd" ]; do rmd=$(dirname "$rmd"); done; rmw=; `+
+		`{ %sdirup "$ra"; rmd=$dru; while [ ! -e "$rmd" ]; do dirup "$rmd"; rmd=$dru; done; rmw=; `+
 		`if [ -e "$ra" ]; then [ -w "$ra" ] || rmw="it is read-only: make it writable (chmod u+w), or point a link at a writable copy"; `+
 		`elif [ ! -w "$rmd" ]; then rmw="its directory $rmd cannot be written by the box's user: make the directory writable"; fi; `+
 		`[ -z "$rmw" ] || { echo "crewlet: the run was not started: its instructions could not be added to the box home's $ra: $rmw" >&2; exit 1; }; `+
-		`mkdir -p "$(dirname "$ra")"; } && `+
-		`cat "$rq.all" > "$ra" && rm -f "$rq.all" || exit 1; fi`+"\n", has, text)
+		`dirup "$ra"; mkdir -p "$dru"; } && `+
+		`cat "$rq.all" > "$ra" && rm -f "$rq.all" || exit 1; fi`+"\n", has, text, dirUp)
 }
 
 // restore is the shell marking the run ended once no firing holds the
