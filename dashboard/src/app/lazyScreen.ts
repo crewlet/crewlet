@@ -310,6 +310,7 @@ const SCREEN_CHUNKS: Readonly<Record<FramedScreen["screen"], Chunk>> = {
   "delegated-decisions": "settings",
   "repo-configs": "settings",
   nodes: "settings",
+  "node-settings": "settings",
   config: "settings",
   "code-settings": "settings",
   diagnostics: "settings",

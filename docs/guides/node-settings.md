@@ -10,7 +10,11 @@ What the company is made of (its agents, models and integrations) isn't in this 
 
 ## Changing a setting
 
-From any machine that reaches one of the nodes:
+In the dashboard, open the node under **Settings › Nodes** and press **Settings**. Put your changes
+together there and press **Review changes**: the node says what they come to, and nothing is changed
+before you confirm.
+
+Or by command, from any machine that reaches one of the nodes:
 
 ```sh
 crewlet fleet set node-b node.max_concurrent=4 logging.level=debug -wait
@@ -21,8 +25,11 @@ The node changes that in its file, leaves the rest as it was written, comments t
 It refuses what it wouldn't start with.
 
 **It keeps the change once it is at work with it.** If it isn't within 10 minutes, or can't run
-its engine, it goes back to the file it had. `-wait` tells you which of the two it was, and
-[`crewlet fleet settings`](#seeing-what-a-node-runs-with) says so later, with what went wrong.
+its engine, it goes back to the file it had. The node's page tells you which of the two it was, with
+what went wrong, and so do `-wait` and, later, [`crewlet fleet
+settings`](#seeing-what-a-node-runs-with).
+
+With the command:
 
 - **To see what a change would do**, add `-check`. Nothing is changed.
 - **To take a setting out of the file**, give it `null`: `logging.level=null` puts it back at
@@ -41,7 +48,8 @@ start it.
 **A change of who gets in, or where, may need your word as well.** Where it moves `api.auth`,
 `api.external_url`, `api.host`, `api.port` or `api.trusted_proxies` and no other node is known to
 take requests, the node can't tell whether it shut everybody out. So 10 minutes after it is at work
-with the change it goes back to the file it had, unless somebody who gets in has it keep that:
+with the change it goes back to the file it had, unless somebody who gets in has it keep that, with
+**Keep them** on its page or by command:
 
 ```sh
 crewlet fleet set node-b -keep
@@ -94,17 +102,19 @@ list. A link to the file stays a link.
 
 ## Seeing what a node runs with
 
-From any machine that reaches one of the nodes:
+In the dashboard, open the node under **Settings › Nodes** and press **Settings**. Or by command, from
+any machine that reaches one of the nodes:
 
 ```sh
 crewlet fleet settings node-b
 ```
 
-It lists every setting that somebody gave, its value, and whether the file, a flag or the
+Both list every setting that somebody gave, its value, and whether the file, a flag or the
 environment gives it. A flag wins over the file: for a setting that one gives, a change in the
-file does nothing. `-all` lists what is at its default too. Credentials are masked.
+file does nothing. **All settings** on the page, and `-all`, list what is at its default too.
+Credentials are masked.
 
-Under the table it says what would keep Crewlet from changing the file, where something does:
+Both say what would keep Crewlet from changing the file, where something does:
 
 - another tool writes it, or other nodes read it (below);
 - the engine can't put another file in its place: the folder it is in is read only or isn't
@@ -124,7 +134,8 @@ node:
   managed_by: ansible
 ```
 
-Crewlet then changes nothing in the file, and tells whoever asks for a change to make it there.
+Crewlet then changes nothing in the file. It tells whoever asks for a change to make it there, and
+writes out what to put in the file.
 
 ## When nodes share a file
 

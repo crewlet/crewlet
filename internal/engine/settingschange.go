@@ -73,6 +73,11 @@ const (
 	TriedByNextStart SettingsTriedBy = "next_start"
 )
 
+// SettingsTriers is everything that has a node try one.
+func SettingsTriers() []SettingsTriedBy {
+	return []SettingsTriedBy{TriedByRestart, TriedByStart, TriedByNextStart}
+}
+
 // ErrSettingsMoved is a change of settings that aren't what the node says of them any more.
 var ErrSettingsMoved = errors.New("engine: the node's settings aren't what they were when they were read")
 

@@ -29,10 +29,11 @@
  * single place it is read and the rule that keeps it honest.
  */
 
-import { Fragment, useMemo, type ReactNode } from "react";
+import { Fragment, useMemo, type ComponentProps, type ReactNode } from "react";
 import { uiletTone } from "~/ui/primitives.tsx";
 
 import {
+  ButtonLink,
   Callout,
   Card,
   EmptyState,
@@ -64,6 +65,7 @@ import { usePeekNeighbours } from "~/app/frame/PeekHost.tsx";
 import { PageActions } from "~/app/frame/PageActions.tsx";
 import { href } from "~/app/router.tsx";
 import { useQuery } from "~/lib/useQuery.ts";
+import { startsNow } from "~/lib/nodeAway.ts";
 import { dutyName } from "~/lib/duties.ts";
 import { usePublishFleet } from "~/app/Shell.tsx";
 import { useEngineHealth } from "~/lib/store-hooks.ts";
@@ -813,7 +815,12 @@ export function NodeScreen({ id }: { id: string }) {
                 title={node.id}
                 status={nodeFlags(node, data)}
                 facts={nodeFacts({ node, answer: data, version })}
-                actions={<NodeOrders node={node} answer={data} onTold={told} />}
+                actions={
+                  <>
+                    <NodeSettingsLink id={node.id} />
+                    <NodeOrders node={node} answer={data} onTold={told} />
+                  </>
+                }
               />
               {away && <AwayNote away={away} now={now} />}
               <NodeAlarms answer={data} node={id} />
@@ -853,7 +860,7 @@ export function NodeScreen({ id }: { id: string }) {
               id={id}
               answer={data}
               away={away}
-              actions={away && <DownNodeOrders away={away} answer={data} onTold={told} />}
+              actions={away && <DownNodeActions away={away} answer={data} onTold={told} />}
               now={now}
               none={<NoSuchNode id={id} />}
             />
@@ -899,7 +906,12 @@ export function NodePeek({ id }: { id: string }) {
                 title={node.id}
                 status={nodeFlags(node, data)}
                 facts={nodeFacts({ node, answer: data, version })}
-                actions={<NodeOrders node={node} answer={data} onTold={told} />}
+                actions={
+                  <>
+                    <NodeSettingsLink id={node.id} />
+                    <NodeOrders node={node} answer={data} onTold={told} />
+                  </>
+                }
               />
               <div className="col gap-3">
                 {away && <AwayNote away={away} now={now} />}
@@ -915,7 +927,7 @@ export function NodePeek({ id }: { id: string }) {
                 icon="server"
                 title={id}
                 status={<AwayTag away={away} />}
-                actions={<DownNodeOrders away={away} answer={data} onTold={told} />}
+                actions={<DownNodeActions away={away} answer={data} onTold={told} />}
               />
               <AwayNote away={away} now={now} />
               <NodeAlarms answer={data} node={id} />
@@ -927,6 +939,25 @@ export function NodePeek({ id }: { id: string }) {
             </>
           ))}
       </QueryState>
+    </>
+  );
+}
+
+/** The way to a node's own settings, in its header on the page and in the rail. */
+function NodeSettingsLink({ id }: { id: string }) {
+  return (
+    <ButtonLink variant="secondary" size="small" href={href(["settings", "nodes", id, "settings"])}>
+      Settings
+    </ButtonLink>
+  );
+}
+
+/** What there is to do with a node whose engine is down: NOTHING WHERE NOTHING ANSWERS FOR IT. */
+function DownNodeActions(props: ComponentProps<typeof DownNodeOrders>) {
+  return (
+    <>
+      {startsNow(props.away) && <NodeSettingsLink id={props.away.node} />}
+      <DownNodeOrders {...props} />
     </>
   );
 }

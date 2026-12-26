@@ -24,6 +24,14 @@ func NamedRoutes() []NamedRoute {
 	return out
 }
 
+// NodeSettings, SettingsUnchanged and NodeSettingsChanged are [nodeSettings], [settingsUnchanged] and
+// [nodeSettingsChanged], for the case that holds the dashboard's declarations to them.
+type (
+	NodeSettings        = nodeSettings
+	SettingsUnchanged   = settingsUnchanged
+	NodeSettingsChanged = nodeSettingsChanged
+)
+
 // GitRefusal is [gitRefusal], for the case that holds a git route's refusal to
 // git's own form: on every path the app serves, the guard in front of the
 // router answers first whatever the router could refuse.
