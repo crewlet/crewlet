@@ -1,5 +1,5 @@
 diff --git a/docs/concepts/code-sandbox.md b/docs/concepts/code-sandbox.md
-index 109cca2aae..4dd8f031c1 100644
+index 109cca2aae..7e55b1d88f 100644
 --- a/docs/concepts/code-sandbox.md
 +++ b/docs/concepts/code-sandbox.md
 @@ -1132,7 +1132,7 @@ A rule with a specifier (`mcp__crewlet__x(y)`), a bare tool name and another cas
@@ -7,7 +7,7 @@ index 109cca2aae..4dd8f031c1 100644
  **A run wired to the engine [asks it](#who-decides-when-a-run-ends)** what becomes of what its main agent leaves running. As the main agent rests, the helper lists each background sub-agent, shell and monitor still running off `qwen/status/session/tasks`, by its task's id (`<name>-<call id>`, `bg_<8 hex>`, `mon_<16 hex>`), and asks through the note helper's hold client (`hold-stdio`), which reports to the engine with the requests its [cap](#each-runners-cap) leaves, counted as the run's own count is. **The engine's note is a prompt of its own, sent only through a gate.** A prompt sent while Qwen Code runs a turn of its own cuts that turn (measured on 0.28.4): a notification turn's notice is folded into the note's turn and its request lost; a cron fire's turn is aborted, its prompt folded into the note's, and the fires queued behind it dropped. So the helper asks Qwen Code for its active-work heartbeat (each change, and every 5 seconds, the floor of the 5 to 60 Qwen Code takes) and sends a note only while the newest beat holds no notification and no turn of the session's own, no `_qwencode/start_turn` is open, and no cron fire's prompt has come since the last beat at rest; it refuses a `_qwencode/start_turn` only from the note's write until its turn's request starts, never while the note waits: Qwen Code asks a refused one again at 1, 2 and 4 seconds, then keeps the notice, its hold in the beat, until a prompt's turn ends (measured), so one refused at the gate would keep the gate shut for good. A note counts as delivered once a request of its turn starts, and heard once that turn ends: the start, under the id Qwen Code gives a client's prompt (`<session>########<n>`), is the one update that says so, since a turn's other updates carry no id, and a sub-agent's request, a notice's turn and a scheduled fire carry ids of their own, while a task's end is shown in a chunk of its own before its turn is asked for (measured); time it waits at the gate, and time Qwen Code takes to answer it once sent, which it runs at once, is waiting, not lost; only time outside both counts toward the minute after which it counts as not given and the engine says it again. **A scheduled turn starts without asking**, a cron job's or a wakeup's, so one can still cross a note sent the same instant, its prompt coming before the note's request starts: the run's report then names the job whose prompt was folded, each job due as the fire began whose fire Qwen Code may have dropped, and says that other scheduled prompts due then may have been dropped by Qwen Code where a schedule does not read, a fire matched no job the run saw made, an earlier run left durable jobs, or the run continues a session. A fire whose turn Qwen Code ends before it tells the fire's prompt leaves the helper nothing to read, so such a crossing is not named at all. A fire after the note's request starts is a turn of its own, crossing nothing: Qwen Code starts one queued behind a prompt before it answers that prompt (measured). So is a fire after the note's `UserPromptSubmit` hook ends, as a note the hook keeps starts no request, and any fire as a note goes in that Qwen Code answers with no request at all. The names err toward too many, since each says only that a fire may have been dropped: a recurring job is due at any minute of its schedule since its last fire seen, though the scheduler's jitter (read from 0.28.4's bundle: up to a tenth of its period late, at most 15 minutes) may not have reached it; a one-time job is due from its minute, or from 90 seconds before it where that minute is a multiple of 30 (read from 0.28.4's bundle: the scheduler fires one up to 90 seconds early there, and none early elsewhere); jobs sharing a prompt are told apart only where one is a wakeup and the other a cron job, whose fires Qwen Code tells as from `loop` and from `cron` (measured); and a /loop job's sentinel prompt (`<<loop.md>>` and its kin) fires as Qwen Code's own echo (measured), which names its job only where that job is the one pending the echo may be of: a "Loop tick" echo is a loop.md sentinel's alone, and "Autonomous loop tick" any sentinel's, a `<<loop.md>>` job firing so where loop.md is missing (read off 0.28.4's bundle); and a recurring job not seen firing since is named again at the next crossing. A one-time job named is gone from the jobs left. The scheduler stays on, as a person's session has it; firing such jobs through the seat's own follow-ups is [#2806](https://github.com/crewlet/crewlet/issues/2806)'s. **Told to end, the helper stops what it listed**, each by `qwen/control/session/task/cancel` naming its kind: Qwen Code tells the main agent of each in a turn of its own, 20 ms later (measured), which runs whole, so a stopped sub-agent is heard, not cut. The run ends once those turns are over, waiting at most 15 seconds for them to start, and names the shells and monitors as ended with it. The hold client runs the note helper, so a run wired to ask is refused on a box with no build of it for its machine ([The note helper](#codexs-notes)). **A person's `UserPromptSubmit` hook** (in the home's `settings.json`; a repository's never ran, measured) runs on the brief and on every note, the engine's and a person's, and can block one: Qwen Code keeps it from the model, says so, and ends its turn `end_turn` with no request, a drained note's ending the turn it came into; a hook that stops the prompt (`continue: false`) ends as a success and is told in the same words, which the helper reads as the block (measured). The hook's word before a prompt is not the note in front of the agent. A block of the brief or of the engine's note ends the run failed, naming the hook, its settings file and what it said, as a [Kimi Code run](#kimi-code) does, and no later note of the engine's is given. A block of a person's note ends nothing, the hook being the person's own: the run's report names the note as not delivered, by the hook, its settings file and what it said, quoted as the hook's own words, and the run goes on, its answer as it was before the note, of which Qwen Code's notice of the block is no part. A drained note's block ends the turn it came into, so that turn's work stops part-way, as in a person's own session. Where that turn is the brief's, the report says so first, and where no reply of the main agent's carried the work on before the engine ended the run (the turn telling of a sub-agent that end stopped is teardown), the run fails saying why, as a Claude Code run a hook stopped does. Where that turn is the engine's note's, the note is not heard, so the engine says it again; the person's note is not given again. Qwen Code records the kept note all the same (measured), so its inbox id is listed in the box's record of where the run began, and a later reply confirms it neither as the run goes nor off the record after. A workflow (`QWEN_CODE_ENABLE_WORKFLOWS`) holds nothing: its tool takes no background flag (read off the 0.28.4 bundle), and one ran inside the main agent's call and ended with it, listed as no task (measured).
  
 -**And its memory's own agents finish.** Its extraction, its dream and its skill review each start as the turn ends, and Qwen Code ends within 0.2 seconds of its stdin closing, cutting them off before they write anything (measured on 0.28.4 and 0.30.9). No ACP status lists them, but each of their requests is a `session/update` whose `_meta.executionLifecycle` names a `managed-` agent, `started` and then `ended`. So after the brief's turn the helper keeps Qwen Code open until none of their requests is out and each agent has been quiet long enough: five seconds after a request that was answered (a skill review's next round starts some 30 ms after its last ends), ninety after one that failed, which Qwen Code may send again (after up to 75 seconds for a 429, 60 for a stream limited on its way; its later waits there, up to five minutes, lose the pass). The first of their requests puts the run in [`finishing`](#a-harnesss-own-passes-after-the-turn), so its answer waits for none of them, and a turn after which none starts within two seconds ends as it is. Their passes are named `memory` (the extraction and the dream) and `skill_review`. **A cut one loses little**: an extraction starts where the session's last finished one stopped, or at the session's start in a box without that record, so what a cut one had not saved is read again after the conversation's next turn, as long as it goes on in the same session; a cut skill review is not made up for; and a cut dream leaves its lock, which in a kept box holds the next dream off for an hour (read off 0.30.9). The wait is held to a bound from Qwen Code's own limit on each of them, `memory.agentTimeoutMinutes`, taken as Qwen Code takes it (the system tier's, else the home's, else the defaults file's; a working directory's is ignored): unset, seven and a half minutes, the agents' own limits' longest chain (an extraction's two minutes, then the user-level dream it starts as it ends, five) and half a minute for the last answer; set to T, twice T and the half minute; 0, Qwen Code's own no limit, an hour, which no setting takes it past: Qwen Code itself takes an hour-old dream for a dead one. A request the bound cuts off is marked `run interrupted while it worked`, and the run's error stream says so. The skill review runs after a turn of 20 tool calls with no skill changed, and writes `.qwen/skills/auto-skill-<name>/SKILL.md` under the working directory; the dream runs where five sessions changed since its last, at most once a day, the seat's earlier sessions handed to the run for it ([below](#qwen-codes-dream-finds-the-seats-earlier-sessions)), and from 0.30.9 also with fewer where its notes need compacting (one over 1,200 characters, or 120 of them), its capacity dream (both read off 0.28.4 and 0.30.9 and measured on each). Every request of theirs is in the usage file's line. The notes [structured recall](#qwen-codes-optional-memory) is still to rewrite are waited for beside them, as part of `memory`, by their files, since nothing announces those requests.
-+**And its memory's own agents finish.** Its extraction, its dream and its skill review each start as the turn ends, and Qwen Code ends within 0.2 seconds of its stdin closing, cutting them off before they write anything (measured on 0.28.4 and 0.30.9). No ACP status lists them, but each request of an agent's is a `session/update` whose `_meta.executionLifecycle` names a `managed-` agent, `started` and then `ended`. So after the brief's turn the helper keeps Qwen Code open until none of their requests is out and each agent has been quiet long enough: five seconds after a request that was answered (a skill review's next round starts some 30 ms after its last ends), ninety after one that failed, which Qwen Code may send again (after up to 75 seconds for a 429, 60 for a stream limited on its way; its later waits there, up to five minutes, lose the pass). The first of their requests puts the run in [`finishing`](#a-harnesss-own-passes-after-the-turn), so its answer waits for none of them, and a turn after which none starts within two seconds ends as it is. Their passes are named `memory` (the extraction and the dream) and `skill_review`. **From 0.32.0 the extraction is a plain request that nothing announces**, or two where the first answer quotes no exact words, and an agent only where that will not do. So the helper goes by Qwen Code's own record, `extract-cursor.json` beside the project's notes, which names by session when its last extraction that ended well began, whether it kept a note or none (measured on 0.28.4 and 0.32.0): once that is no earlier than the turn's last request, by the same clock in the box, the turn's extraction is over. The run is in `finishing` while this wait lasts, so its answer waits for none of it, and in none where the extraction is over as the answer comes. One that failed writes no record. It is taken for failed five seconds after Qwen Code's own count of requests (`qwen/status/session/stats`) shows one more refused, or two more ended, and only where no other request was out or begun and no note was to be rewritten: Qwen Code sends a refused extraction once, while one answered may be asked again. Anything else is waited for up to Qwen Code's own limit, two minutes or the box's `memory.agentTimeoutMinutes`, and one not known to have ended by then is marked `run interrupted while it worked`. Nothing is waited for with the memory off, or where the agent wrote to its memory itself, after which Qwen Code extracts nothing. A run whose extraction Qwen Code skipped because the machine was short of memory is held for the whole limit, since nothing tells of it, and so is one whose extraction was answered once with nothing Qwen Code could use; a waiting message ends either wait [after 30 seconds](#a-harnesss-own-passes-after-the-turn). **A cut one loses little**: an extraction starts where the session's last finished one stopped, or at the session's start in a box without that record, so what a cut one had not saved is read again after the conversation's next turn, as long as it goes on in the same session; a cut skill review is not made up for; and a cut dream leaves its lock, which in a kept box holds the next dream off for an hour (read off 0.30.9). The wait is held to a bound from Qwen Code's own limit on each of them, `memory.agentTimeoutMinutes`, taken as Qwen Code takes it (the system tier's, else the home's, else the defaults file's; a working directory's is ignored): unset, seven and a half minutes, the agents' own limits' longest chain (an extraction's two minutes, then the user-level dream it starts as it ends, five) and half a minute for the last answer; set to T, twice T and the half minute; 0, Qwen Code's own no limit, an hour, which no setting takes it past: Qwen Code itself takes an hour-old dream for a dead one. A request the bound cuts off is marked `run interrupted while it worked`, and the run's error stream says so. The skill review runs after a turn of 20 tool calls with no skill changed, and writes `.qwen/skills/auto-skill-<name>/SKILL.md` under the working directory; the dream runs where five sessions changed since its last, at most once a day, the seat's earlier sessions handed to the run for it ([below](#qwen-codes-dream-finds-the-seats-earlier-sessions)), and from 0.30.9 also with fewer where its notes need compacting (one over 1,200 characters, or 120 of them), its capacity dream (both read off 0.28.4 and 0.30.9 and measured on each). Every request of theirs is in the usage file's line. The notes [structured recall](#qwen-codes-optional-memory) is still to rewrite are waited for beside them, as part of `memory`, by their files, since nothing announces those requests.
++**And its memory's own agents finish.** Its extraction, its dream and its skill review each start as the turn ends, and Qwen Code ends within 0.2 seconds of its stdin closing, cutting them off before they write anything (measured on 0.28.4 and 0.30.9). No ACP status lists them, but each request of an agent's is a `session/update` whose `_meta.executionLifecycle` names a `managed-` agent, `started` and then `ended`. So after the brief's turn the helper keeps Qwen Code open until none of their requests is out and each agent has been quiet long enough: five seconds after a request that was answered (a skill review's next round starts some 30 ms after its last ends), ninety after one that failed, which Qwen Code may send again (after up to 75 seconds for a 429, 60 for a stream limited on its way; its later waits there, up to five minutes, lose the pass). The first of their requests puts the run in [`finishing`](#a-harnesss-own-passes-after-the-turn), so its answer waits for none of them, and a turn after which none starts within two seconds ends as it is. Their passes are named `memory` (the extraction and the dream) and `skill_review`. **From 0.32.0 the extraction is a plain request that nothing announces**, or two where the first answer quotes no exact words, and an agent only where that will not do. So the helper goes by Qwen Code's own record, `extract-cursor.json` beside the project's notes, which names by session when its last extraction that ended well began, whether it kept a note or none (measured on 0.28.4 and 0.32.0): once that is no earlier than the turn's last request, by the same clock in the box, the turn's extraction is over. The run is in `finishing` while this wait lasts, so its answer waits for none of it; an extraction over as the answer comes puts it in no `finishing`. One that failed writes no record. It is taken for failed five seconds after Qwen Code's own count of requests (`qwen/status/session/stats`) shows one more refused, or two more ended, and only where no other request was out or begun and no note was to be rewritten: Qwen Code sends a refused extraction once, while one answered may be asked again. Anything else is waited for up to Qwen Code's own limit, two minutes or the box's `memory.agentTimeoutMinutes`, and one not known to have ended by then is marked `run interrupted while it worked`. Nothing is waited for with the memory off, or where the agent wrote to its memory itself, after which Qwen Code extracts nothing. A run whose extraction Qwen Code skipped because the machine was short of memory is held for the whole limit, since nothing tells of it, and so is one whose extraction was answered once with nothing Qwen Code could use; a waiting message ends either wait [after 30 seconds](#a-harnesss-own-passes-after-the-turn). **A cut one loses little**: an extraction starts where the session's last finished one stopped, or at the session's start in a box without that record, so what a cut one had not saved is read again after the conversation's next turn, as long as it goes on in the same session; a cut skill review is not made up for; and a cut dream leaves its lock, which in a kept box holds the next dream off for an hour (read off 0.30.9). The wait is held to a bound from Qwen Code's own limit on each of them, `memory.agentTimeoutMinutes`, taken as Qwen Code takes it (the system tier's, else the home's, else the defaults file's; a working directory's is ignored): unset, seven and a half minutes, the agents' own limits' longest chain (an extraction's two minutes, then the user-level dream it starts as it ends, five) and half a minute for the last answer; set to T, twice T and the half minute; 0, Qwen Code's own no limit, an hour, which no setting takes it past: Qwen Code itself takes an hour-old dream for a dead one. A request the bound cuts off is marked `run interrupted while it worked`, and the run's error stream says so. The skill review runs after a turn of 20 tool calls with no skill changed, and writes `.qwen/skills/auto-skill-<name>/SKILL.md` under the working directory; the dream runs where five sessions changed since its last, at most once a day, the seat's earlier sessions handed to the run for it ([below](#qwen-codes-dream-finds-the-seats-earlier-sessions)), and from 0.30.9 also with fewer where its notes need compacting (one over 1,200 characters, or 120 of them), its capacity dream (both read off 0.28.4 and 0.30.9 and measured on each). Every request of theirs is in the usage file's line. The notes [structured recall](#qwen-codes-optional-memory) is still to rewrite are waited for beside them, as part of `memory`, by their files, since nothing announces those requests.
  
  **And off its own usage file**: `~/.qwen/usage_record.jsonl` gets one line a process as Qwen Code exits cleanly or on SIGTERM, never on a kill -9, totalling per model every request it made, its managed memory's recall selector among them, which the session's records have no line for (measured on 0.28.4: a session with memories to recall made 3 requests, its chat file showed 2). The launch records the file's size, and the collection reads only the lines past it, so a box that keeps its home between turns never charges a turn its earlier turns' lines. Each line names the directory its process worked in, which tells the lines apart where `~/.qwen` leads [out of the home](#records-in-a-directory-two-homes-share). **A continued session's line may count its earlier runs too**: as it resumes, 0.28.4 replays the chat file's requests, answered and failed, into the counters that line states (measured). So the collection takes off what the chat file held before the run began, unless the line says `runScoped`, as 0.31.0's does, and counts the run alone; where those earlier requests do not all read, or the line shows less than them, the line counts as one that does not read. Where what is left shows at least the answered requests the stream or the records hold (0.31.0's line says how many failed; for 0.28.4's, the records do), each of the run's figures is the larger of theirs and the records'; otherwise the records' charge stands, a lower bound that may leave out the recall, and the run is marked `cut`, or `unknown` where its charge is nothing: `usage line missing` where Qwen Code wrote no line, `usage total unread` where the lines do not read. A run stopped in its first request leaves no line either, having nothing to total, and reads `run interrupted while it worked`, but only where Qwen Code went within the grace its stop gives it: killed after it, a recall it made would be uncounted, so it reads `usage line missing`. The read is bounded (64 KiB, 16 of its own lines; a run writes one), and a line that does not read leaves no total.
  
@@ -386,7 +386,7 @@ index b7653ef3bf..848628d763 100644
  // a release asking for something new would go unseen.
  func TestARequestItHasNoAnswerForIsNamed(t *testing.T) {
 diff --git a/internal/sandbox/executor/qwen.go b/internal/sandbox/executor/qwen.go
-index 91d72d076c..9fe13c5827 100644
+index 91d72d076c..4a7ae2e78e 100644
 --- a/internal/sandbox/executor/qwen.go
 +++ b/internal/sandbox/executor/qwen.go
 @@ -582,6 +582,9 @@ type qwenHelperConfig struct {
@@ -399,7 +399,17 @@ index 91d72d076c..9fe13c5827 100644
  	// Rewriting is the notes structured recall is to rewrite ([qwenNotesWaiting]),
  	// which the helper waits for as the turn ends, NoteRewriteMs past the last one
  	// done ([qwenNoteRewrite]).
-@@ -620,6 +623,15 @@ const qwenMCPWait = 60 * time.Second
+@@ -599,6 +602,9 @@ type qwenHelperConfig struct {
+ 	PassExitMs  int64  `json:"passExitMs"`
+ 	Finishing   string `json:"finishing"`
+ 	PassesEnded string `json:"passesEnded"`
++	// LimitRecordMs is how long the helper waits for the record of the request a
++	// 429 failed the turn on ([qwenLimitRecord]).
++	LimitRecordMs int64 `json:"limitRecordMs"`
+ }
+ 
+ // qwenMCPWait bounds the wait for the run's MCP servers to connect before its
+@@ -620,6 +626,21 @@ const qwenMCPWait = 60 * time.Second
  // [qwenPassBound] for 0, Qwen Code's none (qwen_helper.mjs, memoryBoundMs).
  const qwenMemoryChain = 7 * time.Minute
  
@@ -412,10 +422,16 @@ index 91d72d076c..9fe13c5827 100644
 +// tells: its answer is out by then, and a message that waits ends it after 30 s.
 +const qwenMemoryExtract = 2 * time.Minute
 +
++// qwenLimitRecord is how long a turn that failed on a 429 waits for Qwen Code's
++// record of that request, which alone tells a spent account from a passing rate
++// limit. It came 2 to 10 ms after the answer where it came late (measured on
++// 0.31.1): a hundred times that, on a run that is over and failed anyway.
++const qwenLimitRecord = time.Second
++
  // qwenPassIdle is how long after its last request was answered an agent of Qwen
  // Code's memory is taken as done, its end being told nowhere. What lies between
  // two is a local tool, 0.36 s at most (measured over 38 runs on 0.28.4 and
-@@ -669,26 +681,27 @@ const qwenNoteRewrite = 2 * qwenMemoryAnswer
+@@ -669,26 +690,28 @@ const qwenNoteRewrite = 2 * qwenMemoryAnswer
  // qwenHelperConfigOf is req's [qwenHelperConfig].
  func qwenHelperConfigOf(req sandbox.RunRequest, paths Paths) qwenHelperConfig {
  	c := qwenHelperConfig{
@@ -458,16 +474,27 @@ index 91d72d076c..9fe13c5827 100644
 +		PassRetryMs:     qwenPassRetry.Milliseconds(),
 +		PassBoundMs:     qwenPassBound.Milliseconds(),
 +		PassExitMs:      qwenPassExit.Milliseconds(),
++		LimitRecordMs:   qwenLimitRecord.Milliseconds(),
 +		Finishing:       paths.Finishing(),
 +		PassesEnded:     paths.PassesEnded(),
  	}
  	if bridge, ok := req.MCPServers[config.ToolServerName]; ok {
  		c.Bridge, c.BridgeURL = config.ToolServerName, bridge.URL
 diff --git a/internal/sandbox/executor/qwen_acp_standin.mjs b/internal/sandbox/executor/qwen_acp_standin.mjs
-index 3fc8582d55..6b4f2541f9 100644
+index 3fc8582d55..bc32cccc33 100644
 --- a/internal/sandbox/executor/qwen_acp_standin.mjs
 +++ b/internal/sandbox/executor/qwen_acp_standin.mjs
-@@ -107,6 +107,8 @@
+@@ -30,6 +30,9 @@
+ //                     prompt is answered
+ //   QWEN_FAKE_TELEMETRY_SEED the file beside it that 0.31.0 records requests
+ //                     in, laid likewise
++//   QWEN_FAKE_SEED_LATE lays both that many milliseconds after context_usage is
++//                     answered, which the helper asks last before a turn's end, or,
++//                     for "stop", never, and stops the helper then
+ //   QWEN_FAKE_TURN_MARK a file written as a turn after the brief's opens to
+ //                     drain a note (drain), which a test's bridge holds the
+ //                     note back for
+@@ -107,6 +110,8 @@
  //                     heldStop, how a prompt's turn after the brief's ends
  //                     (end_turn where unset; max_turn_requests, as 0.28.4
  //                     ends the turn that reaches the run's cap, qwen.go);
@@ -476,7 +503,7 @@ index 3fc8582d55..6b4f2541f9 100644
  //                     cancelQuiet, a task's cancel told of in no turn, the
  //                     session beaten at rest at once ("together", in the
  //                     answer's own write, so the helper reads both at once)
-@@ -119,8 +121,16 @@
+@@ -119,8 +124,16 @@
  //                     logged as {memory, phase} when sent; a step naming a file
  //                     under the memory's directory writes content there
  //                     instead, as a rewrite of a note does, which Qwen Code
@@ -495,7 +522,7 @@ index 3fc8582d55..6b4f2541f9 100644
  //                     main agent's, "late" once the last one started and before
  //                     its start is sent, as a helper behind in its reading finds
  //                     it, "turn" between that one's end and the prompt's answer,
-@@ -315,6 +325,7 @@ function dated(m) {
+@@ -315,6 +328,7 @@ function dated(m) {
    if (life?.kind !== "request") return m
    if (life.phase === "started") begun.set(life.executionId, Date.now())
    const startedAt = begun.get(life.executionId)
@@ -503,10 +530,38 @@ index 3fc8582d55..6b4f2541f9 100644
    const told = { ...life, startedAt, ...(life.phase === "ended" ? { endedAt: startedAt + life.durationMs } : {}) }
    const { update } = m.params
    return { ...m, params: { ...m.params, update: { ...update, _meta: { ...update._meta, executionLifecycle: told } } } }
-@@ -443,9 +454,16 @@ async function replay(promptID) {
+@@ -422,14 +436,7 @@ async function replay(promptID) {
+       log({ holding: true })
+       await cancelArrived
+     } else if (m.dir === "in-resp" && m.id === promptCaptured) {
+-      if (env.QWEN_FAKE_CHAT_SEED) {
+-        fs.mkdirSync(path.dirname(chatFile()), { recursive: true })
+-        fs.appendFileSync(chatFile(), replace(fs.readFileSync(env.QWEN_FAKE_CHAT_SEED, "utf8"), from))
+-      }
+-      if (env.QWEN_FAKE_TELEMETRY_SEED) {
+-        fs.mkdirSync(path.dirname(chatFile()), { recursive: true })
+-        fs.writeFileSync(chatFile().replace(/\.jsonl$/, ".telemetry.json"), replace(fs.readFileSync(env.QWEN_FAKE_TELEMETRY_SEED, "utf8"), from))
+-      }
++      if (!env.QWEN_FAKE_SEED_LATE) seed(from)
+       if (background?.fold?.brief) await foldTurn(background.fold)
+       if (owedReply) reply()
+       owedReply = false
+@@ -443,9 +450,28 @@ async function replay(promptID) {
    }
  }
  
++// seed lays the files of QWEN_FAKE_CHAT_SEED and QWEN_FAKE_TELEMETRY_SEED, of the
++// session from.
++function seed(from) {
++  fs.mkdirSync(path.dirname(chatFile()), { recursive: true })
++  if (env.QWEN_FAKE_CHAT_SEED) {
++    fs.appendFileSync(chatFile(), replace(fs.readFileSync(env.QWEN_FAKE_CHAT_SEED, "utf8"), from))
++  }
++  if (env.QWEN_FAKE_TELEMETRY_SEED) {
++    fs.writeFileSync(chatFile().replace(/\.jsonl$/, ".telemetry.json"), replace(fs.readFileSync(env.QWEN_FAKE_TELEMETRY_SEED, "utf8"), from))
++  }
++}
++
 +// lastAsked is when the main agent's newest request began, and counted what
 +// session/stats says of the session's; briefAsked is lastAsked as the brief's turn ended.
 +let lastAsked = 0
@@ -520,7 +575,7 @@ index 3fc8582d55..6b4f2541f9 100644
    for (const step of memorySteps()) {
      await new Promise((resolve) => setTimeout(resolve, step.ms))
      memoryStep(step)
-@@ -466,8 +484,30 @@ function memorySteps(when) {
+@@ -466,8 +492,30 @@ function memorySteps(when) {
    return JSON.parse(env.QWEN_FAKE_MEMORY ?? "[]").filter((step) => step.when === when)
  }
  
@@ -551,7 +606,7 @@ index 3fc8582d55..6b4f2541f9 100644
    if (step.file) {
      const file = path.join(env.QWEN_CODE_MEMORY_BASE_DIR, step.file)
      if (step.content === undefined) fs.rmSync(file)
-@@ -565,6 +605,7 @@ async function held(id, text) {
+@@ -565,6 +613,7 @@ async function held(id, text) {
      beat()
      return
    }
@@ -559,8 +614,13 @@ index 3fc8582d55..6b4f2541f9 100644
    update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "NOTE-HEARD" } })
    request(`${session}########${n}`, "ended")
    usage()
-@@ -741,6 +782,9 @@ process.stdin.on("data", (chunk) => {
+@@ -739,8 +788,14 @@ process.stdin.on("data", (chunk) => {
+           "acp-note.jsonl")), m.method)[0], sessionOf(turn))
+         if (background?.usageSlowMs) setTimeout(window, background.usageSlowMs)
          else window()
++        const late = env.QWEN_FAKE_SEED_LATE
++        if (late === "stop") setTimeout(() => process.kill(process.ppid, "SIGTERM"), 200)
++        else if (late) setTimeout(() => seed(sessionOf(turn)), Number(late))
          break
        }
 +      case "qwen/status/session/stats":
@@ -570,10 +630,21 @@ index 3fc8582d55..6b4f2541f9 100644
          tasks(m.id)
          break
 diff --git a/internal/sandbox/executor/qwen_helper.mjs b/internal/sandbox/executor/qwen_helper.mjs
-index 02d187b5fc..079934c22f 100644
+index 02d187b5fc..661182b879 100644
 --- a/internal/sandbox/executor/qwen_helper.mjs
 +++ b/internal/sandbox/executor/qwen_helper.mjs
-@@ -194,9 +194,10 @@ const gapFresh = "What follows first is the brief written for a run that starts
+@@ -96,6 +96,10 @@ const framing = "\n[User message received during tool execution]: "
+ // a limit only off a run that exited so (qwen.go, limitExit).
+ const limitExit = 429 % 256
+ 
++// limitPollMs is the pause between two looks for the record of a request Qwen Code
++// failed the turn on (limitSaid).
++const limitPollMs = 50
++
+ // stoppedExit is what the helper exits with once a signal stopped the turn,
+ // as a process SIGTERM ended would.
+ const stoppedExit = 143
+@@ -194,9 +198,10 @@ const gapFresh = "What follows first is the brief written for a run that starts
    "what you still have. Where it says that the run does not continue the session, that does not hold: you have the part that was read.\n\n"
  const gapOwn = "## What this run is asked\n\nThis is the brief of this run, and the one to act on.\n\n"
  
@@ -587,7 +658,7 @@ index 02d187b5fc..079934c22f 100644
  // 0.28.4 and 0.30.9, testdata/qwen/<release>/dream/measured.json). Nothing of
  // ACP's lists them, but each request of theirs is a session/update whose
  // lifecycle names the agent `managed-...`, so the run waits until none is out
-@@ -206,6 +207,19 @@ const gapOwn = "## What this run is asked\n\nThis is the brief of this run, and
+@@ -206,6 +211,19 @@ const gapOwn = "## What this run is asked\n\nThis is the brief of this run, and
  const memoryAgentPrefix = "managed-"
  const reviewAgentPrefix = "managed-skill-"
  
@@ -607,7 +678,7 @@ index 02d187b5fc..079934c22f 100644
  // memoryStartMs is how long past the turn a run that has seen no memory request
  // waits for one, holding its answer: the first starts within 0.1 s of the
  // answer (measured, 38 runs on 0.28.4 and 0.30.9), and two seconds is room on a
-@@ -303,6 +317,24 @@ class Host {
+@@ -303,6 +321,24 @@ class Host {
      this.memoryAgents = new Map()
      this.marked = 0
      this.memoryWaiting = false
@@ -632,7 +703,7 @@ index 02d187b5fc..079934c22f 100644
      // notes is the notes structured recall is to rewrite, the project's and the
      // user's, while they still wait (rewriting), and notesAt when the last was
      // done; remembering is set where the turn ended with any, and notesCut where
-@@ -356,6 +388,8 @@ class Host {
+@@ -356,6 +392,8 @@ class Host {
      // and it exits.
      const env = defaultsEnv(this.config)
      this.memoryBound = memoryBoundMs(this.config, env)
@@ -641,7 +712,7 @@ index 02d187b5fc..079934c22f 100644
      this.notes = notesWaiting(this.config, env)
      this.child = spawn("qwen", args, { stdio: ["pipe", "pipe", "inherit"], detached: true, env })
      this.exited = new Promise((resolve) => {
-@@ -410,7 +444,7 @@ class Host {
+@@ -410,7 +448,7 @@ class Host {
        this.inbox.start(this.chatFile(session))
        this.prompting = true
        this.promptID = this.nextID + 1
@@ -650,7 +721,16 @@ index 02d187b5fc..079934c22f 100644
      } catch (err) {
        ended = { error: { message: String(err?.message ?? err) } }
      }
-@@ -841,7 +875,7 @@ class Host {
+@@ -449,7 +487,7 @@ class Host {
+       code = 1
+       if (error.code === 429) {
+         code = limitExit
+-        const said = this.limitRecord(session)
++        const said = await this.limitSaid(session)
+         if (said !== "") this.out({ type: "crewlet_qwen_limit", status_code: 429, error_message: said })
+       }
+       this.out({ type: "crewlet_qwen_end", error })
+@@ -841,7 +879,7 @@ class Host {
      }
      mine.written = mine.taken = true
      this.out({ type: "crewlet_qwen_said", number: mine.number, message: text })
@@ -659,7 +739,7 @@ index 02d187b5fc..079934c22f 100644
      mine.taken = false
      this.hookOver()
      this.unrequested(mine)
-@@ -875,7 +909,7 @@ class Host {
+@@ -875,7 +913,7 @@ class Host {
      const note = off() ? undefined : this.inbox.take()
      if (note !== undefined) {
        mine.written = mine.taken = true
@@ -668,7 +748,7 @@ index 02d187b5fc..079934c22f 100644
        mine.taken = false
        this.hookOver()
        this.unrequested(mine)
-@@ -996,41 +1030,51 @@ class Host {
+@@ -996,41 +1034,51 @@ class Host {
    // there is none, and the run ends as one with no passes does. An agent whose
    // request ended before the wait counts while its quiet time runs: it may be
    // waiting to send it again. Notes still to be rewritten are waited for beside
@@ -732,7 +812,7 @@ index 02d187b5fc..079934c22f 100644
        process.stderr.write("crewlet: the run ended with notes Qwen Code's structured recall had still to rewrite, " +
          `none done for ${Math.round((Date.now() - this.notesAt) / 1000)}s: ` +
          this.notes.flatMap((scope) => scope.files.map((one) => one.file)).join(", ") + "\n")
-@@ -1038,6 +1082,100 @@ class Host {
+@@ -1038,6 +1086,100 @@ class Host {
      this.recordPasses()
    }
  
@@ -833,7 +913,7 @@ index 02d187b5fc..079934c22f 100644
    // notesTurn is where structured recall's count for a turn begins: at the start of
    // a prompt's last request, so taken at each (clientRequest). Qwen Code rewrites
    // from that request's end on, before it answers the prompt and before the wait
-@@ -1093,7 +1231,7 @@ class Host {
+@@ -1093,7 +1235,7 @@ class Host {
    }
  
    // memoryPasses is each pass memory's agents made, once, the rewriting of notes
@@ -842,7 +922,7 @@ index 02d187b5fc..079934c22f 100644
    memoryPasses() {
      return [...new Set([...(this.remembering ? ["memory"] : []), ...[...this.memoryAgents.values()].map((one) => one.pass)])]
    }
-@@ -1111,11 +1249,11 @@ class Host {
+@@ -1111,11 +1253,11 @@ class Host {
    // recordPasses writes how each marked pass ended (passes.go, passesEnded):
    // done where each of its agents is (memoryLeft), else crashed where Qwen Code
    // went, else cut, by the bound or a signal, whose reason the engine that sent
@@ -856,7 +936,37 @@ index 02d187b5fc..079934c22f 100644
      writeMarker(this.config.passesEnded, { v: 1, passes: this.memoryPasses().map((pass) => ({ pass,
        outcome: over(pass) ? "done" : this.outputClosed ? "crashed" : "cut" })) })
    }
-@@ -1346,7 +1484,12 @@ class Host {
+@@ -1255,6 +1397,21 @@ class Host {
+     return gapTold + (fresh.trim() === "" ? "" : gapFresh + fresh.trimEnd() + "\n\n" + gapOwn) + brief
+   }
+ 
++  // limitSaid is limitRecord once the record is there: QWEN CODE WRITES IT BESIDE ITS
++  // ANSWER, some 2 to 10 ms after it now and then (measured on 0.31.1), and a run that
++  // did not wait read a spent account as a failure of its own. One that has not come
++  // within config.limitRecordMs is taken as none, and a run told to stop, or a Qwen
++  // Code that is gone, waits for nothing more.
++  async limitSaid(session) {
++    const until = Date.now() + this.config.limitRecordMs
++    for (;;) {
++      const last = this.failedRequest === "" || this.stopping || this.outputClosed || Date.now() >= until
++      const said = this.limitRecord(session)
++      if (said !== "" || last) return said
++      await sleep(limitPollMs)
++    }
++  }
++
+   // limitRecord is the provider's own words for the 429 Qwen Code failed the
+   // turn on: the error record of the request that failed last, in the telemetry
+   // file beside its chat file (0.31.0) or in the chat file (0.28.4), "" where
+@@ -1272,6 +1429,7 @@ class Host {
+         continue
+       }
+       for (const line of text.split("\n")) {
++        if (!line.includes(this.failedRequest)) continue
+         let record
+         try {
+           record = JSON.parse(line)
+@@ -1346,7 +1504,12 @@ class Host {
        this.hooked(update)
        this.told(update)
        this.memory(life)
@@ -870,7 +980,7 @@ index 02d187b5fc..079934c22f 100644
        const fired = this.schedule.update(update)
        process.stdout.write(line + "\n")
        this.updated(update, fired)
-@@ -2311,28 +2454,82 @@ function defaultsEnv(config) {
+@@ -2311,28 +2474,82 @@ function defaultsEnv(config) {
    return { ...process.env, QWEN_CODE_SYSTEM_DEFAULTS_PATH: config.defaults }
  }
  
@@ -968,7 +1078,7 @@ index 02d187b5fc..079934c22f 100644
  }
  
  // notesWaiting is the notes config.rewriting names, each at its file in this box
-@@ -2342,20 +2539,13 @@ function memoryBoundMs(config, env) {
+@@ -2342,20 +2559,13 @@ function memoryBoundMs(config, env) {
  // project's by names of their own (harnessmemory.go, memoryKeyToken): the box names
  // the first in its environment, and the second is the one directory there.
  function notesWaiting(config, env) {
@@ -993,10 +1103,83 @@ index 02d187b5fc..079934c22f 100644
    return [config.rewriting?.project, config.rewriting?.user].map((notes) => ({
      files: (notes ?? []).flatMap(files).filter((file) => noteText(file) !== null).map((file) => {
 diff --git a/internal/sandbox/executor/qwen_helper_test.go b/internal/sandbox/executor/qwen_helper_test.go
-index 607a91bf4f..b8f3e5458e 100644
+index 607a91bf4f..f0b1148a65 100644
 --- a/internal/sandbox/executor/qwen_helper_test.go
 +++ b/internal/sandbox/executor/qwen_helper_test.go
-@@ -1311,6 +1311,13 @@ type qwenMemoryStep struct {
+@@ -227,7 +227,7 @@ func startQwenHelperAmong(t *testing.T, mode string, held []byte, files map[stri
+ 	full := map[string]any{"authType": "openai", "qwenHome": run.home, "servers": []string{"probe"},
+ 		"bridge": "probe", "mcpWaitMs": 60000, "notes": notes, "namespace": "crewlet", "memoryChainMs": 60000,
+ 		"memoryAnswerMs": 0, "noteRewriteMs": 500, "passIdleMs": 500, "passRetryMs": 500, "passBoundMs": 60000, "passExitMs": 1000,
+-		"finishing": run.finishing(), "passesEnded": run.passesEnded()}
++		"limitRecordMs": 60000, "finishing": run.finishing(), "passesEnded": run.passesEnded()}
+ 	for k, v := range config {
+ 		full[k] = v
+ 	}
+@@ -716,18 +716,16 @@ func TestAQwenRunStopsWithCancelNeverASignal(t *testing.T) {
+ 	}
+ }
+ 
+-// AFTER QWEN CODE'S OWN 429 FAILURE THE HELPER QUOTES ONLY THE FAILING
+-// REQUEST'S RECORD, AND NEVER OTHERWISE. Replayed from 0.28.4's turns that
+-// failed on a spent quota and on a rate limit, each after seven attempts,
+-// with their own chat files: the helper exits 173 and quotes the provider's
+-// words of the request that failed last, the first record naming it, so a
+-// record a process of the box appended later under the same request is never
+-// read; a turn that finished never reads the chat file, whatever it holds. The
+-// records may be in the file beside it, as 0.31.0 keeps them.
++// AFTER QWEN CODE'S OWN 429 FAILURE THE HELPER QUOTES ONLY THE FAILING REQUEST'S
++// RECORD, AND NEVER OTHERWISE. Replayed from 0.28.4's turns that failed on a spent
++// quota and on a rate limit with their chat files: the first record naming the
++// request is quoted, never one appended later under it, from the chat file or, as
++// 0.31.0 keeps it, the file beside it. One written after the answer is waited for,
++// to the bound or a stop.
+ //
+-// Mutations, each red: quote the last api_error record of the file; quote
+-// the last record naming the failed request; read the record on a turn that
+-// did not fail; exit 1 on the 429; read either file alone.
++// Mutations, each red: quote the last api_error record, or the last naming the
++// request; read it on a turn that did not fail; exit 1 on the 429; read either file
++// alone; look once; wait without a bound, or past a stop.
+ func TestAfterQwensOwn429TheHelperQuotesOnlyTheFailingRequestsRecord(t *testing.T) {
+ 	t.Parallel()
+ 	captures := filepath.Join("testdata", "qwen", "0.28.4")
+@@ -764,7 +762,9 @@ func TestAfterQwensOwn429TheHelperQuotesOnlyTheFailingRequestsRecord(t *testing.
+ 	}
+ 	for name, tc := range map[string]struct {
+ 		turn, seed string
+-		beside     bool // the records are in the file beside the chat file
++		beside     bool   // the records are in the file beside the chat file
++		late       string // when the records are written past the answer (QWEN_FAKE_SEED_LATE)
++		config     map[string]any
+ 		code       int
+ 		said       string // the limit line's words, "" for none
+ 	}{
+@@ -772,6 +772,15 @@ func TestAfterQwensOwn429TheHelperQuotesOnlyTheFailingRequestsRecord(t *testing.
+ 			said: "429 You exceeded your current quota"},
+ 		"a spent quota recorded beside the chat file": {turn: "acp-quota.jsonl", seed: filepath.Join(captures, "chat-quota.jsonl"),
+ 			beside: true, code: 173, said: "429 You exceeded your current quota"},
++		"a spent quota recorded after the answer": {turn: "acp-quota.jsonl", seed: filepath.Join(captures, "chat-quota.jsonl"),
++			late: "200", code: 173, said: "429 You exceeded your current quota"},
++		"a spent quota recorded beside the chat file after the answer": {turn: "acp-quota.jsonl",
++			seed: filepath.Join(captures, "chat-quota.jsonl"), beside: true, late: "200", code: 173,
++			said: "429 You exceeded your current quota"},
++		"a spent quota whose record never comes": {turn: "acp-quota.jsonl", seed: filepath.Join(captures, "chat-rate.jsonl"),
++			config: map[string]any{"limitRecordMs": 300}, code: 173},
++		"a stop while its record is waited for": {turn: "acp-quota.jsonl", seed: filepath.Join(captures, "chat-quota.jsonl"),
++			late: "stop", config: map[string]any{"limitRecordMs": 3_600_000}, code: 143},
+ 		"a rate limit with a quota record appended": {turn: "acp-rate.jsonl", seed: forged, code: 173,
+ 			said: "429 Rate limit reached"},
+ 		"a finished turn with quota records": {turn: "acp-note.jsonl",
+@@ -787,7 +796,7 @@ func TestAfterQwensOwn429TheHelperQuotesOnlyTheFailingRequestsRecord(t *testing.
+ 			if tc.beside {
+ 				into = "QWEN_FAKE_TELEMETRY_SEED="
+ 			}
+-			run := startQwenHelper(t, newQwenBridge(t).steer(), tc.turn, nil, into+seed)
++			run := startQwenHelper(t, newQwenBridge(t).steer(), tc.turn, tc.config, into+seed, "QWEN_FAKE_SEED_LATE="+tc.late)
+ 			lines, code := run.finish(t)
+ 			if code != tc.code {
+ 				t.Errorf("the helper exited %d, want %d", code, tc.code)
+@@ -1311,6 +1320,13 @@ type qwenMemoryStep struct {
  	File    string `json:"file,omitempty"`
  	Content string `json:"content,omitempty"`
  
@@ -1010,7 +1193,7 @@ index 607a91bf4f..b8f3e5458e 100644
  	// When is "agent" for a step between two of the main agent's requests, "late" for
  	// one past the start of its last and before the helper can read of it, "turn" for
  	// one between that request and the prompt's answer, "usage" for one past the
-@@ -1546,26 +1553,219 @@ func TestAQwenRunWaitsForTheNotesItsRecallRewrites(t *testing.T) {
+@@ -1546,26 +1562,223 @@ func TestAQwenRunWaitsForTheNotesItsRecallRewrites(t *testing.T) {
  			if said := strings.Contains(run.stderr.String(), "had still to rewrite"); said != (tc.ended == "cut") {
  				t.Errorf("that notes were left is said %v, want %v", said, tc.ended == "cut")
  			}
@@ -1018,12 +1201,12 @@ index 607a91bf4f..b8f3e5458e 100644
 -				return string(mustJSON(t, line)) == executor.UnansweredMark
 -			}); marked != (tc.ended == "cut") {
 +			if marked := run.unanswered(t); marked != (tc.ended == "cut") {
-+				t.Errorf("the run is marked short of a request %v, want %v", marked, tc.ended == "cut")
-+			}
-+		})
-+	}
-+}
-+
+ 				t.Errorf("the run is marked short of a request %v, want %v", marked, tc.ended == "cut")
+ 			}
+ 		})
+ 	}
+ }
+ 
 +// A QWEN RUN WAITS FOR ITS MEMORY'S EXTRACTION, which 0.32.0 announces nothing of: until
 +// its record says that this session's, begun no earlier than the turn's last request,
 +// ended well, or it goes over to an agent, waited for as any is. A FAILURE IS TAKEN FOR
@@ -1082,6 +1265,10 @@ index 607a91bf4f..b8f3e5458e 100644
 +		"refused":                                {steps: []qwenMemoryStep{{Ms: 300, Failed: 1}, never}, sent: 1, ended: "done"},
 +		"asked again for an exact quote":         {steps: []qwenMemoryStep{{Ms: 300, Ended: 1}, slow}, sent: 2, ended: "done"},
 +		"asked twice for nothing usable":         {steps: []qwenMemoryStep{{Ms: 300, Ended: 1}, {Ms: 300, Ended: 1}, never}, sent: 2, ended: "done"},
++		"asked twice, its record a moment later": {steps: []qwenMemoryStep{{Ms: 3000, Ended: 2}, {Ms: 300, Record: "this"}, never},
++			config: map[string]any{"passIdleMs": 3000}, sent: 2, ended: "done"},
++		"gone over to an agent that leaves no record": {steps: []qwenMemoryStep{{Ms: 300, ID: "e1", Agent: agent, Phase: "started"},
++			{Ms: 300, ID: "e1", Agent: agent, Phase: "ended"}, never}, sent: 2, ended: "done"},
 +		"gone over to an agent, past the request's limit": {steps: []qwenMemoryStep{{Ms: 300, ID: "e1", Agent: agent, Phase: "started"},
 +			{Ms: 5000, ID: "e1", Agent: agent, Phase: "ended"}, never}, config: map[string]any{"memoryExtractMs": 3000}, sent: 2, ended: "done"},
 +		"refused with another's request begun": {steps: []qwenMemoryStep{about("started", 100), about("ended", 100), {Ms: 100, Failed: 1},
@@ -1146,12 +1333,12 @@ index 607a91bf4f..b8f3e5458e 100644
 +				t.Errorf("the passes ended %v, want %v", ended["passes"], want)
 +			}
 +			if marked := run.unanswered(t); marked != (tc.ended == "cut") {
- 				t.Errorf("the run is marked short of a request %v, want %v", marked, tc.ended == "cut")
- 			}
- 		})
- 	}
- }
- 
++				t.Errorf("the run is marked short of a request %v, want %v", marked, tc.ended == "cut")
++			}
++		})
++	}
++}
++
 +// THE EXTRACTION A QWEN RUN WAITS FOR IS OF THE NEWEST TURN QWEN CODE EXTRACTS FROM: a
 +// turn after the brief's that ended end_turn, or the brief's where that one wrote to its
 +// memory itself or ended at the run's cap, whose own is none.
@@ -1239,7 +1426,7 @@ index 607a91bf4f..b8f3e5458e 100644
  	scanner := bufio.NewScanner(run.stdout)
  	scanner.Buffer(nil, 1<<20)
  	for scanner.Scan() {
-@@ -1609,8 +1809,15 @@ func qwenMemoryRun(t *testing.T, steps []qwenMemoryStep, files map[string]string
+@@ -1609,8 +1822,15 @@ func qwenMemoryRun(t *testing.T, steps []qwenMemoryStep, files map[string]string
  	if end := typed(lines, "crewlet_qwen_end"); code != 0 || len(end) != 1 || end[0]["stop_reason"] != "end_turn" {
  		t.Fatalf("the helper exited %d, its turn ending %v; want 0 at end_turn", code, end)
  	}
@@ -1256,7 +1443,7 @@ index 607a91bf4f..b8f3e5458e 100644
  		switch {
  		case e["memory"] != nil && closed:
  			t.Errorf("the stand-in sent %v after its stdin closed", e)
-@@ -1623,7 +1830,7 @@ func qwenMemoryRun(t *testing.T, steps []qwenMemoryStep, files map[string]string
+@@ -1623,7 +1843,7 @@ func qwenMemoryRun(t *testing.T, steps []qwenMemoryStep, files map[string]string
  	if !closed {
  		t.Errorf("Qwen Code's stdin never closed")
  	}
@@ -1266,16 +1453,19 @@ index 607a91bf4f..b8f3e5458e 100644
  
  // A QWEN RUN HANDS QWEN CODE CREWLET'S DEFAULTS UNDER THE BOX'S OWN. 0.28.4
 diff --git a/internal/sandbox/executor/qwen_test.go b/internal/sandbox/executor/qwen_test.go
-index e4ef7021d9..50582b8d63 100644
+index e4ef7021d9..b9543149c0 100644
 --- a/internal/sandbox/executor/qwen_test.go
 +++ b/internal/sandbox/executor/qwen_test.go
-@@ -97,7 +97,8 @@ func TestAQwenRunsSettingsAreTheMeasuredShapesAndFollowItsWiring(t *testing.T) {
+@@ -97,8 +97,10 @@ func TestAQwenRunsSettingsAreTheMeasuredShapesAndFollowItsWiring(t *testing.T) {
  		"bridge": "crewlet", "mcpWaitMs": float64(60000), "notes": qwenWired().Steer.URL,
  		"skills": qwenWired().SkillLoads.URL, "namespace": "crewlet", "kept": p.QwenRunStart(),
  		"defaults": p.QwenSystemDefaults(), "memoryChainMs": float64(420000), "memoryAnswerMs": float64(30000),
 -		"noteRewriteMs": float64(60000), "passIdleMs": float64(5000), "passRetryMs": float64(90000), "passBoundMs": float64(3600000), "passExitMs": float64(30000),
+-		"finishing": p.Finishing(), "passesEnded": p.PassesEnded()}
 +		"memoryExtractMs": float64(120000),
 +		"noteRewriteMs":   float64(60000), "passIdleMs": float64(5000), "passRetryMs": float64(90000), "passBoundMs": float64(3600000), "passExitMs": float64(30000),
- 		"finishing": p.Finishing(), "passesEnded": p.PassesEnded()}
++		"limitRecordMs": float64(1000),
++		"finishing":     p.Finishing(), "passesEnded": p.PassesEnded()}
  	for key, value := range want {
  		got, _ := json.Marshal(helper[key])
+ 		if exp, _ := json.Marshal(value); string(got) != string(exp) {
