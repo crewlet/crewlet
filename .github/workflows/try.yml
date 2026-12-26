@@ -14,17 +14,12 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'brkset a-later-eviction-refuses-a-gate nobody-looked-for-before-the-record no-way-on-past-a-restored-log r-abandon-whoever-opened f-died-is-replaced w-peers-unfinished-is-done z-out-gate-applies-nowhere zq-lost-with-it-unsaid'
-          - 'brkset a-copy-refused-for-this-node nobody-looked-for-behind-the-record another-log-a-restore-took-splits r-engine-row-whoever-opened f-replaced-is-died w-own-unfinished-is-done z-out-not-asked zo-unread-unsaid-standing'
-          - 'brkset a-gate-nobody-can-place-is-pending openers-up-to-a-gap told-to-evict-where-it-cant r-engine-floor-whoever-opened f-knows-not-asked w-counts-past-the-record z-given-for-good zv-behind-by-number'
-          - 'brkset fold-an-evicted-writers-gate deciders-up-to-a-gap an-unplaced-eviction-of-it-not-said r-engine-asks-nothing f-says-this-one-alone w-dropped-forgotten-at-the-next b-stray-gate-is-its-own zv-untold-is-behind'
-          - 'brkset a-lost-eviction-drops-what-its-node-wrote sent-to-an-eviction-the-log-takes-from-nobody a-lost-eviction-of-it-not-said r-own-left-out f-evictions-as-the-copy w-unfinished-gave-up b-opener-gone-unsaid zv-held-is-asked'
-          - 'brkset an-eviction-counts-on-a-trimmed-log a-row-judged-by-its-number-alone rows-asked-of-a-node-with-none r-evicted-counted-with-the-others f-old-gates-unread w-trim-below-unasked b-opener-gone-whatever zv-untold-says-another'
-          - 'brkset only-generation-0-cant-be-placed a-row-on-the-new-log-by-its-number alone-past-a-restored-log-it-stays-out r-past-its-own-opener f-lacked-unsaid w-later-counted-twice b-opener-gone-not-in-plan zv-number-is-the-record'
-          - 'brkset rows-the-trim-went-past-place-a-gate left-said-of-an-unread-log a-readmission-on-the-new-log-not-asked r-asks-in-the-restored-case-too f-off-stays-at-its-checkpoint w-before-counted b-opener-gone-one-side zv-ledger-by-number'
-          - 'brkset no-rows-place-a-gate rows-judged-by-the-deleted-stream a-readmitted-one-writes-nothing r-from-the-deleted-logs-number f-peers-cant-be-passed w-meanwhile-unasked b-opener-gone-of-evicted zv-ledger-any-generation'
-          - 'brkset a-record-that-says-who-stood-places-nobody a-peer-with-no-row-not-named what-a-reanchor-took-asked-of-the-clock r-a-stopped-count-is-whole f-through-unsaid w-furthest-unasked zt-not-gone-on-over zv-later-is-no-sign'
-          - 'brkset a-restored-logs-record-not-asked its-record-doesnt-say-it-is-back taken-over-by-its-sequence-alone r-steps-over-a-lost-record f-holders-unnamed w-other-logs-number zt-stood-unasked zv-earlier-is-no-sign'
+          - 'step 177336d269988aa565ea9d48b9e694af1d983608 7219ec47f38897ffd168d8ede6ecd5f91537adc6'
+          - 'step 0e57a9c1eefa04a8de78189525f99bf85a9f1b87 f328ece3af7bf158965fa5c41a39235cc757ae63'
+          - 'step 5e5d9ed45eb54e26159bb7241b745b30331cda4d e40535d86fb982088689c7ef4a306952f4db5040'
+          - 'suite ./internal/engine'
+          - 'suite ./internal/queue/jetstream'
+          - 'brkset n-two-open-one zo-unnamed-goes zo-void-meanwhile-uncounted zo-stops-at-any zo-writer-unsaid zo-end-uncompared'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -33,7 +28,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 4b3d1007dda3c9c619606243eb99296223dc3967
+          ref: 3454c1491bc4c5b9957887850e3154364b8d3122
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
