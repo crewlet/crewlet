@@ -366,6 +366,42 @@ func TestWhatIsTakenAwayElsewhereIsGoneHere(t *testing.T) {
 	}
 }
 
+// SOMEBODY SUSPENDED AND LET BACK IN THROUGH THIS SERVER IS SERVED ON ITS OWN ROWS
+// AGAIN, and what is open here is told, while the session they had stays over.
+// Mutation: leave out what a reactivation takes back.
+func TestAReactivationMadeElsewhereHoldsHere(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		served := &directoryCopy{}
+		served.changeBy(made{endOutcome(statelog.OutcomeApplied)})
+		served.listBy(listed{through: peopleThrough(50)})
+		e := statelessWithDirectory(t, served)
+		var moved []iamdomain.Moved
+		e.SetOnIdentityMoved(func(m iamdomain.Moved) { moved = append(moved, m) })
+		w := PeopleWriter{engine: e, caller: iam.Principal{Kind: iam.KindPerson, Via: iam.SessionName(callerLineage)},
+			settings: func(context.Context) auth.LineageSettings { return auth.LineageSettings{Admin: iam.AdminServe} },
+			rows:     listed{through: peopleThrough(40)},
+			out:      func(context.Context) bool { return true }}
+		for i, stage := range []iam.Stage{iam.StageSuspended, iam.StageActive} {
+			if got, err := w.SetStage(t.Context(), callerPerson, stage, "op-1", "a case"); err != nil || !durable(got) {
+				t.Fatalf("moving them to %s = %+v, %v, want it to land", stage, got, err)
+			}
+			over := e.endedThrough.before(&ownRows{}, true)
+			if served := over.binding(iamdomain.Sighting{ID: callerPerson}).ID != ""; served != stage.MayAct() {
+				t.Errorf("%s, their login is served = %v here", stage, served)
+			}
+			if len(moved) != i+1 {
+				t.Errorf("%s: what is open here was told %d times, want %d", stage, len(moved), i+1)
+			}
+			facts := liveCaller(50)
+			over.session(callerLineage, callerPerson, &facts)
+			if session.Standing(openBearer, facts, nil).Row == session.RowValid {
+				t.Errorf("%s, the session they had before is served", stage)
+			}
+		}
+	})
+}
+
 // made is a data node that makes every change with one answer.
 type made struct{ ended iamdomain.Ended }
 

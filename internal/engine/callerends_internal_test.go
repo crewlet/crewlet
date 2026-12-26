@@ -311,3 +311,61 @@ func TestEverybodysEndIsHeldToTheFurthestRecord(t *testing.T) {
 		t.Errorf("held to generation %d until %v, want 2 until %v", got.epoch, got.at, later)
 	}
 }
+
+// WHOEVER IS LET BACK IN IS SERVED HERE, from their reactivation's record on: made
+// through this server, whichever answer came first, or on any other, once the rows
+// of a copy that is out and goes on applying hold it on the same log. A later
+// suspension puts them out again, and what they held before it stays ended.
+//
+// Mutations: keep gone once it was set; let the answer told last stand; read a
+// position without its log; forget the end once those rows hold it.
+func TestWhoIsLetBackInIsServedHere(t *testing.T) {
+	t.Parallel()
+	on := func(seq uint64) iamdomain.Through { return rowsAt(seq, tokenDirectory{}).through }
+	another := on(61)
+	another.KeyedTo = another.KeyedTo.Add(time.Hour)
+	gone := func(seq uint64) func(*endedThrough) {
+		return func(e *endedThrough) { e.gone(callerPerson, 3, on(seq)) }
+	}
+	back := func(seq uint64) func(*endedThrough) { return func(e *endedThrough) { e.back(callerPerson, on(seq)) } }
+	for name, tc := range map[string]struct {
+		told []func(*endedThrough)
+		// own is each reading of this node's own rows in turn, and served whether
+		// they bind the person on it.
+		own    []iamdomain.Through
+		served []bool
+		// epoch is the revocation epoch still held against what they had.
+		epoch uint64
+	}{
+		"suspended": {told: []func(*endedThrough){gone(60)}, own: []iamdomain.Through{on(40)}, served: []bool{false}, epoch: 3},
+		"let back in": {told: []func(*endedThrough){gone(60), back(61)}, own: []iamdomain.Through{on(40)},
+			served: []bool{true}, epoch: 3},
+		"let back in, told first": {told: []func(*endedThrough){back(61), gone(60)}, own: []iamdomain.Through{on(40)},
+			served: []bool{true}, epoch: 3},
+		"suspended again": {told: []func(*endedThrough){gone(60), back(61), gone(62)}, own: []iamdomain.Through{on(40)},
+			served: []bool{false}, epoch: 3},
+		"an older return told again": {told: []func(*endedThrough){gone(60), back(59)}, own: []iamdomain.Through{on(40)},
+			served: []bool{false}, epoch: 3},
+		"rows that go on applying": {told: []func(*endedThrough){gone(60)},
+			own: []iamdomain.Through{on(59), on(60), on(59)}, served: []bool{false, true, false}, epoch: 3},
+		"rows of another log": {told: []func(*endedThrough){gone(60)}, own: []iamdomain.Through{another},
+			served: []bool{false}, epoch: 3},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var ended endedThrough
+			for _, tell := range tc.told {
+				tell(&ended)
+			}
+			for i, at := range tc.own {
+				over := ended.before(&ownRows{tokenDirectory: tokenDirectory{through: at}}, true)
+				if served := over.binding(iamdomain.Sighting{ID: callerPerson}).ID != ""; served != tc.served[i] {
+					t.Errorf("on own rows through %v they are served = %v, want %v", at, served, tc.served[i])
+				}
+			}
+			if _, epoch := ended.held.of("", callerPerson); epoch != tc.epoch {
+				t.Errorf("what they held is over up to epoch %d, want %d", epoch, tc.epoch)
+			}
+		})
+	}
+}

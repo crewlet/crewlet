@@ -186,7 +186,8 @@ func endThrough(ctx context.Context, opID string,
 // endedThrough is what was ended here while this node's own copy was out of
 // service, each until the rows that answer hold it ([endedThrough.before]). A
 // copy out of service may never take the record, and one back IN service may
-// still be behind it, as a copy within the grace is.
+// still be behind it, as a copy within the grace is. Who was let back in through
+// another node is held beside it, for an older end told of later.
 type endedThrough struct {
 	mu   sync.Mutex
 	held endedView
@@ -214,9 +215,14 @@ type endedEpoch struct {
 	epoch uint64
 	at    statelog.Position
 
+	// log is when the log at is on was created, zero where nobody said.
+	log time.Time
+
 	// gone is a person removed or suspended, who may not act and whose row binds
-	// nobody to a seat.
-	gone bool
+	// nobody to a seat; stood is where that, or that they may act again, was
+	// recorded, zero where neither was.
+	gone  bool
+	stood statelog.Position
 }
 
 func (t *endedThrough) close(lineage string, at statelog.Position) {
@@ -235,19 +241,29 @@ func (t *endedThrough) revoke(person string, epoch uint64, at statelog.Position)
 }
 
 // gone is [endedThrough.revoke] for a person who may not act from at on.
-func (t *endedThrough) gone(person string, epoch uint64, at statelog.Position) {
-	t.move(person, endedEpoch{epoch: epoch, at: at, gone: true})
+func (t *endedThrough) gone(person string, epoch uint64, at iamdomain.Through) {
+	t.move(person, endedEpoch{epoch: epoch, at: at.At, log: at.KeyedTo, gone: true, stood: at.At})
 }
 
-// move adds one end to those held of person, each the furthest of its kind: a
-// later sign-out lets nobody back in, and a removal states no epoch.
+// back is a person who may act again from at on. What they held before stays
+// ended.
+func (t *endedThrough) back(person string, at iamdomain.Through) {
+	t.move(person, endedEpoch{at: at.At, log: at.KeyedTo, stood: at.At})
+}
+
+// move adds one record to what is held of person, each the furthest of its kind:
+// a later sign-out lets nobody back in, a removal states no epoch, and of being
+// gone and being back the later RECORD stands, whichever answer came last.
 func (t *endedThrough) move(person string, to endedEpoch) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	held := t.held.people[person]
-	to.epoch, to.gone = max(to.epoch, held.epoch), to.gone || held.gone
+	to.epoch = max(to.epoch, held.epoch)
+	if held.stood.Packed() > to.stood.Packed() {
+		to.gone, to.stood = held.gone, held.stood
+	}
 	if held.at.Packed() > to.at.Packed() {
-		to.at = held.at
+		to.at, to.log = held.at, held.log
 	}
 	next := maps.Clone(t.held.people)
 	if next == nil {
@@ -283,23 +299,34 @@ func (t *endedThrough) everybody(generation uint64, at statelog.Position) {
 
 // before is what own's next read is corrected by, taken BEFORE that read, so
 // what is dropped here is in the rows read. Dropped is every end the rows of a
-// copy IN SERVICE are current through: out of service, the position a copy
-// names may be another log's, and proves nothing.
+// copy IN SERVICE are current through.
 //
-// THE POSITIONS ALONE ORDER THE TWO, with neither one's log beside them
+// THERE THE POSITIONS ALONE ORDER THE TWO, with neither one's log beside them
 // ([iamdomain.Through.Covers]): rows of a log built again serve nothing before
-// a reanchor, whose later generation orders after every end made before it.
+// a reanchor, whose later generation orders after every end made before it. OUT
+// OF SERVICE a position may be another log's, so only what became of a person is
+// left out, where a copy that goes on applying holds it on the same log: those
+// rows also know whom another server let back in. It stays held, since such a
+// copy may go back.
 func (t *endedThrough) before(own ownCallerRows, out bool) endedView {
 	if t == nil {
 		return endedView{}
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if out || len(t.held.sessions) == 0 && len(t.held.people) == 0 &&
+	if len(t.held.sessions) == 0 && len(t.held.people) == 0 &&
 		len(t.held.credentials) == 0 && t.held.everybody == (endedEpoch{}) {
 		return t.held
 	}
 	reached := own.Through()
+	if out {
+		view := t.held
+		view.people = maps.Clone(view.people)
+		maps.DeleteFunc(view.people, func(_ string, e endedEpoch) bool {
+			return reached.Covers(iamdomain.Through{At: e.at, KeyedTo: e.log})
+		})
+		return view
+	}
 	holds := func(at statelog.Position) bool {
 		return reached.Known() && !at.IsZero() && reached.At.Packed() >= at.Packed()
 	}

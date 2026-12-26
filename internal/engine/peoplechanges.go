@@ -468,7 +468,7 @@ func (w PeopleWriter) SetStage(ctx context.Context, person string, stage iam.Sta
 			return x.Suspend(ctx, estate.PeopleChange{Target: person, Reason: reason, OpID: opID})
 		}, unknownEnd)
 	if err == nil && durable(ended.Result) {
-		w.engine.goneThrough(person, ended.Epoch, ended.Result.Position)
+		w.engine.goneThrough(person, ended.Epoch, w.on(ended.Result.Position))
 	}
 	return ended.Result, err
 }
@@ -479,6 +479,7 @@ func (w PeopleWriter) reactivate(ctx context.Context, person, opID, reason strin
 			return x.Reactivate(ctx, estate.PeopleChange{Target: person, Reason: reason, OpID: opID})
 		}, unknownEnd)
 	if err == nil && durable(ended.Result) {
+		w.engine.endedThrough.back(person, w.on(ended.Result.Position))
 		w.given(ended.Result, iamdomain.Moved{Seats: true, People: []string{person}, Recheck: true})
 	}
 	return ended.Result, err
@@ -579,7 +580,7 @@ func (w PeopleWriter) Remove(ctx context.Context, person, opID, reason string) (
 			return x.Remove(ctx, estate.PeopleChange{Target: person, Reason: reason, OpID: opID})
 		}, unknownEnd)
 	if err == nil && durable(ended.Result) {
-		w.engine.goneThrough(person, ended.Epoch, ended.Result.Position)
+		w.engine.goneThrough(person, ended.Epoch, w.on(ended.Result.Position))
 	}
 	return ended.Result, err
 }
@@ -637,7 +638,7 @@ func (w PeopleWriter) CancelInvitation(ctx context.Context, id, opID, reason str
 // goneThrough holds here that person may not act since at, and ends what they
 // hold here. EVERYTHING ELSE OPEN IS CHECKED AGAIN, since a Tier A token acts
 // through the person's row under a login nobody here was told.
-func (e *Engine) goneThrough(person string, epoch uint64, at statelog.Position) {
+func (e *Engine) goneThrough(person string, epoch uint64, at iamdomain.Through) {
 	e.endedThrough.gone(person, epoch, at)
 	e.identityMoved(iamdomain.Moved{Seats: true, People: []string{person}, Recheck: true})
 }
