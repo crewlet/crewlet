@@ -570,7 +570,7 @@ index 3fc8582d55..6b4f2541f9 100644
          tasks(m.id)
          break
 diff --git a/internal/sandbox/executor/qwen_helper.mjs b/internal/sandbox/executor/qwen_helper.mjs
-index 02d187b5fc..db527ee0c5 100644
+index 02d187b5fc..079934c22f 100644
 --- a/internal/sandbox/executor/qwen_helper.mjs
 +++ b/internal/sandbox/executor/qwen_helper.mjs
 @@ -194,9 +194,10 @@ const gapFresh = "What follows first is the brief written for a run that starts
@@ -580,7 +580,7 @@ index 02d187b5fc..db527ee0c5 100644
 -// MEMORY'S OWN AGENTS OUTLIVE THE TURN: its extraction, its dream and its skill
 -// review each start as the brief's turn ends, and a closed stdin ends Qwen Code
 -// within 0.2 s, cutting them off before they write anything (measured on
-+// MEMORY'S OWN AGENTS OUTLIVE THE TURN: its extraction (an agent up to 0.31.0, and
++// MEMORY'S OWN AGENTS OUTLIVE THE TURN: its extraction (an agent up to 0.31.1, and
 +// extractorPrefix says when since), its dream and its skill review each start as the
 +// brief's turn ends, and a closed stdin ends Qwen Code within 0.2 s, cutting them
 +// off before they write anything (measured on
@@ -993,7 +993,7 @@ index 02d187b5fc..db527ee0c5 100644
    return [config.rewriting?.project, config.rewriting?.user].map((notes) => ({
      files: (notes ?? []).flatMap(files).filter((file) => noteText(file) !== null).map((file) => {
 diff --git a/internal/sandbox/executor/qwen_helper_test.go b/internal/sandbox/executor/qwen_helper_test.go
-index 607a91bf4f..12202bfbe5 100644
+index 607a91bf4f..b8f3e5458e 100644
 --- a/internal/sandbox/executor/qwen_helper_test.go
 +++ b/internal/sandbox/executor/qwen_helper_test.go
 @@ -1311,6 +1311,13 @@ type qwenMemoryStep struct {
@@ -1010,7 +1010,7 @@ index 607a91bf4f..12202bfbe5 100644
  	// When is "agent" for a step between two of the main agent's requests, "late" for
  	// one past the start of its last and before the helper can read of it, "turn" for
  	// one between that request and the prompt's answer, "usage" for one past the
-@@ -1546,26 +1553,218 @@ func TestAQwenRunWaitsForTheNotesItsRecallRewrites(t *testing.T) {
+@@ -1546,26 +1553,219 @@ func TestAQwenRunWaitsForTheNotesItsRecallRewrites(t *testing.T) {
  			if said := strings.Contains(run.stderr.String(), "had still to rewrite"); said != (tc.ended == "cut") {
  				t.Errorf("that notes were left is said %v, want %v", said, tc.ended == "cut")
  			}
@@ -1176,7 +1176,8 @@ index 607a91bf4f..12202bfbe5 100644
 +		t.Run(name, func(t *testing.T) {
 +			t.Parallel()
 +			helper, _ := executor.HoldHelper(t, `{"do":"say","say":"HOLD-NOTE-1","said":1}`, `@1 {"do":"end","why":"the engine ended it"}`)
-+			tc.background["asks"] = []any{map[string]any{"tasks": []any{}}}
++			maps.Copy(tc.background, map[string]any{"launched": []string{"c1"}, "noDrain": true, "cancelQuiet": "together",
++				"asks": []any{map[string]any{"tasks": []any{qwenTask("agent", "c1", "running")}}}})
 +			steps := []qwenMemoryStep{{Ms: 6000, Record: "brief"}, {Ms: 3000, Record: "this"}, {Ms: 20_000, Record: "this"}}
 +			run := startQwenHelperAmong(t, "new", nil, map[string]string{"memory/projects/-a-box/memory/MEMORY.md": ""}, "", "acp-note.jsonl",
 +				map[string]any{"memoryExtractMs": 60_000, "turnCap": 50, "hold": map[string]any{"helper": helper, "unheardMs": 60_000,
@@ -1238,7 +1239,7 @@ index 607a91bf4f..12202bfbe5 100644
  	scanner := bufio.NewScanner(run.stdout)
  	scanner.Buffer(nil, 1<<20)
  	for scanner.Scan() {
-@@ -1609,8 +1808,15 @@ func qwenMemoryRun(t *testing.T, steps []qwenMemoryStep, files map[string]string
+@@ -1609,8 +1809,15 @@ func qwenMemoryRun(t *testing.T, steps []qwenMemoryStep, files map[string]string
  	if end := typed(lines, "crewlet_qwen_end"); code != 0 || len(end) != 1 || end[0]["stop_reason"] != "end_turn" {
  		t.Fatalf("the helper exited %d, its turn ending %v; want 0 at end_turn", code, end)
  	}
@@ -1255,7 +1256,7 @@ index 607a91bf4f..12202bfbe5 100644
  		switch {
  		case e["memory"] != nil && closed:
  			t.Errorf("the stand-in sent %v after its stdin closed", e)
-@@ -1623,7 +1829,7 @@ func qwenMemoryRun(t *testing.T, steps []qwenMemoryStep, files map[string]string
+@@ -1623,7 +1830,7 @@ func qwenMemoryRun(t *testing.T, steps []qwenMemoryStep, files map[string]string
  	if !closed {
  		t.Errorf("Qwen Code's stdin never closed")
  	}

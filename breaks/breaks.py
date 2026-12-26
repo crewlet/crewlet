@@ -44,7 +44,7 @@ if __name__=='__main__':
     lo,hi=map(int,sys.argv[1:3])
     for p in {b[1] for b in B[lo:hi]}:
         c,o=run(p)
-        if c: print('UNBROKEN TREE IS RED, nothing broken:',o[-1800:]); sys.exit(1)
+        if c: print('UNBROKEN TREE IS RED, nothing broken:','\n'.join(l[:400] for l in o.split('\n') if 'FAIL' in l or '_test.go' in l or 'panic' in l)[:5000]); sys.exit(1)
     print('unbroken: green',flush=True)
     for name,p,a,b in B[lo:hi]:
         s=open(p).read()

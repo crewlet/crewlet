@@ -18,8 +18,7 @@ jobs:
       matrix:
         do:
           - 'bash ../rig/breaks/suite.sh'
-          - 'bash ../rig/breaks/real.sh 0.32.0'
-          - 'bash ../rig/breaks/real.sh 0.28.4'
+          - 'bash ../rig/breaks/base.sh 0.28.4'
           - 'python3 ../rig/breaks/breaks.py 0 5'
           - 'python3 ../rig/breaks/breaks.py 5 10'
           - 'python3 ../rig/breaks/breaks.py 10 15'
@@ -46,6 +45,7 @@ jobs:
           DO: ${{ matrix.do }}
         run: |
           node --version
+          set -o pipefail
           git apply ../rig/breaks/change.patch
           $DO 2>&1 | tee ../out.txt
           if grep -qE '^GREEN|^BUILD|^BAD|UNBROKEN' ../out.txt; then exit 1; fi
