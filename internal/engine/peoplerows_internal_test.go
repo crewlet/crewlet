@@ -187,7 +187,8 @@ func TestACopyOutOfServiceNeverShowsItsOwnPeople(t *testing.T) {
 			}
 			for read, ask := range peopleReads {
 				rows := PeopleRows{own: listed{node: "own", through: tc.own}, peers: router,
-					out: func(context.Context) bool { return tc.out }, shown: &peopleShown{at: tc.shown}}
+					written: func() iamdomain.Through { return tc.own },
+					out:     func(context.Context) bool { return tc.out }, shown: &peopleShown{at: tc.shown}}
 				if tc.noPeers {
 					rows.peers = nil
 				}
@@ -202,21 +203,27 @@ func TestACopyOutOfServiceNeverShowsItsOwnPeople(t *testing.T) {
 
 // NO PAGE IS OLDER THAN THE ONE SHOWN BEFORE IT: the next page of a list, and
 // the same one read again once this node's own copy is back. A page from a peer
-// raises what the next must hold; one it already covers lowers nothing.
+// raises what the next must hold, and so does one of this node's own, whose copy may
+// be replaced by an older one; one it already covers lowers nothing. An own copy
+// that goes back over barriers alone goes on answering: they wrote no row.
 //
-// Mutation: drop saw from PeopleRows.through and the older peer answers.
+// Mutations: drop saw from PeopleRows.through and the older peer answers; drop it from
+// this node's own pages and the replaced copy does; tell it there what the rows are
+// current through and the barriers are waited for.
 func TestNoPeoplePageIsOlderThanTheOneBefore(t *testing.T) {
 	t.Parallel()
 	served := &directoryCopy{}
 	out := true
-	own := listed{node: "own", through: peopleThrough(40)}
-	rows := PeopleRows{own: own, out: func(context.Context) bool { return out },
+	own, wrote := listed{node: "own", through: peopleThrough(40)}, peopleThrough(40)
+	rows := PeopleRows{own: own, written: func() iamdomain.Through { return wrote }, out: func(context.Context) bool { return out },
 		peers: statelessWithDirectory(t, served).router, shown: &peopleShown{}}
 	for _, step := range []struct {
 		peer uint64
 		out  bool
 		own  uint64
-		want string
+		// barriers is how much of own is barriers past the last record written.
+		barriers uint64
+		want     string
 	}{
 		{peer: 60, out: true, own: 40, want: "peer"},
 		{peer: 58, out: true, own: 40},
@@ -225,9 +232,15 @@ func TestNoPeoplePageIsOlderThanTheOneBefore(t *testing.T) {
 		{peer: 60, own: 60},
 		{peer: 62, own: 60, want: "peer"},
 		{peer: 62, own: 62, want: "own"},
+		{peer: 62, own: 100, want: "own"},
+		{peer: 90, own: 40},
+		{peer: 101, own: 40, want: "peer"},
+		{peer: 62, own: 110, barriers: 5, want: "own"},
+		{peer: 62, own: 105, want: "own"},
 	} {
 		out = step.out
 		rows.own = listed{node: "own", through: peopleThrough(step.own)}
+		wrote = peopleThrough(step.own - step.barriers)
 		served.listBy(listed{node: "peer", through: peopleThrough(step.peer)})
 		got, err := peopleReads["People"](t.Context(), rows)
 		if got != step.want || (step.want == "") != (err != nil) {

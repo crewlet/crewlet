@@ -1816,8 +1816,9 @@ to. The first verdict that finds the copy sound again ends it.
 - **The people pages are read through another data node too**: the people, what
   each holds and is signed in with, the invitations, who holds which seat, the
   checks and the audit trail, with `crewlet iam`'s reads and `/operate/v1/members`.
-  Names and addresses cross sealed, as they are stored, and nothing a password,
-  a token or a link is checked against crosses.
+  Names and email addresses cross sealed, as they are stored; a session's row
+  carries its browser and the network address it was opened from, which are stored
+  in the clear. Nothing a password, a token or a link is checked against crosses.
 - **A node whose copy is out never shows its own people**, not even one part of a
   page: a list is read for what it lacks too, and that copy may lack somebody
   without knowing it. With no other node's rows to go by, the page is `503`.

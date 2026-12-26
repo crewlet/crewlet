@@ -40,6 +40,9 @@ type PeopleRows struct {
 	// own is this node's reader.
 	own ownPeople
 
+	// written is the last record those rows hold ([Engine.identityWritten]).
+	written func() iamdomain.Through
+
 	// out is whether its copy is out of service now.
 	out func(ctx context.Context) bool
 
@@ -52,12 +55,31 @@ type PeopleRows struct {
 
 // PeopleRows is this engine's, over a directory it holds ([Engine.IAM]).
 func (e *Engine) PeopleRows() PeopleRows {
-	return PeopleRows{own: e.IAM(), out: e.identityOut, peers: e.router, shown: &e.peopleShown}
+	return PeopleRows{own: e.IAM(), written: e.identityWritten, out: e.identityOut, peers: e.router,
+		shown: &e.peopleShown}
 }
 
-// peopleShown is the furthest rows a people page was shown from through another
-// node, so no later page here is older: not the next of one list, nor the same
-// one read again once this node's own copy is back.
+// identityWritten is the last record this node's identity rows hold: their
+// checkpoint, never the position they are current through. That one goes back at
+// every failed read of the log, over barriers that wrote no row, and a page held
+// to it would be refused while nothing it showed is missing.
+func (e *Engine) identityWritten() iamdomain.Through {
+	c := e.core.Load()
+	if c == nil || c.log == nil {
+		return iamdomain.Through{}
+	}
+	running := c.log.Domain(iamdomain.Domain{}.Name())
+	if running == nil {
+		return iamdomain.Through{}
+	}
+	at := running.runner.Stance()
+	return iamdomain.Through{At: at.At, KeyedTo: at.KeyedTo}
+}
+
+// peopleShown is the furthest rows a people page was shown from here, so no later
+// page is older: not the next of one list, nor the same one read again once this
+// node's own copy is back. ITS OWN PAGES COUNT TOO, for a copy that takes another
+// node's snapshot goes back to where that one stood.
 type peopleShown struct {
 	mu sync.Mutex
 	at iamdomain.Through
@@ -120,7 +142,12 @@ func peoplePage[T any](ctx context.Context, p PeopleRows, own func(ownPeople) (T
 		var none T
 		return none, err
 	case from == nil:
-		return own(p.own)
+		rows, err := own(p.own)
+		if err == nil {
+			// AFTER THE ROWS, as another node's answer says it (estate's heldRows).
+			p.shown.saw(p.written())
+		}
+		return rows, err
 	}
 	return peers(from)
 }
