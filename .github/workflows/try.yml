@@ -14,12 +14,7 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'cases'
-          - 'suite ./internal/statelog'
-          - 'seeds 10000000-10000500'
-          - 'brk zt-backup-unasked 10000000-10000500'
-          - 'brkset a-peer-judged-by-the-whole-log zv-behind-by-number zv-untold-is-behind zv-held-is-asked zv-untold-says-another zv-number-is-the-record'
-          - 'brkset zv-ledger-by-number zv-ledger-any-generation zv-later-is-no-sign zv-earlier-is-no-sign zv-unshown-is-held'
+          - 'one TestABackupOfAGenerationWithoutItsOpenerIsTaken'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -28,7 +23,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 6670778d6e212d10b1449edb1068535a0bde039c
+          ref: 4a2e8cb50f76d1a7343df8d0c4b5558181d39cfc
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
