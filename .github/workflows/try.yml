@@ -14,10 +14,7 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'suite ./internal/engine'
-          - 'step 18de0e4dac3cc44dfbf374507217a160e2e79400 d16ef188a88b200ad63039f11f4d7ca8ece932af 6a6dc171bb5654ce6186c0f0ed17e06fff50bee9'
-          - 'step c07dcb74ad1e3d100dcddf6ba79a0ec0c0f7a353 57a358630a5056226ca865c2d6d01782a795d07f 23bcfec485e9a87196fa20d96510bf8b9c682185'
-          - 'step e9a0ffdca6824159855db283458a352b5ee938ff 18c32debf126be59f771c2a026f5208dfb2a3714 6b2ccb5095bb9ca22e9474f8082d5b460274b777'
+          - 'histp 9000620'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -26,7 +23,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 7872dad536b2380508fb95c80ac5a15d9664f7a7
+          ref: 61f21d25d733e927b7e361c450c1104005c65fb1
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
