@@ -138,6 +138,9 @@ type fakeNode struct {
 	// opens is the same node's writer as a sign-in's writes reach it.
 	opens IdentityOpener
 
+	// changes makes the people pages' changes there.
+	peopleChanges PeopleChanger
+
 	// hang, when set, holds every request unanswered until closed: a wedged
 	// node, waited for until the asker's deadline, where a gone node is known
 	// at once to have answered nothing.
@@ -512,7 +515,7 @@ func (f *fakeNode) halves() Backend {
 	f.mu.Unlock()
 	return Backend{
 		Tracker: f, PageWriter: f, Knowledge: f, Backlinks: f, Usage: fakeUsage{f}, Code: half,
-		Identity: f.directory, Ends: f.ends, Opens: f.opens,
+		Identity: f.directory, Ends: f.ends, Opens: f.opens, Changes: f.peopleChanges,
 		People: PeopleHalf{Reader: f.people},
 		Writer: func(a Actor) TrackerWriter {
 			f.mu.Lock()
