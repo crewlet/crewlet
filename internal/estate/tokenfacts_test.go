@@ -174,7 +174,9 @@ type tokenFieldCrossing struct {
 // it), and a listed field that is gone fails too.
 var tokenRowFields = map[string]tokenFieldCrossing{
 	"TokenRow.Applied": {true, "an absent row is weighed against the mint's position"},
-	"TokenRow.Lag":     {true, "the coverage the table judges first"},
+	"TokenRow.AppliedOn": {true, "the log that position is on, which what the token's holder reads " +
+		"next is held to"},
+	"TokenRow.Lag": {true, "the coverage the table judges first"},
 	"TokenRow.Deferred": {true, "the coverage the table judges first, for the owner's " +
 		"bucket"},
 	"TokenRow.Found":     {true, "whether the id names a credential at all"},
@@ -204,7 +206,7 @@ var tokenRowFields = map[string]tokenFieldCrossing{
 // fullToken is a token row with every fact set, none of them zero.
 func fullToken() credential.TokenRow {
 	return credential.TokenRow{
-		Applied: tokenApplied, Lag: 3 * time.Second, Deferred: true, Found: true, IsToken: true,
+		Applied: tokenApplied, AppliedOn: tokenNow, Lag: 3 * time.Second, Deferred: true, Found: true, IsToken: true,
 		Verifier:   credential.TokenVerifier(machineID, machineSecret),
 		ExpiresAt:  fleettime.StoredDeadline(tokenNow.Add(24 * time.Hour)),
 		RevokedAt:  tokenNow.Add(-time.Hour),

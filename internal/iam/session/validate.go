@@ -42,6 +42,9 @@ type Identity struct {
 	// against.
 	Applied uint64
 
+	// AppliedOn is when the log Applied is a position on was created.
+	AppliedOn time.Time
+
 	// Lag is how far behind the log this node is, as a duration. The
 	// threshold it is compared against is [statelog.StallGrace] and is
 	// NOT this package's to choose — an alarm fires at the threshold
@@ -294,6 +297,10 @@ type Validation struct {
 	// [Validation.EnrolmentOnly].
 	Session LineageRow
 
+	// AsOf is which rows Person and Session were read from, zero where they
+	// are.
+	AsOf iam.RowsAt
+
 	// Detail says which fact decided, for a log line. It is NEVER sent to
 	// the caller: the code is, and the code is the same for every refusal.
 	Detail string
@@ -430,8 +437,7 @@ func (s *Signer) validate(ctx context.Context, directory Directory,
 	case v.Row != RowValid && v.Row != RowBehind:
 		return v
 	case open:
-		v.Person, v.Session = identity.Person, identity.Session
-		return v
+		return v.filled(identity)
 	}
 	// THROUGH served, BOTH OF THEM. Both serve reads on the bearer's own
 	// proof, so both must move the idle deadline: an arm that served
@@ -552,8 +558,15 @@ func StandingByName(lineage uuid.UUID, person string, identity Identity, err err
 		Generation: identity.Generation}
 	v := Standing(b, identity, err)
 	if v.Row == RowValid {
-		v.Person, v.Session = identity.Person, identity.Session
+		v = v.filled(identity)
 	}
+	return v
+}
+
+// filled is a serving row with what its principal is composed from.
+func (v Validation) filled(identity Identity) Validation {
+	v.Person, v.Session = identity.Person, identity.Session
+	v.AsOf = iam.RowsAt{Position: identity.Applied, Log: identity.AppliedOn}
 	return v
 }
 
@@ -591,8 +604,7 @@ func StandingOf(person string, since uint64, identity Identity, err error) Valid
 func (s *Signer) served(v Validation, identity Identity, limits Limits) Validation {
 
 	b := v.Bearer
-	out := Validation{Row: v.Row, Bearer: b, Ends: v.Ends, Person: identity.Person,
-		Session: identity.Session, Detail: v.Detail}
+	out := Validation{Row: v.Row, Bearer: b, Ends: v.Ends, Detail: v.Detail}.filled(identity)
 	window := min(b.idle, limits.Idle)
 	if b.IssuedAt.Age(s.clock) < reissueAfter(window) {
 		return out
