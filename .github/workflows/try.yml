@@ -14,8 +14,7 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'cases'
-          - 'brkset zv-back-again-unsaid zv-named-below-the-log'
+          - 'look ./internal/engine ^TestZZOwnSnapshot$ 60'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -24,7 +23,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 231ee5ec30c34c2798b6a1cb4def14969ecee168
+          ref: 3464d565ed07e771fbb2ff756cb400b6332eeb11
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
