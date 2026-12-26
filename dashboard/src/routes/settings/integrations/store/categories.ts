@@ -13,7 +13,7 @@ export interface Category {
 }
 
 /** Every category, in the order the page shows them. */
-export const CATEGORIES: readonly Category[] = [
+export const MODULE_CATEGORIES: readonly Category[] = [
   { key: "chat", chip: "Chat", heading: "Chat" },
   { key: "work", chip: "Work", heading: "Work tracking" },
   { key: "docs", chip: "Docs", heading: "Docs and knowledge" },
@@ -33,10 +33,10 @@ export const CATEGORIES: readonly Category[] = [
 
 /** Where a category stands in the page's order; one this build doesn't know is last. */
 export function orderOf(key: string): number {
-  const at = CATEGORIES.findIndex((c) => c.key === key);
-  return at < 0 ? CATEGORIES.length : at;
+  const at = MODULE_CATEGORIES.findIndex((c) => c.key === key);
+  return at < 0 ? MODULE_CATEGORIES.length : at;
 }
 
 export function headingOf(key: string): string {
-  return CATEGORIES[orderOf(key)]?.heading ?? "Other";
+  return MODULE_CATEGORIES[orderOf(key)]?.heading ?? "Other";
 }

@@ -16,7 +16,7 @@ import {
   type CatalogTileStatus,
 } from "@crewlethq/ui";
 import { SearchGlyph } from "@crewlethq/icons/glyphs";
-import { CATEGORIES, headingOf, orderOf } from "./categories.ts";
+import { MODULE_CATEGORIES, headingOf, orderOf } from "./categories.ts";
 
 /** One thing to pick. */
 export interface Offer {
@@ -111,7 +111,7 @@ export function StorePage({
         onValueChange={(next) => setCategory(next ?? "")}
       >
         <FilterChip value="">All</FilterChip>
-        {CATEGORIES.filter((c) => offers.some((o) => o.category === c.key)).map((c) => (
+        {MODULE_CATEGORIES.filter((c) => offers.some((o) => o.category === c.key)).map((c) => (
           <FilterChip key={c.key} value={c.key}>
             {c.chip}
           </FilterChip>

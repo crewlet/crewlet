@@ -91,7 +91,7 @@ import { ServiceDot, ServiceMark, useDisconnect } from "./parts.tsx";
 import { GOOGLE } from "./address.ts";
 import { googlePlace } from "./google.ts";
 import { GooglePane, googleWords } from "./GooglePane.tsx";
-import { CATEGORIES } from "./store/categories.ts";
+import { MODULE_CATEGORIES } from "./store/categories.ts";
 import { STORE, storeHref, useInstalled } from "./store/modules.ts";
 import { ModuleLogo } from "./store/parts.tsx";
 import { Store } from "./store/Store.tsx";
@@ -198,8 +198,8 @@ export function withModules(
   modules: readonly ModuleRow[],
   open: string | undefined,
 ): DirectoryGroup[] {
-  const known = new Set(CATEGORIES.map((c) => c.key));
-  return CATEGORIES.flatMap(({ key, heading }) => {
+  const known = new Set(MODULE_CATEGORIES.map((c) => c.key));
+  return MODULE_CATEGORIES.flatMap(({ key, heading }) => {
     const items = modules
       .filter((m) => (known.has(m.category) ? m.category : "other") === key)
       .map((m) => ({
