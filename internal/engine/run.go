@@ -867,11 +867,9 @@ type Engine struct {
 
 	// nextStart is [Options.NextStart].
 	nextStart *issuereport.NextStart
-	// hasParent is [Options.HasParent], checkStart [Options.CheckStart], and goesDown
-	// [Options.GoesDown].
-	hasParent  bool
-	checkStart func(ctx context.Context, file string) error
-	goesDown   func(stays *engineparent.Stopped)
+	// hasParent is [Options.HasParent], and goesDown [Options.GoesDown].
+	hasParent bool
+	goesDown  func(stays *engineparent.Stopped)
 	// settingsFile is [Options.SettingsFile], and askedMode [Options.AskedMode].
 	settingsFile *SettingsFile
 	askedMode    statelog.MaintenanceMode
@@ -1460,22 +1458,14 @@ type Options struct {
 	// that says of an engine that couldn't start which one it was. Empty mints it.
 	Process string
 
-	// CheckStart says whether the node would start again, as the program its next start is
-	// from finds without starting it: nil where it would, an [*engineparent.WouldFail]
-	// where it wouldn't, and any other error where that couldn't be asked. A restart is
-	// judged by it, and a change of the node's settings with the changed file at the path
-	// given, which is "" for the node's own. Nil is a node nothing starts again, and holds
-	// no order up.
-	CheckStart func(ctx context.Context, file string) error
-
 	// GoesDown is told what is to become of the node each time it takes an order to go down:
 	// nil where it is to be started again, and who stopped it where it is to stay down until
 	// somebody has it started. AS THE ORDER IS TAKEN, before [Engine.DownAsked] is closed or
 	// though it was long ago: however this process ends from there, that is what somebody asked.
 	GoesDown func(stays *engineparent.Stopped)
 
-	// SettingsFile is the file the node was started with, which whoever runs the node is told of. Nil for an
-	// engine that was started with none, as a test's is.
+	// SettingsFile is the file the node was started with, which whoever runs the node is told of, and by which its next
+	// start is judged. Nil for an engine that was started with none, as a test's is.
 	SettingsFile *SettingsFile
 
 	// Recovered is called once from New between the two halves of a boot, on
@@ -2051,8 +2041,8 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		// nil channel would block every send forever on the apply loop.
 		directoryNudge: make(chan struct{}, 1),
 	}
-	e.nextStart, e.hasParent, e.checkStart = opts.NextStart, opts.HasParent, opts.CheckStart
-	e.goesDown, e.settingsFile, e.askedMode = opts.GoesDown, opts.SettingsFile, opts.AskedMode
+	e.nextStart, e.hasParent, e.goesDown = opts.NextStart, opts.HasParent, opts.GoesDown
+	e.settingsFile, e.askedMode = opts.SettingsFile, opts.AskedMode
 	// On the engine's clock, which a test may pin after New.
 	e.ledger = fleet.NewLedger(e.now)
 	e.ledger.OnRunning(e.statusRowsMoved)

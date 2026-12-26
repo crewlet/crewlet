@@ -207,7 +207,8 @@ func standIn(ctx context.Context, flags *nodeFlags, down engineparent.Waiting, b
 		log.Warn("node_unkept", "error", unkept.Error(),
 			"detail", "what stands in for this node's engine does so without the lock beside its store")
 	}
-	settings := flags.settingsFile(c.file.at)
+	// ITS OWN FLAGS ARE THE NEXT ENGINE'S as they are, with the company that one is still to import.
+	settings := flags.settingsFile(c.file.at, engineparent.NextProgram(), false)
 	if by := down.Stopped; by != nil {
 		c.node = engine.NewStoppedNode(boot, nodeID, *by, settings)
 	} else {

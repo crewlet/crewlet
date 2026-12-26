@@ -25,6 +25,11 @@ type SettingsFile struct {
 	// of it.
 	Flags config.FlagSettings
 	Over  func(*config.Bootstrap) error
+	// CheckStart says whether the node would start by the settings file at the path given, "" for its own, as the
+	// program its next start is from finds without starting it: nil where it would, an [*engineparent.WouldFail] where it
+	// wouldn't, and any other error where that couldn't be asked. A restart is judged by it too. Nil is a node nothing
+	// starts again, and holds nothing up.
+	CheckStart func(ctx context.Context, file string) error
 	// Keep has the process settle the change that it tries, which stays from then on. An engine's alone.
 	Keep func() error
 }
@@ -124,9 +129,9 @@ var errNoSettingsFile = errors.New("engine: this node was started with no settin
 // settingsRead is a node's settings file as its process reads it now.
 type settingsRead struct {
 	says NodeSettings
-	// text is what the file holds, and file what that says, nil where it can't be read.
-	text []byte
-	file *config.NodeFile
+	// lies is the file as it is now, and holds what that says, nil where it can't be read.
+	lies  *settingsfile.File
+	holds *config.NodeFile
 }
 
 // read is the file as the process of node that goes by it reads it now. runs is whether that is the node's engine,
@@ -164,11 +169,7 @@ func (s *SettingsFile) read(node string, runs bool) (settingsRead, error) {
 	if err != nil {
 		return settingsRead{}, fmt.Errorf("engine: say what %s runs with: %w", node, err)
 	}
-	lies := settingsRead{says: tag, file: now}
-	if now != nil {
-		lies.text = file.Text()
-	}
-	return lies, nil
+	return settingsRead{says: tag, lies: file, holds: now}, nil
 }
 
 // tagged is s, which has no tag yet, with its own.
@@ -184,8 +185,8 @@ func (s NodeSettings) tagged() (NodeSettings, error) {
 
 // says is what the process of node says of the file it goes by, as [SettingsFile.read] has it.
 func (s *SettingsFile) says(node string, runs bool) (NodeSettings, error) {
-	lies, err := s.read(node, runs)
-	return lies.says, err
+	is, err := s.read(node, runs)
+	return is.says, err
 }
 
 // passes is what keeps the file from being changed until the node is at work, or has started with it: its last change,

@@ -25,9 +25,10 @@ func TestARefusedStartNamesTheReleaseThatRefusesIt(t *testing.T) {
 		// A program that couldn't be started at all.
 		"": "node-a wouldn't start again: no such key",
 	} {
-		e := &Engine{id: "node-a", checkStart: func(context.Context, string) error {
+		e := &Engine{id: "node-a"}
+		checkedBy(t, e, func(context.Context, string) error {
 			return &engineparent.WouldFail{Reason: "no such key", Version: says}
-		}}
+		})
 		err := e.startsAgain(t.Context())
 		if fails, is := errors.AsType[*WouldNotStart](err); !is || fails.Why() != want {
 			t.Errorf("refused by %q it says %v, want %q", says, err, want)
@@ -54,7 +55,7 @@ func TestTheNextStartIsCheckedWhileTheFleetIsAsked(t *testing.T) {
 			}
 			return false
 		}}
-		e.checkStart = func(ctx context.Context, _ string) error {
+		checkedBy(t, e, func(ctx context.Context, _ string) error {
 			close(checked)
 			select {
 			case <-listed:
@@ -63,7 +64,7 @@ func TestTheNextStartIsCheckedWhileTheFleetIsAsked(t *testing.T) {
 			}
 			<-ctx.Done()
 			return ctx.Err()
-		}
+		})
 		before := time.Now()
 		_, err := e.orderSelf(t.Context(), restart, "node-a")
 		if took := time.Since(before); !errors.Is(err, ErrNodeUndecided) || took >= nodeJudgeWait {
@@ -79,17 +80,18 @@ func TestTheNextStartIsCheckedWhileTheFleetIsAsked(t *testing.T) {
 func TestARestartIsCheckedWithTheFileItGoesBackTo(t *testing.T) {
 	t.Parallel()
 	const itself = "the file itself"
-	s := ownFile(t, t.TempDir(), "")
+	e := &Engine{id: "node-a"}
+	s := goesBy(t, e, "")
 	was := holdsNow(t, s)
 	var checked string
-	e := &Engine{id: "node-a", settingsFile: s, checkStart: func(_ context.Context, file string) error {
+	checkedBy(t, e, func(_ context.Context, file string) error {
 		if checked = itself; file != "" {
 			text, err := os.ReadFile(file)
 			checked = string(text)
 			return err
 		}
 		return nil
-	}}
+	})
 	goesBackBy := func(when, want string) {
 		t.Helper()
 		checked = ""
@@ -106,6 +108,4 @@ func TestARestartIsCheckedWithTheFileItGoesBackTo(t *testing.T) {
 		t.Fatal(err)
 	}
 	goesBackBy("once it keeps it", itself)
-	e.settingsFile = nil
-	goesBackBy("without a file", itself)
 }

@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"sync"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -129,20 +131,28 @@ type fleetWhere struct {
 	away coord.NodesAway
 }
 
-// whereAll reads both for every node. One that can't be read is an error, never an empty one.
+// whereAll reads both for every node ([readWhere]).
+func (e *Engine) whereAll(ctx context.Context) (fleetWhere, error) {
+	return readWhere(ctx, e.nodesAway, e.presences, e.FleetTime)
+}
+
+// readWhere is where every node is, by the record of the nodes away and the presence leases, at what clock says it is once
+// both are read. One that can't be read is an error, never an empty one.
 //
 // THE RECORD IS READ ON BOTH SIDES OF THE LEASES, as [Engine.whereIs] does for one that neither
 // names.
-func (e *Engine) whereAll(ctx context.Context) (fleetWhere, error) {
-	before, err := e.nodesAway(ctx)
+func readWhere(ctx context.Context, record func(context.Context) (coord.NodesAway, error),
+	leases func(context.Context) ([]coord.Lease, error), clock func() fleettime.Clock) (fleetWhere, error) {
+
+	before, err := record(ctx)
 	if err != nil {
 		return fleetWhere{}, err
 	}
-	held, err := e.presences(ctx)
+	held, err := leases(ctx)
 	if err != nil {
 		return fleetWhere{}, err
 	}
-	after, err := e.nodesAway(ctx)
+	after, err := record(ctx)
 	if err != nil {
 		return fleetWhere{}, err
 	}
@@ -152,7 +162,7 @@ func (e *Engine) whereAll(ctx context.Context) (fleetWhere, error) {
 			all.nodes[node] = whereabouts{held: &lease}
 		}
 	}
-	now := e.FleetTime()
+	now := clock()
 	for _, n := range slices.Concat(before.Others("", now), after.Others("", now)) {
 		if last, on := after.Of(n.Node); on && last.State == coord.AwayStopped {
 			continue // It was on its way down as the leases were read, and is down.
@@ -167,6 +177,35 @@ func (e *Engine) whereAll(ctx context.Context) (fleetWhere, error) {
 		}
 	}
 	return all, nil
+}
+
+// fleetOnce is where every node is, read as it is first asked for and that from then on: all of one change is judged by one
+// reading.
+type fleetOnce func() (fleetWhere, error)
+
+func readOnce(ctx context.Context, all func(context.Context) (fleetWhere, error)) fleetOnce {
+	return sync.OnceValues(func() (fleetWhere, error) { return all(ctx) })
+}
+
+// atWorkBeside is every node but the one called id that takes work, by what its presence says of it. One that
+// drains or was drained holds none: it is on its way to doing nothing.
+func (f fleetWhere) atWorkBeside(id string) []placement.NodeProfile {
+	var others []placement.NodeProfile
+	for node, at := range f.nodes {
+		if node == id || at.held == nil || at.entry() != nil {
+			continue
+		}
+		if profile, ok := placement.FromLease(*at.held); ok {
+			others = append(others, profile)
+		}
+	}
+	return others
+}
+
+// namesBeside is every node but the one called id, those that are stopped after the others.
+func (f fleetWhere) namesBeside(id string) []string {
+	names := slices.Concat(slices.Sorted(maps.Keys(f.nodes)), slices.Sorted(maps.Keys(f.stopped)))
+	return slices.DeleteFunc(names, func(node string) bool { return node == id })
 }
 
 // liveData is every data node that holds its presence, as a counted set takes them
