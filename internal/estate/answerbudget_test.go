@@ -162,7 +162,9 @@ func TestANodeWithAFullAnswerBudgetSaysSoWhileItsAskerListens(t *testing.T) {
 			t.Fatal(err)
 		}
 		last := r.order(opAccessCommands.spec, nodes)[1]
+		// The last node reaches the floor a second after it is first ASKED for it.
 		applied := make(chan struct{})
+		catchUp := sync.OnceFunc(func() { time.AfterFunc(time.Second, func() { close(applied) }) })
 		var free func()
 		for _, node := range nodes {
 			budget := queue.NewAnswerBudget(nil)
@@ -174,6 +176,7 @@ func TestANodeWithAFullAnswerBudgetSaysSoWhileItsAskerListens(t *testing.T) {
 			if node == last {
 				free = release
 				reached = func(ctx context.Context, _ statelog.Position) error {
+					catchUp()
 					select {
 					case <-applied:
 						return nil
@@ -205,7 +208,6 @@ func TestANodeWithAFullAnswerBudgetSaysSoWhileItsAskerListens(t *testing.T) {
 
 		free()
 		r.Observe(statelog.Position{Stream: opAccessCommands.spec.floorStream, Generation: 1, Seq: 5})
-		time.AfterFunc(time.Second, func() { close(applied) })
 		if err := read(); err != nil {
 			t.Errorf("a page the second node reaches the floor for = %v, want its answer", err)
 		}
