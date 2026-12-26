@@ -243,6 +243,7 @@ func TestADrainAgainstAnUnreachableStoreSpendsOneAllowance(t *testing.T) {
 	if got := stuck.releases(); got != 3 {
 		t.Errorf("%d release(s) asked for, want the presence and both seats", got)
 	}
+	h.Stop(ctx) // a drain leaves its loops running
 }
 
 // stuckReleases is a store whose releases, once blocked, answer only when the

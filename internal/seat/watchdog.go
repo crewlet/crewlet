@@ -370,7 +370,9 @@ func (w *Watchdog) watch(ctx context.Context) {
 // check runs one poll, reporting whether watching should continue.
 //
 // It is the whole decision, factored out so a test can drive it against a
-// clock it controls rather than against a sleep.
+// clock it controls rather than against a sleep. One goroutine calls it, the
+// watchdog's own loop: what it counts between polls ([Watchdog.countLate]) has
+// no lock.
 func (w *Watchdog) check() bool {
 	now := w.clock()
 	w.countLate(now)

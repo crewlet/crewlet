@@ -499,7 +499,12 @@ func TestAPassOfUnansweredRenewsIsStillTurning(t *testing.T) {
 		store := &unansweredRenews{Backend: memory.New(), bound: func() { time.Sleep(bound) }}
 		h := holdingWith(t, Config{Backend: store, TTL: ttl}, seats)
 		w, fired := watchedPass(h, ttl)
-		store.judge = func() { w.check() }
+		var polling sync.Mutex // the renewals answer at once, and one goroutine at a time polls a watchdog
+		store.judge = func() {
+			polling.Lock()
+			defer polling.Unlock()
+			w.check()
+		}
 
 		store.armed.Store(true)
 		start := time.Now()
@@ -907,13 +912,14 @@ func TestAProcessEndsWithNobodyToHearWhy(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		deaf := make(chan struct{})
 		defer close(deaf)
-		began, kept := time.Now(), false
+		began := time.Now()
+		var kept atomic.Bool // written by a goroutine sayLast gives up on
 		sayLast(writerFunc(func(p []byte) (int, error) { <-deaf; return len(p), nil }),
-			Stall{Duty: "the node's stop", Stopping: true}, func(Stall) { kept = true }, lastWordsTerm)
+			Stall{Duty: "the node's stop", Stopping: true}, func(Stall) { kept.Store(true) }, lastWordsTerm)
 		if took := time.Since(began); took != lastWordsTerm {
 			t.Errorf("a process whose stderr nobody reads took %s to end, want %s", took, lastWordsTerm)
 		}
-		if !kept {
+		if !kept.Load() {
 			t.Error("a stderr nobody reads kept the next start from being told")
 		}
 		began = time.Now()
