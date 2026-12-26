@@ -14,9 +14,9 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'one TestAPeerThatHasReadNothingIsGonePast'
-          - 'seeds 1000000-1000500'
-          - 'seeds 4000000-4000500'
+          - 'suite ./internal/engine'
+          - 'brkset r-engine-row-whoever-opened r-engine-floor-whoever-opened'
+          - 'brkset r-status-names-no-record x-below-elsewhere-unsaid'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -25,7 +25,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: df23bff355667b1f18d9d7fedcc58325cdffea33
+          ref: 74c1a4b526dd425c93affb57e396f34a8ad152e7
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
