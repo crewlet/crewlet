@@ -67,7 +67,9 @@ type issuerSignInArgs struct {
 
 // WHO THE ISSUER'S ACCOUNT IS LINKED TO. Nobody's is answered only by rows that hold
 // the log through End ([iamdomain.Reader.SignInByIssuer]), and a node that can't
-// vouch for its rows runs nothing: the next is asked.
+// vouch for its rows, or can't read them, runs nothing: the next is asked. An
+// unreadable row is no "nobody" here, as it is to [opIdentitySignIn]: the issuer has
+// vouched for somebody, who guesses no name.
 //
 // A NAME OF ITS OWN, never a third way to ask [opIdentitySignIn]: a node that
 // doesn't know it leaves it unserved, where it would answer the other as nobody.
@@ -87,11 +89,8 @@ var opIdentitySignInByIssuer = define("identity.sign_in_by_issuer", opRead, iden
 				found, err = directory.SignInByIssuer(ctx, a.Blind, a.End)
 			}
 		}
-		switch {
-		case errors.Is(err, statelog.ErrUnavailable):
+		if err != nil {
 			return iamdomain.IssuerSignIn{}, declined{cause: err}
-		case err != nil:
-			return iamdomain.IssuerSignIn{}, err
 		}
 		return found.Narrowed(), cannotVouch(found.Vouch)
 	}).oneAnswer().checksACaller().decidesWhoMayAct()
@@ -194,6 +193,11 @@ func (x Opens) Session(ctx context.Context, by iamdomain.Author, in iamdomain.Se
 	opened, err := call(ctx, x.r, opIdentityOpenSession, nil,
 		openSessionArgs{By: by, Start: in, Node: x.r.self})
 	x.r.Observe(opened.Result.Position)
+	if _, unstated := ProvedElsewhere(in); unstated == nil && errors.Is(err, iamdomain.ErrProofUnstated) {
+		// A PROOF THIS BUILD TAKES, REFUSED AS NONE, is an older build's answer
+		// ([anothersToGive]), and no other node was left: nothing ran anywhere.
+		return iamdomain.SessionOpened{}, &ErrUnserved{Detail: err.Error()}
+	}
 	return opened, err
 }
 

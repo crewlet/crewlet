@@ -4,6 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"log/slog"
+	"os"
 	"reflect"
 	"strings"
 	"sync"
@@ -14,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iamdomain"
+	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -179,11 +183,12 @@ func TestAnIssuersSignInCrossesNarrowed(t *testing.T) {
 
 // WHO AN ISSUER'S ACCOUNT IS LINKED TO IS ANSWERED BY A NODE THAT CAN SAY SO, and
 // one that can't leaves it to the next: rows that end short of the log say nothing
-// about an account they don't hold, and a node far behind, or holding a change it
-// can't read, says nothing about anybody. With no other node there is no answer,
-// never "nobody".
+// about an account they don't hold, a node far behind, or holding a change it can't
+// read, says nothing about anybody, and one whose rows don't open says nothing about
+// whose they are. With no other node there is no answer, never "nobody".
 //
-// Mutations: drop End on the way; drop cannotVouch from the operation.
+// Mutations: drop End on the way; drop cannotVouch from the operation; hand a failed
+// read back as the answer.
 func TestANodeThatCannotSayWhoAnIssuersAccountIsLeavesItToTheNext(t *testing.T) {
 	t.Parallel()
 	at := func(seq uint64) iamdomain.Through {
@@ -199,6 +204,8 @@ func TestANodeThatCannotSayWhoAnIssuersAccountIsLeavesItToTheNext(t *testing.T) 
 			directory{through: at(40), vouch: iamdomain.Vouch{Lag: statelog.StallGrace + time.Second}}, "p-1"},
 		"jane's, a change unread": {"blind-of-the-issuers-account",
 			directory{through: at(40), vouch: iamdomain.Vouch{Deferred: true}}, "p-1"},
+		"jane's, a row that doesn't open": {"blind-of-the-issuers-account",
+			directory{through: at(40), err: fmt.Errorf("open person p-1: %w", iamdomain.ErrRowUnreadable)}, "p-1"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -372,6 +379,73 @@ func TestASessionOpensForAnotherNodeOnTwoProofsAlone(t *testing.T) {
 			})
 		})
 	}
+}
+
+// A PROOF AN OLDER BUILD DOESN'T KNOW IS THAT NODE'S REFUSAL ALONE: the next is asked,
+// and where none takes the proof no node serves the sign-in, which is this server's
+// moment and never its mistake. Beside a node that was sent it and said nothing the
+// answer is unknown, since that one may have opened it.
+//
+// Mutations: take the refusal as every node's; hand it back as it came; call it
+// refused beside a silent node.
+func TestAProofAnOlderBuildDoesNotKnowIsAskedOfTheNextNode(t *testing.T) {
+	t.Parallel()
+	unknown := &opener{err: fmt.Errorf("open a session: %w", iamdomain.ErrProofUnstated)}
+	for name, tc := range map[string]struct {
+		next   *opener
+		silent bool
+		want   func(error) bool
+	}{
+		"the next knows it":     {next: &opener{answer: openedAt}, want: func(err error) bool { return err == nil }},
+		"no node knows it":      {next: unknown, want: unservedBy},
+		"the next says nothing": {next: unknown, silent: true, want: func(err error) bool { return errors.Is(err, ErrOutcomeUnknown) }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				f := newFleet(t, "data-a", "data-b")
+				_, first := f.first(t, f.client)
+				first.set(func(n *fakeNode) { n.opens = unknown })
+				f.other(first).set(func(n *fakeNode) { n.opens, n.silent = tc.next, tc.silent })
+				in := aSignIn
+				in.Proof = iamdomain.SessionProof{Issuer: "blind", VouchedAt: &iamdomain.Counters{Epoch: 3}}
+				ctx, cancel := context.WithTimeout(t.Context(), 2*WayInAttempt)
+				defer cancel()
+				_, err := f.client.Opens().Session(ctx, janeHerself, in)
+				if !tc.want(err) || errors.Is(err, iamdomain.ErrProofUnstated) {
+					t.Errorf("the session = %v", err)
+				}
+			})
+		})
+	}
+}
+
+// THE NODE THAT RECORDS A SESSION FOR ANOTHER LOGS WHICH OF THE TWO PROOFS IT TOOK,
+// since its record doesn't say. Not parallel: it installs the process's log.
+// Mutation: log one word for both.
+func TestTheRecordingNodeLogsHowASessionWasProved(t *testing.T) {
+	logs := &lockedLog{}
+	logging.Configure(slog.LevelInfo, logging.FormatText, logs)
+	t.Cleanup(func() { logging.Configure(slog.LevelInfo, logging.FormatConsole, os.Stderr) })
+
+	inBubble(t, func(t *testing.T) {
+		f := newFleet(t, "data-a")
+		f.nodes["data-a"].set(func(n *fakeNode) { n.opens = &opener{answer: openedAt} })
+		for want, proof := range map[string]iamdomain.SessionProof{
+			"password": {Password: "c-1", Factor: "c-app"},
+			"issuer":   {Issuer: "blind", VouchedAt: &iamdomain.Counters{Epoch: 3}},
+		} {
+			in, before := aSignIn, len(logs.String())
+			in.Proof = proof
+			if _, err := f.client.Opens().Session(t.Context(), janeHerself, in); err != nil {
+				t.Fatal(err)
+			}
+			line := logs.String()[before:]
+			if !strings.Contains(line, "identity_session_opened_for_a_node") || !strings.Contains(line, "proved_by="+want+" ") {
+				t.Errorf("a session proved by %s was logged as %q", want, line)
+			}
+		}
+	})
 }
 
 // A SIGN-IN'S WRITE NAMING NOBODY IS ASKED OF NOBODY. Mutation: drop

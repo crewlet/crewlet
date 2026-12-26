@@ -786,7 +786,7 @@ type held struct {
 // A REFUSAL IS NOT THE ANSWER once another node was sent the write and gave
 // none: that one may have made it ([walk.unserved]).
 func (w *walk) heldAnswer(ctx context.Context, spec *opSpec) (any, error) {
-	if len(w.unanswered) > 0 && refusedOnRows(w.fallback.err) {
+	if len(w.unanswered) > 0 && anothersToGive(w.fallback.err) {
 		return nil, w.unserved(spec)
 	}
 	if w.fallback.node != "" && w.fallback.err != nil {
@@ -1888,15 +1888,15 @@ func (r *Router) markAnswered(node, copies, op string) {
 // ([statelog.Result.Unvouched]) on any step the answer reports
 // ([worklet.PlaceResult], [doclet.Written]), or a walking gesture stopped at
 // such a step ([worklet.ErrStepUnvouched]). Another node's ledger may hold the
-// row, so the router asks it under the same operation id first. So may another's
-// rows admit a change these refuse ([refusedOnRows]). Never true for
+// row, so the router asks it under the same operation id first. So may another
+// node do what this one refuses ([anothersToGive]). Never true for
 // another class: a read has no ledger, and a once-write is never repeated.
 func unvouched(spec *opSpec, value any, err error) bool {
 	if spec.class != opIdempotentWrite {
 		return false
 	}
 	if err != nil {
-		return errors.Is(err, worklet.ErrStepUnvouched) || refusedOnRows(err)
+		return errors.Is(err, worklet.ErrStepUnvouched) || anothersToGive(err)
 	}
 	for _, res := range resultsIn(value) {
 		if res.Outcome == statelog.OutcomeUnknown && res.Unvouched {

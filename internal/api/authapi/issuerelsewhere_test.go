@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
+	"os"
 	"reflect"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -16,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iamdomain"
+	"github.com/crewlet/crewlet/internal/logging"
 )
 
 // THE SIGN-IN THROUGH AN ISSUER ON A NODE WHOSE IDENTITY COPY IS OUT OF SERVICE:
@@ -219,6 +223,35 @@ func TestAnInvitationIsNeverRedeemedThroughAnotherNode(t *testing.T) {
 	}
 	if len(there.starts)+r.here() != 0 {
 		t.Errorf("opened %d there and made %d writes here, want none", len(there.starts), r.here())
+	}
+}
+
+// AN INVITATION REFUSED FOR WANT OF THE ACCOUNTS IS IN THE LOG, with its cause: the
+// person is told only that sign-in is unavailable. Not parallel: it installs the
+// process's log. Mutation: refuse without the line.
+func TestAnInvitationRefusedForWantOfTheAccountsIsLogged(t *testing.T) {
+	logs := &lockedBuffer{}
+	logging.Configure(slog.LevelInfo, logging.FormatJSON, logs)
+	t.Cleanup(func() { logging.Configure(slog.LevelInfo, logging.FormatConsole, os.Stderr) })
+
+	out, cause := &atomic.Bool{}, errors.New("no data node answered")
+	r := newIssuerRig(t, func(o *authapi.Options) {
+		o.Directory = invitedElsewhere{goesOut{answeredElsewhere{estate: o.Directory.(*estate), t: t, err: cause}, out}}
+		o.Sealer = stubSealer{address: dana.Email}
+	})
+	where, flight := r.start(t, auth.PathAuthOIDCStart, `{"invitation":{"id":"`+invitationID+`","secret":"`+
+		invitationSecret+`","login":"dana.lee","name":"Dana Lee"}}`, "")
+	back, err := r.issuer.Authorize(where, dana)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out.Store(true)
+	if _, outcome := landedOn(t, r.returned(t, url.Values{"code": {back.Code}, "state": {back.State}}, flight, "")); outcome != "issuer_unavailable" {
+		t.Errorf("landed naming %q, want issuer_unavailable", outcome)
+	}
+	if got := logs.String(); !strings.Contains(got, `"msg":"api_issuer_redemption_unavailable"`) ||
+		!strings.Contains(got, cause.Error()) {
+		t.Errorf("the refusal was logged as %q, want its cause", got)
 	}
 }
 

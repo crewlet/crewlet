@@ -100,19 +100,19 @@ func (e *Engine) SignInByIssuer(ctx context.Context, blind string, from iamdomai
 	if !ok {
 		return iamdomain.IssuerSignIn{}, fmt.Errorf("%w: %w", ErrNoSignInRows, errNoDirectory)
 	}
-	end, err := e.IdentityLogEnd(ctx)
-	if err != nil {
-		return iamdomain.IssuerSignIn{}, fmt.Errorf("%w: %w", ErrNoSignInRows, err)
-	}
-	return e.issuerSignInThrough(ctx, rows, blind, end, from)
+	return e.issuerSignInThrough(ctx, rows, blind, e.IdentityLogEnd, from)
 }
 
 // issuerSignInThrough is [Engine.signInThrough] for the issuer's account under blind.
 // How far behind it may be is judged by the node that answers, which runs nothing past
-// the grace, so the next is asked.
-func (e *Engine) issuerSignInThrough(ctx context.Context, rows callerRows, blind string, end uint64,
-	from iamdomain.Through) (iamdomain.IssuerSignIn, error) {
+// the grace, so the next is asked. An end logEnd can't read proves nobody anywhere.
+func (e *Engine) issuerSignInThrough(ctx context.Context, rows callerRows, blind string,
+	logEnd func(context.Context) (uint64, error), from iamdomain.Through) (iamdomain.IssuerSignIn, error) {
 
+	end, err := logEnd(ctx)
+	if err != nil {
+		return iamdomain.IssuerSignIn{}, fmt.Errorf("%w: %w", ErrNoSignInRows, err)
+	}
 	if rows.peers == nil {
 		if err := holdsFrom(ctx, rows.own, from); err != nil {
 			return iamdomain.IssuerSignIn{}, fmt.Errorf("%w: %w", ErrNoSignInRows, err)

@@ -740,6 +740,7 @@ func (s *Service) redeemThroughIssuer(nav *navigation, r *http.Request, f flight
 	// first for its own outcome, and decided again by the record.
 	switch holder, err := s.directory.SignInByIssuer(r.Context(), blind, iamdomain.Through{}); {
 	case err != nil:
+		log.WarnContext(r.Context(), "api_issuer_redemption_unavailable", "invitation", held.ID, "error", err)
 		nav.refuse(outcomeUnavailable)
 		return
 	case holder.Elsewhere:

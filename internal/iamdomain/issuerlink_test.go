@@ -1,6 +1,7 @@
 package iamdomain_test
 
 import (
+	"database/sql"
 	"errors"
 	"testing"
 	"time"
@@ -40,6 +41,71 @@ func bySubject(t *testing.T, rig *writeRig, blind string) (iamdomain.IssuerSignI
 		t.Fatalf("read the log's end: %v", err)
 	}
 	return rig.reader(t).SignInByIssuer(t.Context(), blind, end)
+}
+
+// A SUBJECT'S ANSWER CLAIMS NO ROW IT DIDN'T READ: a link made as the look-up begins is
+// found, or the answer says its rows end before it, never "nobody" on rows said to
+// hold it. Mutation: read Through after the rows.
+func TestASubjectIsSaidOnRowsNoNewerThanWereRead(t *testing.T) {
+	t.Parallel()
+	rig := newWriteRig(t)
+	person := enrolForSessions(t, rig)
+	blind := issuerBlind(t, "subject-jane")
+	end, err := rig.end(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var linked statelog.Position
+	reader, err := iamdomain.NewReader(iamdomain.ReaderOptions{DB: rig.db.Reader(),
+		Reached: func() statelog.Position {
+			if linked == (statelog.Position{}) {
+				rig.does(func() error {
+					made, err := rig.writer.SetIssuerLink(t.Context(), iamdomain.IssuerLinkEdit{
+						PersonID: person, Issuer: blind, OpID: "op-link", Reason: "linked"})
+					linked = made.Position
+					return err
+				})
+			}
+			return linked
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found, err := reader.SignInByIssuer(t.Context(), blind, end)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if found.Person.ID != person && found.Through.At.Packed() >= linked.Packed() {
+		t.Errorf("answered %q on rows said to hold %s, where they were linked", found.Person.ID, linked)
+	}
+}
+
+// SOMEBODY A RECORD NOBODY COULD READ IS ABOUT IS NOT VOUCHED FOR, so no node answers
+// a sign-in for them on these rows. Mutation: leave Deferred at its zero.
+func TestASubjectsHolderIsVouchedForOnlyWhereNothingRetainedCoversThem(t *testing.T) {
+	t.Parallel()
+	rig := newWriteRig(t)
+	person := enrolForSessions(t, rig)
+	blind := issuerBlind(t, "subject-jane")
+	rig.does(func() error {
+		_, err := rig.writer.SetIssuerLink(t.Context(), iamdomain.IssuerLinkEdit{
+			PersonID: person, Issuer: blind, OpID: "op-link", Reason: "linked"})
+		return err
+	})
+	for _, unread := range []bool{false, true} {
+		if unread {
+			if err := rig.db.Tx(t.Context(), func(tx *sql.Tx) error {
+				return retainUnread(t.Context(), tx, person)
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		found, err := bySubject(t, rig, blind)
+		if err != nil || found.Person.ID != person || found.Vouch.Deferred != unread {
+			t.Errorf("found %q, covered by a record unread = %v (%v), want %v", found.Person.ID,
+				found.Vouch.Deferred, err, unread)
+		}
+	}
 }
 
 // redeemLinked redeems an invitation as a redemption through the issuer does:
