@@ -1,0 +1,202 @@
+package engine
+
+import (
+	"context"
+	"sync"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/estate"
+	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/iamdomain"
+)
+
+// WHICH IDENTITY ROWS THE PEOPLE PAGES SHOW: this node's own, or another data
+// node's while its own copy is out of service.
+//
+// NEVER A COPY THAT IS OUT, not one part of a page: unlike a caller's check
+// ([orOwn]) nothing falls back to it, since a list is read for what it lacks
+// too (who holds no way in, which seat is vacant), and a copy that stopped lacks
+// rows without knowing it. With no other node answering, the page is refused.
+
+// ownPeople is this node's own identity reader as the people pages read it.
+type ownPeople interface {
+	Through() iamdomain.Through
+	People(ctx context.Context, q iamdomain.PeopleQuery) (iamdomain.PeoplePage, error)
+	Holdings(ctx context.Context, after string) (iamdomain.HoldingPage, error)
+	Person(ctx context.Context, id string) (iamdomain.PersonRow, error)
+	PersonByLogin(ctx context.Context, login string) (iamdomain.Sighting, error)
+	Credentials(ctx context.Context, person string) ([]iamdomain.CredentialRow, error)
+	Sessions(ctx context.Context, person string) ([]iamdomain.SessionRecord, error)
+	Invitations(ctx context.Context, q iamdomain.InvitationsQuery) (iamdomain.InvitationPage, error)
+	SeatClaims(ctx context.Context, fleet fleettime.Clock) (iamdomain.SeatClaims, error)
+	History(ctx context.Context, q iamdomain.HistoryQuery) (iamdomain.HistoryPage, error)
+	PositionAt(ctx context.Context, at time.Time) (uint64, error)
+}
+
+// PeopleRows is the identity directory as this node's people pages read it, on
+// whichever node's rows each page is read from.
+type PeopleRows struct {
+	// own is this node's reader.
+	own ownPeople
+
+	// out is whether its copy is out of service now.
+	out func(ctx context.Context) bool
+
+	// peers is the router other data nodes are asked through, nil on a node
+	// that has none.
+	peers *estate.Router
+
+	shown *peopleShown
+}
+
+// PeopleRows is this engine's, over a directory it holds ([Engine.IAM]).
+func (e *Engine) PeopleRows() PeopleRows {
+	return PeopleRows{own: e.IAM(), out: e.identityOut, peers: e.router, shown: &e.peopleShown}
+}
+
+// peopleShown is the furthest rows a people page was shown from through another
+// node, so no later page here is older: not the next of one list, nor the same
+// one read again once this node's own copy is back.
+type peopleShown struct {
+	mu sync.Mutex
+	at iamdomain.Through
+}
+
+// saw records what an answer's rows held. Rows no order puts before what is
+// held replace it: they are another log's, and a peer answers from the log the
+// fleet writes.
+func (s *peopleShown) saw(at iamdomain.Through) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if at.Known() && !s.at.Covers(at) {
+		s.at = at
+	}
+}
+
+func (s *peopleShown) through() iamdomain.Through {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.at
+}
+
+// through is the node a page asked for in ctx is read from: nil for this one.
+//
+// THE ROWS IT SHOWS HOLD EVERYTHING THREE POSITIONS NAME: this node's own
+// copy's; the rows the caller was admitted on ([iam.Principal.AsOf], none for a
+// Tier A token, whose authority is this node's config); and the last page shown
+// ([peopleShown]). An own copy back in service answers again only once it holds
+// the last two.
+func (p PeopleRows) through(ctx context.Context) (*estate.People, error) {
+	mine, behind := p.own.Through(), false
+	floor := mine
+	seen := []iamdomain.Through{p.shown.through()}
+	if caller, how := iam.From(ctx); how == iam.Resolved {
+		seen = append(seen, iamdomain.ThroughOf(caller.AsOf))
+	}
+	for _, at := range seen {
+		behind = behind || mine.Behind(at)
+		if at.Covers(floor) {
+			floor = at
+		}
+	}
+	switch {
+	case p.peers == nil, !p.out(ctx) && !behind:
+		return nil, nil
+	case !mine.Known():
+		return nil, errPositionUnknown
+	}
+	peers := p.peers.People(floor, p.shown.saw)
+	return &peers, nil
+}
+
+// peoplePage reads one page from this node's rows or another's.
+func peoplePage[T any](ctx context.Context, p PeopleRows, own func(ownPeople) (T, error),
+	peers func(*estate.People) (T, error)) (T, error) {
+
+	from, err := p.through(ctx)
+	switch {
+	case err != nil:
+		var none T
+		return none, err
+	case from == nil:
+		return own(p.own)
+	}
+	return peers(from)
+}
+
+// People is one page of the directory.
+func (p PeopleRows) People(ctx context.Context, q iamdomain.PeopleQuery) (iamdomain.PeoplePage, error) {
+	return peoplePage(ctx, p,
+		func(r ownPeople) (iamdomain.PeoplePage, error) { return r.People(ctx, q) },
+		func(r *estate.People) (iamdomain.PeoplePage, error) { return r.People(ctx, q) })
+}
+
+// Holdings is one page of the directory with what each active person holds.
+func (p PeopleRows) Holdings(ctx context.Context, after string) (iamdomain.HoldingPage, error) {
+	return peoplePage(ctx, p,
+		func(r ownPeople) (iamdomain.HoldingPage, error) { return r.Holdings(ctx, after) },
+		func(r *estate.People) (iamdomain.HoldingPage, error) { return r.Holdings(ctx, after) })
+}
+
+// Person is one directory row, or [iamdomain.ErrNotFound].
+func (p PeopleRows) Person(ctx context.Context, id string) (iamdomain.PersonRow, error) {
+	return peoplePage(ctx, p,
+		func(r ownPeople) (iamdomain.PersonRow, error) { return r.Person(ctx, id) },
+		func(r *estate.People) (iamdomain.PersonRow, error) { return r.Person(ctx, id) })
+}
+
+// PersonByLogin is the row a login names, narrowed to its binding where another
+// node answered.
+func (p PeopleRows) PersonByLogin(ctx context.Context, login string) (iamdomain.Sighting, error) {
+	return peoplePage(ctx, p,
+		func(r ownPeople) (iamdomain.Sighting, error) { return r.PersonByLogin(ctx, login) },
+		func(r *estate.People) (iamdomain.Sighting, error) {
+			bound, err := r.PersonByLogin(ctx, login)
+			return sightingOf(bound), err
+		})
+}
+
+// Credentials is what one person proves themselves with.
+func (p PeopleRows) Credentials(ctx context.Context, person string) ([]iamdomain.CredentialRow, error) {
+	return peoplePage(ctx, p,
+		func(r ownPeople) ([]iamdomain.CredentialRow, error) { return r.Credentials(ctx, person) },
+		func(r *estate.People) ([]iamdomain.CredentialRow, error) { return r.Credentials(ctx, person) })
+}
+
+// Sessions is every session one person has, newest first.
+func (p PeopleRows) Sessions(ctx context.Context, person string) ([]iamdomain.SessionRecord, error) {
+	return peoplePage(ctx, p,
+		func(r ownPeople) ([]iamdomain.SessionRecord, error) { return r.Sessions(ctx, person) },
+		func(r *estate.People) ([]iamdomain.SessionRecord, error) { return r.Sessions(ctx, person) })
+}
+
+// Invitations is one page of the invitations.
+func (p PeopleRows) Invitations(ctx context.Context, q iamdomain.InvitationsQuery) (
+	iamdomain.InvitationPage, error) {
+	return peoplePage(ctx, p,
+		func(r ownPeople) (iamdomain.InvitationPage, error) { return r.Invitations(ctx, q) },
+		func(r *estate.People) (iamdomain.InvitationPage, error) { return r.Invitations(ctx, q) })
+}
+
+// SeatClaims is everybody who holds a seat or is on their way to one, judged
+// open on whichever node answers.
+func (p PeopleRows) SeatClaims(ctx context.Context, fleet fleettime.Clock) (iamdomain.SeatClaims, error) {
+	return peoplePage(ctx, p,
+		func(r ownPeople) (iamdomain.SeatClaims, error) { return r.SeatClaims(ctx, fleet) },
+		func(r *estate.People) (iamdomain.SeatClaims, error) { return r.SeatClaims(ctx) })
+}
+
+// History is one page of the identity estate's trail.
+func (p PeopleRows) History(ctx context.Context, q iamdomain.HistoryQuery) (iamdomain.HistoryPage, error) {
+	return peoplePage(ctx, p,
+		func(r ownPeople) (iamdomain.HistoryPage, error) { return r.History(ctx, q) },
+		func(r *estate.People) (iamdomain.HistoryPage, error) { return r.History(ctx, q) })
+}
+
+// PositionAt resolves an instant to the newest trail position at or before it.
+func (p PeopleRows) PositionAt(ctx context.Context, at time.Time) (uint64, error) {
+	return peoplePage(ctx, p,
+		func(r ownPeople) (uint64, error) { return r.PositionAt(ctx, at) },
+		func(r *estate.People) (uint64, error) { return r.PositionAt(ctx, at) })
+}

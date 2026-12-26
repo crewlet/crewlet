@@ -401,7 +401,8 @@ func directorySurface(boot *config.Bootstrap, e *engine.Engine) (guardedMounter,
 			"Set `secrets.keys` in this node's config file")
 	}
 	surface, err := iamapi.New(iamapi.Options{
-		Directory: reader, Fleet: e.FleetTime(),
+		// THIS NODE'S ROWS OR ANOTHER'S, by whether its own copy is in service.
+		Directory: e.PeopleRows(), Fleet: e.FleetTime(),
 		// What whatever runs the engine withholds: the identity trail is
 		// the audit log's (ADR-0209).
 		Withheld: engine.WithheldFeatures(e),

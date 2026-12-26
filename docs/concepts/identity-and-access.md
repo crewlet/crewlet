@@ -1813,6 +1813,18 @@ to. The first verdict that finds the copy sound again ends it.
   so with none to open the new session the old one stays. A node that ends it and
   then can't open the new one leaves you to sign in again.
 
+- **The people pages are read through another data node too**: the people, what
+  each holds and is signed in with, the invitations, who holds which seat, the
+  checks and the audit trail, with `crewlet iam`'s reads and `/operate/v1/members`.
+  Names and addresses cross sealed, as they are stored, and nothing a password,
+  a token or a link is checked against crosses.
+- **A node whose copy is out never shows its own people**, not even one part of a
+  page: a list is read for what it lacks too, and that copy may lack somebody
+  without knowing it. With no other node's rows to go by, the page is `503`.
+- **No page is older than the one before it on this node**, nor than the rows
+  you were let in on, so nobody you removed comes back on the next page. This
+  node's own copy answers again once it holds as much.
+
 Single sign-on, confirming who you are after it included, invitations, password
 links and changing people still need this node's own copy.
 

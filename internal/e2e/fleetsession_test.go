@@ -504,6 +504,7 @@ func servedWithoutACopy(t *testing.T, minted, out *node, b *browser) {
 	second := newBrowser(t)
 	signInAgain(t, minted, second)
 	servedElsewhere(t, out, second)
+	listedOnIt(t, out, second)
 	tab, secondTab, left := openTab(t, out, b), openTab(t, out, second), b.copy()
 
 	signOut(t, minted, b)
@@ -527,6 +528,48 @@ func servedWithoutACopy(t *testing.T, minted, out *node, b *browser) {
 		t.Errorf("the second tab on member %s closed %d, want %d", out.id, got, stream.CloseUnauthenticated)
 	}
 	signedOutOnIt(t, minted, out)
+}
+
+// listedOnIt reads b's session among its person's on the member without a copy:
+// it was opened after that copy went, so only another member's rows hold it.
+//
+// Mutation: read the people pages from this member's own rows, and none lists it.
+func listedOnIt(t *testing.T, out *node, b *browser) {
+	t.Helper()
+	status, who := b.send(out, http.MethodGet, auth.PathAuthSession, nil)
+	lineage, _ := who["lineage"].(string)
+	if status != http.StatusOK || lineage == "" {
+		t.Fatalf("GET %s on member %s answered %d: %v", auth.PathAuthSession, out.id, status, who)
+	}
+	list := func(path, field string) (rows []map[string]any) {
+		settle(t, "member "+out.id+" to answer GET "+path, func() (bool, string) {
+			status, answer := tierA(t, out, http.MethodGet, path, nil)
+			switch status {
+			case http.StatusOK:
+			case http.StatusServiceUnavailable:
+				return false, ""
+			default:
+				return false, fmt.Sprintf("GET %s answered %d: %v", path, status, answer)
+			}
+			raw, _ := answer[field].([]any)
+			for _, r := range raw {
+				row, _ := r.(map[string]any)
+				rows = append(rows, row)
+			}
+			return true, ""
+		})
+		return rows
+	}
+	var person string
+	for _, row := range list("/iam/people", "people") {
+		if row["login"] == janeLogin {
+			person, _ = row["id"].(string)
+		}
+	}
+	sessions := list("/iam/people/"+person+"/sessions", "sessions")
+	if !slices.ContainsFunc(sessions, func(row map[string]any) bool { return row["lineage"] == lineage }) {
+		t.Errorf("member %s lists %v as %s's sessions, want %s among them", out.id, sessions, janeLogin, lineage)
+	}
 }
 
 // signedOutOnIt signs out ON the member without a copy, each way there is: of

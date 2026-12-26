@@ -802,6 +802,10 @@ type Engine struct {
 	// out of service (callerends.go).
 	endedThrough endedThrough
 
+	// peopleShown is what the last people page read through another node held
+	// ([PeopleRows]).
+	peopleShown peopleShown
+
 	// signInLookups is how many sign-ins are being looked up on another node
 	// now, held to [maxSignInLookups].
 	signInLookups atomic.Int64
