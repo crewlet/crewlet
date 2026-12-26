@@ -15,7 +15,6 @@ jobs:
       matrix:
         what:
           - 'say ./internal/chatlet TestProbeAnother 1'
-          - 'say ./internal/chatlet TestProbeSkips 1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -24,7 +23,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: cde181e612c1e7b5229a7b7ff26d4147e799e2c4
+          ref: f429ec6b8ee432fafeeb4bd4f4ef36c62ba48769
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
