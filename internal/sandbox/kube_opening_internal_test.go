@@ -100,11 +100,20 @@ func TestAnExecTheAPIServerNeverOpensEnds(t *testing.T) {
 	for _, at := range []silentFrom{silentOnceReached, silentOnceAsked} {
 		t.Run(string(at), func(t *testing.T) {
 			t.Parallel()
-			cfg, _, left := silentAPI(t, at)
-			if handed, err := execOn(t.Context(), t, cfg, 100*time.Millisecond); !errors.Is(err, errKubeUnopened) || handed != 0 {
-				t.Errorf("the exec = %v with %d bytes of its command read, want %v and none", err, handed, errKubeUnopened)
+			// A BOUND THAT RAN OUT BEFORE THE API SERVER GOT THERE, as on a loaded machine, left
+			// no connection to let go: the exec is made again with twice the time.
+			for opening := 100 * time.Millisecond; ; opening *= 2 {
+				cfg, asked, left := silentAPI(t, at)
+				if handed, err := execOn(t.Context(), t, cfg, opening); !errors.Is(err, errKubeUnopened) || handed != 0 {
+					t.Fatalf("the exec = %v with %d bytes of its command read, want %v and none", err, handed, errKubeUnopened)
+				}
+				select {
+				case <-asked:
+					<-left
+					return
+				default:
+				}
 			}
-			<-left
 		})
 	}
 }
