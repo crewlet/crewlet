@@ -277,6 +277,19 @@ func TestOneThatNamedOnlyItselfOwesNothing(t *testing.T) {
 	}
 }
 
+// TestAnAnswerDoesNotEndWhatWasAsked: an agent that was asked and spoke is
+// still the one the conversation waits for.
+func TestAnAnswerDoesNotEndWhatWasAsked(t *testing.T) {
+	m := newModuleRig(t, awaited...)
+	m.send(t, comment(7, "u-x", "@ana look"))
+	m.send(t, comment(7, "u-ana", "on it"))
+	woke, _ := m.send(t, comment(7, "u-x", "and this too"))
+	wantWoken(t, "what follows", woke, "backend-engineer")
+	if !woke["backend-engineer"].Addressed {
+		t.Error("ana was asked, answered once, and owes no answer to what follows")
+	}
+}
+
 // TestAFileDecidesWhetherWhoFollowsOwesAnAnswer: the tracker's own does not
 // say so, and then nobody does.
 func TestAFileDecidesWhetherWhoFollowsOwesAnAnswer(t *testing.T) {
