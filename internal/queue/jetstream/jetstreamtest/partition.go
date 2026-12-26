@@ -120,9 +120,10 @@ func (c *Cluster) Lose(t *testing.T, from, to int) (lost func(what string) bool)
 	return c.lose(t, from, to, func(w *way) { w.losing = true })
 }
 
-// LoseFrom is [Cluster.Lose] from the nth time member from sends mark, counted from now:
-// what comes before it arrives, however soon it follows. A case that waited to see the
-// one before and called Lose then would race the members.
+// LoseFrom is [Cluster.Lose] from the nth time member from sends mark, counted from now. A
+// case that waited to see the time before and called Lose then would race the members. THE
+// LOSS TAKES THE WHOLE WRITE THE MARK ENDS IN, whatever comes before it there: what must
+// arrive has been answered before mark is sent.
 func (c *Cluster) LoseFrom(t *testing.T, from, to int, mark string, nth int) (lost func(what string) bool) {
 	t.Helper()
 	t.Logf("losing what member %d sends member %d from %q, time %d, on", from, to, mark, nth)

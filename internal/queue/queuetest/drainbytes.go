@@ -89,12 +89,13 @@ func (s *suite) runDrainBytes(t *testing.T) {
 		t.Parallel()
 		// Mutation: hold a drain's first event to the bytes left as well, and one at
 		// the ceiling never runs where a backend counts more than its encoding.
-		largest := newConvEvent("largest", "c1")
+		// MADE IN THE ORDER THEY RUN IN, which is their instants' ([queue.Dispatch.Gather]).
+		before, largest := newConvEvent("before", "c1"), newConvEvent("largest", "c1")
 		largest.Payload["text"] = ""
 		room := queue.MaxPayloadBytes - queue.EventFraming - encodedSize(t, s.stamped(ctx, t, largest))
 		largest.Payload["text"] = strings.Repeat("x", room)
 		q := s.start(ctx, t)
-		queueBacklog(ctx, t, q, "topic.t", "g", newConvEvent("before", "c1"), largest, newConvEvent("after", "c1"))
+		queueBacklog(ctx, t, q, "topic.t", "g", before, largest, newConvEvent("after", "c1"))
 		turns := newBatchJournal()
 		subscribeBatch(ctx, t, q, "topic.t", "g", turnsWithin(t, turns), queue.DefaultBatchOptions())
 		inOrderOf(t, turns, "before", "largest", "after")
