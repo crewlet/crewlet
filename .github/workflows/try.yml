@@ -14,10 +14,7 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'cases'
-          - 'suite ./internal/statelog/...'
-          - 'seeds 10040000-10040500 10050000-10050500 10060000-10060500'
-          - 'seeds 0-500 7000000-7000500 7030000-7030500 10000000-10000500'
+          - 'one TestWhatABackupBroughtBackIsAskedAboutOverAnyRows TestTheJudgeGoesBackWithTheLog'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -26,7 +23,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 1a32270f3a6af416323117754fc9879cf88b5617
+          ref: 20f7b7db1a89dc300c15234c207dcc0fa26fcf62
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
