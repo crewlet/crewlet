@@ -49,6 +49,7 @@ const (
 	whyBeside  = "it goes together with its address, which this run leaves out: write both in an endpoint of your own, or set both at an entry of your own"
 	whyLent    = "a key of the entry is for its own provider: set one of your own here"
 	whyOpen    = "the launch names the provider: name one here"
+	whyUnsaid  = "the harness could not say which provider this name is: name the provider by its id"
 	whyUnalike = "releases of the harness read this line differently: write its name and value as one plain line"
 	whyUnread  = "the harness reads no key by this setting here: write it as api_key"
 	whyAll     = "settings here lead from one to another in more steps than a launch follows: write what you need of them with no reference"

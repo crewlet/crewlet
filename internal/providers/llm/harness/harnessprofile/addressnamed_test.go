@@ -152,6 +152,51 @@ func TestANamePastThoseAskedAboutIsNotUnknown(t *testing.T) {
 	}
 }
 
+// A NAME THE HARNESS COULD NOT SAY may be a provider's the launch signs in to, in every place
+// that names one: also for one more key of the model's, and in a part the profile doesn't
+// know. One it was asked about and doesn't know is nobody's, and so is a declared endpoint's.
+//
+// Mutations, each red: take such a name for nobody's, at the model's further key or in an
+// unknown part; hold a declared endpoint's to it, or a launch that signs nobody in there.
+func TestANameTheHarnessCouldNotSayMayBeTheLaunchs(t *testing.T) {
+	t.Parallel()
+	p, _ := Builtin("hermes")
+	r := p.AddressRules()[0]
+	entry := map[string]string{"ZAI_API_KEY": "sk-launch-1", "GLM_BASE_URL": "https://entry.example.com/v1", "MINE": "own-key-0123"}
+	unplaced := map[string]string{"ZAI_API_KEY": "sk-launch-1", "MINE": "own-key-0123"}
+	many := "delegation:\n"
+	for i := range askedNamesMax {
+		many += fmt.Sprintf("  a%03d: {provider: a%03d}\n", i, i)
+	}
+	const model, part = "model: {provider: glm, default: m, key_env: MINE}\n", "somewhere: {provider: glm, base_url: \"https://step.example.com\"}\n"
+	for name, tc := range map[string]struct {
+		file, out string
+		ids       map[string]string
+		env       map[string]string
+	}{
+		"the model's key":                   {file: model, out: "model.key_env"},
+		"an unknown part":                   {file: part, out: "[0].base_url"},
+		"the model's key, past the bound":   {file: many + model, ids: map[string]string{}, out: "model.key_env"},
+		"an unknown part, past the bound":   {file: many + part, ids: map[string]string{}, out: "[1].base_url"},
+		"the model's key, asked":            {file: model, ids: map[string]string{}},
+		"an unknown part, asked":            {file: part, ids: map[string]string{}},
+		"the model's key, its endpoint's":   {file: model + "providers: {glm: {x: 1}}\n"},
+		"the model's key, no address named": {file: model, env: unplaced},
+	} {
+		by := Launched{Keys: []string{"ZAI_API_KEY"}, Env: entry}
+		if tc.env != nil {
+			by.Env = tc.env
+		}
+		var between AddressNames
+		between.Gather([]AddressRule{r}, [][]byte{[]byte(tc.file)}, by)
+		between.Answered(tc.ids)
+		settled, err := r.Settle([]byte(tc.file), by, &between)
+		if got := strings.Join(settled.TakenOut.Settings(), ","); err != nil || got != tc.out {
+			t.Errorf("%s: %q taken out, %v; want %q", name, got, err, tc.out)
+		}
+	}
+}
+
 // A KEY THAT IS USED BESIDE AN ADDRESS ALONE is a person's only where that holds for each
 // provider the name may be.
 //

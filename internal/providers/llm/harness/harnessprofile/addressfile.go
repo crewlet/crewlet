@@ -476,7 +476,8 @@ func (r AddressRule) keysAstray(places []*addressPlace, by Launched, between *Ad
 
 // keysMore is each setting that names one more key for a provider the launch's signs in to
 // ([AddressPart.ProviderKey]), where somebody names an address of it ([AddressNames.placed]),
-// with why it goes. THE VARIABLE IT NAMES STAYS, wherever it is set: an endpoint or a
+// with why it goes. A name the harness could not say may be any such provider's, unless an
+// endpoint of the files' own has it. THE VARIABLE IT NAMES STAYS, wherever it is set: an endpoint or a
 // fallback of a person's own may be called by the same one.
 func (r AddressRule) keysMore(places []*addressPlace, by Launched, between *AddressNames) []goneSetting {
 	var more []goneSetting
@@ -485,14 +486,16 @@ func (r AddressRule) keysMore(places []*addressPlace, by Launched, between *Addr
 			if id, known := between.id(name); known {
 				name = id
 			}
-			route := r.Routes[name]
-			signer := by.signerOf(route)
-			if len(p.more) == 0 || signer == "" || !between.placed(route, by) {
+			signs := func(route SignInRoute) bool { return by.signerOf(route) != "" && between.placed(route, by) }
+			why := whyUnsaid
+			if route := r.Routes[name]; signs(route) {
+				why = whyOther(by.signerOf(route))
+			} else if !between.unsettled(name) || between.declares(name) || every(slices.Collect(maps.Keys(r.Routes)), func(id string) bool { return !signs(r.Routes[id]) }) {
 				continue
 			}
 			for _, key := range p.more {
 				if len(by.carries(key.variable)) == 0 {
-					more = append(more, goneSetting{path: key.path, why: whyOther(signer)})
+					more = append(more, goneSetting{path: key.path, why: why})
 				}
 			}
 		}
@@ -662,7 +665,7 @@ func every(all []string, is func(string) bool) bool {
 // keeps reports whether address may stay in the mapping p, whose calls signed signs in: no
 // key by brings goes there, or by names it for each that may. all is every provider the
 // file names. IN NO PART OF THE PROFILE'S an address is one of a model provider's only
-// beside a provider that is known.
+// beside a provider that is known, or that the harness could not say.
 func (r AddressRule) keeps(address string, p *addressPlace, signed []string, stays bool,
 	all allNamed, by Launched, between *AddressNames) bool {
 
@@ -681,7 +684,7 @@ func (r AddressRule) keeps(address string, p *addressPlace, signed []string, sta
 	providers := p.providers
 	if p.elsewhere {
 		return every(providers, func(name string) bool {
-			return !r.goesByHost(name) && !r.isProvider(name, between) || r.keepsBeside(address, name, atHost, by, between)
+			return !r.goesByHost(name) && !r.isProvider(name, between) && !between.unsettled(name) || r.keepsBeside(address, name, atHost, by, between)
 		})
 	}
 	if p.entries == EntriesVendor && len(p.signed) > 0 {

@@ -500,7 +500,7 @@ func TestAnAddressIsHeldWhereverTheFileNamesAProvider(t *testing.T) {
 		"a model beside such a place":      {"model: {default: m, base_url: " + at + "}\nlater: {provider: deepseek}\n", ""},
 		"another's variable at the top":    {"model: {provider: xai}\nDEEPSEEK_API_KEY: sk-entry-1\n", ""},
 		"a command of its own":             {"providers: {mine: {base_url: " + named + ", key_cmd: ./key}}\n", ""},
-		"such a place, of no known name":   {main + "later: {provider: nonesuch, base_url: " + at + "}\n", ""},
+		"such a place, of a name unasked":  {main + "later: {provider: nonesuch, base_url: " + at + "}\n", "[1].base_url"},
 		"such a place, of no provider":     {main + "later: {base_url: " + at + ", x: 1}\n", ""},
 		"a picture, at one of its own key": {"providers: {mine: {base_url: " + at + ", api_key: own-1}}\nimage_gen: {deepseek: {provider: mine}}\n", ""},
 		"at one whose variable is set":     {"OWN_KEY: key-1\nproviders: {mine: {base_url: " + at + ", key_env: OWN_KEY}}\nimage_gen: {deepseek: {provider: mine}}\n", ""},
