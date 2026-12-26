@@ -308,7 +308,10 @@ type claudeEvents struct {
 	// the figure ([claudeEvents.request]), its why empty where none did.
 	last        int64
 	usage, main bool
-	cleared     contextRead
+	// first is the run's first such request's input side, 0 where that one's
+	// usage did not read ([sandbox.Result.FirstRequest]).
+	first   int64
+	cleared contextRead
 	// subagent is whether any assistant line named a parent tool call: a
 	// sub-agent's request, which a result's main-thread `usage` leaves out
 	// ([claudeEvents.spendGap]).
@@ -359,6 +362,7 @@ func (d *claudeEvents) measure(parent, usage json.RawMessage) {
 		d.subagent = d.subagent || parent != nil
 		return
 	}
+	opens := !d.main
 	d.main = true
 	var u threadUsage
 	if err := readUsage(usage, &u); err != nil {
@@ -369,6 +373,9 @@ func (d *claudeEvents) measure(parent, usage json.RawMessage) {
 	}
 	if n := u.Input + u.CacheRead + u.CacheWrite; n > 0 {
 		d.last, d.cleared = n, contextRead{}
+		if opens {
+			d.first = n
+		}
 	}
 }
 
@@ -378,7 +385,7 @@ func (d *claudeEvents) measure(parent, usage json.RawMessage) {
 func (d *claudeEvents) request() contextRead {
 	switch {
 	case d.last > 0:
-		return contextRead{measure: sandbox.RequestMeasure{Tokens: d.last, Own: true}}
+		return contextRead{measure: sandbox.RequestMeasure{Tokens: d.last, Own: true}, first: d.first}
 	case d.cleared.why != "":
 		return d.cleared
 	case d.usage && !d.main:

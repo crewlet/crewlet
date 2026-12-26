@@ -806,6 +806,17 @@ func (w *Waiter) deadline(asked time.Time) time.Time {
 // another writer may write the same row; each write is a compare-and-set, so the
 // second changes nothing.
 func (w *Waiter) rowContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return w.crossingContext(ctx, RowBudget(w.pending, 0))
+}
+
+// lossContext is [Waiter.rowContext] for the verdict that a job was lost
+// ([LossBudget]).
+func (w *Waiter) lossContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return w.crossingContext(ctx, LossBudget(w.pending, 0))
+}
+
+// crossingContext is [Waiter.rowContext] with crossing beyond ctx's bound.
+func (w *Waiter) crossingContext(ctx context.Context, crossing time.Duration) (context.Context, context.CancelFunc) {
 	deadline, bounded := ctx.Deadline()
 	if !bounded {
 		return context.WithCancel(ctx)
@@ -816,7 +827,7 @@ func (w *Waiter) rowContext(ctx context.Context) (context.Context, context.Cance
 	if life == nil {
 		life = context.WithoutCancel(ctx)
 	}
-	return context.WithDeadline(life, deadline.Add(w.pending.RowCrossing()))
+	return context.WithDeadline(life, deadline.Add(crossing))
 }
 
 // refreshBox brings box's expiring files up to date for run's job, holding the
@@ -853,8 +864,10 @@ func (w *Waiter) pollBounded(ctx, taskCtx context.Context, manager *Manager, run
 	// A LOSS IS RECORDED BEFORE IT IS ANNOUNCED, as the verdict on a gone
 	// launch node is ([Waiter.endGone]): the completion only routes it to
 	// the seat's holder, which carries the round on from what the row says.
-	if cause := lossOf(state); cause != "" && !w.lose(ctx, run, cause) {
-		return false
+	if lossOf(state) != "" {
+		if state = w.lose(ctx, run, state); state == pollUnsaid {
+			return false
+		}
 	}
 	w.keepReading(run, state)
 	if state == pollRunning || state == pollAnswered {

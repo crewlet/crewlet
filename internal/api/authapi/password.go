@@ -184,14 +184,8 @@ func (s *Service) ChangePassword(w http.ResponseWriter, r *http.Request) {
 	}
 	how := signIn{
 		adm: adm, method: types.SignInPassword, factor: factor.factor, stepUp: true,
-		// UNDER THE ISSUER'S SESSION the replaced one was, so its logout
-		// still ends this browser's session.
-		issuerSession: replaced.Session.IssuerSession,
-		replaces:      replaced.Bearer.Lineage.String(),
-		signedIn:      replaced.Bearer.SignedInAt,
-		absolute:      replaced.Bearer.AbsoluteExpiresAt,
-		because:       ownPasswordChanged,
-	}
+		because: ownPasswordChanged,
+	}.replacing(replaced)
 	// BEFORE THE PASSWORD IS STORED: whoever is told to try again still has the one
 	// they typed, and the session they typed it in.
 	if !s.sparedByNotices(w, r, held, how) {

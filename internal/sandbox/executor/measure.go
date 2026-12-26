@@ -49,6 +49,7 @@ type contextMeter struct {
 	counts   *sandbox.ResumedCount
 	anchor   string
 	estimate sandbox.NextRequest
+	left     sandbox.SessionLeft
 }
 
 // newContextMeter starts a meter for an archive of carries' harness holding
@@ -74,6 +75,7 @@ type meterReading struct {
 	count  *sandbox.ResumedCount
 	anchor string
 	next   sandbox.NextRequest
+	left   sandbox.SessionLeft
 	// recount is the harness's count again with taken bytes put back where
 	// its rules read sizes (a chat file's); nil adds them to the bound alone.
 	recount *chatRecount
@@ -122,7 +124,7 @@ func startMeter(ctx context.Context, measure func(io.Reader) (meterReading, erro
 		if err == nil {
 			m.tokens = read.tokens
 		}
-		m.counts, m.anchor, m.estimate = read.count, read.anchor, read.next
+		m.counts, m.anchor, m.estimate, m.left = read.count, read.anchor, read.next, read.left
 	}()
 	return m
 }
@@ -185,6 +187,13 @@ func (m *contextMeter) count() *sandbox.ResumedCount {
 func (m *contextMeter) countAnchor() string {
 	<-m.done
 	return m.anchor
+}
+
+// sessionLeft is what the meter read the resume leaves out, once the archive
+// has ended: none read for a harness whose meter reads none.
+func (m *contextMeter) sessionLeft() sandbox.SessionLeft {
+	<-m.done
+	return m.left
 }
 
 // next is what the meter estimated the session's next request at, once the

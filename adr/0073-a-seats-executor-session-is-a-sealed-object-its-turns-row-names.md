@@ -687,7 +687,7 @@
   - `internal/sandbox/executor.TestACallWhoseUseCarriesNoReplyIDIsTold`
   - `internal/sandbox/executor.TestACallWhoseRecordARetractionNamesIsTold`
   - `internal/sandbox/executor.TestANoticeBeforeTheLastRestartAnswersNoLeg`
-  - `internal/sandbox/executor.TestTheChainModelsTheResumeOfTheReleasesItWasReadFromAlone`
+  - `internal/sandbox/executor.TestTheChainAnswersForEveryReleaseFromTheOldestItWasReadFrom`
   - `internal/sandbox/executor.TestTheLeafSetIsCjtsOnTheRelinkedParents`
   - `internal/sandbox/executor.TestARelinkHandsTheKeptRecordsUnderItsAnchor`
   - `internal/sandbox/executor.TestARetractionTakesBackWhatTheRecordsItHandsName`
@@ -4402,11 +4402,14 @@ precompact switch (CLAUDE_CODE_DISABLE_PRECOMPACT_SKIP) moves which large-file
 reader loads a thread past 5,242,880 bytes; the model reads both, so it costs
 only a reading of a thread the two may load otherwise, which is no reading. A
 switch of such a file that no read of the releases found is left with them,
-as is a harness that answers `--version` as a release the model was read from
-and resumes otherwise. A release before, between or after 2.1.310, 2.1.322 and
-2.1.330 is not left: the gate refuses it, and adding one is reading its resume against
-every step of the model and running the model's census over sessions it wrote
-and resumed (`claudeResumeRead`'s doc).
+as is a harness that answers `--version` as a release it is not. A release newer
+than those the model was read from is answered by what the session holds: only
+kinds of records and fields the model knows, and no shape on which known releases
+part. Anything else is cannot tell, and told again. That a newer release resumes
+such a session as the model says is held every day, on the newest one, over
+recorded sessions of every shape the model decides by (`internal/harnesscheck`),
+which goes red with the session, the record and the release named; its model is
+then read again the same day. A release older than 2.1.310 is refused.
 
 A path behind a flag Anthropic's servers set that no read has found: probe T
 ran with every such flag off, so each flag the model reads was read in both

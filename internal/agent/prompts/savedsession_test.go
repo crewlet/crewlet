@@ -20,7 +20,7 @@ func TestASessionSavedWhileItsRunWorkedSaysWhenAndThatItWentOn(t *testing.T) {
 	said := []string{"## The session above was saved while its run still worked\n",
 		"Any call it then made through your tools is told below",
 		"the files it changed are in no record, so check the working tree before doing any of it again",
-		"A tool call above with no result may or may not have run"}
+		"A tool call with no result may or may not have run, and may not show above"}
 	for _, c := range []struct {
 		name        string
 		at          time.Time

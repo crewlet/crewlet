@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"slices"
 	"time"
@@ -194,7 +195,7 @@ func (w *Waiter) pollNow(ctx context.Context, manager *Manager, run PendingRun, 
 // that left for good, and ending what their runs were waiting on: a box goes
 // with its node. Once a node a run names ([NodeRoster]) has been absent for the
 // host grace ([Manager.HostGrace]), a running job is recorded lost
-// ([PendingStore.MarkLost], [LossLaunchNodeGone]) and announced, a job's
+// ([LossLaunchNodeGone], where its result isn't kept) and announced, a job's
 // passes after its turn are recorded lost ([PendingStore.EndPasses]) and their
 // end announced where an ending waits on them (again, where a verdict was written
 // before the node went and nobody has collected them), and a run on a question has its
@@ -314,11 +315,13 @@ func (w *Waiter) endGone(ctx context.Context, run PendingRun, listed, since, now
 	// once it answered says ([rowAskedField]): a write of the run's row it
 	// answered, as a read is.
 	read := w.now()
-	markCtx, markDone := w.rowContext(ctx)
+	markCtx, markDone := w.lossContext(ctx)
 	marked, err := w.pending.MarkLost(markCtx, run.TurnID, run.LaunchID,
 		JobLoss{Cause: LossLaunchNodeGone, Node: run.LaunchNode, At: now})
 	markDone()
 	switch {
+	case errors.Is(err, ErrOutcomeKept):
+		// READ BEFORE ITS NODE WENT, so its turn goes on with what it came to.
 	case err != nil:
 		log.WarnContext(ctx, "sandbox_launch_node_gone_unrecorded", "turn_id", run.TurnID,
 			"node", run.LaunchNode, "error", err.Error())
@@ -327,8 +330,7 @@ func (w *Waiter) endGone(ctx context.Context, run PendingRun, listed, since, now
 		// The row moved on since the listing — a claim, a relaunch, an
 		// ending — and what it holds now was not judged.
 		return
-	}
-	if run.Lost == nil || run.Lost.boxWentSince(LossLaunchNodeGone) {
+	case run.Lost == nil || run.Lost.boxWentSince(LossLaunchNodeGone):
 		log.WarnContext(ctx, "sandbox_launch_node_gone", "turn_id", run.TurnID,
 			"agent", run.AgentHandle, "node", run.LaunchNode, "sandbox_id", run.SandboxID,
 			"absent_for_s", now.Sub(since).Seconds(),
@@ -383,24 +385,29 @@ func (w *Waiter) passesGone(ctx context.Context, run PendingRun, since, now time
 }
 
 // lose records on a running job's row that a poll found it lost with the host
-// it ran on ([PendingStore.MarkLost]), reporting whether the row carries a
-// loss for the job now, so that its completion may be announced.
+// it ran on ([PendingStore.MarkLost]), and answers what the poll goes on as: the
+// loss it found, where the row carries one for the job now, so that its
+// completion may be announced; a job read back already, where its result is kept
+// and nothing of it is lost; or nothing learnt of it.
 //
 // THE WAITER THAT DRIVES THE BOX IS THE ONE THAT CAN TELL: its poll asked the
 // box ([JobState]) or found it gone. The seat's holder, wherever it is, acts on
 // the row. A row that moved on since the listing — claimed, relaunched, ended —
 // holds a job this poll did not judge, and nothing is announced for it; a
 // store that did not answer is asked again by the next pass.
-func (w *Waiter) lose(ctx context.Context, run PendingRun, cause LossCause) bool {
+func (w *Waiter) lose(ctx context.Context, run PendingRun, found pollState) pollState {
+	cause := lossOf(found)
 	loss := JobLoss{Cause: cause, Node: run.LaunchNode, At: w.now()}
 	marked, err := w.pending.MarkLost(ctx, run.TurnID, run.LaunchID, loss)
 	switch {
+	case errors.Is(err, ErrOutcomeKept):
+		return pollCollected
 	case err != nil:
 		log.WarnContext(ctx, "sandbox_run_lost_unrecorded", "turn_id", run.TurnID,
 			"launch_id", run.LaunchID, "cause", string(cause), "error", err.Error())
-		return false
+		return pollUnsaid
 	case !marked:
-		return false
+		return pollUnsaid
 	}
 	if run.Lost == nil {
 		log.WarnContext(ctx, "sandbox_run_lost", "turn_id", run.TurnID,
@@ -409,7 +416,7 @@ func (w *Waiter) lose(ctx context.Context, run PendingRun, cause LossCause) bool
 			"detail", "the run's job was lost before anything saw it end: "+cause.Why()+
 				"; its completion is announced so the seat's holder carries its round on")
 	}
-	return true
+	return found
 }
 
 // sweep is a node's own waiter reclaiming the boxes on its host that no run

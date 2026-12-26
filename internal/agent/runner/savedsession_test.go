@@ -7,6 +7,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/prompts"
 	"github.com/crewlet/crewlet/internal/agent/runner"
+	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
 // savedAt is when the kept capture of [savedBasis] was taken.
@@ -82,6 +83,43 @@ func TestASessionSavedWhileItsHarnessWorkedIsSaidSo(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A SESSION CUT OFF IN CALLS OF ITS HARNESS'S OWN TOOLS SAYS WHICH: the harness
+// may leave out a call it holds no result of, and the round's log lists the
+// seat's tools alone, so the brief names each tool and says that how it ended is
+// not known, in a kept session and in the box's own copy alike. A session that was not cut off is told of none.
+//
+// Mutation: leave the capture's tools, or the box copy's, untold, and a case goes
+// red.
+func TestASessionCutOffInItsHarnesssOwnToolsSaysWhich(t *testing.T) {
+	t.Parallel()
+	const told = "a call of `Bash` and `WebFetch`, which it may not show"
+	tools := []string{"Bash", "WebFetch"}
+	for _, cut := range []bool{true, false} {
+		basis := keptBasis
+		basis.Interrupted, basis.OwnCalls = cut, tools
+		if !cut {
+			basis.OwnCalls = nil
+		}
+		resume := runner.Resume{}
+		answered("use main")(&resume)
+		again := relaunchOf(t, resume, &probingLauncher{basis: basis}, buildOpts{})
+		if again.Session == nil {
+			t.Fatal("the relaunch continues no kept session")
+		}
+		if got := strings.Contains(again.Session.Brief, told); got != cut {
+			t.Errorf("cut off %t, the kept continuation names the tools: %t:\n%s", cut, got, again.Session.Brief)
+		}
+		end := sandbox.HarnessEndCutOff
+		if !cut {
+			end = sandbox.HarnessEndOwnRun
+		}
+		inBox := inBoxOver(t, nil, runner.Resume{HarnessEnd: end, OwnCalls: tools})
+		if brief := inBox.Continue.Brief; strings.Contains(brief, told) != cut {
+			t.Errorf("cut off %t, the continuation in its box is told otherwise of the tools:\n%s", cut, brief)
+		}
 	}
 }
 

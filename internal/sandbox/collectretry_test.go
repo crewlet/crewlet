@@ -115,13 +115,13 @@ func TestACollectionThatKeepsFailingIsGivenUpAfterThePollsWindow(t *testing.T) {
 // A COLLECTION THAT READ THE BOX ENDS THE RUN OF FAILURES BEHIND IT. The bound
 // is on consecutive failures, as the poll's is: a box that failed once, then
 // answered, and was handed back only because the turn could not be resumed is
-// a box that is reachable, and its next failure starts a run of its own. The
-// record kept the first failure's instant through the success, so one failure
-// of the re-collection a minute later was already "past the window" and a box
-// that had answered seconds before was given up as lost.
+// a box that is reachable. And a failure of the re-collection, however long
+// after the first, gives nothing up: the turn goes on with what the box said,
+// which is kept.
 //
-// Mutation: drop Collected from the release (or its clear in the store), and
-// the last failure settles the run.
+// Mutations: drop Collected from the release (or its clear in the store), and
+// the first failure stands through the success; or go by the box alone, and
+// the last failure is handed back.
 func TestACollectionThatReadTheBoxEndsTheRunOfFailures(t *testing.T) {
 	t.Parallel()
 	rig := newCoordRig(t)
@@ -149,25 +149,18 @@ func TestACollectionThatReadTheBoxEndsTheRunOfFailures(t *testing.T) {
 		t.Fatalf("record %+v after a collection that read the box; want the run of failures ended", got)
 	}
 
-	// Past the window from the FIRST failure, one more blip: the start of a
-	// new run, not the end of the old one.
+	// Past the window from the FIRST failure, one more blip.
 	rig.now = start.Add(ConnectGiveUp + 10*time.Second)
-	rig.runner.CollectErr = errBoxBlip
-	if err := collect(); !errors.Is(err, errBoxBlip) {
-		t.Fatalf("one failure after a collection that read the box = %v; want it retried", err)
+	rig.runner.CollectErr, rig.resumer.err = errBoxBlip, nil
+	if err := collect(); err != nil {
+		t.Fatalf("one failure after a collection that read the box = %v; want the turn to go on", err)
 	}
 	if failed := rig.failures(); len(failed) != 0 {
 		t.Fatalf("a box that answered %s earlier was given up: %+v",
 			ConnectGiveUp-5*time.Second, failed)
 	}
-	if got := rig.get("t1").Launch; got.CollectFailures != 1 ||
-		!got.CollectFailingSince.Equal(rig.now.UTC()) {
-		t.Errorf("record %+v; want one failure dated from now", got)
-	}
-
-	rig.runner.CollectErr, rig.resumer.err = nil, nil
-	if err := collect(); err != nil {
-		t.Fatalf("the retry: %v", err)
+	if resumed := rig.resumer.calls(); len(resumed) != 1 || resumed[0].Ended.Text != "Outcome: succeeded" {
+		t.Fatalf("resumed with %+v; want it resumed once, with what the box said", resumed)
 	}
 	rig.finished("t1")
 }
@@ -327,6 +320,13 @@ func (s *silentStore) MarkUnstarted(ctx context.Context, turnID string, mark Uns
 		return fmt.Errorf("sandbox: recording what run %s says of its session: %w", turnID, errStoreUnanswered)
 	}
 	return s.PendingStore.MarkUnstarted(ctx, turnID, mark)
+}
+
+func (s *silentStore) KeepOutcome(ctx context.Context, run PendingRun, kept KeptOutcome) error {
+	if s.isSilent("KeepOutcome") {
+		return fmt.Errorf("sandbox: keeping what run %s's job came to: %w", run.TurnID, errStoreUnanswered)
+	}
+	return s.PendingStore.KeepOutcome(ctx, run, kept)
 }
 
 func (s *silentStore) RetireSessions(ctx context.Context, turnID string, loss executorkeep.Loss,

@@ -2369,7 +2369,7 @@ func (ClaudeCode) readMainThread(ctx context.Context, box sandbox.Sandbox, paths
 	}
 	var summary *claudeSummaryReading
 	if ask.Summary {
-		if why := summaryReleaseWhy(ask.Release, claudeSummaryReleases...); why != "" {
+		if why := claudeSummaryWhy(ask.Release); why != "" {
 			reading.Summary = summaryUnread(why)
 		} else {
 			summary = &claudeSummaryReading{}

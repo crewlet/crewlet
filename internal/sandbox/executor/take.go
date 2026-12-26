@@ -385,6 +385,7 @@ func (r *Runner) TakeSession(ctx context.Context, box sandbox.Sandbox,
 	}
 	taken := sandbox.TakenSession{Archive: archive, Body: out, Framed: take.MediaApart, Keep: keep,
 		Context: meter.context, Count: meter.count, CountAnchor: meter.countAnchor, Next: meter.next,
+		Left:     meter.sessionLeft,
 		RunLines: runLines, Plain: askedPlain(take.CountPlain, plainBytes), ResumeRead: r.resumeRead(archive.Version)}
 	if cut != nil {
 		taken.Fallback = func() (sandbox.CarryFallback, sandbox.SessionArchive) {

@@ -1157,9 +1157,6 @@ type Coordinator struct {
 	// LAUNCHING, by turn id, for the launching frame to take
 	// ([Coordinator.LaunchStopped]). Under mu.
 	launchStops map[string]launchStop
-	// outcomes are the results of the claimed jobs whose turns run here, by turn
-	// id ([Coordinator.noteOutcome]). Under mu.
-	outcomes map[string]KeptOutcome
 	// boxesLeft are the claims whose row still names a box this node reclaimed for
 	// a relaunch it gave back, by turn id, for the claim's release to take off
 	// ([Release.BoxGone]). Under mu.
@@ -1397,7 +1394,6 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 		signals:      map[signal]uint64{},
 		stops:        map[string]seatStops{},
 		launchStops:  map[string]launchStop{},
-		outcomes:     map[string]KeptOutcome{},
 		boxesLeft:    map[string]bool{},
 		unfit:        map[string]bool{},
 		finishing:    map[string]bool{},
@@ -2043,7 +2039,6 @@ func (c *Coordinator) completeAdmitted(adm admitted, ev types.ExecutorFinished,
 	if done != nil {
 		defer done()
 	}
-	defer c.forgetOutcome(ev.TurnID)
 	if err != nil {
 		return fmt.Errorf("sandbox: claiming %s: %w", ev.TurnID, err)
 	}
@@ -2454,42 +2449,29 @@ func (c *Coordinator) collect(ctx context.Context, run PendingRun) (PendingRun, 
 	if c.ended != nil && (run.PastDeadline(c.fleet()) || run.beingEnded()) {
 		c.ended(run.TurnID)
 	}
-	// THE BOX IS READ WHERE IT IS ([Coordinator.boxResult]); the rest is this
-	// node's work under the turn the result is fitted for. The answer alone
-	// while the job's harness runs its passes after the turn ([BoxReadAnswer]).
+	// THE BOX IS READ WHERE IT IS, or what an earlier read of it kept is taken
+	// ([Coordinator.jobResult]); the rest is this node's work under the turn the
+	// result is fitted for. The answer alone while the job's harness runs its
+	// passes after the turn ([BoxReadAnswer]).
 	read := BoxReadCollect
 	if run.passesRunning() {
 		read = BoxReadAnswer
 	}
-	result, ended, err := Result{}, false, ErrBoxGone
-	if run.HasBox() {
-		result, ended, err = c.boxResult(ctx, run, read, true)
-	}
-	if errors.Is(err, ErrBoxGone) {
-		// READ BEFORE, and reclaimed for a relaunch that got no box
-		// ([launchOpening.fail]): what that read found, in the box's place.
-		kept, found, keptErr := c.pending.Outcome(ctx, run)
-		switch {
-		case keptErr != nil:
-			return run, Result{}, endNone, storeSilent(ctx, keptErr)
-		case found:
-			result, ended, err = kept.Result, kept.Ended, nil
-		}
-	}
+	job, err := c.jobResult(ctx, run, read)
 	if err != nil {
 		return run, Result{}, endNone, err
 	}
-	if read == BoxReadCollect {
-		c.noteOutcome(run, result, ended)
+	result := job.result
+	if job.answered {
+		// THE BOX ANSWERED, ending the run of failed collections behind this one
+		// whatever a later step does ([Release.BoxAnswered], [Release.HarnessEnd]).
+		// Marked here and not once this read returns: reading the pushes follows,
+		// and a read cut short there is one of those steps. The delivery knows it,
+		// so it reads no row for what the host's store says (renew.go).
+		run.BoxAnswered, run.BoxHarnessEnd = true, result.HarnessEnd
+		readTheBox(ctx)
 	}
-	// THE BOX ANSWERED, ending the run of failed collections behind this one
-	// whatever a later step does ([Release.BoxAnswered], [Release.HarnessEnd]).
-	// Marked here and not once this read returns: reading the pushes follows, and
-	// a read cut short there is one of those steps. The delivery knows it, so
-	// it reads no row for what the host's store says (renew.go).
-	run.BoxAnswered, run.BoxHarnessEnd = true, result.HarnessEnd
-	readTheBox(ctx)
-	end := engineEndOf(run, result, ended)
+	end := engineEndOf(run, result, job.ended)
 	asked := askedSaid(run, end)
 	switch end {
 	case endNone:
@@ -2507,7 +2489,7 @@ func (c *Coordinator) collect(ctx context.Context, run PendingRun) (PendingRun, 
 	case endDeadline:
 		result = endedAtDeadline(result, run.Deadline.Shown(), asked)
 	}
-	if ended {
+	if job.ended {
 		result = withoutShells(result)
 	}
 	c.warnNotesUnasked(ctx, run, result)
@@ -2779,6 +2761,9 @@ func (c *Coordinator) readBoxFor(ctx context.Context, run PendingRun, read BoxRe
 	if read != BoxReadCollect && read != BoxReadPasses {
 		return result, ended, nil
 	}
+	// AGAINST WHAT THE SESSION CARRIED BEFORE THIS JOB, which the write below
+	// replaces on the record with the job's own newest request.
+	result.ShortResume = run.shortResume(result)
 	// AND the copy's newest request size, the harness's count with its provider
 	// and release, its next-request estimate and why its box fell back, in the
 	// same write.
@@ -3217,10 +3202,8 @@ func launchDays(day string, result Result) []types.SpendDay {
 // ([types.ExecutorCollected]). ONCE, like the charge: it rides the release
 // ([LaunchRecord.Published]), a refused publish is NOT recorded so a retry re-offers
 // it, and the one remaining duplicate (reported failed, landed) errs like the
-// charge. Telemetry never fails the tail: a failure is logged. What the read found
-// spent goes on the record with it ([LaunchRecord.Spent]).
+// charge. Telemetry never fails the tail: a failure is logged.
 func (c *Coordinator) publishCollected(ctx context.Context, run PendingRun, result Result) LaunchRecord {
-	run.Launch.Spent = new(spendOf(result))
 	return c.publishLaunch(ctx, run, result, true)
 }
 
@@ -3267,6 +3250,7 @@ func (c *Coordinator) publishLaunch(ctx context.Context, run PendingRun, result 
 	}
 	c.meterGap(ctx, run, result)
 	c.meterSubagentGap(ctx, run, result)
+	c.meterShortResume(ctx, run, result)
 	facts.Published = true
 	return facts
 }
@@ -3283,6 +3267,23 @@ func (c *Coordinator) meterSubagentGap(ctx context.Context, run PendingRun, resu
 	}
 	log.InfoContext(ctx, "sandbox_subagent_gap", "turn_id", run.TurnID, "launch_id", run.LaunchID,
 		"agent_id", run.AgentID, "harness", run.Harness, "gap", string(gap))
+}
+
+// meterShortResume counts and says a published launch whose continued session
+// opened far smaller than it had been ([Result.ShortResume]), once, with its
+// record: an alarm, never a proof that words were lost.
+func (c *Coordinator) meterShortResume(ctx context.Context, run PendingRun, result Result) {
+	if result.ShortResume <= 0 {
+		return
+	}
+	if c.collectMeter != nil {
+		c.collectMeter.ShortResume(run.Harness)
+	}
+	log.WarnContext(ctx, "sandbox_resume_short", "turn_id", run.TurnID, "launch_id", run.LaunchID,
+		"agent_id", run.AgentID, "harness", run.Harness, "release", result.HarnessVersion,
+		"first_request_tokens", result.FirstRequest, "fewer_by", result.ShortResume,
+		"detail", "the run continued a session, and its first request held under three quarters of what the "+
+			"session last carried, with no compaction between: its harness may have left some of it out")
 }
 
 // meterGap counts and says a published launch's spend gap ([Result.SpendGap]),
@@ -3314,16 +3315,7 @@ func (c *Coordinator) meterGap(ctx context.Context, run PendingRun, result Resul
 // spend. Its clock is the store's instant for the launch and this node's for the
 // collection, so DURATION includes the waiter's poll interval.
 func collectedRecord(run PendingRun, facts LaunchRecord, result Result, collected time.Time) types.ExecutorCollected {
-	// THE SESSION AND RELEASE THE BOX NAMED are held to the shapes a harness gives
-	// them, whatever the runner or host made of them: each is the box's word, and
-	// one of any other shape is none, never cut (a shortened id names another).
-	session, release := result.SessionID, result.HarnessVersion
-	if !ValidSessionID(session) {
-		session = ""
-	}
-	if !ValidRelease(release) {
-		release = ""
-	}
+	result = asRecorded(result)
 	rec := types.ExecutorCollected{
 		Agent: run.AgentID, RoleName: run.Role,
 		TurnID: run.TurnID, WorkKey: run.WorkKey,
@@ -3371,38 +3363,32 @@ func collectedRecord(run PendingRun, facts LaunchRecord, result Result, collecte
 		// release, and what the read took of it to keep or why none, so a later
 		// launch knows whether it may continue it. The upload and record are made
 		// off the read, from the moment its take spooled the session.
-		HarnessSession: session,
-		HarnessVersion: release,
+		HarnessSession: result.SessionID,
+		HarnessVersion: result.HarnessVersion,
 		// AND WHICH BRIEF the launch handed it, whether the run continued the
 		// session it was asked to and, where not, why its script started its own
 		// with the fresh brief (the started phase record carries the fresh brief,
-		// which a continuing run never read). THE REASON IS HELD TO ITS BOUND
-		// HERE, redacted then cut ([BoundFellBack]): it is a line of a box file the
-		// run's own agent can write as long as the engine reads whole.
+		// which a continuing run never read).
 		Brief:                   string(facts.Brief),
 		HarnessSessionContinued: result.Continued,
 		SessionNotContinued:     finalNotContinued(run, facts, result),
 		// AND THE SEAT'S OTHER SESSIONS ITS BOX DID NOT TAKE IN, by the box's
 		// word, each held to its shape where it was read.
 		SessionsSearchSkipped: result.SearchSkipped,
-		// AND A DELETE ITS STORE REFUSED, at the executor log's bound for a
-		// reason: the box's word, which its agent can write.
-		SessionsSearchUnremoved: unkeptReason(result.SearchUnremoved),
+		// AND A DELETE ITS STORE REFUSED.
+		SessionsSearchUnremoved: result.SearchUnremoved,
 	}
 	if p := result.Passes; p != nil {
 		for _, end := range p.Passes {
 			rec.Passes = append(rec.Passes, types.ExecutorPass{Pass: string(end.Pass), Outcome: string(end.Outcome)})
 		}
-		// AT THE BOUND OF A LINE ABOUT THEM: it can quote their box's file.
-		rec.PassesUnread = boundReason(p.Unread, PassWhyMax)
+		rec.PassesUnread = p.Unread
 	}
 	// The window its harness said it held the run to, none where it said none.
 	rec.ContextWindowTokens = int(result.ReportedWindow)
 	if kept := result.Kept; kept != nil {
 		rec.SessionTakenBytes = kept.Bytes
-		// AND WHY IT WAS NOT KEPT, at the executor log's bound for the reason: it
-		// quotes the take's refusal, which can quote the box's archive.
-		rec.SessionNotKept = unkeptReason(kept.NotKept)
+		rec.SessionNotKept = kept.NotKept
 		rec.SessionNotKeptLoss = kept.Loss
 	}
 	rec.StartedAt = facts.StartedAt.UTC()
@@ -4576,7 +4562,7 @@ func (c *Coordinator) markResumeBegun(ctx context.Context, run PendingRun, carry
 	ctx, cancel := c.rowContext(ctx, resumeCarryRecordBudget)
 	defer cancel()
 	if _, err := c.pending.MarkResumeBegun(ctx, run.TurnID, run.LaunchID, fenceOf(run), ResumeBegun{Carry: carry,
-		Steps: run.RoundSteps, Charge: run.Charge, Published: run.Launch.Published, Spent: run.Launch.Spent}); err != nil {
+		Steps: run.RoundSteps, Charge: run.Charge, Published: run.Launch.Published}); err != nil {
 		log.WarnContext(ctx, "sandbox_resume_carry_unrecorded", "turn_id", run.TurnID,
 			"carry", string(carry), "error", err.Error(),
 			"detail", "what the resumed turn does with its job's round was not recorded on the run; while "+
