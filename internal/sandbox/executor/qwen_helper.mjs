@@ -96,6 +96,10 @@ const framing = "\n[User message received during tool execution]: "
 // a limit only off a run that exited so (qwen.go, limitExit).
 const limitExit = 429 % 256
 
+// limitPollMs is the pause between two looks for the record of a request Qwen Code
+// failed the turn on (limitSaid).
+const limitPollMs = 50
+
 // stoppedExit is what the helper exits with once a signal stopped the turn,
 // as a process SIGTERM ended would.
 const stoppedExit = 143
@@ -483,7 +487,7 @@ class Host {
       code = 1
       if (error.code === 429) {
         code = limitExit
-        const said = this.limitRecord(session)
+        const said = await this.limitSaid(session)
         if (said !== "") this.out({ type: "crewlet_qwen_limit", status_code: 429, error_message: said })
       }
       this.out({ type: "crewlet_qwen_end", error })
@@ -1391,6 +1395,21 @@ class Host {
       // None was written: the run is told of the loss alone.
     }
     return gapTold + (fresh.trim() === "" ? "" : gapFresh + fresh.trimEnd() + "\n\n" + gapOwn) + brief
+  }
+
+  // limitSaid is limitRecord once the record is there: QWEN CODE WRITES IT BESIDE ITS
+  // ANSWER, some 2 to 10 ms after it now and then (measured on 0.31.1), and a run that
+  // did not wait read a spent account as a failure of its own. One that has not come
+  // within config.limitRecordMs is taken as none, and a run told to stop, or a Qwen
+  // Code that is gone, waits for nothing more.
+  async limitSaid(session) {
+    const until = Date.now() + this.config.limitRecordMs
+    for (;;) {
+      const last = this.failedRequest === "" || this.stopping || this.outputClosed || Date.now() >= until
+      const said = this.limitRecord(session)
+      if (said !== "" || last) return said
+      await sleep(limitPollMs)
+    }
   }
 
   // limitRecord is the provider's own words for the 429 Qwen Code failed the

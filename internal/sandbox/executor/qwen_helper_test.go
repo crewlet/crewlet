@@ -227,7 +227,7 @@ func startQwenHelperAmong(t *testing.T, mode string, held []byte, files map[stri
 	full := map[string]any{"authType": "openai", "qwenHome": run.home, "servers": []string{"probe"},
 		"bridge": "probe", "mcpWaitMs": 60000, "notes": notes, "namespace": "crewlet", "memoryChainMs": 60000,
 		"memoryAnswerMs": 0, "noteRewriteMs": 500, "passIdleMs": 500, "passRetryMs": 500, "passBoundMs": 60000, "passExitMs": 1000,
-		"finishing": run.finishing(), "passesEnded": run.passesEnded()}
+		"limitRecordMs": 60000, "finishing": run.finishing(), "passesEnded": run.passesEnded()}
 	for k, v := range config {
 		full[k] = v
 	}
@@ -716,18 +716,16 @@ func TestAQwenRunStopsWithCancelNeverASignal(t *testing.T) {
 	}
 }
 
-// AFTER QWEN CODE'S OWN 429 FAILURE THE HELPER QUOTES ONLY THE FAILING
-// REQUEST'S RECORD, AND NEVER OTHERWISE. Replayed from 0.28.4's turns that
-// failed on a spent quota and on a rate limit, each after seven attempts,
-// with their own chat files: the helper exits 173 and quotes the provider's
-// words of the request that failed last, the first record naming it, so a
-// record a process of the box appended later under the same request is never
-// read; a turn that finished never reads the chat file, whatever it holds. The
-// records may be in the file beside it, as 0.31.0 keeps them.
+// AFTER QWEN CODE'S OWN 429 FAILURE THE HELPER QUOTES ONLY THE FAILING REQUEST'S
+// RECORD, AND NEVER OTHERWISE. Replayed from 0.28.4's turns that failed on a spent
+// quota and on a rate limit with their chat files: the first record naming the
+// request is quoted, never one appended later under it, from the chat file or, as
+// 0.31.0 keeps it, the file beside it. One written after the answer is waited for,
+// to the bound or a stop.
 //
-// Mutations, each red: quote the last api_error record of the file; quote
-// the last record naming the failed request; read the record on a turn that
-// did not fail; exit 1 on the 429; read either file alone.
+// Mutations, each red: quote the last api_error record, or the last naming the
+// request; read it on a turn that did not fail; exit 1 on the 429; read either file
+// alone; look once; wait without a bound, or past a stop.
 func TestAfterQwensOwn429TheHelperQuotesOnlyTheFailingRequestsRecord(t *testing.T) {
 	t.Parallel()
 	captures := filepath.Join("testdata", "qwen", "0.28.4")
@@ -764,7 +762,9 @@ func TestAfterQwensOwn429TheHelperQuotesOnlyTheFailingRequestsRecord(t *testing.
 	}
 	for name, tc := range map[string]struct {
 		turn, seed string
-		beside     bool // the records are in the file beside the chat file
+		beside     bool   // the records are in the file beside the chat file
+		late       string // when the records are written past the answer (QWEN_FAKE_SEED_LATE)
+		config     map[string]any
 		code       int
 		said       string // the limit line's words, "" for none
 	}{
@@ -772,6 +772,15 @@ func TestAfterQwensOwn429TheHelperQuotesOnlyTheFailingRequestsRecord(t *testing.
 			said: "429 You exceeded your current quota"},
 		"a spent quota recorded beside the chat file": {turn: "acp-quota.jsonl", seed: filepath.Join(captures, "chat-quota.jsonl"),
 			beside: true, code: 173, said: "429 You exceeded your current quota"},
+		"a spent quota recorded after the answer": {turn: "acp-quota.jsonl", seed: filepath.Join(captures, "chat-quota.jsonl"),
+			late: "200", code: 173, said: "429 You exceeded your current quota"},
+		"a spent quota recorded beside the chat file after the answer": {turn: "acp-quota.jsonl",
+			seed: filepath.Join(captures, "chat-quota.jsonl"), beside: true, late: "200", code: 173,
+			said: "429 You exceeded your current quota"},
+		"a spent quota whose record never comes": {turn: "acp-quota.jsonl", seed: filepath.Join(captures, "chat-rate.jsonl"),
+			config: map[string]any{"limitRecordMs": 300}, code: 173},
+		"a stop while its record is waited for": {turn: "acp-quota.jsonl", seed: filepath.Join(captures, "chat-quota.jsonl"),
+			late: "stop", config: map[string]any{"limitRecordMs": 3_600_000}, code: 143},
 		"a rate limit with a quota record appended": {turn: "acp-rate.jsonl", seed: forged, code: 173,
 			said: "429 Rate limit reached"},
 		"a finished turn with quota records": {turn: "acp-note.jsonl",
@@ -787,7 +796,7 @@ func TestAfterQwensOwn429TheHelperQuotesOnlyTheFailingRequestsRecord(t *testing.
 			if tc.beside {
 				into = "QWEN_FAKE_TELEMETRY_SEED="
 			}
-			run := startQwenHelper(t, newQwenBridge(t).steer(), tc.turn, nil, into+seed)
+			run := startQwenHelper(t, newQwenBridge(t).steer(), tc.turn, tc.config, into+seed, "QWEN_FAKE_SEED_LATE="+tc.late)
 			lines, code := run.finish(t)
 			if code != tc.code {
 				t.Errorf("the helper exited %d, want %d", code, tc.code)

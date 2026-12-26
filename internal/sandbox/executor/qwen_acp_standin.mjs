@@ -30,6 +30,9 @@
 //                     prompt is answered
 //   QWEN_FAKE_TELEMETRY_SEED the file beside it that 0.31.0 records requests
 //                     in, laid likewise
+//   QWEN_FAKE_SEED_LATE lays both that many milliseconds after context_usage is
+//                     answered, which the helper asks last before a turn's end, or,
+//                     for "stop", never, and stops the helper then
 //   QWEN_FAKE_TURN_MARK a file written as a turn after the brief's opens to
 //                     drain a note (drain), which a test's bridge holds the
 //                     note back for
@@ -433,14 +436,7 @@ async function replay(promptID) {
       log({ holding: true })
       await cancelArrived
     } else if (m.dir === "in-resp" && m.id === promptCaptured) {
-      if (env.QWEN_FAKE_CHAT_SEED) {
-        fs.mkdirSync(path.dirname(chatFile()), { recursive: true })
-        fs.appendFileSync(chatFile(), replace(fs.readFileSync(env.QWEN_FAKE_CHAT_SEED, "utf8"), from))
-      }
-      if (env.QWEN_FAKE_TELEMETRY_SEED) {
-        fs.mkdirSync(path.dirname(chatFile()), { recursive: true })
-        fs.writeFileSync(chatFile().replace(/\.jsonl$/, ".telemetry.json"), replace(fs.readFileSync(env.QWEN_FAKE_TELEMETRY_SEED, "utf8"), from))
-      }
+      if (!env.QWEN_FAKE_SEED_LATE) seed(from)
       if (background?.fold?.brief) await foldTurn(background.fold)
       if (owedReply) reply()
       owedReply = false
@@ -451,6 +447,18 @@ async function replay(promptID) {
       memory()
       return
     }
+  }
+}
+
+// seed lays the files of QWEN_FAKE_CHAT_SEED and QWEN_FAKE_TELEMETRY_SEED, of the
+// session from.
+function seed(from) {
+  fs.mkdirSync(path.dirname(chatFile()), { recursive: true })
+  if (env.QWEN_FAKE_CHAT_SEED) {
+    fs.appendFileSync(chatFile(), replace(fs.readFileSync(env.QWEN_FAKE_CHAT_SEED, "utf8"), from))
+  }
+  if (env.QWEN_FAKE_TELEMETRY_SEED) {
+    fs.writeFileSync(chatFile().replace(/\.jsonl$/, ".telemetry.json"), replace(fs.readFileSync(env.QWEN_FAKE_TELEMETRY_SEED, "utf8"), from))
   }
 }
 
@@ -780,6 +788,9 @@ process.stdin.on("data", (chunk) => {
           "acp-note.jsonl")), m.method)[0], sessionOf(turn))
         if (background?.usageSlowMs) setTimeout(window, background.usageSlowMs)
         else window()
+        const late = env.QWEN_FAKE_SEED_LATE
+        if (late === "stop") setTimeout(() => process.kill(process.ppid, "SIGTERM"), 200)
+        else if (late) setTimeout(() => seed(sessionOf(turn)), Number(late))
         break
       }
       case "qwen/status/session/stats":

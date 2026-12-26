@@ -99,7 +99,8 @@ func TestAQwenRunsSettingsAreTheMeasuredShapesAndFollowItsWiring(t *testing.T) {
 		"defaults": p.QwenSystemDefaults(), "memoryChainMs": float64(420000), "memoryAnswerMs": float64(30000),
 		"memoryExtractMs": float64(120000),
 		"noteRewriteMs":   float64(60000), "passIdleMs": float64(5000), "passRetryMs": float64(90000), "passBoundMs": float64(3600000), "passExitMs": float64(30000),
-		"finishing": p.Finishing(), "passesEnded": p.PassesEnded()}
+		"limitRecordMs": float64(1000),
+		"finishing":     p.Finishing(), "passesEnded": p.PassesEnded()}
 	for key, value := range want {
 		got, _ := json.Marshal(helper[key])
 		if exp, _ := json.Marshal(value); string(got) != string(exp) {

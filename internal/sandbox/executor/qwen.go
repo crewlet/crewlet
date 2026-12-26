@@ -602,6 +602,9 @@ type qwenHelperConfig struct {
 	PassExitMs  int64  `json:"passExitMs"`
 	Finishing   string `json:"finishing"`
 	PassesEnded string `json:"passesEnded"`
+	// LimitRecordMs is how long the helper waits for the record of the request a
+	// 429 failed the turn on ([qwenLimitRecord]).
+	LimitRecordMs int64 `json:"limitRecordMs"`
 }
 
 // qwenMCPWait bounds the wait for the run's MCP servers to connect before its
@@ -631,6 +634,12 @@ const qwenMemoryChain = 7 * time.Minute
 // extraction Qwen Code skipped, short of memory, is held for all of it, since nothing
 // tells: its answer is out by then, and a message that waits ends it after 30 s.
 const qwenMemoryExtract = 2 * time.Minute
+
+// qwenLimitRecord is how long a turn that failed on a 429 waits for Qwen Code's
+// record of that request, which alone tells a spent account from a passing rate
+// limit. It came 2 to 10 ms after the answer where it came late (measured on
+// 0.31.1): a hundred times that, on a run that is over and failed anyway.
+const qwenLimitRecord = time.Second
 
 // qwenPassIdle is how long after its last request was answered an agent of Qwen
 // Code's memory is taken as done, its end being told nowhere. What lies between
@@ -700,6 +709,7 @@ func qwenHelperConfigOf(req sandbox.RunRequest, paths Paths) qwenHelperConfig {
 		PassRetryMs:     qwenPassRetry.Milliseconds(),
 		PassBoundMs:     qwenPassBound.Milliseconds(),
 		PassExitMs:      qwenPassExit.Milliseconds(),
+		LimitRecordMs:   qwenLimitRecord.Milliseconds(),
 		Finishing:       paths.Finishing(),
 		PassesEnded:     paths.PassesEnded(),
 	}
