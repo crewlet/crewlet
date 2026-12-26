@@ -2846,9 +2846,9 @@ type PendingStore interface {
 	// holding a conversation with nowhere to put it, must fail the run rather than keep a
 	// box. A RUN WHOSE ENDING IS DECIDED IS REFUSED WITH [ErrRunEnding], since a stop
 	// ended the launch under it ([Coordinator.StopSeat]), and one a newer lease owns with
-	// [ErrSeatNotHeld] ([Suspension.Fence]). A STATE PAST ITS SHARE OF THE
-	// ROW ([ExecuteStateBytes]) IS REFUSED with [ErrStateTooLarge] before any write: the
-	// park condenses to fit (internal/agent/execstate's EncodeWithin).
+	// [ErrSeatNotHeld] ([Suspension.Fence]). A STATE NO ROW CAN TAKE IS REFUSED before
+	// any write: past its share ([ExecuteStateBytes]) with [ErrStateTooLarge], and one
+	// that is no JSON with [ErrRunUnencodable].
 	MarkSuspended(ctx context.Context, turnID string, s Suspension) (bool, error)
 
 	// AppendBridgeCall makes one step of a bridged call onto the run's log

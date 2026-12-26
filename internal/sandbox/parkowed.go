@@ -43,7 +43,7 @@ const (
 	// ParkLeft is one whose run another launch or a newer lease has: nothing
 	// about it is this frame's to settle.
 	ParkLeft ParkEnd = "left"
-	// ParkRefused is one no retry lands: its state is past what the row takes.
+	// ParkRefused is one no retry lands: the row cannot take its state.
 	ParkRefused ParkEnd = "refused"
 )
 
@@ -98,7 +98,10 @@ func (c *Coordinator) Park(ctx context.Context, p Park) (end ParkEnd, cause erro
 }
 
 // tryPark makes a park's write once. A DECLINED ONE IS READ BACK: a write whose
-// answer was lost may have landed, and the row then says so.
+// answer was lost may have landed, and the row then says so. WHAT FAILS THE SAME WAY
+// EACH TIME IS REFUSED, never owed: kept, it would leave the run launching for good.
+// A row this build cannot DECODE stays owed: nobody here can say what it holds, and
+// one that can, a newer build, may hold the seat next.
 func (c *Coordinator) tryPark(ctx context.Context, p Park) (ParkEnd, error) {
 	writeCtx, written := c.rowContext(ctx, discardGrace)
 	defer written()
@@ -108,7 +111,8 @@ func (c *Coordinator) tryPark(ctx context.Context, p Park) (ParkEnd, error) {
 		return ParkLanded, nil
 	case errors.Is(err, ErrSeatNotHeld):
 		return ParkLeft, nil
-	case p.Suspension.Launch == "", errors.Is(err, ErrStateTooLarge), errors.Is(err, coord.ErrValueTooLarge):
+	case p.Suspension.Launch == "", errors.Is(err, ErrStateTooLarge), errors.Is(err, ErrRunUnencodable),
+		errors.Is(err, coord.ErrValueTooLarge):
 		return ParkRefused, err
 	case err != nil && !errors.Is(err, ErrRunEnding):
 		// UNKNOWN, whatever else it is ([coord.ErrUnavailable]).

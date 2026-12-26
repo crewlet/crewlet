@@ -223,22 +223,27 @@ func TestAStoppedNodeForgetsItsOwedParks(t *testing.T) {
 // ONLY SILENCE IS ASKED AGAIN: every other answer ends the park as the store gave
 // it, with no try armed.
 //
-// Mutation: keep whatever failed, and a state past its share is written for good.
+// Mutations: keep whatever failed, and a state past its share is written for good;
+// leave the encoding's error out of what is refused, and so is one that is no JSON.
 func TestAParkIsOwedForSilenceAlone(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
 		err  error
+		row  func(*coordRig)
 		park func(*Park)
 		want ParkEnd
 	}{
-		"a state past its share":       {err: ErrStateTooLarge, want: ParkRefused},
-		"a row past what a key takes":  {err: coord.ErrValueTooLarge, want: ParkRefused},
-		"a newer lease on the run":     {err: ErrSeatNotHeld, want: ParkLeft},
-		"a failure nobody wrapped":     {err: errors.New("no route to host"), want: ParkOwed},
-		"another launch of the turn":   {park: func(p *Park) { p.Suspension.Launch = "the job before" }, want: ParkLeft},
-		"a run with no record":         {park: func(p *Park) { p.Turn = "never-launched" }, want: ParkDeclined},
-		"a park that names no job":     {park: func(p *Park) { p.Suspension.Launch = "" }, want: ParkRefused},
-		"a store that takes the write": {want: ParkLanded},
+		"a state past its share":         {err: ErrStateTooLarge, want: ParkRefused},
+		"a row past what a key takes":    {err: coord.ErrValueTooLarge, want: ParkRefused},
+		"a state that is no JSON":        {park: func(p *Park) { p.Suspension.State = json.RawMessage(`{"version":`) }, want: ParkRefused},
+		"a row this build cannot decode": {row: (*coordRig).undecodable, want: ParkOwed},
+		"a write its frame's end cut":    {err: context.Canceled, want: ParkOwed},
+		"a newer lease on the run":       {err: ErrSeatNotHeld, want: ParkLeft},
+		"a failure nobody wrapped":       {err: errors.New("no route to host"), want: ParkOwed},
+		"another launch of the turn":     {park: func(p *Park) { p.Suspension.Launch = "the job before" }, want: ParkLeft},
+		"a run with no record":           {park: func(p *Park) { p.Turn = "never-launched" }, want: ParkDeclined},
+		"a park that names no job":       {park: func(p *Park) { p.Suspension.Launch = "" }, want: ParkRefused},
+		"a store that takes the write":   {want: ParkLanded},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -248,6 +253,9 @@ func TestAParkIsOwedForSilenceAlone(t *testing.T) {
 			park := parkOf(t, rig, &[]parkedLate{})
 			if c.park != nil {
 				c.park(&park)
+			}
+			if c.row != nil {
+				c.row(rig)
 			}
 			end, cause := rig.coordinator.Park(t.Context(), park)
 			if end != c.want || !end.Valid() {
@@ -389,5 +397,19 @@ func (r *coordRig) leftAlone(got PendingRun, status string) {
 	}
 	if killed := r.provider.KilledIDs(); slices.Contains(killed, got.SandboxID) {
 		r.t.Errorf("killed %v, the box of a run that works on", killed)
+	}
+}
+
+// undecodable leaves t1 a record this build cannot read, as a newer one might write.
+func (r *coordRig) undecodable() {
+	r.t.Helper()
+	if _, _, err := r.pending.runs.MutateSandboxRun(r.t.Context(), "t1",
+		func(coord.Record) (coord.SandboxRunChange, error) {
+			return coord.SandboxRunChange{Put: []byte(`{"status":7}`)}, nil
+		}); err != nil {
+		r.t.Fatalf("MutateSandboxRun: %v", err)
+	}
+	if _, _, err := r.pending.Get(r.t.Context(), "t1"); err == nil {
+		r.t.Fatal("this build reads the record, so the case asserts nothing")
 	}
 }

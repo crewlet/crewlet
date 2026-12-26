@@ -4256,7 +4256,7 @@ func outranked(run PendingRun, fence Fence) bool {
 func encodeRun(run PendingRun) ([]byte, error) {
 	raw, err := marshalCarrying(run, pendingRunKeys(), run.Extra)
 	if err != nil {
-		return nil, fmt.Errorf("sandbox: encode run %s: %w", run.TurnID, err)
+		return nil, fmt.Errorf("sandbox: encode run %s: %w: %w", run.TurnID, ErrRunUnencodable, err)
 	}
 	return raw, nil
 }
