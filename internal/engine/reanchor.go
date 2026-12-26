@@ -403,6 +403,7 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 	if floorErr == nil && published && sameStream(floor.RemovedFrom, in.StreamCreatedAt) &&
 		max(floor.Floor, floor.Removed) >= in.FirstSeq {
 		in.Trim = statelog.TrimmedAt{Known: true, Generation: floor.Generation, Own: floor.By == self,
+			Floor: floor.Floor,
 			// AS [nextRemoved] TELLS IT.
 			Before: max(floor.Floor, floor.Removed) > in.LastSeq+1}
 	}

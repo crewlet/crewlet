@@ -100,3 +100,28 @@ func TestTwoCopiesWentApartWhereOneAloneWentThroughAReanchor(t *testing.T) {
 		}
 	}
 }
+
+// A FLOOR REFUSES AN EVICTION ONLY FROM ROWS OF ITS OWN GENERATION: its number says nothing in another one.
+//
+// Mutations: go by the log's first record alone; take a floor of another generation.
+func TestAFloorRefusesAnEvictionFromRowsOfItsOwnGeneration(t *testing.T) {
+	t.Parallel()
+	floor := TrimmedAt{Known: true, Generation: 1, Floor: 9}
+	for name, tc := range map[string]struct {
+		trim       TrimmedAt
+		gen        uint32
+		seq, first uint64
+		want       bool
+	}{
+		"below it":                    {floor, 1, 5, 1, false},
+		"up to it":                    {floor, 1, 8, 1, true},
+		"rows of a later generation":  {floor, 2, 5, 1, true},
+		"rows of an older generation": {floor, 0, 5, 1, true},
+		"of another log":              {TrimmedAt{Generation: 1, Floor: 9}, 1, 5, 1, true},
+		"below the log's own":         {floor, 2, 5, 7, false},
+	} {
+		if got := tc.trim.evicts(tc.gen, tc.seq, tc.first); got != tc.want {
+			t.Errorf("%s: an eviction counts %v, want %v", name, got, tc.want)
+		}
+	}
+}

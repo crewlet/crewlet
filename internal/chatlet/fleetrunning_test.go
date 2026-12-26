@@ -289,6 +289,119 @@ func TestAPeerThatHasReadNothingIsGonePast(t *testing.T) {
 	}
 }
 
+// beforeATrim is b, which re-anchored the log once a restore from before a trim took records 6 to 9, back on a copy
+// that ends at 5: the log holds what that reads next, and the floor that the trim published lies past it.
+func beforeATrim(w *fleetWorld, a, b *fleetNode) {
+	older := b.copied()
+	for room := range 4 {
+		a.opensRoom(room + 6)
+	}
+	a.sync()
+	b.sync()
+	w.trimmedTo(9)
+	w.floorStays, w.log.first = true, 1 // the register is no part of the log's backup
+	w.again(5)
+	b.goesOn(false)
+	b.replaced(older)
+}
+
+// WHERE THE FLOOR CAN'T BE READ nobody is sent to evict a node: that is refused until it can, and the log's first
+// record alone says nothing of it. Once it can, the way that is named is taken.
+//
+// Mutation: go by the log's first record alone.
+func TestNobodyIsSentToEvictWhereTheFloorCantBeRead(t *testing.T) {
+	t.Parallel()
+	w := newFleetWorld(t, "a", "b")
+	a, b := w.nodes[0], w.nodes[1]
+	for room := range 5 {
+		a.opensRoom(room + 1)
+	}
+	a.sync()
+	b.sync()
+	beforeATrim(w, a, b)
+	a.sync()
+	w.runs, w.floorUnread = map[string]bool{"a": true, "b": true}, true
+	for _, force := range []bool{false, true} {
+		err := a.reanchors(force)
+		if err == nil || !strings.Contains(err.Error(), "nothing says which node can still write an eviction") ||
+			strings.Contains(err.Error(), "retention evict") {
+			w.fails("a says %v (force %v), want that nobody can tell who can evict", err, force)
+		}
+	}
+	w.floorUnread = false
+	if err := w.goOnTogether(a); err != nil {
+		w.fails("no way on is named: %v", err)
+	}
+}
+
+// A STOPPED PEER IS PASSED ONLY WHERE NO EVICTION COUNTS from these rows. Where they can write one, the force flag is
+// refused as ever. Below the floor that a trim published in their generation they can't, though the log holds the
+// next record: so none is named, and a backup that reaches past the log's end goes on, as an empty database does.
+//
+// Mutations: go by the log's first record alone; take every published floor for one above these rows; count an empty
+// database's eviction.
+func TestAStoppedPeerIsPassedOnlyWhereNoEvictionCounts(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct{ below, empty bool }{
+		"below the trim's floor, with a nearer backup": {below: true},
+		"below it, with none":                          {below: true, empty: true},
+		"above it":                                     {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newFleetWorld(t, "a", "b")
+			a, b := w.nodes[0], w.nodes[1]
+			for room := range 5 {
+				a.opensRoom(room + 1)
+			}
+			a.sync()
+			b.sync()
+			older := a.copied()
+			for room := range 4 {
+				a.opensRoom(room + 6)
+			}
+			a.sync()
+			b.sync()
+			nearer := a.copied()
+			if w.trimmedTo(3); tc.below {
+				w.trimmedTo(9)
+			}
+			w.floorStays, w.log.first = true, 1 // the register is no part of the log's backup
+			w.again(5)
+			b.goesOn(false)
+			b.opensRoom(10)
+			b.sync()
+			a.replaced(older)
+			a.sync()
+			delete(w.register, "b") // it is gone before it published anything from there
+			if !tc.below {
+				a.staysOut(true, "retention evict b")
+				a.takes("b", false)
+				a.goesOn(false)
+				return
+			}
+			a.refusedGate("b", statelog.ReasonBehind)
+			err := a.reanchors(true)
+			if err == nil || !strings.Contains(err.Error(), "evict nobody") || !strings.Contains(err.Error(), "start it empty") ||
+				strings.Contains(err.Error(), "retention evict") {
+				w.fails("a says %v, want that it can evict nobody, the ways that go on and no command that doesn't", err)
+			}
+			if tc.empty {
+				a.replaced(nil)
+				a.refusedGate("b", statelog.ReasonBehind)
+				a.staysOut(false, "This node can evict nobody", "with the force flag", "gives up what only its rows hold")
+				a.goesOn(true)
+				a.hasRooms("room-1", "room-2", "room-3", "room-4", "room-5")
+				return
+			}
+			a.replaced(nearer)
+			a.staysOut(false, "force flag")
+			a.goesOn(true)
+			a.hasRooms("room-1", "room-2", "room-3", "room-4", "room-5", "room-6", "room-7", "room-8", "room-9")
+		})
+	}
+}
+
 // TWO NODES THAT RUN AND BOTH STOPPED ON THE LOG are told one way on, whichever is asked, with a flag or
 // without: neither has a snapshot to give, so none is promised. The one that holds more goes on, and nothing
 // it holds is lost.
@@ -331,6 +444,8 @@ func TestTwoRunningNodesThatBothStoppedAreToldOneWay(t *testing.T) {
 				a.replaced(old)
 				b.replaced(older)
 			}},
+		"a backup of before a trim, whose opener lost its database": {says: `so stop "b", re-run here with the force flag`,
+			loses: beforeATrim},
 	} {
 		for _, first := range []string{"a", "b"} {
 			t.Run(name+", asked on "+first, func(t *testing.T) {

@@ -69,7 +69,8 @@ func (in *ReanchorInputs) Weigh(ctx context.Context, log LogReader, peers []Peer
 			}
 			reads = held
 		}
-		peer.Evicts, peer.Serves = reads, reads && peer.Generation >= newest
+		peer.Evicts = reads && in.Trim.evicts(peer.Generation, peer.Seq, in.FirstSeq)
+		peer.Serves = reads && peer.Generation >= newest
 	}
 	in.Peers = peers
 	return nil
@@ -123,7 +124,11 @@ func (in ReanchorInputs) apart() error {
 		named, each, it = "<node>", " for each", "They then take"
 	}
 	where := "on this node"
-	switch cannot := in.Trimmed || in.offLog() || in.below(); {
+	switch cannot := in.evictsNobody(); {
+	case in.FloorUnread && (!cannot || themselves):
+		return refuseReanchor("%s. %s. One of them has to be evicted for that, and the floor that the trim published "+
+			"couldn't be read, so nothing says which node can still write an eviction there. Ask again in a minute.%s %s",
+			none, keeps, instead, stale)
 	case cannot && themselves:
 		where = "on " + words.And(others) + " itself"
 		if len(others) > 1 {

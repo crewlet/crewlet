@@ -331,6 +331,20 @@ type TrimmedAt struct {
 	// Before is that a restore came after it: the floor lies past the log's end, so the log may never have
 	// held the record of Generation.
 	Before bool
+
+	// Floor is the first record that a node which writes there has to have read up to: the trim may take what
+	// is below it at any time.
+	Floor uint64
+}
+
+// evicts is whether rows of the log that begins at first, which read it up to seq in generation gen, can write an
+// eviction there, AS THE WRITE'S OWN FENCE JUDGES IT ([ZeroFence.ClearForZero]): by the floor of their own
+// generation too, which a restore from before that trim leaves past the log's end.
+func (t TrimmedAt) evicts(gen uint32, seq, first uint64) bool {
+	if t.Known && t.Generation == gen {
+		first = max(first, t.Floor)
+	}
+	return Replayable(seq, first)
 }
 
 // took is whether the trim can have taken the record that opened gen, which is on the log no more: whoever

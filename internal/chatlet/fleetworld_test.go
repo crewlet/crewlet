@@ -1022,7 +1022,7 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 	in.FloorUnread = w.floorUnread
 	if w.floorBy != "" && !w.floorUnread && sameLog(w.floor.created, created) && w.floor.seq+1 >= first {
 		in.Trim = statelog.TrimmedAt{Known: true, Generation: w.floor.gen, Own: w.floorBy == n.id,
-			Before: w.floor.seq > last}
+			Before: w.floor.seq > last, Floor: w.floor.seq}
 	}
 	floorPast := w.floorBy != "" && !w.floorUnread && past.passed(w.floor)
 	if floorPast && w.floorBy != n.id {

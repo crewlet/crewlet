@@ -155,7 +155,8 @@ func TestAPeerIsOnThisStreamOnlyWhereItsRowSaysSo(t *testing.T) {
 // record that opened it. A floor at this node's own generation or of a deleted log uses none, and
 // one that can't be read says so.
 //
-// Mutations: count it only where its publisher is evicted; take an unreadable one for none.
+// Mutations: count it only where its publisher is evicted; take an unreadable one for none; leave out up to where it
+// goes, by which an eviction is judged.
 func TestAReanchorOpensNoGenerationAFloorStandsAt(t *testing.T) {
 	t.Parallel()
 	e, _ := aRunningNode(t)
@@ -182,6 +183,10 @@ func TestAReanchorOpensNoGenerationAFloorStandsAt(t *testing.T) {
 		if err != nil || in.Next() != tc.next || in.FloorUnread {
 			t.Errorf("over a floor at %s the next generation is %d (%v, unread %v), want %d", tc.name, in.Next(), err,
 				in.FloorUnread, tc.next)
+		}
+		if on := tc.of.Equal(live); in.Trim.Known != on || on && (in.Trim.Floor != 1 || in.Trim.Generation != tc.gen) {
+			t.Errorf("over a floor at %s the trim is taken for %+v, want record 1 of generation %d: %v", tc.name, in.Trim,
+				tc.gen, on)
 		}
 	}
 	s := e.core.Load().log

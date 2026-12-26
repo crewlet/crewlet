@@ -54,6 +54,48 @@ func confirmed() statelog.ReanchorGuard {
 	return statelog.ReanchorGuard{Confirm: statelog.ConfirmationOf(reanchorCreated)}
 }
 
+// A PEER PAST ROWS THAT CAN EVICT NOBODY IS LEFT BY THE FORCE FLAG, and one past rows that can by its eviction alone.
+// What says which is the floor a trim published in the rows' own generation, though the log holds their next record.
+// One that can't be read says neither, and the answer says so.
+//
+// Mutations: go by the log's first record alone; say nothing of a floor that wasn't read.
+func TestAPeerIsPassedByForceOnlyBelowTheTrimsFloor(t *testing.T) {
+	t.Parallel()
+	forced := confirmed()
+	forced.Force = true
+	for name, tc := range map[string]struct {
+		trim   statelog.TrimmedAt
+		unread bool
+		guard  statelog.ReanchorGuard
+		says   string // "" where it goes on
+	}{
+		"below the floor":            {trim: statelog.TrimmedAt{Known: true, Generation: 1, Floor: 9}, guard: confirmed(), says: "a trim may take what is below 9"},
+		"below it, by force":         {trim: statelog.TrimmedAt{Known: true, Generation: 1, Floor: 9}, guard: forced},
+		"above it, by force":         {trim: statelog.TrimmedAt{Known: true, Generation: 1, Floor: 6}, guard: forced, says: "retention evict node-2"},
+		"another one's, by force":    {trim: statelog.TrimmedAt{Known: true, Floor: 9}, guard: forced, says: "retention evict node-2"},
+		"none that could be read":    {unread: true, guard: confirmed(), says: "Ask again in a minute, before you evict one"},
+		"none that could, by force ": {unread: true, guard: forced, says: "Ask again in a minute, before you evict one"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			in := reanchorInputs()
+			in.KeyedTo, in.FirstSeq, in.Position, in.Highest, in.LastSeq = in.StreamCreatedAt, 1, 5, 5, 12
+			in.Abandoned, in.ReanchoredPeers = 2, []string{"node-2"}
+			in.Trim, in.FloorUnread = tc.trim, tc.unread
+			_, err := statelog.PermitReanchor(in, tc.guard)
+			if tc.says == "" {
+				if err != nil {
+					t.Fatalf("PermitReanchor = %v, want it to go on", err)
+				}
+				return
+			}
+			if !errors.Is(err, statelog.ErrReanchorRefused) || !strings.Contains(err.Error(), tc.says) {
+				t.Fatalf("PermitReanchor = %v, want a refusal that says %q", err, tc.says)
+			}
+		})
+	}
+}
+
 // EVERY GUARD REFUSES FOR ITS OWN REASON, and each one names a mistake that
 // cannot be undone.
 func TestAReanchorRefusesEveryWayItCanBeWrong(t *testing.T) {

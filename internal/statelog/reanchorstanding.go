@@ -355,7 +355,7 @@ func (d ReanchorDeps) readable(ctx context.Context, in ReanchorInputs, record []
 			"and one that can't stops there. Nothing was committed. Re-run in a minute, or with the force flag")
 	}
 	gone := "or evict it if it's gone for good. Then re-run. The force flag goes on without waiting for it"
-	if in.Trimmed || in.offLog() || in.below() {
+	if in.evictsNobody() {
 		gone = "then re-run. If it's gone for good, re-run with the force flag, which goes on without it, and evict " +
 			"it afterwards: until this log is re-anchored, this node can evict nobody on it"
 	}
