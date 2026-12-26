@@ -197,6 +197,12 @@ const keepUnlookedFor = kubeClaimTakeWait
 // ([Coordinator.endRun]).
 var errKeepUnlooked = errors.New("sandbox: the box could not be looked at, so it is not decided yet whether it is kept")
 
+// errKeepUndecided is a keep the coordination store or the executor log did not answer, which
+// says nothing of the box either. ASKED FOR AS LONG AS THEY ARE SILENT, no [keepUnlookedFor]:
+// the ending needs both to finish and the conversation's next turn to start, so a box given up
+// meanwhile would buy nobody anything. One past its age goes ([Coordinator.keepable]).
+var errKeepUndecided = errors.New("sandbox: what decides whether the box is kept could not be read")
+
 // refusedOwedFor is how long a box whose kill was refused counts as leaving the disk
 // ([owedBytes]). TEN MINUTES: the host's sweep tries the kill again every
 // [DefaultPollInterval], some forty times by then, so one that still stands may never go,
@@ -506,6 +512,9 @@ type keptState struct {
 	// boxes' budget, never evicted. Derived from the rows, so a restart measures
 	// them again rather than forgetting them.
 	parked map[restingBox]int64
+	// unread is the bytes of each kept box whose record does not read, measured once while it
+	// does not ([Coordinator.unreadBytes]).
+	unread map[string]int64
 
 	// archives is the fleet's sealed boxes ([CoordinatorOptions.BoxArchives]),
 	// nil where this node seals none; sealing the evicted boxes being sealed
@@ -586,6 +595,19 @@ func onDisk(keeper boxKeeper) diskKeeper {
 // Read off the row and this node's configuration alone, before any work on
 // the box; the head read is [Coordinator.keepBox]'s.
 func (c *Coordinator) keepable(run PendingRun, now coord.StoreNow[coord.InRuns]) string {
+	switch why := c.unkeepable(run); {
+	case why != "":
+		return why
+	case now.IsZero():
+		return "the runs bucket's clock was not read, so the box's age holds to no bound"
+	case run.BoxSince.StoodFor(now, KeptBoxMaxAge):
+		return "the box is past the age a box is continued in"
+	}
+	return ""
+}
+
+// unkeepable is [Coordinator.keepable] but for the box's age: what no clock changes.
+func (c *Coordinator) unkeepable(run PendingRun) string {
 	switch {
 	case c.hostRecords() == nil || c.kept.heads == nil:
 		return "this node keeps no box after its turn"
@@ -605,10 +627,8 @@ func (c *Coordinator) keepable(run PendingRun, now coord.StoreNow[coord.InRuns])
 		return "the box is on another node's host"
 	case c.keeperOf(Placement(run.Placement)) == nil:
 		return "the box's cell keeps no box after its turn"
-	case now.IsZero():
-		return "the runs bucket's clock was not read, so the box's age holds to no bound"
-	case run.BoxSince.IsZero() || run.BoxSince.StoodFor(now, KeptBoxMaxAge):
-		return "the box is past the age a box is continued in"
+	case run.BoxSince.IsZero():
+		return "the box's age is not known, so it holds to no bound"
 	}
 	return ""
 }
@@ -640,14 +660,32 @@ func (c *Coordinator) mayHaveKept(run PendingRun) bool {
 // keepBox keeps run's box where it ran for its conversation's next turn, in place of the
 // reclaim its settled ending decided, and reports whether it did ([Local.KeepBox]). A box
 // already kept for this turn stays as it is, WHATEVER KEEPS ONE NOW: an attempt cut before
-// the row said so ([PendingRun.BoxDone]) left its record. False reclaims it, records that
-// cannot be read included: left for the sweep, which reclaims nothing on such records, it
-// would stay up with its memory.
+// the row said so ([PendingRun.BoxDone]) left its record. False reclaims it.
 //
 // THE SCAN HAS ITS OWN TIME ([keepScanTimeout]), and the steps before and after it a
 // teardown's each, all within the stop's one grace, on a turn's own frame too. The error is
-// a box left as it is: the stop cut its keep, or its cell did not answer.
+// a box left as it is: the stop cut its keep, or its cell, its records or a store did not
+// answer. A box scanned by then is not scanned again ([keptScan]).
 func (c *Coordinator) keepBox(ctx context.Context, run PendingRun) (bool, error) {
+	kept, err := c.decideBox(ctx, run)
+	if err == nil {
+		c.mu.Lock()
+		delete(c.scanned, run.TurnID)
+		c.mu.Unlock()
+	}
+	return kept, err
+}
+
+// keptScan is what a run's keep made of its box, held until its record is written: made again,
+// the scan would take its minutes once more and find nothing left to say it removed, and a
+// cluster's box is gone by then, its home alone left.
+type keptScan struct {
+	handle, box string
+	facts       KeptFacts
+}
+
+// decideBox is [Coordinator.keepBox]'s one attempt.
+func (c *Coordinator) decideBox(ctx context.Context, run PendingRun) (bool, error) {
 	began := c.now()
 	whole, end := detach(context.WithValue(ctx, stopBoundKey{}, c.lastCalls))
 	defer end()
@@ -661,29 +699,26 @@ func (c *Coordinator) keepBox(ctx context.Context, run PendingRun) (bool, error)
 	keeper, store := keeperAndRecordsIn(m, Placement(run.Placement))
 	var records []KeptBox
 	if store != nil && c.mayBeKept(run) {
+		// ANOTHER BOX'S RECORD THAT DOES NOT READ says nothing of this one.
 		var err error
-		if records, err = store.List(ctx); err != nil {
-			if err = c.notKept(whole, run, fmt.Errorf("the kept boxes could not be read: %w", err)); err != nil {
-				return false, err
-			}
-			// A RECORD AN ATTEMPT CUT SHORT MAY HAVE LEFT, by the box's id alone:
-			// read again, it would name this node as keeping a box just reclaimed. A
-			// cell's own is left, as [Coordinator.recordKept] leaves it.
-			if diskKeeperIn(m, Placement(run.Placement)) != nil {
-				c.forgetKept(ctx, m, KeptBox{Box: run.SandboxID, Placement: Placement(run.Placement)})
-			}
-			return false, nil
+		if records, err = store.List(ctx); unreadOf(err, run.SandboxID) != nil {
+			return false, c.recordless(whole, m, run, fmt.Errorf("the kept boxes could not be read: %w", err))
 		}
 		if r, kept := recordFor(records, run.TurnID); kept && r.Box == run.SandboxID {
 			return true, nil
 		}
 	}
 	// THE AGE ON THE RUNS BUCKET'S CLOCK, read after the row ([PendingStore.RunsNow]).
-	now, err := c.pending.RunsNow(ctx)
-	if err != nil {
-		log.WarnContext(ctx, "sandbox_runs_clock_unread", "turn_id", run.TurnID, "error", err.Error())
+	// Asked only for a box nothing else refuses: one no ending keeps waits for no clock.
+	why := c.unkeepable(run)
+	if why == "" {
+		now, err := c.pending.RunsNow(ctx)
+		if err != nil {
+			return false, c.notKept(whole, run, fmt.Errorf("%w: the runs bucket's clock: %w", errKeepUndecided, err))
+		}
+		why = c.keepable(run, now)
 	}
-	if why := c.keepable(run, now); why != "" {
+	if why != "" {
 		log.DebugContext(ctx, "sandbox_box_not_kept", "turn_id", run.TurnID, "sandbox_id", run.SandboxID,
 			"detail", why)
 		return false, nil
@@ -706,22 +741,14 @@ func (c *Coordinator) keepBox(ctx context.Context, run PendingRun) (bool, error)
 	later, err := c.kept.heads.ReadAfter(ctx, run.AgentHandle, run.ConversationKey, readThrough)
 	switch {
 	case err != nil:
-		return false, c.notKept(whole, run, fmt.Errorf("its conversation's head could not be read: %w", err))
+		return false, c.notKept(whole, run, fmt.Errorf("%w: its conversation's head: %w", errKeepUndecided, err))
 	case later:
 		log.InfoContext(ctx, "sandbox_box_not_kept", "turn_id", run.TurnID, "sandbox_id", run.SandboxID,
 			"detail", "a turn that read the conversation later has already ended with a session, so this "+
 				"turn's box would be continued by nobody")
 		return false, nil
 	}
-	values, err := c.readyKept(ctx, m, run, records)
-	if err != nil {
-		return false, c.notKept(whole, run, err)
-	}
-	keeping, kept := context.WithTimeout(whole, keepTimeout)
-	facts, err := keeper.KeepBox(keeping, run.SandboxID, values, func(ctx context.Context, held []string, _ error) error {
-		return c.joinScrubbed(ctx, run, held) // as they are now; one not read ends the keep itself
-	})
-	kept()
+	facts, err := c.scanToKeep(ctx, whole, m, keeper, run, records)
 	if err != nil {
 		return false, c.notKept(whole, run, err)
 	}
@@ -746,8 +773,8 @@ func (c *Coordinator) keepBox(ctx context.Context, run PendingRun) (bool, error)
 	if onDisk(keeper) != nil {
 		record.Past = pastOf(records, run.SandboxID)
 	}
-	if err := c.recordKept(ctx, m, store, record); err != nil {
-		return false, c.notKept(whole, run, fmt.Errorf("its record could not be written: %w", err))
+	if err := recordKept(ctx, store, record); err != nil {
+		return false, c.recordless(whole, m, run, fmt.Errorf("its record could not be written: %w", err))
 	}
 	// A STOPPED BOX HOLDS NOTHING of the node: its room is given back.
 	c.boxBudget.Release(run.SandboxID)
@@ -757,6 +784,35 @@ func (c *Coordinator) keepBox(ctx context.Context, run PendingRun) (bool, error)
 		"detail", "the box is kept where it ran for its conversation's next turn")
 	c.meterKept(ctx)
 	return true, nil
+}
+
+// scanToKeep readies run's box and has keeper keep it, once: what an attempt made of it, whose
+// record is still to write, is answered again ([keptScan]).
+func (c *Coordinator) scanToKeep(ctx, whole context.Context, m *Manager, keeper boxKeeper, run PendingRun,
+	records []KeptBox) (KeptFacts, error) {
+
+	c.mu.Lock()
+	made, scanned := c.scanned[run.TurnID]
+	c.mu.Unlock()
+	if scanned && made.box == run.SandboxID {
+		return made.facts, nil
+	}
+	values, err := c.readyKept(ctx, m, run, records)
+	if err != nil {
+		return KeptFacts{}, err
+	}
+	keeping, kept := context.WithTimeout(whole, keepTimeout)
+	defer kept()
+	facts, err := keeper.KeepBox(keeping, run.SandboxID, values, func(ctx context.Context, held []string, _ error) error {
+		return c.joinScrubbed(ctx, run, held) // as they are now; one not read ends the keep itself
+	})
+	if err != nil {
+		return KeptFacts{}, err
+	}
+	c.mu.Lock()
+	c.scanned[run.TurnID] = keptScan{handle: run.AgentHandle, box: run.SandboxID, facts: facts}
+	c.mu.Unlock()
+	return facts, nil
 }
 
 // pastOf is the turns that left box so far, as [KeptBox.Past] keeps them, off
@@ -777,20 +833,16 @@ func pastOf(records []KeptBox, box string) []string {
 // after the scan have.
 const keptTries = 3
 
-// recordKept writes record through store, so that a box on this node's disk the
-// caller reclaims on its error has no record left naming it kept, whose next
-// turn would be told the box is gone. A failed write may have landed (its answer
-// lost), which the records say. A CELL'S OWN RECORD IS LEFT: it lies on the home
-// itself, which forgetting it deletes and the reclaim does not, so one that
-// landed still gives the next turn its home ([kubeClaims.Forget]).
-func (c *Coordinator) recordKept(ctx context.Context, m *Manager, store KeptBoxes, record KeptBox) error {
+// recordKept writes record through store. A failed write may have landed (its answer
+// lost), which the records say.
+func recordKept(ctx context.Context, store KeptBoxes, record KeptBox) error {
 	var err error
 	for range keptTries {
 		if err = store.Keep(ctx, record); err == nil {
 			return nil
 		}
 		records, unread := store.List(ctx)
-		if unread == nil && slices.ContainsFunc(records, func(r KeptBox) bool {
+		if unreadOf(unread, record.Box) == nil && slices.ContainsFunc(records, func(r KeptBox) bool {
 			return r.Box == record.Box && r.Turn == record.Turn && r.waiting()
 		}) {
 			return nil
@@ -799,8 +851,22 @@ func (c *Coordinator) recordKept(ctx context.Context, m *Manager, store KeptBoxe
 			break
 		}
 	}
-	if diskKeeperIn(m, record.Placement) != nil {
-		c.forgetKept(ctx, m, record)
+	return err
+}
+
+// recordless is [Coordinator.notKept] where the box's record was not read, or not written.
+// A NODE'S OWN RECORDS SAY NO MORE than that they did not answer. Given up, the box leaves
+// no record there naming it kept, which one cut short or unanswered may be: its next turn
+// would be told the box is gone. A CELL'S OWN IS LEFT: it lies on the home itself, which
+// forgetting it deletes and the reclaim does not, so one that landed still gives the next
+// turn its home ([kubeClaims.Forget]).
+func (c *Coordinator) recordless(whole context.Context, m *Manager, run PendingRun, err error) error {
+	onNode := diskKeeperIn(m, Placement(run.Placement)) != nil
+	if onNode {
+		err = unanswered(whole, err)
+	}
+	if err = c.notKept(whole, run, err); err == nil && onNode {
+		c.forgetKept(whole, m, KeptBox{Box: run.SandboxID, Placement: Placement(run.Placement)})
 	}
 	return err
 }
@@ -831,6 +897,9 @@ func (c *Coordinator) readyKept(ctx context.Context, m *Manager, run PendingRun,
 		recorded, err = c.recordedHanded(records, run.TurnID, run.SandboxID)
 		values = slices.Concat(values, recorded)
 	}
+	if errors.Is(err, ErrStoreSilent) {
+		err = fmt.Errorf("%w: %w", errKeepUndecided, err)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("what the box was handed could not be read, so it cannot be scrubbed "+
 			"of it: %w", err)
@@ -850,7 +919,7 @@ func (c *Coordinator) joinScrubbed(ctx context.Context, run PendingRun, values [
 	for _, v := range values {
 		more.record(v, time.Time{})
 	}
-	return c.pending.JoinHanded(ctx, run.TurnID, run.LaunchID, HandedFiles{}, func(sealed string) (string, string) {
+	err := c.pending.JoinHanded(ctx, run.TurnID, run.LaunchID, HandedFiles{}, func(sealed string) (string, string) {
 		next, why, cause := c.addHanded(run.TurnID, sealed, func(held *HandedSecrets) bool {
 			grown := held.union(more)
 			changed := len(grown.Values) > len(held.Values)
@@ -864,6 +933,10 @@ func (c *Coordinator) joinScrubbed(ctx context.Context, run PendingRun, values [
 		}
 		return next, ""
 	})
+	if err != nil {
+		return fmt.Errorf("%w: the values its box holds, to record: %w", errKeepUndecided, err)
+	}
+	return nil
 }
 
 // keepSaidBytes is the most of a failed scan's words its error carries: the
@@ -891,20 +964,26 @@ func valueLines(values []string) []string {
 }
 
 // notKept says why a box that could be kept is reclaimed instead. The error is a box NOT to
-// reclaim: the stop cut whole, the keep's context, or nothing could look ([errKeepUnlooked]).
+// reclaim: the stop cut whole, the keep's context, a store did not say what decides on it
+// ([errKeepUndecided]), or nothing could look at it, for a while ([errKeepUnlooked]).
 func (c *Coordinator) notKept(whole context.Context, run PendingRun, err error) error {
 	if whole.Err() != nil {
 		return fmt.Errorf("the engine stopped before run %s's box was kept, which its next process does: %w",
 			run.TurnID, context.Cause(whole))
 	}
 	ctx := whole
-	if unasked(ctx, err) {
-		if since := c.unlookedSince(run); since.IsZero() || c.now().Sub(since) < keepUnlookedFor {
-			log.WarnContext(ctx, "sandbox_box_unlooked", "turn_id", run.TurnID, "sandbox_id", run.SandboxID,
-				"error", err.Error(), "detail", "the box stays as it is and its keep is tried again; its "+
-					"conversation's next message waits")
-			return fmt.Errorf("%w: %w", errKeepUnlooked, err)
+	undecided, away := errors.Is(err, errKeepUndecided), unasked(ctx, err)
+	since := c.unlookedSince(run)
+	if undecided || away && (since.IsZero() || c.now().Sub(since) < keepUnlookedFor) {
+		log.WarnContext(ctx, "sandbox_box_unlooked", "turn_id", run.TurnID, "sandbox_id", run.SandboxID,
+			"error", err.Error(), "detail", "the box stays as it is and its keep is tried again; its "+
+				"conversation's next message waits")
+		if undecided {
+			return err
 		}
+		return fmt.Errorf("%w: %w", errKeepUnlooked, err)
+	}
+	if away {
 		err = fmt.Errorf("the box could not be looked at for %s: %w", keepUnlookedFor, err)
 	}
 	log.WarnContext(ctx, "sandbox_box_not_kept", "turn_id", run.TurnID, "sandbox_id", run.SandboxID,
@@ -939,14 +1018,20 @@ func (c *Coordinator) roomFor(ctx context.Context, m *Manager, keeper diskKeeper
 	if store == nil {
 		return need == 0, nil
 	}
-	records, err := store.List(ctx)
+	// SHORT OF ONE BOX'S RECORD the rest are held to the budget all the same: that box, there
+	// until its record reads, would else cost every later turn its own. It is counted as it
+	// lies on the disk, and never evicted.
+	records, short := store.List(ctx)
+	if short != nil {
+		log.WarnContext(ctx, "sandbox_kept_unread", "error", short.Error(),
+			"detail", "a box whose record does not read is counted and not evicted; where none reads, none is evicted")
+	}
+	err := unreadOf(short, "")
 	if err != nil {
-		log.WarnContext(ctx, "sandbox_kept_unread", "error", err.Error(),
-			"detail", "no kept box is evicted this time")
 		if need == 0 {
 			return true, nil
 		}
-		return false, fmt.Errorf("the kept boxes could not be read for the room they leave: %w", err)
+		return false, unanswered(ctx, fmt.Errorf("the kept boxes could not be read for the room they leave: %w", err))
 	}
 	var total, parked int64
 	if budget > 0 {
@@ -957,8 +1042,8 @@ func (c *Coordinator) roomFor(ctx context.Context, m *Manager, keeper diskKeeper
 					"their last count and no box more is kept this time")
 			// THE LAST COUNT IS STILL ABOUT RIGHT: no run parks or ends while its row's store is silent.
 			if need > 0 {
-				return false, fmt.Errorf("the boxes of runs parked or ending could not be counted, so the "+
-					"room left is not known: %w", err)
+				return false, fmt.Errorf("%w: the boxes of runs parked or ending, for the room they leave: %w",
+					errKeepUndecided, err)
 			}
 		}
 	}
@@ -969,6 +1054,9 @@ func (c *Coordinator) roomFor(ctx context.Context, m *Manager, keeper diskKeeper
 	evicted, leaving := c.leavingKept()
 	owed := owedBytes(ctx, keeper, records, c.now())
 	total = parked
+	if budget > 0 {
+		total += c.unreadBytes(ctx, keeper, short, evicted)
+	}
 	naming := false
 	for _, r := range records {
 		naming = naming || r.naming()
@@ -1120,6 +1208,43 @@ func (c *Coordinator) parkedBytes(ctx context.Context, records []KeptBox) (int64
 		total += b
 	}
 	return total, nil
+}
+
+// unreadBytes is what the boxes hold whose records short, a list's error, says did not read:
+// each measured once while its record does not, but for one evicted, or counted with the
+// parked by its run ([Coordinator.parkedBytes]). One that cannot be measured counts nothing.
+func (c *Coordinator) unreadBytes(ctx context.Context, keeper diskKeeper, short error, evicted map[string]bool) int64 {
+	var boxes []string
+	if u, ok := errors.AsType[*unreadRecords](short); ok {
+		boxes = u.boxes
+	}
+	c.kept.mu.Lock()
+	known, parked := c.kept.unread, c.kept.parked // each written whole, never changed
+	c.kept.mu.Unlock()
+	held := map[string]int64{}
+	var total int64
+	for _, box := range boxes {
+		_, asked := parked[restingBox{box: box}]
+		_, settled := parked[restingBox{box: box, settled: true}]
+		if evicted[box] || asked || settled {
+			continue
+		}
+		bytes, measured := known[box]
+		if !measured {
+			var err error
+			if bytes, err = keeper.BoxBytes(ctx, box); err != nil {
+				log.WarnContext(ctx, "sandbox_kept_unmeasured", "sandbox_id", box, "error", err.Error(),
+					"detail", "its record does not read, and it counts nothing until it is measured")
+				continue
+			}
+		}
+		held[box] = bytes
+		total += bytes
+	}
+	c.kept.mu.Lock()
+	c.kept.unread = held
+	c.kept.mu.Unlock()
+	return total
 }
 
 // lastParked is what [Coordinator.parkedBytes] counted last, 0 before it ever did.
@@ -2025,7 +2150,10 @@ func (c *Coordinator) WatchKept(ctx context.Context) {
 	}
 	records, err := m.KeptBoxes().List(ctx)
 	if err != nil {
-		log.WarnContext(ctx, "sandbox_kept_unread", "error", err.Error(), "detail", "the watch passes nothing")
+		log.WarnContext(ctx, "sandbox_kept_unread", "error", err.Error(),
+			"detail", "the watch passes over a box whose record does not read, and where none reads, over all")
+	}
+	if unreadOf(err, "") != nil {
 		return
 	}
 	// THE RUNS BUCKET'S CLOCK, read once a pass after the records: unread, the

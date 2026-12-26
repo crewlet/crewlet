@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -21,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/externaltest"
+	"github.com/crewlet/crewlet/internal/queue/jetstream/linktest"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 )
 
@@ -667,10 +669,10 @@ func heldBefore(t *testing.T, q *Queue, held *jsapitest.Held, subject string) in
 // largest, and across a link a re-ask sent while the first reply crosses puts
 // the record on the link again, ahead of the node's lease renewals. So a read
 // by position is presumed lost only once its largest reply could have arrived
-// (crossed at the object store's floor and handled at the handling pace; for
-// this log's mebibyte, past any deadline here) and is asked once. The
-// last-sequence read is on every create's path and must be asked again in
-// seconds after an election, so it keeps the read term.
+// (for this log's mebibyte, past any deadline here), or once the leader answers
+// what was asked behind it ([jsprovision.Timing.Crossing]), which it never does
+// here. The last-sequence read is on every create's path and must be asked again
+// in seconds after an election, so it keeps the read term.
 func TestARecordReadAcrossALinkIsGivenItsRecordsArrival(t *testing.T) {
 	t.Parallel()
 	spec := probeDomain()
@@ -682,9 +684,9 @@ func TestARecordReadAcrossALinkIsGivenItsRecordsArrival(t *testing.T) {
 	}
 	const subject = "crewlet.probe.log.task.a"
 	appendN(t, log, subject, 1)
-	if want := jsapi.Arrival(1<<20, objstore.MiBPace); log.arrival != want {
+	if want, got := jsapi.Arrival(1<<20, objstore.MiBPace), log.leader.Term()-jsprovision.ReadTerm; got != want {
 		t.Fatalf("the log across a link gives a record read %v beyond the read term, want "+
-			"its largest message's arrival at the object store's floor, %v", log.arrival, want)
+			"its largest message's arrival at the object store's floor, %v", got, want)
 	}
 
 	// Past two of the read term's re-asks, and well inside the crossing.
@@ -707,10 +709,12 @@ func TestARecordReadAcrossALinkIsGivenItsRecordsArrival(t *testing.T) {
 		}, 2, 3},
 	} {
 		held := jsapitest.Hold(t, ns, jsapitest.MsgGet(spec.Name), nats.Token(leaderReadsToken))
+		silent := jsapitest.Hold(t, ns, jsapitest.StreamInfo(spec.Name), nats.Token(leaderReadsToken))
 		ctx, cancel := context.WithTimeout(t.Context(), wait)
 		err := c.read(ctx)
 		cancel()
 		held.Release()
+		silent.Release()
 		if !jsprovision.Unanswered(context.Background(), err) {
 			t.Errorf("%s nobody answered ended with %v, not as a read nobody answered", c.name, err)
 		}
@@ -719,6 +723,186 @@ func TestARecordReadAcrossALinkIsGivenItsRecordsArrival(t *testing.T) {
 				c.min, c.max)
 		}
 	}
+}
+
+// A WRITER'S LOOK AT A SUBJECT'S NEWEST RECORD DOES NOT PILE UP WHOLE REPLIES.
+//
+// The leader answers it with the record, which may be megabytes, and a broker
+// slower than the read term builds one for every request: at that cadence to the
+// read's ceiling they were more than a server lets wait for one client, and it
+// closed the connection under them. So it asks as often as any read while an
+// election runs, and then no sooner than the largest reply is handled. The cadence
+// is a hundredth of production's here, the handling the log's own.
+//
+// Mutation: ask at the read term throughout, and dozens are asked.
+func TestALookAtTheNewestRecordPilesUpNoReplies(t *testing.T) {
+	t.Parallel()
+	spec := probeDomain()
+	spec.MaxMessageBytes = queue.MaxPayloadBytes
+	ns, q := accountQueue(t, spec)
+	log, err := q.DomainLog(t.Context(), spec.Name)
+	if err != nil {
+		t.Fatalf("open the log: %v", err)
+	}
+	const subject = "crewlet.probe.log.task.a"
+	appendN(t, log, subject, 1)
+	timing := q.provisioning()
+	timing.ReadTerm, timing.ReAsk = timing.ReadTerm/100, timing.ReAsk/100
+	q.timing = timing
+
+	held := jsapitest.Hold(t, ns, jsapitest.MsgGet(spec.Name), nats.Token(leaderReadsToken))
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	if _, _, err = log.LastSeq(ctx, subject); !jsprovision.Unanswered(context.Background(), err) {
+		t.Fatalf("a look nobody answered said %v, want its silence", err)
+	}
+	if n := held.Count(); n < 2 || n > 3 {
+		t.Errorf("a look nobody answered was asked %d times in a second of a hundredth of the cadence, "+
+			"want the three an election is ridden out by", n)
+	}
+}
+
+// AN INFO NEVER OVERTAKES A RECORD THAT IS ON ITS WAY, which is all a read across a
+// link knows a request was dropped by ([jsprovision.Timing.Crossing]). Read in
+// nats-server v2.15.4: one queue holds a server's answers in the order they are ready.
+// The info here is asked once part of the record's reply has crossed, and answered
+// while most of it still waits.
+//
+// A server that sent its small answers first turns this red, and the reads that lean on
+// the order with it. Mutation: ask for the info ahead of the record.
+func TestAnInfoNeverOvertakesARecordOnItsWay(t *testing.T) {
+	t.Parallel()
+	ns := accountBroker(t)
+	spec := probeDomain()
+	near, err := nats.Connect(ns.ClientURL(), nats.Token(leaderReadsToken))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(near.Close)
+	js, err := jetstream.New(near)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := js.CreateStream(t.Context(), jetstream.StreamConfig{Name: spec.Name, Subjects: spec.Subjects}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := js.Publish(t.Context(), "crewlet.probe.log.task.a", make([]byte, 6<<20)); err != nil {
+		t.Fatal(err)
+	}
+
+	relay := linktest.SlowEachWay(t, ns.Addr().String(), 4<<20)
+	var crossed atomic.Int64
+	partly := make(chan struct{})
+	relay.Watch(func(c linktest.Crossing) {
+		if c.Way != linktest.ToNode {
+			return
+		}
+		if n := crossed.Add(int64(c.Bytes)); n >= 1<<20 && n-int64(c.Bytes) < 1<<20 {
+			close(partly)
+		}
+	})
+	far, err := nats.Connect("nats://"+relay.Addr(), nats.Token(leaderReadsToken))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(far.Close)
+	heard := make(chan *nats.Msg, 2)
+	inbox := far.NewInbox()
+	if _, err := far.ChanSubscribe(inbox+".*", heard); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	if err := far.PublishRequest(jsapitest.MsgGet(spec.Name), inbox+".record", []byte(`{"seq":1}`)); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-partly:
+	case <-ctx.Done():
+		t.Fatal("no part of the record's reply ever crossed")
+	}
+	if err := far.PublishRequest(jsapitest.StreamInfo(spec.Name), inbox+".info", nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"record", "info"} {
+		select {
+		case msg := <-heard:
+			if got := strings.TrimPrefix(msg.Subject, inbox+"."); got != want {
+				t.Fatalf("the %s was heard where the %s was due: a server's answers no longer keep "+
+					"the order they are ready in", got, want)
+			}
+		case <-ctx.Done():
+			t.Fatalf("the %s was never heard", want)
+		}
+	}
+}
+
+// A RECORD CROSSING SLOWLY IS NOT ASKED FOR TWICE, though the leader was asked something
+// behind it meanwhile: that answer waits behind the record's.
+//
+// Mutation: presume the request lost once the question is asked, not answered, and the
+// record is built and carried a second time.
+func TestARecordCrossingSlowlyIsNotAskedForTwice(t *testing.T) {
+	t.Parallel()
+	ns, near := accountQueue(t, slowlyRead())
+	log, err := near.DomainLog(t.Context(), slowlyRead().Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := make([]byte, 1<<20-1<<10)
+	if _, _, err := log.Append(t.Context(), "crewlet.probe.log.task.a", "", nil, body); err != nil {
+		t.Fatal(err)
+	}
+	spy, err := nats.Connect(ns.ClientURL(), nats.Token(leaderReadsToken))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(spy.Close)
+
+	// The reply is 1.4 MB: 7 s of link, where the question goes after 2.3.
+	relay := linktest.SlowEachWay(t, ns.Addr().String(), 200<<10)
+	q, err := Open(t.Context(), Config{URL: "nats://" + relay.Addr(), Token: leaderReadsToken})
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := q.Stop(context.WithoutCancel(t.Context())); err != nil {
+			t.Errorf("Stop: %v", err)
+		}
+	})
+	if log, err = q.DomainLog(t.Context(), slowlyRead().Name); err != nil {
+		t.Fatal(err)
+	}
+	var records, infos atomic.Int32
+	for subject, n := range map[string]*atomic.Int32{
+		jsapitest.MsgGet(slowlyRead().Name): &records, jsapitest.StreamInfo(slowlyRead().Name): &infos} {
+		if _, err := spy.Subscribe(subject, func(*nats.Msg) { n.Add(1) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := spy.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	_, got, _, held, err := log.At(t.Context(), 1)
+	if err != nil || !held || len(got) != len(body) {
+		t.Fatalf("the record read (%d bytes, %v, %v), want its %d", len(got), held, err, len(body))
+	}
+	if err := spy.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	if infos.Load() == 0 {
+		t.Error("the leader was asked nothing behind the record, so nothing here was put to the test")
+	}
+	if n := records.Load(); n != 1 {
+		t.Errorf("a record on its way was asked for %d times, want once", n)
+	}
+}
+
+// slowlyRead is a log of records of up to a mebibyte.
+func slowlyRead() DomainStream {
+	spec := probeDomain()
+	spec.MaxMessageBytes = 1 << 20
+	return spec
 }
 
 // A QUEUE'S LINK IS READ OFF HOW ITS OWN CONNECTION WAS MADE, where the queue
@@ -856,9 +1040,9 @@ func TestOnlyAMembersOwnConnectionCrossesNoLink(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open the log: %v", err)
 	}
-	if want := jsapi.Handling(int(spec.MaxMessageBytes)); log.arrival != want {
+	if want, got := jsapi.Handling(int(spec.MaxMessageBytes)), log.leader.Term()-jsprovision.ReadTerm; got != want {
 		t.Errorf("a member's record read is given %v beyond the read term, want the handling of a reply "+
-			"of its largest record and no crossing, %v", log.arrival, want)
+			"of its largest record and no crossing, %v", got, want)
 	}
 }
 

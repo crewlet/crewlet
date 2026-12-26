@@ -7,6 +7,23 @@ import (
 	"time"
 )
 
+// A POSITION ON A GENERATION THE LOG HAS LEFT IS HELD BY EVERY NODE ON THE NEXT,
+// however far it was: whoever carries one is never refused for it, and nothing
+// has to forget it. Mutation: compare the sequences alone.
+func TestAPositionOnAnEarlierGenerationIsReachedOnTheNext(t *testing.T) {
+	t.Parallel()
+	var w waiters
+	reached := func() Position { return Position{Stream: "s", Generation: 2, Seq: 1} }
+	ended, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := w.awaitPosition(ended, Position{Stream: "s", Generation: 1, Seq: 900}, reached); err != nil {
+		t.Fatalf("generation 1's record 900, awaited on generation 2 = %v, want it held", err)
+	}
+	if err := w.awaitPosition(ended, Position{Stream: "s", Generation: 2, Seq: 2}, reached); err == nil {
+		t.Fatal("a record this generation has not reached was held")
+	}
+}
+
 // A WAITER ON AN APPLIER THAT ENDS IS TOLD, NOT RELEASED: a released caller
 // blocked on a position the loop never reached would read rows below it and
 // report them at the level it asked for, a wrong answer on a running node

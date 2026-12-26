@@ -270,19 +270,20 @@ func (s server) answer(ctx context.Context, l lane, raw []byte) []byte {
 	if req.Spent != nil {
 		spent = *req.Spent
 	}
-	reason, detail, obsolete := ready(ctx, s.self, spec, b, req.Floors, req.AcceptLagging, spent)
-	for _, gone := range obsolete {
-		out.Obsolete = append(out.Obsolete, gone.Stream)
-	}
-	if reason != "" {
-		out.Unserved, out.Detail = reason, detail
+	if reason, detail, waited := ready(ctx, s.self, spec, b, req.Floors, req.AcceptLagging,
+		spent); reason != "" {
+		out.Unserved, out.Detail, out.Waited = reason, detail, waited
 		return s.encodeReply(out)
 	}
 	// A PAGE OR A CAPPED LIST HOLDS ITS WEIGHT of the node's answer budget
 	// from before it reads until its reply is written; a node whose budget
 	// stays full answers behind, as one that cannot answer inside its budget.
 	if weight := spec.answer.weight(); weight > 0 {
-		release, holdErr := s.answers.Acquire(ctx, queue.AnswerEstate, weight)
+		// Until its answer is due and no longer, as every wait here: ctx's own end
+		// is the instant the asker stops listening.
+		waitCtx, cancelWait, _ := statelog.WaitWithin(ctx, time.Until(due))
+		release, holdErr := s.answers.Acquire(waitCtx, queue.AnswerEstate, weight)
+		cancelWait()
 		if holdErr != nil {
 			out.Unserved, out.Detail = unservedBehind, fmt.Sprintf("%s: %v", s.self, holdErr)
 			return s.encodeReply(out)
@@ -435,19 +436,18 @@ func encodeResult(spec *opSpec, result any) ([]byte, error) {
 }
 
 // ready is the two gates a data node puts before an operation, for a peer and
-// its own router alike: no better node left to ask (a preference, [worse];
-// acceptLagging is the asker saying it has none, see [Router.route]), and the
-// asker's floors on the operation's own domain's log reached
-// ([opSpec.floorStream]). reason is empty when it may run; obsolete is every
-// floor on an abandoned generation, which the asker stops carrying.
+// its own router alike: no better node left to ask ([worse]; acceptLagging is the
+// asker saying it has none, see [Router.route]), and the asker's floors on the
+// operation's own domain's log reached ([opSpec.floorStream]). reason is empty
+// when it may run; waited is the floor it waited its whole bound for in vain,
+// which the nodes asked next only check ([statelog.Spent.Waited]).
 //
-// A floor on ANOTHER domain's log is skipped here rather than trusted to every
-// asker (package doc, "Read-your-writes: ONE floor table per node, consulted
-// for local reads too"). One already waited out on an earlier node
-// ([statelog.Spent.Waited]) is only checked, so a walk past N nodes behind one
-// floor waits one read budget, not N.
+// NO FLOOR IS PASSED OVER, except one on ANOTHER domain's log (package doc,
+// "Read-your-writes"). One on a generation the log has left is below every position
+// of the next, so it is held there; an applier that ends while it is waited for
+// says nothing about the rows, so the node runs nothing.
 func ready(ctx context.Context, self string, spec *opSpec, b Backend, floors []statelog.Position,
-	acceptLagging bool, spent statelog.Spent) (reason unservedReason, detail string, obsolete []statelog.Position) {
+	acceptLagging bool, spent statelog.Spent) (reason unservedReason, detail string, waited []statelog.Position) {
 
 	if !spec.ungated && !acceptLagging {
 		if reason, why := worse(ctx, self, spec, b); reason != "" {
@@ -461,23 +461,23 @@ func ready(ctx context.Context, self string, spec *opSpec, b Backend, floors []s
 		if floor.Seq == 0 || floor.Stream != spec.floorStream {
 			continue
 		}
-		waited := spent.WaitedFor(floor)
-		bound, gone, behind := waitFloor(ctx, b, floor, waited)
-		if gone {
-			obsolete = append(obsolete, floor)
-			continue
-		}
-		if behind != nil {
-			if waited {
-				return unservedBehind, fmt.Sprintf("%s has not applied %s, which a node "+
-					"asked before it already waited a whole bound for — so it waited for "+
-					"nothing", self, floor), obsolete
-			}
+		paid := spent.WaitedFor(floor)
+		bound, behind := waitFloor(ctx, b, floor, paid)
+		switch {
+		case behind == nil:
+		case errors.Is(behind, statelog.ErrWaitAbandoned):
+			return unservedBehind, fmt.Sprintf("%s stopped applying its log before it "+
+				"reached %s", self, floor), nil
+		case paid:
+			return unservedBehind, fmt.Sprintf("%s has not applied %s, which a node "+
+				"asked before it already waited a whole bound for — so it waited for "+
+				"nothing", self, floor), nil
+		default:
 			return unservedBehind, fmt.Sprintf("%s has not applied %s within %s: %v",
-				self, floor, bound, behind), obsolete
+				self, floor, bound, behind), []statelog.Position{floor}
 		}
 	}
-	return "", "", obsolete
+	return "", "", nil
 }
 
 // worse is why this node is a WORSE NODE TO ASK for spec than another data
@@ -521,11 +521,9 @@ func worse(ctx context.Context, self string, spec *opSpec, b Backend) (unservedR
 // waitFloor waits for this node to apply floor within the read budget and,
 // asked across the wire, within what the asker left ([statelog.WithReplyMargin]);
 // where the request already waited it out (waited), it only checks. It answers
-// the bound it waited within and the error to report as "behind", or obsolete
-// for a floor on a generation this node's log abandoned, which nobody will
-// reach and the asker stops carrying.
+// the bound it waited within and why the floor was not reached.
 func waitFloor(ctx context.Context, b Backend, floor statelog.Position, waited bool) (
-	bound statelog.WaitBound, obsolete bool, behind error) {
+	bound statelog.WaitBound, behind error) {
 
 	budget := statelog.ReadBudget
 	if waited {
@@ -533,15 +531,7 @@ func waitFloor(ctx context.Context, b Backend, floor statelog.Position, waited b
 	}
 	bounded, cancel, bound := statelog.WaitWithin(ctx, budget)
 	defer cancel()
-	err := b.Reached(bounded, floor)
-	switch {
-	case err == nil:
-		return bound, false, nil
-	case errors.Is(err, statelog.ErrWaitAbandoned):
-		return bound, true, nil
-	default:
-		return bound, false, err
-	}
+	return bound, b.Reached(bounded, floor)
 }
 
 // readSpent is ctx carrying what the request already paid on the nodes asked

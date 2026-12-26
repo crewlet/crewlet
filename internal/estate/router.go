@@ -899,9 +899,8 @@ func (w *walk) paid(err error) {
 	}
 }
 
-// waitedOut is a node behind the floors it was handed ([unservedBehind]):
-// its one way to say so is a floor wait that ran its whole bound, so every
-// node asked after it waits for none of them.
+// waitedOut is a node that waited its whole bound for floors in vain
+// ([reply.Waited]), so every node asked after it only checks them.
 func (w *walk) waitedOut(floors []statelog.Position) {
 	w.spent = w.spent.Merge(statelog.Spent{Waited: floors})
 }
@@ -1103,7 +1102,7 @@ func (r *Router) tryLocal(ctx context.Context, spec *opSpec, x exchange, acceptL
 	}
 	b.ServerSeams = r.seams
 	b.verifiers = r.env.verifiers
-	value, refusal, why, ran := r.runLocal(ctx, spec, b, x, acceptLagging, w.spent)
+	value, refusal, why, ran := r.runLocal(ctx, spec, b, x, acceptLagging, w)
 	unread := unreadHere(spec, x, r.self, ran)
 	switch {
 	case why != "":
@@ -1116,8 +1115,6 @@ func (r *Router) tryLocal(ctx context.Context, spec *opSpec, x exchange, acceptL
 			w.lagging = append(w.lagging, r.self)
 		case unservedBehindConfig:
 			w.behindConfig = append(w.behindConfig, r.self)
-		case unservedBehind:
-			w.waitedOut(r.floorsFor(spec))
 		}
 		w.note("%s: %s", r.self, why)
 	case unread != nil:
@@ -1155,16 +1152,14 @@ func refusedHere(spec *opSpec, err error) bool {
 }
 
 // askFor asks one data node, as owner names it running ([Holder.Owner]), to run
-// the operation, carrying this node's floor on the operation's log, and stops
-// carrying every floor the node says is on a generation its log abandoned. err
-// is set only where the request could not be made at all.
+// the operation, carrying this node's floor on the operation's log. err is set
+// only where the request could not be made at all.
 func (r *Router) askFor(ctx context.Context, spec *opSpec, actor *Actor, x exchange,
 	node, owner string, budget time.Duration, acceptLagging bool, spent statelog.Spent) (reply, heard, error) {
 
-	floors := r.floorsFor(spec)
 	req := request{
 		Op: spec.name, Args: x.encoded,
-		Floors: floors, From: r.self, AcceptLagging: acceptLagging,
+		Floors: r.floorsFor(spec), From: r.self, AcceptLagging: acceptLagging,
 	}
 	if actor != nil {
 		// AN INPUT OF THE OPERATION, as its arguments are: it crosses under
@@ -1184,7 +1179,6 @@ func (r *Router) askFor(ctx context.Context, spec *opSpec, actor *Actor, x excha
 		return reply{}, got, fmt.Errorf("estate: %s: %w", spec.name, err)
 	}
 	if got.answered() {
-		r.session.Forget(named(floors, rep.Obsolete)...)
 		x.record(rep)
 	}
 	return rep, got, nil
@@ -1279,7 +1273,7 @@ func (r *Router) settle(ctx context.Context, spec *opSpec, x exchange, node stri
 			w.behindConfig = append(w.behindConfig, node)
 			r.markBehindConfig(node)
 		case unservedBehind:
-			w.waitedOut(r.floorsFor(spec))
+			w.waitedOut(rep.Waited)
 		case unservedOutOfService:
 			r.markOutOfService(node, spec.copies)
 		case unservedNoBackend:
@@ -1406,19 +1400,19 @@ func (r *Router) wholeAttempt(spec *opSpec, x exchange) time.Duration {
 }
 
 // runLocal runs one operation in-process on this node's own copy, held to
-// what the walk has already paid for on the nodes it asked first (spent) as a
-// remote node is. why is set, and nothing ran, when the copy could not take it
+// what the walk has already paid for on the nodes it asked first ([walk.spent])
+// as a remote node is. why is set, and nothing ran, when the copy could not take it
 // — the same answers a remote node gives, and the router moves on from each —
 // with refusal the reason a remote node would have answered.
 func (r *Router) runLocal(ctx context.Context, spec *opSpec, b Backend, x exchange,
-	acceptLagging bool, spent statelog.Spent) (value any, refusal unservedReason, why string, err error) {
+	acceptLagging bool, w *walk) (value any, refusal unservedReason, why string, err error) {
 
-	reason, detail, obsolete := ready(ctx, r.self, spec, b, r.floorsFor(spec), acceptLagging, spent)
-	r.session.Forget(obsolete...)
+	reason, detail, waited := ready(ctx, r.self, spec, b, r.floorsFor(spec), acceptLagging, w.spent)
 	if reason != "" {
+		w.waitedOut(waited)
 		return nil, reason, detail, nil
 	}
-	value, err = x.local(readSpent(ctx, spec, spent), b)
+	value, err = x.local(readSpent(ctx, spec, w.spent), b)
 	switch {
 	case errors.Is(err, errNoHalf):
 		return nil, unservedNoBackend, ranNothingDetail(r.self, spec.name, err), nil
