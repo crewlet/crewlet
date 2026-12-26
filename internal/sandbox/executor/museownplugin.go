@@ -153,7 +153,7 @@ func musePluginStands(p Paths) string {
 		"STORE", shellword.Quote(p.MuseInstalled()), "SETTINGS", shellword.Quote(p.MuseSettings()),
 		"WROTE", shellword.Quote(p.LaunchedSettings()), "OWN", p.MuseOwnPlugin()).Replace(
 		`musestands() { grep -qF '"OWN"' STORE 2> /dev/null && grep -qF '"plugin:OWN:hook:' SETTINGS 2> /dev/null; }
-museagain() { mn=OWN; museplug; hstays && cat WROTE > "$l"; }
+museagain() { mn=OWN; museplug; hstays && cat < WROTE > "$l"; }
 if [ -f RECORD ] && [ -f ANSWER ] && ! musestands; then ownhome museagain; musestands || { museunplugged; rm -f ANSWER; }; fi
 `)
 }

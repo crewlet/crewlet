@@ -1887,6 +1887,13 @@ func TestARecordOfThePlaceAloneMakesNothing(t *testing.T) {
 // many programs cmd started.
 func whileAt(t *testing.T, argv []string, n int, cmd, other string, goesOn bool) (codes [2]int, said [2]string, started int) {
 	t.Helper()
+	return whileProgram(t, argv, n, cmd, other, goesOn, false)
+}
+
+// whileProgram is [whileAt], cmd standing, where past, behind its nth program instead of before it,
+// so behind what that program answered and before what its script does upon it.
+func whileProgram(t *testing.T, argv []string, n int, cmd, other string, goesOn, past bool) (codes [2]int, said [2]string, started int) {
+	t.Helper()
 	waits, at := t.TempDir(), t.TempDir()
 	sleep, err := exec.LookPath("sleep")
 	if err != nil {
@@ -1896,11 +1903,15 @@ func whileAt(t *testing.T, argv []string, n int, cmd, other string, goesOn bool)
 	writeHostProgram(t, waits+"/sleep", []byte("#!/bin/sh\n"+map[bool]string{true: "echo 1<> " + told + "\n"}[goesOn]+"exec "+sleep+" \"$@\"\n"), 0o700)
 	script := at + "/other.sh"
 	putAt(t, script, standIns(t, waits)+other)
+	ran := [2]string{}
+	if past {
+		ran = [2]string{`"$name" "$@"; ran=$?; `, "exit $ran; "}
+	}
 	// The other keeps no output of the program's open, or a `$(...)` around it would wait for the
 	// other, which may wait for the lock.
-	numbered := numberedPrograms(t, homePrograms, at, "[ $_sn = "+strconv.Itoa(n)+" ]", "if [ $n = "+strconv.Itoa(n)+" ]; then mkfifo "+told+"; exec 9<> "+told+"; ( "+
+	numbered := numberedPrograms(t, homePrograms, at, "[ $_sn = "+strconv.Itoa(n)+" ]", "if [ $n = "+strconv.Itoa(n)+" ]; then "+ran[0]+"mkfifo "+told+"; exec 9<> "+told+"; ( "+
 		strings.Join(argv, " ")+" "+script+" > /dev/null 2> "+at+"/other-said 9>&-; echo $? > "+at+"/other-code; mv "+at+"/other-code "+at+"/other-done; "+
-		"echo 1<> "+told+" ) > /dev/null 9>&- & read -r _ <&9; exec 9>&-; fi")
+		"echo 1<> "+told+" ) > /dev/null 9>&- & read -r _ <&9; exec 9>&-; "+ran[1]+"fi")
 	c := exec.CommandContext(t.Context(), argv[0], append(argv[1:len(argv):len(argv)], "-c", numbered+cmd)...) //nolint:gosec // the case's own shell
 	var stderr strings.Builder
 	c.Dir, c.Stderr = t.TempDir(), &stderr // a pipe the other holds open too, so the wait is for both
@@ -2457,5 +2468,95 @@ func TestAScriptThatStoodStillLeavesTheSettingsThatCameSince(t *testing.T) {
 				t.Errorf("%d locks were broken, and met at programs %v what came since was gone, want that at %d of them at most", broken, lost, within)
 			}
 		})
+	}
+}
+
+// A HOLD THAT STOOD STILL AS IT GAVE A DEAD RUN'S COPY BACK LEAVES THE PERSON'S OWN, behind whatever
+// program it stood: another run broke its lock, gave the file back, ran and ended meanwhile, the copy
+// gone with it. The hold then looks again from the start and holds the person's own, or is refused
+// and says why, the file as it is; held or refused, the file is the person's once the run has ended.
+//
+// Mutations, each red: open the file, or close it to others, before the copy is open; go on over a
+// copy given back; fail there.
+func TestAHoldThatStoodStillOverADeadRunsCopyLeavesThePersonsOwn(t *testing.T) {
+	t.Parallel()
+	for _, layout := range []string{"a file", "a link", "a link in a linked directory"} {
+		t.Run(layout, func(t *testing.T) {
+			t.Parallel()
+			met, again := 0, 0
+			underLock(t, func(argv []string) (*placedHome, string, string) {
+				h := newPlacedHome(t, argv, layout)
+				died := time.Now().Add(-2 * heldLapseSeconds * time.Second)
+				h.aliveAt(died)
+				h.do(os.Chtimes(h.target, time.Time{}, died.Add(-time.Minute)))
+				h.do(os.RemoveAll(filepath.Dir(h.held)))                                           // the dead run's box is gone
+				h.do(errors.Join(os.Chmod(h.target+heldShared, 0o640), os.Chmod(h.target, 0o644))) //nolint:gosec // the test's own files
+				return h, h.target, holdHomeShell(h.live, h.root+"/two/.crewlet/held.json", "two")
+			}, func(h *placedHome, n int, path, cmd string) {
+				two, three := h.root+"/two/.crewlet/held.json", h.root+"/three/.crewlet/held.json"
+				broke := t.TempDir() + "/broke"
+				codes, said, _ := whileProgram(t, h.argv, n, cmd, "[ ! -e "+path+heldShared+".lock ] || : > "+broke+"; ( "+
+					soonLock(t, holdHomeShell(h.live, three, "three"))+" ) > /dev/null && printf 'the other run' > "+h.live+" && "+
+					soonLock(t, putBackHome(h.live, three, "three", sandbox.HomeLeftSettings)), false, true)
+				if codes[1] != 0 {
+					t.Fatalf("met behind program %d, the other run exited %d saying %q", n, codes[1], said[1])
+				}
+				if _, err := os.Lstat(broke); err != nil {
+					return // no lock of the hold's was broken
+				}
+				met++
+				info, err := os.Stat(h.target)
+				h.do(err)
+				mode := info.Mode().Perm()
+				if got := readAt(h.target); mode != 0o640 || got != h.own && codes[0] != 0 { // held, it is the runs' to write
+					t.Errorf("met behind program %d, exited %d: the file holds %q, its mode %o, want the person's own, 640; said %q", n, codes[0], got, mode, said[0])
+				}
+				if codes[0] == 0 {
+					again++
+					if got := readAt(two); got != h.own {
+						t.Errorf("met behind program %d: the run holds %q, want the person's own; said %q", n, got, said[0])
+					}
+					putAt(t, h.live, placedRuns)
+				} else if !strings.Contains(said[0], "the lock was broken from under") {
+					t.Errorf("met behind program %d, exited %d: want why; said %q", n, codes[0], said[0])
+				}
+				if code, end := h.runs(putBackHome(h.live, two, "two", sandbox.HomeLeftSettings)); code != 0 || readAt(h.target) != h.own {
+					t.Errorf("met behind program %d, exited %d: after the run's end (%d) the file holds %q; said %q", n, codes[0], code, readAt(h.target), end)
+				}
+			})
+			if met == 0 || again == 0 {
+				t.Errorf("a lock was broken %d times, the file held all the same %d times: want both", met, again)
+			}
+		})
+	}
+}
+
+// NO SCRIPT OPENS A HOME FILE TO WRITE BEFORE THE COPY IT WRITES FROM: `cat COPY > FILE` empties
+// FILE, and only then finds COPY gone; with `cat < COPY > FILE` FILE is never opened.
+//
+// Mutation: name the copy as cat's argument in any of them.
+func TestACopyIsOpenedBeforeTheHomeFileItIsWrittenTo(t *testing.T) {
+	paths := PathsFor(sandbox.NewFakeSandbox("box"))
+	of := regexp.MustCompile(`\bcat (?:-- )?[^-<>|&;()\s][^<>|&;()]*>>? *([^\s;|&)]+)`)
+	for name, script := range map[string]string{
+		"a hold":                       holdHomeShell("/l", "/h", "box"),
+		"a put-back":                   putBackHome("/l", "/h", "box", sandbox.HomeLeftSettings),
+		"the drop of a dead hold":      dropDeadHold("/l"),
+		"the skills' hold":             holdRunSkills([]runSkill{{name: "s", file: []byte("s")}}, "/skills", func(n string) string { return "/held/" + n }, paths),
+		"a launch's settings again":    launchedStands("/l", "/h", paths),
+		"Muse Code's settings again":   musePluginStands(paths),
+		"Codex's configuration":        codexInstallConfig(paths, "/config"),
+		"the text this is to refuse":   `cat "$2" > "$1"`,
+		"what is read, not written to": `cat "$2" > /dev/null; x=$(cat "$k"); cat < "$2" > "$1"`,
+	} {
+		var bad []string
+		for _, m := range of.FindAllStringSubmatch(script, -1) {
+			if m[1] != "/dev/null" {
+				bad = append(bad, m[0])
+			}
+		}
+		if refused := name == "the text this is to refuse"; (len(bad) != 0) != refused {
+			t.Errorf("%s: %q open what they write to first", name, bad)
+		}
 	}
 }

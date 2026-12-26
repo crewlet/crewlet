@@ -50,9 +50,9 @@ func launchedStands(live, held string, paths Paths) string {
 		"HELD", underHold(live, held, "$l was not looked at, so the run was not started"),
 	).Replace(`ownhome() { ( HELD; ` +
 		`if [ -e NONE ]; then [ ! -e "$l" ] || { [ ! -L "$l" ] && hstays && rm -f "$l"; }; ` +
-		`else oha=$(od -An -v -tx1 RECORD) && { ohb=$(od -An -v -tx1 "$l" 2> /dev/null) && [ "$ohb" = "$oha" ] || { hstays && ( umask 077; cat RECORD > "$l" ); }; }; fi || ` +
+		`else oha=$(od -An -v -tx1 RECORD) && { ohb=$(od -An -v -tx1 "$l" 2> /dev/null) && [ "$ohb" = "$oha" ] || { hstays && ( umask 077; cat < RECORD > "$l" ); }; }; fi || ` +
 		`{ echo "crewlet: $l is no longer as this run's launch wrote it, and could not be written again, so the run was not started: launch it again" >&2; exit 1; }; ` +
-		`[ -z "${1-}" ] || { "$1" && rm -f NONE && if [ -e "$l" ]; then ( umask 077; cat "$l" > RECORD ); else : > NONE; fi; } ) || exit 1; }
+		`[ -z "${1-}" ] || { "$1" && rm -f NONE && if [ -e "$l" ]; then ( umask 077; cat < "$l" > RECORD ); else : > NONE; fi; } ) || exit 1; }
 `)
 }
 
