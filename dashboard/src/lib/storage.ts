@@ -124,6 +124,12 @@ export const STORAGE_KEYS = {
    */
   reader: "crewlet_reader",
   /**
+   * The page this TAB was going to when it left for the company's single
+   * sign-on, in `sessionStorage`: the next page the tab boots takes it
+   * (`lib/issuerReturn.ts`).
+   */
+  issuerNext: "crewlet_issuer_next",
+  /**
    * Whose notifications this browser gets, the device the engine files it as
    * and what it is told (`lib/push.ts`). One for the browser rather than one per
    * reader: it holds one subscription, whoever uses it.

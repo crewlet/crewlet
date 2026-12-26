@@ -69,6 +69,7 @@ const PERSON: SessionAnswer = {
   expires_at: "2026-10-07T00:00:00Z",
   lineage: HERE,
   status: "signed_in",
+  opened_by_issuer: false,
 };
 
 const TIER_A: SessionAnswer = {
@@ -79,6 +80,7 @@ const TIER_A: SessionAnswer = {
   expires_at: "2026-10-06T02:00:00Z",
   lineage: "0192e7a0-0000-7000-8000-0000000000ff",
   status: "signed_in",
+  opened_by_issuer: false,
 };
 
 const ROW = {

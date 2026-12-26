@@ -921,6 +921,36 @@ func TestANodeWithNoIssuerOffersNone(t *testing.T) {
 	}
 }
 
+// A SESSION SAYS WHAT OPENED IT, so whoever confirms it's them is asked for what
+// the step-up takes: a code from an issuer's session, whole or one that may only
+// enrol, and that no issuer opened any other. SAID EITHER WAY, never left out.
+//
+// Mutations: say it of every session; read it off the request's whole issuer
+// session alone; omit it where false.
+func TestASessionSaysWhetherAnIssuerOpenedIt(t *testing.T) {
+	t.Parallel()
+	r := newIssuerRig(t, nil)
+	for _, tc := range []struct {
+		name               string
+		issuer, restricted bool
+	}{
+		{"an issuer's", true, false},
+		{"an issuer's that may only enrol", true, true},
+		{"a password's", false, false},
+		{"a password's that may only enrol", false, true},
+	} {
+		rec, _ := send(t, r.handler, http.MethodGet, "/auth/session", "",
+			r.issuerSession(t, tc.issuer, tc.restricted, clock))
+		var answer map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &answer); err != nil || rec.Code != http.StatusOK {
+			t.Fatalf("%s session answered %d (%s): %v", tc.name, rec.Code, rec.Body, err)
+		}
+		if said := answer["opened_by_issuer"]; said != tc.issuer {
+			t.Errorf("%s session said opened_by_issuer %v, want %v", tc.name, said, tc.issuer)
+		}
+	}
+}
+
 // stepUpRoutes is the rig's guarded handler with two step-up routes beside the
 // surface, each mounted on its real verb through the authority router: a
 // machine token's mint (POST /iam/credentials) and a company document write

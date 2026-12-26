@@ -364,6 +364,12 @@ const (
 	outcomeAddressMismatch = "issuer_address_mismatch"
 	// outcomeTaken: the subject is already linked to somebody else here.
 	outcomeTaken = "issuer_taken"
+	// outcomeLoginTaken: somebody took the login chosen for a redemption while
+	// the person was at the issuer. The link stands, for another login.
+	outcomeLoginTaken = "issuer_login_taken"
+	// outcomeSeatTaken: somebody was bound to the invitation's seat since, which
+	// only a new invitation mends.
+	outcomeSeatTaken = "issuer_seat_taken"
 	// outcomeFactor: the company asks this person's own second factor after
 	// the issuer's sign-in; the screen asks for the code
 	// ([Service.IssuerFactor]).
@@ -371,9 +377,13 @@ const (
 	// outcomeFactorMissing: the company asks a second factor of this person,
 	// who holds none here; an administrator's sign-in link sets one up.
 	outcomeFactorMissing = "issuer_second_factor_missing"
-	// outcomeJoined: the invitation is redeemed and this node has not applied
-	// it yet, so it opened no session. Sign in with single sign-on.
+	// outcomeJoined: the invitation is redeemed and no session was opened, this
+	// node not having applied it yet or its sign-in refused. Sign in with single
+	// sign-on.
 	outcomeJoined = "issuer_joined"
+	// outcomeUnfinished: this node could not finish it, or can't say whether it
+	// did, so the screen claims neither ([landsAs]).
+	outcomeUnfinished = "issuer_unfinished"
 )
 
 // The dashboard screens a callback lands a browser on: the screens around the
@@ -734,21 +744,23 @@ func (s *Service) redeemThroughIssuer(nav *navigation, r *http.Request, f flight
 	}
 	person, redeemed, ok := s.enrolInvited(nav, r, held, invitedAs{secret: f.Secret, login: f.Login,
 		name: f.Name, email: email, issuer: blind})
-	switch {
-	case !ok:
+	if !ok {
 		return
-	case redeemed.Outcome != statelog.OutcomeApplied:
-		// SAVED AND NOT HERE YET, as [Service.RedeemInvite] answers it: on
-		// the sign-in, since the link is spent.
+	}
+	opened := redeemed.Outcome == statelog.OutcomeApplied
+	if opened {
+		_, opened = s.openSignIn(nav, r, person, signIn{method: types.SignInIssuer,
+			proof:  iamdomain.SessionProof{Issuer: blind, VouchedAt: &redeemed.At},
+			issuer: true, issuerSession: under, enrol: true, began: f.Stamped})
+	}
+	if !opened {
+		// JOINED, WHATEVER KEPT THE SESSION FROM OPENING, as [Service.RedeemInvite]
+		// answers it: on the sign-in, since the link is spent.
 		s.leaveHeld(nav, r)
 		nav.refuseOn(s.at(landSignIn), outcomeJoined)
 		return
 	}
-	if _, ok := s.openSignIn(nav, r, person, signIn{method: types.SignInIssuer,
-		proof:  iamdomain.SessionProof{Issuer: blind, VouchedAt: &redeemed.At},
-		issuer: true, issuerSession: under, enrol: true, began: f.Stamped}); ok {
-		nav.WriteHeader(http.StatusOK)
-	}
+	nav.WriteHeader(http.StatusOK)
 }
 
 // linkThroughIssuer links the subject to the person who began the flight,
@@ -829,6 +841,16 @@ func (n *navigation) refuseOn(screen, outcome string) {
 	n.screen = screen
 }
 
+// failAs answers a refusal in code and detail, or, for a callback's browser, which is
+// handed no sentence, lands it on outcome.
+func failAs(w http.ResponseWriter, outcome string, status int, code httpjson.Code, detail string) {
+	if nav, ok := w.(*navigation); ok {
+		nav.refuse(outcome)
+		return
+	}
+	httpjson.FailWith(w, status, code, map[string]string{"detail": detail})
+}
+
 func newNavigation() *navigation { return &navigation{header: http.Header{}} }
 
 func (n *navigation) Header() http.Header { return n.header }
@@ -863,10 +885,22 @@ func (n *navigation) arrive(w http.ResponseWriter, r *http.Request, done, failed
 	}
 	// THE ENVELOPE'S OWN CODE ([httpjson.Fail]): every refusal names it.
 	var refusal struct {
-		Code string `json:"error"`
+		Code httpjson.Code `json:"error"`
 	}
-	if json.Unmarshal(n.body.Bytes(), &refusal) != nil || refusal.Code == "" {
-		refusal.Code = outcomeUnavailable
+	_ = json.Unmarshal(n.body.Bytes(), &refusal)
+	land(w, r, failed, landsAs(refusal.Code))
+}
+
+// landsAs is the outcome a gesture's own refusal lands a browser on. A CLOSED SET,
+// since a landing carries no sentence and the screen says each in its own words: the
+// two a person can act on by their own code, a read this node could not make, and for
+// every other code that it did not finish, which claims nothing about what was saved.
+func landsAs(code httpjson.Code) string {
+	switch code {
+	case httpjson.CodeSignInRefused, httpjson.CodeInviteSpent:
+		return string(code)
+	case httpjson.CodeIdentityUnavailable:
+		return outcomeUnavailable
 	}
-	land(w, r, failed, refusal.Code)
+	return outcomeUnfinished
 }
