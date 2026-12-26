@@ -372,8 +372,8 @@ func comesBackAfterItsFirstWay(t *testing.T, priority bool) {
 	}
 	t.Cleanup(nc.Close)
 
-	// THE MESSAGE WAITS BEHIND A TURN until the link loses what its leader sends, so the
-	// read that is given it is the first one after.
+	// THE MESSAGE COMES DURING A TURN, whose end reads the mailbox again; a read that
+	// stands there since before the turn may be given it at once.
 	if err := q.Publish(ctx, topic, events.New(handedBack{N: 1}, events.TraceContext{})); err != nil {
 		t.Fatalf("publish the first message: %v", err)
 	}
@@ -386,13 +386,14 @@ func comesBackAfterItsFirstWay(t *testing.T, priority bool) {
 	}
 	ledBy(t, nc, near, c.Configs[0].ServerName)
 	stream, consumer := ledBy(t, nc, away, c.Configs[leader].ServerName)
+	given := "$JS.ACK." + stream + "." + consumer + ".1." // Its first delivery's reply subject.
+	lost := c.LoseFrom(t, leader, 0, given, 1)
 	if err := q.Publish(ctx, topic, mail); err != nil {
 		t.Fatalf("publish the second message: %v", err)
 	}
-	lost := c.Lose(t, leader, 0)
 	endTurn()
 	retry(t, "the message to be lost on its way", func() error {
-		if !lost("$JS.ACK." + stream + "." + consumer + ".1.") {
+		if !lost(given) {
 			return errors.New("the leader has given it to no read yet")
 		}
 		return nil
