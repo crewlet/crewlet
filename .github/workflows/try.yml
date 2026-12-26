@@ -14,7 +14,8 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'one TestTheAnswerCountsWhatAnEvictedPeerWrote'
+          - 'one TestAnOlderCopyThatATrimPassedIsToldItsWayOn'
+          - 'brkone x-below-names-no-way TestAnOlderCopyThatATrimPassedIsToldItsWayOn'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -23,7 +24,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: d760801977bc91db59a7a5fb6feea44de0ad48d2
+          ref: b33459369d1494e7e809904cbfb4ab6368a5ebf5
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
