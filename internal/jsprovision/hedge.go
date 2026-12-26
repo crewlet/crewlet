@@ -201,6 +201,12 @@ func hedge[T any](ctx context.Context, t Timing, asking time.Duration,
 	var owed bool
 	var pause time.Duration
 	var sent time.Time
+	// built is when the newest request's reply could have been, and behind the
+	// answer to the question then asked behind it ([Timing.Crossing]), which
+	// endBehind gives up as a newer request goes.
+	var built <-chan time.Time
+	var behind chan error
+	endBehind := func() {}
 	// Every request runs on one context cancelled as hedge returns, which waits
 	// for each and hears every reply: no request outlives the call, so one may
 	// run more than once at a time and returns its answer, never writing it.
@@ -223,6 +229,10 @@ func hedge[T any](ctx context.Context, t Timing, asking time.Duration,
 			v, err := one(requests)
 			replies <- reply{ask: ask, v: v, err: err}
 		})
+		if t.Behind != nil {
+			endBehind()
+			built, behind = time.After(t.Handled), nil
+		}
 	}
 	// leaderless is the newest answer that the group asked has no leader
 	// ([Leaderless]): an election under way, asked again as a request nobody
@@ -323,6 +333,22 @@ func hedge[T any](ctx context.Context, t Timing, asking time.Duration,
 			// lost now, not a term from now. An older one's silence
 			// changes nothing: the newest is still in its term.
 			if r.ask == asks && reAsk == nil {
+				term.Stop()
+				lost()
+			}
+		case <-built:
+			if reAsk != nil {
+				continue // presumed lost already
+			}
+			asked, end := context.WithCancel(requests)
+			answer := make(chan error, 1) // never blocks once given up
+			behind, endBehind = answer, end
+			running.Go(func() { answer <- t.Behind.Ask(asked) })
+		case err := <-behind:
+			// THE LEADER ANSWERED WHAT CAME AFTER, so it sent no reply to the
+			// newest request. One heard and still being decoded is taken in the
+			// [ReAsk] before the next goes.
+			if err == nil && reAsk == nil {
 				term.Stop()
 				lost()
 			}

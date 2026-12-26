@@ -41,12 +41,11 @@ type DomainLog struct {
 	// peer creating the same name at once ([Queue.ensureDurableConsumer]).
 	q *Queue
 
-	// arrival is what a leader's read by position is given beyond the read
-	// term and the lookup ceiling for its reply to reach this node whole,
-	// where the record's size is unknown: the largest record's arrival
-	// ([Queue.recordArrival]). A log read through its copies gives each
-	// record its own ([DomainLog.replyArrival]). Fixed at open.
-	arrival time.Duration
+	// largest is the largest message the stream may store, by which a leader's
+	// read by position is given its reply's arrival where the record's size is
+	// unknown ([Queue.largestMessage]). A log read through its copies gives each
+	// record its own. Fixed at open.
+	largest int
 
 	// leader asks the stream's leader what the client has no call for
 	// ([DomainLog.Since]), each reply given the largest record's arrival.
@@ -94,7 +93,7 @@ func (q *Queue) DomainLog(ctx context.Context, stream string) (*DomainLog, error
 	if err != nil {
 		return nil, fmt.Errorf("jetstream: open the log %q: %w", stream, err)
 	}
-	l := &DomainLog{js: q.js, stream: s, name: stream, q: q, arrival: q.recordArrival(s),
+	l := &DomainLog{js: q.js, stream: s, name: stream, q: q, largest: q.largestMessage(s),
 		info: func(ctx context.Context) (*jetstream.StreamInfo, error) {
 			// A HANDLE OF THIS REQUEST'S OWN — see [DomainLog.info].
 			//metaterm:bound l.info is asked only through jsprovision.ReadWith (DomainLog.stateInfo)
@@ -133,29 +132,10 @@ func (l *DomainLog) noteMembers(info *jetstream.StreamInfo) {
 	}
 }
 
-// recordArrival is what a leader's read of one of s's records by position is
-// given beyond the read term and the lookup ceiling ([DomainLog.At]), where the
-// record's size is unknown: the arrival of the largest message s stores
-// ([jsapi.Arrival]) — its handling on every connection, plus, across a link,
-// its crossing at the connection's pace ([link.pace]), the one pace this
-// connection's writes and internal/objstore/natsobj's reads and puts use too.
-// s is the handle just opened, whose info nothing writes.
-func (q *Queue) recordArrival(s jetstream.Stream) time.Duration {
-	return jsapi.Arrival(q.largestMessage(s), q.link.pace)
-}
-
-// replyArrival is how long the reply to a leader's read of a record of
-// recordBytes (header block and payload, as [copyRead.at] counted them) takes
-// to reach this connection whole at its pace ([jsapi.Arrival]): what
-// [DomainLog.At] gives in place of [DomainLog.arrival].
-func (l *DomainLog) replyArrival(recordBytes int) time.Duration {
-	return jsapi.Arrival(recordBytes, l.q.link.pace)
-}
-
 // largestMessage is the largest message s may store, its header block and
 // its payload: the largest it states, where it states one, and never more
-// than the transport carries. s is a handle just opened, as
-// [Queue.recordArrival]'s is.
+// than the transport carries. s is a handle just opened, whose info nothing
+// writes.
 func (q *Queue) largestMessage(s jetstream.Stream) int {
 	largest := q.nc.MaxPayload()
 	if info := s.CachedInfo(); info != nil && info.Config.MaxMsgSize > 0 {
@@ -302,7 +282,7 @@ func (l *DomainLog) LastSeq(ctx context.Context, subject string) (uint64, bool, 
 func (l *DomainLog) newest(ctx context.Context, subject string) (seq uint64, found bool, err error) {
 	// THE WHOLE RECORD COMES BACK for its sequence, so the asks past an election's
 	// are spaced by what the largest takes to handle ([jsprovision.Timing.Easing]).
-	timing := l.q.provisioning().Easing(jsapi.Handling(l.q.largestMessage(l.stream)))
+	timing := l.q.provisioning().Easing(jsapi.Handling(l.largest))
 	msg, err := jsprovision.ReadWith(ctx, timing,
 		func(ctx context.Context) (*jetstream.RawStreamMsg, error) {
 			return l.stream.GetLastMsgForSubject(ctx, subject)
@@ -377,15 +357,15 @@ func (l *DomainLog) Bounds(ctx context.Context) (first, last uint64, err error) 
 // caller that knows the log holds seq takes false for an error ([statelog.UnheldTail]).
 //
 // The leader's read is given its reply's ARRIVAL beyond the read term and the
-// lookup ceiling (jsprovision.Timing.Arriving): the record's own where
-// [copyRead.at] sized it, else [DomainLog.arrival]. So a reply still being built or
-// crossing is never re-asked into a second one queued ahead of the node's lease
-// renewals; its callers can afford a slower re-ask after an election. Across a
+// lookup ceiling ([jsapi.Leader.Timed]): the record's own where [copyRead.at] sized
+// it, else the largest's. So a reply still crossing is never re-asked into a second
+// one queued ahead of the node's lease renewals, and one the leader never sent is
+// asked for again once it answers a small question behind it. Across a
 // leaf's link: package doc, "A message too large for a leader's reply is read raw".
 func (l *DomainLog) At(ctx context.Context, seq uint64) (subject string,
 	payload []byte, storedAt time.Time, ok bool, err error) {
 
-	arrival := l.arrival
+	bytes := l.largest
 	unfound := func(ctx context.Context) (jsapi.Message, error) { return l.leader.At(ctx, ">", seq) }
 	if l.copies != nil {
 		at, atErr := l.copies.at(ctx, seq)
@@ -401,10 +381,10 @@ func (l *DomainLog) At(ctx context.Context, seq uint64) (subject string,
 			}
 			return msg.subject, msg.data, msg.time, held, nil
 		}
-		arrival = l.replyArrival(at.bytes)
+		bytes = at.bytes
 		unfound = func(ctx context.Context) (jsapi.Message, error) { return l.copies.byReply(ctx, seq, at) }
 	}
-	timing := l.q.provisioning().Arriving(arrival)
+	timing := l.leader.Timed(l.q.provisioning(), bytes, l.q.link.pace)
 	ctx, cancel := timing.Ceiling(ctx, timing.Lookup)
 	defer cancel()
 	msg, err := jsprovision.ReadWith(ctx, timing,
@@ -565,7 +545,7 @@ func (l *DomainLog) LostIn(ctx context.Context, stats LogStats, from, to uint64)
 	if lost > uint64(l.q.nc.MaxPayload())/2/lostSeqBytes {
 		return LostRun{Last: to}, nil
 	}
-	state, err := l.leader.Removed(ctx, jsapi.Delivering(int(lost*lostSeqBytes), l.q.link.pace))
+	state, err := l.leader.Removed(ctx, int(lost*lostSeqBytes), l.q.link.pace)
 	if err != nil {
 		return LostRun{}, fmt.Errorf("jetstream: read what %q lost: %w", l.name, err)
 	}

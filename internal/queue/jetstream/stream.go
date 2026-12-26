@@ -191,7 +191,7 @@
 // (every log is opened by a data node, internal/engine's startCore). Its LastSeq
 // and At's lookup read headers alone ([copyRead.last], [copyRead.at]); At then
 // takes the leader's read where the leaf's server carries that reply
-// ([DomainLog.replyArrival]), and otherwise reads raw ([copyRead.message]).
+// ([jsapi.Leader.Timed]), and otherwise reads raw ([copyRead.message]).
 //
 // FROM THE LEADER'S OWN COPY. A replica behind the leader can read an entry that
 // exists as gone and one a peer dropped as held. So a copy read keeps a consumer
