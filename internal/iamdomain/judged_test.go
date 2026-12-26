@@ -33,6 +33,7 @@ func TestAJudgedWriteIsAskedAgainOnEveryFreshSnapshot(t *testing.T) {
 	var asked, reached []uint64
 	may := func(ctx context.Context, rows *iamdomain.Reader) error {
 		if len(asked) == 0 {
+			//nolint:contextcheck // The rig applies the log for as long as the test runs, never the judge's ctx.
 			if err := rig.draining(func() error {
 				_, err := rig.node.Revoke(ctx, person, operationKey(), "signed out meanwhile")
 				return err
