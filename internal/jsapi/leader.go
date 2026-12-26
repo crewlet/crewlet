@@ -179,9 +179,9 @@ func (l *Leader) Within(bound time.Duration) *Leader {
 // election is re-asked at two. Handling is 3.5 ms a MiB without the race
 // detector ([HandlingPace]): a claim of a 6 MiB run took at most 949 ms in
 // process at six busy goroutines a core, a fifth of the five-second bound
-// (#2175). Its crossing all the same: across a link no byte is heard before the
-// last, so less re-asks while the first reply is on the link, and one past the
-// lookup ceiling is never taken (crewlet/crewlet#1149).
+// (#2175). Its crossing all the same: across a link less re-asks while the first
+// reply is on the link (crewlet/crewlet#1149). There a leader still building the
+// reply after the read term can be asked for it twice ([behind]).
 func (l *Leader) Deciding(messageBytes int, pace time.Duration) *Leader {
 	c := *l
 	c.handling, c.crossing = 0, Crossing(messageBytes, pace)

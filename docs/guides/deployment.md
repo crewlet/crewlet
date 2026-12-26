@@ -1067,7 +1067,7 @@ write_timeout: retry
 at the top level of the configuration of every server `stream.url` reaches. A batch still crossing is then written on rather than cut. The server still closes a connection in two cases:
 
 - **Nothing of a batch crosses within `write_deadline`**: a dead link, which is what the deadline is for.
-- **More than `max_pending` waits for the connection**, 64 MiB by default, whatever `write_timeout` says. Six replies of 11.2 MB are past it. Where the server's log names it (below), raise `max_pending` on every server `stream.url` reaches. It is also what the setting costs: the most memory the server holds for each client that has stopped reading.
+- **More than `max_pending` waits for the connection**, 64 MiB by default, whatever `write_timeout` says. Six replies of 11.2 MB are past it. Where the server's log names it (below), raise `max_pending` on every server `stream.url` reaches. It is also what `retry` costs: the most memory the server holds for each client that has stopped reading.
 
 A read whose connection was cut under it is asked again once the node has reconnected, so a cut now and then costs seconds. One that repeats keeps the node behind.
 

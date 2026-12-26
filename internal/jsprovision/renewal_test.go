@@ -217,29 +217,50 @@ func TestASecondCutIsAskedForWithinSeconds(t *testing.T) {
 // for every request. Asked every two seconds to its ceiling, fifteen of them wait
 // for one client, which a server closes the connection over.
 //
-// Mutation: give every request the read term, and it asks fifteen times.
-// Mutation: ease from the second request, and one lost to an election at 2 s is
-// not asked again at 4.
+// Mutations: give every request the read term, and it asks fifteen times; ease from
+// the second request, and one lost to an election at 2 s is not asked again at 4; give
+// a small question its delivery's arrival as its term ([Timing.Arriving]), and it is
+// asked once in that time.
 func TestAnEasedReadAsksSeldomOnceAnElectionIsOver(t *testing.T) {
 	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		const handling = 11 * time.Second
-		start := time.Now()
-		var at []time.Duration
-		_, err := ReadWith(t.Context(), Clustered(true).Timing().Easing(handling),
-			func(ctx context.Context) (int, error) {
-				at = append(at, time.Since(start)) // one at a time: seconds apart
-				<-ctx.Done()
-				return 0, ctx.Err()
-			}, nil)
-		if !Unanswered(t.Context(), err) {
-			t.Fatalf("a read nobody answered said %v, want its silence", err)
-		}
-		pace := ReadTerm + ReAsk
+	const handling, arrival = 11 * time.Second, 40 * time.Second
+	const pace = ReadTerm + ReAsk
+	production := Clustered(true).Timing()
+	for _, c := range []struct {
+		name   string
+		timing Timing
+		ends   time.Duration
+		asked  []time.Duration
+	}{
 		// The next would be due at the ceiling, past which nothing is asked.
-		want := []time.Duration{0, pace, 2 * pace, 3*pace + handling}
-		if !slices.Equal(at, want) {
-			t.Errorf("the read asked at %v, want %v", at, want)
-		}
-	})
+		{"a reply of megabytes", production.Easing(handling), LookupBudget,
+			[]time.Duration{0, pace, 2 * pace, 3*pace + handling}},
+		// Its answer waits as long as the delivery takes to arrive.
+		{"a small question behind a large delivery", production.Trailing(arrival), LookupBudget + arrival,
+			[]time.Duration{0, pace, 2 * pace, 10 * time.Second, 16 * time.Second, 22 * time.Second,
+				28 * time.Second, 34 * time.Second, 40 * time.Second, 46 * time.Second, 52 * time.Second,
+				58 * time.Second, 64 * time.Second}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				start := time.Now()
+				var at []time.Duration
+				_, err := ReadWith(t.Context(), c.timing, func(ctx context.Context) (int, error) {
+					at = append(at, time.Since(start)) // one at a time: seconds apart
+					<-ctx.Done()
+					return 0, ctx.Err()
+				}, nil)
+				if !Unanswered(t.Context(), err) {
+					t.Fatalf("a read nobody answered said %v, want its silence", err)
+				}
+				if took := time.Since(start); took != c.ends {
+					t.Errorf("the read ended after %v, want its ceiling, %v", took, c.ends)
+				}
+				if !slices.Equal(at, c.asked) {
+					t.Errorf("the read asked at %v, want %v", at, c.asked)
+				}
+			})
+		})
+	}
 }
