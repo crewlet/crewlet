@@ -314,7 +314,10 @@ func TestNothingForcesAFileThatTheNodeWouldNotStartWith(t *testing.T) {
 		}, `{"node": {"max_concurrent": 4}}`, "others_away node-b", true},
 		"no other node runs agents": {nil, `{"node": {"roles": ["data"]}}`, "needed seats", true},
 		"the fleet can't be read": {func(_ *testing.T, f *toldFleet, _ *Engine) {
-			f.unreadWhile(func() bool { time.Sleep(time.Minute); return true })
+			f.unreadWhile(func() bool {
+				time.Sleep(time.Minute) //fixedwait:simulated a store that is slow to say that it can't be read, on the bubble's clock
+				return true
+			})
 		}, `{"node": {"max_concurrent": 4}}`, "undecided", true},
 		"the roles of the others can't be read": {func(_ *testing.T, _ *toldFleet, e *Engine) {
 			e.backends.Coord = unlistedLeases{e.backends.Coord}
