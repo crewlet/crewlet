@@ -39,11 +39,12 @@ func (r *Runner) ProviderIDs(ctx context.Context, box sandbox.Sandbox, names []s
 
 // HarnessRelease is [sandbox.ProviderNamer]: "" for a harness whose release is not read.
 func (r *Runner) HarnessRelease(ctx context.Context, box sandbox.Sandbox) (string, error) {
+	box = homeFiles(box)
 	carries, ok := r.harness.(carrier)
 	if !ok {
 		return "", nil
 	}
-	release, silent, err := r.boxRelease(ctx, homeFiles(box), carries)
+	release, silent, err := r.boxRelease(ctx, box, carries)
 	if err == nil && release == "" {
 		err = errors.New("executor: " + cmp.Or(silent, "the box's "+r.harness.Name()+" named no release"))
 	}
