@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"reflect"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -96,12 +97,13 @@ func (a *asksTapped) Ask(ctx context.Context, subject string, request []byte, wa
 	return a.Asker.Ask(ctx, subject, request, want)
 }
 
-// WHAT CAN'T BE A LOGIN NEVER LEAVES THIS NODE, and is answered as a login nobody
-// holds: a password typed into the wrong field is in no request's bytes, and the
-// keys the company's passwords are under come back all the same. The CONTROLS are
-// a login of each shape, asked about as typed.
+// WHAT CAN'T BE A LOGIN NEVER LEAVES THIS NODE, and is answered to the last field
+// as a login nobody holds, whether a node answers or none does: a password typed
+// into the wrong field is in no request's bytes, and the keys the company's
+// passwords are under come back all the same. The CONTROLS are a login of each
+// shape, asked about as typed.
 //
-// Mutation: ask with whatever was typed.
+// Mutations: ask with whatever was typed; don't ask at all.
 func TestWhatCannotBeALoginIsNotSentToAPeer(t *testing.T) {
 	t.Parallel()
 	served := &directoryCopy{}
@@ -109,7 +111,7 @@ func TestWhatCannotBeALoginIsNotSentToAPeer(t *testing.T) {
 	found := peer.signIn
 	peer.signIn = func(ctx context.Context, login string) (iamdomain.SignIn, error) {
 		answer, err := found(ctx, login)
-		if login == "" {
+		if login != "jane.doe" && login != "ci:release" {
 			answer.Person = iamdomain.Sighting{}
 		}
 		return answer, err
@@ -121,15 +123,27 @@ func TestWhatCannotBeALoginIsNotSentToAPeer(t *testing.T) {
 		return tap
 	})
 	rows := callerRows{own: &ownRows{tokenDirectory: knowing("here", 40)}, over: &e.endedThrough, peers: e.router}
-	for typed, login := range map[string]bool{"jane.doe": true, "ci:release": true,
-		"a-perfectly-fine-passphrase": false, "Jane.Doe": false, "correct horse battery": false} {
+	nobody, err := e.signInThrough(t.Context(), rows, "nobody.here", "")
+	if err != nil || nobody.Person.ID != "" || len(nobody.PasswordKeys) != 1 {
+		t.Fatalf("a login nobody holds = %+v, %v", nobody, err)
+	}
+	typedIn := map[string]bool{"jane.doe": true, "ci:release": true,
+		"a-perfectly-fine-passphrase": false, "Jane.Doe": false, "correct horse battery": false}
+	for typed, login := range typedIn {
 		tap.sent = nil
 		got, err := e.signInThrough(t.Context(), rows, typed, "")
-		if err != nil || (got.Person.ID != "") != login || len(got.PasswordKeys) != 1 {
-			t.Errorf("%q found %q under keys %v (%v)", typed, got.Person.ID, got.PasswordKeys, err)
+		if err != nil || (got.Person.ID != "") != login || !login && !reflect.DeepEqual(got, nobody) {
+			t.Errorf("%q = %+v (%v), want one held = %v, and else %+v", typed, got, err, login, nobody)
 		}
 		if len(tap.sent) != 1 || bytes.Contains(tap.sent[0], []byte(typed)) != login {
 			t.Errorf("%q crossed = %v in %d requests, want %v in one", typed, !login, len(tap.sent), login)
+		}
+	}
+	served.set(nil)
+	_, none := e.signInThrough(t.Context(), rows, "nobody.here", "")
+	for typed := range typedIn {
+		if _, err := e.signInThrough(t.Context(), rows, typed, ""); !errors.Is(none, ErrNoSignInRows) || !errors.Is(err, ErrNoSignInRows) {
+			t.Errorf("with no node to ask, %q = %v and a login nobody holds = %v, want %v for both", typed, err, none, ErrNoSignInRows)
 		}
 	}
 }

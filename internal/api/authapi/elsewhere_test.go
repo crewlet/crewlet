@@ -311,8 +311,8 @@ func TestNoTypedSecretIsInWhatASignInAsks(t *testing.T) {
 }
 
 // WITH NO ROWS TO SIGN ANYBODY IN ON, EVERY LOGIN IS ANSWERED ALIKE: the right
-// password, a wrong one, a login nobody holds and an address, one status, one body
-// and one set of headers, saying it is this server. Nothing was checked, so
+// password, a wrong one, a login nobody holds, what can't be one and an address, one
+// status, one body and one set of headers, saying it is this server. Nothing was checked, so
 // nothing is counted, and nobody waits longer for it afterwards.
 //
 // Mutations: refuse it as a wrong password; count it.
@@ -328,6 +328,7 @@ func TestWithNoRowsEverySignInIsAnsweredAlike(t *testing.T) {
 	var first *httptest.ResponseRecorder
 	for _, try := range []struct{ login, password string }{
 		{"jane.doe", password}, {"jane.doe", "not-the-passphrase"}, {"nobody.here", password},
+		{"a-perfectly-fine-passphrase", password}, {"correct horse battery", password},
 		{"jane@example.com", password}, {"jane.doe", password}, {"jane.doe", password},
 	} {
 		rec := r.signIn(t, try.login, try.password, "")
@@ -352,6 +353,41 @@ func TestWithNoRowsEverySignInIsAnsweredAlike(t *testing.T) {
 	dir.err = nil
 	if rec := r.signIn(t, "jane.doe", password, ""); rec.Code != http.StatusOK {
 		t.Errorf("once a node answers the right password is answered %d %s", rec.Code, rec.Body)
+	}
+}
+
+// WHAT CAN'T BE A LOGIN IS REFUSED AS ONE NOBODY HOLDS where another node answers:
+// one status, one body and one failed try each, whether or not this node holds
+// every key a password is under. Mutation: answer it before the look-up.
+func TestWhatCannotBeALoginIsRefusedAsOneNobodyHolds(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		keys   []string
+		status int
+	}{
+		"every key held": {nil, http.StatusUnauthorized},
+		"a key missing":  {[]string{lostKey}, http.StatusServiceUnavailable},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newSignInRigWith(t, func(o *authapi.Options) {
+				o.Directory = answeredElsewhere{estate: o.Directory.(*estate), t: t}
+				o.Elsewhere = (&writtenElsewhere{}).asPerson
+			})
+			r.estate.passwordKeys = tc.keys
+			nobody := r.signIn(t, "nobody.here", password, "")
+			for i, typed := range []string{"a-perfectly-fine-passphrase", "correct horse battery"} {
+				rec := r.signIn(t, typed, password, "")
+				if rec.Code != tc.status || rec.Code != nobody.Code || rec.Body.String() != nobody.Body.String() ||
+					!reflect.DeepEqual(rec.Header(), nobody.Header()) {
+					t.Errorf("%q answered %d %s %v, want %d as a login nobody holds: %s %v", typed, rec.Code,
+						rec.Body, rec.Header(), tc.status, nobody.Body, nobody.Header())
+				}
+				if _, failures := r.audit.snapshot(); len(failures) != i+2 {
+					t.Errorf("after %q %d tries are counted, want %d", typed, len(failures), i+2)
+				}
+			}
+		})
 	}
 }
 
