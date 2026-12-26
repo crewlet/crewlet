@@ -170,11 +170,13 @@ func (b *boxReads) readHeld(ctx context.Context, node, id string) (bool, error) 
 		return false, err
 	}
 	replies, err := b.queue.Ask(ctx, boxReadHeldSubject(node), sealed, 1)
-	if err != nil {
+	switch {
+	case errors.Is(err, queue.ErrNobodyServes):
+		return false, nil
+	case err != nil:
 		return false, err // THIS NODE could not ask, which says nothing of the host.
-	}
-	if len(replies) == 0 {
-		return false, ctx.Err() // Nobody serves it: an ask with a listener waits.
+	case len(replies) == 0:
+		return false, errReadUnsaid
 	}
 	rep, why, err := b.heldWire.OpenReply(replies[0], req.ID)
 	if err != nil || why != "" || rep.Node != node {

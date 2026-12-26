@@ -181,7 +181,7 @@ func kubeHomeBox(t *testing.T) sandbox.Sandbox {
 	t.Helper()
 	cluster := kubetest.New(shortTemp{t})
 	cluster.Moves = []string{hostSide, boxSide}
-	cluster.OnSecret = func(pod corev1.Pod, _ corev1.Secret) { cluster.Ready(pod.Name) }
+	cluster.OnPod = func(pod corev1.Pod) { cluster.Ready(pod.Name) }
 	boxes, err := sandbox.NewKubeBoxes(sandbox.KubeBoxesOptions{
 		Namespace: "acme-box", Image: "registry.example/box@sha256:" + strings.Repeat("a", 64),
 		DefaultSize: sandbox.KubeSize{CPUMillicores: 500, MemoryMiB: 1024},

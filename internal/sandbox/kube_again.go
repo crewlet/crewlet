@@ -105,19 +105,3 @@ func (k *KubeBoxes) createPod(ctx context.Context, home *kubeHome, pod *corev1.P
 	})
 	return made, err
 }
-
-// createSecret creates secret, for a start on home. One there on a later try is
-// the first's, whose answer was lost: it is named for the start's own pod.
-func (k *KubeBoxes) createSecret(ctx context.Context, home *kubeHome, secret *corev1.Secret) error {
-	tried := false
-	return home.ask(ctx, func() error {
-		bounded, cancel := context.WithTimeout(ctx, kubeCallBudget)
-		defer cancel()
-		_, err := k.api.Core.CoreV1().Secrets(k.opts.Namespace).Create(bounded, secret, metav1.CreateOptions{})
-		if tried && apierrors.IsAlreadyExists(err) {
-			return nil
-		}
-		tried = true
-		return err
-	})
-}
