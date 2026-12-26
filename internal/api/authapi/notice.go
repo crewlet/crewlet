@@ -446,7 +446,7 @@ func (s *Service) revokeForIssuer(w http.ResponseWriter, r *http.Request, disabl
 		return false
 	}
 	// THE MARK BEFORE THE EPOCH, and whether or not anybody holds the subject yet:
-	// a sign-in the epoch comes too early for reads it.
+	// a sign-in still under way reads it.
 	if err = s.markNotice(r.Context(), issuerSubjectMark(blind), disabledBy(disable)); err != nil {
 		log.WarnContext(r.Context(), "api_issuer_notice_unmarked", "error", err)
 		s.releaseNotice(r.Context(), key)

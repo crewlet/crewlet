@@ -179,10 +179,9 @@ func (s *Service) sparedByNotices(w http.ResponseWriter, r *http.Request, held i
 
 // recordedBeforeNotices is [Service.sparedByNotices] once the session is recorded,
 // BEFORE ITS BEARER EXISTS: a notice marks before it reads which sessions to end, so
-// one that missed this session in its list has left a mark this read sees. THE EPOCH
-// ALONE WON'T DO for a password: the session is recorded at the one the rows hold by
-// then, a disable's own included. A session refused here is closed, and nobody ever
-// held it.
+// one that missed this session in its list has left a mark this read sees. ASKED OF
+// EVERY PROOF, a password's included. A session refused here is closed, and nobody
+// ever held it.
 func (s *Service) recordedBeforeNotices(w http.ResponseWriter, r *http.Request,
 	held iamdomain.Sighting, how signIn, lineage uuid.UUID) bool {
 
