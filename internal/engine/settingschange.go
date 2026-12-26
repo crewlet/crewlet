@@ -250,8 +250,12 @@ func (e *Engine) changeSettings(ctx context.Context, c SettingsChange, from stri
 	if err != nil && (!c.Force || isRefused(err)) {
 		return none, e.unchanged(ctx, err)
 	}
-	judged.needsKeeping = e.needsKeeping(ctx, judged)
-	out := settingsOutcome{Moves: judged.moves, Warnings: e.settingsWarnings(ctx, judged),
+	// BOUNDED, both at once, or who the others are keeps a node from going whose list of streams stopped: no lease is
+	// read then.
+	others, read := context.WithTimeout(ctx, placeWait)
+	defer read()
+	judged.needsKeeping = e.needsKeeping(others, judged)
+	out := settingsOutcome{Moves: judged.moves, Warnings: e.settingsWarnings(others, judged),
 		NeedsKeeping: judged.needsKeeping}
 	if c.Check {
 		return out, nil
@@ -292,6 +296,10 @@ func (e *Engine) sparesSettings(ctx context.Context, judged settingsJudged) erro
 		}
 	}
 	if judged.moved("node.roles") || judged.moved("api.port") {
+		// BOUNDED, as in [Engine.changeSettings], or nothing is left to check the file's start in, which holds a change
+		// that is forced as well.
+		ctx, cancel := context.WithTimeout(ctx, placeWait)
+		defer cancel()
 		roles := judged.is.Profile(e.id).Roles
 		return undecided(e.rolesSpare(ctx, func(role placement.NodeRole) bool {
 			return roles.Has(role) && (role != placement.RoleIngress || takesRequests(judged.is, e.id))
@@ -338,9 +346,6 @@ func (e *Engine) settingsWarnings(ctx context.Context, judged settingsJudged) []
 		return out
 	}
 	others := "every other node"
-	// BOUNDED, or the names alone keep a node from going whose list of streams stopped: no lease is read then.
-	ctx, cancel := context.WithTimeout(ctx, placeWait)
-	defer cancel()
 	if all, err := e.whereAll(ctx); err == nil {
 		names := slices.Sorted(maps.Keys(all.nodes))
 		names = append(names, slices.Sorted(maps.Keys(all.stopped))...)

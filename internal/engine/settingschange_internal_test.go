@@ -399,10 +399,11 @@ func TestNothingForcesAFileThatTheNodeWouldNotStartWith(t *testing.T) {
 }
 
 // A CHANGE IS JUDGED AS A RESTART IS, and so is one that is only checked: refused for the same, in the same words, beside
-// what this node's copies hold that others lack; and past whom a restart goes past, as the change is claimed too.
+// what this node's copies hold that others lack; and past whom a restart goes past, as the change is claimed too. One that is
+// forced is held by a start that would fail though nobody can say who else runs.
 //
 // Mutations: claim a change past nobody; leave out what the copies hold, as the fleet is asked or as the roles are; wait
-// for the names of the other nodes for as long as the change may take.
+// for who the other nodes are for as long as the change may take, as they are named or as a role is given up.
 func TestAChangeIsJudgedAsARestartIs(t *testing.T) {
 	t.Parallel()
 	lack := map[string][]string{"A": {"node-c"}}
@@ -443,7 +444,7 @@ func TestAChangeIsJudgedAsARestartIs(t *testing.T) {
 					group.Peers[0].Self = true
 					e, other := f.started(t, "node-a", &fakeMember{group: group}), f.started(t, "node-b", nil)
 					f.started(t, "node-c", nil)
-					goesBy(t, e, "")
+					e.settingsFile = reachable(t, "") // Whose change of who gets in asks who else takes requests.
 					queue := tc.queue
 					queue.EventQueue, queue.heard = e.backends.Queue, heardFrom(group)
 					e.backends.Queue = &queue
@@ -497,6 +498,26 @@ func TestAChangeIsJudgedAsARestartIs(t *testing.T) {
 		more, is := errors.AsType[*HoldsMore](err)
 		if whyNot(err) != "needed seats" || !is || !slices.Equal(more.Lacking, []string{"node-c"}) {
 			t.Errorf("a role that no other node has is refused with %v (%+v), want it beside the copy on node-c", err, more)
+		}
+	})
+	synctest.Test(t, func(t *testing.T) {
+		f := newToldFleet()
+		e := f.started(t, "node-a", nil)
+		e.settingsFile = reachable(t, "")
+		e.backends.Coord = slowLeases{e.backends.Coord}
+		e.checkStart = func(ctx context.Context, file string) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			return wouldFail("no such key")(ctx, file)
+		}
+		c := changes(`{"api": {"port": 8001}}`)
+		c.Force = true
+		ctx, done := context.WithTimeout(t.Context(), nodeJudgeWait)
+		defer done()
+		_, err := e.changeSettings(ctx, c, "node-a")
+		if _, fails := errors.AsType[*WouldNotStart](err); !fails {
+			t.Errorf("a forced change that the node wouldn't start with is refused with %v, want for that", err)
 		}
 	})
 }
