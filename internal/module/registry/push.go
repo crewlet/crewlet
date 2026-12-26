@@ -188,7 +188,7 @@ func (p *publisher) once(ctx context.Context, method, address, kind string, body
 	}
 	// ONLY WHERE THE SIGN-IN IS FOR: a registry may send an upload to a
 	// store elsewhere, whose address then carries its own permission.
-	if home, err := url.Parse(p.r.api("")); err == nil && home.Host == req.URL.Host && p.auth != "" {
+	if home, unread := url.Parse(p.r.api("")); unread == nil && home.Host == req.URL.Host && p.auth != "" {
 		req.Header.Set("Authorization", p.auth)
 	}
 	resp, err := p.c.http.Do(req)

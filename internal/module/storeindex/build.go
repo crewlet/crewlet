@@ -64,7 +64,7 @@ func entry(ctx context.Context, folder fs.FS, file string, from Registry) (Entry
 	var l listed
 	decoder := yaml.NewDecoder(strings.NewReader(string(text)))
 	decoder.KnownFields(true)
-	if err := decoder.Decode(&l); err != nil {
+	if err = decoder.Decode(&l); err != nil {
 		return Entry{}, err
 	}
 	at, err := registry.ParseReference(l.Source)

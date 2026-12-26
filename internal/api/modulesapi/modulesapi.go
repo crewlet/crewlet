@@ -262,7 +262,7 @@ func (s *Service) look(w http.ResponseWriter, r *http.Request) {
 		Address string `json:"address"`
 		Name    string `json:"name"`
 	}
-	if err := httpjson.DecodeStrict(raw, &body); err != nil {
+	if err = httpjson.DecodeStrict(raw, &body); err != nil {
 		httpjson.FailWith(w, http.StatusBadRequest, httpjson.CodeInvalidBody, map[string]string{"detail": err.Error()})
 		return
 	}
@@ -271,12 +271,11 @@ func (s *Service) look(w http.ResponseWriter, r *http.Request) {
 			map[string]string{"detail": "give a package's address, or the name of a module in the store"})
 		return
 	}
+	from, what := s.Packages.Look, body.Address
 	if body.Name != "" {
-		m, d, err := s.listed(r.Context(), body.Name)
-		s.answer(w, r, m, d, err)
-		return
+		from, what = s.listed, body.Name
 	}
-	m, d, err := s.Packages.Look(r.Context(), body.Address)
+	m, d, err := from(r.Context(), what)
 	s.answer(w, r, m, d, err)
 }
 
