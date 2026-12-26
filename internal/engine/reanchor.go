@@ -115,6 +115,13 @@ func (e *Engine) Reanchor(ctx context.Context, req ReanchorRequest) (statelog.Re
 		if err = e.replacedElsewhere(ctx, running, &in, time.Time{}); err != nil {
 			return statelog.ReanchorPlan{}, err
 		}
+		e.runningPast(ctx, &in)
+		if in.RunningUnread != nil && req.Force {
+			log.WarnContext(ctx, "retention_reanchor_forced_unjudged", "stream", req.Stream, "nodes", in.Passes(),
+				"by", req.By.Name, "operator", req.By.OperatorID, "error", in.RunningUnread.Error(),
+				"detail", "which nodes are live or away could not be read, so nothing established that those "+
+					"this reanchor may go past are gone; the operator forced it")
+		}
 	}
 	plan, err := statelog.Reanchor(ctx, statelog.ReanchorDeps{
 		Domain:   running.domain,
@@ -158,6 +165,26 @@ func (e *Engine) Reanchor(ctx context.Context, req ReanchorRequest) (statelog.Re
 	// No log line here: [statelog.Reanchor] writes `statelog_reanchored`, and a
 	// second one would make one transition read as two.
 	return plan, nil
+}
+
+// runningPast fills in which of the peers in would go past still run or come back, as an eviction of
+// each is judged ([Engine.nodeSeen]), within its budget: the applier is halted meanwhile.
+func (e *Engine) runningPast(ctx context.Context, in *statelog.ReanchorInputs) {
+	if e.backends == nil {
+		return
+	}
+	judge, cancel := context.WithTimeout(ctx, GateJudgeBudget)
+	defer cancel()
+	for _, node := range in.Passes() {
+		seen, err := e.nodeSeen(judge, node)
+		if err != nil {
+			in.RunningUnread = err
+			return
+		}
+		if seen.There() {
+			in.Running = append(in.Running, statelog.SeenPeer{Node: node, NodeSeen: seen})
+		}
+	}
 }
 
 // generationEncoder is the domain's own record of a reanchor, or its
@@ -525,11 +552,12 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 					"and it decides whether that peer holds history a reanchor "+
 					"would lose", row.NodeID, at.Seq, stream)
 			}
+			peer := statelog.GivenUp{Node: row.NodeID, Generation: at.Generation, Seq: at.Seq, StoredAt: at.CheckpointStoredAt}
 			if onLog {
+				in.OnLog = append(in.OnLog, peer)
 				continue
 			}
-			in.Ahead = append(in.Ahead, statelog.GivenUp{Node: row.NodeID, Generation: at.Generation,
-				Seq: at.Seq, StoredAt: at.CheckpointStoredAt})
+			in.Ahead = append(in.Ahead, peer)
 			if at.Generation > highest || at.Generation == highest && at.Seq > in.Highest {
 				highest, in.Highest, in.HighestPeer = at.Generation, at.Seq, row.NodeID
 			}

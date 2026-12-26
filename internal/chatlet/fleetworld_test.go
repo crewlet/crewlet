@@ -360,6 +360,9 @@ type fleetWorld struct {
 	floorBy                 string
 	floors                  []fleetFloor
 	floorUnread, floorStays bool
+	// runs is every node a re-anchor finds running beside it, and seenUnread that it can't tell.
+	runs       map[string]bool
+	seenUnread bool
 }
 
 // fleetFloor is what a trim published while the log ended at seq at.
@@ -1097,10 +1100,12 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 		if err != nil {
 			return in, err
 		}
+		peer := statelog.GivenUp{Node: id, Generation: at.gen, Seq: at.seq, StoredAt: at.stored}
 		if on {
+			in.OnLog = append(in.OnLog, peer)
 			continue
 		}
-		in.Ahead = append(in.Ahead, statelog.GivenUp{Node: id, Generation: at.gen, Seq: at.seq, StoredAt: at.stored})
+		in.Ahead = append(in.Ahead, peer)
 		if at.gen > highest || at.gen == highest && at.seq > in.Highest {
 			highest, in.Highest, in.HighestPeer = at.gen, at.seq, id
 		}
@@ -1252,6 +1257,19 @@ func (n *fleetNode) reanchorDeps(stream statelog.ReanchorStream, consumer statel
 		DB:      n.estate, By: "ops", ByKind: iam.ActorHuman, OperatorID: "session:ops", NodeID: n.id}
 }
 
+// sees is internal/engine's runningPast, over the nodes that run here.
+func (w *fleetWorld) sees(in *statelog.ReanchorInputs) {
+	if w.seenUnread {
+		in.RunningUnread = errUnread
+		return
+	}
+	for _, id := range in.Passes() {
+		if w.runs[id] {
+			in.Running = append(in.Running, statelog.SeenPeer{Node: id, NodeSeen: statelog.NodeSeen{Live: true}})
+		}
+	}
+}
+
 func (n *fleetNode) reanchors(force bool) error { return n.reanchorsUntil(force, false) }
 
 // reanchorsUntil is n's re-anchor, where dies stopped once its record is on the log and before
@@ -1272,6 +1290,7 @@ func (n *fleetNode) reanchorsAs(force, dies, discard bool) (statelog.ReanchorPla
 		return statelog.ReanchorPlan{}, err
 	}
 	w.must(err)
+	w.sees(&in)
 	landed := len(w.log.recs)
 	guard := fleetGuard(in, force)
 	guard.Discard = discard

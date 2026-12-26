@@ -23,6 +23,14 @@ var evictNamed = regexp.MustCompile("`crewlet retention evict (\\S+) -confirm")
 func (n *fleetNode) goesByWord(spared ...string) (told []string, last error) {
 	w := n.w
 	force, discard, emptied, did := false, false, false, map[string]int{}
+	stops := func(text string) (stopped bool) {
+		for id, runs := range w.runs {
+			if runs && strings.Contains(text, id+" is running") {
+				w.runs[id], stopped = false, true
+			}
+		}
+		return stopped
+	}
 	for range 16 {
 		w.log.forget() // each try is minutes after the one before
 		if n.sync(); n.up() {
@@ -46,6 +54,7 @@ func (n *fleetNode) goesByWord(spared ...string) (told []string, last error) {
 			}
 		}
 		switch {
+		case stops(text):
 		case evicts != "":
 			did[evicts]++
 			if _, refused := n.gates(evicts, false, w.op()); refused == nil {
@@ -299,8 +308,9 @@ func (p *fleetCopies) goesOn(n *fleetNode) {
 	if n.up() {
 		return
 	}
-	had := p.holds(n)
+	had, beside := p.holds(n), p.running(n)
 	if _, err := p.verb(n, false, false); err == nil {
+		p.passes(n, beside, false)
 		p.judges(n, had, false, nil)
 		p.repeats(n)
 		return
@@ -309,11 +319,53 @@ func (p *fleetCopies) goesOn(n *fleetNode) {
 		return
 	}
 	for _, flags := range [][2]bool{{true, false}, {false, true}, {true, true}} {
-		if plan, err := p.verb(n, flags[0], flags[1]); err == nil {
+		plan, err := p.verb(n, flags[0], flags[1])
+		if err != nil && strings.Contains(err.Error(), "is running") && p.r.Intn(3) == 0 {
+			// STOPPED FIRST, as the refusal says to, and started again afterwards.
+			for m := range beside {
+				p.w.runs[m.id] = false
+				p.w.say("  %s is stopped", m.id)
+			}
+			beside = nil
+			plan, err = p.verb(n, flags[0], flags[1])
+		}
+		if err == nil {
+			for _, m := range p.w.nodes {
+				p.w.runs[m.id] = true
+			}
+			p.passes(n, beside, plan.Discarded != nil && plan.Case == statelog.ReanchorRestored)
 			p.judges(n, had, true, map[string]bool{onTheLog: plan.Discarded != nil || plan.VoidOfEvicted > 0,
 				trimmedOff: plan.Gone != nil || len(plan.Lost) > 0 || plan.OpenerGone > 0})
 			p.repeats(n)
 			return
+		}
+	}
+	for _, m := range p.w.nodes {
+		p.w.runs[m.id] = true
+	}
+}
+
+// running is what the rows of each node that runs beside n hold.
+func (p *fleetCopies) running(n *fleetNode) map[*fleetNode]map[string]bool {
+	out := map[*fleetNode]map[string]bool{}
+	for _, m := range p.w.nodes {
+		if m != n && p.w.runs[m.id] {
+			out[m] = p.holds(m)
+		}
+	}
+	return out
+}
+
+// passes holds n's re-anchor to the peers that ran beside it, whose rows held what beside says: none loses
+// any by it, WHATEVER THE FLAGS. named is whether the operator accepted what was written to a restored log
+// since, which was named and which no way keeps together with these rows.
+func (p *fleetCopies) passes(n *fleetNode, beside map[*fleetNode]map[string]bool, named bool) {
+	has := p.holds(n)
+	for m, held := range beside {
+		for _, name := range slices.Sorted(maps.Keys(held)) {
+			if spot, told := p.told[name]; told && !has[name] && !p.given[name] && (!named || !p.on(spot)) {
+				p.finds("PASSED: %s re-anchored past %s, which runs and holds %s", n.id, m.id, name)
+			}
 		}
 	}
 }
@@ -356,6 +408,7 @@ func (p *fleetCopies) leavesAt(i int) {
 	gone := w.nodes[i]
 	w.say("  %s IS GONE FOR GOOD", gone.id)
 	w.nodes = slices.Delete(slices.Clone(w.nodes), i, i+1)
+	delete(w.runs, gone.id)
 	n := w.nodes[0]
 	n.sync()
 	_, _ = n.gates(gone.id, false, w.op())
@@ -490,6 +543,10 @@ func newFleetCopies(t *testing.T, seed int64, names ...string) *fleetCopies {
 		p.copies = append(p.copies, p.side())
 	}
 	p.aside, p.filled = p.side(), make([]bool, len(p.copies))
+	p.w.runs = map[string]bool{}
+	for _, n := range p.w.nodes {
+		p.w.runs[n.id] = true
+	}
 	return p
 }
 

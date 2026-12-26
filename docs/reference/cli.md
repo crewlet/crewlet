@@ -2758,16 +2758,19 @@ toward neither this rule nor the next. Otherwise only the most caught-up node
 on the stream its rows came from may run it, among the peers holding history
 the log does not (a peer whose checkpoint record the log holds is not weighed), and the refusal names the peer further along; `-force`
 overrides that rule, and
-an unreadable positions register. It overrides a re-anchored peer only on a log
+an unreadable positions register. It overrides a re-anchored peer only where this
+node can evict nobody, and the refusal says so: on a log
 that was [built again and has lost its first records since](../guides/retention.md#evicting-a-peer-from-a-log-that-was-built-again),
-where the refusal says so. It never
+on one that ends before this node's rows do, or on one that begins past them. [No
+flag goes past a node that still runs](../guides/retention.md#a-reanchor-never-goes-past-a-running-node)
+and holds what this one lacks. The verb never
 opens a generation another node already opened: if a peer got there first,
 the verb reads its record back, names it, and commits nothing.
 
 It also refuses while a peer has already re-anchored **another** of those logs,
 and says what to do instead: the other nodes adopt one node's database whole,
 so two nodes that each re-anchored a log could adopt from neither. `-force`
-overrides this in that one case too, and an evicted peer does not count.
+overrides this only where that holds on each of those logs, and an evicted peer does not count.
 
 Without `-confirm` it also prints `LOGS THAT LOST RECORDS`: every log that some
 node's rows are past, or hold another history than, with how far each node's

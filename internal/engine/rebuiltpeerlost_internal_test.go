@@ -49,11 +49,12 @@ func TestAPeerLostAfterReanchoringARebuiltLogIsEvictedOverTheRowsItLeft(t *testi
 // A LOST PEER WHOSE RECORD A TRIM LEFT IS GONE PAST with the force flag, since the log takes no
 // eviction from the node it left behind, and what it wrote there with the discard flag, since it
 // still counts. The record and the answer name it: with what its row
-// said, and where it has none with all it can hold, up to the log's end.
+// said, and where it has none with all it can hold, up to the log's end. WHILE IT RUNS, no flag does.
 //
 // The retention report shows it on the new log until then, to the node it left behind.
 //
-// Mutations: name the peers with a row alone; let the force flag give its records up.
+// Mutations: name the peers with a row alone; let the force flag give its records up; ask nobody whether
+// it runs.
 func TestAPeerLostOnATrimmedRebuiltLogIsGonePast(t *testing.T) {
 	t.Parallel()
 	for name, published := range map[string]bool{"its row is there": true, "it has no row": false} {
@@ -86,6 +87,18 @@ func TestAPeerLostOnATrimmedRebuiltLogIsGonePast(t *testing.T) {
 					plan, err, view.Discards)
 			}
 			ask.Discard = true
+			lease, _, err := e.backends.Coord.TryAcquire(t.Context(), coord.NodeResource("node-x"), coord.AcquireOptions{
+				Owner: "node-x:1", TTL: time.Hour, Meta: map[string]any{"roles": []string{"data"}}})
+			if err != nil || lease == nil {
+				t.Fatalf("node-x's presence: %v, %v", lease, err)
+			}
+			if plan, err := e.Reanchor(t.Context(), ask); !errors.Is(err, statelog.ErrReanchorRefused) ||
+				!strings.Contains(err.Error(), "node-x is running") {
+				t.Fatalf("with both flags beside node-x, which runs, the reanchor answers %+v, %v, want it refused", plan, err)
+			}
+			if _, err := e.backends.Coord.Release(t.Context(), lease.Resource, lease.Owner, lease.Epoch); err != nil {
+				t.Fatalf("stop node-x: %v", err)
+			}
 			plan, err := e.Reanchor(t.Context(), ask)
 			if err != nil || plan.Generation != 2 {
 				t.Fatalf("the forced reanchor = %+v, %v, want it into generation 2", plan, err)

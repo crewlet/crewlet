@@ -737,7 +737,7 @@ On a log that was deleted and rebuilt, the rows of a node left behind are keyed 
 - **A node that was evicted on the deleted log stays evicted**, even if it was away and never read that. It is told that it "was evicted before" the log was deleted, evicts nobody and re-anchors nothing. The way back is a readmission on a node that isn't evicted there: `crewlet retention readmit node-4 -confirm node-4`.
 - **A node that was readmitted on the deleted log counts**, unless the node that re-anchored had missed that. Then it is evicted and stops, and the same readmission brings it back. What it was told is `applied` or `pending` on the new log is kept.
 
-A node on an older build can't read such a record and would stop at it. So a reanchor whose record says who is evicted (all but one of a new log with no eviction to carry) is refused while a node that counts runs an older build, or hasn't said what its build reads. Upgrade that node, or evict it if it's gone for good. `-force` goes on without it, and it stops there until it's upgraded. Where the node you run it on can evict nobody yet (the log lost its first records, or a restore left it behind that node's rows), a node that's gone for good is evicted after the reanchor: run that with `-force` first.
+A node on an older build can't read a record that holds a field it doesn't know, and would stop at it. A generation record says which rows it was opened over, and who is evicted. So a reanchor is refused while a node that counts runs a build that can't read one of the two, or hasn't said what its build reads: **during a rolling upgrade, a reanchor waits until the last node is upgraded.** Upgrade that node, or evict it if it's gone for good. `-force` goes on without it, and it stops there until it's upgraded. Where the node you run it on can evict nobody yet (the log lost its first records, or a restore left it behind that node's rows), a node that's gone for good is evicted after the reanchor: run that with `-force` first.
 
 The eviction is refused as `evicted` where the new log holds an eviction of this node, by the peer, by another node left behind or carried from the deleted log, since no node on that log would apply what this one writes. The answer says who made it and where. Run it on a node that isn't evicted on that log, or, if there is none, on a data node started under another id with an empty database.
 
@@ -1295,6 +1295,14 @@ Otherwise only the most caught-up node on the stream its rows came from may re-a
 
 **Every log can be re-anchored, by its own domain.** A log that claims identity appends its own generation record, which is the audit row above and the first-writer-wins between two operators; the usage log declares that it keeps none. A domain that cannot say is refused when the node boots, never when an operator first names its log.
 
+#### A reanchor never goes past a running node
+
+A reanchor gives up what only another node's rows hold: that node takes this one's rows afterwards. So where one that isn't evicted holds what this node lacks and still runs or comes back, the verb refuses, whatever the flags, and names it. This node takes that one's snapshot by itself, or the answer without a flag says how what both hold is kept. If that node is to go for good, stop it first and re-run. It counts as running where [an eviction](#eviction) would take it for that: it holds a live presence lease, is drained or is starting again.
+
+If nobody can tell which nodes run, because coordination can't be read, the question says so, and `-force` goes on all the same. Then make sure yourself that the nodes it names are stopped.
+
+Records written to a restored log since are another matter. Where this node's rows hold what the restore took and another's hold those, no way keeps both, and `-discard` gives the named records up beside a node that runs.
+
 #### After this node's database was replaced
 
 If this node's replicated database was lost, or replaced by an older copy, its rows can be from before a reanchor of a log. While another data node still serves the log, there is nothing to do here: this node takes that one's rows. The rest is for when no other is left, each of them gone for good and evicted.
@@ -1323,7 +1331,7 @@ Run the verb. It names the `replaced` case and, where nothing is lost, **goes on
 
 What it can't follow, it refuses:
 
-- **Another node that isn't evicted wrote in that generation, or in a later one.** Start that node if it can still come back, and this one takes its rows. If it is gone for good, evict it first. Rows that reach past the log's end, or that a trimmed log no longer goes back to, can evict nobody. Then stop every other node and re-run with `-force`: it goes past them, and gives up what only their rows hold.
+- **Another node that isn't evicted wrote in that generation, or in a later one.** Start that node if it can still come back, and this one takes its rows. If it is gone for good, evict it first. Rows that reach past the log's end, or that a trimmed log no longer goes back to, can evict nobody. Then stop every other node and re-run with `-force`: it goes past them, and gives up what only their rows hold. [It never goes past one that runs](#a-reanchor-never-goes-past-a-running-node).
 - **The generation's record doesn't say which rows it re-anchored.** Put the replaced database back, or this node's newest backup. Without either, on a log that still starts at its first record: stop the node, move its replicated database and the `-wal` beside it aside, start it empty and run the verb again there. That gives up what only the older copy held. On a log the trim has shortened the same way needs `-force`, and it also loses everything the trim took that no other node holds: the node goes on with what the log still holds of that generation. So **keep the files you moved**. The verb says which of the two it is.
 - **These rows end before the log's first record**, and no record the log still holds shows that this node stood in a later generation. The way on is the same: this node's newest backup, another node's rows, or an empty database and `-force`.
 - **A peer that isn't evicted holds more than these rows**, of history the log lost. Nothing has to be lost then: evict *this* node, re-anchor on that peer, and readmit this node there. It takes that peer's rows. Only if the peer is gone for good, evict it, or pass `-force` where no node is left whose eviction the log takes.

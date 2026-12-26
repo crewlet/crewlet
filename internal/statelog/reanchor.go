@@ -233,6 +233,15 @@ type ReanchorInputs struct {
 	// up ([ReanchorPlan.GivenUp]).
 	Ahead []GivenUp
 
+	// OnLog is every other peer beside Ahead whose rows are of these rows' log, at the record it stands on:
+	// such a one loses nothing but where a trim took what it read and these didn't.
+	OnLog []GivenUp
+
+	// Running is each of [ReanchorInputs.Passes] that the fleet still sees, and RunningUnread why nobody
+	// could tell. ANY REFUSES, force or no force ([ReanchorInputs.pastRunning]).
+	Running       []SeenPeer
+	RunningUnread error
+
 	// Through is the generations of this log these rows went through ([WentThrough]),
 	// which its record says ([Decided.From]).
 	Through []uint32
@@ -1214,6 +1223,14 @@ func (in ReanchorInputs) surpassed() error {
 // the recovery, and the refusal's remedy (adopting a peer's snapshot) would
 // replace every domain's rows to repair one log's.
 func PermitReanchor(in ReanchorInputs, guard ReanchorGuard) (ReanchorPlan, error) {
+	plan, err := in.permit(guard)
+	if err != nil && !guard.Force {
+		err = in.unlooked(err)
+	}
+	return plan, err
+}
+
+func (in ReanchorInputs) permit(guard ReanchorGuard) (ReanchorPlan, error) {
 	live := ConfirmationOf(in.StreamCreatedAt)
 	switch {
 	case in.StreamCreatedAt.IsZero():
@@ -1235,6 +1252,12 @@ func PermitReanchor(in ReanchorInputs, guard ReanchorGuard) (ReanchorPlan, error
 	which, cursor, err := in.Case()
 	if err != nil {
 		return ReanchorPlan{}, in.withCameBack(err)
+	}
+	if guard.Force {
+		// BEFORE ANY QUESTION ABOUT RECORDS: no answer to one lets it go on.
+		if refusal := in.pastRunning(); refusal != nil {
+			return ReanchorPlan{}, refusal
+		}
 	}
 	// THEN WHAT IT WOULD DISCARD, which only the operator may accept: before
 	// the fleet guards, as a fact about the log whichever node runs the verb.
@@ -1298,9 +1321,18 @@ func PermitReanchor(in ReanchorInputs, guard ReanchorGuard) (ReanchorPlan, error
 		plan.VoidOfEvicted = in.Skipped.Evicted
 	}
 	if guard.Force {
-		plan.GivenUp = append(in.further(), in.Passed...)
+		plan.GivenUp = in.givenUp()
 	}
 	return plan, nil
+}
+
+// through is the generations the rows of plan's went through: those of the one it opens another over, and 0,
+// which is the log's own ([WentThrough]).
+func (in ReanchorInputs) through(plan ReanchorPlan) []uint32 {
+	if !plan.Opens {
+		return in.Through
+	}
+	return append([]uint32{0}, in.Followed.through()...)
 }
 
 // reopens is in for a reanchor that opens the generation after gen. ITS OWN EARLIER RECORD of gen is of other
@@ -1330,9 +1362,7 @@ func (d ReanchorDeps) asksForAll(ctx context.Context, spec StreamSpec, in Reanch
 	if err != nil || plan.Case == ReanchorReplaced && !plan.Opens {
 		return refused
 	}
-	if plan.Opens {
-		in.Through = append([]uint32{0}, in.Followed.through()...)
-	}
+	in.Through = in.through(plan)
 	_, reopen, err := reanchorStanding(ctx, d, spec, in, plan, given)
 	if err != nil || !reopen {
 		return refused //nolint:nilerr // that refusal comes once this one is answered
@@ -1399,7 +1429,7 @@ func (in ReanchorInputs) permitFollowing(guard ReanchorGuard) (ReanchorPlan, err
 			in.Stream, plan.Generation-1)
 	}
 	plan.Gone, plan.Lost = in.Followed.Gone, in.Followed.lost()
-	plan.HoldsMore, plan.GivenUp = !in.Followed.Asks(), append(in.further(), in.Passed...)
+	plan.HoldsMore, plan.GivenUp = !in.Followed.Asks(), in.givenUp()
 	return plan, nil
 }
 
@@ -1705,9 +1735,7 @@ func Reanchor(ctx context.Context, d ReanchorDeps, in ReanchorInputs,
 		d.reanchored(ctx, in, plan)
 		return plan, nil
 	}
-	if plan.Opens {
-		in.Through = append([]uint32{0}, in.Followed.through()...) // 0 is the log's own ([WentThrough])
-	}
+	in.Through = in.through(plan)
 	says, reopen, err := reanchorStanding(ctx, d, spec, in, plan, guard)
 	if err == nil && reopen {
 		if in, err = d.reopens(ctx, spec, in, plan.Generation); err != nil {

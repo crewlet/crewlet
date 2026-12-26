@@ -183,6 +183,7 @@ func fleetLives(t *testing.T, seed int64) *fleetWorld {
 	early := seed%11 == 5 && !restored
 	trims = trims && !early
 	up := map[string]bool{"a": true, "b": true, "c": true}
+	w.runs = up
 	seen := map[string]bool{}
 	// ONE HISTORY TO BEGIN WITH, which all three applied. IN ONE OF THREE NOBODY WAS EVER EVICTED,
 	// as in most fleets: what else they write are rooms, and no rows hold an eviction to go by.
@@ -551,6 +552,7 @@ func fleetLives(t *testing.T, seed int64) *fleetWorld {
 			}
 		}
 	}
+	w.runs = nil // and stopped
 	ends := left.alone()
 	for range 3 {
 		for _, m := range w.nodes {

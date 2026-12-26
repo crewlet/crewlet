@@ -808,9 +808,10 @@ func retentionReanchor(environ config.Source, args []string, stdout, stderr io.W
 					"register cannot be read, or the usage log no longer "+
 					"holds records these rows lack. It overrides a peer that "+
 					"has already re-anchored the stream, or another one, only where the "+
-					"refusal says so (that log was built again and has lost its first "+
-					"records since). Otherwise that peer's rows are the fleet's history "+
-					"in the new generation, and this node adopts its snapshot instead")
+					"refusal says so (this node can evict nobody there). Otherwise that "+
+					"peer's rows are the fleet's history in the new generation, and this "+
+					"node adopts its snapshot instead. It never goes past a node that "+
+					"still runs and holds what this one lacks")
 			discard = fs.Bool("discard", false,
 				"re-anchor although records are then applied on no node: "+
 					"those a RESTORED log holds that this node's rows do not (written "+
@@ -982,8 +983,13 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 			"newest was %s.\n", *answer.Discarded)
 	}
 	if answer.OpenerGone > 0 {
+		lost := "What those held and this node's don't is given up too, as you accepted."
+		if answer.Over == answer.OpenerGone {
+			lost = "What those held and neither the log nor this node's rows do is given up too, as you accepted, and " +
+				"so is any eviction the trim took: look at `crewlet retention status`."
+		}
 		fmt.Fprintf(stdout, "A trim had removed the record that opened generation %d, so nothing says which rows it was "+
-			"opened with. What those held and this node's don't is given up too, as you accepted.\n", answer.OpenerGone)
+			"opened with. %s\n", answer.OpenerGone, lost)
 	}
 	if answer.Evicted > 0 {
 		fmt.Fprintf(stdout, "It also skips %s by evicted nodes, which evicting them gave up.\n",
