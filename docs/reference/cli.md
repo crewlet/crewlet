@@ -1043,7 +1043,7 @@ crewlet module add ./stripe-2.1.0.tar.gz
 
 The node fetches the package from its public registry, or takes the file, and the command prints **what the module asks for**: the hosts it sends requests to, the secrets it holds, what it puts in each agent's box, its tools, what wakes agents, and what they are told. Then it asks, and on a yes changes [`modules`](../getting-started/configuration.md#modules) in the company's settings, which takes `config.write`. Without a version it takes the highest one that is three plain numbers.
 
-- Over an installed version it prints what is new and which words changed, and asks only where the update can do or reach something new, or comes from another address.
+- Over an installed version it prints what is new and which words changed, and asks only where the update can do or reach something new, comes from another address, removes an answer the new version no longer takes, or needs one nobody gave. The answers it removes leave the settings in the same change.
 - `-name` installs it under a name of your own, so one module can be installed twice.
 - `-yes` skips the question. Without it, a command nobody answers changes nothing.
 - A file is handed to the node, which has the company keep it, so it needs no registry.

@@ -16,6 +16,7 @@
 package modulesapi
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"maps"
@@ -118,6 +119,34 @@ type Offer struct {
 	// Reworded is what it tells agents in other words than Installed does,
 	// which is shown and not asked about.
 	Reworded []asks.Rewording `json:"reworded"`
+
+	// Stale is every answer to Installed's form that this version doesn't
+	// take. Each has to leave the settings in the change that installs it.
+	Stale []Answer `json:"stale"`
+
+	// Needed is what this version is the first to need, and nobody answered:
+	// the module does not work until somebody has.
+	Needed []Answer `json:"needed"`
+}
+
+// Answer is one answer to the form of a module, given for a connection to it.
+type Answer struct {
+	Connection string `json:"connection"`
+
+	// Agent is the handle of the agent whose answer it is, and empty for the
+	// company's own.
+	Agent string `json:"agent"`
+
+	Setting string `json:"setting"`
+	Label   string `json:"label"`
+}
+
+func answersOf(all []config.Answer) []Answer {
+	out := make([]Answer, 0, len(all))
+	for _, a := range all {
+		out = append(out, Answer{Connection: a.Connection, Agent: a.Agent, Setting: a.Setting, Label: a.Label})
+	}
+	return out
 }
 
 func (s *Service) list(w http.ResponseWriter, _ *http.Request) {
@@ -150,13 +179,16 @@ func (s *Service) look(w http.ResponseWriter, r *http.Request) {
 	}
 	var body struct {
 		Address string `json:"address"`
+
+		// As is the name it would be installed under, instead of its own.
+		As string `json:"as"`
 	}
 	if err = httpjson.DecodeStrict(raw, &body); err != nil {
 		httpjson.FailWith(w, http.StatusBadRequest, httpjson.CodeInvalidBody, map[string]string{"detail": err.Error()})
 		return
 	}
 	m, d, err := s.Packages.Look(r.Context(), body.Address)
-	s.answer(w, r, m, d, err)
+	s.answer(w, r, body.As, m, d, err)
 }
 
 func (s *Service) take(w http.ResponseWriter, r *http.Request) {
@@ -166,10 +198,12 @@ func (s *Service) take(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	m, d, err := s.Packages.Take(r.Context(), archive)
-	s.answer(w, r, m, d, err)
+	s.answer(w, r, r.URL.Query().Get("as"), m, d, err)
 }
 
-func (s *Service) answer(w http.ResponseWriter, r *http.Request, m config.Module, d *module.Definition, err error) {
+// answer offers the module, measured against what is installed under the name
+// as, or under its own.
+func (s *Service) answer(w http.ResponseWriter, r *http.Request, as string, m config.Module, d *module.Definition, err error) {
 	switch {
 	case err == nil:
 	case errors.Is(err, modulekeep.ErrNotKept):
@@ -186,10 +220,16 @@ func (s *Service) answer(w http.ResponseWriter, r *http.Request, m config.Module
 			map[string]string{"detail": err.Error()})
 		return
 	}
-	offer := Offer{Module: moduleOf(d.Name, m, d)}
+	name := cmp.Or(as, d.Name)
+	offer := Offer{Module: moduleOf(name, m, d)}
+	var stale, needed []config.Answer
+	if company := s.Company(); company != nil {
+		stale, needed = company.Refit(name, d)
+	}
+	offer.Stale, offer.Needed = answersOf(stale), answersOf(needed)
 	var held asks.Asks
 	for _, one := range s.installed() {
-		if one.Name == offer.Module.Name {
+		if one.Name == name {
 			offer.Installed, held = &one, one.Asks
 		}
 	}

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"text/tabwriter"
@@ -18,7 +19,6 @@ import (
 	"github.com/crewlet/crewlet/internal/api/modulesapi"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/module"
-	moduleasks "github.com/crewlet/crewlet/internal/module/asks"
 	"github.com/crewlet/crewlet/internal/module/pack"
 	"github.com/crewlet/crewlet/internal/module/registry"
 )
@@ -117,23 +117,12 @@ func moduleAdd(environ config.Source, args []string, stdin io.Reader, stdout, st
 		return err
 	}
 	ctx := context.Background()
-	offer, err := offered(ctx, client.patiently(moduleWait), from)
+	offer, err := offered(ctx, client.patiently(moduleWait), from, name)
 	if err != nil {
 		return err
 	}
-	m := offer.Module
-	if name = cmp.Or(name, m.Name); name != m.Name {
-		// WHAT IS NEW IS MEASURED against the one that has this name.
-		if offer.Installed, err = installedAs(ctx, client, name); err != nil {
-			return err
-		}
-		var held moduleasks.Asks
-		if offer.Installed != nil {
-			held = offer.Installed.Asks
-		}
-		offer.New, offer.Reworded = m.Asks.Beyond(held), m.Asks.Reworded(held)
-	}
-	was := offer.Installed
+	m, was := offer.Module, offer.Installed
+	name = m.Name
 	if was != nil && was.Digest == m.Digest && was.Source == m.Source {
 		fmt.Fprintf(stdout, "%s %s is already installed as %s.\n", m.Title, m.Version, name)
 		return nil
@@ -145,8 +134,10 @@ func moduleAdd(environ config.Source, args []string, stdin io.Reader, stdout, st
 		summary = fmt.Sprintf("Change %s from %s to %s", name, was.Version, m.Version)
 	}
 	// AN UPDATE THAT CAN DO NOTHING NEW was asked for by running this. One
-	// from another place is another publisher's, whatever it asks for.
-	known := was != nil && offer.New.None() && was.Source == m.Source
+	// from another place is another publisher's, whatever it asks for, and one
+	// that drops an answer or stops the module until somebody answers is a
+	// decision too.
+	known := was != nil && offer.New.None() && was.Source == m.Source && len(offer.Stale)+len(offer.Needed) == 0
 	if err := agree(stdin, stdout, question, yes || known); err != nil {
 		return err
 	}
@@ -156,15 +147,16 @@ func moduleAdd(environ config.Source, args []string, stdin io.Reader, stdout, st
 	if m.Source != "" {
 		entry["source"] = m.Source
 	}
-	if err := changeModules(ctx, client, name, entry, summary); err != nil {
+	if err := changeModules(ctx, client, name, entry, offer.Stale, summary); err != nil {
 		return err
 	}
 	fmt.Fprintf(stdout, "%s %s is installed as %s.\n", m.Title, m.Version, name)
 	return nil
 }
 
-// offered has the node look at what from names: a file here, else an address.
-func offered(ctx context.Context, client *nodeClient, from string) (modulesapi.Offer, error) {
+// offered has the node look at what from names, a file here, else an address,
+// to be installed under the name as, or under its own.
+func offered(ctx context.Context, client *nodeClient, from, as string) (modulesapi.Offer, error) {
 	var offer modulesapi.Offer
 	info, err := os.Stat(from)
 	switch {
@@ -178,12 +170,12 @@ func offered(ctx context.Context, client *nodeClient, from string) (modulesapi.O
 		if _, _, err := readPackage(archive); err != nil {
 			return offer, fmt.Errorf("%s: %w", from, err)
 		}
-		return offer, client.send(ctx, http.MethodPost, "/modules", nil, archive, &offer)
+		return offer, client.send(ctx, http.MethodPost, "/modules?"+url.Values{"as": {as}}.Encode(), nil, archive, &offer)
 	}
 	if _, err := registry.ParseReference(from); err != nil {
 		return offer, fmt.Errorf("there is no file %s here, and as an address %w", from, err)
 	}
-	return offer, client.sendKeyed(ctx, http.MethodPost, "/modules/look", "", map[string]string{"address": from}, &offer)
+	return offer, client.sendKeyed(ctx, http.MethodPost, "/modules/look", "", map[string]string{"address": from, "as": as}, &offer)
 }
 
 func installedAs(ctx context.Context, client *nodeClient, name string) (*modulesapi.Module, error) {
@@ -247,7 +239,21 @@ func describe(w io.Writer, offer modulesapi.Offer, name string) {
 		words = append(words, r.Of, "  was: "+strings.Join(r.Was, " / "), "  now: "+strings.Join(r.Now, " / "))
 	}
 	section("Words that changed", words)
+	section("It no longer asks for these, whose answers are removed", answers(offer.Stale))
+	section("It doesn't work until somebody fills these in", answers(offer.Needed))
 	fmt.Fprintln(w)
+}
+
+// answers names each answer, and whose it is where one agent gave it.
+func answers(all []modulesapi.Answer) []string {
+	var out []string
+	for _, a := range all {
+		if a.Agent != "" {
+			a.Label += ", of " + a.Agent
+		}
+		out = append(out, a.Label)
+	}
+	return out
 }
 
 // errNotAgreed is a question that was not answered with a yes.
@@ -271,14 +277,70 @@ func agree(stdin io.Reader, stdout io.Writer, question string, yes bool) error {
 	return errNotAgreed
 }
 
-// changeModules changes one entry of the company's modules, nil removing it.
-func changeModules(ctx context.Context, client *nodeClient, name string, entry any, summary string) error {
+// changeModules changes one entry of the company's modules, nil removing it,
+// and takes the stale answers off in the same change.
+func changeModules(ctx context.Context, client *nodeClient, name string, entry any, stale []modulesapi.Answer, summary string) error {
 	header := http.Header{"X-Summary": {summary}}
-	patch, err := json.Marshal(map[string]any{"modules": map[string]any{name: entry}})
+	change := map[string]any{"modules": map[string]any{name: entry}}
+	connections, agents := map[string]any{}, map[string][]modulesapi.Answer{}
+	for _, a := range stale {
+		if a.Agent != "" {
+			agents[a.Agent] = append(agents[a.Agent], a)
+			continue
+		}
+		if connections[a.Connection] == nil {
+			connections[a.Connection] = map[string]any{"settings": map[string]any{}}
+		}
+		connections[a.Connection].(map[string]any)["settings"].(map[string]any)[a.Setting] = nil
+	}
+	if len(connections) > 0 {
+		change["integrations"] = connections
+	}
+	if len(agents) > 0 {
+		// A PATCH REPLACES A LIST WHOLE, so the agents go back as they were
+		// read, less those answers, and only over the settings they were read
+		// from.
+		reading := *client
+		reading.maxAnswer = maxConfigResponseBytes
+		var document map[string]any
+		read, err := reading.exchange(ctx, http.MethodGet, "/config", nil, nil, &document)
+		if err != nil {
+			return err
+		}
+		header.Set("If-Match", read.Get("ETag"))
+		for _, list := range []string{"roles", "units"} {
+			if withoutAnswers(document[list], agents) {
+				change[list] = document[list]
+			}
+		}
+	}
+	patch, err := json.Marshal(change)
 	if err != nil {
 		return err
 	}
 	return client.patiently(moduleWait).send(ctx, http.MethodPatch, "/config", header, patch, nil)
+}
+
+// withoutAnswers takes each agent's answers out of a list of roles or units,
+// at any depth, and says whether there was one.
+func withoutAnswers(list any, agents map[string][]modulesapi.Answer) (changed bool) {
+	entries, _ := list.([]any)
+	for _, e := range entries {
+		entry, _ := e.(map[string]any)
+		handle, _ := entry["handle"].(string)
+		for _, a := range agents[handle] {
+			connections, _ := entry["integrations"].(map[string]any)
+			connection, _ := connections[a.Connection].(map[string]any)
+			settings, _ := connection["settings"].(map[string]any)
+			_, there := settings[a.Setting]
+			delete(settings, a.Setting)
+			changed = changed || there
+		}
+		for _, inner := range []string{"roles", "children"} {
+			changed = withoutAnswers(entry[inner], agents) || changed
+		}
+	}
+	return changed
 }
 
 func moduleRemove(environ config.Source, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
@@ -304,7 +366,7 @@ func moduleRemove(environ config.Source, args []string, stdin io.Reader, stdout,
 	if err := agree(stdin, stdout, fmt.Sprintf("Remove %s %s (%s)?", m.Title, m.Version, name), yes); err != nil {
 		return err
 	}
-	if err := changeModules(ctx, client, name, nil, fmt.Sprintf("Remove %s %s", m.Title, m.Version)); err != nil {
+	if err := changeModules(ctx, client, name, nil, nil, fmt.Sprintf("Remove %s %s", m.Title, m.Version)); err != nil {
 		return err
 	}
 	fmt.Fprintf(stdout, "%s is removed.\n", m.Title)

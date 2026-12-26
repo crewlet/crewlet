@@ -30,6 +30,11 @@ type moduleNode struct {
 	handed  []byte
 	patched string
 	summary string
+
+	// document is the company's settings, and matched the revision a change
+	// says it was made to.
+	document string
+	matched  string
 }
 
 func (n *moduleNode) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -41,9 +46,12 @@ func (n *moduleNode) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "POST /modules/look":
 		n.looked, answer = string(body), n.offer
 	case "POST /modules":
-		n.handed, answer = body, n.offer
+		n.handed, n.looked, answer = body, r.URL.RawQuery, n.offer
+	case "GET /config":
+		w.Header().Set("ETag", `"r7"`)
+		answer = json.RawMessage(n.document)
 	case "PATCH /config":
-		n.patched, n.summary = string(body), r.Header.Get("X-Summary")
+		n.patched, n.summary, n.matched = string(body), r.Header.Get("X-Summary"), r.Header.Get("If-Match")
 	default:
 		http.NotFound(w, r)
 		return
@@ -90,7 +98,7 @@ func TestAModuleIsInstalledOnlyOnAYes(t *testing.T) {
 	for _, args := range [][]string{{"add", "ghcr.io/acme/tracker"}, {"add", "ghcr.io/acme/tracker", "-yes"}} {
 		n := &moduleNode{offer: offeredTracker()}
 		out, err := moduleCmd(t, n, "y\n", args...)
-		if err != nil || n.looked != `{"address":"ghcr.io/acme/tracker"}` || n.summary != "Install Acme Tracker 1.4.0" ||
+		if err != nil || n.looked != `{"address":"ghcr.io/acme/tracker","as":""}` || n.summary != "Install Acme Tracker 1.4.0" ||
 			n.patched != `{"modules":{"tracker":{"digest":"`+trackerDigest+`","source":"ghcr.io/acme/tracker","version":"1.4.0"}}}` {
 			t.Errorf("%q: %v, looked at %s, sent %s as %q\n%s", args, err, n.looked, n.patched, n.summary, out)
 		}
@@ -143,12 +151,47 @@ func TestAModuleIsInstalledUnderAnotherName(t *testing.T) {
 	offer := offeredTracker()
 	other := offer.Module
 	other.Name, other.Version, other.Digest = "second", "1.0.0", "sha256:old"
-	other.Asks = moduleasks.Asks{Hosts: []string{"api.example.com"}}
-	n := &moduleNode{offer: offer, installed: []modulesapi.Module{other}}
+	offer.Module.Name, offer.Installed, offer.New = "second", &other, moduleasks.Asks{Box: []string{"SECOND"}}
+	n := &moduleNode{offer: offer}
 	out, err := moduleCmd(t, n, "y\n", "add", "ghcr.io/acme/tracker", "-name", "second")
-	if err != nil || !strings.HasPrefix(n.patched, `{"modules":{"second":`) || strings.Contains(out, "Sends requests to") ||
+	if err != nil || !strings.HasPrefix(n.patched, `{"modules":{"second":`) || n.looked != `{"address":"ghcr.io/acme/tracker","as":"second"}` ||
 		!strings.Contains(out, "Change second from 1.0.0 to 1.4.0?") {
 		t.Errorf("%v, sent %s\n%s", err, n.patched, out)
+	}
+}
+
+// WHAT THE NEW VERSION DOESN'T TAKE LEAVES WITH THE CHANGE, wherever the agent
+// stands, and is asked about first, as is what stops the module from working.
+func TestAnUpdateRemovesTheAnswersItNoLongerTakes(t *testing.T) {
+	t.Parallel()
+	offer := offeredTracker()
+	was := offer.Module
+	was.Version, was.Digest = "1.3.0", "sha256:old"
+	offer.Installed, offer.New = &was, moduleasks.Asks{}
+	offer.Stale = []modulesapi.Answer{{Connection: "tracker", Setting: "region", Label: "Region"},
+		{Connection: "tracker", Agent: "ana", Setting: "nickname", Label: "Nickname"}}
+	offer.Needed = []modulesapi.Answer{{Connection: "tracker", Setting: "plan", Label: "Plan"}}
+	document := `{"roles":[{"handle":"rex","integrations":{"tracker":{"settings":{"nickname":"R"}}}}],"units":[{"id":"eng","children":[{"id":"web",` +
+		`"roles":[{"handle":"ana","max":50000000,"integrations":{"tracker":{"enabled":true,"settings":{"nickname":"A","team":"x"}}}}]}]}]}`
+	n := &moduleNode{offer: offer, document: document}
+	out, err := moduleCmd(t, n, "n\n", "add", "ghcr.io/acme/tracker")
+	if err == nil || n.patched != "" || !strings.Contains(out, "whose answers are removed\n  Region\n  Nickname, of ana\n") ||
+		!strings.Contains(out, "until somebody fills these in\n  Plan\n") {
+		t.Errorf("a no: %v, sent %q\n%s", err, n.patched, out)
+	}
+	want := `{"integrations":{"tracker":{"settings":{"region":null}}},"modules":{"tracker":{"digest":"` + trackerDigest +
+		`","source":"ghcr.io/acme/tracker","version":"1.4.0"}},"units":[{"children":[{"id":"web","roles":[{"handle":"ana",` +
+		`"integrations":{"tracker":{"enabled":true,"settings":{"team":"x"}}},"max":50000000}]}],"id":"eng"}]}`
+	if out, err = moduleCmd(t, n, "y\n", "add", "ghcr.io/acme/tracker"); err != nil || n.patched != want || n.matched != `"r7"` {
+		t.Errorf("a yes: %v, over %s sent\n%s\nwant\n%s\n%s", err, n.matched, n.patched, want, out)
+	}
+
+	// ONLY THE COMPANY'S OWN: no agent is sent, so none is written over.
+	offer.Stale = offer.Stale[:1]
+	n = &moduleNode{offer: offer}
+	if _, err = moduleCmd(t, n, "y\n", "add", "ghcr.io/acme/tracker"); err != nil || strings.Contains(n.patched, "units") ||
+		!strings.Contains(n.patched, `"region":null`) || n.matched != "" {
+		t.Errorf("the company's alone: %v, over %q sent %s", err, n.matched, n.patched)
 	}
 }
 

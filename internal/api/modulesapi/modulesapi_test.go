@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -122,6 +123,39 @@ func TestAnOfferSaysWhatIsNew(t *testing.T) {
 	}
 	if w := ask(t, next, nil, iam.AllGrants, "GET /modules", "", nil); strings.TrimSpace(w.Body.String()) != `{"modules":[]}` {
 		t.Errorf("a node with no company lists %s", w.Body)
+	}
+}
+
+// WHAT BECOMES OF THE ANSWERS is said before the change, for whichever name the
+// module is installed under.
+func TestAnOfferSaysWhichAnswersItDropsAndNeeds(t *testing.T) {
+	t.Parallel()
+	company, err := config.ParseCompanyDocument([]byte("name: Acme\nmodules:\n  second: {version: 1.4.0, digest: \"" + digest + "\"}\n" +
+		"integrations: {second: {settings: {workspace: acme}}}\n" +
+		"roles: [{name: Ana, handle: ana, integrations: {second: {settings: {nickname: A}}}}]\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := company.AttachModules(t.Context(), &packages{definition: tracker(t)}); err != nil {
+		t.Fatal(err)
+	}
+	next := &packages{definition: tracker(t, "version: 1.4.0", "version: 2.0.0", "nickname", "alias",
+		"api_key: {kind: secret, label: API key}", "api_key: {kind: secret, label: API key}\n    team_id: {kind: text, label: Team ID}")}
+	stale := modulesapi.Answer{Connection: "second", Agent: "ana", Setting: "nickname", Label: "Name in the tracker"}
+	needed := modulesapi.Answer{Connection: "second", Setting: "team_id", Label: "Team ID"}
+	for route, body := range map[string]string{
+		"POST /modules/look":      `{"address":"ghcr.io/acme/tracker","as":"second"}`,
+		"POST /modules?as=second": "the archive",
+	} {
+		var offer modulesapi.Offer
+		w := ask(t, next, company, iam.AllGrants, route, body, &offer)
+		if w.Code != http.StatusOK || offer.Module.Name != "second" || offer.Installed == nil ||
+			!slices.Equal(offer.Stale, []modulesapi.Answer{stale}) || !slices.Equal(offer.Needed, []modulesapi.Answer{needed}) {
+			t.Errorf("%s answers %d %s", route, w.Code, w.Body)
+		}
+	}
+	if w := ask(t, next, company, iam.AllGrants, "POST /modules", "the archive", nil); !strings.Contains(w.Body.String(), `"stale":[],"needed":[]`) {
+		t.Errorf("under its own name it answers %s", w.Body)
 	}
 }
 
