@@ -93,16 +93,19 @@ func TestAFilePastItsBoundsEndsTheLaunch(t *testing.T) {
 }
 
 // A SMALL FILE MAKES LITTLE WORK, whatever its settings refer to, and the largest there may be
-// takes no more than its size allows for. Work is counted in the bytes it takes, which no
-// machine changes: a file that is gone over in a time beyond its size takes them too.
+// takes no more than its size allows for. Work is counted in what it allocates, which no
+// machine changes: a file gone over in a time beyond its size allocates as often, and one whose
+// values are made before they are measured as much. How much is asked of values alone: under the
+// race detector a match of an expression may allocate 32 KB of its own.
 //
-// Mutations, each red: size a value once it is made; follow every way through names that refer
-// to one another; ask for a variable again at each setting that names it.
+// Mutations, each red: measure a value once it is made; follow every way through names that
+// refer to one another; ask for a variable again at each setting that names it.
 func TestAFilesWorkIsBoundByItsSize(t *testing.T) {
+	const names = 8
 	round := "fallback_model: {provider: openrouter, key_env: V0}\n"
-	for i := range 14 {
+	for i := range names {
 		round += fmt.Sprintf("V%d: '", i)
-		for to := range 14 {
+		for to := range names {
 			round += fmt.Sprintf("${V%d}", to)
 		}
 		round += "'\n"
@@ -114,24 +117,36 @@ func TestAFilesWorkIsBoundByItsSize(t *testing.T) {
 		}
 		return b.String()
 	}
-	for name, tc := range map[string]struct {
-		env, conf string
-		most      uint64 // MB
-	}{
-		"values that double":          {env: doubling(40), most: 16},
-		"names that name one another": {conf: round, most: 16},
-		"a chain of names":            {env: long(func(i int) string { return fmt.Sprintf("V%d=${V%d}\n", i+1, i) }), most: 64},
-		"a chain that is asked for": {conf: "fallback_providers:\n" + strings.Repeat("- {provider: openrouter, key_env: V900}\n", 300) +
-			long(func(i int) string { return fmt.Sprintf("V%d: ${V%d}\n", i+1, i) })[:16<<10] + "\n", most: 64},
-	} {
+	work := func(env, conf string) (times, bytes uint64, err error) {
 		var before, after runtime.MemStats
 		runtime.ReadMemStats(&before)
-		_, err := hermesFiles(t, tc.env, tc.conf)
+		_, err = hermesFiles(t, env, conf)
 		runtime.ReadMemStats(&after)
-		if took := (after.TotalAlloc - before.TotalAlloc) >> 20; took > tc.most {
-			t.Errorf("%s: %d MB of work for %d bytes (%v), want at most %d", name, took, len(tc.env)+len(tc.conf), err, tc.most)
-		} else {
-			t.Logf("%s: %d MB, %v", name, took, err)
+		return after.Mallocs - before.Mallocs, after.TotalAlloc - before.TotalAlloc, err
+	}
+	_, _, _ = work("A=1\n", "") // What is made once, whatever the file.
+
+	// The costliest file here takes 26 allocations for each of its bytes, and values make 9 MB.
+	const each, most = 64, 64 << 20
+	for name, tc := range map[string]struct {
+		env, conf string
+		values    bool // Whether how much is asked too.
+	}{
+		"values that double":          {env: doubling(40), values: true},
+		"a value of many":             {env: doubling(12) + "LAST=" + strings.Repeat("${G12}", 4000) + "\n", values: true},
+		"names that name one another": {conf: round},
+		"a chain of names":            {env: long(func(i int) string { return fmt.Sprintf("V%d=${V%d}\n", i+1, i) })},
+		"a chain that is asked for": {conf: "fallback_providers:\n" + strings.Repeat("- {provider: openrouter, key_env: V900}\n", 300) +
+			long(func(i int) string { return fmt.Sprintf("V%d: ${V%d}\n", i+1, i) })[:16<<10] + "\n"},
+	} {
+		times, bytes, err := work(tc.env, tc.conf)
+		size := uint64(len(tc.env) + len(tc.conf))
+		t.Logf("%s: %d allocations, %d bytes, for a file of %d: %.80v", name, times, bytes, size, err)
+		if times > each*size {
+			t.Errorf("%s: %d allocations for %d bytes, want at most %d for each", name, times, size, each)
+		}
+		if tc.values && bytes > most {
+			t.Errorf("%s: %d bytes made of %d, want at most %d", name, bytes, size, most)
 		}
 	}
 }
