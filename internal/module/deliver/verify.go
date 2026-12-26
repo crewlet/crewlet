@@ -11,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"hash"
-	"strconv"
 	"strings"
 	"time"
 
@@ -225,7 +224,7 @@ func verifyStandard(d Delivery, secret string, now time.Time) error {
 // recent refuses a time further than within from now, on either side: one from
 // the future is what an old delivery looks like to a clock that runs slow.
 func recent(text string, within time.Duration, now time.Time) error {
-	at, ok := moment(text)
+	at, ok := module.Moment(text)
 	if !ok {
 		return unproven("what stands where it says when it was signed is no time")
 	}
@@ -233,26 +232,6 @@ func recent(text string, within time.Duration, now time.Time) error {
 		return unproven("it was signed at %s, more than %s from now", at.UTC().Format(time.RFC3339), within)
 	}
 	return nil
-}
-
-// latestSecond is the year 5138 in seconds, and 1973 in milliseconds, so a
-// number on either side of it is only one of the two.
-const latestSecond = 100_000_000_000
-
-// moment reads a time of signing: Unix seconds, Unix milliseconds or RFC 3339.
-// The three cannot be taken for each other, so a definition need not say.
-func moment(text string) (time.Time, bool) {
-	if n, err := strconv.ParseInt(text, 10, 64); err == nil {
-		switch {
-		case n <= 0:
-			return time.Time{}, false
-		case n < latestSecond:
-			return time.Unix(n, 0), true
-		}
-		return time.UnixMilli(n), true
-	}
-	at, err := time.Parse(time.RFC3339, text)
-	return at, err == nil
 }
 
 // parts are the values of every entry called name in a header written as a
