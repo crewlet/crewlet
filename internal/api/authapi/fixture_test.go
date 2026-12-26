@@ -127,6 +127,11 @@ func tryBuild(t *testing.T, b config.Bootstrap,
 		behalf := opts.Behalf
 		opts.EndsFor = func(p iam.Principal) authapi.Ender { return behalf(p) }
 	}
+	if opts.Elsewhere == nil {
+		// NO CASE HERE LOOKS UP ELSEWHERE unless it says so, and one that did
+		// by mistake is a panic rather than a write nobody counts.
+		opts.Elsewhere = func(iam.Principal) authapi.Opener { return nil }
+	}
 	svc, err := authapi.New(opts)
 	if err != nil {
 		return nil, err

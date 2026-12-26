@@ -1374,7 +1374,7 @@ func (x exchange) record(rep reply) {
 // be abandoned after one.
 //
 // Never for a write that declares an attempt of its own
-// ([op.endsWhatACallerHolds]), whose caller's deadline has time for more than one
+// ([op.byTheWayIn]), whose caller's deadline has time for more than one
 // node. And never for a GIT write, which keeps the router's own attempt
 // ([GitWriteAttempt]): its Gitlet node fits every stage into that attempt, so
 // one silent through it is wedged rather than slow, and the walk's next Gitlet

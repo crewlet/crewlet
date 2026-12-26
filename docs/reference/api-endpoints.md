@@ -662,6 +662,8 @@ Plus the surfaces whose reads are as sensitive as their writes: [`/config/*`](#c
 
 **Where a password can't be checked, every login is told so.** On a node whose keyring lacks a key some active person's password is sealed under, the refusals above are `503 identity_unavailable` instead, in one body for every login, with no `Retry-After` and still counted as failed attempts; a second factor's stays `401`, since the password proved itself first. [What ends it](../concepts/identity-and-access.md#what-is-in-the-clear-and-what-is-not). `/auth/step-up` and `/auth/password` answer it for the caller's own password alone.
 
+**`503 unavailable` with a `Retry-After` is this server's own trouble**: its copy of the accounts is out of service and [no other data node could answer](../concepts/identity-and-access.md#a-node-whose-identity-copy-is-out-of-service-asks-another). Every login gets it, right or wrong, and it counts as no failed attempt.
+
 **Both halves are needed.** Distinct codes would make the equal work pointless, and a missing derivation would make the single code pointless: a miss is verified against a dummy verifier at the same cost as a real one, because otherwise the *absence* of that cost is the answer. Every derivation waits for a slot of the node's verify cap, first come first served; a request that goes away while waiting is answered `503` and counts as no attempt. Nothing is padded: what still separates the arms is the directory read before the derivation, and a stored verifier written at another cost than this build's; see
 [Identity and Access](../concepts/identity-and-access.md#a-sign-in-endpoint-is-not-a-roster).
 

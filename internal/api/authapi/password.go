@@ -173,7 +173,7 @@ func (s *Service) ChangePassword(w http.ResponseWriter, r *http.Request) {
 		coded := attempt
 		coded.Method = types.FailSecondFactor
 		var factored bool
-		if factor, factored = s.proveSecondFactor(w, r, adm, coded, held,
+		if factor, factored = s.proveSecondFactor(w, r, adm, coded, iamdomain.SignIn{Person: held},
 			in.Code); !factored {
 			return
 		}

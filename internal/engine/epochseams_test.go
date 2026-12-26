@@ -142,6 +142,10 @@ var classified = map[string]struct {
 		"list an answer is judged against, and whether a token is good, are the ASKING node's"},
 	"estate.Backend.Ends": {seamNone, "the identity log's two ending writes, decided on the " +
 		"copy's rows alone and only ever taking access away"},
+	"estate.Backend.Opens": {seamNone, "the identity log's two writes a sign-in makes, which " +
+		"give access: judged on the copy's rows in the record's own snapshot, the counters a " +
+		"session opens at read there; whether the password and the code are right is the ASKING " +
+		"node's"},
 	"estate.Backend.Artifacts": {seamNone, "the artifacts reader and writer, built over " +
 		"artifactsdomain.ReaderOptions and artifactsdomain.WriterDeps; a caller's role on an " +
 		"artifact is decided and stamped on the asking side"},

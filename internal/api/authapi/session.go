@@ -233,7 +233,7 @@ func (s *Service) Logout(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := signOutContext(r.Context())
 	defer cancel()
 	r = r.WithContext(ctx)
-	end := s.endEveryHeld(r, s.signingOut)
+	end := s.endEveryHeld(r)
 	httpjson.Write(w, http.StatusOK, map[string]string{"status": "signed out",
 		"session": string(end)})
 }
@@ -282,7 +282,7 @@ func (e SessionEnd) worse(other SessionEnd) SessionEnd {
 // signOutBudget bounds a sign-out, every read and write in it together.
 // FIFTEEN SECONDS: with no node answering, the check of whose session it is
 // takes up to eight (two silent nodes at estate.CallerAttempt, then this
-// node's rows), the ask of a node that may answer four (estate.EndAttempt) and
+// node's rows), the ask of a node that may answer four (estate.WayInAttempt) and
 // this node's own attempt the three it keeps (internal/engine's SessionEnds). The browser
 // drops its cookie on the answer, so a longer wait leaves a page signed in.
 const signOutBudget = 15 * time.Second
@@ -294,14 +294,13 @@ func signOutContext(ctx context.Context) (context.Context, context.CancelFunc) {
 }
 
 // endEveryHeld closes every session this browser holds a cookie for, under
-// either name, through whom through says — see [Service.Logout] and, for a
-// sign-in that replaces them, [Service.openSignIn].
-func (s *Service) endEveryHeld(r *http.Request,
-	through func(r *http.Request, lineage string) Ender) SessionEnd {
+// either name — see [Service.Logout] and, for a sign-in that replaces them,
+// [Service.openSignIn].
+func (s *Service) endEveryHeld(r *http.Request) SessionEnd {
 
 	end := SessionOver
 	for _, cookie := range session.Held(r, s.boot.API.ExternalBase()) {
-		end = end.worse(s.endHeld(r, through,
+		end = end.worse(s.endHeld(r,
 			s.signer.Validate(r.Context(), s.directoryFor(), cookie)))
 	}
 	return end
@@ -311,23 +310,13 @@ func (s *Service) endEveryHeld(r *http.Request,
 // and opened no session here: joining signs whoever is here out, and nobody else's
 // session is what the person who joined goes on in.
 func (s *Service) leaveHeld(w http.ResponseWriter, r *http.Request) {
-	s.endEveryHeld(r, s.replacing)
+	s.endEveryHeld(r)
 	s.clearSession(w)
-}
-
-// replacing is whom a sign-in closes the session it replaces through: this
-// node's own writer ([Ender] says why).
-func (s *Service) replacing(r *http.Request, lineage string) Ender {
-	if principal, own := throughSession(r, lineage); own {
-		return s.behalf(principal)
-	}
-	return s.writer
 }
 
 // endHeld closes and announces one session a sign-out found, when this node's
 // rows still hold it — see [Service.Logout].
-func (s *Service) endHeld(r *http.Request, through func(r *http.Request, lineage string) Ender,
-	presented session.Validation) SessionEnd {
+func (s *Service) endHeld(r *http.Request, presented session.Validation) SessionEnd {
 
 	bearer := presented.Bearer
 	if bearer.Lineage == uuid.Nil {
@@ -362,7 +351,7 @@ func (s *Service) endHeld(r *http.Request, through func(r *http.Request, lineage
 	// published. A second sign-out finds the session ended
 	// ([iamdomain.ErrSessionEnded]) and announces nothing.
 	opID := statelog.NewOpID(s.now(), "logout")
-	closed, err := through(r, lineage).CloseSession(r.Context(), lineage,
+	closed, err := s.signingOut(r, lineage).CloseSession(r.Context(), lineage,
 		bearer.Person, "signed out", opID)
 	switch {
 	case removed(err):
@@ -404,17 +393,11 @@ func (s *Service) endHeld(r *http.Request, through func(r *http.Request, lineage
 // name, or a node that could not read who holds this one, has nobody the
 // guard vouched for to name.
 func (s *Service) signingOut(r *http.Request, lineage string) Ender {
-	if principal, own := throughSession(r, lineage); own {
+	principal, resolution := iam.From(r.Context())
+	if resolution == iam.Resolved && principal.Via == iam.SessionName(lineage) {
 		return s.endsFor(principal)
 	}
 	return s.ends
-}
-
-// throughSession is who the guard resolved r's caller as, and whether it did so
-// through the session named lineage.
-func throughSession(r *http.Request, lineage string) (iam.Principal, bool) {
-	principal, resolution := iam.From(r.Context())
-	return principal, resolution == iam.Resolved && principal.Via == iam.SessionName(lineage)
 }
 
 // callerName is the name a row about this request records as its author, or
