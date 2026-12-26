@@ -1829,6 +1829,9 @@ func runnerResume(in resumeInput, steered []steer.Read, seal *sandbox.CallSeal,
 		// turn has read, and arms its guard without the job's own loads,
 		// unless its harness ended its own run ([runner.Resume.HarnessEnd]).
 		HarnessEnd: in.Run.Launch.HarnessEnd,
+		// AND THE CALLS OF ITS OWN TOOLS IT WAS CUT OFF IN, as the job's final
+		// capture read them ([runner.Resume.OwnCalls]).
+		OwnCalls: in.Run.CutOffCalls(),
 		// AND THE READS THE BRIEF ITS RUN READ COUNTED WITHOUT LISTING THEM,
 		// off the job's own record by that brief: the copy of its session in
 		// its box holds them only as that count, so a relaunch carrying the

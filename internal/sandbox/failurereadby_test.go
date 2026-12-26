@@ -129,6 +129,8 @@ type countedMeter struct {
 	subs []types.SubagentGap
 }
 
+func (*countedMeter) ShortResume(string) {}
+
 func (m *countedMeter) SubagentGap(gap types.SubagentGap, _ string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

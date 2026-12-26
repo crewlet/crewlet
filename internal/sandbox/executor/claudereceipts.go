@@ -378,7 +378,8 @@ func (r *hookReading) receipts(ctx context.Context, ask sandbox.MainThreadAsk) s
 	if err := chain.End(ctx); err != nil {
 		unheld = fmt.Sprintf("the resume's model of the thread was not decided: %v", err)
 	} else if !claudeResumeRead(ask.Release) {
-		unheld = fmt.Sprintf("the release that ran the job, %q, is none whose resume was read", ask.Release)
+		unheld = fmt.Sprintf("the release that ran the job, %q, is older than %s, the oldest whose resume was read",
+			ask.Release, holdingsWriterFloor)
 	}
 	var out sandbox.TakeReceipts
 	why := func(take, reason string) {
@@ -403,7 +404,7 @@ func (r *hookReading) receipts(ctx context.Context, ask sandbox.MainThreadAsk) s
 		}
 		compacted := t.systemLine < r.lastBoundary
 		alike := unheld == "" && !compacted && chain.Alike(t.system) && chain.Alike(t.context)
-		handed := alike && chain.Handed(t.system) == handedYes && chain.Handed(t.context) == handedYes
+		handed := alike && chain.Sent(t.system) == handedYes && chain.Sent(t.context) == handedYes
 		restarted := r.lastRestart > t.systemLine || (event == hookEventBatch && r.lastCleared > t.systemLine)
 		switch {
 		case handed && !restarted:
@@ -425,8 +426,8 @@ func (r *hookReading) receipts(ctx context.Context, ask sandbox.MainThreadAsk) s
 			why(take.Take, "the thread is not one every size path of the resume reads alike where its pair lies, "+
 				"and no reply of the model proves it read")
 		default:
-			why(take.Take, "the resume does not hand its pair: "+string(chain.Why(t.system))+", "+
-				string(chain.Why(t.context)))
+			why(take.Take, "the resumed session's request does not hold its pair: "+string(chain.SentWhy(t.system))+", "+
+				string(chain.SentWhy(t.context)))
 		}
 	}
 	unproven := ""
@@ -444,7 +445,7 @@ func (r *hookReading) receipts(ctx context.Context, ask sandbox.MainThreadAsk) s
 	case stray:
 		unproven = "an asked take is named outside its own pair"
 	case unknown:
-		unproven = "the resume's model cannot place the thread: " + string(unplaced)
+		unproven = "the resume's model cannot place the thread: " + chain.unplaced(unplaced)
 	}
 	for i, take := range ask.Takes {
 		t, event := r.takes[i], askedEventOf(take.Boundary)

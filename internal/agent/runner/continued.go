@@ -24,6 +24,7 @@ import (
 	"github.com/crewlet/crewlet/internal/toolname"
 	"github.com/crewlet/crewlet/internal/tools"
 	"github.com/crewlet/crewlet/internal/tools/toolargs"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // A RELAUNCH THAT CONTINUES ITS TURN'S SESSION (a send-back, a person's answer,
@@ -134,6 +135,9 @@ func (r *Runner) keptSession(basis SessionBasis, round roundCalls, current int,
 	case holds.summarized():
 		// May be a summary: told why, in words that never say it was cut off.
 		after = append(after, prompts.MayCompactSession)
+	}
+	if holds.cutOff {
+		after = append(after, cutOffIn(basis.OwnCalls, b)...)
 	}
 	// The leads its job's brief told, where the session may lack that brief;
 	// EVERY LEAD THE RECORD KEEPS where it may be a summary, which can have
@@ -287,6 +291,9 @@ func (r *Runner) inPlaceAfter(carry carried, round roundCalls, current int,
 		// Harness ended its run; the copy may be a summary: told why.
 		after = []string{prompts.MayCompactSession}
 	}
+	if holds.cutOff {
+		after = append(after, cutOffIn(r.cfg.Resume.OwnCalls, b)...)
+	}
 	again := r.leadsAgain(history, current, b, holds.summarized())
 	if again.section != "" {
 		after = append(after, again.section)
@@ -296,6 +303,19 @@ func (r *Runner) inPlaceAfter(carry carried, round roundCalls, current int,
 		after = append(after, calls)
 	}
 	return after, omitted, again
+}
+
+// cutOffIn is the section naming tools, the harness's own a session was cut off
+// in ([prompts.CutOffIn]), none for none.
+func cutOffIn(tools []string, b provenance.Boundary) []string {
+	named := make([]words.Said, len(tools))
+	for i, tool := range tools {
+		named[i] = words.Said("`" + provenance.Neutralise(b, tool) + "`")
+	}
+	if section := prompts.CutOffIn(named); section != "" {
+		return []string{section}
+	}
+	return nil
 }
 
 // leadsHeld is every held call carry's lead tells what became of

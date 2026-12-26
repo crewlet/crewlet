@@ -2776,6 +2776,9 @@ func (c *Coordinator) readBoxFor(ctx context.Context, run PendingRun, read BoxRe
 	if read != BoxReadCollect && read != BoxReadPasses {
 		return result, ended, nil
 	}
+	// AGAINST WHAT THE SESSION CARRIED BEFORE THIS JOB, which the write below
+	// replaces on the record with the job's own newest request.
+	result.ShortResume = run.shortResume(result)
 	// AND the copy's newest request size, the harness's count with its provider
 	// and release, its next-request estimate and why its box fell back, in the
 	// same write.
@@ -3264,6 +3267,7 @@ func (c *Coordinator) publishLaunch(ctx context.Context, run PendingRun, result 
 	}
 	c.meterGap(ctx, run, result)
 	c.meterSubagentGap(ctx, run, result)
+	c.meterShortResume(ctx, run, result)
 	facts.Published = true
 	return facts
 }
@@ -3280,6 +3284,23 @@ func (c *Coordinator) meterSubagentGap(ctx context.Context, run PendingRun, resu
 	}
 	log.InfoContext(ctx, "sandbox_subagent_gap", "turn_id", run.TurnID, "launch_id", run.LaunchID,
 		"agent_id", run.AgentID, "harness", run.Harness, "gap", string(gap))
+}
+
+// meterShortResume counts and says a published launch whose continued session
+// opened far smaller than it had been ([Result.ShortResume]), once, with its
+// record: an alarm, never a proof that words were lost.
+func (c *Coordinator) meterShortResume(ctx context.Context, run PendingRun, result Result) {
+	if result.ShortResume <= 0 {
+		return
+	}
+	if c.collectMeter != nil {
+		c.collectMeter.ShortResume(run.Harness)
+	}
+	log.WarnContext(ctx, "sandbox_resume_short", "turn_id", run.TurnID, "launch_id", run.LaunchID,
+		"agent_id", run.AgentID, "harness", run.Harness, "release", result.HarnessVersion,
+		"first_request_tokens", result.FirstRequest, "fewer_by", result.ShortResume,
+		"detail", "the run continued a session, and its first request held under three quarters of what the "+
+			"session last carried, with no compaction between: its harness may have left some of it out")
 }
 
 // meterGap counts and says a published launch's spend gap ([Result.SpendGap]),
