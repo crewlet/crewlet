@@ -778,6 +778,16 @@ type held struct {
 	node string
 }
 
+// keep holds h while the walk asks another node, in place of what it held. A REFUSAL
+// NEVER REPLACES AN ANSWER THAT MAY STAND: a node that ran nothing says nothing of
+// what one asked before it may have written.
+func (w *walk) keep(h held) {
+	if w.fallback != nil && !anothersToGive(w.fallback.err) && anothersToGive(h.err) {
+		return
+	}
+	w.fallback = &h
+}
+
 // heldAnswer is the answer the walk kept, now that no node gave a better one.
 // A peer's refusal is logged as it becomes the answer ([peerRefused]), here
 // rather than where it was kept, since a refusal another answer replaced was
@@ -1129,9 +1139,9 @@ func (r *Router) tryLocal(ctx context.Context, spec *opSpec, x exchange, acceptL
 		// remembering nothing.
 		w.unreadBy(r.self, unread)
 	case unvouched(spec, value, ran):
-		w.fallback = &held{value: value, err: ran}
+		w.keep(held{value: value, err: ran})
 	case refusedHere(spec, ran):
-		w.fallback = &held{err: ran}
+		w.keep(held{err: ran})
 		w.paid(ran)
 		w.note("%s: %v", r.self, ran)
 	default:
@@ -1304,7 +1314,7 @@ func (r *Router) settle(ctx context.Context, spec *opSpec, x exchange, node stri
 		if refusedHere(spec, failure) {
 			// NOT ANSWERED-BY, so not the node asked first next time:
 			// it ran nothing, and what made it refuse is its own.
-			w.fallback = &held{err: failure, node: node}
+			w.keep(held{err: failure, node: node})
 			w.paid(failure)
 			w.note("%s: %v", node, failure)
 			return nil, false, nil
@@ -1330,7 +1340,7 @@ func (r *Router) settle(ctx context.Context, spec *opSpec, x exchange, node stri
 	r.markAnswered(node, spec.copies, op)
 	if failure != nil {
 		if unvouched(spec, nil, failure) {
-			w.fallback = &held{err: failure, node: node}
+			w.keep(held{err: failure, node: node})
 			w.note("%s: unvouched", node)
 			return nil, false, nil
 		}
@@ -1351,7 +1361,7 @@ func (r *Router) settle(ctx context.Context, spec *opSpec, x exchange, node stri
 			"cannot decode: %w", spec.name, node, err)
 	}
 	if unvouched(spec, value, nil) {
-		w.fallback = &held{value: value}
+		w.keep(held{value: value})
 		w.note("%s: unvouched", node)
 		return nil, false, nil
 	}

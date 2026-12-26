@@ -1,6 +1,7 @@
 package estate
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -89,6 +90,11 @@ var opIdentitySignInByIssuer = define("identity.sign_in_by_issuer", opRead, iden
 				found, err = directory.SignInByIssuer(ctx, a.Blind, a.End)
 			}
 		}
+		if errors.Is(err, iamdomain.ErrRowUnreadable) {
+			// SAID HERE, where the row is: the next node may answer, and nothing else
+			// says that this one can't.
+			log.WarnContext(ctx, "identity_sign_in_row_unreadable", "error", err)
+		}
 		if err != nil {
 			return iamdomain.IssuerSignIn{}, declined{cause: err}
 		}
@@ -122,7 +128,12 @@ var opIdentityOpenSession = define("identity.open_session", opIdempotentWrite, i
 				"position", opened.Result.Position.String())
 		}
 		return opened, err
-	}).refusedBeforeAsking(func(a openSessionArgs) error { return authored(a.By) }).
+	}).refusedBeforeAsking(func(a openSessionArgs) error {
+	// A PROOF NO NODE WOULD TAKE IS THE ASKER'S OWN MISTAKE, said before a node that
+	// is silent makes it an unknown.
+	_, unstated := ProvedElsewhere(a.Start)
+	return cmp.Or(authored(a.By), unstated)
+}).
 	byTheWayIn()
 
 // ProvedElsewhere is how a session another node asks for was proved, "password",
