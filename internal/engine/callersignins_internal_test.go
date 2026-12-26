@@ -85,6 +85,110 @@ func TestACopyOutOfServiceLooksASignInUpThroughAPeer(t *testing.T) {
 	}
 }
 
+// knownToTheIssuer is a directory whose issuer's account "jane's" is person's, on rows
+// current through seq, and any other nobody's where the log ends there.
+func knownToTheIssuer(person string, seq uint64) tokenDirectory {
+	dir := rowsAt(seq, tokenDirectory{})
+	dir.byIssuer = func(_ context.Context, blind string, end uint64) (iamdomain.IssuerSignIn, error) {
+		found := iamdomain.IssuerSignIn{Through: dir.through}
+		switch {
+		case blind == "jane's":
+			found.Person.ID = person
+		case end > seq:
+			return iamdomain.IssuerSignIn{}, statelog.ErrUnavailable
+		}
+		return found, nil
+	}
+	return dir
+}
+
+// AN ISSUER'S ACCOUNT IS LOOKED UP WHERE A LOGIN IS: on this node's own rows while its
+// copy is in service, on a data node's while it is out, NEVER ON ITS OWN WHILE IT IS
+// OUT, and on none at all where neither is good enough, which says nothing about whose
+// account it is. A SECOND HALF IS HELD TO THE ROWS THE FIRST WAS ANSWERED ON, on
+// either: rows behind them are waited for here and passed over there, and those of
+// another history of the log answer nothing.
+//
+// Mutations: fall back to the own rows; drop from on the way to either; answer from
+// rows however far behind; answer nobody without the log's end.
+func TestACopyOutOfServiceLooksAnIssuersAccountUpThroughAPeer(t *testing.T) {
+	t.Parallel()
+	at := func(seq uint64) iamdomain.Through { return rowsAt(seq, tokenDirectory{}).through }
+	recreated, reanchored := at(45), at(3)
+	recreated.KeyedTo = identityLogMade.Add(time.Hour)
+	reanchored.At.Generation = 1
+	late := knownToTheIssuer("there", 50)
+	answer := late.byIssuer
+	late.byIssuer = func(ctx context.Context, blind string, end uint64) (iamdomain.IssuerSignIn, error) {
+		found, err := answer(ctx, blind, end)
+		found.Vouch.Lag = statelog.StallGrace + time.Second
+		return found, err
+	}
+	unplaced := knownToTheIssuer("here", 40)
+	unplaced.through = iamdomain.Through{}
+	for name, tc := range map[string]struct {
+		in      bool
+		own     tokenDirectory
+		peer    estate.IdentityReader
+		blind   string
+		from    iamdomain.Through
+		want    string
+		fails   bool
+		awaited []uint64
+	}{
+		"in service":     {in: true, own: knownToTheIssuer("here", 40), peer: knownToTheIssuer("there", 50), want: "here"},
+		"out of service": {own: knownToTheIssuer("here", 40), peer: knownToTheIssuer("there", 50), want: "there"},
+		"nobody's, on a peer that holds the log": {own: knownToTheIssuer("here", 40),
+			peer: knownToTheIssuer("there", 50), blind: "nobody's"},
+		"nobody's, on a peer short of the log": {own: knownToTheIssuer("here", 40),
+			peer: knownToTheIssuer("there", 44), blind: "nobody's", fails: true},
+		"no node answers":           {own: knownToTheIssuer("here", 40), fails: true},
+		"a node behind this one":    {own: knownToTheIssuer("here", 40), peer: knownToTheIssuer("there", 39), fails: true},
+		"a node behind the log":     {own: knownToTheIssuer("here", 40), peer: late, fails: true},
+		"this copy's place unknown": {own: unplaced, peer: knownToTheIssuer("there", 50), fails: true},
+
+		"a second half, a peer that holds the first's": {own: knownToTheIssuer("here", 40),
+			peer: knownToTheIssuer("there", 45), from: at(45), want: "there"},
+		"a second half, a peer behind the first's": {own: knownToTheIssuer("here", 40),
+			peer: knownToTheIssuer("there", 44), from: at(45), fails: true},
+		"a second half begun on a later generation": {own: knownToTheIssuer("here", 40),
+			peer: knownToTheIssuer("there", 50), from: reanchored, fails: true},
+		"a second half begun on another log": {own: knownToTheIssuer("here", 40),
+			peer: knownToTheIssuer("there", 50), from: recreated, fails: true},
+		"a second half here, past the first's": {in: true, own: knownToTheIssuer("here", 45), from: at(45), want: "here"},
+		"a second half here, behind it": {in: true, own: knownToTheIssuer("here", 40), from: at(45), want: "here",
+			awaited: []uint64{45}},
+		"a second half here, begun on another log": {in: true, own: knownToTheIssuer("here", 40), from: recreated, fails: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				served := &directoryCopy{}
+				served.set(tc.peer)
+				e := statelessWithDirectory(t, served)
+				own := &ownRows{tokenDirectory: tc.own}
+				rows := callerRows{own: own, over: &e.endedThrough}
+				if !tc.in {
+					rows.peers = e.router
+				}
+				if tc.blind == "" {
+					tc.blind = "jane's"
+				}
+				got, err := e.issuerSignInThrough(t.Context(), rows, tc.blind, 45, tc.from)
+				if errors.Is(err, ErrNoSignInRows) != tc.fails || !tc.fails && err != nil {
+					t.Fatalf("the look-up failed with %v, want this server's own refusal = %v", err, tc.fails)
+				}
+				if got.Person.ID != tc.want || got.Elsewhere != (!tc.in && !tc.fails) {
+					t.Errorf("found %q, elsewhere = %v, want %q", got.Person.ID, got.Elsewhere, tc.want)
+				}
+				if !reflect.DeepEqual(own.awaited, tc.awaited) {
+					t.Errorf("waited here for %v, want %v", own.awaited, tc.awaited)
+				}
+			})
+		})
+	}
+}
+
 // asksTapped is a queue keeping the bytes of every request asked over it.
 type asksTapped struct {
 	estate.Asker
@@ -159,6 +263,9 @@ func TestAnEngineWithNoDirectorySignsNobodyIn(t *testing.T) {
 	t.Parallel()
 	if _, err := (&Engine{}).SignIn(t.Context(), "jane.doe", ""); !errors.Is(err, ErrNoSignInRows) {
 		t.Errorf("the look-up = %v, want %v", err, ErrNoSignInRows)
+	}
+	if _, err := (&Engine{}).SignInByIssuer(t.Context(), "blind", iamdomain.Through{}); !errors.Is(err, ErrNoSignInRows) {
+		t.Errorf("the look-up by the issuer's account = %v, want %v", err, ErrNoSignInRows)
 	}
 }
 
@@ -330,6 +437,9 @@ func TestLookUpsForSignInsLeaveRoomForCallers(t *testing.T) {
 		}
 		if waited := time.Since(begun); waited != 0 {
 			t.Errorf("one try past the bound waited %s, want none", waited)
+		}
+		if _, err := e.issuerSignInThrough(t.Context(), rows, "jane's", 40, iamdomain.Through{}); !errors.Is(err, ErrNoSignInRows) {
+			t.Errorf("a try through the issuer past the bound = %v, want it refused too", err)
 		}
 		if row := callerRowOf(t, rows); row != "valid" {
 			t.Errorf("a caller signed in is on row %q while the tries hang", row)

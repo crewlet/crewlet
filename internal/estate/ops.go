@@ -261,6 +261,7 @@ type IdentityReader interface {
 	Resolve(ctx context.Context, lineage, person string) (session.Identity, error)
 	SessionStanding(ctx context.Context, lineage string, end uint64) (iamdomain.HeldSession, error)
 	SignIn(ctx context.Context, login, emailBlind string) (iamdomain.SignIn, error)
+	SignInByIssuer(ctx context.Context, blind string, end uint64) (iamdomain.IssuerSignIn, error)
 	Through() iamdomain.Through
 }
 

@@ -568,7 +568,13 @@ func (s *Service) issuerSessionBlind(ctx context.Context, sid string) (string, e
 func (s *Service) signInThroughIssuer(nav *navigation, r *http.Request, f flight,
 	blind, under string) {
 
-	held, vouched, err := s.directory.PersonByIssuer(r.Context(), blind)
+	bounded, cancel := context.WithTimeout(r.Context(), signInBudget)
+	defer cancel()
+	found, err := s.directory.SignInByIssuer(r.Context(), blind, iamdomain.Through{})
+	if found.Elsewhere {
+		r = r.WithContext(bounded)
+	}
+	held := found.Person
 	switch {
 	case err != nil:
 		log.WarnContext(r.Context(), "api_issuer_lookup_failed", "error", err)
@@ -584,12 +590,13 @@ func (s *Service) signInThroughIssuer(nav *navigation, r *http.Request, f flight
 		log.InfoContext(r.Context(), "api_issuer_sign_in_refused", "reason", "stage "+string(held.Stage))
 		nav.refuse(string(httpjson.CodeSignInRefused))
 		return
-	case s.policy().IssuerSecondFactor.Asks(slices.Contains(held.Grants, iam.GrantAdmin)):
-		s.askIssuerFactor(nav, r, f, held, vouched, blind, under)
+	case s.policy().IssuerSecondFactor.Asks(found.Admin):
+		s.askIssuerFactor(nav, r, f, found, blind, under)
 		return
 	}
 	if _, ok := s.openSignIn(nav, r, held, signIn{method: types.SignInIssuer, issuer: true,
-		proof:         iamdomain.SessionProof{Issuer: blind, VouchedAt: &vouched},
+		proof:     iamdomain.SessionProof{Issuer: blind, VouchedAt: &found.Counters},
+		elsewhere: found.Elsewhere, after: provedOn(found.SignIn()),
 		issuerSession: under, provedAt: &fleettime.Proved{}, began: f.Stamped}); ok {
 		nav.WriteHeader(http.StatusOK)
 	}
@@ -599,9 +606,10 @@ func (s *Service) signInThroughIssuer(nav *navigation, r *http.Request, f flight
 // engine's own second factor of (ADR-0185) in a factor flight, and lands the
 // browser where it asks for the code. A person holding no factor is refused
 // and told why: nothing here can enrol one from the issuer's word.
-func (s *Service) askIssuerFactor(nav *navigation, r *http.Request, f flight, held iamdomain.Sighting,
-	vouched iamdomain.Counters, blind, under string) {
+func (s *Service) askIssuerFactor(nav *navigation, r *http.Request, f flight, found iamdomain.IssuerSignIn,
+	blind, under string) {
 
+	held := found.Person
 	if !holdsSecondFactor(held) {
 		s.issuerRefused(r)
 		log.InfoContext(r.Context(), "api_issuer_sign_in_refused", "reason", "no second factor to ask")
@@ -609,7 +617,7 @@ func (s *Service) askIssuerFactor(nav *navigation, r *http.Request, f flight, he
 		return
 	}
 	sealed, err := s.flights.seal(flight{Purpose: purposeFactor, Person: held.ID, Link: blind, Under: under,
-		Vouched: &vouched, Began: s.flightClock().Started(), Stamped: f.Stamped})
+		Vouched: &found.Counters, Rows: found.Through, Began: s.flightClock().Started(), Stamped: f.Stamped})
 	if err != nil {
 		log.ErrorContext(r.Context(), "api_issuer_flight_seal_failed", "error", err)
 		nav.refuse(outcomeUnavailable)
@@ -654,9 +662,14 @@ func (s *Service) IssuerFactor(w http.ResponseWriter, r *http.Request) {
 			map[string]string{"detail": "That sign-in has expired. Sign in with single sign-on again."})
 		return
 	}
-	person, ok := s.factorPerson(w, r, f)
+	bounded, cancel := context.WithTimeout(r.Context(), signInBudget)
+	defer cancel()
+	found, ok := s.factorPerson(w, r, f)
 	if !ok {
 		return
+	}
+	if found.Elsewhere {
+		r = r.WithContext(bounded)
 	}
 	if in.Code == "" {
 		httpjson.Fail(w, http.StatusUnauthorized, httpjson.CodeSecondFactorRequired)
@@ -664,35 +677,38 @@ func (s *Service) IssuerFactor(w http.ResponseWriter, r *http.Request) {
 	}
 	adm := s.uncounted(r)
 	attempt := authevents.Failure{Source: adm.source, Method: types.FailSecondFactor}
-	factor, factored := s.proveSecondFactor(w, r, adm, attempt, iamdomain.SignIn{Person: person}, in.Code)
+	factor, factored := s.proveSecondFactor(w, r, adm, attempt, found, in.Code)
 	if !factored {
 		return
 	}
 	http.SetCookie(w, flightCookie(""))
-	s.completeSignIn(w, r, person, signIn{method: types.SignInIssuer, factor: factor.factor,
-		proof:  iamdomain.SessionProof{Issuer: f.Link, VouchedAt: f.Vouched, Factor: factor.credential},
+	s.completeSignIn(w, r, found.Person, signIn{method: types.SignInIssuer, factor: factor.factor,
+		proof:     iamdomain.SessionProof{Issuer: f.Link, VouchedAt: f.Vouched, Factor: factor.credential},
+		elsewhere: found.Elsewhere, after: provedOn(found),
 		issuer: true, issuerSession: f.Under, began: f.Stamped})
 }
 
 // factorPerson is the person a factor flight names, read again BEFORE A CODE IS
 // SPENT: one the issuer's word no longer signs in (unlinked, signed out everywhere,
 // suspended, holding no factor since, or ended by its notice) is refused as a
-// sign-in is. The session's own record still judges the word.
+// sign-in is. The session's own record still judges the word. ON ROWS NO OLDER than
+// the ones that found them, which another node may have answered.
 func (s *Service) factorPerson(w http.ResponseWriter, r *http.Request, f flight) (
-	iamdomain.Sighting, bool) {
+	iamdomain.SignIn, bool) {
 
-	held, now, err := s.directory.PersonByIssuer(r.Context(), f.Link)
+	found, err := s.directory.SignInByIssuer(r.Context(), f.Link, f.Rows)
+	held := found.Person
 	switch {
 	case err != nil:
 		auth.UnavailableIdentity(w, err)
-		return iamdomain.Sighting{}, false
-	case held.ID != f.Person || now.MovedPast(*f.Vouched) || !stageAdmits(held.Stage) || !holdsSecondFactor(held):
+		return iamdomain.SignIn{}, false
+	case held.ID != f.Person || found.Counters.MovedPast(*f.Vouched) || !stageAdmits(held.Stage) || !holdsSecondFactor(held):
 		s.issuerRefused(r)
 		httpjson.Fail(w, http.StatusUnauthorized, httpjson.CodeSignInRefused)
-		return iamdomain.Sighting{}, false
+		return iamdomain.SignIn{}, false
 	}
 	over, err := s.noticedOver(r.Context(), f.nameable(f.Link, f.Under))
-	return held, s.answerNoticed(w, r, signIn{issuer: true}, over, err)
+	return found.SignIn(), s.answerNoticed(w, r, signIn{issuer: true}, over, err)
 }
 
 // redeemThroughIssuer redeems the flight's invitation for the subject the
@@ -722,11 +738,16 @@ func (s *Service) redeemThroughIssuer(nav *navigation, r *http.Request, f flight
 	}
 	// A SUBJECT SOMEBODY HOLDS signs them in, never a second person; asked
 	// first for its own outcome, and decided again by the record.
-	switch holder, _, err := s.directory.PersonByIssuer(r.Context(), blind); {
+	switch holder, err := s.directory.SignInByIssuer(r.Context(), blind, iamdomain.Through{}); {
 	case err != nil:
 		nav.refuse(outcomeUnavailable)
 		return
-	case holder.ID != "":
+	case holder.Elsewhere:
+		// A REDEMPTION IS MADE ON THIS NODE'S OWN COPY OR NOT AT ALL, and that is out.
+		log.WarnContext(r.Context(), "api_issuer_redemption_unavailable", "invitation", held.ID)
+		nav.refuse(outcomeUnavailable)
+		return
+	case holder.Person.ID != "":
 		log.InfoContext(r.Context(), "api_issuer_redemption_refused",
 			"reason", "the subject is linked to somebody", "invitation", held.ID)
 		nav.refuse(outcomeTaken)

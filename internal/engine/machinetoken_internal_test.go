@@ -45,6 +45,16 @@ type tokenDirectory struct {
 
 	// signIn answers a sign-in's look-up, and nil answers nobody.
 	signIn func(ctx context.Context, login string) (iamdomain.SignIn, error)
+
+	// byIssuer is [tokenDirectory.signIn] for an issuer's account.
+	byIssuer func(ctx context.Context, blind string, end uint64) (iamdomain.IssuerSignIn, error)
+}
+
+func (d tokenDirectory) SignInByIssuer(ctx context.Context, blind string, end uint64) (iamdomain.IssuerSignIn, error) {
+	if d.err != nil || d.byIssuer == nil {
+		return iamdomain.IssuerSignIn{Through: d.through, Vouch: d.vouch}, d.err
+	}
+	return d.byIssuer(ctx, blind, end)
 }
 
 func (d tokenDirectory) SignIn(ctx context.Context, login, _ string) (iamdomain.SignIn, error) {

@@ -51,6 +51,20 @@ func (d answeredElsewhere) SignIn(ctx context.Context, login, blind string) (iam
 	return found, err
 }
 
+// lookedUpThrough is the same rows as a sign-in through the issuer is told of them.
+var lookedUpThrough = iamdomain.Through{At: lookedUpAt, KeyedTo: time.Unix(1000, 0).UTC()}
+
+func (d answeredElsewhere) SignInByIssuer(ctx context.Context, blind string, from iamdomain.Through) (
+	iamdomain.IssuerSignIn, error) {
+
+	if d.err != nil {
+		return iamdomain.IssuerSignIn{}, d.err
+	}
+	found, err := d.estate.SignInByIssuer(ctx, blind, from)
+	found.Through, found.Elsewhere = lookedUpThrough, true
+	return found.Narrowed(), err
+}
+
 // goesOut is this node's directory, in service until out is set.
 type goesOut struct {
 	answeredElsewhere
@@ -71,8 +85,15 @@ func (d goesOut) SignIn(ctx context.Context, login, blind string) (iamdomain.Sig
 	return d.estate.SignIn(ctx, login, blind)
 }
 
+func (d goesOut) SignInByIssuer(ctx context.Context, blind string, from iamdomain.Through) (iamdomain.IssuerSignIn, error) {
+	if d.out.Load() {
+		return d.answeredElsewhere.SignInByIssuer(ctx, blind, from)
+	}
+	return d.estate.SignInByIssuer(ctx, blind, from)
+}
+
 // writtenElsewhere is another node's writer as a sign-in's writes reach it, refusing a
-// session a real one would not open for another node ([estatenode.OnAPassword]).
+// session a real one would not open for another node ([estatenode.ProvedElsewhere]).
 type writtenElsewhere struct {
 	mu     sync.Mutex
 	as     []string
@@ -112,7 +133,7 @@ func (w *writtenElsewhere) OpenSession(ctx context.Context, in iamdomain.Session
 	if w.openErr != nil {
 		return iamdomain.SessionOpened{}, w.openErr
 	}
-	if err := estatenode.OnAPassword(in); err != nil {
+	if _, err := estatenode.ProvedElsewhere(in); err != nil {
 		return iamdomain.SessionOpened{}, err
 	}
 	w.starts = append(w.starts, in)

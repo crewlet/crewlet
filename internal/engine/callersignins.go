@@ -14,8 +14,9 @@ import (
 
 // SIGNING IN ON A NODE WHOSE IDENTITY COPY IS OUT OF SERVICE goes through a data
 // node ([callerRows] is the same for a request already signed in): its rows
-// answer who the login is, and it publishes what the sign-in writes. A password
-// sign-in is NEVER CHECKED ON THIS NODE'S OWN ROWS while the copy is out.
+// answer who the login is, or who the issuer's account is linked to, and it
+// publishes what the sign-in writes. Neither is EVER CHECKED ON THIS NODE'S OWN
+// ROWS while the copy is out.
 
 const (
 	// maxSignInLookups is how many of this node's sign-ins ask another node who
@@ -58,12 +59,12 @@ func (e *Engine) signInThrough(ctx context.Context, rows callerRows, login, emai
 	if !iam.NamesLogin(login) {
 		login = ""
 	}
-	defer e.signInLookups.Add(-1)
-	if e.signInLookups.Add(1) > maxSignInLookups {
-		return iamdomain.SignIn{}, fmt.Errorf("%w: %d sign-ins are being looked up already",
-			ErrNoSignInRows, maxSignInLookups)
+	leave, err := e.lookUpASignIn()
+	if err != nil {
+		return iamdomain.SignIn{}, err
 	}
-	found, err := throughPeer(ctx, rows, func(ctx context.Context, peer estate.Callers) (iamdomain.SignIn, error) {
+	defer leave()
+	found, err := throughPeer(ctx, rows, iamdomain.Through{}, func(ctx context.Context, peer estate.Callers) (iamdomain.SignIn, error) {
 		return peer.SignIn(ctx, login, emailBlind)
 	})
 	switch {
@@ -75,6 +76,80 @@ func (e *Engine) signInThrough(ctx context.Context, rows callerRows, login, emai
 	}
 	found.Elsewhere = true
 	return found, nil
+}
+
+// lookUpASignIn takes one of the [maxSignInLookups] places, or refuses at once.
+func (e *Engine) lookUpASignIn() (leave func(), err error) {
+	leave = func() { e.signInLookups.Add(-1) }
+	if e.signInLookups.Add(1) > maxSignInLookups {
+		leave()
+		return nil, fmt.Errorf("%w: %d sign-ins are being looked up already",
+			ErrNoSignInRows, maxSignInLookups)
+	}
+	return leave, nil
+}
+
+// SignInByIssuer is what a sign-in the issuer vouched for is decided on
+// ([iamdomain.Reader.SignInByIssuer]), on rows that hold everything from does: what
+// the sign-in's first half was answered on, zero for none. Nobody is proved at the
+// identity log's end, read first, whoever's rows answer.
+func (e *Engine) SignInByIssuer(ctx context.Context, blind string, from iamdomain.Through) (
+	iamdomain.IssuerSignIn, error) {
+
+	rows, ok := e.callerRows(ctx)
+	if !ok {
+		return iamdomain.IssuerSignIn{}, fmt.Errorf("%w: %w", ErrNoSignInRows, errNoDirectory)
+	}
+	end, err := e.IdentityLogEnd(ctx)
+	if err != nil {
+		return iamdomain.IssuerSignIn{}, fmt.Errorf("%w: %w", ErrNoSignInRows, err)
+	}
+	return e.issuerSignInThrough(ctx, rows, blind, end, from)
+}
+
+// issuerSignInThrough is [Engine.signInThrough] for the issuer's account under blind.
+// How far behind it may be is judged by the node that answers, which runs nothing past
+// the grace, so the next is asked.
+func (e *Engine) issuerSignInThrough(ctx context.Context, rows callerRows, blind string, end uint64,
+	from iamdomain.Through) (iamdomain.IssuerSignIn, error) {
+
+	if rows.peers == nil {
+		if err := holdsFrom(ctx, rows.own, from); err != nil {
+			return iamdomain.IssuerSignIn{}, fmt.Errorf("%w: %w", ErrNoSignInRows, err)
+		}
+		return rows.own.SignInByIssuer(ctx, blind, end)
+	}
+	leave, err := e.lookUpASignIn()
+	if err != nil {
+		return iamdomain.IssuerSignIn{}, err
+	}
+	defer leave()
+	found, err := throughPeer(ctx, rows, from, func(ctx context.Context, peer estate.Callers) (
+		iamdomain.IssuerSignIn, error) {
+		return peer.SignInByIssuer(ctx, blind, end)
+	})
+	if err != nil {
+		return iamdomain.IssuerSignIn{}, fmt.Errorf("%w: %w", ErrNoSignInRows, err)
+	}
+	found.Elsewhere = true
+	return found, nil
+}
+
+// holdsFrom waits, for [requestReadBudget] at most, until own's rows hold everything
+// from does, or says why they won't.
+func holdsFrom(ctx context.Context, own ownCallerRows, from iamdomain.Through) error {
+	if !from.Known() || own.Through().Covers(from) {
+		return nil
+	}
+	if !own.Through().Behind(from) {
+		return errOtherHistory
+	}
+	bounded, cancel := context.WithTimeout(ctx, requestReadBudget)
+	defer cancel()
+	if err := own.AwaitApplied(bounded, uint64(from.At.Packed())); err != nil {
+		return fmt.Errorf("wait for the rows this sign-in began on: %w", err)
+	}
+	return nil
 }
 
 // SignInElsewhere makes a sign-in's writes through another data node. NEVER HERE

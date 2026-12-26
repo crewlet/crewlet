@@ -140,6 +140,10 @@ var whoMayAct = map[string]func(context.Context, *Router) error{
 		_, err := r.Callers(iamdomain.Through{}).SignIn(ctx, "jane.doe", "")
 		return err
 	},
+	"identity.sign_in_by_issuer": func(ctx context.Context, r *Router) error {
+		_, err := r.Callers(iamdomain.Through{}).SignInByIssuer(ctx, "blind-of-the-issuers-account", 0)
+		return err
+	},
 	"identity.seat_holders": func(ctx context.Context, r *Router) error {
 		_, err := r.Identity().SeatHolders(ctx)
 		return err
@@ -154,7 +158,7 @@ func unservedBy(err error) bool {
 
 // EVERY READ OF THE IDENTITY ROWS IS DECLARED: one a right is decided on, which
 // never goes back, or a people page's, which its own reader holds to what it was
-// shown. Mutation: drop decidesWhoMayAct from any one of the eight.
+// shown. Mutation: drop decidesWhoMayAct from any one of the nine.
 func TestEveryIdentityReadSaysWhetherARightIsDecidedOnIt(t *testing.T) {
 	t.Parallel()
 	// A PAGE SHOWS ROWS AND DECIDES NOTHING, and its reader ([People]) is held to
@@ -198,7 +202,7 @@ func TestEveryIdentityReadSaysWhetherARightIsDecidedOnIt(t *testing.T) {
 }
 
 // NO ANSWER ABOUT WHO MAY ACT IS FROM BEFORE ONE ALREADY GIVEN, whichever of the
-// eight gave it. A node that is only behind is waited for; rows of a later
+// nine gave it. A node that is only behind is waited for; rows of a later
 // generation, or of a log made since, answer; those of a log made before, or of
 // one nobody can name, don't.
 //

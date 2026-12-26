@@ -152,6 +152,77 @@ func TestANameThatLeadsToNobodyIsOneAnswer(t *testing.T) {
 	}
 }
 
+// THE ISSUER'S ACCOUNT IS LOOKED UP AS A LOGIN IS, and its rows cross narrower: no
+// password, as none is checked, and of the grants whether Admin is one.
+//
+// Mutation: answer the directory's row whole.
+func TestAnIssuersSignInCrossesNarrowed(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		f := newFleet(t, "data-a")
+		at := iamdomain.Through{KeyedTo: time.Unix(1000, 0).UTC(), At: statelog.Position{Stream: identityStream, Seq: 66}}
+		vouch := iamdomain.Vouch{Lag: 3 * time.Second}
+		f.nodes["data-a"].set(func(n *fakeNode) { n.directory = directory{through: at, vouch: vouch} })
+		got, err := f.client.Callers(iamdomain.Through{}).SignInByIssuer(t.Context(), "blind-of-the-issuers-account", 90)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := iamdomain.IssuerSignIn{Admin: true, Counters: iamdomain.Counters{Epoch: 4, Generation: 2},
+			Through: at, Vouch: vouch, Person: iamdomain.Sighting{ID: "p-1", Kind: iam.KindPerson,
+				Stage: iam.StageActive, Login: "jane.doe", Seat: "jane", IssuerLink: "blind-of-the-issuers-account",
+				Credentials: []iamdomain.Credential{signInCredentials[0], signInCredentials[1]}}}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("the look-up answered\n%+v, want\n%+v", got, want)
+		}
+	})
+}
+
+// WHO AN ISSUER'S ACCOUNT IS LINKED TO IS ANSWERED BY A NODE THAT CAN SAY SO, and
+// one that can't leaves it to the next: rows that end short of the log say nothing
+// about an account they don't hold, and a node far behind, or holding a change it
+// can't read, says nothing about anybody. With no other node there is no answer,
+// never "nobody".
+//
+// Mutations: drop End on the way; drop cannotVouch from the operation.
+func TestANodeThatCannotSayWhoAnIssuersAccountIsLeavesItToTheNext(t *testing.T) {
+	t.Parallel()
+	at := func(seq uint64) iamdomain.Through {
+		return iamdomain.Through{KeyedTo: time.Unix(1000, 0).UTC(), At: statelog.Position{Stream: identityStream, Seq: seq}}
+	}
+	for name, tc := range map[string]struct {
+		blind string
+		first directory
+		want  string
+	}{
+		"nobody's, on rows that end short": {"blind-of-nobody", directory{through: at(39)}, ""},
+		"jane's, far behind": {"blind-of-the-issuers-account",
+			directory{through: at(40), vouch: iamdomain.Vouch{Lag: statelog.StallGrace + time.Second}}, "p-1"},
+		"jane's, a change unread": {"blind-of-the-issuers-account",
+			directory{through: at(40), vouch: iamdomain.Vouch{Deferred: true}}, "p-1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				f := newFleet(t, "data-a", "data-b")
+				ask := func() (iamdomain.IssuerSignIn, error) {
+					return f.client.Callers(iamdomain.Through{}).SignInByIssuer(t.Context(), tc.blind, 40)
+				}
+				for _, n := range f.nodes {
+					n.set(func(n *fakeNode) { n.directory = tc.first })
+				}
+				if got, err := ask(); !unservedBy(err) {
+					t.Errorf("no node that can say = %+v, %v; want no answer", got, err)
+				}
+				_, first := f.first(t, f.client)
+				f.other(first).set(func(n *fakeNode) { n.directory = directory{through: at(40)} })
+				if got, err := ask(); err != nil || got.Person.ID != tc.want {
+					t.Errorf("the next node's answer = %+v, %v; want %q", got, err, tc.want)
+				}
+			})
+		})
+	}
+}
+
 // ROWS OLDER THAN THE ASKER'S OWN SIGN NOBODY IN. Mutation: look up with the zero
 // NotBefore.
 func TestASignInIsNeverLookedUpOnRowsOlderThanTheAskers(t *testing.T) {
@@ -208,13 +279,15 @@ func TestASignInsWritesCrossWhole(t *testing.T) {
 	})
 }
 
-// A SESSION OPENS FOR ANOTHER NODE ON A PASSWORD, with the second factor proved
-// beside it or none, and on nothing else: no node that answers makes one, the
-// next is not asked, and the refusal is the one for a proof stated wrong. The issuer's
-// session it stands under is no proof, and refuses nothing.
+// A SESSION OPENS FOR ANOTHER NODE ON A PASSWORD, OR ON AN ISSUER'S WORD WITH WHERE
+// THE PERSON'S COUNTERS STOOD, each with the second factor proved beside it or none,
+// and on nothing else: no node that answers makes one, the next is not asked, and the
+// refusal is the one for a proof stated wrong. The issuer's session it stands under is
+// no proof, and refuses nothing.
 //
-// Mutation: drop OnAPassword, or any arm of it; refuse one under an issuer's session.
-func TestASessionOpensForAnotherNodeOnAPasswordAlone(t *testing.T) {
+// Mutation: drop ProvedElsewhere, or any arm of it; refuse one under an issuer's
+// session.
+func TestASessionOpensForAnotherNodeOnTwoProofsAlone(t *testing.T) {
 	t.Parallel()
 	at := &iamdomain.Counters{Epoch: 3, Generation: 2}
 	for name, tc := range map[string]struct {
@@ -224,13 +297,23 @@ func TestASessionOpensForAnotherNodeOnAPasswordAlone(t *testing.T) {
 	}{
 		"a password":                    {proof: iamdomain.SessionProof{Password: "c-1"}, opens: true},
 		"a password and a factor":       {proof: iamdomain.SessionProof{Password: "c-1", Factor: "c-app"}, opens: true},
-		"nothing":                       {},
-		"a factor alone":                {proof: iamdomain.SessionProof{Factor: "c-app"}},
-		"a config token":                {proof: iamdomain.SessionProof{Token: true}},
-		"an issuer's word":              {proof: iamdomain.SessionProof{Issuer: "blind", VouchedAt: at}},
-		"a continued sign-in":           {proof: iamdomain.SessionProof{Continues: at, Factor: "c-app"}},
-		"a password and a token":        {proof: iamdomain.SessionProof{Password: "c-1", Token: true}},
 		"a password, an issuer's under": {proof: iamdomain.SessionProof{Password: "c-1"}, under: "blind", opens: true},
+		"an issuer's word":              {proof: iamdomain.SessionProof{Issuer: "blind", VouchedAt: at}, opens: true},
+		"an issuer's word and a factor": {proof: iamdomain.SessionProof{Issuer: "blind", VouchedAt: at, Factor: "c-app"},
+			under: "blind", opens: true},
+		"nothing":                         {},
+		"a factor alone":                  {proof: iamdomain.SessionProof{Factor: "c-app"}},
+		"a config token":                  {proof: iamdomain.SessionProof{Token: true}},
+		"an issuer, no counters":          {proof: iamdomain.SessionProof{Issuer: "blind"}},
+		"counters, no issuer":             {proof: iamdomain.SessionProof{VouchedAt: at}},
+		"a continued sign-in":             {proof: iamdomain.SessionProof{Continues: at, Factor: "c-app"}},
+		"a password and a token":          {proof: iamdomain.SessionProof{Password: "c-1", Token: true}},
+		"a password, a continuation":      {proof: iamdomain.SessionProof{Password: "c-1", Continues: at}},
+		"a password and an issuer":        {proof: iamdomain.SessionProof{Password: "c-1", Issuer: "blind", VouchedAt: at}},
+		"a password and an issuer's name": {proof: iamdomain.SessionProof{Password: "c-1", Issuer: "blind"}},
+		"a password and counters":         {proof: iamdomain.SessionProof{Password: "c-1", VouchedAt: at}},
+		"an issuer and a token":           {proof: iamdomain.SessionProof{Issuer: "blind", VouchedAt: at, Token: true}},
+		"an issuer, a continuation":       {proof: iamdomain.SessionProof{Issuer: "blind", VouchedAt: at, Continues: at}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

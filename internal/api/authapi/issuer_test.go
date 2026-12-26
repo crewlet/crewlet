@@ -47,17 +47,17 @@ const flightCookie = "__Host-crewlet_oidc_flight"
 // dana is somebody who signs in at the issuer.
 var dana = oidctest.Person{Key: "dana", Email: "dana@example.com"}
 
-// PersonByIssuer answers the estate's person where a link names them, and where
-// their counters stand.
-func (e *estate) PersonByIssuer(_ context.Context, blind string) (iamdomain.Sighting,
-	iamdomain.Counters, error) {
-
+// SignInByIssuer answers the estate's person where a link names them, and where
+// their counters stand, noting which rows it was asked to be no older than.
+func (e *estate) SignInByIssuer(_ context.Context, blind string, from iamdomain.Through) (iamdomain.IssuerSignIn, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	e.issuerFrom = append(e.issuerFrom, from)
 	if id := e.links[blind]; id != "" && id == e.person.ID {
-		return e.person, iamdomain.Counters{Epoch: e.counters.Epoch, Generation: e.counters.Generation}, nil
+		return iamdomain.IssuerSignIn{Person: e.person, Admin: slices.Contains(e.person.Grants, iam.GrantAdmin),
+			Counters: iamdomain.Counters{Epoch: e.counters.Epoch, Generation: e.counters.Generation}}, nil
 	}
-	return iamdomain.Sighting{}, iamdomain.Counters{}, nil
+	return iamdomain.IssuerSignIn{}, nil
 }
 
 // IssuerHolder answers who a link names, vouched unless the case says this node is

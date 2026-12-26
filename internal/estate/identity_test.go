@@ -94,6 +94,23 @@ func (d directory) SignIn(ctx context.Context, login, _ string) (iamdomain.SignI
 	return found, err
 }
 
+// SignInByIssuer is jane's row under the blind of her account, and nobody under any
+// other, which rows that end short of end can't say.
+func (d directory) SignInByIssuer(ctx context.Context, blind string, end uint64) (iamdomain.IssuerSignIn, error) {
+	out := iamdomain.IssuerSignIn{Through: d.through, Vouch: d.vouch}
+	switch {
+	case d.err != nil:
+		return iamdomain.IssuerSignIn{}, d.err
+	case blind != "blind-of-the-issuers-account" && d.through.At.Seq < end:
+		return iamdomain.IssuerSignIn{}, fmt.Errorf("%w: these rows end short", statelog.ErrUnavailable)
+	case blind != "blind-of-the-issuers-account":
+		return out, nil
+	}
+	found, err := d.SignIn(ctx, "jane.doe", "")
+	out.Person, out.Admin, out.Counters = found.Person, true, iamdomain.Counters{Epoch: 4, Generation: 2}
+	return out, err
+}
+
 func (d directory) SeatHoldersHeld(ctx context.Context) ([]iamdomain.SeatHolder, error) {
 	return d.SeatHolders(ctx)
 }
