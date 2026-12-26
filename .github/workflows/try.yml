@@ -14,7 +14,12 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'step 1853102ba847c258a424e5cbdaa3a2e94cb73a36'
+          - 'brkset f-asks-always f-asks-over-the-newest'
+          - 'brkset f-more-off-unsaid f-more-than-the-line-unsaid'
+          - 'brkset f-asks-again-what-was-given-up w-unfinished-gave-up'
+          - 'brkset zw-an-earlier-match-takes-all-back w-below-is-theirs'
+          - 'brkset x-lost-without-asking-the-rows z-opened-over-nothing'
+          - 'brkset zt-backup-unasked'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -23,7 +28,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: ff80139b1d942dbcc604905e696f8189f4d7a190
+          ref: c4fe5531d2df01f1adda2d97ae602c4cd6c2579a
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
