@@ -229,7 +229,7 @@ func TestWaitingFollowsANodeUntilItIsDone(t *testing.T) {
 	stopped := func(node string) fleetStands {
 		t.Helper()
 		ada := engineparent.Stopped{By: "ada", ByKind: iam.ActorHuman, Since: again}
-		return standIn(node, engineparent.Waiting{Stopped: &ada}, engine.NewStoppedNode(bootstrapFor(t, 1), node, ada))
+		return standIn(node, engineparent.Waiting{Stopped: &ada}, engine.NewStoppedNode(bootstrapFor(t, 1), node, ada, nil))
 	}
 	for name, tc := range map[string]struct {
 		op     engine.NodeOp

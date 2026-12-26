@@ -59,6 +59,7 @@ import (
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/secrets"
+	"github.com/crewlet/crewlet/internal/settingsfile"
 	"github.com/crewlet/crewlet/internal/speech"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 	"github.com/crewlet/crewlet/internal/tracing"
@@ -326,6 +327,8 @@ Usage:
                               it is started (-now not to wait, -wait to follow it)
   crewlet fleet start <node>  Start the engine of a node that was stopped, or of one
                               that can't run it now, rather than at its next try
+  crewlet fleet settings <node>  What a node runs with, what gives each value, and
+                              whether something keeps its file from being changed
   crewlet fleet broker <cmd>  The fleet broker's members, as the nodes advertise them
                               and as its metadata group counts them: list, and
                               remove a member that is gone for good
@@ -445,20 +448,40 @@ type tierBSeed struct {
 	Managed bool
 }
 
+// tierA is this node's own file, read once: what it is started with is what it is judged by, and
+// what the file is compared with later on.
+type tierA struct {
+	// file is nil where it can't be read, and boot where nothing can start with it.
+	file *settingsfile.File
+	boot *config.Bootstrap
+}
+
+// loadTierA reads Tier A. See [configFlags.load] for why it resolves environment-only.
+func (c configFlags) loadTierA() (tierA, error) {
+	file, err := settingsfile.Read(*c.bootstrap)
+	if err != nil {
+		return tierA{}, nameTheNeighbour(*c.bootstrap, fmt.Errorf("bootstrap config %s: %w", *c.bootstrap, err))
+	}
+	boot, err := config.ParseBootstrap(file.Text(), config.EnvOnly())
+	if err != nil {
+		return tierA{file: file}, fmt.Errorf("bootstrap config %s: %w", *c.bootstrap, err)
+	}
+	return tierA{file: file, boot: boot}, nil
+}
+
 // loadForRun reads Tier A, and Tier B as the seed `run` will reconcile,
 // reporting every problem it can rather than the first, as [configFlags.load]
 // does. stored is what this node's store holds of its company.
 func (c configFlags) loadForRun(ctx context.Context, set *flag.FlagSet, importPath string,
 	stored storedReader,
-) (*config.Bootstrap, tierBSeed, error) {
-	// See [configFlags.load] for why Tier A resolves environment-only.
-	boot, bootErr := config.LoadBootstrap(*c.bootstrap, config.EnvOnly())
-	bootErr = nameTheNeighbour(*c.bootstrap, bootErr)
+) (tierA, tierBSeed, error) {
+	read, bootErr := c.loadTierA()
+	boot := read.boot
 	// A keyring kept in Vault opens before anything reads the store with it.
 	// Tier A comes back beside the failure, so it reaches the log file.
 	if bootErr == nil {
 		if err := boot.Secrets.OpenFromVault(ctx); err != nil {
-			return boot, tierBSeed{}, err
+			return read, tierBSeed{}, err
 		}
 	}
 
@@ -501,9 +524,9 @@ func (c configFlags) loadForRun(ctx context.Context, set *flag.FlagSet, importPa
 	// file Tier A names, so a malformed company.yaml is recorded there. A nil
 	// Bootstrap beside an error means Tier A itself failed.
 	if bootErr != nil {
-		return nil, tierBSeed{}, errors.Join(bootErr, seedErr)
+		return read, tierBSeed{}, errors.Join(bootErr, seedErr)
 	}
-	return boot, seed, seedErr
+	return read, seed, seedErr
 }
 
 // resolveSeed decides which Tier B file this invocation carries and why,
@@ -1016,7 +1039,8 @@ func runEngine(args []string, stderr io.Writer, bind bindFunc, parent enginepare
 	// below once the log file this load names is open. The load reads only
 	// this node's files, bounded by the store's busy timeout, and a keyring
 	// kept in Vault, each call bounded by its own timeout.
-	boot, seed, loadErr := flags.cfg.loadForRun(context.Background(), flags.set, *flags.importCompany, stored)
+	read, seed, loadErr := flags.cfg.loadForRun(context.Background(), flags.set, *flags.importCompany, stored)
+	boot := read.boot
 	if boot == nil {
 		// Tier A itself failed: no document names a log file; stderr is the record.
 		return loadErr
@@ -1061,6 +1085,7 @@ func runEngine(args []string, stderr io.Writer, bind bindFunc, parent enginepare
 	}
 	defer release()
 	start.kept = true
+	defer goBy(context.Background(), read.file, nodeID, log)()
 	// But for the one start a restart was asked to be in another ([nodestart]).
 	asked, err := start.node.AskedMode()
 	switch {
@@ -1149,6 +1174,7 @@ func runEngine(args []string, stderr io.Writer, bind bindFunc, parent enginepare
 		func(ctx context.Context, opts engine.Options) (*engine.Engine, error) {
 			opts.Metrics, opts.Mode, opts.NextStart = recorder, nodeMode, nextStart
 			opts.Process, opts.HasParent, opts.GoesDown = start.process, parent.Beside(), start.goesDown
+			opts.SettingsFile = flags.settingsFile(read.file)
 			// By the program that would make it, as whatever starts the node again would.
 			opts.CheckStart = func(ctx context.Context) error {
 				return engineparent.Check(ctx, installed, flags.startedAgain(true)...)

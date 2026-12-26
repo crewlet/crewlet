@@ -315,6 +315,10 @@ func TestThePostureMatrix(t *testing.T) {
 		// of a login, a read, so a stale proof is served.
 		{"an instant on the fleet's time", "GET", "/fleet/time", "",
 			[len(shapes)]int{unath, unath, forbd, forbd, forbd, ok, forbd, ok, unath, forbd, forbd, ok, unath, forbd, ok}},
+		// A NODE'S OWN SETTINGS say where the deployment is reached and what it holds, so they are the
+		// deployment's too, credentials masked or not.
+		{"a node's own settings", "GET", "/fleet/settings/node-a", "",
+			[len(shapes)]int{unath, unath, forbd, forbd, forbd, ok, forbd, ok, unath, forbd, forbd, ok, unath, forbd, ok}},
 
 		// --- the company's credentials: admin ------------------------ //
 		{"which credentials the company holds", "GET", "/secrets", "",

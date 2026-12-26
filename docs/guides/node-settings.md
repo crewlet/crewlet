@@ -23,6 +23,47 @@ A setting the whole fleet should have alike is changed on one node after another
 restart from the dashboard or by command keeps. After you add or change a variable, start
 `crewlet run` itself again.
 
+## Seeing what a node runs with
+
+From any machine that reaches one of the nodes:
+
+```sh
+crewlet fleet settings node-b
+```
+
+It lists every setting that somebody gave, its value, and whether the file, a flag or the
+environment gives it. A flag wins over the file: for a setting that one gives, a change in the
+file does nothing. `-all` lists what is at its default too. Credentials are masked.
+
+Under the table it says what would keep Crewlet from changing the file, where something does:
+
+- another tool writes it, or other nodes read it (below);
+- the engine can't put another file in its place: the folder it is in is read only or isn't
+  the engine's to write to, the file is another user's, or it is mounted into a container by
+  itself and not with its folder;
+- somebody edited it since the node started, so nobody knows yet whether a node starts with it.
+
+A node whose engine is stopped or can't run answers too, with what its next start would run with.
+
+## When another tool writes the file
+
+Ansible or a Kubernetes operator writes the file anew the next time it runs, and what was
+changed in between is gone. Have it write its own name into the file:
+
+```yaml
+node:
+  managed_by: ansible
+```
+
+Crewlet then changes nothing in the file, and tells whoever asks for a change to make it there.
+
+## When nodes share a file
+
+Nodes on one machine [may read one file](deployment.md#separate-processes-a-split-deployment). A
+change in it is a change for all of them, so Crewlet makes none. They find each other by a small
+file each keeps beside it, `.crewlet.yaml@node-b.lock`. It stays when the node is gone: leave it
+there, and out of git.
+
 ## Settings that take more than a restart
 
 Files have to move with them, every node has to change at once, or they were settled when a

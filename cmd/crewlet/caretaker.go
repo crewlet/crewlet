@@ -1,12 +1,10 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"io"
 	"log/slog"
-	"os"
 	"slices"
 	"time"
 
@@ -17,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/engineparent"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/nodestart"
+	"github.com/crewlet/crewlet/internal/settingsfile"
 )
 
 // runCaretaker is `crewlet caretaker`, which answers for a node from an engine that failed, or was
@@ -44,8 +43,6 @@ func runCaretaker(args []string, told io.Reader, stderr io.Writer, bind bindFunc
 	defer signals.end()
 	log := logging.Get("cli")
 	flags.logAsFlagged(log)
-	// BEFORE ANYTHING GOES BY IT, or a change in between would be missed.
-	written, _ := os.ReadFile(*flags.cfg.bootstrap)
 	c, err := standIn(ctx, flags, down, bind, log)
 	// Each empty where nothing answers there.
 	at := []any{"addr", c.listeners.api.addr(), "public_addr", c.listeners.public.addr(),
@@ -63,7 +60,7 @@ func runCaretaker(args []string, told io.Reader, stderr io.Writer, bind bindFunc
 			"detail", "this node was stopped. Its engine is started once somebody has it started, or what runs "+
 				"the node starts it again; until then /health and /ready answer 503 engine_stopped, and so does "+
 				"every route the node serves")...)
-		changed = fileChanged(ctx, *flags.cfg.bootstrap, written, every)
+		changed = fileChanged(ctx, flags.cfg, c.file, every)
 	}
 	if err != nil {
 		log.Warn("engine_down_not_answered", "error", err.Error(),
@@ -98,10 +95,10 @@ func runCaretaker(args []string, told io.Reader, stderr io.Writer, bind bindFunc
 // within the minute whether the node goes by it, and reading a small file costs nothing.
 const fileReadAgain = time.Minute
 
-// fileChanged is closed once the node's file at path reads otherwise than as written, which what
-// stands in for a stopped node goes by, maybe for weeks: where it answers, the tokens it believes
-// and the way to the fleet. NOT WHILE THE FILE IS WRONG, as one that somebody is editing is.
-func fileChanged(ctx context.Context, path string, written []byte, every time.Duration) <-chan struct{} {
+// fileChanged is closed once the node's file is another than file, nil for none, which what stands in for a
+// stopped node goes by, maybe for weeks: where it answers, the tokens it believes and the way to the fleet. NOT
+// WHILE THE FILE IS WRONG, as one that somebody is editing is.
+func fileChanged(ctx context.Context, cfg configFlags, file *settingsfile.File, every time.Duration) <-chan struct{} {
 	changed := make(chan struct{})
 	go func() {
 		again := time.NewTicker(every)
@@ -112,11 +109,11 @@ func fileChanged(ctx context.Context, path string, written []byte, every time.Du
 				return
 			case <-again.C:
 			}
-			now, err := os.ReadFile(path)
-			if err != nil || bytes.Equal(now, written) {
+			now, err := settingsfile.Read(*cfg.bootstrap)
+			if err != nil || now.Same(file) {
 				continue
 			}
-			if _, err = config.ParseBootstrap(now, config.EnvOnly()); err == nil {
+			if _, err = config.ParseBootstrap(now.Text(), config.EnvOnly()); err == nil {
 				close(changed)
 				return
 			}
@@ -137,8 +134,9 @@ type caretakerParent interface {
 // there, and on the fleet's record of the nodes away.
 type caretaker struct {
 	listeners *nodeListeners
-	// node is nil where its file can't be read. stopped is who had it stopped, nil for one whose
-	// engine failed.
+	// file is the node's, nil where it can't be read, and node nil where nothing goes by it. stopped is
+	// who had the node stopped, nil for one whose engine failed.
+	file    *settingsfile.File
 	node    *engine.DownNode
 	stopped *engineparent.Stopped
 	// ends undo what was taken for the two, the last of them first.
@@ -180,10 +178,12 @@ func standIn(ctx context.Context, flags *nodeFlags, down engineparent.Waiting, b
 	c := &caretaker{listeners: &nodeListeners{}, stopped: down.Stopped}
 	// THE NODE'S FILE AS IT IS NOW, which may be what the engine failed at, and what
 	// somebody is putting right.
-	boot, err := config.LoadBootstrap(*flags.cfg.bootstrap, config.EnvOnly())
+	read, err := flags.cfg.loadTierA()
+	c.file = read.file
 	if err != nil {
 		return c, err
 	}
+	boot := read.boot
 	// NOT FOR WANT OF THE NODE'S DISK: that one may be what the engine fails at, and nobody but
 	// this process says so then. Its log goes to stderr alone, and it goes without the claim,
 	// which no other process could have taken there either.
@@ -206,11 +206,13 @@ func standIn(ctx context.Context, flags *nodeFlags, down engineparent.Waiting, b
 		log.Warn("node_unkept", "error", unkept.Error(),
 			"detail", "what stands in for this node's engine does so without the lock beside its store")
 	}
+	c.ends = append(c.ends, goBy(ctx, c.file, nodeID, log))
+	settings := flags.settingsFile(c.file)
 	if by := down.Stopped; by != nil {
-		c.node = engine.NewStoppedNode(boot, nodeID, *by)
+		c.node = engine.NewStoppedNode(boot, nodeID, *by, settings)
 	} else {
 		c.node = engine.NewFailedNode(boot, nodeID, down.Process, coord.NodeFailure{Error: down.Error,
-			Version: down.Version, Tries: down.Tries, Since: down.Since.UTC(), NextTry: down.Next.UTC()})
+			Version: down.Version, Tries: down.Tries, Since: down.Since.UTC(), NextTry: down.Next.UTC()}, settings)
 	}
 	if boot.API.Port != 0 {
 		var surface *api.Boot

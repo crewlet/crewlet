@@ -1,0 +1,191 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/settingsfile"
+	"github.com/crewlet/crewlet/internal/textcut"
+	"github.com/crewlet/crewlet/internal/words"
+)
+
+// WHAT A NODE'S OWN SETTINGS FILE SAYS, and whether the engine may change it. Only a process on the node's
+// machine can read it, so whichever node is asked passes the question on as it does an order (fleetnodes.go): to
+// the node's engine, or where that is down, to what stands in for it.
+
+// SettingsFile is the file a node's process goes by.
+type SettingsFile struct {
+	File *settingsfile.File
+	// Flags is what the node's command line gives in place of the file, and Over puts that over what was read
+	// of it.
+	Flags config.FlagSettings
+	Over  func(*config.Bootstrap) error
+}
+
+// NodeSettings is a node's settings, as its own process says them.
+type NodeSettings struct {
+	Node string `json:"node"`
+	// File is where they are, on the node's machine.
+	File string `json:"file"`
+	// Settings is what the file gives now, in its own shape: a ${VAR} by its name, a credential masked. nil
+	// where it can't be read.
+	Settings map[string]any `json:"settings"`
+	// Effective is every setting the node runs with, by path, and what gives it. For a node whose engine is
+	// down it is what the next one would run with, and empty where that couldn't start.
+	Effective []config.SettingInForce `json:"effective"`
+	// Refusal is why the engine changes nothing in the file, nil where it does.
+	Refusal *SettingsRefusal `json:"refusal,omitempty"`
+}
+
+// SettingsRefusalCode is what keeps a node's settings file from being changed through the engine.
+type SettingsRefusalCode string
+
+const (
+	// SettingsManaged is a file that a tool writes (`node.managed_by`).
+	SettingsManaged SettingsRefusalCode = "managed"
+	// SettingsUnreadable is a file that can't be read as it is now.
+	SettingsUnreadable SettingsRefusalCode = "unreadable"
+	// SettingsUnwritable is a file that the node's process can't put another in the place of.
+	SettingsUnwritable SettingsRefusalCode = "unwritable"
+	// SettingsShared is a file that other nodes of the machine go by too.
+	SettingsShared SettingsRefusalCode = "shared"
+	// SettingsEdited is a file that was edited since the node started: nothing says that the node runs with
+	// what it holds, which is what a change is taken back to.
+	SettingsEdited SettingsRefusalCode = "edited"
+	// SettingsUndecided is a file of which that couldn't be told.
+	SettingsUndecided SettingsRefusalCode = "undecided"
+)
+
+// SettingsRefusal is why the engine changes nothing in a node's settings file.
+type SettingsRefusal struct {
+	Code SettingsRefusalCode `json:"code"`
+	// Tool is what writes the file, and Nodes who else goes by it.
+	Tool  string   `json:"tool,omitempty"`
+	Nodes []string `json:"nodes,omitempty"`
+	// Detail is what the machine said of it.
+	Detail string `json:"detail,omitempty"`
+}
+
+func (r *SettingsRefusal) Error() string {
+	return "engine: the settings file isn't changed: " + r.Why()
+}
+
+// Why is what keeps it from being changed, in a sentence's words.
+func (r *SettingsRefusal) Why() string {
+	switch r.Code {
+	case SettingsManaged:
+		return r.Tool + " writes the file, and would write over a change made here"
+	case SettingsUnreadable:
+		return "the file can't be read as it is now: " + r.Detail
+	case SettingsUnwritable:
+		return r.Detail
+	case SettingsShared:
+		return words.AndMore(r.Nodes, namesSaid) + oneOr(r.Nodes, " reads", " read") +
+			" the same file, and would go by what is changed here as well"
+	case SettingsEdited:
+		return "the file was edited since the node started, so what it says now was never tried"
+	case SettingsUndecided:
+		return "whether the file can be changed couldn't be told: " + r.Detail
+	}
+	return "the node, which runs another release, gives a reason that this one has no words for: " + string(r.Code)
+}
+
+// errNoSettingsFile is an engine that was given no file, as a test's is.
+var errNoSettingsFile = errors.New("engine: this node was started with no settings file")
+
+// says is what the process of node that goes by the file says of it. runs is whether that is the node's engine,
+// which runs with what the file held as it started, and not what stands in for one that is down.
+func (s *SettingsFile) says(node string, runs bool) (NodeSettings, error) {
+	if s == nil {
+		return NodeSettings{}, errNoSettingsFile
+	}
+	out := NodeSettings{Node: node, File: s.File.Path(), Effective: []config.SettingInForce{}}
+	file, unread := s.File.Now()
+	var now *config.NodeFile
+	if unread == nil {
+		now, unread = config.ParseNodeFile(file.Text())
+	}
+	if unread == nil {
+		out.Settings = now.Shown()
+	}
+	goes := s.File
+	if !runs {
+		goes = file
+	}
+	if goes != nil {
+		held, err := config.InForce(goes.Text(), nil, s.Flags, s.Over)
+		if err != nil && runs {
+			return NodeSettings{}, fmt.Errorf("engine: say what %s runs with: %w", node, err)
+		}
+		out.Effective = append(out.Effective, held...)
+	}
+	out.Refusal = s.refuses(node, now, runs && !file.Same(s.File), unread)
+	return out, nil
+}
+
+// refuses is why the engine changes nothing in the file, which reads as now, or not at all for unread. WHAT ONLY
+// SOMEBODY ON THE MACHINE CAN PUT RIGHT COMES FIRST, and what a restart does comes last.
+func (s *SettingsFile) refuses(node string, now *config.NodeFile, edited bool, unread error) *SettingsRefusal {
+	untold := func(err error) *SettingsRefusal {
+		return &SettingsRefusal{Code: SettingsUndecided, Detail: textcut.Within(err.Error(), nodeDetailMax)}
+	}
+	if unread != nil {
+		return &SettingsRefusal{Code: SettingsUnreadable, Detail: textcut.Within(unread.Error(), nodeDetailMax)}
+	}
+	if tool := now.ManagedBy(nil); tool != "" {
+		return &SettingsRefusal{Code: SettingsManaged, Tool: tool}
+	}
+	err := s.File.Replaceable()
+	if fixed, ok := errors.AsType[*settingsfile.Fixed](err); ok {
+		return &SettingsRefusal{Code: SettingsUnwritable, Detail: fixed.Why}
+	}
+	if err != nil {
+		return untold(err)
+	}
+	others, err := s.File.Others(node)
+	switch {
+	case err != nil:
+		return untold(err)
+	case len(others) > 0:
+		return &SettingsRefusal{Code: SettingsShared, Nodes: others}
+	case edited:
+		return &SettingsRefusal{Code: SettingsEdited}
+	}
+	return nil
+}
+
+// ownSettings is what this node says of its settings file.
+func (e *Engine) ownSettings() (NodeSettings, error) { return e.settingsFile.says(e.id, true) }
+
+// Settings is what the node says of its settings file while its engine is down.
+func (n *DownNode) Settings() (NodeSettings, error) { return n.settings.says(n.id, false) }
+
+// nodeSaysSettings asks a node what its settings file says. It is no order ([NodeOps]): the node does nothing.
+const nodeSaysSettings NodeOp = "settings"
+
+// Settings is what node says of its own settings file.
+func (f *FleetNodes) Settings(ctx context.Context, node string) (NodeSettings, error) {
+	if node == f.e.id {
+		return f.e.ownSettings()
+	}
+	ctx, cancel := context.WithTimeout(ctx, NodeOrderWait())
+	defer cancel()
+	at, err := f.e.whereIs(ctx, node)
+	if err != nil {
+		return NodeSettings{}, fmt.Errorf("%w: %w", ErrNodeNotAsked, err)
+	}
+	process, err := at.answering(node, f.e.FleetTime())
+	if err != nil {
+		return NodeSettings{}, err
+	}
+	reply, err := f.ask(ctx, node, process, nodeRequest{Op: nodeSaysSettings})
+	switch {
+	case err != nil:
+		return NodeSettings{}, err
+	case reply.Code != "" || reply.Settings == nil:
+		return NodeSettings{}, reply.refusal()
+	}
+	return *reply.Settings, nil
+}
