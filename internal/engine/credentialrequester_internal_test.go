@@ -194,7 +194,7 @@ func TestAServiceAccountTakenAwayElsewhereActsForNobodyHere(t *testing.T) {
 	}
 	at := own.through.At
 	at.Seq = 41
-	rows.over.gone(own.bound.ID, 3, at)
+	rows.over.gone(own.bound.ID, 3, iamdomain.Through{At: at})
 	if p, placed, err := credentialOf(t.Context(), rows, nil, "ci:release"); err != nil || placed {
 		t.Errorf("the account is placed = %v as %+v (%v), want a stranger", placed, p, err)
 	}

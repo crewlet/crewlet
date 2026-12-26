@@ -1859,17 +1859,32 @@ to. The first verdict that finds the copy sound again ends it.
   change. Where its rows are newer than those you were let in on, the answer is
   `503` with the operation's id, and the same request sent again is decided on
   rows as new.
+- **Giving somebody access goes the same way**: inviting, adding a person,
+  reactivating somebody, changing what they may do, and resetting their two-step
+  verification. This node seals a name and an email address and derives the link
+  itself, so neither they nor what opens the link reach the other node. That node
+  decides whether you may give it, and whether the address, the login or the seat
+  is free.
+- **Asked again after a lost answer**, an invitation or a new person comes back
+  with the same link, as long as it still opens. Beside an answer nobody can
+  confirm there is no link.
+- **Somebody reactivated is served here again** from that change on. What they were
+  signed in with before stays ended.
+- **A permission taken away through another node holds on this server's own rows
+  too**, for sessions, tokens and what agents do for that person.
 - **This node never makes such a change on its own copy.** With no other node to
   make it, it is `503` and nothing is changed; one whose answer was lost is
   `503` with `outcome: unknown`, and is sent again under its operation's id.
-- **An edit that suspends somebody and changes anything else is refused whole**,
-  before its first record, and so are a reactivation, revoking an authenticator
-  app or recovery codes, and any change the Dashboard Assistant makes to people.
-  The answer says to sign in to another server or to try again later.
+- **What still needs this node's own copy** is a person's name, login and seat, a
+  stage other than suspended and active, a password link for somebody, a service
+  account and its tokens, revoking an authenticator app or recovery codes, and any
+  change the Dashboard Assistant makes to people. An edit with one of them in it is
+  refused whole, before its first record. The answer says to sign in to another
+  server or to try again later.
 
 Single sign-on, confirming who you are after it included, redeeming invitations
-and password links, and giving somebody access or changing what they may do still
-need this node's own copy.
+and password links, and changing how you sign in yourself still need this node's
+own copy.
 
 ### The three credential shapes meet at one frame
 
