@@ -317,7 +317,7 @@ test("a refused package says why and changes nothing", async () => {
     ),
   });
   fireEvent.click(await screen.findByRole("button", { name: "Install" }));
-  expect(await screen.findByText(/its digest is not the one the list names/)).toBeTruthy();
+  expect(await screen.findByText(/digest is not the one the list names/)).toBeTruthy();
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(calls.some((c) => c.path.startsWith("/config"))).toBe(false);
 });
