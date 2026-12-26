@@ -94,22 +94,18 @@ func (e *ErrTaken) Error() string {
 // [Creation.PersonID] is [CreatedPersonID] of the operation key, so a create
 // reaching somebody who exists is [ErrOperationReused], never a rewrite.
 func (w *Writer) Create(ctx context.Context, in Creation) (Created, error) {
-	sealed, link, err := w.sealCreation(ctx, in)
+	sealed, link, err := w.SealCreation(ctx, in)
 	if err != nil {
 		return Created{}, err
 	}
-	done, err := w.createSealed(ctx, sealed)
-	created := Created{Result: done.Result, LinkClosed: done.LinkClosed}
-	if !done.LinkExpiresAt.IsZero() {
-		link.ExpiresAt = done.LinkExpiresAt
-		created.Link = link
-	}
-	return created, err
+	done, err := w.CreateSealed(ctx, sealed)
+	return done.With(link), err
 }
 
-// sealedCreation is a create as its record is formed from it: plain values, with
-// no address, name or link secret in the clear.
-type sealedCreation struct {
+// SealedCreation is a create as its record is formed from it: plain values, with
+// no address, name or link secret in the clear, so another node's rows can decide
+// it ([Writer.CreateSealed]).
+type SealedCreation struct {
 	PersonID string
 	Kind     iam.Kind
 	Stage    iam.Stage
@@ -129,12 +125,13 @@ type sealedCreation struct {
 	Reason string
 }
 
-// sealCreation is everything of a create that takes the company's keys and none
-// of its rows, and the link whose secret only this caller learns.
-func (w *Writer) sealCreation(ctx context.Context, in Creation) (
-	sealedCreation, *PasswordLink, error) {
+// SealCreation is everything of a create that takes the company's keys and none
+// of its rows, and the link whose secret only this caller learns ([Writer.Create]
+// is it and [Writer.CreateSealed]).
+func (w *Writer) SealCreation(ctx context.Context, in Creation) (
+	SealedCreation, *PasswordLink, error) {
 
-	none := sealedCreation{}
+	none := SealedCreation{}
 	if err := w.mayAdminister(OpEnrol); err != nil {
 		return none, nil, err
 	}
@@ -160,7 +157,7 @@ func (w *Writer) sealCreation(ctx context.Context, in Creation) (
 	if err != nil {
 		return none, nil, err
 	}
-	sealed := sealedCreation{
+	sealed := SealedCreation{
 		PersonID: in.PersonID, Kind: in.Kind, Stage: in.Stage, EmailBlind: blind,
 		Login: in.Login, Seat: seat, Grants: in.Grants, OpID: in.OpID, Reason: in.Reason,
 	}
@@ -184,8 +181,8 @@ func (w *Writer) sealCreation(ctx context.Context, in Creation) (
 	return sealed, link, nil
 }
 
-// createdSealed is what a sealed create came to.
-type createdSealed struct {
+// CreatedSealed is what a sealed create came to.
+type CreatedSealed struct {
 	statelog.Result
 
 	// LinkExpiresAt is when the first password link stops opening, zero where
@@ -196,8 +193,27 @@ type createdSealed struct {
 	LinkClosed bool
 }
 
-// createSealed decides a sealed create on the rows and publishes its record.
-func (w *Writer) createSealed(ctx context.Context, in sealedCreation) (createdSealed, error) {
+// With is the create's answer to whoever sealed it, who alone holds link.
+func (c CreatedSealed) With(link *PasswordLink) Created {
+	created := Created{Result: c.Result, LinkClosed: c.LinkClosed}
+	if link != nil && !c.LinkExpiresAt.IsZero() {
+		shown := *link
+		shown.ExpiresAt = c.LinkExpiresAt
+		created.Link = &shown
+	}
+	return created
+}
+
+// CreateSealed decides a sealed create on the rows and publishes its record. WHAT
+// THE WRITER MAY GIVE IS ASKED AGAIN: another node may have sealed it, for a party
+// its own rows let.
+func (w *Writer) CreateSealed(ctx context.Context, in SealedCreation) (CreatedSealed, error) {
+	if err := w.mayAdminister(OpEnrol); err != nil {
+		return CreatedSealed{}, err
+	}
+	if err := w.MayConfer(nil, in.Grants); err != nil {
+		return CreatedSealed{}, err
+	}
 	var (
 		credentials []Credential
 		limit       *int
@@ -208,7 +224,7 @@ func (w *Writer) createSealed(ctx context.Context, in sealedCreation) (createdSe
 	}
 	if in.Kind == iam.KindPerson {
 		if limit, err = w.limitOfPeople(ctx); err != nil {
-			return createdSealed{}, err
+			return CreatedSealed{}, err
 		}
 	}
 	result, _, err := w.enrol(ctx, enrolment{
@@ -222,11 +238,11 @@ func (w *Writer) createSealed(ctx context.Context, in sealedCreation) (createdSe
 	case err != nil || result.Outcome == statelog.OutcomeUnknown || in.Link == nil:
 		// No link beside an outcome nobody can confirm: it may open no person,
 		// and the same key's retry derives it again.
-		return createdSealed{Result: result}, err
+		return CreatedSealed{Result: result}, err
 	case result.Collapsed:
 		return w.firstLinkAs(ctx, result, in.PersonID, *in.Link)
 	}
-	return createdSealed{Result: result, LinkExpiresAt: in.Link.ExpiresAt}, nil
+	return CreatedSealed{Result: result, LinkExpiresAt: in.Link.ExpiresAt}, nil
 }
 
 // firstPasswordLink is the first password link a created person's record
@@ -255,7 +271,7 @@ func firstPasswordLink(blinder *Blinder, personID string,
 //   - this node has not applied the create: [NotReadBack]. Applied with no row
 //     is the removal arm, since only a removal deletes the row.
 func (w *Writer) firstLinkAs(ctx context.Context, result statelog.Result,
-	personID string, link Credential) (createdSealed, error) {
+	personID string, link Credential) (CreatedSealed, error) {
 
 	var (
 		found bool
@@ -279,13 +295,13 @@ func (w *Writer) firstLinkAs(ctx context.Context, result statelog.Result,
 	})
 	switch {
 	case err != nil:
-		return createdSealed{Result: result}, err
+		return CreatedSealed{Result: result}, err
 	case !found && result.Outcome != statelog.OutcomeApplied:
-		return createdSealed{Result: result}, &NotReadBack{Result: result}
+		return CreatedSealed{Result: result}, &NotReadBack{Result: result}
 	case found && row.stands(w.Fleet) && row.Verifier == link.Verifier:
-		return createdSealed{Result: result, LinkExpiresAt: row.ExpiresAt}, nil
+		return CreatedSealed{Result: result, LinkExpiresAt: row.ExpiresAt}, nil
 	}
-	return createdSealed{Result: result, LinkClosed: true}, nil
+	return CreatedSealed{Result: result, LinkClosed: true}, nil
 }
 
 // Creation is what an administrator's create needs.
@@ -2137,20 +2153,18 @@ func loginOf(ctx context.Context, tx *sql.Tx, personID string) (string, error) {
 func (w *Writer) Invite(ctx context.Context, in InviteMint) (
 	InviteIssued, error) {
 
-	sealed, secret, err := w.sealInvitation(ctx, in)
+	sealed, secret, err := w.SealInvitation(ctx, in)
 	if err != nil {
 		return InviteIssued{}, err
 	}
-	issued, err := w.inviteSealed(ctx, sealed)
-	if issued.ID != "" {
-		issued.Secret = secret
-	}
-	return issued, err
+	issued, err := w.InviteSealed(ctx, sealed)
+	return issued.With(secret), err
 }
 
-// sealedInvitation is an invitation as its record is formed from it: plain
-// values, with no address or link secret in the clear.
-type sealedInvitation struct {
+// SealedInvitation is an invitation as its record is formed from it: plain
+// values, with no address or link secret in the clear, so another node's rows can
+// decide it ([Writer.InviteSealed]).
+type SealedInvitation struct {
 	ID          string
 	EmailBlind  string
 	EmailSealed string
@@ -2169,12 +2183,12 @@ type sealedInvitation struct {
 	Reason string
 }
 
-// sealInvitation is everything of an issue that takes the company's keys and none
+// SealInvitation is everything of an issue that takes the company's keys and none
 // of its rows, and the link's secret, which only this caller learns.
-func (w *Writer) sealInvitation(ctx context.Context, in InviteMint) (
-	_ sealedInvitation, secret string, err error) {
+func (w *Writer) SealInvitation(ctx context.Context, in InviteMint) (
+	_ SealedInvitation, secret string, err error) {
 
-	none := sealedInvitation{}
+	none := SealedInvitation{}
 	if err = w.mayAdminister(OpInvite); err != nil {
 		return none, "", err
 	}
@@ -2235,19 +2249,47 @@ func (w *Writer) sealInvitation(ctx context.Context, in InviteMint) (
 		return none, "", fmt.Errorf("iamdomain: seal an "+
 			"invitation's address: %w", err)
 	}
-	return sealedInvitation{
+	return SealedInvitation{
 		ID: id, EmailBlind: blind, EmailSealed: sealed, Verifier: verifier,
 		Minted: in.Link != nil, Seat: seat, Grants: in.Grants, ExpiresAt: in.ExpiresAt,
 		Unclaimed: in.Unclaimed, OpID: in.OpID, Reason: in.Reason,
 	}, secret, nil
 }
 
-// inviteSealed decides a sealed invitation on the rows and publishes its record.
-// Its answer carries no secret.
-func (w *Writer) inviteSealed(ctx context.Context, in sealedInvitation) (InviteIssued, error) {
+// InvitedSealed is what a sealed invitation came to: its link's secret is with
+// whoever sealed it.
+type InvitedSealed struct {
+	statelog.Result
+
+	// ID names the invitation, empty where none can be named: refused, or with an
+	// outcome nobody could confirm to the asker.
+	ID string
+
+	// ExpiresAt is the deadline the invitation keeps.
+	ExpiresAt fleettime.Deadline
+}
+
+// With is the issue's answer to whoever sealed it, who alone holds secret.
+func (i InvitedSealed) With(secret string) InviteIssued {
+	issued := InviteIssued{Result: i.Result, ID: i.ID, ExpiresAt: i.ExpiresAt}
+	if i.ID != "" {
+		issued.Secret = secret
+	}
+	return issued
+}
+
+// InviteSealed decides a sealed invitation on the rows and publishes its record,
+// and what the writer may give again, as [Writer.CreateSealed] does.
+func (w *Writer) InviteSealed(ctx context.Context, in SealedInvitation) (InvitedSealed, error) {
+	if err := w.mayAdminister(OpInvite); err != nil {
+		return InvitedSealed{}, err
+	}
+	if err := w.MayConfer(nil, in.Grants); err != nil {
+		return InvitedSealed{}, err
+	}
 	limit, err := w.limitOfPeople(ctx)
 	if err != nil {
-		return InviteIssued{}, err
+		return InvitedSealed{}, err
 	}
 	mutation, err := EncodeInvitation(Invitation{
 		V: DocumentVersion, ID: in.ID, EmailBlind: in.EmailBlind, Sealed: in.EmailSealed,
@@ -2256,7 +2298,7 @@ func (w *Writer) inviteSealed(ctx context.Context, in sealedInvitation) (InviteI
 		ExpiresAt: in.ExpiresAt, FirstPerson: in.Unclaimed,
 	})
 	if err != nil {
-		return InviteIssued{}, err
+		return InvitedSealed{}, err
 	}
 	// THE BUCKET IS THE ADDRESS'S OWN, matching the apply: a bucket derived from
 	// an empty person id would put every outstanding invitation in one sweep.
@@ -2302,10 +2344,10 @@ func (w *Writer) inviteSealed(ctx context.Context, in sealedInvitation) (InviteI
 		// Answered from the ledger, so the decide never compared this call's
 		// terms or read the kept deadline: read both back from the row.
 		if expires, err = w.issuedAs(ctx, in, result); err != nil {
-			return InviteIssued{Result: result}, err
+			return InvitedSealed{Result: result}, err
 		}
 	}
-	return InviteIssued{Result: result, ID: in.ID, ExpiresAt: expires}, err
+	return InvitedSealed{Result: result, ID: in.ID, ExpiresAt: expires}, err
 }
 
 // issuedAs is the invitation an operation issued, read back after the ledger
@@ -2318,7 +2360,7 @@ func (w *Writer) inviteSealed(ctx context.Context, in sealedInvitation) (InviteI
 //   - applied: the sweep collected it, which it does only to an invitation
 //     redeemed or aged out ([Writer.Sweep]), so the link admits nobody:
 //     [ErrOperationReused], never a retry that would meet the same absence.
-func (w *Writer) issuedAs(ctx context.Context, in sealedInvitation,
+func (w *Writer) issuedAs(ctx context.Context, in SealedInvitation,
 	result statelog.Result) (fleettime.Deadline, error) {
 
 	applied := result.Outcome == statelog.OutcomeApplied
@@ -2384,7 +2426,7 @@ var ErrOperationReused = errors.New("that Idempotency-Key was already used " +
 // this is a retry that found its own, and [ErrOperationReused] where the key
 // issued something this call is not. The TERMS are compared (address, grants,
 // seat): the same address on other terms is a different request reusing the key.
-func (w *Writer) issuedBefore(ctx context.Context, tx *sql.Tx, in sealedInvitation,
+func (w *Writer) issuedBefore(ctx context.Context, tx *sql.Tx, in SealedInvitation,
 	expiresAt *fleettime.Deadline) error {
 
 	var (

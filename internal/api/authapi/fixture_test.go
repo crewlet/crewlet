@@ -199,10 +199,8 @@ func (stubDirectory) IssuerHolder(context.Context, string, uint64) (string, bool
 	return "", true, nil
 }
 
-func (stubDirectory) PersonByIssuer(context.Context, string) (iamdomain.Sighting,
-	iamdomain.Counters, error) {
-
-	return iamdomain.Sighting{}, iamdomain.Counters{}, nil
+func (stubDirectory) SignInByIssuer(context.Context, string, iamdomain.Through) (iamdomain.IssuerSignIn, error) {
+	return iamdomain.IssuerSignIn{}, nil
 }
 
 // InvitationByID answers nobody issued it, on rows that vouch for that — as a

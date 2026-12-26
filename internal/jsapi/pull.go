@@ -85,20 +85,22 @@ func PullStatus(msg *nats.Msg) (string, error) {
 func NothingWaited(status string) bool { return status == statusTimeout || status == statusNoMsgs }
 
 // HeldNothing reports a status in which the consumer's leader says it had nothing due
-// for the pull: its wait ran out, or a no-wait one found none. NARROWER THAN
+// for the pull: its wait ran out ([RanOut]), or a no-wait one found none. NARROWER THAN
 // [NothingWaited]: a `408` also refuses a pull that others stand ahead of ("Requests
 // Pending"), which says nothing of the mail. A consumer at its bound of unacknowledged
 // messages says it truthfully: what is due again goes out ahead of that bound
 // (nats-server v2.15.4, consumer.go's getNextMsg).
 func HeldNothing(msg *nats.Msg) bool {
-	description := msg.Header.Get(descriptionHeader)
-	switch msg.Header.Get(statusHeader) {
-	case statusNoMsgs:
-		return description == "No Messages"
-	case statusTimeout:
-		return description == "Request Timeout"
-	}
-	return false
+	return RanOut(msg) || msg.Header.Get(statusHeader) == statusNoMsgs &&
+		msg.Header.Get(descriptionHeader) == "No Messages"
+}
+
+// RanOut reports a status that ended a pull because its wait ran out. NO PROOF THAT
+// NOTHING WAITED: the server loads a message before it looks at the wait, and says the
+// same where the load outlasted it (nats-server v2.15.4, consumer.go's nextWaiting).
+func RanOut(msg *nats.Msg) bool {
+	return msg.Header.Get(statusHeader) == statusTimeout &&
+		msg.Header.Get(descriptionHeader) == "Request Timeout"
 }
 
 // EndedPastBytes reports a status that ended a pull because the next record

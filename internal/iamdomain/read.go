@@ -588,29 +588,67 @@ const usablePasswordsStatement = `
 	  JOIN iam_credentials c ON c.person_id = p.id
 	 WHERE p.stage = ? AND c.method = ? AND c.revoked_at = 0`
 
-// PersonByIssuer resolves an issuer link's blind ([Blinder.IssuerSubject]) to
-// the person who holds it, on [Reader.PersonByLogin]'s three answers: a
-// subject nobody holds is the zero [Sighting], and signs nobody in (ADR-0185).
+// IssuerSignIn is what a sign-in the issuer vouched for is decided on.
+type IssuerSignIn struct {
+	// Person is who the issuer's account is linked to, zero for nobody.
+	Person Sighting
+
+	// Admin is whether they hold Admin, which the company's policy on the second
+	// factor asks (`sign_in.issuer_second_factor`).
+	Admin bool
+
+	// Counters are where theirs stood ([SessionProof.VouchedAt]).
+	Counters Counters
+
+	// Through is what these rows were current through before they were read, and
+	// Vouch how far they can be vouched for of whom they found.
+	Through Through
+	Vouch   Vouch
+
+	// Elsewhere is [SignIn.Elsewhere].
+	Elsewhere bool
+}
+
+// SignIn is s as the second factor and what a sign-in writes read it.
+func (s IssuerSignIn) SignIn() SignIn {
+	return SignIn{Person: s.Person, At: s.Through.At, Lag: s.Vouch.Lag, Elsewhere: s.Elsewhere}
+}
+
+// SignInByIssuer resolves an issuer link's blind ([Blinder.IssuerSubject]) to the
+// person who holds it, on [Reader.PersonByLogin]'s three answers: a subject nobody
+// holds is a zero person, and signs nobody in (ADR-0185).
 //
-// WITH THEIR COUNTERS, read in the same snapshot: a sign-in the issuer vouched
-// for states them ([SessionProof.VouchedAt]).
-func (r *Reader) PersonByIssuer(ctx context.Context, blind string) (Sighting, Counters, error) {
+// NOBODY IS PROVED at end, the identity log's end the caller read before: a link
+// these rows may just not hold yet is the unknown arm, or somebody linked a moment
+// ago would be told they are no member.
+func (r *Reader) SignInByIssuer(ctx context.Context, blind string, end uint64) (IssuerSignIn, error) {
 	if blind == "" {
-		return Sighting{}, Counters{}, nil
+		return IssuerSignIn{}, errors.New("iamdomain: an issuer link is read by its blind")
 	}
-	var held Sighting
-	var at Counters
+	out := IssuerSignIn{Through: r.Through(), Vouch: Vouch{Lag: r.lag()}}
 	err := r.withTx(ctx, func(tx *sql.Tx) (err error) {
-		if err = sightingIn(ctx, tx, sightingByIssuer, blind, &held); err != nil || held.ID == "" {
+		if err = sightingIn(ctx, tx, sightingByIssuer, blind, &out.Person); err != nil {
 			return err
 		}
-		at, err = countersOf(ctx, tx, held.ID)
+		if out.Person.ID == "" {
+			// ROWS CURRENT THROUGH END before this snapshot hold it, though a
+			// barrier there may not have moved their checkpoint yet.
+			if out.Through.Known() && out.Through.At.Seq >= end {
+				end = 0
+			}
+			return provedAbsent(ctx, tx, end, "the link to that account")
+		}
+		if out.Counters, err = countersOf(ctx, tx, out.Person.ID); err != nil {
+			return err
+		}
+		out.Vouch.Deferred, err = deferredFor(ctx, tx, out.Person.ID)
 		return err
 	})
 	if err != nil {
-		return Sighting{}, Counters{}, err
+		return IssuerSignIn{}, err
 	}
-	return held, at, nil
+	out.Admin = slices.Contains(out.Person.Grants, iam.GrantAdmin)
+	return out, nil
 }
 
 // IssuerHolder is who holds an issuer link's blind for a notice about it, or empty

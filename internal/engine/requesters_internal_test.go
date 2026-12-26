@@ -72,6 +72,10 @@ func (d oneSeatDirectory) SignIn(context.Context, string, string) (iamdomain.Sig
 	return iamdomain.SignIn{}, errors.New("not asked here")
 }
 
+func (d oneSeatDirectory) SignInByIssuer(context.Context, string, uint64) (iamdomain.IssuerSignIn, error) {
+	return iamdomain.IssuerSignIn{}, errors.New("not asked here")
+}
+
 func (d oneSeatDirectory) Through() iamdomain.Through { return iamdomain.Through{} }
 
 func (d oneSeatDirectory) SessionStanding(context.Context, string, uint64) (iamdomain.HeldSession, error) {
@@ -233,7 +237,7 @@ func TestACopyOutOfServiceSaysWhoHoldsASeatWhenNobodyElseDoes(t *testing.T) {
 				if tc.gone != "" {
 					at := tc.own.through.At
 					at.Seq = 41
-					rows.over.gone(tc.gone, 3, at)
+					rows.over.gone(tc.gone, 3, iamdomain.Through{At: at})
 				}
 				got, held, err := rows.requester(t.Context(), router, "jane")
 				if (err != nil) != tc.unknown || held == tc.unknown || got.Stage != tc.want {

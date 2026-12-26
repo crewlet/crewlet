@@ -30,6 +30,7 @@ type ownCallerRows interface {
 	MachineToken(ctx context.Context, id string) (credential.TokenRow, error)
 	SessionStanding(ctx context.Context, lineage string, end uint64) (iamdomain.HeldSession, error)
 	SignIn(ctx context.Context, login, emailBlind string) (iamdomain.SignIn, error)
+	SignInByIssuer(ctx context.Context, blind string, end uint64) (iamdomain.IssuerSignIn, error)
 	Requester(ctx context.Context, seat string) (iamdomain.Requester, bool, error)
 	AwaitApplied(ctx context.Context, position uint64) error
 	Through() iamdomain.Through
@@ -98,7 +99,32 @@ func (e *Engine) identityOut(ctx context.Context) bool {
 var errPositionUnknown = errors.New("this node can't tell which position of the " +
 	"identity log its own copy reached, so no other node's rows are known to be as new")
 
-// throughPeer asks a data node for one caller's facts.
+// errOtherHistory is a floor that rows here and the rows it was read on don't share:
+// two histories of the identity log, which nothing orders.
+var errOtherHistory = errors.New("this node's rows and the ones this sign-in began on " +
+	"are from two histories of the identity log")
+
+// notBefore is what a data node's rows must hold to answer in place of these: what
+// this node's copy reached, and from, what the asker was answered on before, zero
+// for nothing.
+func (r callerRows) notBefore(from iamdomain.Through) (iamdomain.Through, error) {
+	if r.own == nil {
+		return from, nil
+	}
+	reached := r.own.Through()
+	switch {
+	case !reached.Known():
+		return iamdomain.Through{}, errPositionUnknown
+	case !from.Known() || reached.Covers(from):
+		return reached, nil
+	case from.Covers(reached):
+		return from, nil
+	}
+	return iamdomain.Through{}, errOtherHistory
+}
+
+// throughPeer asks a data node for one caller's facts, on rows that hold from too
+// ([callerRows.notBefore]).
 //
 // NEVER OLDER THAN THE ROWS HERE: the position this node's copy reached goes
 // with the question, and a node whose rows are not known to cover it, on
@@ -109,15 +135,13 @@ var errPositionUnknown = errors.New("this node can't tell which position of the 
 //
 // BOUNDED BY [peerCheckBudget], never by [requestReadBudget], which would end a
 // failover at the first silent node.
-func throughPeer[T any](ctx context.Context, rows callerRows,
+func throughPeer[T any](ctx context.Context, rows callerRows, from iamdomain.Through,
 	ask func(context.Context, estate.Callers) (T, error)) (T, error) {
 
-	var notBefore iamdomain.Through
-	if rows.own != nil {
-		if notBefore = rows.own.Through(); !notBefore.Known() {
-			var none T
-			return none, errPositionUnknown
-		}
+	notBefore, err := rows.notBefore(from)
+	if err != nil {
+		var none T
+		return none, err
 	}
 	bounded, cancel := context.WithTimeout(ctx, peerCheckBudget)
 	defer cancel()
@@ -164,7 +188,7 @@ func orOwn[T any](ctx context.Context, rows callerRows, key any, what string,
 		})
 	}
 	var none T
-	answer, err := throughPeer(ctx, rows, ask)
+	answer, err := throughPeer(ctx, rows, iamdomain.Through{}, ask)
 	if err == nil {
 		return answer, nil
 	}

@@ -46,6 +46,8 @@ const (
 	lostBrief    = "check-brief-lost: answer at once, once you are heard out"
 	handBrief    = "check-brief-hand: hand your work on"
 	belowBrief   = "check-brief-below: answer at once, once you are heard out"
+	cutBrief     = "check-brief-cut: answer at once, in more words than you may"
+	halfAnswer   = "check-ans" // how firstAnswer begins, all of it a reply cut short says
 	hostBrief    = "check-brief-host: answer at once"
 	hostAnswer   = "check-answer-host"
 
@@ -103,10 +105,10 @@ type script struct {
 	// ([script.sizeNext]).
 	size  int64
 	brief bool
-	// broke says the reply to [lostBrief] was broken off once, brokeBelow the one to
-	// [belowBrief], a sub-agent's, which the tool delegates names is called for.
-	broke, brokeBelow bool
-	delegates         string
+	// broke is each brief whose first reply was cut short ([script.cutShort]).
+	broke map[string]bool
+	// delegates is the tool a run's agent hands [belowBrief] to a sub-agent with.
+	delegates string
 }
 
 // mostTries is how often the model asks again for a call whose result never
@@ -134,12 +136,16 @@ func (s *script) reply(r wiretest.Request) wiretest.Reply {
 			return called(shell.Run("true"))
 		}
 	case r.Prompted(lostBrief):
-		reply := answered(firstAnswer)
-		reply.Broken, s.broke = !s.broke, true
+		reply := s.cutShort(r, lostBrief)
+		reply.Broken = reply.Text == halfAnswer
+		return reply
+	case r.Prompted(cutBrief):
+		reply := s.cutShort(r, cutBrief)
+		reply.Cut = reply.Text == halfAnswer
 		return reply
 	case r.Prompted(belowBrief):
-		reply := answered(secondAnswer)
-		reply.Broken, s.brokeBelow = !s.brokeBelow, true
+		reply := s.cutShort(r, belowBrief)
+		reply.Broken = reply.Text == halfAnswer
 		return reply
 	case r.Prompted(handBrief):
 		at := slices.IndexFunc(r.Tools, func(t wiretest.Tool) bool { return t.Name == s.delegates })
@@ -232,6 +238,26 @@ func called(call wiretest.Call) wiretest.Reply {
 }
 
 func answered(text string) wiretest.Reply { return wiretest.Reply{Text: text, In: 9000, Out: 90} }
+
+// cutShort is the answer to brief of a model whose first reply stops halfway: asked to go on
+// from what it said, it says the rest alone, and asked afresh, all of it. IT COUNTS WHAT
+// IT IS SENT, as a provider does: a harness's record tells the two apart by it.
+func (s *script) cutShort(r wiretest.Request, brief string) wiretest.Reply {
+	reply := answered(firstAnswer)
+	for _, said := range [][]string{{r.System}, r.Prompts, r.Answers, r.Results} {
+		reply.In += len(strings.Join(said, " "))
+	}
+	switch {
+	case !s.broke[brief]:
+		if s.broke == nil {
+			s.broke = map[string]bool{}
+		}
+		s.broke[brief], reply.Text = true, halfAnswer
+	case r.Answered(halfAnswer) || r.Prompted(halfAnswer):
+		reply.Text = strings.TrimPrefix(firstAnswer, halfAnswer)
+	}
+	return reply
+}
 
 // asks reports whether the model asks for the call whose result is word: one
 // the request offers, whose result it does not hold, not asked for too often.

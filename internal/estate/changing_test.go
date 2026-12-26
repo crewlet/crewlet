@@ -3,6 +3,7 @@ package estate
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"sync"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -19,7 +21,7 @@ import (
 type ranChange struct {
 	what   string
 	by     ChangeAuthor
-	change PeopleChange
+	change any
 }
 
 // changer is a data node that makes every change alike, recording each it ran.
@@ -29,7 +31,7 @@ type changer struct {
 	err error
 }
 
-func (c *changer) end(what string, by ChangeAuthor, in PeopleChange) (iamdomain.Ended, error) {
+func (c *changer) end(what string, by ChangeAuthor, in any) (iamdomain.Ended, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.ran = append(c.ran, ranChange{what, by, in})
@@ -75,6 +77,30 @@ func (c *changer) CancelInvitation(_ context.Context, by ChangeAuthor, in People
 	return c.end("cancel", by, in)
 }
 
+func (c *changer) Reactivate(_ context.Context, by ChangeAuthor, in PeopleChange) (iamdomain.Ended, error) {
+	return c.end("reactivate", by, in)
+}
+
+func (c *changer) SetGrants(_ context.Context, by ChangeAuthor, in GrantsChange) (iamdomain.Ended, error) {
+	return c.end("set grants", by, in)
+}
+
+func (c *changer) ResetSecondFactor(_ context.Context, by ChangeAuthor, in PeopleChange) (iamdomain.Ended, error) {
+	return c.end("reset factor", by, in)
+}
+
+func (c *changer) Invite(_ context.Context, by ChangeAuthor, in iamdomain.SealedInvitation) (
+	iamdomain.InvitedSealed, error) {
+	ended, err := c.end("invite", by, in)
+	return iamdomain.InvitedSealed{Result: ended.Result, ID: in.ID, ExpiresAt: in.ExpiresAt}, err
+}
+
+func (c *changer) CreatePerson(_ context.Context, by ChangeAuthor, in iamdomain.SealedCreation) (
+	iamdomain.CreatedSealed, error) {
+	ended, err := c.end("create", by, in)
+	return iamdomain.CreatedSealed{Result: ended.Result, LinkExpiresAt: in.Link.ExpiresAt, LinkClosed: true}, err
+}
+
 // anAdministrator is who asks in these cases, admitted on rows through 50.
 var anAdministrator = ChangeAuthor{Credential: iam.SessionName(sessionLineage),
 	AsOf:  iam.RowsAt{Position: uint64(peopleAt(50).At.Packed()), Log: peopleLog},
@@ -83,37 +109,66 @@ var anAdministrator = ChangeAuthor{Credential: iam.SessionName(sessionLineage),
 
 var aChange = PeopleChange{Target: "p-1", Owner: "p-2", Reason: "left the company", OpID: "op-1"}
 
+// asked is one change as the asking node makes it.
+type asked struct {
+	change any
+	ask    func(Changes, context.Context) (statelog.Result, error)
+}
+
+func ends(ask func(Changes, context.Context, PeopleChange) (iamdomain.Ended, error)) asked {
+	return asked{aChange, func(x Changes, ctx context.Context) (statelog.Result, error) {
+		r, err := ask(x, ctx, aChange)
+		return r.Result, err
+	}}
+}
+
+// linkUntil is when the links of these cases stop opening.
+var linkUntil = fleettime.StoredDeadline(time.Unix(9000, 0).UTC())
+
+var (
+	aGrantsChange = GrantsChange{Person: "p-1", Reason: "their new role", OpID: "op-1", Grants: iamdomain.GrantsEdit{
+		Set: &[]iam.Grant{}, Add: []iam.Grant{iam.GrantWorklet}, Remove: []iam.Grant{iam.GrantAdmin}}}
+	anInvitation = iamdomain.SealedInvitation{ID: "i-1", EmailBlind: "blind", EmailSealed: "sealed", Verifier: "check",
+		Seat: "jane", Grants: []iam.Grant{iam.GrantWorklet}, ExpiresAt: linkUntil, OpID: "op-1", Reason: "hired"}
+	aCreation = iamdomain.SealedCreation{PersonID: "p-9", Kind: iam.KindPerson, Stage: iam.StageActive,
+		NameSealed: "a name", EmailSealed: "an address", EmailBlind: "blind", Login: "jane.doe", Seat: "jane",
+		Grants: []iam.Grant{iam.GrantWorklet}, OpID: "op-1", Reason: "hired", Link: &iamdomain.Credential{
+			V: iamdomain.DocumentVersion, ID: "c-1", Method: iamdomain.MethodReset, Verifier: "check", ExpiresAt: linkUntil}}
+)
+
 // everyChange is each change as the asking node makes it, by the name [changer]
 // records it under.
-var everyChange = map[string]func(Changes, context.Context, PeopleChange) (statelog.Result, error){
-	"end sessions": func(x Changes, ctx context.Context, c PeopleChange) (statelog.Result, error) {
-		r, err := x.EndSessions(ctx, c)
+var everyChange = map[string]asked{
+	"end sessions": ends(Changes.EndSessions),
+	"end everyone": ends(Changes.EndEveryone),
+	"suspend":      ends(Changes.Suspend),
+	"remove":       ends(Changes.Remove),
+	"unlink":       ends(Changes.RemoveIssuerLink),
+	"cancel":       ends(Changes.CancelInvitation),
+	"reactivate":   ends(Changes.Reactivate),
+	"reset factor": ends(Changes.ResetSecondFactor),
+	"revoke": {aChange, func(x Changes, ctx context.Context) (statelog.Result, error) {
+		r, err := x.RevokeCredential(ctx, aChange)
 		return r.Result, err
-	},
-	"end everyone": func(x Changes, ctx context.Context, c PeopleChange) (statelog.Result, error) {
-		r, err := x.EndEveryone(ctx, c)
+	}},
+	"set grants": {aGrantsChange, func(x Changes, ctx context.Context) (statelog.Result, error) {
+		r, err := x.SetGrants(ctx, aGrantsChange)
 		return r.Result, err
-	},
-	"suspend": func(x Changes, ctx context.Context, c PeopleChange) (statelog.Result, error) {
-		r, err := x.Suspend(ctx, c)
+	}},
+	"invite": {anInvitation, func(x Changes, ctx context.Context) (statelog.Result, error) {
+		r, err := x.Invite(ctx, anInvitation)
+		if err == nil && (r.ID != anInvitation.ID || r.ExpiresAt != linkUntil) {
+			err = fmt.Errorf("answered as %+v", r)
+		}
 		return r.Result, err
-	},
-	"remove": func(x Changes, ctx context.Context, c PeopleChange) (statelog.Result, error) {
-		r, err := x.Remove(ctx, c)
+	}},
+	"create": {aCreation, func(x Changes, ctx context.Context) (statelog.Result, error) {
+		r, err := x.CreatePerson(ctx, aCreation)
+		if err == nil && (r.LinkExpiresAt != linkUntil || !r.LinkClosed) {
+			err = fmt.Errorf("answered as %+v", r)
+		}
 		return r.Result, err
-	},
-	"revoke": func(x Changes, ctx context.Context, c PeopleChange) (statelog.Result, error) {
-		r, err := x.RevokeCredential(ctx, c)
-		return r.Result, err
-	},
-	"unlink": func(x Changes, ctx context.Context, c PeopleChange) (statelog.Result, error) {
-		r, err := x.RemoveIssuerLink(ctx, c)
-		return r.Result, err
-	},
-	"cancel": func(x Changes, ctx context.Context, c PeopleChange) (statelog.Result, error) {
-		r, err := x.CancelInvitation(ctx, c)
-		return r.Result, err
-	},
+	}},
 }
 
 // EVERY CHANGE CROSSES WHOLE, AS ITSELF: who asks, under which settings, and what
@@ -125,7 +180,7 @@ var everyChange = map[string]func(Changes, context.Context, PeopleChange) (state
 // drop Observe from askChange; drop refusedBeforeAsking.
 func TestAChangeToPeopleCrossesWithWhoAsksForIt(t *testing.T) {
 	t.Parallel()
-	for name, ask := range everyChange {
+	for name, one := range everyChange {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			inBubble(t, func(t *testing.T) {
@@ -134,12 +189,12 @@ func TestAChangeToPeopleCrossesWithWhoAsksForIt(t *testing.T) {
 				f.nodes["data-a"].set(func(n *fakeNode) {
 					n.peopleChanges, n.people = run, &peopleRows{through: peopleAt(50)}
 				})
-				got, err := ask(f.client.Changes(anAdministrator, peopleAt(50)), t.Context(), aChange)
+				got, err := one.ask(f.client.Changes(anAdministrator, peopleAt(50)), t.Context())
 				if err != nil || got != endedAt.Result {
 					t.Fatalf("the change = %+v, %v, want %+v", got, err, endedAt.Result)
 				}
 				if ran := run.calls(); len(ran) != 1 ||
-					!reflect.DeepEqual(ran[0], ranChange{name, anAdministrator, aChange}) {
+					!reflect.DeepEqual(ran[0], ranChange{name, anAdministrator, one.change}) {
 					t.Errorf("the data node ran %+v, want %s once as asked", ran, name)
 				}
 				floors := f.client.floorsFor(opPeopleRemove.spec)
@@ -149,7 +204,7 @@ func TestAChangeToPeopleCrossesWithWhoAsksForIt(t *testing.T) {
 				nameless, unset := anAdministrator, anAdministrator
 				nameless.Credential, unset.Admin = "", ""
 				for what, by := range map[string]ChangeAuthor{"no credential": nameless, "no posture": unset} {
-					if _, err := ask(f.client.Changes(by, peopleAt(50)), t.Context(), aChange); err == nil ||
+					if _, err := one.ask(f.client.Changes(by, peopleAt(50)), t.Context()); err == nil ||
 						len(run.calls()) != 1 {
 						t.Errorf("a change naming %s = %v and ran %d times, want it refused here", what, err,
 							len(run.calls())-1)
@@ -242,4 +297,71 @@ func TestAChangeIsMadeOnRowsHoldingTheAskersOwn(t *testing.T) {
 			t.Errorf("a node behind the asker's rows made the change (%v, ran %d)", err, len(run.calls()))
 		}
 	})
+}
+
+// WHAT LANDED AND CAN'T BE READ BACK YET IS ASKED FOR AGAIN ON ROWS THAT HOLD IT:
+// the answer names the record's position, and the next ask is served from there.
+// Mutation: drop the NotReadBack arm of askChange.
+func TestALinkNotReadBackYetIsReadWhereItLanded(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		f := newFleet(t, "data-a")
+		f.nodes["data-a"].set(func(n *fakeNode) {
+			n.peopleChanges = &changer{err: &iamdomain.NotReadBack{Result: endedAt.Result}}
+			n.people = &peopleRows{through: peopleAt(50)}
+		})
+		_, err := f.client.Changes(anAdministrator, peopleAt(50)).CreatePerson(t.Context(), aCreation)
+		var unread *iamdomain.NotReadBack
+		if !errors.As(err, &unread) || unread.Result != endedAt.Result {
+			t.Fatalf("the create = %v, want it landed and not read back", err)
+		}
+		if floors := f.client.floorsFor(opPeopleCreate.spec); len(floors) != 1 || floors[0] != endedAt.Result.Position {
+			t.Errorf("the next ask is served at %v, want %v", floors, endedAt.Result.Position)
+		}
+	})
+}
+
+// A NODE OF AN OLDER BUILD, WHICH DOESN'T KNOW A CHANGE, IS PASSED OVER and never
+// read as a refusal of it; with no other the change is nobody's, and nothing was
+// made. Mutation: read an operation a node doesn't declare as its answer.
+func TestAnOlderNodeIsPassedOverForAChange(t *testing.T) {
+	t.Parallel()
+	for name, one := range everyChange {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				f := newFleet(t, "data-a", "data-b")
+				_, first := f.first(t, f.client)
+				older, newer := &changer{}, &changer{}
+				met := make(chan struct{}, 4)
+				serves := func(run *changer, before bool) func(*fakeNode) {
+					return func(n *fakeNode) {
+						n.peopleChanges, n.people = run, &peopleRows{through: peopleAt(50)}
+						if before {
+							n.olderBuild = func(r request) request {
+								r.Op += ".undeclared"
+								met <- struct{}{}
+								return r
+							}
+						}
+					}
+				}
+				first.set(serves(older, true))
+				f.other(first).set(serves(newer, false))
+				changes := f.client.Changes(anAdministrator, peopleAt(50))
+				if _, err := one.ask(changes, t.Context()); err != nil || len(newer.calls()) != 1 || len(met) != 1 {
+					t.Errorf("beside a node of the older build: %v, made %d times after it was asked %d times, want once each",
+						err, len(newer.calls()), len(met))
+				}
+				f.other(first).set(serves(older, true))
+				var unserved *ErrUnserved
+				if _, err := one.ask(changes, t.Context()); !errors.As(err, &unserved) || unserved.Silent() {
+					t.Errorf("with both of the older build: %v, want it unserved", err)
+				}
+				if made := len(older.calls()); made != 0 {
+					t.Errorf("a node of the older build made it %d times", made)
+				}
+			})
+		})
+	}
 }

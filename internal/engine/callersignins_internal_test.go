@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"sync"
 	"testing"
@@ -85,6 +86,229 @@ func TestACopyOutOfServiceLooksASignInUpThroughAPeer(t *testing.T) {
 	}
 }
 
+// knownToTheIssuer is a directory whose issuer's account "jane's" is person's, on rows
+// current through seq, and any other nobody's where the log ends there.
+func knownToTheIssuer(person string, seq uint64) tokenDirectory {
+	dir := rowsAt(seq, tokenDirectory{})
+	dir.byIssuer = func(_ context.Context, blind string, end uint64) (iamdomain.IssuerSignIn, error) {
+		found := iamdomain.IssuerSignIn{Through: dir.through}
+		switch {
+		case blind == "jane's":
+			found.Person.ID = person
+		case end > seq:
+			return iamdomain.IssuerSignIn{}, fmt.Errorf("%w: %w", statelog.ErrUnavailable, iamdomain.ErrNotCurrent)
+		}
+		return found, nil
+	}
+	return dir
+}
+
+// endsAt is an identity log whose last sequence is seq.
+func endsAt(seq uint64) func(context.Context) (uint64, error) {
+	return func(context.Context) (uint64, error) { return seq, nil }
+}
+
+// catchingUp is an own copy whose rows go from short to whole once applied is closed.
+type catchingUp struct {
+	ownRows
+	whole   tokenDirectory
+	applied <-chan struct{}
+}
+
+func (c *catchingUp) rows() tokenDirectory {
+	select {
+	case <-c.applied:
+		return c.whole
+	default:
+		return c.tokenDirectory
+	}
+}
+
+func (c *catchingUp) Through() iamdomain.Through { return c.rows().through }
+
+func (c *catchingUp) SignInByIssuer(ctx context.Context, blind string, end uint64) (iamdomain.IssuerSignIn, error) {
+	return c.rows().SignInByIssuer(ctx, blind, end)
+}
+
+func (c *catchingUp) AwaitApplied(ctx context.Context, position uint64) error {
+	c.awaited = append(c.awaited, position)
+	select {
+	case <-c.applied:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// NOBODY IS SAID ONCE THIS NODE'S ROWS HOLD THE LOG'S END, which a node in service
+// is a few records short of as a matter of course: whoever comes back from the
+// issuer in that moment is nobody's then, to a sign-in, to an invitation (which asks
+// the same) and to a second half begun on earlier rows. A node that needs longer
+// than a request waits says it can't tell, and somebody its rows hold is found at
+// once, however far behind they are, but in a second half begun on later rows, which
+// is answered on none that don't hold those.
+//
+// Mutations: say what the first look found; wait before it; go on once the wait for
+// the first half's rows has failed.
+func TestAnAccountIsNobodysOnceTheRowsHoldTheLogsEnd(t *testing.T) {
+	t.Parallel()
+	const short = 250 * time.Millisecond
+	for name, tc := range map[string]struct {
+		blind   string
+		from    iamdomain.Through
+		catches time.Duration
+		person  string
+		took    time.Duration
+		fails   bool
+	}{
+		"nobody's": {blind: "nobody's", catches: short, took: short},
+		"nobody's, in a second half": {blind: "nobody's", from: rowsAt(41, tokenDirectory{}).through,
+			catches: short, took: short},
+		"nobody's, longer than a request waits": {blind: "nobody's", catches: requestReadBudget + short,
+			took: requestReadBudget, fails: true},
+		"somebody's, in a second half the rows never reach": {blind: "jane's", from: rowsAt(45, tokenDirectory{}).through,
+			catches: requestReadBudget + short, took: requestReadBudget, fails: true},
+		"somebody's":             {blind: "jane's", catches: short, person: "here"},
+		"somebody's, far behind": {blind: "jane's", catches: time.Hour, person: "here"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				applying, stop := context.WithTimeout(t.Context(), tc.catches)
+				defer stop()
+				own := &catchingUp{ownRows: ownRows{tokenDirectory: knownToTheIssuer("here", 41)},
+					whole: knownToTheIssuer("here", 45), applied: applying.Done()}
+				begun := time.Now()
+				got, err := (&Engine{}).issuerSignInThrough(t.Context(), callerRows{own: own}, tc.blind, endsAt(45), tc.from)
+				if errors.Is(err, ErrNoSignInRows) != tc.fails || !tc.fails && err != nil {
+					t.Fatalf("the look-up failed with %v, want this server's own refusal = %v", err, tc.fails)
+				}
+				if took := time.Since(begun); got.Person.ID != tc.person || took != tc.took {
+					t.Errorf("found %q after %s, want %q after %s", got.Person.ID, took, tc.person, tc.took)
+				}
+			})
+		})
+	}
+}
+
+// A LOG WHOSE END CAN'T BE READ PROVES NOBODY, on this node's rows or a data node's:
+// nobody is looked up, and the refusal is about this server. Mutation: go on with
+// an end of 0, which any rows hold.
+func TestNobodyIsProvedWithoutTheLogsEnd(t *testing.T) {
+	t.Parallel()
+	unread := func(context.Context) (uint64, error) { return 0, errors.New("the log doesn't answer") }
+	for name, out := range map[string]bool{"in service": false, "out of service": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				served := &directoryCopy{}
+				served.set(knownToTheIssuer("there", 50))
+				e := statelessWithDirectory(t, served)
+				rows := callerRows{own: &ownRows{tokenDirectory: knownToTheIssuer("here", 40)}, over: &e.endedThrough}
+				if out {
+					rows.peers = e.router
+				}
+				got, err := e.issuerSignInThrough(t.Context(), rows, "nobody's", unread, iamdomain.Through{})
+				if !errors.Is(err, ErrNoSignInRows) || got.Person.ID != "" {
+					t.Errorf("the look-up = %+v, %v; want %v", got, err, ErrNoSignInRows)
+				}
+			})
+		})
+	}
+}
+
+// AN ISSUER'S ACCOUNT IS LOOKED UP WHERE A LOGIN IS: on this node's own rows while its
+// copy is in service, on a data node's while it is out, NEVER ON ITS OWN WHILE IT IS
+// OUT, and on none at all where neither is good enough, which says nothing about whose
+// account it is. A SECOND HALF IS HELD TO THE ROWS THE FIRST WAS ANSWERED ON, on
+// either: rows behind them are waited for here and passed over there, and those of
+// another history of the log answer nothing.
+//
+// Mutations: fall back to the own rows; drop from on the way to either; answer from
+// rows however far behind; answer nobody without the log's end; wait for a sequence
+// without its generation.
+func TestACopyOutOfServiceLooksAnIssuersAccountUpThroughAPeer(t *testing.T) {
+	t.Parallel()
+	at := func(seq uint64) iamdomain.Through { return rowsAt(seq, tokenDirectory{}).through }
+	recreated, reanchored := at(45), at(3)
+	recreated.KeyedTo = identityLogMade.Add(time.Hour)
+	reanchored.At.Generation = 1
+	second, later := knownToTheIssuer("here", 40), at(45)
+	second.through.At.Generation, later.At.Generation = 1, 1
+	late := knownToTheIssuer("there", 50)
+	answer := late.byIssuer
+	late.byIssuer = func(ctx context.Context, blind string, end uint64) (iamdomain.IssuerSignIn, error) {
+		found, err := answer(ctx, blind, end)
+		found.Vouch.Lag = statelog.StallGrace + time.Second
+		return found, err
+	}
+	unplaced := knownToTheIssuer("here", 40)
+	unplaced.through = iamdomain.Through{}
+	for name, tc := range map[string]struct {
+		in      bool
+		own     tokenDirectory
+		peer    estate.IdentityReader
+		blind   string
+		from    iamdomain.Through
+		want    string
+		fails   bool
+		awaited []uint64
+	}{
+		"in service":     {in: true, own: knownToTheIssuer("here", 40), peer: knownToTheIssuer("there", 50), want: "here"},
+		"out of service": {own: knownToTheIssuer("here", 40), peer: knownToTheIssuer("there", 50), want: "there"},
+		"nobody's, on a peer that holds the log": {own: knownToTheIssuer("here", 40),
+			peer: knownToTheIssuer("there", 50), blind: "nobody's"},
+		"nobody's, on a peer short of the log": {own: knownToTheIssuer("here", 40),
+			peer: knownToTheIssuer("there", 44), blind: "nobody's", fails: true},
+		"no node answers":           {own: knownToTheIssuer("here", 40), fails: true},
+		"a node behind this one":    {own: knownToTheIssuer("here", 40), peer: knownToTheIssuer("there", 39), fails: true},
+		"a node behind the log":     {own: knownToTheIssuer("here", 40), peer: late, fails: true},
+		"this copy's place unknown": {own: unplaced, peer: knownToTheIssuer("there", 50), fails: true},
+
+		"a second half, a peer that holds the first's": {own: knownToTheIssuer("here", 40),
+			peer: knownToTheIssuer("there", 45), from: at(45), want: "there"},
+		"a second half, a peer behind the first's": {own: knownToTheIssuer("here", 40),
+			peer: knownToTheIssuer("there", 44), from: at(45), fails: true},
+		"a second half begun on a later generation": {own: knownToTheIssuer("here", 40),
+			peer: knownToTheIssuer("there", 50), from: reanchored, fails: true},
+		"a second half begun on another log": {own: knownToTheIssuer("here", 40),
+			peer: knownToTheIssuer("there", 50), from: recreated, fails: true},
+		"a second half here, past the first's": {in: true, own: knownToTheIssuer("here", 45), from: at(45), want: "here"},
+		"a second half here, behind it": {in: true, own: knownToTheIssuer("here", 40), from: at(45), want: "here",
+			awaited: []uint64{45}},
+		"a second half here, behind it, the log's second generation": {in: true, own: second, from: later, want: "here",
+			awaited: []uint64{uint64(later.At.Packed())}},
+		"a second half here, begun on another log": {in: true, own: knownToTheIssuer("here", 40), from: recreated, fails: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				served := &directoryCopy{}
+				served.set(tc.peer)
+				e := statelessWithDirectory(t, served)
+				own := &ownRows{tokenDirectory: tc.own}
+				rows := callerRows{own: own, over: &e.endedThrough}
+				if !tc.in {
+					rows.peers = e.router
+				}
+				if tc.blind == "" {
+					tc.blind = "jane's"
+				}
+				got, err := e.issuerSignInThrough(t.Context(), rows, tc.blind, endsAt(45), tc.from)
+				if errors.Is(err, ErrNoSignInRows) != tc.fails || !tc.fails && err != nil {
+					t.Fatalf("the look-up failed with %v, want this server's own refusal = %v", err, tc.fails)
+				}
+				if got.Person.ID != tc.want || got.Elsewhere != (!tc.in && !tc.fails) {
+					t.Errorf("found %q, elsewhere = %v, want %q", got.Person.ID, got.Elsewhere, tc.want)
+				}
+				if !reflect.DeepEqual(own.awaited, tc.awaited) {
+					t.Errorf("waited here for %v, want %v", own.awaited, tc.awaited)
+				}
+			})
+		})
+	}
+}
+
 // asksTapped is a queue keeping the bytes of every request asked over it.
 type asksTapped struct {
 	estate.Asker
@@ -159,6 +383,9 @@ func TestAnEngineWithNoDirectorySignsNobodyIn(t *testing.T) {
 	t.Parallel()
 	if _, err := (&Engine{}).SignIn(t.Context(), "jane.doe", ""); !errors.Is(err, ErrNoSignInRows) {
 		t.Errorf("the look-up = %v, want %v", err, ErrNoSignInRows)
+	}
+	if _, err := (&Engine{}).SignInByIssuer(t.Context(), "blind", iamdomain.Through{}); !errors.Is(err, ErrNoSignInRows) {
+		t.Errorf("the look-up by the issuer's account = %v, want %v", err, ErrNoSignInRows)
 	}
 }
 
@@ -330,6 +557,9 @@ func TestLookUpsForSignInsLeaveRoomForCallers(t *testing.T) {
 		}
 		if waited := time.Since(begun); waited != 0 {
 			t.Errorf("one try past the bound waited %s, want none", waited)
+		}
+		if _, err := e.issuerSignInThrough(t.Context(), rows, "jane's", endsAt(40), iamdomain.Through{}); !errors.Is(err, ErrNoSignInRows) {
+			t.Errorf("a try through the issuer past the bound = %v, want it refused too", err)
 		}
 		if row := callerRowOf(t, rows); row != "valid" {
 			t.Errorf("a caller signed in is on row %q while the tries hang", row)
