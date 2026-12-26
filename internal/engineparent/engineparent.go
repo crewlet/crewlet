@@ -78,7 +78,8 @@
 // wrong and when the engine is started again. It is another process, so that the parent
 // goes on needing nothing and holding little, and it holds nothing the engine or a command
 // that works offline would have to wait for. IT IS THE PARENT'S OWN PROGRAM, not the one
-// installed now, which may be the very one that doesn't start. It hears on its standard input
+// installed now, which may be the very one that doesn't start: that one it only asks whether it
+// would, by the path it is given for a name ([NextProgram]). It hears on its standard input
 // what it stands in for and, as it is let go, whether the engine is started now or the node is
 // stopped ([Told]): the lifeline closes for either.
 //
