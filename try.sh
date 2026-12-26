@@ -42,6 +42,13 @@ cases)
 	awk '{a[NR]=$0} END{for(i=1;i<=NR;i++){k=1;for(j=1;j<=NR;j++)if(index(a[j],a[i]"/")==1)k=0;if(k)print a[i]}}' /tmp/fails | head -20 | while read -r t; do
 		CREWLET_FLEET_SEEDS=0-1 run "^$(echo "$t" | sed 's#/#$/^#g')\$" 1m; echo "=== $t"; clean | tail -n 11; done
 	test ! -s /tmp/fails ;;
+reach)
+	model
+	for s in "$@"; do
+		if [ "$s" = cases ]; then CREWLET_FLEET_SEEDS=0-1 run '^Test' 15m; else CREWLET_FLEET_SEEDS=$s run '^TestAFleetAgreesWhoIsEvicted$' 40m; fi
+		echo "== REACH $s fails $(grep -c '^ *--- FAIL' /tmp/m.log)"
+		grep -o 'ZZHIT.*' /tmp/m.log | awk '$3=="WORLD"{w[$2]=$4; next} {t=$3; for(i=4;i<=NF;i++) t=t" "$i; k=t"|"w[$2]; if(!(k in s)){s[k]=1; n[t]++; if(n[t]<=14) l[t]=l[t]" "w[$2]}} END{for(t in n) print "HIT", t, n[t], l[t]}' | sed 's/TestAFleetAgreesWhoIsEvicted.//g'
+	done ;;
 hist)
 	model
 	for s in "$@"; do CREWLET_FLEET_SEEDS=$s-$((s + 1)) run '^TestAFleetAgreesWhoIsEvicted$' 5m; echo "== HIST $s"; clean | awk '/!!|##/ || !/^[0-9]+$|READS level|heartbeat stays|broker did not answer/' | sed -E 's/ rows evict / ev /g; s/ up map.*//' | awk '{k=$0} /^log /{if(k==p)next; p=k} {print}' | awk '{a[NR]=$0} END{for(i=1;i<=NR;i++) print substr(a[i],1,i>NR-6?1100:200)}' | tail -n 60; done ;;
