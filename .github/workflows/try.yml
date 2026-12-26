@@ -14,8 +14,8 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'suite -run TheGenerationAPeerOpened ./internal/engine'
-          - 'brkset r-engine-row-whoever-opened r-engine-floor-whoever-opened'
+          - 'histp 9000438 9000411 9000246 9000090 9000033 9000047 9000024 9000007 9000620'
+          - 'histp 9000693 9000658 9001226 9001222 9001181 9001215 9001168 9001101'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -24,7 +24,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: fe0b6ed61312774a32798069d76778472ececfab
+          ref: e5362990516170b09c2093c54cca1e7ae1657efd
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
