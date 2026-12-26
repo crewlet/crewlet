@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/raftpeer"
+	"github.com/crewlet/crewlet/internal/shortcopy"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -434,54 +435,70 @@ type awayHolds func(n coord.NodeAway, now fleettime.Clock) bool
 func standsAway(n coord.NodeAway, now fleettime.Clock) bool { return n.Underway(now) }
 
 // holdsGoing is who keeps this node from what it is told to do, for reason. ONE THAT ONLY WAITS RUNS
-// STILL, and may be waiting for just this node: where this one no longer writes a copy, only its
+// STILL, and may be waiting for just this node: where this one no longer writes a copy, or another's
+// stopped list leaves a short one to its own start alone ([shortcopy.Others.Fuller]), only its
 // restart ends that, and each would wait for the other for ever. Not the other way round, which
 // would leave a stream one written copy. That one goes on waiting while this node is away
 // ([Engine.AwaitSpared]), so still one goes at a time. A stop ends nothing, and goes past nobody.
 //
-// A NODE WHOSE LIST OF STREAMS STOPPED WAITS ONLY FOR WHAT CAN FINISH WITHOUT ITS RESTART: its broker
-// refuses what a start asks for and what a presence is claimed by, whoever asks, so no other node
-// gets up before it has restarted. It waits for one that goes on running, and for the broker of
-// one that went and comes back ([brokerBack]), so that never both are down. One that was told to
-// stay down is waited for until it is.
+// WHAT IS HELD UP BY THIS NODE DOESN'T HOLD IT. No engine starts while a list of streams is stopped:
+// that broker refuses what a start asks for and what a presence is claimed by, whoever asks. So a node
+// with a stopped list waits for one that goes on running, and for the broker of one that went and comes
+// back ([brokerBack]), so that never both are down. One whose short copy waits for its own start goes
+// past one that doesn't get up, once that one's broker does ([brokerUp]).
 func (e *Engine) holdsGoing(ctx context.Context, reason coord.AwayReason) awayHolds {
-	own := e.unwritten()
-	if reason != coord.AwayRestart || !own.any() {
+	if reason != coord.AwayRestart {
 		return standsAway
 	}
-	var heard map[string]string
-	if b, ok := e.backends.Queue.(copyComparer); ok && own.metadata {
-		// WHO COULDN'T BE ASKED ISN'T HEARD, and holds. Why it couldn't is said where the copies are compared.
-		if others, err := b.OthersLack(ctx); err == nil {
-			heard = others.Heard
+	own := e.unwritten()
+	// ASKED ONLY WHERE SOMEBODY IS AWAY. Who couldn't be asked isn't heard, and holds. Why it couldn't is
+	// said where the copies are compared.
+	copies := sync.OnceValue(func() shortcopy.Others {
+		if b, ok := e.backends.Queue.(copyComparer); ok {
+			if others, err := b.OthersLack(ctx); err == nil {
+				return others
+			}
 		}
-	}
+		return shortcopy.Others{}
+	})
+	broker := func(n coord.NodeAway) string { return copies().Heard[raftpeer.IDOf(n.Node)] }
+	short := func() bool { return len(copies().Fuller) > 0 }
 	return func(n coord.NodeAway, now fleettime.Clock) bool {
-		broker, waits := heard[raftpeer.IDOf(n.Node)], n.State == coord.AwayWaiting
+		waits := n.State == coord.AwayWaiting
 		switch {
-		case !own.metadata:
-			return n.Underway(now) && !waits
-		case n.Reason == coord.AwayRestart && n.State != coord.AwayFailed:
-			return !brokerBack(n, broker, now)
+		case own.metadata && n.Reason == coord.AwayRestart && n.State != coord.AwayFailed:
+			return !brokerBack(n, broker(n), now)
+		case !n.Underway(now):
+			return false
+		case own.metadata && waits:
+			return broker(n) == ""
+		case own.metadata:
+			return n.Runs() && n.State != coord.AwayJoining
 		case waits:
-			return n.Underway(now) && broker == ""
+			return !own.any() && !short()
 		}
-		return n.Underway(now) && n.Runs() && n.State != coord.AwayJoining
+		return !short() || !brokerUp(n, broker(n))
 	}
 }
 
+// brokerUp is whether process, which n's broker names, is the one that n comes back as: its broker
+// is up, and its engine may not be yet.
+func brokerUp(n coord.NodeAway, process string) bool {
+	// One that is up, or only waits, is to be heard itself. Of one that goes, only the next is.
+	itself := slices.Contains([]coord.AwayState{coord.AwayStarting, coord.AwayJoining, coord.AwayWaiting}, n.State)
+	return process != "" && (itself || process != n.Boot)
+}
+
 // brokerBack is whether a node with a stopped list waits no longer for n, which goes and comes back:
-// process, the one that n's broker names, is there again, or n's time for that is over. That is
-// the ten minutes its last word gives it, or as long from when its entry lapsed: what writes that
-// word may be refused, and a process that crashed wrote none.
+// its broker is up again, which process says, or n's time for that is over. That is the ten minutes
+// its last word gives it, or as long from when its entry lapsed: what writes that word may be
+// refused, and a process that crashed wrote none.
 func brokerBack(n coord.NodeAway, process string, now fleettime.Clock) bool {
 	until := n.Until
 	if n.State != coord.AwayGone {
 		until = until.Plus(returnWithin)
 	}
-	// One that is up, or only waits, is to be heard itself. Of one that goes, only the next is.
-	itself := slices.Contains([]coord.AwayState{coord.AwayStarting, coord.AwayJoining, coord.AwayWaiting}, n.State)
-	return process != "" && (itself || process != n.Boot) || until.Passed(now) || n.Trying >= returnWithin
+	return brokerUp(n, process) || until.Passed(now) || n.Trying >= returnWithin
 }
 
 // spared is nil where the rest of the fleet goes on without this node, which goes for reason:

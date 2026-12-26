@@ -614,7 +614,7 @@ func TestOfTwoNodesWithACopyThatStandsStillOneGoes(t *testing.T) {
 			e := f.started(t, node, &fakeMember{group: group})
 			e.backends.Queue = &comparedQueue{EventQueue: e.backends.Queue, readings: [][]shortcopy.Stream{streams}, still: map[string][]string{still[other]: {other}},
 				heard: heardFrom(group), stopped: []stoppedwrites.Stop{{Scope: stoppedwrites.Stream, Stream: still[node]}},
-				during: func() { both.Done(); both.Wait() }}
+				during: sync.OnceFunc(func() { both.Done(); both.Wait() })}
 		}
 		for node := range still {
 			go func() {
@@ -686,6 +686,7 @@ func TestANodeWhoseCopyStoppedGoesPastOneThatWaitsForIt(t *testing.T) {
 				}
 				var wait, back atomic.Bool
 				wait.Store(true)
+				goesPast := sync.OnceFunc(func() { mustTake(t, stopped, restart) })
 				asks.during = func() {
 					if back.Load() {
 						asks.heard[raftpeer.IDOf("node-b")] = "node-b:2"
@@ -693,8 +694,8 @@ func TestANodeWhoseCopyStoppedGoesPastOneThatWaitsForIt(t *testing.T) {
 					asks.still = nil
 					if wait.Load() {
 						asks.still = map[string][]string{"S": {"node-b"}}
-					} else if _, away := f.says(t, "node-b"); meanwhile && !away {
-						mustTake(t, stopped, restart)
+					} else if meanwhile {
+						goesPast()
 					}
 				}
 				waits.Drain(t.Context())
@@ -732,7 +733,6 @@ func TestANodeWhoseCopyStoppedGoesPastOneThatWaitsForIt(t *testing.T) {
 				}
 				stopped.leaveAway(t.Context())
 				stopped.node.Stop(t.Context())
-				meanwhile = false
 				f.node(t, "node-b", "2", nil).takeOrders(t.Context())
 				back.Store(true)
 				time.Sleep(time.Minute)
@@ -837,12 +837,13 @@ func TestANodeWhoseListStoppedGoesAndComesBackAlone(t *testing.T) {
 // never both are down, and no longer: that node can't get up before. It waits ten minutes at most,
 // also where the record has only what that node said before it went. For one that went for good, or
 // is only being added, it doesn't wait, and for one that goes on running it does. Whose list
-// goes on waits for whoever stands on the record.
+// goes on waits for whoever stands on the record, unless its short copy waits for its own start.
 //
 // Mutation: go once the entry says it is gone, or has lapsed; take the process that goes for the next
 // one, or who couldn't be asked for heard; wait on once its broker is back, or its time is over; go by
 // the brokers with a list that goes on; take one that is stopped for one that comes back, or for one that
-// runs; or let one that is to stay down past whom a restart goes past.
+// runs; let one that is to stay down past whom a restart goes past; or hold one whose copy only its own
+// start fills for one that can't get up, or let it past before that one's broker is there.
 func TestANodeWithAStoppedListWaitsForABrokerToComeBack(t *testing.T) {
 	t.Parallel()
 	const lapsed, over = -time.Second, -returnWithin - time.Second
@@ -855,6 +856,7 @@ func TestANodeWithAStoppedListWaitsForABrokerToComeBack(t *testing.T) {
 		unread bool   // nobody could be asked
 		listed bool   // this node's own list goes on
 		stays  bool   // this node is told to stop, and not to restart
+		short  bool   // only this node's own start fills its copy, and its own list goes on
 		holds  bool
 	}{
 		"it drains":                                                  {state: coord.AwayDraining, hears: "node-b:1", holds: true},
@@ -894,6 +896,21 @@ func TestANodeWithAStoppedListWaitsForABrokerToComeBack(t *testing.T) {
 		"it only waits for one that is to stay down":  {state: coord.AwayWaiting, hears: "node-b:1", stays: true, holds: true},
 		"it starts, for one that is to stay down":     {state: coord.AwayStarting, hears: "node-b:1", stays: true, holds: true},
 		"it is stopped, for one that is to stay down": {reason: coord.AwayStop, state: coord.AwayStopped, stays: true},
+		// One whose copy only its own start fills, with another's list stopped, goes past whoever doesn't get
+		// up before that one restarts, once its broker is there to be of the majority.
+		"beside a short copy, it starts":                      {state: coord.AwayStarting, hears: "node-b:1", short: true},
+		"beside a short copy, it starts and isn't heard":      {state: coord.AwayStarting, short: true, holds: true},
+		"beside a short copy, it has been starting for hours": {state: coord.AwayStarting, trying: 5 * time.Hour, short: true, holds: true},
+		"beside a short copy, it is being added":              {reason: coord.AwayStart, state: coord.AwayStarting, hears: "node-b:1", short: true},
+		"beside a short copy, it is about to take work":       {state: coord.AwayJoining, hears: "node-b:1", short: true},
+		"beside a short copy, it can't run its engine":        {state: coord.AwayFailed, short: true, holds: true},
+		"beside a short copy, its failed engine still ends":   {state: coord.AwayFailed, hears: "node-b:1", short: true, holds: true},
+		"beside a short copy, its engine is tried again":      {state: coord.AwayFailed, hears: "node-b:2", short: true},
+		"beside a short copy, it went":                        {state: coord.AwayGone, short: true, holds: true},
+		"beside a short copy, it is back":                     {state: coord.AwayGone, hears: "node-b:2", short: true},
+		"beside a short copy, it goes down still":             {state: coord.AwayDrained, hears: "node-b:1", short: true, holds: true},
+		"beside a short copy, it only waits":                  {state: coord.AwayWaiting, hears: "node-b:1", short: true},
+		"beside a short copy, for one that is to stay down":   {state: coord.AwayStarting, hears: "node-b:1", short: true, stays: true, holds: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -904,7 +921,10 @@ func TestANodeWithAStoppedListWaitsForABrokerToComeBack(t *testing.T) {
 			if tc.unread {
 				q.fail = errStoreDown
 			}
-			if !tc.listed {
+			if tc.short {
+				q.unlisted, q.fuller = []string{"node-c"}, []string{"node-c"}
+			}
+			if !tc.listed && !tc.short {
 				q.stopped = []stoppedwrites.Stop{{Scope: stoppedwrites.Metadata}}
 			}
 			e := &Engine{id: "node-a", backends: &Backends{Queue: q}}

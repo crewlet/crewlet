@@ -23,7 +23,7 @@ import (
 //
 // A MEMBER COUNTS ONLY WHERE THE PROCESS THAT RUNS IT RUNS ITS NODE'S ENGINE ([Engine.whereAll], and
 // while a list of streams is stopped [Engine.whereHeard]): a node's broker answers well before its
-// start is over, and goes where that fails.
+// start is over, and goes where that fails. Where none ends before this node's, its broker counts.
 //
 // A MAJORITY IS WAITED FOR ONLY WHERE WAITING HELPS. A copy that this node no longer writes
 // ([Engine.unwritten]) is mended by its next start alone. What is kept in one copy or two stops
@@ -390,15 +390,22 @@ func (e *Engine) brokerNeeds(ctx context.Context, stays bool, level map[[2]strin
 	if err != nil {
 		return nil, nil, err
 	}
-	by := told{Others: copies, engines: map[string]string{}}
-	for node, at := range all.nodes {
-		if process, runs := at.engine(); runs {
-			by.engines[raftpeer.IDOf(node)] = process
-		}
-	}
 	mends, fuller := idle, copies.Fuller
 	if stays {
 		mends, fuller = unwritten{}, nil // Its next start would, and may be weeks away.
+	}
+	by := told{Others: copies, engines: map[string]string{}}
+	for node, at := range all.nodes {
+		peer := raftpeer.IDOf(node)
+		process, runs := at.engine()
+		// ITS BROKER ALONE IS COUNTED ON where no engine starts before this node did ([Engine.holdsGoing]):
+		// it is up for the seconds in which this one goes, or this one waits.
+		if n, heard := at.entry(), copies.Heard[peer]; len(fuller) > 0 && n != nil && brokerUp(*n, heard) {
+			process, runs = heard, true
+		}
+		if runs {
+			by.engines[peer] = process
+		}
 	}
 	needs := &BrokerNeedsNode{Node: e.id}
 	down, behind, still, silent := map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]bool{}

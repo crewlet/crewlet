@@ -12,6 +12,7 @@
   - `internal/coord.TestOnlyANodeThatStandsAwayHoldsTheOthers`
   - `internal/engine.TestANodeStaysWhileAnothersCopyLacksMessages`
   - `internal/engine.TestANodeWhoseCopyStoppedGoesPastOneThatWaitsForIt`
+  - `internal/engine.TestNoTwoNodesWaitForEachOtherForGood`
   - `internal/shortcopy.TestWhatTheOthersLackIsFoundAtOnce`
   - `internal/engineparent.TestAProgramSaysWhetherItWouldStart`
   - `cmd/crewlet.TestACheckRefusesWhatTheStartWould`
@@ -76,7 +77,10 @@ The cluster's list of streams counts as a stream does. A node whose broker no lo
 writes it still writes its streams' copies, and may hold the only whole one of some.
 So it is judged like any other. But no copy can be refilled meanwhile, except by its
 own node's start. So a node whose copy lacks messages waits for none that holds them,
-whatever that one no longer writes, since that one waits for it.
+whatever that one no longer writes, since that one waits for it. Nor does it wait for a
+node that starts, or whose engine failed, once that node's broker is up: that engine can't
+run before the list is written again, which waits for just this node. The broker is
+counted for its copies instead, so the majority stays the bound.
 
 Until that broker restarts, no node that starts gets up, since it is refused what a
 start asks for. So the node with the stopped list waits only for what can finish

@@ -732,7 +732,8 @@ With three members the others wait for one that
 [no longer writes it](deployment.md#a-stream-that-is-no-longer-written), and with
 five they needn't. Until that one restarts no short copy is refilled, except by its
 own node's start. So a node whose copy lacks messages waits for no node that holds
-them: those wait for just its start.
+them: those wait for just its start. Nor does it wait for another node's engine to be up,
+which can't be before that, but only for that node's broker, whose copies count from then on.
 
 **A node that wouldn't start again doesn't go down either.** The program installed on
 its machine by now, a new release's where you have just put one there, first [checks
