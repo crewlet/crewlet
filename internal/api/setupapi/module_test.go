@@ -109,6 +109,75 @@ func TestAModuleIsConnectedWithNothingAnswered(t *testing.T) {
 	}
 }
 
+// A SECOND ACCOUNT AT AN APP IS SET UP UNDER A NAME OF ITS OWN: its form, its test
+// and its save name the module, and what the first connection holds stays as it
+// was.
+func TestAModuleIsConnectedASecondTime(t *testing.T) {
+	t.Parallel()
+	vendor := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `{"team": {"name": "Acme EU"}}`)
+	}))
+	defer vendor.Close()
+	s := installed(t, `"integrations": {"desk": {"settings": {"url": "https://desk.example.com"}}},`)
+
+	before := s.state(t, "desk_eu?module=desk")
+	of, _ := before["module"].(map[string]any)
+	said, _ := json.Marshal(before["requirements"])
+	if before["key"] != "desk_eu" || before["configured"] != false || of["name"] != "desk" ||
+		!strings.Contains(string(said), `"integrations.desk_eu.settings.key"`) || strings.Contains(string(said), "desk.example.com") {
+		t.Errorf("before it is made it is configured=%v of %v, and asks\n%s", before["configured"], of, said)
+	}
+
+	res := s.do(t, http.MethodPost, "/setup/integrations/desk_eu/verify?module=desk",
+		`{"field": "key", "value": "sk-eu", "values": {"url": "`+vendor.URL+`"}}`, nil)
+	if body := decode(t, res); res.Code != http.StatusOK || body["outcome"] != string(setup.VerifyWorks) {
+		t.Errorf("its test answered %d: %s", res.Code, res.Body)
+	}
+
+	res = s.do(t, http.MethodPost, "/setup/integrations/desk_eu/inputs?module=desk",
+		`{"values": {"connection.module": "desk", "url": "https://eu.example.com", "key": "sk-eu"}}`, nil)
+	if res.Code != http.StatusCreated {
+		t.Fatalf("its save answered %d: %s", res.Code, res.Body)
+	}
+	for name, want := range map[string]string{
+		"desk":    `{"settings":{"url":"https://desk.example.com"}}`,
+		"desk_eu": `{"module":"desk","settings":{"key":"${MODULE_DESK_EU__KEY}","url":"https://eu.example.com"}}`,
+	} {
+		if held, _ := json.Marshal(s.block(t, name)); string(held) != want {
+			t.Errorf("the document holds for %s\n%s\nwant\n%s", name, held, want)
+		}
+	}
+	if got, _ := s.vault.get("MODULE_DESK_EU__KEY"); got != "sk-eu" {
+		t.Errorf("its key is sealed as %q", got)
+	}
+	if after := s.state(t, "desk_eu"); after["configured"] != true {
+		t.Errorf("once connected it is configured=%v", after["configured"])
+	}
+}
+
+// A NAME NO CONNECTION CAN HAVE IS REFUSED BEFORE ITS FORM IS SHOWN, at the place
+// the document would hold it, and by every route that takes one.
+func TestASecondConnectionsNameIsJudgedFirst(t *testing.T) {
+	t.Parallel()
+	s := installed(t, `"integrations": {"desk": {}},`)
+	for name, says := range map[string]string{
+		"desk": "taken already", "slack": "taken already", "desk-eu": "small letters",
+	} {
+		for _, res := range []*httptest.ResponseRecorder{
+			s.do(t, http.MethodGet, "/setup/integrations/"+name+"?module=desk", "", nil),
+			s.do(t, http.MethodPost, "/setup/integrations/"+name+"/verify?module=desk", `{"field": "key", "value": "k"}`, nil),
+			s.do(t, http.MethodPost, "/setup/integrations/"+name+"/settings?module=desk", `{"values": {"country": "de"}}`, nil),
+			s.do(t, http.MethodPost, "/setup/integrations/"+name+"/inputs?module=desk", `{"values": {"connection.module": "desk"}}`, nil),
+		} {
+			problems, _ := decode(t, res)["problems"].([]any)
+			if res.Code != http.StatusBadRequest || len(problems) != 1 ||
+				problems[0].(map[string]any)["path"] != "integrations."+name || !strings.Contains(res.Body.String(), says) {
+				t.Errorf("%s answered %d: %s", name, res.Code, res.Body)
+			}
+		}
+	}
+}
+
 // A WRONG ANSWER IS REFUSED AT ITS FIELD, in the module's words, and neither
 // the document nor the secret store has any of it.
 func TestAWrongAnswerToAModuleIsRefusedAtItsField(t *testing.T) {
@@ -179,7 +248,7 @@ func TestAModuleThisNodeHasNotReadIsTriedAgain(t *testing.T) {
 	other := strings.ReplaceAll(moduletest.Digest, "1", "2")
 	s.seedDocument(t, strings.Replace(companyDoc, `"name": "Acme",`, `"name": "Acme",
 	"modules": {"unread": {"source": "ghcr.io/acme/unread", "version": "1.0.0", "digest": "`+other+`"}},`, 1))
-	for _, path := range []string{"", "/requirements/key/check"} {
+	for _, path := range []string{"", "/requirements/key/check", "_eu?module=unread"} {
 		res := s.do(t, http.MethodGet, "/setup/integrations/unread"+path, "", nil)
 		if res.Code != http.StatusServiceUnavailable || res.Header().Get("Retry-After") == "" {
 			t.Errorf("GET unread%s = %d (Retry-After %q): %s", path, res.Code, res.Header().Get("Retry-After"), res.Body)
