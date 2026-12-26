@@ -287,36 +287,42 @@ func TestAStepUpNoOtherNodeFinishesOpensNothing(t *testing.T) {
 	}
 }
 
-// CONFIRMING AFTER SINGLE SIGN-ON NEEDS THIS NODE'S OWN COPY: no password is
-// checked there, so nothing of it goes through another node, and it is answered as
-// any request this node can't check. The CONTROL is the same person's session
-// begun with a password, which another node confirms.
+// A SESSION AN ISSUER'S SIGN-IN OPENED IS CONFIRMED THROUGH ANOTHER NODE BY THE CODE
+// ALONE: the code's use, the old session's end and the new one, which is still the
+// issuer's and says what it continues: the counters the old one was opened at.
 //
-// Mutation: let an issuer's session past the look-up.
-func TestConfirmingAnIssuersSessionIsNeverMadeElsewhere(t *testing.T) {
+// Mutations: let another node open it on the factor alone, or on the counters looked
+// up; open it here; drop After.
+func TestAnIssuersSessionIsConfirmedElsewhere(t *testing.T) {
 	t.Parallel()
 	there := &writtenElsewhere{}
 	r := newIssuerRig(t, func(o *authapi.Options) {
 		o.Directory = answeredElsewhere{estate: o.Directory.(*estate), t: t}
 		o.Elsewhere = there.asPerson
 	})
-	code := appCode(t, clock)
-	issuers := r.issuerSession(t, true, false, clock.Add(-2*time.Hour))
-	before := len(r.estate.starts)
-	rec := r.post(t, "/auth/step-up", `{"code":"`+code+`"}`, issuers)
-	if rec.Code != http.StatusServiceUnavailable || codeOf(t, rec) != string(httpjson.CodeIdentityUnavailable) {
-		t.Errorf("answered %d %s, want 503 %s", rec.Code, rec.Body, httpjson.CodeIdentityUnavailable)
+	cookie := r.issuerSession(t, true, false, clock.Add(-2*time.Hour))
+	replaced := r.estate.starts[len(r.estate.starts)-1]
+	before := r.here()
+	rec := r.post(t, "/auth/step-up", `{"code":"`+appCode(t, clock)+`"}`, cookie)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("answered %d %s", rec.Code, rec.Body)
 	}
-	if len(there.spends)+len(there.closes)+len(there.starts) != 0 || len(r.estate.starts) != before || r.estate.closeCalls != 0 {
-		t.Errorf("elsewhere it spent %d, closed %d and opened %d; here it opened %d and closed %d; want nothing",
-			len(there.spends), len(there.closes), len(there.starts), len(r.estate.starts)-before, r.estate.closeCalls)
+	if len(there.spends) != 1 || len(there.starts) != 1 || !reflect.DeepEqual(there.closes, []string{replaced.Lineage}) {
+		t.Fatalf("elsewhere it spent %d, closed %v and opened %d, want one each", len(there.spends), there.closes, len(there.starts))
 	}
-	own := r.issuerSession(t, false, false, clock.Add(-2*time.Hour))
-	if rec := r.post(t, "/auth/step-up", `{"password":"`+password+`","code":"`+code+`"}`, own); rec.Code != http.StatusOK {
-		t.Errorf("a password's session answered %d %s, want it confirmed", rec.Code, rec.Body)
+	if now := r.here(); now != before {
+		t.Errorf("this node's own writer was asked for %d writes, want none", now-before)
 	}
-	if len(there.spends) != 1 || len(there.closes) != 1 || len(there.starts) != 1 {
-		t.Errorf("elsewhere it spent %d, closed %d and opened %d, want one each", len(there.spends), len(there.closes), len(there.starts))
+	opened := there.starts[0]
+	if want := (iamdomain.SessionProof{Continues: &iamdomain.Counters{}, Factor: "app"}); !reflect.DeepEqual(opened.Proof, want) {
+		t.Errorf("the session states %+v, want %+v", opened.Proof, want)
+	}
+	if opened.After != lookedUpAt || opened.IssuerSession != replaced.IssuerSession {
+		t.Errorf("opened on rows from %v under %q, want %v and %q", opened.After, opened.IssuerSession, lookedUpAt,
+			replaced.IssuerSession)
+	}
+	if !bearerOf(t, r, rec).Issuer {
+		t.Error("the new session is not marked as the issuer's")
 	}
 }
 

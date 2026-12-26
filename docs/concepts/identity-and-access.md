@@ -1901,8 +1901,7 @@ to. The first verdict that finds the copy sound again ends it.
   refused whole, before its first record. The answer says to sign in to another
   server or to try again later.
 
-Confirming who you are after single sign-on, and redeeming invitations and password
-links, still need this node's own copy.
+Redeeming invitations and password links still needs this node's own copy.
 
 ### The three credential shapes meet at one frame
 

@@ -293,3 +293,87 @@ func TestAnOwnChangeThatLandedIsNotToTryAgain(t *testing.T) {
 		})
 	}
 }
+
+// SOMEBODY'S FIRST FACTOR, SET UP THROUGH ANOTHER NODE, ENDS THE SESSION THAT COULD
+// ONLY ENROL AND OPENS A WHOLE ONE THERE: on the factor it has just stored and what the
+// old session was opened at, judged on rows holding the enrolment.
+//
+// Mutations: open it here; leave After out; keep the restriction.
+func TestAFirstFactorEnrolledElsewhereOpensAWholeSession(t *testing.T) {
+	t.Parallel()
+	r, account, there := ownRig(t)
+	passwordOnly(r.estate)
+	cookie := r.issuerSession(t, false, true, clock)
+	before := r.here()
+	rec := r.post(t, "/auth/totp", enrolmentBody(t), cookie)
+	if rec.Code != http.StatusOK || len(there.starts) != 1 || len(there.closes) != 1 || len(account.changes) != 1 {
+		t.Fatalf("answered %d %s; elsewhere it enrolled %d, closed %v and opened %v", rec.Code, rec.Body,
+			len(account.changes), there.closes, there.starts)
+	}
+	if now := r.here(); now != before {
+		t.Errorf("this node's own writer was asked for %d writes, want none", now-before)
+	}
+	enrolled, opened := account.changes[0].(iamdomain.AuthenticatorEnrolment), there.starts[0]
+	want := iamdomain.SessionProof{Continues: &iamdomain.Counters{}, Factor: enrolled.CredentialID}
+	if !enrolled.FirstFactor || !reflect.DeepEqual(opened.Proof, want) || opened.After != changedAt || opened.EnrolmentOnly {
+		t.Errorf("enrolled %+v and opened %+v, want a whole session on %+v from %v", enrolled, opened, want, changedAt)
+	}
+	if bearerOf(t, r, rec).EnrolmentOnly {
+		t.Error("the new session may still only enrol")
+	}
+}
+
+// A SESSION SIGNED OUT BEFORE IT IS REPLACED IS REPLACED BY NOTHING: its end is what
+// refuses, here and through another node, whether its person was confirming it is them
+// on an issuer's session or setting up their first factor. They are signed out.
+//
+// Mutations: open the new session whatever the old one's end answered; answer "sign
+// in again with a code" and leave the cookie.
+func TestASessionSignedOutBeforeItIsReplacedIsReplacedByNothing(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name       string
+		path       string
+		restricted bool
+	}{
+		{"confirming an issuer's session", "/auth/step-up", false},
+		{"a first factor", "/auth/totp", true},
+	} {
+		body := func(t *testing.T) string {
+			if tc.restricted {
+				return enrolmentBody(t)
+			}
+			return `{"code":"` + appCode(t, clock) + `"}`
+		}
+		check := func(t *testing.T, r *issuerRig, opened func() int) {
+			t.Helper()
+			if tc.restricted {
+				passwordOnly(r.estate)
+			}
+			cookie := r.issuerSession(t, !tc.restricted, tc.restricted, clock)
+			before := opened()
+			rec := r.post(t, tc.path, body(t), cookie)
+			if rec.Code != http.StatusUnauthorized || codeOf(t, rec) != string(httpjson.CodeSessionRevoked) {
+				t.Errorf("answered %d %s, want 401 %s", rec.Code, rec.Body, httpjson.CodeSessionRevoked)
+			}
+			if len(rec.Result().Cookies()) == 0 {
+				t.Error("the cookie of a session that is over was left")
+			}
+			if now := opened(); now != before {
+				t.Errorf("%d sessions were opened, want none", now-before)
+			}
+		}
+		t.Run(tc.name+", elsewhere", func(t *testing.T) {
+			t.Parallel()
+			r, _, there := ownRig(t)
+			there.closeErr = iamdomain.ErrSessionEnded
+			check(t, r, func() int { return len(there.starts) + r.startCount() })
+		})
+		t.Run(tc.name+", here", func(t *testing.T) {
+			t.Parallel()
+			r := newIssuerRig(t, nil)
+			r.estate.closeErr = iamdomain.ErrSessionEnded
+			check(t, r, r.startCount)
+		})
+	}
+}

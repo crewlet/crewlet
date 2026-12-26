@@ -125,11 +125,12 @@ var opIdentityOpenSession = define("identity.open_session", opIdempotentWrite, i
 	}).refusedBeforeAsking(func(a openSessionArgs) error { return authored(a.By) }).
 	byTheWayIn()
 
-// ProvedElsewhere is how a session another node asks for was proved, "password" or
-// "issuer", or why none is opened on it. TWO PROOFS ARE TAKEN, each whole, with the
-// second factor proved beside it or none: a password, or an issuer's word with the
-// counters it was given at. A token's, a continued sign-in's and any mixture need the
-// asking node's own rows. Exported for a fake of the asked node.
+// ProvedElsewhere is how a session another node asks for was proved, "password",
+// "issuer" or "continued", or why none is opened on it. THREE PROOFS ARE TAKEN, each
+// whole: a password, or an issuer's word with the counters it was given at, with the
+// second factor proved beside it or none; and a factor beside the counters of the
+// session it replaces. A token's and any mixture need the asking node's own rows.
+// Exported for a fake of the asked node.
 //
 // THE ISSUER'S SESSION IT STANDS UNDER IS NO PROOF ([iamdomain.SessionStart.IssuerSession]):
 // it names one more logout that ends the session, and a step-up by password keeps it.
@@ -144,9 +145,15 @@ func ProvedElsewhere(in iamdomain.SessionStart) (string, error) {
 		if p.Issuer != "" && p.VouchedAt != nil {
 			return "issuer", nil
 		}
+	case iamdomain.SessionProof{Continues: p.Continues, Factor: p.Factor}:
+		// A factor beside no counters is the first case's, and refused there.
+		if p.Factor != "" {
+			return "continued", nil
+		}
 	}
-	return "", fmt.Errorf("%w: another node's sign-in opens a session on a password, or "+
-		"on an issuer's word and the counters it was given at", iamdomain.ErrProofUnstated)
+	return "", fmt.Errorf("%w: another node's sign-in opens a session on a password, on "+
+		"an issuer's word and the counters it was given at, or on a second factor and the "+
+		"counters of the session it replaces", iamdomain.ErrProofUnstated)
 }
 
 type spendFactorArgs struct {
