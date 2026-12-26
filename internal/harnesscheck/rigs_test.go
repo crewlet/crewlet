@@ -196,10 +196,11 @@ var rigs = map[string]rig{
 		model:    "openrouter/stand-in",
 		env:      map[string]string{"OPENROUTER_API_KEY": key},
 		staysPut: true,
-		// It loads the skills of a repository its person trusts, by its path; and
+		// It loads the skills of the repositories its person trusts, by their paths; and
 		// its tool search is on, which it is otherwise only past so many tools.
 		home: map[string]string{".hermes/config.yaml": hermesProvider + "tools:\n  tool_search:\n    enabled: \"on\"\n" +
-			"skills:\n  trusted_project_dirs: [\"{HOME}/" + sandbox.WorkspaceSubdir + "/" + cloneName + "\"]\n"},
+			"skills:\n  trusted_project_dirs: [\"{HOME}/" + sandbox.WorkspaceSubdir + "/" + checkedName + "\", \"{HOME}/" +
+			sandbox.WorkspaceSubdir + "/" + cloneName + "\"]\n"},
 		hostSeeds:      map[string]string{".hermes/config.yaml": hermesProvider},
 		handsUnseen:    true,
 		installsItself: true,

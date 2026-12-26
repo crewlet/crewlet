@@ -11,7 +11,8 @@
 // Nothing here names a release: the check is of whichever one is on PATH.
 //
 // WHAT IS CHECKED IS WHAT EVERY RUNNER PROMISES, whatever its harness: a run
-// that is handed its repository's instructions, and those of one it clones,
+// that is handed its repository's instructions and its skill, with nothing kept
+// beside that skill, and those of one it clones,
 // reaches its shell and the seat's tools, takes a person's note, tells in its
 // transcript what a colleague said to it in a meet, is charged what it spent, says
 // where a request of its was lost, a reply broken off here once, and is held to its
