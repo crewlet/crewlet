@@ -1825,6 +1825,9 @@ to. The first verdict that finds the copy sound again ends it.
 - **No page is older than the one before it on this node**, nor than the rows
   you were let in on, so nobody you removed comes back on the next page. This
   node's own copy answers again once it holds as much.
+- **A call held for a person's approval is put to the administrators those pages
+  show.** Where they can't be read it is put to the ones on this node's own copy,
+  and the log says so: who may answer is decided again on the answer.
 
 Single sign-on, confirming who you are after it included, invitations, password
 links and changing people still need this node's own copy.
