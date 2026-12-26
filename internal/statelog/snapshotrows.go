@@ -198,11 +198,11 @@ func (r *SnapshotRows) LostBefore(ctx context.Context, kind string) (time.Time, 
 type OpStanding string
 
 const (
-	// OpApplied: its record is applied in these rows, or in rows they once were.
+	// OpApplied is an operation whose record is applied in these rows, or in rows they once were.
 	OpApplied OpStanding = "applied"
-	// OpAbsent: it is applied nowhere below where these rows are.
+	// OpAbsent is one applied nowhere below where these rows are.
 	OpAbsent OpStanding = "absent"
-	// OpUnvouched: the ledger may have lost its row, or never held one.
+	// OpUnvouched is one whose row the ledger may have lost, or never held.
 	OpUnvouched OpStanding = "unvouched"
 )
 
