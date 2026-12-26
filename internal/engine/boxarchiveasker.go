@@ -4,16 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/signedask"
-	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 )
 
@@ -177,13 +174,6 @@ func (e *Engine) moveKept(ctx context.Context, ask keptAsk) movedBox {
 		"keeper", keeper, "answer", string(answer), "waited", waited.String(), "object", moved.object,
 		"loss", string(moved.loss), "detail", reply.Detail)
 	return moved
-}
-
-// evictedKeeper reports whether node is evicted from the executor log, as far as this node can
-// tell: not known is no, which ends no wait.
-func (e *Engine) evictedKeeper(ctx context.Context, node string) bool {
-	tombs, _ := logTombstones(ctx, e.backends.Store, executordomain.Domain{}, e.runningOf(executordomain.Domain{}), 0)
-	return slices.ContainsFunc(tombs, func(tomb statelog.Tombstone) bool { return tomb.NodeID == node })
 }
 
 // askUntilReturned asks keeper, and again while it answers that the box is still being

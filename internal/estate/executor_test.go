@@ -205,7 +205,7 @@ type logbook struct {
 
 func (l *logbook) For(context.Context, string) (Backend, bool) {
 	return Backend{
-		Executor: ExecutorHalf{Reader: l, Writer: l},
+		Executor: ExecutorHalf{Reader: l, Writer: l, Evicted: l.Evicted},
 		Reached: func(_ context.Context, at statelog.Position) error {
 			l.mu.Lock()
 			defer l.mu.Unlock()
@@ -377,6 +377,11 @@ func (l *logbook) BoxNaming(_ context.Context, row executorkeep.BoxArchiveRow) (
 		return executorkeep.BoxNamingMoot, nil
 	}
 	return executorkeep.BoxNamingPassed, nil
+}
+
+// Evicted answers two nodes, the last one first.
+func (l *logbook) Evicted(context.Context) ([]string, error) {
+	return []string{"node-c", "node-a"}, nil
 }
 
 func (l *logbook) AgedBoxArchives(_ context.Context, before time.Time,
@@ -954,6 +959,12 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 	if got, err := reads.BoxNaming(ctx, boxOf("swe", liveTurn)); !errors.Is(err, executordomain.ErrIncomplete) || got != "" {
 		t.Errorf("a naming the serving node cannot answer crossed as (%q, %v)", got, err)
 	}
+	evicted, err := f.client.ExecutorEvicted(ctx)
+	if err != nil || !slices.Equal(evicted, []string{"node-c", "node-a"}) {
+		t.Errorf("whom the log evicted = (%v, %v)", evicted, err)
+	}
+	hereEvicted, err := local.ExecutorEvicted(ctx)
+	sameHere(t, "whom the log evicted", evicted, hereEvicted, err)
 	aged, err := reads.AgedBoxArchives(ctx, crossedAt, 5)
 	if err != nil || len(aged) != 1 || !aged[0].BoxSince.Equal(crossedAt) || aged[0].ConversationKey != "5" {
 		t.Errorf("aged box archives = (%+v, %v)", aged, err)
