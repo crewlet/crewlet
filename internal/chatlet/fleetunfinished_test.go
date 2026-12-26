@@ -292,6 +292,12 @@ func TestATrimBelowAStoppedReanchorIsAskedAbout(t *testing.T) {
 	if err == nil {
 		w.fails("a goes on into %d, and nobody was asked about what the trim took", plan.Generation)
 	}
+	a.says(err.Error(), "\"c\" stands on record 2", "force flag") // the one that wrote it
+	w.runs = map[string]bool{"a": true}
+	delete(w.register, "c")
+	if _, err = a.reanchorsAs(false, false, true); err == nil {
+		w.fails("with c's row gone a goes on, and nobody was asked about what the trim took")
+	}
 	a.says(err.Error(), "begins at 3 now", "force flag")
 	if plan, err = a.reanchorsAs(true, false, true); err != nil || plan.Gone == nil || plan.Gone.From != 2 || plan.Gone.To != 2 {
 		w.fails("on the word a gives up %v (%v), want record 2", plan.Gone, err)

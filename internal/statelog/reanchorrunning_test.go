@@ -20,8 +20,8 @@ func TestAReanchorNeverGoesPastARunningNode(t *testing.T) {
 	t.Parallel()
 	live, drained := statelog.NodeSeen{Live: true}, statelog.NodeSeen{Away: "is drained"}
 	further := func(in *statelog.ReanchorInputs) {
-		in.Highest, in.HighestPeer = 9_500, "node-b"
-		in.Ahead = []statelog.GivenUp{{Node: "node-b", Generation: 1, Seq: 9_500}}
+		in.Highest = 9_500
+		in.Ahead = []statelog.AheadPeer{{GivenUp: statelog.GivenUp{Node: "node-b", Generation: 1, Seq: 9_500}}}
 	}
 	trimmed := func(in *statelog.ReanchorInputs) {
 		in.KeyedTo, in.Generation, in.Position, in.Highest = time.Time{}, 0, 0, 0 // an empty database

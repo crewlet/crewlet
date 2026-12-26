@@ -545,6 +545,8 @@ func TestANodeEvictedWhileItReanchorsARestoredLogStops(t *testing.T) {
 	b.reads("b")
 	c.sync()
 	b.staysOut(false, "c evicted this node")
+	c.staysOut(false, "\"b\" stands on record 2", "retention evict") // b wrote past that eviction
+	c.takes("b", false)
 	c.goesOn(false)
 	c.takes("b", true)
 	b.adoptsFrom("c")

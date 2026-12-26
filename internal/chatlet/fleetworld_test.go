@@ -544,10 +544,13 @@ func (r fleetWaiter) WaitApplied(ctx context.Context, _ statelog.ScopeSet, p sta
 	return r.WaitReached(ctx, p)
 }
 
-// publish is the node's row on the register, an empty database's at 0 and keyed to no log.
+// publish is the node's row on the register, an empty database's at 0 of the log it reads, as the engine's is.
 func (n *fleetNode) publish() {
-	cp, _, err := statelog.CheckpointOf(n.w.t.Context(), n.estate, chatlet.Domain{}.Stream().Name)
+	cp, found, err := statelog.CheckpointOf(n.w.t.Context(), n.estate, chatlet.Domain{}.Stream().Name)
 	n.w.must(err)
+	if !found {
+		cp.KeyedTo = n.runner.KeyedTo()
+	}
 	if !n.w.quiet[n.id] {
 		n.w.register[n.id] = fleetStands{cp.At.Generation, cp.At.Seq, cp.StoredAt, cp.KeyedTo, cp.Opener}
 	}
@@ -1123,9 +1126,13 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 			in.OnLog = append(in.OnLog, peer)
 			continue
 		}
-		in.Ahead = append(in.Ahead, peer)
+		holds, err := statelog.RowsHold(ctx, d, spec, db, peer)
+		if err != nil {
+			return in, err
+		}
+		in.Ahead = append(in.Ahead, statelog.AheadPeer{GivenUp: peer, Held: holds})
 		if at.gen > highest || at.gen == highest && at.seq > in.Highest {
-			highest, in.Highest, in.HighestPeer = at.gen, at.seq, id
+			highest, in.Highest = at.gen, at.seq
 		}
 	}
 	for id, at := range w.register {

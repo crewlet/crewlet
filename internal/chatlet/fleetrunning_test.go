@@ -187,6 +187,108 @@ func TestTheRowsOfTheLaterGenerationGoOnWhereBothStopped(t *testing.T) {
 	}
 }
 
+// A PEER BEHIND BY ITS NUMBER CAN HOLD WHAT NOBODY ELSE DOES: the log was restored to before its last record,
+// this node wrote others in that place and beyond, and a second restore stops this one too. The peer's record
+// is named before anything is written, whether it runs or not, and going on with either loses only what the
+// answers named.
+//
+// Mutation: count a peer at a lower sequence for behind, whatever record it stands on.
+func TestAPeerBehindOnAnotherLineIsNamed(t *testing.T) {
+	t.Parallel()
+	parted := func(t *testing.T) (w *fleetWorld, a, b *fleetNode) {
+		w = newFleetWorld(t, "a", "b")
+		a, b = w.nodes[0], w.nodes[1]
+		a.opensRoom(1)
+		a.opensRoom(2)
+		b.sync()
+		a.opensRoom(3)
+		a.sync()
+		w.again(2)
+		b.replaced(nil)
+		b.sync()
+		b.opensRoom(4)
+		b.opensRoom(5)
+		b.sync()
+		w.again(3)
+		w.runs = map[string]bool{"a": true, "b": true}
+		for _, n := range w.nodes {
+			n.beat(true, w.runs)
+		}
+		return w, a, b
+	}
+	const says = "\"a\" stands on record 3"
+	t.Run("which runs", func(t *testing.T) {
+		t.Parallel()
+		w, a, b := parted(t)
+		for _, flags := range [][2]bool{{false, false}, {true, false}, {false, true}, {true, true}} {
+			if _, err := b.reanchorsAs(flags[0], false, flags[1]); err == nil || !strings.Contains(err.Error(), says) {
+				w.fails("b re-anchors (force, discard %v) past a, which runs: %v, want its record named", flags, err)
+			}
+		}
+		a.hasRooms("room-1", "room-2", "room-3")
+		if err := w.goOnTogether(b); err != nil {
+			w.fails("no way on is named: %v", err)
+		}
+		for _, n := range w.nodes {
+			n.hasRooms("room-1", "room-2", "room-4", "room-5")
+		}
+	})
+	t.Run("which is stopped", func(t *testing.T) {
+		t.Parallel()
+		w, _, b := parted(t)
+		w.runs["a"] = false
+		if _, err := b.reanchorsAs(false, false, false); err == nil || !strings.Contains(err.Error(), says) ||
+			!strings.Contains(err.Error(), "force flag") {
+			w.fails("b goes on past a's record with nobody asked: %v", err)
+		}
+		plan, err := b.reanchorsAs(true, false, false)
+		if err != nil || !slices.ContainsFunc(plan.GivenUp, func(g statelog.GivenUp) bool { return g.Node == "a" && g.Seq == 3 }) {
+			w.fails("with the force flag b's answer names %+v (%v), want a's record 3", plan.GivenUp, err)
+		}
+	})
+	t.Run("whose rows are kept", func(t *testing.T) {
+		t.Parallel()
+		w, a, _ := parted(t)
+		w.runs["b"] = false
+		if _, err := a.goesByWord(); err != nil || !a.up() {
+			w.fails("with b stopped a goes on as it is told: %v (%v)", a.up(), err)
+		}
+		a.hasRooms("room-1", "room-2", "room-3")
+	})
+}
+
+// A PEER THAT HAS READ NOTHING YET HOLDS NOTHING, so a node goes on past it with nobody asked: it stands at 0 of
+// the log that was lost, where no record is.
+//
+// Mutation: ask whether these rows went through its record.
+func TestAPeerThatHasReadNothingIsGonePast(t *testing.T) {
+	t.Parallel()
+	for name, loses := range map[string]func(*fleetWorld){
+		"a deleted log": func(w *fleetWorld) { w.deleted() },
+		"a restored log": func(w *fleetWorld) {
+			w.restored(1)
+			w.nodes[0].build()
+			w.nodes[0].sync()
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newFleetWorld(t, "a", "b")
+			a, b := w.nodes[0], w.nodes[1]
+			a.opensRoom(1)
+			a.opensRoom(2)
+			a.sync()
+			b.publish()
+			if at := w.register["b"]; at.seq != 0 || !sameLog(at.created, w.log.created) {
+				w.fails("b, which has read nothing, stands at %+v, want 0 of the log it is on", at)
+			}
+			loses(w)
+			a.goesOn(false)
+			a.hasRooms("room-1", "room-2")
+		})
+	}
+}
+
 // TWO NODES THAT RUN AND BOTH STOPPED ON THE LOG are told one way on, whichever is asked, with a flag or
 // without: neither has a snapshot to give, so none is promised. The one that holds more goes on, and nothing
 // it holds is lost.

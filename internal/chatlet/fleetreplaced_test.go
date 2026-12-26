@@ -1443,7 +1443,8 @@ func TestRowsOfAnotherHistoryGoOnInNoGenerationOfAnEvictedNode(t *testing.T) {
 		m.build()
 		m.sync()
 	}
-	a.goesOn(false)
+	a.staysOut(false, "\"b\" stands on record 2", "went through another one there")
+	a.goesOn(true)
 	b.leftAlone("a", c)
 	b.goesOn(false)
 	if at := b.stands(); at.gen != 2 || !slices.Equal(b.rooms(), []string{"room-1", "room-3"}) {

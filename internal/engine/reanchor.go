@@ -529,7 +529,7 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 
 	if readErr == nil {
 		in.RegisterReadable = true
-		highest := in.Generation // of the peer at in.Highest
+		highest := in.Generation // of in.Highest
 		for _, row := range rows {
 			if row.NodeID == self || evicted[row.NodeID] {
 				continue
@@ -565,9 +565,15 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 				in.OnLog = append(in.OnLog, peer)
 				continue
 			}
-			in.Ahead = append(in.Ahead, peer)
+			holds, holdErr := statelog.RowsHold(ctx, running.domain, running.spec, c.log.estate().Reader(), peer)
+			if holdErr != nil {
+				return statelog.ReanchorInputs{}, reanchorUnread(holdErr, "whether this node's rows hold "+
+					"peer %s's checkpoint record at %d of %s couldn't be read, and it decides whether that peer "+
+					"holds history a reanchor would lose", row.NodeID, at.Seq, stream)
+			}
+			in.Ahead = append(in.Ahead, statelog.AheadPeer{GivenUp: peer, Held: holds})
 			if at.Generation > highest || at.Generation == highest && at.Seq > in.Highest {
-				highest, in.Highest, in.HighestPeer = at.Generation, at.Seq, row.NodeID
+				highest, in.Highest = at.Generation, at.Seq
 			}
 		}
 		for _, row := range rows {

@@ -238,22 +238,25 @@ func TestOnlyAPeerHoldingHistoryTheLogDoesNotCountsAsAhead(t *testing.T) {
 	// ON THE LOG, at this node's own checkpoint and below it: not ahead.
 	publish("on-the-log", coord.DomainPosition{Seq: own.Seq, CheckpointStoredAt: record})
 	publish("behind-on-the-log", coord.DomainPosition{Seq: own.Seq - 1, CheckpointStoredAt: below})
-	if in := read(); in.Highest != 0 || in.HighestPeer != "" {
+	if in := read(); in.Highest != 0 || len(in.Ahead) != 0 {
 		t.Fatalf("peers whose checkpoint records the log holds count as ahead: "+
-			"highest %d from %q, want none", in.Highest, in.HighestPeer)
+			"highest %d from %+v, want none", in.Highest, in.Ahead)
 	}
 	// ANOTHER RECORD AT ITS SEQUENCE: history the log lost.
 	publish("another-record", coord.DomainPosition{Seq: own.Seq - 1,
 		CheckpointStoredAt: below.Add(time.Hour)})
-	if in := read(); in.Highest != own.Seq-1 || in.HighestPeer != "another-record" {
-		t.Fatalf("a peer with another record at its checkpoint reads as highest %d "+
-			"from %q, want %d from another-record", in.Highest, in.HighestPeer, own.Seq-1)
+	if in := read(); in.Highest != own.Seq-1 || len(in.Ahead) != 1 || in.Ahead[0].Node != "another-record" ||
+		in.Ahead[0].Held != statelog.HeldAnother {
+		t.Fatalf("a peer with another record at its checkpoint reads as highest %d from %+v, want %d from "+
+			"another-record, which these rows went past by another one", in.Highest, in.Ahead, own.Seq-1)
 	}
 	// PAST THE END, naming no record: counted, and named as the highest.
 	publish("past-the-end", coord.DomainPosition{Seq: own.Seq + 50})
-	if in := read(); in.Highest != own.Seq+50 || in.HighestPeer != "past-the-end" {
-		t.Fatalf("a peer past the log's end reads as highest %d from %q, want %d "+
-			"from past-the-end", in.Highest, in.HighestPeer, own.Seq+50)
+	if in := read(); in.Highest != own.Seq+50 || !slices.ContainsFunc(in.Ahead, func(p statelog.AheadPeer) bool {
+		return p.Node == "past-the-end" && p.Held == statelog.HeldUntold
+	}) {
+		t.Fatalf("a peer past the log's end reads as highest %d from %+v, want %d from past-the-end, of whose "+
+			"record these rows can't tell", in.Highest, in.Ahead, own.Seq+50)
 	}
 }
 
@@ -670,11 +673,16 @@ func TestAFleetsMostCaughtUpNodeCanReanchorALogEveryNodeLost(t *testing.T) {
 	running := s.Domain(worklet.Domain{}.Name())
 	name := running.domain.Name()
 	stream := running.spec.Name
-	for i, node := range []string{"node-p", "node-q"} {
-		mustEvict(t, e, "a write before the rebuild", fmt.Sprintf("op-%d", i), node)
+	addsAProject(t, e, "OLD")
+	for _, id := range []string{"t-1", "t-2"} {
+		addsATask(t, e, id, "OLD", id+" before the rebuild")
 	}
 	lost := running.runner.StreamCreatedAt()
 	own := running.runner.Committed()
+	_, _, below, held, err := running.log.At(t.Context(), own.Seq-1)
+	if err != nil || !held {
+		t.Fatalf("the record below this node's checkpoint: %v (%v)", held, err)
+	}
 
 	rebuildLog(t, js, worklet.Domain{}.Stream())
 	s.publishPositions(t.Context())
@@ -754,18 +762,20 @@ func TestAFleetsMostCaughtUpNodeCanReanchorALogEveryNodeLost(t *testing.T) {
 	moveOn("ahead-on-the-lost-stream")
 
 	// AND THE FLEET AS A REBUILD REALLY LEAVES IT: a peer behind this node on
-	// the lost stream, and one that came up after the rebuild with no rows,
+	// the lost stream, one that had read nothing of it, and one that came up after the rebuild with no rows,
 	// far along the NEW stream at the same generation number. Neither holds
 	// anything this node's reanchor discards.
 	put("behind-on-the-lost-stream", coord.DomainPosition{
 		Generation: own.Generation, Seq: own.Seq - 1, AppliedThrough: own.Seq - 1,
-		StreamCreatedAt: lost,
+		StreamCreatedAt: lost, CheckpointStoredAt: below,
 	})
+	put("nothing-read-of-the-lost-stream", coord.DomainPosition{Generation: own.Generation, StreamCreatedAt: lost})
 	put("fresh-on-the-new-stream", coord.DomainPosition{
 		Generation: own.Generation, Seq: own.Seq + 500, AppliedThrough: own.Seq + 500,
 		StreamCreatedAt: live,
 	})
-	saysItReads(t, e, e.core.Load().log.Domain(name), "behind-on-the-lost-stream", "fresh-on-the-new-stream")
+	saysItReads(t, e, e.core.Load().log.Domain(name), "behind-on-the-lost-stream", "nothing-read-of-the-lost-stream",
+		"fresh-on-the-new-stream")
 	plan, err := reanchor()
 	if err != nil {
 		t.Fatalf("the most caught-up node on the lost stream could not re-anchor it: "+

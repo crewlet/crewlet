@@ -206,10 +206,9 @@ type ReanchorInputs struct {
 	// generation or stream is another number space, and a peer on the log
 	// loses nothing. Only the most caught-up node may reanchor, since what
 	// it did not apply the fleet loses; evicted peers are left out as in
-	// ReanchoredPeers. HighestPeer names the peer at Highest, for the refusal.
-	Position    uint64
-	Highest     uint64
-	HighestPeer string
+	// ReanchoredPeers.
+	Position uint64
+	Highest  uint64
 
 	// Trimmed is whether the log was built again under these rows and lost its beginning
 	// since, Unplaced the nodes whose eviction there releases nobody for that, and Lasting
@@ -230,8 +229,8 @@ type ReanchorInputs struct {
 	Passed []GivenUp
 
 	// Ahead is every peer Highest was chosen from, whose rows a forced reanchor gives
-	// up ([ReanchorPlan.GivenUp]).
-	Ahead []GivenUp
+	// up ([ReanchorPlan.GivenUp]) unless these went through its record.
+	Ahead []AheadPeer
 
 	// OnLog is every other peer beside Ahead whose rows are of these rows' log, at the record it stands on:
 	// such a one loses nothing but where a trim took what it read and these didn't.
@@ -1177,13 +1176,6 @@ func unheldCaveat(r TailRecord) string {
 		"discard flag discards nothing.)"
 }
 
-// further is the peers past this node's rows holding history the log does not.
-func (in ReanchorInputs) further() []GivenUp {
-	return slices.DeleteFunc(slices.Clone(in.Ahead), func(g GivenUp) bool {
-		return g.Generation < in.Generation || g.Generation == in.Generation && g.Seq <= in.reach()
-	})
-}
-
 // heldFurther is the refusal of going on in or over in.Followed while the rows of a peer that counts
 // reach further than these and hold history the log doesn't: what these lack may be in them, and that
 // peer goes on with it once this node is evicted. nil where there is none.
@@ -1192,16 +1184,28 @@ func (in ReanchorInputs) heldFurther() error {
 	if len(ahead) == 0 {
 		return nil
 	}
-	reached := make([]words.Said, len(ahead))
-	for i, peer := range ahead {
-		reached[i] = words.Said(fmt.Sprintf("%s reached %d in generation %d", peer.Node, peer.Seq, peer.Generation))
+	var holds []string
+	reached := make([]words.Said, 0, len(ahead))
+	for _, peer := range ahead {
+		if in.beyond(peer.GivenUp) {
+			reached = append(reached, words.Said(fmt.Sprintf("%s reached %d in generation %d", peer.Node, peer.Seq, peer.Generation)))
+		}
+	}
+	if len(reached) > 0 {
+		holds = append(holds, words.And(reached)+", holding history the log doesn't")
+	}
+	keep, takes := "TO LOSE NOTHING", "it then takes those rows"
+	if own := in.parted(ahead); own != "" {
+		holds = append(holds, own)
+		keep, takes = "TO KEEP WHAT THEY HOLD", "it then takes those rows, which gives up what only its own hold"
 	}
 	return refuseReanchor("this node's database was replaced, or its reanchor stopped, and its rows reach %d in generation "+
-		"%d. "+putBack+". %s, holding history the log doesn't, so those rows may hold what this node would go on without. TO LOSE "+
-		"NOTHING, evict this node (`crewlet retention evict %s -confirm %s`), re-anchor on %s, and readmit this node there: "+
-		"it then takes those rows. If a peer named here is gone for good, evict it on a node this log takes an eviction "+
+		"%d. "+putBack+". %s, so those rows may hold what this node would go on without. %s, "+
+		"evict this node (`crewlet retention evict %s -confirm %s`), re-anchor on %s, and readmit this node there: "+
+		"%s. If a peer named here is gone for good, evict it on a node this log takes an eviction "+
 		"from and re-run. If no such node is left, re-run with the force flag. Either gives up what only that peer's rows "+
-		"hold", in.reach(), in.Generation, words.And(reached), in.Node, in.Node, in.HighestPeer)
+		"hold", in.reach(), in.Generation, strings.Join(holds, ". Besides, "), keep, in.Node, in.Node,
+		furthestOf(givenOf(ahead)), takes)
 }
 
 // surpassed is the refusal of a reanchor here while a peer's rows hold history that the log and these
@@ -1211,17 +1215,32 @@ func (in ReanchorInputs) surpassed() error {
 	if len(ahead) == 0 {
 		return nil
 	}
+	own, nodes := in.parted(ahead), make([]string, len(ahead))
+	for i, peer := range ahead {
+		nodes[i] = peer.Node
+	}
+	ahead = slices.DeleteFunc(ahead, func(p AheadPeer) bool { return !in.beyond(p.GivenUp) })
+	if len(ahead) == 0 {
+		return refuseReanchor("this node is at %d in generation %d, and %s. No reanchor keeps what both hold. To go on "+
+			"with the rows of %s, re-anchor there instead. To go on with this node's, evict it on a node this log takes "+
+			"an eviction from (`crewlet retention evict <node> -confirm <node>`) and re-run. If no such node is left, "+
+			"re-run with the force flag. Either gives up what only that peer's rows hold", in.reach(), in.Generation,
+			own, words.And(nodes))
+	}
+	if own != "" {
+		own = " Besides, " + own + "."
+	}
 	reached := make([]words.Said, len(ahead))
 	for i, peer := range ahead {
 		reached[i] = words.Said(fmt.Sprintf("%s reached %d", peer.Node, peer.Seq))
 	}
 	return refuseReanchor("this node is at %d and %s "+
-		"holding history the log doesn't. Only the most caught-up node "+
+		"holding history the log doesn't.%s Only the most caught-up node "+
 		"may reanchor, because everything above its own position is what "+
 		"the reanchor discards; re-anchor on %s instead. If a peer named here is gone for good, evict it on a node "+
 		"this log takes an eviction from (`crewlet retention evict <node> -confirm <node>`) and re-run. If no such "+
 		"node is left, re-run with the force flag. Either gives up what only that peer's rows hold", in.reach(),
-		words.And(reached), in.HighestPeer)
+		words.And(reached), own, furthestOf(givenOf(ahead)))
 }
 
 // PermitReanchor decides whether the transition may run, to which generation,

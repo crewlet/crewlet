@@ -111,6 +111,13 @@ func (in ReanchorInputs) apart() error {
 			"says whether this node is evicted first and readmitted afterwards. This node then takes its snapshot. %s", none,
 			words.And([]string{keep}), words.And([]string{keep}), stale)
 	}
+	keeps, instead := "This node holds as much as any of them, so go on with its rows", ""
+	if own := in.parted(in.further()); own != "" {
+		keeps = fmt.Sprintf("This node reaches as far as any of them, but %s. No reanchor keeps what both hold. To give "+
+			"that up, go on with this node's rows", own)
+		instead = fmt.Sprintf(" To keep that instead, stop this node and re-anchor on %s, whose answer names what of this "+
+			"node's is given up.", words.And(in.partedNodes()))
+	}
 	named, each, it := others[0], "", "It then takes"
 	if len(others) > 1 {
 		named, each, it = "<node>", " for each", "They then take"
@@ -123,14 +130,15 @@ func (in ReanchorInputs) apart() error {
 			where = "each on itself"
 		}
 	case cannot:
-		return refuseReanchor("%s. This node holds as much as any of them, so go on with its rows. No eviction counts from "+
+		return refuseReanchor("%s. %s. No eviction counts from "+
 			"where they stand, so stop %s, re-run here with the force flag, and start %s again. %s this node's snapshot, "+
-			"which gives up what only the replaced rows hold. %s", none, words.And(others), words.And(others), it, stale)
+			"which gives up what only the replaced rows hold.%s %s", none, keeps, words.And(others), words.And(others), it,
+			instead, stale)
 	}
-	return refuseReanchor("%s. This node holds as much as any of them, so go on with its rows: evict %s %s (`crewlet "+
+	return refuseReanchor("%s. %s: evict %s %s (`crewlet "+
 		"retention evict %s -confirm %s -force`%s), re-run here, and readmit %s here (`crewlet retention readmit %s "+
-		"-confirm %s`%s). %s this node's snapshot, which gives up what only the replaced rows hold. %s", none,
-		words.And(others), where, named, named, each, words.And(others), named, named, each, it, stale)
+		"-confirm %s`%s). %s this node's snapshot, which gives up what only the replaced rows hold.%s %s", none, keeps,
+		words.And(others), where, named, named, each, words.And(others), named, named, each, it, instead, stale)
 }
 
 // furthest is which of nodes holds the most that these rows lack, "" where none does.
@@ -152,8 +160,8 @@ func (in ReanchorInputs) furthest(nodes []string) string {
 			return peer.Node
 		}
 	}
-	ahead := slices.DeleteFunc(slices.Concat(in.further(), in.fuller()), func(g GivenUp) bool {
-		return !slices.Contains(nodes, g.Node)
+	ahead := slices.DeleteFunc(slices.Concat(givenOf(in.further()), in.fuller()), func(g GivenUp) bool {
+		return !in.beyond(g) || !slices.Contains(nodes, g.Node)
 	})
 	if len(ahead) == 0 {
 		return ""
@@ -181,7 +189,7 @@ func (in ReanchorInputs) Passes() []string {
 	for _, other := range in.Elsewhere {
 		past = append(past, other.Peer)
 	}
-	for _, peer := range slices.Concat(in.further(), in.fuller()) {
+	for _, peer := range slices.Concat(givenOf(in.further()), in.fuller()) {
 		past = append(past, peer.Node)
 	}
 	slices.Sort(past)
@@ -200,7 +208,7 @@ func (in ReanchorInputs) fuller() []GivenUp {
 
 // givenUp is the peers' rows that a forced reanchor gives up.
 func (in ReanchorInputs) givenUp() []GivenUp {
-	return slices.Concat(in.further(), in.fuller(), in.Passed)
+	return slices.Concat(givenOf(in.further()), in.fuller(), in.Passed)
 }
 
 // pastRunning refuses a reanchor that would go past a node which still runs or comes back, WHATEVER THE

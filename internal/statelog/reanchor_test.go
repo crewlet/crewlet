@@ -102,8 +102,8 @@ func TestAReanchorRefusesEveryWayItCanBeWrong(t *testing.T) {
 		"a named peer holds history the log does not": {
 			in: func() statelog.ReanchorInputs {
 				in := reanchorInputs()
-				in.Position, in.HighestPeer = 4_000, "node-ahead"
-				in.Ahead = []statelog.GivenUp{{Node: "node-ahead", Generation: 1, Seq: 9_000}}
+				in.Position = 4_000
+				in.Ahead = []statelog.AheadPeer{{GivenUp: statelog.GivenUp{Node: "node-ahead", Generation: 1, Seq: 9_000}}}
 				return in
 			}(),
 			guard: confirmed(),
