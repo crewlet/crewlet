@@ -123,7 +123,6 @@ export function StorePage({
             <CatalogTile
               key={o.key}
               as="li"
-              density="compact"
               mark={o.mark}
               title={
                 <>
