@@ -485,10 +485,9 @@ func TestAKilledCopilotRunsFilesLeaveTheHomeAtTheNextStart(t *testing.T) {
 	t.Parallel()
 	runner, box := realBox(t)
 	p := executor.PathsFor(box)
-	plantFile(t, p.CopilotHeldSettings(), "")
-	plantFile(t, p.CopilotSettings(), `{"experimental":true}`)
-	plantFile(t, p.CopilotHeldInstructions()+".none", "")
-	plantFile(t, p.CopilotInstructions(), "SEAT")
+	plantFile(t, p.CopilotSettings(), "")
+	executor.KilledHold(t, p, p.CopilotSettings(), p.CopilotHeldSettings(), `{"experimental":true}`)
+	executor.KilledHold(t, p, p.CopilotInstructions(), p.CopilotHeldInstructions(), "SEAT")
 	if _, err := runner.ClearArtifacts(t.Context(), box); err != nil {
 		t.Fatalf("the clear: %v", err)
 	}
@@ -511,9 +510,10 @@ func TestAClearWhosePutBackFailsFailsNamingTheFile(t *testing.T) {
 	t.Parallel()
 	runner, box := realBox(t)
 	p := executor.PathsFor(box)
-	plantFile(t, p.CopilotHeldSettings(), `{"theme":"dark"}`)
+	plantFile(t, p.CopilotSettings(), `{"theme":"dark"}`)
+	executor.KilledHold(t, p, p.CopilotSettings(), p.CopilotHeldSettings(), `{"experimental":true}`)
 	dir := filepath.Dir(p.CopilotSettings())
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := os.Remove(p.CopilotSettings()); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Chmod(dir, 0o555); err != nil {

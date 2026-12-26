@@ -2,6 +2,8 @@ package executor
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,11 +18,14 @@ import (
 	"github.com/crewlet/crewlet/internal/shellword"
 )
 
-// leftDir makes a directory at path with one inside it cannot enter, as a run
-// may leave where a record of its is kept. The locked one holds a file: rm -rf
+// leftDir makes a directory at path, a file there gone, with one inside it cannot
+// enter, as a run may leave where a record of its is kept. The locked one holds a file: rm -rf
 // removes an empty directory it cannot read, but not one holding anything.
 func leftDir(t *testing.T, path string) {
 	t.Helper()
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		t.Fatal(err)
+	}
 	putAt(t, path+"/locked/left", "")
 	if err := os.Chmod(path+"/locked", 0); err != nil {
 		t.Fatal(err)
@@ -78,15 +83,16 @@ func TestARecordARunLeftLostNeverFailsTheClear(t *testing.T) {
 				}
 			}},
 		{name: "muse settings held whole", plant: func(t *testing.T, p Paths) {
-			putAt(t, p.MuseSettings(), museLive)
-			putAt(t, p.MuseHeldSettings(), `{"own":1}`)
+			putAt(t, p.MuseSettings(), `{"own":1}`)
+			KilledHold(t, p, p.MuseSettings(), p.MuseHeldSettings(), museLive)
 		}, check: func(t *testing.T, p Paths) {
 			if got := readAt(p.MuseSettings()); got != `{"own":1}` {
 				t.Errorf("the home's settings are %s, want the home's own put back", got)
 			}
 		}},
 		{name: "muse live settings", plant: func(t *testing.T, p Paths) {
-			putAt(t, p.MuseHeldSettings(), `{"own":1}`)
+			putAt(t, p.MuseSettings(), `{"own":1}`)
+			KilledHold(t, p, p.MuseSettings(), p.MuseHeldSettings(), museLive)
 			leftDir(t, p.MuseSettings())
 		}, check: func(t *testing.T, p Paths) {
 			if got := readAt(p.MuseSettings()); got != `{"own":1}` {
@@ -103,19 +109,19 @@ func TestARecordARunLeftLostNeverFailsTheClear(t *testing.T) {
 				}
 			}},
 		{name: "kimi mcp.json held whole", plant: func(t *testing.T, p Paths) {
-			putAt(t, p.KimiMCPConfig(), kimiLive)
-			putAt(t, p.KimiHomeMCPConfig(), `{"mcpServers":{"home":{"command":"h"}}}`)
+			putAt(t, p.KimiMCPConfig(), `{"mcpServers":{"home":{"command":"h"}}}`)
+			KilledHold(t, p, p.KimiMCPConfig(), p.KimiHomeMCPConfig(), kimiLive)
 		}, check: func(t *testing.T, p Paths) {
 			if got := readAt(p.KimiMCPConfig()); got != `{"mcpServers":{"home":{"command":"h"}}}` {
 				t.Errorf("the home's mcp.json is %s, want the home's own put back", got)
 			}
 		}},
 		{name: "kimi mcp.json through a dotfiles link", plant: func(t *testing.T, p Paths) {
-			putAt(t, p.Home+"/dotfiles/kimi/mcp.json", kimiLive)
+			putAt(t, p.Home+"/dotfiles/kimi/mcp.json", `{"mcpServers":{"home":{"command":"h"}}}`)
 			if err := os.Symlink("dotfiles/kimi", p.KimiHome()); err != nil {
 				t.Fatal(err)
 			}
-			putAt(t, p.KimiHomeMCPConfig(), `{"mcpServers":{"home":{"command":"h"}}}`)
+			KilledHold(t, p, p.KimiMCPConfig(), p.KimiHomeMCPConfig(), kimiLive)
 		}, check: func(t *testing.T, p Paths) {
 			if fi, err := os.Lstat(p.KimiHome()); err != nil || fi.Mode()&os.ModeSymlink == 0 {
 				t.Errorf("the home's link to its dotfiles is gone (%v)", err)
@@ -125,7 +131,8 @@ func TestARecordARunLeftLostNeverFailsTheClear(t *testing.T) {
 			}
 		}},
 		{name: "kimi live mcp.json", plant: func(t *testing.T, p Paths) {
-			putAt(t, p.KimiHomeMCPConfig(), `{"mcpServers":{"home":{"command":"h"}}}`)
+			putAt(t, p.KimiMCPConfig(), `{"mcpServers":{"home":{"command":"h"}}}`)
+			KilledHold(t, p, p.KimiMCPConfig(), p.KimiHomeMCPConfig(), kimiLive)
 			leftDir(t, p.KimiMCPConfig())
 		}, check: func(t *testing.T, p Paths) {
 			if got := readAt(p.KimiMCPConfig()); got != `{"mcpServers":{"home":{"command":"h"}}}` {
@@ -142,7 +149,8 @@ func TestARecordARunLeftLostNeverFailsTheClear(t *testing.T) {
 				}
 			}},
 		{name: "grok live settings", plant: func(t *testing.T, p Paths) {
-			putAt(t, p.GrokConfigBox(), "model = \"m\"\n")
+			putAt(t, p.GrokConfig(), "model = \"m\"\n")
+			KilledHold(t, p, p.GrokConfig(), p.GrokConfigBox(), grokLive)
 			leftDir(t, p.GrokConfig())
 		}, check: func(t *testing.T, p Paths) {
 			if got := readAt(p.GrokConfig()); got != "model = \"m\"\n" {
@@ -156,8 +164,8 @@ func TestARecordARunLeftLostNeverFailsTheClear(t *testing.T) {
 		{name: "codex link marker", plant: func(t *testing.T, p Paths) { leftDir(t, p.CodexHomeConfig()+heldLink) },
 			want: []sandbox.HomeLeft{{Harness: CodexName, What: sandbox.HomeLeftSettings}}},
 		{name: "codex copy part made", plant: func(t *testing.T, p Paths) {
-			putAt(t, p.CodexHomeConfig(), "own = 1\n")
-			putAt(t, p.CodexLiveConfig(), "run's = 1\n")
+			putAt(t, p.CodexLiveConfig(), "own = 1\n")
+			KilledHold(t, p, p.CodexLiveConfig(), p.CodexHomeConfig(), "run's = 1\n")
 			leftDir(t, p.CodexHomeConfig()+heldPart)
 		}, check: func(t *testing.T, p Paths) {
 			if got := readAt(p.CodexLiveConfig()); got != "own = 1\n" {
@@ -165,7 +173,8 @@ func TestARecordARunLeftLostNeverFailsTheClear(t *testing.T) {
 			}
 		}},
 		{name: "codex live config", plant: func(t *testing.T, p Paths) {
-			putAt(t, p.CodexHomeConfig(), "own = 1\n")
+			putAt(t, p.CodexLiveConfig(), "own = 1\n")
+			KilledHold(t, p, p.CodexLiveConfig(), p.CodexHomeConfig(), "run's = 1\n")
 			leftDir(t, p.CodexLiveConfig())
 		}, check: func(t *testing.T, p Paths) {
 			if got := readAt(p.CodexLiveConfig()); got != "own = 1\n" {
@@ -272,9 +281,10 @@ func TestAPutBackThatFailsOtherwiseFailsTheClear(t *testing.T) {
 	t.Parallel()
 	r, box, _ := memoryBox(t)
 	p := PathsFor(box)
-	putAt(t, p.CodexHomeConfig(), "own = 1\n")
+	putAt(t, p.CodexLiveConfig(), "own = 1\n")
+	KilledHold(t, p, p.CodexLiveConfig(), p.CodexHomeConfig(), "run's = 1\n")
 	dir := filepath.Dir(p.CodexLiveConfig())
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := os.Remove(p.CodexLiveConfig()); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Chmod(dir, 0o500); err != nil {
@@ -298,8 +308,8 @@ func TestAHomeFileTheClearCannotLookAtFailsItsOwnHarnessAlone(t *testing.T) {
 	r, box, _ := memoryBox(t)
 	p := PathsFor(box)
 	const own, runs = `{"mcpServers":{"home":{"command":"h"}}}`, `{"mcpServers":{"run":{"command":"r"}}}`
-	putAt(t, p.KimiMCPConfig(), runs)
-	putAt(t, p.KimiHomeMCPConfig(), own)
+	putAt(t, p.KimiMCPConfig(), own)
+	KilledHold(t, p, p.KimiMCPConfig(), p.KimiHomeMCPConfig(), runs)
 	if err := os.Chmod(p.KimiHome(), 0); err != nil {
 		t.Fatal(err)
 	}

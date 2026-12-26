@@ -314,15 +314,7 @@ func TestABoxWithoutTheNoteHelperStartsWithoutItsRepositories(t *testing.T) {
 	if err := os.MkdirAll(p.CodexHome(), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(p.CodexHome()+"/AGENTS.md", []byte("EARLIER-RUN\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Dir(p.CodexHomeInstructions()), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(p.CodexHomeInstructions()+".none", nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	KilledHold(t, p, p.CodexHome()+"/AGENTS.md", p.CodexHomeInstructions(), "EARLIER-RUN\n")
 	stderr, hooked := runCodexRepoGate(t, p, work, "")
 	if hooked || !strings.Contains(stderr, "no note helper for its machine") {
 		t.Errorf("the gate set the hook %v and said %q", hooked, stderr)

@@ -27,6 +27,7 @@ type placedHome struct {
 	root, live, target, held, theirs, link, own string
 	dir                                         string            // what live's directory was a link to, "" for none
 	seen                                        map[string]string // theirs, as the change left it
+	made                                        bool              // the hold made live's directory
 }
 
 const placedOwn, placedTheirs, placedRuns = "{\"theme\":\"dark\"}\n", "somebody else's\n", "the run's\n"
@@ -69,7 +70,7 @@ func newPlacedHome(t *testing.T, argv []string, layout string) *placedHome {
 		h.target, h.own = h.live, ""
 		h.do(os.MkdirAll(filepath.Dir(h.live), 0o700))
 	case "no directory":
-		h.target, h.own = h.live, ""
+		h.target, h.own, h.made = h.live, "", true
 	default:
 		h.target = h.live
 	}
@@ -164,6 +165,20 @@ func (h *placedHome) aliveAt(when time.Time) {
 			h.t.Fatal(err)
 		}
 	}
+}
+
+// aged has all the home holds written before the run's last sign of life, which came before any
+// put-back began, as when a run ends: what a put-back writes is newer than both.
+func (h *placedHome) aged() {
+	h.t.Helper()
+	before := time.Now().Add(-time.Minute)
+	h.do(filepath.WalkDir(h.root, func(at string, d os.DirEntry, err error) error {
+		if err == nil && d.Type().IsRegular() {
+			err = os.Chtimes(at, time.Time{}, before)
+		}
+		return err
+	}))
+	h.aliveAt(before.Add(30 * time.Second))
 }
 
 // kept is what a put-back set aside, by its text.
@@ -285,6 +300,9 @@ func (h *placedHome) isBack(away bool, change, said string) {
 			h.t.Errorf("still held after the put-back: %q", at)
 		}
 	}
+	if _, err := os.Lstat(filepath.Dir(h.live)); h.made && !away && len(kept) == 0 && !errors.Is(err, os.ErrNotExist) {
+		h.t.Errorf("the directory the hold made is left: %v", err)
+	}
 	if change == "nothing done" && said != "" {
 		h.t.Errorf("the put-back said %q, want nothing", said)
 	}
@@ -340,6 +358,7 @@ func TestAPutBackKilledAtAnyStepIsFinishedByTheNext(t *testing.T) {
 		"a file":                        {"a file", "nothing done", []string{"dash"}},
 		"a file, its directory again":   {"a file", "its directory made again", []string{"bash"}},
 		"a link replaced":               {"a link", "replaced by a file, as sed -i does", []string{"dash"}},
+		"a file, its directory gone":    {"a file", "its directory deleted", []string{"busybox", "sh"}},
 		"a link, its directory gone":    {"a link", "its directory deleted", []string{"mksh"}},
 		"a copy of the run's own":       {"a link into a closed directory", "replaced by a file, as sed -i does", []string{"bash"}},
 		"a link leading nowhere":        {"a link leading nowhere", "nothing done", []string{"dash"}},
@@ -355,11 +374,12 @@ func TestAPutBackKilledAtAnyStepIsFinishedByTheNext(t *testing.T) {
 				h, finished := newPlacedHome(t, c.argv, c.layout), map[string]bool{}
 				h.opened()
 				placedChanges[c.change].does(h)
-				h.aliveAt(time.Now().Add(time.Minute)) // later than what the put-back writes, on a busy machine too
+				h.aged()
 				_, stood := os.Lstat(h.live)
 				for _, step := range h.steps(h.putBack(false)) {
 					h.do(os.RemoveAll(h.root))
 					h.do(os.Rename(step.tree, h.root))
+					h.entryIsKnown(step.program)
 					if _, err := os.Lstat(h.live); h.link != "" && stood == nil && err != nil {
 						t.Fatalf("killed as it started %s, the link's path is missing: %v", step.program, err)
 					}
@@ -394,6 +414,480 @@ func TestAPutBackKilledAtAnyStepIsFinishedByTheNext(t *testing.T) {
 	}
 }
 
+// onceFull is cmd as on a disk full from the nth on of the programs it starts that write: no link
+// is made, and a `cp`, or a `cat` into a file, writes one byte and fails. It answers the exit, what
+// was said and how many of them it started.
+func (h *placedHome) onceFull(cmd string, n int) (int, string, int) {
+	h.t.Helper()
+	calls := h.t.TempDir()
+	bin := numberedPrograms(h.t, []string{"cat", "cp", "ln"}, calls, "if [ $n -ge "+strconv.Itoa(n)+" ]; then case $name in "+
+		"cp) for at do :; done; printf '{' > \"$at\"; exit 1;; ln) exit 1;; "+
+		"cat) if [ -f /proc/self/fd/1 ]; then printf '{'; exit 1; fi;; esac; fi")
+	code, _, said := saidUnder(h.t, h.argv, "", standIns(h.t, bin)+hastyLock(h.t, cmd))
+	started, err := os.ReadDir(calls)
+	h.do(err)
+	return code, said, len(started)
+}
+
+// A PUT-BACK ON A DISK THAT FILLS UP HALFWAY IS FINISHED ONCE THERE IS ROOM, its beginning of the
+// file never taken for the person's edit, nor called one, nor what it holds of the file moved
+// where the box's end removes it, nor the link left a file: wherever the file has to be made, or
+// written where it stands.
+//
+// Mutations, each red: write a missing file in its place; go by the time of a beginning; set no
+// mark; let a copy that found no room go with the box; end with the link not made.
+func TestAPutBackOnAFullDiskIsFinishedOnceThereIsRoom(t *testing.T) {
+	t.Parallel()
+	closed := func(h *placedHome) { h.do(os.Chmod(filepath.Dir(h.target), 0o500)) } //nolint:gosec // the test's own directory
+	noHold := func(h *placedHome) {
+		beside, _ := filepath.Glob(h.target + heldShared + "*")
+		for _, at := range beside {
+			h.do(os.RemoveAll(at))
+		}
+	}
+	edited := func(h *placedHome) { noHold(h); putAt(h.t, h.target, "edited since\n") }
+	for name, c := range map[string]struct {
+		layout string
+		does   func(h *placedHome)
+		argv   []string
+		edits  bool                // somebody edited the file once the run was dead
+		cut    func(h *placedHome) // what happens once the first put-back was cut short
+	}{
+		"as the run left it":                  {"a file", func(*placedHome) {}, []string{"dash"}, false, nil},
+		"its directory gone":                  {"a file", placedChanges["its directory deleted"].does, []string{"busybox", "sh"}, false, nil},
+		"its directory made again":            {"a file", placedChanges["its directory made again"].does, []string{"mksh"}, false, nil},
+		"the link's directory gone":           {"a link", func(h *placedHome) { h.do(os.RemoveAll(filepath.Dir(h.target))) }, []string{"bash"}, false, nil},
+		"a link saved over":                   {"a link", placedChanges["replaced by a file, as sed -i does"].does, []string{"mksh"}, false, nil},
+		"in a closed directory":               {"a file in a closed directory", closed, []string{"bash"}, false, nil},
+		"its hold gone, a closed directory":   {"a file", func(h *placedHome) { noHold(h); closed(h) }, []string{"dash"}, false, nil},
+		"edited since, its hold gone":         {"a file", edited, []string{"dash"}, true, nil},
+		"its hold gone once it was cut short": {"a file", func(*placedHome) {}, []string{"bash"}, false, noHold},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			for n, steps := 1, 1; n <= steps; n++ {
+				h := newPlacedHome(t, c.argv, c.layout)
+				t.Cleanup(func() { _ = os.Chmod(filepath.Dir(h.target), 0o700) }) //nolint:gosec // the test's own directory
+				h.opened()
+				c.does(h)
+				h.aged()
+				if c.edits {
+					h.do(os.Chtimes(h.target, time.Time{}, time.Now()))
+				}
+				var said, heard string
+				_, said, steps = h.onceFull(h.putBack(c.edits), n)
+				if c.cut != nil {
+					c.cut(h)
+				}
+				_, heard, _ = h.onceFull(h.putBack(true), 1)
+				said += heard + h.over(true) + h.over(true)
+				_ = os.Chmod(filepath.Dir(h.target), 0o700) //nolint:gosec // the test's own directory
+				want, kept := h.own, h.kept()
+				if c.edits {
+					want = "edited since\n"
+				}
+				if got := readAt(h.target); got != want {
+					t.Errorf("the person's file holds %q, want %q", got, want)
+				}
+				for text, at := range kept {
+					if !strings.Contains(said, at) || text == h.own && filepath.Dir(at) != filepath.Dir(h.target) || text != h.own && strings.HasPrefix(h.own, text) {
+						t.Errorf("%q is kept at %s", text, at)
+					}
+				}
+				if !c.edits && strings.Contains(said, "changed after the run that held it") {
+					t.Error("the beginning of the put-back is called somebody's change")
+				}
+				if _, is := kept[h.own]; is != c.edits {
+					t.Errorf("the text from before the run is kept: %v, want %v, in %q", is, c.edits, kept)
+				}
+				if to, _ := os.Readlink(h.live); to != h.link {
+					t.Errorf("the home's path leads to %q, want %q", to, h.link)
+				}
+				left, _ := filepath.Glob(h.held + "*")
+				if left = slices.DeleteFunc(left, func(at string) bool { return strings.Contains(at, heldAside) }); len(left) != 0 {
+					t.Errorf("still held once there was room: %q", left)
+				}
+				if t.Failed() {
+					t.Fatalf("full from program %d of %d on; said %q", n, steps, said)
+				}
+			}
+		})
+	}
+}
+
+// entryIsKnown checks that, as program started, an entry of the run's among the holders had a
+// record of the run's beside it that says where, and is whether one stood.
+func (h *placedHome) entryIsKnown(program string) bool {
+	h.t.Helper()
+	entries, err := filepath.Glob(h.target + heldShared + ".d/*")
+	h.do(err)
+	if len(entries) != 0 && !strings.Contains(readAt(h.held+heldPlace)+readAt(h.held+heldTarget), h.target) {
+		h.t.Fatalf("killed as it started %s, the entry %q stands and no record of the run's says where", program, entries)
+	}
+	return len(entries) != 0
+}
+
+// A HOLD KILLED AT ANY STEP IS UNDONE BY THE NEXT CLEAR AND HOLD: its records come before its
+// entry, so none stands that the clear, which looks where a record says, does not find, and the
+// next run holds the person's own and gives it back, nothing left beside it.
+//
+// Mutation: write the records after the entry.
+func TestAHoldKilledAtAnyStepIsUndoneByTheNext(t *testing.T) {
+	t.Parallel()
+	for layout, argv := range map[string][]string{"a file": {"dash"}, "a link": {"bash"}, "a linked directory": {"busybox", "sh"},
+		"no file": {"mksh"}, "no directory": {"dash"}} {
+		t.Run(layout, func(t *testing.T) {
+			t.Parallel()
+			h := newPlacedHome(t, argv, layout)
+			h.ends()
+			stood, finished := false, map[string]bool{}
+			for _, step := range h.steps(holdHomeShell(h.live, h.held, "box")) {
+				h.do(os.RemoveAll(h.root))
+				h.do(os.Rename(step.tree, h.root))
+				stood = h.entryIsKnown(step.program) || stood
+				if left := h.asLeft(); finished[left] {
+					continue
+				} else {
+					finished[left] = true
+				}
+				h.over(true)
+				if got := readAt(h.live); got != h.own {
+					t.Errorf("after the clear the home's path reads %q, want %q", got, h.own)
+				}
+				if _, err := os.Lstat(filepath.Dir(h.live)); layout == "no directory" && !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("the directory the hold made is left after the clear: %v", err)
+				}
+				// What its lock, and a copy with no entry yet, left there is the next hold's to remove.
+				if code, said := h.runs(holdHomeShell(h.live, h.held, "box")); code != 0 {
+					t.Errorf("the next hold exited %d saying %q", code, said)
+				}
+				putAt(t, h.live, placedRuns)
+				h.ends()
+				h.backAsItWas()
+				if t.Failed() {
+					t.Fatalf("killed as it started %s", step.program)
+				}
+			}
+			if !stood {
+				t.Error("no step had the entry standing")
+			}
+		})
+	}
+}
+
+// A RUN WITH NO RECORD OF WHERE THE FILE LAY LOOKS FOR NO HOLD: once its end has put the file
+// back or kept it, or with but one record left, the next clear touches nothing at the path the
+// home's leads to by then, the second layout, whose entry names the run, standing there. A copy
+// still held is kept and named.
+//
+// Mutations, each red: look for a hold wherever the path leads; look there for the run's token.
+func TestAClearLooksForNoHoldWhereNoRecordSaysTheFileLay(t *testing.T) {
+	t.Parallel()
+	for _, layout := range []string{"a file", "a link", "a linked directory"} {
+		for _, shared := range []string{"", heldNone} {
+			t.Run(layout+", its copy "+heldShared+shared, func(t *testing.T) {
+				t.Parallel()
+				underEveryShell(t, func(t *testing.T, argv []string) {
+					for _, left := range []string{"ended", "no record", "the target", "the token", "the copy"} {
+						h := newPlacedHome(t, argv, layout)
+						token := readAt(h.held + heldToken)
+						h.points(filepath.Dir(h.live), h.theirs)
+						putAt(t, h.theirs+"/settings.json"+heldShared+shared, "x")
+						putAt(t, h.theirs+"/settings.json"+heldShared+".d/"+token, "a-host\n"+h.held+"\nbox\n")
+						h.alive()
+						if left == "ended" {
+							h.ends()
+							h.theirsStands()
+						} else {
+							keeps := map[string]string{"the target": h.held + heldTarget, "the token": h.held + heldToken, "the copy": h.held}[left]
+							records, err := filepath.Glob(h.held + "*")
+							h.do(err)
+							for _, at := range records {
+								if at != keeps {
+									h.do(os.Remove(at))
+								}
+							}
+						}
+						said := h.over(true)
+						h.theirsStands()
+						if at, is := h.kept()[h.own]; left == "the copy" && (!is || !strings.Contains(said, at)) {
+							t.Errorf("%s left: the copy is kept at %q, want it kept and named; said %q", left, at, said)
+						}
+						records, _ := filepath.Glob(h.held + "*")
+						if records = slices.DeleteFunc(records, func(at string) bool { return strings.Contains(at, heldAside) }); len(records) != 0 {
+							t.Errorf("%s left: the records %q stand after the clear", left, records)
+						}
+						if t.Failed() {
+							t.Fatalf("%s left: the clear said %q", left, said)
+						}
+					}
+				})
+			})
+		}
+	}
+}
+
+// WITH NO RECORD OF WHERE THE FILE LAY, NOTHING IS WRITTEN OR REMOVED WHERE THE HOME'S PATH LEADS:
+// what is held is kept in the run's own directory and named, a file that was none said, whether
+// the run ends itself or the next clear does it; and the next look says and does nothing more.
+// With one of the two records left, the file goes back where that says. What is theirs is the
+// same file throughout.
+//
+// Mutations, each red: put it back where the path leads by then; make the link there; drop what
+// is held; say nothing of a file that was none.
+func TestACopyWithNoRecordOfItsPlaceIsKeptAndNamed(t *testing.T) {
+	t.Parallel()
+	shells, n := [][]string{{"dash"}, {"bash"}, {"busybox", "sh"}, {"mksh"}}, 0
+	for _, layout := range placedLayouts {
+		for _, gone := range [][]string{{heldPlace}, {heldTarget}, {heldToken}, {heldPlace, heldTarget}, {heldPlace, heldTarget, heldToken}} {
+			for _, elsewhere := range []string{"its directory", "the file"} {
+				for _, clear := range []bool{false, true} {
+					argv := shells[n%len(shells)]
+					n++
+					t.Run(fmt.Sprintf("%s, without %v, %s elsewhere, cleared %v, %s", layout, gone, elsewhere, clear, argv[0]), func(t *testing.T) {
+						t.Parallel()
+						h := newPlacedHome(t, argv, layout)
+						h.opened()
+						theirs := h.theirs + "/settings.json"
+						h.do(os.Chmod(theirs, 0o640)) //nolint:gosec // a mode no put-back would give it
+						was, err := os.Stat(theirs)
+						h.do(err)
+						for _, record := range gone {
+							if err = os.Remove(h.held + record); err != nil && !errors.Is(err, os.ErrNotExist) {
+								t.Fatal(err)
+							}
+						}
+						_, place := os.Stat(h.held + heldPlace)
+						_, target := os.Stat(h.held + heldTarget)
+						if elsewhere == "the file" {
+							h.points(h.live, theirs)
+						} else {
+							h.points(filepath.Dir(h.live), h.theirs)
+						}
+						h.alive()
+						said := h.over(clear)
+						h.theirsStands()
+						if is, serr := os.Stat(theirs); serr != nil || !os.SameFile(was, is) || is.Mode() != was.Mode() {
+							t.Errorf("theirs is another file, or has another mode: %v", serr)
+						}
+						at, kept := h.kept()[h.own]
+						if place != nil && target != nil {
+							link, _ := os.Readlink(h.held + heldAside)
+							if h.own != "" && !kept || h.own == "" && h.link != link || !strings.Contains(said, h.live+" was not put back") ||
+								(h.own != "" || h.link != "") && !strings.Contains(said, h.held+heldAside) {
+								t.Errorf("what is held is kept at %q, a link to %q", at, link)
+							}
+						} else if h.own != "" && readAt(h.target) != h.own && (!kept || !strings.Contains(said, at)) {
+							t.Errorf("the person's file holds %q and is kept at %q", readAt(h.target), at)
+						}
+						left := h.asLeft()
+						if again := h.over(true); again != "" || h.asLeft() != left {
+							t.Errorf("the next look said %q and left\n%s\nwant nothing said or changed from\n%s", again, h.asLeft(), left)
+						}
+						if t.Failed() {
+							t.Fatalf("it said %q", said)
+						}
+					})
+				}
+			}
+			n++ // so that each meets every shell
+		}
+	}
+}
+
+// TWO RUNS ON ONE HOME, ITS DIRECTORY DELETED BEFORE THE SECOND STARTS: whichever ends first, the
+// person's file is back, or kept and named, once both have ended.
+//
+// Mutation: hold a file in a directory that is not there as the run's own none.
+func TestTheSecondRunsNoneNeverRemovesThePersonsOwn(t *testing.T) {
+	t.Parallel()
+	underEveryShell(t, func(t *testing.T, argv []string) {
+		for _, first := range []string{"the first", "the second"} {
+			h := newPlacedHome(t, argv, "a file")
+			h.do(os.RemoveAll(filepath.Dir(h.live)))
+			two := *h
+			two.held = h.root + "/two/.crewlet/held.json"
+			if code, said := h.runs(holdHomeShell(h.live, two.held, "box")); code != 0 {
+				t.Fatalf("the second run's hold exited %d saying %q", code, said)
+			}
+			putAt(t, h.live, "the second run's\n")
+			ends := []*placedHome{h, &two}
+			if first == "the second" {
+				slices.Reverse(ends)
+			}
+			said := ends[0].ends() + ends[1].ends()
+			if at, kept := h.kept()[h.own]; readAt(h.live) != h.own && (!kept || !strings.Contains(said, at)) {
+				t.Errorf("%s ended first: the file reads %q, the person's own is kept at %q; said %q", first, readAt(h.live), at, said)
+			}
+		}
+	})
+}
+
+// A DIRECTORY A HOLD MADE GOES WITH THE LAST RUN THAT HOLDS THE FILE IN IT, whichever made it and
+// whichever ends last, with those made above it and no higher, a run whose box is gone counted
+// out by its lease; with anything else in it, it stays.
+//
+// Mutations, each red: keep the record from the others; leave the directory; remove the one the
+// home had; remove it with what is in it.
+func TestADirectoryAHoldMadeGoesWithTheLastRun(t *testing.T) {
+	t.Parallel()
+	underEveryShell(t, func(t *testing.T, argv []string) {
+		for _, row := range []struct {
+			ends  string
+			stays string
+		}{{"the first, the second", ""}, {"the second, the first", ""}, {"the second", ""}, {"the first, the second", "a harness's own"}} {
+			root := t.TempDir()
+			h := &placedHome{t: t, argv: argv, root: root, live: root + "/home/.tool/a/b/settings.json", held: root + "/home/.crewlet/held.json"}
+			h.target = h.live
+			h.do(os.MkdirAll(root+"/home/.tool", 0o700))
+			two := *h
+			two.held = root + "/two/.crewlet/held.json"
+			for _, run := range []*placedHome{h, &two} {
+				if code, said := h.runs(holdHomeShell(h.live, run.held, "box")); code != 0 {
+					t.Fatalf("the hold exited %d saying %q", code, said)
+				}
+				putAt(t, h.live, "a run's\n")
+			}
+			if row.stays != "" {
+				putAt(t, root+"/home/.tool/a/sessions", row.stays)
+			}
+			if row.ends == "the second" { // the first run's box is gone
+				h.do(os.RemoveAll(filepath.Dir(h.held)))
+				first := slices.DeleteFunc(func() []string { all, _ := filepath.Glob(h.live + heldShared + ".d/*"); return all }(),
+					func(at string) bool { return strings.HasSuffix(at, readAt(two.held+heldToken)) })
+				h.do(os.Chtimes(first[0], time.Time{}, time.Now().Add(-20*time.Minute)))
+			}
+			for _, run := range strings.Split(row.ends, ", ") {
+				map[string]*placedHome{"the first": h, "the second": &two}[run].ends()
+			}
+			left := []string{}
+			h.do(filepath.WalkDir(root+"/home/.tool", func(at string, _ os.DirEntry, err error) error {
+				left = append(left, strings.TrimPrefix(at, root+"/home/"))
+				return err
+			}))
+			want := []string{".tool"}
+			if row.stays != "" {
+				want = []string{".tool", ".tool/a", ".tool/a/sessions"}
+			}
+			if !slices.Equal(left, want) {
+				t.Errorf("%s ended, %q in it: the home holds %q, want %q", row.ends, row.stays, left, want)
+			}
+		}
+	})
+}
+
+// NOTHING IS MADE BEHIND A DIRECTORY'S LINK THAT LEADS NOWHERE, a disk not mounted, nor in the
+// link's place, by the hold or its end.
+//
+// Mutation: make the directory the link leads to.
+func TestNothingIsMadeBehindALinkThatLeadsNowhere(t *testing.T) {
+	t.Parallel()
+	underEveryShell(t, func(t *testing.T, argv []string) {
+		root := t.TempDir()
+		h := &placedHome{t: t, argv: argv, root: root, live: root + "/home/.tool/settings.json", held: root + "/home/.crewlet/held.json"}
+		linkTo(t, "../disk/tool", filepath.Dir(h.live))
+		if code, said := h.runs(holdHomeShell(h.live, h.held, "box")); code != 0 {
+			t.Fatalf("the hold exited %d saying %q", code, said)
+		}
+		said := h.over(true)
+		if to, _ := os.Readlink(filepath.Dir(h.live)); to != "../disk/tool" || said != "" {
+			t.Errorf("the directory leads to %q, and the put-back said %q", to, said)
+		}
+		if _, err := os.Lstat(root + "/disk"); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("a directory was made where the link leads: %v", err)
+		}
+		if left, _ := filepath.Glob(h.held + "*"); len(left) != 0 {
+			t.Errorf("still held: %q", left)
+		}
+	})
+}
+
+// ONE CLOSED TO WRITES IN A DIRECTORY CLOSED TO NEW FILES STAYS, AND IS COPIED BY NO CLEAR, its
+// hold gone: each says the person's own is still held, and it goes back, what stood there kept
+// once, when the file takes writes again.
+//
+// Mutation: copy what stands there before asking whether it takes a write.
+func TestAClosedFileItsHoldGoneIsCopiedOnce(t *testing.T) {
+	t.Parallel()
+	underEveryShell(t, func(t *testing.T, argv []string) {
+		h := newPlacedHome(t, argv, "a file")
+		h.do(os.RemoveAll(h.live + heldShared))
+		h.do(os.RemoveAll(h.live + heldShared + ".d"))
+		h.alive()
+		h.do(os.Chmod(h.live, 0o400))
+		h.do(os.Chmod(filepath.Dir(h.live), 0o500))                     //nolint:gosec // the test's own directory
+		t.Cleanup(func() { _ = os.Chmod(filepath.Dir(h.live), 0o700) }) //nolint:gosec // the test's own directory
+		for range 2 {
+			said := h.over(true)
+			if kept := h.kept(); len(kept) != 0 || !strings.Contains(said, "read-only") || readAt(h.live) != placedRuns {
+				t.Fatalf("the clear said %q, kept %q and left %q, want the file as it stands", said, kept, readAt(h.live))
+			}
+		}
+		h.do(os.Chmod(h.live, 0o600))
+		said := h.over(true)
+		if kept := h.kept(); len(kept) != 1 || !strings.Contains(said, kept[placedRuns]) || readAt(h.live) != h.own {
+			t.Errorf("once it takes writes the clear said %q, kept %q and left %q", said, kept, readAt(h.live))
+		}
+	})
+}
+
+// A HOLD WHOSE RUN LOST EVERY RECORD IS GIVEN BACK ONCE ITS LEASE LAPSED: the run's clear
+// leaves it as it stands, and the next look or hold of the file gives the person's own back.
+//
+// Mutation: have the clear drop the entry it finds by the path, or the copy with it.
+func TestAHoldWithNoRecordLeftIsGivenBackOnceItsLeaseLapsed(t *testing.T) {
+	t.Parallel()
+	for _, layout := range []string{"a file", "a link", "a linked directory"} {
+		t.Run(layout, func(t *testing.T) {
+			t.Parallel()
+			underEveryShell(t, func(t *testing.T, argv []string) {
+				for _, by := range []string{"a look", "a hold"} {
+					h := newPlacedHome(t, argv, layout)
+					h.do(os.RemoveAll(filepath.Dir(h.held)))
+					h.over(true)
+					if got := readAt(h.target + heldShared); got != h.own {
+						t.Fatalf("the clear with no record left the copy %q, want %q held", got, h.own)
+					}
+					h.do(os.Chtimes(h.target, time.Time{}, time.Now().Add(-20*time.Minute)))
+					h.aliveAt(time.Now().Add(-10 * time.Minute))
+					if by == "a look" {
+						if code, said := h.runs(dropDeadHold(shellword.Quote(h.live))); code != 0 {
+							t.Fatalf("the look exited %d saying %q", code, said)
+						}
+					} else {
+						if code, said := h.runs(holdHomeShell(h.live, h.held, "box")); code != 0 {
+							t.Fatalf("the hold exited %d saying %q", code, said)
+						}
+						h.ends()
+					}
+					h.backAsItWas()
+				}
+			})
+		})
+	}
+}
+
+// homePrograms are the programs a hold and a put-back start.
+var homePrograms = strings.Fields("cat chmod cp ln mkdir mv od readlink rm rmdir stat touch tr uname")
+
+// numberedPrograms is a directory of names standing in for the real programs ([standIns]):
+// each takes the first number n nobody has, by a file of that name in at, runs body, and goes on
+// as the program it is named for, name, body meeting no stand-in on PATH. A pipe starts two at
+// once, so the number is taken in one step. ONE FILE UNDER EVERY NAME, and no program started to
+// count: a case runs a script once for each program it starts.
+func numberedPrograms(t *testing.T, names []string, at, body string) string {
+	t.Helper()
+	bin, one := t.TempDir(), t.TempDir()+"/stand-in"
+	writeHostProgram(t, one, []byte("#!/bin/sh\nPATH="+shellword.Quote(os.Getenv("PATH"))+"\nname=${0##*/} n=1; set -C\n"+
+		"until { printf '' > "+at+"/$n; } 2> /dev/null || [ $n -gt 9999 ]; do n=$((n+1)); done; set +C\n"+body+"\nexec \"$name\" \"$@\"\n"), 0o700)
+	for _, name := range names {
+		if err := os.Symlink(one, bin+"/"+name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return bin
+}
+
 // homeStep is what a script had left, and said, as it started program: what a kill there leaves.
 type homeStep struct{ program, tree, said string }
 
@@ -402,17 +896,9 @@ type homeStep struct{ program, tree, said string }
 // every program before it again.
 func (h *placedHome) steps(cmd string) []homeStep {
 	h.t.Helper()
-	bin, trees := h.t.TempDir(), h.t.TempDir()
-	program := func(name string) string {
-		at, err := exec.LookPath(name)
-		h.do(err)
-		return at
-	}
-	cp, heard := program("cp"), trees+"/said"
-	for _, name := range strings.Fields("cat chmod cp ln mkdir mv od readlink rm rmdir stat touch tr uname") {
-		writeHostProgram(h.t, bin+"/"+name, []byte("#!/bin/sh\n"+cp+" "+heard+" "+trees+"/$$.said && "+
-			cp+" -a "+h.root+" "+trees+"/$$."+name+" || echo $$ >> "+trees+"/uncopied\nexec "+program(name)+" \"$@\"\n"), 0o700)
-	}
+	trees := h.t.TempDir()
+	heard := trees + "/said"
+	bin := numberedPrograms(h.t, homePrograms, h.t.TempDir(), "cp "+heard+" "+trees+"/$$.said && cp -a "+h.root+" "+trees+"/$$.$name || echo $$ >> "+trees+"/uncopied")
 	said, err := os.Create(heard) //nolint:gosec // the test's own directory
 	h.do(err)
 	c := exec.CommandContext(h.t.Context(), h.argv[0], append(h.argv[1:len(h.argv):len(h.argv)], "-c", standIns(h.t, bin)+cmd)...) //nolint:gosec // the case's own shell
@@ -452,14 +938,14 @@ func (h *placedHome) asLeft() string {
 	return regexp.MustCompile(`[0-9a-f]{16,}`).ReplaceAllString(strings.ReplaceAll(left.String(), h.root, ""), "TOKEN")
 }
 
-// WHAT CHANGED AFTER THE RUN WAS LAST SEEN ALIVE IS NEVER DELETED: a file the person made at
-// the link's path is set aside and named, and one that stands where no hold does any more
-// stays, the text from before the run set aside in its place. What the run wrote while it
-// lived is set aside where the hold is gone, and goes where it stands.
+// WHAT A CLEAR FINDS WHERE THE LINK LAY IS NEVER DELETED, whatever its time, nor a directory in the
+// file's place: it is set aside and named, but where it reads as the person's own. A file whose
+// hold is gone goes by its time: later than the run was last seen alive, it stays, the text from
+// before the run set aside in its place; else it is set aside.
 //
-// Mutations, each red: take every file there for the run's; take every one for the person's;
-// take one made in the moment of the last sign of life for the run's; write over a name
-// already set aside.
+// Mutations, each red: go by the time of what stands where the link lay; delete it; take every
+// file for the run's; take every one for the person's; take one made in the moment of the last
+// sign of life for the run's; write over a name already set aside; delete the directory.
 func TestWhatChangedAfterTheRunDiedIsKept(t *testing.T) {
 	t.Parallel()
 	const later = "the person's, later\n"
@@ -471,7 +957,10 @@ func TestWhatChangedAfterTheRunDiedIsKept(t *testing.T) {
 	}{
 		"a file at the link's path":                     {"a link", false, -5 * time.Second, placedOwn, later},
 		"a file at the link's path, made that moment":   {"a link", false, 0, placedOwn, later},
-		"the run's at the link's path":                  {"a link", false, 5 * time.Second, placedOwn, ""},
+		"an older one at the link's path":               {"a link", false, time.Hour, placedOwn, later},
+		"a directory at the link's path":                {"a link", false, time.Hour, placedOwn, "a directory"},
+		"a directory in the file's place":               {"a file", false, time.Hour, placedOwn, "a directory"},
+		"the person's own at the link's path":           {"a link", false, time.Hour, placedOwn, ""},
 		"a file whose hold is gone":                     {"a file", true, -5 * time.Second, later, placedOwn},
 		"a file made that moment whose hold is gone":    {"a file", true, 0, later, placedOwn},
 		"the run's in a file whose hold is gone":        {"a file", true, 5 * time.Second, placedOwn, later},
@@ -484,7 +973,14 @@ func TestWhatChangedAfterTheRunDiedIsKept(t *testing.T) {
 			underEveryShell(t, func(t *testing.T, argv []string) {
 				h := newPlacedHome(t, argv, c.layout)
 				h.do(os.RemoveAll(h.live))
-				putAt(t, h.live, later)
+				switch {
+				case c.keptAside == "a directory":
+					putAt(t, h.live+"/inside", later)
+				case name == "the person's own at the link's path":
+					putAt(t, h.live, h.own)
+				default:
+					putAt(t, h.live, later)
+				}
 				putAt(t, h.live+heldAside, "an earlier one\n")
 				if h.target != h.live { // written through the link before that went
 					h.do(os.WriteFile(h.target, []byte(h.own), 0o600))
@@ -502,6 +998,9 @@ func TestWhatChangedAfterTheRunDiedIsKept(t *testing.T) {
 					t.Errorf("the path reads %q, want %q; said %q", got, c.stands, said)
 				}
 				kept := h.kept()
+				if at := h.live + heldAside + ".1"; c.keptAside == "a directory" && readAt(at+"/inside") == later {
+					kept = map[string]string{c.keptAside: at, "an earlier one\n": h.live + heldAside}
+				}
 				if at := kept[c.keptAside]; c.keptAside != "" && (at == "" || !strings.Contains(said, at)) {
 					t.Errorf("%q is kept at %q, want it kept and named; said %q", c.keptAside, at, said)
 				}
@@ -532,19 +1031,31 @@ func TestAHomeFileInADirectoryClosedToTheLookStaysHeld(t *testing.T) {
 		t.Run(layout, func(t *testing.T) {
 			t.Parallel()
 			underEveryShell(t, func(t *testing.T, argv []string) {
-				for _, why := range []string{"closed", "closed, its record lost"} {
+				for _, why := range []string{"closed", "closed, its record lost", "the link's own closed, its record lost"} {
 					h := newPlacedHome(t, argv, layout)
+					dir := filepath.Dir(h.target)
+					if strings.HasPrefix(why, "the link's") {
+						if layout != "a link" {
+							continue
+						}
+						dir = filepath.Dir(h.live)
+					}
 					if why != "closed" {
+						if readAt(h.held+heldTarget) == "" {
+							continue // nothing says then where to look
+						}
 						h.do(os.Remove(h.held + heldPlace))
 					}
-					h.do(os.Chmod(filepath.Dir(h.target), 0))
-					t.Cleanup(func() { _ = os.Chmod(filepath.Dir(h.target), 0o700) })
+					h.do(os.Chmod(dir, 0))
+					t.Cleanup(func() { _ = os.Chmod(dir, 0o700) }) //nolint:gosec // the test's own directory
 					if said := h.over(true); !strings.Contains(said, h.live+" was not put back") || !strings.Contains(said, "cannot be looked into") {
 						t.Errorf("%s: the put-back said %q, want the directory it cannot look into", why, said)
 					}
-					h.do(os.Chmod(filepath.Dir(h.target), 0o700))
-					h.ends()
-					h.backAsItWas()
+					h.do(os.Chmod(dir, 0o700)) //nolint:gosec // the test's own directory
+					h.isBack(false, "", h.ends())
+					if got := readAt(h.live); got != h.own {
+						t.Errorf("%s: once open the home's path reads %q, want %q", why, got, h.own)
+					}
 				}
 			})
 		})
@@ -623,10 +1134,10 @@ func TestAHoldLooksWhereThePathLeadsUnderItsLock(t *testing.T) {
 		h.do(err)
 		// The first `ln` is the hold's take of the lock.
 		writeHostProgram(t, bin+"/ln", []byte("#!/bin/sh\n"+ln+" \"$@\" || exit\n[ -e "+bin+"/calls-done ] || { : > "+bin+"/calls-done; "+
-			strings.Join(h.argv, " ")+" -c "+shellword.Quote(h.putBack(false))+"; }\n"), 0o700)
+			strings.Join(h.argv, " ")+" -c "+shellword.Quote(hastyLock(t, h.putBack(false)))+"; }\n"), 0o700)
 		two := *h
 		two.held = h.root + "/two/.crewlet/held.json"
-		if code, _, said := saidUnder(t, argv, bin, holdHomeShell(h.live, two.held, "two")); code != 0 {
+		if code, _, said := saidUnder(t, argv, bin, hastyLock(t, holdHomeShell(h.live, two.held, "two"))); code != 0 {
 			t.Fatalf("the hold exited %d saying %q", code, said)
 		}
 		if got := readAt(two.held); got != placedOwn {
@@ -666,6 +1177,290 @@ func TestAHomeFileGoesBackToTheDirectoryItWasTakenFrom(t *testing.T) {
 				}
 				h.theirsStands()
 			})
+		})
+	}
+}
+
+// A FILE GOES BACK WITH THE TIME AND THE MODE IT HAD, and nothing of it is open to others on the
+// way there, wherever it is copied or written.
+//
+// Mutations, each red: leave it the time of the put-back; copy it with the mode of any new file;
+// write it into the run's before that has its mode.
+func TestAFileGoesBackWithItsTimeAndIsOpenToNobodyOnTheWay(t *testing.T) {
+	t.Parallel()
+	for _, layout := range []string{"a file", "a link", "a file in a closed directory"} {
+		for _, change := range []string{"nothing done", "its directory deleted", "its directory made again"} {
+			t.Run(layout+", "+change, func(t *testing.T) {
+				t.Parallel()
+				underEveryShell(t, func(t *testing.T, argv []string) {
+					h := newPlacedHome(t, argv, layout)
+					h.ends()
+					taken := time.Now().Add(-40 * 24 * time.Hour).Truncate(time.Second)
+					h.do(os.Chmod(h.target, 0o600))
+					h.do(os.Chtimes(h.target, taken, taken))
+					look := func(steps []homeStep) {
+						for _, step := range steps {
+							h.do(filepath.WalkDir(step.tree, func(at string, d os.DirEntry, err error) error {
+								if err == nil && d.IsDir() {
+									return os.Chmod(at, 0o700) //nolint:gosec // the copy's own, for its removal
+								}
+								if err != nil || !d.Type().IsRegular() {
+									return err
+								}
+								text := readAt(at)
+								info, err := d.Info()
+								if err == nil && text != "" && strings.HasPrefix(h.own, text) && info.Mode().Perm()&0o077 != 0 {
+									t.Errorf("as it started %s, %s was open to others: %v", step.program, strings.TrimPrefix(at, step.tree), info.Mode())
+								}
+								return err
+							}))
+						}
+					}
+					look(h.steps(holdHomeShell(h.live, h.held, "box")))
+					h.opened()
+					putAt(t, h.live, placedRuns)
+					h.do(os.Chmod(h.target, 0o644)) //nolint:gosec // as open as a run may leave it
+					placedChanges[change].does(h)
+					h.alive()
+					look(h.steps(h.putBack(false)))
+					info, err := os.Stat(h.target)
+					h.do(err)
+					if got := readAt(h.target); got != h.own || info.Mode().Perm() != 0o600 || info.ModTime().Unix() != taken.Unix() {
+						t.Errorf("the file is back as %q, %v, of %v, want %q, 0600, of %v", got, info.Mode(), info.ModTime(), h.own, taken)
+					}
+				})
+			})
+		}
+	}
+}
+
+// AN EDIT MADE SINCE THE RUN DIED IS SAID TO BE GONE, too, where the run held a copy of its own,
+// and the run's own text goes unsaid.
+//
+// Mutation: ask for the time only beside a shared hold.
+func TestAnEditOfAFileHeldAsTheRunsOwnIsSaid(t *testing.T) {
+	t.Parallel()
+	underEveryShell(t, func(t *testing.T, argv []string) {
+		for _, edited := range []bool{false, true} {
+			h := newPlacedHome(t, argv, "a file in a closed directory")
+			h.aged()
+			if edited {
+				h.do(os.WriteFile(h.live, []byte("edited since\n"), 0o600))
+			}
+			said := h.over(true)
+			if got := readAt(h.live); got != h.own || strings.Contains(said, "that edit is gone") != edited {
+				t.Errorf("edited %v: the file holds %q; said %q", edited, got, said)
+			}
+		}
+	})
+}
+
+// A HOLD THAT CAN'T BE MADE SAYS WHAT TO DO ABOUT IT, naming the path, and leaves the home as it
+// was: a line break in the path or where it leads, no room for its record, a directory where
+// another run's copy stands.
+//
+// Mutations, each red: hold a path with a line break in it; say only what the shell says.
+func TestAHoldThatCannotBeMadeSaysWhy(t *testing.T) {
+	t.Parallel()
+	underEveryShell(t, func(t *testing.T, argv []string) {
+		for name, row := range map[string]struct {
+			does func(h *placedHome)
+			says string
+		}{
+			"a line break where its link leads": {func(h *placedHome) { linkTo(t, "../../dotfiles/tool.json\n", h.live) }, "holds a line break"},
+			"a line break in a directory's name": {func(h *placedHome) {
+				putAt(t, h.root+"/dot\nfiles/settings.json", h.own)
+				linkTo(t, "../dot\nfiles", filepath.Dir(h.live))
+			}, "holds a line break"},
+			"no record of its place": {func(h *placedHome) { putAt(t, h.live, h.own); putAt(t, h.held+heldPlace+"/in", "x") }, heldPlace + " could not be written"},
+			"a directory at the shared copy": {func(h *placedHome) {
+				putAt(t, h.live, h.own)
+				putAt(t, h.live+heldShared+"/in", "x")
+				putAt(t, h.live+heldShared+".d/another", "a-host\n/another/held.json\nanother\n")
+			}, "Remove that once no run uses"},
+		} {
+			h := &placedHome{t: t, argv: argv, root: t.TempDir(), own: placedOwn}
+			h.live, h.held = h.root+"/home/.tool/settings.json", h.root+"/home/.crewlet/held.json"
+			row.does(h)
+			was := readAt(h.live)
+			code, said := h.runs(holdHomeShell(h.live, h.held, "box"))
+			if code == 0 || !strings.Contains(said, row.says) || !strings.Contains(said, h.live) && !strings.Contains(said, h.held) {
+				t.Errorf("%s: the hold exited %d saying %q, want it to say %q", name, code, said, row.says)
+			}
+			if _, err := os.Lstat(h.held); !errors.Is(err, os.ErrNotExist) || readAt(h.live) != was {
+				t.Errorf("%s: held all the same (%v), the path reads %q", name, err, readAt(h.live))
+			}
+		}
+	})
+}
+
+// A HOLD OR A PUT-BACK THAT STOOD STILL WHILE ANOTHER RUN CAME AND WENT, whatever step it stood at
+// and its lock broken from under it, leaves the person's file as it was once it has ended: it
+// goes on only while the lock is its own.
+//
+// Mutation: take the entry away without asking for the lock.
+func TestARunThatStoodStillLeavesThePersonsFile(t *testing.T) {
+	t.Parallel()
+	for _, stood := range []string{"a hold", "a put-back"} {
+		t.Run(stood, func(t *testing.T) {
+			t.Parallel()
+			shells := [][]string{{"dash"}, {"bash"}, {"busybox", "sh"}, {"mksh"}}
+			soon := func(cmd string) string {
+				return strings.ReplaceAll(hastyLock(t, cmd), `"$hlb" -ge 4 `, `"$hlb" -ge 1 `)
+			}
+			for n, steps := 1, 1; n <= steps; n++ {
+				argv := shells[n%len(shells)]
+				h := newPlacedHome(t, argv, "a file")
+				h.ends()
+				hold, back := holdHomeShell(h.live, h.held, "box"), h.putBack(false)
+				two := h.root + "/two/.crewlet/held.json"
+				other := "( " + soon(holdHomeShell(h.live, two, "two")) + " ) > /dev/null && printf 'the other run' > " + h.live + " && " +
+					soon(putBackHome(h.live, two, "two", sandbox.HomeLeftSettings))
+				cmd := hold
+				if stood == "a put-back" {
+					if code, said := h.runs(hold); code != 0 {
+						t.Fatalf("the hold exited %d saying %q", code, said)
+					}
+					putAt(t, h.live, placedRuns)
+					cmd = back
+				}
+				codes, said, started := whileAt(t, argv, n, cmd, other, false)
+				if steps = started; n > steps {
+					break // the two did not meet
+				}
+				if codes[1] != 0 {
+					t.Fatalf("met at program %d of %d, the other run exited %d saying %q", n, steps, codes[1], said[1])
+				}
+				if stood == "a hold" && codes[0] == 0 {
+					putAt(t, h.live, placedRuns)
+				}
+				all := said[0] + said[1] + h.ends()
+				if at, kept := h.kept()[h.own]; readAt(h.live) != h.own && (!kept || !strings.Contains(all, at)) {
+					t.Fatalf("met at program %d of %d, exited %d: the file holds %q; said %q", n, steps, codes[0], readAt(h.live), all)
+				}
+				if left := h.over(true); left != "" {
+					t.Fatalf("met at program %d of %d: the next look said %q", n, steps, left)
+				}
+			}
+		})
+	}
+}
+
+// A PUT-BACK THAT STOOD STILL LEAVES THE SHARED COPY TO THE RUN AT WORK by then, whatever step it
+// stood at and its lock broken from under it: a third run would take that run's text for the
+// person's own where the copy is gone. One step is past help, that of the removal itself, its
+// look at the lock just behind it ([heldLock]); the person's file is as it was after that too.
+//
+// Mutation: remove the shared copy without asking for the lock.
+func TestAPutBackThatStoodStillLeavesTheCopyOfARunAtWork(t *testing.T) {
+	t.Parallel()
+	shells := [][]string{{"dash"}, {"bash"}, {"busybox", "sh"}, {"mksh"}}
+	var gone []int
+	for n, steps := 1, 1; n <= steps; n++ {
+		argv := shells[n%len(shells)]
+		h := newPlacedHome(t, argv, "a file")
+		two := h.root + "/two/.crewlet/held.json"
+		other := "( " + strings.ReplaceAll(hastyLock(t, holdHomeShell(h.live, two, "two")), `"$hlb" -ge 4 `, `"$hlb" -ge 1 `) +
+			" ) > /dev/null && printf 'the other run' > " + h.live
+		codes, said, started := whileAt(t, argv, n, h.putBack(false), other, false)
+		if steps = started; n > steps {
+			break // the two did not meet
+		}
+		if got := readAt(h.live + heldShared); got == "" {
+			gone = append(gone, n)
+		} else if got != h.own {
+			t.Fatalf("met at program %d of %d: the copy beside the other run's file reads %q; said %q", n, steps, got, said)
+		}
+		if codes[1] != 0 {
+			t.Fatalf("met at program %d of %d, the other's hold exited %d saying %q", n, steps, codes[1], said[1])
+		}
+		code, last := h.runs(putBackHome(h.live, two, "two", sandbox.HomeLeftSettings))
+		if last += h.over(false); code != 0 || readAt(h.live) != h.own {
+			t.Fatalf("met at program %d of %d: after both ends (%d) the file holds %q; said %q", n, steps, code, readAt(h.live), last)
+		}
+	}
+	if len(gone) > 1 {
+		t.Errorf("met at programs %v the copy beside the other run's file was gone, want that at the removal's own step alone", gone)
+	}
+}
+
+// A SHARED COPY THAT GOES UNDER A HOLD IS NO SIGN THAT THERE WAS NO FILE, whatever step the hold
+// is at as it goes: the hold fails and says so, or has its copy, and the file stays.
+//
+// Mutation: note a file that was none wherever no copy stands.
+func TestACopyGoneUnderAHoldIsNotAFileThatWasNone(t *testing.T) {
+	t.Parallel()
+	shells := [][]string{{"dash"}, {"bash"}, {"busybox", "sh"}, {"mksh"}}
+	refused := 0
+	for n, steps := 1, 1; n <= steps; n++ {
+		argv := shells[n%len(shells)]
+		h := newPlacedHome(t, argv, "a file")
+		h.ends()
+		codes, said, started := whileAt(t, argv, n, holdHomeShell(h.live, h.held, "box"), "rm -f "+h.live+heldShared, true)
+		if steps = started; n > steps {
+			break // the two did not meet
+		}
+		if codes[0] == 0 {
+			putAt(t, h.live, placedRuns)
+		} else if refused++; !strings.Contains(said[0], "what was held of it is gone") && !strings.Contains(said[0], "crewlet-shared") {
+			t.Errorf("gone at program %d of %d, the hold exited %d saying %q", n, steps, codes[0], said[0])
+		}
+		if last := h.ends(); readAt(h.live) != h.own {
+			t.Fatalf("gone at program %d of %d, the hold exited %d: after the end the file holds %q; said %q", n, steps, codes[0], readAt(h.live), said[0]+last)
+		}
+	}
+	if refused == 0 {
+		t.Error("no hold found its copy gone, so this shows nothing")
+	}
+}
+
+// A RUN THAT ENDS WHILE ANOTHER BOX'S HOLD STANDS AT ANY STEP, the shared copy made and its entry
+// not yet, say, leaves the person's file as it was: with the lock still held it waits for that
+// hold, and with it lapsed it breaks it, and the hold stops there, saying so, and is taken anew.
+//
+// Mutation: make the entry, or note what is held, without asking for the lock again.
+func TestARunsEndMeetsAHoldThatStandsStill(t *testing.T) {
+	t.Parallel()
+	for _, lapsed := range []bool{true, false} {
+		t.Run(fmt.Sprintf("its lock lapsed %t", lapsed), func(t *testing.T) {
+			t.Parallel()
+			shells := [][]string{{"dash"}, {"bash"}, {"busybox", "sh"}, {"mksh"}}
+			stopped := 0
+			for n, steps := 1, 1; n <= steps; n++ {
+				argv := shells[n%len(shells)]
+				h := newPlacedHome(t, argv, "a file")
+				h.do(os.RemoveAll(h.live + heldShared))
+				h.do(os.RemoveAll(h.live + heldShared + ".d"))
+				two := h.root + "/two/.crewlet/held.json"
+				hold, back := holdHomeShell(h.live, two, "two"), h.putBack(false)
+				if lapsed {
+					back = strings.ReplaceAll(hastyLock(t, back), `"$hlb" -ge 4 `, `"$hlb" -ge 1 `)
+				}
+				codes, said, started := whileAt(t, argv, n, hold, back, !lapsed)
+				if steps = started; n > steps {
+					break // the two did not meet
+				}
+				if codes[1] != 0 {
+					t.Fatalf("met at program %d of %d, the end exited %d saying %q", n, steps, codes[1], said[1])
+				}
+				if codes[0] != 0 {
+					if stopped++; !lapsed || !strings.Contains(said[0], "the lock was broken from under the hold") {
+						t.Fatalf("met at program %d of %d, the hold exited %d saying %q", n, steps, codes[0], said[0])
+					}
+					if code, again := h.runs(putBackHome(h.live, two, "two", sandbox.HomeLeftSettings) + " && { " + hold + "; }"); code != 0 {
+						t.Fatalf("met at program %d of %d, the hold taken anew exited %d saying %q", n, steps, code, again)
+					}
+				}
+				putAt(t, h.live, "the other run's\n")
+				code, last := h.runs(putBackHome(h.live, two, "two", sandbox.HomeLeftSettings))
+				if at, kept := h.kept()[h.own]; code != 0 || (readAt(h.live) != h.own && (!kept || !strings.Contains(said[1], at))) {
+					t.Fatalf("met at program %d of %d, the holds exited %v: after both ends (%d) the file holds %q; said %q and %q", n, steps, codes, code,
+						readAt(h.live), said, last)
+				}
+			}
+			if lapsed && stopped == 0 {
+				t.Error("no hold lost its lock, so this shows nothing")
+			}
 		})
 	}
 }
@@ -788,6 +1583,267 @@ func TestTheFileBehindALinkTwoHomesShareGoesBack(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+// A RUN'S END LEAVES A PATH ANOTHER RUN STILL USES as that run has it, two homes over one linked
+// directory both holding the linked file in it, one of them having saved by a rename: the link
+// comes back as the other ends, or as its killed run's clear does. Two homes with a link each to
+// one file have theirs back at their own ends.
+//
+// Mutations, each red: make the link again under the other run; leave a link that is this home's
+// alone to the other run.
+func TestAPathAnotherRunStillUsesIsLeftToItsEnd(t *testing.T) {
+	t.Parallel()
+	for _, saved := range []string{"the first, then the second", "the second, then the first", "the first alone"} {
+		for _, each := range []bool{false, true} {
+			for _, cleared := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s, a link each %t, cleared %t", saved, each, cleared), func(t *testing.T) {
+					t.Parallel()
+					underEveryShell(t, func(t *testing.T, argv []string) {
+						root, err := filepath.EvalSymlinks(t.TempDir())
+						if err != nil {
+							t.Fatal(err)
+						}
+						h := &placedHome{t: t, argv: argv, root: root}
+						target := root + "/elsewhere/tool.json"
+						putAt(t, target, placedOwn)
+						linkTo(t, "../elsewhere/tool.json", root+"/dotfiles/settings.json")
+						var live, held, runs [2]string
+						for i, home := range []string{"/one", "/two"} {
+							live[i], held[i], runs[i] = root+home+"/.tool/settings.json", root+home+"/.crewlet/held.json", home[1:]+"'s\n"
+							if each {
+								linkTo(t, "../../elsewhere/tool.json", live[i])
+							} else {
+								linkTo(t, "../dotfiles", filepath.Dir(live[i]))
+							}
+							if code, said := h.runs(holdHomeShell(live[i], held[i], "box"+home[1:])); code != 0 {
+								t.Fatalf("the hold exited %d saying %q", code, said)
+							}
+							putAt(t, live[i], runs[i])
+						}
+						for _, i := range map[string][]int{"the first, then the second": {0, 1}, "the second, then the first": {1, 0}, "the first alone": {0}}[saved] {
+							putAt(t, live[i]+".new", runs[i])
+							h.do(os.Rename(live[i]+".new", live[i]))
+						}
+						before := time.Now().Add(-time.Minute)
+						for _, at := range []string{live[0], live[1], target} {
+							h.do(os.Chtimes(at, before, before))
+						}
+						ends := func(i int) string {
+							che := map[bool]string{true: "che=1; chl=1; "}[cleared]
+							code, said := h.runs(che + putBackHome(live[i], held[i], []string{"boxone", "boxtwo"}[i], sandbox.HomeLeftSettings))
+							if code != 0 {
+								t.Fatalf("the put-back exited %d saying %q", code, said)
+							}
+							return said
+						}
+						reads := readAt(live[1])
+						said := ends(0)
+						if got := readAt(live[1]); got != reads || strings.Contains(said, "another run still uses it") == each {
+							t.Errorf("after the first's end the second reads %q, want %q; the end said %q", got, reads, said)
+						}
+						if to, _ := os.Readlink(live[0]); each && to != "../../elsewhere/tool.json" {
+							t.Errorf("the first home's own link leads to %q after its end", to)
+						}
+						said = ends(1)
+						for _, at := range live {
+							if to, _ := os.Readlink(at); to == "" || readAt(at) != placedOwn {
+								t.Errorf("after both ends %s leads to %q and reads %q; the last said %q", at, to, readAt(at), said)
+							}
+						}
+					})
+				})
+			}
+		}
+	}
+}
+
+// A HOLD THAT NEVER HELD MAKES NOTHING OF ITS RECORD: killed with the place alone recorded, its
+// next clear leaves the path as another run at work there has it since, holding the file or not.
+//
+// Mutation: make the link again by the record of the place alone.
+func TestARecordOfThePlaceAloneMakesNothing(t *testing.T) {
+	t.Parallel()
+	underEveryShell(t, func(t *testing.T, argv []string) {
+		for _, shared := range []bool{false, true} {
+			h := newPlacedHome(t, argv, "a link")
+			records, err := filepath.Glob(h.held + "*")
+			h.do(err)
+			for _, at := range records {
+				if at != h.held+heldPlace {
+					h.do(os.Remove(at))
+				}
+			}
+			h.do(os.RemoveAll(h.target + heldShared + ".d"))
+			if shared {
+				putAt(t, h.target+heldShared+".d/another", "a-host\n/another/held.json\nanother\n")
+			} else {
+				h.do(os.Remove(h.target + heldShared))
+			}
+			h.do(os.Remove(h.live))
+			putAt(t, h.live, "another run's\n")
+			said := h.over(true)
+			if got := readAt(h.live); got != "another run's\n" || len(h.kept()) != 0 {
+				t.Errorf("shared %t: the clear left %q and kept %q, saying %q", shared, got, h.kept(), said)
+			}
+			if left, _ := filepath.Glob(h.held + "*"); len(left) != 0 {
+				t.Errorf("shared %t: the records %q stand after the clear", shared, left)
+			}
+		}
+	})
+}
+
+// whileAt runs cmd, and other, another run's, whole at the nth program cmd starts, or as far as
+// it gets before it waits for a lock cmd holds: it then goes on beside cmd where cmd goesOn, and
+// else cmd stands still until other has ended. It answers what each exited and said, and how
+// many programs cmd started.
+func whileAt(t *testing.T, argv []string, n int, cmd, other string, goesOn bool) (codes [2]int, said [2]string, started int) {
+	t.Helper()
+	waits, at := t.TempDir(), t.TempDir()
+	sleep, err := exec.LookPath("sleep")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeHostProgram(t, waits+"/sleep", []byte("#!/bin/sh\n: > "+at+"/other-waits\nexec "+sleep+" \"$@\"\n"), 0o700)
+	script := at + "/other.sh"
+	putAt(t, script, standIns(t, waits)+other)
+	// The other keeps no output of the program's open, or a `$(...)` around it would wait for the
+	// other, which may wait for the lock.
+	bin := numberedPrograms(t, homePrograms, at, "if [ $n = "+strconv.Itoa(n)+" ]; then ( "+strings.Join(argv, " ")+" "+script+" > /dev/null 2> "+at+"/other-said; "+
+		"echo $? > "+at+"/other-code; mv "+at+"/other-code "+at+"/other-done ) > /dev/null & until [ -e "+at+"/other-done ]"+
+		map[bool]string{true: " || [ -e " + at + "/other-waits ]"}[goesOn]+"; do "+sleep+" 0.01; done; fi")
+	c := exec.CommandContext(t.Context(), argv[0], append(argv[1:len(argv):len(argv)], "-c", standIns(t, bin)+cmd)...) //nolint:gosec // the case's own shell
+	var stderr strings.Builder
+	c.Dir, c.Stderr = t.TempDir(), &stderr // a pipe the other holds open too, so the wait is for both
+	if err = c.Run(); err != nil {
+		codes[0] = c.ProcessState.ExitCode()
+	}
+	entries, err := os.ReadDir(at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if _, err = strconv.Atoi(e.Name()); err == nil {
+			started++
+		}
+	}
+	if started == 0 {
+		t.Fatal("the script started no program that is stood in for")
+	}
+	if n <= started { // a program whose error stream was put elsewhere holds none open for the other
+		if err = exec.CommandContext(t.Context(), "sh", "-c", "until [ -e "+at+"/other-done ]; do "+sleep+" 0.01; done").Run(); err != nil { //nolint:gosec // the test's own directory
+			t.Fatal(err)
+		}
+	}
+	codes[1], err = strconv.Atoi(strings.TrimSpace(readAt(at + "/other-done")))
+	if err != nil && n <= started {
+		t.Fatalf("the other run did not end: %v", err)
+	}
+	return codes, [2]string{stderr.String(), readAt(at + "/other-said")}, started
+}
+
+// ONE RUN'S END AND ANOTHER'S START, AT WHATEVER STEP THEY MEET, LEAVE THE PERSON'S FILE AS IT
+// WAS, once both have ended: two homes over one linked directory, in it a linked file, or a link
+// leading nowhere, the first run having saved by a rename. So do two starts, and a rename by a
+// run at work while the other starts. Where the path stays a file, a run says where the person's
+// own is; and where the first run's shared hold is gone, or there was none, it is kept and named
+// where it can't go back under the other's.
+//
+// Mutations, each red: make the link again, or move one aside, or give back a file nobody holds
+// any more, or a copy of the run's own, without the lock beside the path.
+func TestARunsEndMeetsAnothersStartAtAnyStep(t *testing.T) {
+	t.Parallel()
+	shells := [][]string{{"dash"}, {"bash"}, {"busybox", "sh"}, {"mksh"}}
+	for _, layout := range []string{"a linked file", "a link leading nowhere", "a file, its hold gone", "a file, no shared hold"} {
+		links := !strings.HasPrefix(layout, "a file")
+		for _, meets := range []string{"the start within the end", "the end within the start", "a save within the start", "a start within the start"} {
+			if !links && !strings.Contains(meets, "end") {
+				continue
+			}
+			t.Run(layout+", "+meets, func(t *testing.T) {
+				t.Parallel()
+				for n, steps := 1, 1; n <= steps; n++ {
+					argv := shells[n%len(shells)]
+					root, err := filepath.EvalSymlinks(t.TempDir())
+					if err != nil {
+						t.Fatal(err)
+					}
+					path, target, own := root+"/dotfiles/settings.json", root+"/elsewhere/tool.json", ""
+					h := &placedHome{t: t, argv: argv, root: root}
+					h.do(os.MkdirAll(root+"/elsewhere", 0o700))
+					if !links {
+						target = path
+					}
+					if layout != "a link leading nowhere" {
+						own = placedOwn
+						putAt(t, target, own)
+					}
+					if links {
+						linkTo(t, "../elsewhere/tool.json", path)
+					}
+					var live, hold, back [2]string
+					for i, home := range []string{"/one", "/two"} {
+						live[i] = root + home + "/.tool/settings.json"
+						held := root + home + "/.crewlet/held.json"
+						linkTo(t, "../dotfiles", filepath.Dir(live[i]))
+						hold[i], back[i] = holdHomeShell(live[i], held, home[1:]), putBackHome(live[i], held, home[1:], sandbox.HomeLeftSettings)
+					}
+					must := func(cmd string) string {
+						code, _, said := saidUnder(t, argv, "", cmd)
+						if code != 0 {
+							t.Fatalf("exited %d saying %q", code, said)
+						}
+						return said
+					}
+					save := func(text string) string {
+						return "printf '%s' " + shellword.Quote(text) + " > " + path + ".new && mv -f " + path + ".new " + path
+					}
+					cmd, other := hold[1], map[string]string{"the end within the start": back[0], "a save within the start": save("saved again\n"),
+						"a start within the start": hold[0]}[meets]
+					if other == "" {
+						cmd, other = back[0], hold[1]
+					}
+					if layout == "a file, no shared hold" {
+						h.do(os.Chmod(filepath.Dir(path), 0o500)) //nolint:gosec // the test's own directory
+					}
+					if other != hold[0] {
+						must(hold[0])
+						h.do(os.Chmod(filepath.Dir(path), 0o700)) //nolint:gosec // the test's own directory
+						must(save("the first run's\n"))
+					}
+					if layout == "a file, its hold gone" {
+						h.do(os.RemoveAll(path + heldShared))
+						h.do(os.RemoveAll(path + heldShared + ".d"))
+					}
+					codes, said, started := whileAt(t, argv, n, cmd, other, true)
+					if steps = started; n > steps {
+						break // the two did not meet
+					}
+					if codes != [2]int{} {
+						t.Fatalf("met at program %d of %d, they exited %v saying %q", n, steps, codes, said)
+					}
+					putAt(t, live[1], "the second run's\n")
+					all := said[0] + said[1] + must(back[1]) + must(back[0])
+					keptAt, isKept := h.kept()[own]
+					if got := readAt(target); got != own && (links || !isKept || !strings.Contains(all, keptAt)) {
+						t.Errorf("the person's file holds %q, want %q; its own is kept at %q", got, own, keptAt)
+					}
+					if to, _ := os.Readlink(path); links && to != "../elsewhere/tool.json" && !strings.Contains(all, "Your own is "+target) {
+						t.Errorf("the path leads to %q, and nothing says where the person's own is", to)
+					}
+					for _, at := range []string{path, target} {
+						beside, _ := filepath.Glob(at + ".*")
+						if beside = slices.DeleteFunc(beside, func(at string) bool { return strings.Contains(at, heldAside) }); len(beside) != 0 {
+							t.Errorf("still there after both put-backs: %q", beside)
+						}
+					}
+					if t.Failed() {
+						t.Fatalf("met at program %d of %d; said %q", n, steps, all)
+					}
+				}
+			})
+		}
 	}
 }
 

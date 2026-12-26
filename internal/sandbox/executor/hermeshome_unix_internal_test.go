@@ -1162,7 +1162,7 @@ func TestNoHermesCommandRunsInTheHomeALinkLeadsTo(t *testing.T) {
 			{"the release", release},
 		} {
 			_ = os.Remove(log)
-			cmd := exec.CommandContext(t.Context(), sh.argv[0], append(slices.Clone(sh.argv[1:]), "-c", noHermesPackages(command.script))...) //nolint:gosec // the script under test
+			cmd := exec.CommandContext(t.Context(), sh.argv[0], append(slices.Clone(sh.argv[1:]), scriptFile(t, noHermesPackages(command.script)))...) //nolint:gosec // the script under test
 			cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "HOME="+paths.Home, "HERMES_HOME="+paths.HermesHome())
 			out, _ := cmd.CombinedOutput() // each fails, as its hermes does
 			homes := slices.DeleteFunc(strings.Fields(readAt(log)), func(home string) bool { return home == paths.HermesReleaseHome() })
@@ -1206,7 +1206,7 @@ func TestAReadOfTheReleaseRefusesAHermesHomeTheBoxCannotFollow(t *testing.T) {
 			"the release": box.asked,
 			"a run":       hermesScript(sandbox.RunRequest{}, Session{ID: "a-session"}, paths, hermesRunTimes()),
 		} {
-			cmd := exec.CommandContext(t.Context(), sh.argv[0], append(slices.Clone(sh.argv[1:]), "-c", noHermesPackages(script))...) //nolint:gosec // the script under test
+			cmd := exec.CommandContext(t.Context(), sh.argv[0], append(slices.Clone(sh.argv[1:]), scriptFile(t, noHermesPackages(script)))...) //nolint:gosec // the script under test
 			cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "HOME="+paths.Home, "HERMES_HOME="+paths.HermesHome())
 			said, err := cmd.CombinedOutput()
 			if err == nil || !strings.Contains(string(said), at+" is a link this box cannot follow, so the run does not start") {

@@ -1978,7 +1978,7 @@ func TestAHoldThatHeldLogsWhatItKeptAsLive(t *testing.T) {
 }
 
 // A PUT-BACK THE ENGINE RUNS LOGS WHAT IT SAID: one whose run's entry was
-// dropped as lapsed writes nothing back and says so on its error stream, which
+// dropped as lapsed while another run holds the file writes nothing back and says so on its error stream, which
 // nobody reads where it did not fail, so the engine logs it, for the clear and
 // for a start that failed.
 //
@@ -1996,9 +1996,10 @@ func TestAPutBackTheEngineRunsLogsWhatItSaid(t *testing.T) {
 			return (&Runner{harness: Copilot{}}).putBackUnstarted(t.Context(), box, p, nil)
 		},
 	} {
-		s := newSharedBoxes(t, 1, `{"theme":"dark"}`)
+		s := newSharedBoxes(t, 2, `{"theme":"dark"}`)
 		s.hold(0)
-		if err := os.RemoveAll(s.target + heldShared + ".d"); err != nil {
+		s.hold(1)
+		if err := os.Remove(s.target + heldShared + ".d/" + readAt(s.paths[0].CopilotHeldSettings()+heldToken)); err != nil {
 			t.Fatal(err)
 		}
 		before := len(logs.lines("executor_home_hold_said"))
@@ -2476,9 +2477,9 @@ func TestAPutBackWritesThroughAHomeFileKeptAsALink(t *testing.T) {
 					root := t.TempDir()
 					p := Paths{Home: root + "/home"}
 					dots := root + "/dots/" + filepath.Base(tc.live(p))
-					putAt(t, dots, tc.owned)
+					putAt(t, dots, tc.home)
 					linkTo(t, dots, tc.live(p))
-					putAt(t, tc.held(p), tc.home)
+					KilledHold(t, p, tc.live(p), tc.held(p), tc.owned)
 					if out, err := shellRun(t.Context(), sh.argv, root, tc.restore(p)); err != nil {
 						t.Fatalf("the put-back failed: %v (%s)", err, out)
 					}
