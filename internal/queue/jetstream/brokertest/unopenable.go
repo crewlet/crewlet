@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"sync"
 	"testing"
 )
 
@@ -97,6 +98,24 @@ func logDir(t testing.TB, storeDir string) string {
 		t.Fatalf("brokertest: %s names %v (%v), want the log of one stream", pattern, found, err)
 	}
 	return found[0]
+}
+
+// UnwritableVote has the broker with its store under storeDir unable to write its next vote for a
+// leader of the cluster's list of streams, until mend: it writes that list no more until it starts
+// again, whatever becomes of its disk. It votes once the member that leads the list stops.
+func UnwritableVote(t testing.TB, storeDir string) (mend func()) {
+	t.Helper()
+	vote := filepath.Join(storeDir, "jetstream", "$SYS", "_js_", "_meta_", "tav.idx.tmp")
+	if err := os.Symlink(filepath.Base(vote), vote); err != nil {
+		t.Fatalf("brokertest: link %s to itself: %v", vote, err)
+	}
+	mend = sync.OnceFunc(func() {
+		if err := os.Remove(vote); err != nil {
+			t.Errorf("brokertest: remove the link: %v", err)
+		}
+	})
+	t.Cleanup(mend)
+	return mend
 }
 
 // UnopenableBlock is [Unopenable] for one file of stream's messages, its block'th

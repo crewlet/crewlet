@@ -841,7 +841,25 @@ The node reads its broker's own health check for this, and raises [`stream_write
 
 What to do: look at the volume under `stream.store_dir`, and once it is well, restart that node. With several members, restart one at a time, each once the one before it raises no [`stream_copy_short`](#a-member-whose-copy-is-short). Don't wait for that alarm on a node that you haven't restarted, because its refill can be waiting for this restart, even one that is under way. If the alarm names this node as the only one that holds a stream whole, copy the `store_dir` while the node is stopped: have its machine stop it then, since [`crewlet fleet restart`](fleet.md#restarting-or-draining-a-node) starts it again at once.
 
-**Where to look when it's the leases.** The stream that fails may be the one that holds the leases (`KV_crewlet_leases`), on a single node or once two of three copies have failed. Then no heartbeat gets out, and each node drops its agents within `coordination.lease_ttl_seconds`, logged as `seat_dropped_unrenewable`. The alarm still stands wherever a node speaks for itself:
+##### When it is the list of streams
+
+Every member of a cluster also keeps a copy of the list of its streams and consumers. One that can no longer write that list does more harm than one that is down: it answers most requests for a stream or a consumer in the whole fleet with an error, whichever member they were meant for, so turns stand still on every node.
+
+So where the others can go on without it, the member **steps aside**: it switches all of its streams off, within about twenty seconds, and logs `broker_member_stepped_aside`. Its node runs on as a client of the others, keeps its agents and answers `/ready`. Turns that wait for the broker meanwhile take that much longer, and one can fail and be run again. The alarm says that the member has stepped aside.
+
+From then on the fleet has one copy of each stream fewer, and in a fleet of three the next member that fails stops it. So don't leave it that way:
+
+1. Look at the volume under `stream.store_dir` of the node with the alarm.
+2. Once the volume is well, restart **that node first**, before any other. Only a new process brings the member back: its start tries the volume and compares its copies, and a volume that works for a moment would have the member come and go otherwise.
+3. Wait until no node raises `stream_copy_short` before you restart another one.
+
+`crewlet fleet restart` refuses another node meanwhile and names the one that is aside. What rolls the fleet by itself, a StatefulSet for example, doesn't ask: mend and restart the node that is aside first, then roll.
+
+**Where the others can't spare it, the member stays**, logs `broker_member_stays`, and asks again every few seconds. The alarm then says what keeps it: another member is down, is behind, gives no answer, is about to go itself or has stepped aside already, or a stream would have too few whole copies left. Deal with that first, or restart the node with the alarm once its volume is well. A cluster of two has nobody to spare, and a single node has no cluster.
+
+##### Where to look when it's the leases
+
+The stream that fails may be the one that holds the leases (`KV_crewlet_leases`), on a single node or once two of three copies have failed. Then no heartbeat gets out, and each node drops its agents within `coordination.lease_ttl_seconds`, logged as `seat_dropped_unrenewable`. The alarm still stands wherever a node speaks for itself:
 
 - its own `/health`, as `worst`, and its row of `/fleet` where it is the node that answers;
 - the dashboard's retention page and `crewlet retention status`, with the stream's name;

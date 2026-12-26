@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/brokerleave"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/engineparent"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -451,6 +452,7 @@ func whyHeld(err error) (string, bool) {
 	var needs *BrokerNeedsNode
 	var fails *WouldNotStart
 	var boxes *boxesHold
+	var kept *brokerleave.NotSpared
 	switch {
 	case errors.As(err, &away):
 		return away.Why(), true
@@ -462,6 +464,8 @@ func whyHeld(err error) (string, bool) {
 		return fails.Why(), true
 	case errors.As(err, &boxes):
 		return boxes.Why(), true
+	case errors.As(err, &kept):
+		return kept.Why(), true
 	}
 	return "", false
 }
@@ -493,6 +497,9 @@ const spareAgain = 5 * time.Second
 // it takes from the broker is nothing.
 func (e *Engine) AwaitSpared(ctx context.Context) {
 	o := e.orders
+	// WHATEVER TURNS THE WAITING, the node goes: a signal, an order not to wait, a broker that died.
+	// The others count its member as gone from here on, before anything of it ends.
+	defer func() { _, _ = e.leavesBroker(context.WithoutCancel(ctx), true) }()
 	if !o.down.is() {
 		return
 	}
@@ -502,8 +509,14 @@ func (e *Engine) AwaitSpared(ctx context.Context) {
 	for ctx.Err() == nil {
 		goes := o.goes.Load()
 		held := e.held(ctx, goes, boxes)
-		if held == nil && e.goesNow(ctx, goes) {
-			return
+		if held == nil {
+			var back func()
+			if back, held = e.leavesBroker(ctx, goes.forced || goes.hurried); held == nil {
+				if e.goesNow(ctx, goes) {
+					return
+				}
+				back()
+			}
 		}
 		if ctx.Err() != nil || o.goes.Load() != goes {
 			continue
@@ -535,6 +548,18 @@ func (e *Engine) held(ctx context.Context, goes *goesFor, boxes *boxWait) error 
 		return err
 	}
 	return e.startsAgain(ctx)
+}
+
+// leavesBroker has the other members of the broker's cluster count this node's as gone, where they
+// go on without it: LAST OF ALL THAT IS JUDGED, since two nodes that go at once each found the
+// other one up until then (internal/brokerleave). A forced one asks nobody. back is for a node
+// that doesn't go after all.
+func (e *Engine) leavesBroker(ctx context.Context, forced bool) (back func(), err error) {
+	b, ok := e.backends.Queue.(brokerLeaver)
+	if !ok {
+		return func() {}, nil
+	}
+	return b.LeaveCluster(ctx, forced)
 }
 
 // goesNow has this node go as goes says, from where nothing turns it, unless it was told

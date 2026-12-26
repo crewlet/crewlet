@@ -172,6 +172,9 @@ type embeddedServer struct {
 	// stopped is which streams this member no longer writes; nil on a leaf, which
 	// holds none.
 	stopped *stoppedwrites.Watch
+	// steps answers the members that want to leave, and has this one step aside where its
+	// list of streams stopped (stepaside.go). Nil where copies is.
+	steps *stepper
 	// said is what a start says of its store directory once that can't be written.
 	said storeSaid
 }
@@ -429,12 +432,11 @@ func (s *Server) Process() (string, error) {
 	return shortcopy.RunnerOf(about.Metadata), nil
 }
 
-// OthersLack is the streams another member holds fewer messages of than this node's
-// embedded broker, now, each with the members that do, and the process that runs each
-// member that answered ([shortcopy.Watch.OthersLack]). None where [Queue.ShortCopies] has none.
-func (q *Queue) OthersLack(ctx context.Context) (lacking map[string][]string, heard map[string]string, err error) {
+// OthersLack is what the other members' copies lack of this node's embedded broker's, now
+// ([shortcopy.Watch.OthersLack]). Nothing where [Queue.ShortCopies] has none.
+func (q *Queue) OthersLack(ctx context.Context) (shortcopy.Others, error) {
 	if q.embedded == nil {
-		return nil, nil, nil
+		return shortcopy.Others{}, nil
 	}
 	return q.embedded.copies.OthersLack(ctx)
 }
@@ -1022,7 +1024,11 @@ func startEmbedded(ctx context.Context, cfg Config) (*embeddedServer, error) {
 	if !leaf {
 		e.stopped = stoppedwrites.For(ns)
 	}
-	if err := e.watchCopies(ctx); err != nil {
+	err = e.watchCopies(ctx)
+	if err == nil {
+		err = e.watchList(ctx)
+	}
+	if err != nil {
 		e.shutdown()
 		return nil, err
 	}
@@ -1600,7 +1606,11 @@ func (e *embeddedServer) shutdown() {
 // other broker writes there meanwhile. A nil sync, or no configured store
 // directory, syncs nothing.
 func (e *embeddedServer) shutdownSynced(sync func(dir string) error) error {
-	stopped := e.copies.LeaveList()
+	off := e.steps.close()
+	stopped := func() error { return nil }
+	if !off { // Else it was written as the member stepped aside, and there is nothing to read now.
+		stopped = e.copies.LeaveList()
+	}
 	e.copies.Close()
 	shutdownAndClean(e.ns, e.started, e.scratch)
 	if err := stopped(); err != nil {
