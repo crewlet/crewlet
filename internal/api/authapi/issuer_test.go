@@ -709,6 +709,13 @@ func TestTwoCompaniesUnderOneIssuerNeverResolveEachOthersSubject(t *testing.T) {
 // issuer would have, restricted where asked, and answers its cookie.
 func (r *issuerRig) issuerSession(t *testing.T, issuer, restricted bool, proved time.Time) string {
 	t.Helper()
+	return r.sessionDated(t, issuer, restricted, false, proved)
+}
+
+// sessionDated is [issuerRig.issuerSession], its sign-in one no measure dated where
+// undated.
+func (r *issuerRig) sessionDated(t *testing.T, issuer, restricted, undated bool, proved time.Time) string {
+	t.Helper()
 	lineage := uuid.Must(uuid.NewV7())
 	var under string
 	if issuer {
@@ -722,7 +729,7 @@ func (r *issuerRig) issuerSession(t *testing.T, issuer, restricted bool, proved 
 	cookie, err := fixtureSigner(t).Mint(session.Mint{
 		Lineage: lineage, Person: r.estate.person.ID, StartPosition: 1,
 		SignedInAt: fleettime.StoredStarted(clock), AbsoluteExpiresAt: fleettime.StoredDeadline(clock.Add(72 * time.Hour)),
-		EnrolmentOnly: restricted, Issuer: issuer,
+		EnrolmentOnly: restricted, Undated: undated, Issuer: issuer,
 	})
 	if err != nil {
 		t.Fatalf("mint: %v", err)

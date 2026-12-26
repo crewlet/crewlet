@@ -85,6 +85,14 @@ func (s *Service) begins(ctx context.Context) fleettime.Happened {
 	return at
 }
 
+// startsNow is now as a session's sign-in, and whether no measure dated it
+// ([session.Bearer.Undated]), on one reading.
+func (s *Service) startsNow(ctx context.Context) (at fleettime.Started, undated bool) {
+	c := s.signer.Clock().Pinned()
+	_, err := c.Happened(ctx)
+	return c.Started(), err != nil
+}
+
 // nameable is what of one sign-in a notice can name, empty for a sign-in none can:
 // a person no issuer's account is linked to, who reads no mark at all.
 type nameable struct {
@@ -106,7 +114,7 @@ func (how signIn) nameable(held iamdomain.Sighting) nameable {
 	n := nameable{subject: cmp.Or(how.proof.Issuer, held.IssuerLink), session: how.issuerSession,
 		since: how.began.SurelyAfter, undated: how.began.IsZero()}
 	if how.replaces != "" {
-		n.since, n.undated = how.signedIn.SurelyAfter, false
+		n.since, n.undated = how.signedIn.SurelyAfter, how.undated
 	}
 	return n
 }
@@ -162,10 +170,11 @@ func (s *Service) noticedOverSince(ctx context.Context, n nameable) (bool, error
 // errNoticed is a sign-in the issuer's notice ended before it was through.
 var errNoticed = errors.New("authapi: the issuer said the sign-in's account or session is over")
 
-// errUndated is a sign-in this node had no measure to date, where a notice of its
-// account stands: it can't say which came first, so the person is told to try again.
-var errUndated = errors.New("authapi: this node had no measure of the fleet's time to date the " +
-	"sign-in by, and a notice of its account stands")
+// errUndated is a sign-in no measure dated, where a notice of its account stands:
+// nobody can say which came first, so the person is told to try again, or for a session
+// already open to sign in again ([Service.answerNoticed]).
+var errUndated = errors.New("authapi: no measure of the fleet's time dated the sign-in, " +
+	"and a notice of its account stands")
 
 // sparedByNotices answers a sign-in or a replacement that a notice ended, or that
 // can't be told from one, and reports whether it may go on. Asked BEFORE anything is
@@ -198,6 +207,13 @@ func (s *Service) answerNoticed(w http.ResponseWriter, r *http.Request, how sign
 	err error) bool {
 
 	switch {
+	case errors.Is(err, errUndated) && how.replaces != "":
+		// FOR GOOD, as the session's start is its bearer's: trying again never
+		// tells, and a new sign-in does. Counted against nobody.
+		log.InfoContext(r.Context(), "api_step_up_session_undated", "replaces", how.replaces)
+		httpjson.FailWith(w, http.StatusForbidden, httpjson.CodeForbidden,
+			map[string]string{"detail": "This session can't be confirmed. Sign in again, then try once more."})
+		return false
 	case err != nil:
 		log.WarnContext(r.Context(), "api_issuer_marks_unread", "error", err)
 		marksUnread(w)
