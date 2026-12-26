@@ -114,12 +114,12 @@ func (e *Engine) issuerSignInThrough(ctx context.Context, rows callerRows, blind
 		return iamdomain.IssuerSignIn{}, fmt.Errorf("%w: %w", ErrNoSignInRows, err)
 	}
 	if rows.peers == nil {
-		if err := holdsFrom(ctx, rows.own, from); err != nil {
+		if err = holdsFrom(ctx, rows.own, from); err != nil {
 			return iamdomain.IssuerSignIn{}, fmt.Errorf("%w: %w", ErrNoSignInRows, err)
 		}
-		found, err := rows.own.SignInByIssuer(ctx, blind, end)
-		if !errors.Is(err, iamdomain.ErrNotCurrent) {
-			return found, err
+		mine, failed := rows.own.SignInByIssuer(ctx, blind, end)
+		if !errors.Is(failed, iamdomain.ErrNotCurrent) {
+			return mine, failed
 		}
 		// NOBODY, SAID BY ROWS SHORT OF THE LOG'S END, is asked again once they
 		// hold it: a copy in service is a few records behind as a matter of course.
