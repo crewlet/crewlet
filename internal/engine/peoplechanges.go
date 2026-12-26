@@ -1,0 +1,458 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/api/auth"
+	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/estate"
+	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/iam/credential"
+	"github.com/crewlet/crewlet/internal/iam/session"
+	"github.com/crewlet/crewlet/internal/iamdomain"
+	"github.com/crewlet/crewlet/internal/statelog"
+)
+
+// CHANGES TO PEOPLE FOR ANOTHER DATA NODE, whose own identity copy is out of
+// service ([estate.PeopleChanger]). This node judges the author again, by the
+// request path's own rule ([auth.Lineages]) and the route's own row of the
+// authority table, inside the snapshot the record is formed in.
+
+// peopleChanges makes them, through this node's writer and over its rows.
+type peopleChanges struct {
+	writer *iamdomain.Writer
+	rows   *iamdomain.Reader
+	fleet  fleettime.Clock
+}
+
+var _ estate.PeopleChanger = peopleChanges{}
+
+// gesture is one row of the authority table a change is judged by.
+type gesture struct {
+	action authz.Action
+	object authz.Object
+}
+
+func onPerson(action authz.Action, person string) gesture {
+	return gesture{action: action, object: authz.Object{Kind: authz.KindPerson, Owner: person}}
+}
+
+// as is this node's writer as by, whose every record is judged again in its own
+// snapshot: that its author may take g, and what also says.
+//
+// JUDGED ONCE BEFORE TOO, for whom the record names. Should the author's own name
+// move between the two, this node declines, and the next names them right.
+func (c peopleChanges) as(ctx context.Context, by estate.ChangeAuthor, g gesture,
+	also func(ctx context.Context, rows *iamdomain.Reader, p iam.Principal) error) (*iamdomain.Writer, error) {
+
+	may := func(ctx context.Context, rows *iamdomain.Reader) (iam.Principal, error) {
+		p, err := c.author(ctx, rows, by)
+		if err == nil {
+			err = c.judge(ctx, rows, by, p, g)
+		}
+		if err == nil && also != nil {
+			err = also(ctx, rows, p)
+		}
+		return p, err
+	}
+	author, err := may(ctx, c.rows)
+	if err != nil {
+		return nil, err
+	}
+	return c.writer.As(author).Judged(c.rows, func(ctx context.Context, rows *iamdomain.Reader) error {
+		now, err := may(ctx, rows)
+		if err == nil && iam.ActorFor(now) != iam.ActorFor(author) {
+			return cannotJudge("the change's author goes by another name since it was asked")
+		}
+		return err
+	}), nil
+}
+
+// cannotJudge is this node unable to say whether a change's author may make it:
+// nothing was written, and another node is asked.
+func cannotJudge(why string) error {
+	return &statelog.Unavailable{Reason: statelog.ReasonBehind, Detail: why}
+}
+
+// author is whom by's credential stands for on rows, under the asking node's
+// settings.
+func (c peopleChanges) author(ctx context.Context, rows *iamdomain.Reader, by estate.ChangeAuthor) (
+	iam.Principal, error) {
+
+	lineages, err := auth.LineagesOver(judgedRows{rows}, auth.LineageSettings{Admin: by.Admin, StepUp: by.StepUp,
+		Token: config.APIToken{ID: by.Token, Grants: by.TokenGrants}}, c.fleet)
+	if err != nil {
+		return iam.Principal{}, err
+	}
+	p, how := lineages.PrincipalFor(ctx, by.Credential, session.NeedWrite)
+	switch how {
+	case iam.Resolved:
+		return p, nil
+	case iam.Anonymous:
+		return iam.Principal{}, onRows(&authz.Refused{Over: true}, by, rows)
+	}
+	return iam.Principal{}, cannotJudge("this node can't say whom the credential " + by.Credential + " stands for")
+}
+
+// judge is the authority table's answer for p on g.
+func (c peopleChanges) judge(ctx context.Context, rows *iamdomain.Reader, by estate.ChangeAuthor,
+	p iam.Principal, g gesture) error {
+
+	d := authz.Decide(ctx, p, g.action, g.object, authz.NoChart{}, c.fleet)
+	switch {
+	case d.Unknown():
+		return cannotJudge("this node can't decide " + string(g.action) + ": " + d.Err.Error())
+	case !d.Allowed:
+		return onRows(authz.RefusedBy(d), by, rows)
+	}
+	return nil
+}
+
+// onRows is a refusal with what the rows it was reached on held, READ AFTER
+// THEM: a position before may be short of what they say, and would pass a change
+// of the author's rights for the same rows.
+func onRows(refused *authz.Refused, by estate.ChangeAuthor, rows *iamdomain.Reader) error {
+	held, admitted := rows.Through(), iamdomain.ThroughOf(by.AsOf)
+	refused.Rows = iam.RowsAt{Position: uint64(held.At.Packed()), Log: held.KeyedTo}
+	refused.Newer = admitted.Known() && !admitted.Covers(held)
+	return refused
+}
+
+// judgedRows is an identity reader as the request path's rule reads it.
+type judgedRows struct{ *iamdomain.Reader }
+
+func (r judgedRows) MachineToken(ctx context.Context, t credential.Token) (credential.TokenRow, error) {
+	return r.Reader.MachineToken(ctx, t.ID)
+}
+
+// SessionStanding asks for no proof that a session's absence is one: these rows
+// hold everything the caller was admitted on, its start included.
+func (r judgedRows) SessionStanding(ctx context.Context, lineage string) (iamdomain.HeldSession, error) {
+	return r.Reader.SessionStanding(ctx, lineage, 0)
+}
+
+func (r judgedRows) BoundSeat(ctx context.Context, login string) (session.PersonRow, error) {
+	return boundRowOf(ctx, r.Reader, login)
+}
+
+// EndSessions ends what a person holds, as `DELETE /iam/people/{id}/sessions`.
+func (c peopleChanges) EndSessions(ctx context.Context, by estate.ChangeAuthor, in estate.PeopleChange) (
+	iamdomain.Ended, error) {
+
+	w, err := c.as(ctx, by, onPerson(authz.ActionSessionEnd, in.Target), nil)
+	if err != nil {
+		return iamdomain.Ended{}, err
+	}
+	return w.EndSessions(ctx, w.Author(), in.Target, in.Reason, in.OpID)
+}
+
+// EndEveryone is `POST /iam/invalidate-all`.
+func (c peopleChanges) EndEveryone(ctx context.Context, by estate.ChangeAuthor, in estate.PeopleChange) (
+	iamdomain.Ended, error) {
+
+	w, err := c.as(ctx, by, gesture{action: authz.ActionSessionInvalidate}, nil)
+	if err != nil {
+		return iamdomain.Ended{}, err
+	}
+	return w.EndEveryone(ctx, in.OpID, in.Reason)
+}
+
+// Suspend is `PATCH /iam/people/{id}` to the stage suspended.
+func (c peopleChanges) Suspend(ctx context.Context, by estate.ChangeAuthor, in estate.PeopleChange) (
+	iamdomain.Ended, error) {
+
+	w, err := c.as(ctx, by, gesture{action: authz.ActionDirectoryWrite}, nil)
+	if err != nil {
+		return iamdomain.Ended{}, err
+	}
+	return w.Suspend(ctx, in.Target, in.OpID, in.Reason)
+}
+
+// Remove is `DELETE /iam/people/{id}`.
+func (c peopleChanges) Remove(ctx context.Context, by estate.ChangeAuthor, in estate.PeopleChange) (
+	iamdomain.Ended, error) {
+
+	w, err := c.as(ctx, by, gesture{action: authz.ActionDirectoryWrite}, nil)
+	if err != nil {
+		return iamdomain.Ended{}, err
+	}
+	result, err := w.Remove(ctx, in.Target, in.OpID, in.Reason)
+	return iamdomain.Ended{Result: result}, err
+}
+
+// RevokeCredential is `DELETE /iam/credentials/{id}`: a machine token, or, by
+// the row that asks more, what its owner proves themselves with. Never a second
+// factor, whose loss gives a password alone the account.
+func (c peopleChanges) RevokeCredential(ctx context.Context, by estate.ChangeAuthor, in estate.PeopleChange) (
+	iamdomain.CredentialRevoked, error) {
+
+	w, err := c.as(ctx, by, onPerson(authz.ActionCredentialWrite, in.Owner),
+		func(ctx context.Context, rows *iamdomain.Reader, p iam.Principal) error {
+			held, err := rows.Credentials(ctx, in.Owner)
+			if err != nil {
+				return cannotJudge("this node can't read what the credential is: " + err.Error())
+			}
+			for _, one := range held {
+				switch {
+				case one.ID != in.Target || one.Method == iamdomain.MethodToken:
+				case one.Method == iamdomain.MethodTOTP, one.Method == iamdomain.MethodRecovery:
+					return iamdomain.ErrOwnCopyNeeded
+				default:
+					return c.judge(ctx, rows, by, p, onPerson(authz.ActionCredentialProof, in.Owner))
+				}
+			}
+			return nil
+		})
+	if err != nil {
+		return iamdomain.CredentialRevoked{}, err
+	}
+	// THE PROOF WAS JUDGED ABOVE, in the snapshot the credential is withdrawn in.
+	return w.RevokeCredential(ctx, iamdomain.CredentialRevocation{PersonID: in.Owner,
+		CredentialID: in.Target, MayProve: true, OpID: in.OpID, Reason: in.Reason})
+}
+
+// RemoveIssuerLink is the first record of `DELETE /iam/people/{id}/issuer-link`,
+// whose second is [peopleChanges.EndSessions].
+func (c peopleChanges) RemoveIssuerLink(ctx context.Context, by estate.ChangeAuthor, in estate.PeopleChange) (
+	iamdomain.Ended, error) {
+
+	w, err := c.as(ctx, by, gesture{action: authz.ActionSignInWrite}, nil)
+	if err != nil {
+		return iamdomain.Ended{}, err
+	}
+	result, err := w.SetIssuerLink(ctx, iamdomain.IssuerLinkEdit{PersonID: in.Target, OpID: in.OpID,
+		Reason: in.Reason})
+	return iamdomain.Ended{Result: result}, err
+}
+
+// CancelInvitation is `DELETE /iam/invitations/{id}`.
+func (c peopleChanges) CancelInvitation(ctx context.Context, by estate.ChangeAuthor, in estate.PeopleChange) (
+	iamdomain.Ended, error) {
+
+	w, err := c.as(ctx, by, gesture{action: authz.ActionDirectoryWrite}, nil)
+	if err != nil {
+		return iamdomain.Ended{}, err
+	}
+	result, err := w.CancelInvitation(ctx, in.Target, in.OpID, in.Reason)
+	return iamdomain.Ended{Result: result}, err
+}
+
+// PeopleWriter is one caller's authority to change people, as the people pages
+// use it: this node's own writer, and while its identity copy is out of service,
+// another data node's for the changes that take access away.
+type PeopleWriter struct {
+	// Writer is this node's, as the caller. EVERY CHANGE NOT OVERRIDDEN BELOW is
+	// its own, on whatever this node's copy allows.
+	*iamdomain.Writer
+
+	engine   *Engine
+	caller   iam.Principal
+	settings func(context.Context) auth.LineageSettings
+	// rows says what this node's own rows hold, which another's must too.
+	rows interface{ Through() iamdomain.Through }
+	// out is whether that copy is out of service ([Engine.identityOut]).
+	out func(context.Context) bool
+}
+
+// PeopleWriter is p's, under the settings this node's guard admitted them by.
+func (e *Engine) PeopleWriter(own *iamdomain.Writer, p iam.Principal,
+	settings func(context.Context) auth.LineageSettings) PeopleWriter {
+	return PeopleWriter{Writer: own.As(p), engine: e, caller: p, settings: settings,
+		rows: e.IAM(), out: e.identityOut}
+}
+
+// PeopleChangedElsewhere reports that this node's identity copy is out of
+// service, so only what takes access away can be changed from here.
+func (e *Engine) PeopleChangedElsewhere(ctx context.Context) bool { return e.identityOut(ctx) }
+
+// author is the caller as another node judges them, or
+// [iamdomain.ErrOwnCopyNeeded] for one whose credential no other node's rows can
+// answer for: a grant of the Dashboard Assistant's, a development principal, or
+// none.
+func (w PeopleWriter) author(ctx context.Context) (estate.ChangeAuthor, error) {
+	name, err := auth.LineageOf(w.caller)
+	if err != nil || iam.ValidAssistName(name) || strings.HasPrefix(name, auth.DevPrincipalLoginPrefix) {
+		return estate.ChangeAuthor{}, fmt.Errorf("%w (acting through %q)", iamdomain.ErrOwnCopyNeeded, w.caller.Via)
+	}
+	mine := w.settings(ctx)
+	return estate.ChangeAuthor{Credential: name, AsOf: w.caller.AsOf, Admin: mine.Admin,
+		StepUp: mine.StepUp, Token: mine.Token.ID, TokenGrants: mine.Token.Grants}, nil
+}
+
+// changeElsewhere makes one change on another data node.
+//
+// NEVER HERE where none made it, unlike a person's own sign-out ([endThrough]):
+// what this node's rows still say of the caller may be over.
+func changeElsewhere[T any](ctx context.Context, w PeopleWriter, opID string,
+	ask func(context.Context, estate.Changes) (T, error), unknown func(statelog.Result) T) (T, error) {
+
+	var none T
+	by, err := w.author(ctx)
+	if err != nil {
+		return none, err
+	}
+	floor := w.rows.Through()
+	if !floor.Known() {
+		return none, fmt.Errorf("%w: %w", statelog.ErrUnavailable, errPositionUnknown)
+	}
+	// AND WHAT A PEOPLE PAGE SHOWED LAST, or a node behind it answers "nobody by
+	// that name" about somebody on the page.
+	for _, seen := range []iamdomain.Through{iamdomain.ThroughOf(by.AsOf), w.engine.peopleShown.through()} {
+		if seen.Covers(floor) {
+			floor = seen
+		}
+	}
+	asking, cancel := context.WithTimeout(ctx, peerEndBudget)
+	defer cancel()
+	answer, err := ask(asking, w.engine.router.Changes(by, floor))
+	var unserved *estate.ErrUnserved
+	var unread *estate.ErrUnknownKeys
+	switch {
+	// A NODE THAT ANSWERED IT RAN OUT OF TIME may have written the record first.
+	case errors.Is(err, estate.ErrOutcomeUnknown), errors.As(err, &unserved) && unserved.Silent(),
+		errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
+		log.WarnContext(ctx, "people_change_unknown", "op_id", opID, "error", err)
+		return unknown(statelog.Result{Outcome: statelog.OutcomeUnknown, OpID: opID}), nil
+	case errors.As(err, &unserved), errors.As(err, &unread):
+		return none, fmt.Errorf("%w: this node's identity copy is out of service, and no other "+
+			"data node made the change: %w", statelog.ErrUnavailable, err)
+	}
+	return answer, err
+}
+
+func unknownEnd(r statelog.Result) iamdomain.Ended { return iamdomain.Ended{Result: r} }
+
+// Revoke ends everything person holds ([iamdomain.Writer.Revoke]).
+func (w PeopleWriter) Revoke(ctx context.Context, person, opID, reason string) (statelog.Result, error) {
+	if !w.out(ctx) {
+		return w.Writer.Revoke(ctx, person, opID, reason)
+	}
+	ended, err := changeElsewhere(ctx, w, opID,
+		func(ctx context.Context, x estate.Changes) (iamdomain.Ended, error) {
+			return x.EndSessions(ctx, estate.PeopleChange{Target: person, Reason: reason, OpID: opID})
+		}, unknownEnd)
+	if err == nil && durable(ended.Result) {
+		w.engine.revokedThrough(person, ended)
+	}
+	return ended.Result, err
+}
+
+// InvalidateAll ends everybody's ([iamdomain.Writer.InvalidateAll]).
+func (w PeopleWriter) InvalidateAll(ctx context.Context, opID, reason string) (statelog.Result, error) {
+	if !w.out(ctx) {
+		return w.Writer.InvalidateAll(ctx, opID, reason)
+	}
+	ended, err := changeElsewhere(ctx, w, opID,
+		func(ctx context.Context, x estate.Changes) (iamdomain.Ended, error) {
+			return x.EndEveryone(ctx, estate.PeopleChange{Reason: reason, OpID: opID})
+		}, unknownEnd)
+	if err == nil && durable(ended.Result) {
+		w.engine.endedThrough.everybody(ended.Generation, ended.Result.Position)
+		w.engine.identityMoved(iamdomain.Moved{Everyone: true})
+	}
+	return ended.Result, err
+}
+
+// SetStage suspends a person ([iamdomain.Writer.SetStage]). Any other stage
+// needs this node's own copy: one of them lets the person back in.
+func (w PeopleWriter) SetStage(ctx context.Context, person string, stage iam.Stage,
+	opID, reason string) (statelog.Result, error) {
+
+	if !w.out(ctx) {
+		return w.Writer.SetStage(ctx, person, stage, opID, reason)
+	}
+	if stage != iam.StageSuspended {
+		return statelog.Result{}, iamdomain.ErrOwnCopyNeeded
+	}
+	ended, err := changeElsewhere(ctx, w, opID,
+		func(ctx context.Context, x estate.Changes) (iamdomain.Ended, error) {
+			return x.Suspend(ctx, estate.PeopleChange{Target: person, Reason: reason, OpID: opID})
+		}, unknownEnd)
+	if err == nil && durable(ended.Result) {
+		w.engine.goneThrough(person, ended.Epoch, ended.Result.Position)
+	}
+	return ended.Result, err
+}
+
+// Remove removes a person ([iamdomain.Writer.Remove]).
+func (w PeopleWriter) Remove(ctx context.Context, person, opID, reason string) (statelog.Result, error) {
+	if !w.out(ctx) {
+		return w.Writer.Remove(ctx, person, opID, reason)
+	}
+	ended, err := changeElsewhere(ctx, w, opID,
+		func(ctx context.Context, x estate.Changes) (iamdomain.Ended, error) {
+			return x.Remove(ctx, estate.PeopleChange{Target: person, Reason: reason, OpID: opID})
+		}, unknownEnd)
+	if err == nil && durable(ended.Result) {
+		w.engine.goneThrough(person, ended.Epoch, ended.Result.Position)
+	}
+	return ended.Result, err
+}
+
+// RevokeCredential withdraws one credential ([iamdomain.Writer.RevokeCredential]).
+func (w PeopleWriter) RevokeCredential(ctx context.Context, in iamdomain.CredentialRevocation) (
+	iamdomain.CredentialRevoked, error) {
+
+	if !w.out(ctx) {
+		return w.Writer.RevokeCredential(ctx, in)
+	}
+	revoked, err := changeElsewhere(ctx, w, in.OpID,
+		func(ctx context.Context, x estate.Changes) (iamdomain.CredentialRevoked, error) {
+			return x.RevokeCredential(ctx, estate.PeopleChange{Target: in.CredentialID, Owner: in.PersonID,
+				Reason: in.Reason, OpID: in.OpID})
+		},
+		func(r statelog.Result) iamdomain.CredentialRevoked { return iamdomain.CredentialRevoked{Result: r} })
+	if err == nil && durable(revoked.Result) {
+		// THE ONE ASKED FOR, whatever the answer lists: a second ask of one that
+		// landed lists none.
+		w.engine.endedThrough.credential(in.CredentialID, revoked.Position)
+		w.engine.identityMoved(iamdomain.Moved{People: []string{in.PersonID}})
+	}
+	return revoked, err
+}
+
+// SetIssuerLink removes a person's single sign-on link
+// ([iamdomain.Writer.SetIssuerLink]); making one needs this node's own copy.
+func (w PeopleWriter) SetIssuerLink(ctx context.Context, in iamdomain.IssuerLinkEdit) (statelog.Result, error) {
+	switch {
+	case !w.out(ctx):
+		return w.Writer.SetIssuerLink(ctx, in)
+	case in.Issuer != "":
+		return statelog.Result{}, iamdomain.ErrOwnCopyNeeded
+	}
+	ended, err := changeElsewhere(ctx, w, in.OpID,
+		func(ctx context.Context, x estate.Changes) (iamdomain.Ended, error) {
+			return x.RemoveIssuerLink(ctx, estate.PeopleChange{Target: in.PersonID, Reason: in.Reason, OpID: in.OpID})
+		}, unknownEnd)
+	return ended.Result, err
+}
+
+// CancelInvitation withdraws an invitation ([iamdomain.Writer.CancelInvitation]).
+func (w PeopleWriter) CancelInvitation(ctx context.Context, id, opID, reason string) (statelog.Result, error) {
+	if !w.out(ctx) {
+		return w.Writer.CancelInvitation(ctx, id, opID, reason)
+	}
+	ended, err := changeElsewhere(ctx, w, opID,
+		func(ctx context.Context, x estate.Changes) (iamdomain.Ended, error) {
+			return x.CancelInvitation(ctx, estate.PeopleChange{Target: id, Reason: reason, OpID: opID})
+		}, unknownEnd)
+	return ended.Result, err
+}
+
+// goneThrough holds here that person may not act since at, and ends what they
+// hold here. EVERYTHING ELSE OPEN IS CHECKED AGAIN, since a Tier A token acts
+// through the person's row under a login nobody here was told.
+func (e *Engine) goneThrough(person string, epoch uint64, at statelog.Position) {
+	e.endedThrough.gone(person, epoch, at)
+	e.identityMoved(iamdomain.Moved{Seats: true, People: []string{person}, Recheck: true})
+}
+
+// revokedAlready is the instant a credential ended through another node is shown
+// revoked at to a check, which reads only that there is one.
+var revokedAlready = time.UnixMilli(1).UTC()

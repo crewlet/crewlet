@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/artifacts/mediatype"
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/atlasdomain"
+	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/caveat"
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/doclet"
@@ -218,6 +219,7 @@ var sentinels = []sentinel{
 	{"iamdomain.ErrNotFound", iamdomain.ErrNotFound},
 	{"iamdomain.ErrNotLinked", iamdomain.ErrNotLinked},
 	{"iamdomain.ErrOperationReused", iamdomain.ErrOperationReused},
+	{"iamdomain.ErrOwnCopyNeeded", iamdomain.ErrOwnCopyNeeded},
 	{"iamdomain.ErrPeopleLimit", iamdomain.ErrPeopleLimit},
 	{"iamdomain.ErrProofNeeded", iamdomain.ErrProofNeeded},
 	{"iamdomain.ErrProofOver", iamdomain.ErrProofOver},
@@ -415,6 +417,8 @@ var typedKinds = []typedKind{
 	{"iamdomain.InvitationRedeemed", reflect.TypeFor[*iamdomain.InvitationRedeemed]()},
 	{"iamdomain.NotReadBack", reflect.TypeFor[*iamdomain.NotReadBack]()},
 	{"iamdomain.Refusal", reflect.TypeFor[*iamdomain.Refusal]()},
+
+	{"authz.Refused", reflect.TypeFor[*authz.Refused]()},
 
 	{"iam.LookRefused", reflect.TypeFor[*iam.LookRefused]()},
 

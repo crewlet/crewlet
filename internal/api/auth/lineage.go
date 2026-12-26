@@ -146,7 +146,7 @@ func (l *Lineages) session(ctx context.Context, name string, need session.Need) 
 		log.Log(ctx, UnreadLevel(ctx), "api_lineage_unavailable", "lineage", name,
 			"error", err)
 		return iam.Principal{}, iam.Unknown
-	case !held.Live(s.signer.Clock()):
+	case !held.Live(l.guard.sessionClock()):
 		return iam.Principal{}, iam.Anonymous
 	}
 	owner := held.Owner

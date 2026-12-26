@@ -42,6 +42,10 @@ type Reader struct {
 	lag       func() time.Duration
 	await     func(context.Context, statelog.Position) error
 
+	// tx is the one snapshot every read is made in ([Reader.in]), nil for a
+	// reader that takes one per read.
+	tx *sql.Tx
+
 	// passwordKeys is the last answer [usablePasswordsStatement] gave.
 	passwordKeys atomic.Pointer[passwordKeysAt]
 }
@@ -909,6 +913,9 @@ func (r *Reader) HoldsBlinds(ctx context.Context, end uint64) (bool, error) {
 // keyed lookup, never a scan per request ([Reader.passwordKeysIn]), asked before a
 // request decides anything.
 func (r *Reader) withTx(ctx context.Context, fn func(*sql.Tx) error) error {
+	if r.tx != nil {
+		return fn(r.tx)
+	}
 	// NO GUARD FOR A CLOSED ESTATE: Read answers [store.ErrNoEstate] while no
 	// file is open (an adoption between rename and reopen), the same answer.
 	if err := r.db.Read(store.Identity(ctx), fn); err != nil {

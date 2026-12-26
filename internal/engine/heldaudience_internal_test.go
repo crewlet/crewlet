@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -163,7 +164,7 @@ func TestAHeldCallsAdministratorsAreThePeoplePages(t *testing.T) {
 		t.Fatal(err)
 	}
 	served := &directoryCopy{}
-	e := statelessWithDirectory(t, served)
+	e := statelessWithDirectoryOver(t, served, func(q estate.Asker) estate.Asker { return q })
 	e.core.Store(node.core.Load())
 	asks := func(want string) {
 		t.Helper()
@@ -205,46 +206,48 @@ func (d inPages) People(ctx context.Context, q iamdomain.PeopleQuery) (iamdomain
 // first one's rows; leave a page to any rows whatever the one before it held.
 func TestANodeWithoutDataPutsAHeldCallToTheAdministrators(t *testing.T) {
 	t.Parallel()
-	served := &directoryCopy{}
-	e := statelessWithDirectory(t, served)
-	if e.IAM() != nil {
-		t.Fatal("the node holds a directory, and this case is about one that doesn't")
-	}
-	at := func(through iamdomain.Through) inPages {
-		return inPages{listed{node: "there", through: through}, seatPages(nil, "ada", "grace")}
-	}
-	remade := peopleThrough(3)
-	remade.KeyedTo = remade.KeyedTo.Add(time.Hour)
-	for _, tc := range []struct {
-		name    string
-		through iamdomain.Through
-	}{{"the first it asks", peopleThrough(50)}, {"older rows", peopleThrough(40)}, {"another log", remade}} {
-		served.listBy(at(tc.through))
-		if got := e.adminSeats(); !slices.Equal(got, []string{"ada", "grace"}) {
-			t.Errorf("%s: a held call is put to %v, want both administrators", tc.name, got)
+	synctest.Test(t, func(t *testing.T) {
+		served := &directoryCopy{}
+		e := statelessWithDirectory(t, served)
+		if e.IAM() != nil {
+			t.Fatal("the node holds a directory, and this case is about one that doesn't")
 		}
-	}
+		at := func(through iamdomain.Through) inPages {
+			return inPages{listed{node: "there", through: through}, seatPages(nil, "ada", "grace")}
+		}
+		remade := peopleThrough(3)
+		remade.KeyedTo = remade.KeyedTo.Add(time.Hour)
+		for _, tc := range []struct {
+			name    string
+			through iamdomain.Through
+		}{{"the first it asks", peopleThrough(50)}, {"older rows", peopleThrough(40)}, {"another log", remade}} {
+			served.listBy(at(tc.through))
+			if got := e.adminSeats(); !slices.Equal(got, []string{"ada", "grace"}) {
+				t.Errorf("%s: a held call is put to %v, want both administrators", tc.name, got)
+			}
+		}
 
-	served.listBy(at(peopleThrough(50)))
-	pages := e.peopleElsewhere(iamdomain.Through{})
-	first, err := pages(t.Context(), iamdomain.PeopleQuery{})
-	if err != nil || first.Next != "ada" {
-		t.Fatalf("the first page is %+v, %v", first, err)
-	}
-	served.listBy(at(peopleThrough(49)))
-	if next, err := pages(t.Context(), iamdomain.PeopleQuery{After: first.Next}); err == nil {
-		t.Errorf("a page older than the one before it was answered: %+v", next)
-	}
-	served.listBy(at(peopleThrough(51)))
-	if next, err := pages(t.Context(), iamdomain.PeopleQuery{After: first.Next}); err != nil || len(next.People) != 1 {
-		t.Errorf("a page as new as the one before it is %+v, %v", next, err)
-	}
+		served.listBy(at(peopleThrough(50)))
+		pages := e.peopleElsewhere(iamdomain.Through{})
+		first, err := pages(t.Context(), iamdomain.PeopleQuery{})
+		if err != nil || first.Next != "ada" {
+			t.Fatalf("the first page is %+v, %v", first, err)
+		}
+		served.listBy(at(peopleThrough(49)))
+		if next, err := pages(t.Context(), iamdomain.PeopleQuery{After: first.Next}); err == nil {
+			t.Errorf("a page older than the one before it was answered: %+v", next)
+		}
+		served.listBy(at(peopleThrough(51)))
+		if next, err := pages(t.Context(), iamdomain.PeopleQuery{After: first.Next}); err != nil || len(next.People) != 1 {
+			t.Errorf("a page as new as the one before it is %+v, %v", next, err)
+		}
 
-	served.listBy(nil)
-	if got := e.adminSeats(); len(got) != 0 {
-		t.Errorf("with no node answering a held call is put to %v", got)
-	}
-	if got := (&Engine{}).adminSeats(); len(got) != 0 {
-		t.Errorf("with no node to ask a held call is put to %v", got)
-	}
+		served.listBy(nil)
+		if got := e.adminSeats(); len(got) != 0 {
+			t.Errorf("with no node answering a held call is put to %v", got)
+		}
+		if got := (&Engine{}).adminSeats(); len(got) != 0 {
+			t.Errorf("with no node to ask a held call is put to %v", got)
+		}
+	})
 }

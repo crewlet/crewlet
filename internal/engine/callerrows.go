@@ -269,7 +269,7 @@ func (r callerRows) machineToken(ctx context.Context, presented credential.Token
 				return credential.TokenRow{}, errAbsentWhileOut
 			}
 			if err == nil {
-				over.token(&row)
+				over.token(presented.ID, &row)
 			}
 			return row, err
 		})
@@ -302,11 +302,12 @@ func (r callerRows) PersonByLoginVouched(ctx context.Context, login string) (
 			row := sightingOf(binding)
 			return vouchedBinding{row: row, vouch: vouch}, err
 		},
-		func(ctx context.Context, _ bool) (vouchedBinding, error) {
+		func(ctx context.Context, out bool) (vouchedBinding, error) {
 			bounded, cancel := context.WithTimeout(ctx, requestReadBudget)
 			defer cancel()
+			over := r.over.before(r.own, out)
 			row, vouch, err := r.own.PersonByLoginVouched(bounded, login)
-			return vouchedBinding{row: row, vouch: vouch}, err
+			return vouchedBinding{row: over.binding(row), vouch: vouch}, err
 		})
 	return bound.row, bound.vouch, err
 }

@@ -274,9 +274,10 @@ const (
 	// log's, which records what a seat's box did.
 	originEngine
 
-	// originWayIn is a write the sign-in surface makes, ending a session or
-	// everything a person holds ([Ends]). No tool makes one, so no tool's
-	// surface classes its refusals: the way in says them itself.
+	// originWayIn is a write a person waits on whom the asking node's own
+	// identity copy can't serve: the sign-in surface's ([Ends], [Opens]) and the
+	// people pages' ([Changes]). No tool makes one, so no tool's surface classes
+	// its refusals: the surface says them itself.
 	originWayIn
 )
 
@@ -911,9 +912,9 @@ func (s *opSpec) originatedByEngine() {
 	s.origin = originEngine
 }
 
-// byTheWayIn declares a write the sign-in surface makes ([originWayIn]), which a
-// person waits on: it waits [WayInAttempt] on one node, whatever its caller's own
-// deadline, so a silent node leaves time to ask another.
+// byTheWayIn declares a write a person waits on ([originWayIn]): it waits
+// [WayInAttempt] on one node, whatever its caller's own deadline, so a silent
+// node leaves time to ask another.
 func (o op[A, R]) byTheWayIn() op[A, R] {
 	if o.spec.class == opRead {
 		panic(fmt.Sprintf("estate: %s is a read, and only a write has an originator", o.spec.name))
