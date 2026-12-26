@@ -261,15 +261,26 @@ func TestASeatHearsItsMailAfterALinkBreaksWithItsRead(t *testing.T) {
 	}
 }
 
-// MAIL A NODE HANDED BACK COMES BACK THOUGH THE HAND-BACK WAS LOST WITH A LINK, for a first
-// failure's wait of a second as for a longer one: repeated while it waits, or once a read
-// finds the broker without it, minutes ahead of the ack window.
+// MAIL A NODE HANDS BACK COMES BACK THOUGH A LINK BREAKS WITH THE HAND-BACK, or with the
+// read it waits for, minutes ahead of the ack window.
 //
-// THE LINK BREAKS WITH THE NEXT READ THROUGH, since a failed message's return is sent once
-// that read was answered: broken before, the read is what is lost, and the return is owed.
+// A failed message's return is sent on the broker's word that no mail waits, so two reads
+// come before it: a poll, which runs out, and one of what waits now. Broken after the
+// first, the link takes the second with it, and the return stays owed until that read is
+// found lost and sent again. Broken after both, it takes the return, which is repeated
+// while it waits, or once a read finds the broker without it.
 //
-// Mutation: repeat no hand-back, and the message waits out its ack window, half an hour.
+// Mutations: send no lost read again, or repeat no hand-back, and the message waits out
+// its ack window, half an hour, or a third of it.
 func TestFailedMailComesBackAfterALinkBreaksWithItsReturn(t *testing.T) {
+	for name, through := range map[string]int{"with the read the return waits for": 1, "with the return": 2} {
+		t.Run(name, func(t *testing.T) { comesBackAfterItsReturn(t, through) })
+	}
+}
+
+// comesBackAfterItsReturn breaks the link once through of the seat's reads after the
+// failed turn have passed.
+func comesBackAfterItsReturn(t *testing.T, through int) {
 	c := StartPartitionableCluster(t, 3, js.Config{})
 	q, ctx := c.Client(t, 0), t.Context()
 	seat := uuid.New() // Only a seat's own inbox has one reader.
@@ -301,7 +312,8 @@ func TestFailedMailComesBackAfterALinkBreaksWithItsReturn(t *testing.T) {
 		t.Fatalf("publish: %v", err)
 	}
 	<-running
-	reads, err := nc.SubscribeSync("$JS.API.CONSUMER.MSG.NEXT." + stream + "." + inbox)
+	next := "$JS.API.CONSUMER.MSG.NEXT." + stream + "." + inbox
+	reads, err := nc.SubscribeSync(next)
 	if err != nil {
 		t.Fatalf("listen for the seat's reads: %v", err)
 	}
@@ -309,12 +321,18 @@ func TestFailedMailComesBackAfterALinkBreaksWithItsReturn(t *testing.T) {
 		t.Fatalf("flush: %v", err)
 	}
 	endTurn()
-	if _, err := reads.NextMsg(time.Minute); err != nil {
-		t.Fatalf("the seat's next read: %v", err)
+	for n := range through {
+		if _, err := reads.NextMsg(time.Minute); err != nil {
+			t.Fatalf("read %d of the seat after the failed turn: %v", n+1, err)
+		}
+	}
+	gone := next
+	if through > 1 {
+		gone = "-NAK {"
 	}
 	lost := c.Lose(t, 0, leader)
-	retry(t, "the return to be on the wire", func() error {
-		if !lost("-NAK {") {
+	retry(t, gone+" to be on the wire", func() error {
+		if !lost(gone) {
 			return errors.New("none has been sent yet")
 		}
 		return nil
