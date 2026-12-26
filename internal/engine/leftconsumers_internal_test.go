@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -101,6 +102,59 @@ func TestAStartClearsWhatTheNodesEarlierProcessesLeft(t *testing.T) {
 
 	leaseNodeOf(t, b, queue.WithProcess("next"))
 	awaitLeft(t, js, of["holder"], of["peer"])
+}
+
+// A BUCKET'S WATCH SAYS WHOSE IT IS THROUGH THE CLIENT THE ENGINE HANDS ITS STORES, whose writes prove
+// the node's links: a wrapper that kept the process to itself would have each watch of a killed node
+// stay, with nothing to say so. So the node's next process finds it.
+//
+// Mutation: a proving client that doesn't say which API it speaks.
+func TestABucketsWatchIsClearedByTheNodesNextProcess(t *testing.T) {
+	t.Parallel()
+	b, js, _ := leftOn(t)
+	_, leases := leaseNodeOf(t, b, queue.WithProcess("killed"))
+	if _, err := leases.WatchLive(t.Context(), coord.ClassSeat); err != nil {
+		t.Fatalf("watch the leases: %v", err)
+	}
+	meta, err := jsapi.NewMeta(js)
+	if err != nil {
+		t.Fatal(err)
+	}
+	held := func() (names []string) {
+		t.Helper()
+		if err := meta.ConsumerNames(t.Context(), "KV_crewlet_leases", func(name string) error {
+			names = append(names, name)
+			return nil
+		}); err != nil {
+			t.Fatalf("list the bucket's consumers: %v", err)
+		}
+		return names
+	}
+	left := held()
+	if len(left) == 0 {
+		t.Fatal("premise: the watch made no consumer")
+	}
+	for _, name := range left {
+		if of := jsapi.Account().For("left-node", "killed").OwnConsumer("bucket", ""); !strings.HasPrefix(name, of) {
+			t.Errorf("the watch's consumer is called %q, want %q and its ask's id", name, of)
+		}
+	}
+
+	next, err := jsapi.Account().For("left-node", "next").Client(js.Conn())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := jsapi.ClearLeft(t.Context(), next, "holder"); err != nil {
+		t.Fatalf("clear what the killed process left: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	for slices.ContainsFunc(held(), func(name string) bool { return slices.Contains(left, name) }) {
+		if ctx.Err() != nil {
+			t.Fatalf("the node's next process left some of %q", left)
+		}
+		time.Sleep(5 * time.Millisecond) //fixedwait:liveness
+	}
 }
 
 // unread is a lease store that never says who holds a resource.

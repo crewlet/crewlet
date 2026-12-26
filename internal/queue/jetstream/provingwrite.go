@@ -13,6 +13,7 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
+	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 )
 
@@ -35,10 +36,13 @@ type proving struct {
 // DataWriter is a client of the queue's own connection whose writes prove the data path
 // ([Queue.DataWrites]). It and [LeaseWriter] are TYPES OF THEIR OWN, so that the engine can't open its
 // coordination on a client that proves nothing, or on the other one's.
-type DataWriter struct{ jetstream.JetStream }
+type DataWriter struct{ proving }
 
 // LeaseWriter is one of the lease connection ([Queue.LeaseWrites]).
-type LeaseWriter struct{ jetstream.JetStream }
+type LeaseWriter struct{ proving }
+
+// API is the one of the client whose writes these are, for whoever is handed this one ([jsapi.Of]).
+func (p proving) API() (jsapi.API, error) { return jsapi.Of(p.JetStream) }
 
 // writes runs one write, which answers the stream whose copies acknowledged it, empty where they
 // didn't. That proves the links it began on, but for one whose proof was started anew meanwhile, its
