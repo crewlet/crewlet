@@ -135,6 +135,7 @@ import (
 	"github.com/crewlet/crewlet/internal/appleads"
 	"github.com/crewlet/crewlet/internal/appstoreconnect"
 	"github.com/crewlet/crewlet/internal/metaads"
+	"github.com/crewlet/crewlet/internal/module/connection"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/api/auth"
@@ -173,7 +174,6 @@ import (
 	"github.com/crewlet/crewlet/internal/setup"
 	"github.com/crewlet/crewlet/internal/slack"
 	sshint "github.com/crewlet/crewlet/internal/ssh"
-	"github.com/crewlet/crewlet/internal/words"
 )
 
 var log = logging.Get("api.setup")
@@ -639,6 +639,10 @@ type ToolState struct {
 	// answer alone.
 	SSH *SSHServers `json:"ssh,omitempty"`
 
+	// Module is the installed module it is a connection to, nil for an
+	// integration this build has itself.
+	Module *ModuleState `json:"module,omitempty"`
+
 	// Guide is the app's intro, setup steps and caution, flattened onto this
 	// answer; it lives in Go so the screen knows nothing about any app.
 	setup.Guide
@@ -843,8 +847,12 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	tools := make([]ToolState, 0, len(integration.Kinds))
-	for _, kind := range integration.Kinds {
+	kinds := slices.Clone(integration.Kinds)
+	for _, name := range connection.Names(fc.company) {
+		kinds = append(kinds, integration.Kind(name))
+	}
+	tools := make([]ToolState, 0, len(kinds))
+	for _, kind := range kinds {
 		state, ok := s.state(fc.company, fc.roster, kind)
 		if !ok {
 			continue
@@ -880,10 +888,7 @@ func (s *Service) one(w http.ResponseWriter, r *http.Request) {
 	}
 	state, ok := s.stateFor(r.Context(), fc.company, fc.roster, kind)
 	if !ok {
-		httpjson.FailWith(w, http.StatusNotFound, httpjson.CodeUnknownKind, map[string]string{
-			"detail": "this build serves no setup for " + string(kind),
-			"hint":   "one of " + words.Or(integration.Kinds),
-		})
+		refuseKind(w, fc.company, kind)
 		return
 	}
 	if kind == integration.KindSSH {
@@ -913,6 +918,8 @@ func (s *Service) state(company *config.Company, roster *org.Organization,
 	var configured, enabled bool
 	var guide setup.Guide
 	var managePath, heldBy string
+	var of *ModuleState
+	inbound := inboundPath(kind)
 	switch kind {
 	case integration.KindDatadog:
 		block := company.Integrations.Datadog
@@ -1140,7 +1147,17 @@ func (s *Service) state(company *config.Company, roster *org.Organization,
 			}
 		}
 	default:
-		return ToolState{}, false
+		c, err := connection.Of(company, string(kind))
+		if err != nil {
+			return ToolState{}, false
+		}
+		guide, reqs = c.Guide(), c.Requirements(s.resolve)
+		configured, enabled = c.Made, c.Made
+		inbound = c.Inbound("")
+		of = &ModuleState{
+			Name: c.Installed, Version: c.Module.Version, Title: c.Module.Title, Category: c.Module.Category,
+			Announce: c.Announce(), Kept: c.Kept(s.resolve),
+		}
 	}
 	// A handle field is a picker and needs the roster to pick from; without it
 	// it rendered one option, "Choose one", on a required field.
@@ -1177,13 +1194,13 @@ func (s *Service) state(company *config.Company, roster *org.Organization,
 	// as itself, and a GitHub App is one bot identity.
 	seatsRequired := kind == integration.KindSlack || kind == integration.KindGitHub
 	state := ToolState{
-		Kind: kind, Configured: configured, Enabled: enabled, Guide: guide,
+		Kind: kind, Module: of, Configured: configured, Enabled: enabled, Guide: guide,
 		Requirements:  reqs,
 		Seats:         seats,
 		Satisfied:     satisfied,
 		AgentsWaiting: agentsWaiting(seats, seatsRequired, nil),
 		FormComplete:  formComplete,
-		InboundPath:   inboundPath(kind),
+		InboundPath:   inbound,
 		CanProvision:  s.passes.Serves(kind),
 		SeatsRequired: seatsRequired,
 		ManagePath:    managePath,
@@ -1992,9 +2009,7 @@ func (s *Service) inputs(w http.ResponseWriter, r *http.Request) {
 	company := fc.company
 	state, ok := s.stateFor(r.Context(), company, fc.roster, kind)
 	if !ok {
-		httpjson.FailWith(w, http.StatusNotFound, httpjson.CodeUnknownKind, map[string]string{
-			"hint": "one of " + words.Or(integration.Kinds),
-		})
+		refuseKind(w, company, kind)
 		return
 	}
 
@@ -2130,8 +2145,8 @@ func (s *Service) writeInputs(w http.ResponseWriter, r *http.Request, fc fleetCo
 	// a hand-made registration keeps the old address while the surface reports
 	// ready, and the first symptom is an agent that stopped replying. Keyed on
 	// the ingress, not on a pass running: Slack's Request URL has no write API
-	// ([integration.Kind.Ingress]).
-	if kind.Ingress() == integration.IngressOperator {
+	// ([ingress]).
+	if ingress(kind, state) == integration.IngressOperator {
 		s.recordEndpoint(r.Context(), kind, s.webhookBase)
 	}
 	// The state the write left, read back; if that fails the write still
@@ -2201,9 +2216,7 @@ func (s *Service) disconnect(w http.ResponseWriter, r *http.Request) {
 	company := fc.company
 	state, ok := s.stateFor(r.Context(), company, fc.roster, kind)
 	if !ok {
-		httpjson.FailWith(w, http.StatusNotFound, httpjson.CodeUnknownKind, map[string]string{
-			"hint": "one of " + words.Or(integration.Kinds),
-		})
+		refuseKind(w, company, kind)
 		return
 	}
 	if !state.Configured {
@@ -2237,6 +2250,14 @@ func (s *Service) disconnect(w http.ResponseWriter, r *http.Request) {
 	// (force within this request, the 202 path when teardown finishes).
 	orphaned := orphanedSecrets(kind, state)
 	orphaned = slices.DeleteFunc(orphaned, s.stillUsedBySibling(r.Context(), kind, company, fc.roster))
+	if state.Module != nil && req.Force {
+		// No teardown runs, so what the engine kept for it stays as well.
+		for _, kept := range state.Module.Kept {
+			if kept.Present {
+				orphaned = append(orphaned, kept.SecretName)
+			}
+		}
+	}
 
 	// Asked for, not done here: the block carries the credential the teardown
 	// authenticates with, so removing it now would strand every webhook and

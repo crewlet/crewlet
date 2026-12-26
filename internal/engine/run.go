@@ -65,6 +65,7 @@ import (
 	"github.com/crewlet/crewlet/internal/maintenance"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/meet"
+	"github.com/crewlet/crewlet/internal/module/modulekeep"
 	"github.com/crewlet/crewlet/internal/node"
 	"github.com/crewlet/crewlet/internal/nodememory"
 	"github.com/crewlet/crewlet/internal/nodestart"
@@ -867,11 +868,12 @@ type Engine struct {
 
 	// nextStart is [Options.NextStart].
 	nextStart *issuereport.NextStart
-	// hasParent is [Options.HasParent], checkStart [Options.CheckStart], and goesDown
-	// [Options.GoesDown].
+	// hasParent is [Options.HasParent], checkStart [Options.CheckStart], goesDown
+	// [Options.GoesDown], and closes [Options.Closes].
 	hasParent  bool
 	checkStart func(ctx context.Context, file string) error
 	goesDown   func(stays *engineparent.Stopped)
+	closes     func(watched func() bool)
 	// settingsFile is [Options.SettingsFile], and askedMode [Options.AskedMode].
 	settingsFile *SettingsFile
 	askedMode    statelog.MaintenanceMode
@@ -925,6 +927,9 @@ type Engine struct {
 	// objects is this node's object store and, on a data node, the
 	// collector's duty (objects.go).
 	objects *objectStore
+
+	// modules is the packages of the company's modules ([Engine.Modules]).
+	modules *modulekeep.Packages
 
 	// uploads is this node's artifact upload and publish pipeline, built on
 	// first use (artifactupload.go).
@@ -1047,6 +1052,7 @@ type Engine struct {
 	// happens while running ([Engine.rebuildMaintenance]).
 	maintenance  atomic.Pointer[maintenance.Worker]
 	integrations *integration.Worker
+	connections  connections
 
 	// atlasCollect reads each connected integration's vendor whole for the
 	// atlas, a fleet singleton on a data node that publishes
@@ -1473,6 +1479,11 @@ type Options struct {
 	// somebody has it started. AS THE ORDER IS TAKEN, before [Engine.DownAsked] is closed or
 	// though it was long ago: however this process ends from there, that is what somebody asked.
 	GoesDown func(stays *engineparent.Stopped)
+
+	// Closes is told as the engine begins to hold its stop to a limit ([Engine.Closing]), that of
+	// a boot that failed included, and is given what says whether it still does: whoever holds
+	// this process to a limit too leaves the stop to the engine for as long. Nil is told nothing.
+	Closes func(watched func() bool)
 
 	// SettingsFile is the file the node was started with, which whoever runs the node is told of. Nil for an
 	// engine that was started with none, as a test's is.
@@ -2052,7 +2063,8 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		directoryNudge: make(chan struct{}, 1),
 	}
 	e.nextStart, e.hasParent, e.checkStart = opts.NextStart, opts.HasParent, opts.CheckStart
-	e.goesDown, e.settingsFile, e.askedMode = opts.GoesDown, opts.SettingsFile, opts.AskedMode
+	e.goesDown, e.closes = opts.GoesDown, opts.Closes
+	e.settingsFile, e.askedMode = opts.SettingsFile, opts.AskedMode
 	// On the engine's clock, which a test may pin after New.
 	e.ledger = fleet.NewLedger(e.now)
 	e.ledger.OnRunning(e.statusRowsMoved)
@@ -2237,7 +2249,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		if booted {
 			return
 		}
-		err = lostDuring(backends.Queue, err)
+		err = refusedDuring(ctx, backends.Queue, lostDuring(backends.Queue, err))
 		// A boot that is cancelled was stopped by what runs the node, so nobody is to wait
 		// for it. Said here: the caller has no engine yet to say it to.
 		if ctx.Err() != nil && e.away != nil {
@@ -2342,7 +2354,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	// And the object store, over the opened backend: every node reads and
 	// writes files through it from boot, in any mode.
 	//nolint:govet // shadow: scoped to this block; see .golangci.yml
-	if err := e.startObjects(); err != nil {
+	if err := e.startObjects(opts.Bootstrap.Store.Path); err != nil {
 		return nil, err
 	}
 
@@ -2587,8 +2599,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	// ordering that watches anything. At the host's own TTL, the lease its seats
 	// are held under ([seat.Watchdog] argues the two are one number): asked of
 	// the host, which resolved it, not e.leaseTTL.
-	e.watchdog = seat.NewWatchdog(n.Host().TTL())
-	e.watchdog.Watch("seat-host", n.Host())
+	e.watchSeats(n.Host())
 	// And the broker, whose death ends the process through the same exit as soon
 	// as there is a watchdog to end it ([Engine.watchBroker]).
 	e.watchBroker(ctx, backends.death)
@@ -4067,8 +4078,10 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (_ turn.Result, err e
 		Skills:  e.skills,
 		Fleet:   e.FleetTime(),
 		Reply:   reply,
+		// What joins its run while it works binds its submission too (ADR-3065).
+		Joined: e.runSteers.joinedTo(req.RunID),
 		// The seat's own writes since the turn began answer a pickup (ADR-0122).
-		PickupAnswer: e.pickupAnswerFor(req.Handle, tel.startedAt, reply),
+		PickupAnswer: e.pickupAnswerFor(req.Handle, tel.startedAt),
 		HandOver:     e.takeOverCheck(req.Handle, req.RunID),
 		TaskLeft: e.taskLeftFor(req.Handle, req.RunID, tel.workItem,
 			cmp.Or(tel.workSince, tel.startedAt), tel.wakeIDs),

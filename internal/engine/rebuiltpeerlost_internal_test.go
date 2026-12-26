@@ -30,7 +30,7 @@ func TestAPeerLostAfterReanchoringARebuiltLogIsEvictedOverTheRowsItLeft(t *testi
 			b, cfg := leftOnARebuiltLog(t)
 			e, _ := bootNode(t, &b, cfg)
 			running := opensAsALostPeer(t, e, published)
-			res := evictsTheLostPeer(t, e)
+			res := evictsTheLostPeer(t, e, statelog.NewOpID(time.Now(), "evict-x"))
 			for _, d := range res.Domains {
 				rebuilt := d.Domain == running.domain.Name()
 				if d.AfterReanchor != rebuilt || rebuilt && !strings.Contains(d.Remedy().Detail, "re-anchor that log here") {
@@ -49,11 +49,12 @@ func TestAPeerLostAfterReanchoringARebuiltLogIsEvictedOverTheRowsItLeft(t *testi
 // A LOST PEER WHOSE RECORD A TRIM LEFT IS GONE PAST with the force flag, since the log takes no
 // eviction from the node it left behind, and what it wrote there with the discard flag, since it
 // still counts. The record and the answer name it: with what its row
-// said, and where it has none with all it can hold, up to the log's end.
+// said, and where it has none with all it can hold, up to the log's end. WHILE IT RUNS, no flag does.
 //
 // The retention report shows it on the new log until then, to the node it left behind.
 //
-// Mutations: name the peers with a row alone; let the force flag give its records up.
+// Mutations: name the peers with a row alone; let the force flag give its records up; ask nobody whether
+// it runs.
 func TestAPeerLostOnATrimmedRebuiltLogIsGonePast(t *testing.T) {
 	t.Parallel()
 	for name, published := range map[string]bool{"its row is there": true, "it has no row": false} {
@@ -86,6 +87,18 @@ func TestAPeerLostOnATrimmedRebuiltLogIsGonePast(t *testing.T) {
 					plan, err, view.Discards)
 			}
 			ask.Discard = true
+			lease, _, err := e.backends.Coord.TryAcquire(t.Context(), coord.NodeResource("node-x"), coord.AcquireOptions{
+				Owner: "node-x:1", TTL: time.Hour, Meta: map[string]any{"roles": []string{"data"}}})
+			if err != nil || lease == nil {
+				t.Fatalf("node-x's presence: %v, %v", lease, err)
+			}
+			if plan, err := e.Reanchor(t.Context(), ask); !errors.Is(err, statelog.ErrReanchorRefused) ||
+				!strings.Contains(err.Error(), "node-x is running") {
+				t.Fatalf("with both flags beside node-x, which runs, the reanchor answers %+v, %v, want it refused", plan, err)
+			}
+			if _, err := e.backends.Coord.Release(t.Context(), lease.Resource, lease.Owner, lease.Epoch); err != nil {
+				t.Fatalf("stop node-x: %v", err)
+			}
 			plan, err := e.Reanchor(t.Context(), ask)
 			if err != nil || plan.Generation != 2 {
 				t.Fatalf("the forced reanchor = %+v, %v, want it into generation 2", plan, err)
@@ -95,7 +108,7 @@ func TestAPeerLostOnATrimmedRebuiltLogIsGonePast(t *testing.T) {
 				upTo = 2
 			}
 			if len(plan.GivenUp) != 1 || plan.GivenUp[0].Node != "node-x" || plan.GivenUp[0].Generation != 1 ||
-				plan.GivenUp[0].Seq != upTo || plan.GivenUp[0].StoredAt.IsZero() != published {
+				plan.GivenUp[0].Seq != upTo || plan.GivenUp[0].StoredAt.IsZero() {
 				t.Errorf("it went past %+v, want node-x at generation 1 up to %d", plan.GivenUp, upTo)
 			}
 			mustEvict(t, e, "a write after the reanchor", "op-after", "node-after")
@@ -150,7 +163,7 @@ func TestAPeerLostAfterEvictingTheNodeItLeftIsEvictedFromANodeStartedEmpty(t *te
 	running := opensAsALostPeer(t, e, true)
 	appendEvictionAs(t, running, statelog.NewOpID(time.Now(), "evict-b"), b.Node.ID, 1, "node-x")
 	refused := false
-	for _, d := range evictsTheLostPeer(t, e).Domains {
+	for _, d := range evictsTheLostPeer(t, e, statelog.NewOpID(time.Now(), "evict-x")).Domains {
 		if d.Domain != running.domain.Name() {
 			continue
 		}
@@ -168,7 +181,18 @@ func TestAPeerLostAfterEvictingTheNodeItLeftIsEvictedFromANodeStartedEmpty(t *te
 	b.Node.ID, b.Store.Path = "node-d", filepath.Join(filepath.Dir(b.Store.Path), "..", "d", "crewlet.db")
 	SeedStore(t, &b)
 	e, _ = bootNode(t, &b, cfg)
-	if res := evictsTheLostPeer(t, e); !res.Complete() {
+	// THE SAME GESTURE ASKED AGAIN WHILE IT IS BEHIND, as the verb says to: it reads every log from the
+	// start, and on a busy machine that outlasts the seconds an eviction waits.
+	var res GateResult
+	op := statelog.NewOpID(time.Now(), "evict-x")
+	waitUntil(t, 60*time.Second, "node-d to have read its logs", func() bool {
+		res = evictsTheLostPeer(t, e, op)
+		return !slices.ContainsFunc(res.Domains, func(d DomainGate) bool {
+			var refusal *statelog.Unavailable
+			return errors.As(d.Err, &refusal) && refusal.Reason == statelog.ReasonBehind
+		})
+	})
+	if !res.Complete() {
 		t.Fatalf("the eviction from a node started empty = %+v, want every log to hold it", res)
 	}
 }
@@ -281,9 +305,14 @@ func opensAsALostPeer(t *testing.T, e *Engine, published bool) *runningLog {
 		t.Fatalf("append node-x's generation record: %v", err)
 	}
 	if published {
+		_, _, stored, held, err := running.log.At(t.Context(), seq)
+		if err != nil || !held {
+			t.Fatalf("read node-x's generation record back: %v, %v", held, err)
+		}
 		if err := e.backends.Fleet.PutPositions(t.Context(), coord.NodePositions{NodeID: "node-x", At: time.Now().UTC(),
 			Domains: map[string]coord.DomainPosition{running.domain.Name(): {Generation: 1, Seq: seq,
-				AppliedThrough: seq, StreamCreatedAt: stats.CreatedAt}}}); err != nil {
+				AppliedThrough: seq, StreamCreatedAt: stats.CreatedAt,
+				CheckpointStoredAt: statelog.AppliedInstant(stored)}}}); err != nil {
 			t.Fatalf("publish node-x's row: %v", err)
 		}
 	}
@@ -296,10 +325,9 @@ func opensAsALostPeer(t *testing.T, e *Engine, published bool) *runningLog {
 	return running
 }
 
-func evictsTheLostPeer(t *testing.T, e *Engine) GateResult {
+func evictsTheLostPeer(t *testing.T, e *Engine, op string) GateResult {
 	t.Helper()
-	res, err := e.NodeGate().Evict(t.Context(), GateRequest{Node: "node-x",
-		OpID: statelog.NewOpID(time.Now(), "evict-x"), By: gateOperator})
+	res, err := e.NodeGate().Evict(t.Context(), GateRequest{Node: "node-x", OpID: op, By: gateOperator})
 	if err != nil {
 		t.Fatalf("evict node-x: %v", err)
 	}

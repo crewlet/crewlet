@@ -107,12 +107,12 @@ func newTrustRigOn(t *testing.T, agent string) *trustRig {
 }
 
 // chain makes the live company hold the rig's seat on the executor chain
-// keys, drawn from zulu (Claude Code) and agy (Antigravity), both with an
+// keys, drawn from zulu (Codex) and agy (Antigravity), both with an
 // in-box runner.
 func (r *trustRig) chain(t *testing.T, keys org.ProviderKeys) {
 	t.Helper()
 	agy := harnessProvider(t, chainMember{key: "agy", agent: executor.AntigravityCLIName, model: "gemini-golden"})
-	zulu := harnessProvider(t, chainMember{key: "zulu", agent: "claude-code", model: "claude-golden"})
+	zulu := harnessProvider(t, chainMember{key: "zulu", agent: executor.CodexName, model: "gpt-golden"})
 	models, err := phase.NewRegistry([]phase.Entry{{Key: "zulu", Provider: zulu}, {Key: "agy", Provider: agy}})
 	if err != nil {
 		t.Fatalf("NewRegistry: %v", err)
@@ -122,7 +122,7 @@ func (r *trustRig) chain(t *testing.T, keys org.ProviderKeys) {
 		DefaultPlacement: sandbox.Direct,
 		Runners: map[string]sandbox.Runner{
 			executor.AntigravityCLIName: sandbox.NewFakeRunner(executor.AntigravityCLIName),
-			"claude-code":               sandbox.NewFakeRunner("claude-code"),
+			executor.CodexName:          sandbox.NewFakeRunner(executor.CodexName),
 		},
 	})
 	if err != nil {
@@ -239,7 +239,7 @@ func TestATrustNamesOnlyARepositoryItsRunCanLoadForItsOwnHarness(t *testing.T) {
 		{"this company's Gitlet by its URL", "https://x-access-token:sk-not-real@git.example.com/box/git/web.git",
 			repoconfig.AntigravityCLI,
 			builtin.ErrRepoConfigRepoRefused, tools.RefusalInvalid},
-		{"another harness's config", "web", "claude-code", builtin.ErrRepoConfigOtherHarness,
+		{"another harness's config", "web", executor.CodexName, builtin.ErrRepoConfigOtherHarness,
 			tools.RefusalInvalid},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -284,7 +284,7 @@ func TestATrustNamesOnlyARepositoryItsRunCanLoadForItsOwnHarness(t *testing.T) {
 
 // A TRUST MAY NAME ANY HARNESS A LAUNCH OF ITS SEAT RUNS: a fallover launch
 // runs another member of the seat's executor chain and loads that member's
-// trusts, so a run on Claude Code may trust Antigravity's config where
+// trusts, so a run on Codex may trust Antigravity's config where
 // Antigravity is in its seat's chain, and is refused it, naming the harnesses
 // the seat's runs do run, where it is not.
 //
@@ -301,7 +301,7 @@ func TestATrustMayNameAnyHarnessOfItsSeatsExecutorChain(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			rig := newTrustRigOn(t, "claude-code")
+			rig := newTrustRigOn(t, executor.CodexName)
 			rig.chain(t, tc.chain)
 			got, err := runTrusts{engine: rig.e}.Trust(t.Context(), rig.turn, rig.launch,
 				rig.request(builtin.RepoConfigRepo{Name: "web"}, 0))
@@ -309,8 +309,8 @@ func TestATrustMayNameAnyHarnessOfItsSeatsExecutorChain(t *testing.T) {
 			case tc.ok && (err != nil || got.Trust.Harness != repoconfig.AntigravityCLI || len(rig.held(t)) != 1):
 				t.Fatalf("a trust of a chain member's config answered %+v, %v; want it written", got, err)
 			case !tc.ok && (!errors.Is(err, builtin.ErrRepoConfigOtherHarness) ||
-				!strings.Contains(err.Error(), `your seat's runs run "claude-code", not "antigravity-cli"`)):
-				t.Fatalf("a trust of a harness outside the chain answered %v, want it refused naming claude-code", err)
+				!strings.Contains(err.Error(), `your seat's runs run "codex", not "antigravity-cli"`)):
+				t.Fatalf("a trust of a harness outside the chain answered %v, want it refused naming codex", err)
 			case !tc.ok && len(rig.held(t)) != 0:
 				t.Fatalf("a refused trust left %+v", rig.held(t))
 			}
@@ -539,7 +539,7 @@ func TestEverySpellingOfThisCompanysGitletIsRedirectedToItsName(t *testing.T) {
 }
 
 // trustGateCompany is two seats on one model: web, whose case puts it on
-// Antigravity, and dev, on Claude Code.
+// Antigravity, and dev, on Codex.
 const trustGateCompany = `
 name: Acme
 providers:
@@ -581,7 +581,7 @@ func TestTheTrustIsOfferedOnlyToARunWhoseHarnessGatesRepositoryConfig(t *testing
 		t.Errorf("every seat's registry holds %s", builtin.TrustRepositoryConfigTool)
 	}
 	agy := harnessProvider(t, chainMember{key: "agy", agent: executor.AntigravityCLIName, model: "gemini-golden"})
-	zulu := harnessProvider(t, chainMember{key: "zulu", agent: "claude-code", model: "claude-golden"})
+	zulu := harnessProvider(t, chainMember{key: "zulu", agent: executor.CodexName, model: "gpt-golden"})
 	models, err := phase.NewRegistry([]phase.Entry{{Key: "zulu", Provider: zulu}, {Key: "agy", Provider: agy}})
 	if err != nil {
 		t.Fatalf("NewRegistry: %v", err)
@@ -593,7 +593,7 @@ func TestTheTrustIsOfferedOnlyToARunWhoseHarnessGatesRepositoryConfig(t *testing
 		DefaultPlacement: sandbox.Direct,
 		Runners: map[string]sandbox.Runner{
 			executor.AntigravityCLIName: sandbox.NewFakeRunner(executor.AntigravityCLIName),
-			"claude-code":               sandbox.NewFakeRunner("claude-code"),
+			executor.CodexName:          sandbox.NewFakeRunner(executor.CodexName),
 		},
 	})
 	if err != nil {
@@ -653,8 +653,8 @@ func TestALaunchCarriesOnlyItsSeatsTrustsForTheHarnessItRuns(t *testing.T) {
 	if got == nil || got.Unread || got.Harness != repoconfig.AntigravityCLI || !slices.Equal(got.Trusted, want) {
 		t.Fatalf("the launch carries %+v, want the seat's Antigravity trusts %+v", got, want)
 	}
-	if got := rig.e.launchRepoConfig(t.Context(), rig.turn, "claude-code"); got != nil {
-		t.Errorf("a Claude Code launch carries %+v, want none", got)
+	if got := rig.e.launchRepoConfig(t.Context(), rig.turn, executor.CodexName); got != nil {
+		t.Errorf("a Codex launch carries %+v, want none", got)
 	}
 }
 

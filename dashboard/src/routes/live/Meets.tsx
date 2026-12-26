@@ -2,7 +2,7 @@
  * Meets — seats talking live, each in its own session, and what they settled.
  *
  * A meet is a RECORD every seat in it agrees on (who was called, who joined and
- * why one did not, the message count, the outcome's confirmations), and its
+ * why one did not, the message count, who is done with the outcome), and its
  * words are the event log's: each message is a `meet_message_sent` row,
  * redacted as it was published. `meets` lists the record; `meet{id}` answers
  * one meet's record and its rows, the messages in the meet's own order (`seq`),
@@ -41,7 +41,7 @@ import { peekHref, usePeekControls } from "~/app/frame/peekAddress.ts";
 import { usePeekNeighbours } from "~/app/frame/PeekHost.tsx";
 import { href } from "~/app/router.tsx";
 import { MessageSquareGlyph, MessagesSquareGlyph, UsersGlyph } from "@crewlethq/icons/glyphs";
-import { MEET_CLOSE_REASONS, MEET_REASONS } from "~/contract/meet.ts";
+import { MEET_CLOSE_REASONS, MEET_MESSAGE_KINDS, MEET_REASONS } from "~/contract/meet.ts";
 import { useEvents, useOrg } from "~/lib/store-hooks.ts";
 import { useQuery } from "~/lib/useQuery.ts";
 import { eventLogOf } from "~/lib/eventLog.ts";
@@ -87,6 +87,26 @@ function KeyName({ k, seatName }: { k: string; seatName: (handle: string) => str
   );
 }
 
+/** Several participants in one sentence, each named by its key. */
+function KeyNames({ keys, seatName }: { keys: string[]; seatName: (handle: string) => string }) {
+  return (
+    <>
+      {keys.map((k, i) => (
+        <Fragment key={k}>
+          {i > 0 && (i === keys.length - 1 ? " and " : ", ")}
+          <KeyName k={k} seatName={seatName} />
+        </Fragment>
+      ))}
+    </>
+  );
+}
+
+/** The key a participant is named by: its seat's handle, or its run's. */
+const keyOf = (p: MeetParticipant) => (p.run ? `${p.seat}/${p.run}` : p.seat);
+
+/** Whether a participant is in the meet, or on its way into it. */
+const isIn = (p: MeetParticipant) => p.state === "joined" || p.state === "called";
+
 /**
  * The transcript of the turn somebody was in the meet with, one press from their
  * name: a meet holds only what its seats said to each other, and what each one's
@@ -125,6 +145,11 @@ export function reasonSentence(reason: string): string {
 /** Why a meet closed, as a sentence, or its own word where this build has none. */
 function closeSentence(reason: string): string {
   return (MEET_CLOSE_REASONS as Record<string, string>)[reason] ?? reason;
+}
+
+/** What a message does toward the meet's end, or its own word where this build has none. */
+function kindLabel(kind: string): string {
+  return (MEET_MESSAGE_KINDS as Record<string, string>)[kind] ?? kind;
 }
 
 function MeetState({ meet }: { meet: MeetRow }) {
@@ -183,11 +208,11 @@ function ParticipantState({ p }: { p: MeetParticipant }) {
   );
 }
 
-/** A seat's answer to the outcome, empty until it gave one. */
-function Verdict({ p }: { p: MeetParticipant }) {
-  if (p.verdict === "confirm") return <Tag variant="success">confirmed</Tag>;
-  if (p.verdict === "object") return <Tag variant="danger">objected</Tag>;
-  return p.verdict ? <Tag>{p.verdict}</Tag> : null;
+/** Whether a participant is done with the outcome put to the meet, empty before one is. */
+function Done({ meet, p }: { meet: MeetRow; p: MeetParticipant }) {
+  if (p.done) return <Tag variant="success">done</Tag>;
+  if (!meet.outcome || !isIn(p)) return null;
+  return <Tag appearance="outline">{meet.status === "open" ? "not done yet" : "not done"}</Tag>;
 }
 
 /** Who was called and where each stands: one grid, on the page and in the peek. */
@@ -199,7 +224,7 @@ function Participants({ meet, now }: { meet: MeetRow; now: number }) {
       name="seats"
       aria-label="Who was called"
       rows={meet.participants}
-      rowKey={(p) => (p.run ? `${p.seat}/${p.run}` : p.seat)}
+      rowKey={keyOf}
       // THE CALL'S OWN ORDER, the caller's list: no head re-sorts it.
       serverSorted
       columns={[
@@ -239,7 +264,7 @@ function Participants({ meet, now }: { meet: MeetRow; now: number }) {
           // nothing here rather than a dash that reads as a missing answer.
           cell: (p) => (p.reason ? reasonSentence(p.reason) : null),
         },
-        { key: "verdict", header: "Outcome", shrink: true, cell: (p) => <Verdict p={p} /> },
+        { key: "done", header: "Outcome", shrink: true, cell: (p) => <Done meet={meet} p={p} /> },
         {
           key: "at",
           header: "Since",
@@ -288,12 +313,7 @@ function Transcript({
       m.to.length > 0 ? (
         <>
           {" → "}
-          {m.to.map((k, i) => (
-            <Fragment key={k}>
-              {i > 0 && ", "}
-              <KeyName k={k} seatName={seatName} />
-            </Fragment>
-          ))}
+          <KeyNames keys={m.to} seatName={seatName} />
         </>
       ) : null;
     lines.push(
@@ -308,7 +328,7 @@ function Transcript({
             label={`${seatName(m.from.split("/")[0]!)}’s transcript, message ${m.seq}`}
           />
           {m.asks_answer && <Tag appearance="outline">asks an answer</Tag>}
-          {m.closing && <Tag appearance="outline">closing</Tag>}
+          {m.kind && <Tag appearance="outline">{kindLabel(m.kind)}</Tag>}
           <span className="spacer" />
           <span className="t-caption nowrap">{relTime(m.at, now)}</span>
         </div>
@@ -319,7 +339,11 @@ function Transcript({
   return <ol className="meet-words">{lines}</ol>;
 }
 
-/** The outcome, who closed it and why, and who objected. */
+/**
+ * How the meet ended or what it waits for, and the outcome put to it: whose it is, who
+ * is not done with it, and where it was posted. Its words are its message's, which the
+ * log may not hold here, so a missing one is said rather than read as no outcome.
+ */
 function Outcome({
   meet,
   answer,
@@ -329,26 +353,50 @@ function Outcome({
   answer: MeetAnswer;
   seatName: (handle: string) => string;
 }) {
-  if (meet.status === "open") {
-    return <p className="t-body secondary">Still open: nobody has closed it with an outcome.</p>;
+  const put = meet.outcome;
+  const open = meet.status === "open";
+  if (open && !put) {
+    return <p className="t-body secondary">Still open: nobody has put an outcome to it yet.</p>;
   }
-  const closer = meet.closed_by ? <KeyName k={meet.closed_by} seatName={seatName} /> : "Crewlet";
+  const left = put ? meet.participants.filter((p) => isIn(p) && !p.done).map(keyOf) : [];
+  const waits = left.length > 0 && <KeyNames keys={left} seatName={seatName} />;
+  const words = put && answer.messages.find((m) => m.seq === put.seq)?.words;
   return (
     <div className="col gap-2">
       <p className="t-body">
-        {closer} closed it. {closeSentence(meet.close_reason)}
+        {open ? (
+          <>It closes once everyone in it is done with the outcome.</>
+        ) : meet.closed_by ? (
+          <>
+            <KeyName k={meet.closed_by} seatName={seatName} /> closed it before everyone was done
+            with the outcome.
+          </>
+        ) : (
+          <>Crewlet closed it. {closeSentence(meet.close_reason)}</>
+        )}
+        {waits && (
+          <>
+            {" "}
+            {open ? "Not done yet" : "Not done"}: {waits}.
+          </>
+        )}
       </p>
-      {answer.outcome && <p className="prose">{answer.outcome}</p>}
+      {put && (
+        <>
+          <p className="t-caption">
+            <KeyName k={put.by} seatName={seatName} /> put it in message {put.seq}
+            {words
+              ? ":"
+              : ", which is not here. A node may not have answered, or the log no longer holds it."}
+          </p>
+          {words && <p className="prose">{words}</p>}
+        </>
+      )}
       {meet.outcome_posted && (
         <p className="t-body">
           Posted on <NamedRef named={meet.outcome_posted} />.
         </p>
       )}
-      {answer.objections.map((o) => (
-        <Callout key={o.seat} variant="warning">
-          {seatName(o.seat)} objected: <span className="prose">{o.reason}</span>
-        </Callout>
-      ))}
     </div>
   );
 }

@@ -1,6 +1,7 @@
 package setupapi
 
 import (
+	"cmp"
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
@@ -129,20 +130,17 @@ func refuseEmpty(values map[string]string, reqs []setup.Requirement) error {
 // UNANSWERED, NOT EMPTY. An empty gated secret is caught by [refuseEmpty];
 // this adds the field being absent altogether.
 func refuseUngated(values map[string]string, reqs []setup.Requirement) error {
-	after := func(field string) string {
-		if v, sent := values[field]; sent {
-			return strings.TrimSpace(v)
+	after := func(r setup.Requirement) string {
+		v, sent := values[r.Field]
+		if !sent {
+			v = r.Stored
 		}
-		for _, r := range reqs {
-			if r.Field == field {
-				return strings.TrimSpace(r.Stored)
-			}
-		}
-		return ""
+		return strings.TrimSpace(v)
 	}
 	for _, r := range reqs {
-		if r.RequiredWhen == nil ||
-			after(r.RequiredWhen.Field) != r.RequiredWhen.Equals {
+		if r.AskedWhen == nil || !r.Required || !r.Asked(reqs, func(other setup.Requirement) string {
+			return cmp.Or(after(other), other.Default)
+		}) {
 			continue
 		}
 		// ALREADY HELD IS ANSWERED. A company that supplied the token on
@@ -150,11 +148,11 @@ func refuseUngated(values map[string]string, reqs []setup.Requirement) error {
 		// nothing for it, and demanding it again would make the value
 		// unre-submittable without retyping a credential nobody can read
 		// back.
-		if after(r.Field) != "" || r.Satisfied() {
+		if after(r) != "" || r.Satisfied() {
 			continue
 		}
 		return fmt.Errorf("%s is required by the answer this submission gives "+
-			"for %s, and it is unset", r.Field, r.RequiredWhen.Field)
+			"for %s, and it is unset", r.Field, r.AskedWhen.Field)
 	}
 	return nil
 }

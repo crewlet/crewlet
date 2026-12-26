@@ -1,6 +1,7 @@
 package setup
 
 import (
+	"encoding/pem"
 	"fmt"
 	"net/url"
 	"regexp"
@@ -89,7 +90,26 @@ const (
 	// ShapePlayConsoleApp is an app's package name, then its Play Console
 	// address; only the address's two numbers are kept ([Shape.Value]).
 	ShapePlayConsoleApp Shape = "play_console_app"
+
+	// ShapeLines is several values, one a line, which the document holds as a
+	// list ([Lines]).
+	ShapeLines Shape = "lines"
+
+	// ShapePEM is a key file a vendor hands out, of any kind PEM holds, pasted
+	// whole.
+	ShapePEM Shape = "pem"
 )
+
+// Lines is the values a [ShapeLines] box holds: one a line, an empty line none.
+func Lines(value string) []string {
+	out := []string{}
+	for line := range strings.Lines(value) {
+		if line = strings.TrimSpace(line); line != "" {
+			out = append(out, line)
+		}
+	}
+	return out
+}
 
 // The patterns the identifier shapes hold a value to.
 // Compiled at first use, not at init: Gitlet's push hook is this
@@ -110,7 +130,7 @@ var (
 // judges whole ([Shape.Problem]) in place of a credential's one-line rule.
 func (s Shape) Multiline() bool {
 	return s == ShapeES256Key || s == ShapeCertificateAuthority || s == ShapeSSHCertificateAuthority ||
-		s == ShapeAppleAdsKey
+		s == ShapeAppleAdsKey || s == ShapeLines || s == ShapePEM
 }
 
 // Accept is the file types a pasted value of this shape comes in, as a file
@@ -119,6 +139,8 @@ func (s Shape) Accept() string {
 	switch s {
 	case ShapeAppleAdsKey, ShapeES256Key:
 		return ".pem,.key"
+	case ShapePEM:
+		return ".pem,.key,.p8"
 	default:
 		return ""
 	}
@@ -130,7 +152,7 @@ func (s Shape) Accept() string {
 // other shape keeps value as it came.
 func (s Shape) Canonical(value string) string {
 	switch s {
-	case ShapeES256Key, ShapeAppleAdsKey:
+	case ShapeES256Key, ShapeAppleAdsKey, ShapePEM:
 		return es256.NormalisePEM(value)
 	default:
 		return value
@@ -138,9 +160,12 @@ func (s Shape) Canonical(value string) string {
 }
 
 // Value is what a submitted value writes at its field's config path: the
-// value as it came, except a Play Console app, which writes one key of a map
-// so a merge patch adds that app and keeps the rest.
+// value as it came, except lines, which write a list, and a Play Console app,
+// which writes one key of a map so a merge patch adds that app and keeps the rest.
 func (s Shape) Value(value string) any {
+	if s == ShapeLines {
+		return Lines(value)
+	}
 	if s == ShapePlayConsoleApp {
 		if pkg, ids, ok := playConsoleApp(value); ok {
 			return map[string]any{pkg: ids}
@@ -201,6 +226,12 @@ func (s Shape) Problem(noun, value string) string {
 			return fmt.Sprintf("This %s is not a key the engine minted: it is one PKCS#8 PEM "+
 				"block holding a P-256 private key. Leave the field to the engine, which mints one "+
 				"on Save.", noun)
+		}
+		return ""
+	case ShapePEM:
+		if block, _ := pem.Decode([]byte(value)); block == nil {
+			return fmt.Sprintf("This %s is not a key file: paste the whole of it, from its BEGIN line to its END "+
+				"line.", noun)
 		}
 		return ""
 	case ShapeAppleAdsKey:

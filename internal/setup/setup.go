@@ -75,10 +75,12 @@
 package setup
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/envref"
@@ -226,6 +228,10 @@ type Choice struct {
 	Value string `json:"value"`
 	Label string `json:"label"`
 	Hint  string `json:"hint,omitempty"`
+
+	// With is what else choosing it settles, by name: words that name the
+	// field as `{field.name}` say this for it.
+	With map[string]string `json:"with,omitempty"`
 }
 
 // Requirement is one input an integration cannot work without.
@@ -249,22 +255,18 @@ type Requirement struct {
 	// a KindSecret. Empty means derive it; see [SecretNameFor].
 	SecretName string `json:"secret_name,omitempty"`
 
-	// RequiredWhen gates this requirement on another field's answer: it is
-	// neither shown nor required until that field holds that value, and
-	// once it does it is both.
+	// AskedWhen gates this requirement on another field's answer: until that
+	// field holds one of those values, the form neither shows it nor waits
+	// for it. Nil is always asked.
 	//
 	// GitHub is why: under "every repository in the organization" an
 	// organization token is required, under "wherever an agent's app is
-	// installed" it is never used, so no static [Required] is honest. Showing
-	// and requiring are ONE decision, as a separate Shown flag would let a
-	// form drift into asking a question whose answer it ignores.
-	//
-	// Nil is the ordinary requirement, answering to [Required] alone.
-	RequiredWhen *Gate `json:"required_when,omitempty"`
+	// installed" it is never used, so no [Required] alone is honest.
+	AskedWhen *Gate `json:"asked_when,omitempty"`
 
-	// Required reports whether the integration can work without this.
-	// A false one is still worth showing: it is usually the difference
-	// between working and working well.
+	// Required reports whether the integration can work without this, where
+	// it is asked ([Requirement.AskedWhen]). A false one is still worth
+	// showing: it is usually the difference between working and working well.
 	Required bool `json:"required"`
 
 	// Connect marks a requirement as one of the few that ESTABLISH the
@@ -400,6 +402,14 @@ type Requirement struct {
 	// Format describes the shape a value must have, for a kind the engine
 	// checks, in words rather than as a regular expression.
 	Format string `json:"format,omitempty"`
+
+	// Example is a value as the vendor writes one, which an empty box shows.
+	Example string `json:"example,omitempty"`
+
+	// Judge is the integration's own rule for a submitted value, where its
+	// kind and [Requirement.Shape] do not say all of it: the sentence for one
+	// it refuses, "" for one it takes ([Requirement.ValueProblem]).
+	Judge func(value string) string `json:"-"`
 
 	// Blocks names the [integration.FindingKind] that an absent value
 	// produces, empty when nothing reports it. This is the join between a
@@ -592,13 +602,13 @@ func Outstanding(reqs []Requirement) []Requirement {
 	return out
 }
 
-// Gate is "when this other field holds this value". See
-// [Requirement.RequiredWhen].
+// Gate is "when this other field holds one of these values". See
+// [Requirement.AskedWhen].
 type Gate struct {
 	// Field is another requirement's [Requirement.Field] in the same list.
 	Field string `json:"field"`
-	// Equals is the value that opens the gate.
-	Equals string `json:"equals"`
+	// In is each value that opens the gate.
+	In []string `json:"in"`
 }
 
 // Needed reports whether this requirement must be answered, given what the
@@ -610,19 +620,27 @@ type Gate struct {
 // broken by the third. The route's copy matters most: a form is a courtesy,
 // a route the boundary.
 //
-// A gate naming a field not in the list is CLOSED: reading a typo as "always
-// required" would turn a vendor's mistake into every company's blocked connect.
 // A step at the vendor ([Kind.AtVendor]) never is: the pass reports whether it was taken.
 func (r Requirement) Needed(among []Requirement) bool {
-	if r.Kind.AtVendor() {
-		return false
-	}
-	if r.RequiredWhen == nil {
-		return r.Required
+	return r.Required && !r.Kind.AtVendor() && r.Asked(among, func(other Requirement) string {
+		return cmp.Or(strings.TrimSpace(other.Stored), other.Default)
+	})
+}
+
+// Asked reports whether the form asks for this requirement, where answer is
+// what each other field of the list holds.
+//
+// A GATE BEHIND A SHUT GATE IS SHUT, whatever its own field still holds: an
+// answer nobody is asked for any more opens nothing. So is a gate naming a
+// field not in the list: reading a typo as "always asked" would turn a vendor's
+// mistake into every company's blocked connect.
+func (r Requirement) Asked(among []Requirement, answer func(Requirement) string) bool {
+	if r.AskedWhen == nil {
+		return true
 	}
 	for _, other := range among {
-		if other.Field == r.RequiredWhen.Field {
-			return strings.TrimSpace(other.Stored) == r.RequiredWhen.Equals
+		if other.Field == r.AskedWhen.Field {
+			return slices.Contains(r.AskedWhen.In, answer(other)) && other.Asked(among, answer)
 		}
 	}
 	return false
@@ -769,7 +787,10 @@ func (r Requirement) ValueProblem(value string) string {
 			"an identifier and an email are each a single token, so a space in the middle is a "+
 			"value nothing answers to rather than an untidy one.", r.Noun(), value)
 	}
-	return r.Shape.Problem(r.Noun(), value)
+	if problem := r.Shape.Problem(r.Noun(), value); problem != "" || r.Judge == nil {
+		return problem
+	}
+	return r.Judge(value)
 }
 
 // Tight reports a kind whose value cannot contain whitespace anywhere.

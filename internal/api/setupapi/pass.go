@@ -13,7 +13,6 @@ import (
 	"github.com/crewlet/crewlet/internal/plainjson"
 	"github.com/crewlet/crewlet/internal/provision"
 	"github.com/crewlet/crewlet/internal/setup"
-	"github.com/crewlet/crewlet/internal/words"
 
 	"github.com/google/uuid"
 )
@@ -107,9 +106,7 @@ func (s *Service) runPass(w http.ResponseWriter, r *http.Request, readOnly bool)
 	company := fc.company
 	state, ok := s.state(company, fc.roster, kind)
 	if !ok {
-		httpjson.FailWith(w, http.StatusNotFound, httpjson.CodeUnknownKind, map[string]string{
-			"hint": "one of " + words.Or(integration.Kinds),
-		})
+		refuseKind(w, company, kind)
 		return
 	}
 
@@ -479,11 +476,13 @@ func (s *Service) runByID(w http.ResponseWriter, r *http.Request) {
 // coordination blip turns into erased history reported as freshly reconciled.
 //
 // An absent row IS the zero State, a real answer, not an error. The status
-// alone, by its key at the read term: no write here reads the findings.
+// alone, by its key at the read term: no write here reads the findings. Either
+// carries the module a connection is to, as every row about one does.
 func (s *Service) currentState(
 	ctx context.Context, kind integration.Kind,
 ) (integration.State, error) {
 	state, _, err := s.status.LoadIntegration(ctx, kind)
+	state.Module = s.passes.Module(kind)
 	return state, err
 }
 

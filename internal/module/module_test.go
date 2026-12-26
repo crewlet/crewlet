@@ -44,7 +44,7 @@ func TestADefinitionSaysWhatItsFileSays(t *testing.T) {
 	for _, s := range d.Company.Settings {
 		settings = append(settings, s.Name)
 	}
-	if want := []string{"workspace", "api_key", "plan", "region", "triage"}; !slices.Equal(settings, want) {
+	if want := []string{"workspace", "api_key", "plan", "region", "audit_key", "triage"}; !slices.Equal(settings, want) {
 		t.Errorf("the form asks %v, and the file's order is %v", settings, want)
 	}
 	if hint := d.Company.Settings[0].Hint; len(hint) != 3 || !slices.Equal(hint[1].UI, []string{".tracker.example.com"}) {
@@ -95,7 +95,7 @@ func TestADefinitionSaysWhatItsFileSays(t *testing.T) {
 // TestAWrongDefinitionIsRefusedWithItsLine names, for each rule, one file that
 // breaks it. A rule with no case here is one nobody would notice losing.
 func TestAWrongDefinitionIsRefusedWithItsLine(t *testing.T) {
-	const key = `    headers: {X-Api-Key: "{company.api_key}"}`
+	const key = `    headers: {X-Api-Key: "{company.api_key}", X-Audit-Key: "{company.audit_key}"}`
 	for name, c := range map[string]struct {
 		replace []string
 		want    string // a problem holds this, after its path

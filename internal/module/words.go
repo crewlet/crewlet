@@ -1,6 +1,7 @@
 package module
 
 import (
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -99,4 +100,35 @@ func menuPath(s string) []string {
 		names[i] = strings.TrimSpace(names[i])
 	}
 	return names
+}
+
+// Words is one of a definition's texts with its places filled by value, which
+// is told whether the place stands in a link. A place it has nothing for keeps
+// its name among other words, and a link holding one is left out: with a hole in
+// it, it leads somewhere else.
+func Words(text vendortext.Text, value func(place string, link bool) (string, bool)) vendortext.Text {
+	fill := func(s string, link bool) (string, bool) {
+		t, err := parseTemplate(s)
+		if err != nil {
+			return s, false
+		}
+		whole := true
+		filled, _ := t.Fill(func(place string) (string, error) {
+			v, ok := value(place, link)
+			if !ok {
+				whole, v = false, "{"+place+"}"
+			}
+			return v, nil
+		})
+		return filled, whole
+	}
+	out := slices.Clone(text)
+	for i := range out {
+		out[i].Text, _ = fill(out[i].Text, false)
+		var whole bool
+		if out[i].URL, whole = fill(out[i].URL, true); !whole {
+			out[i].URL = ""
+		}
+	}
+	return out
 }

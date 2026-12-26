@@ -1,0 +1,184 @@
+package connection
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/envref"
+	"github.com/crewlet/crewlet/internal/module"
+	"github.com/crewlet/crewlet/internal/org"
+)
+
+// ErrNone reports a name that is neither a connection's nor an installed
+// module's.
+var ErrNone = errors.New("connection: the company has none of that name")
+
+// Lookup reads a secret or a variable by its name, and answers false for one
+// that is not set.
+type Lookup func(name string) (string, bool)
+
+// Connection is one connection to a module: what the module is, and what the
+// company and its agents answered to its form.
+type Connection struct {
+	Name string
+
+	// Module is what it is to, and Installed that module's name under
+	// `modules`: a second connection to a module has a name of its own.
+	Module    *module.Definition
+	Installed string
+
+	// Made says the company's document holds the connection. Without it, this
+	// is what connects an installed module nobody connected yet.
+	Made bool
+
+	answers map[string]any
+	agents  map[string]part
+}
+
+// part is one agent's.
+type part struct {
+	name    string
+	answers map[string]any
+}
+
+// Of is the company's connection of that name, or the one its installed module
+// of that name would get. It fails with [ErrNone] where there is neither, and
+// with [config.ErrModuleUnavailable] where this node has not read the module.
+func Of(c *config.Company, name string) (*Connection, error) {
+	if c == nil {
+		return nil, ErrNone
+	}
+	held, made := c.Integrations.Connections[name]
+	installed := cmp.Or(held.Module, name)
+	if _, ok := c.Modules[installed]; !ok {
+		return nil, fmt.Errorf("%w: %q", ErrNone, name)
+	}
+	d, read := c.Module(installed)
+	if !read {
+		return nil, config.ModuleUnavailable(installed, errors.New("this node has not read its package"))
+	}
+	out := &Connection{
+		Name: name, Module: d, Installed: installed, Made: made, answers: held.Settings, agents: map[string]part{},
+	}
+	for role := range c.EachRole() {
+		if role.Kind != org.KindHuman {
+			out.agents[role.IdentityKey()] = part{
+				name: role.Name, answers: role.Integrations.Connections[name].Settings,
+			}
+		}
+	}
+	return out, nil
+}
+
+// Names is every connection of the company's, and every installed module that
+// would get one of its own name.
+func Names(c *config.Company) []string {
+	names := slices.Collect(maps.Keys(c.Modules))
+	for name, made := range c.Integrations.Connections {
+		if _, installed := c.Modules[cmp.Or(made.Module, name)]; installed {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return slices.Compact(names)
+}
+
+// Stored gives a place of the definition as it was stored: agent's own, or the
+// company's. A value that names a variable nobody set is no value, so that no
+// request is sent with a hole in it.
+func (c *Connection) Stored(read Lookup) func(ctx context.Context, agent, place string) (any, bool, error) {
+	return func(_ context.Context, agent, place string) (any, bool, error) {
+		v, ok := c.stored(read, agent, place)
+		return v, ok, nil
+	}
+}
+
+func (c *Connection) stored(read Lookup, agent, place string) (any, bool) {
+	half, name, _ := strings.Cut(place, ".")
+	answers := c.answers
+	if half == "agent" {
+		own, ok := c.agents[agent]
+		switch {
+		case !ok:
+			return nil, false
+		case name == "handle":
+			return agent, true
+		case name == "name":
+			return own.name, true
+		}
+		answers = own.answers
+	} else {
+		agent = ""
+	}
+	setting, _ := c.Module.Find(place)
+	if setting == nil || setting.Kind == module.SettingSecret && agent != "" {
+		v, ok := read(module.SecretName(c.Name, name, agent))
+		return v, ok && v != ""
+	}
+	return resolved(answers[name], read)
+}
+
+// Text is what stands in a place, worked out as a request would have it: a
+// default where nobody answered, and nothing where no answer asks for it. A list
+// is no one text, and so is nothing either.
+func (c *Connection) Text(read Lookup, agent, place string) (string, bool, error) {
+	v, ok, err := c.Module.Value(place, func(place string) (any, bool, error) {
+		v, ok := c.stored(read, agent, place)
+		return v, ok, nil
+	})
+	switch v := v.(type) {
+	case string:
+		return v, ok && v != "", err
+	case bool:
+		return strconv.FormatBool(v), ok, err
+	}
+	return "", false, err
+}
+
+// resolved is an answer with the variables it names read.
+func resolved(v any, read Lookup) (any, bool) {
+	switch v := v.(type) {
+	case nil:
+		return nil, false
+	case string:
+		text, unset := envref.Expand(v, read)
+		return strings.TrimSpace(text), len(unset) == 0
+	case []any:
+		out := make([]any, len(v))
+		for i := range v {
+			item, ok := resolved(v[i], read)
+			if !ok {
+				return nil, false
+			}
+			out[i] = item
+		}
+		return out, true
+	default:
+		return v, true
+	}
+}
+
+// answered is what the company answered, with every variable read. An answer
+// whose variable nobody set is not among it.
+func (c *Connection) answered(read Lookup) map[string]any {
+	out := map[string]any{}
+	for _, s := range c.Module.Company.Settings {
+		if v, ok := c.stored(read, "", "company."+s.Name); ok {
+			out[s.Name] = v
+		}
+	}
+	return out
+}
+
+// HasAgent reports whether the company has an agent with this handle.
+func (c *Connection) HasAgent(handle string) bool {
+	_, ok := c.agents[handle]
+	return ok
+}

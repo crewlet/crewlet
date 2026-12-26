@@ -88,7 +88,7 @@ func TestWalkRefusesWhatNoDigestCanStandFor(t *testing.T) {
 		"a pipe":                       {fstest.MapFS{".agents/hooks.json": {Mode: fs.ModeNamedPipe}}, repoconfig.AntigravityCLI, repoconfig.ErrUntrustable},
 		"past MaxFiles":                {many, repoconfig.AntigravityCLI, repoconfig.ErrTooLarge},
 		"past MaxBytes":                {fstest.MapFS{".agents/big": {Data: make([]byte, repoconfig.MaxBytes+1)}}, repoconfig.AntigravityCLI, repoconfig.ErrTooLarge},
-		"a harness this does not gate": {checkout(), "claude-code", repoconfig.ErrUnknownHarness},
+		"a harness this does not gate": {checkout(), "codex", repoconfig.ErrUnknownHarness},
 	} {
 		files, err := repoconfig.Walk(tc.fsys, tc.harness)
 		if !errors.Is(err, tc.want) {

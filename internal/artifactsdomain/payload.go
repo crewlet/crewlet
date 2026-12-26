@@ -361,6 +361,9 @@ type Generation struct {
 
 	// Gates is what it says of the node gates on its log ([statelog.Decided]).
 	Gates statelog.DecidedGates `json:"gates,omitzero"`
+
+	// Rows is every reanchor those rows stand after, this one first ([statelog.Decided]).
+	Rows []statelog.ReanchoredRows `json:"rows,omitempty"`
 }
 
 // DecodeMutation reads the typed payload for one record.
@@ -423,6 +426,12 @@ func DecodeMutation(rec MutationRecord) (any, error) {
 		return decodePayload[CommentRemovePayload](rec)
 	case k == KindComment && (op == OpCommentResolve || op == OpCommentReopen):
 		return decodePayload[CommentStatusPayload](rec)
+	case k == KindModule && op == OpKeep:
+		return decodePayload[ModuleKeepPayload](rec)
+	case k == KindModule && op == OpRelease:
+		return decodePayload[ModuleReleasePayload](rec)
+	case k == KindModule && op == OpRemove:
+		return decodePayload[ModuleRemovePayload](rec)
 	case k == KindBarrier && op == OpBarrier, k == KindTrimmed && op == OpTrimmed:
 		// The two payload-free records: nil is their value, and the
 		// applier's case for each writes nothing of this domain's.

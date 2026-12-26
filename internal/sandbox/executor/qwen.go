@@ -43,6 +43,10 @@ func (QwenCode) Name() string { return QwenCodeName }
 // answered whole (measured on 0.28.4).
 func (QwenCode) MCPCallCeiling() time.Duration { return 0 }
 
+// NamesTool is `mcp__<server>__<tool>` (measured on 0.28.4), cut past
+// [qwenProviderNameMax].
+func (QwenCode) NamesTool(name, server, tool string) bool { return name == mcpToolName(server, tool) }
+
 // ResidentPeak is measured on 0.28.4 (residentpeak.go): MiB at
 // one turn, then resuming 16, 64, 128 and 256 MiB of session.
 func (QwenCode) ResidentPeak() ResidentPeak { return measuredPeak("0.28.4", 283, 372, 699, 1159, 2045) }
