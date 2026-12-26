@@ -385,6 +385,10 @@ func (s *Service) StepUp(w http.ResponseWriter, r *http.Request) {
 		adm: adm, method: types.SignInPassword, factor: factor.factor,
 		proof:     iamdomain.SessionProof{Password: verifier.ID, Factor: factor.credential},
 		elsewhere: found.Elsewhere, after: provedOn(found),
+		// UNDER THE ISSUER'S SESSION STILL, where the replaced one was: an
+		// issuer's session whose password was changed is stepped up here.
+		issuerSession: replaced.Session.IssuerSession,
+
 		stepUp:   true,
 		replaces: replaced.Bearer.Lineage.String(),
 		signedIn: replaced.Bearer.SignedInAt,

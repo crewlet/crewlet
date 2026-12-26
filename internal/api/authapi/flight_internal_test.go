@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/oidc"
@@ -61,6 +62,17 @@ func TestAFlightAnotherNodeBeganIsNeverLostEarly(t *testing.T) {
 		if lost := errors.Is(err, errFlightLost); lost != tc.lost || (err != nil && !lost) {
 			t.Errorf("%s: open = %v, want lost %v", name, err, tc.lost)
 		}
+	}
+}
+
+// A NOTICE'S MARK IS KEPT FOR THE LONGEST SIGN-IN: two flights, each honoured as
+// late as the clocks of the nodes it starts and ends on allow, twice the error at
+// each end. Mutation: lengthen a flight and leave the mark's time as it was.
+func TestAMarkIsKeptForTheLongestSignIn(t *testing.T) {
+	t.Parallel()
+	if longest := 2 * (flightLifetime + 4*flightClockErr); coord.SignInUnderWay < longest {
+		t.Errorf("coord.SignInUnderWay is %v, and a sign-in held for its code may take %v",
+			coord.SignInUnderWay, longest)
 	}
 }
 

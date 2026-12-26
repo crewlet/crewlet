@@ -988,12 +988,13 @@ func TestEverySettingsFileHasAPinnedCopyHoldingTheRunsSwitches(t *testing.T) {
 		t.Fatalf("WriteConfig: %v", err)
 	}
 	pin := map[string]any{
-		executor.ClaudeAddressHolder:           "",
-		"CLAUDE_CODE_RESUME_INTERRUPTED_TURN":  "",
-		"CLAUDE_CODE_DISABLE_PRECOMPACT_SKIP":  "",
-		"DISABLE_AUTOUPDATER":                  "1",
-		"CLAUDE_CODE_DISABLE_WORKFLOWS":        "1",
-		"CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS": "0",
+		executor.ClaudeAddressHolder:                   "",
+		"CLAUDE_CODE_RESUME_INTERRUPTED_TURN":          "",
+		"CLAUDE_CODE_DISABLE_PRECOMPACT_SKIP":          "",
+		"DISABLE_AUTOUPDATER":                          "1",
+		"CLAUDE_CODE_DISABLE_WORKFLOWS":                "1",
+		"CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS":         "0",
+		"CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD": "1",
 	}
 	read := func(file string) map[string]any {
 		raw, err := b.ReadFile(t.Context(), file)

@@ -14,7 +14,7 @@ import (
 // its script holds, "" for one that holds none: where the harness reads one of
 // several, one that is not its first choice.
 var homeInstructions = map[string]string{
-	executor.ClaudeCodeName:     ".claude/CLAUDE.md",
+	executor.ClaudeCodeName:     "",
 	executor.CodexName:          ".codex/AGENTS.md",
 	executor.CopilotName:        ".copilot/copilot-instructions.md",
 	executor.GrokName:           ".grok/AGENTS.md",

@@ -71,6 +71,9 @@ type flight struct {
 	// Began is when the flight began, on the fleet's time: the node the
 	// issuer returns the browser to ages it, never early.
 	Began fleettime.Started `json:"began"`
+	// Stamped is the same beginning for the issuer's notices to be ordered
+	// against ([Service.begins]), and the SIGN-IN'S: a factor flight keeps it.
+	Stamped fleettime.Happened `json:"stamped,omitzero"`
 
 	// Invitation, Secret, Login and Name are a redemption's: the link and
 	// what its form chose, held for the return.

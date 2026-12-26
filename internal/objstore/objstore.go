@@ -176,9 +176,10 @@
 //
 // [AssumedClockSkew] bounds every rule that judges an instant one machine
 // stamped by another machine's clock: collect.PendingGrace against
-// [RecordWithin] (a key's mint instant on the collector's clock); gitlet's RetireGrace, PruneGrace, PushDaysKept and holds;
-// sandbox's capture, standby, box-read, ledger, handed-lapse and row-timed
-// waits; statelog's ages; and signedask's channels. Each is argued at its rule
+// [RecordWithin] (a key's mint instant on the collector's clock); gitlet's
+// RetireGrace, PruneGrace, PushDaysKept and holds; sandbox's capture, standby,
+// box-read, ledger, handed-lapse and row-timed waits; statelog's ages; signedask's
+// channels; and authapi's mark of an issuer's disable. Each is argued at its rule
 // or in docs/guides/deployment.md. What the coordination store stamps is not
 // among them: it is judged on its own bucket's clock (ADR-0210). Nor is what a
 // backend stamps, an object's Written or an upload's Started: the collector

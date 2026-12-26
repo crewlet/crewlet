@@ -798,7 +798,8 @@ func quietHeartbeat(s *stateLog) {
 
 // holdHeartbeat has s's heartbeat find nothing more, from the end of a beat under way
 // to the test's own, so a finding the case writes by hand is not taken back by a beat
-// that does not bear it out. Such a case publishes no positions itself.
+// that does not bear it out, and a peer's row it makes up is judged by none. Such a
+// case publishes no positions itself.
 func holdHeartbeat(t *testing.T, s *stateLog) {
 	t.Helper()
 	s.publishing.Lock()

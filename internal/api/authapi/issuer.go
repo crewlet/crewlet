@@ -269,6 +269,7 @@ func (s *Service) beginFlight(w http.ResponseWriter, r *http.Request, f flight,
 		return
 	}
 	f.State, f.Nonce, f.Verifier, f.Began = minted.State, minted.Nonce, minted.Verifier, began
+	f.Stamped = s.begins(r.Context())
 	var where string
 	if handed != nil {
 		where, err = s.issuer.InvitationURL(r.Context(), minted, *handed, s.requests.active)
@@ -434,10 +435,21 @@ func (s *Service) IssuerCallback(w http.ResponseWriter, r *http.Request) {
 		land(w, r, landing, outcomeUnavailable)
 		return
 	}
+	// A NOTICE THAT CAME WHILE THE BROWSER WAS AWAY ends every purpose alike: an
+	// account the issuer ended signs nobody in, joins nobody and is linked to nobody.
+	switch over, err := s.noticedOver(r.Context(), f.nameable(blind, under)); {
+	case err != nil:
+		log.WarnContext(r.Context(), "api_issuer_marks_unread", "error", err)
+		land(w, r, landing, outcomeUnavailable)
+		return
+	case over:
+		s.refuseReturn(w, r, landing, string(httpjson.CodeSignInRefused), errNoticed.Error())
+		return
+	}
 	nav := newNavigation()
 	switch f.Purpose {
 	case purposeSignIn:
-		s.signInThroughIssuer(nav, r, blind, under)
+		s.signInThroughIssuer(nav, r, f, blind, under)
 		nav.arrive(w, r, s.at(landSignedIn), landing)
 	case purposeInvite:
 		s.redeemThroughIssuer(nav, r, f, identity, blind, under)
@@ -539,7 +551,8 @@ func (s *Service) issuerSessionBlind(ctx context.Context, sid string) (string, e
 // THE SESSION CARRIES NO DATABLE PROOF: the issuer said who is at the
 // keyboard, which is no step-up, so every gesture asking one goes through the
 // engine's own factor ([Service.stepUpWithFactor]).
-func (s *Service) signInThroughIssuer(nav *navigation, r *http.Request, blind, under string) {
+func (s *Service) signInThroughIssuer(nav *navigation, r *http.Request, f flight,
+	blind, under string) {
 
 	held, vouched, err := s.directory.PersonByIssuer(r.Context(), blind)
 	switch {
@@ -558,12 +571,12 @@ func (s *Service) signInThroughIssuer(nav *navigation, r *http.Request, blind, u
 		nav.refuse(string(httpjson.CodeSignInRefused))
 		return
 	case s.policy().IssuerSecondFactor.Asks(slices.Contains(held.Grants, iam.GrantAdmin)):
-		s.askIssuerFactor(nav, r, held, vouched, blind, under)
+		s.askIssuerFactor(nav, r, f, held, vouched, blind, under)
 		return
 	}
 	if _, ok := s.openSignIn(nav, r, held, signIn{method: types.SignInIssuer, issuer: true,
 		proof:         iamdomain.SessionProof{Issuer: blind, VouchedAt: &vouched},
-		issuerSession: under, provedAt: &fleettime.Proved{}}); ok {
+		issuerSession: under, provedAt: &fleettime.Proved{}, began: f.Stamped}); ok {
 		nav.WriteHeader(http.StatusOK)
 	}
 }
@@ -572,7 +585,7 @@ func (s *Service) signInThroughIssuer(nav *navigation, r *http.Request, blind, u
 // engine's own second factor of (ADR-0185) in a factor flight, and lands the
 // browser where it asks for the code. A person holding no factor is refused
 // and told why: nothing here can enrol one from the issuer's word.
-func (s *Service) askIssuerFactor(nav *navigation, r *http.Request, held iamdomain.Sighting,
+func (s *Service) askIssuerFactor(nav *navigation, r *http.Request, f flight, held iamdomain.Sighting,
 	vouched iamdomain.Counters, blind, under string) {
 
 	if !holdsSecondFactor(held) {
@@ -582,7 +595,7 @@ func (s *Service) askIssuerFactor(nav *navigation, r *http.Request, held iamdoma
 		return
 	}
 	sealed, err := s.flights.seal(flight{Purpose: purposeFactor, Person: held.ID, Link: blind, Under: under,
-		Vouched: &vouched, Began: s.flightClock().Started()})
+		Vouched: &vouched, Began: s.flightClock().Started(), Stamped: f.Stamped})
 	if err != nil {
 		log.ErrorContext(r.Context(), "api_issuer_flight_seal_failed", "error", err)
 		nav.refuse(outcomeUnavailable)
@@ -644,13 +657,13 @@ func (s *Service) IssuerFactor(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, flightCookie(""))
 	s.completeSignIn(w, r, person, signIn{method: types.SignInIssuer, factor: factor.factor,
 		proof:  iamdomain.SessionProof{Issuer: f.Link, VouchedAt: f.Vouched, Factor: factor.credential},
-		issuer: true, issuerSession: f.Under})
+		issuer: true, issuerSession: f.Under, began: f.Stamped})
 }
 
 // factorPerson is the person a factor flight names, read again BEFORE A CODE IS
 // SPENT: one the issuer's word no longer signs in (unlinked, signed out everywhere,
-// suspended, or holding no factor since) is refused as a sign-in is. The session's
-// own record still judges the word.
+// suspended, holding no factor since, or ended by its notice) is refused as a
+// sign-in is. The session's own record still judges the word.
 func (s *Service) factorPerson(w http.ResponseWriter, r *http.Request, f flight) (
 	iamdomain.Sighting, bool) {
 
@@ -664,7 +677,8 @@ func (s *Service) factorPerson(w http.ResponseWriter, r *http.Request, f flight)
 		httpjson.Fail(w, http.StatusUnauthorized, httpjson.CodeSignInRefused)
 		return iamdomain.Sighting{}, false
 	}
-	return held, true
+	over, err := s.noticedOver(r.Context(), f.nameable(f.Link, f.Under))
+	return held, s.answerNoticed(w, r, signIn{issuer: true}, over, err)
 }
 
 // redeemThroughIssuer redeems the flight's invitation for the subject the
@@ -718,7 +732,7 @@ func (s *Service) redeemThroughIssuer(nav *navigation, r *http.Request, f flight
 	}
 	if _, ok := s.openSignIn(nav, r, person, signIn{method: types.SignInIssuer,
 		proof:  iamdomain.SessionProof{Issuer: blind, VouchedAt: &redeemed.At},
-		issuer: true, issuerSession: under, enrol: true}); ok {
+		issuer: true, issuerSession: under, enrol: true, began: f.Stamped}); ok {
 		nav.WriteHeader(http.StatusOK)
 	}
 }

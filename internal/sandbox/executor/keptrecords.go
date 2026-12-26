@@ -25,7 +25,7 @@ type keptRecord struct {
 func keptRecords(p Paths) []keptRecord {
 	files := []string{
 		// Held home files, put back by the clear ([putBackHome]).
-		p.ClaudeHomeInstructions(), p.CodexHomeConfig(), p.CodexHomeInstructions(), p.CopilotHeldInstructions(),
+		p.CodexHomeConfig(), p.CodexHomeInstructions(), p.CopilotHeldInstructions(),
 		p.CopilotHeldSettings(), p.GrokConfigBox(), p.GrokHomeInstructions(), p.KimiHomeMCPConfig(),
 		p.KimiHomeInstructions(), p.MuseHeldSettings(), p.MuseHomeRules(), p.PiHomeInstructions(),
 		p.QwenHomeInstructions(),

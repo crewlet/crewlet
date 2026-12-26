@@ -51,7 +51,9 @@ neither stream nor coordination bucket, and nothing says so. Either:
   `stream.cluster.peers`; or
 - point all at an external cluster with `stream.type: nats` and `stream.url`.
   Its servers must all set `max_payload: 8MB` (events and node answers may be
-  that large; company files cross in 128 KiB messages). Refused at connect, by name: a server at nats-server's 1 MiB
+  that large; company files cross in 128 KiB messages) and lift
+  [the consumer limit](deployment.md#the-consumer-limit-every-server-must-lift).
+  Refused at connect, by name: a server at nats-server's 1 MiB
   default, one whose `jetstream { limits { duplicate_window } }` is below the
   events' and dead letters' 15 minutes, and one that authenticates nobody (every node must
   present a credential it checks;

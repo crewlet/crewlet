@@ -273,11 +273,11 @@ func readSessionRow(ctx context.Context, tx *sql.Tx, lineage string,
 	return nil
 }
 
-// personStandingStatement is one person's stage, login, seat and document, by
-// their row's key: what a session's person ([readPersonRow]) and a token's
+// personStandingStatement is one person's stage, login, seat, issuer link and
+// document, by their row's key: what a session's person ([readPersonRow]) and a token's
 // owner ([readTokenOwner]) are read as.
 const personStandingStatement = `
-	SELECT stage, login, seat_id, document
+	SELECT stage, login, seat_id, issuer_blind, document
 	  FROM iam_people WHERE id = ?`
 
 // readPersonRow fills one person's facts, opening the document for the two
@@ -289,11 +289,11 @@ func readPersonRow(ctx context.Context, tx *sql.Tx, person string,
 		return nil
 	}
 	var (
-		stage, login, seat string
-		document           []byte
+		stage, login, seat, issuer string
+		document                   []byte
 	)
 	err := tx.QueryRowContext(ctx, personStandingStatement, person).
-		Scan(&stage, &login, &seat, &document)
+		Scan(&stage, &login, &seat, &issuer, &document)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return nil
@@ -314,6 +314,7 @@ func readPersonRow(ctx context.Context, tx *sql.Tx, person string,
 	out.Login = login
 	out.Grants = doc.Grants
 	out.Seat = seat
+	out.IssuerLink = issuer
 	return nil
 }
 
@@ -412,11 +413,11 @@ func readTokenOwner(ctx context.Context, tx *sql.Tx, id string,
 	out *credential.TokenOwner) error {
 
 	var (
-		stage, login, seat string
-		document           []byte
+		stage, login, seat, issuer string // issuer is no part of a token's owner
+		document                   []byte
 	)
 	err := tx.QueryRowContext(ctx, personStandingStatement, id).
-		Scan(&stage, &login, &seat, &document)
+		Scan(&stage, &login, &seat, &issuer, &document)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return nil
@@ -470,6 +471,10 @@ type Sighting struct {
 	Credentials []Credential
 	Grants      []iam.Grant
 	Seat        string
+
+	// IssuerLink is the blind of the issuer's account linked to the person
+	// (ADR-0185), empty for none: what an issuer's notice names them by.
+	IssuerLink string
 }
 
 // PersonByLogin resolves a login to the person who holds it.
@@ -604,6 +609,29 @@ func (r *Reader) PersonByIssuer(ctx context.Context, blind string) (Sighting, Co
 	return held, at, nil
 }
 
+// IssuerHolder is who holds an issuer link's blind for a notice about it, or empty
+// for nobody, and whether these rows vouch for that at end, the identity log's end
+// the caller read before: a link this node has not applied is a person the notice is
+// about, never nobody.
+func (r *Reader) IssuerHolder(ctx context.Context, blind string, end uint64) (
+	person string, vouched bool, err error) {
+
+	if blind == "" {
+		return "", false, errors.New("iamdomain: an issuer link is read by its blind")
+	}
+	var held Sighting
+	err = r.withTx(ctx, func(tx *sql.Tx) (err error) {
+		if vouched, err = vouches(ctx, tx, end); err != nil {
+			return err
+		}
+		return sightingIn(ctx, tx, sightingByIssuer, blind, &held)
+	})
+	if err != nil {
+		return "", false, err
+	}
+	return held.ID, vouched, nil
+}
+
 // sightingQuery is one of the three sightings: the holders of one value (LIMIT
 // 2, because two rows are the unknown arm, [sightingIn]) and what that value
 // is called in a refusal a person reads.
@@ -614,13 +642,13 @@ type sightingQuery struct {
 // The three sightings, each a seek of its value's own plain index.
 var (
 	sightingByLogin = sightingQuery{value: "login", statement: `
-		SELECT id, stage, login, seat_id, document
+		SELECT id, stage, login, seat_id, issuer_blind, document
 		  FROM iam_people WHERE login = ? LIMIT 2`}
 	sightingByBlind = sightingQuery{value: "address", statement: `
-		SELECT id, stage, login, seat_id, document
+		SELECT id, stage, login, seat_id, issuer_blind, document
 		  FROM iam_people WHERE email_blind = ? LIMIT 2`}
 	sightingByIssuer = sightingQuery{value: "issuer account", statement: `
-		SELECT id, stage, login, seat_id, document
+		SELECT id, stage, login, seat_id, issuer_blind, document
 		  FROM iam_people WHERE issuer_blind = ? LIMIT 2`}
 )
 
@@ -660,9 +688,9 @@ func sightingIn(ctx context.Context, tx *sql.Tx, by sightingQuery, token string,
 	}
 	defer func() { _ = rows.Close() }()
 	var (
-		found                  int
-		id, stage, login, seat string
-		document               []byte
+		found                          int
+		id, stage, login, seat, issuer string
+		document                       []byte
 	)
 	for rows.Next() {
 		found++
@@ -671,7 +699,7 @@ func sightingIn(ctx context.Context, tx *sql.Tx, by sightingQuery, token string,
 				"%s. Try again on another node",
 				statelog.ErrUnavailable, by.value)}
 		}
-		if err = rows.Scan(&id, &stage, &login, &seat, &document); err != nil {
+		if err = rows.Scan(&id, &stage, &login, &seat, &issuer, &document); err != nil {
 			return fmt.Errorf("iamdomain: resolve a person: %w", err)
 		}
 	}
@@ -696,6 +724,7 @@ func sightingIn(ctx context.Context, tx *sql.Tx, by sightingQuery, token string,
 	out.Credentials = doc.Credentials
 	out.Grants = doc.Grants
 	out.Seat = seat
+	out.IssuerLink = issuer
 	return nil
 }
 

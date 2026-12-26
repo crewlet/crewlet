@@ -10,17 +10,31 @@ import (
 
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
-	"github.com/nats-io/nuid"
 
 	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/queue"
 )
 
-// discarding answers what removes a consumer of stream its maker alone reads
-// ([jsprovision.MakeOwn]), waiting for no answer ([jsapi.API.Discard]).
-func (q *Queue) discarding(stream string) func(jetstream.Consumer) {
-	return func(cons jetstream.Consumer) { q.API().Discard(q.nc, stream, cons) }
+// ownConsumer names a consumer this client alone reads ([jsapi.API.OwnConsumer]): what it is
+// for, and the id of the ask that makes it ([jsprovision.MakeOwn]).
+func (q *Queue) ownConsumer(kind, id string) string { return q.API().OwnConsumer(kind, id) }
+
+// whose says what a consumer or a watch made for this client is, by its node's name where it has
+// one: what an operator listing a stream's consumers reads.
+func (q *Queue) whose(what string) string {
+	if node := q.contract.Node; node != "" {
+		return "node " + node + "'s " + what
+	}
+	return "a " + what
+}
+
+// discard has the broker remove the consumer of stream called name, one this client alone reads
+// and is done with, and waits for no answer ([jsapi.API.DiscardNamed]). An empty name is none.
+func (q *Queue) discard(stream, name string) {
+	if name != "" {
+		q.API().DiscardNamed(q.nc, stream, name)
+	}
 }
 
 // throwaway makes a consumer of stream, as cfg says, for its reader to read and
@@ -33,17 +47,16 @@ func (q *Queue) throwaway(ctx context.Context, stream string,
 
 	cfg.AckPolicy = jetstream.AckNonePolicy
 	cfg.InactiveThreshold = peekBackstop
-	discard := q.discarding(stream)
-	cons, err := jsprovision.MakeOwn(ctx, q.provisioning(), func(ctx context.Context) (jetstream.Consumer, error) {
+	cons, err := jsprovision.MakeOwn(ctx, q.provisioning(), func(ctx context.Context, id string) (jetstream.Consumer, error) {
 		q.noteConsumerProposal()
 		own := cfg
-		own.Name = "peek_" + nuid.Next()
+		own.Name = q.ownConsumer("peek", id)
 		return q.js.CreateConsumer(ctx, stream, own)
-	}, discard)
+	}, func(id string, _ jetstream.Consumer) { q.discard(stream, q.ownConsumer("peek", id)) })
 	if err != nil {
 		return nil, nil, err
 	}
-	return cons, func() { discard(cons) }, nil
+	return cons, func() { q.API().Discard(q.nc, stream, cons) }, nil
 }
 
 // pulls opens a reader's pulls of cons, a consumer of stream, on an inbox of
