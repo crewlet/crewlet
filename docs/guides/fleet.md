@@ -771,8 +771,9 @@ nothing that only it can do:
 - **The broker has to have a majority without it.** A stop is refused where the broker has
   one or two members, or the node holds one of a stream's only one or two copies: what a
   restart holds up for seconds would stand still until somebody starts the node.
-- **What its agents run in boxes there finishes first**, and is read by whoever holds the
-  seat by then. `-now` ends it, and it is carried on elsewhere from what it had pushed.
+- **What its agents run in boxes there finishes first**, and its result is kept for their
+  turns to go on with elsewhere. `-now` ends it, and it is carried on elsewhere from what it
+  had pushed.
 
 `-force` gets past the first two, which is how a company's only node is stopped: the company
 stands still until it is started.

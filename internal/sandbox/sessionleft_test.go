@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"strings"
@@ -130,4 +131,48 @@ func TestAContinuedSessionThatOpensFarSmallerIsShort(t *testing.T) {
 			t.Errorf("%s: short by %d, want %d", name, got, c.want)
 		}
 	}
+}
+
+// A SHORT RESUME IS COUNTED ONCE, BY THE NODE THAT COLLECTS THE RUN, whichever node's host read its
+// box: what the read found reaches it with the run's account.
+//
+// Mutation: leave it out of the account that crosses, and nobody counts one another node read.
+func TestAShortResumeIsCountedWhicheverNodeReadItsBox(t *testing.T) {
+	t.Parallel()
+	for name, launchedOn := range map[string]string{"its own": "node-b", "another": "node-a"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			meter := &countedMeter{}
+			rig := newCoordRigWith(t, func(o *CoordinatorOptions) { o.Collects = meter })
+			rig.onNode(t, "node-b", hostAnswers{host: rig.hostOn(t, "node-a", rig.pending)}, nil)
+			shortResumed(t, rig, launchedOn)
+			if err := rig.complete("t1"); err != nil {
+				t.Fatalf("OnCompleted: %v", err)
+			}
+			meter.mu.Lock()
+			defer meter.mu.Unlock()
+			if !slices.Equal(meter.short, []string{"claude-code"}) {
+				t.Errorf("short resumes counted for %q, want the one run's harness once", meter.short)
+			}
+		})
+	}
+}
+
+// shortResumed is run t1's finished job in a box of node's: it continued a session that carried 100,000
+// tokens, and its first request held 60,000.
+func shortResumed(t *testing.T, rig *coordRig, node string) {
+	t.Helper()
+	rig.launchedBy("t1", node)
+	if _, _, err := rig.pending.mutate(t.Context(), "t1", func(run *PendingRun) bool {
+		run.Launch.SessionStart, run.Launch.BasisRestart = SessionStartContinued, new("u-1")
+		run.Launch.Context = &SessionMeasure{Tokens: 100_000, Source: MeasureCapture, Launch: "before"}
+		return true
+	}); err != nil {
+		t.Fatalf("recording the session it continued: %v", err)
+	}
+	rig.runner.Thread = ThreadTraits{Reads: true, CountsCutOff: true}
+	rig.runner.MainThread = func(context.Context, Sandbox, MainThreadAsk) MainThreadReading {
+		return MainThreadReading{Count: &ResumedCount{Tokens: 1, Restart: new("u-1")}}
+	}
+	rig.runner.Finish(Result{Success: true, Text: "fixed the flake", FirstRequest: 60_000})
 }

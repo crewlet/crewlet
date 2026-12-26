@@ -151,14 +151,14 @@ type LostRun struct {
 }
 
 // carryOnLost is a completion's claim of a lost job carried on: its spend read
-// off its box where left, charged and published once, and the turn resumed to
-// carry the round on ([LostRun]), or parked on a question the job asked. The
-// read is asked again like any collection ([Coordinator.collectFailed]); a gone
-// box or one past the give-up is carried on without it, and a store's silence
-// is not, unless the host's alone for the host grace. One verdict per failure
-// ([collectVerdict]). It resumes nothing itself: its caller under the node's
-// admission does (ADR-0063); a nil carry with nil error is settled already. See
-// the package doc, "Lost jobs".
+// off its box where left, or as an earlier read kept it ([Coordinator.jobResult]),
+// charged and published once, and the turn resumed to carry the round on
+// ([LostRun]), or parked on a question the job asked. The read is asked again like
+// any collection ([Coordinator.collectFailed]); a gone box or one past the give-up
+// is carried on without it, and a store's silence is not, unless the host's alone
+// for the host grace. One verdict per failure ([collectVerdict]). It resumes
+// nothing itself: its caller under the node's admission does (ADR-0063); a nil
+// carry with nil error is settled already. See the package doc, "Lost jobs".
 func (c *Coordinator) carryOnLost(ctx context.Context, run PendingRun) (*lostCarry, error) {
 	loss := *run.Lost
 	var (
@@ -167,40 +167,37 @@ func (c *Coordinator) carryOnLost(ctx context.Context, run PendingRun) (*lostCar
 		// unread is why nothing was read of its box.
 		unread = errors.New(loss.Cause.Why())
 	)
-	if loss.Cause.LeavesBox() {
-		boxed, _, err := c.boxResult(ctx, run, BoxReadCollect, true)
-		// ONE VERDICT ON A READ THAT FAILED, at one reading of the clock, and
-		// the hand-back below acts on that verdict rather than judging the
-		// failure again ([collectVerdict]).
-		var verdict collectVerdict
-		if err != nil {
-			verdict = c.collectGivenUp(run, err, c.now())
+	job, err := c.jobResult(ctx, run, BoxReadCollect)
+	// ONE VERDICT ON A READ THAT FAILED, at one reading of the clock, and the
+	// hand-back below acts on that verdict rather than judging the failure again
+	// ([collectVerdict]).
+	var verdict collectVerdict
+	if err != nil {
+		verdict = c.collectGivenUp(run, err, c.now())
+	}
+	switch {
+	case err == nil:
+		// WHERE THE BOX ANSWERED, that ends the run of failed reads behind this one
+		// whatever a later step does: a drain the store does not answer, or that
+		// this node cuts short, hands the claim back with that run ended
+		// ([Release.BoxAnswered]).
+		result, read, run.BoxAnswered = job.result, true, job.answered
+		if run, err = c.markAnswered(ctx, run, result); err != nil {
+			return nil, c.collectFailed(ctx, run, storeSilent(ctx, err))
 		}
-		switch {
-		case err == nil:
-			// THE BOX ANSWERED, which ends the run of failed reads behind
-			// this one whatever a later step does: a drain the store does
-			// not answer, or that this node cuts short, hands the claim
-			// back with that run ended ([Release.BoxAnswered]).
-			result, read = boxed, true
-			run.BoxAnswered = true
-			if run, err = c.markAnswered(ctx, run, result); err != nil {
-				return nil, c.collectFailed(ctx, run, storeSilent(ctx, err))
-			}
-		case errors.Is(ctx.Err(), context.Canceled), errors.Is(err, ErrBoxHostSilent), !verdict.givenUp:
-			return nil, c.collectFailedAt(ctx, run, err, verdict)
-		default:
-			unread = err
-			log.WarnContext(ctx, "sandbox_lost_run_unread", "turn_id", run.TurnID,
-				"launch_id", run.LaunchID, "error", err.Error(),
-				"detail", "what the lost job did could not be read off its box, so its spend "+
-					"is not charged; its round is carried on all the same")
-		}
+	case errors.Is(ctx.Err(), context.Canceled), errors.Is(err, ErrBoxHostSilent), !verdict.givenUp:
+		return nil, c.collectFailedAt(ctx, run, err, verdict)
+	case loss.Cause.LeavesBox():
+		unread = err
+		log.WarnContext(ctx, "sandbox_lost_run_unread", "turn_id", run.TurnID,
+			"launch_id", run.LaunchID, "error", err.Error(),
+			"detail", "what the lost job did could not be read off its box, so its spend "+
+				"is not charged; its round is carried on all the same")
 	}
 	if !read {
 		// WHAT IT CHANGED OF ITS HARNESS'S MEMORY IS NAMED before the relaunch
 		// replaces the launch's record ([Coordinator.memoryUnread]).
-		if err := c.memoryUnread(ctx, run, fmt.Errorf("the lost run's box was not read: %w", unread)); err != nil {
+		if err = c.memoryUnread(ctx, run, fmt.Errorf("the lost run's box was not read: %w", unread)); err != nil {
 			return nil, c.collectFailed(ctx, run, err)
 		}
 	}
@@ -209,8 +206,7 @@ func (c *Coordinator) carryOnLost(ctx context.Context, run PendingRun) (*lostCar
 	// job's process may be gone, which its runner's lease says, and a call it
 	// left running elsewhere is recorded before the resume reads it. A wait
 	// this node cancelled hands the claim back uncounted.
-	err := c.drainCalls(ctx, run)
-	if err != nil {
+	if err = c.drainCalls(ctx, run); err != nil {
 		return nil, c.collectFailed(ctx, run, err)
 	}
 	// WHAT IT PUSHED, read whether or not its box answered: the push record
@@ -225,9 +221,9 @@ func (c *Coordinator) carryOnLost(ctx context.Context, run PendingRun) (*lostCar
 	}
 	result = fitText(result)
 	if read {
-		// THE BOX ANSWERED, which ends any run of failed reads behind this
-		// one, and the record rides the claim from here as a collected
-		// job's does ([Coordinator.completeAdmitted]).
+		// READ, by this collection or an earlier one, so the record rides the
+		// claim from here as a collected job's does
+		// ([Coordinator.completeAdmitted]).
 		run.Collected = true
 		run.RoundSteps = run.withSteps(result)
 		run.Charge = c.charge(ctx, run, result)
@@ -239,11 +235,10 @@ func (c *Coordinator) carryOnLost(ctx context.Context, run PendingRun) (*lostCar
 			return nil, c.park(ctx, run, result)
 		}
 	} else {
-		// UNREAD, SO ITS SPEND IS UNKNOWN rather than nothing, but for what an
-		// earlier read of the job found ([spentBefore]): the launch's record says
-		// so, which the cap's alarm and every rollup read
+		// UNREAD, SO ITS SPEND IS UNKNOWN rather than nothing: the launch's record
+		// says so, which the cap's alarm and every rollup read
 		// ([Coordinator.publishUnread]).
-		result = spentBefore(run, unreadSpend(result, types.SpendWhyBoxLost))
+		result = unreadSpend(result, types.SpendWhyBoxLost)
 		run.Launch = c.publishUnread(ctx, run, result)
 	}
 	outcome := runOutcome{
@@ -270,31 +265,6 @@ func (c *Coordinator) carryOnLost(ctx context.Context, run PendingRun) (*lostCar
 	// files this as the run's account of itself ([ResumeRequest.Lost]) —
 	// cut off, as the result above was, whether or not its box was read.
 	return &lostCarry{run: run, report: runReport(run, withoutShells(result)), outcome: outcome}, nil
-}
-
-// spentBefore is result, of run's job whose box this loss could not read
-// ([unreadSpend]), with what an earlier read found the job had spent: a collection
-// of the whole job, whose round was given back before it went on
-// ([LaunchRecord.Spent]), or its answer's alone, a lower bound
-// ([RunPasses.Answer]). result as it is where nothing read the job.
-func spentBefore(run PendingRun, result Result) Result {
-	var spent ReadSpend
-	switch p := run.JobPasses(); {
-	case run.Launch.Spent != nil:
-		spent = *run.Launch.Spent
-	case p != nil && p.Answer != nil:
-		spent = *p.Answer
-		spent.Gap = types.SpendCut
-	default:
-		return result
-	}
-	result.InputTokens, result.OutputTokens = spent.InputTokens, spent.OutputTokens
-	result.CacheReadTokens, result.CacheWriteTokens = spent.CacheReadTokens, spent.CacheWriteTokens
-	result.Turns, result.SpendGap = spent.Turns, spent.Gap
-	if !spent.Gap.Gapped() {
-		result.SpendGapWhy = ""
-	}
-	return result
 }
 
 // lossSpans is what the line that carries a lost job's round on says of the
