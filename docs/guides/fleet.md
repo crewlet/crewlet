@@ -746,7 +746,9 @@ the new release refuses.
 A drain can take as long as a turn, so the node asks all of it again once it has
 drained, and waits, still serving, until it may go.
 
-`-force` goes all the same. A stop by the machine itself (`SIGTERM`) is never held
+`-force` has the node you name go all the same. A refusal says what to do first, and
+offers forcing except where another member's copy lacks messages that this node's holds:
+no other node may have them. A stop by the machine itself (`SIGTERM`) is never held
 up ([ADR-3395](https://github.com/crewlet/crewlet/blob/main/adr/3395-a-node-restarts-when-the-fleet-can-spare-it.md)).
 
 **A drain waits for the turns it runs**, however long they take. `-now` ends them

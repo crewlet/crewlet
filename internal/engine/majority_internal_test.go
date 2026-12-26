@@ -291,9 +291,9 @@ func TestAStopMendsNothing(t *testing.T) {
 		"only its start fills its copy": {queue: comparedQueue{unlisted: []string{"node-b"}, fuller: []string{"node-b"}}, streams: level,
 			waits: `"node-b" no longer writes its list of streams and has to be restarted first`},
 		"beside a stopped node, of three": {queue: comparedQueue{}, streams: level, away: []coord.NodeAway{stopped},
-			waits: `"node-c" isn't running`, restart: `"node-c" isn't running`},
+			waits: `"node-c" is stopped and has to be started first`, restart: `"node-c" is stopped and has to be started first`},
 		"its list stopped, beside a stopped node": {queue: comparedQueue{stopped: noList}, streams: level, away: []coord.NodeAway{stopped},
-			waits: `"node-c" isn't running`},
+			waits: `"node-c" is stopped and has to be started first`},
 		"beside a stopped node, of five": {members: []string{"node-a", "node-b", "node-c", "node-d", "node-e"},
 			away: []coord.NodeAway{stopped}},
 	} {
@@ -785,4 +785,53 @@ func TestABrokerThatCannotBeAskedSaysNothing(t *testing.T) {
 			t.Errorf("after %v: %v, want the asker's own end", time.Since(began), err)
 		}
 	})
+}
+
+// A REFUSED ORDER SAYS WHERE FORCING IT MAY TAKE THE ONLY WHOLE COPY AWAY, whatever it was refused for:
+// the copies are compared last, and forcing gets past that as well. One that leaves the node up takes
+// none away.
+//
+// Mutation: say it of the broker's refusals alone, of a drain, of a stream this node no longer writes, or
+// where the copies couldn't be compared.
+func TestARefusalSaysWhereForcingMayTakeTheOnlyCopy(t *testing.T) {
+	t.Parallel()
+	lack := map[string][]string{"A": {"node-c"}}
+	for name, tc := range map[string]struct {
+		order NodeOrder
+		queue comparedQueue
+		want  []string
+	}{
+		"another's copy lacks messages": {order: restart, queue: comparedQueue{lacking: lack}, want: []string{"node-c"}},
+		"it is told to stop":            {order: stop, queue: comparedQueue{lacking: lack}, want: []string{"node-c"}},
+		"it is told to drain":           {order: drain, queue: comparedQueue{lacking: lack}},
+		"every copy is whole":           {order: restart},
+		"they can't be compared":        {order: restart, queue: comparedQueue{lacking: lack, fail: errStoreDown}},
+		"it no longer writes its own": {order: restart,
+			queue: comparedQueue{lacking: lack, stopped: []stoppedwrites.Stop{{Scope: stoppedwrites.Stream, Stream: "A"}}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				f := newToldFleet()
+				group := groupOf("node-a", "node-b", "node-c")
+				group.Peers[0].Self = true
+				e, other := f.started(t, "node-a", &fakeMember{group: group}), f.started(t, "node-b", nil)
+				f.started(t, "node-c", nil)
+				tc.queue.EventQueue, tc.queue.heard = e.backends.Queue, heardFrom(group)
+				e.backends.Queue = &tc.queue
+				mustTake(t, other, restart)
+				_, err := e.orderSelf(t.Context(), tc.order, "node-a")
+				if !heldFor(err, "node-b") {
+					t.Fatalf("answered %v, want it held for the other", err)
+				}
+				var got []string
+				if more, is := errors.AsType[*HoldsMore](err); is {
+					got = more.Lacking
+				}
+				if !slices.Equal(got, tc.want) {
+					t.Errorf("forcing it is said to be a risk for %v, want %v", got, tc.want)
+				}
+			})
+		})
+	}
 }

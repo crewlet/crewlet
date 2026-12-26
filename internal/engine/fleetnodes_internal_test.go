@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -244,6 +245,10 @@ func TestEveryRefusalCrossesAsItWasMade(t *testing.T) {
 		t.Errorf("a refusal with nothing to add crossed as %q, want %q", got, want)
 	}
 	away := ordered("node-b", "1", coord.AwayRestart)
+	more, is := errors.AsType[*HoldsMore](crossed(&HoldsMore{Refusal: &OthersAway{Nodes: []coord.NodeAway{away}}, Lacking: []string{"node-c"}}))
+	if !is || !slices.Equal(more.Lacking, []string{"node-c"}) || !heldFor(more, "node-b") {
+		t.Errorf("a refusal of a node that holds more crossed as %+v", more)
+	}
 	if got, is := errors.AsType[*OthersAway](crossed(&OthersAway{Nodes: []coord.NodeAway{away}})); !is ||
 		got.Nodes[0].Node != "node-b" || got.Why() != "node-b is restarting" {
 		t.Errorf("the nodes away crossed as %v", got)

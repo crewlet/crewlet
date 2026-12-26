@@ -127,6 +127,8 @@ type nodeReply struct {
 	Needs  *BrokerNeedsNode `json:"needs,omitempty"`
 	Roles  *RolesNeedNode   `json:"roles,omitempty"`
 	Fails  *WouldNotStart   `json:"fails,omitempty"`
+	// Lacking is whose copies lack messages that this node's hold ([HoldsMore]).
+	Lacking []string `json:"lacking,omitempty"`
 }
 
 // Answers is the id of the request this reply answers ([signedask.Reply]).
@@ -193,6 +195,9 @@ var (
 // nodeReplyFor is the reply that says err.
 func nodeReplyFor(err error) nodeReply {
 	reply := nodeReply{Code: nodeCodeFailed, Detail: err.Error()}
+	if more, is := errors.AsType[*HoldsMore](err); is {
+		reply.Lacking = more.Lacking
+	}
 	var away *OthersAway
 	var needs *BrokerNeedsNode
 	var roles *RolesNeedNode
@@ -219,6 +224,15 @@ func nodeReplyFor(err error) nodeReply {
 // result is the reply as the error it was made of, so a caller tells refusals apart
 // whichever node judged the order.
 func (r nodeReply) result() (coord.NodeAway, error) {
+	entry, err := r.judged()
+	if err != nil && len(r.Lacking) > 0 {
+		err = &HoldsMore{Refusal: err, Lacking: r.Lacking}
+	}
+	return entry, err
+}
+
+// judged is [nodeReply.result] without what the node's copies hold.
+func (r nodeReply) judged() (coord.NodeAway, error) {
 	refusal, known := nodeOrderRefusals[r.Code]
 	switch {
 	case r.Code == "" && r.Entry != nil:

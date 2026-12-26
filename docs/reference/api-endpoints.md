@@ -9640,7 +9640,7 @@ Asked again of a node that does it already, an order changes `mode`, `now` and `
 
 **A start** is for a node that was [stopped](../guides/fleet.md#stopping-a-node-and-starting-it-again), or [whose engine can't run](../guides/fleet.md#a-node-whose-engine-cant-run): the next one is started at once. A `mode` left out is the one that node's engine was last asked for, and after a stop what its command line says. Nothing holds that up, so there is nothing to hurry or to force. An engine that runs is left as it is, since it may have come back by itself after you looked, and a node that is starting, or down for a restart, goes on. A restart starts either as well, and ends an engine that runs.
 
-**All four take `admin`** and a [recent proof](#some-gestures-ask-how-recently-you-proved-who-you-are). Every refusal carries `detail` and `hint`, and one that `force` gets past carries `"actions": ["wait", "force"]` too:
+**All four take `admin`** and a [recent proof](#some-gestures-ask-how-recently-you-proved-who-you-are). Every refusal carries `detail` and `hint`, and one that `force` gets past carries `"actions": ["wait", "force"]` too, except where another member's copy lacks messages: `force` is taken there as well, but may take the only whole copy away:
 
 | Status | `error` | When |
 |---|---|---|

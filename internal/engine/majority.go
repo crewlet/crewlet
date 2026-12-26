@@ -43,8 +43,9 @@ type BrokerNeedsNode struct {
 	// Node is the node that would go.
 	Node string
 	// Down are the other members that aren't running, by node id, or by raft peer
-	// id for one nobody has heard from.
-	Down []string
+	// id for one nobody has heard from. Off are those that somebody stopped, so that nothing but
+	// their start has them back.
+	Down, Off []string
 	// Behind are those still catching up, and Streams how many streams wait for them.
 	Behind  []string
 	Streams int
@@ -86,7 +87,7 @@ func (b *BrokerNeedsNode) Error() string {
 
 // nothing reports whether the node may go.
 func (b *BrokerNeedsNode) nothing() bool {
-	return len(b.Down) == 0 && len(b.Behind) == 0 && len(b.Stopped) == 0 && len(b.Unlisted) == 0 && b.Moving == 0 &&
+	return len(b.Down) == 0 && len(b.Off) == 0 && len(b.Behind) == 0 && len(b.Stopped) == 0 && len(b.Unlisted) == 0 && b.Moving == 0 &&
 		len(b.Short) == 0 && b.Unanswered == 0 && !b.TooFew()
 }
 
@@ -102,6 +103,10 @@ func (b *BrokerNeedsNode) Why() string {
 	var why []words.Said
 	if len(b.Down) > 0 {
 		why = append(why, words.Said(words.AndMore(b.Down, namesSaid)+oneOr(b.Down, " isn't", " aren't")+" running"))
+	}
+	if len(b.Off) > 0 {
+		why = append(why, words.Said(words.AndMore(b.Off, namesSaid)+oneOr(b.Off, " is stopped and has", " are stopped and have")+
+			" to be started first"))
 	}
 	if len(b.Behind) > 0 {
 		why = append(why, words.Said(fmt.Sprintf("%s %s still catching up on %s", words.AndMore(b.Behind, namesSaid),
@@ -327,17 +332,7 @@ func (e *Engine) brokerSpares(ctx context.Context, stays bool) (lone []string, e
 		return nil, err
 	}
 	needs.CopyFirst = copies.CopyFirst
-	short := map[string]bool{}
-	for stream, members := range copies.Lacking {
-		if idle.streams[stream] {
-			continue
-		}
-		needs.ShortStreams++
-		for _, member := range members {
-			short[member] = true
-		}
-	}
-	needs.Short = slices.Sorted(maps.Keys(short))
+	needs.Short, needs.ShortStreams = lackingBeside(idle, copies)
 	if !needs.nothing() {
 		return nil, needs
 	}
@@ -347,6 +342,51 @@ func (e *Engine) brokerSpares(ctx context.Context, stays bool) (lone []string, e
 		return nil, fmt.Errorf("engine: the broker on %s gave no answer, or not the whole of it", words.AndMore(silent, namesSaid))
 	}
 	return needs.lone, nil
+}
+
+// lackingBeside is the members whose copies lack messages of what this node writes, and how many streams
+// they lack them of.
+func lackingBeside(idle unwritten, copies shortcopy.Others) (members []string, streams int) {
+	short := map[string]bool{}
+	for stream, lack := range copies.Lacking {
+		if idle.streams[stream] {
+			continue
+		}
+		streams++
+		for _, member := range lack {
+			short[member] = true
+		}
+	}
+	return slices.Sorted(maps.Keys(short)), streams
+}
+
+// HoldsMore is a refusal of a node whose copies hold messages that those of Lacking, other members,
+// don't. Forcing the node gets past the refusal, and may take away the only copy that has them.
+type HoldsMore struct {
+	Refusal error
+	Lacking []string
+}
+
+func (h *HoldsMore) Error() string { return h.Refusal.Error() }
+
+func (h *HoldsMore) Unwrap() error { return h.Refusal }
+
+// besideItsCopies is refusal, for which this node doesn't go down, as a [*HoldsMore] where it is one.
+// The broker's own says so already ([BrokerNeedsNode]), and one that nothing could be told for isn't
+// asked about again.
+func (e *Engine) besideItsCopies(ctx context.Context, refusal error) error {
+	idle := e.unwritten()
+	b, compares := e.backends.Queue.(copyComparer)
+	_, needed := errors.AsType[*BrokerNeedsNode](refusal)
+	if _, known := whyHeld(refusal); !known || needed || !compares || e.backends.broker == nil || idle.all {
+		return refusal
+	}
+	if copies, err := b.OthersLack(ctx); err == nil {
+		if members, _ := lackingBeside(idle, copies); len(members) > 0 {
+			return &HoldsMore{Refusal: refusal, Lacking: members}
+		}
+	}
+	return refusal
 }
 
 // sameMember is whether a and b name one member, each by its name or its raft peer id.
@@ -499,6 +539,15 @@ func (e *Engine) brokerNeeds(ctx context.Context, stays bool, level map[[2]strin
 		passes(s.Name, &o)
 		missing(o)
 	}
+	for node := range all.stopped {
+		for member := range down {
+			if sameMember(member, node) {
+				needs.Off = append(needs.Off, member)
+				delete(down, member)
+			}
+		}
+	}
+	slices.Sort(needs.Off)
 	needs.Down, needs.Behind = slices.Sorted(maps.Keys(down)), slices.Sorted(maps.Keys(behind))
 	needs.Stopped = slices.Sorted(maps.Keys(still))
 	needs.Unlisted = slices.DeleteFunc(needs.Unlisted, func(member string) bool { return still[member] }) // Said once.

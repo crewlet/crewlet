@@ -321,6 +321,9 @@ func (e *Engine) orderSelf(ctx context.Context, order NodeOrder, from string) (c
 	if again || order.Force {
 		e.away.put(entry)
 	} else if err := e.claimAway(ctx, entry); err != nil {
+		if order.Op.goesDown() {
+			err = e.besideItsCopies(ctx, err)
+		}
 		return coord.NodeAway{}, err
 	}
 	if order.Op.goesDown() {
