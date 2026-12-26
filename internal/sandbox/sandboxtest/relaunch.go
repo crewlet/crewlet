@@ -43,7 +43,7 @@ func launchedInABox(t *testing.T, s sandbox.PendingStore, turnID string) {
 	if err := s.AttachSandbox(t.Context(), turnID, sandbox.BoxRef{SandboxID: "box-1"}, sandbox.Fence{}); err != nil {
 		t.Fatalf("AttachSandbox: %v", err)
 	}
-	if ok, err := s.MarkSuspended(t.Context(), turnID, suspension()); err != nil || !ok {
+	if ok, err := s.MarkSuspended(t.Context(), turnID, suspension(t, s, turnID)); err != nil || !ok {
 		t.Fatalf("MarkSuspended = %v, %v", ok, err)
 	}
 }

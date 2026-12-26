@@ -302,8 +302,8 @@ func (r *waiterRig) suspend(turnID string) {
 // turn's own work — under that call's context.
 func (r *waiterRig) suspendIn(ctx context.Context, turnID string) {
 	r.t.Helper()
-	suspended, err := r.pending.MarkSuspended(ctx, turnID, Suspension{State: json.RawMessage(
-		`{"version":4,"iteration":1}`),
+	suspended, err := r.pending.MarkSuspended(ctx, turnID, Suspension{Launch: heldJob(ctx, r.t, r.pending, turnID),
+		State:     json.RawMessage(`{"version":4,"iteration":1}`),
 		Iteration: rigIteration})
 	if err != nil {
 		r.t.Fatalf("MarkSuspended: %v", err)
@@ -1641,4 +1641,16 @@ func TestEveryPollHandsTheRunningBoxToTheRefresh(t *testing.T) {
 	if calls != 0 {
 		t.Error("a box its run has moved on from was handed to the refresh")
 	}
+}
+
+// heldJob is the job turnID's run holds, which a park names ([Suspension.Launch]).
+func heldJob(ctx context.Context, t *testing.T, s interface {
+	Get(ctx context.Context, turnID string) (PendingRun, bool, error)
+}, turnID string) string {
+	t.Helper()
+	run, found, err := s.Get(ctx, turnID)
+	if err != nil || !found {
+		t.Fatalf("reading the job of run %s: found=%v err=%v", turnID, found, err)
+	}
+	return run.LaunchID
 }

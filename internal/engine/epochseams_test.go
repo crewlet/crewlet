@@ -140,6 +140,8 @@ var classified = map[string]struct {
 		"iamdomain.ReaderOptions: who holds a login and each human seat, and the row a machine " +
 		"token is checked against, read from the copy's rows; the chart and the Tier A token " +
 		"list an answer is judged against, and whether a token is good, are the ASKING node's"},
+	"estate.Backend.People": {seamNone, "the identity directory as the people pages read it, over " +
+		"the copy's rows and the fleet's time; who may read one was decided at the asking node's door"},
 	"estate.Backend.Ends": {seamNone, "the identity log's two ending writes, decided on the " +
 		"copy's rows alone and only ever taking access away"},
 	"estate.Backend.Opens": {seamNone, "the identity log's two writes a sign-in makes, which " +

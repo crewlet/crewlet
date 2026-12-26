@@ -944,6 +944,22 @@ func NoApplicableLimitDetail(replicas int) string {
 		"operator's", replicas, replicas)
 }
 
+// ConsumerLimitCause is the clause a caller attaches to a consumer's create the
+// broker refused because stream holds as many as it may, and "" for any other
+// error. IT NAMES THE SERVER'S OWN DEFAULT, which nobody on that cluster may
+// have set: from v2.15.0 on nats-server holds a stream to 1,000 where neither
+// the stream nor the account states a limit, and an unlimited one counts as
+// none stated (server/consumer.go). No client can read it.
+func ConsumerLimitCause(stream string, err error) string {
+	if apiErr, ok := apiError(err); !ok || apiErr.ErrorCode != errCodeMaxConsumers {
+		return ""
+	}
+	return fmt.Sprintf(" — %s holds as many consumers as its server or the account allows, fewer than "+
+		"this company needs: set jetstream { limits { default_max_consumers: -1 } } in the "+
+		"configuration of every server stream.url reaches (unset, nats-server allows 1000), and "+
+		"leave the account's max_consumers unlimited. An embedded broker never answers this", stream)
+}
+
 // OutOfCapacity reports a create the broker refused because the byte ceiling
 // asked for does not fit inside the storage limit in force.
 //

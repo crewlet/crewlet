@@ -487,6 +487,7 @@ func (e *Engine) estateBackend(c *core, n *native) estate.Backend {
 	// present.
 	if c.iamReader != nil {
 		b.Identity = c.iamReader
+		b.People = estate.PeopleHalf{Reader: c.iamReader, Fleet: e.FleetTime()}
 	}
 	publishes := e.mode.Publishes()
 	if publishes && c.iamWriter != nil {

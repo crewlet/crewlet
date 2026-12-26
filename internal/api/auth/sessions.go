@@ -737,6 +737,7 @@ func (s *Sessions) principal(v session.Validation, binding session.Binding,
 	// were one name in every trail. The lineage is verified: the bearer reached
 	// here signed.
 	p.Via = iam.SessionName(v.Bearer.Lineage.String())
+	p.AsOf = v.AsOf
 	// WHEN THIS SESSION'S PROOF STOPS COUNTING. It used to be read off a
 	// person field nothing ever set, so every session was stale from its
 	// first request and no person could reach a step-up surface at all —

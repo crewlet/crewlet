@@ -29,6 +29,9 @@ import (
 // signs in with it too.
 const leaderReadsToken = "leader-reads"
 
+// accountNode and accountProcess are whose queue an [accountQueue] is.
+const accountNode, accountProcess = "account.node", "account-process"
+
 // accountQueue is a queue dialled to a broker of its own with JetStream and no
 // domain — an external cluster's shape, read through the account's API — with
 // one domain log provisioned, so [jsapitest] can stand between the queue's
@@ -36,7 +39,8 @@ const leaderReadsToken = "leader-reads"
 func accountQueue(t *testing.T, spec DomainStream) (*server.Server, *Queue) {
 	t.Helper()
 	ns := accountBroker(t)
-	q, err := Open(t.Context(), Config{URL: ns.ClientURL(), Token: leaderReadsToken})
+	q, err := Open(t.Context(), Config{URL: ns.ClientURL(), Token: leaderReadsToken,
+		ServerName: accountNode, Process: accountProcess})
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}

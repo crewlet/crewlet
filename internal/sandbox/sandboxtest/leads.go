@@ -51,7 +51,7 @@ func testALaunchRecordsWhatTheBriefItHandedLeftOut(t *testing.T, s sandbox.Pendi
 		}
 	}
 	check("the attach that names the job's command")
-	if suspended, err := s.MarkSuspended(ctx, turn, suspension()); err != nil || !suspended {
+	if suspended, err := s.MarkSuspended(ctx, turn, suspension(t, s, turn)); err != nil || !suspended {
 		t.Fatalf("MarkSuspended = %v, %v", suspended, err)
 	}
 	check("the park of its launch")

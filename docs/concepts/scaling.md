@@ -805,6 +805,8 @@ Both columns are **per node**. Every node ensures every seat, so a fleet of thre
 
 A converged node spends **nothing** per [seat sweep](seat-ownership.md#the-unowned-seat) in steady state: with every seat in its set and the set younger than a lease, the pass makes no broker call. The listing returns on a boot, a revision that adds a seat, a failed create, or when the set is older than the **seat lease TTL**, the interval at which a node re-asks rather than trusting itself. That last case makes convergence survive a recreated stream: the consumers are gone, nothing announces it, and a node trusting its own memory would leave every seat silently dropping its mail.
 
+The embedded broker doesn't limit how many consumers a stream holds, so it never decides how many agents a company has. nats-server does unless told otherwise, so an external cluster [has to be](../guides/deployment.md#the-consumer-limit-every-server-must-lift).
+
 ---
 
 ## What the design does not promise
