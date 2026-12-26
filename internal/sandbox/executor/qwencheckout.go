@@ -102,9 +102,12 @@ func qwenCheckoutsGate(paths Paths) string {
 		`trap 'end "$harness"; qrestore; trap - EXIT; exit 143' TERM; trap 'end "$harness"; qrestore; trap - EXIT; exit 130' INT; ` +
 		`trap 'end "$harness"; qrestore; trap - EXIT; exit 129' HUP` + "\n" +
 		"qn=$(node " + q(paths.QwenHelper()) + " checkouts " + own + " " + q(paths.QwenContextFile()) + " " +
-		q(paths.QwenCheckoutLaunch()) + " < /dev/null) || exit 1\n" + h.gate() + qwenBlankNamesSaid(h) +
-		"rm -rf " + own + " && mkdir -p " + own + "/.git && qf=$(cat " + q(paths.QwenContextFile()) + ") || exit 1\n" +
-		`if [ -s "$rq" ] && [ -n "$qf" ]; then mkdir -p "$(dirname "$qf")" && mv -f "$rq" "$qf" || exit 1; fi` + "\n"
+		q(paths.QwenCheckoutLaunch()) + " < /dev/null) || " +
+		unstarted("the context files Qwen Code reads could not be settled") + "\n" + h.gate() + qwenBlankNamesSaid(h) +
+		"rm -rf " + own + " && mkdir -p " + own + "/.git && qf=$(cat " + q(paths.QwenContextFile()) + ") || " +
+		unstarted("the run's own directory of instructions could not be made") + "\n" +
+		`if [ -s "$rq" ] && [ -n "$qf" ]; then mkdir -p "$(dirname "$qf")" && mv -f "$rq" "$qf" || ` +
+		unstarted("its repositories' instructions could not be put where Qwen Code reads them") + "; fi\n"
 }
 
 // qwenBlankNamesSaid is the shell putting the helper's line on context names it
@@ -112,5 +115,6 @@ func qwenCheckoutsGate(paths Paths) string {
 // afresh, and only where the helper ran ($hk): without it no hook hands
 // rules mid-run, and the gate has said nothing is handed.
 func qwenBlankNamesSaid(h checkoutHome) string {
-	return `[ -z "$qn" ] || [ -z "$hk" ] || printf '%s\n' "$qn" >> ` + shellword.Quote(h.skipped()) + " || exit 1\n"
+	return `[ -z "$qn" ] || [ -z "$hk" ] || printf '%s\n' "$qn" >> ` + shellword.Quote(h.skipped()) + " || " +
+		unstarted("what the run leaves out of its repositories' instructions could not be recorded") + "\n"
 }

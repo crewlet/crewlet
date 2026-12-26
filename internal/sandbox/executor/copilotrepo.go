@@ -406,7 +406,8 @@ func copilotAttempts(paths Paths, harness string, mirrors map[string]string) str
 	if len(mirrors) > 0 {
 		line(`mapped`)
 	}
-	line(`printf '%%s\n' "$at" > %s && rm -f %s || exit 1`, q(paths.CopilotAttempt()), q(paths.CopilotArmed()))
+	line(`printf '%%s\n' "$at" > %s && rm -f %s || %s`, q(paths.CopilotAttempt()), q(paths.CopilotArmed()),
+		unstarted("which launch of Copilot's this is could not be recorded"))
 	line(`[ "$at" = 1 ] || exec < "$bf"`)
 	line(`so=$(wc -c < %s 2> /dev/null | tr -d ' '); case $so in ''|*[!0-9]*) so=0;; esac`, res)
 	watch, unwatch := overWatch(paths, copilotOver(paths), overInterrupt)

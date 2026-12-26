@@ -256,7 +256,8 @@ func copilotScript(req sandbox.RunRequest, session Session, paths Paths, configP
 		q(paths.CountRecord()), q(paths.CountRecord()))
 	// THE CHECKOUTS IN THE WORKSPACE ([Copilot.checkoutHome]), beside the
 	// person's own instruction directories (pi).
-	line(`pi=${COPILOT_CUSTOM_INSTRUCTIONS_DIRS-}; mkdir -p %s || exit 1`, q(paths.CopilotInstructionsDir()))
+	line(`pi=${COPILOT_CUSTOM_INSTRUCTIONS_DIRS-}; mkdir -p %s || %s`, q(paths.CopilotInstructionsDir()),
+		unstarted("the run's own directory of instructions could not be made"))
 	b.WriteString(Copilot{}.checkoutHome(paths).gate())
 	b.WriteString(recordsDue())
 	b.WriteString(copilotAttempts(paths, strings.Join(parts, " "), req.GitHubMirrors))
