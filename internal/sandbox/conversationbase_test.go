@@ -170,6 +170,7 @@ func (l *conversationLog) End(_ context.Context, e EndRecord) (LogAnswer, error)
 	}
 	ending := e.Ending
 	row.Ending, row.Ended, row.EndedAt, row.EndedSeq = &ending, true, time.Now().UTC(), l.nextLocked()
+	row.KeptOn = ending.KeptOn
 	l.rows[e.Turn], l.tombs[e.Turn] = row, true
 	// A session the end spends goes off every ended row naming it, and a turn whose
 	// own went absorbs nothing. Only a turn that landed a capture absorbs, and never
