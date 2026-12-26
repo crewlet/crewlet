@@ -314,22 +314,23 @@ A decision settles the delivery: it is recorded worked, under the run that took 
 
 A run joined in an open meet waits for its next message in one of two ways:
 
-- **Held**: the wait call is held for at most 4 minutes, under the tightest harness's park and the prompt cache. It returns the messages handed to it (one from each other seat at most), or early, for other mail its model has not been handed, so a listening run still hears its requester and its lead. Mail a hook handed over ends no later wait, though the run's record calls it unread until the job's session [shows it taken](code-sandbox.md#notes-to-a-running-run). Any other message ends one wait that begins with it, and another only once the run was handed mail since: nothing says when a model took what a poll queued in its box, or that no step will hand a message over. It also returns, with the closing word, when the meet's record says the meet closed, which is written before the word is sent; when the seat is out of the meet; and at its bound with nothing, naming who was asked and has not answered. A message handed to a call cut on the way is filed as the run's note, once.
+- **Held**: the wait call is held for at most 4 minutes, under the tightest harness's park and the prompt cache. It returns the messages handed to it (one from each other seat at most), or early, for other mail its model has not been handed, so a listening run still hears its requester and its lead. Mail a hook handed over ends no later wait, though the run's record calls it unread until the job's session [shows it taken](code-sandbox.md#notes-to-a-running-run). Any other message ends one wait that begins with it, and another only once the run was handed mail since: nothing says when a model took what a poll queued in its box, or that no step will hand a message over. It also returns, with the closing word, when the meet's record says the meet closed, which is written before the word is sent; when the seat is out of the meet; and at its bound with nothing, saying what every other member is doing and whom the meet waits for, each off the row of that member's run. A message handed to a call cut on the way is filed as the run's note, once.
 - **Parked**: the run ends its turn on an ask put to nobody. It holds no slot and spends nothing until the meet's next message, or other mail for it, carries it on in its own session. What comes between the ask and the park counts too, except a comment or an event the job can still read. A run asking to park while a message of the meet has not reached it is held instead: the message ends its call, where a parked run would never be carried on for one filed before it stopped.
 
-A wait is a place on the meet's record, and any message ends it, so a meet is stuck only once every seat in it waits. A wait that would leave nobody able to speak is refused (`everyone_waits`): another seat must be called, or joined with no live wait and a run that holds its slot and waits on nothing else. The record's compare-and-set decides it, so of the last two seats to wait at once, exactly one is refused.
+A wait is a place on the meet's record, and any message ends it, so a meet is stuck only once every seat in it waits. A wait that would leave nobody able to speak is refused (`everyone_waits`): another seat must be called, or joined and [not done with the outcome](meets.md#ending-a-meet), with no live wait and a run that holds its slot and waits on nothing else. The record's compare-and-set decides it, so of the last two seats to wait at once, exactly one is refused. Where the one refused is itself what the meet waits for, the refusal says so (`awaited`). A meet left with nobody but waiting members that are not done tells each of them so.
 
-**A message ends a wait as it is sent, not as it arrives.** The record keeps the number of the last message said to each joined seat until its run is known to have been handed it, which its own waits and closes say. So a seat that speaks and then waits is not refused while the others' calls are still returning, and nobody is refused a wait that a message on its way to it will end. What a run has not been handed is what no delivery has settled in the completion ledger, or what its row still holds for a step of its job.
+**A message ends a wait as it is sent, not as it arrives.** The record keeps the number of the last message said to each joined seat until its run is known to have been handed it, which its own waits and its calls toward the meet's end say. So a seat that speaks and then waits is not refused while the others' calls are still returning, and nobody is refused a wait that a message on its way to it will end. What a run has not been handed is what no delivery has settled in the completion ledger, or what its row still holds for a step of its job.
 
 #### The engine closes a meet
 
-Beside a seat's own close, the engine closes a meet in three cases:
+The engine closes a meet in four cases:
 
+- everyone still in it is [done with the outcome](meets.md#ending-a-meet) put to it;
 - its 16 messages are spent;
-- nothing was said in it for an hour, unless a joined seat's run still holds its slot and waits on nothing;
+- nothing was said in it for an hour, unless the run of a joined seat that is not done still holds its slot and waits on nothing;
 - a leave, or a called seat that cannot join, leaves fewer than two seats in it.
 
-Each close, a seat's own included, is the engine's closing word and the close in one write, the word then delivered to every member joined but the closer, so every waiting run hears it. The word is read off the closed record: who closed the meet or why the engine did, and whether the member it is delivered to is asked to [answer the outcome](meets.md#ending-a-meet). So a run whose own call in the meet finds it closed first is told the same word, and the meet leaves its row; the word then finds the run out of the meet and is settled unrun. A run that ends (`ended`), is lost (`lost`) or is stopped by a person (`stopped`) leaves every meet its row names, and the engine tells the rest.
+A member closes one itself only on those not done with the outcome (`close_meet` with `now`). Each close is the engine's closing word and the close in one write, the word then delivered to every member joined but the one whose own call closed it, which that call's answer tells, so every waiting run hears it. The word is read off the closed record: how the meet closed, on which message's outcome, who was not done with it, and who posts it. So a run whose own call in the meet finds it closed first is told the same word, and the meet leaves its row; the word then finds the run out of the meet and is settled unrun. A run that ends (`ended`), is lost (`lost`) or is stopped by a person (`stopped`) leaves every meet its row names, and the engine tells the rest.
 
 **A word of the engine's is owed on the meet's record until it is sent.** The write that makes the change also records the word, whom it is for and that its rows are due, so neither a node that stops after the write nor a store whose answer was lost leaves a parked run waiting. The writer sends it, then whichever node decides the next message a member of the meet sent, then the `maintenance` duty, every 15 minutes, which is the longest a word waits while the broker answers. A copy carries the same id, so it is heard and recorded once. A word still unsent when its meet is deleted goes with it, and a node running a build from before this drops what is owed when it writes the record, so during a rolling upgrade a word can still be lost.
 
@@ -722,12 +723,12 @@ scheduled_fire_superseded  # a fire that waited in its seat's inbox and was
 
 # meet: one row per change to a meet's record, its words redacted: the call,
 #       each join, decline and leave (with its reason code), each message,
-#       the close, each participant's verdict on its outcome and where the
-#       outcome was posted. The start of a called seat's turn (meet_start, on
-#       its control topic) and each message's wake (meet_message, one per
-#       addressee) are not stored
+#       its outcome among them, each participant done with that outcome, the
+#       close and where the outcome was posted. The start of a called seat's
+#       turn (meet_start, on its control topic) and each message's wake
+#       (meet_message, one per addressee) are not stored
 meet_called, meet_joined, meet_declined, meet_left
-meet_message_sent, meet_closed, meet_confirmed, meet_outcome_posted
+meet_message_sent, meet_done, meet_closed, meet_outcome_posted
 
 # decision: NOTHING in Crewlet publishes these four. DACI discussion is
 #           behavioural guidance on the org's own chat surfaces, and a

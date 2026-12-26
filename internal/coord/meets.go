@@ -20,9 +20,9 @@ import (
 //
 // AN AUTHORIZATION AND ACCOUNTING RECORD, NEVER A TRANSPORT, so it holds no
 // words but its title (Summary, short, redacted where meet writes it): every
-// message, the outcome and an objection's reason ride the events and the
-// sessions that read them. Shared because its seats are on different nodes,
-// and the node holding each decides from it whether a message reaches its run.
+// message, the outcome among them, rides the events and the sessions that read
+// them. Shared because its seats are on different nodes, and the node holding
+// each decides from it whether a message reaches its run.
 type Meet struct {
 	ID uuid.UUID `json:"id"`
 
@@ -52,10 +52,11 @@ type Meet struct {
 	Budget int `json:"budget"`
 	Used   int `json:"used"`
 
-	ClosedBy      string             `json:"closed_by,omitempty"`
-	CloseReason   string             `json:"close_reason,omitempty"`
-	OutcomePosted *MeetRef           `json:"outcome_posted,omitempty"`
-	Confirmations []MeetConfirmation `json:"confirmations,omitempty"`
+	ClosedBy    string `json:"closed_by,omitempty"`
+	CloseReason string `json:"close_reason,omitempty"`
+	// Outcome is the outcome standing in it, nil while nobody has put one.
+	Outcome       *MeetOutcome `json:"outcome,omitempty"`
+	OutcomePosted *MeetRef     `json:"outcome_posted,omitempty"`
 	// Unsent is every word of the engine's numbered in the meet and not yet
 	// sent to everybody it is for, oldest first.
 	Unsent []MeetWord `json:"unsent,omitempty"`
@@ -96,6 +97,8 @@ type MeetParticipant struct {
 	Since     int        `json:"since,omitempty"`
 	Spoke     int        `json:"spoke,omitempty"`
 	Asked     int        `json:"asked,omitempty"`
+	// Done is the number the meet had reached as it last said it was done.
+	Done int `json:"done,omitempty"`
 	// Unread is the number of the last message said to it, until its run is known
 	// to have been handed all that was.
 	Unread int `json:"unread,omitempty"`
@@ -117,11 +120,13 @@ type MeetWaiting struct {
 	Until time.Time `json:"until,omitzero"`
 }
 
-// MeetConfirmation is one participant's word on a closed meet's outcome.
-type MeetConfirmation struct {
-	Seat    string    `json:"seat"`
-	Verdict string    `json:"verdict"`
-	At      time.Time `json:"at"`
+// MeetOutcome is the outcome standing in a meet: the number of the message that
+// says it, its writer by its PLACE in [Meet.Participants], as a [MeetWord] names
+// one, and when.
+type MeetOutcome struct {
+	Seq int       `json:"seq"`
+	By  int       `json:"by"`
+	At  time.Time `json:"at"`
 }
 
 // MeetWord is a word of the engine's still to be sent: what it says as a code,
@@ -150,6 +155,11 @@ func (m Meet) Unsettled() bool { return m.Open() || len(m.Unsent) > 0 }
 func (m Meet) Clone() Meet {
 	m.WorkItem = slices.Clone(m.WorkItem)
 	m.WorkingFor = slices.Clone(m.WorkingFor)
+	if m.Outcome != nil {
+		outcome := *m.Outcome
+		outcome.At = outcome.At.UTC()
+		m.Outcome = &outcome
+	}
 	if m.OutcomePosted != nil {
 		posted := *m.OutcomePosted
 		m.OutcomePosted = &posted
@@ -167,10 +177,6 @@ func (m Meet) Clone() Meet {
 			waiting.Until = utcOrZero(waiting.Until)
 			p.Waiting = &waiting
 		}
-	}
-	m.Confirmations = slices.Clone(m.Confirmations)
-	for i := range m.Confirmations {
-		m.Confirmations[i].At = m.Confirmations[i].At.UTC()
 	}
 	m.Unsent = slices.Clone(m.Unsent)
 	for i := range m.Unsent {
@@ -201,9 +207,9 @@ const MaxMeetParticipants = 8
 const MaxMeetSummaryBytes = 200 * 6
 
 // MaxMeetCodeBytes is the most a code a meet holds takes: a state, a way of
-// joining, a reason, a verdict, a close reason, a basis or a ref's kind, each
-// a word internal/meet, internal/events/types or internal/named defines, the
-// longest fifteen bytes.
+// joining, a reason, a close reason, a basis or a ref's kind, each a word
+// internal/meet, internal/events/types or internal/named defines, the longest
+// fifteen bytes.
 const MaxMeetCodeBytes = 32
 
 // MaxMeetIDBytes is the most an identifier a meet holds takes: a turn's, a
@@ -212,12 +218,12 @@ const MaxMeetIDBytes = 64
 
 // MaxMeetUnsent is the most words a meet holds unsent: one that each participant is
 // out and the close, nine, fit it whatever else is owed. For room internal/meet
-// lets go a word that a run goes on in a fresh session, then one that a
-// participant is out where a newer word says so again.
+// lets go a word that a run goes on in a fresh session, then one a newer word
+// says again.
 const MaxMeetUnsent = 10
 
 // MaxMeetSeq is the most a message's number takes: ten digits, where no meet comes
-// near four, its members having a budget of sixteen. Each participant holds four such
+// near four, its members having a budget of sixteen. Each participant holds five such
 // numbers, and the widest record must fit its key's class.
 const MaxMeetSeq = math.MaxInt32
 
@@ -255,15 +261,21 @@ func (m Meet) Check() error {
 	case len(m.Participants) > MaxMeetParticipants:
 		return fmt.Errorf("%w: a meet of %d participants, past the %d it holds", ErrValueTooLarge,
 			len(m.Participants), MaxMeetParticipants)
-	case len(m.Confirmations) > MaxMeetParticipants:
-		return fmt.Errorf("%w: a meet of %d confirmations, past the %d it holds", ErrValueTooLarge,
-			len(m.Confirmations), MaxMeetParticipants)
 	case len(m.Unsent) > MaxMeetUnsent:
 		return fmt.Errorf("%w: a meet of %d words unsent, past the %d it holds", ErrValueTooLarge,
 			len(m.Unsent), MaxMeetUnsent)
 	}
 	if err := holdSeq("a meet", "last message", m.Seq); err != nil {
 		return err
+	}
+	if o := m.Outcome; o != nil {
+		if o.By < 0 || o.By >= len(m.Participants) {
+			return fmt.Errorf("%w: a meet's outcome is by place %d, past its %d participants", ErrValueTooLarge, o.By,
+				len(m.Participants))
+		}
+		if err := holdSeq("a meet", "outcome", o.Seq); err != nil {
+			return err
+		}
 	}
 	var posted MeetRef
 	if m.OutcomePosted != nil {
@@ -279,7 +291,7 @@ func (m Meet) Check() error {
 		{"caller's seat", m.Caller.Seat, iam.MaxLogin}, {"caller's turn", m.Caller.TurnID, MaxMeetIDBytes},
 		{"caller's launch", m.Caller.LaunchID, MaxMeetIDBytes},
 		{"close reason", m.CloseReason, MaxMeetCodeBytes}, {"closer", m.ClosedBy, MaxMeetKeyBytes},
-		{"outcome's kind", posted.Kind, MaxMeetCodeBytes}, {"outcome's id", posted.ID, MaxMeetRefBytes},
+		{"post's kind", posted.Kind, MaxMeetCodeBytes}, {"post's id", posted.ID, MaxMeetRefBytes},
 	}
 	for _, f := range fields {
 		if err := holdField("a meet", f.field, f.value, f.max); err != nil {
@@ -304,19 +316,6 @@ func (m Meet) Check() error {
 			return fmt.Errorf("coord: a meet names the participant %q (run %q) twice", p.Seat, p.Run)
 		}
 		seen[key] = true
-	}
-	confirmed := map[string]bool{}
-	for _, c := range m.Confirmations {
-		if err := holdField("a meet's confirmation", "seat", c.Seat, iam.MaxLogin); err != nil {
-			return err
-		}
-		if err := holdField("a meet's confirmation", "verdict", c.Verdict, MaxMeetCodeBytes); err != nil {
-			return err
-		}
-		if confirmed[c.Seat] {
-			return fmt.Errorf("coord: a meet holds the seat %q's word twice", c.Seat)
-		}
-		confirmed[c.Seat] = true
 	}
 	for _, w := range m.Unsent {
 		if err := w.check(len(m.Participants)); err != nil {
@@ -370,7 +369,8 @@ func (p MeetParticipant) check() error {
 		seq   int
 	}{
 		{"last message as it joined", p.Since}, {"last message spoken", p.Spoke},
-		{"last message asking it", p.Asked}, {"last message unread", p.Unread},
+		{"last message asking it", p.Asked}, {"last message it was done at", p.Done},
+		{"last message unread", p.Unread},
 	} {
 		if err := holdSeq("a meet's participant", f.field, f.seq); err != nil {
 			return err

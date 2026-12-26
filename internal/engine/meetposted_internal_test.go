@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
@@ -19,6 +21,36 @@ import (
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/tools"
 )
+
+// closedMeet is a stored meet lead called with eng and ops joined and qa
+// declined, closed by closer on its own outcome, and the store holding it.
+func closedMeet(t *testing.T, closer string) (*meet.Store, meet.Meet) {
+	t.Helper()
+	now := time.Now().UTC()
+	m, _, err := meet.Open(uuid.New(), meet.Call{Caller: meet.Caller{Seat: "lead", TurnID: "turn-1",
+		LaunchID: "launch-1"}, Summary: "settle the release"}, []meet.Participant{
+		{Seat: "eng", State: meet.StateCalled}, {Seat: "ops", State: meet.StateCalled},
+		{Seat: "qa", State: meet.StateCalled}}, now)
+	for _, seat := range []string{"eng", "ops"} {
+		if err == nil {
+			m, _, err = m.Join(seat, meet.HowStarted, "", "turn-"+seat, now)
+		}
+	}
+	if err == nil {
+		m, _, err = m.Decline("qa", meet.ReasonAtCapacity, now)
+	}
+	if err == nil {
+		m, err = closedBy(m, closer)
+	}
+	if err != nil {
+		t.Fatalf("the meet: %v", err)
+	}
+	s := meet.NewStore(coordmem.NewFleet())
+	if err := s.Create(t.Context(), m); err != nil {
+		t.Fatal(err)
+	}
+	return s, m
+}
 
 // A POST THAT CITES ITS SEAT'S CLOSED MEET IS WHERE THE OUTCOME WAS POSTED,
 // from any run of the seat's, recorded and published once: a seat posts the
