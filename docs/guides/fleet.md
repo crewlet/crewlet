@@ -772,10 +772,10 @@ Two kinds of pair do wait for each other, both while a node no longer writes the
 - **Such a node, and one whose copy lacks messages.** The first is refused because the
   other's copy lacks messages, and the other because the first has to be restarted first.
   The other goes as soon as it has found that the first one's copy holds more, which takes
-  seconds, so repeat its order. Where little is missing, and the stream is written thousands
-  of times a second without a pause, it may not find that. Then let the work pause for a few
-  seconds, or give its order with `-force`: the list takes no change until that node is
-  back, and the refusal says where forcing may lose messages.
+  seconds, so repeat its order. Where little is missing, and the stream is written hundreds
+  of times a second or more without a pause, it may not find that. Then let the work pause
+  for a few seconds, or give its order with `-force`: the list takes no change until that
+  node is back, and the refusal says where forcing may lose messages.
 
 `-force` has the node you name go all the same. A refusal says what to do first, and
 offers forcing except where another member's copy lacks messages that this node's holds:
