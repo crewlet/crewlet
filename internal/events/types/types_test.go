@@ -396,7 +396,7 @@ var wireTags = map[string][]string{
 	"backup_requested":          {"actor", "actor_kind", "dir", "failed", "operator_id", "outcome", "remote", "streams"},
 	"code_repair_requested":     {"actor", "actor_kind", "copies", "failed", "operator_id", "outcome", "refusal"},
 	"node_ordered": {"action", "actor", "actor_kind", "failed", "force", "mode", "now", "operator_id", "ordered_node",
-		"outcome", "refusal", "remote"},
+		"outcome", "refusal", "remote", "settings"},
 	"scheduled_backup_ended": {"dir", "error", "failed", "outcome", "streams"},
 	"backup_tested":          {"dir", "error", "error_kind", "failed", "outcome"},
 	"node_changed":           {"after", "before", "more", "name", "run_in", "what"},
