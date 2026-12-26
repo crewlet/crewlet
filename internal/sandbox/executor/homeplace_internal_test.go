@@ -1275,6 +1275,29 @@ func TestAPutBackAsksNoDirname(t *testing.T) {
 	}
 }
 
+// THE LOOK FOR A DEAD RUN'S HOLD FINDS IT WHERE THE LINK ENDS, the file there gone too, whatever
+// `readlink -f` names then ([homeTarget]).
+//
+// Mutation: ask `readlink -f` for an end that is missing.
+func TestADeadRunsHoldIsFoundWhereALinkLeadingNowhereEnds(t *testing.T) {
+	t.Parallel()
+	for by, named := range endsNamed {
+		t.Run("a link"+by, func(t *testing.T) {
+			t.Parallel()
+			underEveryShell(t, func(t *testing.T, argv []string) {
+				h := newPlacedHome(t, argv, "a link")
+				h.aliveAt(time.Now().Add(-10 * time.Minute))
+				h.do(os.RemoveAll(filepath.Dir(h.held)))
+				h.do(os.Remove(h.target))
+				code, said := h.runs(named + dropDeadHold(shellword.Quote(h.live)))
+				if got := readAt(h.target); code != 0 || got != h.own {
+					t.Errorf("the look exited %d saying %q, the file reads %q, want %q", code, said, got, h.own)
+				}
+			})
+		})
+	}
+}
+
 // A RECORD OF THE PLACE THAT IS NO FILE OF THE RUN'S IS NOT READ: the file goes back to where
 // its hold stands, and the path is said to be as it was found.
 //

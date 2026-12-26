@@ -112,18 +112,23 @@ const (
 )
 
 // homeTarget is the shell setting the variable v to the file the home file
-// the shell word live names leads to: through a link, or its directory
-// resolved; empty where neither stands. One command group, so that it runs whole or
-// not at all behind a `||`.
+// the shell word live names leads to: through a link, its end missing too ([homeEnds]),
+// or its directory resolved; empty where that can't be told. One command group, so that
+// it runs whole or not at all behind a `||`.
 func homeTarget(live, v string) string {
-	return `{ ` + v + `=; if [ -L ` + live + ` ]; then ` + v + `=$(readlink -f -- ` + live + `) || ` + v + `=; else hta=` +
+	return `{ ` + v + `=; if [ -L ` + live + ` ] && [ -e ` + live + ` ]; then ` + v + `=$(readlink -f -- ` + live + `) || ` + v + `=; ` +
+		`elif [ -L ` + live + ` ]; then ` + dirUp + homeWhere + homeEnds + `hends ` + live + ` "$(readlink ` + live + `)"; ` + v + `=$hwt; else hta=` +
 		live + `; if [ -d "${hta%/*}/" ]; then ` + v + `=$(cd -P "${hta%/*}/" && pwd -P) && ` + v + `=${` + v + `%/}/${hta##*/} || ` + v + `=; fi; fi; }`
 }
 
-// homePlaces is the shell functions that judge a home file's place:
+// homeWhere is the shell function `hwhere PATH` setting hwp to PATH with the nearest directory
+// above it that stands, hnd, resolved, a link at PATH itself not followed; "" where that can't be
+// entered. It needs [dirUp].
+const homeWhere = `hwhere() { dirup "$1"; while [ ! -e "$dru" ] && [ ! -L "$dru" ] && [ "$dru" != . ]; do dirup "$dru"; done; ` +
+	`hnd=$dru hnc=${dru%/}; hwp=$(cd -P "$hnd" 2> /dev/null && pwd -P) || hwp=; [ -z "$hwp" ] || hwp=${hwp%/}${1#"$hnc"}; }; `
+
+// homePlaces is the shell functions that judge a home file's place, by [homeWhere] and [homeEnds]:
 //
-//   - `hwhere PATH` sets hwp to PATH with the nearest directory above it that stands, hnd,
-//     resolved, a link at PATH itself not followed; "" where that can't be entered.
 //   - `hstill PATH` answers 0 where PATH is still the place it names, 2 where that can't be
 //     looked at, 1 where it is another's; PATH "" is the one hwhere just found no place for.
 //   - `hkept PATH` sets hqk to a name beside PATH that nothing had ([heldAside]), taken by an
@@ -131,9 +136,7 @@ func homeTarget(live, v string) string {
 //   - `hplace` records the place of "$l", held at "$h" ([heldPlace]), setting hwa, hwk and
 //     hwt to its lines. A path no line can hold is refused first (`hone`). A link another run
 //     takes away as it is read is looked at again.
-const homePlaces = dirUp + homeEnds + `hwhere() { dirup "$1"; while [ ! -e "$dru" ] && [ ! -L "$dru" ] && [ "$dru" != . ]; do dirup "$dru"; done; ` +
-	`hnd=$dru hnc=${dru%/}; hwp=$(cd -P "$hnd" 2> /dev/null && pwd -P) || hwp=; [ -z "$hwp" ] || hwp=${hwp%/}${1#"$hnc"}; }; ` +
-	`hstill() { if [ -n "$1" ]; then hwhere "$1"; [ "$hwp" != "$1" ] || return 0; fi; ` +
+const homePlaces = dirUp + homeWhere + homeEnds + `hstill() { if [ -n "$1" ]; then hwhere "$1"; [ "$hwp" != "$1" ] || return 0; fi; ` +
 	`[ -n "$hwp" ] || [ ! -d "$hnd" ] || return 2; return 1; }; ` +
 	`hhas() { [ -e "$1" ] || [ -L "$1" ]; }; hkept() { hqk=$1` + heldAside + ` hqn=0; ` +
 	`while hhas "$hqk" || { ! ( set -C; printf '' > "$hqk" ) 2> /dev/null && hhas "$hqk"; }; do hqn=$((hqn+1)); hqk=$1` + heldAside + `.$hqn; done; }; ` +
