@@ -255,9 +255,9 @@ func copilotScript(req sandbox.RunRequest, session Session, paths Paths, configP
 	line(`printf '%%s\n%%s\n' "$ev" "$el" > %s.next && mv -f %s.next %s`, q(paths.CountRecord()),
 		q(paths.CountRecord()), q(paths.CountRecord()))
 	// THE CHECKOUTS IN THE WORKSPACE ([Copilot.checkoutHome]), beside the
-	// person's own instruction directories (pi, ps).
-	line(`pi=${COPILOT_CUSTOM_INSTRUCTIONS_DIRS-}; ps=${COPILOT_CUSTOM_INSTRUCTIONS_DIRS+1}`)
-	b.WriteString(Copilot{}.checkoutHome(paths).prepare())
+	// person's own instruction directories (pi).
+	line(`pi=${COPILOT_CUSTOM_INSTRUCTIONS_DIRS-}; mkdir -p %s || exit 1`, q(paths.CopilotInstructionsDir()))
+	b.WriteString(Copilot{}.checkoutHome(paths).gate())
 	b.WriteString(recordsDue())
 	b.WriteString(copilotAttempts(paths, strings.Join(parts, " "), req.GitHubMirrors))
 	b.WriteString(copilotUsage())
@@ -694,7 +694,7 @@ func (Copilot) Parse(stdout []byte) sandbox.Result { return decodeAll(&copilotEv
 
 // WriteConfig writes what a Copilot run reads from its home and its work
 // directory, once the guard has passed the run ([copilotGuard]): its standing
-// instructions ([Paths.CopilotInstructions]), told of notes where it is wired
+// instructions ([Paths.CopilotRunInstructions]), told of notes where it is wired
 // to them; its extension where it reads notes, asks how it ends, has a turn cap
 // or a bridge to guard ([Paths.CopilotExtension]); and its MCP servers, returning the file
 // `--additional-mcp-config` names, which Copilot adds to the home's own
@@ -793,10 +793,12 @@ func (c Copilot) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandb
 		system = withNoteInstruction(system, c.NoteInstruction())
 	}
 	if system != "" {
-		// THE PERSON'S OWN INSTRUCTIONS STILL LOAD, after the run's, in the one
-		// file Copilot reads them from: the script writes both and the
-		// checkouts' sections, and puts the home's back as the run ends
-		// ([Copilot.checkoutHome]).
+		// A COMMA PARTS COPILOT'S INSTRUCTION DIRECTORIES, with no escape, so a run
+		// whose own lies past one would start without its standing instructions.
+		if strings.Contains(paths.CopilotInstructionsDir(), ",") {
+			return "", fmt.Errorf("executor: Copilot reads no instruction directory whose path holds a comma, and the run's "+
+				"own is %s: give the box a home without one", paths.CopilotInstructionsDir())
+		}
 		if err = box.WriteFile(ctx, paths.CopilotRunInstructions(), []byte(system)); err != nil {
 			return "", fmt.Errorf("executor: writing Copilot's standing instructions: %w", err)
 		}
@@ -938,12 +940,11 @@ func (Copilot) exportsTelemetry() bool { return true }
 // directory. Everything in its home (the login, the
 // sessions, a person's own settings, instructions, extensions, hooks, MCP
 // servers, plugins, skills and agents) is kept, and loads as it would for
-// them: the run's settings and instructions are put back to the home's own
+// them: the run's settings are put back to the home's own
 // ([Copilot.homeRestore]).
 func (Copilot) artifactFiles(p Paths) []string {
 	return []string{p.CopilotExtensionLeased(), p.CopilotExtensionFresh(), p.CopilotNotesState(), p.CopilotNotesState() + ".tmp", p.CopilotTrustAdded() + ".next",
-		p.CopilotRunInstructions(), p.CopilotNoteHelper(), p.CopilotCheckoutLaunch(),
-		p.CopilotRepoInstructions(), p.CopilotAttempt(), p.CopilotStoreCheck(), p.CopilotExtensionOff(), p.CopilotArmed(),
+		p.CopilotNoteHelper(), p.CopilotCheckoutLaunch(), p.CopilotAttempt(), p.CopilotStoreCheck(), p.CopilotExtensionOff(), p.CopilotArmed(),
 		p.CopilotMemoryOff(), p.CopilotSettingsAside(), p.CopilotEnding(), p.CopilotMapSeen(),
 		p.CopilotUnheld(), p.CopilotAsking(), p.CopilotAsking() + ".next", p.CopilotStopped()}
 }
@@ -960,8 +961,7 @@ func copilotEndHarness(paths Paths) string {
 var _ homeKeeper = Copilot{}
 
 // homeRestore puts the home's own settings.json back over the run's
-// ([putBackHome]) and its checkout home as it was ([checkoutHome.restore]:
-// copilot-instructions.md, the copied skills), and takes out the folder the run's
+// ([putBackHome]), its skills without the run's copies ([checkoutHome.restore]), and takes out the folder the run's
 // start added to a config.json not the box's own ([copilotUntrust]), each whatever
 // came of the others ([everyStep]), run by the script as it exits and by the clear
 // before every run whichever harness it runs.
@@ -972,11 +972,11 @@ func (c Copilot) homeRestore(p Paths) string {
 
 // artifactDirs is the run's own notes extension ([Paths.CopilotExtension]),
 // which a later run with neither notes nor a cap must not find, the home's
-// other extensions staying beside it; and the guard's scratch home and the
+// other extensions staying beside it; its instruction directory; and the guard's scratch home and the
 // question's, each left only where its ask was killed
 // ([Paths.CopilotGuardDir], [Paths.CopilotPoint]).
 func (Copilot) artifactDirs(p Paths) []string {
-	return []string{p.CopilotExtension(), p.CopilotGuardDir(), p.CopilotPoint(), p.CopilotMirror()}
+	return []string{p.CopilotExtension(), p.CopilotInstructionsDir(), p.CopilotGuardDir(), p.CopilotPoint(), p.CopilotMirror()}
 }
 
 // notesOffWhy is what switches Copilot's reading of notes off once the guard

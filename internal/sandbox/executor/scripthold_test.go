@@ -26,21 +26,10 @@ var scriptHolders = []scriptHolder{
 		t.Helper()
 		return standInBox(t, executor.NewKimi(), kimiStandIns)
 	}, false},
-	{"grok", ".grok/AGENTS.md", func(t *testing.T) (*executor.Runner, sandbox.Sandbox) {
-		t.Helper()
-		return standInBox(t, executor.NewGrok(), map[string]string{"grok": grokStandIn})
-	}, false},
 	{"muse, its second candidate", ".config/muse/CLAUDE.md", func(t *testing.T) (*executor.Runner, sandbox.Sandbox) {
 		t.Helper()
 		return standInBox(t, executor.NewMuse(), map[string]string{"muse": museLoadsStandIn})
 	}, true},
-	{"qwen-code, as its settings name it", ".qwen/CTX.md", func(t *testing.T) (*executor.Runner, sandbox.Sandbox) {
-		t.Helper()
-		runner, box := qwenBox(t, `echo '{"type":"crewlet_qwen_end","stop_reason":"end_turn"}'
-`)
-		plant(t, box, map[string]string{".qwen/settings.json": `{"context":{"fileName":["CTX.md"]}}`})
-		return runner, box
-	}, false},
 }
 
 // unholdable is each way a home file is one no run can hold: what makes the

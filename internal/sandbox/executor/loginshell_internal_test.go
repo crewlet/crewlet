@@ -269,7 +269,7 @@ func TestNoGuardTakesWhatTheLoginProfilePrintsForItsAnswer(t *testing.T) {
 			box: func(t *testing.T) sandbox.Sandbox { _, box, _ := memoryBox(t); return box },
 			ask: func(ctx context.Context, box sandbox.Sandbox) said {
 				return of(checkoutHome{agents: []string{"/none/AGENTS.md", "/none/OTHER.md"}}.homeFile(ctx, box,
-					sandbox.RunRequest{}, PathsFor(box)))
+					sandbox.RunRequest{}))
 			}, want: "/none/AGENTS.md"},
 		"OpenCode's documents, in a box with no opencode": {
 			box: func(t *testing.T) sandbox.Sandbox { _, box, _ := memoryBox(t); return box },

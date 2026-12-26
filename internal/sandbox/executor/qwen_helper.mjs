@@ -43,12 +43,12 @@
 //     reads it as empty. Where only the checkouts' hook is off, the run goes
 //     on and the skip log says so.
 //
-//   node qwen-helper.mjs checkouts <homes> <launch>
-//     Settles context.fileName as Qwen Code does (qwencheckout.go): the home's
-//     own context files to homes, a path a line, and the launch config's
+//   node qwen-helper.mjs checkouts <dir> <file> <launch>
+//     Settles context.fileName as Qwen Code does (qwencheckout.go): the path in
+//     dir it reads a context file at to file, and the launch config's
 //     instruction files; a line for the run's skip log on stdout where it
-//     names blanks alone. Exits 1, naming the file, on a value Qwen Code
-//     stops on.
+//     names blanks alone, or no file below dir. Exits 1, naming the settings
+//     file, on a value Qwen Code stops on.
 //
 // NOTES (the runner note contract's poll channel). While the turn runs, the
 // helper polls the notes route and keeps what it fetched. Qwen Code asks for
@@ -2114,19 +2114,25 @@ function sleep(ms, signal) {
 
 // ---- the checkouts' context files ----------------------------------------
 
-// checkoutNames writes to homes the home's own context files 0.28.4 reads
-// ([contextNames]), a path a line, and, where the launch config is there,
-// makes its instruction files those names, in that order, before its rules
-// (qwencheckout.go); where the setting names blanks alone, none, and says so
+// checkoutNames writes to file the first path below dir, the run's own
+// directory, that 0.28.4 reads a context file at ([contextNames]), nothing
+// where a name leads none there, and, where the launch config is there, makes
+// its instruction files those names, in that order, before its rules
+// (qwencheckout.go); where the setting names blanks alone, none. Either is said
 // on stdout, a line for the run's skip log: 0 done, else 1, said on stderr.
-function checkoutNames(homes, launch) {
+function checkoutNames(dir, file, launch) {
   try {
-    const { names, blank } = contextNames()
+    const { names, blank, from } = contextNames()
     if (blank) {
       process.stdout.write(`crewlet: ${blank} sets context.fileName to blank names only, so Qwen Code loads no ` +
         "context file, nor the run its repositories': it hands their rules only to a checkout cloned during it\n")
     }
-    fs.writeFileSync(homes, names.map((name) => path.join(os.homedir(), ".qwen", name) + "\n").join(""))
+    const own = names.map((name) => path.join(dir, name)).find((at) => at.startsWith(dir + path.sep))
+    if (!own && !blank) {
+      process.stdout.write(`crewlet: ${from} sets context.fileName to no file below the directory it is read in, so ` +
+        "the run is handed its repositories' instructions only for a checkout cloned during it\n")
+    }
+    fs.writeFileSync(file, own ?? "")
     if (!fs.existsSync(launch)) return 0
     const config = JSON.parse(fs.readFileSync(launch, "utf8"))
     const trees = (config.instructions ?? []).filter((slot) => !Array.isArray(slot))
@@ -2162,7 +2168,7 @@ function contextNames() {
     const names = list.map((name) => name.trim()).filter((name) => name !== "")
     if (Array.isArray(value) && value.length > 0 && names.length === 0) return { names, blank: file }
     if (names.length === 0) break
-    return { names }
+    return { names, from: file }
   }
   return { names: ["QWEN.md", "AGENTS.md"] }
 }
@@ -2620,7 +2626,7 @@ if (mode === "skill") {
 } else if (mode === "guard") {
   process.exitCode = guard(process.argv.slice(3))
 } else if (mode === "checkouts") {
-  process.exitCode = checkoutNames(process.argv[3], process.argv[4])
+  process.exitCode = checkoutNames(process.argv[3], process.argv[4], process.argv[5])
 } else {
   process.stderr.write(`crewlet: qwen-helper.mjs has no mode ${JSON.stringify(mode)}\n`)
   process.exitCode = 2

@@ -1346,6 +1346,22 @@ func TestACopilotRunIsPinnedToItsHomeAndTrustsByNoSwitch(t *testing.T) {
 	}
 }
 
+// A BOX HOME WHOSE PATH HOLDS A COMMA REFUSES A RUN WITH STANDING INSTRUCTIONS: a comma
+// parts the directories Copilot loads instructions from, so the run would start
+// without them; one with none to load runs.
+//
+// Mutation: leave out the check.
+func TestACopilotRunsInstructionDirectoryHoldsNoComma(t *testing.T) {
+	t.Parallel()
+	for system, refused := range map[string]bool{"Work well.": true, "": false} {
+		_, err := (Copilot{}).WriteConfig(t.Context(), sandbox.NewFakeSandbox("b"), sandbox.RunRequest{System: system},
+			Session{}, Paths{Home: "/home/one,two"})
+		if said := err != nil && strings.Contains(err.Error(), "holds a comma"); said != refused || err != nil && !said {
+			t.Errorf("with the instructions %q the launch said %v, want it refused for the comma: %v", system, err, refused)
+		}
+	}
+}
+
 // A RUN NEVER WRITES THE HOME'S SETTINGS: `--experimental` loads its extension
 // and Copilot saves it there itself, so the file a person or the image wrote
 // stays byte for byte, one Copilot reads and the engine's own parse would not
@@ -1690,14 +1706,13 @@ func TestACopilotRunsArtifactsAreItsHomesOwnFiles(t *testing.T) {
 	}
 	files, dirs := (Copilot{}).artifactFiles(paths), (Copilot{}).artifactDirs(paths)
 	if !slices.Equal(files, []string{paths.CopilotExtensionLeased(), paths.CopilotExtensionFresh(), paths.CopilotNotesState(),
-		paths.CopilotNotesState() + ".tmp", paths.CopilotTrustAdded() + ".next", paths.CopilotRunInstructions(),
-		paths.CopilotNoteHelper(), paths.CopilotCheckoutLaunch(), paths.CopilotRepoInstructions(),
-		paths.CopilotAttempt(), paths.CopilotStoreCheck(), paths.CopilotExtensionOff(),
+		paths.CopilotNotesState() + ".tmp", paths.CopilotTrustAdded() + ".next",
+		paths.CopilotNoteHelper(), paths.CopilotCheckoutLaunch(), paths.CopilotAttempt(), paths.CopilotStoreCheck(), paths.CopilotExtensionOff(),
 		paths.CopilotArmed(), paths.CopilotMemoryOff(), paths.CopilotSettingsAside(), paths.CopilotEnding(),
 		paths.CopilotMapSeen(), paths.CopilotUnheld(), paths.CopilotAsking(), paths.CopilotAsking() + ".next",
 		paths.CopilotStopped()}) ||
-		!slices.Equal(dirs, []string{paths.CopilotExtension(), paths.CopilotGuardDir(), paths.CopilotPoint(),
-			paths.CopilotMirror()}) {
+		!slices.Equal(dirs, []string{paths.CopilotExtension(), paths.CopilotInstructionsDir(), paths.CopilotGuardDir(),
+			paths.CopilotPoint(), paths.CopilotMirror()}) {
 		t.Fatalf("artifacts = %v, %v", files, dirs)
 	}
 }

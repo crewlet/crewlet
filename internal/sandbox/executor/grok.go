@@ -175,7 +175,7 @@ func grokScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
-	// THE BOX'S OWN SETTINGS AND ~/.grok/AGENTS.md BACK, the checkouts' copies
+	// THE BOX'S OWN SETTINGS BACK, the checkouts' copies
 	// gone and what a firing left out said, however the script exits, a release
 	// it refuses included ([checkoutHome.ended]); a run killed outright leaves
 	// them to the next run's clear ([homeKeeper]).
@@ -955,6 +955,12 @@ func grokHookList(v any) ([]map[string]any, bool) {
 // the session first had it and the agent files `--agent` named are refused.
 const grokRuleName = "crewlet-seat.md"
 
+// grokRepoRuleName is the file beside it that checkout-launch writes the run's
+// checkouts' instructions to ([Grok.checkoutHome]), named to be read after it: 2.0.25
+// takes a rules directory's files in name order, behind ~/.grok/AGENTS.md, at a start, a
+// resume and after a compaction (measured).
+const grokRepoRuleName = "crewlet-workspace.md"
+
 // grokRuleFile is the run's rule file: its standing instructions as written.
 func grokRuleFile(system string) []byte { return []byte(system + "\n") }
 
@@ -1183,20 +1189,20 @@ func writeGrokSkills(ctx context.Context, box sandbox.Sandbox, skills []sandbox.
 // artifactFiles is the files a Grok Build run leaves in its box of its own
 // beside its sessions, which a later run must not find ([artifactHolder]): a
 // fresh session's settings, its take configs, the session it names, the note
-// helper, its hooks' ids, its record and its checkouts' launch config and
-// sections ([Grok.checkoutHome]). Never ~/.grok/config.toml, the box's own
+// helper, its hooks' ids, its record and its checkouts' launch config
+// ([Grok.checkoutHome]). Never ~/.grok/config.toml, the box's own
 // settings, which the run puts back ([grokPutBackConfig]), nor the copy kept
 // of them while a run runs, nor its sessions and login.
 func (Grok) artifactFiles(p Paths) []string {
 	return append(launchedArtifacts(p), p.GrokConfigFresh(), p.GrokTakeConfig(), p.GrokTakeConfigFresh(), p.GrokThread(),
 		p.GrokNoteHelper(), p.GrokHookIDs(), p.GrokNestedHookID(), p.GrokRecord(), p.GrokCheckoutLaunch(),
-		p.GrokCheckoutSections(), p.GrokDaemonStart(), p.GrokDaemonStart()+".next", p.GrokHelper(), p.GrokMemoryTemp(),
+		p.GrokDaemonStart(), p.GrokDaemonStart()+".next", p.GrokHelper(), p.GrokMemoryTemp(),
 		p.GrokConfigOurs(), p.GrokRecord()+".read")
 }
 
 // artifactDirs is the directories a Grok Build run leaves in its box of its
-// own, removed whole: its rules directories, whose file names an earlier
-// launch's servers.
+// own, removed whole: its rules directories, whose files name an earlier
+// launch's servers and hold its checkouts' instructions.
 func (Grok) artifactDirs(p Paths) []string {
 	return []string{p.GrokRules(), p.GrokRulesFresh()}
 }

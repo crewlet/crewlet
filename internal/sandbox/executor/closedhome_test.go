@@ -16,12 +16,12 @@ import (
 var homeInstructions = map[string]string{
 	executor.ClaudeCodeName:     "",
 	executor.CodexName:          ".codex/AGENTS.md",
-	executor.CopilotName:        ".copilot/copilot-instructions.md",
-	executor.GrokName:           ".grok/AGENTS.md",
+	executor.CopilotName:        "",
+	executor.GrokName:           "",
 	executor.KimiName:           ".kimi-code/AGENTS.md",
 	executor.MuseName:           ".config/muse/CLAUDE.md",
-	executor.PiName:             ".pi/agent/CLAUDE.md",
-	executor.QwenCodeName:       ".qwen/QWEN.md",
+	executor.PiName:             "",
+	executor.QwenCodeName:       "",
 	executor.AntigravityCLIName: "",
 	executor.HermesName:         "",
 	executor.OpenCodeName:       "",
@@ -93,9 +93,6 @@ func (h closedHome) run(t *testing.T, does string) (saw, exit, said string) {
 		t.Fatalf("the launch was refused: %v", err)
 	}
 	p := executor.PathsFor(h.box)
-	if saw := hostFile(t, at); strings.Contains(saw, startsOwn) {
-		t.Errorf("the home's file brought the harness the instructions of the checkout it starts in: %q", saw)
-	}
 	return hostFile(t, at), strings.TrimSpace(hostFile(t, p.ExitCode())), hostFile(t, p.Err())
 }
 
@@ -120,37 +117,18 @@ func (h closedHome) checkedOut(t *testing.T) {
 	t.Helper()
 	plant(t, h.box, piCheckout("workspace/repo", map[string]string{"AGENTS.md": "THE REPOSITORY'S\n",
 		"CLAUDE.md": "THE REPOSITORY'S\n", "QWEN.md": "THE REPOSITORY'S\n"}))
-	if h.name == executor.CopilotName {
-		// THE CHECKOUT COPILOT STARTS IN, by its name the first, whose
-		// instructions it reads itself.
-		plant(t, h.box, piCheckout("workspace/first", map[string]string{"AGENTS.md": startsOwn, "CLAUDE.md": startsOwn}))
-	}
 }
 
-// startsOwn is the instructions of the checkout a harness starts in, which the
-// home's file never brings it too.
-const startsOwn = "THE START'S OWN\n"
-
-// handed reports whether saw holds the checkout's instructions: their words, or
-// for Claude Code, which imports them, their path.
-func (h closedHome) handed(saw string) bool {
-	if h.name == executor.ClaudeCodeName {
-		return strings.Contains(saw, "/workspace/repo/CLAUDE.md")
-	}
-	return strings.Contains(saw, "THE REPOSITORY'S")
-}
-
-// addsAlways reports whether every run of name has instructions to add to the
-// home's file: Copilot's own share it.
-func addsAlways(name string) bool { return name == executor.CopilotName }
+// handed reports whether saw holds the checkout's instructions.
+func (h closedHome) handed(saw string) bool { return strings.Contains(saw, "THE REPOSITORY'S") }
 
 // closedWhy is what a run with instructions to add to a read-only file says.
 const closedWhy = "it is read-only: make it writable"
 
 // A HOME INSTRUCTION FILE CLOSED TO WRITES FAILS NO LAUNCH IT NEED NOT, for
 // every harness whose script holds one: a run with nothing to add to it runs,
-// again and again, and leaves it as it was; one with instructions to add (its
-// checkout's, or Copilot's own) runs where the file can be written, and else
+// again and again, and leaves it as it was; one with a checkout's instructions
+// to add runs where the file can be written, and else
 // fails before its harness starts, naming the file and the way out, leaving
 // nothing that fails the next.
 //
@@ -175,11 +153,8 @@ func TestAHomeInstructionFileClosedToWritesFailsNoLaunchItNeedNot(t *testing.T) 
 			"writable in a closed directory, a checkout":  {mode: 0o640, dir: 0o500, checkout: true},
 			"writable, closed by the run":                 {mode: 0o640, dir: 0o700, does: `chmod a-w "$target"`},
 		} {
-			if addsAlways(name) && c.mode&0o200 != 0 && c.does != "" {
-				continue // the file changed before it was closed: the next test's
-			}
 			why := "" // why the run fails before its harness, "" where it runs
-			if (c.checkout || addsAlways(name)) && c.mode&0o200 == 0 {
+			if c.checkout && c.mode&0o200 == 0 {
 				why = closedWhy
 			}
 			t.Run(what, func(t *testing.T) {
@@ -215,7 +190,7 @@ func TestAHomeInstructionFileClosedToWritesFailsNoLaunchItNeedNot(t *testing.T) 
 // A CLOSED HOME FILE THE RUN CHANGED ALL THE SAME IS SAID, FAILS NOTHING, AND IS
 // NEVER TAKEN FOR THE PERSON'S OWN, for every harness whose script holds one:
 // the run's words name the file and the person's own stays held, the next launch
-// runs (Copilot's, with its own instructions to add, fails naming the file), and
+// runs, and
 // once the person opens the file as told the one after starts its harness on
 // their own text and gives it back, the file left open.
 //
@@ -232,22 +207,14 @@ func TestAClosedHomeFileTheRunChangedIsNeverTakenForThePersons(t *testing.T) {
 		for where, dir := range map[string]os.FileMode{"its directory open": 0o700, "its directory closed": 0o500} {
 			t.Run(where, func(t *testing.T) {
 				t.Parallel()
-				mode := os.FileMode(0o444)
-				if addsAlways(name) {
-					mode = 0o644 // or no run of it starts, to change the file
-				}
-				h := newClosedHome(t, name, file, mode, dir)
+				h := newClosedHome(t, name, file, 0o444, dir)
 				_, exit, said := h.run(t, changes)
 				if exit != "0" || !strings.Contains(said, h.live+" was not put back") || !strings.Contains(said, "chmod u+w") {
 					t.Errorf("the run that changed the file exited %s saying %q, want it said as not put back, and what to do", exit, said)
 				}
 				h.holds(t, "after the run that changed it", runs, 0o444)
 				saw, exit, said := h.run(t, "")
-				if addsAlways(name) {
-					if saw != "" || exit == "0" || !strings.Contains(said, closedWhy) {
-						t.Errorf("the next run exited %s, its harness started on %q, want it failed for the closed file: %s", exit, saw, said)
-					}
-				} else if saw != runs || exit != "0" {
+				if saw != runs || exit != "0" {
 					t.Errorf("the next run exited %s, its harness started on %q, want it run on the file as it stands: %s", exit, saw, said)
 				}
 				h.chmod(t, 0o644, dir)
@@ -268,29 +235,24 @@ func TestAClosedHomeFileTheRunChangedIsNeverTakenForThePersons(t *testing.T) {
 // held, a file of an earlier name the person adds meanwhile is theirs, and the
 // held copy goes back into the one it was taken from.
 //
-// Mutation: choose the file to hold afresh while one is held, and a case goes
+// Mutation: choose the file to hold afresh while one is held, and this goes
 // red.
 func TestACopyStillHeldGoesBackIntoItsOwnFile(t *testing.T) {
 	t.Parallel()
 	if os.Geteuid() == 0 {
 		t.Fatal("run the suite as a user of its own: nothing is closed to root")
 	}
-	for _, name := range []string{executor.MuseName, executor.PiName} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			h := newClosedHome(t, name, homeInstructions[name], 0o444, 0o700)
-			h.run(t, `chmod u+w "$target"; echo changed > "$target"; chmod 444 "$target"`)
-			h.holds(t, "after the run that changed it", "changed\n", 0o444)
-			const added = "ADDED SINCE\n"
-			first := filepath.Join(filepath.Dir(h.live), "AGENTS.md")
-			plantFile(t, first, added)
-			h.run(t, "")
-			h.chmod(t, 0o644, 0o700)
-			h.run(t, "")
-			h.holds(t, "once it was opened", persons, 0o644)
-			if got := hostFile(t, first); got != added {
-				t.Errorf("the file added since holds %q, want the person's %q", got, added)
-			}
-		})
+	h := newClosedHome(t, executor.MuseName, homeInstructions[executor.MuseName], 0o444, 0o700)
+	h.run(t, `chmod u+w "$target"; echo changed > "$target"; chmod 444 "$target"`)
+	h.holds(t, "after the run that changed it", "changed\n", 0o444)
+	const added = "ADDED SINCE\n"
+	first := filepath.Join(filepath.Dir(h.live), "AGENTS.md")
+	plantFile(t, first, added)
+	h.run(t, "")
+	h.chmod(t, 0o644, 0o700)
+	h.run(t, "")
+	h.holds(t, "once it was opened", persons, 0o644)
+	if got := hostFile(t, first); got != added {
+		t.Errorf("the file added since holds %q, want the person's %q", got, added)
 	}
 }

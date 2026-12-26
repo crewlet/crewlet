@@ -27,7 +27,6 @@ import (
 type checkoutHome struct {
 	state, helper, launch string
 	agents                []string
-	agentsFrom            string
 	held, sections        string
 	box                   string // [Paths.Box]
 	skills, copied        string
@@ -37,15 +36,9 @@ type checkoutHome struct {
 	// file's absence (Muse's foreign rules), the first opening the file the
 	// run makes; homeText keeps the text that file opens with.
 	fallback, homeText string
-	// listFrom is the shell writing agentsFrom, run by the script before the
-	// gate and by the launch's check ([checkoutHome.homeFile]).
-	listFrom string
 	// linked is where an importing spec's linked checkouts have their text, each in a
 	// directory of its own (internal/notehelper's handDirectories), "" for none.
 	linked string
-	// own is the run's own instructions, written ahead of the home's
-	// (Copilot's share its one file), "" for none.
-	own string
 }
 
 // checkoutHolder is a runner that hands the checkouts below its run's start
@@ -58,11 +51,8 @@ type checkoutHolder interface {
 // checkout-launch reads: in the state, remade by every run.
 func (h checkoutHome) gateFile() string { return h.state + "/gate.json" }
 
-// holdsHome reports whether h writes a home instruction file: from its
-// candidates, or from the file the script lists them in at run time
-// (agentsFrom, a path a line, for a harness whose file names a setting
-// decides: Qwen Code's context.fileName).
-func (h checkoutHome) holdsHome() bool { return len(h.agents) > 0 || h.agentsFrom != "" }
+// holdsHome reports whether h writes a home instruction file.
+func (h checkoutHome) holdsHome() bool { return len(h.agents) > 0 }
 
 // homeHoldable refuses a launch whose script would hold a home instruction
 // file ([checkoutHome.holdHome]) no run could, before it starts, nothing of it
@@ -75,7 +65,7 @@ func (r *Runner) homeHoldable(ctx context.Context, box sandbox.Sandbox, req sand
 		return nil
 	}
 	h := c.checkoutHome(paths)
-	live, err := h.homeFile(ctx, box, req, paths)
+	live, err := h.homeFile(ctx, box, req)
 	if err != nil || live == "" {
 		return err
 	}
@@ -88,25 +78,17 @@ func (r *Runner) homeHoldable(ctx context.Context, box sandbox.Sandbox, req sand
 
 // homeFile is the home instruction file the run's script will hold
 // ([checkoutHome.holdHome]): its first candidate that exists, else its first;
-// "" for none, or for a list the box cannot write, which the script then says
-// in its own words.
-func (h checkoutHome) homeFile(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest,
-	paths Paths) (string, error) {
-	var candidates string
-	switch {
-	case h.agentsFrom != "":
-		candidates = `PATH=` + shellword.Quote(paths.BinDir()) + `:"$PATH"; export PATH; { ` + h.listFrom +
-			`; } > /dev/null 2>&1 || exit 0; cat ` + shellword.Quote(h.agentsFrom)
-	case len(h.agents) == 0:
+// "" for none.
+func (h checkoutHome) homeFile(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest) (string, error) {
+	switch len(h.agents) {
+	case 0:
 		return "", nil
-	case len(h.agents) == 1:
+	case 1:
 		return h.agents[0], nil
-	default:
-		candidates = `printf '%s\n' ` + shellQuoteAll(h.agents)
 	}
 	// A LOGIN SHELL WITH THE RUN'S ENVIRONMENT, as the run's wrapper starts it
 	// ([codexGuard]).
-	res, err := box.Exec(ctx, shellword.Login(`{ `+candidates+`; } | { rf=; while IFS= read -r rc; do `+
+	res, err := box.Exec(ctx, shellword.Login(`printf '%s\n' `+shellQuoteAll(h.agents)+` | { rf=; while IFS= read -r rc; do `+
 		`[ -n "$rf" ] || rf=$rc; [ ! -e "$rc" ] || { rf=$rc; break; }; done; printf '%s\n' "$rf"; }`),
 		sandbox.ExecOptions{Env: req.Env, TimeoutSec: harnessVersionWait.Seconds()})
 	if err == nil && res.ExitCode != 0 {
@@ -173,7 +155,7 @@ func (h checkoutHome) removeSiblingStaging() string {
 // adapter hands skills alone; ImportInstructions where the harness reads them
 // itself, each an `@<absolute path>` import, Limit not applying (Claude Code,
 // measured on 2.1.310 and 2.1.330; Qwen Code imports no absolute path from a
-// home file, measured on 0.28.4); SkillSep, what joins a copy's repository and
+// context file, measured on 0.28.4); SkillSep, what joins a copy's repository and
 // skill, "" for `:`; FiringLimit, a firing's bound in bytes, nil for none;
 // Gated where the harness's own code answers (internal/notehelper's
 // checkoutGate); Budget, the bound the sections share with the run's own text,
@@ -456,8 +438,8 @@ func (h checkoutHome) launchConfig(paths Paths, spec checkoutSpec, repos []strin
 // checkouts' sections written after the home's own (where the home has none,
 // after the first fallback file there, [checkoutHome]) through a link as the
 // home keeps the file, its directory made by the hold where there is none (a
-// fresh home, or a Qwen Code context.fileName naming a path below it;
-// [heldMade]), the file left untouched where they hand nothing or the harness reads none.
+// fresh home; [heldMade]), the file left untouched where they hand nothing or
+// the harness reads none.
 func (h checkoutHome) gate() string { return h.prepare() + h.compose() }
 
 // prepare is [checkoutHome.gate] up to checkout-launch: the hold, the
@@ -504,13 +486,7 @@ func (h checkoutHome) holdHome(line func(string, ...any)) {
 	// ONE A RUN LEFT CHANGED AND CLOSED IS STILL HELD ([heldKeeps]), so it stays
 	// the file of the home this run holds, whichever would be chosen now: the
 	// copy held is that file's.
-	if h.agentsFrom != "" {
-		// NO CANDIDATE where the setting names no file: the harness reads no
-		// home file, so none is held or written.
-		line(`if [ -n "$crkp" ]; then ra=$rhl; else ra= rf=; while IFS= read -r rc; do [ -n "$rf" ] || rf=$rc; if [ -e "$rc" ]; then ra=$rc; break; fi; done < %s; [ -n "$ra" ] || ra=$rf; fi`,
-			q(h.agentsFrom))
-		line(`[ -z "$ra" ] || printf '%%s\n' "$ra" > "$rha%s" || exit 1`, heldLive)
-	} else if len(h.agents) > 1 {
+	if len(h.agents) > 1 {
 		// THE FILE THE HARNESS READS, named before it is held, so a run killed
 		// past here is put back by the next ([checkoutHome.putBack]).
 		words := make([]string, len(h.agents))
@@ -532,13 +508,11 @@ func (h checkoutHome) holdHome(line func(string, ...any)) {
 }
 
 // compose is the shell writing the home's instruction file from what
-// [checkoutHome.prepare] held and the launch wrote: the run's own (where h has
-// a file of them), the home's own, then the sections, through a link as the
-// home keeps it, its directory made again where it went since the hold; left
-// untouched where the run adds nothing or the harness reads no home file. One
-// closed to writes fails the run before its harness, naming the file and the
-// way out. A Copilot run composes again for each launch attempt
-// (copilotAttempts).
+// [checkoutHome.prepare] held and the launch wrote: the home's own, then the
+// sections, through a link as the home keeps it, its directory made again
+// where it went since the hold; left untouched where the run adds nothing or
+// the harness reads no home file. One closed to writes fails the run before
+// its harness, naming the file and the way out.
 func (h checkoutHome) compose() string {
 	if !h.holdsHome() {
 		return ""
@@ -547,19 +521,14 @@ func (h checkoutHome) compose() string {
 	if h.fallback != "" {
 		home = `"$ro"`
 	}
-	has, text := `[ -s "$rq" ]`, `{ if [ -s `+home+` ]; then cat `+home+`; printf '\n\n'; fi; cat "$rq"; }`
-	if h.own != "" {
-		o := shellword.Quote(h.own)
-		has = `{ [ -s "$rq" ] || [ -s ` + o + ` ]; }`
-		text = `{ rs=; for rf in ` + o + ` ` + home + ` "$rq"; do if [ -s "$rf" ]; then printf "$rs"; cat "$rf"; rs='\n\n'; fi; done; }`
-	}
-	return fmt.Sprintf(`if %s && [ -n "$ra" ]; then %s > "$rq.all" && `+
+	text := `{ if [ -s ` + home + ` ]; then cat ` + home + `; printf '\n\n'; fi; cat "$rq"; }`
+	return fmt.Sprintf(`if [ -s "$rq" ] && [ -n "$ra" ]; then %s > "$rq.all" && `+
 		`{ %sdirup "$ra"; rmd=$dru; while [ ! -e "$rmd" ]; do dirup "$rmd"; rmd=$dru; done; rmw=; `+
 		`if [ -e "$ra" ]; then [ -w "$ra" ] || rmw="it is read-only: make it writable (chmod u+w), or point a link at a writable copy"; `+
 		`elif [ ! -w "$rmd" ]; then rmw="its directory $rmd cannot be written by the box's user: make the directory writable"; fi; `+
 		`[ -z "$rmw" ] || { echo "crewlet: the run was not started: its instructions could not be added to the box home's $ra: $rmw" >&2; exit 1; }; `+
 		`dirup "$ra"; mkdir -p "$dru"; } && `+
-		`cat "$rq.all" > "$ra" && rm -f "$rq.all" || exit 1; fi`+"\n", has, text, dirUp)
+		`cat "$rq.all" > "$ra" && rm -f "$rq.all" || exit 1; fi`+"\n", text, dirUp)
 }
 
 // restore is the shell marking the run ended once no firing holds the
@@ -670,14 +639,9 @@ func (h checkoutHome) putBack() string {
 }
 
 // candidate is the shell test for the shell word live naming one of the home
-// files the harness reads: one of h.agents, or a line of agentsFrom where that
-// is a file of the run's own.
+// files the harness reads, h.agents.
 func (h checkoutHome) candidate(live string) string {
 	q := shellword.Quote
-	if h.agentsFrom != "" {
-		from := q(h.agentsFrom)
-		return `{ [ -f ` + from + ` ] && [ ! -L ` + from + ` ] && grep -Fxq -- ` + live + ` ` + from + `; }`
-	}
 	words := make([]string, len(h.agents))
 	for i, a := range h.agents {
 		words[i] = q(a)

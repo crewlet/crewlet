@@ -61,8 +61,8 @@ func (p Paths) PiCheckouts() string { return p.PiRun() + "/checkouts" }
 func (p Paths) PiCheckoutLaunch() string { return p.PiRun() + "/checkout-launch.json" }
 
 // PiCheckoutSections is where checkout-launch writes the run's checkouts'
-// instructions, which the gate then writes after the home's own into the
-// agent directory's instruction file ([Pi.checkoutHome]).
+// instructions, which the extension adds to Pi's context files, right behind
+// the agent directory's own ([Pi.checkoutHome]).
 func (p Paths) PiCheckoutSections() string { return p.PiRun() + "/checkout-sections.md" }
 
 // PiCheckoutSkills is the directory the checkouts' skills are copied into,
@@ -73,9 +73,3 @@ func (p Paths) PiCheckoutSkills() string { return p.PiRun() + "/checkout-skills"
 // [Paths.PiCheckoutSkills], so the run's end removes them, or the next run's
 // gate where the run was killed first.
 func (p Paths) PiCheckoutSkillsCopied() string { return p.PiRun() + "/checkout-skills-copied" }
-
-// PiHomeInstructions is the agent directory's own instruction file, held
-// while the run's stands in its place, outside [Paths.PiRun], which the
-// clear removes: a killed run's copy waits there to be put back
-// ([Pi.homeRestore]).
-func (p Paths) PiHomeInstructions() string { return p.WorkDir() + "/pi-home-instructions.md" }
