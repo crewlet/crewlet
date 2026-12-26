@@ -279,7 +279,11 @@ func (s server) answer(ctx context.Context, l lane, raw []byte) []byte {
 	// from before it reads until its reply is written; a node whose budget
 	// stays full answers behind, as one that cannot answer inside its budget.
 	if weight := spec.answer.weight(); weight > 0 {
-		release, holdErr := s.answers.Acquire(ctx, queue.AnswerEstate, weight)
+		// Until its answer is due and no longer, as every wait here: ctx's own end
+		// is the instant the asker stops listening.
+		waitCtx, cancelWait, _ := statelog.WaitWithin(ctx, time.Until(due))
+		release, holdErr := s.answers.Acquire(waitCtx, queue.AnswerEstate, weight)
+		cancelWait()
 		if holdErr != nil {
 			out.Unserved, out.Detail = unservedBehind, fmt.Sprintf("%s: %v", s.self, holdErr)
 			return s.encodeReply(out)
