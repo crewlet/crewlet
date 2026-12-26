@@ -85,6 +85,8 @@ var personSettings = []string{
 	"backup.offsite.s3", "platform_mail", "artifacts.render.browser_url", "gitlet.import_allow_private",
 	// A library the engine loads, and a file it appends to and renames, whatever that file is.
 	"dictation.recognizer_dir", "logging.file.path",
+	// Whose list of integrations people pick from, and where the node asks for it.
+	"modules.store",
 	// Whether the engine leaves the file to a tool.
 	"node.managed_by",
 }
