@@ -56,7 +56,11 @@ type writtenElsewhere struct {
 	as     []string
 	spends []iamdomain.FactorSpend
 	starts []iamdomain.SessionStart
+	closes []string
 	due    []time.Time
+
+	// closeErr and openErr are what a close and an open are refused with.
+	closeErr, openErr error
 }
 
 func (w *writtenElsewhere) asPerson(p iam.Principal) authapi.Opener {
@@ -76,6 +80,9 @@ func (w *writtenElsewhere) OpenSession(ctx context.Context, in iamdomain.Session
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.note(ctx)
+	if w.openErr != nil {
+		return iamdomain.SessionOpened{}, w.openErr
+	}
 	w.starts = append(w.starts, in)
 	return iamdomain.SessionOpened{Epoch: 5, Generation: 1,
 		Result: applied(statelog.Position{Stream: "CREWLET_IAM_LOG", Seq: 71})}, nil
@@ -87,6 +94,26 @@ func (w *writtenElsewhere) SpendSecondFactor(ctx context.Context, in iamdomain.F
 	w.note(ctx)
 	w.spends = append(w.spends, in)
 	return iamdomain.FactorSpent{Result: applied(statelog.Position{Stream: "CREWLET_IAM_LOG", Seq: 70})}, nil
+}
+
+func (w *writtenElsewhere) CloseSession(ctx context.Context, lineage, _, _, _ string) (statelog.Result, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.note(ctx)
+	if w.closeErr != nil {
+		return statelog.Result{}, w.closeErr
+	}
+	w.closes = append(w.closes, lineage)
+	return applied(statelog.Position{Stream: "CREWLET_IAM_LOG", Seq: 69}), nil
+}
+
+// noEnder is a sign-out's writer in a case that ends nothing through one: it may
+// end a session here, where a step-up's end is the other node's or nobody's.
+func noEnder(t *testing.T) *signOutEnder {
+	return &signOutEnder{answer: func(context.Context, string) (statelog.Result, error) {
+		t.Error("the replaced session's end was asked of what may end it on this node")
+		return statelog.Result{}, errors.New("not asked for")
+	}}
 }
 
 // A SIGN-IN LOOKED UP ON ANOTHER NODE'S ROWS IS WRITTEN THROUGH ANOTHER NODE: the
@@ -117,9 +144,7 @@ func TestASignInLookedUpElsewhereIsWrittenThere(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				there := &writtenElsewhere{}
-				ends := &signOutEnder{answer: func(context.Context, string) (statelog.Result, error) {
-					return applied(statelog.Position{Stream: "CREWLET_IAM_LOG", Seq: 69}), nil
-				}}
+				ends := noEnder(t)
 				r, rec, replaces := tc.does(t, func(o *authapi.Options) {
 					o.Directory = answeredElsewhere{estate: o.Directory.(*estate), t: t}
 					o.Elsewhere = there.asPerson
@@ -144,11 +169,15 @@ func TestASignInLookedUpElsewhereIsWrittenThere(t *testing.T) {
 				if want := (iamdomain.SessionProof{Password: "pw", Factor: "app"}); there.starts[0].Proof != want {
 					t.Errorf("the session states %+v, want %+v", there.starts[0].Proof, want)
 				}
-				if !reflect.DeepEqual(there.as, []string{"jane.doe", "jane.doe"}) {
-					t.Errorf("written as %v, want the person twice", there.as)
+				want := []string{"jane.doe", "jane.doe"}
+				if replaces {
+					want = append(want, "jane.doe")
 				}
-				if closed := len(ends.closed) == 1; closed != replaces {
-					t.Errorf("closed %v, want the replaced session = %v", ends.closed, replaces)
+				if !reflect.DeepEqual(there.as, want) {
+					t.Errorf("written as %v, want the person for each of %d writes", there.as, len(want))
+				}
+				if closed := len(there.closes) == 1; closed != replaces {
+					t.Errorf("closed %v, want the replaced session = %v", there.closes, replaces)
 				}
 				// THE BUBBLE'S CLOCK HASN'T MOVED, so each bound is the whole one, exactly.
 				for _, due := range there.due {
@@ -157,6 +186,44 @@ func TestASignInLookedUpElsewhereIsWrittenThere(t *testing.T) {
 					}
 				}
 			})
+		})
+	}
+}
+
+// A STEP-UP NO OTHER NODE CAN FINISH IS THIS SERVER'S TROUBLE: a 503, no cookie,
+// nothing written here and no try counted. Refused at the end of the session it
+// replaces, it opens none; refused at the open, that session is over, and the
+// person signs in again.
+//
+// Mutation: end the replaced session through what may end it on this node.
+func TestAStepUpNoOtherNodeFinishesOpensNothing(t *testing.T) {
+	t.Parallel()
+	none := errors.New("no data node took it")
+	for name, there := range map[string]*writtenElsewhere{
+		"no node ends the old session":             {closeErr: none},
+		"a node ends it, and none opens a new one": {openErr: none},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ends := noEnder(t)
+			r := newStepUpRigWith(t, session.RowValid, func(o *authapi.Options) {
+				o.Directory = answeredElsewhere{estate: o.Directory.(*estate), t: t}
+				o.Elsewhere = there.asPerson
+				o.Ends, o.EndsFor = ends, ends.asPerson
+			}, false)
+			rec := r.stepUp(t)
+			if rec.Code != http.StatusServiceUnavailable || len(rec.Result().Cookies()) != 0 {
+				t.Errorf("answered %d %s with cookies %v, want 503 and none", rec.Code, rec.Body, rec.Result().Cookies())
+			}
+			if len(there.starts) != 0 || len(there.closes) != 0 != (there.closeErr == nil) {
+				t.Errorf("elsewhere it opened %v and closed %v", there.starts, there.closes)
+			}
+			if len(r.estate.starts)+r.estate.closeCalls != 0 {
+				t.Errorf("this node opened %d and closed %d, want neither", len(r.estate.starts), r.estate.closeCalls)
+			}
+			if _, failures := r.audit.snapshot(); len(failures) != 0 {
+				t.Errorf("counted %+v for a right password", failures)
+			}
 		})
 	}
 }

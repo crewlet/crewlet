@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -77,8 +78,9 @@ func (e *Engine) signInThrough(ctx context.Context, rows callerRows, login, emai
 }
 
 // SignInElsewhere makes a sign-in's writes through another data node. NEVER HERE
-// where none takes one, unlike an end ([endThrough]): this node's own rows can't
-// say that what was proved still holds.
+// where none takes one, the end of the session a step-up replaces included, unlike
+// any other end ([endThrough]): this node's own rows can't say that what was
+// proved still holds, and one ended here would have no other opened for it.
 type SignInElsewhere struct {
 	engine *Engine
 	by     iamdomain.Author
@@ -111,6 +113,24 @@ func (s SignInElsewhere) SpendSecondFactor(ctx context.Context, in iamdomain.Fac
 		return iamdomain.FactorSpent{Result: lostAnswer(in.OpID)}, nil
 	}
 	return spent, err
+}
+
+// CloseSession ends the session a step-up replaces ([iamdomain.Writer.EndSession]),
+// leaving one [estate.WayInAttempt] of ctx's time to open the new one in.
+func (s SignInElsewhere) CloseSession(ctx context.Context, lineage, person, reason,
+	opID string) (statelog.Result, error) {
+	budget := peerOpenBudget
+	if due, bounded := ctx.Deadline(); bounded {
+		budget = min(budget, time.Until(due)-estate.WayInAttempt)
+	}
+	ctx, cancel := context.WithTimeout(ctx, budget)
+	defer cancel()
+	ended, err := s.engine.router.Ends().Session(ctx, s.by, lineage, person, reason, opID)
+	s.engine.closedThrough(lineage, ended.Result, err)
+	if endMayStand(err) {
+		return lostAnswer(opID), nil
+	}
+	return ended.Result, err
 }
 
 // lostAnswer is a write a data node was sent and never answered: it may stand, so

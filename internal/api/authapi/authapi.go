@@ -462,10 +462,12 @@ type Writer interface {
 
 // Opener is what a password sign-in writes through where its rows came from
 // another node ([iamdomain.SignIn.Elsewhere], internal/engine's SignInElsewhere):
-// the same two writes [Writer] makes here, judged on that node's rows.
+// the same writes [Writer] makes here, judged on that node's rows. CloseSession is
+// the end of the session a step-up replaces, and leaves the time to open the new.
 type Opener interface {
 	OpenSession(ctx context.Context, in iamdomain.SessionStart) (iamdomain.SessionOpened, error)
 	SpendSecondFactor(ctx context.Context, in iamdomain.FactorSpend) (iamdomain.FactorSpent, error)
+	CloseSession(ctx context.Context, lineage, person, reason, opID string) (statelog.Result, error)
 }
 
 // ErrNoRows is a sign-in's look-up no rows answered, this node's own being out of

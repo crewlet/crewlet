@@ -1809,6 +1809,9 @@ to. The first verdict that finds the copy sound again ends it.
   sixteen at a time and answers the rest that same `503`, so tries at the
   sign-in page leave room for the checks of everybody signed in. Confirming who
   you are counts among the sixteen.
+- **Confirming who you are ends the session it replaces through the same nodes**,
+  so with none to open the new session the old one stays. A node that ends it and
+  then can't open the new one leaves you to sign in again.
 
 Single sign-on, invitations, password links and changing people still need this
 node's own copy.

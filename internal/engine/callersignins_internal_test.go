@@ -9,6 +9,8 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iamdomain"
@@ -140,6 +142,129 @@ func TestAnEngineWithNoDirectorySignsNobodyIn(t *testing.T) {
 	if _, err := (&Engine{}).SignIn(t.Context(), "jane.doe", ""); !errors.Is(err, ErrNoSignInRows) {
 		t.Errorf("the look-up = %v, want %v", err, ErrNoSignInRows)
 	}
+}
+
+// NOTHING A SIGN-IN WRITES ELSEWHERE IS EVER WRITTEN HERE: on a node whose own
+// writer would take each of them, with no other node to ask, the code stays unused,
+// the session unopened and the one a step-up replaces open. The CONTROL is that own
+// writer, which takes all three.
+//
+// Mutation: fall back to the own writer where no node takes one.
+func TestASignInElsewhereNeverWritesHere(t *testing.T) {
+	t.Parallel()
+	node := bootDirectoryNode(t, nil)
+	own := node.IAMWriter()
+	person := uuid.Must(uuid.NewV7()).String()
+	opID := func() string { return statelog.NewOpID(time.Now(), "case") }
+	must := func(what string, err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+	}
+	_, err := own.Create(t.Context(), iamdomain.Creation{PersonID: person, Kind: iam.KindPerson,
+		Stage: iam.StageActive, Name: "Dana", Email: "dana@example.com", Login: "dana.founder",
+		Seat: founderSeat, LinkExpiresAt: node.FleetTime().DeadlineIn(time.Hour), OpID: opID(), Reason: "a case"})
+	must("create the person", err)
+	password, app := uuid.NewString(), uuid.NewString()
+	seal := func(id string, method iamdomain.CredentialMethod, field iamdomain.Field) iamdomain.Credential {
+		sealed, err := node.PersonSealer().SealCredential(person, id, field, "stored")
+		must("seal a credential", err)
+		return iamdomain.Credential{V: iamdomain.DocumentVersion, ID: id, Method: method, Verifier: sealed}
+	}
+	_, err = own.SetCredentials(t.Context(), iamdomain.CredentialSet{PersonID: person, OpID: opID(), Reason: "a case",
+		Apply: func(held []iamdomain.Credential) ([]iamdomain.Credential, error) {
+			return append(held, seal(password, iamdomain.MethodPassword, iamdomain.FieldPassword),
+				seal(app, iamdomain.MethodTOTP, iamdomain.FieldTOTP)), nil
+		}})
+	must("give them a password and an app", err)
+	start := func() iamdomain.SessionStart {
+		lineage := uuid.Must(uuid.NewV7()).String()
+		return iamdomain.SessionStart{Lineage: lineage, Person: person, OpID: statelog.StepOpID(lineage, "session"),
+			AbsoluteExpiresAt: node.FleetTime().DeadlineIn(time.Hour), ProvedAt: node.FleetTime().Proved(),
+			Proof: iamdomain.SessionProof{Password: password, Factor: app}}
+	}
+	use := func(step int64) iamdomain.FactorSpend {
+		return iamdomain.FactorSpend{PersonID: person, Credential: app, Step: step, OpID: opID(), Reason: "a case"}
+	}
+	replaced := start()
+	_, err = own.OpenSession(t.Context(), replaced)
+	must("the own writer opens a session", err)
+	_, err = own.SpendSecondFactor(t.Context(), use(7))
+	must("the own writer records a code", err)
+
+	alone := statelessWithDirectory(t, &directoryCopy{})
+	alone.core.Store(node.core.Load())
+	in := alone.SignInElsewhere(iamdomain.Author{Name: "dana.founder", Kind: iam.KindPerson,
+		OperatorID: iam.SessionName(replaced.Lineage)})
+	before, err := node.IdentityLogEnd(t.Context())
+	must("read the log's end", err)
+	_, spent := in.SpendSecondFactor(t.Context(), use(8))
+	_, closed := in.CloseSession(t.Context(), replaced.Lineage, person, "replaced", opID())
+	_, opened := in.OpenSession(t.Context(), start())
+	after, err := node.IdentityLogEnd(t.Context())
+	must("read the log's end again", err)
+	for what, err := range map[string]error{"the code": spent, "the end": closed, "the session": opened} {
+		var unserved *estate.ErrUnserved
+		if !errors.As(err, &unserved) {
+			t.Errorf("%s no node could take = %v, want it unserved", what, err)
+		}
+	}
+	if after != before {
+		t.Errorf("this node's log moved from %d to %d, want nothing written", before, after)
+	}
+	_, err = own.CloseSession(t.Context(), replaced.Lineage, person, "signed out", opID())
+	must("the own writer ends the session", err)
+}
+
+// THE END OF A REPLACED SESSION LEAVES THE TIME TO OPEN THE NEW ONE, however long
+// the data nodes stay silent: an end never answered is unknown, not "not made".
+// One a data node made holds here at once, as every end made elsewhere does.
+//
+// Mutation: ask on the caller's own time.
+func TestTheEndOfAReplacedSessionLeavesTimeToOpenTheNewOne(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		served := &directoryCopy{}
+		served.set(knowing("there", 50))
+		served.endBy(silentEnder{})
+		e := statelessWithDirectory(t, served)
+		in := e.SignInElsewhere(iamdomain.Author{Name: "jane.doe", Kind: iam.KindPerson,
+			OperatorID: iam.SessionName(callerLineage)})
+		for _, given := range []time.Duration{2 * estate.WayInAttempt, 5 * time.Second, time.Second} {
+			ctx, cancel := context.WithTimeout(t.Context(), given)
+			begun := time.Now()
+			got, err := in.CloseSession(ctx, callerLineage, callerPerson, "replaced", "op-1")
+			took := time.Since(begun)
+			cancel()
+			if err == nil && got.Outcome != statelog.OutcomeUnknown {
+				t.Errorf("an end nobody answered = %+v, want it unknown", got)
+			}
+			if left := given - took; left < min(estate.WayInAttempt, given) {
+				t.Errorf("an end given %s left %s to open a session in, want %s", given, left, estate.WayInAttempt)
+			}
+		}
+		served.endBy(&endingWriter{answer: endOutcome(statelog.OutcomeApplied)})
+		if got, err := in.CloseSession(t.Context(), callerLineage, callerPerson, "replaced", "op-2"); err != nil || got.Position != endAt {
+			t.Errorf("an end a data node made = %+v, %v", got, err)
+		}
+		if held := e.endedThrough.held.sessions; held[callerLineage] != endAt {
+			t.Errorf("held here as ended: %v, want %s at %v", held, callerLineage, endAt)
+		}
+	})
+}
+
+// silentEnder is a data node's identity writer that never answers an end.
+type silentEnder struct{}
+
+func (silentEnder) EndSession(ctx context.Context, _ iamdomain.Author, _, _, _, _ string) (iamdomain.Ended, error) {
+	<-ctx.Done()
+	return iamdomain.Ended{}, ctx.Err()
+}
+
+func (silentEnder) EndSessions(ctx context.Context, _ iamdomain.Author, _, _, _ string) (iamdomain.Ended, error) {
+	<-ctx.Done()
+	return iamdomain.Ended{}, ctx.Err()
 }
 
 // STRANGERS TRYING TO SIGN IN LEAVE ROOM FOR THOSE SIGNED IN: past

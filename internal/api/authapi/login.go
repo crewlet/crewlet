@@ -255,9 +255,10 @@ func (s *Service) Login(w http.ResponseWriter, r *http.Request) {
 }
 
 // signInBudget bounds a sign-in looked up on another node, its look-up included:
-// FIFTEEN SECONDS, a node gone silent under the look-up and under each of the two
-// writes (three seconds, then four and four) and the next one answering. Past it a
-// person is better told to try again. A sign-in on this node's own rows has none.
+// FIFTEEN SECONDS, one node gone silent under the look-up (three) and under each
+// of a step-up's three writes (four each): the code, the end of the session it
+// replaces and the new one's start. Past it a person is better told to try again.
+// A sign-in on this node's own rows has none.
 const signInBudget = 15 * time.Second
 
 // noRows is a sign-in no node's rows could answer ([ErrNoRows]), once it has spent
@@ -965,14 +966,10 @@ func (s *Service) openSignIn(w http.ResponseWriter, r *http.Request,
 		// gesture.
 		closeOp := statelog.StepOpID(lineage.String(), "close-replaced")
 		//
-		// WHERE THE NEW ONE WILL OPEN: an end that landed on another node with
-		// the open then refused here would leave its person with neither.
-		by := madeBy(held, how.replaces)
-		var through Ender = s.behalf(by)
-		if how.elsewhere {
-			through = s.endsFor(by)
-		}
-		closed, closeErr := through.CloseSession(
+		// THROUGH WHAT WILL OPEN THE NEW ONE, never what can only end: with no
+		// other node to open one, the old session stays. A node that closes and
+		// then can't open leaves the person to sign in again.
+		closed, closeErr := s.opener(how.elsewhere, madeBy(held, how.replaces)).CloseSession(
 			r.Context(), how.replaces, held.ID, because, closeOp)
 		if errors.Is(closeErr, iamdomain.ErrSessionEnded) {
 			// ENDED SINCE IT WAS PRESENTED (signed out, revoked): a
