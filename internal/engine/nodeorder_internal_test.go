@@ -1,12 +1,14 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -21,16 +23,17 @@ import (
 	"github.com/crewlet/crewlet/internal/engineparent"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/iam"
-	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/node"
 	"github.com/crewlet/crewlet/internal/nodestart"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/memory"
+	"github.com/crewlet/crewlet/internal/raftpeer"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/shortcopy"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/stoppedwrites"
 	"github.com/crewlet/crewlet/internal/version"
 )
 
@@ -99,7 +102,7 @@ func (f *toldFleet) node(t *testing.T, id, boot string, member brokerMembership)
 			defer f.mu.Unlock()
 			f.wentDown[id] = stays
 		},
-		backends: &Backends{Queue: hearsAll{q}, Coord: f.leases, Fleet: record, broker: member, streams: &listedStreams{}}}
+		backends: &Backends{Queue: hearsAll{q}, Coord: f.leases, Fleet: record, broker: member}}
 	n, err := node.New(node.Config{Queue: q, Coord: f.leases, NodeID: id, Owner: e.incarnation, Profile: profile,
 		Seats:           func() []placement.Seat { return f.seats },
 		Turn:            func(context.Context, string, []*events.Event) queue.Result { return queue.Ack() },
@@ -129,6 +132,8 @@ type hearsAll struct{ queue.EventQueue }
 func (hearsAll) OthersLack(context.Context) (shortcopy.Others, error) {
 	return shortcopy.Others{Heard: heardFrom(groupOf("node-a", "node-b", "node-c"))}, nil
 }
+
+func (hearsAll) StreamCopies(context.Context) ([]shortcopy.Stream, error) { return nil, nil }
 
 // started is [toldFleet.node] once its engine has started, which the record says no more of.
 func (f *toldFleet) started(t *testing.T, id string, member brokerMembership) *Engine {
@@ -580,10 +585,429 @@ func TestABrokerOfTwoMembersSparesNeitherForAStop(t *testing.T) {
 	})
 }
 
-// NOBODY GOES ON A GUESS: where who is away, what the broker needs or whether the node would
-// start again can't be told, the order is refused as undecided, never as spared.
+// OF TWO NODES THAT EACH STOPPED WRITING A COPY, ONE GOES, told at the same moment: neither waits
+// for the other's copy, and the other waits for the first to be back. The one that goes names the
+// streams that take no writes until it is.
 //
-// Mutation: go on a failed read.
+// Mutation: hold each for the other's copy; say it of the stream that it no longer writes itself; or
+// say it before it is on the record.
+func TestOfTwoNodesWithACopyThatStandsStillOneGoes(t *testing.T) {
+	logs := captureLogs(t)
+	synctest.Test(t, func(t *testing.T) {
+		f := newToldFleet()
+		var streams []shortcopy.Stream
+		still := map[string]string{"node-a": "A", "node-b": "B"}
+		for _, name := range []string{"A", "B"} {
+			s := shortcopy.Stream{Name: name, Replicas: 3, Leader: "node-c"}
+			for _, node := range []string{"node-a", "node-b"} {
+				s.Peers = append(s.Peers, shortcopy.StreamPeer{Node: node, ID: raftpeer.IDOf(node), Current: still[node] != name})
+			}
+			streams = append(streams, s)
+		}
+		f.started(t, "node-c", nil)
+		answers := make(chan error, len(still))
+		// Each is judged before either goes on the record.
+		var both sync.WaitGroup
+		both.Add(len(still))
+		for node, other := range map[string]string{"node-a": "node-b", "node-b": "node-a"} {
+			group := groupOf("node-a", "node-b", "node-c")
+			for i, p := range group.Peers {
+				group.Peers[i].Self = p.Name == node
+			}
+			e := f.started(t, node, &fakeMember{group: group})
+			e.backends.Queue = &comparedQueue{EventQueue: e.backends.Queue, readings: [][]shortcopy.Stream{streams}, still: map[string][]string{still[other]: {other}},
+				heard: heardFrom(group), stopped: []stoppedwrites.Stop{{Scope: stoppedwrites.Stream, Stream: still[node]}},
+				during: sync.OnceFunc(func() { both.Done(); both.Wait() })}
+		}
+		for node := range still {
+			go func() {
+				_, err := f.engines[node].orderSelf(t.Context(), restart, node)
+				answers <- err
+			}()
+		}
+		var stays *OthersAway
+		for range still {
+			if err := <-answers; err != nil && (stays != nil || !errors.As(err, &stays)) {
+				t.Errorf("a node that is told to restart says %v, want one to go and the other to wait for it", err)
+			}
+		}
+		if stays == nil || len(stays.Nodes) != 1 {
+			t.Fatalf("the node that stays says %v, want the one that goes", stays)
+		}
+		goes := stays.Nodes[0].Node
+		other := map[string]string{"node-a": "node-b", "node-b": "node-a"}[goes]
+		var said []any
+		for _, line := range logs.records(t) {
+			if line["msg"] == "node_restart_leaves_one_copy" {
+				said = append(said, line["node"], line["streams"])
+			}
+		}
+		if want := []any{goes, []any{still[other]}}; !reflect.DeepEqual(said, want) {
+			t.Errorf("the log says %v, want %v", said, want)
+		}
+	})
+}
+
+// A NODE WHOSE COPY STOPPED GOES PAST ONE THAT ONLY WAITS, which waits for just that node: else
+// neither would ever go. Still one goes at a time: the waiting one goes once the other is back,
+// one whose copies are all written goes past nobody, and one that waited and may go claims its
+// turn, which another can have taken while it asked.
+//
+// Mutation: hold the first for the second, told or drained, or let it past one that drains; let
+// anybody past; or have the one that waited go by what it read.
+func TestANodeWhoseCopyStoppedGoesPastOneThatWaitsForIt(t *testing.T) {
+	t.Parallel()
+	for name, meanwhile := range map[string]bool{"told while the other waits": false, "told as the other may go": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				f := newToldFleet()
+				node := func(id string) (*Engine, *comparedQueue) {
+					group := groupOf("node-a", "node-b", "node-c")
+					for i, p := range group.Peers {
+						group.Peers[i].Self = p.Name == id
+					}
+					e := f.started(t, id, &fakeMember{group: group})
+					s := shortcopy.Stream{Name: "S", Replicas: 3, Leader: "node-c"}
+					for _, other := range []string{"node-a", "node-b"} {
+						s.Peers = append(s.Peers, shortcopy.StreamPeer{Node: other, ID: raftpeer.IDOf(other), Current: true})
+					}
+					q := &comparedQueue{EventQueue: e.backends.Queue, readings: [][]shortcopy.Stream{{s}}, heard: heardFrom(group)}
+					e.backends.Queue = q
+					return e, q
+				}
+				waits, asks := node("node-a")
+				stopped, its := node("node-b")
+				well, _ := node("node-c")
+				mustTake(t, waits, restart)
+				if err := orderOf(t, stopped); !heldFor(err, "node-a") {
+					t.Fatalf("told while the other drains, the node says %v, want it held", err)
+				}
+				its.stopped = []stoppedwrites.Stop{{Scope: stoppedwrites.Stream, Stream: "S"}}
+				if err := orderOf(t, stopped); !heldFor(err, "node-a") {
+					t.Fatalf("with a copy that stopped, told while the other drains, the node says %v, want it held", err)
+				}
+				var wait, back atomic.Bool
+				wait.Store(true)
+				goesPast := sync.OnceFunc(func() { mustTake(t, stopped, restart) })
+				asks.during = func() {
+					if back.Load() {
+						asks.heard[raftpeer.IDOf("node-b")] = "node-b:2"
+					}
+					asks.still = nil
+					if wait.Load() {
+						asks.still = map[string][]string{"S": {"node-b"}}
+					} else if meanwhile {
+						goesPast()
+					}
+				}
+				waits.Drain(t.Context())
+				goes := make(chan struct{})
+				go func() {
+					defer close(goes)
+					waits.AwaitSpared(t.Context())
+				}()
+				time.Sleep(time.Minute)
+				if entry, _ := f.says(t, "node-a"); entry.State != coord.AwayWaiting {
+					t.Fatalf("the first node is %q, want it waiting", entry.State)
+				}
+				if err := orderOf(t, well); !heldFor(err, "node-a") {
+					t.Fatalf("a node whose copies are written says %v, want it held", err)
+				}
+				if !meanwhile {
+					mustTake(t, stopped, restart)
+					stopped.Drain(t.Context())
+					ctx, done := context.WithTimeout(t.Context(), time.Minute)
+					stopped.AwaitSpared(ctx)
+					if ctx.Err() != nil {
+						t.Fatal("the node whose copy stopped, once drained, waits for the one that waits for it")
+					}
+					done()
+				}
+				wait.Store(false)
+				time.Sleep(time.Minute)
+				select {
+				case <-goes:
+					t.Fatal("both went")
+				default:
+				}
+				if entry, _ := f.says(t, "node-a"); entry.State != coord.AwayWaiting || !strings.Contains(entry.Waits, "node-b") {
+					t.Errorf("the first node is %q for %q, want it waiting for the other", entry.State, entry.Waits)
+				}
+				stopped.leaveAway(t.Context())
+				stopped.node.Stop(t.Context())
+				f.node(t, "node-b", "2", nil).takeOrders(t.Context())
+				back.Store(true)
+				time.Sleep(time.Minute)
+				select {
+				case <-goes:
+				default:
+					t.Fatal("the first node still waits, with the other back")
+				}
+				if entry, _ := f.says(t, "node-a"); entry.State != coord.AwayDrained || entry.Waits != "" {
+					t.Errorf("the node that goes is %q for %q, want it drained", entry.State, entry.Waits)
+				}
+			})
+		})
+	}
+}
+
+// A NODE WHOSE LIST OF STREAMS STOPPED IS ONE ENTRY FROM THE ORDER TO ITS RETURN: the process that
+// comes back takes over what the one before it said, so its own word never holds it, and holds the
+// others until it takes work again.
+//
+// ONE GOES AT A TIME, THOUGH NOBODY TOLD THE OTHER TO: one that was started again after a crash
+// holds even a node whose list stopped, from its start on and until it holds its presence, which
+// the process that was killed can keep from it for a while.
+//
+// Mutation: have the next process say what it does beside what the one before it said, or lose who
+// told it; let a node with a stopped list past every node that is away, or past one that joins.
+func TestANodeWhoseListStoppedGoesAndComesBackAlone(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newToldFleet()
+		group := func(self string) *fakeMember {
+			g := groupOf("node-a", "node-b", "node-c")
+			for i, p := range g.Peers {
+				g.Peers[i].Self = p.Name == self
+			}
+			return &fakeMember{group: g}
+		}
+		heard := heardFrom(groupOf("node-a", "node-b", "node-c"))
+		started := func(id string, stopped ...stoppedwrites.Stop) *Engine {
+			e := f.started(t, id, group(id))
+			e.backends.Queue = &comparedQueue{EventQueue: e.backends.Queue, heard: heard, stopped: stopped}
+			return e
+		}
+		broken := started("node-a", stoppedwrites.Stop{Scope: stoppedwrites.Metadata})
+		well := started("node-b")
+
+		// The process that was killed gave its presence back to nobody.
+		if held, _, err := f.leases.TryAcquire(t.Context(), coord.NodeResource("node-c"), coord.AcquireOptions{Owner: "node-c:1", TTL: awayTTL}); err != nil || held == nil {
+			t.Fatalf("take node-c's presence up: %v, %v", held, err)
+		}
+		starting := f.node(t, "node-c", "2", group("node-c"))
+		heard[raftpeer.IDOf("node-c")] = "node-c:2"
+		only := func(state coord.AwayState, node string, reason coord.AwayReason) coord.NodeAway {
+			t.Helper()
+			synctest.Wait()
+			away, err := f.record.NodesAway(t.Context())
+			if err != nil || len(away.Nodes) != 1 || away.Nodes[0].Node != node || away.Nodes[0].State != state || away.Nodes[0].Reason != reason {
+				t.Fatalf("the record says %+v (%v), want %s alone, %s for a %s", away.Nodes, err, node, state, reason)
+			}
+			return away.Nodes[0]
+		}
+		only(coord.AwayStarting, "node-c", coord.AwayStart)
+		if err := orderOf(t, well); !heldFor(err, "node-c") {
+			t.Fatalf("beside a node that starts, nobody having told it to, one that is well says %v, want it held", err)
+		}
+		stop := func(scope stoppedwrites.Scope) {
+			broken.backends.Queue.(*comparedQueue).stopped = []stoppedwrites.Stop{{Scope: scope, Stream: "S"}}
+		}
+		stop(stoppedwrites.Stream)
+		if err := orderOf(t, broken); !heldFor(err, "node-c") {
+			t.Fatalf("beside a node that starts, one that no longer writes a stream says %v, want it held", err)
+		}
+		stop(stoppedwrites.Metadata)
+		starting.takeOrders(t.Context())
+		only(coord.AwayJoining, "node-c", coord.AwayStart)
+		time.Sleep(3 * awayTTL)
+
+		mustTake(t, broken, restart)
+		broken.Drain(t.Context())
+		only(coord.AwayDrained, "node-a", coord.AwayRestart)
+		broken.leaveAway(t.Context())
+		broken.node.Stop(t.Context())
+		only(coord.AwayGone, "node-a", coord.AwayRestart)
+		back := f.node(t, "node-a", "2", group("node-a"))
+		heard[raftpeer.IDOf("node-a")] = "node-a:2"
+		if entry := only(coord.AwayStarting, "node-a", coord.AwayRestart); entry.Boot != "node-a:2" || entry.By != ada.Name {
+			t.Errorf("the process that comes back says %+v, want itself, for who told the one before it", entry)
+		}
+		if err := orderOf(t, well); !heldFor(err, "node-a") {
+			t.Errorf("beside the one that comes back, a node says %v, want it held", err)
+		}
+		back.takeOrders(t.Context())
+		synctest.Wait()
+		if away, err := f.record.NodesAway(t.Context()); err != nil || len(away.Nodes) != 0 {
+			t.Errorf("with the node back, the record says %+v (%v), want nobody", away.Nodes, err)
+		}
+		mustTake(t, well, restart)
+	})
+}
+
+// A NODE WHOSE LIST OF STREAMS STOPPED WAITS FOR A NODE THAT COMES BACK UNTIL ITS BROKER IS HEARD, so that
+// never both are down, and no longer: that node can't get up before. It waits ten minutes at most,
+// also where the record has only what that node said before it went. For one that went for good, or
+// is only being added, it doesn't wait, and for one that goes on running it does. Whose list
+// goes on waits for whoever stands on the record, unless its short copy waits for its own start.
+//
+// Mutation: go once the entry says it is gone, or has lapsed; take the process that goes for the next one,
+// or who couldn't be asked for heard; wait on once its broker is back; take one that is stopped for one
+// that comes back or runs; hold one whose copy only its own start fills for one that can't get up; have two
+// that somebody drained, or that both wait, hold each other; or hold one with its streams off alike whatever
+// another's list is.
+func TestANodeWithAStoppedListWaitsForABrokerToComeBack(t *testing.T) {
+	t.Parallel()
+	const lapsed, over = -time.Second, -returnWithin - time.Second
+	for name, tc := range map[string]struct {
+		reason coord.AwayReason // [coord.AwayRestart] where empty
+		state  coord.AwayState
+		left   time.Duration // until the entry lapses, a minute where zero
+		trying time.Duration
+		hears  string           // the process its broker names
+		unread bool             // nobody could be asked
+		listed bool             // this node's own list goes on
+		stays  bool             // this node is told to stop, and not to restart
+		told   coord.AwayReason // what this node was told before, empty for nothing
+		short  bool             // only this node's own start fills its copy, and its own list goes on
+		aside  string           // this node's streams are off, and this one's list stopped, or nobody's: "-"
+		waited bool             // this node has drained and waits itself
+		holds  bool
+	}{
+		"it drains":                                                  {state: coord.AwayDraining, hears: "node-b:1", holds: true},
+		"it is drained":                                              {state: coord.AwayDrained, hears: "node-b:1", holds: true},
+		"it is drained and isn't heard":                              {state: coord.AwayDrained, holds: true},
+		"it only waits":                                              {state: coord.AwayWaiting, hears: "node-b:1"},
+		"it only waited, and isn't heard":                            {state: coord.AwayWaiting, holds: true},
+		"it went":                                                    {state: coord.AwayGone, holds: true},
+		"it goes down still":                                         {state: coord.AwayGone, hears: "node-b:1", holds: true},
+		"it went, and its next process is there":                     {state: coord.AwayGone, hears: "node-b:2"},
+		"it went, and nobody could be asked":                         {state: coord.AwayGone, hears: "node-b:2", unread: true, holds: true},
+		"it went and didn't come back":                               {state: coord.AwayGone, left: lapsed},
+		"it went, its last word refused":                             {state: coord.AwayDrained, left: lapsed, holds: true},
+		"it is back, its last word refused":                          {state: coord.AwayDrained, hears: "node-b:2"},
+		"it went long ago, its last word refused":                    {state: coord.AwayDrained, left: over},
+		"it waited and crashed":                                      {state: coord.AwayWaiting, left: lapsed, holds: true},
+		"it starts":                                                  {state: coord.AwayStarting, hears: "node-b:1"},
+		"it starts and isn't heard":                                  {state: coord.AwayStarting, holds: true},
+		"it has been starting for long, unheard":                     {state: coord.AwayStarting, trying: returnWithin},
+		"it crashed as it started":                                   {state: coord.AwayStarting, left: lapsed, holds: true},
+		"it is about to take work":                                   {state: coord.AwayJoining, hears: "node-b:1"},
+		"it can't run its engine":                                    {state: coord.AwayFailed},
+		"it is being added":                                          {reason: coord.AwayStart, state: coord.AwayStarting},
+		"it was added and is about to take work":                     {reason: coord.AwayStart, state: coord.AwayJoining},
+		"it is drained for somebody":                                 {reason: coord.AwayDrain, state: coord.AwayDrained, hears: "node-b:1"},
+		"it is drained for somebody, and isn't heard":                {reason: coord.AwayDrain, state: coord.AwayDrained},
+		"it still drains for somebody":                               {reason: coord.AwayDrain, state: coord.AwayDraining, hears: "node-b:1", holds: true},
+		"beside a list that goes on, it is drained for somebody":     {reason: coord.AwayDrain, state: coord.AwayDrained, hears: "node-b:1", listed: true, holds: true},
+		"it is drained for somebody, as this one is":                 {reason: coord.AwayDrain, state: coord.AwayDrained, hears: "node-b:1", listed: true, told: coord.AwayDrain},
+		"it is drained for somebody, as this one goes on waiting":    {reason: coord.AwayDrain, state: coord.AwayDrained, hears: "node-b:1", listed: true, told: coord.AwayRestart, holds: true},
+		"it only waits, for one that is drained":                     {state: coord.AwayWaiting, hears: "node-b:1", listed: true, told: coord.AwayDrain, holds: true},
+		"it is being stopped":                                        {reason: coord.AwayStop, state: coord.AwayDraining, holds: true},
+		"it was stopped, its last word refused":                      {reason: coord.AwayStop, state: coord.AwayDraining, left: lapsed},
+		"it is to stay down and hasn't gone yet":                     {reason: coord.AwayStop, state: coord.AwayDrained, hears: "node-b:1", holds: true},
+		"it is to stay down and only waits":                          {reason: coord.AwayStop, state: coord.AwayWaiting, hears: "node-b:1"},
+		"it is to stay down, only waits, and isn't heard":            {reason: coord.AwayStop, state: coord.AwayWaiting, holds: true},
+		"it is stopped":                                              {reason: coord.AwayStop, state: coord.AwayStopped},
+		"beside a list that goes on, it is back":                     {state: coord.AwayGone, hears: "node-b:2", listed: true, holds: true},
+		"beside a list that goes on, it only waits":                  {state: coord.AwayWaiting, hears: "node-b:1", listed: true, holds: true},
+		"beside a list that goes on, it went, its last word refused": {state: coord.AwayDrained, left: lapsed, listed: true},
+		"beside a list that goes on, it is stopped":                  {reason: coord.AwayStop, state: coord.AwayStopped, listed: true},
+		// Of two that wait, neither waits for the other: what each waited for may be over by now.
+		"as this one waits too, it only waits":                           {state: coord.AwayWaiting, hears: "node-b:1", listed: true, waited: true},
+		"as this one waits too, it only waits to stay down":              {reason: coord.AwayStop, state: coord.AwayWaiting, hears: "node-b:1", listed: true, waited: true},
+		"as this one waits too, it only waits and isn't heard":           {state: coord.AwayWaiting, listed: true, waited: true},
+		"as this one waits too, to stay down, it only waits":             {state: coord.AwayWaiting, hears: "node-b:1", stays: true, waited: true},
+		"as this one waits too, it goes":                                 {state: coord.AwayDrained, hears: "node-b:1", listed: true, waited: true, holds: true},
+		"as this one waits too, to stay down, it goes":                   {state: coord.AwayDrained, hears: "node-b:1", stays: true, waited: true, holds: true},
+		"as this one waits too, to stay down, it starts":                 {state: coord.AwayStarting, hears: "node-b:1", stays: true, waited: true, holds: true},
+		"as this one waits too, its list stopped, it only waits":         {state: coord.AwayWaiting, hears: "node-b:1", waited: true},
+		"as this one waits too, its list stopped, that one isn't heard":  {state: coord.AwayWaiting, waited: true, holds: true},
+		"as this one waits too, its list stopped, that stop isn't heard": {reason: coord.AwayStop, state: coord.AwayWaiting, waited: true, holds: true},
+		// A stop ends nothing here, so it goes past nobody that a restart would go past.
+		"it only waits for one that is to stay down":  {state: coord.AwayWaiting, hears: "node-b:1", stays: true, holds: true},
+		"it starts, for one that is to stay down":     {state: coord.AwayStarting, hears: "node-b:1", stays: true, holds: true},
+		"it is stopped, for one that is to stay down": {reason: coord.AwayStop, state: coord.AwayStopped, stays: true},
+		// One whose copy only its own start fills, with another's list stopped, goes past whoever doesn't get
+		// up before that one restarts, once its broker is there to be of the majority.
+		"beside a short copy, it starts":                      {state: coord.AwayStarting, hears: "node-b:1", short: true},
+		"beside a short copy, it starts and isn't heard":      {state: coord.AwayStarting, short: true, holds: true},
+		"beside a short copy, it has been starting for hours": {state: coord.AwayStarting, trying: 5 * time.Hour, short: true, holds: true},
+		"beside a short copy, it is being added":              {reason: coord.AwayStart, state: coord.AwayStarting, hears: "node-b:1", short: true},
+		"beside a short copy, it is about to take work":       {state: coord.AwayJoining, hears: "node-b:1", short: true},
+		"beside a short copy, it can't run its engine":        {state: coord.AwayFailed, short: true, holds: true},
+		"beside a short copy, its failed engine still ends":   {state: coord.AwayFailed, hears: "node-b:1", short: true, holds: true},
+		"beside a short copy, its engine is tried again":      {state: coord.AwayFailed, hears: "node-b:2", short: true},
+		"beside a short copy, it went":                        {state: coord.AwayGone, short: true, holds: true},
+		"beside a short copy, it is back":                     {state: coord.AwayGone, hears: "node-b:2", short: true},
+		"beside a short copy, it goes down still":             {state: coord.AwayDrained, hears: "node-b:1", short: true, holds: true},
+		"beside a short copy, it only waits":                  {state: coord.AwayWaiting, hears: "node-b:1", short: true},
+		"beside a short copy, it is drained for somebody":     {reason: coord.AwayDrain, state: coord.AwayDrained, hears: "node-b:1", short: true},
+		"beside a short copy, it still drains for somebody":   {reason: coord.AwayDrain, state: coord.AwayDraining, hears: "node-b:1", short: true, holds: true},
+		"beside a short copy, for one that is to stay down":   {state: coord.AwayStarting, hears: "node-b:1", short: true, stays: true, holds: true},
+		// One that is aside is waited for by the node whose list stopped, before which nobody gets up.
+		"with its streams off, it starts":                                 {state: coord.AwayStarting, hears: "node-b:1", aside: "-", holds: true},
+		"with its streams off, it can't run its engine":                   {state: coord.AwayFailed, aside: "-", holds: true},
+		"with its streams off, it only waits":                             {state: coord.AwayWaiting, aside: "-"},
+		"with its streams off beside a stopped list, it starts":           {state: coord.AwayStarting, hears: "node-b:1", aside: "node-c"},
+		"with its streams off beside a stopped list, it isn't heard yet":  {state: coord.AwayStarting, aside: "node-c", holds: true},
+		"with its streams off beside a stopped list, it can't run":        {state: coord.AwayFailed, aside: "node-c"},
+		"with its streams off beside a stopped list, it is about to work": {state: coord.AwayJoining, hears: "node-b:1", aside: "node-c"},
+		"with its streams off beside a stopped list, it goes down still":  {state: coord.AwayDrained, hears: "node-b:1", aside: "node-c", holds: true},
+		"with its streams off beside a stopped list, it only waits":       {state: coord.AwayWaiting, aside: "node-c"},
+		"with its streams off beside a stopped list, for one that is to stay down": {state: coord.AwayStarting, hears: "node-b:1", aside: "node-c",
+			stays: true, holds: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			q := &comparedQueue{heard: map[string]string{raftpeer.IDOf("node-b"): tc.hears}}
+			if tc.hears == "" {
+				q.heard = nil
+			}
+			if tc.unread {
+				q.fail = errStoreDown
+			}
+			if tc.short {
+				q.unlisted, q.fuller = []string{"node-c"}, []string{"node-c"}
+			}
+			switch {
+			case tc.aside != "":
+				q.stopped = []stoppedwrites.Stop{{Scope: stoppedwrites.Broker}}
+				if tc.aside != "-" {
+					q.unlisted = []string{tc.aside}
+				}
+			case !tc.listed && !tc.short:
+				q.stopped = []stoppedwrites.Stop{{Scope: stoppedwrites.Metadata}}
+			}
+			e := &Engine{id: "node-a", backends: &Backends{Queue: q},
+				away: newAwayKept("node-a", "node-a:1", nil, clockHere, awayTTL, nil, nil)}
+			if tc.told != "" {
+				says := ordered("node-a", "1", tc.told)
+				says.State = coord.AwayDrained
+				e.away.put(says)
+			}
+			now := clockHere()
+			entry := coord.NodeAway{Node: "node-b", Boot: "node-b:1", Reason: cmp.Or(tc.reason, coord.AwayRestart), State: tc.state,
+				Trying: tc.trying, Until: now.DeadlineIn(cmp.Or(tc.left, time.Minute))}
+			reason := coord.AwayRestart
+			if tc.stays {
+				reason = coord.AwayStop
+			}
+			if holds := e.holdsGoing(t.Context(), reason, tc.waited)(entry, now); holds != tc.holds {
+				t.Errorf("it holds the node: %t, want %t", holds, tc.holds)
+			}
+		})
+	}
+}
+
+// orderOf is what e answers one who tells it to restart.
+func orderOf(t *testing.T, e *Engine) error {
+	t.Helper()
+	_, err := e.orderSelf(t.Context(), restart, e.id)
+	return err
+}
+
+// heldFor is whether err is that node alone is away.
+func heldFor(err error, node string) bool {
+	away, held := errors.AsType[*OthersAway](err)
+	return held && len(away.Nodes) == 1 && away.Nodes[0].Node == node
+}
+
+// NOBODY GOES ON A GUESS: where who is away, what the broker needs or whether the node would
+// start again can't be told, the order is refused as undecided, never as spared, and says so once.
+//
+// Mutation: go on a failed read, or wrap an answer that says it already.
 func TestAnOrderNobodyCouldJudgeIsUndecided(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -595,7 +1019,7 @@ func TestAnOrderNobodyCouldJudgeIsUndecided(t *testing.T) {
 		}, drain},
 		"what the broker needs": {func(_ *toldFleet, e *Engine) {
 			e.backends.broker = &fakeMember{group: groupOf("node-a", "node-b", "node-c")}
-			e.backends.streams = &listedStreams{fail: errStoreDown}
+			unreadWhile(e, func() bool { return true })
 		}, restart},
 		"whether it would start again": {func(_ *toldFleet, e *Engine) {
 			e.checkStart = func(context.Context) error { return errStoreDown }
@@ -608,8 +1032,8 @@ func TestAnOrderNobodyCouldJudgeIsUndecided(t *testing.T) {
 				e := f.started(t, "node-a", nil)
 				tc.breaks(f, e)
 				if _, err := e.orderSelf(t.Context(), tc.order, "node-a"); !errors.Is(err, ErrNodeUndecided) ||
-					!errors.Is(err, errStoreDown) {
-					t.Errorf("answered %v, want undecided, naming what failed", err)
+					!errors.Is(err, errStoreDown) || strings.Count(err.Error(), ErrNodeUndecided.Error()) != 1 {
+					t.Errorf("answered %v, want undecided, said once, naming what failed", err)
 				}
 				if e.ShuttingDown() || e.orders.down.is() {
 					t.Error("the node goes all the same")
@@ -619,17 +1043,14 @@ func TestAnOrderNobodyCouldJudgeIsUndecided(t *testing.T) {
 	}
 }
 
-// unlistedFor is a broker whose streams can't be listed for as long as down says.
-type unlistedFor struct {
-	streamLister
-	down func() bool
-}
-
-func (u unlistedFor) Streams(ctx context.Context, visit func(jsapi.Stream) error) error {
-	if u.down() {
-		return errStoreDown
-	}
-	return u.streamLister.Streams(ctx, visit)
+// unreadWhile has nobody say how the copies on e's broker stand for as long as down says.
+func unreadWhile(e *Engine, down func() bool) {
+	e.backends.Queue = &comparedQueue{EventQueue: e.backends.Queue, heard: heardFrom(groupOf("node-a", "node-b", "node-c")), unread: func() error {
+		if down() {
+			return errStoreDown
+		}
+		return nil
+	}}
 }
 
 // lostForGood is a queue whose connection NATS closed for good.
@@ -673,9 +1094,7 @@ func TestADrainedNodeWaitsWhileNobodyCouldJudge(t *testing.T) {
 			e.backends.broker = nil // Its needs are judged by the same record.
 			f.unreadWhile(down)
 		},
-		"what the broker needs": func(_ *toldFleet, e *Engine, down func() bool) {
-			e.backends.streams = unlistedFor{e.backends.streams, down}
-		},
+		"what the broker needs": func(_ *toldFleet, e *Engine, down func() bool) { unreadWhile(e, down) },
 		"whether it would start again": func(_ *toldFleet, e *Engine, down func() bool) {
 			e.checkStart = func(context.Context) error {
 				if down() {
@@ -1006,12 +1425,20 @@ func TestAStopBoundsTheDrainItFindsRunning(t *testing.T) {
 	}
 }
 
+// comparing is a node's queue beside an embedded broker that compares its copies.
+type comparing interface {
+	queue.EventQueue
+	copyComparer
+}
+
 // leavingQueue is an embedded broker whose other members spare this one from the asking after keeps
-// of them on, and what it was asked: "asks", or "goes" where nobody else was; and "back". asked is
-// when it asked.
+// of them on, and what it was asked: "asks" or "asks alone", or "goes" where nobody else was; and
+// "back". asked is when it asked. hears runs before each asking is answered, and ends it with what it
+// gives; spared runs as the others first spare this one.
 type leavingQueue struct {
-	hearsAll
+	comparing
 	keeps  int
+	hears  func(ctx context.Context) error
 	spared func()
 	said   []string
 	asked  []time.Time
@@ -1019,18 +1446,32 @@ type leavingQueue struct {
 
 func (*leavingQueue) SteppedAside() jetstream.StepAside { return jetstream.StepAside{} }
 
-func (q *leavingQueue) LeaveCluster(_ context.Context, forced bool) (func(), error) {
+func (q *leavingQueue) StoppedWrites() []stoppedwrites.Stop {
+	if writes, ok := q.comparing.(brokerWrites); ok {
+		return writes.StoppedWrites()
+	}
+	return nil
+}
+
+func (q *leavingQueue) LeaveCluster(ctx context.Context, terms brokerleave.Terms) (func(), error) {
 	back := func() { q.said = append(q.said, "back") }
-	if forced {
-		q.said = append(q.said, "goes")
+	says := map[brokerleave.Terms]string{brokerleave.Unasked: "goes", brokerleave.Spared: "asks", brokerleave.Alone: "asks alone"}[terms]
+	q.said = append(q.said, says)
+	if terms == brokerleave.Unasked {
 		return back, nil
 	}
-	q.said, q.asked = append(q.said, "asks"), append(q.asked, time.Now())
+	q.asked = append(q.asked, time.Now())
+	if q.hears != nil {
+		if err := q.hears(ctx); err != nil {
+			return nil, err
+		}
+	}
 	if q.keeps--; q.keeps >= 0 {
 		return nil, &brokerleave.NotSpared{Voters: 3, Staying: 1, Leaving: []string{"node-c"}}
 	}
-	if q.spared != nil {
-		q.spared()
+	if spared := q.spared; spared != nil {
+		q.spared = nil
+		spared()
 	}
 	return back, nil
 }
@@ -1055,7 +1496,7 @@ func TestAKeptNodePausesAsItIsDrawn(t *testing.T) {
 		f := newToldFleet()
 		e := f.started(t, "node-a", nil)
 		f.started(t, "node-b", nil)
-		q := &leavingQueue{hearsAll: e.backends.Queue.(hearsAll), keeps: 3}
+		q := &leavingQueue{comparing: hearsAll{e.backends.Queue}, keeps: 3}
 		e.backends.Queue = q
 		drawn, given := []time.Duration{6 * time.Second, 4 * time.Second, 3 * time.Second}, 0
 		e.orders.pause = func() time.Duration { given++; return drawn[given-1] }
@@ -1073,27 +1514,59 @@ func TestAKeptNodePausesAsItIsDrawn(t *testing.T) {
 }
 
 // A NODE ASKS ITS BROKER'S OTHER MEMBERS LAST OF ALL, waits for as long as they keep it, saying for
-// whom, and takes its leave back where it doesn't go by that order after all. However it goes in the
+// whom, and takes its leave back WHEREVER IT DOESN'T GO AFTER ALL: told otherwise, stopped while an
+// order is taken, gone past by another, or with a record that can't be written. However it goes in the
 // end, they have been told; one that asks nobody else's leave tells them at once.
 //
-// Mutations: go without asking; a leave that isn't taken back; a node its machine stops that tells
-// nobody.
+// Mutations: go without asking; a leave that isn't taken back, at each of those; a node its machine
+// stops that tells nobody.
 func TestANodeLeavesTheBrokersMembersAsItGoes(t *testing.T) {
 	t.Parallel()
 	forced := NodeOrder{Op: NodeRestart, Force: true, By: ada}
+	const kept = `"node-c" is about to leave the broker's cluster itself`
+	takes := func(t *testing.T, e *Engine) {
+		if _, err := e.orderSelf(t.Context(), forced, e.id); err != nil {
+			t.Error(err)
+		}
+	}
 	for name, tc := range map[string]struct {
 		order *NodeOrder
 		keeps int
-		// forcedAs has the node forced in the moment in which the others spare it.
-		forcedAs bool
-		waits    string
-		said     []string
+		// spared is what happens in the moment in which the others spare it.
+		spared func(*testing.T, *toldFleet, *Engine)
+		// waits is what it waits for first, and then what it does after that moment.
+		waits, then string
+		said        []string
 	}{
-		"spared at once":          {order: &restart, said: []string{"asks", "goes"}},
-		"kept, then spared":       {order: &restart, keeps: 2, waits: `"node-c" is about to leave the broker's cluster itself`, said: []string{"asks", "asks", "asks", "goes"}},
-		"told otherwise as it is": {order: &restart, forcedAs: true, said: []string{"asks", "back", "goes", "goes"}},
-		"forced":                  {order: &forced, said: []string{"goes", "goes"}},
-		"stopped by its machine":  {said: []string{"goes"}},
+		"spared at once":    {order: &restart, said: []string{"asks", "goes"}},
+		"kept, then spared": {order: &restart, keeps: 2, waits: kept, said: []string{"asks", "asks", "asks", "goes"}},
+		"told otherwise as it is": {order: &restart, said: []string{"asks", "back", "goes", "goes"},
+			spared: func(t *testing.T, _ *toldFleet, e *Engine) { takes(t, e) }},
+		"stopped by its machine as it is, while an order is taken": {order: &restart, said: []string{"asks", "back", "goes"},
+			spared: func(_ *testing.T, _ *toldFleet, e *Engine) {
+				e.orders.taking <- struct{}{}
+				e.StopInstead()
+			}},
+		"another goes past it as it is": {order: &restart, keeps: 1, waits: kept, then: "node-b is restarting",
+			said: []string{"asks", "asks", "back", "asks", "goes"},
+			spared: func(t *testing.T, f *toldFleet, _ *Engine) {
+				b := f.engines["node-b"]
+				takes(t, b)
+				for on := false; !on; _, on = f.says(t, b.id) {
+					time.Sleep(time.Millisecond) //fixedwait:liveness
+				}
+				time.AfterFunc(20*time.Second, func() { b.leaveAway(t.Context()) }) //fixedwait:simulated how long it is away
+			}},
+		// Nor can it say then what it waits for.
+		"nobody can say who is away as it is": {order: &restart, keeps: 1, waits: kept, then: kept,
+			said: []string{"asks", "asks", "back", "asks", "goes"},
+			spared: func(_ *testing.T, f *toldFleet, _ *Engine) {
+				var read atomic.Bool
+				time.AfterFunc(20*time.Second, func() { read.Store(true) }) //fixedwait:simulated how long the record can't be read
+				f.unreadWhile(func() bool { return !read.Load() })
+			}},
+		"forced":                 {order: &forced, said: []string{"goes", "goes"}},
+		"stopped by its machine": {said: []string{"goes"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -1101,12 +1574,16 @@ func TestANodeLeavesTheBrokersMembersAsItGoes(t *testing.T) {
 				f := newToldFleet()
 				e := f.started(t, "node-a", nil)
 				f.started(t, "node-b", nil)
-				q := &leavingQueue{hearsAll: e.backends.Queue.(hearsAll), keeps: tc.keeps}
-				if tc.forcedAs {
+				q := &leavingQueue{comparing: hearsAll{e.backends.Queue}, keeps: tc.keeps}
+				says := func() string { entry, _ := f.says(t, "node-a"); return entry.Waits }
+				if tc.spared != nil {
 					q.spared = func() {
-						if _, err := e.orderSelf(t.Context(), forced, "node-a"); err != nil {
-							t.Error(err)
-						}
+						tc.spared(t, f, e)
+						time.AfterFunc(15*time.Second, func() {
+							if got := says(); got != tc.then {
+								t.Errorf("the record says then that it waits for %q, want %q", got, tc.then)
+							}
+						})
 					}
 				}
 				e.backends.Queue = q
@@ -1117,14 +1594,216 @@ func TestANodeLeavesTheBrokersMembersAsItGoes(t *testing.T) {
 				goes := make(chan struct{})
 				go func() { defer close(goes); e.AwaitSpared(t.Context()) }()
 				synctest.Wait()
-				if entry, _ := f.says(t, "node-a"); entry.Waits != tc.waits {
-					t.Errorf("the record says it waits for %q, want %q", entry.Waits, tc.waits)
+				if got := says(); got != tc.waits {
+					t.Errorf("the record says it waits for %q, want %q", got, tc.waits)
 				}
 				<-goes
+				time.Sleep(15 * time.Second)
 				if !slices.Equal(q.said, tc.said) {
 					t.Errorf("the other members heard %v, want %v", q.said, tc.said)
 				}
 			})
 		})
 	}
+}
+
+// WHOEVER TELLS A NODE NOT TO WAIT ISN'T KEPT WAITING FOR WHAT IT ASKS THE OTHERS: they have seconds to
+// answer, and an order is taken and ends the question at once.
+//
+// Mutations: ask them while an order waits its turn; or have the question run on.
+func TestAnOrderNotToWaitEndsTheQuestion(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newToldFleet()
+		e := f.started(t, "node-a", nil)
+		f.started(t, "node-b", nil)
+		q := &leavingQueue{comparing: hearsAll{e.backends.Queue}, hears: func(ctx context.Context) error {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(brokerleave.AnswerWithin):
+				return nil
+			}
+		}}
+		e.backends.Queue = q
+		mustTake(t, e, restart)
+		e.Drain(t.Context())
+		goes := make(chan struct{})
+		go func() { defer close(goes); e.AwaitSpared(t.Context()) }()
+		time.Sleep(time.Second)
+		told := time.Now()
+		mustTake(t, e, NodeOrder{Op: NodeRestart, Now: true, By: ada})
+		<-goes
+		if took := time.Since(told); took > 0 {
+			t.Errorf("it went %v after it was told not to wait", took)
+		}
+		if want := []string{"asks", "goes", "goes"}; !slices.Equal(q.said, want) {
+			t.Errorf("the other members heard %v, want %v", q.said, want)
+		}
+	})
+}
+
+// A NODE THAT GOES FOR WHAT ONLY ITS OWN START MENDS asks the others for no more than whether another
+// goes, as what they miss may wait for that start. Any other asks whether they go on without it, and so
+// does every stop, which mends nothing.
+//
+// Mutations: ask the same of every node; or take what a stopped node no longer writes for its mend.
+func TestANodeAsksByWhatItGoesFor(t *testing.T) {
+	t.Parallel()
+	still := map[string][]string{"T": {"node-b"}}
+	copies := []shortcopy.Stream{{Name: "T", Replicas: 3, Leader: "node-a", Peers: []shortcopy.StreamPeer{
+		{Node: "node-b", ID: raftpeer.IDOf("node-b"), Current: true}, {Node: "node-c", ID: raftpeer.IDOf("node-c"), Current: true}}}}
+	noCopy, noList := []stoppedwrites.Stop{{Scope: stoppedwrites.Stream, Stream: "OTHER"}}, []stoppedwrites.Stop{{Scope: stoppedwrites.Metadata}}
+	for name, tc := range map[string]struct {
+		order NodeOrder
+		queue comparedQueue
+		asks  string
+	}{
+		"nothing to mend":                         {order: restart, asks: "asks"},
+		"to stay down":                            {order: stop, asks: "asks"},
+		"a copy here, which holds nobody up":      {order: restart, queue: comparedQueue{stopped: noCopy}, asks: "asks"},
+		"a copy here, and one that would hold it": {order: restart, queue: comparedQueue{stopped: noCopy, still: still}, asks: "asks alone"},
+		"its list":                                {order: restart, queue: comparedQueue{stopped: noList}, asks: "asks alone"},
+		"what a third holds whole": {order: restart, asks: "asks alone", queue: comparedQueue{fuller: []string{"node-b"},
+			lacking: map[string][]string{"T": {"node-c"}}, elsewhere: []string{"T"}}},
+		"a copy here, to stay down": {order: stop, queue: comparedQueue{stopped: noCopy}, asks: "asks"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				f, group := newToldFleet(), groupOf("node-a", "node-b", "node-c")
+				group.Peers[0].Self = true
+				e := f.started(t, "node-a", &fakeMember{group: group})
+				f.started(t, "node-b", nil)
+				f.started(t, "node-c", nil)
+				tc.queue.EventQueue, tc.queue.heard, tc.queue.readings = e.backends.Queue, heardFrom(group), [][]shortcopy.Stream{copies}
+				q := &leavingQueue{comparing: &tc.queue}
+				e.backends.Queue = q
+				mustTake(t, e, tc.order)
+				e.Drain(t.Context())
+				e.AwaitSpared(t.Context())
+				if want := []string{tc.asks, "goes"}; !slices.Equal(q.said, want) {
+					t.Errorf("the other members heard %v, want %v", q.said, want)
+				}
+			})
+		})
+	}
+}
+
+// A NODE THAT WAITS OFFERS GOING AT ONCE ONLY WHERE THAT TAKES NO COPY AWAY that may be the only one with some
+// messages: where another's lacks what its own holds it says what that would cost, whatever it waits for, and
+// where they couldn't be compared that it may cost it.
+//
+// Mutations: offer it alike whatever the copies are; or say it only where the copy is what it waits for.
+func TestAWaitingNodeSaysWhatNotWaitingCosts(t *testing.T) {
+	const atOnce = "it goes once that is over, or at once when it is told not to wait"
+	const costs = "it goes once that is over. Until no copy lacks what its own hold, it is not to be told to go without " +
+		"waiting: messages that only its copies hold may be lost then"
+	lack := map[string][]string{"T": {"node-c"}}
+	for name, tc := range map[string]struct {
+		queue comparedQueue
+		away  bool
+		hint  string
+	}{
+		"for another node":                                  {away: true, hint: atOnce},
+		"for a copy":                                        {queue: comparedQueue{lacking: lack}, hint: costs},
+		"for another node, beside a copy":                   {queue: comparedQueue{lacking: lack}, away: true, hint: costs},
+		"for another node, and one can't be compared":       {queue: comparedQueue{uncompared: map[string][]string{"T": {"node-c"}}}, away: true, hint: atOnce + ", " + MayLose},
+		"for an answer, where none could be compared":       {queue: comparedQueue{fail: errStoreDown}, hint: atOnce + ", " + MayLose},
+		"for a restart of one that writes its list no more": {queue: comparedQueue{unlisted: []string{"node-c"}}, hint: atOnce},
+	} {
+		t.Run(name, func(t *testing.T) {
+			logs := captureLogs(t)
+			synctest.Test(t, func(t *testing.T) {
+				f, group := newToldFleet(), groupOf("node-a", "node-b", "node-c")
+				group.Peers[0].Self = true
+				e := f.started(t, "node-a", &fakeMember{group: group})
+				b := f.started(t, "node-b", nil)
+				f.started(t, "node-c", nil)
+				mustTake(t, e, restart)
+				tc.queue.EventQueue, tc.queue.heard = e.backends.Queue, heardFrom(group)
+				e.backends.Queue = &tc.queue
+				if tc.away {
+					b.away.put(ordered("node-b", "1", coord.AwayRestart))
+					synctest.Wait() // Until the record has it.
+				}
+				e.Drain(t.Context())
+				goes := make(chan struct{})
+				go func() { defer close(goes); e.AwaitSpared(t.Context()) }()
+				time.Sleep(time.Minute)
+				e.StopInstead()
+				<-goes
+			})
+			var hints []any
+			for _, line := range logs.records(t) {
+				if line["msg"] == "node_waits_to_go" {
+					hints = append(hints, line["hint"])
+				}
+			}
+			if want := []any{tc.hint}; !slices.Equal(hints, want) {
+				t.Errorf("the log says\n%v\nwant\n%v", hints, want)
+			}
+		})
+	}
+}
+
+// A NODE WHOSE LIST OF STREAMS STOPPED IS RESTARTED BEFORE IT IS STOPPED, and is told so at once: its broker
+// refuses every listing that a stop is judged by, for the whole fleet. One that finds it as it waits to
+// go says so and waits, until it is told to come back. Forced, it goes.
+//
+// Mutations: judge the stop by what the broker refuses; refuse a restart as well, or a stop of one that
+// switched its streams off since.
+func TestANodeIsRestartedBeforeItIsStoppedWhereItsListStopped(t *testing.T) {
+	t.Parallel()
+	const why = "node-a no longer writes its list of streams and has to be restarted before it is stopped"
+	noList := []stoppedwrites.Stop{{Scope: stoppedwrites.Metadata}}
+	fleet := func(t *testing.T, stopped []stoppedwrites.Stop) (*toldFleet, *Engine, *comparedQueue) {
+		f, group := newToldFleet(), groupOf("node-a", "node-b", "node-c")
+		group.Peers[0].Self = true
+		e := f.started(t, "node-a", &fakeMember{group: group})
+		f.started(t, "node-b", nil)
+		f.started(t, "node-c", nil)
+		q := &comparedQueue{EventQueue: e.backends.Queue, heard: heardFrom(group), stopped: stopped}
+		e.backends.Queue = q
+		return f, e, q
+	}
+	synctest.Test(t, func(t *testing.T) {
+		_, e, q := fleet(t, noList)
+		_, err := e.orderSelf(t.Context(), stop, "node-a")
+		unwritten, is := errors.AsType[*ListUnwritten](err)
+		if !is || unwritten.Why() != why || errors.Is(err, ErrNodeUndecided) {
+			t.Fatalf("a stop is answered with %v, want it refused: %s", err, why)
+		}
+		if _, risks := errors.AsType[*HoldsMore](err); risks {
+			t.Errorf("forcing it is said to be a risk where every copy is whole: %v", err)
+		}
+		if q.read > 0 {
+			t.Errorf("the streams were read %d times for a stop that is refused whatever they say", q.read)
+		}
+		mustTake(t, e, restart)
+	})
+	synctest.Test(t, func(t *testing.T) {
+		_, e, _ := fleet(t, noList)
+		mustTake(t, e, NodeOrder{Op: NodeStop, Force: true, By: ada})
+	})
+	synctest.Test(t, func(t *testing.T) {
+		_, e, _ := fleet(t, []stoppedwrites.Stop{{Scope: stoppedwrites.Broker}})
+		if _, err := e.orderSelf(t.Context(), stop, "node-a"); err != nil {
+			t.Errorf("a stop of a node that switched its streams off is answered with %v", err)
+		}
+	})
+	synctest.Test(t, func(t *testing.T) {
+		f, e, q := fleet(t, nil)
+		mustTake(t, e, stop)
+		q.stopped = noList
+		e.Drain(t.Context())
+		goes := make(chan struct{})
+		go func() { defer close(goes); e.AwaitSpared(t.Context()) }()
+		time.Sleep(time.Minute)
+		if entry, _ := f.says(t, "node-a"); entry.State != coord.AwayWaiting || entry.Waits != why {
+			t.Errorf("the record says %q, waiting for %q, want it waiting: %s", entry.State, entry.Waits, why)
+		}
+		mustTake(t, e, restart)
+		<-goes
+	})
 }

@@ -42,7 +42,7 @@ func (f *fleet) joins(name string, own brokerleave.Own) *brokerleave.Member {
 		f.t.Fatal(err)
 	}
 	f.t.Cleanup(conn.Close)
-	m, err := brokerleave.Join(conn, name, name, func() brokerleave.Own { return own })
+	m, err := brokerleave.Join(brokerleave.System{Conn: conn}, name, name, func() brokerleave.Own { return own })
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -72,6 +72,11 @@ func (f *fleet) need(name string, broken bool) brokerleave.Need {
 		}
 	}
 	return n
+}
+
+func withStreams(need brokerleave.Need, streams ...brokerleave.Stream) brokerleave.Need {
+	need.Streams = streams
+	return need
 }
 
 func kept(t *testing.T, err error) *brokerleave.NotSpared {
@@ -137,6 +142,9 @@ func TestTheFirstInTheOrderGoesAtOnce(t *testing.T) {
 
 // WHO KEEPS A MEMBER IS SAID BY NAME AND CAUSE: another one that goes, one that no longer writes
 // its list, one that is silent, a fleet too small, and a stream whose other copies aren't enough.
+//
+// Mutation: take one whose streams are off for one that is about to go; or count a copy that couldn't be
+// compared as whole, or as one that lacks messages.
 func TestAMemberIsKeptByName(t *testing.T) {
 	well := brokerleave.Own{Voters: 3, List: brokerleave.ListLevel}
 	ask := func(t *testing.T, f *fleet, need brokerleave.Need) error {
@@ -164,6 +172,28 @@ func TestAMemberIsKeptByName(t *testing.T) {
 		back.Back()
 		if err := ask(t, f, f.need("a", true)); err != nil {
 			t.Error(err)
+		}
+	})
+	// ONE THAT HAS STEPPED ASIDE says that it leaves for as long as it runs, hours maybe, and is told of by
+	// what ends that. It has nothing left to take away, and keeps none that goes for its own start.
+	t.Run("one that has stepped aside", func(t *testing.T) {
+		f := newFleet(t, "abcde").up("a")
+		f.members["c"].Close()
+		f.joins("c", brokerleave.Own{List: brokerleave.ListOff}).Goes()
+		f.members["e"].Close()
+		need := f.need("a", true)
+		if no := kept(t, ask(t, f, withStreams(need, brokerleave.Stream{Name: "MAIL", Copies: 5, Whole: []string{"b", "c", "d"}}))); len(no.Leaving) > 0 || !strings.Contains(no.Why(), `"c"'s broker has its streams switched off`) {
+			t.Errorf("%+v: %s", no, no.Why())
+		}
+		need.Alone = true
+		leave, err := f.members["a"].Ask(t.Context(), need)
+		if err != nil {
+			t.Fatalf("one that goes for its own start is kept: %v", err)
+		}
+		leave.Back()
+		f.members["d"].Goes()
+		if no := kept(t, ask(t, f, need)); !slices.Equal(no.Leaving, []string{"d"}) {
+			t.Errorf("one that goes for its own start is kept by %+v, want the one that is about to go", no)
 		}
 	})
 	// WHAT IS WRONG WITH EACH, since two lists that stopped leave the third member without a leader:
@@ -216,6 +246,47 @@ func TestAMemberIsKeptByName(t *testing.T) {
 			t.Errorf("%+v: %s", no, no.Why())
 		}
 	})
+	// A COPY THAT COULDN'T BE COMPARED is no whole one, and is said to be that: not to lack messages.
+	untold := func(copies int, whole, uncompared string) []brokerleave.Stream {
+		return []brokerleave.Stream{{Name: "MAIL", Copies: copies, Whole: strings.Split(whole, ""), Uncompared: strings.Split(uncompared, "")}}
+	}
+	const uncompared, short = "too few copies of 1 stream are known to be whole, since they couldn't be compared", "1 stream would have too few whole copies left"
+	for name, c := range map[string]struct {
+		voters  string
+		streams []brokerleave.Stream
+		stopped []string
+		says    string
+	}{
+		"one of two copies beside it can't be compared": {voters: "abc", streams: untold(3, "b", "c"), says: uncompared},
+		"neither can": {voters: "abc", streams: untold(3, "", "bc"), says: uncompared},
+		"one can't, and is no longer written either":     {voters: "abc", streams: untold(3, "b", "c"), stopped: []string{"MAIL"}, says: short},
+		"one of four can't, and the others are whole":    {voters: "abcde", streams: untold(5, "bde", "c")},
+		"one of four can't, and another lacks something": {voters: "abcde", streams: untold(5, "be", "c"), says: uncompared},
+		"one of four can't, and too many lack something": {voters: "abcde", streams: untold(5, "b", "c"), says: short},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFleet(t, c.voters)
+			for _, name := range f.voters {
+				own := brokerleave.Own{Voters: len(f.voters), List: brokerleave.ListLevel}
+				if name == "c" {
+					own.Stopped = c.stopped
+				}
+				f.joins(name, own)
+			}
+			need := f.need("a", true)
+			need.Streams = c.streams
+			err := ask(t, f, need)
+			if c.says == "" {
+				if err != nil {
+					t.Error(err)
+				}
+				return
+			}
+			if no := kept(t, err); no.Why() != c.says {
+				t.Errorf("%+v: %s, want %s", no, no.Why(), c.says)
+			}
+		})
+	}
 	for name, c := range map[string]struct {
 		streams []brokerleave.Stream
 		stopped []string
@@ -249,6 +320,10 @@ func TestTheKindOfAReasonNamesNobody(t *testing.T) {
 	other := brokerleave.NotSpared{Stopped: []string{"b"}, Streams: []string{"S"}}
 	if one.Kind() != same.Kind() || one.Kind() == other.Kind() {
 		t.Errorf("kinds %q, %q and %q, want the first two alike and the third another", one.Kind(), same.Kind(), other.Kind())
+	}
+	short, untold := brokerleave.NotSpared{Streams: []string{"S"}}, brokerleave.NotSpared{Uncompared: []string{"S"}}
+	if short.Kind() == untold.Kind() || untold.Kind() == "" {
+		t.Errorf("a stream whose copies lack messages is of the kind %q, and one whose copies couldn't be compared of %q, want two", short.Kind(), untold.Kind())
 	}
 }
 

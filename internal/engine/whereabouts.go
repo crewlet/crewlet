@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -81,7 +82,8 @@ func (w whereabouts) liveData() bool {
 	return ok && profile.HoldsData()
 }
 
-// whereIs reads both for node. One that can't be read is an error, never a node that is gone.
+// whereIs reads both for node. One that can't be read is an error, never a node that is gone, and
+// where that is the lease alone it comes with what the record says.
 //
 // THE RECORD IS READ FIRST: a node comes off it once it holds its lease, so one that does both
 // meanwhile isn't found under the lease of the process before it. And it is read AGAIN where
@@ -94,7 +96,7 @@ func (e *Engine) whereIs(ctx context.Context, node string) (whereabouts, error) 
 	held, err := e.presenceOf(ctx, node)
 	switch {
 	case err != nil:
-		return whereabouts{}, err
+		return at, err
 	case held != nil:
 		return whereabouts{held: held, away: at.away}, nil
 	case at.away == nil && at.stopped == nil:
@@ -163,6 +165,37 @@ func (e *Engine) whereAll(ctx context.Context) (fleetWhere, error) {
 	for _, n := range after.Now(now) {
 		if _, on := all.nodes[n.Node]; !on && n.State == coord.AwayStopped {
 			all.stopped[n.Node] = n
+		}
+	}
+	return all, nil
+}
+
+// whereHeard is whereAll for the members of group by their own brokers' word in place of the leases,
+// which nodes that run lose while a list of streams is stopped: heard is the process that runs each
+// that answered, by its peer id. One that is up and gave no answer runs as an unnamed process, which
+// nobody counts on ([others.sure]).
+//
+// THE RECORD HAS THE LAST WORD even on that very process: a broker answers from before its engine
+// starts, where a lease is claimed after.
+func (e *Engine) whereHeard(ctx context.Context, group jetstream.MetaGroup, heard map[string]string) (fleetWhere, error) {
+	away, err := e.nodesAway(ctx)
+	if err != nil {
+		return fleetWhere{}, err
+	}
+	all := fleetWhere{nodes: map[string]whereabouts{}, stopped: map[string]coord.NodeAway{}, away: away}
+	for _, p := range group.Peers {
+		if p.Name != "" && !p.Offline {
+			all.nodes[p.Name] = whereabouts{held: &coord.Lease{Resource: coord.NodeResource(p.Name), Owner: heard[p.Peer]}}
+		}
+	}
+	now := e.FleetTime()
+	for _, n := range away.Now(now) {
+		switch {
+		case n.State == coord.AwayStopped:
+			delete(all.nodes, n.Node)
+			all.stopped[n.Node] = n
+		case n.Standing(now):
+			all.nodes[n.Node] = whereabouts{away: &n}
 		}
 	}
 	return all, nil

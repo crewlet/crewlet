@@ -399,7 +399,7 @@ func (e *embeddedServer) watchCopies(ctx context.Context) error {
 		system.Close()
 		return fmt.Errorf("jetstream: connect to hand a stream's lead over: %w", err)
 	}
-	if e.copies, err = shortcopy.Start(ctx, e.ns, e.storeDir, system, engine); err != nil {
+	if e.copies, err = shortcopy.Start(ctx, e.ns, e.storeDir, e.stopped.Look, system, engine); err != nil {
 		return fmt.Errorf("jetstream: compare this member's copies: %w", err)
 	}
 	return nil
@@ -432,8 +432,9 @@ func (s *Server) Process() (string, error) {
 	return shortcopy.RunnerOf(about.Metadata), nil
 }
 
-// OthersLack is what the other members' copies lack of this node's embedded broker's, now
-// ([shortcopy.Watch.OthersLack]). Nothing where [Queue.ShortCopies] has none.
+// OthersLack is what the other members' copies lack of this node's embedded broker's, now, and
+// the process that runs each member that answered ([shortcopy.Watch.OthersLack]). Nothing where
+// [Queue.ShortCopies] has none.
 func (q *Queue) OthersLack(ctx context.Context) (shortcopy.Others, error) {
 	if q.embedded == nil {
 		return shortcopy.Others{}, nil
@@ -441,11 +442,20 @@ func (q *Queue) OthersLack(ctx context.Context) (shortcopy.Others, error) {
 	return q.embedded.copies.OthersLack(ctx)
 }
 
+// StreamCopies is how the copies of every stream stand that this node's embedded broker writes
+// one of ([shortcopy.Watch.Streams]). Nothing where [Queue.ShortCopies] has none.
+func (q *Queue) StreamCopies(ctx context.Context) ([]shortcopy.Stream, error) {
+	if q.embedded == nil {
+		return nil, nil
+	}
+	return q.embedded.copies.Streams(ctx)
+}
+
 // RefillShortCopies lets this node's embedded broker take a copy that stays short
 // anew ([shortcopy.Watch.Refill]), until it stops. For a node that runs publishers.
 func (q *Queue) RefillShortCopies(ctx context.Context) {
 	if q.embedded != nil {
-		q.embedded.copies.Refill(ctx, q.embedded.stopped.Look, q.cfg.RefillSettled)
+		q.embedded.copies.Refill(ctx, q.cfg.RefillSettled)
 	}
 }
 
@@ -473,6 +483,18 @@ func (s *Server) LeadsStream(stream string) bool {
 		return false
 	}
 	return s.embedded.ns.GlobalAccount().JetStreamIsStreamLeader(stream)
+}
+
+// LeadsConsumer is [Server.LeadsStream] for a consumer of stream, or whether this member
+// holds its only copy.
+//
+// Test-facing, for a case with a member that refuses every request: whoever asks who leads
+// is answered by that one first.
+func (s *Server) LeadsConsumer(stream, consumer string) bool {
+	if s.embedded == nil {
+		return false
+	}
+	return s.embedded.ns.JetStreamIsConsumerLeader(server.DEFAULT_GLOBAL_ACCOUNT, stream, consumer)
 }
 
 // StoredThrough is the last sequence this member's OWN copy of stream holds,

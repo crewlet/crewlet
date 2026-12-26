@@ -1,97 +1,61 @@
-package brokerleave
+package brokerleave_test
 
 import (
 	"errors"
 	"maps"
 	"math/rand/v2"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/crewlet/crewlet/internal/brokerleave"
+	"github.com/crewlet/crewlet/internal/brokerleave/brokerleavetest"
 )
 
-// memory is a wire between members of one process. Everything on it takes a millisecond of the
-// bubble's clock, so that whoever asks in the same moment has begun before any question comes.
-type memory struct {
-	mu        sync.Mutex
-	members   []*Member
-	addresses map[string]func([]byte)
-	opened    int
-}
-
-const takes = time.Millisecond
-
-func (w *memory) opens(got func([]byte)) (string, func(), error) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	w.opened++
-	address := strconv.Itoa(w.opened)
-	w.addresses[address] = got
-	return address, func() {
-		w.mu.Lock()
-		defer w.mu.Unlock()
-		delete(w.addresses, address)
-	}, nil
-}
-
-func (w *memory) asks(address string, question []byte) error {
-	for _, m := range w.members {
-		time.AfterFunc(takes, func() { //fixedwait:simulated a question's way
-			body := m.answers(question)
-			if body == nil {
-				return
-			}
-			time.Sleep(takes) //fixedwait:simulated the answer's way
-			w.mu.Lock()
-			got := w.addresses[address]
-			w.mu.Unlock()
-			if got != nil {
-				got(body)
-			}
-		})
-	}
-	return nil
-}
-
-// fleet is members of one process that answer over a wire of their own.
-type fleet struct {
-	members map[string]*Member
+// wired is members of one process that answer over a wire of their own, on the bubble's clock.
+type wired struct {
+	members map[string]*brokerleave.Member
 	voters  map[string]string
 }
 
-// newFleet is one of the voters, each a letter: silent gives no answer, broken writes no list, and
+// newWired is one of the voters, each a letter: silent gives no answer, broken writes no list, and
 // each other one takes slow over its answer.
-func newFleet(voters, silent, broken string, slow time.Duration) fleet {
-	return fleetOf(voters, silent, broken, func(string) time.Duration { return slow })
+func newWired(t *testing.T, voters, silent, broken string, slow time.Duration) wired {
+	t.Helper()
+	return wiredOf(t, voters, silent, broken, func(string) time.Duration { return slow })
 }
 
-// fleetOf is newFleet with a time of its own for each member's answer.
-func fleetOf(voters, silent, broken string, slow func(name string) time.Duration) fleet {
-	f, w := fleet{map[string]*Member{}, map[string]string{}}, &memory{addresses: map[string]func([]byte){}}
+// wiredOf is newWired with a time of its own for each member's answer.
+func wiredOf(t *testing.T, voters, silent, broken string, slow func(name string) time.Duration) wired {
+	t.Helper()
+	hub := &brokerleavetest.Hub{}
+	f := wired{map[string]*brokerleave.Member{}, map[string]string{}}
 	for _, name := range strings.Split(voters, "") {
 		f.voters[name] = name
 		if name == silent {
 			continue
 		}
-		m := newMember(name, name, func() Own {
+		m, err := brokerleave.Join(hub.Wire(name), name, name, func() brokerleave.Own {
 			time.Sleep(slow(name)) //fixedwait:simulated a member that is loaded
 			if name == broken {
-				return Own{Voters: len(voters), List: ListStopped}
+				return brokerleave.Own{Voters: len(voters), List: brokerleave.ListStopped}
 			}
-			return Own{Voters: len(voters), List: ListLevel}
+			return brokerleave.Own{Voters: len(voters), List: brokerleave.ListLevel}
 		})
-		m.wire = w
-		f.members[name], w.members = m, append(w.members, m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.members[name] = m
 	}
 	return f
 }
 
 // asks has the member called name ask, for streams too.
-func (f fleet) asks(t *testing.T, name string, broken bool, streams ...Stream) error {
-	need := Need{Broken: broken, Voters: maps.Clone(f.voters), Streams: streams}
+func (f wired) asks(t *testing.T, name string, broken bool, streams ...brokerleave.Stream) error {
+	need := brokerleave.Need{Broken: broken, Voters: maps.Clone(f.voters), Streams: streams}
 	delete(need.Voters, name)
 	_, err := f.members[name].Ask(t.Context(), need)
 	return err
@@ -114,11 +78,11 @@ func TestTheFirstGoesThoughAnotherIsSilent(t *testing.T) {
 		{name: "two ordered of five", voters: "abcde", silent: "e", asks: "ab", goes: "a"},
 		{name: "a broken one of five with the higher id", voters: "abcde", silent: "e", broken: "b", asks: "ba", goes: "b"},
 		{name: "three ordered of six", voters: "abcdef", silent: "f", asks: "abc", goes: "a"},
-		{name: "two of five that can both be spared", voters: "abcde", asks: "ab", goes: "ab", slow: AnswerWithin / 4},
+		{name: "two of five that can both be spared", voters: "abcde", asks: "ab", goes: "ab", slow: brokerleave.AnswerWithin / 4},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				f, began := newFleet(c.voters, c.silent, c.broken, c.slow), time.Now()
+				f, began := newWired(t, c.voters, c.silent, c.broken, c.slow), time.Now()
 				var mu sync.Mutex
 				got, took := map[string]error{}, map[string]time.Duration{}
 				var asks sync.WaitGroup
@@ -132,9 +96,9 @@ func TestTheFirstGoesThoughAnotherIsSilent(t *testing.T) {
 				}
 				asks.Wait()
 				for name, err := range got {
-					no, kept := errors.AsType[*NotSpared](err)
+					no, kept := errors.AsType[*brokerleave.NotSpared](err)
 					switch goes := strings.Contains(c.goes, name); {
-					case goes && (err != nil || took[name] >= AnswerWithin):
+					case goes && (err != nil || took[name] >= brokerleave.AnswerWithin):
 						t.Errorf("%s after %v: %v, want it gone within its first asking", name, took[name], err)
 					case !goes && (!kept || !slices.Contains(no.Leaving, c.goes) || !slices.Equal(no.Silent, []string{c.silent})):
 						t.Errorf("%s after %v: %v, want it kept by %s, which goes, and %s, which is silent", name, took[name], err, c.goes, c.silent)
@@ -153,11 +117,11 @@ func TestTheFirstGoesThoughAnotherIsSilent(t *testing.T) {
 func TestTheLaterOneGoesThoughTheFirstIsKept(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		const pause, tries = 5 * time.Second, 4
-		f, gone := newFleet("abcde", "e", "", 0), make(chan struct{})
+		f, gone := newWired(t, "abcde", "e", "", 0), make(chan struct{})
 		var first sync.WaitGroup
 		first.Go(func() {
 			for {
-				if err := f.asks(t, "a", false, Stream{Name: "S", Copies: 3, Whole: []string{"b"}}); err == nil {
+				if err := f.asks(t, "a", false, brokerleave.Stream{Name: "S", Copies: 3, Whole: []string{"b"}}); err == nil {
 					t.Error("the first went, and left its stream one whole copy")
 					return
 				}
@@ -189,7 +153,7 @@ func TestTheLaterOneGoesThoughTheFirstIsKept(t *testing.T) {
 func TestPausesDontFallIntoStep(t *testing.T) {
 	for seed := range uint64(20) {
 		synctest.Test(t, func(t *testing.T) {
-			f := fleetOf("abcd", "", "", func(name string) time.Duration {
+			f := wiredOf(t, "abcd", "", "", func(name string) time.Duration {
 				if name < "c" {
 					return time.Second
 				}
@@ -199,7 +163,7 @@ func TestPausesDontFallIntoStep(t *testing.T) {
 			draws := rand.New(rand.NewPCG(seed, 0))
 			pause := func() {
 				mu.Lock()
-				wait := Pause(func(below time.Duration) time.Duration { return time.Duration(draws.Int64N(int64(below))) })
+				wait := brokerleave.Pause(func(below time.Duration) time.Duration { return time.Duration(draws.Int64N(int64(below))) })
 				mu.Unlock()
 				time.Sleep(wait)
 			}
@@ -208,7 +172,7 @@ func TestPausesDontFallIntoStep(t *testing.T) {
 			for _, name := range []string{"a", "b"} {
 				kept.Go(func() {
 					for {
-						if err := f.asks(t, name, false, Stream{Name: "S", Copies: 3}); err == nil {
+						if err := f.asks(t, name, false, brokerleave.Stream{Name: "S", Copies: 3}); err == nil {
 							t.Errorf("%s went, and left its stream no whole copy", name)
 							return
 						}
@@ -229,7 +193,7 @@ func TestPausesDontFallIntoStep(t *testing.T) {
 			}
 			close(gone)
 			kept.Wait()
-			time.Sleep(AnswerWithin) // The answers still under way.
+			time.Sleep(brokerleave.AnswerWithin) // The answers still under way.
 			if err != nil {
 				t.Errorf("draw %d: after a minute the third is still kept: %v", seed, err)
 			}

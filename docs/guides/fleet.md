@@ -703,16 +703,19 @@ crewlet fleet drain node-b
 draining, drained or stopping, whoever sent it away, while one is starting, after a
 crash say, and while one [can't run its engine](#a-node-whose-engine-cant-run). A node
 that crashed and is started again at once takes work again after up to a minute, since
-the others count its last process until that one's lease has lapsed.
+the others count its last process until that one's lease has lapsed. Two nodes that were
+both drained, the second one with `-force`, don't hold each other's restart.
 
 **A node the broker needs doesn't go down.** On an embedded broker of several
 members a restart is refused:
 
 - **while the metadata group, or a stream the node holds a copy of, would be left
   without a majority** of its copies, since another member is down, is still
-  catching up or is being given its copy. What is kept in one copy or two stops
-  without any one of them whenever it goes, so a fleet of one or two members is
-  never refused for that;
+  catching up, is being given its copy, or
+  [no longer writes it](deployment.md#a-stream-that-is-no-longer-written) and has
+  to be restarted first. What is kept in one copy or two stops without any one of
+  them whenever it goes, so a fleet of one or two members is never refused for
+  that;
 - **while another member's copy of a stream lacks messages** that the node's own
   copy holds, since [a restart now could lose them](deployment.md#a-member-whose-copy-is-short).
   The member with that copy fills it by itself, and its `stream_copy_short` alarm
@@ -722,8 +725,30 @@ members a restart is refused:
   members ask each other last of all, so of two nodes told at the same moment only as
   many go as the others can spare. A node that waits says for whom.
 
-A copy that the node's broker [no longer writes](deployment.md#a-stream-that-is-no-longer-written)
-counts for neither, since only a restart mends that.
+A copy that the node's own broker [no longer
+writes](deployment.md#a-stream-that-is-no-longer-written) never holds its restart up, since
+only that mends it. Nor does such a node wait for
+another one's, or for another node that was told to restart and only waits: two of
+them would wait for each other. A node that somebody drained doesn't hold it either,
+since that one stays up until it is restarted itself. And one that no longer writes the broker's list of
+streams waits only for what can finish without its restart. No node gets up before
+that, so it goes past one that is down or isn't up yet. A node that went to be
+started again holds it until that node's broker answers again, ten minutes at most,
+so that the two are never down at once. It also waits for a node whose broker [stepped
+aside](deployment.md#when-it-is-the-list-of-streams), which so long goes by the same
+rule.
+
+The broker's list of streams counts as a stream does, with a copy on every member.
+With three members the others wait for one that
+[no longer writes it](deployment.md#a-stream-that-is-no-longer-written), and with
+five they needn't. Until that one restarts no short copy is refilled, except by its
+own node's start. So a node whose copy lacks messages waits for no node that holds
+them: those wait for just its start. Nor does it wait for another node's engine to be up,
+which can't be before that, but only for that node's broker, whose copies count from then on.
+
+A node of either kind, with a copy that only its own restart has written or filled again,
+doesn't wait either for one whose copy lacks what a third member holds whole: that one may
+be waiting for it. And last of all it asks the others only whether another one goes too.
 
 **A node that wouldn't start again doesn't go down either.** The program installed on
 its machine by now, a new release's where you have just put one there, first [checks
@@ -732,15 +757,25 @@ finds wrong: a line of the file half edited, a key that is gone from Vault, a se
 the new release refuses.
 
 A drain can take as long as a turn, so the node asks all of it again once it has
-drained, and waits, still serving, until it may go.
+drained, and waits, still serving, until it may go. Two that wait don't wait for each
+other: whichever finds nothing else in its way goes first. So a node you told to
+[stop](#stopping-a-node-and-starting-it-again) may go before one that waits to restart. That
+one then waits until somebody starts the stopped node, and in a fleet of three it takes no
+work until then. One pair does wait for each other: two nodes that no longer write the
+broker's list of streams, and whose brokers don't hear each other. Mend the network between
+them, or tell one of them again with `-now`.
 
-`-force` goes all the same. A stop by the machine itself (`SIGTERM`) is never held
+`-force` has the node you name go all the same. A refusal says what to do first, and
+offers forcing except where another member's copy lacks messages that this node's holds:
+no other node may have them. Where not every copy could be compared, it says that forcing
+may lose messages that only this node's copies hold. A stop by the machine itself (`SIGTERM`) is never held
 up ([ADR-3395](https://github.com/crewlet/crewlet/blob/main/adr/3395-a-node-restarts-when-the-fleet-can-spare-it.md)).
 
 **A drain waits for the turns it runs**, however long they take. `-now` ends them
 where they are, and whichever node takes each seat runs its turn again, so what a
 turn had done outside Crewlet may be done twice. Asked again with `-now`, a node that
-waits for anything stops waiting.
+waits for anything stops waiting, for another member's copy that lacks messages too:
+messages that only this node's copies hold may be lost then.
 
 **A node never hangs halfway down.** Once nothing is left to wait for, one that isn't
 down within [150 s](../concepts/agent-runtime.md#graceful-shutdown) ends itself.
@@ -763,19 +798,24 @@ crewlet fleet start node-b -wait
 ```
 
 It drains and goes down when the fleet can spare it, as for a
-[restart](#restarting-or-draining-a-node). Since it isn't back in seconds, it leaves
-nothing that only it can do:
+[restart](#restarting-or-draining-a-node), and goes past nobody for a copy that some
+broker no longer writes, since only a restart mends that. Since it isn't back in seconds,
+it leaves nothing that only it can do or mend:
 
 - **Another node has to have its roles.** A stop is refused while the company needs a role
   of its that no other node at work has.
 - **The broker has to have a majority without it.** A stop is refused where the broker has
   one or two members, or the node holds one of a stream's only one or two copies: what a
   restart holds up for seconds would stand still until somebody starts the node.
+- **Its broker has to write its [list of
+  streams](deployment.md#when-it-is-the-list-of-streams)**, or to have stepped aside.
+  Otherwise restart the node first, then stop it: until its next start that broker refuses
+  the whole fleet nearly every request, those that a stop is judged by among them.
 - **What its agents run in boxes there finishes first**, and its result is kept for their
   turns to go on with elsewhere. `-now` ends it, and it is carried on elsewhere from what it
   had pushed.
 
-`-force` gets past the first two, which is how a company's only node is stopped: the company
+`-force` gets past the first three, which is how a company's only node is stopped: the company
 stands still until it is started.
 
 **While it is stopped** the node is listed with who stopped it and when. It raises no alarm

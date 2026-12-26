@@ -63,13 +63,29 @@ const (
 	copyUnseen  fullness = ""
 	copyWhole   fullness = "whole"
 	copyLacking fullness = "lacking"
+	// copyStopped is one that its server no longer writes: it lacks what came since, and may hold
+	// what the others have lost.
+	copyStopped fullness = "stopped"
 )
 
-// fullnessOf reads the verdict on a copy held against the fullest one, was being what the last
-// one said. A mailbox's loss may be an acknowledgement on its way.
+// fullness is how full c is, held against the fullest copy there is, was being what the last
+// look said.
+func (c streamCopy) fullness(against streamCopy, was fullness) fullness {
+	if c.writes == writingStopped {
+		return copyStopped
+	}
+	return fullnessOf(judge(c, against), was)
+}
+
+// fullnessOf reads the verdict on a copy that is written, held against the fullest one, was being
+// what the last one said. A mailbox's loss may be an acknowledgement on its way. WHERE IT CAN'T BE
+// TOLD WHETHER BOTH ARE WRITTEN, NEITHER IS SHOWN TO BE WHOLE.
 func fullnessOf(v verdict, was fullness) fullness {
 	switch {
-	case !v.compared || v.open:
+	case !v.compared || v.open || v.unsure && v.missing == 0:
+		if was == copyStopped {
+			return copyUnseen // Its server started again since.
+		}
 		return was
 	case v.missing == 0:
 		return copyWhole
@@ -82,12 +98,14 @@ func fullnessOf(v verdict, was fullness) fullness {
 // copyFirst is whether member's store is to be copied before it starts again: IT MAY BE THE
 // ONLY ONE THAT HOLDS THE STREAM WHOLE, and can come back as short as the others. Two things
 // rule that out: its copy was seen to lack messages, or another whole one covers it, holding
-// all that it does.
+// all that it does. One that stopped being written may be the only one that holds what came
+// before that.
 func copyFirst(member peerID, copies map[peerID]fullness, covers func(other peerID) bool) bool {
 	switch copies[member] {
 	case copyLacking:
 		return false
-	case copyWhole:
+	case copyUnseen:
+	case copyWhole, copyStopped:
 		for other, c := range copies {
 			if other != member && c == copyWhole && covers(other) {
 				return false

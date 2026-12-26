@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nats-io/nats-server/v2/server"
+	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/jsprovision"
@@ -70,6 +71,10 @@ type Message struct {
 	Data   []byte
 	Time   time.Time
 }
+
+// ErrRefused is a read that a member refused because it knows no leader, for a
+// reader that heeds it ([Leader.Heeding]).
+var ErrRefused = errors.New("jsapi: a member knows no leader to read from")
 
 // Leader reads single messages of one stream from the stream's LEADER, the one
 // single-message read (`STREAM.MSG.GET`) no replica answers from its own copy.
@@ -186,6 +191,31 @@ func (l *Leader) Deciding(messageBytes int, pace time.Duration) *Leader {
 	c := *l
 	c.handling, c.crossing = 0, Crossing(messageBytes, pace)
 	return &c
+}
+
+// Heeding is l for a reader that has another way to ask: the first refusal for want of a
+// leader ends its read, as [ErrRefused], where l waits out what is mostly an election. A
+// member whose list of streams stopped refuses until it restarts, whoever asks and whoever
+// leads, and mostly answers before the leader does.
+func (l *Leader) Heeding() *Leader {
+	heeds := *l
+	heeds.conn = heeding{l.conn}
+	return &heeds
+}
+
+// heeding makes an answer of what [ask] would ask again for, so its error is none that
+// [jsprovision.Leaderless] knows.
+type heeding struct{ requester }
+
+func (h heeding) RequestWithContext(ctx context.Context, subject string, data []byte) (*nats.Msg, error) {
+	reply, err := h.requester.RequestWithContext(ctx, subject, data)
+	if err != nil {
+		return nil, err
+	}
+	if refusal := leaderless(reply); refusal != nil {
+		return nil, fmt.Errorf("%w: %s", ErrRefused, refusal.Error())
+	}
+	return reply, nil
 }
 
 // Arrival is how long the reply to a message read that carries a message of

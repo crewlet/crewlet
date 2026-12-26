@@ -71,13 +71,13 @@ func TestAStopSaysWhatItCouldNotList(t *testing.T) {
 		t.Errorf("listed %+v (%v), and said %v; want S listed, and BLOCKED said", list, readErr, err)
 	}
 	for name, ns := range map[string]ownServer{"no answer": brokenServer{errors.New("no answer")}, "its streams off": brokenServer{}} {
-		w := &Watch{ns: ns, storeDir: storeDir, record: recordOf("a")}
+		w := &Watch{ns: ns, stopped: writesAll, storeDir: storeDir, record: recordOf("a")}
 		if err := w.LeaveList()(); err == nil || !strings.Contains(err.Error(), "read this member's copies") {
 			t.Errorf("%s: the stop says %v", name, err)
 		}
 	}
 	mine := with(held("a", 197, 70, 266), func(c *streamCopy) { c.copies, c.leader = 3, idOf("b") })
-	w := &Watch{ns: ownCopy{&mine}, storeDir: storeDir, record: recordOf("a")}
+	w := &Watch{ns: ownCopy{&mine}, stopped: writesAll, storeDir: storeDir, record: recordOf("a")}
 	w.record.full["S"] = map[peerID]fullness{idOf("b"): copyWhole, idOf("c"): copyLacking}
 	if err := w.LeaveList()(); err != nil {
 		t.Fatal(err)
@@ -93,7 +93,8 @@ func TestAStopSaysWhatItCouldNotList(t *testing.T) {
 // stream is believed of none.
 //
 // Mutations: name a stream nobody was compared on; name one that another member holds
-// whole; name one this member lacks messages of; remove the list, which the next start reads.
+// whole; name one this member lacks messages of; take a copy that is no longer written for a whole one,
+// or this member's for one that lacks messages; remove the list, which the next start reads.
 func TestAStreamHeldAloneIsOneTheOthersLack(t *testing.T) {
 	t.Parallel()
 	storeDir := t.TempDir()
@@ -104,12 +105,14 @@ func TestAStreamHeldAloneIsOneTheOthersLack(t *testing.T) {
 		"SHARED":  of(map[string]fullness{"b": copyWhole, "c": copyLacking}),
 		"UNSEEN":  of(map[string]fullness{"b": copyUnseen, "c": copyUnseen}),
 		"LACKING": of(map[string]fullness{"a": copyLacking, "b": copyLacking, "c": copyUnseen}),
+		"STILL":   of(map[string]fullness{"a": copyStopped, "b": copyLacking, "c": copyLacking}),
+		"UNSURE":  of(map[string]fullness{"a": copyWhole, "b": copyLacking, "c": copyStopped}),
 	}); err != nil {
 		t.Fatal(err)
 	}
 	for range 2 {
-		if got, err := HeldAlone(storeDir, "a"); err != nil || !slices.Equal(got, []string{"ONE", "TWO"}) {
-			t.Errorf("held alone: %v (%v), want ONE and TWO", got, err)
+		if got, err := HeldAlone(storeDir, "a"); err != nil || !slices.Equal(got, []string{"ONE", "STILL", "TWO", "UNSURE"}) {
+			t.Errorf("held alone: %v (%v), want ONE, STILL, TWO and UNSURE", got, err)
 		}
 	}
 	if got, err := HeldAlone(t.TempDir(), "a"); err != nil || len(got) != 0 {
@@ -121,7 +124,8 @@ func TestAStreamHeldAloneIsOneTheOthersLack(t *testing.T) {
 // off.
 type brokenServer struct{ err error }
 
-func (brokenServer) Name() string { return "a" }
+func (brokenServer) Name() string                                   { return "a" }
+func (brokenServer) Raftz(*server.RaftzOptions) *server.RaftzStatus { return nil }
 
 func (s brokenServer) Jsz(*server.JSzOptions) (*server.JSInfo, error) {
 	return &server.JSInfo{Disabled: true}, s.err
@@ -291,7 +295,7 @@ func TestAMemberThatRefillsNothingForgetsWhatIsGone(t *testing.T) {
 		"let go":               {in(with(leader(held("b", 266, 1, 266)), func(c *streamCopy) { c.members = ids("b", "c", "d") })), nil, 0, 0},
 		"there":                {in(leader(held("b", 266, 1, 266))), nil, 0, 1},
 	} {
-		w := &Watch{ns: ownCopy{}, storeDir: t.TempDir(), record: recordOf("a"), streams: noStreams{err: c.err}}
+		w := &Watch{ns: ownCopy{}, stopped: writesAll, storeDir: t.TempDir(), record: recordOf("a"), streams: noStreams{err: c.err}}
 		w.record.known["S"] = known{Stream: "S", Group: "S-1", Since: noon}
 		w.remember()
 		w.record.said[idOf("b")] = report{at: noon.Add(-c.at), copies: c.theirs}

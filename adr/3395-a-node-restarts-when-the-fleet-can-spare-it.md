@@ -11,6 +11,15 @@
   - `internal/engine.TestAnOrderReplayedAfterTheNodeRestartedDoesNothing`
   - `internal/coord.TestOnlyANodeThatStandsAwayHoldsTheOthers`
   - `internal/engine.TestANodeStaysWhileAnothersCopyLacksMessages`
+  - `internal/engine.TestANodeWhoseCopyStoppedGoesPastOneThatWaitsForIt`
+  - `internal/engine.TestNoTwoNodesWaitForEachOtherForGood`
+  - `internal/engine.TestNoWalkTakesTheLastOfAnything`
+  - `internal/engine.TestTwoThatWaitedForWhatIsOverGoOneAfterTheOther`
+  - `internal/engine.TestOfTwoThatWaitOneClaimsItsTurn`
+  - `internal/engine.TestAStopGoesBeforeARestartThatWaits`
+  - `internal/shortcopy.TestAMemberStaysWhileACopyCantBeCompared`
+  - `internal/engine.TestANodeAsksByWhatItGoesFor`
+  - `internal/engine.TestANodeIsRestartedBeforeItIsStoppedWhereItsListStopped`
   - `internal/shortcopy.TestWhatTheOthersLackIsFoundAtOnce`
   - `internal/engineparent.TestAProgramSaysWhetherItWouldStart`
   - `cmd/crewlet.TestACheckRefusesWhatTheStartWould`
@@ -64,6 +73,62 @@ or two stops without any one of them, whenever it goes. A node that is to stay d
 doesn't go then ([ADR-3625](3625-a-stopped-node-stays-down-until-somebody-starts-it.md)).
 And a copy that the node's own broker no longer writes counts for neither rule, since
 only its next start mends that.
+
+A copy that another node's broker no longer writes is none of the majority, though
+the stream's leader calls it level: that node goes first. A node that has such a
+copy itself doesn't wait for another's, nor for a node that was told to restart and
+only waits, or the two would wait for each other. The one that waits still runs, so
+one goes at a time all the same. So does one that somebody drained, whose own restart
+may be waiting for this one's.
+
+Of two that have drained and only wait, neither holds the other, to restart or to stay
+down. What each waited for may be over by then, and they would wait for each other alone.
+Each claims its turn in the one write that finds nobody else going. A stop may go before
+a restart that way, which then waits for the stopped node's start. One pair still holds
+each other: two that no longer write the list and don't hear each other's broker, since
+neither can tell whether the other runs on. A person ends it.
+
+The cluster's list of streams counts as a stream does. A node whose broker no longer
+writes it still writes its streams' copies, and may hold the only whole one of some.
+So it is judged like any other. But no copy can be refilled meanwhile, except by its
+own node's start. So a node whose copy lacks messages waits for none that holds them,
+whatever that one no longer writes, since that one waits for it. Nor does it wait for a
+node that starts, or whose engine failed, once that node's broker is up: that engine can't
+run before the list is written again, which waits for just this node. The broker is
+counted for its copies instead, so the majority stays the bound.
+
+A copy that lacks what a third member still writes and holds whole keeps neither of the
+two: a node with a copy that is no longer written, or one that only its own start fills.
+Two that are short crosswise, or three in a ring, would wait for each other. It keeps
+every other node.
+
+Until that broker restarts, no node that starts gets up, since it is refused what a
+start asks for. So the node with the stopped list waits only for what can finish
+without its restart: not for one that is down or isn't up yet, nor for a copy that only
+a leader whose own list stopped can take in, but for a copy that catches up. Of a node
+that went to be started again it waits for the broker, ten minutes at most, or both
+would be down at once. One that was told to stop owes no return, so it waits until that
+one is down and no longer. The node with the stopped list waits for one whose broker has
+switched its streams off, and so that one goes by the same rule for as long as another's
+list is stopped.
+
+A node that goes past others for any of this asks the broker's other members last of
+all only whether another one goes too (`internal/brokerleave`): a majority of them may be
+waiting for just its start.
+
+All of this is for a restart, which mends what stopped. A stop mends nothing until
+somebody starts the node, so it goes past nobody but one that only waits, once it has
+waited itself. And a node whose own broker no longer writes the list isn't stopped at all
+until it was restarted: that broker refuses what a stop is judged by, for as long as it
+runs.
+
+Nor do the leases say who runs meanwhile. A claim can't be read back, so nodes that run
+lose their presence. Each member's own broker then says which process runs it, for the
+majority and for whoever passes an order on.
+
+How the copies stand is read from the brokers' own counts, asked of each member. The
+listing comes from the one that leads the list: there may be none, and a member that
+no longer writes the list refuses it before the leader answers, whoever asks.
 
 ## Why the obvious alternatives are wrong
 

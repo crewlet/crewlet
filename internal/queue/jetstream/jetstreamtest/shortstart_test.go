@@ -104,11 +104,11 @@ func TestOneRestartHealsTwoShortCopies(t *testing.T) {
 	}
 	othersLack := func(when string, member int, want map[string][]string) {
 		t.Helper()
-		others, err := queues[member].OthersLack(t.Context())
-		lacking, heard := others.Lacking, others.Heard
-		if err != nil || !maps.Equal(heard, c.runsOthers(member)) || !maps.EqualFunc(lacking, want, slices.Equal) {
-			t.Errorf("%s, member %d finds that the others lack %v (%v), having heard %v; want %v from %v",
-				when, member, lacking, err, heard, want, c.runsOthers(member))
+		got, err := queues[member].OthersLack(t.Context())
+		if err != nil || len(got.Untold)+len(got.Stopped) > 0 || !maps.Equal(got.Heard, c.runsOthers(member)) ||
+			!maps.EqualFunc(got.Lacking, want, slices.Equal) {
+			t.Errorf("%s, member %d finds of the others %+v (%v); want them to lack %v, and an answer from %v",
+				when, member, got, err, want, c.runsOthers(member))
 		}
 	}
 	othersLack("before one stops", poorer, nil)
@@ -297,6 +297,8 @@ func TestAMemberThatNobodyCanNameIsFilledAtItsStart(t *testing.T) {
 		groups[stream] = s.CachedInfo().Cluster.RaftGroup
 	}
 	settle(t, c, api, away, streams...)
+	lowered := streamConfig(t, api, letGo)
+	lowered.Replicas = 2
 	c.StopMember(away)
 	begunIn := map[string]string{}
 	for _, stream := range streams {
@@ -305,11 +307,15 @@ func TestAMemberThatNobodyCanNameIsFilledAtItsStart(t *testing.T) {
 		}
 		brokertest.LoseBlock(t, c.Configs[away].StoreDir, stream, 1)
 	}
-	lowered := streamConfig(t, api, letGo)
-	lowered.Replicas = 2
-	if _, err := api.UpdateStream(t.Context(), lowered); err != nil {
-		t.Fatalf("lower %s: %v", letGo, err)
-	}
+	// ASKED UNTIL IT IS ANSWERED: the member that stopped may have led the list of streams, and nobody
+	// answers before another one does.
+	eventually(t, time.Minute, letGo+" lowered to two copies", func() bool {
+		_, err := api.UpdateStream(t.Context(), lowered)
+		if err != nil {
+			t.Logf("lower %s: %v", letGo, err)
+		}
+		return err == nil
+	})
 	// listed is whether the leader of stream lists n others, and none by the name of the one away.
 	listed := func(stream string, n int) func() bool {
 		return func() bool {

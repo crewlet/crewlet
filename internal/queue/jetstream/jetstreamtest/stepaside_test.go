@@ -116,9 +116,20 @@ func (f *steppingFleet) serves() {
 	}
 }
 
-func notSpared(t *testing.T, q *js.Queue) *brokerleave.NotSpared {
+// goesAlone has member i leave for its own start, once no other one asks or goes.
+func (f *steppingFleet) goesAlone(i int) (back func()) {
+	f.t.Helper()
+	eventually(f.t, stepping, f.name(i)+" let go for its own start", func() (goes bool) {
+		var err error
+		back, err = f.clients[i].LeaveCluster(f.t.Context(), brokerleave.Alone)
+		return err == nil
+	})
+	return back
+}
+
+func notSpared(t *testing.T, q *js.Queue, terms brokerleave.Terms) *brokerleave.NotSpared {
 	t.Helper()
-	back, err := q.LeaveCluster(t.Context(), false)
+	back, err := q.LeaveCluster(t.Context(), terms)
 	no, ok := errors.AsType[*brokerleave.NotSpared](err)
 	if !ok {
 		if err == nil {
@@ -149,8 +160,13 @@ func TestAMemberWhoseListStoppedStepsAside(t *testing.T) {
 	})
 	f.serves()
 
-	if no := notSpared(t, f.clients[well]); !slices.Equal(no.Leaving, []string{f.name(still)}) {
-		t.Errorf("another member is kept by %+v, want %s gone", no, f.name(still))
+	if no := notSpared(t, f.clients[well], brokerleave.Spared); !slices.Equal(no.Off, []string{f.name(still)}) || len(no.Leaving) > 0 {
+		t.Errorf("another member is kept by %+v, want %s, whose streams are off", no, f.name(still))
+	}
+
+	// It goes on hearing the others, by which its node's own restart is judged.
+	if others, err := f.clients[still].OthersLack(t.Context()); err != nil || len(others.Heard) != 2 {
+		t.Errorf("the member that is aside hears %+v (%v), want both others", others, err)
 	}
 
 	// A restart in spite of that, as with force: the fleet stands still for as long as it takes.
@@ -186,10 +202,10 @@ func TestAMemberWhoseListStoppedStepsAside(t *testing.T) {
 		at, err := f.Servers[still].StoredThrough(keptStream)
 		return err == nil && at >= want && f.clients[still].SteppedAside() == js.StepAside{} && len(f.clients[still].StoppedWrites()) == 0
 	})
-	back, err := f.clients[well].LeaveCluster(t.Context(), false)
+	back, err := f.clients[well].LeaveCluster(t.Context(), brokerleave.Spared)
 	for deadline := time.Now().Add(stepping); err != nil && time.Now().Before(deadline); { //fixedwait:measure a poll's own deadline
 		time.Sleep(200 * time.Millisecond) //fixedwait:liveness
-		back, err = f.clients[well].LeaveCluster(t.Context(), false)
+		back, err = f.clients[well].LeaveCluster(t.Context(), brokerleave.Spared)
 	}
 	if err != nil {
 		t.Fatalf("with everybody back a member is still kept: %v", err)
@@ -198,9 +214,11 @@ func TestAMemberWhoseListStoppedStepsAside(t *testing.T) {
 }
 
 // TWO WHOSE LISTS STOPPED AT ONCE: of three neither goes, and each is told by the other's name; of
-// five both do, since the other three go on.
+// five both do, since the other three go on. Of the three one is let go for its own start all the same, and
+// the other one only once the first is back; of the five a third one is, past the two that are aside.
 //
-// Mutation: whoever answers counted as staying.
+// Mutations: whoever answers counted as staying; a majority asked for by one that goes for its own start, or
+// nothing at all; one that is aside taken for one that is about to go.
 func TestTwoWhoseListsStoppedAtOnce(t *testing.T) {
 	t.Run("of three", func(t *testing.T) {
 		f := newSteppingFleet(t, 3)
@@ -219,6 +237,12 @@ func TestTwoWhoseListsStoppedAtOnce(t *testing.T) {
 				t.Errorf("%s stays because %s, want only %s named so", f.name(i), is.Kept, f.name(by))
 			}
 		}
+		back := f.goesAlone(one)
+		if no := notSpared(t, f.clients[other], brokerleave.Alone); !slices.Equal(no.Leaving, []string{f.name(one)}) || len(no.Stopped) > 0 {
+			t.Errorf("the other goes for its own start as well, and is kept by %+v, want %s alone", no, f.name(one))
+		}
+		back()
+		f.goesAlone(other)()
 	})
 	t.Run("of five", func(t *testing.T) {
 		f := newSteppingFleet(t, 5)
@@ -229,9 +253,10 @@ func TestTwoWhoseListsStoppedAtOnce(t *testing.T) {
 			return slices.ContainsFunc(f.Servers, func(s *js.Server) bool { return s.LeadsStream(keptStream) })
 		})
 		f.serves()
-		if no := notSpared(t, f.clients[f.order[3]]); len(no.Leaving) != 2 {
+		if no := notSpared(t, f.clients[f.order[3]], brokerleave.Spared); len(no.Off) != 2 || len(no.Leaving) > 0 {
 			t.Errorf("a third of five is kept by %+v, want the two that are aside", no)
 		}
+		f.goesAlone(f.order[3])() // They have nothing left to take away.
 	})
 }
 
@@ -242,7 +267,7 @@ func TestTwoWhoseListsStoppedAtOnce(t *testing.T) {
 func TestAMemberStaysWhileAnotherNodeGoes(t *testing.T) {
 	f := newSteppingFleet(t, 3)
 	still, goes := f.order[1], f.order[2]
-	back, err := f.clients[goes].LeaveCluster(t.Context(), false)
+	back, err := f.clients[goes].LeaveCluster(t.Context(), brokerleave.Spared)
 	if err != nil {
 		t.Fatalf("a member of a fleet that is well is kept: %v", err)
 	}
@@ -280,18 +305,18 @@ func TestAMemberTurnedOffByItsServerGoesWithItsNode(t *testing.T) {
 		}
 		return slices.ContainsFunc(f.clients[off].StoppedWrites(), func(s stoppedwrites.Stop) bool { return s.Scope == stoppedwrites.Broker })
 	})
-	if no := notSpared(t, f.clients[well]); !slices.Equal(no.Off, []string{f.name(off)}) {
+	if no := notSpared(t, f.clients[well], brokerleave.Spared); !slices.Equal(no.Off, []string{f.name(off)}) {
 		t.Errorf("another member is kept by %+v, want %s, whose streams are off", no, f.name(off))
 	}
 
-	if _, err := f.clients[off].LeaveCluster(t.Context(), false); err != nil {
+	if _, err := f.clients[off].LeaveCluster(t.Context(), brokerleave.Spared); err != nil {
 		t.Fatalf("a member with its streams off is kept from its restart: %v", err)
 	}
 	if is := f.clients[off].SteppedAside(); is != (js.StepAside{}) {
 		t.Errorf("it says %+v of itself, though it never stepped aside", is)
 	}
-	if no := notSpared(t, f.clients[well]); !slices.Equal(no.Leaving, []string{f.name(off)}) {
-		t.Errorf("another member is kept by %+v, want %s gone", no, f.name(off))
+	if no := notSpared(t, f.clients[well], brokerleave.Spared); !slices.Equal(no.Off, []string{f.name(off)}) || len(no.Leaving) > 0 {
+		t.Errorf("another member is kept by %+v, want %s still, as its node goes", no, f.name(off))
 	}
 
 	f.StopMember(off)
@@ -366,7 +391,7 @@ func TestAConsumerMadeInSpiteOfARefusalIsGivenUp(t *testing.T) {
 	f := newSteppingFleet(t, 3)
 	still, well := f.order[1], f.order[2]
 	// ANOTHER ONE IS ABOUT TO GO, so the member stays, and goes on refusing.
-	back, err := f.clients[well].LeaveCluster(t.Context(), false)
+	back, err := f.clients[well].LeaveCluster(t.Context(), brokerleave.Spared)
 	if err != nil {
 		t.Fatalf("another member leaves: %v", err)
 	}

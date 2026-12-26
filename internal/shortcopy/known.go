@@ -147,8 +147,9 @@ func readList(storeDir string) (map[string]stoppedCopy, error) {
 }
 
 // HeldAlone is the streams, by name, that no member but self was known to hold whole when
-// self last stopped cleanly, while another one's copy lacked messages. After a crash there is
-// no list, and none is named.
+// self last stopped cleanly, while another one's copy lacked messages. A copy that its member no
+// longer wrote is none known to be whole, and may be the only one that is, self's too. After a crash
+// there is no list, and none is named.
 func HeldAlone(storeDir, self string) ([]string, error) {
 	var list map[string]stoppedCopy
 	if err := readState(storeDir, listFile, &list); err != nil {

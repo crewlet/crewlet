@@ -42,21 +42,21 @@ func TestTheNextStartIsCheckedWhileTheFleetIsAsked(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		e := newToldFleet().started(t, "node-a", &fakeMember{group: groupOf("node-a", "node-b", "node-c")})
-		listed, checked := make(chan struct{}), make(chan struct{})
-		list := sync.OnceFunc(func() { close(listed) })
-		e.backends.streams = unlistedFor{e.backends.streams, func() bool {
-			list()
+		asked, checked := make(chan struct{}), make(chan struct{})
+		ask := sync.OnceFunc(func() { close(asked) })
+		unreadWhile(e, func() bool {
+			ask()
 			select {
 			case <-checked:
 			case <-time.After(nodeJudgeWait):
 				t.Error("the next start waits for what the fleet answers")
 			}
 			return false
-		}}
+		})
 		e.checkStart = func(ctx context.Context) error {
 			close(checked)
 			select {
-			case <-listed:
+			case <-asked:
 			case <-ctx.Done():
 				t.Error("the fleet is asked only once the next start was checked")
 			}

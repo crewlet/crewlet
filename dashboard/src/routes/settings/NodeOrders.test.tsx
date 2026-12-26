@@ -219,7 +219,7 @@ describe("an order to a node", () => {
     const elsewhere = {
       error: "nodes_away",
       detail: "core-2 is restarting",
-      hint: "wait for it, or force the order to go all the same",
+      hint: "wait for it, or force core-1 to go all the same",
       actions: ["wait", "force"],
     };
     const sent = engine([409, elsewhere], [409, elsewhere], [409, elsewhere], [202, away()]);
@@ -258,7 +258,7 @@ describe("an order to a node", () => {
       {
         error: "node_would_not_start",
         detail: "core-1 wouldn't start again: api.port: 70000 is no port",
-        hint: "put that right and ask again, or force the order to go all the same",
+        hint: "put that right and ask again, or force core-1 to go all the same",
         actions: ["wait", "force"],
       },
     ]);
@@ -371,7 +371,7 @@ describe("an order to a node", () => {
       {
         error: "node_needed",
         detail: "no other node takes work",
-        hint: "have another node do that first, or force the order",
+        hint: "have another node do that first, or force core-1 to go, and do without it until it is started",
         actions: ["wait", "force"],
       },
     ]);

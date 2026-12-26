@@ -907,7 +907,7 @@ func TestAStoppedNodeSaysSoForAsLongAsSomethingAnswersForIt(t *testing.T) {
 				entry.Failed != nil || *whoStopped(entry) != want {
 				t.Fatalf("the record says %+v (standing: %v), want a node that %+v had stopped", entry, stands, want)
 			}
-			if others, err := b.away.others(t.Context()); err != nil || len(others) > 0 {
+			if others, err := b.away.others(t.Context(), standsAway); err != nil || len(others) > 0 {
 				t.Fatalf("it holds another node up: %+v (%v)", others, err)
 			}
 		}

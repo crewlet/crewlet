@@ -121,11 +121,6 @@ type Backends struct {
 	// on an external stream, and on backends a caller lent without one.
 	broker brokerMembership
 
-	// streams lists the streams this node's broker keeps and how their copies
-	// stand, which a restart is judged by (majority.go). Nil on backends a caller
-	// lent without one.
-	streams streamLister
-
 	// death is that same embedded broker declaring it cannot go on — see
 	// [Engine.watchBroker]. Nil on an external stream, whose broker is its
 	// own operator's to keep alive and whose loss the client reconnects
@@ -263,7 +258,7 @@ func (b *Backends) Close(ctx context.Context) {
 // connection reads as closed, its owner's close included, with no handler
 // coming ([jetstream.Queue.LostDuring]).
 func (b *Backends) abandon(ctx context.Context, err error) error {
-	err = lostDuring(b.Queue, err)
+	err = refusedDuring(ctx, b.Queue, lostDuring(b.Queue, err))
 	b.Close(ctx)
 	return err
 }
@@ -444,9 +439,6 @@ func openNATS(ctx context.Context, b *config.Bootstrap, rec *metrics.Recorder, o
 	js, err := out.api.Client(conn)
 	if err != nil {
 		return nil, out.abandon(ctx, fmt.Errorf("engine: coordination: %w", err))
-	}
-	if out.streams, err = jsapi.NewMeta(js); err != nil {
-		return nil, out.abandon(ctx, fmt.Errorf("engine: the streams' listing: %w", err))
 	}
 	leases, err := out.api.Client(out.leases)
 	if err != nil {

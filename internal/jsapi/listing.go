@@ -57,10 +57,9 @@ func LeaderlessInfo() error {
 // listed and having its consumers listed holds none.
 var ErrNoStream = errors.New("jsapi: no such stream")
 
-// leadersWait is how long the metadata leader waits for the streams' or the
-// consumers' own leaders to answer a STREAM.LIST or CONSUMER.LIST page before it
-// answers with what it has and names the rest missing: the vendored server's
-// jsClusteredStreamListRequest and jsClusteredConsumerListRequest, each a
+// leadersWait is how long the metadata leader waits for the consumers' own leaders
+// to answer a CONSUMER.LIST page before it answers with what it has and names the
+// rest missing: the vendored server's jsClusteredConsumerListRequest, a
 // `const timeout = 4 * time.Second`. A page is presumed lost only once that wait
 // and a read term have passed, since the leader is still gathering it until then.
 // That is five seconds, the client's whole bound, so a page whose caller set no
@@ -606,99 +605,6 @@ func named(fetch func(offset int) (names []string, total int, err error), visit 
 		}
 		return nil
 	})
-}
-
-// Stream is one stream a listing named, and how its copies stand as its own leader
-// states them.
-type Stream struct {
-	Name string
-	// Unanswered is a stream whose leader did not answer the metadata leader within
-	// its wait ([leadersWait]), or that the broker holds and cannot run: nothing
-	// below is known of it.
-	Unanswered bool
-	// Replicas is how many copies it is to be kept in, and Moving whether one of them is
-	// on its way: one that was short is made anew, with one fewer meanwhile
-	// ([jsprovision.RefillCopies]), or the stream is to have more copies than it had, or
-	// fewer, or others are to hold them.
-	Replicas int
-	Moving   bool
-	// Leader is the member whose copy leads, empty while none does.
-	Leader string
-	// Peers are the copies beside the leader's.
-	Peers []StreamPeer
-}
-
-// StreamPeer is one copy of a stream beside its leader's.
-type StreamPeer struct {
-	// Node is the member that holds it, or nats-server's placeholder for one it has
-	// not heard from since it started. ID is its raft peer id, which tells the two
-	// apart: a member's is the hash of its name.
-	Node, ID string
-	// Current is a copy that holds everything the stream has committed, and Offline
-	// one whose member is not running.
-	Current, Offline bool
-}
-
-// Streams calls visit with every stream, in the leader's order, until visit
-// returns an error, which Streams then returns. One page holds 256, and every
-// stream that exists throughout the listing is visited once (see this file's head).
-//
-// A STREAM WHOSE LEADER DID NOT ANSWER IS VISITED, SAYING SO, where one such
-// consumer fails its listing ([UnreadError]): whoever reads the copies is asking
-// which streams are in trouble.
-func (m *Meta) Streams(ctx context.Context, visit func(Stream) error) error {
-	//metaterm:bound a listing's page, hedged at the read term (ReadBoundedWith; this file's head)
-	subject, err := m.api.Subject(server.JSApiStreamList)
-	if err != nil {
-		return err
-	}
-	return sorted(func(offset int) (map[string]Stream, int, error) {
-		var resp server.JSApiStreamListResponse
-		if err := page(ctx, m.conn, subject,
-			server.JSApiStreamListRequest{ApiPagedRequest: server.ApiPagedRequest{Offset: offset}},
-			jsprovision.ReadTerm+leadersWait, m.timeout, &resp); err != nil {
-			return nil, 0, fmt.Errorf("jsapi: list the streams' copies from the metadata leader: %w", err)
-		}
-		if resp.Error != nil {
-			return nil, 0, fmt.Errorf("jsapi: list the streams' copies from the metadata leader: %w", resp.Error)
-		}
-		// A stream every copy of which is offline is both named missing and listed,
-		// as the metadata leader's own record has it.
-		streams := make(map[string]Stream, len(resp.Streams)+len(resp.Missing))
-		for _, name := range resp.Missing {
-			streams[name] = Stream{Name: name, Unanswered: true}
-		}
-		for _, info := range resp.Streams {
-			if info != nil {
-				streams[info.Config.Name] = streamOf(info)
-			}
-		}
-		return streams, resp.Total, nil
-	}, func(fresh map[string]Stream) error {
-		for _, name := range slices.Sorted(maps.Keys(fresh)) {
-			if err := visit(fresh[name]); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-}
-
-// streamOf is a stream's info as a listing gives it out. One kept outside a
-// cluster names no leader and no peers.
-func streamOf(info *server.StreamInfo) Stream {
-	s := Stream{Name: info.Config.Name, Replicas: jsprovision.Copies(info.Config.Replicas, info.Config.Metadata)}
-	s.Moving = s.Replicas > info.Config.Replicas
-	if info.Cluster == nil {
-		return s
-	}
-	s.Leader, s.Moving = info.Cluster.Leader, s.Moving || info.Cluster.Desired != nil
-	for _, p := range info.Cluster.Replicas {
-		if p != nil {
-			s.Peers = append(s.Peers, StreamPeer{Node: p.Name, ID: p.Peer, Current: p.Current, Offline: p.Offline})
-		}
-	}
-	return s
 }
 
 // Consumer is one consumer a stream's listing named: its info, or — for one

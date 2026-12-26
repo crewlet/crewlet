@@ -243,11 +243,13 @@ func stopEmptied(t *testing.T, c *Cluster, api jetstream.JetStream, member int, 
 	t.Helper()
 	groups := make([]string, len(streams))
 	for i, stream := range streams {
-		s, err := api.Stream(t.Context(), stream)
-		if err != nil {
-			t.Fatalf("look up %s: %v", stream, err)
-		}
-		groups[i] = s.CachedInfo().Cluster.RaftGroup
+		eventually(t, time.Minute, stream+" looked up", func() bool { // One whose list of streams stopped refuses it at times.
+			s, err := api.Stream(t.Context(), stream)
+			if err == nil {
+				groups[i] = s.CachedInfo().Cluster.RaftGroup
+			}
+			return err == nil
+		})
 	}
 	holdsEntries := func(group string) bool {
 		return !brokertest.LogEmptied(t, c.Configs[member].StoreDir, group)

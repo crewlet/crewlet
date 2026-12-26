@@ -14,6 +14,8 @@ import (
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/raftpeer"
+	"github.com/crewlet/crewlet/internal/stoppedwrites"
 )
 
 const awayTTL = 45 * time.Second
@@ -186,7 +188,7 @@ func TestWhatIsLeftOfANodeThatSomebodyStopped(t *testing.T) {
 				if !reflect.DeepEqual(entry, want) || stands != tc.answered {
 					t.Errorf("the record says %+v (standing: %v), want %+v (%v)", entry, stands, want, tc.answered)
 				}
-				if others, err := awayOn(t, fleet, "node-b", "1").others(t.Context()); err != nil || len(others) > 0 {
+				if others, err := awayOn(t, fleet, "node-b", "1").others(t.Context(), standsAway); err != nil || len(others) > 0 {
 					t.Errorf("a node that was stopped holds another up: %+v (%v)", others, err)
 				}
 				time.Sleep(awayTTL + time.Second)
@@ -211,13 +213,13 @@ func TestANodeIsNotStoppedWithoutRoomToSaySo(t *testing.T) {
 		}
 		writesAway(t.Context(), t, fleet, stopped...)
 		a := awayOn(t, fleet, "node-a", "1")
-		if err := a.claim(t.Context(), ordered("node-a", "1", coord.AwayStop)); !errors.Is(err, coord.ErrNodesAwayFull) {
+		if err := a.claim(t.Context(), ordered("node-a", "1", coord.AwayStop), standsAway); !errors.Is(err, coord.ErrNodesAwayFull) {
 			t.Errorf("a stop with no room to say so is answered %v", err)
 		}
 		if entry, says := a.current(); says {
 			t.Errorf("the node says %+v of itself after a stop that was refused", entry)
 		}
-		if err := a.claim(t.Context(), ordered("node-a", "1", coord.AwayRestart)); err != nil {
+		if err := a.claim(t.Context(), ordered("node-a", "1", coord.AwayRestart), standsAway); err != nil {
 			t.Errorf("a restart, which needs none of it, is refused: %v", err)
 		}
 	})
@@ -619,7 +621,7 @@ func TestOfNodesToldAtOnceOneGoes(t *testing.T) {
 		answers := make(chan error, len(nodes))
 		for _, node := range nodes {
 			a := awayOn(t, fleet, node, "1")
-			go func() { answers <- a.claim(t.Context(), ordered(node, "1", coord.AwayRestart)) }()
+			go func() { answers <- a.claim(t.Context(), ordered(node, "1", coord.AwayRestart), standsAway) }()
 		}
 		went := 0
 		for range nodes {
@@ -638,14 +640,183 @@ func TestOfNodesToldAtOnceOneGoes(t *testing.T) {
 	})
 }
 
+// readBefore is a record whose first reading is one from before the last write.
+type readBefore struct {
+	coord.NodesAwayRecords
+	old   coord.NodesAway
+	reads atomic.Int32
+}
+
+func (r *readBefore) NodesAway(ctx context.Context) (coord.NodesAway, error) {
+	if r.reads.Add(1) == 1 {
+		return r.old, nil
+	}
+	return r.NodesAwayRecords.NodesAway(ctx)
+}
+
+// AN OLD READING LETS NOBODY GO: a claim is taken only at the version it was judged by, so a node
+// that was shown nobody away, though one is, reads again and stays.
+//
+// Mutation: go once the others were judged, whatever became of the write.
+func TestAnOldReadingLetsNobodyGo(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		fleet := coordmem.NewFleet()
+		old, _, err := fleet.SetNodesAway(t.Context(), coord.NodesAway{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := awayOn(t, fleet, "node-a", "1").claim(t.Context(), ordered("node-a", "1", coord.AwayRestart), standsAway); err != nil {
+			t.Fatal(err)
+		}
+		late := &readBefore{NodesAwayRecords: fleet, old: old}
+		err = awayOn(t, late, "node-b", "1").claim(t.Context(), ordered("node-b", "1", coord.AwayRestart), standsAway)
+		if away, refused := errors.AsType[*OthersAway](err); !refused || len(away.Nodes) != 1 || away.Nodes[0].Node != "node-a" {
+			t.Errorf("a claim judged by an old reading = %v, want it refused for node-a", err)
+		}
+		if _, away := standsAs(t, fleet, "node-b"); away {
+			t.Error("node-b is on the record too")
+		}
+	})
+}
+
+// writeUnheard is a record that takes a write and loses its answer, for as many as lost says.
+type writeUnheard struct {
+	coord.NodesAwayRecords
+	lost atomic.Int32
+}
+
+func (r *writeUnheard) SetNodesAway(ctx context.Context, away coord.NodesAway) (coord.NodesAway, bool, error) {
+	set, landed, err := r.NodesAwayRecords.SetNodesAway(ctx, away)
+	if r.lost.Add(-1) >= 0 {
+		return coord.NodesAway{}, false, coord.ErrUnavailable
+	}
+	return set, landed, err
+}
+
+// A CLAIM WHOSE ANSWER IS LOST IS READ BACK, once: the node goes on it, and one whose second
+// answer is lost too doesn't, and takes what the store wrote all the same off the record: it goes on
+// working, and nobody is to wait for it.
+//
+// Mutation: give the claim up at the first lost answer, or never; or leave the entry to lapse.
+func TestAClaimWhoseAnswerIsLostIsReadBack(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		lost int32
+		goes bool
+	}{"one answer": {1, true}, "both answers": {2, false}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				fleet := &writeUnheard{NodesAwayRecords: coordmem.NewFleet()}
+				a := awayOn(t, fleet, "node-a", "1")
+				fleet.lost.Store(c.lost)
+				err := a.claim(t.Context(), ordered("node-a", "1", coord.AwayRestart), standsAway)
+				if (err == nil) != c.goes || err != nil && !errors.Is(err, coord.ErrUnavailable) {
+					t.Fatalf("the claim = %v, want it to stand: %t", err, c.goes)
+				}
+				if entry, away := standsAs(t, fleet, "node-a"); !away || entry.Boot != "node-a:1" {
+					t.Errorf("the record says %+v (standing: %t), want node-a on it", entry, away)
+				}
+				time.Sleep(awayTTL/3 + time.Second)
+				if entry, away := standsAs(t, fleet, "node-a"); away != c.goes {
+					t.Errorf("a beat later the record says %+v (standing: %t), want it on it: %t", entry, away, c.goes)
+				}
+			})
+		})
+	}
+}
+
+// ONE THAT WAITED CLAIMS ITS TURN AS ONE THAT GOES, in the one write: another may go past whom the record
+// calls waiting ([Engine.holdsGoing]), and both would be down.
+//
+// Mutation: claim the turn as one that waits, and say after it that the node goes.
+func TestAClaimedTurnIsNotOneThatWaits(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		fleet := coordmem.NewFleet()
+		e := &Engine{id: "node-a", orders: newNodeOrders(), away: awayOn(t, fleet, "node-a", "1"), backends: &Backends{}}
+		waits := ordered("node-a", "1", coord.AwayRestart)
+		waits.State, waits.Waits = coord.AwayWaiting, "node-b is restarting"
+		e.away.put(waits)
+		goes := &goesFor{reason: coord.AwayRestart, replaced: make(chan struct{})}
+		e.orders.goes.Store(goes)
+		if err := e.goesNow(t.Context(), goes, judgement{holds: standsAway}); err != nil {
+			t.Fatal(err)
+		}
+		if entry, on := standsAs(t, fleet, "node-a"); !on || entry.State != coord.AwayDrained || entry.Waits != "" {
+			t.Errorf("the record says %+v (standing: %t), want it drained and waiting for nothing", entry, on)
+		}
+	})
+}
+
+// OF TWO THAT WAIT AND CLAIM THEIR TURN AT ONCE, ONE GOES, whatever the other one waited for: neither holds the
+// other as it waits, so all that is left between them is the one write, and the second finds the first as
+// drained and going, though it was read as waiting before.
+//
+// Mutation: go once the others were judged, whatever became of the write; or claim the turn as one that waits.
+func TestOfTwoThatWaitOneClaimsItsTurn(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		reason coord.AwayReason
+		queue  *comparedQueue
+	}{
+		"to restart, and well":           {coord.AwayRestart, &comparedQueue{}},
+		"to stop, and well":              {coord.AwayStop, &comparedQueue{}},
+		"with a copy that stopped":       {coord.AwayRestart, &comparedQueue{stopped: []stoppedwrites.Stop{{Scope: stoppedwrites.Stream, Stream: "S"}}}},
+		"with a stopped list":            {coord.AwayRestart, &comparedQueue{stopped: []stoppedwrites.Stop{{Scope: stoppedwrites.Metadata}}}},
+		"with its streams off":           {coord.AwayRestart, &comparedQueue{stopped: []stoppedwrites.Stop{{Scope: stoppedwrites.Broker}}}},
+		"with a short copy to be filled": {coord.AwayRestart, &comparedQueue{unlisted: []string{"node-c"}, fuller: []string{"node-c"}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				fleet := coordmem.NewFleet()
+				waits := func(records coord.NodesAwayRecords, node string, reason coord.AwayReason) *Engine {
+					e := &Engine{id: node, orders: newNodeOrders(), away: awayOn(t, records, node, "1"), backends: &Backends{Queue: tc.queue}}
+					entry := ordered(node, "1", reason)
+					entry.State, entry.Waits = coord.AwayWaiting, "node-c is restarting"
+					e.away.put(entry)
+					return e
+				}
+				goes := func(e *Engine, reason coord.AwayReason) error {
+					goes := &goesFor{reason: reason, replaced: make(chan struct{})}
+					e.orders.goes.Store(goes)
+					return e.goesNow(t.Context(), goes, judgement{holds: e.holdsGoing(t.Context(), reason, true)})
+				}
+				tc.queue.heard = map[string]string{raftpeer.IDOf("node-a"): "node-a:1", raftpeer.IDOf("node-b"): "node-b:1"}
+				first, late := waits(fleet, "node-a", coord.AwayRestart), &readBefore{NodesAwayRecords: fleet}
+				late.reads.Store(1) // It reads what is there until it is given the old one.
+				second := waits(late, "node-b", tc.reason)
+				synctest.Wait()
+				old, err := fleet.NodesAway(t.Context())
+				if err != nil || len(old.Nodes) != 2 {
+					t.Fatalf("the record says %+v (%v), want both waiting", old.Nodes, err)
+				}
+				if err := goes(first, coord.AwayRestart); err != nil {
+					t.Fatalf("the first one = %v, want it to go past one that only waits", err)
+				}
+				late.old = old
+				late.reads.Store(0)
+				if err := goes(second, tc.reason); !heldFor(err, "node-a") {
+					t.Errorf("the second one = %v, want it held for the first, which goes", err)
+				}
+			})
+		})
+	}
+}
+
 // unreachableFor is a store whose record of the nodes away can't be read, nor so written,
-// for as long as down says.
+// for as long as down says. Like any store it answers nobody whose context has ended.
 type unreachableFor struct {
 	wholeFleet
 	down func() bool
 }
 
 func (u unreachableFor) NodesAway(ctx context.Context) (coord.NodesAway, error) {
+	if err := ctx.Err(); err != nil {
+		return coord.NodesAway{}, err
+	}
 	if u.down() {
 		return coord.NodesAway{}, errStoreDown
 	}
@@ -661,7 +832,7 @@ func TestAStoreThatCannotBeReadHoldsAClaimAndNotADrain(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		fleet, back := coordmem.NewFleet(), time.Now().Add(3*awayTTL)
 		a := awayOn(t, unreachableFor{fleet, func() bool { return time.Now().Before(back) }}, "node-a", "1")
-		if err := a.claim(t.Context(), ordered("node-a", "1", coord.AwayRestart)); !errors.Is(err, errStoreDown) {
+		if err := a.claim(t.Context(), ordered("node-a", "1", coord.AwayRestart), standsAway); !errors.Is(err, errStoreDown) {
 			t.Fatalf("a claim nobody could judge = %v, want the store's failure", err)
 		}
 		if entry, says := a.current(); says {

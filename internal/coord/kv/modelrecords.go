@@ -101,11 +101,19 @@ func (c entryClass[T]) decode(entry string, kve jetstream.KeyValueEntry) (T, err
 
 // read reads one entry's record from the stream leader.
 func (c entryClass[T]) read(ctx context.Context, f *FleetStore, entry string) (T, bool, error) {
+	return c.readBy(ctx, f, entry, getLatest)
+}
+
+// keyRead is a way to read a key's live value, as [getLatest] is.
+type keyRead func(ctx context.Context, js jetstream.JetStream, kv jetstream.KeyValue, key string) (jetstream.KeyValueEntry, error)
+
+// readBy is [entryClass.read] with get as the way to read the key.
+func (c entryClass[T]) readBy(ctx context.Context, f *FleetStore, entry string, get keyRead) (T, bool, error) {
 	var zero T
 	if entry == "" {
 		return zero, false, fmt.Errorf("coord/kv: %s need an entry key", c.name)
 	}
-	kve, err := f.get(ctx, f.positions, c.key(entry))
+	kve, err := get(ctx, f.js, f.positions, c.key(entry))
 	switch {
 	case errors.Is(err, jetstream.ErrKeyNotFound):
 		return zero, false, nil

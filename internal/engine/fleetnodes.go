@@ -4,14 +4,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/incarnation"
+	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/raftpeer"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/signedask"
@@ -45,11 +48,13 @@ func nodeOrderSubject(node string) string {
 
 const (
 	// nodeJudgeWait is how long a node may take to judge an order. A broker that is
-	// well answers at once. At worst the copies are compared for four seconds
-	// ([jetstream.Queue.OthersLack]), then a stream that can't answer is read three
-	// times, each up to four seconds (jsapi's wait for the streams' leaders), two pauses
-	// of one second between them, and what is left writes the record. The node's next
-	// start is checked meanwhile ([startsAgainWait]).
+	// well answers at once. At worst the copies are compared three times, for four seconds each
+	// ([jetstream.Queue.OthersLack]): for who may be gone past, for what the broker needs and, where
+	// that couldn't be told, for what forcing the node could lose. The members are asked three
+	// times how a stream's copies stand, each up to one second ([jetstream.Queue.StreamCopies]), two
+	// pauses of one second between them. That is 17 s for an order that is refused. One that is
+	// taken needs no third comparison, and what is left writes the record, through an election of the
+	// store that keeps it if need be. The node's next start is checked meanwhile ([startsAgainWait]).
 	nodeJudgeWait = 20 * time.Second
 
 	// nodeReplyMargin is what the asker waits beyond that for the answer to cross.
@@ -131,6 +136,11 @@ type nodeReply struct {
 	Needs  *BrokerNeedsNode `json:"needs,omitempty"`
 	Roles  *RolesNeedNode   `json:"roles,omitempty"`
 	Fails  *WouldNotStart   `json:"fails,omitempty"`
+	// HoldsMore is whether the refusal is a [HoldsMore], and Lacking whose copies lack messages that
+	// this node's hold. Unwritten is a [ListUnwritten], of this node.
+	HoldsMore bool     `json:"holds_more,omitempty"`
+	Lacking   []string `json:"lacking,omitempty"`
+	Unwritten bool     `json:"unwritten,omitempty"`
 }
 
 // Answers is the id of the request this reply answers ([signedask.Reply]).
@@ -197,11 +207,17 @@ var (
 // nodeReplyFor is the reply that says err.
 func nodeReplyFor(err error) nodeReply {
 	reply := nodeReply{Code: nodeCodeFailed, Detail: err.Error()}
+	if more, is := errors.AsType[*HoldsMore](err); is {
+		reply.HoldsMore, reply.Lacking = true, more.Lacking
+	}
 	var away *OthersAway
 	var needs *BrokerNeedsNode
 	var roles *RolesNeedNode
 	var fails *WouldNotStart
+	var unwritten *ListUnwritten
 	switch {
+	case errors.As(err, &unwritten):
+		reply.Code, reply.Unwritten = nodeCodeNeeded, true
 	case errors.As(err, &away):
 		reply.Code, reply.Others = nodeCodeOthersAway, away.Nodes
 	case errors.As(err, &needs):
@@ -223,12 +239,23 @@ func nodeReplyFor(err error) nodeReply {
 // result is the reply as the error it was made of, so a caller tells refusals apart
 // whichever node judged the order.
 func (r nodeReply) result() (coord.NodeAway, error) {
+	entry, err := r.judged()
+	if err != nil && r.HoldsMore {
+		err = &HoldsMore{Refusal: err, Lacking: r.Lacking}
+	}
+	return entry, err
+}
+
+// judged is [nodeReply.result] without what the node's copies hold.
+func (r nodeReply) judged() (coord.NodeAway, error) {
 	refusal, known := nodeOrderRefusals[r.Code]
 	switch {
 	case r.Code == "" && r.Entry != nil:
 		return *r.Entry, nil
 	case r.Code == nodeCodeOthersAway && len(r.Others) > 0:
 		return coord.NodeAway{}, &OthersAway{Nodes: r.Others}
+	case r.Code == nodeCodeNeeded && r.Unwritten:
+		return coord.NodeAway{}, &ListUnwritten{Node: r.Node}
 	case r.Code == nodeCodeNeeded && r.Needs != nil:
 		return coord.NodeAway{}, r.Needs
 	case r.Code == nodeCodeNeeded && r.Roles != nil:
@@ -456,18 +483,22 @@ func (f *FleetNodes) order(ctx context.Context, node string, order NodeOrder) (c
 	}
 	ctx, cancel := context.WithTimeout(ctx, NodeOrderWait())
 	defer cancel()
-	at, err := f.e.whereIs(ctx, node)
-	if err != nil {
-		return coord.NodeAway{}, fmt.Errorf("%w: %w", ErrNodeNotAsked, err)
-	}
-	if says := at.doesAlready(order); says != nil {
+	at, unread := f.whereIs(ctx, node)
+	if says := at.doesAlready(order); says != nil && unread == nil {
 		return *says, nil
 	}
-	process, err := at.answering(node, f.e.FleetTime())
+	process, err := f.answering(ctx, node, at, unread)
 	if err != nil {
 		return coord.NodeAway{}, err
 	}
 	return f.ask(ctx, node, process, order)
+}
+
+// whereIs is [Engine.whereIs] within placeWait.
+func (f *FleetNodes) whereIs(ctx context.Context, node string) (whereabouts, error) {
+	ctx, cancel := context.WithTimeout(ctx, placeWait)
+	defer cancel()
+	return f.e.whereIs(ctx, node)
 }
 
 // doesAlready is what the node says of itself where it does what order says and has nobody left
@@ -482,21 +513,29 @@ func (w whereabouts) doesAlready(order NodeOrder) *coord.NodeAway {
 	return nil
 }
 
-// answering is the process that answers for node now: the one its presence names, or for a
-// node that starts, drains, was stopped or whose engine failed, the one on the record.
-func (w whereabouts) answering(node string, now fleettime.Clock) (process string, err error) {
-	n := w.entry()
+// answering is the process that answers for node now, which is at: the one its presence names, or
+// for a node that starts, drains, was stopped or whose engine failed, the one on the record. unread
+// is what kept its presence from being read. THE RECORD IS GONE BY ALL THE SAME: no lease is read
+// for sure while a list of streams is stopped, and a process that has ended answers nothing.
+func (f *FleetNodes) answering(ctx context.Context, node string, at whereabouts, unread error) (process string, err error) {
+	n := at.entry()
 	switch {
-	case w.stopped != nil && !w.stopped.Standing(now):
+	case at.stopped != nil && !at.stopped.Standing(f.e.FleetTime()):
 		return "", fmt.Errorf("%w: %s is stopped, and nothing there answers any longer: start its service, "+
 			"or its machine", ErrNodeNotRunning, node)
-	case w.stopped != nil && w.stopped.Boot == "":
+	case at.stopped != nil && at.stopped.Boot == "":
 		return "", fmt.Errorf("%w (%s: its engine has only just ended)", ErrNodeStopping, node)
-	case w.stopped != nil:
-		return w.stopped.Boot, nil
-	case n == nil && w.held != nil:
-		return w.held.Owner, nil
+	case at.stopped != nil:
+		return at.stopped.Boot, nil
+	case n == nil && at.held != nil:
+		return at.held.Owner, nil
 	case n == nil:
+		if process, heard := f.e.brokerProcess(ctx, node); heard {
+			return process, nil
+		}
+		if unread != nil {
+			return "", fmt.Errorf("%w: %w", ErrNodeNotAsked, unread)
+		}
 		return "", fmt.Errorf("%w: %s", ErrNodeNotRunning, node)
 	case n.State != coord.AwayGone:
 		return n.Boot, nil
@@ -505,6 +544,41 @@ func (w whereabouts) answering(node string, now fleettime.Clock) (process string
 			ErrNodeNotRunning, node)
 	}
 	return "", fmt.Errorf("%w: %s restarts, and is down now", ErrNodeNotRunning, node)
+}
+
+// placeWait bounds what an order reads to find its node, the record and the lease, each asked again
+// once. Its broker is asked next, and the node has the rest of [NodeOrderWait] to judge the order.
+const placeWait = 4 * jsprovision.ReadTerm
+
+// brokerProcess is the process whose member of the embedded broker answers for node.
+//
+// A NODE WITHOUT A PRESENCE MAY RUN ALL THE SAME: while a member's list of streams is stopped, that
+// one before all, a claim of the lease can't be read back. A process whose engine runs no more
+// takes no order. A member that is up and answers late is asked again, one the broker lost isn't.
+func (e *Engine) brokerProcess(ctx context.Context, node string) (process string, heard bool) {
+	b, ok := e.backends.Queue.(copyComparer)
+	if !ok || e.backends.broker == nil {
+		return "", false
+	}
+	group, err := e.backends.broker.MetaGroup()
+	if err != nil || !slices.ContainsFunc(group.Peers, func(p jetstream.MetaPeer) bool {
+		return p.Peer == raftpeer.IDOf(node) && !p.Offline
+	}) {
+		return "", false
+	}
+	ctx, cancel := context.WithTimeout(ctx, placeWait)
+	defer cancel()
+	for {
+		// What keeps it from being told keeps the node from being found, and the caller says so.
+		if others, err := b.OthersLack(ctx); err == nil && others.Heard[raftpeer.IDOf(node)] != "" {
+			return others.Heard[raftpeer.IDOf(node)], true
+		}
+		select {
+		case <-ctx.Done():
+			return "", false
+		case <-time.After(jsprovision.ReAsk):
+		}
+	}
 }
 
 // ask passes order to process, which answers for node, and reads its answer within ctx.

@@ -84,11 +84,11 @@ func TestAShortCopyIsRefilledWhileItsMemberRuns(t *testing.T) {
 					want[name] = []string{c.Configs[short].ServerName}
 				}
 			}
-			others, err := q.OthersLack(t.Context())
-			got, heard := others.Lacking, others.Heard
-			if err != nil || !maps.Equal(heard, c.runsOthers(member)) || !maps.EqualFunc(got, want, slices.Equal) {
-				t.Errorf("%s member %d finds that the others lack %v (%v), having heard %v; want %v from %v",
-					when, member, got, err, heard, want, c.runsOthers(member))
+			got, err := q.OthersLack(t.Context())
+			if err != nil || len(got.Untold)+len(got.Stopped) > 0 || !maps.Equal(got.Heard, c.runsOthers(member)) ||
+				!maps.EqualFunc(got.Lacking, want, slices.Equal) {
+				t.Errorf("%s member %d finds of the others %+v (%v); want them to lack %v, and an answer from %v",
+					when, member, got, err, want, c.runsOthers(member))
 			}
 		}
 	}
@@ -205,8 +205,9 @@ func TestAShortCopyIsRefilledWhileItsMemberRuns(t *testing.T) {
 // whose raft log can't be opened to write shows only as the short copy leaves, which is the
 // next entry: its log closes, the two that stay confirm nothing, and nobody leads. That
 // member answers all the while and goes on naming the leader there was. The refilling one's
-// alarm says that the stream takes no writes with nobody away, the other one's that its
-// broker stopped writing, and with that one restarted all three copies are whole.
+// alarm says that the stream takes no writes with nobody away and which member to restart,
+// that one's own that its broker stopped writing, and once it is back all three copies are
+// whole.
 //
 // NOT PARALLEL, as the case above.
 //
@@ -273,8 +274,9 @@ func TestARefillThatMeetsAClosedLogSaysTheStreamIsHalted(t *testing.T) {
 		says := queues[short].ShortCopies()
 		return len(says) == 1 && says[0].Halt != ""
 	})
-	if says := queues[short].ShortCopies(); len(says) != 1 || !strings.HasPrefix(says[0].Halt, ": restart the member that raises stream_writes_stopped") || !strings.HasPrefix(says[0].Refill, "being refilled since") {
-		t.Errorf("the short member says %+v, want nobody away and the copy being refilled", says)
+	names := fmt.Sprintf(": the broker of %q no longer writes its copy: restart that member", c.Configs[closed].ServerName)
+	if says := queues[short].ShortCopies(); len(says) != 1 || !strings.HasPrefix(says[0].Halt, names) || !strings.HasPrefix(says[0].Refill, "being refilled since") {
+		t.Errorf("the short member says %+v, want nobody away, the one to restart named and the copy being refilled", says)
 	}
 	if stops := queues[closed].StoppedWrites(); len(stops) != 1 || stops[0].Stream != stream {
 		t.Errorf("the member whose log closed no longer writes %+v, want its copy of %s", stops, stream)

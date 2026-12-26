@@ -956,12 +956,12 @@ const (
 	// the caller's to decide.
 	CodeNodeRestarted Code = "node_restarted"
 	// CodeNodesAway is an order refused because another node takes no work now, one
-	// going at a time. 409: wait for it, or force the order.
+	// going at a time. 409: do what the hint says ends that, or force the node to go.
 	CodeNodesAway Code = "nodes_away"
 	// CodeNodeNeeded is a restart or a stop refused because the fleet's broker would lose
 	// its majority with the node, or messages that another copy lacks, and a stop because
-	// no other node has a role the company needs. 409: put right what the detail names,
-	// or force it.
+	// no other node has a role the company needs. 409: put right what the detail names, or
+	// force the node to go where the body's `actions` offer that.
 	CodeNodeNeeded Code = "node_needed"
 	// CodeNodeWouldNotStart is a restart refused because the node wouldn't come back: the
 	// release its next start is from says what it would fail at. 409: put that right, or
@@ -1639,7 +1639,7 @@ var codes = map[Code]string{
 	CodeNodeRestarted: "That node restarted while it was asked, so nothing was " +
 		"done. Read the fleet view, and ask again if you still want it.",
 	CodeNodesAway: "Another node takes no work now, and nodes go one at a time. " +
-		"The detail says which: wait for it, or force this.",
+		"The detail says which, and the hint what ends that.",
 	CodeNodeNeeded: "The rest of the fleet can't do without that node now, so nothing " +
 		"was done. The detail says what for.",
 	CodeNodeWouldNotStart: "That node wouldn't start again, so it was not restarted. " +

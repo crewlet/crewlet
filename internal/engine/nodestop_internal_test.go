@@ -227,7 +227,8 @@ func TestOnlyAStopWaitsForWhatIsInItsBoxes(t *testing.T) {
 				}
 				tc.goes.replaced = make(chan struct{})
 				here := &boxesHere{jobs: slices.Clone(tc.jobs)}
-				why, holds := whyHeld(e.held(t.Context(), &tc.goes, here.waitsFor(nil, new([]string))))
+				_, err := e.held(t.Context(), &tc.goes, here.waitsFor(nil, new([]string)))
+				why, holds := whyHeld(err)
 				if holds != (tc.holds != "") || !strings.Contains(why, tc.holds) {
 					t.Errorf("the node is held by %q (%v), want by %q", why, holds, tc.holds)
 				}

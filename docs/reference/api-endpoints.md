@@ -9647,7 +9647,7 @@ Asked again of a node that does it already, an order changes `mode`, `now` and `
 
 **A start** is for a node that was [stopped](../guides/fleet.md#stopping-a-node-and-starting-it-again), or [whose engine can't run](../guides/fleet.md#a-node-whose-engine-cant-run): the next one is started at once. A `mode` left out is the one that node's engine was last asked for, and after a stop what its command line says. Nothing holds that up, so there is nothing to hurry or to force. An engine that runs is left as it is, since it may have come back by itself after you looked, and a node that is starting, or down for a restart, goes on. A restart starts either as well, and ends an engine that runs.
 
-**All four take `admin`** and a [recent proof](#some-gestures-ask-how-recently-you-proved-who-you-are). Every refusal carries `detail` and `hint`, and one that `force` gets past carries `"actions": ["wait", "force"]` too:
+**All four take `admin`** and a [recent proof](#some-gestures-ask-how-recently-you-proved-who-you-are). Every refusal carries `detail` and `hint`, and one that `force` gets past carries `"actions": ["wait", "force"]` too, except where another member's copy lacks messages: `force` is taken there as well, but may take the only whole copy away. Where not every copy could be compared, `hint` says that forcing may lose messages that only the node's copies hold:
 
 | Status | `error` | When |
 |---|---|---|
@@ -9655,7 +9655,7 @@ Asked again of a node that does it already, an order changes `mode`, `now` and `
 | `400` | `node_order_invalid` | The name is no node id, the mode is none a node runs in, a drain or a stop was given one, or a start `now` or `force` |
 | `404` | `node_not_running` | No process answers for the node. Where it is down for a restart, was stopped, or its engine failed and something else starts it again, `detail` says so |
 | `409` | `nodes_away` | Another node is starting, restarting, draining, drained or stopping |
-| `409` | `node_needed` | The broker would lose its majority with the node, or messages that another member's copy lacks. For a stop also: no other node at work has a role of its that the company needs, or the broker keeps something in one or two copies, one of them there |
+| `409` | `node_needed` | The broker would lose its majority with the node, or messages that another member's copy lacks. For a stop also: no other node at work has a role of its that the company needs, the broker keeps something in one or two copies, one of them there, or the node's own broker [no longer writes its list of streams](../guides/deployment.md#when-it-is-the-list-of-streams), which its restart mends |
 | `409` | `node_would_not_start` | The node [wouldn't start again](cli.md#checking-a-start): `detail` says what is wrong, and which release says so where another one is installed by now |
 | `409` | `node_starting` | The node has not finished starting |
 | `409` | `node_restarting` | A drain or a start of a node that is restarting, or a drain of one whose engine can't run |
