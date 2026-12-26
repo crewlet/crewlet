@@ -2,6 +2,7 @@ package config
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"iter"
@@ -33,12 +34,7 @@ type RoleConnection struct {
 }
 
 // moduleOf is the name of the module the connection called name is of.
-func (c Connection) moduleOf(name string) string {
-	if c.Module != "" {
-		return c.Module
-	}
-	return name
-}
+func (c Connection) moduleOf(name string) string { return cmp.Or(c.Module, name) }
 
 // Connected is the definition of the module a connection is of, and false where
 // the company has no such connection or its module's definition was not read.
@@ -146,22 +142,7 @@ func (c *Company) forms(of func(connection string) (*module.Definition, bool)) i
 func (c *Company) validateConnections(o *org.Organization) error {
 	var p problems
 	for _, name := range c.Connections() {
-		conn, path := c.Integrations.Connections[name], entry(field("integrations"), name)
-		_, installed := c.Modules[conn.moduleOf(name)]
-		_, taken := c.Modules[name]
-		switch {
-		case len(name) > maxModuleName || !moduleName().MatchString(name):
-			p.add(path, ErrShape, "%q must be small letters, digits and single underscores, beginning with a letter, "+
-				"and at most %d characters", name, maxModuleName)
-		case !installed && conn.Module == "":
-			p.add(path, ErrUnknownValue, "%s is no integration of the engine's own, and no module is installed under "+
-				"that name. Install it under modules.%s, or name the module it connects under module", name, name)
-		case !installed:
-			p.add(at(path, "module"), ErrUnknownValue, "no module is installed under modules.%s", conn.Module)
-		case taken && conn.moduleOf(name) != name:
-			p.add(path, ErrConflict, "%s is an installed module, whose own connection has that name; "+
-				"call this connection something else", name)
-		}
+		c.judgeConnection(&p, name, c.Integrations.Connections[name].Module)
 	}
 	for f := range c.forms(c.Connected) {
 		for _, fault := range f.judge(func(handle string) bool { return o.AgentSeatByHandle(handle) != nil }) {
@@ -171,6 +152,40 @@ func (c *Company) validateConnections(o *org.Organization) error {
 			p.add(f.path, ErrConflict, "%s gives an agent nothing to use, so none is turned on there", f.module.Title)
 		}
 	}
+	return p.err()
+}
+
+// judgeConnection holds a connection to what one may be called, and to a module
+// there is. named is what it says it connects, empty for the module of its own
+// name.
+func (c *Company) judgeConnection(p *problems, name, named string) {
+	path := entry(field("integrations"), name)
+	_, installed := c.Modules[cmp.Or(named, name)]
+	_, taken := c.Modules[name]
+	switch {
+	case len(name) > maxModuleName || !moduleName().MatchString(name):
+		p.add(path, ErrShape, "%q must be small letters, digits and single underscores, beginning with a letter, "+
+			"and at most %d characters", name, maxModuleName)
+	case !installed && named == "":
+		p.add(path, ErrUnknownValue, "%s is no integration of the engine's own, and no module is installed under "+
+			"that name. Install it under modules.%s, or name the module it connects under module", name, name)
+	case !installed:
+		p.add(at(path, "module"), ErrUnknownValue, "no module is installed under modules.%s", named)
+	case taken && named != "" && named != name:
+		p.add(path, ErrConflict, "%s is an installed module, whose own connection has that name; "+
+			"call this connection something else", name)
+	}
+}
+
+// CanConnect says why no connection called name can be made to the module
+// installed as installed, and nil where one can.
+func (c *Company) CanConnect(name, installed string) error {
+	var p problems
+	if _, made := c.Integrations.Connections[name]; made || slices.Contains(integrationKeys(), name) {
+		p.add(entry(field("integrations"), name), ErrConflict, "%s is taken already; call this connection something else", name)
+		return p.err()
+	}
+	c.judgeConnection(&p, name, installed)
 	return p.err()
 }
 

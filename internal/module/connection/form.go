@@ -31,6 +31,12 @@ func (c *Connection) Requirements(read Lookup) []setup.Requirement {
 	named := setup.Requirement{
 		Field: ModuleField, Label: "Module", Kind: setup.KindText, ConfigPath: c.path("module"),
 		Hidden: true, Default: c.Installed,
+		Judge: func(value string) string {
+			if value != c.Installed {
+				return "It has to be " + c.Installed + ", the module this form is of."
+			}
+			return ""
+		},
 	}
 	named.Present, named.Resolved, named.Stored = c.Made, &c.Made, ""
 	if c.Made {
@@ -45,6 +51,10 @@ func (c *Connection) Requirements(read Lookup) []setup.Requirement {
 			Connect: !s.Optional, Required: !s.Optional && s.Default == "" && s.Kind != module.SettingToggle,
 			Default: s.Default, Example: s.Example, Hint: wording(s.Hint), More: wording(s.More),
 			Judge: func(value string) string { return c.judge(s, value) },
+		}
+		if s.Kind == module.SettingToggle {
+			// A form opens a switch with no default as on.
+			r.Default = strconv.FormatBool(s.Default == "true")
 		}
 		if s.Shape != nil {
 			r.Format = s.Shape.Says

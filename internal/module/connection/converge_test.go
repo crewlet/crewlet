@@ -39,11 +39,11 @@ func (k *kept) Value(_ context.Context, name string) (string, bool, error) {
 	return v, ok, k.fails
 }
 
-func (k *kept) Create(_ context.Context, name, value string) (bool, error) {
+func (k *kept) Create(ctx context.Context, name, value string) (bool, error) {
 	if _, held := k.read(name); held {
 		return false, nil
 	}
-	return true, k.Record(context.Background(), name, value)
+	return true, k.Record(ctx, name, value)
 }
 
 func (k *kept) Record(_ context.Context, name, value string) error {

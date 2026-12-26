@@ -2879,6 +2879,8 @@ A connection to a [module](../getting-started/configuration.md#modules) the comp
 - **`kept`** are the values the engine keeps for the connection that nobody typed: a secret it made (`made`), which a person may have to paste at the app, and what the app answered with. `secret_name` is the name each is sealed under, and `value` is what it holds where that is no secret. A secret is read like any other, never here.
 - **Its form always has the hidden field `connection.module`**, the module it is to. Sending that alone makes the connection, with every answer still to come: some apps show their key only once they have the address and the secret above.
 
+**A second account at the same app is a second connection, under a name you choose.** Until it's made, ask for it with the module it is to: `?module=stripe` on `GET /setup/integrations/stripe_eu` answers the module's empty form, and the same on its `verify`, `settings` and `inputs` tests and saves it under that name. A name that is taken or can't be one is `400 validation_error` at `integrations.<name>`. Leave `module` out once the connection is there.
+
 A module whose package this node hasn't read yet is `503 unavailable`, naming it. A name that is neither an integration's nor a module's is `404 unknown_kind`.
 
 ### Supplying them

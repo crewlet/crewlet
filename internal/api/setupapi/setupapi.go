@@ -886,9 +886,8 @@ func (s *Service) one(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	state, ok := s.stateFor(r.Context(), fc.company, fc.roster, kind)
+	state, ok := s.asked(w, r, fc)
 	if !ok {
-		refuseKind(w, fc.company, kind)
 		return
 	}
 	if kind == integration.KindSSH {
@@ -912,6 +911,21 @@ func (s *Service) one(w http.ResponseWriter, r *http.Request) {
 // "nothing is missing" under a Connect button collecting nothing.
 func (s *Service) state(company *config.Company, roster *org.Organization,
 	kind integration.Kind,
+) (ToolState, bool) {
+	var c *connection.Connection
+	if !kind.Valid() {
+		var err error
+		if c, err = connection.Of(company, string(kind)); err != nil {
+			return ToolState{}, false
+		}
+	}
+	return s.stateOf(company, roster, kind, c)
+}
+
+// stateOf is [Service.state] of c where kind is a connection to a module, which
+// the document may not hold yet.
+func (s *Service) stateOf(company *config.Company, roster *org.Organization, kind integration.Kind,
+	c *connection.Connection,
 ) (ToolState, bool) {
 	var reqs []setup.Requirement
 	var seats []SeatState
@@ -1147,8 +1161,7 @@ func (s *Service) state(company *config.Company, roster *org.Organization,
 			}
 		}
 	default:
-		c, err := connection.Of(company, string(kind))
-		if err != nil {
+		if c == nil {
 			return ToolState{}, false
 		}
 		guide, reqs = c.Guide(), c.Requirements(s.resolve)
@@ -1156,7 +1169,7 @@ func (s *Service) state(company *config.Company, roster *org.Organization,
 		inbound = c.Inbound("")
 		of = &ModuleState{
 			Name: c.Installed, Version: c.Module.Version, Title: c.Module.Title, Category: c.Module.Category,
-			Announce: c.Announce(), Kept: c.Kept(s.resolve),
+			Announce: c.Announce(), Kept: c.Kept(s.resolve), of: c,
 		}
 	}
 	// A handle field is a picker and needs the roster to pick from; without it
@@ -2001,15 +2014,12 @@ func inboundPath(kind integration.Kind) string {
 
 // inputs serves POST /setup/integrations/{kind}/inputs.
 func (s *Service) inputs(w http.ResponseWriter, r *http.Request) {
-	kind := integration.Kind(r.PathValue("kind"))
 	fc, ok := s.companyFor(w, r, "no company configuration is active")
 	if !ok {
 		return
 	}
-	company := fc.company
-	state, ok := s.stateFor(r.Context(), company, fc.roster, kind)
+	state, ok := s.asked(w, r, fc)
 	if !ok {
-		refuseKind(w, company, kind)
 		return
 	}
 
@@ -2651,6 +2661,33 @@ func (s *Service) stateFor(
 	}
 	s.fillConsents(ctx, kind, state.Requirements)
 	return withLoopFindings(state, s.loopFindings(ctx, kind)), true
+}
+
+// asked is the state a request is about: of the integration {kind} names, or
+// with `?module=` of the connection to that installed module a form is about to
+// make under {kind}. A second account at an app has no name before a person
+// gives it one, so its form is asked for by both. It answers a refusal itself.
+func (s *Service) asked(w http.ResponseWriter, r *http.Request, fc fleetCompany) (ToolState, bool) {
+	kind := integration.Kind(r.PathValue("kind"))
+	installed := r.URL.Query().Get("module")
+	if installed == "" {
+		state, ok := s.stateFor(r.Context(), fc.company, fc.roster, kind)
+		if !ok {
+			refuseKind(w, fc.company, kind)
+		}
+		return state, ok
+	}
+	c, err := connection.New(fc.company, string(kind), installed)
+	switch {
+	case errors.Is(err, config.ErrModuleUnavailable):
+		refuseUnread(w, installed)
+		return ToolState{}, false
+	case err != nil:
+		httpjson.FailWithFields(w, http.StatusBadRequest, httpjson.CodeValidationError, httpjson.Detail{
+			"problems": config.Problems(err), "detail": err.Error()})
+		return ToolState{}, false
+	}
+	return s.stateOf(fc.company, fc.roster, kind, c)
 }
 
 // refuseValue answers a value its field refuses, before anything was written

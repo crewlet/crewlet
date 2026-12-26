@@ -233,7 +233,7 @@ interface SetupSSHServers {
 }
 
 /** The module a connection is to, and what is left to do at its app once it is made. */
-export interface SetupModule {
+interface SetupModule {
   /** Its name under `modules`; more connections than one may be to it. */
   name: string;
   version: string;

@@ -64,6 +64,9 @@ func TestTheFormAsksWhatTheModuleDoes(t *testing.T) {
 	if r := form["audit_key"]; !reflect.DeepEqual(r.AskedWhen, &setup.Gate{Field: "plan", In: []string{"pro"}}) {
 		t.Errorf("the audit key is asked when %+v", r.AskedWhen)
 	}
+	if r := form["quiet"]; r.Default != "false" {
+		t.Errorf("a switch the module says nothing of opens as %q, which the form reads as on", r.Default)
+	}
 	if r := form["country"]; r.Format != "two small letters" {
 		t.Errorf("the country's form is said as %q", r.Format)
 	}
@@ -140,6 +143,8 @@ func TestTheFormJudgesWhatIsTyped(t *testing.T) {
 		{"triage", "bea", "the company has no agent with that handle"},
 		{"tags", "a\n b \n", ""},
 		{"plan", "free", "team"},
+		{connection.ModuleField, "desk", ""},
+		{connection.ModuleField, "linear", "has to be desk"},
 	} {
 		says := form[tc.field].ValueProblem(tc.value)
 		if (says == "") != (tc.says == "") || !strings.Contains(says, tc.says) {
