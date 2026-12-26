@@ -32,10 +32,11 @@ func TestWhatSomebodyChangesOfTheirOwnProofReplacesWhatItNames(t *testing.T) {
 			OpID: operationKey(), Reason: "new codes"})
 	}
 	password := func(r *writeRig, person string) (statelog.Result, error) {
-		return r.writer.ChangeOwnPassword(r.t.Context(), iamdomain.OwnPassword{
+		ended, err := r.writer.ChangeOwnPassword(r.t.Context(), iamdomain.OwnPassword{
 			PersonID: person, Proved: "password-a", CredentialID: "password-new",
 			Verifier: sealedDigest(person, "password-new", "argon"),
 			OpID:     operationKey(), Reason: "a change"})
+		return ended.Result, err
 	}
 	for _, tc := range []struct {
 		name    string

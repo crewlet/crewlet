@@ -323,15 +323,14 @@ func (e *estate) ReplaceRecoveryCodes(ctx context.Context, in iamdomain.Recovery
 		PersonID: in.PersonID, OpID: in.OpID, Reason: in.Reason, Apply: in.Of})
 }
 
-func (e *estate) ChangeOwnPassword(ctx context.Context, in iamdomain.OwnPassword) (
-	statelog.Result, error) {
-
-	return e.SetPassword(ctx, iamdomain.PasswordSet{
+func (e *estate) ChangeOwnPassword(ctx context.Context, in iamdomain.OwnPassword) (iamdomain.Ended, error) {
+	result, err := e.SetPassword(ctx, iamdomain.PasswordSet{
 		PersonID: in.PersonID, CredentialID: in.CredentialID, Verifier: in.Verifier,
 		Check: func(p iamdomain.Person, _ iamdomain.Counters) error {
 			return in.Check(p.Credentials)
 		},
 		OpID: in.OpID, Reason: in.Reason})
+	return iamdomain.Ended{Result: result}, err
 }
 
 // SpendSecondFactor records a use as the domain does, by its own verdict on the

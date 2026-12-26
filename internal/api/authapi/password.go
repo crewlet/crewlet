@@ -1,8 +1,10 @@
 package authapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 
 	"github.com/crewlet/crewlet/internal/api/auth"
@@ -26,8 +28,8 @@ import (
 // It is [authz.ActionCredentialProof], needing a PERSON PRESENT, so a machine
 // token is refused; an exchanged Tier A session has no password. The password
 // and a moved revocation epoch are ONE record ([iamdomain.Writer.SetPassword]);
-// THIS browser gets a session proved now. A replacement failing after the
-// change landed leaves the new password working; a `pending` change opens none.
+// THIS browser gets a session proved now, or, where none can be opened after the
+// change landed, the answer that it is changed ([Service.signedOutByChange]).
 
 // passwordChange is what a change presents: Code is the second factor's,
 // asked only of a person who holds one, exactly as a step-up asks it.
@@ -38,7 +40,7 @@ type passwordChange struct {
 }
 
 // passwordChanged is a change answered without a session: one this node has
-// not applied yet.
+// not applied yet, or none could be opened after.
 type passwordChanged struct {
 	Status string `json:"status"`
 	Detail string `json:"detail"`
@@ -103,12 +105,18 @@ func (s *Service) ChangePassword(w http.ResponseWriter, r *http.Request) {
 	}
 	defer adm.ticket.Release()
 
-	held, err := s.directory.PersonByLogin(r.Context(), principal.Login)
+	bounded, cancel := context.WithTimeout(r.Context(), signInBudget)
+	defer cancel()
+	who, err := s.directory.SignIn(r.Context(), principal.Login, "")
+	held := who.Person
 	adm.ticket.About(held.ID)
 	if err != nil {
 		log.WarnContext(r.Context(), "api_password_lookup_failed", "error", err)
 		auth.UnavailableIdentity(w, err)
 		return
+	}
+	if who.Elsewhere {
+		r = r.WithContext(bounded)
 	}
 	attempt := authevents.Failure{Source: source, Method: types.FailPassword}
 	// THE FIELD IS NAMED, in every arm alike: the caller is signed in as the
@@ -167,7 +175,7 @@ func (s *Service) ChangePassword(w http.ResponseWriter, r *http.Request) {
 		coded := attempt
 		coded.Method = types.FailSecondFactor
 		var factored bool
-		if factor, factored = s.proveSecondFactor(w, r, adm, coded, iamdomain.SignIn{Person: held},
+		if factor, factored = s.proveSecondFactor(w, r, adm, coded, who,
 			in.Code); !factored {
 			return
 		}
@@ -178,7 +186,7 @@ func (s *Service) ChangePassword(w http.ResponseWriter, r *http.Request) {
 	}
 	how := signIn{
 		adm: adm, method: types.SignInPassword, factor: factor.factor, stepUp: true,
-		because: ownPasswordChanged,
+		because: ownPasswordChanged, elsewhere: who.Elsewhere,
 	}.replacing(replaced)
 	// BEFORE THE PASSWORD IS STORED: whoever is told to try again still has the one
 	// they typed, and the session they typed it in.
@@ -198,12 +206,15 @@ func (s *Service) ChangePassword(w http.ResponseWriter, r *http.Request) {
 	// whose own snapshot reads what the first left — the verifier it
 	// verified is gone if the first landed.
 	opID := statelog.NewOpID(s.now(), "password-change")
-	changed, err := s.behalf(principal).ChangeOwnPassword(r.Context(), iamdomain.OwnPassword{
+	ended, err := s.account(who.Elsewhere, principal).ChangeOwnPassword(r.Context(), iamdomain.OwnPassword{
 		PersonID: held.ID, Proved: current.ID,
 		CredentialID: fresh.ID, Verifier: fresh.Verifier,
 		OpID: opID, Reason: ownPasswordChanged,
 	})
+	changed := ended.Result
 	switch {
+	case s.refusedThere(w, r, "api_password_change_refused", opID, err):
+		return
 	case errors.Is(err, iamdomain.ErrPasswordMoved):
 		s.clearSession(w)
 		httpjson.FailWith(w, http.StatusConflict, httpjson.CodeStale,
@@ -227,21 +238,39 @@ func (s *Service) ChangePassword(w http.ResponseWriter, r *http.Request) {
 		"position", changed.Position.String())
 	if changed.Outcome != statelog.OutcomeApplied {
 		// DURABLE AND NOT HERE YET: a session opened now would be opened at
-		// the epoch this change ended — see the file's own doc.
-		adm.ticket.Succeed()
-		s.clearSession(w)
-		httpjson.Write(w, http.StatusAccepted, passwordChanged{
-			Status: "password_changed",
-			Detail: "Password changed, and you've been signed out " +
-				"everywhere. Sign in again with the new password.",
-		})
+		// the epoch this change ended.
+		s.signedOutByChange(w, adm)
 		return
 	}
 	// PROVED HERE AND NOW, as a step-up's replacement is — see the file's
 	// own doc.
 	// THE NEW PASSWORD, which this record put in the proved one's place.
 	how.proof = iamdomain.SessionProof{Password: fresh.ID, Factor: factor.credential}
-	s.completeSignIn(w, r, held, how)
+	if who.Elsewhere {
+		how.after = changed.Position
+	}
+	answer, aside, opened := s.openAside(r, held, how)
+	switch {
+	case opened:
+		maps.Copy(w.Header(), aside.Header())
+		httpjson.Write(w, http.StatusOK, answer)
+	case aside.status == http.StatusUnauthorized:
+		aside.replay(w)
+	default:
+		s.signedOutByChange(w, adm)
+	}
+}
+
+// signedOutByChange answers a password change that landed and opened no session:
+// "try again" would ask for a password that is no longer theirs.
+func (s *Service) signedOutByChange(w http.ResponseWriter, adm admission) {
+	adm.ticket.Succeed()
+	s.clearSession(w)
+	httpjson.Write(w, http.StatusAccepted, passwordChanged{
+		Status: "password_changed",
+		Detail: "Password changed, and you've been signed out " +
+			"everywhere. Sign in again with the new password.",
+	})
 }
 
 // mayChangeOwnPassword refuses a request that may not change its own password:

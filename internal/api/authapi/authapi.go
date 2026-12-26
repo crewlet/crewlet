@@ -467,12 +467,6 @@ type Writer interface {
 	// expectation.
 	SetCredentials(ctx context.Context, in iamdomain.CredentialSet) (statelog.Result, error)
 
-	// EnrolAuthenticator gives a person an authenticator app, and
-	// ReplaceRecoveryCodes a new set of recovery codes, each in place of what
-	// they held and refused by its own rule over it in the snapshot.
-	EnrolAuthenticator(ctx context.Context, in iamdomain.AuthenticatorEnrolment) (statelog.Result, error)
-	ReplaceRecoveryCodes(ctx context.Context, in iamdomain.RecoveryCodes) (statelog.Result, error)
-
 	// SpendSecondFactor records a second factor as used, judged in the
 	// record's own snapshot.
 	SpendSecondFactor(ctx context.Context, in iamdomain.FactorSpend) (iamdomain.FactorSpent, error)
@@ -482,9 +476,23 @@ type Writer interface {
 	// — a reset link's spend.
 	SetPassword(ctx context.Context, in iamdomain.PasswordSet) (statelog.Result, error)
 
+	AccountWriter
+}
+
+// AccountWriter makes what a person changes of how they prove who they are: this
+// node's own writer, or another data node's while this one's identity copy is out
+// of service, which judges the person again on its own rows
+// (internal/engine's OwnAccountElsewhere).
+type AccountWriter interface {
+	// EnrolAuthenticator gives a person an authenticator app, and
+	// ReplaceRecoveryCodes a new set of recovery codes, each in place of what
+	// they held and refused by its own rule over it in the snapshot.
+	EnrolAuthenticator(ctx context.Context, in iamdomain.AuthenticatorEnrolment) (statelog.Result, error)
+	ReplaceRecoveryCodes(ctx context.Context, in iamdomain.RecoveryCodes) (statelog.Result, error)
+
 	// ChangeOwnPassword is SetPassword for somebody who proved the password
 	// they hold, refused where that is no longer the one held.
-	ChangeOwnPassword(ctx context.Context, in iamdomain.OwnPassword) (statelog.Result, error)
+	ChangeOwnPassword(ctx context.Context, in iamdomain.OwnPassword) (iamdomain.Ended, error)
 
 	// SetIssuerLink links a person's own account at the issuer, the one
 	// link this surface makes: for the person who asked, through the
@@ -771,6 +779,12 @@ type Options struct {
 	// answered its look-up ([Opener]). REQUIRED.
 	Elsewhere func(person iam.Principal) Opener
 
+	// OutOfService reports that this node's own identity copy is, and
+	// AccountElsewhere is what a person's own account is changed through then.
+	// REQUIRED.
+	OutOfService     func(ctx context.Context) bool
+	AccountElsewhere func(person iam.Principal) AccountWriter
+
 	// Seats is the organisation this node runs, which an invitation's view
 	// names its seat from. Optional: with none, the view names the seat by
 	// the handle the invitation holds and nothing more.
@@ -865,16 +879,20 @@ type Service struct {
 	ends      Ender
 	endsFor   func(person iam.Principal) Ender
 	elsewhere func(person iam.Principal) Opener
-	seats     session.Chart
-	signer    *session.Signer
-	hasher    *credential.Hasher
-	throttle  *credential.Throttle
-	blinder   Blinds
-	sessions  session.Directory
-	sealer    Sealer
-	clients   *auth.Clients
-	audit     Audit
-	now       func() time.Time
+
+	outOfService     func(ctx context.Context) bool
+	accountElsewhere func(person iam.Principal) AccountWriter
+
+	seats    session.Chart
+	signer   *session.Signer
+	hasher   *credential.Hasher
+	throttle *credential.Throttle
+	blinder  Blinds
+	sessions session.Directory
+	sealer   Sealer
+	clients  *auth.Clients
+	audit    Audit
+	now      func() time.Time
 
 	// issuer is the configured issuer, or nil, flights seals the cookie a
 	// sign-in through it rides in ([flight]), and requests sign an
@@ -929,6 +947,8 @@ func New(opts Options) (*Service, error) {
 		{"Ends", opts.Ends == nil},
 		{"EndsFor", opts.EndsFor == nil},
 		{"Elsewhere", opts.Elsewhere == nil},
+		{"OutOfService", opts.OutOfService == nil},
+		{"AccountElsewhere", opts.AccountElsewhere == nil},
 		{"Signer", opts.Signer == nil},
 		{"Hasher", opts.Hasher == nil},
 		{"Throttle", opts.Throttle == nil},
@@ -953,6 +973,7 @@ func New(opts Options) (*Service, error) {
 	s := &Service{
 		boot: opts.Bootstrap, policy: opts.SignIn, directory: opts.Directory, writer: opts.Writer,
 		behalf: opts.Behalf, ends: opts.Ends, endsFor: opts.EndsFor, elsewhere: opts.Elsewhere,
+		outOfService: opts.OutOfService, accountElsewhere: opts.AccountElsewhere,
 		signer: opts.Signer, hasher: opts.Hasher, throttle: opts.Throttle,
 		blinder: opts.Blinder,
 		// THE GUARD'S READING OF A BEARER'S SUBJECT, built from the same

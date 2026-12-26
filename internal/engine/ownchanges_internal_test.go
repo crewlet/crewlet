@@ -1,0 +1,296 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/crewlet/crewlet/internal/api/auth"
+	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/estate"
+	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/iam/credential"
+	"github.com/crewlet/crewlet/internal/iam/session"
+	"github.com/crewlet/crewlet/internal/iamdomain"
+	"github.com/crewlet/crewlet/internal/statelog"
+)
+
+// ownChange is one change somebody makes to their own account.
+type ownChange struct {
+	name string
+	make func(by estate.ChangeAuthor, person string) error
+}
+
+// ownChanges is each of them asked of c, in an order one account can take them in:
+// the password's last, since it ends the session they are asked through.
+func (d *directoryOfTwo) ownChanges(c estate.PeopleChanger) []ownChange {
+	ctx := d.t.Context()
+	return []ownChange{
+		{"an authenticator", func(by estate.ChangeAuthor, person string) error {
+			_, err := c.EnrolAuthenticator(ctx, by, iamdomain.AuthenticatorEnrolment{PersonID: person,
+				CredentialID: uuid.NewString(), SealedSeed: "sealed", Step: 7, OpID: caseOp(), Reason: "a case"})
+			return err
+		}},
+		{"recovery codes", func(by estate.ChangeAuthor, person string) error {
+			_, err := c.ReplaceRecoveryCodes(ctx, by, iamdomain.RecoveryCodes{PersonID: person,
+				CredentialID: uuid.NewString(), Verifiers: []string{"hash"}, OpID: caseOp(), Reason: "a case"})
+			return err
+		}},
+		{"a link", func(by estate.ChangeAuthor, person string) error {
+			_, err := c.LinkIssuer(ctx, by, iamdomain.IssuerLinkEdit{PersonID: person, Issuer: "blind-" + person,
+				OpID: caseOp(), Reason: "a case"})
+			return err
+		}},
+		{"a token", func(by estate.ChangeAuthor, person string) error {
+			_, err := c.MintToken(ctx, by, d.tokenOf(person))
+			return err
+		}},
+		{"a password", func(by estate.ChangeAuthor, person string) error {
+			_, err := c.ChangePassword(ctx, by, d.passwordOf(person, d.proof))
+			return err
+		}},
+	}
+}
+
+func (d *directoryOfTwo) tokenOf(person string) iamdomain.TokenMint {
+	id := uuid.Must(uuid.NewV7()).String()
+	return iamdomain.TokenMint{PersonID: person, ID: id, Verifier: credential.TokenVerifier(id, "secret"),
+		Lifetime: time.Hour, OpID: caseOp(), Reason: "a case"}
+}
+
+func (d *directoryOfTwo) passwordOf(person, proved string) iamdomain.OwnPassword {
+	d.t.Helper()
+	id := uuid.NewString()
+	sealed, err := d.node.PersonSealer().SealCredential(person, id, iamdomain.FieldPassword, "stored")
+	d.must("seal a password", err)
+	return iamdomain.OwnPassword{PersonID: person, Proved: proved, CredentialID: id, Verifier: sealed,
+		OpID: caseOp(), Reason: "a case"}
+}
+
+// SOMEBODY CHANGES THEIR OWN ACCOUNT AND NOBODY ELSE'S, AS THE ROWS IT IS MADE ON
+// SAY: an administrator changes no colleague's, a token acting as its owner changes
+// how they sign in for nobody, a step-up that has lapsed is asked for again, except
+// by a password, which is its own proof, and a session signed out a moment ago is
+// nobody's. Nothing refused is written. The CONTROL is each made by its person.
+//
+// Mutations: drop the author's own from any one; ask a step-up of the password; ask
+// none of another; judge by the asking node's word that the session stands.
+func TestSomebodysOwnChangesAreJudgedOnTheRowsTheyAreMadeOn(t *testing.T) {
+	t.Parallel()
+	d := newDirectoryOfTwo(t)
+	// THE COLLEAGUE'S OWN, who holds no permission; the table lets an administrator.
+	administrator := d.asker()
+	d.admin, d.proof = d.colleague, d.password
+	d.signInTo(func(in *iamdomain.SessionStart) { in.ProvedAt = d.node.FleetTime().ProvedAgo(time.Hour) })
+	provedLongAgo := iam.SessionName(d.lineage)
+	d.signIn()
+	refused := func(name string, err error) authz.Refused {
+		t.Helper()
+		var got *authz.Refused
+		if !errors.As(err, &got) {
+			t.Fatalf("%s = %v, want it refused by the authority table", name, err)
+		}
+		return *got
+	}
+	lapsed := func() estate.ChangeAuthor {
+		by := d.asker()
+		by.Credential = provedLongAgo
+		return by
+	}
+	token := func() estate.ChangeAuthor {
+		by := d.asker()
+		by.Credential = iam.MachineTokenPrefix + d.token
+		return by
+	}
+	for _, own := range d.ownChanges(d.changes()) {
+		before := d.node.IAM().Through()
+		if err := own.make(administrator, d.admin); !errors.Is(err, iamdomain.ErrOwnCopyNeeded) {
+			t.Errorf("%s by an administrator = %v, want it nobody's but theirs", own.name, err)
+		}
+		if err := own.make(token(), d.admin); err == nil {
+			t.Errorf("%s through a machine token was made", own.name)
+		}
+		if own.name != "a password" {
+			if got := refused(own.name+", its step-up lapsed", own.make(lapsed(), d.admin)); got.Reason != authz.ReasonStepUp {
+				t.Errorf("%s, its step-up lapsed = %+v, want a step-up asked for", own.name, got)
+			}
+		}
+		if now := d.node.IAM().Through(); now != before {
+			t.Errorf("%s refused moved the rows to %v, want %v: something was written", own.name, now, before)
+		}
+		by := d.asker()
+		if own.name == "a password" {
+			by = lapsed()
+		}
+		if err := own.make(by, d.admin); err != nil {
+			t.Errorf("%s = %v, want it made", own.name, err)
+		}
+	}
+	// THE PASSWORD ENDED THE SESSION, so nothing more is made through it.
+	before := d.node.IAM().Through()
+	for _, own := range d.ownChanges(d.changes()) {
+		if got := refused(own.name+", signed out since", own.make(d.asker(), d.admin)); !got.Over {
+			t.Errorf("%s, signed out since = %+v, want nobody", own.name, got)
+		}
+	}
+	if now := d.node.IAM().Through(); now != before {
+		t.Errorf("changes of somebody signed out moved the rows to %v, want %v", now, before)
+	}
+}
+
+// WHAT SOMEBODY CHANGES OF THEIR OWN IS JUDGED AGAIN IN ITS RECORD'S SNAPSHOT: signed
+// out once they were let in, they change nothing. Mutation: judge them beforehand alone.
+func TestAnOwnChangeIsJudgedInItsRecord(t *testing.T) {
+	t.Parallel()
+	d := newDirectoryOfTwo(t)
+	by, asked := d.asker(), 0
+	w, err := d.changes().own(t.Context(), by, gesture{action: authz.ActionCredentialProof}, d.admin,
+		func(ctx context.Context, _ *iamdomain.Reader) error {
+			if asked++; asked == 1 {
+				_, err := d.node.IAMWriter().CloseSession(ctx, d.lineage, d.admin, "signed out", caseOp())
+				return err
+			}
+			return nil
+		})
+	d.must("let them in", err)
+	before := d.node.IAM().Through()
+	_, err = w.ChangeOwnPassword(t.Context(), d.passwordOf(d.admin, d.proof))
+	var refused *authz.Refused
+	if !errors.As(err, &refused) || !refused.Over {
+		t.Errorf("the change of somebody signed out since = %v, want nobody's", err)
+	}
+	if now := d.node.IAM().Through(); now != before {
+		t.Errorf("the rows moved to %v, want %v: something was written", now, before)
+	}
+}
+
+// THE TIME SOMEBODY TOOK AT THE ISSUER IS THEIRS: the step-up was asked for as they
+// set out to link their account, and is judged as it stood then. One that had lapsed
+// before they set out is refused. Mutation: judge it as it stands on their return.
+func TestALinkIsJudgedOnTheStepUpItsPersonSetOutWith(t *testing.T) {
+	t.Parallel()
+	d := newDirectoryOfTwo(t)
+	d.admin, d.proof = d.colleague, d.password
+	d.signIn()
+	by := d.asker()
+	by.StepUp = time.Nanosecond
+	edit := iamdomain.IssuerLinkEdit{PersonID: d.admin, Issuer: "blind", OpID: caseOp(), Reason: "a case"}
+	_, err := d.changes().LinkIssuer(t.Context(), by, edit)
+	var refused *authz.Refused
+	if !errors.As(err, &refused) || refused.Reason != authz.ReasonStepUp {
+		t.Errorf("a link of somebody whose step-up had lapsed = %v, want it asked for again", err)
+	}
+	edit.Began = fleettime.StoredStarted(time.Unix(1, 0).UTC())
+	if _, err := d.changes().LinkIssuer(t.Context(), by, edit); err != nil {
+		t.Errorf("a link begun in time = %v, want it made", err)
+	}
+}
+
+// A SESSION THAT MAY ONLY ENROL ENROLS A FIRST FACTOR AND NOTHING ELSE, by the rows'
+// word for the session and not the asking node's: a question that says nothing of it
+// still enrols none over a factor its person holds.
+//
+// Mutations: let it make any other change; take the asking node's word for it.
+func TestASessionThatMayOnlyEnrolMakesOneChange(t *testing.T) {
+	t.Parallel()
+	d := newDirectoryOfTwo(t)
+	d.admin, d.proof = d.colleague, d.password
+	d.signIn()
+	whole := d.asker()
+	d.signInTo(func(in *iamdomain.SessionStart) { in.EnrolmentOnly = true })
+	changes := d.ownChanges(d.changes())
+	for _, own := range changes[1:] {
+		var refused *authz.Refused
+		if err := own.make(d.asker(), d.admin); !errors.As(err, &refused) || !refused.Over {
+			t.Errorf("%s through a session that may only enrol = %v, want it nobody's", own.name, err)
+		}
+	}
+	enrol := changes[0]
+	if err := enrol.make(d.asker(), d.admin); err != nil {
+		t.Fatalf("their first authenticator = %v, want it enrolled", err)
+	}
+	if err := enrol.make(d.asker(), d.admin); !errors.Is(err, iamdomain.ErrFactorHeld) {
+		t.Errorf("another over it = %v, want %v", err, iamdomain.ErrFactorHeld)
+	}
+	d.must("an authenticator in place of theirs, through a whole session", enrol.make(whole, d.admin))
+}
+
+// A PASSWORD CHANGED THROUGH ANOTHER NODE HOLDS HERE: on this node's own rows the
+// person's other sessions are over, and the one opened for the new password is served.
+// Mutation: hold nothing of it here.
+func TestAPasswordChangedElsewhereEndsTheirOtherSessionsHere(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		own, changed := elsewhereFor(t, made{endOutcome(statelog.OutcomeApplied)})
+		ended, err := own.ChangeOwnPassword(t.Context(), iamdomain.OwnPassword{PersonID: callerPerson, OpID: "op-1"})
+		if err != nil || !durable(ended.Result) {
+			t.Fatalf("the change = %+v, %v, want it to land", ended, err)
+		}
+		facts, over := liveCaller(50), changed.endedThrough.before(&ownRows{}, true)
+		over.session(callerLineage, callerPerson, &facts)
+		if row := session.Standing(openBearer, facts, nil).Row; row == session.RowValid {
+			t.Error("a session they had before is served on this node's own rows")
+		}
+		replacement := openBearer
+		replacement.Epoch = ended.Epoch
+		facts.Session.Epoch = ended.Epoch
+		if v := session.Standing(replacement, facts, nil); v.Row != session.RowValid {
+			t.Errorf("the session opened for the new password = %s (%s), want it served", v.Row, v.Detail)
+		}
+	})
+}
+
+// elsewhereFor is a caller's own account on a node whose copy is out of service and
+// whose router asks changes, beside that node.
+func elsewhereFor(t *testing.T, changes estate.PeopleChanger) (OwnAccountElsewhere, *Engine) {
+	t.Helper()
+	served := &directoryCopy{}
+	served.changeBy(changes)
+	served.listBy(listed{through: peopleThrough(50)})
+	e := statelessWithDirectory(t, served)
+	return OwnAccountElsewhere{pages: PeopleWriter{engine: e, rows: listed{through: peopleThrough(40)},
+		caller: iam.Principal{ID: uuid.MustParse(callerPerson), Kind: iam.KindPerson,
+			Via: iam.SessionName(callerLineage)},
+		settings: func(context.Context) auth.LineageSettings { return auth.LineageSettings{Admin: iam.AdminServe} },
+		out:      func(context.Context) bool { return true }}}, e
+}
+
+// A TOKEN IS MADE THROUGH ANOTHER NODE FOR ONESELF ALONE, and never on this node's
+// own copy while that is out of service: a service account's needs it. With nobody to
+// ask nothing is written. Mutations: ask for anybody's; fall back to the own writer.
+func TestATokenIsMadeElsewhereForItsOwnerAlone(t *testing.T) {
+	t.Parallel()
+	d := newDirectoryOfTwo(t)
+	before := d.node.IAM().Through()
+	mint := func(w PeopleWriter, person string) (iamdomain.TokenMinted, error) {
+		return w.MintToken(t.Context(), d.tokenOf(person))
+	}
+	for _, silent := range []bool{false, true} {
+		if _, err := mint(d.pages(silent, nil), d.colleague); !errors.Is(err, iamdomain.ErrOwnCopyNeeded) {
+			t.Errorf("a token for somebody else, nobody to ask %t = %v, want %v", silent, err, iamdomain.ErrOwnCopyNeeded)
+		}
+	}
+	if _, err := mint(d.pages(true, nil), d.admin); !errors.Is(err, statelog.ErrUnavailable) {
+		t.Errorf("a token with nobody to ask = %v, want %v", err, statelog.ErrUnavailable)
+	}
+	if now := d.node.IAM().Through(); now != before {
+		t.Errorf("the own rows moved to %v, want %v: something was written here", now, before)
+	}
+	w, in := d.pages(false, nil), d.tokenOf(d.admin)
+	var minted iamdomain.TokenMinted
+	if result, err := untilAnswered(func() (_ statelog.Result, err error) {
+		minted, err = w.MintToken(t.Context(), in)
+		return minted.Result, err
+	}); err != nil || !durable(result) {
+		t.Fatalf("their own token = %+v, %v, want it made", minted, err)
+	}
+	held, err := d.node.IAM().MachineToken(t.Context(), in.ID)
+	if err != nil || !held.Found || held.Owner.Login != "dana.founder" {
+		t.Errorf("the directory holds %+v (%v), want the token theirs", held, err)
+	}
+}

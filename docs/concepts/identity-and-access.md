@@ -1882,6 +1882,15 @@ to. The first verdict that finds the copy sound again ends it.
   signed in with before stays ended.
 - **A permission taken away through another node holds on this server's own rows
   too**, for sessions, tokens and what agents do for that person.
+- **You change your own account the same way**: your password, your authenticator
+  app, your recovery codes, your own access tokens, and the link to your single
+  sign-on account. This node checks what you typed and makes the codes and the
+  token itself, so the other node gets them only sealed or hashed, as they are
+  stored. That node decides on its own rows whether the session you ask from still
+  stands and whether you confirmed who you are in time, and it changes nobody's
+  account but yours. For a link, that is judged as it stood when you left for the
+  issuer. A new password's session is opened there too; where none can be, the
+  answer says the password was changed and to sign in with it.
 - **This node never makes such a change on its own copy.** With no other node to
   make it, it is `503` and nothing is changed; one whose answer was lost is
   `503` with `outcome: unknown`, and is sent again under its operation's id.
@@ -1892,9 +1901,8 @@ to. The first verdict that finds the copy sound again ends it.
   refused whole, before its first record. The answer says to sign in to another
   server or to try again later.
 
-Confirming who you are after single sign-on, linking your account to it, redeeming
-invitations and password links, and changing how you sign in yourself still need
-this node's own copy.
+Confirming who you are after single sign-on, and redeeming invitations and password
+links, still need this node's own copy.
 
 ### The three credential shapes meet at one frame
 

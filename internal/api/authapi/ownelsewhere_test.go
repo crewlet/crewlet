@@ -1,0 +1,295 @@
+package authapi_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/url"
+	"reflect"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/api/authapi"
+	"github.com/crewlet/crewlet/internal/api/httpjson"
+	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/iamdomain"
+	"github.com/crewlet/crewlet/internal/statelog"
+)
+
+// ONE'S OWN ACCOUNT ON A NODE WHOSE IDENTITY COPY IS OUT OF SERVICE: read on another
+// node's rows and changed through it, as a sign-in there is.
+
+// ownedElsewhere is another node's writer as a change to one's own account reaches it.
+type ownedElsewhere struct {
+	mu      sync.Mutex
+	as      []string
+	changes []any
+	err     error
+	outcome statelog.Outcome
+}
+
+// changedAt is where a change made through another node landed.
+var changedAt = statelog.Position{Stream: lookedUpAt.Stream, Seq: 80}
+
+func (o *ownedElsewhere) asPerson(p iam.Principal) authapi.AccountWriter {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.as = append(o.as, p.Login)
+	return o
+}
+
+func (o *ownedElsewhere) make(change any, opID string) (statelog.Result, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.changes = append(o.changes, change)
+	if o.err != nil {
+		return statelog.Result{}, o.err
+	}
+	outcome := o.outcome
+	if outcome == "" {
+		outcome = statelog.OutcomeApplied
+	}
+	return statelog.Result{Outcome: outcome, Position: changedAt, OpID: opID}, nil
+}
+
+func (o *ownedElsewhere) EnrolAuthenticator(_ context.Context, in iamdomain.AuthenticatorEnrolment) (statelog.Result, error) {
+	return o.make(in, in.OpID)
+}
+
+func (o *ownedElsewhere) ReplaceRecoveryCodes(_ context.Context, in iamdomain.RecoveryCodes) (statelog.Result, error) {
+	return o.make(in, in.OpID)
+}
+
+func (o *ownedElsewhere) ChangeOwnPassword(_ context.Context, in iamdomain.OwnPassword) (iamdomain.Ended, error) {
+	result, err := o.make(in, in.OpID)
+	return iamdomain.Ended{Epoch: 5, Result: result}, err
+}
+
+func (o *ownedElsewhere) SetIssuerLink(_ context.Context, in iamdomain.IssuerLinkEdit) (statelog.Result, error) {
+	return o.make(in, in.OpID)
+}
+
+// ownRig is an issuer rig whose identity copy is out of service.
+func ownRig(t *testing.T) (*issuerRig, *ownedElsewhere, *writtenElsewhere) {
+	t.Helper()
+	account, there := &ownedElsewhere{}, &writtenElsewhere{}
+	r := newIssuerRig(t, func(o *authapi.Options) {
+		o.Directory = answeredElsewhere{estate: o.Directory.(*estate), t: t}
+		o.Elsewhere, o.AccountElsewhere = there.asPerson, account.asPerson
+		o.OutOfService = func(context.Context) bool { return true }
+	})
+	return r, account, there
+}
+
+// changedHere is how many changes this node's own writer was asked for.
+func (r *issuerRig) changedHere() int {
+	r.estate.mu.Lock()
+	defer r.estate.mu.Unlock()
+	return len(r.estate.credentialOps) + len(r.estate.passwordSets) + len(r.estate.linkEdits)
+}
+
+// linked takes the session behind cookie to the issuer and back, to link dana's
+// account there, with nap between.
+func (r *issuerRig) linked(t *testing.T, cookie string, nap func()) (screen, outcome string) {
+	t.Helper()
+	where, flight := r.start(t, authapi.PathAuthOIDCLink, "", cookie)
+	nap()
+	back, err := r.issuer.Authorize(where, dana)
+	if err != nil {
+		t.Fatalf("authorize: %v", err)
+	}
+	return landedOn(t, r.returned(t, url.Values{"code": {back.Code}, "state": {back.State}}, flight, cookie))
+}
+
+// ownGestures is each change somebody makes to their own account, but the link,
+// which is a navigation.
+var ownGestures = []struct {
+	path string
+	body func(t *testing.T) string
+}{
+	{"/auth/password", func(t *testing.T) string { return codedChange(password, newPassword, appCode(t, clock)) }},
+	{"/auth/totp", enrolmentBody},
+	{"/auth/totp/recovery", func(*testing.T) string { return "" }},
+}
+
+// ONE'S OWN ACCOUNT IS CHANGED THROUGH ANOTHER NODE WHERE THIS ONE'S COPY IS OUT OF
+// SERVICE: each change once, by the person, and nothing asked of this node's own
+// writer. A new password's session is opened there too, on rows holding the change.
+//
+// Mutations: change any one here; open the new password's session here, or on rows
+// from before the change.
+func TestOnesOwnAccountIsChangedElsewhere(t *testing.T) {
+	t.Parallel()
+	for _, tc := range ownGestures {
+		t.Run(tc.path, func(t *testing.T) {
+			t.Parallel()
+			r, account, there := ownRig(t)
+			cookie := r.issuerSession(t, false, false, clock)
+			before := r.changedHere()
+			if rec := r.post(t, tc.path, tc.body(t), cookie); rec.Code != http.StatusOK {
+				t.Fatalf("answered %d %s", rec.Code, rec.Body)
+			}
+			if len(account.changes) != 1 || !reflect.DeepEqual(account.as, []string{"jane.doe"}) {
+				t.Errorf("changed elsewhere: %+v by %v, want one by the person", account.changes, account.as)
+			}
+			if now := r.changedHere(); now != before {
+				t.Errorf("this node's own writer was asked for %d changes, want none", now-before)
+			}
+			if tc.path != "/auth/password" {
+				return
+			}
+			if len(there.starts) != 1 || there.starts[0].After != changedAt {
+				t.Fatalf("opened elsewhere: %+v, want one session on rows holding the change", there.starts)
+			}
+			made := account.changes[0].(iamdomain.OwnPassword)
+			if got := there.starts[0].Proof.Password; got != made.CredentialID {
+				t.Errorf("the session rests on password %q, want the new one %q", got, made.CredentialID)
+			}
+		})
+	}
+	t.Run("a link", func(t *testing.T) {
+		t.Parallel()
+		r, account, _ := ownRig(t)
+		before := r.changedHere()
+		screen, outcome := r.linked(t, r.issuerSession(t, false, false, clock), func() { r.advance(4 * time.Minute) })
+		if screen != "/dashboard#/account" && !strings.HasPrefix(screen, "/dashboard#/account?") || outcome != "" {
+			t.Fatalf("landed on %q naming %q, want it linked", screen, outcome)
+		}
+		if len(account.changes) != 1 || r.changedHere() != before {
+			t.Fatalf("linked elsewhere %d times and here %d, want once elsewhere", len(account.changes), r.changedHere()-before)
+		}
+		edit := account.changes[0].(iamdomain.IssuerLinkEdit)
+		if edit.Issuer != r.blindOf(t, issuerClient, dana) || edit.PersonID != r.estate.person.ID {
+			t.Errorf("linked %+v, want the person and the subject", edit)
+		}
+		if edit.Began == (iamdomain.IssuerLinkEdit{}).Began {
+			t.Error("the link says nothing of when its person set out")
+		}
+	})
+}
+
+// WHAT ANOTHER NODE'S ROWS REFUSE IS ANSWERED AS THIS NODE'S WOULD HAVE BEEN: a
+// session over on them is no session, whose cookie goes; a step-up is asked for;
+// rows holding more than the caller was admitted on are no answer yet; and with no
+// node to ask it is this server's trouble. No try is counted for any of them.
+//
+// Mutations: answer them all as a failed write; keep the cookie of a session over.
+func TestAnOwnChangeRefusedElsewhereIsAnsweredAsHere(t *testing.T) {
+	t.Parallel()
+	for name, want := range map[string]struct {
+		err    error
+		status int
+		code   httpjson.Code
+		over   bool
+		lands  string
+	}{
+		"the session is over": {&authz.Refused{Over: true}, http.StatusUnauthorized,
+			httpjson.CodeSessionRevoked, true, "issuer_flight_lost"},
+		"a step-up": {&authz.Refused{Reason: authz.ReasonStepUp, Recency: iam.RecencyStepUp},
+			http.StatusForbidden, httpjson.CodeStepUpRequired, false, "issuer_unfinished"},
+		"newer rows": {&authz.Refused{Over: true, Newer: true}, http.StatusServiceUnavailable,
+			httpjson.CodeUnavailable, false, "issuer_unfinished"},
+		"no node": {statelog.ErrUnavailable, http.StatusServiceUnavailable, "", false, "issuer_unfinished"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			for _, tc := range ownGestures {
+				r, account, there := ownRig(t)
+				account.err = want.err
+				rec := r.post(t, tc.path, tc.body(t), r.issuerSession(t, false, false, clock))
+				if rec.Code != want.status || want.code != "" && codeOf(t, rec) != string(want.code) {
+					t.Errorf("%s answered %d %s, want %d %s", tc.path, rec.Code, rec.Body, want.status, want.code)
+				}
+				if cleared := len(rec.Result().Cookies()) != 0; cleared != want.over {
+					t.Errorf("%s cleared the cookie = %v, want %v", tc.path, cleared, want.over)
+				}
+				if len(there.starts)+len(there.closes) != 0 {
+					t.Errorf("%s opened %v and closed %v, want nothing", tc.path, there.starts, there.closes)
+				}
+				if _, failures := r.audit.snapshot(); len(failures) != 0 {
+					t.Errorf("%s counted %+v", tc.path, failures)
+				}
+			}
+			r, account, _ := ownRig(t)
+			account.err = want.err
+			if _, outcome := r.linked(t, r.issuerSession(t, false, false, clock), func() {}); outcome != want.lands {
+				t.Errorf("a link landed naming %q, want %q", outcome, want.lands)
+			}
+		})
+	}
+}
+
+// NOTHING TYPED OR MADE FOR THEM LEAVES THIS NODE IN THE CLEAR: no password, code or
+// seed, and no recovery code, is in what another node is handed. READ AS HANDED OVER,
+// not off the wire. And codes nobody can confirm are stored are shown to nobody.
+//
+// Mutations: hand over the seed as it was typed; the codes as they are shown; show them
+// beside an answer that was lost.
+func TestNothingOfAnOwnChangeCrossesInTheClear(t *testing.T) {
+	t.Parallel()
+	r, account, there := ownRig(t)
+	cookie, enrolment, code := r.issuerSession(t, false, false, clock), enrolmentBody(t), appCode(t, clock)
+	var typed struct{ Secret, Code string }
+	if err := json.Unmarshal([]byte(enrolment), &typed); err != nil {
+		t.Fatal(err)
+	}
+	r.post(t, "/auth/password", codedChange(password, newPassword, code), cookie)
+	r.post(t, "/auth/totp", enrolment, cookie)
+	var shown struct {
+		Codes []string `json:"codes"`
+	}
+	rec := r.post(t, "/auth/totp/recovery", "", cookie)
+	if err := json.Unmarshal(rec.Body.Bytes(), &shown); err != nil || len(shown.Codes) == 0 || len(account.changes) != 3 {
+		t.Fatalf("answered %d %s (%v) after %d changes, want codes and three", rec.Code, rec.Body, err, len(account.changes))
+	}
+	sent, err := json.Marshal(map[string]any{"changes": account.changes, "spends": there.spends, "starts": there.starts})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, clear := range append(shown.Codes, password, newPassword, code, typed.Secret, typed.Code) {
+		if strings.Contains(string(sent), clear) {
+			t.Errorf("%q is in what was handed over: %s", clear, sent)
+		}
+	}
+	account.outcome = statelog.OutcomeUnknown
+	rec = r.post(t, "/auth/totp/recovery", "", cookie)
+	if rec.Code != http.StatusServiceUnavailable || strings.Contains(rec.Body.String(), `"codes"`) {
+		t.Errorf("a set nobody can confirm answered %d %s, want 503 and no codes", rec.Code, rec.Body)
+	}
+}
+
+// A CHANGE THAT LANDED IS NEVER ANSWERED AS ONE TO TRY AGAIN: where the session that
+// follows it can't be opened, a new password asks for a sign-in with it, and a first
+// factor for one with a code from it. Mutation: answer what the opening answered.
+func TestAnOwnChangeThatLandedIsNotToTryAgain(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		path, says string
+		restricted bool
+		body       func(t *testing.T) string
+	}{
+		{"/auth/password", "password_changed", false, ownGestures[0].body},
+		{"/auth/totp", "enrolled", true, enrolmentBody},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			t.Parallel()
+			r, account, there := ownRig(t)
+			if tc.restricted {
+				passwordOnly(r.estate)
+			}
+			there.closeErr = errors.New("no data node took it")
+			rec := r.post(t, tc.path, tc.body(t), r.issuerSession(t, false, tc.restricted, clock))
+			if rec.Code != http.StatusAccepted || !strings.Contains(rec.Body.String(), tc.says) ||
+				!strings.Contains(rec.Body.String(), "ign in again with") {
+				t.Errorf("answered %d %s, want 202 saying to sign in again", rec.Code, rec.Body)
+			}
+			if len(account.changes) != 1 || len(there.starts) != 0 {
+				t.Errorf("changed %d times and opened %v, want one change and no session", len(account.changes), there.starts)
+			}
+		})
+	}
+}

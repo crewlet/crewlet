@@ -13,6 +13,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
+	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -285,6 +286,50 @@ func (s *Service) opener(elsewhere bool, person iam.Principal) Opener {
 		return s.elsewhere(person)
 	}
 	return s.behalf(person)
+}
+
+// account is what person's own account is changed through: another node, or this
+// node's own writer.
+func (s *Service) account(elsewhere bool, person iam.Principal) AccountWriter {
+	if elsewhere {
+		return s.accountElsewhere(person)
+	}
+	return s.behalf(person)
+}
+
+// refusedThere answers a change to one's own account that another node refused on
+// its own rows ([authz.Refused]), as this one's routes would have on them, and
+// reports whether err was one. Newer rows are no answer yet: asked again, the
+// change is judged here on rows that hold as much.
+func (s *Service) refusedThere(w http.ResponseWriter, r *http.Request, event, opID string, err error) bool {
+	var there *authz.Refused
+	if !errors.As(err, &there) {
+		return false
+	}
+	log.InfoContext(r.Context(), event, "op_id", opID, "error", there)
+	switch {
+	case there.Newer:
+		httpjson.UnavailableWith(w, httpjson.CodeUnavailable, auth.RetryIdentity(nil), httpjson.Detail{
+			"detail": "Your account changed while this was asked, so nothing was changed. " +
+				statelog.TryAgainSoon, "op_id": opID})
+	case there.Over:
+		s.clearSession(w)
+		httpjson.Fail(w, http.StatusUnauthorized, httpjson.CodeSessionRevoked)
+	default:
+		status, code, fields := authz.RefusalFields(there.Decision())
+		httpjson.FailWithFields(w, status, code, fields)
+	}
+	return true
+}
+
+// openAside is [Service.openSignIn] after a change that has landed, whose failure
+// must not be answered as the change's: aside holds what it answered.
+func (s *Service) openAside(r *http.Request, held iamdomain.Sighting, how signIn) (
+	answer loginResponse, aside *navigation, opened bool) {
+
+	aside = newNavigation()
+	answer, opened = s.openSignIn(aside, r, held, how)
+	return answer, aside, opened
 }
 
 // rehashPassword rewrites a password verifier written under a weaker cost at
