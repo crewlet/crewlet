@@ -879,6 +879,8 @@ func TestAHostThatKeepsNoBoxSaysSoAtOnce(t *testing.T) {
 		after  time.Duration
 	}{
 		"a later turn ended": {refuse: func(s *movedSeat) { s.host.kept.heads = headsSpy{later: true} }},
+		"the log silent on what came later": {after: keepUnlookedFor,
+			refuse: func(s *movedSeat) { s.host.kept.heads = headsSpy{err: errors.New("no answer")} }},
 		"its records silent": {after: keepUnlookedFor,
 			refuse: func(s *movedSeat) { s.records.listErr = errors.New("no answer") }},
 	} {

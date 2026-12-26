@@ -204,6 +204,11 @@ var errKeepUnlooked = errors.New("sandbox: the box could not be looked at, so it
 // meanwhile would buy nobody anything. One past its age goes ([Coordinator.keepable]).
 var errKeepUndecided = errors.New("sandbox: what decides whether the box is kept could not be read")
 
+// errHeadUnread is one the executor log left undecided. FOR A SEAT HELD ELSEWHERE IT IS BOUNDED, by
+// [keepUnlookedFor]: the ending is its holder's to finish, which may well reach the log this node does
+// not. The runs store's silence stays unbounded there too: this node couldn't say the box went.
+var errHeadUnread = fmt.Errorf("%w: its conversation's head", errKeepUndecided)
+
 // errKeepWaits is a keep that found a read of the job at work in the box: it has not begun, and is
 // made once that has ended.
 var errKeepWaits = errors.New("sandbox: a read of the run's job is still at work in its box, which is kept after it")
@@ -774,7 +779,7 @@ func (c *Coordinator) decideBox(ctx context.Context, run PendingRun) (bool, erro
 	later, err := c.kept.heads.ReadAfter(ctx, run.AgentHandle, run.ConversationKey, readThrough)
 	switch {
 	case err != nil:
-		return false, c.notKept(whole, run, fmt.Errorf("%w: its conversation's head: %w", errKeepUndecided, err))
+		return false, c.notKept(whole, run, fmt.Errorf("%w: %w", errHeadUnread, err))
 	case later:
 		log.InfoContext(ctx, "sandbox_box_not_kept", "turn_id", run.TurnID, "sandbox_id", run.SandboxID,
 			"detail", "a turn that read the conversation later has already ended with a session, so this "+
@@ -1006,6 +1011,9 @@ func (c *Coordinator) notKept(whole context.Context, run PendingRun, err error) 
 	}
 	ctx := whole
 	undecided, away := errors.Is(err, errKeepUndecided), unasked(ctx, err)
+	if _, held := c.leaseOf(run.AgentHandle); !held && errors.Is(err, errHeadUnread) {
+		undecided, away = false, true
+	}
 	since := c.unlookedSince(run)
 	if undecided || away && (since.IsZero() || c.now().Sub(since) < keepUnlookedFor) {
 		log.WarnContext(ctx, "sandbox_box_unlooked", "turn_id", run.TurnID, "sandbox_id", run.SandboxID,
@@ -1017,7 +1025,7 @@ func (c *Coordinator) notKept(whole context.Context, run PendingRun, err error) 
 		return fmt.Errorf("%w: %w", errKeepUnlooked, err)
 	}
 	if away {
-		err = fmt.Errorf("the box could not be looked at for %s: %w", keepUnlookedFor, err)
+		err = fmt.Errorf("the box could not be looked at, or decided on, for %s: %w", keepUnlookedFor, err)
 	}
 	log.WarnContext(ctx, "sandbox_box_not_kept", "turn_id", run.TurnID, "sandbox_id", run.SandboxID,
 		"error", err.Error(), "detail", "the box is reclaimed, and its conversation's next turn starts in a new one")
