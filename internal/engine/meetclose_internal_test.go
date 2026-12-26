@@ -12,6 +12,7 @@ import (
 
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/meet"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/memory"
@@ -21,33 +22,45 @@ import (
 // AN IDLE MEET IS CLOSED BY THE ENGINE'S WORD, UNLESS A SEAT IN IT WORKS ON: a
 // meet nobody spoke in since the cutoff closes, idle, with the engine's closing
 // word numbered in the same write; one whose joined run holds its slot and
-// waits on nothing is left for its word; one spoken in since is left; and a
-// second sweep closes nothing more.
+// waits on nothing is left for its word, unless that one is done with the meet's
+// outcome and has none left to say; one spoken in since is left; and a second sweep
+// closes nothing more.
 //
-// Mutation: close a meet a seat works on, or one spoken in after the cutoff,
-// or close without the word, and this goes red.
+// Mutation: close a meet a seat works on, or one spoken in after the cutoff, or close
+// without the word, or wait for the word of one that is done, and this goes red.
 func TestAnIdleMeetIsClosedByTheEnginesWordUnlessASeatWorksOn(t *testing.T) {
 	t.Parallel()
 	r := newMeetRig(t)
 	sweep := meetSweep{e: r.e}
-	if meetIdleWord == "" || idleSaid(time.Hour) != "an hour" || idleSaid(2*time.Hour) != "2 hours" {
-		t.Fatalf("the idle word says %q", meetIdleWord)
+	if idleSaid(time.Hour) != "an hour" || idleSaid(2*time.Hour) != "2 hours" {
+		t.Fatalf("an idle meet's hours are said %q and %q", idleSaid(time.Hour), idleSaid(2*time.Hour))
 	}
 	quiet := r.openMeet(t, "lead-gone", map[string]string{"swe": "swe-gone", "qa": "qa-gone"})
 	working := r.quietMeet(t, "swe-work")
+	done := r.openMeet(t, "lead-gone", map[string]string{"swe": "swe-work", "qa": "qa-gone"})
+	if _, err := r.e.meets.Update(t.Context(), done.ID, func(m meet.Meet) (meet.Meet, error) {
+		m, _, err := m.SendSaid("lead", nil, false, types.MeetKindOutcome, m.LastAt)
+		if err == nil {
+			m, _, err = m.DoneSaid("swe", m.LastAt)
+		}
+		return m, err
+	}); err != nil {
+		t.Fatalf("lead's outcome, swe done with it: %v", err)
+	}
 	if n, err := sweep.Sweep(t.Context(), time.Now().Add(-time.Hour)); err != nil || n != 0 {
 		t.Fatalf("a sweep with every meet spoken in since its cutoff closed %d (%v), want none", n, err)
 	}
-	if n, err := sweep.Sweep(t.Context(), time.Now().Add(time.Minute)); err != nil || n != 1 {
-		t.Fatalf("the sweep closed %d meets (%v), want the quiet one", n, err)
+	if n, err := sweep.Sweep(t.Context(), time.Now().Add(time.Minute)); err != nil || n != 2 {
+		t.Fatalf("the sweep closed %d meets (%v), want the quiet one and the one swe is done with", n, err)
 	}
 	got := r.meetOf(t, quiet.ID)
 	if got.Open() || got.CloseReason != meet.CloseIdle || got.ClosedBy != "" || got.Seq != quiet.Seq+1 {
 		t.Errorf("the quiet meet is open %v, closed %q by %q at seq %d; want closed idle by the engine "+
 			"after its word", got.Open(), got.CloseReason, got.ClosedBy, got.Seq)
 	}
-	if !r.meetOf(t, working.ID).Open() {
-		t.Error("the meet swe works in was closed idle")
+	if !r.meetOf(t, working.ID).Open() || r.meetOf(t, done.ID).Open() {
+		t.Errorf("the meet swe works in is open %v, and the one it is done with %v; want the first alone open",
+			r.meetOf(t, working.ID).Open(), r.meetOf(t, done.ID).Open())
 	}
 	if n, err := sweep.Sweep(t.Context(), time.Now().Add(time.Minute)); err != nil || n != 0 {
 		t.Errorf("a second sweep closed %d (%v), want nothing more", n, err)
@@ -88,7 +101,7 @@ func TestACloseIsSaidWhateverBecameOfTheMessageBeforeIt(t *testing.T) {
 		m, _, err = m.Join("swe", meet.HowRun, "job-swe", "swe-turn", now)
 	}
 	for err == nil && m.Used < m.Budget-1 {
-		m, _, err = m.Send("cto", nil, false, false, now)
+		m, _, err = m.Send("cto", nil, false, "", now)
 	}
 	if err != nil {
 		t.Fatalf("the meet: %v", err)
@@ -103,8 +116,8 @@ func TestACloseIsSaidWhateverBecameOfTheMessageBeforeIt(t *testing.T) {
 	e.epoch.current.Store(&Company{Org: audienceChart(t)})
 
 	sent, err := e.sendMeet(ctx, meetWriter{Seat: "cto", TurnID: "cto-turn"}, m,
-		m.Message(0, "cto", "cto-turn", nil, "one more thing", false, false))
-	if err == nil || sent.Seq != last || !sent.Closed {
+		m.Message(0, "cto", "cto-turn", nil, "one more thing", false, ""))
+	if err == nil || sent.Seq != last || sent.Meet.Open() {
 		t.Fatalf("the last message came to %+v, %v; want message %d undelivered and the meet closed", sent, err, last)
 	}
 	word := meetWakeID(m, last+1, "swe")

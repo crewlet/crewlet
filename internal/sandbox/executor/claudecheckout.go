@@ -20,7 +20,8 @@ import (
 // import one level of its depth is spent: D1..D3 where a root session reaches
 // D4), and the skills of its .claude/skills; a checkout cloned during the run
 // is handed its skills alone (claude-nested), Claude Code loading its
-// CLAUDE.md files and rules itself.
+// CLAUDE.md files and rules itself. The one a run starts in by its seat's trust is
+// handed neither (claudestart.go).
 var claudeCheckouts = checkoutSpec{Instructions: []checkoutSlot{{Names: []string{"CLAUDE.md"}},
 	{Names: []string{".claude/CLAUDE.md"}}, {Names: []string{"CLAUDE.local.md"}},
 	{Tree: &checkoutTree{Tree: ".claude/rules", Suffix: ".md", Form: checkoutFormClaude,
@@ -41,9 +42,12 @@ func (ClaudeCode) checkoutHome(paths Paths) checkoutHome {
 
 var _ homeKeeper = ClaudeCode{}
 
-// homeRestore takes a run's copied skills out of the home, run by the clear before every
+// homeRestore takes a run's copied skills out of the home, and the folder its start
+// trusted out of Claude Code's state ([claudeDistrust]), run by the clear before every
 // run whichever harness it runs, so none a killed run left is there once the next starts.
-func (c ClaudeCode) homeRestore(p Paths) string { return c.checkoutHome(p).restore() }
+func (c ClaudeCode) homeRestore(p Paths) string {
+	return everyStep(c.checkoutHome(p).restore(), claudeDistrust(p))
+}
 
 // claudeInstructionsSwitch has Claude Code load the CLAUDE.md of each directory `--add-dir`
 // names, in their order, behind the home's own rules and all of the working directory's
@@ -80,8 +84,13 @@ func writeClaudeCheckouts(ctx context.Context, box sandbox.Sandbox, req sandbox.
 	} else if err != nil {
 		return false, err
 	}
-	home := ClaudeCode{}.checkoutHome(paths)
-	if err := box.WriteFile(ctx, paths.ClaudeCheckoutLaunch(), home.launchConfig(paths, claudeCheckouts, req.ReportedRepos)); err != nil {
+	home, spec := ClaudeCode{}.checkoutHome(paths), claudeCheckouts
+	if spec.RepoConfig = claudeRepoConfig(req, paths); spec.RepoConfig != nil {
+		if err := writeClaudeStart(ctx, box, paths); err != nil {
+			return false, err
+		}
+	}
+	if err := box.WriteFile(ctx, paths.ClaudeCheckoutLaunch(), home.launchConfig(paths, spec, req.ReportedRepos)); err != nil {
 		return false, fmt.Errorf("executor: writing what hands the run's repositories their instructions: %w", err)
 	}
 	manifest, err := json.MarshalIndent(claudeSkillsManifest{Name: claudeCheckoutsPluginName,
@@ -117,16 +126,17 @@ func writeClaudeCheckouts(ctx context.Context, box sandbox.Sandbox, req sandbox.
 // and the skip log says a repository cloned later is not handed its skills.
 // After the skills', notes' and guard's gates, before the pin's
 // ([claudePinGate]). The script's end prints the skip log
-// ([checkoutHome.ended]) once this gate removed a killed run's.
+// ([checkoutHome.ended]). The checkout the launch chose to start in is entered here
+// ([claudeStartEnter]), so what follows reads its settings as the start directory's.
 func claudeCheckoutsGate(paths Paths) string {
 	q := shellword.Quote
 	h := ClaudeCode{}.checkoutHome(paths)
 	by := q(paths.ClaudeHooksOffBy())
 	dirs := q(h.addDirs())
-	return "if at " + floorArgs(claudeCheckoutsFloor) + "; then\nho=$hk\nmkdir -p " + q(path.Dir(h.sections)) + " || exit 1\n" + h.gate() +
+	return "if at " + floorArgs(claudeCheckoutsFloor) + "; then\nho=$hk\nmkdir -p " + q(path.Dir(h.sections)) + " || exit 1\n" + claudeStartGate(by) + h.gate() +
 		"if [ -s " + dirs + " ]; then\n" + `while IFS= read -r rd; do set -- "$@" --add-dir "$rd"; done < ` + dirs + "\n" +
 		"export " + claudeInstructionsSwitch + "=1\nfi\n" +
-		"chome() { " + h.ended(h.restore()) + "; }\n" +
+		"chome() { " + h.ended(ClaudeCode{}.homeRestore(paths)) + `; [ -z "${cst-}" ] || rm -f "$cs"` + "; }\n" + claudeStartEnter(paths) +
 		`if [ -n "$hk" ] && [ -z "$ho" ] && [ -s ` + by + ` ]; then hk=; printf 'crewlet: checkouts cloned ` +
 		`during the run are not handed their skills: %s, so Claude Code runs no hook of this run\n' ` +
 		`"$(cat ` + by + `)" >> ` + q(h.skipped()) + "; fi\n" +

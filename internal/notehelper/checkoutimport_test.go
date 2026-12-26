@@ -101,14 +101,15 @@ func TestASpecThatImportsItsInstructionsHandsEachFileAsAnImport(t *testing.T) {
 
 // A CHECKOUT THAT IS A LINK OUT OF THE WORKING DIRECTORY IS HANDED ITS TEXT, whole and as it
 // stands, in a directory of its own, since Claude Code loads no import from there: its files
-// and the rules a session loads at its start, less their frontmatter, each under its name.
-// So nothing one text leaves open reaches the next checkout, linked or not. A file that
-// leads out of the checkout stays out. That what a text imports is not loaded is told the
-// run and said, once a checkout, and only where a text may hold an import.
+// and the rules a session loads at its start, less their frontmatter, each under its name,
+// and after each the files it imports in its checkout, once. So nothing one text leaves
+// open reaches the next checkout, linked or not. A file that leads out of the checkout stays
+// out. That what a text imports from there is not loaded is told the run and said, once a
+// checkout, and only where a text imports a file that is there.
 //
 // Mutations, each red: import it all the same; keep it among the sections; follow the link
-// out of the checkout; hand a rule only some paths load; keep the frontmatter; say nothing of
-// the imports, or where there can be none; list the sections' directory last, or an empty one.
+// or an import out of the checkout; hand a rule only some paths load; keep the frontmatter;
+// say nothing of the imports, or of one of no file; follow one in code, or a file twice; list the sections' directory last, or an empty one.
 func TestACheckoutLinkedFromOutsideIsHandedItsText(t *testing.T) {
 	t.Parallel()
 	outside, err := filepath.EvalSymlinks(t.TempDir())
@@ -116,8 +117,14 @@ func TestACheckoutLinkedFromOutsideIsHandedItsText(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeTree(t, outside, map[string]string{"out.md": "OUT\n",
-		"open/CLAUDE.md":              "OPEN-TEXT\n\n@../up.md, `@x`\n\n```sh\nmake\n",
-		"open/.claude/CLAUDE.md":      "@AGENTS.md\n",
+		"open/CLAUDE.md":              "OPEN-TEXT\n\n@../up.md and `@x`\n\n```sh\nmake\n",
+		"up.md":                       "UP\n",
+		"open/.claude/CLAUDE.md":      "@../AGENTS.md @gone.md\n",
+		"open/AGENTS.md":              "AGENTS-TEXT @docs/a\\ b.md#top\n@CLAUDE.md\n",
+		"open/docs/a b.md":            "DEEP-TEXT\n~~~\n@code.md\n~~~\n@./more.md\n",
+		"open/docs/code.md":           "CODE\n",
+		"open/docs/more.md":           "MORE-TEXT\n",
+		"open/x":                      "X\n",
 		"open/.claude/rules/all.md":   "---\npaths: \"**\"\n---\nRULE-ALL\n",
 		"open/.claude/rules/some.md":  "---\npaths: \"src/**\"\n---\nRULE-SOME\n",
 		"open/.claude/rules/blank.md": "---\n---\n\n",
@@ -139,8 +146,10 @@ func TestACheckoutLinkedFromOutsideIsHandedItsText(t *testing.T) {
 		got, said := r.launchImporting(t, claudeRules())
 		work := r.workdir(t)
 		want := []string{
-			"open: for `open` with root " + work + "/open\n\n" + linkedImports + "\n\nFrom `CLAUDE.md`:\n\nOPEN-TEXT\n\n@../up.md, `@x`\n\n```sh\nmake\n\n" +
-				"From `.claude/CLAUDE.md`:\n\n@AGENTS.md\n\nFrom `.claude/rules/all.md`:\n\nRULE-ALL",
+			"open: for `open` with root " + work + "/open\n\n" + linkedImports + "\n\nFrom `CLAUDE.md`:\n\nOPEN-TEXT\n\n@../up.md and `@x`\n\n```sh\nmake\n\n" +
+				"From `.claude/CLAUDE.md`:\n\n@../AGENTS.md @gone.md\n\nFrom `AGENTS.md`:\n\nAGENTS-TEXT @docs/a\\ b.md#top\n@CLAUDE.md\n\n" +
+				"From `docs/a b.md`:\n\nDEEP-TEXT\n~~~\n@code.md\n~~~\n@./more.md\n\nFrom `docs/more.md`:\n\nMORE-TEXT\n\n" +
+				"From `.claude/rules/all.md`:\n\nRULE-ALL",
 			"plain one: for `plain one` with root " + work + "/plain one\n\nFrom `CLAUDE.md`:\n\nPLAIN-TEXT",
 		}
 		sections := ""
@@ -153,7 +162,7 @@ func TestACheckoutLinkedFromOutsideIsHandedItsText(t *testing.T) {
 		}
 		for line, times := range map[string]int{
 			"the instructions " + work + "/open/CLAUDE.local.md are left out: it leads out of its checkout": 1,
-			"the checkout " + work + "/open is a link out of the working directory":                         1,
+			"the checkout " + work + "/open lies outside the directory the run starts in":                   1,
 			"the checkout " + work + "/plain one":                                                           0,
 		} {
 			if strings.Count(said, line) != times {
@@ -163,6 +172,38 @@ func TestACheckoutLinkedFromOutsideIsHandedItsText(t *testing.T) {
 	}
 	if strings.Contains(linkedImports, "@") {
 		t.Errorf("%q holds an at sign, which could be an import", linkedImports)
+	}
+}
+
+// WHAT IS HANDED OF A LINKED CHECKOUT IS ITS OWN FILE, HOWEVER LONG AND IN WHATEVER
+// ENCODING, which no import line would bring either; one that is no text is named, and what
+// it imports is bounded together, each past the bound left to be read.
+func TestALinkedCheckoutsOwnFileIsNeverLost(t *testing.T) {
+	t.Parallel()
+	outside := t.TempDir()
+	half := strings.Repeat("y", maxFollowed/2+1)
+	writeTree(t, outside, map[string]string{
+		"long/CLAUDE.md": "LONG-TEXT @one.md @two.md\n" + half + half, "long/one.md": "ONE-TEXT " + half, "long/two.md": "TWO-TEXT " + half,
+		"latin/CLAUDE.md":            "LATIN-TEXT caf\xe9, d\xe9j\xe0 vu, and a long enough line beside them @.claude/rules/all.md\n",
+		"latin/.claude/rules/all.md": "RULE-ONCE\n",
+		"image/CLAUDE.md":            "IMAGE-TEXT\x00\x01"})
+	r := newRepoRun(t, nil)
+	for _, name := range []string{"long", "latin", "image"} {
+		finishedGit(t, filepath.Join(outside, name, ".git"))
+		if err := os.Symlink(filepath.Join(outside, name), filepath.Join(r.work, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.launchImporting(t, claudeRules())
+	handed := strings.Join(r.handedDirs(t), "\n")
+	for text, want := range map[string]bool{"LONG-TEXT": true, "ONE-TEXT": true, "TWO-TEXT": false, linkedImports: true,
+		"LATIN-TEXT caf\uFFFD": true, "IMAGE-TEXT": false, "`CLAUDE.md` is no plain text": true} {
+		if strings.Contains(handed, text) != want {
+			t.Errorf("the launch hands %q %t, want %t", text, !want, want)
+		}
+	}
+	if n := strings.Count(handed, "RULE-ONCE"); n != 1 {
+		t.Errorf("a rule its instructions import comes %d times, want once", n)
 	}
 }
 

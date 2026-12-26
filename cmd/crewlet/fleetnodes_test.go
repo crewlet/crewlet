@@ -52,7 +52,7 @@ func newFakeFleet(t *testing.T, stands ...fleetStands) *fakeFleet {
 		defer f.mu.Unlock()
 		if r.Method == http.MethodPost {
 			f.asked = append(f.asked, r.URL.RequestURI())
-			if refusal, refused := api.RenderNodeRefusal(f.refuse); refused {
+			if refusal, refused := api.RenderNodeRefusal("node-b", f.refuse); refused {
 				refusal.Write(w)
 				return
 			}

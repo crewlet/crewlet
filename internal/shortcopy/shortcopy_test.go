@@ -12,11 +12,15 @@ import (
 
 var noon = time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
 
-// held is member's copy of a stream of three, msgs messages up to last.
+// held is member's copy of a stream of three, msgs messages up to last, which its server writes.
 func held(member string, msgs, first, last uint64) streamCopy {
 	return streamCopy{member: idOf(member), group: "S-1", members: ids("a", "b", "c"),
-		msgs: msgs, first: first, last: last, firstAt: noon.Add(-time.Hour), at: noon}
+		msgs: msgs, first: first, last: last, firstAt: noon.Add(-time.Hour), at: noon, writes: writingOn}
 }
+
+// stopped is c as one that its server no longer writes, and untold one of which it didn't say.
+func stopped(c streamCopy) streamCopy { c.writes = writingStopped; return c }
+func untold(c streamCopy) streamCopy  { c.writes = writingUntold; return c }
 
 func with(c streamCopy, change func(*streamCopy)) streamCopy {
 	change(&c)
@@ -475,19 +479,33 @@ func TestTheOnlyWholeCopyIsStillNamedWhenItsMemberIsAway(t *testing.T) {
 
 // A MEMBER THAT HOLDS NO MORE THAN THIS SHORT ONE NOW IS NOT CALLED WHOLE any longer, though the
 // one that holds the most is away and there is nothing else to hold it against.
+// Nor while that one stands still, which measures nobody.
 func TestACopyThatShrankWhileTheFullestIsAwayIsNotCalledWhole(t *testing.T) {
 	t.Parallel()
-	r, own := threeCopies(held("a", 197, 70, 266), held("b", 266, 1, 266), leader(held("c", 266, 1, 266)), noon)
+	for _, b := range []streamCopy{held("b", 266, 1, 266), stopped(held("b", 266, 1, 266))} {
+		shrinksBeside(t, b)
+	}
+}
+
+func shrinksBeside(t *testing.T, b streamCopy) {
+	t.Helper()
+	r, own := threeCopies(held("a", 197, 70, 266), b, leader(held("c", 266, 1, 266)), noon)
 	r.differs[pair{"S", idOf("b")}] = difference{since: noon.Add(-lookEvery), last: noon, missing: 69}
+	still := b.writes == writingStopped
 	for _, c := range []struct {
 		now  time.Time
 		copy streamCopy
 		want []string
 	}{{noon, r.said[idOf("c")].copies["S"], []string{"b", "c"}}, {noon.Add(time.Hour), with(held("c", 197, 70, 266), func(c *streamCopy) { c.copies = 3 }), []string{"b"}}} {
 		r.said[idOf("c")] = report{at: c.now, copies: map[string]streamCopy{"S": c.copy}, since: noon}
+		if still {
+			// b answers on, and is named as whole at neither look.
+			r.said[idOf("b")] = report{at: c.now, copies: r.said[idOf("b")].copies, since: noon}
+			c.want = slices.DeleteFunc(c.want, func(name string) bool { return name == "b" })
+		}
 		weighAll(r, own, c.now)
 		if got := r.short(c.now); len(got) != 1 || !slices.Equal(got[0].Whole, c.want) {
-			t.Errorf("c holds %d messages: reported %+v, want %q named as whole", c.copy.msgs, got, c.want)
+			t.Errorf("c holds %d messages, b standing still %t: reported %+v, want %q named as whole", c.copy.msgs, still, got, c.want)
 		}
 	}
 }

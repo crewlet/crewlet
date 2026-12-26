@@ -37,6 +37,7 @@ var versionedFields = statelog.RecordFields{
 	{Name: "ReceiptTake.As stopped", Op: string(OpTake),
 		Path: []string{"mutation", "as"}, Equals: string(TakenStopped)},
 	statelog.GatesField(string(OpGeneration)),
+	statelog.RowsField(string(OpGeneration)),
 }
 
 // RecordEnvelope decodes WHATEVER THE RECORD NEEDS, before that is asked.
