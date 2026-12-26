@@ -14,13 +14,9 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'cases'
-          - 'suite ./internal/statelog ./internal/coord/... ./internal/worklet'
-          - 'say ./internal/engine Reanchor|Evict|Replaced|LeftBehind|Restored|Rebuilt|Stood 1'
-          - 'brk w-model-never-excuses-a-copy 10150304'
-          - 'brkset zv-back-again-unsaid zv-named-below-the-log zt-reads-past-the-first zv-none-evicted-below-the-floor zv-every-one-is'
-          - 'brkset zv-force-past-both zv-others-unsaid zv-no-word-read zv-unread-floor-names-it zv-unread-floor-asked-anyway'
-          - 'brkset zr-most-goes-on zr-stopped-one-goes-on zr-opener-is-sent-away zr-waits-whatever-it-lacks zg-relost-is-new'
+          - 'say ./internal/engine Reanchor|Elsewhere|AnotherLog 1'
+          - 'brkone zy-never-read-is-left-out XXX'
+          - 'look ./internal/engine ^TestZZSplit$ 90'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -29,7 +25,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: fa646011749323176ef05c415c0a7b3c3414eba4
+          ref: 4ef9ed981e33c4a96bac16ab75c9c6b6a9d80b06
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
