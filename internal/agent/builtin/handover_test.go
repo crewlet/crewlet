@@ -59,6 +59,7 @@ import (
 var handsOverWords = map[string]string{
 	builtin.ListRunsTool:             "TestListRunsHandsATitleOverInTheFenceOfWhatItsTurnWasAsked",
 	builtin.AnswerExecutorTool:       "TestEveryUntrustedReadIsFenced/answer_executor",
+	builtin.AnswerMeetOutcomeTool:    "TestAMeetsWordsReachAModelFencedAsTheirWritersWords/answer_meet_outcome",
 	builtin.CodeBlameTool:            "TestEveryUntrustedReadIsFenced/code_blame",
 	builtin.CodeCherryPickTool:       "TestEveryUntrustedReadIsFenced/code_cherry_pick",
 	builtin.CodeDiffTool:             "TestEveryUntrustedReadIsFenced/code_diff",
@@ -78,6 +79,7 @@ var handsOverWords = map[string]string{
 	builtin.GetArtifactTool:          "TestEveryArtifactToolResultIsFenced/get_artifact",
 	builtin.GetPageTool:              "TestEveryUntrustedReadIsFenced/get_page",
 	builtin.GetWorkItemTool:          "TestEveryUntrustedReadIsFenced/get_work_item",
+	builtin.LeaveMeetTool:            "TestAMeetsWordsReachAModelFencedAsTheirWritersWords/leave_meet",
 	builtin.ListArtifactsTool:        "TestEveryArtifactToolResultIsFenced/list_artifacts",
 	builtin.ListArtifactCommentsTool: "TestAThreadsWordsReachAModelFenced",
 	builtin.ListChannelsTool:         "TestEveryUntrustedReadIsFenced/list_channels",

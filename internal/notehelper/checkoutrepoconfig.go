@@ -44,6 +44,16 @@ type launchRepoConfig struct {
 	Agent   string             `json:"agent"`
 	Home    *launchHome        `json:"home"`
 	Trusts  *launchTrusts      `json:"trusts,omitempty"`
+	// OwnServers, Plugin, SignIn and TrustAdded are for a harness that starts
+	// inside a trusted checkout alone ([launchRepoConfig.startInside]): Crewlet's own of
+	// Servers, how the run's own plugins' names begin, the settings that decide where its
+	// model calls go, and the record of the folder a start trusts.
+	OwnServers []string      `json:"ownServers,omitempty"`
+	Plugin     string        `json:"plugin,omitempty"`
+	SignIn     *launchSignIn `json:"signIn,omitempty"`
+	TrustAdded string        `json:"trustAdded,omitempty"`
+	// markets are those the run's home knows ([launchRepoConfig.readHomeMarkets]), nil until they are read.
+	markets *homeMarkets
 }
 
 // launchHome is the box home whose config the harness loads at every start:
@@ -112,6 +122,11 @@ type handedForm struct {
 	// trustedSkills, the skill directories it reads there only once trusted.
 	starts        bool
 	trustedSkills []string
+	// inside is a harness that loads all a checkout holds wherever it starts in
+	// one, so its run starts there only where the seat trusts it ([startInside]),
+	// and own, why a checkout may not load, in place of the names above.
+	inside bool
+	own    func(rc *launchRepoConfig, fsys fs.FS) (file, what string)
 }
 
 // handedForms is each harness whose repository config a launch gates.
@@ -120,7 +135,8 @@ var handedForms = map[repoconfig.Harness]handedForm{
 		servers: []string{"mcp_config.json", "plugins/*/mcp_config.json"},
 		hooks:   []string{"hooks.json", "plugins/*/hooks.json", "plugins/*/hooks/hooks.json"},
 		agents:  []string{"agents/*", "plugins/*/agents/*"}, jsonAs: agyJSON},
-	repoconfig.Copilot: {starts: true, trustedSkills: []string{".copilot/skills"}},
+	repoconfig.Copilot:    {starts: true, trustedSkills: []string{".copilot/skills"}},
+	repoconfig.ClaudeCode: {inside: true, own: (*launchRepoConfig).claudeOwn},
 }
 
 // check refuses a repoConfig the launch cannot follow.
@@ -136,6 +152,15 @@ func (rc *launchRepoConfig) check() error {
 	}
 	if rc.Unread && len(rc.Trusted) > 0 {
 		return errors.New("the launch config's repoConfig is unread yet names trusts")
+	}
+	if form.inside {
+		if len(rc.Servers) == 0 || len(rc.OwnServers) == 0 || rc.Plugin == "" || rc.SignIn == nil || len(rc.SignIn.Env) == 0 ||
+			!filepath.IsAbs(rc.TrustAdded) || rc.Trusts != nil || rc.Home != nil {
+			return errors.New("the launch config's repoConfig names no servers, plugin or sign-in settings, which no " +
+				"checkout the run starts in may take, or no record of the folder a start trusts, or names folders or a " +
+				"home its harness does not gate by")
+		}
+		return nil
 	}
 	if form.starts {
 		if rc.Trusts == nil || !filepath.IsAbs(rc.Trusts.File) || !filepath.IsAbs(rc.Trusts.Home) ||
@@ -326,6 +351,9 @@ func (rc *launchRepoConfig) loads(name, root, gitlet string, stderr io.Writer) (
 // for none. Only those keys count, never the name written anywhere else, as
 // in a command or an environment.
 func (rc *launchRepoConfig) ownNames(root string) (file, what string) {
+	if own := handedForms[rc.Harness].own; own != nil {
+		return own(rc, checkoutFiles(root))
+	}
 	return rc.ownNamesIn(checkoutFiles(root), repoconfig.Roots(rc.Harness), nil, nil, rc.Servers)
 }
 

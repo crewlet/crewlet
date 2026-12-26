@@ -85,7 +85,7 @@ func (c *company) ReleaseModule(_ context.Context, _ artifactsdomain.Call, h obj
 }
 
 func (c *company) RemoveModule(_ context.Context, _ artifactsdomain.Call, h objstore.Hash, by time.Time) (artifactsdomain.Written, error) {
-	if row := c.rows[h]; !row.ReleasedAt.IsZero() && !row.ReleasedAt.After(by) {
+	if row := c.rows[h]; !row.ReleasedAt.IsZero() && !row.ReleasedAt.After(by) { //fixedwait:stated the case sets both
 		delete(c.rows, h)
 	}
 	return artifactsdomain.Written{}, c.rowsAway

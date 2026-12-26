@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -13,20 +12,21 @@ import (
 	"github.com/crewlet/crewlet/internal/maintenance"
 	"github.com/crewlet/crewlet/internal/meet"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
-// A meet closes four ways: a seat's close with its outcome ([meetDesk.Close]),
-// its messages spent ([Engine.sendMeet]), nothing said in it for
-// [meet.IdleClose] ([meetSweep]), and fewer than two seats left in it
-// ([meet.Meet.LeaveSaid], [meet.Meet.DeclineSaid]). Each is the engine's closing
-// word and the close in ONE write ([meet.Meet.CloseSaid]), the word owed on the
-// record until it is sent ([Engine.sendOwed]), so every other run still in the meet
-// hears the close: a held wait returns it, a parked run is carried on by it,
-// and a note of it takes the meet off the run's row
-// (docs/concepts/event-system.md, "A meet's message reaches a run"). THE WORD IS
-// READ OFF THE CLOSED RECORD ([closingWord]), so a run that finds the meet closed
-// before the word reached it, as a held wait watching the record does, is told
-// the same ([Engine.toldClosed]); the word on its way then finds it out of the meet.
+// A meet closes on its outcome, once everyone in it is done with it
+// ([meet.Meet.Settled]) or one of them closes it on the rest ([meetDesk.CloseNow]); with
+// its messages spent ([Engine.sendMeet]); with nothing said in it for [meet.IdleClose]
+// ([meetSweep]); or with fewer than two seats left in it ([meet.Meet.LeaveSaid],
+// [meet.Meet.DeclineSaid]). Each is the engine's closing word and the close in ONE write
+// ([meet.Meet.CloseSaid]), the word owed on the record until it is sent
+// ([Engine.sendOwed]), so every other run still in the meet hears the close: a held wait
+// returns it, a parked run is carried on by it, and a note of it takes the meet off the
+// run's row (docs/concepts/event-system.md, "A meet's message reaches a run"). THE WORD IS
+// READ OFF THE CLOSED RECORD ([closingWord]), so a run whose own call closed the meet, or
+// found it closed before the word reached it, as a held wait watching the record does, is
+// told the same ([Engine.toldClosed]).
 
 // toldClosed tells run, whose own call found m over, m's closing word as the
 // participant key names is told it, and takes m off run's row, as the word's
@@ -37,48 +37,96 @@ func (e *Engine) toldClosed(ctx context.Context, run sandbox.PendingRun, m meet.
 }
 
 // closingWord is Crewlet's word closing m, m's last message, as the participant
-// key names is told it: how m closed ([meetCloseSaid]) and what its outcome asks
-// of that one ([meetOutcomeAsk]).
+// key names is told it.
 func closingWord(m meet.Meet, key string) types.MeetMessage {
-	return m.Message(m.Seq, "", "", nil, meetCloseSaid(m)+meetOutcomeAsk(m, key), false, true)
+	return m.Message(m.Seq, "", "", nil, meetCloseSaid(m, key), false, types.MeetKindClosing)
 }
 
-// meetCloseSaid is how m closed, off its record: whose outcome it closed with, or
-// why Crewlet closed it with none.
-func meetCloseSaid(m meet.Meet) string {
-	switch m.CloseReason {
-	case meet.CloseOutcome:
-		return m.ClosedBy + " closed this meet with its outcome, and posts it where the work lives."
-	case meet.CloseBudget:
-		return meetBudgetWord
-	case meet.CloseIdle:
-		return meetIdleWord
-	case meet.CloseEveryoneLeft:
-		return meetLastLeftWord(m)
+// meetCloseSaid is how m closed, off its record, and what is left to do, as the
+// participant key names is told it, or anybody where key is empty: on whose outcome,
+// who was not done with it, and who posts it.
+func meetCloseSaid(m meet.Meet, key string) string {
+	var left []words.Said
+	for _, of := range m.NotDone() {
+		if of == key {
+			of = "you"
+		}
+		left = append(left, words.Said(of))
 	}
-	// A CLOSE A LATER BUILD WROTE, for a reason this one does not know.
+	closer := m.ClosedBy
+	if closer == key {
+		closer = "You"
+	}
+	var how string
+	switch {
+	case m.CloseReason != meet.CloseOutcome || m.Outcome == nil:
+		how = meetClosedFor(m)
+		if m.Outcome != nil {
+			how += fmt.Sprintf(" The outcome in message %d stands", m.Outcome.Seq)
+			if len(left) > 0 {
+				how += "; not done with it: " + words.And(left)
+			}
+			how += "."
+		}
+	case m.ClosedBy == "":
+		how = meetGoneSaid(m) + fmt.Sprintf("Everyone in this meet is done with the outcome in message %d, so "+
+			"the engine closed it.", m.Outcome.Seq)
+	default:
+		how = fmt.Sprintf("%s closed this meet on the outcome in message %d, without waiting for %s.", closer,
+			m.Outcome.Seq, words.And(left))
+	}
+	return how + " " + meetPostSaid(m, key, len(left) > 0)
+}
+
+// meetClosedFor is why the engine closed m, for every reason but its outcome.
+func meetClosedFor(m meet.Meet) string {
+	switch m.CloseReason {
+	case meet.CloseBudget:
+		return "This meet's messages are spent, so the engine closed it."
+	case meet.CloseIdle:
+		return "Nothing was said in this meet for " + idleSaid(meet.IdleClose) + ", so the engine closed it."
+	case meet.CloseEveryoneLeft:
+		return meetGoneSaid(m) + "Nobody else is left in this meet, so the engine closed it."
+	}
+	// A CLOSE THIS BUILD CANNOT SAY MORE OF, for a reason a later one wrote.
 	return "This meet is closed."
 }
 
-// meetLastLeftWord is the engine's closing word to the one participant a leave or a
-// decline left in m: who is out ([meet.Meet.LastOut]), by its key, why, and that
-// the meet closed.
-func meetLastLeftWord(m meet.Meet) string {
-	word := "Nobody else is left in this meet, so the engine closed it. The caller writes the outcome where " +
-		"the work lives."
+// meetGoneSaid is who went as m closed, by its key, and why, before the rest of the
+// closing word: "" where nobody's going closed it ([meet.Meet.LastOut]).
+func meetGoneSaid(m meet.Meet) string {
 	switch p, out := m.LastOut(); {
-	case out && p.State == meet.StateDeclined:
-		return meetDeclinedWord(p.Key(), p.Reason) + " " + word
-	case out:
-		return meetLeftWord(p.Key(), p.Reason) + " " + word
+	case !out:
+		return ""
+	case p.State == meet.StateDeclined:
+		return meetDeclinedWord(p.Key(), p.Reason) + " "
+	default:
+		return meetLeftWord(p.Key(), p.Reason) + " "
 	}
-	return word
 }
 
-// meetIdleWord is the engine's closing word on a meet nobody spoke in for
-// [meet.IdleClose].
-var meetIdleWord = fmt.Sprintf("Nothing was said in this meet for %s, so the engine closed it. The caller "+
-	"writes the outcome where the work lives.", idleSaid(meet.IdleClose))
+// meetPostSaid is who posts what the closed m came to where the work lives, as the
+// participant key names is told it. ONE OF THEM IS ASKED TO ([meet.Meet.Poster]), so the
+// work never holds one meet's outcome from each of its members; left is whether
+// somebody was not done with it.
+func meetPostSaid(m meet.Meet, key string, left bool) string {
+	poster, what := m.Poster(), "it"
+	if m.Outcome == nil {
+		what = "what it settled, and what is still open,"
+	}
+	if poster != key {
+		return poster + " posts " + what + " where the work lives."
+	}
+	said := "Post " + what + " once where the work lives (its work item, change or page, or chat where it has " +
+		"none), citing meet " + m.ID.String()
+	if left {
+		said += " and saying who was not done with it"
+	}
+	if m.Outcome != nil && m.Outcome.By != key {
+		said = m.Outcome.By + ", who put it, has left. " + said
+	}
+	return said + ", unless it is there already."
+}
 
 // idleSaid says d as a person reads it: in whole hours where it is some.
 func idleSaid(d time.Duration) string {
@@ -103,9 +151,8 @@ type meetSweep struct {
 var _ maintenance.Meets = (*meetSweep)(nil)
 
 // Sweep closes, idle, every open meet whose last message came before
-// cutoff, but one a seat in it works on: a joined seat's run holds its slot and
-// waits on nothing ([Engine.runSpeaks]), so it may still speak, and the meet is
-// left for its word. Then it sends every word a meet still owes
+// cutoff, but one a seat in it works on ([Engine.meetWorks]): it may still speak, and
+// the meet is left for its word. Then it sends every word a meet still owes
 // ([meetSweep.sweepOwed]). It answers how many it closed; a meet whose record or
 // close failed is the next tick's, and its error is the sweep's.
 func (s *meetSweep) Sweep(ctx context.Context, cutoff time.Time) (int, error) {
@@ -146,7 +193,7 @@ func (e *Engine) closeIdleMeet(ctx context.Context, id uuid.UUID, cutoff time.Ti
 		if !m.Open() || !m.LastAt.Before(cutoff) {
 			return m, meet.ErrNoChange
 		}
-		return m.CloseSaid("", meet.CloseIdle, at)
+		return m.CloseSaid("", meet.CloseIdle, "", at)
 	}, closedAt("", at))
 	e.sayOwed(ctx, m, wordSaid{})
 	switch {
@@ -156,43 +203,6 @@ func (e *Engine) closeIdleMeet(ctx context.Context, id uuid.UUID, cutoff time.Ti
 		return false, fmt.Errorf("engine: closing idle meet %s: %w", id, err)
 	}
 	return true, nil
-}
-
-// meetWorks reports whether a seat joined in m works on: its run may speak.
-func (e *Engine) meetWorks(ctx context.Context, m meet.Meet) bool {
-	return slices.ContainsFunc(m.Participants, func(p meet.Participant) bool {
-		return p.State == meet.StateJoined && e.runSpeaks(ctx, p)
-	})
-}
-
-// runSpeaks reports whether p's run may say something in its meet unasked: its
-// row holds a slot of its seat and waits on nothing, neither a run nor a meet.
-// A turn the meet started with no row yet is starting, so it may; a joined
-// run whose row is gone ended, so it may not. A place naming no run, or a row
-// this node could not read, may: nothing is refused or closed on a silence.
-func (e *Engine) runSpeaks(ctx context.Context, p meet.Participant) bool {
-	return e.runOnSpeaks(ctx, p, uuid.Nil)
-}
-
-// runOnSpeaks is [Engine.runSpeaks] where a run parked in meet carried speaks
-// too: for a caller whose record says nothing keeps it waiting there, so what
-// carries it on is written on its row or on its way to it.
-func (e *Engine) runOnSpeaks(ctx context.Context, p meet.Participant, carried uuid.UUID) bool {
-	if p.TurnID == "" {
-		return true
-	}
-	run, found, err := e.runSteers.store.Get(ctx, p.TurnID)
-	switch {
-	case err != nil:
-		return true
-	case !found:
-		return p.How == meet.HowStarted
-	case run.Ending != nil:
-		return false
-	case run.MeetWait != nil:
-		return run.MeetWait.Meet == carried
-	}
-	return slices.Contains(sandbox.Holding, run.Status) && run.WaitsFor == nil
 }
 
 // leaveRunMeets is a run's ending's step for the meets its row still names

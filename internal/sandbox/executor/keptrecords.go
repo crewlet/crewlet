@@ -33,7 +33,7 @@ func keptRecords(p Paths) []keptRecord {
 		p.ClaudeRepoSkills(), p.CodexRepoSkills(),
 		p.CopilotRepoSkills(), p.GrokCheckoutCopied(), p.HermesCheckoutSkillsCopied(), p.KimiCheckoutSkillsCopied(),
 		p.MuseCheckoutCopied(), p.QwenCheckoutSkills(), p.QwenPlaced(),
-		p.CopilotTrustAdded(),
+		p.ClaudeTrustAdded(), p.CopilotTrustAdded(),
 		// What stood where a run wrote its skills, each a held file ([releaseRunSkills]).
 		p.CodexSkillHeld("*"), p.GrokSkillHeld("*"), p.HermesSkillHeld("*"), p.MuseSkillHeld("*"),
 		// The sessions the box holds, the database its last OpenCode run used,

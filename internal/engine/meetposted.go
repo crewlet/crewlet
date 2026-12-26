@@ -19,7 +19,7 @@ import (
 const outcomePostedBudget = 5 * time.Second
 
 // outcomePosted records that turnID's post may be a meet's outcome, on each
-// closed meet its words cite ([meet.CitationsIn]) and its seat is the one to
+// meet with one to post its words cite ([meet.CitationsIn]) and its seat is the one to
 // post for ([meet.Meet.PostOutcome]): what the meet's page says the outcome was
 // posted on. The engine posts none itself and holds nobody to citing one: an
 // outcome that cites no meet is posted all the same, and the page says nothing
@@ -63,9 +63,9 @@ func (e *Engine) recordPosted(ctx context.Context, turnID string, on named.Ref, 
 		switch {
 		case err == nil:
 			e.publishMeetRow(ctx, meetWriterOf(run), &row)
-		case errors.Is(err, meet.ErrNoChange), errors.Is(err, meet.ErrNotClosed), errors.Is(err, meet.ErrNoMeet):
-			// Another seat's to post, posted already, still open, or purged
-			// since the listing: words that name a meet, as any may.
+		case errors.Is(err, meet.ErrNoChange), errors.Is(err, meet.ErrNoOutcome), errors.Is(err, meet.ErrNoMeet):
+			// Another seat's to post, posted already, open with no outcome yet, or
+			// purged since the listing: words that name a meet, as any may.
 		default:
 			failed = append(failed, fmt.Errorf("engine: where meet %s's outcome was posted: %w", m.ID, err))
 		}

@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 
+	"github.com/crewlet/crewlet/internal/brokerleave"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/stoppedwrites"
@@ -19,7 +20,7 @@ type brokerWrites interface {
 // ([jetstream.Queue.LeaveCluster]).
 type brokerLeaver interface {
 	SteppedAside() jetstream.StepAside
-	LeaveCluster(ctx context.Context, forced bool) (back func(), err error)
+	LeaveCluster(ctx context.Context, terms brokerleave.Terms) (back func(), err error)
 }
 
 // unwritten is which copies this node's embedded broker no longer writes. They stand still
@@ -30,6 +31,9 @@ type unwritten struct {
 	all, metadata bool
 	streams       map[string]bool
 }
+
+// any is whether there is such a copy.
+func (u unwritten) any() bool { return u.all || u.metadata || len(u.streams) > 0 }
 
 func (e *Engine) unwritten() unwritten {
 	out := unwritten{streams: map[string]bool{}}

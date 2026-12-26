@@ -54,7 +54,9 @@ func claudeProxyEntries(ctx context.Context, box sandbox.Sandbox, paths Paths) (
 // bridge's hosts, [noProxyExports]), the settings files' entries
 // ([Paths.ClaudeNoProxy]), then hosts, in order, blanks and repeats dropped.
 // The run's `--settings` ranks above every file, so each keeps the person's
-// entries and the bridge's host. Settings without the holder are left alone.
+// entries and the bridge's host. Settings without the holder are left alone. THE FILE
+// ITSELF IS REPLACED, for the run's user alone: it may hold a key ([claudeStartSettings]),
+// which its end removes with it.
 func claudeNoProxyMerge(paths Paths, hosts []string) string {
 	q := shellword.Quote
 	list := q(paths.ClaudeNoProxy())
@@ -62,7 +64,7 @@ func claudeNoProxyMerge(paths Paths, hosts []string) string {
 		`)" ` + q(strings.Join(hosts, ",")) + ` | tr ',' '\n' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | ` +
 		`awk 'NF && !seen[$0]++' | paste -sd, -)
 np=$(printf '%s' "$np" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/[\\&|]/\\&/g')
-sed "s|` + claudeNoProxyHolder + `|$np|g" "$cs" > "$cs.np" && cs="$cs.np" || { echo 'crewlet: the run'"'"'s Claude Code settings could not be given its NO_PROXY list, so the run does not start' >&2; exit 1; }
+( umask 077; sed "s|` + claudeNoProxyHolder + `|$np|g" "$cs" > "$cs.np" ) && mv -f "$cs.np" "$cs" || { echo 'crewlet: the run'"'"'s Claude Code settings could not be given its NO_PROXY list, so the run does not start' >&2; exit 1; }
 fi
 `
 }
@@ -86,8 +88,7 @@ func claudeManagedNoProxy(paths Paths, hosts, managed []string) string {
 	}
 	q := shellword.Quote
 	files := strings.Join(managed, " ")
-	settings := strings.Join([]string{q(paths.ClaudeConfigDir() + "/settings.json"),
-		`"$PWD/.claude/settings.json"`, `"$PWD/.claude/settings.local.json"`}, " ")
+	settings := q(paths.ClaudeConfigDir()+"/settings.json") + " " + claudeStartSettingsFiles
 	return `mp=; [ -z "${HTTP_PROXY:-}${HTTPS_PROXY:-}${http_proxy:-}${https_proxy:-}" ] || mp=1
 for mf in ` + files + ` ` + settings + `; do [ -f "$mf" ] && grep -q -i -e '"https\{0,1\}_proxy"[[:space:]]*:[[:space:]]*"[^"]' "$mf" 2> /dev/null && mp=1; done
 if [ -n "$mp" ]; then for mf in ` + files + `; do [ -f "$mf" ] || continue; for mk in NO_PROXY no_proxy; do

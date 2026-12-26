@@ -239,7 +239,7 @@ func heldStart(config, gitlet string, stderr io.Writer) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	dir, err := readBounded(filepath.Join(c.State, copilotStartFile), maxConfig)
+	dir, err := readBounded(filepath.Join(c.State, startFile), maxConfig)
 	if err != nil {
 		return "", err
 	}
@@ -582,12 +582,13 @@ func replaceUnchanged(file string, was, next []byte) (bool, error) {
 
 // native is spec as the checkout s names is handed: its instructions as any
 // other's, for the launch that leaves it out ([copilotLaunch]), and none of
-// the skills the harness lists itself from the checkout it starts in.
+// the skills the harness lists itself from the checkout it starts in. A harness that
+// starts in no other than one it loads whole is handed neither.
 func (s *checkoutStart) native(h repoconfig.Harness, spec checkoutSpec) checkoutSpec {
 	if s == nil {
 		return spec
 	}
-	spec.native, spec.nativeSkills = s.name, nil
+	spec.native, spec.nativeSkills, spec.nativeText = s.name, nil, handedForms[h].inside
 	if !s.trusted {
 		for _, dir := range handedForms[h].trustedSkills {
 			spec.nativeSkills = append(spec.nativeSkills, skillDirSlot{Dir: dir})
@@ -599,7 +600,9 @@ func (s *checkoutStart) native(h repoconfig.Harness, spec checkoutSpec) checkout
 // handedTo is spec as the checkout name is handed ([checkoutStart.native]).
 func (spec checkoutSpec) handedTo(name string) checkoutSpec {
 	if spec.native != "" && spec.native == name {
-		spec.SkillDirs = spec.nativeSkills
+		if spec.SkillDirs = spec.nativeSkills; spec.nativeText {
+			spec.Instructions = nil
+		}
 	}
 	return spec
 }
