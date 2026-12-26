@@ -238,6 +238,11 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 		q(paths.CodexHooksOffBy()), q(h.skipped()))
 	hook, state := codexNestedHookFlags(paths)
 	line(`hp=%s; hs=%s`, q(hook), q(state))
+	// THE RUN'S FILE IN THE START DIRECTORY NAMED, where the gate wrote it
+	// ([codexStartDocs]). A bound of more digits than a sum holds ([countHeld]) is past
+	// any file as it is.
+	line(`pn= pb=; [ -z "$rp" ] || { { { IFS= read -r pn && read -r pb; } < %s && pz=$(wc -c < "$rq" | tr -d ' ') && %s; } || exit 1; `+
+		`if %s; then pb=$((pb + pz)); fi; pb=project_doc_max_bytes=$pb; }`, q(paths.CodexStartDocs()), countHeld("pz"), countHeld("pb"))
 	// The config.toml it loads is the home's with the run's over it
 	// ([codexConfigOver]), as a person's session loads the home's. Started in the
 	// script's own directory, exec's: under --remote a relative path and an
@@ -249,7 +254,7 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	line(`back() { [ -z "$2" ] || ! grep -q -x "$1" %s || printf 'shell_environment_policy.set.%%s="%%s"' "$1" "$(printf '%%s' "$2" | sed 's/[\\"]/\\&/g')"; }`, q(paths.CodexLogHandedBack()))
 	line(`rl=$(back RUST_LOG "${RUST_LOG-}"); lf=$(back LOG_FORMAT "${LOG_FORMAT-}")`)
 	line(`mt=$(cat %s)`, q(paths.CodexMemoryPin()))
-	line(`RUST_LOG="${RUST_LOG:-error},%s,%s" LOG_FORMAT=json codex app-server --listen %s %s ${mt:+-c "$mt"} ${rl:+-c "$rl"} ${lf:+-c "$lf"} ${hk:+-c "$hp" -c "$hs"} < /dev/null > %s 2>&1 &`,
+	line(`RUST_LOG="${RUST_LOG:-error},%s,%s" LOG_FORMAT=json codex app-server --listen %s %s ${mt:+-c "$mt"} ${rl:+-c "$rl"} ${lf:+-c "$lf"} ${pn:+-c "$pn" -c "$pb"} ${hk:+-c "$hp" -c "$hs"} < /dev/null > %s 2>&1 &`,
 		codexFrameLog, codexRetryLog, q("unix://"+paths.CodexSocket()), strings.Join(codexPosture(req), " "), serverLog)
 	line(`apid=$!`)
 	b.WriteString(sinceShell(times.clock))
@@ -858,6 +863,7 @@ func (Codex) artifactFiles(p Paths) []string {
 		p.CodexThread(), p.CodexThread() + ".next", p.CodexSettled(), p.CodexSettled() + ".next", p.CodexUndelivered(), p.CodexUndelivered() + ".next", p.CodexFollowUp(), p.CodexHeld(), p.CodexHeld() + ".next", p.CodexNote(), p.CodexSpawnedRecords(), p.CodexSpawnedRecords() + ".next", p.CodexNoteHelper(), p.CodexNotesURL(),
 		p.CodexNotesURLFresh(), p.CodexRenew(), p.CodexRepoAgents(), p.CodexHooksOffBy(), p.CodexMemoryPin(), p.CodexLogHandedBack(),
 		p.CodexServerLog(), p.CodexGuardConfig(), p.CodexGuardSaid(), p.CodexCheckoutLaunch(),
+		p.CodexStartAsked(), p.CodexStartLeased(), p.CodexStartDocs(),
 		// Where the last run began is the next run's to write once it knows its
 		// thread: until then a take of a continued session reads none, never
 		// the earlier run's start ([codexRunFrom]).

@@ -966,7 +966,7 @@ var _ homeKeeper = Copilot{}
 // came of the others ([everyStep]), run by the script as it exits and by the clear
 // before every run whichever harness it runs.
 func (c Copilot) homeRestore(p Paths) string {
-	return everyStep(putBackHome(p.CopilotSettings(), p.CopilotHeldSettings(), p.Box, sandbox.HomeLeftSettings),
+	return everyStep(putBackHome(p.CopilotSettings(), p.CopilotHeldSettings(), p.Box),
 		c.checkoutHome(p).restore(), copilotUntrust(p))
 }
 

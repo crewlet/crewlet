@@ -16,12 +16,6 @@ import (
 // ([codexHomeConfig], [codexRestoreHome], [holdHome]).
 func (p Paths) CodexHomeConfig() string { return p.WorkDir() + "/codex-home-config.toml" }
 
-// CodexHomeInstructions is the home's own CODEX_HOME/AGENTS.md, held in the
-// run's work directory while the run's, the home's with its repositories'
-// after it, stands in its place ([Codex.checkoutHome], [codexRestoreHome],
-// [holdHome]).
-func (p Paths) CodexHomeInstructions() string { return p.WorkDir() + "/codex-home-AGENTS.md" }
-
 // codexHomeConfig holds the home's own configuration once an earlier run's
 // leftovers are gone and returns it, "" for none: the person's own however
 // another run holding the file left it ([holdHomeAt]). A RUN KILLED BEFORE ITS
@@ -198,6 +192,6 @@ func (Codex) homeRestore(p Paths) string { return codexRestoreHome(p) }
 // the other files put back all the same ([everyStep]); and the run's own skills
 // given up ([releaseRunSkills]).
 func codexRestoreHome(paths Paths) string {
-	return everyStep(putBackHome(paths.CodexLiveConfig(), paths.CodexHomeConfig(), paths.Box, sandbox.HomeLeftSettings),
+	return everyStep(putBackHome(paths.CodexLiveConfig(), paths.CodexHomeConfig(), paths.Box),
 		Codex{}.checkoutHome(paths).restore(), releaseRunSkills(paths.CodexSkills(), paths.CodexSkillHeld, paths))
 }

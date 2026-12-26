@@ -165,7 +165,7 @@ func museScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
 	b.WriteString(putOnSignal("museput"))
-	// THE HOME'S OWN SETTINGS AND RULES FILE BACK, the checkouts' copies gone
+	// THE HOME'S OWN SETTINGS BACK, the checkouts' copies and the run's file gone
 	// and what a firing left out said, however the script exits
 	// ([checkoutHome.ended]); a run killed outright leaves them to the next
 	// run's clear ([Muse.homeRestore]).
@@ -868,7 +868,7 @@ func museMarkPluginOff(ctx context.Context, box sandbox.Sandbox, paths Paths, of
 // plugin's approval go with it, and a later run's install and approval of the
 // plugin take as well (measured on 1.4.25).
 func musePutBack(paths Paths) string {
-	return putBackHome(paths.MuseSettings(), paths.MuseHeldSettings(), paths.Box, sandbox.HomeLeftSettings)
+	return putBackHome(paths.MuseSettings(), paths.MuseHeldSettings(), paths.Box)
 }
 
 // museMCPServer is one server as Muse's settings read it (1.4.25): an HTTP
@@ -965,6 +965,13 @@ func (m Muse) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 		return "", errors.New("executor: a Muse Code run names no session to name its MCP servers for")
 	}
 	system := req.System
+	taken, err := m.checkoutHome(paths).start.look(ctx, box, nil, false)
+	if err != nil {
+		return "", err
+	}
+	if taken {
+		system = strings.TrimSpace(system + "\n\n" + m.checkoutHome(paths).start.sentence(paths.MuseCheckoutSections()))
+	}
 	if req.Steer.Set() {
 		system = withNoteInstruction(system, m.NoteInstruction())
 	}
@@ -1047,7 +1054,7 @@ func (m Muse) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 			"skills: the box home switches off the hook that hands it, and the run never switches it back on: " +
 			strings.Join(nestedOff, "; ")}
 	}
-	if err := writeMuseCheckouts(ctx, box, req, paths, held, nested, shared, skipped); err != nil {
+	if err := writeMuseCheckouts(ctx, box, req, paths, held, taken, nested, shared, skipped); err != nil {
 		return "", err
 	}
 	if f := freshSessionWiring(req, session); f != nil {
@@ -1093,30 +1100,27 @@ func museAsks(req sandbox.RunRequest, paths Paths) []string {
 }
 
 // writeMuseCheckouts writes what a run's plugin and its checkouts need, the
-// note helper written already: the checkouts' launch config and the foreign
-// rules Muse would load in the home file's place ([Muse.checkoutHome]); the
-// take config where the run has notes, loads or a hold route; and the plugin
+// note helper written already: the checkouts' launch config
+// ([Muse.checkoutHome]), taken where the start directory is somebody else's
+// ([startRules.look]); the take config where the run has notes, loads or a hold route; and the plugin
 // ([musePluginManifest]) where it has any hook, the nested one where hooked;
 // skipped, lines the launch keeps in the run's skip log. settings is the
 // home's own as held. A box with no helper starts without the checkouts, its
 // gate saying so.
 func writeMuseCheckouts(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest, paths Paths,
-	settings []byte, hooked, shared bool, skipped []string) error {
+	settings []byte, taken, hooked, shared bool, skipped []string) error {
 	notes, loads, hold := req.Steer.Set(), req.SkillLoads.Set(), req.Hold != ""
 	var nested []string
 	if hooked {
 		nested = museNestedCommand(paths)
 	}
 	rules, skills := museForeignOn(settings)
-	spec := museCheckouts(paths, skills)
+	spec := museCheckouts(paths, !taken, rules, skills)
 	spec.Skipped = skipped
 	launch := Muse{}.checkoutHome(paths).launchConfig(paths, spec, req.ReportedRepos)
 	err := box.WriteFile(ctx, paths.MuseCheckoutLaunch(), launch)
 	if err != nil {
 		return fmt.Errorf("executor: writing what hands the run's repositories their instructions: %w", err)
-	}
-	if err = writeMuseForeign(ctx, box, paths, rules); err != nil {
-		return err
 	}
 	if notes || loads || hold {
 		var take []byte
@@ -1218,8 +1222,8 @@ func (m Muse) homeLeft(paths Paths, kind sandbox.HomeLeftKind) (string, string, 
 // skills, instructions and plugins, its sessions and its login are kept.
 func (Muse) artifactFiles(p Paths) []string {
 	return append(launchedArtifacts(p), p.MuseChildLines(), p.MuseChildRecords(), p.MuseChildRecords()+".next", p.MuseHeldOpen(), p.MuseTakeConfig(), p.MuseTakeConfigFresh(), p.MuseNoteHelper(),
-		p.MuseNotesInstall(), p.MuseCheckoutLaunch(), p.MuseCheckoutSections(), p.MuseForeignRules(),
-		p.MusePluginLeased(), p.MuseOwnHook(), p.MuseHomeRulesOwn(), p.MusePluginOff(), p.MuseWiringError(), p.MuseServersAdded())
+		p.MuseNotesInstall(), p.MuseCheckoutLaunch(), p.MuseCheckoutSections(), p.MuseStartAsked(),
+		p.MusePluginLeased(), p.MuseOwnHook(), p.MusePluginOff(), p.MuseWiringError(), p.MuseServersAdded())
 }
 
 // artifactDirs is the directories a Muse Code run leaves of its own
