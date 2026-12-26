@@ -10,6 +10,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/issuereport"
 	"github.com/crewlet/crewlet/internal/seat"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/store/storetest"
@@ -20,6 +21,9 @@ import (
 // value is the case.
 const stopChildEnv = "CREWLET_ENGINE_TEST_STOP"
 
+// stopDirEnv is the folder the child keeps what it leaves for the next start in.
+const stopDirEnv = "CREWLET_ENGINE_TEST_STOP_DIR"
+
 // The stops a child makes.
 const (
 	stopEnds         = "nothing"
@@ -29,6 +33,30 @@ const (
 	stopAwaitsLoop   = "nothing, and it waits for a copy"
 	stopAwaitsReader = "nothing, and the store's close waits for a copy"
 )
+
+// seatsHang is the case of a child whose seats' heartbeat hangs, and no stop.
+const seatsHang = "the seats' heartbeat"
+
+// hungHost is a host of seats that beat once and never again.
+type hungHost struct{ beat time.Time }
+
+func (h hungHost) TTL() time.Duration      { return seat.SeatLeaseTTL }
+func (h hungHost) Beat() (time.Time, bool) { return h.beat, true }
+
+// A NODE WHOSE SEATS' HEARTBEAT HANGS TELLS ITS NEXT START, through the watchdog the node arms
+// ([Engine.watchSeats]). Where it hangs is internal/seat's to certify, on the host's own loop.
+//
+// Mutation: arm the watchdog with nothing to tell, or as a stop.
+func TestAHungHeartbeatIsLeftForTheNextStart(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	code, stderr := rerun(t, "TestAStopThatHangsEndsTheProcess", stopChildEnv+"="+seatsHang, stopDirEnv+"="+dir)
+	left, err := os.ReadFile(filepath.Join(dir, issuereport.NextStartDir, "wedge"))
+	if code != seat.WatchdogExitCode || err != nil || string(left) != `{"duty":"seats"}` {
+		t.Errorf("exited %d and left %q (%v), want %d and the seats' duty; stderr:\n%s", code, left, err,
+			seat.WatchdogExitCode, stderr)
+	}
+}
 
 // copyOver is what a child says on stderr as its copy ends.
 const copyOver = "the copy is over"
@@ -54,7 +82,17 @@ func TestAStopThatHangsEndsTheProcess(t *testing.T) {
 	} {
 		t.Run(hangs, func(t *testing.T) {
 			t.Parallel()
-			code, stderr := rerun(t, "TestAStopThatHangsEndsTheProcess", stopChildEnv+"="+hangs)
+			dir := t.TempDir()
+			code, stderr := rerun(t, "TestAStopThatHangsEndsTheProcess", stopChildEnv+"="+hangs, stopDirEnv+"="+dir)
+			left, err := os.ReadFile(filepath.Join(dir, issuereport.NextStartDir, "wedge"))
+			// One that hangs before the teardown hangs in no function of a stop's here.
+			want := map[string]string{stopHangsBefore: `{"duty":"stop"}`}[hangs]
+			if ends && want == "" {
+				want = `{"duty":"stop","frames":[{"function":"internal/engine.stepThatHangs","file":"internal/engine/stoplimit_internal_test.go",`
+			}
+			if ends != (err == nil) || !strings.HasPrefix(string(left), want) {
+				t.Errorf("a stop in which %s hangs leaves the next start %q (%v), want %q", hangs, left, err, want)
+			}
 			if !ends {
 				if code != 0 {
 					t.Fatalf("a stop in which %s hangs exited %d; stderr:\n%s", hangs, code, stderr)
@@ -88,9 +126,17 @@ func runStopChild(t *testing.T, hangs string) {
 	synctest.Test(t, func(t *testing.T) {
 		const copying = 10 * stopSteps // far past the limit
 		ctx := context.WithoutCancel(t.Context())
-		e := &Engine{ownsBackends: true, backends: &Backends{}}
+		next, err := issuereport.OpenNextStart(os.Getenv(stopDirEnv), issuereport.Origin{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		e := &Engine{ownsBackends: true, backends: &Backends{}, nextStart: next}
 		over := func() { fmt.Fprintln(os.Stderr, copyOver) }
 		switch hangs {
+		case seatsHang:
+			e.watchSeats(hungHost{beat: time.Now()})
+			e.watchdog.Start(ctx)
+			stepThatHangs()
 		case stopEnds:
 			e.Closing(ctx) // as the binary's own stop does, before the teardown says it too
 		case stopHangs:

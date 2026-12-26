@@ -33,6 +33,7 @@ const (
 	ClassDeadLettered         Class = "queue.dead_lettered"
 	ClassEnginePanicked       Class = "engine.panicked"
 	ClassProcessCrashed       Class = "process.crashed"
+	ClassProcessWedged        Class = "process.wedged"
 	ClassMigrationFailed      Class = "store.migration_failed"
 	ClassRunStranded          Class = "executor.run_stranded"
 )
@@ -60,6 +61,7 @@ const (
 	FactEstate              FactKey = "estate"
 	FactFromMigration       FactKey = "from_migration"
 	FactSQLErrorClass       FactKey = "sql_error_class"
+	FactDuty                FactKey = "duty"
 )
 
 // IdentityHarnessName is the one identity path that is no fact: the name in a
@@ -269,6 +271,27 @@ var catalogue = []Entry{{
 	// A CONCURRENT WRITE AND AN OVERFLOW IN ONE FUNCTION ARE TWO FIXES.
 	Identity: []FactKey{FactFatalKind},
 	// ONE: the process is already gone, and a crash loop is one report.
+	Threshold: Threshold{Count: 1, WindowHours: 24},
+}, {
+	ID:    ClassProcessWedged,
+	Title: "A node ended itself because it hung",
+	Summary: "A duty the node cannot go on without hung, so the node ended its own process, and its next start " +
+		"found the mark it had left. The `duty` says which: the heartbeat that renews its seats, whose leases had " +
+		"run out by then, or its own stop, once nothing was left that it waits for. The report names the engine " +
+		"function on top of the hung goroutine and up to five of its frames; every goroutine's stack is on the " +
+		"node's stderr alone. A process that stood still as a whole is never reported.",
+	Component: "internal/seat",
+	Site:      "internal/seat.(*Watchdog).check",
+	// WHERE IT HANGS, and the class's own site where that goroutine was not found.
+	SiteVaries: true,
+	Frames:     true,
+	Facts: []Fact{
+		{Key: FactDuty, Type: FactEnum, Enum: enumStrings(wedgedDuties), example: enumFact(string(WedgedSeats))},
+	},
+	// A STOP AND A HEARTBEAT THAT HANG IN ONE FUNCTION ARE TWO DEFECTS. How long it
+	// hung is no fact: that is the lease TTL, a setting of the company's.
+	Identity: []FactKey{FactDuty},
+	// ONE: the process is already gone, as a crash's is.
 	Threshold: Threshold{Count: 1, WindowHours: 24},
 }, {
 	ID:    ClassMigrationFailed,

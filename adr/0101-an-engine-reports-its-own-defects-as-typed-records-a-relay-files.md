@@ -76,9 +76,10 @@ A crash the process cannot survive is recorded by the next one. The runtime writ
 its crash output beside the node's database, the next start moves that aside, and
 the first revision it applies says who is told: the output is read once and
 deleted. A migration that stops a release tag's build starting leaves its closed
-values there in the same way, for the next start that succeeds. So a crash in
+values there in the same way, for the next start that succeeds, and a node that
+ends itself because it hung leaves the duty and the function. So a crash in
 early boot is covered, and none is sent before the company's document has said it
-may be. A crash with any frame in a package that parses outside input before
+may be. A crash, or a hang, with any frame in a package that parses outside input before
 authentication or runs a tool call on a model's arguments
 (`issuereport.ExecutesToolCalls`) is never filed, whatever is found of that defect
 later: it is held in the company's own record, for a person to report through

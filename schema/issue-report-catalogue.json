@@ -257,6 +257,34 @@
       "harness": false
     },
     {
+      "id": "process.wedged",
+      "title": "A node ended itself because it hung",
+      "summary": "A duty the node cannot go on without hung, so the node ended its own process, and its next start found the mark it had left. The `duty` says which: the heartbeat that renews its seats, whose leases had run out by then, or its own stop, once nothing was left that it waits for. The report names the engine function on top of the hung goroutine and up to five of its frames; every goroutine's stack is on the node's stderr alone. A process that stood still as a whole is never reported.",
+      "component": "internal/seat",
+      "site": "internal/seat.(*Watchdog).check",
+      "site_varies": true,
+      "frames": true,
+      "facts": [
+        {
+          "key": "duty",
+          "type": "enum",
+          "enum": [
+            "seats",
+            "stop"
+          ]
+        }
+      ],
+      "identity": [
+        "duty"
+      ],
+      "threshold": {
+        "count": 1,
+        "window_hours": 24
+      },
+      "security": false,
+      "harness": false
+    },
+    {
       "id": "store.migration_failed",
       "title": "A schema migration failed",
       "summary": "A numbered schema migration of a tagged release failed on a node's database, and the node reported it on its next successful start. The site is the migration file; `from_migration` is the last file the database had applied, so the two numbers reproduce the upgrade, and `sql_error_class` is the driver's class of refusal. The data that made it fail never leaves the node.",

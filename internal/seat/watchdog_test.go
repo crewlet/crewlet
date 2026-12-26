@@ -3,6 +3,9 @@ package seat
 import (
 	"context"
 	"errors"
+	"io"
+	"runtime/debug"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -13,6 +16,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/issuereport"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 )
 
@@ -877,7 +881,7 @@ func TestAHangLeavesEveryStackBehind(t *testing.T) {
 		"a stop": {Duty: "the node's stop", Lag: time.Hour, Threshold: time.Minute, Stopping: true},
 	} {
 		var said strings.Builder
-		sayLast(&said, stall, time.Hour)
+		sayLast(&said, stall, nil, time.Hour)
 		if !strings.HasPrefix(said.String(), exitNotice(stall)+"\n") {
 			t.Errorf("%s that hangs isn't named first: %.300q", name, said.String())
 		}
@@ -891,7 +895,7 @@ func TestAHangLeavesEveryStackBehind(t *testing.T) {
 
 	var said strings.Builder
 	declared := Stall{Duty: "embedded broker", Cause: errors.New("disk gone")}
-	sayLast(&said, declared, time.Hour)
+	sayLast(&said, declared, nil, time.Hour)
 	if want := exitNotice(declared) + "\n"; said.String() != want {
 		t.Errorf("a declared death leaves %.300q, want its reason alone: %q", said.String(), want)
 	}
@@ -903,11 +907,153 @@ func TestAProcessEndsWithNobodyToHearWhy(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		deaf := make(chan struct{})
 		defer close(deaf)
-		began := time.Now()
+		began, kept := time.Now(), false
 		sayLast(writerFunc(func(p []byte) (int, error) { <-deaf; return len(p), nil }),
-			Stall{Duty: "the node's stop", Stopping: true}, lastWordsTerm)
+			Stall{Duty: "the node's stop", Stopping: true}, func(Stall) { kept = true }, lastWordsTerm)
 		if took := time.Since(began); took != lastWordsTerm {
 			t.Errorf("a process whose stderr nobody reads took %s to end, want %s", took, lastWordsTerm)
 		}
+		if !kept {
+			t.Error("a stderr nobody reads kept the next start from being told")
+		}
+		began = time.Now()
+		sayLast(io.Discard, Stall{Duty: "the node's stop", Stopping: true}, func(Stall) { <-deaf }, lastWordsTerm)
+		if took := time.Since(began); took != lastWordsTerm {
+			t.Errorf("a process whose disk hangs took %s to end, want %s", took, lastWordsTerm)
+		}
 	})
+}
+
+// A LAG THAT IS THE WHOLE PROCESS'S IS NOT A DUTY THAT HANGS: a paused container's clock runs
+// on, and a starved machine polls as late as it beats, so what the watchdog's own polls came
+// late by is not the duty's. Either way the process ends, since its leases have run out.
+//
+// Mutations, each red: count no lateness; count it since the start, not since the beat; count
+// none of the poll that first saw the beat; ask for the whole threshold.
+func TestAProcessThatStoodStillIsNotADutyThatHangs(t *testing.T) {
+	t.Parallel()
+	const second = time.Second
+	every := func(d time.Duration, n int) []time.Duration {
+		out := make([]time.Duration, n)
+		for i := range out {
+			out[i] = d
+		}
+		return out
+	}
+	for name, c := range map[string]struct {
+		// before are the polls while the duty beats, beatAfter how long after the last of
+		// them it beats once more, and hung the polls from there.
+		before     []time.Duration
+		beatAfter  time.Duration
+		hung       []time.Duration
+		stoodStill bool
+	}{
+		"a duty that hangs":                           {hung: every(second, 61)},
+		"a duty that hangs, polled unevenly":          {hung: slices.Repeat([]time.Duration{900 * time.Millisecond, 1100 * time.Millisecond}, 31)[:61]},
+		"a duty that hangs, every poll a little late": {before: every(second, 5), beatAfter: second / 2, hung: every(1010*time.Millisecond, 60)},
+		"a duty that hangs after a pause":             {before: append(every(second, 5), time.Hour, second), hung: every(second, 61)},
+		"a paused process":                            {before: every(second, 5), hung: []time.Duration{time.Hour}, stoodStill: true},
+		"a process paused right after a beat":         {before: every(second, 5), beatAfter: second / 2, hung: []time.Duration{time.Hour}, stoodStill: true},
+		"a starved machine":                           {hung: every(3*second, 21), stoodStill: true},
+		"a duty that is slow, then a pause of it":     {hung: append(every(second, 40), 30*second), stoodStill: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			clock := newClock()
+			fired, onStall := caught()
+			w := newWatchdog(time.Minute, clock.Now, onStall)
+			w.polled = clock.Now() // as [Watchdog.Start] says
+			pulse := &fakePulse{last: clock.Now(), live: true}
+			w.Watch("seat-heartbeat", pulse)
+			for _, d := range c.before {
+				clock.Advance(d)
+				pulse.set(clock.Now(), true)
+				w.check()
+			}
+			if c.beatAfter > 0 {
+				pulse.set(clock.Now().Add(c.beatAfter), true)
+			}
+			for _, d := range c.hung {
+				if len(fired) > 0 {
+					t.Fatal("it fired before the case was through: the premise, that the last poll is the one")
+				}
+				clock.Advance(d)
+				w.check()
+			}
+			select {
+			case stall := <-fired:
+				if stall.StoodStill != c.stoodStill {
+					t.Errorf("stood still = %v, want %v: %+v", stall.StoodStill, c.stoodStill, stall)
+				}
+			default:
+				t.Fatal("it never fired")
+			}
+		})
+	}
+}
+
+// ONLY A DUTY THAT HANGS IS TOLD TO THE NEXT START, with every goroutine's stack.
+func TestOnlyADutyThatHangsIsToldToTheNextStart(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		stall Stall
+		told  bool
+	}{
+		"a duty that hangs":            {Stall{Duty: "seat-heartbeat"}, true},
+		"a stop that hangs":            {Stall{Duty: "the node's stop", Stopping: true}, true},
+		"a process that stood still":   {Stall{Duty: "seat-heartbeat", StoodStill: true}, false},
+		"a broker that declared death": {Stall{Duty: "embedded broker", Cause: errors.New("disk gone")}, false},
+	} {
+		var told *Stall
+		sayLast(io.Discard, c.stall, func(s Stall) { told = &s }, time.Hour)
+		if (told != nil) != c.told {
+			t.Errorf("%s: told = %v, want %v", name, told != nil, c.told)
+		} else if c.told && !strings.Contains(string(told.Stacks), "TestOnlyADutyThatHangsIsToldToTheNextStart") {
+			t.Errorf("%s is told without the stacks", name)
+		}
+	}
+}
+
+// A HEARTBEAT THAT HANGS SAYS WHERE, through the watchdog, its mark and the next start's
+// reading of it: found by the name of the loop it runs in. Not parallel: a start arms the
+// process's crash output.
+//
+// Mutation: rename [Host.heartbeatLoop], and nothing is found.
+func TestAWedgedHeartbeatSaysWhereItHangs(t *testing.T) {
+	t.Cleanup(func() { _ = debug.SetCrashOutput(nil, debug.CrashOptions{}) })
+	dir := t.TempDir()
+	next, err := issuereport.OpenNextStart(dir, issuereport.Origin{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		f := newFleet(t)
+		release := make(chan struct{})
+		h := f.newHost("node-a", Config{Backend: blockingRenew{Backend: f.store, release: release},
+			Seats: seatsNamed("ceo"), Clock: time.Now, SweepInterval: time.Hour})
+		ended := make(chan struct{})
+		w := NewWatchdog(h.TTL())
+		w.onStall = func(s Stall) { sayLast(io.Discard, s, w.onWedge, time.Hour); close(ended) }
+		w.OnWedge(func(s Stall) {
+			if err := next.Wedged(issuereport.WedgedSeats, s.Stacks); err != nil {
+				t.Errorf("the mark was not kept: %v", err)
+			}
+		})
+		w.Watch("seat-host", h)
+		h.Start(f.ctx)
+		w.Start(f.ctx)
+		<-ended
+		close(release)
+		w.Stop()
+		h.Stop(f.ctx)
+	})
+	left, err := next.Left()
+	if err != nil || len(left) != 1 || left[0].Class != issuereport.ClassProcessWedged {
+		t.Fatalf("the next start reads %+v, %v; want one wedge", left, err)
+	}
+	if !slices.ContainsFunc(left[0].Frames, func(f issuereport.Frame) bool {
+		return f.Function == "internal/seat.(*Host).Heartbeat"
+	}) {
+		t.Errorf("the wedge names %q and frames %+v, want the pass that hangs among them", left[0].Location.Site, left[0].Frames)
+	}
 }
