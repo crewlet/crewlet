@@ -131,21 +131,16 @@ func (s *Service) GetCheck(w http.ResponseWriter, r *http.Request) {
 	var position string
 	after := ""
 	for {
-		page, err := s.directory.People(r.Context(), iamdomain.PeopleQuery{
-			After: after, Limit: iamdomain.MaxPageSize,
-		})
+		page, err := s.directory.Holdings(r.Context(), after)
 		if err != nil {
 			s.unavailable(w, r, "walk the directory", err)
 			return
 		}
 		position = page.At.String()
-		for _, row := range page.People {
-			// ONLY AN ACTIVE ROW'S WAYS IN ARE ASKED ABOUT — by both
-			// questions — so nobody else's credentials are read.
-			var held ways
-			if row.Stage == iam.StageActive {
-				held = s.waysIn(r, row)
-			}
+		for _, person := range page.People {
+			// NOBODY ELSE'S THAN AN ACTIVE PERSON'S are read, and neither
+			// question asks about them.
+			row, held := person.Person, s.waysIn(person.Credentials)
 			found, checked := s.findingsFor(r, row, held)
 			findings = append(findings, found...)
 			if !checked {
@@ -312,23 +307,11 @@ type ways struct {
 	uncheckable []iamdomain.CredentialRow
 }
 
-// waysIn reads one row's credentials once, for both of the report's questions.
+// waysIn is what one person's credentials say to both of the report's questions.
 //
 // A SERVICE ACCOUNT holds no password at all, so a token is a way in like any
 // other, and the question is never "does this row hold a password".
-//
-// AN UNREADABLE ANSWER IS BOTH, which is the direction that does not raise a
-// false alarm: reporting somebody as credential-less because a read failed
-// would send an administrator to issue a link to a person who is perfectly able
-// to sign in, and reporting nobody able to administer the company over a read
-// is the loudest finding there is.
-func (s *Service) waysIn(r *http.Request, row iamdomain.PersonRow) ways {
-	held, err := s.directory.Credentials(r.Context(), row.ID)
-	if err != nil {
-		log.WarnContext(r.Context(), "api_iam_check_credentials_unreadable",
-			"person", row.ID, "error", err)
-		return ways{live: true, enrolled: true}
-	}
+func (s *Service) waysIn(held []iamdomain.CredentialRow) ways {
 	var out ways
 	for _, c := range held {
 		if c.Revoked(s.fleet) {

@@ -136,9 +136,11 @@ var ErrNotFound = errors.New("no such person")
 func (r *Reader) Resolve(ctx context.Context, lineage, person string) (
 	session.Identity, error) {
 
+	through := r.Through()
 	out := session.Identity{
-		Applied: uint64(r.reached().Packed()),
-		Lag:     r.lag(),
+		Applied:   uint64(through.At.Packed()),
+		AppliedOn: through.KeyedTo,
+		Lag:       r.lag(),
 	}
 	err := r.withTx(ctx, func(tx *sql.Tx) error {
 		// THE DEFERRAL IS READ IN THE ROWS' OWN SNAPSHOT: a record this node
@@ -354,7 +356,9 @@ func readEpoch(ctx context.Context, tx *sql.Tx, subject string, out *uint64) err
 // ALWAYS THE UNKNOWN ARM: answering a newer peer's row "no such token" would
 // break a pipeline's credential for the length of an upgrade.
 func (r *Reader) MachineToken(ctx context.Context, id string) (credential.TokenRow, error) {
-	out := credential.TokenRow{Applied: uint64(r.reached().Packed()), Lag: r.lag()}
+	through := r.Through()
+	out := credential.TokenRow{Applied: uint64(through.At.Packed()), AppliedOn: through.KeyedTo,
+		Lag: r.lag()}
 	var owner string
 	err := r.withTx(ctx, func(tx *sql.Tx) error {
 		var (
@@ -1502,10 +1506,6 @@ func (r *Reader) SeatHoldersHeld(ctx context.Context) ([]SeatHolder, error) {
 	return r.seatHolders(ctx, statelog.RowsOf(ctx))
 }
 
-// errHoldersPastAnswer refuses a registry past the bytes one read answers.
-var errHoldersPastAnswer = fmt.Errorf("iamdomain: the seat bindings pass the %d bytes one read answers",
-	statelog.AnswerBytes)
-
 // seatHolders reads the registry, held to held's bytes (whole for nil).
 func (r *Reader) seatHolders(ctx context.Context, held *statelog.RowBytes) ([]SeatHolder, error) {
 	var out []SeatHolder
@@ -1525,7 +1525,7 @@ func (r *Reader) seatHolders(ctx context.Context, held *statelog.RowBytes) ([]Se
 			holder.Stage = iam.Stage(stage)
 			if held != nil && !held.TakeEncoded(holder) {
 				_ = rows.Close()
-				return errHoldersPastAnswer
+				return errPastAnswer
 			}
 			out = append(out, holder)
 		}
@@ -1551,7 +1551,7 @@ func (r *Reader) seatHolders(ctx context.Context, held *statelog.RowBytes) ([]Se
 			}
 			if held != nil && !held.TakeEncoded(holder) {
 				_ = removed.Close()
-				return errHoldersPastAnswer
+				return errPastAnswer
 			}
 			out = append(out, holder)
 		}

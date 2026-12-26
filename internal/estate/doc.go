@@ -250,15 +250,15 @@
 //
 // THE IDENTITY DIRECTORY IS THE OPPOSITE CASE. A data node answers FACTS about a
 // login or a seat ([IdentityReader]); the verdict is the asking node's, since the
-// chart a binding is resolved against and the Tier A tokens it declares are its
-// own. A binding crosses NARROWED ([Binding]): credential verifiers and grants
-// never reach the broker. A MACHINE TOKEN'S ROW crosses narrowed differently
-// ([TokenFacts]), because the asker decides on nearly all of it. The VERIFIER is
-// withheld and the presented SECRET never leaves the asker: it sends the token's id
-// and a nonce, and gets back a MAC of the verifier under a key both nodes derive
-// from the fleet keyring, matched against the MAC of the verifier the presented
-// token implies. So credential.CheckToken decides what it decides on a data node,
-// over a row nobody on the broker can test a guess against.
+// chart and the Tier A tokens it resolves against are its own. A binding crosses
+// NARROWED ([Binding]): credential verifiers and grants never reach the broker. A
+// MACHINE TOKEN'S ROW crosses narrowed differently ([TokenFacts]), as the asker decides
+// on nearly all of it. The VERIFIER is withheld and the presented SECRET
+// never leaves the asker: it sends the token's id and a nonce, and gets back a MAC
+// of the verifier under a key both nodes derive from the fleet keyring, matched
+// against the one the presented token implies. So credential.CheckToken decides as it
+// does on a data node, over a row nobody on the broker can test a guess against. The
+// people pages read the rows themselves ([Router.People]).
 //
 // CHAT'S VIEWER IS THE MIDDLE CASE. The asking node decides who the viewer is; the
 // SERVING node decides which rooms that viewer may read, from membership judged in

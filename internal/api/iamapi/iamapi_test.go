@@ -225,6 +225,9 @@ type fakeDirectory struct {
 	claimsErr   error
 	claimedAt   time.Time
 
+	// alone answers [fakeDirectory.Holdings] one person to a page.
+	alone bool
+
 	// invitations is every invitation the estate holds, and invited the
 	// last query `GET /iam/invitations` asked of it.
 	invitations []iamdomain.InvitationRow
@@ -296,6 +299,31 @@ func (d *fakeDirectory) People(_ context.Context, q iamdomain.PeopleQuery) (
 			continue
 		}
 		out.People = append(out.People, row)
+	}
+	return out, nil
+}
+
+// Holdings is the whole directory in one page, or one person to a page where
+// alone is set, as a page held to its bytes comes.
+func (d *fakeDirectory) Holdings(ctx context.Context, after string) (iamdomain.HoldingPage, error) {
+	page, err := d.People(ctx, iamdomain.PeopleQuery{})
+	if err != nil {
+		return iamdomain.HoldingPage{}, err
+	}
+	var out iamdomain.HoldingPage
+	for i, row := range page.People {
+		if row.ID <= after {
+			continue
+		}
+		held := iamdomain.PersonHolding{Person: row}
+		if row.Stage == iam.StageActive {
+			held.Credentials = d.creds[row.ID]
+		}
+		out.People = append(out.People, held)
+		if d.alone && i+1 < len(page.People) {
+			out.Next = row.ID
+			break
+		}
 	}
 	return out, nil
 }
@@ -1717,6 +1745,29 @@ func TestTheCheckNamesACompanyWithNoAdmin(t *testing.T) {
 	if n, _ := got.body["people_with_admin"].(float64); n != 1 {
 		t.Errorf("people_with_admin = %v, want 1 — alice alone",
 			got.body["people_with_admin"])
+	}
+}
+
+// THE REPORT GOES BY THE CURSOR, NOT BY HOW MANY PEOPLE A PAGE HELD. A page ends
+// at the bytes one answer takes as well as at its row count, so one short of its
+// limit is not the last. Here each holds one person, and the finding is about
+// the last. Mutation: stop at a page shorter than MaxPageSize and bob is missed.
+func TestTheCheckReadsPastAShortPage(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	r.directory.alone = true
+	ids := slices.Sorted(maps.Keys(r.directory.people))
+	last := ids[len(ids)-1]
+	r.directory.creds = map[string][]iamdomain.CredentialRow{}
+	for _, id := range ids[:len(ids)-1] {
+		r.directory.creds[id] = []iamdomain.CredentialRow{{ID: "pw-" + id, PersonID: id,
+			Method: iamdomain.MethodPassword}}
+	}
+	got := r.as(administrator(), http.MethodGet, "/iam/check", nil)
+	finding := findingOf(got.body, string(iamapi.KindNoCredential))
+	if len(ids) < 2 || finding == nil || finding["person"] != last {
+		t.Errorf("the report names %v without a credential, want %s, on the last page: %v",
+			finding, last, got.body)
 	}
 }
 
