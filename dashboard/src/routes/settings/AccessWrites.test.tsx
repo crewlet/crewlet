@@ -143,6 +143,12 @@ let administrators = 1;
 let invitations: unknown = INVITATIONS;
 /** The human seats nothing holds, as `GET /iam/seats?unheld=true` answers. */
 let vacancies = [{ handle: "lee", name: "Lee Ops" }];
+/** What Bo Lang holds, as `GET /iam/credentials` answers. */
+const BOS = [
+  { id: "c-pw", person: "p-bo", method: "password", revoked: false },
+  { id: "c-totp", person: "p-bo", method: "totp", revoked: false },
+];
+let held = BOS;
 /** Every human seat and what holds it, as `GET /iam/seats` answers. */
 const SEATS = [
   {
@@ -223,14 +229,7 @@ function engine(writes: Record<string, Response[]> = {}, directory: () => unknow
           }),
         );
       case "/iam/credentials":
-        return Promise.resolve(
-          json(200, {
-            credentials: [
-              { id: "c-pw", person: "p-bo", method: "password", revoked: false },
-              { id: "c-totp", person: "p-bo", method: "totp", revoked: false },
-            ],
-          }),
-        );
+        return Promise.resolve(json(200, { credentials: held }));
       case "/iam/people/p-bo/sessions":
       case "/iam/people/p-di/sessions":
         return Promise.resolve(json(200, { sessions: [] }));
@@ -319,6 +318,7 @@ beforeEach(() => {
   Object.defineProperty(globalThis, "WebSocket", { writable: true, value: InertWebSocket });
   location.hash = "#/settings/people";
   secondFactor = "required";
+  held = BOS;
   reader = null;
   administrators = 1;
   invitations = INVITATIONS;
@@ -653,6 +653,61 @@ test("every gesture under More says what stops working", async () => {
   fireEvent.click(await screen.findByRole("button", { name: "Reactivate" }));
   const reactivate = await screen.findByRole("dialog", { name: "Reactivate Bo Lang?" });
   expect(within(reactivate).getByText("Bo Lang can sign in again.")).toBeTruthy();
+});
+
+// A SINGLE SIGN-ON LINK IS REMOVED WHERE ONE IS HELD, whether or not this
+// company still signs people in that way (`/auth/config` here names no issuer),
+// and the dialog says what ends and how they get back in: with the password they
+// hold, or a reset link where they hold none. The CONTROL is somebody unlinked.
+// Mutations: offer it to everybody; ask the config first; say the password
+// sentence whatever they hold.
+test("a single sign-on link is removed from whoever holds one, saying the way back in", async () => {
+  const linked = () => ({
+    ...PEOPLE,
+    people: PEOPLE.people.map((p) => (p.id === "p-bo" ? { ...p, issuer_linked: true } : p)),
+  });
+  const eng = engine(
+    {
+      "DELETE /iam/people/p-bo/issuer-link": [
+        json(200, { id: "p-bo", outcome: "applied", op_id: "k" }),
+      ],
+    },
+    linked,
+  );
+  location.hash = "#/settings/people?peek=person:p-bo";
+  mount();
+  // The peek has read what they hold.
+  await screen.findByRole("button", { name: "Revoke Password" });
+  await more("Remove single sign-on link");
+  const dialog = await screen.findByRole("dialog", {
+    name: "Remove Bo Lang’s single sign-on link?",
+  });
+  expect(dialog.textContent).toContain("Their sessions, tokens and reset link stop working.");
+  expect(dialog.textContent).toContain("They can still sign in with their password.");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Remove link" }));
+  await settle();
+  expect(eng.writes()).toHaveLength(1);
+  expect(eng.writes()[0]?.path).toBe("/iam/people/p-bo/issuer-link");
+  expect(eng.writes()[0]?.key).toMatch(UUID7);
+  cleanup();
+
+  held = BOS.filter((c) => c.method !== "password");
+  engine({}, linked);
+  mount();
+  await screen.findByRole("button", { name: "Revoke Authenticator app" });
+  await more("Remove single sign-on link");
+  const without = await screen.findByRole("dialog", {
+    name: "Remove Bo Lang’s single sign-on link?",
+  });
+  expect(without.textContent).toContain("They have no password, so send them a reset link after.");
+  cleanup();
+
+  engine();
+  mount();
+  fireEvent.click(await screen.findByRole("button", { name: "More for Bo Lang" }));
+  const menu = await screen.findByRole("menu");
+  expect(within(menu).getByRole("menuitem", { name: "Sign out everywhere" })).toBeTruthy();
+  expect(within(menu).queryByRole("menuitem", { name: "Remove single sign-on link" })).toBeNull();
 });
 
 // AN EDIT SENDS ONLY WHAT CHANGED, and a suspension is the stage alone.
