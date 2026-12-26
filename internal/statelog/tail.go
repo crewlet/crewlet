@@ -269,18 +269,20 @@ func walkBack(ctx context.Context, log VerifiedReader, last, after uint64,
 	return nil
 }
 
-// voidWalk reads the records of one [RepeatVoids], evicted who wrote them and is.
+// voidWalk reads the records of one [RepeatVoids], evicted who wrote them and is, and newest the newest
+// generation of those that nobody evicted wrote.
 type voidWalk struct {
 	d       Domain
 	spec    StreamSpec
 	enc     GenerationEncoder
 	v       RepeatVoids
 	evicted map[string]bool
+	newest  uint32
 }
 
 // at is the record read at seq where the reanchor makes it void, nil where it doesn't, and
 // whether an evicted node wrote it.
-func (w voidWalk) at(ctx context.Context, seq uint64, read loggedRecord) (rec *TailRecord, gone bool, err error) {
+func (w *voidWalk) at(ctx context.Context, seq uint64, read loggedRecord) (rec *TailRecord, gone bool, err error) {
 	env, err := read.envelope(w.d, w.spec, seq, "which generation it was written in")
 	if err != nil {
 		return nil, false, err
@@ -299,6 +301,9 @@ func (w voidWalk) at(ctx context.Context, seq uint64, read loggedRecord) (rec *T
 				env.Writer, w.spec.Name, seq, err)
 		}
 		w.evicted[env.Writer] = gone
+	}
+	if !gone {
+		w.newest = max(w.newest, env.Gen)
 	}
 	return tailRecordOf(env, seq, read), gone, nil
 }
@@ -326,6 +331,11 @@ type SkippedRecords struct {
 
 	// Through is where the count began, the newest record it looked at.
 	Through uint64
+
+	// OpenerGone is the newest generation counted in Records where the log no longer holds the record that
+	// opened it, 0 for none. NOTHING SAYS WHICH ROWS IT WAS OPENED WITH then: what those had and a reanchor's
+	// don't is lost with the records, and can't be named.
+	OpenerGone uint32
 }
 
 // count is how many records Records says, as a sentence does.
@@ -345,6 +355,7 @@ func (s SkippedRecords) with(other SkippedRecords) SkippedRecords {
 	s.Records, s.Evicted = s.Records+other.Records, s.Evicted+other.Evicted
 	s.Writers = slices.Compact(slices.Sorted(slices.Values(slices.Concat(s.Writers, other.Writers))))
 	s.AtLeast, s.Through = s.AtLeast || other.AtLeast, max(s.Through, other.Through)
+	s.OpenerGone = max(s.OpenerGone, other.OpenerGone)
 	return s
 }
 
@@ -393,12 +404,29 @@ func skippedPast(ctx context.Context, d Domain, spec StreamSpec, enc GenerationE
 		v.Last, v.Below = opened-1, opened
 	}
 	v.Gone = gone
-	return countSkipped(ctx, log, v.Last, v.After, voidWalk{d: d, spec: spec, enc: enc, v: v, evicted: map[string]bool{}}.at)
+	return countVoid(ctx, d, spec, enc, log, v)
+}
+
+// countVoid is [countSkipped] of what v makes void, and whether the log still says what the newest generation
+// of it was opened with.
+func countVoid(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncoder, log GenerationLog, v RepeatVoids) (
+	SkippedRecords, error) {
+
+	walk := voidWalk{d: d, spec: spec, enc: enc, v: v, evicted: map[string]bool{}}
+	out, err := countSkipped(ctx, log, v.Last, v.After, walk.at)
+	if err != nil || out.Newest == nil {
+		return out, err
+	}
+	opener, err := generationAt(ctx, d, spec, enc, log, walk.newest)
+	if err == nil && opener.payload == nil {
+		out.OpenerGone = walk.newest
+	}
+	return out, err
 }
 
 // SkippedMeanwhile is [SkippedBy] for what landed after that count and below this node's record at
 // opened, which opened gen: a node that counts writes on in its generation until it reads that one.
-func SkippedMeanwhile(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncoder, log VerifiedReader,
+func SkippedMeanwhile(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncoder, log GenerationLog,
 	in ReanchorInputs, gen uint32, opened uint64, gone PeerGone) (SkippedRecords, error) {
 
 	dropped := SkippedRecords{}
@@ -421,8 +449,7 @@ func SkippedMeanwhile(ctx context.Context, d Domain, spec StreamSpec, enc Genera
 	if in.Skipped.Through <= v.Last {
 		v.After = max(v.After, in.Skipped.Through)
 	}
-	skipped, err := countSkipped(ctx, log, v.Last, v.After,
-		voidWalk{d: d, spec: spec, enc: enc, v: v, evicted: map[string]bool{}}.at)
+	skipped, err := countVoid(ctx, d, spec, enc, log, v)
 	return dropped.with(skipped), err
 }
 

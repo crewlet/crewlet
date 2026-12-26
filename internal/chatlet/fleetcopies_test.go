@@ -289,7 +289,7 @@ func (p *fleetCopies) goesOn(n *fleetNode) {
 	for _, flags := range [][2]bool{{true, false}, {false, true}, {true, true}} {
 		if plan, err := p.verb(n, flags[0], flags[1]); err == nil {
 			p.judges(n, true, map[string]bool{onTheLog: plan.Discarded != nil || plan.VoidOfEvicted > 0,
-				trimmedOff: plan.Gone != nil || len(plan.Lost) > 0})
+				trimmedOff: plan.Gone != nil || len(plan.Lost) > 0 || plan.OpenerGone > 0})
 			p.repeats(n)
 			return
 		}

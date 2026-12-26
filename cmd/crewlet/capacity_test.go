@@ -1299,7 +1299,9 @@ func TestAReanchorOfAReplacedDatabaseSaysWhoLosesByComingBack(t *testing.T) {
 			says: []string{"had read up to record 40 of generation 1. Neither the log nor this node's rows hold that",
 				"Its records from 3 to 9 were gone from it", "If another node comes back from generation 2 now"}, not: "open already"},
 		"in the next one, with nothing lost": {over: 2, more: map[string]any{"holds_more": true},
-			says: []string{"hold records that the ones of generation 2 never had"}, not: "open already"},
+			says: []string{"hold records that the ones of generation 2 never had"}, not: "A trim had removed"},
+		"in the next one, past one whose beginning is trimmed": {over: 2, more: map[string]any{"opener_gone": 3},
+			says: []string{"A trim had removed the record that opened generation 3"}, not: "open already"},
 		"in the open one, which keeps a node out": {
 			more: map[string]any{"evicted": []statelog.EvictedThere{{Node: "node-b", By: "node-a", Seq: 7}},
 				"discarded": statelog.TailRecord{Seq: 9, Kind: "task", Writer: "node-b"}},

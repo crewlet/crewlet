@@ -921,6 +921,7 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 		Case       statelog.ReanchorCase `json:"case"`
 		Cursor     uint64                `json:"cursor"`
 		Discarded  *statelog.TailRecord  `json:"discarded"`
+		OpenerGone uint32                `json:"opener_gone"`
 		Gone       *statelog.GoneRecords `json:"gone"`
 		GivenUp    []statelog.GivenUp    `json:"given_up"`
 		Evicted    int                   `json:"void_of_evicted"`
@@ -979,6 +980,10 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 		fmt.Fprintf(stdout, "The records written to it after the restore that this "+
 			"node's rows did not hold are applied on no node, as you accepted; the "+
 			"newest was %s.\n", *answer.Discarded)
+	}
+	if answer.OpenerGone > 0 {
+		fmt.Fprintf(stdout, "A trim had removed the record that opened generation %d, so nothing says which rows it was "+
+			"opened with. What those held and this node's don't is given up too, as you accepted.\n", answer.OpenerGone)
 	}
 	if answer.Evicted > 0 {
 		fmt.Fprintf(stdout, "It also skips %s by evicted nodes, which evicting them gave up.\n",

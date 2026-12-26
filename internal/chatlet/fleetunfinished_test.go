@@ -136,7 +136,7 @@ func TestARoomThatLandsWhileANodeGoesPastItsStoppedReanchorIsAskedAbout(t *testi
 	}
 	a.replaced(kept)
 	var late string
-	w.log.before = func() { late = c.opensRoom(10) }
+	w.log.before = func() { late = c.writesUnread(10) }
 	_, err := a.reanchorsAs(true, false, false)
 	if w.log.before = nil; !errors.Is(err, statelog.ErrReanchorRefused) {
 		w.fails("a goes on (%v), and c's room %s is dropped with nobody asked", err, late)

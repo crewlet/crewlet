@@ -512,6 +512,55 @@ func TestAReplacedNodeGoesOnOverTheGenerationItWasReadmittedIn(t *testing.T) {
 	}
 }
 
+// WHAT A SKIPPED GENERATION WAS OPENED WITH IS LOST WITH IT, and where a trim took the record that says so, the
+// question says that there is more than it can name. a re-anchored twice, each time without the room before, then
+// a copy from before both is put back. Where the record is still there, it is named as ever.
+//
+// Mutations: name the records alone; say it of a generation whose opening record is there.
+func TestWhatASkippedGenerationWasOpenedWithIsAskedAbout(t *testing.T) {
+	t.Parallel()
+	for name, trimmed := range map[string]bool{"its record is trimmed": true, "its record is there": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newFleetWorld(t, "a")
+			a := w.nodes[0]
+			a.opensRoom(1)
+			a.opensRoom(2)
+			a.sync()
+			kept := a.copied()
+			for z := range 2 {
+				w.restored(1)
+				a.build()
+				a.sync()
+				a.goesOn(false)
+				a.opensRoom(5 + z)
+				a.sync()
+			}
+			a.opensRoom(9)
+			a.sync()
+			if trimmed {
+				w.trimmedTo(3)
+			}
+			a.replaced(kept)
+			more := "a trim removed the one that opened generation 2"
+			if !trimmed {
+				_, err := a.reanchorsAs(false, false, false)
+				if !errors.Is(err, statelog.ErrReanchorRefused) || strings.Contains(err.Error(), more) {
+					w.fails("a is told %v, want the rows that generation 2 was opened with named", err)
+				}
+				a.says(err.Error(), "record 3 of generation 1", "force flag")
+				return
+			}
+			a.staysOutUnasked("2 records by \"a\"", more, "discard flag")
+			if plan, err := a.reanchorsAs(false, false, true); err != nil || plan.OpenerGone != 2 {
+				w.fails("on the word a goes on (%v), and names generation %d, want 2", err, plan.OpenerGone)
+			}
+			a.sync()
+			a.runs()
+		})
+	}
+}
+
 // AN EVICTION IN A GENERATION IT SKIPS LETS IT PAST NOBODY: with that void the peer counts again, and
 // the node is told so before it writes a record, never after. a wrote in d's generation before it
 // read of b's, so d's is the one it goes on over and b's the one it skips.

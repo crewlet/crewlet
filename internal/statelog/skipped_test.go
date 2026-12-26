@@ -29,7 +29,8 @@ func nodeXIsGone(_ context.Context, node string, _ uint32, _ uint64) (bool, erro
 //
 // Mutations: leave this node's own out; count an evicted node's with the others; count past
 // this node's own opener; ask in the restored case as well; count one past a stopped reanchor
-// among what that drops too.
+// among what that drops too; take a generation whose opening record is there for one whose isn't;
+// ask that of one only evicted nodes wrote in.
 func TestAReanchorCountsWhatItSkips(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -39,6 +40,8 @@ func TestAReanchorCountsWhatItSkips(t *testing.T) {
 		records int
 		writers []string
 		evicted int
+
+		openerGone uint32
 	}{
 		"this node's and another's": {write: func(t *testing.T, f *reanchorFixture) {
 			openedBy(t, f, 2, "node-x")
@@ -50,18 +53,24 @@ func TestAReanchorCountsWhatItSkips(t *testing.T) {
 			openedBy(t, f, 2, "node-x")
 			writtenIn(t, f, 2, "node-x")
 		}, evicted: 2},
+		"where an evicted node wrote in a later one without its opener": {write: func(t *testing.T, f *reanchorFixture) {
+			openedBy(t, f, 2, "node-x")
+			writtenIn(t, f, 2, "node-c")
+			writtenIn(t, f, 3, "node-x")
+		}, in: func(in *statelog.ReanchorInputs) { in.Abandoned = 3 },
+			newest: 2, records: 1, writers: []string{"node-c"}, evicted: 2},
 		"up to its own opener": {write: func(t *testing.T, f *reanchorFixture) {
 			writtenIn(t, f, 2, "node-a")
 			openedBy(t, f, 3, "node-a")
 			writtenIn(t, f, 2, "node-c")
-		}, newest: 1, records: 1, writers: []string{"node-a"}},
+		}, newest: 1, records: 1, writers: []string{"node-a"}, openerGone: 2},
 		"on a log built again, from its first generation": {write: func(t *testing.T, f *reanchorFixture) {
 			writtenIn(t, f, 1, "node-a")
 		}, in: func(in *statelog.ReanchorInputs) {
 			in.KeyedTo = in.KeyedTo.Add(-time.Hour)
 			in.Abandoned, in.OwnOpened = 0, 2
 		},
-			newest: 1, records: 1, writers: []string{"node-a"}},
+			newest: 1, records: 1, writers: []string{"node-a"}, openerGone: 1},
 		"none between": {write: func(t *testing.T, f *reanchorFixture) { writtenIn(t, f, 2, "node-a") },
 			in: func(in *statelog.ReanchorInputs) { in.KeyedTo, in.Abandoned = time.Time{}, 0; in.Generation = 0 }},
 		"past one of its own that was stopped, each once": {write: func(t *testing.T, f *reanchorFixture) {
@@ -71,7 +80,7 @@ func TestAReanchorCountsWhatItSkips(t *testing.T) {
 			in.Abandoned, in.Followed = 3, &statelog.Followed{Opener: statelog.Opener{Generation: 2, Seq: 1, From: 1},
 				Writer: "node-a", Rows: []statelog.ReanchoredRows{{Opened: 2, From: 1, Seq: 1}}, More: true, Unseen: true}
 		},
-			newest: 2, records: 1, writers: []string{"node-c"}},
+			newest: 2, records: 1, writers: []string{"node-c"}, openerGone: 3},
 		"a restored log asks by itself": {write: func(t *testing.T, f *reanchorFixture) { writtenIn(t, f, 2, "node-a") },
 			in: func(in *statelog.ReanchorInputs) { in.Position = 9 }},
 		"and so does one it re-anchors again": {write: func(t *testing.T, f *reanchorFixture) { writtenIn(t, f, 2, "node-a") },
@@ -92,6 +101,9 @@ func TestAReanchorCountsWhatItSkips(t *testing.T) {
 			newest := uint64(0)
 			if got.Newest != nil {
 				newest = got.Newest.Seq
+			}
+			if got.OpenerGone != tc.openerGone {
+				t.Errorf("SkippedBy names generation %d as one whose opening record is gone, want %d", got.OpenerGone, tc.openerGone)
 			}
 			if newest != tc.newest || got.Records != tc.records || !slices.Equal(got.Writers, tc.writers) ||
 				got.Evicted != tc.evicted || got.AtLeast {
@@ -163,6 +175,31 @@ func TestAReanchorCountsWhatLandedSince(t *testing.T) {
 			t.Errorf("opened at %d SkippedMeanwhile = %+v (newest at %d, %v), want the newest at %d, %d records and %d of evicted nodes",
 				opened, got, newest, err, want[0], want[1], want[2])
 		}
+	}
+}
+
+// THE ANSWER SAYS IT OF WHAT LANDS MEANWHILE TOO: node-c writes on in the generation this reanchor skips, whose
+// opening record is trimmed, after the log was read. The operator's word was given before.
+//
+// Mutation: leave it at what was counted before.
+func TestWhatLandsMeanwhileInAGenerationWithoutItsOpenerIsSaid(t *testing.T) {
+	t.Parallel()
+	f := newReanchorFixture(t)
+	seedCursor(t, f.estate, probeStream, statelog.Position{Stream: probeStream, Generation: 1, Seq: 4}, keyedCreated)
+	for range 4 {
+		writtenIn(t, f, 1, "node-b")
+	}
+	in := reanchorInputs()
+	in.Position, in.Highest, in.Abandoned, in.Through = 4, 4, 2, []uint32{0}
+	in.LastSeq, in.Skipped.Through = 4, 4
+	deps := f.deps(evictingProbe{})
+	deps.Evictions = func(context.Context) ([]statelog.EvictionRow, error) { return nil, nil }
+	deps.Stream = landsBefore{landsAfter{f.log, func() {}}, func() { writtenIn(t, f, 2, "node-c") }}
+	guard := confirmed()
+	guard.Discard = true
+	plan, err := statelog.Reanchor(t.Context(), deps, in, guard)
+	if err != nil || plan.Generation != 3 || plan.Discarded == nil || plan.Discarded.Writer != "node-c" || plan.OpenerGone != 2 {
+		t.Fatalf("Reanchor = %+v (%v), want node-c's record given up, and generation 2 named", plan, err)
 	}
 }
 

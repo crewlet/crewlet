@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -128,18 +129,25 @@ func TestAReanchorIsRefusedWhileAPeerReanchoredAnotherLog(t *testing.T) {
 		t.Errorf("over a record no row names the status says %q, want node-c", says)
 	}
 
-	// THAT LOG TRIMMED PAST WHERE THIS NODE'S ROWS STOPPED takes no eviction from it, which is told along.
+	// THAT LOG TRIMMED PAST WHERE THIS NODE'S ROWS STOPPED takes no eviction from it, which is told along. node-b
+	// counts again then: these rows can't say that nobody took it back in what the trim removed.
 	waitUntil(t, 20*time.Second, "the tracker's rows to stop at node-c's record", func() bool { return tracker.runner.Stopped() != nil })
 	if says := splitting("node-c", next, nil); !strings.Contains(says, "node-c") {
 		t.Fatalf("over node-c's row the status says %q, want node-c", says)
 	}
 	quietRetention(t, e)
-	for trimmed := range 2 {
+	for _, want := range [][]string{{"node-c"}, {"node-b, trimmed", "node-c, trimmed"}} {
 		others, err := e.reanchoredElsewhere(t.Context(), pages)
-		if err != nil || len(others) != 1 || others[0].Trimmed != (trimmed == 1) {
-			t.Fatalf("reanchoredElsewhere = %+v, %v, want node-c's tracker, its log trimmed past this node's rows: %t", others, err, trimmed == 1)
+		var got []string
+		for _, other := range others {
+			if got = append(got, other.Peer); other.Trimmed {
+				got[len(got)-1] += ", trimmed"
+			}
 		}
-		if trimmed == 0 {
+		if err != nil || !slices.Equal(got, want) {
+			t.Fatalf("the tracker's log is re-anchored by %s (%v), want %s", strings.Join(got, "; "), err, strings.Join(want, "; "))
+		}
+		if len(want) == 1 {
 			trimBelow(t, e.backends, tracker, appendEvictionOf(t, s, tracker, "op-evict-d", "node-d"))
 		}
 	}

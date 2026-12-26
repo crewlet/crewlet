@@ -811,6 +811,10 @@ type ReanchorPlan struct {
 	// nothing is discarded.
 	Discarded *TailRecord
 
+	// OpenerGone is the newest generation given up with them whose opening record a trim took, 0 for none:
+	// what its rows held is given up too, and can't be named ([SkippedRecords.OpenerGone]).
+	OpenerGone uint32
+
 	// VoidOfEvicted is how many records of evicted nodes it makes void as well, where the
 	// facts counted them to the end ([SkippedRecords.Evicted]).
 	VoidOfEvicted int
@@ -1026,9 +1030,9 @@ func (in ReanchorInputs) Discarding() error {
 	switch {
 	case in.Skipped.Newest == nil:
 	case in.Followed.undecided(), in.Followed != nil && in.Followed.Off && in.Skipped.Newest.Seq <= in.Followed.Cursor:
-		return in.Followed.dropping(in.Stream, in.Skipped)
+		return in.Skipped.unnamed(in.Followed.dropping(in.Stream, in.Skipped))
 	default:
-		return in.skipping()
+		return in.Skipped.unnamed(in.skipping())
 	}
 	// ONLY THESE TWO DISCARD; Case reports its own refusal.
 	which, _, caseErr := in.Case()
@@ -1091,6 +1095,18 @@ func (in ReanchorInputs) skipping() error {
 		"them up for good",
 		in.Stream, lost.count(), words.And(lost.Writers), *lost.Newest,
 		lost.Newest.StoredAt.UTC().Format(time.RFC3339Nano), keeps)
+}
+
+// unnamed is refusal, and that the flag it asks for gives up more than the records it names
+// ([SkippedRecords.OpenerGone]).
+func (s SkippedRecords) unnamed(refusal error) error {
+	var told *Telling
+	if s.OpenerGone == 0 || !errors.As(refusal, &told) {
+		return refusal
+	}
+	return &Telling{Say: fmt.Sprintf("%s. THAT GIVES UP MORE THAN THOSE RECORDS: a trim removed the one that opened "+
+		"generation %d, so nothing on the log says which rows it was opened with, and what those held and this node's "+
+		"don't is lost too", told.Say, s.OpenerGone), Err: told.Err}
 }
 
 // unheldCaveat is what a restored reanchor's refusal says about how sure its
@@ -1245,7 +1261,7 @@ func PermitReanchor(in ReanchorInputs, guard ReanchorGuard) (ReanchorPlan, error
 		plan.Gone = in.beginning()
 	}
 	if in.Skipped.Newest != nil {
-		plan.Discarded = in.Skipped.Newest
+		plan.Discarded, plan.OpenerGone = in.Skipped.Newest, in.Skipped.OpenerGone
 	}
 	if !in.Skipped.AtLeast {
 		plan.VoidOfEvicted = in.Skipped.Evicted
@@ -1285,7 +1301,7 @@ func (in ReanchorInputs) permitFollowing(guard ReanchorGuard) (ReanchorPlan, err
 		return ReanchorPlan{}, discards
 	}
 	plan := ReanchorPlan{Generation: in.Followed.Generation, Case: ReanchorReplaced, Cursor: in.Followed.Cursor,
-		From: in.Followed.From, Discarded: in.Skipped.Newest}
+		From: in.Followed.From, Discarded: in.Skipped.Newest, OpenerGone: in.Skipped.OpenerGone}
 	if !in.Skipped.AtLeast {
 		plan.VoidOfEvicted = in.Skipped.Evicted
 	}
@@ -1802,7 +1818,7 @@ func Reanchor(ctx context.Context, d ReanchorDeps, in ReanchorInputs,
 			return ReanchorPlan{}, landedMeanwhile(d, gen, opened, "it makes void", *skipped.Newest)
 		}
 		if skipped.Newest != nil {
-			plan.Discarded = skipped.Newest
+			plan.Discarded, plan.OpenerGone = skipped.Newest, max(plan.OpenerGone, skipped.OpenerGone)
 		}
 		plan.VoidOfEvicted += skipped.Evicted
 	}

@@ -2043,9 +2043,10 @@ func TestAnAttemptThatDiedBeforeItsNodeWasEvictedOpensTheNext(t *testing.T) {
 }
 
 // THE SAME WHERE THE EVICTION LANDED BELOW THE RECORD while the attempt ran, and a trim then took what
-// says where its writer stood: it may count, so finishing the attempt would answer it with nothing.
+// says where its writer stood: it may count, so finishing the attempt would answer it with nothing. Two rules
+// hold that, each enough alone: the log no longer has what comes after d's rows, and nobody can place e.
 //
-// Mutation: open the next generation only over an eviction that surely counts.
+// Mutation: drop both.
 func TestAnAttemptThatDiedOverAnEvictionNobodyCanPlaceOpensTheNext(t *testing.T) {
 	t.Parallel()
 	w, _, _, _ := fleetOf(t, "d")
@@ -2244,7 +2245,8 @@ func TestAStrayGateIsNotTheEvictionThatARestoreTook(t *testing.T) {
 				c.sync()
 				c.staysOut(false, "b evicted this node")
 				w.log.before = nil
-				if c.up() {
+				c.build()
+				if c.sync(); c.up() {
 					w.fails("c goes on, though b was told that its eviction is applied")
 				}
 			})

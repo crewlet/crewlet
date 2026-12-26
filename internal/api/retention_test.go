@@ -1571,14 +1571,15 @@ func TestARestoredReanchorThatWouldDiscardSaysSoAndDiscardsOnlyOnTheWord(t *test
 			t.Errorf("%s answered %d: %v, want the records that are gone", method, code, body)
 		}
 	}
-	if body["given_up"] != nil || body["void_of_evicted"] != nil {
-		t.Errorf("a reanchor past nobody names %v as gone past and %v records of evicted nodes",
-			body["given_up"], body["void_of_evicted"])
+	if body["given_up"] != nil || body["void_of_evicted"] != nil || body["opener_gone"] != nil {
+		t.Errorf("a reanchor past nobody names %v as gone past, %v records of evicted nodes and generation %v without its opener",
+			body["given_up"], body["void_of_evicted"], body["opener_gone"])
 	}
 
 	// WHOM THE FORCE FLAG WENT PAST is said too: it can be another than the refusal named.
 	// So is how much evicted nodes had written in the generations it skipped.
 	node.plan.GivenUp, node.plan.VoidOfEvicted = []statelog.GivenUp{{Node: "node-c", Generation: 3, Seq: 12}}, 7
+	node.plan.OpenerGone = 2
 	_, body = call(http.MethodPost, "/worklet/retention/reanchor?stream=CREWLET_TRACKER_LOG"+
 		"&confirm=2023-11-14T22:13:20Z&force=true")
 	past, _ := body["given_up"].([]any)
@@ -1587,6 +1588,9 @@ func TestARestoredReanchorThatWouldDiscardSaysSoAndDiscardsOnlyOnTheWord(t *test
 	}
 	if body["void_of_evicted"] != float64(7) {
 		t.Errorf("a reanchor that skipped 7 records of evicted nodes answers %v", body)
+	}
+	if body["opener_gone"] != float64(2) {
+		t.Errorf("a reanchor that gave up a generation whose opening record is trimmed answers %v, want its number", body)
 	}
 }
 

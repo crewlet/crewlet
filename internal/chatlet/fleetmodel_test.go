@@ -45,6 +45,13 @@ func fleetSeeds(t *testing.T) (seeds []int) {
 			601698,
 			// An attempt that died left a generation above every open one, which its next opened below.
 			608336,
+			// A stray gate stood where a restore had taken an eviction, which was dropped with nobody asked.
+			5000478,
+			// A trim had taken the record that opened a skipped generation, and nobody was told that what
+			// its rows held goes too.
+			7000428,
+			// The rules held, and the model took two generation records with one id for the same one.
+			3000326,
 			// No rule failed on these: the broker's answer lost on a trimmed log, a restored log
 			// trimmed, a node with an empty database that joins and is the last one left, and one
 			// that writes on after the node which re-anchored evicted it.

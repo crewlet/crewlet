@@ -533,7 +533,7 @@ func (a *App) serveReanchor(w http.ResponseWriter, r *http.Request) {
 	}
 	log.WarnContext(r.Context(), "reanchored", "by", by.Name, "operator", by.OperatorID,
 		"stream", stream, "generation", plan.Generation, "case", string(plan.Case),
-		"cursor", plan.Cursor, "discarded", plan.Discarded != nil, "gone", plan.Gone.String(), "lost", plan.Lost.String(),
+		"cursor", plan.Cursor, "discarded", plan.Discarded != nil, "opener_gone", plan.OpenerGone, "gone", plan.Gone.String(), "lost", plan.Lost.String(),
 		"given_up", words.And(givenUpNodes(plan.GivenUp)))
 	answer := map[string]any{
 		"stream": stream, "generation": plan.Generation, "case": plan.Case,
@@ -543,6 +543,9 @@ func (a *App) serveReanchor(w http.ResponseWriter, r *http.Request) {
 		// WHAT THE OPERATOR'S WORD DISCARDED, in the answer as well as the
 		// audit row: the newest record it left applied on no node.
 		answer["discarded"] = plan.Discarded
+	}
+	if plan.OpenerGone > 0 {
+		answer["opener_gone"] = plan.OpenerGone
 	}
 	if plan.Gone != nil {
 		answer["gone"] = plan.Gone

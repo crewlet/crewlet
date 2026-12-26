@@ -1,6 +1,7 @@
 package chatlet_test
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -228,30 +229,54 @@ func TestACopyThatATrimLeftBesideTheLogIsOffIt(t *testing.T) {
 }
 
 // NOR ARE THE VERY ROWS THE GENERATION WAS OPENED OVER ON IT, where the log begins right after them by
-// number: they lack all that was written there since the restore, and nothing would say so.
+// number: they lack all that was written there since the restore, and nothing would say so. Least of all where
+// the log was re-anchored once more since, and that record is still there.
 //
 // Mutation: as above.
 func TestTheRowsAGenerationWasOpenedOverAreOffALogTrimmedPastItsRecord(t *testing.T) {
 	t.Parallel()
-	w := newFleetWorld(t, "a")
-	a := w.nodes[0]
-	for z := range 6 {
-		a.opensRoom(z)
+	for name, twice := range map[string]bool{"re-anchored once": false, "and again after what the trim took": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newFleetWorld(t, "a")
+			a := w.nodes[0]
+			for z := range 6 {
+				a.opensRoom(z)
+			}
+			a.sync()
+			kept := a.copied()
+			w.again(1)
+			a.goesOn(false)
+			for z := range 6 {
+				a.opensRoom(10 + z)
+			}
+			a.sync()
+			last := "room-15"
+			if twice {
+				a.opensRoom(16)
+				a.sync()
+				w.again(8)
+				a.goesOn(false)
+				a.opensRoom(17)
+				a.sync()
+				last = "room-17"
+			}
+			w.trimmedTo(7)
+			a.replaced(kept)
+			if plan, err := a.reanchorsAs(false, false, false); err == nil {
+				w.fails("a goes on in generation %d without the rooms the trim took, and nobody was asked", plan.Generation)
+			}
+			if twice {
+				// It goes on from the record that is there, and is asked about the rooms the log holds below it.
+				_, err := a.reanchorsAs(true, false, false)
+				if !errors.Is(err, statelog.ErrReanchorRefused) {
+					w.fails("a skips two rooms that the log still holds (%v), and nobody was asked", err)
+				}
+				a.says(err.Error(), "holds 2 records", "discard flag")
+			}
+			a.goesOnByWord(last)
+		})
 	}
-	a.sync()
-	kept := a.copied()
-	w.again(1)
-	a.goesOn(false)
-	for z := range 6 {
-		a.opensRoom(10 + z)
-	}
-	a.sync()
-	w.trimmedTo(7)
-	a.replaced(kept)
-	if plan, err := a.reanchorsAs(false, false, false); err == nil {
-		w.fails("a goes on in generation %d without the rooms the trim took, and nobody was asked", plan.Generation)
-	}
-	a.goesOnByWord("room-15")
 }
 
 // A BETTER COPY THAT IS FOUND AGAIN GOES ON UNASKED, and nobody is told to put the worse one back. The
