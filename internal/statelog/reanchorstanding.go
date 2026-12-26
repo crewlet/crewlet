@@ -276,15 +276,21 @@ func opens(events []gateEvent, gen uint32, node string) (gateEvent, bool) {
 }
 
 // lostBeginning is the refusal of a reanchor by node of a log built again that lost its first
-// records: these rows never had them, whoever stands on that log does, and an eviction of node
-// can be among them. evicts is whether the log still holds one, by a writer nobody can place.
+// records: an eviction of node can be among them. These rows never had them, and whoever stands on
+// that log does, but where they followed it into a generation ([ReanchorInputs.Followed]). evicts is
+// whether the log still holds an eviction of node, by a writer nobody can place.
 func (in ReanchorInputs) lostBeginning(node string, evicts bool) error {
-	lost := ""
-	if gone := in.beginning(); gone != nil {
-		lost = fmt.Sprintf(" (%d to %d)", gone.From, gone.To)
+	lost, never, wrote := "", "", ""
+	gone := in.beginning()
+	if in.Followed != nil {
+		gone = in.Followed.Gone
 	}
-	holds := fmt.Sprintf("lost its first records, which this node's rows never had%s, and an eviction of this node can be "+
-		"among them. If a node that counts there is left, start it, and let this one take its snapshot", lost)
+	if gone != nil {
+		lost, never = fmt.Sprintf(" (%d to %d)", gone.From, gone.To), ", which this node's rows never had"
+		wrote = ", and what the removed records wrote"
+	}
+	holds := fmt.Sprintf("lost its first records%s%s, and an eviction of this node can be "+
+		"among them. If a node that counts there is left, start it, and let this one take its snapshot", never, lost)
 	if evicts {
 		holds = fmt.Sprintf("holds an eviction of this node, and lost its first records%s, so nobody can tell "+
 			"whether who wrote it was evicted itself. If a node that counts there is left, start it: readmit this one "+
@@ -292,8 +298,7 @@ func (in ReanchorInputs) lostBeginning(node string, evicts bool) error {
 	}
 	return refuseReanchor("%s %s. `crewlet retention status` says who counts there: every node it lists on that log "+
 		"with anything but `left gen`. If none is left, stop every other node and re-run with the force flag, which "+
-		"gives up what only their rows hold, and what they were told is applied, and what the removed records wrote", in.Stream,
-		holds)
+		"gives up what only their rows hold, and what they were told is applied%s", in.Stream, holds, wrote)
 }
 
 // rowsStand refuses a node its own rows hold evicted.
