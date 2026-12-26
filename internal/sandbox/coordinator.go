@@ -5549,14 +5549,18 @@ func (c *Coordinator) finishEnding(ctx context.Context, run PendingRun, fence Fe
 				// box, or says nobody keeps it: kept after that, it waits for nobody.
 				// ON A NODE THAT KEEPS NONE TOO: until then a board says it is being kept
 				// ([PendingRun.KeepingBox]).
+				on := ""
+				if kept {
+					on = c.node
+				}
 				markCtx, markDone := c.endingCall(ctx)
-				_, markErr := c.pending.MarkBoxDone(markCtx, run.TurnID, run.Ending.ID)
+				_, markErr := c.pending.MarkBoxDone(markCtx, run.TurnID, run.Ending.ID, on)
 				markDone()
 				if markErr != nil {
 					return fmt.Errorf("sandbox: ending run %s, whose row does not say yet that its box "+
 						"is kept or let go: %w", run.TurnID, markErr)
 				}
-				run.BoxDone = true
+				run.BoxDone, run.BoxKeptOn = true, on
 			}
 		}
 		if run.announces() && !announced {

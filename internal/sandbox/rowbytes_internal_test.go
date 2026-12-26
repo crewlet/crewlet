@@ -1237,6 +1237,8 @@ func worstRow(t *testing.T) PendingRun {
 		NotContinued: slices.Repeat([]executorkeep.NotContinued{*worstVerdict()}, executorkeep.NotContinuedMaxEntries),
 		Summary:      worstSummary(t),
 		OwedEnd:      end, EndRecorded: true, BoxDone: true,
+		BoxKeptOn: plain(64), BoxKeeper: &BoxKeeper{Node: plain(64), Boot: plain(maxIncarnationBytes),
+			At: coord.StoredOn[coord.InRuns](worstAt)},
 		FrameStop: &FrameStop{By: markup(128), ByKind: plain(32)},
 		Launch:    launch, Owner: plain(maxIncarnationBytes), OwnerEpoch: math.MaxInt64,
 		TaskDescription: keptTitle(markup(1 << 20)), Label: keptTitle(markup(1 << 20)),
@@ -1534,6 +1536,11 @@ func TestTheWholeRowFitsItsBudget(t *testing.T) {
 	withoutFrameStop.FrameStop = nil
 	if stop := whole - encoded(t, withoutFrameStop); stop == 0 || stop > frameStopRowBytes {
 		t.Errorf("who stopped the turn in its frame weighs %d, past its figure %d or none", stop, frameStopRowBytes)
+	}
+	withoutKeeper := run
+	withoutKeeper.BoxKeeper, withoutKeeper.BoxKeptOn = nil, ""
+	if keeper := whole - encoded(t, withoutKeeper); keeper == 0 || keeper > keeperRowBytes {
+		t.Errorf("who keeps the box weighs %d, past its figure %d or none", keeper, keeperRowBytes)
 	}
 	withoutHold := run
 	withoutHold.Hold = nil

@@ -2002,12 +2002,25 @@ func (s *CoordStore) CollectStop(ctx context.Context, turnID string, c StopColle
 
 // MarkBoxDone records that the ending named decided on its run's box. See the
 // contract on [PendingStore].
-func (s *CoordStore) MarkBoxDone(ctx context.Context, turnID, ending string) (bool, error) {
+func (s *CoordStore) MarkBoxDone(ctx context.Context, turnID, ending, keptOn string) (bool, error) {
 	_, marked, err := s.mutateAny(ctx, turnID, func(run *PendingRun) bool {
 		if run.Ending == nil || run.Ending.ID != ending || run.BoxDone {
 			return false
 		}
-		run.BoxDone = true
+		run.BoxDone, run.BoxKeptOn = true, keptOn
+		return true
+	})
+	return marked, err
+}
+
+// MarkBoxKeeper records whose process makes the keep of a run's box. See the contract on
+// [PendingStore].
+func (s *CoordStore) MarkBoxKeeper(ctx context.Context, turnID, ending, node, boot string) (bool, error) {
+	_, marked, err := s.mutateAny(ctx, turnID, func(run *PendingRun) bool {
+		if run.Ending == nil || run.Ending.ID != ending || run.BoxDone || node == "" || run.LaunchNode != node {
+			return false
+		}
+		run.BoxKeeper = &BoxKeeper{Node: node, Boot: boot} // AT THE WRITE, which its reader is told ([decodeRun])
 		return true
 	})
 	return marked, err
@@ -4347,6 +4360,9 @@ func decodeRun(record coord.Record) (_ PendingRun, err error) {
 	// ([PendingRun.LaunchOpened]).
 	if run.LaunchID != "" && run.LaunchOpened.IsZero() {
 		run.LaunchOpened = record.StoredAt
+	}
+	if k := run.BoxKeeper; k != nil && k.At.IsZero() {
+		k.At = record.StoredAt // likewise
 	}
 	// A null state is NO state: the struct writes null for a run with none, and
 	// a raw field reads it back as four bytes, which every `len(...) == 0` test

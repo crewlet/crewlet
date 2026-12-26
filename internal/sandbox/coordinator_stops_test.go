@@ -2153,11 +2153,18 @@ func (s *refusingStore) OweEnd(ctx context.Context, turnID string, ending json.R
 	return s.inner.OweEnd(ctx, turnID, ending, facts)
 }
 
-func (s *refusingStore) MarkBoxDone(ctx context.Context, turnID, ending string) (bool, error) {
+func (s *refusingStore) MarkBoxDone(ctx context.Context, turnID, ending, keptOn string) (bool, error) {
 	if s.called("MarkBoxDone") {
 		return false, errRefusedCall
 	}
-	return s.inner.MarkBoxDone(ctx, turnID, ending)
+	return s.inner.MarkBoxDone(ctx, turnID, ending, keptOn)
+}
+
+func (s *refusingStore) MarkBoxKeeper(ctx context.Context, turnID, ending, node, boot string) (bool, error) {
+	if s.called("MarkBoxKeeper") {
+		return false, errRefusedCall
+	}
+	return s.inner.MarkBoxKeeper(ctx, turnID, ending, node, boot)
 }
 
 func (s *refusingStore) MarkFinishing(ctx context.Context, turnID, launch string, passes []HarnessPass,

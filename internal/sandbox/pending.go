@@ -1307,6 +1307,14 @@ type PendingRun struct {
 	// recorded, which names where the box is kept and lets a next turn take it.
 	BoxDone bool `json:"box_done,omitempty"`
 
+	// BoxKeptOn is the node that kept the box, written with BoxDone, "" where it was let go.
+	// What the turn's end names ([executorkeep.Ending.KeptOn]), whichever node writes the end.
+	BoxKeptOn string `json:"box_kept_on,omitempty"`
+
+	// BoxKeeper is the process making the box's keep while another node holds the seat
+	// ([PendingStore.MarkBoxKeeper]), nil where none has said so.
+	BoxKeeper *BoxKeeper `json:"box_keeper,omitempty"`
+
 	// Launch is what the launch's own record needs about the job named by
 	// LaunchID ([LaunchRecord]). Written whole with LaunchID on every launch.
 	Launch LaunchRecord `json:"launch_record,omitzero"`
@@ -2666,10 +2674,20 @@ type PendingStore interface {
 	// collection is refused. FALSE IS NOT AN ERROR.
 	CollectStop(ctx context.Context, turnID string, c StopCollection) (PendingRun, bool, error)
 
-	// MarkBoxDone records, as a STEP of the decided ending named, that it kept the
-	// run's box or let it go ([PendingRun.BoxDone]), reporting whether this call did. FALSE IS
-	// NOT AN ERROR: recorded already, the run gone, or its ending another.
-	MarkBoxDone(ctx context.Context, turnID, ending string) (bool, error)
+	// MarkBoxDone records, as a STEP of the decided ending named, that the run's box is kept on
+	// the node keptOn, or let go where that is "" ([PendingRun.BoxDone], [PendingRun.BoxKeptOn]),
+	// reporting whether this call did. FALSE IS NOT AN ERROR: recorded already, the run gone, or
+	// its ending another.
+	//
+	// HELD TO THE ENDING, TO NO LEASE: the box is its host's to keep, whoever holds the seat.
+	MarkBoxDone(ctx context.Context, turnID, ending, keptOn string) (bool, error)
+
+	// MarkBoxKeeper records that the process boot of node, the host of the run's box, is at work
+	// on the box's keep for the decided ending named, now on the store's clock
+	// ([PendingRun.BoxKeeper]), over whatever it held, reporting whether this call did. FALSE IS
+	// NOT AN ERROR: the box is done with, the run gone, its ending another, or its box on another
+	// node.
+	MarkBoxKeeper(ctx context.Context, turnID, ending, node, boot string) (bool, error)
 
 	// MarkFinishing records that the running job launch's box says it is
 	// FINISHING ([RunPasses]): its passes, and their bound from now on the store's
