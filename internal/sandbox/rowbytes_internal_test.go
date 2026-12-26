@@ -845,8 +845,8 @@ func worstRow(t *testing.T) PendingRun {
 		At: worstAt, Harness: plain(32), HarnessVersion: plain(64), Entry: plain(executorkeep.EntryMaxBytes),
 		SessionID: plain(128), ArchiveFormat: 99, ArchiveSize: executorkeep.SessionKeptMaxBytes, KeptBound: true,
 		RunAfter: plain(MaxMessageIDBytes), Object: plain(256), ObjectHash: plain(64), ObjectSize: math.MaxInt64,
-		ContentKey: plain(256), Home: markup(1024), Workspace: markup(1024), Final: true, Interrupted: true,
-		Trimmed: true, SeatBudget: math.MaxInt64, Minted: worstAt, Taker: plain(maxIncarnationBytes),
+		ContentKey: plain(256), Home: markup(1024), Workspace: markup(1024), Final: true, TakerStopped: true,
+		Interrupted: true, Trimmed: true, SeatBudget: math.MaxInt64, Minted: worstAt, Taker: plain(maxIncarnationBytes),
 		TakerEpoch: math.MaxInt64, StandbyTaker: plain(maxIncarnationBytes), StandbyTakerEpoch: math.MaxInt64,
 		StandbyAt: worstAt, ResumedCount: worstCount(), CountAnchor: plain(MaxCountAnchorBytes),
 		OwnCalls: slices.Repeat([]string{plain(ownCallNameMax)}, OwnCallsMax)}

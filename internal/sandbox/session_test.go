@@ -537,6 +537,20 @@ func (r *coordRig) launchKept(t *testing.T, turnID string) PendingRun {
 // awaitKeeps waits for every keep under way ([Coordinator.keepLater]).
 func (r *coordRig) awaitKeeps() { r.coordinator.keeping.Wait() }
 
+// restartKeeping replaces the rig's coordinator, which has stopped, with its node's next one, keeping
+// sessions where the one before it did ([keepingRigWith]).
+func (r *coordRig) restartKeeping(t *testing.T) {
+	t.Helper()
+	old := r.coordinator
+	r.restart(t, r.queue, old.node, rigLease, nil)
+	next := r.coordinator
+	next.sessions, next.keep, next.restore = old.sessions, old.keep, old.restore
+	next.sessionRetry, next.recordBudget, next.captureTick = old.sessionRetry, old.recordBudget, old.captureTick
+	next.spoolDir = t.TempDir()
+	next.closeStopped, next.turnLost = old.closeStopped, old.turnLost
+	next.countRun("swe", StatusRunning)
+}
+
 // spools are the spools left in the rig's coordinator's own spool directory.
 func (r *coordRig) spools(t *testing.T) []string {
 	t.Helper()
@@ -937,6 +951,86 @@ func TestAJobTakenOnceItHadEndedIsNotTakenAgain(t *testing.T) {
 				if putErr == nil && (len(writes.captured()) != 1 || len(keep.uploads()) != 1) {
 					t.Fatalf("recorded %d captures and %d uploads of one finished job, want 1 each",
 						len(writes.captured()), len(keep.uploads()))
+				}
+			})
+		})
+	}
+}
+
+// A SESSION ITS TAKER'S STOP REFUSED IS TAKEN AGAIN by the next read of the ended job, and kept: a node
+// that stops says nothing of the session, which the job's box holds as it did. Whether the node was
+// stopping before the store answered for the session's place or its upload began, cut that upload, or
+// read the box for another node once it had stopped.
+//
+// Mutations, each red: let the refusal stand, as any other of an ended job does, and the agent's next run
+// begins a session of its own though the box still held this one; or leave the stop unsaid on any of them.
+func TestASessionItsTakersStopRefusedIsTakenAgain(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		with    func(*CoordinatorOptions)
+		stopped func(t *testing.T, rig *coordRig, keep *sessionKeep)
+	}{
+		"before the store answered for its place": {stopped: func(t *testing.T, rig *coordRig, _ *sessionKeep) {
+			t.Helper()
+			stamps := &timedStamps{PendingStore: rig.coordinator.pending, late: true}
+			rig.coordinator.pending = stamps
+			rig.runner.Session.Taking = func(context.Context) { rig.coordinator.Stop() }
+			collectLeaving(t, rig, "t1")
+			rig.runner.Session.Taking, stamps.late = nil, false
+		}},
+		"before its upload began": {stopped: func(t *testing.T, rig *coordRig, _ *sessionKeep) {
+			t.Helper()
+			rig.runner.Session.Streaming = func(context.Context) { rig.coordinator.Stop() }
+			collectLeaving(t, rig, "t1")
+			rig.runner.Session.Streaming = nil
+		}},
+		"as it uploaded": {stopped: func(t *testing.T, rig *coordRig, keep *sessionKeep) {
+			t.Helper()
+			keep.gate = make(chan struct{})
+			collectLeaving(t, rig, "t1")
+			rig.coordinator.Stop()
+			keep.gate = nil
+		}},
+		"as it read for another node, stopped itself": {taking(thisProcess, newTakerStore()), func(t *testing.T,
+			rig *coordRig, _ *sessionKeep) {
+			t.Helper()
+			run := rig.get("t1")
+			if _, won, err := rig.pending.ClaimForResume(t.Context(), "t1", CompletionTail(run.LaunchID), rigLease); err != nil ||
+				!won {
+				t.Fatalf("ClaimForResume = %v, %v", won, err)
+			}
+			rig.coordinator.Stop()
+			if _, _, err := rig.coordinator.ReadHostedBox(t.Context(), "t1", run.LaunchID, run.SandboxID, BoxReadCollect,
+				false); err != nil {
+				t.Fatalf("ReadHostedBox: %v", err)
+			}
+			if ok, err := rig.pending.ReleaseClaim(t.Context(), "t1", Release{Launch: run.LaunchID, To: StatusRunning,
+				Fence: rigLease}); err != nil || !ok {
+				t.Fatalf("ReleaseClaim = %v, %v", ok, err)
+			}
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				rig, _, keep := keepingRigWith(t, c.with)
+				rig.launchKept(t, "t1")
+				rig.runner.Finish(Result{Success: true, SessionID: "s-1", Captured: &rig.runner.Session.Archive})
+				c.stopped(t, rig, keep)
+				if row := rig.get("t1"); row.Capture == nil || row.Capture.State != CaptureRefused ||
+					!row.Capture.TakerStopped || len(keep.uploads()) != 0 {
+					t.Fatalf("the premise: the stop left the capture %+v and %d uploads, want it refused for the "+
+						"stop and none", row.Capture, len(keep.uploads()))
+				}
+
+				rig.restartKeeping(t)
+				rig.pastItsWait()
+				collectHeld(t, rig, "t1")
+				row := rig.get("t1")
+				if row.Kept == nil || row.Kept.State != CaptureLanded || row.Kept.CaptureSeq != 2 ||
+					row.Kept.TakerStopped || len(keep.uploads()) != 1 {
+					t.Errorf("the next read left the capture %+v, %+v kept in %d uploads, want the session kept in its "+
+						"second place, uploaded once", row.Capture, row.Kept, len(keep.uploads()))
 				}
 			})
 		})

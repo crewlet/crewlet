@@ -1465,7 +1465,8 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 // ([discardGrace]): later calls end by then, each on a context keeping the stop's
 // one deadline ([detach]) (per-call graces held the stop ninety seconds where a
 // pod's share is thirty). A KEEP UNDER WAY gets [sessionKeepDrain], then is ended
-// and stamped refused. THE TAKER LEASE IS RELEASED ONLY AFTER THE LAST KEEP ENDS,
+// and stamped refused for the stop ([SessionCapture.TakerStopped]), which the next
+// read of the job makes good. THE TAKER LEASE IS RELEASED ONLY AFTER THE LAST KEEP ENDS,
 // else a peer reads a capture whose lease is gone as never-recording and settles it
 // refused, tombstoning the turn early; released, not lapsed, so waits settle at once
 // ([takerLease.release]).
@@ -1514,6 +1515,13 @@ func (c *Coordinator) Stop() {
 	if c.taker != nil {
 		c.taker.stop()
 	}
+}
+
+// stopping reports whether this coordinator is stopping, or has stopped ([Coordinator.Stop]).
+func (c *Coordinator) stopping() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.closed
 }
 
 // leaseOf is the lease this node writes on a seat's behalf under —
