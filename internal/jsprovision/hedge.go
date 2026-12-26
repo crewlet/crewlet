@@ -100,8 +100,9 @@ func ReadBounded[T any](ctx context.Context, bound time.Duration, one func(conte
 // EACH ASK HAS AN ID OF ITS OWN, which one names its consumer by: under one name for all it would
 // stay with the member it was placed on, away or not (server/jetstream_cluster.go,
 // jsClusteredConsumerRequest). one's context ends with the asking, which what it made outlives.
-// EVERY ASK BUT THE CALLER'S GOES TO drop, one nobody answered too, with nothing made: its member
-// makes that consumer once it is back, for nobody. A refused ask made none.
+// EVERY ASK BUT THE CALLER'S GOES TO drop, with nothing made where nobody answered, since its member
+// makes that consumer once it is back, and where the answer was [Leaderless]: a member that can't
+// write its list of streams says so while the leader makes it. Any other refusal made none.
 func MakeOwn[T any](ctx context.Context, t Timing, one func(ctx context.Context, id string) (T, error),
 	drop func(id string, made T)) (T, error) {
 
@@ -122,7 +123,7 @@ func MakeOwn[T any](ctx context.Context, t Timing, one func(ctx context.Context,
 		var err error
 		if a.made, err = one(ctx, a.id); err != nil {
 			a.made = none
-			if answered(err) {
+			if answered(err) && !Leaderless(err) {
 				return asked{}, err
 			}
 		}

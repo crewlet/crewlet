@@ -1,6 +1,7 @@
 package jetstreamtest
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -8,12 +9,17 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/nats-io/nats-server/v2/server"
+	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/brokerleave"
+	"github.com/crewlet/crewlet/internal/jsapi"
+	"github.com/crewlet/crewlet/internal/jsprovision"
 	js "github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/stoppedwrites"
@@ -348,5 +354,83 @@ func TestAnAcknowledgementOfOneCopyProvesNothingOfACutOffMember(t *testing.T) {
 	eventually(t, stepping, "the data path refused though every write is acknowledged", func() bool {
 		write()
 		return errors.Is(path(), js.ErrDataPathUnproven)
+	})
+}
+
+// A CONSUMER THAT WAS MADE IN SPITE OF THE REFUSAL IS GIVEN UP. A member whose list stopped answers "no
+// leader" to every request it hears, and the one that leads the list carries the same request out: so
+// each ask of a listing or a watch would leave a consumer that nobody reads.
+//
+// Mutation: give up only the asks that nobody answered.
+func TestAConsumerMadeInSpiteOfARefusalIsGivenUp(t *testing.T) {
+	f := newSteppingFleet(t, 3)
+	still, well := f.order[1], f.order[2]
+	// ANOTHER ONE IS ABOUT TO GO, so the member stays, and goes on refusing.
+	back, err := f.clients[well].LeaveCluster(t.Context(), false)
+	if err != nil {
+		t.Fatalf("another member leaves: %v", err)
+	}
+	defer back()
+	f.stopLists(still)
+
+	const own = "own_"
+	watching, _ := memberAPI(t, f.Cluster, well)
+	advised := map[string]map[string]bool{}
+	var mu sync.Mutex
+	for _, what := range []string{server.JSAdvisoryConsumerCreatedPre, server.JSAdvisoryConsumerDeletedPre} {
+		advised[what] = map[string]bool{}
+		if _, err := watching.Subscribe(what+"."+keptStream+".*", func(msg *nats.Msg) {
+			if name := msg.Subject[strings.LastIndexByte(msg.Subject, '.')+1:]; strings.HasPrefix(name, own) {
+				mu.Lock()
+				defer mu.Unlock()
+				advised[what][name] = true
+			}
+		}); err != nil {
+			t.Fatalf("listen for consumers: %v", err)
+		}
+	}
+	if err := watching.Flush(); err != nil {
+		t.Fatal(err)
+	}
+
+	conn, client := memberAPI(t, f.Cluster, still)
+	api, err := jsapi.Of(client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused := map[string]bool{}
+	asks := func() {
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		_, _ = jsprovision.MakeOwn(ctx, jsprovision.Clustered(true).Timing(), func(ctx context.Context, id string) (jetstream.Consumer, error) {
+			// AN HOUR, so that whatever goes was given up and not reaped.
+			made, err := client.CreateConsumer(ctx, keptStream, jetstream.ConsumerConfig{Name: own + id,
+				AckPolicy: jetstream.AckNonePolicy, InactiveThreshold: time.Hour, Replicas: 1, MemoryStorage: true})
+			mu.Lock()
+			defer mu.Unlock()
+			refused[own+id] = jsprovision.Leaderless(err)
+			return made, err
+		}, func(id string, _ jetstream.Consumer) { api.DiscardNamed(conn, keptStream, own+id) })
+	}
+
+	of := func(what string) (names []string) {
+		mu.Lock()
+		defer mu.Unlock()
+		for name := range advised[what] {
+			if refused[name] {
+				names = append(names, name)
+			}
+		}
+		slices.Sort(names)
+		return names
+	}
+	// ASKED UNTIL ONE IS BOTH: the member refuses only some seconds after its list stopped, and then the
+	// leader's answer can still be the first.
+	eventually(t, stepping, "a consumer made whose ask was refused", func() bool {
+		asks()
+		return len(of(server.JSAdvisoryConsumerCreatedPre)) > 0
+	})
+	eventually(t, stepping, "every consumer whose ask was refused given up", func() bool {
+		return slices.Equal(of(server.JSAdvisoryConsumerDeletedPre), of(server.JSAdvisoryConsumerCreatedPre))
 	})
 }
