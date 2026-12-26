@@ -14,9 +14,11 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'histp 10090106'
-          - 'seeds 10090111-10090112 10150304-10150305 10090106-10090107'
-          - 'seeds 10150000-10150500'
+          - 'cases'
+          - 'suite ./internal/statelog'
+          - 'say ./cmd/crewlet Reanchor|Retention 1'
+          - 'say ./internal/api Reanchor|Retention 1'
+          - 'fp a2c773816960ef4f0d0e374812440ebd5b82687a'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -25,7 +27,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: ae128c2363201b300dfe3cbf3ace2173306e5a98
+          ref: 36448d27e926710a2fd405621199ddefa1b6d8b3
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
