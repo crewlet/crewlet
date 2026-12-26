@@ -842,9 +842,8 @@ type checkedCompany struct {
 // admission rule is already a problem, and advisories are noise beside a
 // refusal); a document that held up carries the whole set.
 //
-// THE MODULES IT NAMES ARE FETCHED where each was published, and saved nowhere.
-// One added as a file is on the company's own nodes alone, so it is a warning:
-// the document may be sound, and only a node can say.
+// ITS MODULES ARE FETCHED, and saved nowhere. One added as a file is a warning:
+// only the company's own nodes hold it.
 func checkCompany(raw []byte, modules config.ModuleReader) (*checkedCompany, []config.Warning, error) {
 	company, err := config.ParseCompanyDocument(raw)
 	if err != nil {

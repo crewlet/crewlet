@@ -541,15 +541,10 @@ func (s tierBSeed) isFleets(ctx context.Context, plane coord.Plane, configs *sto
 // and what the way out is. The RUNNABLE rules only, like every apply: a newer peer
 // may have admitted it under rules this build does not share. A boot row this
 // build cannot run came from another build or store, so the way out must reach
-// THIS NODE'S OWN STORE: an offline `crewlet config import`, booted on next start
-// and published only over its base. Not `config activate` (it boots on a stored
-// revision this check refuses) nor `-import-company` (it replaces whatever the
-// fleet runs). Where the import is refused (ADR-0030) the list leaves Tier A for
-// one start.
-//
-// ITS MODULES ARE READ FROM THIS NODE'S OWN FOLDER ALONE, the one place there is
-// before the engine. Those that aren't there come back named, and refuse
-// nothing: they say nothing about the revision.
+// THIS NODE'S OWN STORE: an offline `crewlet config import`. Not `config activate`
+// (it boots on a revision this check refuses) nor `-import-company` (it replaces
+// what the fleet runs). Refused (ADR-0030), the list leaves Tier A for one start.
+// Its modules come from this node's own folder, and those not there come back named.
 func runnableRevision(ctx context.Context, boot *config.Bootstrap, booted storedRevision, over store.Offer,
 	log *slog.Logger) (*config.Company, []config.Path, error) {
 
@@ -557,7 +552,7 @@ func runnableRevision(ctx context.Context, boot *config.Bootstrap, booted stored
 	if err == nil {
 		_ = company.AttachModules(ctx, &modulekeep.Packages{Dir: modulekeep.Dir(boot.Store.Path), Log: log})
 		unread := company.UnreadModules()
-		if err = config.WithoutFaultsAt(company.ValidateRunnable(), unread); err == nil {
+		if err = company.WithoutUnread(company.ValidateRunnable()); err == nil {
 			return company, unread, nil
 		}
 	}

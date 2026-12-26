@@ -117,21 +117,28 @@ func Problems(err error) []Problem {
 // every problem it holds is at one of paths (a rule about several entities is
 // kept whole). Anything else is kept.
 func WithoutFaultsAt(err error, paths []Path) error {
-	at := func(p Path) bool {
-		return slices.ContainsFunc(paths, func(q Path) bool { return slices.Equal(p, q) })
-	}
+	return withoutFaults(err, func(p Path, _ string) bool { return holdsPath(paths, p) })
+}
+
+func holdsPath(paths []Path, p Path) bool {
+	return slices.ContainsFunc(paths, func(q Path) bool { return slices.Equal(p, q) })
+}
+
+// withoutFaults is [WithoutFaultsAt] over any rule of a fault's place and the
+// name of its kind.
+func withoutFaults(err error, drop func(at Path, kind string) bool) error {
 	if err == nil {
 		return nil
 	}
 	if l, ok := err.(*located); ok { //nolint:errorlint // As [Problems] reads one: see leafFault.
 		if len(l.problems) > 0 && !slices.ContainsFunc(l.problems,
-			func(p Problem) bool { return !at(p.Segments) }) {
+			func(p Problem) bool { return !drop(p.Segments, p.Kind) }) {
 			return nil
 		}
 		return err
 	}
 	if f, ok := leafFault(err); ok {
-		if at(f.Path) {
+		if drop(f.Path, kindName(f.Kind)) {
 			return nil
 		}
 		return err
@@ -142,7 +149,7 @@ func WithoutFaultsAt(err error, paths []Path) error {
 	}
 	kept := make([]error, 0, len(parts))
 	for _, part := range parts {
-		if left := WithoutFaultsAt(part, paths); left != nil {
+		if left := withoutFaults(part, drop); left != nil {
 			kept = append(kept, left)
 		}
 	}
