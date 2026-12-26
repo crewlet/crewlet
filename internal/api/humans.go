@@ -246,8 +246,12 @@ func signInSurface(boot *config.Bootstrap, e *engine.Engine) (
 		Behalf: func(person iam.Principal) authapi.Writer { return writer.For(person) },
 		// A SIGN-OUT ENDS SESSIONS THROUGH ANOTHER DATA NODE while this
 		// node's own identity copy is out of service.
-		Ends:     e.SessionEnds(writer),
-		EndsFor:  func(person iam.Principal) authapi.Ender { return e.SessionEnds(writer.For(person)) },
+		Ends:    e.SessionEnds(writer),
+		EndsFor: func(person iam.Principal) authapi.Ender { return e.SessionEnds(writer.For(person)) },
+		// AND A PASSWORD SIGN-IN WRITES THROUGH ONE where its rows came from one.
+		Elsewhere: func(person iam.Principal) authapi.Opener {
+			return e.SignInElsewhere(writer.For(person).Author())
+		},
 		Signer:   signer,
 		Hasher:   credential.NewHasher(credential.Default(), credential.VerifyCap()),
 		Throttle: throttle,
@@ -342,6 +346,16 @@ func (d signInDirectory) SessionStanding(ctx context.Context, lineage string,
 
 	held, err := d.engine.SessionStanding(ctx, lineage)
 	return held.Owner, held.Live(fleet), err
+}
+
+// SignIn reads this node's rows, or a data node's while its own copy is out of
+// service ([engine.Engine.SignIn]).
+func (d signInDirectory) SignIn(ctx context.Context, login, emailBlind string) (iamdomain.SignIn, error) {
+	found, err := d.engine.SignIn(ctx, login, emailBlind)
+	if errors.Is(err, engine.ErrNoSignInRows) {
+		err = fmt.Errorf("%w: %w", authapi.ErrNoRows, err)
+	}
+	return found, err
 }
 
 func (d signInDirectory) SessionsToSignOut(ctx context.Context, person, under string,
