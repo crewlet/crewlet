@@ -251,7 +251,7 @@ func (e *engine) again() int {
 // stoppedBy is somebody who had the node stopped.
 func stoppedBy(who string) engineparent.Stopped {
 	return engineparent.Stopped{By: who, ByKind: iam.ActorHuman, OperatorID: "session:1",
-		Since: time.Date(2026, 12, 25, 16, 0, 0, 0, time.UTC)}
+		Since: time.Date(2026, 12, 25, 16, 0, 0, 0, time.UTC), Process: "node-a:" + who}
 }
 
 // stopped was told to stay down, and ends with the status it is given once the case lets it,
@@ -358,8 +358,8 @@ func playCaretaker(args []string) {
 	}
 	say("caretaker %d below %d", os.Getpid(), os.Getppid())
 	if by := w.Stopped; by != nil {
-		say("%s: stopped by %s, a %s with %s, at %s.", strings.Join(args, ","), by.By, by.ByKind, by.OperatorID,
-			by.Since.Format(time.RFC3339))
+		say("%s: stopped by %s, a %s with %s, at %s, after %s.", strings.Join(args, ","), by.By, by.ByKind, by.OperatorID,
+			by.Since.Format(time.RFC3339), by.Process)
 	} else {
 		say("%s: %s [%s], tried %d.", strings.Join(args, ","), w.Error, w.Version, w.Tries)
 		say("since %d next %d", w.Since.UnixNano(), w.Next.UnixNano())

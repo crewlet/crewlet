@@ -173,6 +173,8 @@ type Stopped struct {
 	ByKind     iam.ActorKind `json:"by_kind"`
 	OperatorID string        `json:"operator_id,omitempty"`
 	Since      time.Time     `json:"since"`
+	// Process is what answered for the node until then, as [Failure.Process] is.
+	Process string `json:"process,omitempty"`
 }
 
 // Waiting is what a caretaker is told of the engine it stands in for.

@@ -447,7 +447,7 @@ func (p *parent) down(part, by string) (pid int) {
 	if ppid != p.cmd.Process.Pid {
 		p.t.Errorf("the caretaker is below %d, want the engine's parent, %d", ppid, p.cmd.Process.Pid)
 	}
-	p.line(part + ": stopped by " + by + ", a human with session:1, at 2026-12-25T16:00:00Z.")
+	p.line(part + ": stopped by " + by + ", a human with session:1, at 2026-12-25T16:00:00Z, after node-a:" + by + ".")
 	return pid
 }
 
