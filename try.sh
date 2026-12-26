@@ -88,6 +88,8 @@ PY
 say)
 	go test -vet=off -count="$3" -v -timeout 15m -run "$2" "$1" > /tmp/m.log 2>&1; rc=$?
 	echo "pass $(grep -cE "^--- PASS" /tmp/m.log) fail $(grep -cE "^--- FAIL" /tmp/m.log)"; grep -E "^\s*--- FAIL|^\s+[a-z_]+\.go:[0-9]+:|^(ok|FAIL|#)" /tmp/m.log | grep -v "a forced reanchor while" | cut -c1-7000 | head -40; exit $rc ;;
+look)
+	go test -vet=off -count=1 -v -timeout 15m -run "$2" "$1" > /tmp/m.log 2>&1; grep -aE "^(LOOK|HIST|ok|FAIL|panic|#)|\.go:[0-9]+:" /tmp/m.log | cut -c1-900 | head -70 ;;
 one)
 	model
 	for t in "$@"; do CREWLET_FLEET_SEEDS=0-1 run "^$t\$" 5m; echo "== ONE $t $(grep -c '^--- PASS' /tmp/m.log)"; clean | tail -n 60; done ;;
