@@ -320,7 +320,9 @@ func TestARegistryThatHangsIsGivenUpOn(t *testing.T) {
 	digest := pack.Digest([]byte("x"))
 	// ASLEEP PAST EVERY BOUND, not until its caller leaves: a handler that
 	// returned then would hand over a short answer as a finished one.
-	hang := func(http.ResponseWriter, *http.Request) { time.Sleep(time.Hour) }
+	hang := func(http.ResponseWriter, *http.Request) {
+		time.Sleep(time.Hour) //fixedwait:simulated a registry that never answers, on the case's bubble clock
+	}
 	for name, c := range map[string]struct {
 		answer http.HandlerFunc
 		within time.Duration
