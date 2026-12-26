@@ -265,7 +265,7 @@ func renderChangeRefusal(err error, patch map[string]any, trusted authz.Decision
 		})
 	case errors.Is(err, engine.ErrSettingsMoved):
 		return FleetRefusal{Status: http.StatusPreconditionFailed, Code: httpjson.CodeVersionMoved, Fields: httpjson.Detail{
-			"detail": "the node's settings aren't what If-Match names any more",
+			"detail": "the node's settings have changed since they were read",
 			"hint":   "read them again, and send the change if it still holds"}}
 	case errors.As(err, &kept):
 		code, fields, byHand := renderSettingsRefusal(kept)

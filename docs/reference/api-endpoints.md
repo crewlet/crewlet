@@ -9777,7 +9777,7 @@ The answer is `202` where the node restarts with the changed file, and `200` for
 | `409` | `node_settings_procedure` | [It takes more than a restart](../guides/node-settings.md#settings-that-take-more-than-a-restart): `settings` has the paths, and `detail` the page with the steps for each |
 | `409` | `node_settings_managed`, `node_settings_unwritable`, `node_settings_shared`, `node_settings_by_hand` | Crewlet can't change the file, for the reason the `GET` gives, or because of how it is written (`by_hand`), with an anchor for one. `change` is what to write there by hand: `give`, a piece of YAML, and `remove`, the paths to take out |
 | `409` | `node_settings_unreadable`, `node_settings_changing`, `node_settings_edited` | For the reason the `GET` gives |
-| `412` | `version_moved` | The node's settings aren't what `If-Match` names any more |
+| `412` | `version_moved` | The node's settings aren't what `If-Match` names any more, or somebody edited the file as the change was judged |
 | `413` | `body_too_large` | The body is over 256 KiB |
 | `415` | `unsupported_patch_media_type` | The body is another kind of patch |
 | `503` | `node_settings_undecided` | Whether Crewlet can change the file could not be told. It has `change` too |

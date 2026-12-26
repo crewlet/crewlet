@@ -517,7 +517,7 @@ func TestAChangeThatCannotBeMadeAfterAllIsNoOrder(t *testing.T) {
 				_, err := e.changeSettings(t.Context(), changes(`{"node": {"max_concurrent": 4}}`), "node-a")
 				after := f.trace(t, e)
 				before.Holds = edited
-				if whyNot(err) != "settings_kept edited" || !reflect.DeepEqual(after, before) {
+				if whyNot(err) != "settings_moved" || !reflect.DeepEqual(after, before) {
 					t.Errorf("refused for %q (%v), it leaves %+v, want %+v", whyNot(err), err, after, before)
 				}
 				if goes := e.orders.down.is(); goes != (len(first) > 0 && first[0].Op == NodeRestart) {

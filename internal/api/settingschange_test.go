@@ -226,7 +226,7 @@ func TestEveryRefusalOfAChangeIsAnsweredAsItIs(t *testing.T) {
 				"segments": []any{"node", "max_concurrent"}, "kind": "out_of_range", "message": "node.max_concurrent: at least 1"}}}},
 		{&config.ProcedureError{Moves: moves}, http.StatusConflict, "node_settings_procedure", "store.path",
 			map[string]any{"settings": []any{"store.path", "secrets.keys"}}},
-		{engine.ErrSettingsMoved, http.StatusPreconditionFailed, "version_moved", "If-Match", nil},
+		{engine.ErrSettingsMoved, http.StatusPreconditionFailed, "version_moved", "since they were read", nil},
 		{kept(engine.SettingsManaged), http.StatusConflict, "node_settings_managed", "Ansible writes the file", map[string]any{"change": theirs}},
 		{kept(engine.SettingsUnwritable), http.StatusConflict, "node_settings_unwritable", "folder is read-only", map[string]any{"change": theirs}},
 		{kept(engine.SettingsShared), http.StatusConflict, "node_settings_shared", "", map[string]any{"change": theirs}},

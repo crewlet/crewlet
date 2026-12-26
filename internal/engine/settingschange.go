@@ -203,7 +203,7 @@ func (s *SettingsFile) make(node string, judged settingsJudged, by iam.Actor, at
 	case errors.Is(err, settingsfile.ErrTrying):
 		return &SettingsRefusal{Code: SettingsChanging}
 	case errors.Is(err, settingsfile.ErrEdited):
-		return &SettingsRefusal{Code: SettingsEdited}
+		return ErrSettingsMoved
 	}
 	return err
 }
