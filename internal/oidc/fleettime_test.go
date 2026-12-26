@@ -184,15 +184,16 @@ func TestALogoutIsClaimedForAsLongAsAnyNodeTakesIt(t *testing.T) {
 		_, err := r.on(t, own, fleet(own, 0, within)).rp.VerifyLogout(context.Background(), raw)
 		return err == nil
 	}
-	first, last := issued.Add(-oidc.Ahead), issued.Add(oidc.LogoutLifetime+oidc.Ahead)
+	const before, after = oidc.Ahead, oidc.LogoutLifetime + oidc.Ahead
+	first, last := issued.Add(-before), issued.Add(after)
 	if !takes(first, within) || takes(first.Add(-time.Second), within) {
 		t.Errorf("the first node takes it not from %s before its iat", oidc.Ahead)
 	}
 	if !takes(last, -within) || takes(last.Add(time.Second), -within) {
 		t.Errorf("the last node takes it not until %s past its lifetime", oidc.Ahead)
 	}
-	if stands := last.Sub(first); oidc.ReplayWindow < stands {
-		t.Errorf("a claim stands %s and a logout may be taken for %s", oidc.ReplayWindow, stands)
+	if taken := before + after; oidc.ReplayWindow < taken {
+		t.Errorf("a claim stands %s and a logout may be taken for %s", oidc.ReplayWindow, taken)
 	}
 }
 
