@@ -300,3 +300,33 @@ func TestAHandlersAnswerSettlesTheDeliveryThatCameMeanwhile(t *testing.T) {
 		}
 	}
 }
+
+// AND ITS PLACE AS KEPT MAIL: a drain that began with the older delivery has not read
+// the lane yet, and knows it by that delivery ([attachment.dispatchBatch]).
+//
+// Mutation: leave the newer unmarked, and a person's message in the lane waits a turn.
+func TestANewerDeliveryIsKeptMailAsTheOlderWas(t *testing.T) {
+	t.Parallel()
+	older := conversationMsg(t, "again", "again", 7, 1, false)
+	newer := &answeredMsg{data: older.data,
+		md: &jetstream.MsgMetadata{NumDelivered: 2, Sequence: older.md.Sequence}}
+	a := spacingAttachment(t, &scriptedConsumer{t: t, answers: []pullAnswer{{delivered: []mail{newer}}, {}}})
+	person := conversationMsg(t, "person", "other", 8, 1, true)
+	a.lane = &scriptedConsumer{t: t, answers: []pullAnswer{{delivered: []mail{person}}, {}, {}}}
+	d, ok := a.toDelivery(older)
+	if !ok {
+		t.Fatal("the older delivery does not decode")
+	}
+	a.keepForNextDrain([]delivery{d})
+	var got []string
+	opts := queue.DefaultBatchOptions()
+	a.dispatchBatch(t.Context(), a.drain(t.Context(), opts), func(_ context.Context, evs []*events.Event) queue.Result {
+		for _, ev := range evs {
+			got = append(got, ev.Type)
+		}
+		return queue.Ack()
+	}, func(ev *events.Event) string { c, _ := ev.Payload["conversation"].(string); return c }, opts)
+	if want := []string{"person", "again"}; !slices.Equal(got, want) {
+		t.Errorf("the turns ran %v, want %v", got, want)
+	}
+}

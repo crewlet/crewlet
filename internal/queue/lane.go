@@ -33,15 +33,23 @@ import (
 // turn runs after it, and one behind lane mail that waits for room waits too
 // ([Dispatch.Join]).
 
+// AND BUT FOR MAIL THE CONSUMER KEEPS, taken in hand and not run: readmitted, held, or in
+// a drain a read cut off. The next drain takes that first, and a lane event of a
+// conversation it keeps mail of follows that ([Dispatch.Follows]), however many drains it
+// takes. It is kept until it runs. A lane event of any other conversation goes ahead of
+// all of it. MAIL AT THE BROKER HAS NO SUCH PLACE, handed back there or never read: a
+// read the broker REFUSES ends the collecting and not the drain, for a refusal may last
+// and would hold the person up too, so a turn can run on part of its conversation's mail.
+
 // AN EVENT STORED AND NOT YET COUNTED (Waiting may trail a Publish) is taken by the
 // first read that counts it: no reader can order its own Publish against another
 // node's boundary. So a person's message the lane had not counted when the first
 // drain began may run alone, the follow-up it would have joined already dispatched.
 
 // A READ THE BROKER DOES NOT ANSWER ENDS THE DRAIN with nothing more
-// dispatched: what it held waits for the next drain, which reads the lane
-// first, its deliveries unspent. So no partition runs past a lane read that
-// failed, and a person's turn never misses the read that would join its tail.
+// dispatched: what it held is kept for the next, its deliveries unspent. So no
+// partition runs past a lane read that failed, and a person's turn never misses the
+// read that would join its tail.
 
 // PriorityField is the envelope bag key that marks an event for its topic's
 // priority lane. See [Prioritize].

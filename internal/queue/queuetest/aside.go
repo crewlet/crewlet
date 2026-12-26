@@ -2,12 +2,16 @@ package queuetest
 
 import (
 	"context"
+	"slices"
 	"strconv"
 	"sync"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/queue/topics"
 )
 
 // asideJournal records each partition a batch handler is handed, how many
@@ -153,6 +157,80 @@ func (s *suite) runAside(t *testing.T) {
 			t.Fatalf("after the readmit the handler saw %v, want [[a1 a2] [x]]", got)
 		}
 		j.staysAt(ctx, t, 5, "a delivery aside under another key was readmitted")
+	})
+
+	// A PERSON'S MESSAGE FOLLOWS ITS OWN CONVERSATION'S KEPT MAIL, however many drains
+	// that takes, and goes ahead of every other's. Neither spends a delivery on it.
+	//
+	// Mutations: read the lane ahead of what is kept, and it overtakes b; leave Join
+	// untold of what the drain has no room for, and it overtakes c; have it wait for
+	// everything kept, and the other conversation's runs last; read the lane once before
+	// a turn, and it waits behind a drain's worth of what waits itself.
+	for name, tc := range map[string]struct {
+		kept   []string
+		people []string // the conversation of each message in the lane, p1, p2 …
+		want   []string
+	}{
+		"its_own_waits_its_turn":     {[]string{"a", "b"}, []string{"c"}, []string{"a", "b", "p1"}},
+		"its_own_waits_past_a_drain": {[]string{"a", "b", "d"}, []string{"c"}, []string{"a", "b", "d", "p1"}},
+		"anothers_goes_ahead":        {[]string{"a", "b"}, []string{"other"}, []string{"p1", "a", "b"}},
+		"anothers_goes_ahead_of_all_of_it": {[]string{"a", "b", "d"}, []string{"c", "c", "other"},
+			[]string{"p3", "a", "b", "d", "p1", "p2"}},
+	} {
+		t.Run("a_persons_message_beside_a_readmit/"+name, func(t *testing.T) {
+			t.Parallel()
+			var waiting []*events.Event
+			for _, label := range tc.kept {
+				waiting = append(waiting, newConvEvent(label, "c"))
+			}
+			j, resume := s.keptBesidePeople(ctx, t, waiting, tc.people, nil)
+			resume()
+			j.await(t, "all of it to run", func(all [][]string) bool {
+				return len(slices.Concat(all...)) >= len(tc.kept)+len(tc.want)
+			})
+			if got := slices.Concat(j.all()...)[len(tc.kept):]; !slices.Equal(got, tc.want) {
+				t.Errorf("the turns after the readmit ran %v, want %v", got, tc.want)
+			}
+			first := j.leftOf("p1")
+			for _, label := range tc.kept {
+				if got := j.leftOf(label); !slices.Equal(got, slices.Repeat(first, 2)) {
+					t.Errorf("%s had %v deliveries left, a person's message %v: waiting spent one", label, got, first)
+				}
+			}
+		})
+	}
+
+	// KEPT UNTIL IT RUNS: a drain that takes kept mail and is held again before that
+	// runs, twice over here, leaves it its place ahead of the person's message.
+	//
+	// Mutation: end a message's being kept as a drain takes it, and what is kept is
+	// charged, or overtaken.
+	t.Run("a_persons_message_beside_mail_held_twice", func(t *testing.T) {
+		t.Parallel()
+		hold := func(hctx context.Context, q queue.EventQueue, topic, label string) {
+			if label != "x" && label != "y" {
+				return
+			}
+			if err := q.PauseTopic(hctx, topic, "g", attachmentOf(hctx, t, q, topic, "g"), holdReason); err != nil {
+				t.Errorf("PauseTopic: %v", err)
+			}
+		}
+		j, resume := s.keptBesidePeople(ctx, t, []*events.Event{newConvEvent("x", "x"), newConvEvent("y", "y"),
+			newConvEvent("a", "c"), newConvEvent("b", "c")}, []string{"c"}, hold)
+		resume()
+		for n, label := range []string{"x", "y"} {
+			j.await(t, label+" to run and hold the topic", func(all [][]string) bool {
+				return len(slices.Concat(all...)) > 4+n
+			})
+			resume()
+		}
+		j.await(t, "all of it to run", func(all [][]string) bool { return len(slices.Concat(all...)) >= 9 })
+		if got, want := slices.Concat(j.all()...)[4:], []string{"x", "y", "a", "b", "p1"}; !slices.Equal(got, want) {
+			t.Errorf("the turns after the readmit ran %v, want %v", got, want)
+		}
+		if a, b := j.leftOf("a"), j.leftOf("b"); a[0] != a[1] || b[0] != b[1] {
+			t.Errorf("a had %v deliveries left and b %v, want none spent by the holds", a, b)
+		}
 	})
 
 	t.Run("a_readmit_with_nothing_aside_hands_back_nothing", func(t *testing.T) {
@@ -431,4 +509,48 @@ func (s *suite) runAside(t *testing.T) {
 			t.Fatalf("the holder's backlog = %v, want [b]: mail it holds aside is decided", got)
 		}
 	})
+}
+
+// keptBesidePeople has a consumer, two messages a drain, that set waiting aside and,
+// held, had it readmitted with a person's message of each of people's conversations in
+// the lane. It answers the journal and what lifts the hold. ran is told of each of
+// waiting as it runs again.
+func (s *suite) keptBesidePeople(ctx context.Context, t *testing.T, waiting []*events.Event, people []string,
+	ran func(ctx context.Context, q queue.EventQueue, topic, label string)) (*asideJournal, func()) {
+
+	t.Helper()
+	topic, opts := topics.AgentInbox(uuid.New()), queue.NewBatchOptions(0, 2)
+	q := s.start(ctx, t)
+	queueBacklog(ctx, t, q, topic, "g", waiting...)
+	j := newAsideJournal()
+	subscribeBatch(ctx, t, q, topic, "g", j.handler(func(hctx context.Context, evs []*events.Event, before int) string {
+		label := labelOf(evs[0])
+		if before == 0 && !queue.Prioritized(evs[0]) {
+			return "k"
+		}
+		if ran != nil {
+			ran(hctx, q, topic, label)
+		}
+		return ""
+	}), opts)
+	j.await(t, "all of it to be set aside", func(all [][]string) bool {
+		return len(slices.Concat(all...)) == len(waiting)
+	})
+	s.holdTakenIn(ctx, t, q, topic, "g", holdReason)
+	for n, conv := range people {
+		person := newConvEvent("p"+strconv.Itoa(n+1), conv)
+		queue.Prioritize(person)
+		publish(ctx, t, q, topic, person)
+	}
+	s.awaitLane(ctx, t, q, topic, len(people))
+	if n, err := q.Readmit(ctx, topic, "g", "k"); err != nil || n != len(waiting) {
+		t.Fatalf("Readmit = %d, %v, want %d and no error", n, err, len(waiting))
+	}
+	return j, func() {
+		t.Helper()
+		s.awaitParked(ctx, t, q, topic, "g")
+		if err := q.ResumeTopic(ctx, topic, "g", attachmentOf(ctx, t, q, topic, "g"), holdReason); err != nil {
+			t.Fatalf("ResumeTopic: %v", err)
+		}
+	}
 }

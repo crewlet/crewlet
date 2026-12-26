@@ -102,21 +102,25 @@ func (a *attachment) drain(ctx context.Context, opts *queue.BatchOptions) []deli
 	g.windowed = &a.windowed
 	defer a.windowed.Store(0)
 	defer func() { a.putOff(ctx, g.kept) }()
-	// THE PRIORITY LANE FIRST, all there is room for, without waiting: a
-	// person's message gets into the drain while the topic's head is a
-	// backlog nobody waits for, and is dispatched ahead of it
-	// ([queue.OrderForDispatch]). The cap is read ahead of the first message
-	// because the lane is asked before anything is known to wait; the window
-	// is still read once a message is in hand. Then what a Readmit, an
-	// unanswered read or a drain with no room for it kept, fetched before
-	// anything the topic holds.
-	if err := g.readLane(readLane); err != nil {
-		a.logLaneFetchErr(ctx, err)
-		if g.unanswered(err) {
-			return nil
+	// WHAT IS KEPT FIRST: what a Readmit, a hold, an unanswered read or a drain with
+	// no room for it left here. The lane is read before its first turn instead
+	// ([attachment.dispatchBatch]), for what this has no room for may be of the same
+	// conversation as the lane's mail, which would then overtake it.
+	//
+	// ELSE THE PRIORITY LANE, all there is room for, without waiting: a person's
+	// message gets into the drain while the topic's head is a backlog nobody waits
+	// for, and is dispatched ahead of it ([queue.OrderForDispatch]). The cap is read
+	// ahead of the first message because the lane is asked before anything is known
+	// to wait; the window is still read once a message is in hand.
+	a.takeReadmitted(nil, g.take)
+	if len(g.batch) == 0 {
+		if err := g.readLane(readLane); err != nil {
+			a.logLaneFetchErr(ctx, err)
+			if g.unanswered(err) {
+				return nil
+			}
 		}
 	}
-	a.takeReadmitted(false, g.take)
 	if len(g.batch) == 0 {
 		end, err := pullAnswered, error(nil)
 		for _, wait := range a.firstWaits() {
@@ -245,8 +249,7 @@ func (a *attachment) logTailFetchErr(ctx context.Context, err error) {
 	}
 	a.log.Warn("fetch_failed", "error", err.Error(),
 		"detail", "the broker did not answer a drain's read of its mail within a third "+
-			"of the ack window; the drain ends, and what it held waits, unspent, for the "+
-			"next, which reads the lane first")
+			"of the ack window; the drain ends, and what it held waits, unspent, for the next")
 }
 
 // lingerClock is what a drain's linger window ends on: the wall clock, unless
@@ -303,33 +306,21 @@ func inHand(held []delivery, d delivery) []delivery {
 func (d delivery) sameMessage(e delivery) bool { return d.seq != 0 && d.seq == e.seq }
 
 // dispatchBatch partitions a drain and runs one handler per partition, asking
-// the priority lane again before each one after the first, so lane mail that
-// landed while a partition ran is the next turn ([queue.Dispatch.Join]). Which
+// the priority lane again before each one, so lane mail that landed while a
+// partition ran is the next turn ([queue.Dispatch.Join]): before the first too
+// where the drain began with mail kept here, and has not read the lane. Which
 // messages share a turn is the contract's to decide ([queue.Dispatch]).
 func (a *attachment) dispatchBatch(ctx context.Context, batch []delivery, h queue.BatchHandler,
 	key queue.BatchKeyFunc, opts *queue.BatchOptions) {
 
 	left := queue.NewDispatch(batch, key, eventOf, a.attemptOf, delivery.size, &a.tried)
 	defer a.waitInDrain(nil)
+	a.waitInDrain(left.Rest())
 
-	for first := true; len(left.Rest()) > 0; first = false {
-		if !first && !a.blocked() {
-			maxBatch := opts.EffectiveMaxBatch()
-			g := a.newDrained(left.LaneRoom(maxBatch), maxBatch)
-			// ONE STILL WAITING ITS TURN whose window a long handler outlasted is
-			// that partition's already.
-			g.replace = func(d delivery) bool { return left.Replace(d.sameMessage, d) }
-			err := g.readLane(readLaneBetween)
-			if err != nil {
-				a.logLaneFetchErr(ctx, err)
-				// NO PARTITION RUNS PAST A LANE READ THE BROKER DID NOT
-				// ANSWER: one may wait there (lane.go in internal/queue).
-				if g.unanswered(err) {
-					a.keepPastFailedRead(left.Rest())
-					return
-				}
-			}
-			left.Join(append(g.batch, g.kept...))
+	for unread := len(batch) > 0 && batch[0].readmitted; len(left.Rest()) > 0; unread = true {
+		if unread && !a.joinLane(ctx, left, opts.EffectiveMaxBatch()) {
+			a.keepPastFailedRead(left.Rest())
+			return
 		}
 		part, _ := left.Next()
 		// A deferral, a detach or a pause taken mid-drain stops the rest: the
@@ -378,6 +369,33 @@ func (a *attachment) dispatchBatch(ctx context.Context, batch []delivery, h queu
 		// leave the consumer's unfinished count.
 		done()
 	}
+}
+
+// joinLane reads the lane into left before its next partition, and reports false where
+// the broker did not answer: NO PARTITION RUNS PAST THAT, for one may wait there
+// (lane.go in internal/queue).
+//
+// What follows mail kept here is kept behind it, AND THE LANE READ AGAIN: however much
+// of it there is, it holds up no person of another conversation.
+func (a *attachment) joinLane(ctx context.Context, left *queue.Dispatch[delivery], maxBatch int) bool {
+	for again := true; again && !a.blocked(); {
+		kept := a.keeps()
+		g := a.newDrained(left.LaneRoom(maxBatch), maxBatch)
+		// ONE STILL WAITING ITS TURN whose window a long handler outlasted is
+		// that partition's already.
+		g.replace = func(d delivery) bool { return left.Replace(d.sameMessage, d) }
+		g.follows = func(d delivery) bool { return left.Follows(d, kept) }
+		if err := g.readLane(readLaneBetween); err != nil {
+			a.logLaneFetchErr(ctx, err)
+			if g.unanswered(err) {
+				return false
+			}
+		}
+		later := left.Join(append(g.batch, g.kept...), kept)
+		a.putOff(ctx, later)
+		again = len(later) > 0
+	}
+	return true
 }
 
 // applyPartition applies one outcome to every message it settles

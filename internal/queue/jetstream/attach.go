@@ -453,7 +453,9 @@ func (a *attachment) fetch(n, maxBytes int, wait time.Duration, take func(mail))
 // holds now, whose empty answer is the broker's word that nothing waits.
 //
 // THE POLL FIRST: a message just published may not be counted yet. So an idle seat that
-// owes a return is held up by one answer more than one that owes none.
+// owes a return is held up by one answer more than one that owes none: a round trip, and
+// where the answer is lost what finds any lost read, a third of the ack window at the
+// latest ([Queue.unansweredRead]; 10 minutes as shipped).
 func (a *attachment) firstWaits() [2]time.Duration { return [2]time.Duration{a.q.fetchWait(), 0} }
 
 // asksForNone reports whether something waits here for the topic to hold no mail: a
@@ -1075,8 +1077,7 @@ func (a *attachment) logLaneFetchErr(ctx context.Context, err error) {
 		"mail is read as usual and the lane is asked again on the next one"
 	if errors.Is(err, errUnanswered) {
 		detail = "the broker did not answer the priority lane's read within a third of " +
-			"the ack window; the cycle ends, and what it held waits, unspent, for the " +
-			"next, which reads the lane first"
+			"the ack window; the cycle ends, and what it held waits, unspent, for the next"
 	}
 	a.log.Warn("lane_fetch_failed", "error", err.Error(), "detail", detail)
 }

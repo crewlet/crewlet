@@ -42,6 +42,9 @@ type drained struct {
 	// replace puts a newer delivery in the place of one waiting elsewhere, where
 	// there is one ([queue.Dispatch.Replace]); nil for none.
 	replace func(delivery) bool
+	// follows reports lane mail that waits behind what a keeps, which a read of the
+	// lane leaves there ([queue.Dispatch.Follows]); nil for none.
+	follows func(delivery) bool
 	// windowed, where not nil, counts batch for [Queue.InWindow].
 	windowed *atomic.Int64
 	// fresh is each mailbox whose newest message read was on its first delivery.
@@ -74,6 +77,7 @@ func (g *drained) collect(msg mail) {
 	}
 	for _, held := range [][]delivery{g.batch, g.kept} {
 		if i := slices.IndexFunc(held, d.sameMessage); i >= 0 {
+			d.readmitted = held[i].readmitted
 			held[i] = d
 			return
 		}
@@ -160,7 +164,9 @@ func (g *drained) readLane(read drainRead) error {
 	if g.a.lane == nil {
 		return nil
 	}
-	g.a.takeReadmitted(true, g.take)
+	g.a.takeReadmitted(func(d delivery) bool {
+		return queue.Prioritized(d.ev) && (g.follows == nil || !g.follows(d))
+	}, g.take)
 	return g.readNow(read, g.a.lane)
 }
 

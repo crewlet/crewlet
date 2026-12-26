@@ -245,9 +245,31 @@ func (d *Dispatch[T]) LaneRoom(maxBatch int) *Filling {
 // joins their turn. What would take the drain past [MaxDrainBytes] waits for a
 // partition to leave it, and what came after it too; but one whose key the drain
 // holds nothing of runs next all the same, a turn of its own.
-func (d *Dispatch[T]) Join(lane []T) {
-	d.waiting = append(d.waiting, lane...)
+//
+// kept is what the consumer keeps for a later drain. Join answers the lane mail that
+// follows some of it ([Dispatch.Follows]), for the backend to keep behind that.
+func (d *Dispatch[T]) Join(lane, kept []T) (later []T) {
+	for _, item := range lane {
+		if d.Follows(item, kept) {
+			later = append(later, item)
+			continue
+		}
+		d.waiting = append(d.waiting, item)
+	}
 	d.admit()
+	return later
+}
+
+// Follows reports whether lane mail has to wait behind kept, mail a consumer took in
+// hand and has not run: where kept holds mail of its conversation. NOTHING OVERTAKES
+// WITHIN A CONVERSATION; another's mail holds no person up. Kept lane mail does not
+// count: a lane is taken in order, so what is left of it came after.
+func (d *Dispatch[T]) Follows(lane T, kept []T) bool {
+	key := safeKey(d.eventOf(lane), d.key)
+	return slices.ContainsFunc(kept, func(item T) bool {
+		ev := d.eventOf(item)
+		return !Prioritized(ev) && safeKey(ev, d.key) == key
+	})
 }
 
 // admit plans what of the waiting lane mail fits now, as mail joins and as a turn

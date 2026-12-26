@@ -163,14 +163,21 @@ func (q *Queue) Readmit(_ context.Context, topic, group, key string, except ...u
 	return n, nil
 }
 
-// takeReadmitted offers take the readmitted deliveries of the lane, or every one,
+// keeps is every delivery a keeps for a later drain, oldest first.
+func (a *attachment) keeps() []delivery {
+	a.asideMu.Lock()
+	defer a.asideMu.Unlock()
+	return slices.Clone(a.readmitted)
+}
+
+// takeReadmitted offers take the readmitted deliveries that match, nil for every one,
 // oldest first, until it refuses one: that and what is behind it stay.
-func (a *attachment) takeReadmitted(laneOnly bool, take func(delivery) bool) {
+func (a *attachment) takeReadmitted(match, take func(delivery) bool) {
 	a.asideMu.Lock()
 	defer a.asideMu.Unlock()
 	refused := false
 	a.readmitted = slices.DeleteFunc(slices.Clone(a.readmitted), func(d delivery) bool {
-		if refused || laneOnly && !queue.Prioritized(d.ev) {
+		if refused || match != nil && !match(d) {
 			return false
 		}
 		refused = !take(d)
@@ -182,7 +189,7 @@ func (a *attachment) takeReadmitted(laneOnly bool, take func(delivery) bool) {
 // take on the calling goroutine, as a fetch hands what it takes.
 func (a *attachment) readmittedOne(take func(mail)) {
 	var one []delivery
-	a.takeReadmitted(false, func(d delivery) bool {
+	a.takeReadmitted(nil, func(d delivery) bool {
 		if len(one) > 0 {
 			return false
 		}
@@ -217,8 +224,8 @@ func (a *attachment) setBack(ctx context.Context, items []delivery, reason strin
 	}
 }
 
-// keepForNextDrain readmits items: the next drain takes them after the lane
-// and before the topic, their deliveries unspent, kept in progress meanwhile
+// keepForNextDrain readmits items: the next drain takes them first, before it reads
+// the lane or the topic, their deliveries unspent, kept in progress meanwhile
 // ([attachment.keepHeld]).
 func (a *attachment) keepForNextDrain(items []delivery) {
 	if len(items) == 0 {

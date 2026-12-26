@@ -126,7 +126,7 @@ func (s *suite) runDrainBytes(t *testing.T) {
 					if err := q.Publish(hctx, topic, person); err != nil {
 						t.Errorf("publish the person's message: %v", err)
 					}
-					s.awaitLane(hctx, t, q, topic)
+					s.awaitLane(hctx, t, q, topic, 1)
 				}
 				return check(hctx, evs)
 			}, opts)
@@ -136,15 +136,15 @@ func (s *suite) runDrainBytes(t *testing.T) {
 	}
 }
 
-// awaitLane waits, on a handler's goroutine, until topic's lane counts a message.
-func (s *suite) awaitLane(ctx context.Context, t *testing.T, q queue.EventQueue, topic string) {
+// awaitLane waits, on a handler's goroutine, until topic's lane counts n messages.
+func (s *suite) awaitLane(ctx context.Context, t *testing.T, q queue.EventQueue, topic string, n int) {
 	deadline := time.Now().Add(stallFor)
 	for {
-		if w, err := q.Waiting(ctx, topic, "g"); err == nil && w.Priority == 1 {
+		if w, err := q.Waiting(ctx, topic, "g"); err == nil && w.Priority == n {
 			return
 		}
 		if time.Until(deadline) <= 0 { //fixedwait:measure a poll's own deadline
-			t.Errorf("the person's message never reached the lane")
+			t.Errorf("the lane never counted %d", n)
 			return
 		}
 		time.Sleep(2 * time.Millisecond) //fixedwait:liveness

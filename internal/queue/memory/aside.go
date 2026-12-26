@@ -56,8 +56,20 @@ func (b *Broker) setAsideLocked(sub *subscription, m *consumer, evs []*events.Ev
 		}
 		m.aside = append(m.aside, entry)
 	}
-	sub.mail = prepend(inArrival(back), sub.mail)
+	returned := inArrival(back)
+	sub.keepLocked(m, returned)
+	sub.mail = prepend(returned, sub.mail)
 	return nil
+}
+
+// keepLocked marks evs as m's until they run ([subscription.keptBy]).
+func (s *subscription) keepLocked(m *consumer, evs []*events.Event) {
+	if s.keptBy == nil {
+		s.keptBy = map[*events.Event]*consumer{}
+	}
+	for _, ev := range evs {
+		s.keptBy[ev] = m
+	}
 }
 
 // inArrival is entries' events in the order their subscription received them.
@@ -92,6 +104,7 @@ func (q *Queue) Readmit(ctx context.Context, topic, group, key string, except ..
 		for _, e := range m.aside {
 			if e.key == key && !slices.Contains(except, e.ev.ID) {
 				back = append(back, e)
+				sub.keepLocked(m, []*events.Event{e.ev})
 				continue
 			}
 			kept = append(kept, e)
@@ -106,7 +119,7 @@ func (q *Queue) Readmit(ctx context.Context, topic, group, key string, except ..
 	return len(back), nil
 }
 
-// handBackAsideLocked hands back everything m holds aside, or kept over a hold
+// handBackAsideLocked hands back everything m holds aside, or keeps in the mailbox
 // ([subscription.keptBy]), charged one delivery each as a hand-back, at the front
 // of the mailbox in the order the subscription received it, for reason; it
 // returns what the charge retired.
