@@ -1,4 +1,4 @@
-package kept_test
+package modulekeep_test
 
 import (
 	"context"
@@ -17,7 +17,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/config"
-	"github.com/crewlet/crewlet/internal/module/kept"
+	"github.com/crewlet/crewlet/internal/module/modulekeep"
 	"github.com/crewlet/crewlet/internal/module/pack"
 	"github.com/crewlet/crewlet/internal/module/registry"
 	"github.com/crewlet/crewlet/internal/objstore"
@@ -129,13 +129,13 @@ func (c *company) Fetch(_ context.Context, r registry.Reference, digest string) 
 }
 
 // node is one node of the company, with a folder of its own.
-func (c *company) node() *kept.Packages {
-	return &kept.Packages{Dir: filepath.Join(c.t.TempDir(), "modules"), Rows: c, Objects: c, Registry: c,
+func (c *company) node() *modulekeep.Packages {
+	return &modulekeep.Packages{Dir: filepath.Join(c.t.TempDir(), "modules"), Rows: c, Objects: c, Registry: c,
 		Log: slog.New(slog.DiscardHandler)}
 }
 
 // restarted is the node n after a restart: its folder, and nothing it read.
-func (c *company) restarted(n *kept.Packages) *kept.Packages {
+func (c *company) restarted(n *modulekeep.Packages) *modulekeep.Packages {
 	again := c.node()
 	again.Dir = n.Dir
 	return again
@@ -160,7 +160,7 @@ func (c *company) publish(version string) (config.Module, []byte) {
 	return m, archive
 }
 
-func reads(t *testing.T, p *kept.Packages, m config.Module) {
+func reads(t *testing.T, p *modulekeep.Packages, m config.Module) {
 	t.Helper()
 	d, err := p.Definition(t.Context(), "tracker", m)
 	if err != nil {
@@ -171,7 +171,7 @@ func reads(t *testing.T, p *kept.Packages, m config.Module) {
 	}
 }
 
-func refuses(t *testing.T, p *kept.Packages, m config.Module, says ...string) {
+func refuses(t *testing.T, p *modulekeep.Packages, m config.Module, says ...string) {
 	t.Helper()
 	d, err := p.Definition(t.Context(), "tracker", m)
 	if err == nil {
@@ -184,7 +184,7 @@ func refuses(t *testing.T, p *kept.Packages, m config.Module, says ...string) {
 	}
 }
 
-func keeps(t *testing.T, p *kept.Packages, m config.Module) {
+func keeps(t *testing.T, p *modulekeep.Packages, m config.Module) {
 	t.Helper()
 	if err := p.Keep(t.Context(), map[string]config.Module{"tracker": m}); err != nil {
 		t.Fatal(err)
@@ -397,9 +397,9 @@ func TestThePackagesTheSettingsNameAreKept(t *testing.T) {
 func TestAPlaceThatIsNotThereIsPassedOver(t *testing.T) {
 	c := newCompany(t)
 	m, _ := c.publish("1.0.0")
-	starting := &kept.Packages{Dir: t.TempDir(), Log: slog.New(slog.DiscardHandler)}
+	starting := &modulekeep.Packages{Dir: t.TempDir(), Log: slog.New(slog.DiscardHandler)}
 	refuses(t, starting, m, "no copy of its package yet")
-	command := &kept.Packages{Dir: starting.Dir, Registry: c, Log: starting.Log}
+	command := &modulekeep.Packages{Dir: starting.Dir, Registry: c, Log: starting.Log}
 	reads(t, command, m)
 	reads(t, starting, m)
 	if err := command.Keep(t.Context(), map[string]config.Module{"tracker": m}); err == nil {

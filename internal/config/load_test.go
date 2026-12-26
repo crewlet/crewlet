@@ -266,7 +266,10 @@ roles:
 		t.Fatal(err)
 	}
 	loaders := map[string]func(string, PriorRevision) (*Company, error){
-		"LoadCompany": LoadCompany, "LoadCompanyToRun": LoadCompanyToRun,
+		"LoadCompany": func(path string, prior PriorRevision) (*Company, error) {
+			return LoadCompany(t.Context(), path, prior, nil)
+		},
+		"LoadCompanyToRun": LoadCompanyToRun,
 	}
 	for name, load := range loaders {
 		t.Run(name, func(t *testing.T) {

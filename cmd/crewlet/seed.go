@@ -14,7 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/configplane"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/engine"
-	"github.com/crewlet/crewlet/internal/module/kept"
+	"github.com/crewlet/crewlet/internal/module/modulekeep"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/version"
@@ -555,7 +555,7 @@ func runnableRevision(ctx context.Context, boot *config.Bootstrap, booted stored
 
 	company, err := config.DecodeCompany(booted.document)
 	if err == nil {
-		_ = company.AttachModules(ctx, &kept.Packages{Dir: kept.Dir(boot.Store.Path), Log: log})
+		_ = company.AttachModules(ctx, &modulekeep.Packages{Dir: modulekeep.Dir(boot.Store.Path), Log: log})
 		unread := company.UnreadModules()
 		if err = config.WithoutFaultsAt(company.ValidateRunnable(), unread); err == nil {
 			return company, unread, nil

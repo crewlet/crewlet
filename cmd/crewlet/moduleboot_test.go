@@ -8,7 +8,7 @@ import (
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/engine"
-	"github.com/crewlet/crewlet/internal/module/kept"
+	"github.com/crewlet/crewlet/internal/module/modulekeep"
 	"github.com/crewlet/crewlet/internal/module/pack"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
@@ -28,24 +28,24 @@ func trackerPackage(t *testing.T) ([]byte, config.Module) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, d, _, err := (&kept.Packages{Dir: t.TempDir()}).Add(archive)
+	_, d, _, err := (&modulekeep.Packages{Dir: t.TempDir()}).Add(archive)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return archive, config.Module{Version: d.Version, Digest: pack.Digest(archive)}
 }
 
-// withTracker is liveRevisionDoc with the module installed.
+// withTracker is a company with the module installed and nobody in it, so no
+// case waits on what a seat needs.
 func withTracker(m config.Module) string {
-	return strings.TrimSuffix(liveRevisionDoc, "}") +
-		`,"modules":{"tracker":{"version":"` + m.Version + `","digest":"` + m.Digest + `"}}}`
+	return `{"name":"Live","modules":{"tracker":{"version":"` + m.Version + `","digest":"` + m.Digest + `"}}}`
 }
 
 // anotherNode is the packages as another node of e's company reaches them.
-func anotherNode(t *testing.T, e *engine.Engine) *kept.Packages {
+func anotherNode(t *testing.T, e *engine.Engine) *modulekeep.Packages {
 	t.Helper()
 	mine := e.Modules()
-	return &kept.Packages{Dir: t.TempDir(), Rows: mine.Rows, Objects: mine.Objects, Log: quiet()}
+	return &modulekeep.Packages{Dir: t.TempDir(), Rows: mine.Rows, Objects: mine.Objects, Log: quiet()}
 }
 
 func runsTracker(t *testing.T, e *engine.Engine) {
@@ -102,7 +102,7 @@ func TestANodeStartsOnTheModulesInItsFolder(t *testing.T) {
 	cfg := bootstrapForStore(t, brokertest.TempDir(t))
 	boot := storedBoot(t, cfg)
 	serveStored(t, cfg, withTracker(m))
-	if _, _, _, err := (&kept.Packages{Dir: kept.Dir(boot.Store.Path)}).Add(archive); err != nil {
+	if _, _, _, err := (&modulekeep.Packages{Dir: modulekeep.Dir(boot.Store.Path)}).Add(archive); err != nil {
 		t.Fatal(err)
 	}
 

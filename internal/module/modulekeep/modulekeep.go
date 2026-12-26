@@ -1,5 +1,5 @@
-// Package kept finds the package of a module the company's settings name, and
-// keeps it for as long as they may.
+// Package modulekeep finds the package of a module the company's settings name,
+// and keeps it for as long as they may.
 //
 // # Three places, in one order
 //
@@ -26,7 +26,7 @@
 // The company keeps what its settings name, and [Packages.Settle] lets go of
 // the rest: a package they stopped naming is marked, and goes once every
 // settings version that named it has.
-package kept
+package modulekeep
 
 import (
 	"bytes"

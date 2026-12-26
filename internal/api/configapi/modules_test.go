@@ -50,7 +50,7 @@ func TestAModuleIsReadAndKeptBeforeAChangeTakesEffect(t *testing.T) {
 				o.Modules = tc.packages
 			}
 		})
-		res := s.do(t, http.MethodPut, "/config", trackerDoc, nil)
+		res := s.do(t, http.MethodPut, "/config", trackerDoc, map[string]string{"X-Summary": "install the tracker"})
 		if res.Code < 400 || res.Code >= 500 || !strings.Contains(res.Body.String(), tc.says) ||
 			!strings.Contains(res.Body.String(), "modules.tracker") {
 			t.Errorf("a module that %s answers %d %s", name, res.Code, res.Body)
@@ -65,7 +65,7 @@ func TestAModuleIsReadAndKeptBeforeAChangeTakesEffect(t *testing.T) {
 
 	p := &packages{}
 	s := newSurfaceWith(t, func(o *configapi.Options) { o.Modules = p })
-	if res := s.do(t, http.MethodPut, "/config", trackerDoc, nil); res.Code >= 300 {
+	if res := s.do(t, http.MethodPut, "/config", trackerDoc, map[string]string{"X-Summary": "install the tracker"}); res.Code >= 300 {
 		t.Fatalf("a module that can be had answers %d %s", res.Code, res.Body)
 	}
 	if p.kept != 1 {

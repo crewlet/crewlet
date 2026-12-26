@@ -19,7 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/configapi"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
-	"github.com/crewlet/crewlet/internal/module/kept"
+	"github.com/crewlet/crewlet/internal/module/modulekeep"
 	"github.com/crewlet/crewlet/internal/module/registry"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/store"
@@ -881,8 +881,8 @@ func importCompany(ctx context.Context, t importTarget, stdout io.Writer) error 
 
 // offlineModules reads modules beside a stopped node: from its folder, else from
 // where each was published, saved to the folder for its next start.
-func offlineModules(boot *config.Bootstrap) *kept.Packages {
-	return &kept.Packages{Dir: kept.Dir(boot.Store.Path), Registry: registry.New(), Log: slog.Default()}
+func offlineModules(boot *config.Bootstrap) *modulekeep.Packages {
+	return &modulekeep.Packages{Dir: modulekeep.Dir(boot.Store.Path), Registry: registry.New(), Log: slog.Default()}
 }
 
 // knownRevision is the company this node knows ([store.Configs.Restorable]),

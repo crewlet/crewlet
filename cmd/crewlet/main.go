@@ -54,7 +54,7 @@ import (
 	"github.com/crewlet/crewlet/internal/mcprelay"
 	"github.com/crewlet/crewlet/internal/meet"
 	"github.com/crewlet/crewlet/internal/module"
-	"github.com/crewlet/crewlet/internal/module/kept"
+	"github.com/crewlet/crewlet/internal/module/modulekeep"
 	"github.com/crewlet/crewlet/internal/module/registry"
 	"github.com/crewlet/crewlet/internal/nodestart"
 	"github.com/crewlet/crewlet/internal/observe"
@@ -875,7 +875,7 @@ func checkCompany(raw []byte, modules config.ModuleReader) (*checkedCompany, []c
 
 // publishedModules reads modules from where each was published, and saves none.
 func publishedModules() config.ModuleReader {
-	return &kept.Packages{Registry: registry.New(), Log: slog.Default()}
+	return &modulekeep.Packages{Registry: registry.New(), Log: slog.Default()}
 }
 
 // filesOnly notes the modules a document names that were added as files.

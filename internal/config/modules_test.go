@@ -37,8 +37,8 @@ func withModules(t *testing.T, modules string) *config.Company {
 	return c
 }
 
-// faultsOf is the path of each problem in err, in order.
-func faultsOf(err error) []string {
+// moduleFaults is the path of each problem in err, in order.
+func moduleFaults(err error) []string {
 	var out []string
 	for _, p := range config.Problems(err) {
 		out = append(out, p.Path)
@@ -57,12 +57,12 @@ func TestAModuleThatWasNotReadRefusesTheCompany(t *testing.T) {
 	t.Parallel()
 	for name, rules := range map[string]func(*config.Company) error{
 		"a write": (*config.Company).Validate, "an apply": (*config.Company).ValidateRunnable} {
-		if got := faultsOf(rules(withModules(t, stripe))); !slices.Equal(got, []string{"modules.stripe"}) {
+		if got := moduleFaults(rules(withModules(t, stripe))); !slices.Equal(got, []string{"modules.stripe"}) {
 			t.Errorf("%s of a company whose modules nobody read finds %q", name, got)
 		}
 		err := withModules(t, stripe).JudgeModules(t.Context(), packages{}, rules)
 		if !errors.Is(err, config.ErrModuleUnavailable) || !strings.Contains(err.Error(), "the registry did not answer") ||
-			len(faultsOf(err)) != 1 {
+			len(moduleFaults(err)) != 1 {
 			t.Errorf("%s of a company whose module can't be had says %v", name, err)
 		}
 		c := withModules(t, stripe)
@@ -85,7 +85,7 @@ func TestEveryFaultOfAModuleIsNamedAtOnce(t *testing.T) {
 `)
 	err := c.JudgeModules(t.Context(), packages{stripeDigest: {Version: "2.0.0"}, otherDigest: {Version: "1.0.0"}},
 		(*config.Company).Validate)
-	got := faultsOf(err)
+	got := moduleFaults(err)
 	slices.Sort(got)
 	want := []string{
 		"modules.Bad-Name", "modules.Bad-Name.version", // the name, the version's shape
@@ -110,7 +110,7 @@ func TestAModulesNameIsJudgedOnlyWhenItIsWritten(t *testing.T) {
 		(*config.Company).ValidateRunnable); err != nil {
 		t.Errorf("a stored company does not run: %v", err)
 	}
-	if err := c.Validate(); !slices.Equal(faultsOf(err), []string{"modules.datadog"}) {
+	if err := c.Validate(); !slices.Equal(moduleFaults(err), []string{"modules.datadog"}) {
 		t.Errorf("a written one says %v", err)
 	}
 }

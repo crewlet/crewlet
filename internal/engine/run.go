@@ -65,7 +65,7 @@ import (
 	"github.com/crewlet/crewlet/internal/maintenance"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/meet"
-	"github.com/crewlet/crewlet/internal/module/kept"
+	"github.com/crewlet/crewlet/internal/module/modulekeep"
 	"github.com/crewlet/crewlet/internal/node"
 	"github.com/crewlet/crewlet/internal/nodememory"
 	"github.com/crewlet/crewlet/internal/nodestart"
@@ -928,7 +928,7 @@ type Engine struct {
 	objects *objectStore
 
 	// modules is the packages of the company's modules ([Engine.Modules]).
-	modules *kept.Packages
+	modules *modulekeep.Packages
 
 	// uploads is this node's artifact upload and publish pipeline, built on
 	// first use (artifactupload.go).

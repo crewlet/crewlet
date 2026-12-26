@@ -17,7 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/iamdomain"
-	"github.com/crewlet/crewlet/internal/module/kept"
+	"github.com/crewlet/crewlet/internal/module/modulekeep"
 	"github.com/crewlet/crewlet/internal/module/registry"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/objstore/collect"
@@ -77,7 +77,7 @@ type objectStore struct {
 // THE MODULES' PACKAGES ARE BUILT HERE because the store is where the company
 // keeps them; an engine with none reads its own folder and the registry.
 func (e *Engine) startObjects(storePath string) error {
-	e.modules = &kept.Packages{Dir: kept.Dir(storePath), Registry: registry.New(), Log: log}
+	e.modules = &modulekeep.Packages{Dir: modulekeep.Dir(storePath), Registry: registry.New(), Log: log}
 	if e.backends == nil || e.backends.Objects == nil {
 		return nil
 	}
@@ -749,7 +749,7 @@ func (e *Engine) Objects() *objstore.Store {
 }
 
 // Modules is the packages of the company's modules, as this node reaches them.
-func (e *Engine) Modules() *kept.Packages { return e.modules }
+func (e *Engine) Modules() *modulekeep.Packages { return e.modules }
 
 // DirectUploadStatus is what health reports as `objects.direct_upload`:
 // "available" where the object store can hand a client a presigned put,
