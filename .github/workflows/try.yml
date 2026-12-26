@@ -14,11 +14,10 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'suite ./internal/engine/'
-          - 'suite ./cmd/crewlet/ ./internal/worklet/ ./internal/queue/jetstream/'
-          - 'seeds 500-1000'
-          - 'seeds 9000500-9001000'
-          - 'seeds 10000500-10001000'
+          - 'histp 7000280 10000442'
+          - 'seeds 9002000-9002500'
+          - 'brk zt-evicted-gave-up 10000000-10000500 9000000-9000500'
+          - 'brkset r-reopens-uncounted'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -27,7 +26,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 54214176c1249a9d057cacf4740dd3001695eccf
+          ref: 11b081846f1df43faf2ec61a86b8662c1b50874d
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:

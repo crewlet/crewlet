@@ -165,7 +165,7 @@ TL=ST+'tail.go'; EN='internal/engine/reanchor.go'; CR='TestARecordWrittenWhileAN
 UN='TestAReanchorCountsWhatLandedSince|TestAWalkThatFoundItsRecordAsksNothingOfThoseBelow|TestARecordThatCannotBeOpenedIsNamedWithItsKey|TestAReanchorCountsWhatItSkips|TestAReanchorDoesNotGuessWhatItSkips|TestAReanchorThatSkipsRecordsAsksForTheWord|TestRowsOlderThanTheNodesOwnReanchorAreToldSo|TestAGenerationSomebodyElseOpenedIsNotAbandoned|TestARepeatedReanchorStopsAtARecordTheBrokerLost'
 ENG='Reanchor|Replaced|Rebuilt|Recreated|Register|NodesRow'
 BREAKS+=[
-B('r-reopens-uncounted',A,'	in.Skipped = skipped\n	return in, nil','	return in, nil',SP+' '+CH,UN+'|'+CR),
+B('r-reopens-uncounted',A,'	in.Skipped = skipped\n	return in, nil','	_ = skipped\n	return in, nil',SP+' '+CH,UN+'|'+CR),
 B('r-meanwhile-everything-again',TL,'	v.After = max(v.After, in.Skipped.Through)','	v.After = max(v.After, 0)',SP,UN),
 B('r-meanwhile-leaves-one-out',TL,'	v.After = max(v.After, in.Skipped.Through)','	v.After = max(v.After, in.Skipped.Through+1)',SP,UN),
 B('r-meanwhile-past-its-own',TL,'	v.Last, v.Below, v.Gone = opened-1, opened, gone','	v.Last, v.Below, v.Gone = opened, opened, gone',SP,UN),
