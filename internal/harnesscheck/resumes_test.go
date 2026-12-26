@@ -25,6 +25,9 @@ const (
 	resumesAtOnce = 4
 	// resumeWait bounds one resume, which takes a second or two.
 	resumeWait = 90 * time.Second
+	// resumeDrain is how long a resume's output is read once it has ended or been
+	// ended: a child of its own that holds the pipe would hang the check, unnamed.
+	resumeDrain = 5 * time.Second
 	// resumesNamed is the most differences the report names: a release that changes
 	// one step differs on many sessions for one reason.
 	resumesNamed = 20
@@ -147,7 +150,7 @@ func resumed(t *testing.T, model string, session resumes.Session, flags string) 
 	//nolint:gosec // the harness on PATH, which is what the check runs
 	run := exec.CommandContext(ctx, "claude", "-p", resumeAsk, "--resume", session.ID, "--model", model,
 		"--max-turns", "1", "--output-format", "json", "--add-dir", given)
-	run.Dir = home
+	run.Dir, run.WaitDelay = home, resumeDrain
 	// No way out but the stand-in: a resume asks its vendor's servers for flags too.
 	run.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "CLAUDE_CONFIG_DIR=" + config,
 		"CLAUDE_CODE_PROJECT_DIR_NAME=crewlet", "DISABLE_AUTOUPDATER=1", "ANTHROPIC_BASE_URL=" + server.URL,
