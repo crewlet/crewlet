@@ -278,6 +278,7 @@
 | `jsonwhole` | The one rule a message that makes its reader act is read by: whole, or refused naming the first member its build does not declare, by its JSON pointer. A leaf over the standard library. |
 | `httprelay` | Carries one HTTP exchange from the node that received it to the process holding what answers it, over the broker's ephemeral request and reply, as signed, acknowledged frames. |
 | `plainjson` | JSON written for a reader who reads it as text: `Marshal` leaves `<`, `>` and `&` unescaped and ends where its value does, and `Unreadable` says a caller's undecodable JSON in field terms. A leaf over the standard library. |
+| `mergepatch` | Applies a JSON merge patch (RFC 7396) to a decoded document, and the one form in which two equal decoded values are equal in Go. A leaf over the standard library. |
 | `jsonscan` | Reads one JSON text a token at a time from an `io.Reader`, never holding a string, name or number whole, so session readers handle lines of any size. |
 | `kept` | What a record keeps of a payload too large to keep whole: `Len` weighs a value as the encoder escapes it, and `Record.Text` and `Record.Args` leave out the rest so that it reads as left out. |
 | `toolname` | Declares once the engine's own tool names that a package must spell but cannot import from the tool's owner; a leaf, with a suite walking the module's string literals for copies. |
