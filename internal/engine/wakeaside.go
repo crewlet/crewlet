@@ -46,6 +46,9 @@ type besideAnswer struct {
 	// TurnOver says Run's turn is over too: else they hold up its relaunch.
 	Finishing string
 	TurnOver  bool
+	// BoxWaits says that it waits on a run whose turn is over and whose box is still to be
+	// kept ([sandbox.PendingRun.KeepingBox]).
+	BoxWaits bool
 }
 
 // waitBeside is the dispatcher's step past the answer offer: what [Dispatcher.Beside]
@@ -222,6 +225,7 @@ func (e *Engine) beside(ctx context.Context, handle string, evs []*events.Event)
 	worksOn := func(run sandbox.PendingRun) bool {
 		return run.ConversationKey == conversation || slices.Contains(work[run.TurnID].served, conversation)
 	}
+	at.BoxWaits = at.Key != "" && onlyKeepsBox(listed, worksOn)
 	if at.Key != "" && (len(behind) == 0 || slices.ContainsFunc(behind, worksOn)) {
 		return at, nil
 	}
@@ -232,7 +236,7 @@ func (e *Engine) beside(ctx context.Context, handle string, evs []*events.Event)
 			return besideAnswer{}, err
 		}
 		if held {
-			return besideAnswer{Key: key, Run: run.TurnID, Rule: ruleRun}, nil
+			return besideAnswer{Key: key, Run: run.TurnID, Rule: ruleRun, BoxWaits: run.KeepingBox()}, nil
 		}
 	}
 	return at, nil
@@ -266,6 +270,22 @@ func waitingIn(runs []sandbox.PendingRun, conversation string) bool {
 		return run.EngineAnswers() && run.MeetWait == nil && run.ConversationKey == conversation &&
 			!slices.Contains(sandbox.Holding, run.Status)
 	})
+}
+
+// onlyKeepsBox reports whether what holds up a conversation, of the runs of runs that work on
+// it, is a box still to be kept: none of them is at work.
+func onlyKeepsBox(runs []sandbox.PendingRun, worksOn func(sandbox.PendingRun) bool) bool {
+	keeps := false
+	for _, run := range runs {
+		switch {
+		case !worksOn(run):
+		case run.KeepingBox():
+			keeps = true
+		case slices.Contains(sandbox.Holding, run.Status):
+			return false
+		}
+	}
+	return keeps
 }
 
 // runWorking is the turn of the run of runs whose own conversation is
@@ -323,6 +343,9 @@ func (e *Engine) setAside(ctx context.Context, handle string, at besideAnswer, e
 		"wake_ids", wakeIDsOf(evs))
 	why, news := runsAfterLine, e.waitsTold.first
 	switch {
+	case at.BoxWaits:
+		// OVER A REASON TOLD BEFORE: that the seat works is no longer so.
+		why, news = asideBoxLine, e.waitsTold.tell
 	case at.TurnOver:
 		why = asideFinishingLine
 	case at.Waits:
@@ -365,6 +388,12 @@ const asideWaitLine = "is waiting for its run here to finish the work it waits o
 // (ADR-2865), as its writer is told it.
 const asideFinishingLine = "has finished its turn here and its harness is still wrapping up after it; " +
 	"this runs after it"
+
+// asideBoxLine is why a wake of a conversation whose last turn is over, its box still to be
+// kept, waits, as its writer is told it, and the way out: the node with the box may be starting
+// again for long, and only this conversation needs the box.
+const asideBoxLine = "has finished its last turn here and is waiting for the machine that holds its files; " +
+	"this runs after that, and a new conversation does not wait"
 
 // tellAside tells the person who wrote ev, waiting aside on handle's inbox, why
 // it waits, on the conversation's queued line, where news of
