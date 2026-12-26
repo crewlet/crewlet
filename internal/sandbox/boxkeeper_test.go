@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -571,4 +572,33 @@ func TestAReadWaitsForTheKeepOfItsBox(t *testing.T) {
 			t.Errorf("the box was read %d times and is recorded %v; want it kept, and not read", collected, s.recorded())
 		}
 	})
+}
+
+// A BOX THAT GOES WITH ITS TURN'S SESSION IS SAID TO, whoever holds the seat: somebody who looks for
+// the work in it finds why it isn't there.
+//
+// Mutation: say it for debugging alone.
+func TestABoxGoneWithItsSessionIsSaidToBe(t *testing.T) {
+	for name, at := range map[string]func(*coordRig){
+		"its host has the seat": func(*coordRig) {},
+		"its seat moved":        func(rig *coordRig) { rig.coordinator.node = "node-b" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			logs := captureLogs(t)
+			inBubble(t, func(t *testing.T) {
+				rig, logbook, _, _, _, m := keepingNode(t, 32<<30)
+				launchBase(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"), nil)
+				run := decideSettled(t, rig, "t2", CaptureRefused)
+				at(rig)
+				if keeps(t, rig.coordinator, run) {
+					t.Fatal("the box was kept without its turn's session")
+				}
+			})
+			if !slices.ContainsFunc(strings.Split(logs.String(), "\n"), func(line string) bool {
+				return strings.Contains(line, "sandbox_box_not_kept") && strings.Contains(line, whySessionUnkept)
+			}) {
+				t.Errorf("no line says why the box is gone: %s", logs.String())
+			}
+		})
+	}
 }

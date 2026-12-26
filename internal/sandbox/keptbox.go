@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"sync"
@@ -610,6 +611,9 @@ func (c *Coordinator) keepable(run PendingRun, now coord.StoreNow[coord.InRuns])
 	return ""
 }
 
+// whySessionUnkept is why a box goes whose turn's session was not kept.
+const whySessionUnkept = "the turn's newest session capture was not kept, so no next turn continues it"
+
 // unkeepable is [Coordinator.keepable] but for the box's age: what no clock changes.
 func (c *Coordinator) unkeepable(run PendingRun) string {
 	switch {
@@ -626,7 +630,7 @@ func (c *Coordinator) unkeepable(run PendingRun) string {
 	case run.ConversationKey == "":
 		return "the turn serves no conversation, so no next turn continues its session"
 	case run.Capture == nil || run.Capture.State == CaptureRefused:
-		return "the turn's newest session capture was not kept, so no next turn continues it"
+		return whySessionUnkept
 	case !c.hosts(run):
 		return "the box is on another node's host"
 	case c.keeperOf(Placement(run.Placement)) == nil:
@@ -741,7 +745,11 @@ func (c *Coordinator) decideBox(ctx context.Context, run PendingRun) (bool, erro
 		why = c.keepable(run, now)
 	}
 	if why != "" {
-		log.DebugContext(ctx, "sandbox_box_not_kept", "turn_id", run.TurnID, "sandbox_id", run.SandboxID,
+		level := slog.LevelDebug
+		if why == whySessionUnkept && run.Capture != nil {
+			level = slog.LevelInfo // A LOSS, where the others are how the node or the turn is set up
+		}
+		log.Log(ctx, level, "sandbox_box_not_kept", "turn_id", run.TurnID, "sandbox_id", run.SandboxID,
 			"detail", why)
 		return false, nil
 	}
