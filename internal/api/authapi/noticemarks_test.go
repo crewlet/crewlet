@@ -787,6 +787,71 @@ func TestANoticeIsFinishedOnRowsThatHoldTheLogsEnd(t *testing.T) {
 	}
 }
 
+// A DISABLE REACHES WHOEVER HOLDS THE ACCOUNT AT THE LOG'S END, whoever this node's rows
+// name first: theirs ends at once, and the disable is given back until the rows vouch,
+// then taken under an operation of the holder's own. Where they named the holder all
+// along, or somebody removed since, the next delivery ends nothing more.
+//
+// Mutations: take it on rows that vouch for nobody; leave the person out of the operation.
+func TestADisableReachesThePersonALinkMovedTo(t *testing.T) {
+	t.Parallel()
+	const other = "0197b1d2-0000-7000-8000-00000000beef"
+	for name, c := range map[string]struct {
+		holder  string // who holds the link at the log's end; empty is whom the rows name
+		removed bool
+		ended   int
+		ops     int
+	}{
+		"it moved":                       {holder: other, ended: 2, ops: 2},
+		"it moved from somebody removed": {holder: other, removed: true, ended: 1, ops: 2},
+		"it is where the rows say it is": {ended: 1, ops: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r, _ := marked(t, nil)
+			r.link(t, dana)
+			token := r.disableFor(t, dana, nil)
+			set := func(behind bool, holder string, collapsed bool, refuse error) {
+				r.estate.mu.Lock()
+				defer r.estate.mu.Unlock()
+				r.estate.behind = behind
+				r.estate.links = map[string]string{r.estate.person.IssuerLink: holder}
+				r.estate.collapsed = map[string]bool{"Revoke": collapsed}
+				r.estate.refuse = map[string]error{"Revoke": refuse}
+			}
+			first := r.estate.person.ID
+			var gone error
+			if c.removed {
+				gone = &statelog.Unavailable{Reason: statelog.ReasonDeleted}
+			}
+			set(true, first, false, gone)
+			r.deliver(t, auth.PathAuthOIDCEvents, token, http.StatusServiceUnavailable)
+			want := []string{first}
+			if got := r.revoked(); !slices.Equal(got, want) {
+				t.Errorf("ended what %v hold on rows behind, want %v at once", got, want)
+			}
+			holder := first
+			if c.holder != "" {
+				holder = c.holder
+			}
+			set(false, holder, c.holder == "", nil)
+			r.deliver(t, auth.PathAuthOIDCEvents, token, http.StatusAccepted)
+			if got := r.revoked(); !slices.Equal(got, append(want, holder)) {
+				t.Errorf("ended what %v hold, want the holder's %s too", got, holder)
+			}
+			r.estate.mu.Lock()
+			ops := map[string]bool{}
+			for _, op := range r.estate.revokeOps {
+				ops[op] = true
+			}
+			r.estate.mu.Unlock()
+			if ended := r.sessionsEnded(); len(ops) != c.ops || len(ended) != c.ended {
+				t.Errorf("under %d operations and announced %+v, want %d and %d", len(ops), ended, c.ops, c.ended)
+			}
+		})
+	}
+}
+
 // THE ACCOUNT A SESSION IS ENDED BY IS THE ONE LINKED WHEN IT WAS RECORDED: a person
 // looked up before they were linked, and linked and disabled before their session is
 // recorded, opens none. Mutation: read the marks for the account the look-up saw.
