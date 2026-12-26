@@ -15,7 +15,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/modulesapi"
 	"github.com/crewlet/crewlet/internal/config"
-	"github.com/crewlet/crewlet/internal/module/asks"
+	moduleasks "github.com/crewlet/crewlet/internal/module/asks"
 	"github.com/crewlet/crewlet/internal/module/modulekeep"
 	"github.com/crewlet/crewlet/internal/module/pack"
 	"github.com/crewlet/crewlet/internal/module/registry"
@@ -64,9 +64,9 @@ func moduleCmd(t *testing.T, n *moduleNode, typed string, args ...string) (strin
 const trackerDigest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
 func offeredTracker() modulesapi.Offer {
-	a := asks.Asks{Hosts: []string{"api.example.com"}, Secrets: []asks.Secret{{Label: "API key"}, {Label: "Token", Agents: true}},
-		Box: []string{"TRACKER_TOKEN"}, Told: []string{"Answer the comment."}, Servers: []string{"tracker"},
-		Tools: []asks.Tool{{Name: "comment", About: "Comment on an issue.", Writes: true}, {Name: "find", About: "Search."}}}
+	a := moduleasks.Asks{Hosts: []string{"api.example.com"}, Secrets: []moduleasks.Secret{{Name: "key", Label: "API key"}, {Name: "token", Label: "Token", Agents: true}},
+		Box: []string{"TRACKER_TOKEN"}, Events: []moduleasks.Event{{Did: "Somebody commented", Told: []string{"Answer the comment."}, Wakes: []string{"a"}}}, Servers: []string{"tracker"},
+		Tools: []moduleasks.Tool{{Name: "comment", About: "Comment on an issue.", Writes: true}, {Name: "find", About: "Search."}}}
 	return modulesapi.Offer{New: a, Module: modulesapi.Module{Name: "tracker", Title: "Acme Tracker", Summary: "Tracks.",
 		Version: "1.4.0", Source: "ghcr.io/acme/tracker", Digest: trackerDigest, Asks: a}}
 }
@@ -103,7 +103,7 @@ func TestAnUpdateShowsWhatItAdds(t *testing.T) {
 	offer := offeredTracker()
 	was := offer.Module
 	was.Version, was.Digest = "1.3.0", "sha256:old"
-	offer.Installed, offer.New = &was, asks.Asks{Hosts: []string{"new.example.com"}}
+	offer.Installed, offer.New = &was, moduleasks.Asks{Hosts: []string{"new.example.com"}}
 	n := &moduleNode{offer: offer}
 	out, err := moduleCmd(t, n, "yes\n", "add", "ghcr.io/acme/tracker:1.4.0")
 	if err != nil || !strings.Contains(out, "Beyond what tracker 1.3.0 has") || !strings.Contains(out, "new.example.com") ||
@@ -111,10 +111,21 @@ func TestAnUpdateShowsWhatItAdds(t *testing.T) {
 		t.Errorf("%v, %q\n%s", err, n.summary, out)
 	}
 
-	offer.New = asks.Asks{}
-	if out, err = moduleCmd(t, &moduleNode{offer: offer}, "y\n", "add", "ghcr.io/acme/tracker"); err != nil ||
-		!strings.Contains(out, "It asks for nothing that tracker 1.3.0 doesn't have already") {
-		t.Errorf("an update asking nothing new: %v\n%s", err, out)
+	offer.New = moduleasks.Asks{}
+	offer.Reworded = []moduleasks.Rewording{{Of: "find", Was: []string{"Look."}, Now: []string{"Search."}}}
+	n = &moduleNode{offer: offer}
+	if out, err = moduleCmd(t, n, "", "add", "ghcr.io/acme/tracker"); err != nil || n.patched == "" ||
+		!strings.Contains(out, "It asks for nothing that tracker 1.3.0 doesn't have already") ||
+		!strings.Contains(out, "was: Look.") || strings.Contains(out, "[y/N]") {
+		t.Errorf("an update asking nothing new: %v, sent %q\n%s", err, n.patched, out)
+	}
+
+	elsewhere := was
+	elsewhere.Source = "ghcr.io/other/tracker"
+	offer.Installed = &elsewhere
+	n = &moduleNode{offer: offer}
+	if out, err = moduleCmd(t, n, "", "add", "ghcr.io/acme/tracker"); err == nil || n.patched != "" {
+		t.Errorf("another publisher's, unasked: sent %q\n%s", n.patched, out)
 	}
 
 	offer.Installed = &offer.Module
@@ -132,7 +143,7 @@ func TestAModuleIsInstalledUnderAnotherName(t *testing.T) {
 	offer := offeredTracker()
 	other := offer.Module
 	other.Name, other.Version, other.Digest = "second", "1.0.0", "sha256:old"
-	other.Asks = asks.Asks{Hosts: []string{"api.example.com"}}
+	other.Asks = moduleasks.Asks{Hosts: []string{"api.example.com"}}
 	n := &moduleNode{offer: offer, installed: []modulesapi.Module{other}}
 	out, err := moduleCmd(t, n, "y\n", "add", "ghcr.io/acme/tracker", "-name", "second")
 	if err != nil || !strings.HasPrefix(n.patched, `{"modules":{"second":`) || strings.Contains(out, "Sends requests to") ||

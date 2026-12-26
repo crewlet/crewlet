@@ -3,6 +3,7 @@ package asks_test
 import (
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -34,48 +35,86 @@ func tracker(t *testing.T, edits ...string) asks.Asks {
 
 func TestEverythingAModuleAsksForIsNamed(t *testing.T) {
 	t.Parallel()
+	got := tracker(t)
+	// WHAT AN EVENT'S WAKES STAND FOR is for the comparison alone.
+	var events []string
+	for _, e := range got.Events {
+		events = append(events, e.Did+": "+strings.Join(e.Told, "|"))
+		if len(e.Wakes) == 0 {
+			t.Errorf("%q wakes nobody", e.Did)
+		}
+	}
+	if want := []string{"Somebody commented: Answer the comment if it asks you something.|You were named|The issue is labelled with you",
+		"An issue was opened or changed: You were assigned|Nobody owns it",
+		"A build you started failed: Find out why it failed and fix it.",
+		"The workspace's settings changed: "}; !slices.Equal(events, want) {
+		t.Errorf("events\n %q\nwant\n %q", events, want)
+	}
+	got.Events = nil
 	want := asks.Asks{
 		Hosts: []string{"<Workspace>.tracker.example.com", "mcp.tracker.example.com",
 			// EUROPE'S AND AMERICA'S, and no MCP host for America, which
 			// the definition gives none.
 			"files-eu.example.com", "files.example.com", "mcp-eu.example.com"},
-		Secrets: []asks.Secret{{Label: "API key"}, {Label: "Personal token", Agents: true}},
+		Secrets: []asks.Secret{{Name: "api_key", Label: "API key"}, {Name: "token", Label: "Personal token", Agents: true}},
 		Box:     []string{"TRACKER_TOKEN", "TRACKER_CONFIG", "config.json"},
-		Told: []string{"Somebody commented", "Answer the comment if it asks you something.", "You were named",
-			"The issue is labelled with you", "An issue was opened or changed", "You were assigned", "Nobody owns it",
-			"A build you started failed", "Find out why it failed and fix it.", "The workspace's settings changed"},
 		Tools: []asks.Tool{{Name: "comment", About: "Comment on an issue.", Writes: true},
 			{Name: "find_issues", About: "Search issues by their words."},
 			{Name: "attach", About: "Attach a text file to an issue.", Writes: true}},
 		Servers: []string{"tracker", "regional"},
 	}
-	if got := tracker(t); !reflect.DeepEqual(got, want.Beyond(asks.Asks{})) {
+	if !reflect.DeepEqual(got, want) {
 		t.Errorf("asks for\n %+v\nwant\n %+v", got, want)
 	}
 }
 
-// AN UPDATE IS AGREED TO FOR WHAT IT ADDS: one that asks for nothing more goes
-// through, and one that rewrites what an agent is told doesn't.
+// AN UPDATE IS AGREED TO FOR WHAT IT CAN NEWLY DO OR REACH, and never for how
+// it is worded, which is shown instead.
 func TestAnUpdateAsksOnlyForWhatIsNew(t *testing.T) {
 	t.Parallel()
 	before := tracker(t)
-	if more := tracker(t, "version: 1.4.0", "version: 1.5.0").Beyond(before); !more.None() {
-		t.Errorf("a new version of the same thing asks for %+v", more)
-	}
 	for name, tc := range map[string]struct {
 		edits []string
-		want  asks.Asks
+		// more is what the answer names, by its kind, and words what is
+		// reworded, by what it is of.
+		more, words []string
 	}{
-		"a host":     {[]string{"files-eu", "files-de"}, asks.Asks{Hosts: []string{"files-de.example.com"}}},
-		"a secret":   {[]string{"label: API key", "label: Admin key"}, asks.Asks{Secrets: []asks.Secret{{Label: "Admin key"}}}},
-		"a variable": {[]string{"TRACKER_TOKEN:", "TRACKER_KEY:"}, asks.Asks{Box: []string{"TRACKER_KEY"}}},
-		"a sentence": {[]string{"You were named", "You were asked"}, asks.Asks{Told: []string{"You were asked"}}},
-		"a write": {[]string{"    writes: false\n", ""},
-			asks.Asks{Tools: []asks.Tool{{Name: "find_issues", About: "Search issues by their words.", Writes: true}}}},
-		"a server": {[]string{"    regional: {url", "    local: {url"}, asks.Asks{Servers: []string{"local"}}},
+		"nothing":            {[]string{"version: 1.4.0", "version: 1.5.0"}, nil, nil},
+		"a host":             {[]string{"files-eu", "files-de"}, []string{"files-de.example.com"}, nil},
+		"a secret":           {[]string{"    api_key: {kind: secret, label: API key}", "    api_key: {kind: secret, label: API key}\n    admin_key: {kind: secret, label: Admin key}"}, []string{"admin_key"}, nil},
+		"a secret's label":   {[]string{"label: API key", "label: Admin key"}, nil, nil},
+		"a variable":         {[]string{"TRACKER_TOKEN:", "TRACKER_KEY:"}, []string{"TRACKER_KEY"}, nil},
+		"a server":           {[]string{"    regional: {url", "    local: {url"}, []string{"local"}, nil},
+		"a tool that writes": {[]string{"    writes: false\n", ""}, []string{"find_issues"}, nil},
+		"a wider event":      {[]string{"action: [opened, edited]", "action: [opened, edited, moved]"}, []string{"An issue was opened or changed"}, nil},
+		"somebody it wakes":  {[]string{"      for: build.started_by.id\n", "      for: [build.started_by.id, build.owner.id]\n"}, []string{"A build you started failed"}, nil},
+		"nobody more":        {[]string{"        - {followers: true}\n", ""}, nil, nil},
+		"a tool's words":     {[]string{"Comment on an issue.", "Say something on an issue."}, nil, []string{"comment"}},
+		"an event's words":   {[]string{"You were named", "You were asked"}, nil, []string{"Somebody commented"}},
 	} {
-		if got := tracker(t, tc.edits...).Beyond(before); !reflect.DeepEqual(got, tc.want.Beyond(asks.Asks{})) {
-			t.Errorf("an update with %s new asks for %+v, want %+v", name, got, tc.want)
+		after := tracker(t, tc.edits...)
+		got := after.Beyond(before)
+		var more, words []string
+		more = append(more, got.Hosts...)
+		for _, s := range got.Secrets {
+			more = append(more, s.Name)
 		}
+		more = append(append(more, got.Box...), got.Servers...)
+		for _, x := range got.Tools {
+			more = append(more, x.Name)
+		}
+		for _, e := range got.Events {
+			more = append(more, e.Did)
+		}
+		for _, r := range after.Reworded(before) {
+			words = append(words, r.Of)
+		}
+		if !slices.Equal(more, tc.more) || !slices.Equal(words, tc.words) || got.None() != (len(tc.more) == 0) {
+			t.Errorf("an update with %s new asks for %q and rewords %q, want %q and %q", name, more, words, tc.more, tc.words)
+		}
+	}
+	// AND BACK: a tool that stops writing asks for nothing.
+	if more := before.Beyond(tracker(t, "    writes: false\n", "")); !more.None() {
+		t.Errorf("a tool that only reads now asks for %+v", more)
 	}
 }

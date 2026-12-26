@@ -8,10 +8,13 @@
 package asks
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/module"
@@ -24,14 +27,13 @@ type Asks struct {
 	// its label (`<Workspace>.example.com`).
 	Hosts []string `json:"hosts"`
 
-	// Secrets are what a person hands over, as the form names them.
 	Secrets []Secret `json:"secrets"`
 
 	// Box is the variables and files each agent's box gets.
 	Box []string `json:"box"`
 
-	// Told is every sentence an event puts before an agent.
-	Told []string `json:"told"`
+	// Events are what wakes an agent.
+	Events []Event `json:"events"`
 
 	// Tools are the requests an agent can make itself.
 	Tools []Tool `json:"tools"`
@@ -41,11 +43,25 @@ type Asks struct {
 	Servers []string `json:"servers"`
 }
 
-// Secret is one credential the form asks for.
+// Secret is one credential a person hands over.
 type Secret struct {
+	Name string `json:"name"`
+	// Label is what the form calls it.
 	Label string `json:"label"`
 	// Agents is one for each agent, and false for one of the company's.
 	Agents bool `json:"agents"`
+}
+
+// Event is one thing that wakes agents.
+type Event struct {
+	// Did is what happened, and Told what else an agent reads with it.
+	Did  string   `json:"did"`
+	Told []string `json:"told"`
+
+	// Wakes stands for the deliveries it takes and whom each wakes, one
+	// entry a way, so that two versions of an event can be told apart: it
+	// has no name.
+	Wakes []string `json:"wakes"`
 }
 
 // Tool is one tool, and what an agent is told it is for.
@@ -72,15 +88,7 @@ func Of(d *module.Definition) Asks {
 	}
 	if d.Webhook != nil {
 		for _, e := range d.Webhook.Events {
-			told := []string{e.Did, e.Do}
-			for _, f := range e.For {
-				told = append(told, f.Because)
-			}
-			for _, sentence := range told {
-				if sentence != "" && !slices.Contains(a.Told, sentence) {
-					a.Told = append(a.Told, sentence)
-				}
-			}
+			a.Events = append(a.Events, eventOf(e))
 		}
 	}
 	for _, t := range d.Tools {
@@ -89,27 +97,111 @@ func Of(d *module.Definition) Asks {
 	return a
 }
 
+func eventOf(e module.Event) Event {
+	out := Event{Did: e.Did, Told: []string{}, Wakes: []string{}}
+	if e.Do != "" {
+		out.Told = append(out.Told, e.Do)
+	}
+	when := ""
+	for _, t := range e.When {
+		present := "unasked"
+		if t.Present != nil {
+			present = strconv.FormatBool(*t.Present)
+		}
+		when += fmt.Sprintf("%q %q %q %q %s;", t.Path.String(), t.Is, t.Not, t.Has, present)
+	}
+	for _, f := range e.For {
+		if f.Because != "" {
+			out.Told = append(out.Told, f.Because)
+		}
+		sum := sha256.Sum256(fmt.Appendf(nil, "%s%q %q %q %q %q %t %t %t", when, f.Account.String(), f.Mention.String(),
+			f.As.String(), f.Except.String(), f.Agent.String(), f.Followers, f.Addressee, f.Otherwise))
+		out.Wakes = append(out.Wakes, hex.EncodeToString(sum[:8]))
+	}
+	return out
+}
+
 // Beyond is what a asks for that before did not: what an update has to be
-// agreed to for. A sentence that changed is a new one.
+// agreed to for.
+//
+// WHAT IT CAN DO OR REACH, never how it is worded ([Asks.Reworded]). Words steer
+// an agent only towards what was agreed to, and a question at every new wording
+// teaches people to answer without reading it.
 func (a Asks) Beyond(before Asks) Asks {
 	// EVERY LIST IS ONE, never null: a page draws each without asking first.
 	return Asks{
-		Hosts: without(a.Hosts, before.Hosts), Secrets: without(a.Secrets, before.Secrets),
-		Box: without(a.Box, before.Box), Told: without(a.Told, before.Told),
-		Tools: without(a.Tools, before.Tools), Servers: without(a.Servers, before.Servers),
+		Hosts:   without(a.Hosts, before.Hosts, itself),
+		Secrets: without(a.Secrets, before.Secrets, func(s Secret) string { return fmt.Sprint(s.Name, s.Agents) }),
+		Box:     without(a.Box, before.Box, itself),
+		Events:  newEvents(a.Events, before.Events),
+		// ONE THAT READ BEFORE AND WRITES NOW is new, and not the reverse.
+		Tools: slices.DeleteFunc(append([]Tool{}, a.Tools...), func(t Tool) bool {
+			return slices.ContainsFunc(before.Tools, func(b Tool) bool { return b.Name == t.Name && (b.Writes || !t.Writes) })
+		}),
+		Servers: without(a.Servers, before.Servers, itself),
 	}
 }
 
 // None reports that nothing is asked for.
 func (a Asks) None() bool {
-	return len(a.Hosts)+len(a.Secrets)+len(a.Box)+len(a.Told)+len(a.Tools)+len(a.Servers) == 0
+	return len(a.Hosts)+len(a.Secrets)+len(a.Box)+len(a.Events)+len(a.Tools)+len(a.Servers) == 0
 }
 
-func without[T comparable](all, known []T) []T {
+func itself(s string) string { return s }
+
+func without[T any](all, known []T, key func(T) string) []T {
 	out := []T{}
 	for _, v := range all {
-		if !slices.Contains(known, v) {
+		if !slices.ContainsFunc(known, func(k T) bool { return key(k) == key(v) }) {
 			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// newEvents are those of all that wake somebody in a way none of known does.
+func newEvents(all, known []Event) []Event {
+	var held []string
+	for _, e := range known {
+		held = append(held, e.Wakes...)
+	}
+	out := []Event{}
+	for _, e := range all {
+		if slices.ContainsFunc(e.Wakes, func(w string) bool { return !slices.Contains(held, w) }) {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// Rewording is one tool or event whose words an update changes.
+type Rewording struct {
+	// Of is the tool's name, or what happened as the update says it.
+	Of  string   `json:"of"`
+	Was []string `json:"was"`
+	Now []string `json:"now"`
+}
+
+// Reworded is what an update tells agents in other words than before. What
+// [Asks.Beyond] names is not in it, since its words are read there.
+func (a Asks) Reworded(before Asks) []Rewording {
+	out, beyond := []Rewording{}, a.Beyond(before)
+	for _, t := range a.Tools {
+		i := slices.IndexFunc(before.Tools, func(b Tool) bool { return b.Name == t.Name })
+		if i >= 0 && before.Tools[i].About != t.About && !slices.Contains(beyond.Tools, t) {
+			out = append(out, Rewording{Of: t.Name, Was: []string{before.Tools[i].About}, Now: []string{t.About}})
+		}
+	}
+	for _, e := range a.Events {
+		i := slices.IndexFunc(before.Events, func(b Event) bool {
+			return slices.ContainsFunc(b.Wakes, func(w string) bool { return slices.Contains(e.Wakes, w) })
+		})
+		if i < 0 || slices.ContainsFunc(beyond.Events, func(n Event) bool { return slices.Equal(n.Wakes, e.Wakes) }) {
+			continue
+		}
+		was := append([]string{before.Events[i].Did}, before.Events[i].Told...)
+		if now := append([]string{e.Did}, e.Told...); !slices.Equal(was, now) {
+			out = append(out, Rewording{Of: e.Did, Was: was, Now: now})
 		}
 	}
 	return out
@@ -119,7 +211,7 @@ func secrets(p module.Party, agents bool) []Secret {
 	var out []Secret
 	for _, s := range p.Settings {
 		if s.Kind == module.SettingSecret {
-			out = append(out, Secret{Label: s.Label, Agents: agents})
+			out = append(out, Secret{Name: s.Name, Label: s.Label, Agents: agents})
 		}
 	}
 	return out

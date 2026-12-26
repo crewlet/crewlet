@@ -114,6 +114,10 @@ type Offer struct {
 	// New is what installing it asks for that Installed does not: everything,
 	// where none is installed.
 	New asks.Asks `json:"new"`
+
+	// Reworded is what it tells agents in other words than Installed does,
+	// which is shown and not asked about.
+	Reworded []asks.Rewording `json:"reworded"`
 }
 
 func (s *Service) list(w http.ResponseWriter, _ *http.Request) {
@@ -189,7 +193,7 @@ func (s *Service) answer(w http.ResponseWriter, r *http.Request, m config.Module
 			offer.Installed, held = &one, one.Asks
 		}
 	}
-	offer.New = offer.Module.Asks.Beyond(held)
+	offer.New, offer.Reworded = offer.Module.Asks.Beyond(held), offer.Module.Asks.Reworded(held)
 	httpjson.Write(w, http.StatusOK, offer)
 }
 

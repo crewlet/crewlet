@@ -18,7 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/modulesapi"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/module"
-	"github.com/crewlet/crewlet/internal/module/asks"
+	moduleasks "github.com/crewlet/crewlet/internal/module/asks"
 	"github.com/crewlet/crewlet/internal/module/pack"
 	"github.com/crewlet/crewlet/internal/module/registry"
 )
@@ -127,11 +127,11 @@ func moduleAdd(environ config.Source, args []string, stdin io.Reader, stdout, st
 		if offer.Installed, err = installedAs(ctx, client, name); err != nil {
 			return err
 		}
-		var held asks.Asks
+		var held moduleasks.Asks
 		if offer.Installed != nil {
 			held = offer.Installed.Asks
 		}
-		offer.New = m.Asks.Beyond(held)
+		offer.New, offer.Reworded = m.Asks.Beyond(held), m.Asks.Reworded(held)
 	}
 	was := offer.Installed
 	if was != nil && was.Digest == m.Digest && was.Source == m.Source {
@@ -144,7 +144,10 @@ func moduleAdd(environ config.Source, args []string, stdin io.Reader, stdout, st
 		question = fmt.Sprintf("Change %s from %s to %s?", name, was.Version, m.Version)
 		summary = fmt.Sprintf("Change %s from %s to %s", name, was.Version, m.Version)
 	}
-	if err := agree(stdin, stdout, question, yes); err != nil {
+	// AN UPDATE THAT CAN DO NOTHING NEW was asked for by running this. One
+	// from another place is another publisher's, whatever it asks for.
+	known := was != nil && offer.New.None() && was.Source == m.Source
+	if err := agree(stdin, stdout, question, yes || known); err != nil {
 		return err
 	}
 	// NULL REMOVES A KEY in a merge patch, so a file's module doesn't keep the
@@ -172,7 +175,7 @@ func offered(ctx context.Context, client *nodeClient, from string) (modulesapi.O
 		if err != nil {
 			return offer, err
 		}
-		if _, _, err := opened(archive); err != nil {
+		if _, _, err := readPackage(archive); err != nil {
 			return offer, fmt.Errorf("%s: %w", from, err)
 		}
 		return offer, client.send(ctx, http.MethodPost, "/modules", nil, archive, &offer)
@@ -202,10 +205,8 @@ func describe(w io.Writer, offer modulesapi.Offer, name string) {
 	m, now := offer.Module, offer.New
 	fmt.Fprintf(w, "%s %s: %s\nFrom %s\n%s\n", m.Title, m.Version, m.Summary, cmp.Or(m.Source, "a file"), m.Digest)
 	if offer.Installed != nil && now.None() {
-		fmt.Fprintf(w, "\nIt asks for nothing that %s %s doesn't have already.\n\n", name, offer.Installed.Version)
-		return
-	}
-	if offer.Installed != nil {
+		fmt.Fprintf(w, "\nIt asks for nothing that %s %s doesn't have already.\n", name, offer.Installed.Version)
+	} else if offer.Installed != nil {
 		fmt.Fprintf(w, "\nBeyond what %s %s has, it asks for:\n", name, offer.Installed.Version)
 	}
 	section := func(title string, lines []string) {
@@ -218,7 +219,7 @@ func describe(w io.Writer, offer modulesapi.Offer, name string) {
 		}
 	}
 	section("Sends requests to", now.Hosts)
-	var secrets, writes, reads []string
+	var secrets, writes, reads, events, words []string
 	for _, s := range now.Secrets {
 		whose := "the company's"
 		if s.Agents {
@@ -238,7 +239,14 @@ func describe(w io.Writer, offer modulesapi.Offer, name string) {
 	section("Connects agents to its own tool servers", now.Servers)
 	section("Lets agents change things with", writes)
 	section("Lets agents read with", reads)
-	section("Tells agents", now.Told)
+	for _, e := range now.Events {
+		events = append(events, strings.Join(append([]string{e.Did}, e.Told...), ". "))
+	}
+	section("Wakes agents, and tells them", events)
+	for _, r := range offer.Reworded {
+		words = append(words, r.Of, "  was: "+strings.Join(r.Was, " / "), "  now: "+strings.Join(r.Now, " / "))
+	}
+	section("Words that changed", words)
 	fmt.Fprintln(w)
 }
 
@@ -305,8 +313,8 @@ func moduleRemove(environ config.Source, args []string, stdin io.Reader, stdout,
 
 // ---- the author's half ---------------------------------------------------- //
 
-// opened reads a package as the engine will: its files, then its definition.
-func opened(archive []byte) (*module.Definition, pack.Files, error) {
+// readPackage reads a package as the engine will: its files, then its definition.
+func readPackage(archive []byte) (*module.Definition, pack.Files, error) {
 	files, err := pack.Read(archive)
 	if err != nil {
 		return nil, files, err
@@ -336,7 +344,7 @@ func packed(from string) ([]byte, *module.Definition, error) {
 	if err != nil {
 		return nil, nil, fmt.Errorf("%s: %w", from, err)
 	}
-	d, _, err := opened(archive)
+	d, _, err := readPackage(archive)
 	if err != nil {
 		return nil, nil, fmt.Errorf("%s: %w", from, err)
 	}
