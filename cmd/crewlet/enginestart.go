@@ -74,28 +74,55 @@ func (s *engineStart) comesBack(log *slog.Logger) {
 	}
 }
 
-// follow keeps the settings that this start tries once the engine is at work, and takes back what its
-// parent process was told until then. NOT WHAT IT WAS TOLD SINCE: a person may have had the node go
-// down by now.
-func (s *engineStart) follow(ctx context.Context, atWork <-chan struct{}, log *slog.Logger) {
+// follow keeps the settings that this start tries once the engine is at work with them. Where that takes somebody, it is
+// theirs to do ([engineStart.keep]), and goBack is to have the node restart where nobody has in time.
+func (s *engineStart) follow(ctx context.Context, atWork <-chan struct{}, goBack func(context.Context), log *slog.Logger) {
 	select {
 	case <-ctx.Done():
 		return
 	case <-atWork:
 	}
-	if !s.file.kept() {
+	if !s.file.isAtWork() {
 		return
+	}
+	if !s.file.change.NeedsKeeping {
+		if err := s.keep(); err != nil {
+			log.Error("settings_change_not_settled", "error", err.Error(),
+				"detail", "the node is at work with its changed settings, and that couldn't be written down, so its "+
+					"next start takes them back. Free what keeps the folder of its settings file from being written "+
+					"to, and have it keep them with crewlet fleet set "+s.file.node+" -keep")
+		}
+		return
+	}
+	select {
+	case <-ctx.Done():
+	case <-time.After(engine.NodeReturnWait()):
+		if s.file.unkept() {
+			goBack(ctx)
+		}
+	}
+}
+
+// keep has the settings that this start tries stay ([engine.SettingsFile.Keep]), and takes back what its parent process
+// was told for as long as they might not. NOT WHAT IT WAS TOLD SINCE: a person may have had the node go down by now.
+func (s *engineStart) keep() error {
+	if !s.file.tries() {
+		return nil
+	}
+	if err := s.file.kept(); err != nil {
+		return err
 	}
 	s.telling.Lock()
 	defer s.telling.Unlock()
 	if s.told {
-		return
+		return nil
 	}
 	if err := s.parent.Unsay(); err != nil {
-		log.Error("parent_not_told", "error", err.Error(),
-			"detail", "the process beside the engine couldn't be told that the node is at work with its changed "+
-				"settings, so it starts another engine should this one end")
+		logging.Get("cli").Error("parent_not_told", "error", err.Error(),
+			"detail", "the process beside the engine couldn't be told that the node keeps its changed settings, so it "+
+				"starts another engine should this one end")
 	}
+	return nil
 }
 
 // goesDown is [engine.Options.GoesDown]: it has the parent process start the next engine, or none
