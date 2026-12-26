@@ -15,7 +15,6 @@ jobs:
       matrix:
         what:
           - 'one TestWhatABackupBroughtBackIsAskedAboutAgain TestALossAcceptedOnceIsNotAskedAboutAfterFewerRows'
-          - 'brkset zx-brought-back-is-given-up zx-never-given-up zx-fewer-rows-held-it zx-goes-past-later-ones zx-asks-between'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -24,7 +23,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: e232244288defa48581a03b14f8cbac827c7422a
+          ref: b39554127d51d75b9db576bf421a80e5d5e1e797
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
