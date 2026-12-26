@@ -30,7 +30,7 @@ func refusedPath(t *testing.T, q *Queue) func() error {
 func keeps(q *Queue, stream string, copies int) {
 	q.copies.mu.Lock()
 	defer q.copies.mu.Unlock()
-	q.copies.of = map[string]copiesSaid{stream: {copies, time.Now()}}
+	q.copies.of = map[string]copiesSaid{stream: {copies: copies, at: time.Now()}}
 }
 
 func written(t *testing.T, js jetstream.JetStream) {
@@ -132,6 +132,97 @@ func TestAWriteProvesOnlyTheLinkItBeganOn(t *testing.T) {
 	}
 }
 
+// NO SIDE WITHOUT MOST OF THE MEMBERS ACKNOWLEDGES A WRITE THAT COUNTS: two of five that are cut off
+// together can hold two of a stream's three copies, and two of four as well.
+//
+// Mutations: more than one copy enough; half of an even number of members taken for less.
+func TestNoMinorityAcknowledgesAWriteThatCounts(t *testing.T) {
+	t.Parallel()
+	for members, counts := range map[int]map[int]bool{
+		1: {1: true},
+		2: {1: false, 2: true},
+		3: {1: false, 2: true, 3: true},
+		4: {1: false, 3: false},
+		5: {1: false, 3: false, 5: true},
+		7: {1: false, 3: false, 5: false, 7: true},
+	} {
+		for copies, want := range counts {
+			known := &streamCopies{voters: members, of: map[string]copiesSaid{"S": {copies: copies}}}
+			if got := known.prove("S"); got != want {
+				t.Errorf("a write that %d copies on %d members acknowledged proves its link: %v, want %v", copies, members, got, want)
+			}
+		}
+	}
+}
+
+// A NODE THAT IS NO MEMBER KNOWS AS MANY AS ITS STREAMS ARE KEPT ON, and takes a broker that it knows less
+// of for one of three: a stream with one copy says nothing of it.
+//
+// Mutations: the servers not counted; no fewest number.
+func TestASatelliteCountsTheMembersItsStreamsAreOn(t *testing.T) {
+	t.Parallel()
+	of := func(copies int, on ...string) copiesSaid { return copiesSaid{copies: copies, on: on} }
+	for name, c := range map[string]struct {
+		known *streamCopies
+		want  bool
+	}{
+		"one copy on the only member it knows": {&streamCopies{of: map[string]copiesSaid{"S": of(1, "a")}}, false},
+		"three copies on three":                {&streamCopies{of: map[string]copiesSaid{"S": of(3, "a", "b", "c"), "T": of(1, "b")}}, true},
+		"three copies, others on two more": {&streamCopies{of: map[string]copiesSaid{
+			"S": of(3, "a", "b", "c"), "T": of(3, "c", "d", "e")}}, false},
+		"a member goes by its own server": {&streamCopies{voters: 5, of: map[string]copiesSaid{"S": of(3, "a", "b", "c")}}, false},
+	} {
+		if got := c.known.prove("S"); got != c.want {
+			t.Errorf("%s: a write proves its link: %v, want %v", name, got, c.want)
+		}
+	}
+}
+
+// A NODE'S OWN SERVER SAYS HOW MANY MEMBERS IT COUNTS, and none where it is no member: a satellite's
+// server knows of no other's.
+//
+// Mutations: the server not asked; a satellite's taken for a member that is alone.
+func TestAMemberKnowsHowManyItsServerCounts(t *testing.T) {
+	t.Parallel()
+	f := newPathFleet(t)
+	member := clientOf(t, f.member)
+	member.ProveDataPath()
+	until(t, "the members counted", func() bool {
+		member.copies.mu.Lock()
+		defer member.copies.mu.Unlock()
+		return member.copies.voters == 1
+	})
+	if got := f.q.embedded.voters(); got != 0 {
+		t.Errorf("a satellite's own server counts %d members, want none", got)
+	}
+}
+
+// AN ACKNOWLEDGEMENT OF A MESSAGE THAT WAS THERE ALREADY PROVES NOTHING: a leader that was just cut off
+// gives it out of its own memory.
+//
+// Mutation: a duplicate counted.
+func TestADuplicatesAcknowledgementProvesNothing(t *testing.T) {
+	t.Parallel()
+	q := newPathFleet(t).q
+	path := refusedPath(t, q)
+	keeps(q, "WRITTEN", 3)
+	write := func(js jetstream.JetStream) *jetstream.PubAck {
+		t.Helper()
+		ack, err := js.Publish(t.Context(), "written.once", nil, jetstream.WithMsgID("same"))
+		if err != nil {
+			t.Fatalf("write to the stream: %v", err)
+		}
+		return ack
+	}
+	write(q.js) // On the client underneath, which proves nothing.
+	if ack := write(q.DataWrites(q.js)); !ack.Duplicate {
+		t.Fatalf("premise: the second write is acknowledged as %+v, want a duplicate", ack)
+	}
+	if err := path(); !errors.Is(err, ErrDataPathUnproven) {
+		t.Errorf("after a duplicate's acknowledgement the data path reads %v, want it unproven", err)
+	}
+}
+
 // EVERY KIND OF WRITE PROVES THE LINK, a bucket's own among them: an idle satellite's one steady write
 // is a Put, and with only the conditional ones counted it gave up its agents all the same.
 //
@@ -169,7 +260,7 @@ func TestEveryKindOfWriteProvesTheLink(t *testing.T) {
 		q.path.proven, q.path.refused = time.Time{}, refusal
 		q.path.mu.Unlock()
 		keeps(q, "WRITTEN", 3)
-		q.copies.of["KV_kinds"] = copiesSaid{3, time.Now()}
+		q.copies.of["KV_kinds"] = copiesSaid{copies: 3, at: time.Now()}
 		if err := path(); !errors.Is(err, ErrDataPathUnproven) {
 			t.Fatalf("premise: before %s the data path reads %v", kind.name, err)
 		}
@@ -192,17 +283,17 @@ func TestAStreamsCopiesAreWhatItsLeaderSays(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var c streamCopies
 		copies, refused, asked := map[string]int{"S": 3}, error(nil), 0
-		read := func(stream string) (int, error) {
+		read := func(stream string) (copiesSaid, error) {
 			asked++
 			if n := copies[stream]; n > 0 || refused != nil {
-				return n, refused
+				return copiesSaid{copies: n}, refused
 			}
-			return 0, jetstream.ErrStreamNotFound
+			return copiesSaid{}, jetstream.ErrStreamNotFound
 		}
-		want := func(when string, several bool, times int) {
+		want := func(when string, proves bool, times int) {
 			t.Helper()
-			if got := c.several("S"); got != several || asked != times {
-				t.Errorf("%s: several %v after %d readings, want %v after %d", when, got, asked, several, times)
+			if got := c.prove("S"); got != proves || asked != times {
+				t.Errorf("%s: a write proves its link %v after %d readings, want %v after %d", when, got, asked, proves, times)
 			}
 		}
 		c.learn(read)
@@ -233,7 +324,8 @@ func TestAStreamsCopiesAreWhatItsLeaderSays(t *testing.T) {
 // Mutation: nothing read after a probe.
 func TestAnAnsweredProbeReadsTheCopies(t *testing.T) {
 	t.Parallel()
-	q := newPathFleet(t).q
+	f := newPathFleet(t)
+	q := f.q
 	if _, err := q.js.CreateStream(t.Context(), jetstream.StreamConfig{Name: "WRITTEN", Subjects: []string{"written.>"}}); err != nil {
 		t.Fatalf("make the stream: %v", err)
 	}
@@ -242,6 +334,7 @@ func TestAnAnsweredProbeReadsTheCopies(t *testing.T) {
 	until(t, "the stream's copies read", func() bool {
 		q.copies.mu.Lock()
 		defer q.copies.mu.Unlock()
-		return q.copies.of["WRITTEN"].copies == 1
+		said := q.copies.of["WRITTEN"]
+		return said.copies == 1 && slices.Equal(said.on, []string{f.member.embedded.ns.Name()})
 	})
 }

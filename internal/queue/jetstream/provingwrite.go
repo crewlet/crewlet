@@ -12,14 +12,13 @@ import (
 	"github.com/crewlet/crewlet/internal/jsprovision"
 )
 
-// A WRITE ACKNOWLEDGED BY MOST OF SEVERAL COPIES PROVES THE LINK IT CROSSED, whatever the probe hears:
-// the brokers this node reaches reach each other. The probe alone can't tell a member cut off from
-// its peers, which this gate is for (ADR-0173), from a fleet in which one member no longer writes
-// its list of streams: that one answers everybody's probe "not available" while every stream goes
-// on. A member cut off gets no such acknowledgement, so there the gate still falls.
+// AN ACKNOWLEDGED WRITE PROVES THE LINK IT CROSSED, whatever the probe hears, WHERE NO MINORITY OF THE
+// MEMBERS CAN HOLD MOST OF ITS STREAM'S COPIES ([provesReach]). The probe alone can't tell members cut
+// off from most of the others, which this gate is for (ADR-0173), from a fleet in which one member no
+// longer writes its list of streams: that one answers everybody's probe "not available" while every
+// stream goes on. Members cut off get no such write acknowledged, so there the gate still falls.
 //
-// Not of a stream with one copy: a member that is cut off acknowledges what it writes there alone. And
-// only the link it crossed: a leaf's two links land on members of their own.
+// Only the link it crossed: a leaf's two links land on members of their own.
 
 // proving is a client whose acknowledged writes prove links, its buckets' own among them. The
 // asynchronous ones, which nothing on this client sends, prove none.
@@ -37,8 +36,9 @@ type DataWriter struct{ jetstream.JetStream }
 // LeaseWriter is one of the lease connection ([Queue.LeaseWrites]).
 type LeaseWriter struct{ jetstream.JetStream }
 
-// writes runs one write, which answers the stream that acknowledged it. That proves the links it
-// began on, but for one whose proof was started anew meanwhile, its link another by then.
+// writes runs one write, which answers the stream whose copies acknowledged it, empty where they
+// didn't. That proves the links it began on, but for one whose proof was started anew meanwhile, its
+// link another by then.
 func (p proving) writes(write func() (stream string, err error)) error {
 	links := p.links()
 	began := make([]uint64, len(links))
@@ -46,7 +46,7 @@ func (p proving) writes(write func() (stream string, err error)) error {
 		began[i] = d.proof()
 	}
 	stream, err := write()
-	if err == nil && p.copies.several(stream) {
+	if err == nil && stream != "" && p.copies.prove(stream) {
 		for i, d := range links {
 			d.answer(began[i], nil)
 		}
@@ -59,6 +59,9 @@ func (p proving) PublishMsg(ctx context.Context, msg *nats.Msg, opts ...jetstrea
 	err := p.writes(func() (stream string, err error) {
 		if ack, err = p.JetStream.PublishMsg(ctx, msg, opts...); err != nil {
 			return "", err
+		}
+		if ack.Duplicate {
+			return "", nil // Out of the leader's own memory: it asked no other copy.
 		}
 		return ack.Stream, nil
 	})
@@ -150,16 +153,20 @@ const copiesReadAgain = 10 * time.Minute
 type streamCopies struct {
 	mu sync.Mutex
 	of map[string]copiesSaid
+	// voters is how many members this node's own server counts, zero where it is none of them.
+	voters int
 }
 
 type copiesSaid struct {
 	copies int
-	at     time.Time
+	// on names the members that hold them.
+	on []string
+	at time.Time
 }
 
-// several reports whether stream keeps more than one copy, as last read; and has one that was never
-// asked for be read.
-func (c *streamCopies) several(stream string) bool {
+// prove reports whether what stream's copies acknowledge proves a link, as last read; and has a stream
+// that was never asked for be read.
+func (c *streamCopies) prove(stream string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	said, asked := c.of[stream]
@@ -169,11 +176,45 @@ func (c *streamCopies) several(stream string) bool {
 		}
 		c.of[stream] = said
 	}
-	return said.copies > 1
+	return said.copies > 0 && provesReach(said.copies, c.members())
+}
+
+// provesReach reports whether most of a stream's copies are always on a side that has most of the
+// members: one that hasn't holds half of them at most.
+func provesReach(copies, members int) bool { return copies/2+1 > members/2 }
+
+// fewestMembers is what a broker is taken for that this node knows less of: a fleet has one member or
+// at least three, and one that can be cut off isn't alone.
+const fewestMembers = 3
+
+// members is how many the broker has: as this node's own server counts them, and on one that is no
+// member as many as the streams it writes to are kept on. That can be too few in a fleet that grew
+// and left its streams where they were.
+func (c *streamCopies) members() int {
+	if c.voters > 0 {
+		return c.voters
+	}
+	named := map[string]bool{}
+	for _, said := range c.of {
+		for _, member := range said.on {
+			named[member] = true
+		}
+	}
+	return max(len(named), fewestMembers)
+}
+
+// counted notes how many members this node's own server counts, but for a zero, which it says where it
+// can't tell: what it counted last stands.
+func (c *streamCopies) counted(voters int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if voters > 0 {
+		c.voters = voters
+	}
 }
 
 // learn has read ask for each stream not read for [copiesReadAgain], until one isn't answered.
-func (c *streamCopies) learn(read func(stream string) (copies int, err error)) {
+func (c *streamCopies) learn(read func(stream string) (copiesSaid, error)) {
 	c.mu.Lock()
 	var due []string
 	for stream, said := range c.of {
@@ -183,7 +224,7 @@ func (c *streamCopies) learn(read func(stream string) (copies int, err error)) {
 	}
 	c.mu.Unlock()
 	for _, stream := range due {
-		copies, err := read(stream)
+		said, err := read(stream)
 		gone := errors.Is(err, jetstream.ErrStreamNotFound)
 		if err != nil && !gone {
 			return
@@ -192,7 +233,8 @@ func (c *streamCopies) learn(read func(stream string) (copies int, err error)) {
 		if gone {
 			delete(c.of, stream)
 		} else {
-			c.of[stream] = copiesSaid{copies, time.Now()}
+			said.at = time.Now()
+			c.of[stream] = said
 		}
 		c.mu.Unlock()
 	}
@@ -203,12 +245,20 @@ func (c *streamCopies) learn(read func(stream string) (copies int, err error)) {
 func (q *Queue) learnCopies(ctx context.Context) {
 	ctx, done := context.WithTimeout(ctx, dataPathBound)
 	defer done()
-	q.copies.learn(func(stream string) (int, error) {
+	q.copies.counted(q.embedded.voters())
+	q.copies.learn(func(stream string) (copiesSaid, error) {
 		info, err := jsprovision.LookupStream(ctx, q.js, stream)
 		if err != nil {
-			return 0, err
+			return copiesSaid{}, err
 		}
-		return info.Config.Replicas, nil
+		said := copiesSaid{copies: info.Config.Replicas}
+		if on := info.Cluster; on != nil {
+			said.on = append(said.on, on.Leader)
+			for _, other := range on.Replicas {
+				said.on = append(said.on, other.Name)
+			}
+		}
+		return said, nil
 	})
 }
 

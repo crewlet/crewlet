@@ -44,15 +44,22 @@ every read are never refused, since giving a hold up is always right. The
 engine (`internal/engine`) wires it into the KV store alone: in-process leases
 have no link to fail apart on.
 
-**A write that most of several copies hold proves the link it crossed, as an
-answered probe does.** The "not available" budget is for a member cut off from its peers. A
-member that no longer writes its list of streams gives everybody's probe the same
-answer while every stream goes on, and healthy nodes would give up their seats for
-it. Only a write tells the two apart: most copies of its stream have it, so no
-member that is cut off acknowledges one. Not so where a stream has one copy, which
-its member acknowledges alone: that write proves nothing. How many there are is
-what the stream's leader says, asked once a stream was written to and every ten
-minutes, since a satellite's own `stream.replicas` says nothing of the members'.
+**An acknowledged write proves the link it crossed, as an answered probe does, where
+no minority of the members can hold most of its stream's copies.** The "not
+available" budget is for members cut off from most of the others. A member that no
+longer writes its list of streams gives everybody's probe the same answer while
+every stream goes on, and healthy nodes would give up their seats for it. Only a
+write tells the two apart, since most copies of its stream have it. With three
+members, two or three copies count and one doesn't. With five members, three copies
+don't count either, as two members that are cut off together can hold two of them:
+such a fleet rests on the broken member stepping aside alone. An acknowledgement of
+a message that was there already proves nothing, as the leader gives it by itself.
+How many copies there are is what the stream's leader says, asked once a stream was
+written to and every ten minutes, since a satellite's own `stream.replicas` says
+nothing of the members'. How many members there are a member's own server says. A
+node that is no member, a satellite or a client of an external cluster, counts those
+that the streams it writes to are kept on, and never fewer than three: too few in a
+fleet that grew and left its streams where they were.
 A write proves its link alone, since a leaf's two links land on members of their
 own; on a member both connections end in its own server, so a lease written there
 proves the data path too. The engine opens its coordination on clients of two
