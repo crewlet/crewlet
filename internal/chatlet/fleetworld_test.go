@@ -313,6 +313,9 @@ type fleetNode struct {
 	// replaced, and went what its operator was told as it last re-anchored ([fleetNode.wentWithout]).
 	had  map[string]bool
 	went *fleetWent
+	// began is the record of the log created then after which the rows begin, where they held nothing and their
+	// operator accepted that a trim had taken what came before; none for rows that read the log from its start.
+	began fleetSpot
 }
 
 // fleetWent is a re-anchor that was done on the log created then: up to which record of it something
@@ -1466,7 +1469,7 @@ func (n *fleetNode) adopts(from *fleetNode) {
 	}))
 	n.astray, n.shared, n.took, n.wentOn = from.astray, from.shared, maps.Clone(from.took), 0
 	n.left, n.given, n.was, n.follows = maps.Clone(from.left), maps.Clone(from.given), nil, false
-	n.had, n.went = nil, nil
+	n.had, n.went, n.began = nil, nil, from.began
 	n.build()
 }
 

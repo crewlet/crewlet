@@ -417,6 +417,91 @@ func TestTheBetterRowsOpenTheNextOverEveryWorseGeneration(t *testing.T) {
 	}
 }
 
+// WHAT A BACKUP BROUGHT BACK IS ASKED ABOUT AGAIN: b gave up what a's rows had held, a copy of its own had it
+// after all, and the next generation was opened over that. Losing it once more is a loss nobody accepted, however
+// often it comes back. Once it was accepted, and b wrote on, nothing asks again until such a copy brings it back.
+//
+// Mutations: stop at the reanchor that was opened over the very rows this node has, whatever a later one held;
+// never stop there; go past it for a copy from after the loss too.
+func TestWhatABackupBroughtBackIsAskedAboutAgain(t *testing.T) {
+	t.Parallel()
+	w := newFleetWorld(t, "a", "b")
+	a, b := w.nodes[0], w.nodes[1]
+	a.opensRoom(1)
+	a.sync()
+	b.sync()
+	w.deleted()
+	a.goesOn(false)
+	b.adoptsFrom("a")
+	b.opensRoom(2)
+	b.sync()
+	b.leftAlone("a", b)
+	b.sync()
+	kept := b.copied()
+	left := []string{"room-2"} // what the log holds
+	accepts := func() {
+		b.replaced(nil)
+		b.staysOutUnasked("force flag", "up to record 1 of generation 0")
+		b.goesOn(true)
+		b.hasRooms(left...)
+	}
+	for z := 3; z < 6; z++ {
+		accepts()
+		b.opensRoom(z)
+		b.sync()
+		left = append(left, fmt.Sprintf("room-%d", z))
+		b.replaced(nil)
+		b.goesOnUnasked()
+		b.hasRooms(left...)
+		without := b.copied()
+		b.replaced(kept)
+		b.goesOnUnasked()
+		b.hasRooms(append([]string{"room-1"}, left...)...)
+		accepts()
+		b.replaced(without)
+		b.goesOnUnasked()
+		b.replaced(nil)
+		b.goesOnUnasked()
+		b.hasRooms(left...)
+		b.replaced(kept)
+		b.goesOnUnasked()
+	}
+}
+
+// BUT NOT WHERE THE LATER ONE WENT ON FROM FEWER ROWS: what a's rows had held was given up over the older copy, and
+// an even older one had none of it either.
+//
+// Mutation: go past the reanchor that was opened over the very rows this node has wherever a later one was opened
+// over others.
+func TestALossAcceptedOnceIsNotAskedAboutAfterFewerRows(t *testing.T) {
+	t.Parallel()
+	w := newFleetWorld(t, "a", "b")
+	a, b := w.nodes[0], w.nodes[1]
+	a.opensRoom(1)
+	b.sync()
+	fewer := b.copied()
+	a.opensRoom(2)
+	b.sync()
+	older := b.copied()
+	a.opensRoom(3)
+	a.sync()
+	w.restored(2)
+	a.goesOn(false)
+	b.adoptsFrom("a")
+	b.opensRoom(4)
+	b.sync()
+	b.leftAlone("a", b)
+	b.sync()
+	for _, kept := range []*fleetNode{older, fewer} {
+		b.replaced(kept)
+		b.staysOutUnasked("force flag", "up to record 3 of generation 0")
+		b.goesOn(true)
+	}
+	b.replaced(older)
+	b.goesOnUnasked()
+	b.hasRooms("room-1", "room-2", "room-4")
+}
+
 // AN OLDER COPY THAT A TRIM PASSED IS TOLD ITS WAY ON where nobody ever re-anchored the log: no reanchor brings
 // such rows on and there is no peer to take newer ones from, so it's the replaced database, or an empty one.
 //

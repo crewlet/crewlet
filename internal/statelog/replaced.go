@@ -773,13 +773,20 @@ func (f *Followed) loses(ctx context.Context, log StandingLog, mine HeldRecord, 
 		}
 	}
 	line, lower := uint32(math.MaxUint32), false // the generation that the rows of the reanchor before stood at
+	back := at                                   // the one that f's own rows did, where nobody was seen in f
 	for _, r := range f.unknown(at) {
 		if r.Opened > line {
 			continue
 		}
 		if r.Held.is(mine) {
-			guess = guess && lower
-			return nil // the very rows it was opened over, and f too if nothing between went on from others
+			if back <= at || back >= r.Opened {
+				guess = guess && lower
+				return nil // the very rows it was opened over, and f too if nothing between went on from others
+			}
+			// F WENT ON FROM BETTER ROWS, a backup's, which held what was given up here. So what these lack
+			// of them is lost anew, as far as they stood.
+			line = back
+			continue
 		}
 		live := SameRecord(r.Held.StreamCreatedAt, in.StreamCreatedAt)
 		if live && r.Held.Generation < r.From {
@@ -787,6 +794,8 @@ func (f *Followed) loses(ctx context.Context, log StandingLog, mine HeldRecord, 
 			shown = shown || r.Held.Generation < at
 			if !f.Unseen || r.Opened < f.Generation {
 				line = r.Held.Generation
+			} else {
+				back = r.Held.Generation
 			}
 		}
 		switch {
