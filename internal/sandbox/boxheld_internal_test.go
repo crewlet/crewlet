@@ -108,7 +108,10 @@ func holdsAtMost(t *testing.T, stage string, figure int64) {
 	}
 	cmd := exec.CommandContext(t.Context(), self, "-test.run=^"+t.Name()+"$", "-test.count=1", "-test.v",
 		"-test.timeout="+boxHeldChildTimeout.String())
-	cmd.Env = append(os.Environ(), boxHeldChild+"=1", boxHeldURL+"="+srv.URL, boxHeldHome+"="+home,
+	// ONE PROCESSOR, because Go 1.27.5 counts a live buffer twice where two mark
+	// workers reach it at once (objstore/heldtest's package doc says when this
+	// can go).
+	cmd.Env = append(os.Environ(), boxHeldChild+"=1", boxHeldURL+"="+srv.URL, boxHeldHome+"="+home, "GOMAXPROCS=1",
 		"GODEBUG="+strings.TrimPrefix(os.Getenv("GODEBUG")+",gcstoptheworld=1,gctrace=1", ","))
 	var stdout, stderr strings.Builder
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
@@ -189,6 +192,9 @@ func boxHeldStage(t *testing.T, stage string) {
 		if !strings.Contains(os.Getenv("GODEBUG"), want) {
 			t.Fatalf("the child measures only under GODEBUG naming %s, which its env does not", want)
 		}
+	}
+	if n := runtime.GOMAXPROCS(0); n != 1 {
+		t.Fatalf("the child measures only with GOMAXPROCS=1, and it has %d", n)
 	}
 	ctx := t.Context()
 	backend, err := s3obj.Open(ctx, s3obj.Config{Endpoint: os.Getenv(boxHeldURL), Region: "us-east-1",
