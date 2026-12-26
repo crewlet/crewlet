@@ -50,7 +50,7 @@ const (
 var errHostKeeps = errors.New("sandbox: the run's box is its host's to keep, which has not said yet that it did")
 
 // BoxHost is what the fleet says of a node that hosts a box ([CoordinatorOptions.BoxHost]). The
-// zero value is one that is gone: evicted, stopped, or known to nobody.
+// zero value is one that is gone: evicted, stopped, or silent for the host grace.
 type BoxHost struct {
 	// Boot is the process running its engine, "" where none does.
 	Boot string
@@ -59,12 +59,40 @@ type BoxHost struct {
 	Awaited string
 }
 
-// hostWait is a holder's wait for a box's host: whether it was said, and the count of a living process
-// that says nothing of the keep, from the first answered look that found it so to the last (heard).
+// hostWait is a holder's wait for a box's host: since when, and why as last looked, "" until it was
+// said; and the count of a living process that says nothing of the keep, from the first answered look
+// that found it so to the last (heard).
 type hostWait struct {
 	handle, process string
 	since, heard    time.Time
-	said            bool
+	began           time.Time
+	why             string
+}
+
+// HostWaits is the boxes of this node's seats whose hosts still have to keep them: how many, the
+// seat of the one waited for longest, since when, and what the last look at it found.
+type HostWaits struct {
+	Boxes     int
+	Seat, Why string
+	Since     time.Time
+}
+
+// HostWaits is the node's, zero where none is waited for. internal/engine raises
+// `sealed_box_waits` on it.
+func (c *Coordinator) HostWaits() HostWaits {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var waits HostWaits
+	for _, w := range c.hostWaits {
+		if w.why == "" {
+			continue
+		}
+		waits.Boxes++
+		if waits.Boxes == 1 || w.began.Before(waits.Since) {
+			waits.Seat, waits.Why, waits.Since = w.handle, w.why, w.began
+		}
+	}
+	return waits
 }
 
 // hostedKeep is a keep this node makes for a seat it doesn't hold. unlooked is when its cell first
@@ -108,7 +136,8 @@ func (c *Coordinator) awaitHost(ctx context.Context, run PendingRun) error {
 	case run.BoxSince.StoodFor(now, KeptBoxMaxAge):
 		why = "the box is past the age a box is continued in"
 	case host.Boot == "" && host.Awaited != "":
-		return c.hostStill(ctx, run, fmt.Errorf("node %s %s", run.LaunchNode, host.Awaited))
+		return c.hostStill(ctx, run, fmt.Errorf("node %s, which is to keep the box, %s (evicting it ends the "+
+			"wait, without the box)", run.LaunchNode, host.Awaited))
 	case host.Boot == "":
 		why = "its node, which alone keeps it, is gone"
 	case keeper != nil && keeper.Boot == host.Boot && !keeper.At.StoodFor(now, boxKeeperSilent):
@@ -162,8 +191,11 @@ func (c *Coordinator) hostWaited(run PendingRun, process string) (waited time.Du
 func (c *Coordinator) hostStill(ctx context.Context, run PendingRun, why error) error {
 	c.mu.Lock()
 	w := c.hostWaits[run.TurnID]
-	said := w.said
-	w.handle, w.said = run.AgentHandle, true
+	said := w.why != ""
+	if !said {
+		w.began = c.now()
+	}
+	w.handle, w.why = run.AgentHandle, why.Error()
 	c.hostWaits[run.TurnID] = w
 	c.mu.Unlock()
 	if !said {

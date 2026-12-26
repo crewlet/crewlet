@@ -231,31 +231,38 @@ func (e *Engine) handBackSealed(ctx context.Context, rt *sandboxRuntime, key sea
 	}
 }
 
-// sealedBoxesHeld fills out with the conversations of this node's seats whose messages wait
-// at now for their box, and the one waiting longest, and with the kept boxes an outage keeps
-// from being sealed (`sealed_box_waits`).
+// sealedBoxesHeld fills out with the conversations of this node's seats that wait at now for
+// their box, to be had back or to be kept by its host ([sandbox.Coordinator.HostWaits]), and the
+// one waiting longest, and with the kept boxes an outage keeps from being sealed (`sealed_box_waits`).
 func (e *Engine) sealedBoxesHeld(now time.Time, out *statelog.Reading) {
+	var hosts sandbox.HostWaits
 	if rt := e.sandbox.Load(); rt != nil && rt.coordinator != nil {
 		if off := rt.coordinator.SealsPutOff(); off.Boxes > 0 {
 			out.SealsPutOff, out.SealsPutOffSeat = off.Boxes, off.Seat
 			out.SealsPutOffFor = max(now.Sub(off.Since), 0)
 			out.SealsPutOffWhy = textcut.Within(off.Why, sealedWhyMost)
 		}
+		hosts = rt.coordinator.HostWaits()
 	}
-	w := &e.sealedWaits
+	e.sealedWaits.reading(hosts, now, out)
+}
+
+// reading is the waits of both kinds as one: the longest names its seat and its cause.
+func (w *sealedWaits) reading(hosts sandbox.HostWaits, now time.Time, out *statelog.Reading) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	var first *sealedWait
-	for key, held := range w.waits {
-		if first == nil || held.since.Before(first.since) {
-			first, out.SealedBoxSeat = held, key.handle
-		}
-	}
-	if first == nil {
+	out.SealedBoxWaits = hosts.Boxes + len(w.waits)
+	if out.SealedBoxWaits == 0 {
 		return
 	}
-	out.SealedBoxWaits, out.SealedBoxFor = len(w.waits), max(now.Sub(first.since), 0)
-	out.SealedBoxWhy = first.why
+	since := hosts.Since
+	out.SealedBoxSeat, out.SealedBoxWhy = hosts.Seat, textcut.Within(hosts.Why, sealedWhyMost)
+	for key, held := range w.waits {
+		if since.IsZero() || held.since.Before(since) {
+			since, out.SealedBoxSeat, out.SealedBoxWhy = held.since, key.handle, held.why
+		}
+	}
+	out.SealedBoxFor = max(now.Sub(since), 0)
 }
 
 // stopSealedWaits disarms every alarm: what waits is handed back by the inbox's own stop.

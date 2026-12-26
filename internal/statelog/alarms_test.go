@@ -216,8 +216,8 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 			statelog.KindSealedBoxWaits,
 			statelog.Reading{SealedBoxWaits: 2, SealedBoxSeat: "swe", SealedBoxFor: 25 * time.Minute,
 				SealedBoxWhy: "the object store gave none of the sealed box"},
-			"2 conversation(s) of this node's agents wait for their box to be restored, swe's for 25m, past 10m; " +
-				"what failed last: the object store gave none of the sealed box",
+			"2 conversation(s) of this node's agents wait for their box, swe's for 25m, past 10m; " +
+				"what was found last: the object store gave none of the sealed box",
 		},
 		"kept boxes waiting past the threshold for their seal": {
 			statelog.KindSealedBoxWaits,
