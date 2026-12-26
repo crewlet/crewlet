@@ -451,8 +451,10 @@ func TestAHoldsRecordsAreKnownByTheirNames(t *testing.T) {
 		"SKILL.md.crewlet-shared": true, "SKILL.md.crewlet-shared.none": true, "SKILL.md.crewlet-shared.d": true,
 		"SKILL.md.crewlet-shared.lock": true, "SKILL.md.crewlet-shared.lock.0a1b": true,
 		"SKILL.md.crewlet-shared.lockn.0a1b": true, "SKILL.md.crewlet-shared.made": true,
-		"SKILL.md.crewlet-shared.in.0a1b": true,
-		"SKILL.md":                        false, "SKILL.md.crewlet-shared-notes.md": false, "SKILL.md.crewlet-shared.md": false,
+		"SKILL.md.crewlet-shared.in.0a1b": true, "SKILL.md.crewlet-shared.dirs": true,
+		"SKILL.md.crewlet-kept": true, "SKILL.md.crewlet-kept.1": true, "SKILL.md.crewlet-link": true,
+		"SKILL.md.crewlet-kept.md": false, "SKILL.md.crewlet-links": false,
+		"SKILL.md": false, "SKILL.md.crewlet-shared-notes.md": false, "SKILL.md.crewlet-shared.md": false,
 		"notes.md.crewlet-shared": false,
 	} {
 		row, _ := memoryOf(HermesName)
