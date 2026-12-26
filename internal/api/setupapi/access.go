@@ -211,10 +211,10 @@ type accessDraft struct {
 }
 
 // accessCheck is a dry run's answer: the plan, and the warnings the write would
-// introduce, as every route's check answers them ([configapi.CheckedWarning]).
+// introduce, as every route's check answers them.
 type accessCheck struct {
 	seataccess.PlanAnswer
-	Warnings []configapi.CheckedWarning `json:"warnings"`
+	Warnings []config.CheckedWarning `json:"warnings"`
 }
 
 // accessKind is the integration a request names, or the refusal answered.

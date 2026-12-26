@@ -277,7 +277,8 @@ func holdFailure(ctx context.Context, tool string, repo gitlet.RepoRef, err erro
 		return faulted(ctx, tool, err, fmt.Sprintf("%s could not keep scratch repository %s from expiring "+
 			"while this turn uses it, so it sent nothing about it: %s.", tool, repo.Name, faultSaid))
 	}
-	if why, ok := Condition(err); ok || errors.Is(err, errHoldUnconfirmed) || errors.Is(err, gitlet.ErrNotServing) {
+	if why, ok := Condition(err); ok || mayHaveLanded(err) || errors.Is(err, errHoldUnconfirmed) ||
+		errors.Is(err, gitlet.ErrNotServing) {
 		if !ok {
 			why = "the record of this turn's hold did not reach the code log in time"
 		}
@@ -314,7 +315,8 @@ func refHoldFailure(ctx context.Context, tool string, repo gitlet.RepoRef, ref s
 		return faulted(ctx, tool, err, fmt.Sprintf("%s could not hold %s of repository %s for this turn, so "+
 			"it sent nothing about it: %s.", tool, ref, repo.Name, faultSaid))
 	}
-	if why, ok := Condition(err); ok || errors.Is(err, errHoldUnconfirmed) || errors.Is(err, gitlet.ErrNotServing) {
+	if why, ok := Condition(err); ok || mayHaveLanded(err) || errors.Is(err, errHoldUnconfirmed) ||
+		errors.Is(err, gitlet.ErrNotServing) {
 		if !ok {
 			why = "the record of this turn's hold did not reach the code log in time"
 		}

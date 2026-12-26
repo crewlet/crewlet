@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -111,6 +112,8 @@ type writtenElsewhere struct {
 
 	// closeErr and openErr are what a close and an open are refused with.
 	closeErr, openErr error
+	// unsure and openUnsure are a close and an open nobody can say landed.
+	unsure, openUnsure bool
 }
 
 func (w *writtenElsewhere) asPerson(p iam.Principal) authapi.Opener {
@@ -136,6 +139,9 @@ func (w *writtenElsewhere) OpenSession(ctx context.Context, in iamdomain.Session
 	if _, err := estatenode.ProvedElsewhere(in); err != nil {
 		return iamdomain.SessionOpened{}, err
 	}
+	if w.openUnsure {
+		return iamdomain.SessionOpened{Result: statelog.Result{Outcome: statelog.OutcomeUnknown, OpID: in.OpID}}, nil
+	}
 	w.starts = append(w.starts, in)
 	if w.log != nil {
 		return w.log.OpenSession(ctx, in)
@@ -158,6 +164,9 @@ func (w *writtenElsewhere) CloseSession(ctx context.Context, lineage, person, re
 	w.note(ctx)
 	if w.closeErr != nil {
 		return statelog.Result{}, w.closeErr
+	}
+	if w.unsure {
+		return statelog.Result{Outcome: statelog.OutcomeUnknown, OpID: opID}, nil
 	}
 	w.closes = append(w.closes, lineage)
 	if w.log != nil {
@@ -249,18 +258,23 @@ func TestASignInLookedUpElsewhereIsWrittenThere(t *testing.T) {
 	}
 }
 
-// A STEP-UP NO OTHER NODE CAN FINISH IS THIS SERVER'S TROUBLE: a 503, no cookie,
+// A STEP-UP NO OTHER NODE CAN FINISH IS THIS SERVER'S TROUBLE: a 503, no new cookie,
 // nothing written here and no try counted. Refused at the end of the session it
-// replaces, it opens none; refused at the open, that session is over, and the
-// person signs in again.
+// replaces, or that end being one nobody can confirm, it opens none; refused at the
+// open, or by nobody who can confirm it, that session is over: its cookie is
+// taken back, and the person is told to sign in again, never to try again.
 //
-// Mutation: end the replaced session through what may end it on this node.
+// Mutations: end the replaced session through what may end it on this node; open
+// beside an end nobody can confirm; answer the open as any other write; leave the
+// browser the cookie of a session that is over.
 func TestAStepUpNoOtherNodeFinishesOpensNothing(t *testing.T) {
 	t.Parallel()
 	none := errors.New("no data node took it")
 	for name, there := range map[string]*writtenElsewhere{
 		"no node ends the old session":             {closeErr: none},
+		"nobody can say the old session ended":     {unsure: true},
 		"a node ends it, and none opens a new one": {openErr: none},
+		"nobody can say the new one opened":        {openUnsure: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -271,11 +285,19 @@ func TestAStepUpNoOtherNodeFinishesOpensNothing(t *testing.T) {
 				o.Ends, o.EndsFor = ends, ends.asPerson
 			}, false)
 			rec := r.stepUp(t)
-			if rec.Code != http.StatusServiceUnavailable || len(rec.Result().Cookies()) != 0 {
-				t.Errorf("answered %d %s with cookies %v, want 503 and none", rec.Code, rec.Body, rec.Result().Cookies())
+			over := there.openErr != nil || there.openUnsure
+			left := rec.Result().Cookies()
+			taken := len(left) != 0 && !slices.ContainsFunc(left, func(c *http.Cookie) bool { return c.MaxAge >= 0 })
+			if rec.Code != http.StatusServiceUnavailable || taken != over || !over && len(left) != 0 {
+				t.Errorf("answered %d %s with cookies %v, the old session over: %t", rec.Code, rec.Body, left, over)
 			}
-			if len(there.starts) != 0 || len(there.closes) != 0 != (there.closeErr == nil) {
+			if len(there.starts) != 0 || len(there.closes) != 0 != over {
 				t.Errorf("elsewhere it opened %v and closed %v", there.starts, there.closes)
+			}
+			var said struct{ Detail string }
+			if err := json.Unmarshal(rec.Body.Bytes(), &said); err != nil ||
+				strings.Contains(said.Detail, "Sign in again") != over || strings.Contains(said.Detail, "ry again") == over {
+				t.Errorf("said %s (%v) with the old session over: %t", rec.Body, err, over)
 			}
 			if len(r.estate.starts)+r.estate.closeCalls != 0 {
 				t.Errorf("this node opened %d and closed %d, want neither", len(r.estate.starts), r.estate.closeCalls)

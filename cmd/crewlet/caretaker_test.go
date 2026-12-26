@@ -55,6 +55,8 @@ func asks(t *testing.T, url, bearer string) (int, map[string]any) {
 type wholeNode struct {
 	t                 *testing.T
 	cfg, company, url string
+	// flags are its command line's, beside those of every node here.
+	flags []string
 	// out is what it logs since it was run last, exited is closed once it has ended, and ended is how.
 	out     *lockedBuffer
 	process *os.Process
@@ -62,13 +64,13 @@ type wholeNode struct {
 	ended   error
 }
 
-// runsNode is a node whose engine runs, called cli-test. Its case is not parallel, as none that boots
-// a whole node here is.
-func runsNode(t *testing.T) *wholeNode {
+// runsNode is a node whose engine runs, called cli-test, with flags beside its own. Its case is not
+// parallel, as none that boots a whole node here is.
+func runsNode(t *testing.T, flags ...string) *wholeNode {
 	t.Helper()
 	url := "http://" + lastingAddr(t)
 	cfg := bootstrapForURL(t, url)
-	n := &wholeNode{t: t, cfg: cfg, url: url, company: companyFile(t, filepath.Dir(cfg), "company.yaml", nil)}
+	n := &wholeNode{t: t, cfg: cfg, url: url, flags: flags, company: companyFile(t, filepath.Dir(cfg), "company.yaml", nil)}
 	n.run()
 	return n
 }
@@ -77,7 +79,8 @@ func runsNode(t *testing.T) *wholeNode {
 func (n *wholeNode) run() {
 	n.t.Helper()
 	n.out, n.exited = &lockedBuffer{}, make(chan struct{})
-	cmd := runProgram(n.t, n.out, "run", n.cfg, "-company", n.company, "-log-format", "json", "-roles", "data,ingress,workers")
+	cmd := runProgram(n.t, n.out, append([]string{"run", n.cfg, "-company", n.company, "-log-format", "json",
+		"-roles", "data,ingress,workers"}, n.flags...)...)
 	if err := cmd.Start(); err != nil {
 		n.t.Fatal(err)
 	}
@@ -393,7 +396,7 @@ func addTo(t *testing.T, path, more string) {
 // that is being written is, or is gone: it would answer for the node no more, over a slip.
 //
 // Mutation: go by a file that can't be read, or that no node starts from; by one that was only written
-// again; or by nothing after the first that was wrong.
+// again, or changed for the node and not tried; or by nothing after the first that was wrong.
 func TestAStoppedNodesFileIsReadAgain(t *testing.T) {
 	t.Parallel()
 	path := bootstrapForURL(t, "http://127.0.0.1:1")
@@ -404,7 +407,9 @@ func TestAStoppedNodesFileIsReadAgain(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		changed := fileChanged(ctx, path, written, time.Minute)
+		file := standInFile(t.Context(), configFlags{bootstrap: &path}, slog.New(slog.DiscardHandler))
+		defer file.end()
+		changed := fileChanged(ctx, file, time.Minute)
 		write := func(content []byte) {
 			t.Helper()
 			if err := os.WriteFile(path, content, 0o600); err != nil {
@@ -418,6 +423,7 @@ func TestAStoppedNodesFileIsReadAgain(t *testing.T) {
 		}{
 			{"left as it was", func() {}, false},
 			{"written again", func() { write(written) }, false},
+			{"changed, for its next engine to try", func() { changesFile(t, path, "node:\n", "node:\n  owner: ada\n") }, false},
 			{"half written", func() { write(written[:len(written)/2]) }, false},
 			{"gone", func() { _ = os.Remove(path) }, false},
 			{"a setting nobody knows", func() { write(append(slices.Clone(written), "nonsense: {}\n"...)) }, false},

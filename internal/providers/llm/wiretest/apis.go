@@ -30,16 +30,16 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case strings.HasSuffix(path, ":countTokens"):
 		writeJSON(w, http.StatusOK, object{"totalTokens": countedTokens})
 	case strings.HasSuffix(path, "/messages"):
-		s.serve(w, body, readMessages, s.writeMessages)
+		s.serve(w, r, body, readMessages, s.writeMessages)
 	case strings.HasSuffix(path, "/responses"):
-		s.serve(w, body, readResponses, s.writeResponses)
+		s.serve(w, r, body, readResponses, s.writeResponses)
 	case strings.HasSuffix(path, "/chat/completions"):
-		s.serve(w, body, readCompletions, s.writeCompletions)
+		s.serve(w, r, body, readCompletions, s.writeCompletions)
 	case strings.HasSuffix(path, ":generateContent"), strings.HasSuffix(path, ":streamGenerateContent"):
 		// Its path names the model and whether it streams, never its body.
 		name, _, _ := strings.Cut(path[strings.LastIndex(path, "/")+1:], ":")
 		stream := strings.HasSuffix(path, ":streamGenerateContent")
-		s.serve(w, body, func(raw []byte) (Request, error) {
+		s.serve(w, r, body, func(raw []byte) (Request, error) {
 			req, err := readGemini(raw)
 			req.Model = name
 			return req, err
@@ -81,7 +81,7 @@ type event struct {
 
 // serve reads a request with read, asks the model and writes its reply with
 // write, as a stream where the request asks for one.
-func (s *Server) serve(w http.ResponseWriter, body []byte, read func([]byte) (Request, error),
+func (s *Server) serve(w http.ResponseWriter, r *http.Request, body []byte, read func([]byte) (Request, error),
 	write func(Request, bool, Reply) written) {
 
 	req, err := read(body)
@@ -97,7 +97,10 @@ func (s *Server) serve(w http.ResponseWriter, body []byte, read func([]byte) (Re
 		return
 	}
 	req.Body = body
-	reply := s.answer(req)
+	reply, there := s.answer(r.Context(), req)
+	if !there {
+		return
+	}
 	if no := reply.Refused; no.Status != 0 {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("X-Should-Retry", "false")
@@ -258,6 +261,9 @@ func (s *Server) writeMessages(req Request, stream bool, reply Reply) written {
 	if len(blocks) == 0 {
 		stop, blocks = "end_turn", []object{{"type": "text", "text": reply.Text}}
 	}
+	if reply.Cut {
+		stop = "max_tokens"
+	}
 	usage := object{"input_tokens": reply.In, "output_tokens": reply.Out, "cache_read_input_tokens": 0,
 		"cache_creation_input_tokens": 0}
 	message := object{"id": fmt.Sprintf("msg_%06d", s.nextCall()), "type": "message", "role": "assistant",
@@ -326,6 +332,9 @@ func (s *Server) writeCompletions(req Request, stream bool, reply Reply) written
 	message, stop := object{"role": "assistant", "content": reply.Text}, "stop"
 	if len(calls) > 0 {
 		message, stop = object{"role": "assistant", "content": nil, "tool_calls": calls}, "tool_calls"
+	}
+	if reply.Cut {
+		stop = "length"
 	}
 	usage := object{"prompt_tokens": reply.In, "completion_tokens": reply.Out, "total_tokens": reply.In + reply.Out}
 	id := fmt.Sprintf("chatcmpl-%06d", s.nextCall())
@@ -508,10 +517,15 @@ func (s *Server) writeResponses(req Request, stream bool, reply Reply) written {
 		"usage": object{"input_tokens": reply.In, "input_tokens_details": object{"cached_tokens": 0},
 			"output_tokens": reply.Out, "output_tokens_details": object{"reasoning_tokens": 0},
 			"total_tokens": reply.In + reply.Out}}
+	ended := "response.completed"
+	if reply.Cut {
+		ended, done["status"] = "response.incomplete", "incomplete"
+		done["incomplete_details"] = object{"reason": "max_output_tokens"}
+	}
 	if !stream {
 		return written{document: done}
 	}
-	say("response.completed", object{"response": done})
+	say(ended, object{"response": done})
 	return written{events: events}
 }
 
@@ -570,12 +584,16 @@ func writeGemini(req Request, stream bool, reply Reply) written {
 	if len(parts) == 0 {
 		parts = []object{{"text": reply.Text}}
 	}
+	stop := "STOP"
+	if reply.Cut {
+		stop = "MAX_TOKENS"
+	}
 	usage := object{"promptTokenCount": reply.In, "candidatesTokenCount": reply.Out, "totalTokenCount": reply.In + reply.Out}
 	chunk := func(parts []object, end object) object {
 		candidate := object{"content": object{"role": "model", "parts": parts}, "index": 0}
 		out := object{"candidates": []object{candidate}, "modelVersion": req.Model}
 		if end != nil {
-			candidate["finishReason"], out["usageMetadata"] = "STOP", end
+			candidate["finishReason"], out["usageMetadata"] = stop, end
 		}
 		return out
 	}

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
+	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -22,7 +23,16 @@ import (
 // as the call's refusal, or decide the branch's deletion in the tool → red.
 func TestARevertsMergeIsStepTwo(t *testing.T) {
 	t.Parallel()
-	for name, refuse := range map[string]bool{"merged": false, "refused": true} {
+	for name, c := range map[string]struct {
+		refuse  gitlet.MergeRefusal
+		fail    error
+		residue string
+	}{
+		"merged":  {},
+		"refused": {refuse: gitlet.MergeRefusalBusy, residue: "reverted; site!8 not merged: the committer is busy"},
+		"nobody answered": {fail: &estate.ErrUnserved{Git: true, NodeSilent: true},
+			residue: "reverted; site!8 not merged: nobody can say whether its merge landed"},
+	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			writer := &codeWrites{}
@@ -31,9 +41,9 @@ func TestARevertsMergeIsStepTwo(t *testing.T) {
 					return gitlet.EngineWriteResult{Outcome: statelog.OutcomeApplied, Commit: writtenOID,
 						Change: &gitlet.ChangeAnswer{ChangeID: siteChangeID, Number: 8, Opened: true}}, nil
 				}
-				if refuse {
-					return gitlet.EngineWriteResult{Merge: &gitlet.MergeAnswer{Refusal: gitlet.MergeRefusalBusy,
-						Detail: "the committer is busy"}}, nil
+				if c.fail != nil || c.refuse != "" {
+					return gitlet.EngineWriteResult{Merge: &gitlet.MergeAnswer{Refusal: c.refuse,
+						Detail: "the committer is busy"}}, c.fail
 				}
 				return gitlet.EngineWriteResult{Outcome: statelog.OutcomeApplied, Commit: mainOID,
 					Merge: &gitlet.MergeAnswer{}}, nil
@@ -69,10 +79,10 @@ func TestARevertsMergeIsStepTwo(t *testing.T) {
 			switch {
 			case out["opened"] != "site!8":
 				t.Errorf("answered %q, want site!8 opened", got.Output)
-			case !refuse && (out["merge"] != "merged" || residue != ""):
+			case c.residue == "" && (out["merge"] != "merged" || residue != ""):
 				t.Errorf("answered %q, want site!8 merged", got.Output)
-			case refuse && !strings.HasPrefix(residue, "reverted; site!8 not merged"):
-				t.Errorf("answered %q, want the merge's refusal as a residue", got.Output)
+			case c.residue != "" && !strings.HasPrefix(residue, c.residue):
+				t.Errorf("answered %q, want the residue %q", got.Output, c.residue)
 			}
 		})
 	}

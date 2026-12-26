@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/check"
+	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/tools"
@@ -286,6 +287,21 @@ func TestAWatchWhoseWaitDidNotLandIsEndedAgain(t *testing.T) {
 	}
 	if !strings.Contains(got.Output, "ended again") {
 		t.Errorf("the failure does not say the watch was ended: %s", got.Output)
+	}
+}
+
+// A WAIT NOBODY ANSWERED FOR LEAVES THE WATCH RUNNING: it may have landed, and an item
+// that waits with no watch waits for nothing. Mutation: end the watch as for a refusal.
+func TestAWatchWhoseWaitNobodyAnsweredForRunsOn(t *testing.T) {
+	t.Parallel()
+	reg, trk, w := watchRig(t, chartRefuses)
+	trk.writeErr = fmt.Errorf("%w: data-a", estate.ErrOutcomeUnknown)
+	got := callWorkAs(colleagueCaller(), t, reg, worklet.WatchWorkItemTool, watchArgs())
+	if !tools.UnknownOf(got) || strings.Contains(got.Output, "ended again") {
+		t.Errorf("answered %q (%v), want an unknown outcome", got.Output, got.Cause)
+	}
+	if len(w.records) != 1 {
+		t.Errorf("the watch side was handed %+v, want the definition alone", w.records)
 	}
 }
 

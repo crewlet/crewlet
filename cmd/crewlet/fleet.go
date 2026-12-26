@@ -17,8 +17,8 @@ import (
 	"github.com/crewlet/crewlet/internal/engine"
 )
 
-// `crewlet fleet broker`: the fleet broker's membership, and the removal of a member
-// that is gone for good. The orders to one node are fleetnodes.go's.
+// `crewlet fleet broker`: the fleet broker's membership, and the removal of a member that is
+// gone for good. What is asked of one node is in fleetnodes.go, fleetsettings.go and fleetset.go.
 //
 // It goes through a running node: the metadata group is read and changed from
 // inside a MEMBER, and a removal only through its system account, which nothing
@@ -43,10 +43,16 @@ func runFleet(environ config.Source, args []string, stdout, stderr io.Writer) er
 		return fleetOrder(environ, op, rest, stdout, stderr)
 	}
 	switch sub {
+	case "settings":
+		return fleetSettings(environ, rest, stdout, stderr)
+	case "set":
+		return fleetSet(environ, rest, stdout, stderr)
 	case "broker":
 		return runFleetBroker(environ, rest, stdout, stderr)
 	case "", "help":
 		fmt.Fprintln(stderr, fleetNodesUsage)
+		fmt.Fprintln(stderr, fleetSettingsUsage)
+		fmt.Fprintln(stderr, fleetSetUsage)
 		fmt.Fprintln(stderr, fleetBrokerUsage)
 		return flag.ErrHelp
 	default:

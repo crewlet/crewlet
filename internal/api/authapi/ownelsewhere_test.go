@@ -30,6 +30,8 @@ type ownedElsewhere struct {
 	changes []any
 	err     error
 	outcome statelog.Outcome
+	// made is a change found already made by the ask before it.
+	made bool
 }
 
 // changedAt is where a change made through another node landed.
@@ -53,7 +55,7 @@ func (o *ownedElsewhere) make(change any, opID string) (statelog.Result, error) 
 	if outcome == "" {
 		outcome = statelog.OutcomeApplied
 	}
-	return statelog.Result{Outcome: outcome, Position: changedAt, OpID: opID}, nil
+	return statelog.Result{Outcome: outcome, Position: changedAt, OpID: opID, Collapsed: o.made}, nil
 }
 
 func (o *ownedElsewhere) EnrolAuthenticator(_ context.Context, in iamdomain.AuthenticatorEnrolment) (statelog.Result, error) {
@@ -281,7 +283,7 @@ func TestAnOwnChangeThatLandedIsNotToTryAgain(t *testing.T) {
 			if tc.restricted {
 				passwordOnly(r.estate)
 			}
-			there.closeErr = errors.New("no data node took it")
+			there.openErr = errors.New("no data node took it")
 			rec := r.post(t, tc.path, tc.body(t), r.issuerSession(t, false, tc.restricted, clock))
 			if rec.Code != http.StatusAccepted || !strings.Contains(rec.Body.String(), tc.says) ||
 				!strings.Contains(rec.Body.String(), "ign in again with") {
@@ -291,6 +293,50 @@ func TestAnOwnChangeThatLandedIsNotToTryAgain(t *testing.T) {
 				t.Errorf("changed %d times and opened %v, want one change and no session", len(account.changes), there.starts)
 			}
 		})
+	}
+}
+
+// A CHANGE FOUND ALREADY MADE IS THIS REQUEST'S, whose first ask nobody answered: its
+// operation is the request's own and all it stores came with it, so its person is
+// answered as for any other. Mutation: ask of any one that no copy answered it.
+func TestAnOwnChangeFoundAlreadyMadeIsAnsweredAsMade(t *testing.T) {
+	t.Parallel()
+	for i, says := range []string{"signed_in", "enrolled", "codes"} {
+		own := ownGestures[i]
+		t.Run(own.path, func(t *testing.T) {
+			t.Parallel()
+			r, account, _ := ownRig(t)
+			account.made = true
+			rec := r.post(t, own.path, own.body(t), r.issuerSession(t, false, false, clock))
+			if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), says) {
+				t.Errorf("answered %d %s, want 200 saying %q", rec.Code, rec.Body, says)
+			}
+			if emitted, _ := r.audit.snapshot(); len(emitted) == 0 {
+				t.Error("nothing of it was announced")
+			}
+		})
+	}
+}
+
+// A PASSWORD CHANGE NOBODY CAN CONFIRM IS NEVER TO TRY AGAIN: had it landed, the
+// current password they would type is no longer theirs. They are told which to sign in
+// with, here and through another node. Mutation: answer what every other write does.
+func TestAPasswordChangeNobodyCanConfirmSaysWhichToSignInWith(t *testing.T) {
+	t.Parallel()
+	r, account, _ := ownRig(t)
+	account.outcome = statelog.OutcomeUnknown
+	here := newIssuerRig(t, nil)
+	here.estate.unresolved = map[string]bool{"SetPassword": true}
+	for where, rig := range map[string]*issuerRig{"here": here, "elsewhere": r} {
+		rec := rig.post(t, "/auth/password", ownGestures[0].body(t), rig.issuerSession(t, false, false, clock))
+		var said struct{ Detail, Outcome string }
+		if err := json.Unmarshal(rec.Body.Bytes(), &said); err != nil || rec.Code != http.StatusServiceUnavailable ||
+			said.Outcome != httpjson.OutcomeUnknown {
+			t.Errorf("%s: answered %d %s (%v), want 503 and an unknown outcome", where, rec.Code, rec.Body, err)
+		}
+		if !strings.Contains(said.Detail, "Sign in with the new one") || strings.Contains(said.Detail, "ry again") {
+			t.Errorf("%s: said %q, want which password to sign in with", where, said.Detail)
+		}
 	}
 }
 

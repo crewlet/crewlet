@@ -605,6 +605,28 @@ describe("changing the password while holding a second factor", () => {
     expect(screen.queryByLabelText("Code")).toBeNull();
   });
 
+  // THE ENGINE'S OWN 503 SAYS WHETHER THE CHANGE IS KNOWN, so nothing is added to
+  // it: not to one nobody can confirm, and not to a refusal that changed nothing.
+  // Mutation: add the unanswered change's words to every 503.
+  test("the engine's own 503 about a password is shown as it stands", async () => {
+    for (const [detail, outcome] of [
+      ["Couldn't confirm your password was changed. Sign in with the new one.", "unknown"],
+      ["Nothing was changed.", undefined],
+    ]) {
+      engine({
+        writes: {
+          "POST /auth/password": () =>
+            json(503, { error: "unavailable", message: "Unavailable.", detail, outcome }),
+        },
+      });
+      mount();
+      await fill("000000");
+      expect(await screen.findByText(detail as string)).toBeDefined();
+      expect(screen.queryByText(/Try your new password/)).toBeNull();
+      cleanup();
+    }
+  });
+
   // THE ENGINE IS WHAT DECIDES whether a code is held: a list that is behind
   // — a factor enrolled in another tab — draws no field, and the engine's
   // `second_factor_required` draws it, saying why, with nobody signed out.

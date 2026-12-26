@@ -64,9 +64,12 @@ type Run struct {
 // an entry left that trusts Start where the seat does not, so the run starts in
 // the workspace; and Above, one that trusts the workspace itself in a box that is
 // no person's, so nothing there may hold what Copilot loads by it ([Refusal]).
+// Own are the entries by which a trusted Start is trusted that are the engine's to
+// take out again during the run, none where somebody's own entry trusts it.
 type Decision struct {
 	Folders, Dropped        []string
 	Added, Untrusted, Above string
+	Own                     []string
 }
 
 // Decide is what r's start makes of listed: [Kept] of a file that is the box's
@@ -77,7 +80,11 @@ type Decision struct {
 // linked start leads to, or one below that, counts as Untrusted there.
 func Decide(listed []string, r Run) Decision {
 	if !r.Shared {
-		return Decision{Folders: Kept(listed, r)}
+		d := Decision{Folders: Kept(listed, r)}
+		if r.Start != "" && r.Trusted {
+			d.Own = []string{Entry(r.Start)}
+		}
+		return d
 	}
 	var d Decision
 	for _, e := range listed {
@@ -90,6 +97,9 @@ func Decide(listed []string, r Run) Decision {
 		if !filepath.IsAbs(e) {
 			continue
 		}
+		if names && within(e, r.Workspace) {
+			d.Own = append(d.Own, e)
+		}
 		if d.Above == "" && !r.Person && Trusts([]string{e}, r.Workspace) {
 			d.Above = e
 		}
@@ -99,8 +109,12 @@ func Decide(listed []string, r Run) Decision {
 		}
 	}
 	if r.Start != "" && r.Trusted && !Trusts(d.Folders, r.Start) {
-		d.Added = resolved(r.Start)
+		d.Added = Entry(r.Start)
 		d.Folders = append(d.Folders, d.Added)
+	}
+	// WHAT A LATER LOOK OF THE RUN PUTS BACK is Start's own spelling.
+	if e := Entry(r.Start); d.Added != "" || len(d.Own) > 0 && !slices.Contains(listed, e) {
+		d.Own = append(d.Own, e)
 	}
 	return d
 }
@@ -130,10 +144,13 @@ func Kept(listed []string, r Run) []string {
 		}
 	}
 	if r.Start != "" && r.Trusted {
-		kept = append(kept, resolved(r.Start))
+		kept = append(kept, Entry(r.Start))
 	}
 	return kept
 }
+
+// Entry is the entry a start puts in for the checkout dir: where its links lead.
+func Entry(dir string) string { return resolved(dir) }
 
 // Trusts reports whether an entry of folders trusts dir: one naming it, or a
 // folder above it, a `..` after a link in it stepping up from where the link

@@ -183,7 +183,7 @@ func statelessWithDirectory(t *testing.T, served *directoryCopy) *Engine {
 // statelessWithDirectoryOver is [statelessWithDirectory] whose router asks over
 // what through makes of its queue. A case with a real node beside it, whose broker
 // runs in no bubble, asks through [servedByNobody] or repeats an ask nobody answered.
-func statelessWithDirectoryOver(t *testing.T, served *directoryCopy,
+func statelessWithDirectoryOver(t *testing.T, served estate.LocalBackends,
 	through func(estate.Asker) estate.Asker) *Engine {
 	t.Helper()
 	broker := memory.NewBroker()

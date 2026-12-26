@@ -574,10 +574,10 @@ own_record_marked          # the same record as operator_acted, for a call to
 backup_requested           # a POST /backup that began copying: dir, whether
                            # it finished, and how many streams. Which node's
                            # disk holds it is the envelope's `node`
-node_ordered               # a node told to restart, to drain or to start, refused
-                           # orders included: which node (ordered_node), the action,
-                           # its mode, now and force, the outcome and the
-                           # refusal
+node_ordered               # a node told to restart, to drain, to stop, to start or to
+                           # change its settings, refused orders included: which node
+                           # (ordered_node), the action, the settings by path, its
+                           # mode, now and force, the outcome and the refusal
 code_repair_requested      # a POST /gitlet/repair: how many damaged copies
                            # of repositories the Gitlet nodes repair for it
                            # (copies), the outcome and the refusal

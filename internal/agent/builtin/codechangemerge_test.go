@@ -3,6 +3,7 @@ package builtin_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -11,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
+	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
@@ -174,6 +176,8 @@ func TestCloseTaskIsStepTwo(t *testing.T) {
 	}{
 		"closed":         {},
 		"a failed close": {fail: errors.New("Worklet refused it"), residue: "merged; ENG-42 not closed"},
+		"a close nobody answered for": {fail: fmt.Errorf("%w: data-a", estate.ErrOutcomeUnknown),
+			residue: "merged; ENG-42 not closed: nobody can say whether its close landed"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

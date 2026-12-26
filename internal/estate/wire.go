@@ -247,9 +247,10 @@ const (
 	// the ledger answers a repeat with the first copy's result, so an
 	// unanswered one, or one a node answered `unvouched`
 	// ([statelog.Result.Unvouched]: its ledger cannot say whether it landed,
-	// another's may), is asked of the next data node under the same id. One
-	// no node ran while some never answered is [ErrOutcomeUnknown], never
-	// [ErrUnserved]: the silent one may have run it.
+	// another's may), is asked of the next data node under the same id. Once
+	// one was sent it and never answered, no other's refusal is the answer:
+	// with none that made it, that is [ErrOutcomeUnknown], since the silent one
+	// may have run it.
 	opIdempotentWrite
 
 	// opOnceWrite has no id a caller holds, so a repeat is a second write.
