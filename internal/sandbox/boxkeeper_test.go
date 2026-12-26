@@ -539,6 +539,25 @@ func (s *movedSeat) letGoUnsaid(t *testing.T) {
 	}
 }
 
+// unnamedSeat is a moved seat whose run's end can't name its box's node: its cell records its boxes
+// itself, or else a reader of the log reads no such name.
+//
+//fixedwait:bubble
+func unnamedSeat(t *testing.T, ownCell bool) *movedSeat {
+	t.Helper()
+	if !ownCell {
+		s := newMovedSeat(t)
+		keptOnRead(s.coordRig, false)
+		return s
+	}
+	own := newKeptStore()
+	s := movedSeatOf(t, func(p *keepingProvider) Provider {
+		return &selfRecordingProvider{keepingProvider: p, own: own}
+	}, func(*coordRig) {})
+	s.records = own
+	return s
+}
+
 // AN END THAT CAN'T NAME A BOX'S NODE NAMES NOBODY, AND THAT CONDEMNS NO BOX: a node of the fleet
 // still reads no such name, or the box's cell records it where every node reads it. So neither the
 // holder's end names one, nor does the host take that silence for a box let go.
@@ -547,25 +566,12 @@ func (s *movedSeat) letGoUnsaid(t *testing.T) {
 // host settle an unsaid box by such an end.
 func TestAnEndThatCannotNameABoxsNodeCondemnsNoBox(t *testing.T) {
 	t.Parallel()
-	for name, seat := range map[string]func(*testing.T) *movedSeat{
-		"a reader of the log reads no such name": func(t *testing.T) *movedSeat {
-			s := newMovedSeat(t)
-			keptOnRead(s.coordRig, false)
-			return s
-		},
-		"its cell records its boxes itself": func(t *testing.T) *movedSeat {
-			own := newKeptStore()
-			s := movedSeatOf(t, func(p *keepingProvider) Provider {
-				return &selfRecordingProvider{keepingProvider: p, own: own}
-			}, func(*coordRig) {})
-			s.records = own
-			return s
-		},
-	} {
+	for name, ownCell := range map[string]bool{
+		"a reader of the log reads no such name": false, "its cell records its boxes itself": true} {
 		t.Run(name+", the holder's end", func(t *testing.T) {
 			t.Parallel()
 			inBubble(t, func(t *testing.T) {
-				s := seat(t)
+				s := unnamedSeat(t, ownCell)
 				s.pass(t)
 				if on := s.get("t2").BoxKeptOn; on != "node-a" {
 					t.Fatalf("the premise: the row names %q, want node-a", on)
@@ -580,7 +586,7 @@ func TestAnEndThatCannotNameABoxsNodeCondemnsNoBox(t *testing.T) {
 		t.Run(name+", an unsaid box", func(t *testing.T) {
 			t.Parallel()
 			inBubble(t, func(t *testing.T) {
-				s := seat(t)
+				s := unnamedSeat(t, ownCell)
 				s.letGoUnsaid(t)
 				s.logbook.mu.Lock()
 				row := s.logbook.rows["t2"]
@@ -758,32 +764,25 @@ func TestAHostSaysItIsAtTheKeepBeforeItAsksTheLog(t *testing.T) {
 func TestABoxIsDroppedOnlyAsItWasRead(t *testing.T) {
 	t.Parallel()
 	for name, drop := range map[string]struct {
-		kept func(*testing.T) *movedSeat
+		kept func(*testing.T, *movedSeat)
 		pass func(*testing.T, *movedSeat)
 	}{
 		"no turn's end names it": {
-			kept: func(t *testing.T) *movedSeat {
-				s := letGoUnsaid(t)
+			kept: func(t *testing.T, s *movedSeat) {
+				s.letGoUnsaid(t)
 				s.logbook.mu.Lock()
 				defer s.logbook.mu.Unlock()
 				delete(s.logbook.rows, "t2")
-				return s
 			},
 			pass: func(t *testing.T, s *movedSeat) { s.pass(t) }},
 		"past its age": {
-			kept: func(t *testing.T) *movedSeat {
-				s := newMovedSeat(t)
+			kept: func(t *testing.T, s *movedSeat) {
 				s.pass(t)
 				s.now = s.now.Add(KeptBoxMaxAge)
-				return s
 			},
 			pass: func(t *testing.T, s *movedSeat) { s.host.WatchKept(t.Context()) }},
 		"for room": {
-			kept: func(t *testing.T) *movedSeat {
-				s := newMovedSeat(t)
-				s.pass(t)
-				return s
-			},
+			kept: func(t *testing.T, s *movedSeat) { s.pass(t) },
 			pass: func(t *testing.T, s *movedSeat) {
 				m := s.host.mgr()
 				_, _ = s.host.roomFor(t.Context(), m, diskKeeperIn(m, Placement(s.run.Placement)), 32<<30)
@@ -792,7 +791,8 @@ func TestABoxIsDroppedOnlyAsItWasRead(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			inBubble(t, func(t *testing.T) {
-				s := drop.kept(t)
+				s := newMovedSeat(t)
+				drop.kept(t, s)
 				s.records.listed = func() {
 					r, _ := s.records.record(s.run.SandboxID)
 					if lost, err := s.records.Take(t.Context(), r, "t3", ""); err != nil || lost != "" {
@@ -805,7 +805,8 @@ func TestABoxIsDroppedOnlyAsItWasRead(t *testing.T) {
 				}
 			})
 			inBubble(t, func(t *testing.T) {
-				s := drop.kept(t)
+				s := newMovedSeat(t)
+				drop.kept(t, s)
 				release, _ := s.host.boxClaims.try(s.run.SandboxID, "a launch")
 				drop.pass(t, s)
 				if r, found := s.records.record(s.run.SandboxID); !found || r.Gone != "" || s.killed() {
