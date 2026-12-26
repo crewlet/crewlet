@@ -10016,11 +10016,13 @@ instant never reached its row still reads as held: that box still holds its host
 and a board drawing the stamp alone showed it as a live one. Both read as no
 box, and `paused_at` empty, once the run's ending is decided to reclaim it.
 
-`ending` is `null` on a run nobody has ended, and `{at, reason, stopped_by}`
+`ending` is `null` on a run nobody has ended, and `{at, reason, stopped_by, keeping_box}`
 on one whose ending is decided and not yet finished: when it was decided, the
 reason it announces (empty for a run whose turn came back, which announces
-nothing; `executor_failed` carries why a lost run was lost) and who stopped
-it, for a person's stop. Such a run is over, and its `status` is the one it
+nothing; `executor_failed` carries why a lost run was lost), who stopped
+it, for a person's stop, and whether the engine is still deciding on the run's
+box, [keeping its files](../concepts/code-sandbox.md#a-conversations-next-turn-continues-in-the-box-its-last-turn-left)
+for the conversation's next message, which waits for that. Such a run is over, and its `status` is the one it
 was ended in: its record waits only for the ending's last steps, which on an
 engine that records every turn's end include [recording that
 end](../concepts/turn-engine.md#how-a-turn-ends-on-the-executor-log) once the
