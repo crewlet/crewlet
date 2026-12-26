@@ -365,6 +365,11 @@ type Directory interface {
 	// ([iamdomain.Reader.PersonByIssuer]).
 	PersonByIssuer(ctx context.Context, blind string) (iamdomain.Sighting, iamdomain.Counters, error)
 
+	// IssuerHolder is who holds an issuer link's blind for a notice about it,
+	// empty for nobody, and whether this node vouches for that at end, the
+	// identity log's end read before ([iamdomain.Reader.IssuerHolder]).
+	IssuerHolder(ctx context.Context, blind string, end uint64) (person string, vouched bool, err error)
+
 	// SessionsToSignOut is the live sessions the issuer's back-channel
 	// logout ends, and whether this node vouches for the list at end, the
 	// identity log's end when it arrived ([iamdomain.Reader.SessionsToSignOut]).

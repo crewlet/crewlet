@@ -261,15 +261,19 @@ func (s *Service) resolveLogout(ctx context.Context, p *pendingLogout) error {
 		if err != nil {
 			return err
 		}
-		held, _, err := s.directory.PersonByIssuer(ctx, blind)
-		if err != nil {
+		holder, vouched, err := s.directory.IssuerHolder(ctx, blind, p.end)
+		switch {
+		case err != nil:
 			return err
-		}
-		if held.ID == "" {
+		case !vouched:
+			// WHOEVER THEY NAME: the link may have moved in what this node has
+			// not applied.
+			return errBehind
+		case holder == "":
 			p.resolved = true
 			return nil
 		}
-		person = held.ID
+		person = holder
 	}
 	under, err := s.issuerSessionBlind(ctx, p.sid)
 	if err != nil {
@@ -409,8 +413,7 @@ func (s *Service) claimNotice(w http.ResponseWriter, r *http.Request, ticket *cr
 	switch {
 	case err != nil:
 		log.WarnContext(r.Context(), "api_issuer_notice_unclaimed", "error", err)
-		httpjson.UnavailableWith(w, httpjson.CodeUnavailable, httpjson.RetrySeconds(oidc.RetryFloor),
-			httpjson.Detail{"detail": "This node can't record the notice now. Send it again."})
+		noticeAgain(w)
 		return "", false
 	case !won:
 		ticket.Fail()
@@ -447,25 +450,37 @@ func (s *Service) revokeForIssuer(w http.ResponseWriter, r *http.Request, disabl
 	if err = s.markNotice(r.Context(), issuerSubjectMark(blind), disabledBy(disable)); err != nil {
 		log.WarnContext(r.Context(), "api_issuer_notice_unmarked", "error", err)
 		s.releaseNotice(r.Context(), key)
-		httpjson.UnavailableWith(w, httpjson.CodeUnavailable, httpjson.RetrySeconds(oidc.RetryFloor),
-			httpjson.Detail{"detail": "This node can't record the notice now. Send it again."})
+		noticeAgain(w)
 		return false
 	}
-	held, _, err := s.directory.PersonByIssuer(r.Context(), blind)
+	// THE LOG'S END AFTER THE MARK: a person linked past it signs in through the
+	// link after the mark, and reads it.
+	end, err := s.directory.IdentityLogEnd(r.Context())
+	if err != nil {
+		s.releaseNotice(r.Context(), key)
+		abandoned(w, r, err)
+		return false
+	}
+	person, vouched, err := s.directory.IssuerHolder(r.Context(), blind, end)
 	switch {
 	case err != nil:
 		s.releaseNotice(r.Context(), key)
 		abandoned(w, r, err)
 		return false
-	case held.ID == "":
+	case person == "" && !vouched:
+		log.InfoContext(r.Context(), "api_issuer_disable_behind")
+		s.releaseNotice(r.Context(), key)
+		noticeAgain(w)
+		return false
+	case person == "":
 		log.InfoContext(r.Context(), "api_issuer_disable_nobody")
 		return true
 	}
 	opID := s.noticeOp(disable.IssuedAt, "issuer-disable", disable.ID)
-	result, err := s.writer.Revoke(r.Context(), held.ID, opID, "the issuer disabled their account")
+	result, err := s.writer.Revoke(r.Context(), person, opID, "the issuer disabled their account")
 	switch {
 	case removed(err):
-		log.InfoContext(r.Context(), "api_issuer_disable_person_removed", "person", held.ID)
+		log.InfoContext(r.Context(), "api_issuer_disable_person_removed", "person", person)
 		return true
 	case err != nil:
 		s.releaseNotice(r.Context(), key)
@@ -478,12 +493,19 @@ func (s *Service) revokeForIssuer(w http.ResponseWriter, r *http.Request, disabl
 	}
 	if !built(result) {
 		// A LATE DELIVERY, collapsed onto the first's record: announced once.
-		log.InfoContext(r.Context(), "api_issuer_disable_taken_before", "person", held.ID)
+		log.InfoContext(r.Context(), "api_issuer_disable_taken_before", "person", person)
 		return true
 	}
-	s.audit.Emit(r.Context(), types.IAMSessionEnded{Person: held.ID, Reason: types.EndIssuerDisabled})
-	log.InfoContext(r.Context(), "api_issuer_disabled", "person", held.ID)
+	s.audit.Emit(r.Context(), types.IAMSessionEnded{Person: person, Reason: types.EndIssuerDisabled})
+	log.InfoContext(r.Context(), "api_issuer_disabled", "person", person)
 	return true
+}
+
+// noticeAgain answers a notice this node can't take now, so the issuer sends it
+// again.
+func noticeAgain(w http.ResponseWriter) {
+	httpjson.UnavailableWith(w, httpjson.CodeUnavailable, httpjson.RetrySeconds(oidc.RetryFloor),
+		httpjson.Detail{"detail": "This node can't record the notice now. Send it again."})
 }
 
 // noticeOp is the operation a notice's effect is written under, the same on

@@ -653,6 +653,54 @@ func TestALateDisableSparesASignInBegunSince(t *testing.T) {
 	}
 }
 
+// NOBODY HOLDS THE ACCOUNT ONLY WHERE THE ROWS SAY SO AT THE LOG'S END: a node from
+// before the person was linked finishes the logout once it has caught up, and gives a
+// disable back to be sent again. Mutation: take either for nobody's on rows behind.
+func TestANoticeIsFinishedOnRowsThatHoldTheLogsEnd(t *testing.T) {
+	t.Parallel()
+	for _, notice := range []struct {
+		name        string
+		path        string
+		token       func(t *testing.T, r *issuerRig) string
+		behind, now int
+	}{
+		{"a logout", auth.PathAuthOIDCLogout, func(t *testing.T, r *issuerRig) string {
+			return r.logoutFor(t, dana, "", nil)
+		}, http.StatusOK, 0},
+		{"a disable", auth.PathAuthOIDCEvents, func(t *testing.T, r *issuerRig) string {
+			return r.disableFor(t, dana, nil)
+		}, http.StatusServiceUnavailable, http.StatusAccepted},
+	} {
+		t.Run(notice.name, func(t *testing.T) {
+			t.Parallel()
+			r, _ := marked(t, nil)
+			r.link(t, dana)
+			if rec := r.signIn(t, dana); !held(rec) {
+				t.Fatalf("the sign-in landed on %q with no session", rec.Header().Get("Location"))
+			}
+			rows := func(behind bool) {
+				r.estate.mu.Lock()
+				defer r.estate.mu.Unlock()
+				r.estate.behind, r.estate.linksUnseen = behind, behind
+			}
+			rows(true)
+			token := notice.token(t, r)
+			r.deliver(t, notice.path, token, notice.behind)
+			if len(r.closedLineages()) != 0 || len(r.revoked()) != 0 {
+				t.Errorf("closed %v and revoked %v on rows behind", r.closedLineages(), r.revoked())
+			}
+			rows(false)
+			if notice.now != 0 {
+				r.deliver(t, notice.path, token, notice.now)
+			}
+			r.awaitFollowUps(t)
+			if open := r.stillOpen(); len(open) != 0 && len(r.revoked()) != 1 {
+				t.Errorf("left %v open and revoked %v once the node caught up", open, r.revoked())
+			}
+		})
+	}
+}
+
 // A SESSION STAYS UNDER THE ISSUER'S THROUGH EVERY GESTURE THAT REPLACES IT, one after
 // the other: the issuer's logout naming its session ends the last of them. Mutation:
 // open the step-up's or the enrolment's replacement without it.

@@ -163,7 +163,9 @@ type estate struct {
 	// links are the issuer links this estate holds, by blind, to a person
 	// id; linkEdits every link change asked of it, and redemptions every
 	// redemption.
-	links       map[string]string
+	links map[string]string
+	// linksUnseen is a node behind from before anybody was linked.
+	linksUnseen bool
 	linkEdits   []iamdomain.IssuerLinkEdit
 	redemptions []iamdomain.Redemption
 }

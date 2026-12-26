@@ -322,6 +322,24 @@ func TestAnIssuersWordIsReadWithThePersonsCounters(t *testing.T) {
 		_, err := rig.writer.Revoke(t.Context(), in.PersonID, operationKey(), "signed out everywhere")
 		return err
 	})
+	// AND WHO HOLDS IT IS VOUCHED FOR AT THE LOG'S END, nobody as somebody.
+	end, err := rig.end(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		blind, want string
+		end         uint64
+	}{
+		{blind, in.PersonID, end}, {blind, in.PersonID, end + 1},
+		{issuerBlind(t, "subject-nobody"), "", end}, {issuerBlind(t, "subject-nobody"), "", end + 1},
+	} {
+		holder, vouched, err := rig.reader(t).IssuerHolder(t.Context(), c.blind, c.end)
+		if err != nil || holder != c.want || vouched != (c.end == end) {
+			t.Errorf("at %d of a log that ends at %d %q holds it, vouched %v (%v); want %q", c.end, end,
+				holder, vouched, err, c.want)
+		}
+	}
 	held, at, err := rig.reader(t).PersonByIssuer(t.Context(), blind)
 	if err != nil || held.ID != in.PersonID {
 		t.Fatalf("the subject resolves to %+v (%v), want the redeemer", held, err)

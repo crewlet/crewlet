@@ -195,6 +195,10 @@ func (stubDirectory) SignIn(context.Context, string, string) (iamdomain.SignIn, 
 	return iamdomain.SignIn{}, nil
 }
 
+func (stubDirectory) IssuerHolder(context.Context, string, uint64) (string, bool, error) {
+	return "", true, nil
+}
+
 func (stubDirectory) PersonByIssuer(context.Context, string) (iamdomain.Sighting,
 	iamdomain.Counters, error) {
 

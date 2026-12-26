@@ -605,6 +605,29 @@ func (r *Reader) PersonByIssuer(ctx context.Context, blind string) (Sighting, Co
 	return held, at, nil
 }
 
+// IssuerHolder is who holds an issuer link's blind for a notice about it, or empty
+// for nobody, and whether these rows vouch for that at end, the identity log's end
+// the caller read before: a link this node has not applied is a person the notice is
+// about, never nobody.
+func (r *Reader) IssuerHolder(ctx context.Context, blind string, end uint64) (
+	person string, vouched bool, err error) {
+
+	if blind == "" {
+		return "", false, errors.New("iamdomain: an issuer link is read by its blind")
+	}
+	var held Sighting
+	err = r.withTx(ctx, func(tx *sql.Tx) (err error) {
+		if vouched, err = vouches(ctx, tx, end); err != nil {
+			return err
+		}
+		return sightingIn(ctx, tx, sightingByIssuer, blind, &held)
+	})
+	if err != nil {
+		return "", false, err
+	}
+	return held.ID, vouched, nil
+}
+
 // sightingQuery is one of the three sightings: the holders of one value (LIMIT
 // 2, because two rows are the unknown arm, [sightingIn]) and what that value
 // is called in a refusal a person reads.
