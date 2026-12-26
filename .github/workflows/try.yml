@@ -14,10 +14,10 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'say ./internal/chatlet TestProbeStood 1'
-          - 'suite ./internal/statelog'
           - 'brkset b-stray-gate-is-its-own b-opener-gone-unsaid b-opener-gone-whatever b-opener-gone-not-in-plan'
-          - 'brkset b-opener-gone-one-side b-opener-gone-meanwhile b-opener-gone-of-evicted'
+          - 'brkset b-opener-gone-one-side b-opener-gone-meanwhile b-opener-gone-of-evicted r-reopens-uncounted'
+          - 'brkset f-wrote-only w-before-counted w-meanwhile-unasked an-evicted-node-writes'
+          - 'brkset evicted-since-by-one-nobody-can-place x-trim-left-nothing-to-compare z-stood-is-unfinished w-counts-past-the-record r-plan-names-nothing-given-up r-counted-short-is-given-out r-plan-counts-no-evicted'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -26,7 +26,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 92014db7d8586e21b1f26d52190ab95cee5d6ecb
+          ref: 1bf33dbae6fdd5ab7a0d4767fc831d05119c2174
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
