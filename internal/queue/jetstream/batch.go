@@ -124,6 +124,11 @@ func (a *attachment) drain(ctx context.Context, opts *queue.BatchOptions) []deli
 			a.logFetchErr(ctx, err)
 			return nil
 		}
+		if g.unanswered(err) {
+			// WITH SOME MAIL IN HAND TOO: more may wait behind it ([puller.standFor]).
+			a.logTailFetchErr(ctx, err)
+			return nil
+		}
 		if err != nil {
 			// WHAT CAME BEFORE THE FAILURE is this loop's to dispatch or hand
 			// back, never to drop; the next cycle's fetch meets the failure.
@@ -176,6 +181,13 @@ func (a *attachment) drain(ctx context.Context, opts *queue.BatchOptions) []deli
 		}
 		//nolint:contextcheck // the attachment's fetch scope, as above
 		if _, err := g.fetch(min(remaining, a.q.fetchWait())); err != nil {
+			// A WAIT IT WAS GIVEN IS NO ANSWER: its pull may have stated none
+			// ([puller.standFor]), and what it was for may be older than what is
+			// handed out next.
+			if g.unanswered(err) {
+				a.logTailFetchErr(ctx, err)
+				return nil
+			}
 			break
 		}
 		// THE WINDOW HAS OUTLIVED A FETCH, so what is collected from here is
@@ -219,14 +231,14 @@ func (a *attachment) putOff(ctx context.Context, items []delivery) {
 	}
 }
 
-// logTailFetchErr reports a drain's last read of the topic that the broker did
-// not answer within its bound ([Queue.unansweredRead]), which ended the drain.
+// logTailFetchErr reports a drain's read past its first message that the broker
+// did not answer within its bound ([Queue.unansweredRead]), which ended the drain.
 func (a *attachment) logTailFetchErr(ctx context.Context, err error) {
 	if ctx.Err() != nil {
 		return
 	}
 	a.log.Warn("fetch_failed", "error", err.Error(),
-		"detail", "the broker did not answer a drain's last read of its mail within a third "+
+		"detail", "the broker did not answer a drain's read of its mail within a third "+
 			"of the ack window; the drain ends, and what it held waits, unspent, for the "+
 			"next, which reads the lane first")
 }
