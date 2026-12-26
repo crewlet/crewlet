@@ -13,6 +13,9 @@ MODEL='TestAFleetAgreesWhoIsEvicted'; ROWS='TestTheRowsAnswerForAGateTheySettled
 CORE='TestTheRowsAnswerForAGateTheySettled|TestAGateOnALogBuiltAgainCountsWhereItsWriterStood|Test.*(Reanchor|Recreated|Evict|Gate|Stand).*'
 B=lambda n,f,o,w,p=CH,t=CASES:(n,f,o,w,p,t)
 BREAKS=[
+B('w-model-never-excuses-a-copy','internal/chatlet/fleetcopies_test.go','\treturn back\n}','\treturn false\n}','./internal/chatlet ./internal/statelog','.'),
+B('zv-back-again-unsaid','internal/statelog/reanchorstanding.go','stays = after.keepOut(g, plan.GivenUp)','stays = after.keepOut(g, nil)','./internal/chatlet ./internal/statelog','.'),
+B('zv-named-below-the-log','internal/statelog/reanchor.go','!in.evictsNobody() || in.belowFloor() && !in.Trimmed','!in.evictsNobody() || !in.Trimmed','./internal/chatlet ./internal/statelog','.'),
 B('zt-reads-past-the-first','internal/statelog/replaced.go','if cp.At.Seq >= in.FirstSeq {','if true {','./internal/chatlet ./internal/statelog','.'),
 B('zv-none-evicted-below-the-floor','internal/statelog/reanchor.go','return !in.evictsNobody() || in.belowFloor() &&','return !in.evictsNobody() || false && in.belowFloor() &&','./internal/chatlet ./internal/statelog','.'),
 B('zv-every-one-is','internal/statelog/reanchor.go','len(in.ReanchoredPeers) > 0 && slices.Contains(in.Gated, node)','len(in.ReanchoredPeers) > 0','./internal/chatlet ./internal/statelog','.'),
@@ -94,7 +97,7 @@ B('gates-since-a-restore-dropped',R,'\t\t\tif !known {\n\t\t\t\tg.apply(','\t\t\
 B('gates-since-a-restore-read-again',R,'\t\t\tif !known {\n\t\t\t\tg.apply(','\t\t\tif !known || true {\n\t\t\t\tg.apply(',CH+' '+SP,CASES+'|'+MODEL+'|'+CORE),
 B('gates-since-a-restore-of-a-void-generation',R,'e.seq >= says.Since || void[e.gen] {','e.seq >= says.Since || false && void[e.gen] {',CH+' '+SP,CASES+'|'+MODEL+'|'+CORE),
 B('reanchor-though-the-log-evicts-this-node',R,'self.evicts && (!guard.Force || !in.goesOn() || !in.Trimmed) {','false && self.evicts && (!guard.Force || !in.goesOn() || !in.Trimmed) {'),
-B('reanchor-though-its-record-leaves-it-evicted',R,'\tif !self.evicts {\n\t\treturn says, false, nil\n','\tif true || !self.evicts {\n\t\treturn says, false, nil\n',CH,CASES+'|'+MODEL),
+B('reanchor-though-its-record-leaves-it-evicted',R,'\tif !self.evicts {\n\t\treturn says, stays, false, nil\n','\tif true || !self.evicts {\n\t\treturn says, stays, false, nil\n',CH,CASES+'|'+MODEL),
 B('evicted-while-it-reanchors-goes-on',R,'; self.evicts {\n\t\treturn nil, nil, evictedOnLog(','; false && self.evicts {\n\t\treturn nil, nil, evictedOnLog('),
 B('gates-past-its-record-count-at-it',R,'f.replay(f.through(seq), false)','f.replay(f.events, false)',CH+' '+SP,CASES+'|'+MODEL+'|'+CORE),
 B('the-deleted-logs-evictions-stay-in-the-rows',A,'return row.From != own })','return false })',CH+' '+SP,CASES+'|'+MODEL+'|'+CORE),

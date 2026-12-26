@@ -14,11 +14,10 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'cases'
-          - 'suite ./internal/statelog'
-          - 'say ./cmd/crewlet Reanchor|Retention 1'
-          - 'say ./internal/api Reanchor|Retention 1'
-          - 'fp a2c773816960ef4f0d0e374812440ebd5b82687a'
+          - 'look ./internal/engine TestZZTakesItBack'
+          - 'say ./internal/engine ^TestANodeLeftBehindEvictsAPeerThatTrimmed$ 10'
+          - 'say ./internal/engine TestANodeLeftBehind|TestANodeWhose|TestAPeer|TestANodeThat 2'
+          - 'say ./internal/engine TestANodeLeftBehind|TestANodeWhose|TestAPeer|TestANodeThat 2'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -27,7 +26,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 36448d27e926710a2fd405621199ddefa1b6d8b3
+          ref: 9cfc92485a02806389315dc40baa7c39277c4bae
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
