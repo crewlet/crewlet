@@ -27,7 +27,7 @@ import (
 // was and the node stays at work.
 //
 // THE NODE JUDGES IT ITSELF, whichever one took the request (fleetnodes.go): the file, the environment it is read in and
-// the flags that go over it are on its machine alone.
+// the flags that go over it are on its machine alone. Where its engine is down, what stands in for that does (downchange.go).
 
 // SettingsChange is a change of a node's settings file, as somebody asks for it.
 type SettingsChange struct {
@@ -55,9 +55,23 @@ type SettingsChanged struct {
 	// NeedsKeeping is that the node goes back to what it had unless somebody who gets in with the change has it keep
 	// that ([FleetNodes.KeepSettings]).
 	NeedsKeeping bool
+	// TriedBy is what has the node try it, empty where nothing changes.
+	TriedBy SettingsTriedBy
 	// Away is what the node says of itself from then on, nil where it does nothing.
 	Away *AwayNode
 }
+
+// SettingsTriedBy is what has a node try a change of its settings, and so when it does.
+type SettingsTriedBy string
+
+const (
+	// TriedByRestart is a node that runs its engine, and restarts with the change.
+	TriedByRestart SettingsTriedBy = "restart"
+	// TriedByStart is one whose engine can't run, which is started with the change at once.
+	TriedByStart SettingsTriedBy = "start"
+	// TriedByNextStart is one that somebody stopped: it stays so, and tries the change once it is started.
+	TriedByNextStart SettingsTriedBy = "next_start"
+)
 
 // ErrSettingsMoved is a change of settings that aren't what the node says of them any more.
 var ErrSettingsMoved = errors.New("engine: the node's settings aren't what they were when they were read")
@@ -213,6 +227,7 @@ type settingsOutcome struct {
 	Moves        []config.SettingMove    `json:"moves"`
 	Warnings     []config.CheckedWarning `json:"warnings"`
 	NeedsKeeping bool                    `json:"needs_keeping"`
+	TriedBy      SettingsTriedBy         `json:"tried_by,omitempty"`
 	// entry is what that node says of itself from then on, nil where it does nothing.
 	entry *coord.NodeAway
 }
@@ -222,9 +237,9 @@ func nothingMoves() settingsOutcome {
 	return settingsOutcome{Moves: []config.SettingMove{}, Warnings: []config.CheckedWarning{}}
 }
 
-// outcome is what comes of a change of the node called id.
-func (j settingsJudged) outcome(id string, where fleetOnce) settingsOutcome {
-	return settingsOutcome{Moves: j.moves, Warnings: j.warnings(id, where), NeedsKeeping: j.needsKeeping}
+// outcome is what comes of a change that the node called id tries by what by says.
+func (j settingsJudged) outcome(id string, by SettingsTriedBy, where fleetOnce) settingsOutcome {
+	return settingsOutcome{Moves: j.moves, Warnings: j.warnings(id, where), NeedsKeeping: j.needsKeeping, TriedBy: by}
 }
 
 // paths is the path of each setting that comes to hold something else.
@@ -271,7 +286,7 @@ func (e *Engine) changeSettings(ctx context.Context, c SettingsChange, from stri
 		return none, err
 	}
 	judged.needsKeeping = mayShutOut(e.id, judged.since, judged.is, where)
-	out := judged.outcome(e.id, where)
+	out := judged.outcome(e.id, TriedByRestart, where)
 	if c.Check {
 		return out, nil
 	}
@@ -426,16 +441,11 @@ func (f *FleetNodes) Change(ctx context.Context, node string, c SettingsChange) 
 
 // settingsChanged is out, by which node answered, as whoever asked is told of it at now.
 func settingsChanged(node string, out settingsOutcome, now fleettime.Clock) SettingsChanged {
-	changed := SettingsChanged{Node: node, Moves: out.Moves, Warnings: out.Warnings, NeedsKeeping: out.NeedsKeeping}
+	changed := SettingsChanged{Node: node, Moves: out.Moves, Warnings: out.Warnings, NeedsKeeping: out.NeedsKeeping,
+		TriedBy: out.TriedBy}
 	if out.entry != nil {
 		away := awayNode(*out.entry, now)
 		changed.Away = &away
 	}
 	return changed
-}
-
-// changeSettings refuses a change of the settings of a node whose engine is down.
-func (n *DownNode) changeSettings(context.Context, SettingsChange, string) (settingsOutcome, error) {
-	return settingsOutcome{}, fmt.Errorf("%w: the engine of %s is down, and its settings are changed while it runs. "+
-		"Start it first, or make the change in the file on its machine", ErrNodeNotRunning, n.id)
 }

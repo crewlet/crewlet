@@ -143,7 +143,7 @@ func (w *wayIn) down(t *testing.T, boot, follows string, failed coord.NodeFailur
 			<-n.ended
 		}
 		synctest.Wait()
-		n.letGo(context.WithoutCancel(t.Context()))
+		n.letGo(context.WithoutCancel(t.Context()), nil)
 	})
 	return n
 }

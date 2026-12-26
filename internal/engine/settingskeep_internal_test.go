@@ -116,7 +116,12 @@ func TestAChangeThatMayShutEverybodyOutNeedsKeeping(t *testing.T) {
 			}
 			change := judged(tc.patch)
 			if got := mayShutOut("node-a", change.since, change.is, readOnce(t.Context(), e.whereAll)); got != tc.needs {
-				t.Errorf("whether it has to be kept is %v, want %v", got, tc.needs)
+				t.Errorf("as it is made, whether it has to be kept is %v, want %v", got, tc.needs)
+			}
+			// And as the node is at work with it.
+			e.boot = change.is
+			if got := e.MayShutOut(t.Context(), change.since); got != tc.needs {
+				t.Errorf("at work with it, whether it has to be kept is %v, want %v", got, tc.needs)
 			}
 		})
 	}

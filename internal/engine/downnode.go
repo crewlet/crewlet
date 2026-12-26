@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/nodestart"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
+	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -26,8 +27,9 @@ import (
 //
 // IT TAKES A START, AND A RESTART AS ONE (nodeorder.go): whoever has put right what the engine
 // failed at has it started now, and not when it is due, and for one that was stopped it is the
-// only way back. AND A STOP, by which an engine that fails is started no more. Nothing is judged:
-// the node is down already, and what a check of its next start would say, that start says.
+// only way back. AND A STOP, by which an engine that fails is started no more. None of them is
+// judged: the node is down already, and what a check of its next start would say, that start says.
+// A change of its settings is (downchange.go), which writes a file.
 
 const (
 	// lastWordWait bounds the word of a process that ends: the engine's next start waits for
@@ -44,6 +46,8 @@ const (
 // engine with nothing beside it as it ends ([DownNode.TellOnce]).
 type DownNode struct {
 	id, process string
+	// profile is what the node is by the file it goes by.
+	profile placement.NodeProfile
 	// follows is what answered for the node before this process, whose end its parent saw: the
 	// engine that failed as failed says, or what was there as the node was stopped. Empty where
 	// that one was nothing to the fleet yet.
@@ -57,16 +61,20 @@ type DownNode struct {
 	// settings is the file its next start goes by.
 	settings *SettingsFile
 
-	// fleet is nil while nothing reaches it. It is the loop's, and after that Leave's.
-	fleet *fleetReached
 	end   context.CancelFunc
 	ended chan struct{}
 
 	// asked is its having been told what this process ends for: to start its engine, or no more
 	// to. left is its last word having been said.
 	asked, left said
+	// changing is had while a change of its settings is judged and made.
+	changing orderTurn
 
 	mu sync.Mutex
+	// fleet is nil while nothing reaches it, and unreached is why, where that is known. Only the
+	// loop makes it another, and after that Leave: those two read it without mu.
+	fleet     *fleetReached
+	unreached error
 	// refuses is why it takes no order any more, nil while it does.
 	refuses error
 	// told is what it says of itself by the last order it took, until a time by now: that it is
@@ -119,14 +127,14 @@ func configuredDown(b *config.Bootstrap, id string, settings *SettingsFile) *Dow
 	own := *b // a keyring kept in Vault is opened into it, which others read b beside
 	n := newDownNode(id, incarnation.New(id), "", coord.NodeFailure{}, leaseTTL(b), nodestart.Beside(b.Store.Path),
 		func(ctx context.Context) (*fleetReached, error) { return reachFleet(ctx, &own) })
-	n.settings = settings
+	n.profile, n.settings = b.Profile(id), settings
 	return n
 }
 
 func newDownNode(id, process, follows string, failed coord.NodeFailure, ttl time.Duration, starts nodestart.Files,
 	reach func(context.Context) (*fleetReached, error)) *DownNode {
 	return &DownNode{id: id, process: process, follows: follows, failed: failed, ttl: ttl, starts: starts,
-		reach: reach, asked: newSaid(), left: newSaid()}
+		reach: reach, asked: newSaid(), left: newSaid(), changing: newOrderTurn()}
 }
 
 // reachFleet reaches the fleet of a node configured as b.
@@ -297,11 +305,14 @@ func (n *DownNode) wasTold(_ coord.NodeAway, now fleettime.Clock) *coord.NodeAwa
 // held.
 func (n *DownNode) saysNow(now fleettime.Clock) {
 	within := returnWithin
-	if n.told.State == coord.AwayStopped {
+	if n.stays() {
 		within = n.ttl
 	}
 	n.told.Until, n.now = now.DeadlineIn(within), now
 }
+
+// stays is whether it stays down until somebody has it started. It is called with mu held.
+func (n *DownNode) stays() bool { return n.told.State == coord.AwayStopped }
 
 // Asked is closed once this node was told what the process that stands in for its engine ends
 // for: to start that one ([DownNode.Stays] is nil then), or to start none until it is told to.
@@ -311,7 +322,7 @@ func (n *DownNode) Asked() <-chan struct{} { return n.asked.done }
 func (n *DownNode) Stays() *engineparent.Stopped {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if n.told.State != coord.AwayStopped {
+	if !n.stays() {
 		return nil
 	}
 	return whoStopped(n.told)
@@ -337,37 +348,51 @@ func (n *DownNode) take(ctx context.Context, order NodeOrder, from string) (coor
 	if err := order.check(); err != nil {
 		return coord.NodeAway{}, err
 	}
+	n.mu.Lock()
 	says, err := n.does(ctx, order)
+	n.mu.Unlock()
 	if err != nil {
 		return coord.NodeAway{}, err
 	}
-	stays, becomes := says.State == coord.AwayStopped, "is started now"
-	if stays {
-		becomes = "stays so"
-	}
-	log.WarnContext(ctx, "node_ordered", "node", n.id, "op", string(order.Op), "mode", says.Mode,
-		"now", order.Now, "force", order.Force, "by", order.By.Name, "by_kind", string(order.By.Kind),
-		"operator_id", order.By.OperatorID, "asked_by", from, "detail", "its engine is down, and "+becomes)
+	n.logOrdered(ctx, order, nil, says, from)
 	if !n.asked.is() {
 		return says, nil // As it has all along.
 	}
+	last, refuses := n.saysLast(ctx)
+	if says.State != coord.AwayStopped && errors.Is(refuses, ErrNodeStopping) {
+		return coord.NodeAway{}, ErrNodeStopping
+	}
+	return last, nil
+}
+
+// logOrdered logs an order that this node took, which moves settings, and what it says of itself since.
+func (n *DownNode) logOrdered(ctx context.Context, order NodeOrder, settings []string, says coord.NodeAway, from string) {
+	becomes := "is started now"
+	if says.State == coord.AwayStopped {
+		becomes = "stays so"
+	}
+	log.WarnContext(ctx, "node_ordered", "node", n.id, "op", string(order.Op), "mode", says.Mode,
+		"now", order.Now, "force", order.Force, "settings", settings, "by", order.By.Name,
+		"by_kind", string(order.By.Kind), "operator_id", order.By.OperatorID, "asked_by", from,
+		"detail", "its engine is down, and "+becomes)
+}
+
+// saysLast is what it says of itself, and why it takes no order any more, once its last word is said
+// or ctx is over.
+func (n *DownNode) saysLast(ctx context.Context) (says coord.NodeAway, refuses error) {
 	select {
 	case <-n.left.done:
 	case <-ctx.Done():
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if !stays && errors.Is(n.refuses, ErrNodeStopping) {
-		return coord.NodeAway{}, ErrNodeStopping
-	}
-	return n.told, nil
+	return n.told, n.refuses
 }
 
-// does has the node do what order says from here on, and answers what it says of itself then.
+// does has the node do what order says from here on, and answers what it says of itself then. It
+// is called with mu held.
 func (n *DownNode) does(ctx context.Context, order NodeOrder) (coord.NodeAway, error) {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	stays := n.told.State == coord.AwayStopped
+	stays := n.stays()
 	starts := n.told.Node != "" && !stays
 	switch {
 	case stays && order.Op == NodeStop,
@@ -504,22 +529,33 @@ func (n *DownNode) tell(ctx context.Context, wait time.Duration, say func(contex
 	within, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
 	if n.fleet == nil {
-		if n.fleet, err = n.reach(within); err != nil {
-			return err
+		fleet, unreached := n.reach(within)
+		n.goesOver(fleet, unreached)
+		if unreached != nil {
+			return unreached
 		}
 	}
 	if err = say(within); err != nil && ctx.Err() == nil && !errors.Is(err, errAnswered) {
-		n.letGo(ctx)
+		n.letGo(ctx, err)
 	}
 	return err
 }
 
-func (n *DownNode) letGo(ctx context.Context) {
-	if n.fleet != nil {
-		n.fleet.takeNone(ctx)
-		n.fleet.close()
-		n.fleet = nil
+// letGo gives up the way to the fleet, which failed as unreached says, nil for one that isn't needed
+// any more.
+func (n *DownNode) letGo(ctx context.Context, unreached error) {
+	if fleet := n.fleet; fleet != nil {
+		fleet.takeNone(ctx)
+		n.goesOver(nil, unreached)
+		fleet.close()
 	}
+}
+
+// goesOver has the way to the fleet be fleet from here on, nil for none, for which unreached is why.
+func (n *DownNode) goesOver(fleet *fleetReached, unreached error) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.fleet, n.unreached = fleet, unreached
 }
 
 // Leave ends what Start began with its last word. followed is whether another process of the node
@@ -530,7 +566,7 @@ func (n *DownNode) Leave(ctx context.Context, followed bool) {
 	word := n.lastWord(followed)
 	n.end()
 	<-n.ended
-	defer n.letGo(ctx) // Which answers whoever told the node to start.
+	defer n.letGo(ctx, nil) // Which answers whoever told the node to start.
 	defer n.left.say()
 	if n.fleet == nil {
 		return
@@ -547,8 +583,7 @@ func (n *DownNode) Leave(ctx context.Context, followed bool) {
 func (n *DownNode) lastWord(followed bool) func(coord.NodeAway, fleettime.Clock) *coord.NodeAway {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	told := n.told
-	stays := told.State == coord.AwayStopped
+	told, stays := n.told, n.stays()
 	n.refuses = ErrNodeStarting
 	if stays || !followed {
 		n.refuses = ErrNodeStopping
@@ -574,7 +609,7 @@ func (n *DownNode) lastWord(followed bool) func(coord.NodeAway, fleettime.Clock)
 // TellOnce has the record say that this node's engine failed and is started again by what runs
 // the node.
 func (n *DownNode) TellOnce(ctx context.Context) error {
-	defer n.letGo(ctx)
+	defer n.letGo(ctx, nil)
 	err := n.tell(ctx, tellOnceWait, func(ctx context.Context) error { return n.say(ctx, n.startsAgain) })
 	if errors.Is(err, jetstream.ErrNoFleet) {
 		return nil

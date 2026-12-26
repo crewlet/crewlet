@@ -48,6 +48,14 @@ func mayShutOut(id string, settings []string, b *config.Bootstrap, where fleetOn
 	return err != nil || !slices.ContainsFunc(all.atWorkBeside(id), placement.NodeProfile.RunsIngress)
 }
 
+// MayShutOut is [mayShutOut] of a change that this node is at work with. WHO ELSE TAKES REQUESTS MAY BE ANOTHER BY THEN than as
+// the change was made: a node that was stopped tries it whenever somebody has it started.
+func (e *Engine) MayShutOut(ctx context.Context, settings []string) bool {
+	ctx, cancel := context.WithTimeout(ctx, nodeJudgeWait)
+	defer cancel()
+	return mayShutOut(e.id, settings, e.boot, readOnce(ctx, e.whereAll))
+}
+
 // keepSettings has this node keep the change of its settings that it is at work with, and answers what became of that. One
 // that is kept already is answered as one that is. from is the node that took the request.
 func (e *Engine) keepSettings(ctx context.Context, keep SettingsKeep, from string) (*settingsfile.Change, error) {

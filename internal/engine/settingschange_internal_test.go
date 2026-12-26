@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/nodestart"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/settingsfile"
@@ -99,20 +100,34 @@ type trace struct {
 
 func (f *toldFleet) trace(t *testing.T, e *Engine) trace {
 	t.Helper()
+	out := f.traceBeside(t, e.id, e.settingsFile, e.starts)
+	_, out.Told = f.goes(e.id)
+	return out
+}
+
+// downTrace is the same of a node that n answers for, which ends as somebody has the engine started.
+func (f *toldFleet) downTrace(t *testing.T, n *DownNode) trace {
+	t.Helper()
+	out := f.traceBeside(t, n.id, n.settings, n.starts)
+	out.Told = n.asked.is()
+	return out
+}
+
+func (f *toldFleet) traceBeside(t *testing.T, id string, s *SettingsFile, starts nodestart.Files) trace {
+	t.Helper()
 	synctest.Wait()
-	out := trace{Holds: holdsNow(t, e.settingsFile)}
-	lies, err := os.ReadDir(filepath.Dir(e.settingsFile.File.Path()))
+	out := trace{Holds: holdsNow(t, s)}
+	lies, err := os.ReadDir(filepath.Dir(s.File.Path()))
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, entry := range lies {
 		out.Beside = append(out.Beside, entry.Name())
 	}
-	out.Says, out.Stands = f.says(t, e.id)
-	if out.Mode, err = e.starts.AskedMode(); err != nil {
+	out.Says, out.Stands = f.says(t, id)
+	if out.Mode, err = starts.AskedMode(); err != nil {
 		t.Fatal(err)
 	}
-	_, out.Told = f.goes(e.id)
 	return out
 }
 
@@ -528,8 +543,7 @@ func TestAChangeThatCannotBeMadeAfterAllIsNoOrder(t *testing.T) {
 	}
 }
 
-// ANY NODE HAS ANY OTHER CHANGE ITS SETTINGS, and hears of it what that one says itself; a node whose engine is down says
-// what to do instead.
+// ANY NODE HAS ANY OTHER CHANGE ITS SETTINGS, and hears of it what that one says itself.
 //
 // Mutations: change the settings of the node that was asked; leave out who asks, or that they may change what only a person
 // does; answer with a restart alone.
@@ -575,17 +589,6 @@ func TestSettingsAreChangedThroughAnyOther(t *testing.T) {
 		if same, err := ask("node-b", func(c *SettingsChange) { c.Patch = json.RawMessage(`{}`) }); err != nil ||
 			same.Node != "node-b" || same.Moves == nil || len(same.Moves) > 0 || same.Away != nil {
 			t.Errorf("a change to nothing else answers %+v (%v)", same, err)
-		}
-	})
-	synctest.Test(t, func(t *testing.T) {
-		f := newToldFleet()
-		b := f.started(t, "node-b", nil)
-		n := into(f).stopped(t, "stand-in")
-		n.Start(t.Context())
-		synctest.Wait()
-		if _, err := b.FleetNodes().Change(t.Context(), "node-a", changes(`{}`)); !errors.Is(err, ErrNodeNotRunning) ||
-			!strings.Contains(err.Error(), "Start it first, or make the change in the file on its machine") {
-			t.Errorf("a node whose engine is down answers %v", err)
 		}
 	})
 }
@@ -740,7 +743,7 @@ func TestTheTagIsOfAllThatTheNodeSays(t *testing.T) {
 			}
 			seen[now] = when
 		}
-		s.Flags["node.owner"] = "-owner" // No word of the file is another, and what gives a setting is.
+		s.Flags["logging.level"] = "-log-level" // No word of the file is another, and what gives a setting is.
 		s.Over = func(b *config.Bootstrap) error { b.Logging.Level = "warn"; return nil }
 		is("once a flag gives another value")
 		writeSettings(t, s.File.Path(), holdsNow(t, s)+"# Edited.\n")
