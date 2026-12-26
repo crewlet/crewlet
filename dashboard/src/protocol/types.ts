@@ -7610,7 +7610,17 @@ export interface SecondFactorEnrolled {
   status: "enrolled";
   /** The whole session that replaced an enrolment-only one, or absent. */
   session?: SignedIn;
+  /** What to do next where this node has not applied the factor yet, so the
+   *  enrolment-only session was not replaced; absent otherwise. */
+  detail?: string;
 }
+
+/**
+ * What redeeming an invitation answers: the session it opened, or, where this
+ * node has not applied the redemption yet, that the person has joined and how
+ * they sign in.
+ */
+export type InvitationRedeemed = SignedIn | { status: "joined"; detail: string };
 
 /** The one and only time a set of recovery codes is readable. */
 export interface RecoveryCodes {

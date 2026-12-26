@@ -47,14 +47,17 @@ const flightCookie = "__Host-crewlet_oidc_flight"
 // dana is somebody who signs in at the issuer.
 var dana = oidctest.Person{Key: "dana", Email: "dana@example.com"}
 
-// PersonByIssuer answers the estate's person where a link names them.
-func (e *estate) PersonByIssuer(_ context.Context, blind string) (iamdomain.Sighting, error) {
+// PersonByIssuer answers the estate's person where a link names them, and where
+// their counters stand.
+func (e *estate) PersonByIssuer(_ context.Context, blind string) (iamdomain.Sighting,
+	iamdomain.Counters, error) {
+
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if id := e.links[blind]; id != "" && id == e.person.ID {
-		return e.person, nil
+		return e.person, iamdomain.Counters{Epoch: e.counters.Epoch, Generation: e.counters.Generation}, nil
 	}
-	return iamdomain.Sighting{}, nil
+	return iamdomain.Sighting{}, iamdomain.Counters{}, nil
 }
 
 // SetIssuerLink records a link, refusing a subject somebody else holds as the
@@ -76,15 +79,22 @@ func (e *estate) SetIssuerLink(_ context.Context, in iamdomain.IssuerLinkEdit) (
 	return e.outcome("SetIssuerLink", in.OpID, 13), nil
 }
 
-// Redeem records a redemption.
-func (e *estate) Redeem(_ context.Context, in iamdomain.Redemption) (statelog.Result, error) {
+// Redeem records a redemption, refusing a second under one operation as the
+// domain refuses one the ledger answers with another attempt's person.
+func (e *estate) Redeem(_ context.Context, in iamdomain.Redemption) (iamdomain.Redeemed, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	used := slices.ContainsFunc(e.redemptions,
+		func(earlier iamdomain.Redemption) bool { return earlier.OpID == in.OpID })
 	e.redemptions = append(e.redemptions, in)
 	if err := e.refuse["Redeem"]; err != nil {
-		return statelog.Result{}, err
+		return iamdomain.Redeemed{}, err
 	}
-	return e.outcome("Redeem", in.OpID, 12), nil
+	if used {
+		return iamdomain.Redeemed{}, fmt.Errorf("invitation %s: %w", in.Invitation, iamdomain.ErrRefused)
+	}
+	return iamdomain.Redeemed{Result: e.outcome("Redeem", in.OpID, 12),
+		At: iamdomain.Counters{Epoch: e.counters.Epoch, Generation: e.counters.Generation}}, nil
 }
 
 // invitedEstate is the estate holding one live invitation for dana's address.

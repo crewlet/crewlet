@@ -345,8 +345,9 @@ type Directory interface {
 	SignIn(ctx context.Context, login, emailBlind string) (iamdomain.SignIn, error)
 
 	// PersonByIssuer resolves an issuer link's blind, on the same three
-	// answers ([iamdomain.Reader.PersonByIssuer]).
-	PersonByIssuer(ctx context.Context, blind string) (iamdomain.Sighting, error)
+	// answers, with where the person's counters stood
+	// ([iamdomain.Reader.PersonByIssuer]).
+	PersonByIssuer(ctx context.Context, blind string) (iamdomain.Sighting, iamdomain.Counters, error)
 
 	// SessionsToSignOut is the live sessions the issuer's back-channel
 	// logout ends, and whether this node vouches for the list at end, the
@@ -436,13 +437,17 @@ type Writer interface {
 	// is `/iam`'s ([iamdomain.Writer.Create]), and the company's first
 	// person arrives either way onto a human seat, like everybody after
 	// them: invited or created by an administrator or a Tier A token.
-	Redeem(ctx context.Context, in iamdomain.Redemption) (statelog.Result, error)
+	Redeem(ctx context.Context, in iamdomain.Redemption) (iamdomain.Redeemed, error)
 
 	// SetCredentials replaces a person's credential set, forming the new
 	// whole from their own row INSIDE the snapshot — which is what keeps
 	// a two-request enrolment from pairing an old decision with a new
 	// expectation.
 	SetCredentials(ctx context.Context, in iamdomain.CredentialSet) (statelog.Result, error)
+
+	// SpendSecondFactor records a second factor as used, judged in the
+	// record's own snapshot.
+	SpendSecondFactor(ctx context.Context, in iamdomain.FactorSpend) (iamdomain.FactorSpent, error)
 
 	// SetPassword replaces a person's password and moves their revocation
 	// epoch in ONE record, judged by the caller's own proof in its snapshot
@@ -957,6 +962,12 @@ func (s *Service) refuseSignIn(w http.ResponseWriter, r *http.Request,
 func (s *Service) refuseSignInWith(w http.ResponseWriter, r *http.Request,
 	in admission, attempt authevents.Failure, why string, detail map[string]string) {
 
+	s.countRefused(r, in, attempt, why)
+	httpjson.FailWith(w, http.StatusUnauthorized, httpjson.CodeSignInRefused, detail)
+}
+
+// countRefused is a refused sign-in on its curve, the audit trail and the log.
+func (s *Service) countRefused(r *http.Request, in admission, attempt authevents.Failure, why string) {
 	in.ticket.Fail()
 	s.audit.Failed(r.Context(), attempt)
 	log.WarnContext(r.Context(), "api_sign_in_refused",
@@ -966,7 +977,6 @@ func (s *Service) refuseSignInWith(w http.ResponseWriter, r *http.Request,
 		// operator's screen renders.
 		"reason", why, "method", string(attempt.Method), "route", r.URL.Path,
 		logging.Remote(auth.ClientOf(r)))
-	httpjson.FailWith(w, http.StatusUnauthorized, httpjson.CodeSignInRefused, detail)
 }
 
 // refuseUnchecked is a failed attempt on a node that cannot check every password
