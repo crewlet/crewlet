@@ -1407,9 +1407,8 @@ func drainLine(inFlight int, c drainCase, finish, probes, press string) []any {
 //     finish, and the drain gate refuses routes that would start new work.
 //  2. FINISH THE GIT REQUESTS ([api.App.DrainGit]), unless it is told not to wait:
 //     one a close cut starts over on a peer. Peers' upload RPCs are still served.
-//  3. WAIT FOR THE FLEET TO SPARE IT ([engine.Engine.AwaitSpared]), last of what is
-//     waited for: what was judged still holds as it goes. The rest is held to a limit
-//     ([engine.Engine.Closing]).
+//  3. WAIT FOR THE FLEET TO SPARE IT ([engine.Engine.AwaitSpared]), the last wait, so that
+//     what was judged still holds. What follows has a limit ([engine.Engine.Closing]).
 //  4. CLOSE THE LISTENER, not before: that fails liveness during a healthy drain.
 //  5. STOP THE CHAT HUB before the engine, whose appliers would announce into it.
 //  6. TEAR THE ENGINE DOWN: probes and git requests read the stores it closes.

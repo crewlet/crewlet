@@ -829,9 +829,9 @@ func TestAStopIsEndedOnlyPastItsLimit(t *testing.T) {
 
 	turned := began.Add(time.Hour)
 	stop.set(turned, true)
-	for _, at := range []time.Time{turned, turned.Add(limit)} {
-		if now = at; !w.check() || len(fired) != 0 {
-			t.Fatalf("a stop was ended %s after it last turned, inside the %s it may take", at.Sub(turned), limit)
+	for _, since := range []time.Duration{0, limit} {
+		if now = turned.Add(since); !w.check() || len(fired) != 0 {
+			t.Fatalf("a stop was ended %s after it last turned, inside the %s it may take", since, limit)
 		}
 	}
 	now = turned.Add(limit + time.Second)

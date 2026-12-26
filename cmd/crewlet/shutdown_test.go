@@ -48,10 +48,8 @@ func (h teardownHub) Stop(context.Context) { h.t.steps = append(h.t.steps, "hub"
 //   - DRAIN first, listener up: probes answer while turns finish; it refuses new work.
 //   - GIT REQUESTS next, but for a node told not to wait: a cut clone or push starts
 //     over on a peer, and one still running reads the estate the engine closes.
-//   - THE FLEET SPARES IT after both, or what was judged may hold no longer, and with
-//     the listener up, so that a node that waits can be told not to.
-//   - CLOSING once nothing is left to wait for: the limit it sets is on all that follows,
-//     and would end a node whose turns or git requests are still running.
+//   - THE FLEET SPARES IT last of the waits, listener up: it can be told not to wait.
+//   - CLOSING after the waits: its limit would end a node whose turns still run.
 //   - LISTENERS after all of these: closed first, a node failed liveness doing its job.
 //   - CHAT HUB after the drain: finishing turns post replies a peer's room learns of.
 //   - ENGINE last: it closes the broker and store the hub and probes use.
