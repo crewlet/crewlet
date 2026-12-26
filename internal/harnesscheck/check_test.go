@@ -161,6 +161,9 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 		c.fact(t, "kept", func(f *fact) { f.keptWhole(run, taken) })
 		point = c.continued(t, taken)
 	}
+	if profile, ok := harnessprofile.Builtin(name); ok && len(profile.AddressFiles) > 0 {
+		c.fact(t, "keys", func(f *fact) { f.takesKeys(t, c.box(t)) })
+	}
 
 	var told ran
 	c.fact(t, "note", func(f *fact) {
@@ -335,6 +338,9 @@ type check struct {
 	model    *script
 	home     string // every box's, for a rig that stays put
 
+	// last is the newest box: for a rig that stays put, any before it is gone from its place.
+	last sandbox.Sandbox
+
 	mu      sync.Mutex
 	release string
 	found   []finding
@@ -424,6 +430,7 @@ func (c *check) box(t *testing.T) sandbox.Sandbox {
 	if err = c.runner.Install(t.Context(), box); err != nil {
 		t.Fatalf("Install: %v", err)
 	}
+	c.last = box
 	return box
 }
 
@@ -668,6 +675,9 @@ type takenSession struct {
 // take takes the session of r, box's last run, as the engine's capture does.
 func (c *check) take(t *testing.T, box sandbox.Sandbox, r ran) takenSession {
 	t.Helper()
+	if c.rig.staysPut && box != c.last {
+		t.Fatal("the check made another box before it took this one's session, which moved its home aside: take it first")
+	}
 	var out takenSession
 	if r.Captured != nil {
 		if out.packed, out.err = os.ReadFile(r.Captured.Path); out.err != nil {

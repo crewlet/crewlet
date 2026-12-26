@@ -823,7 +823,7 @@ func TestEveryFieldALaunchHandsItsBoxIsAccountedFor(t *testing.T) {
 			"MemorySaves": url}},
 		{Spec{}, map[string]string{"Placement": ids, "Harness": ids, "TurnID": ids, "Seat": ids, "Conversation": ids,
 			"Check": ids, "Env": inSet, "CredentialFiles": inSet, "CredentialRules": paths, "LoginPaths": paths,
-			"Secrets": inSet, "Issued": ids, "Repos": ids}},
+			"AddressFiles": paths, "Naming": ids, "Secrets": inSet, "Issued": ids, "Repos": ids}},
 		{LaunchRequest{}, map[string]string{"Turn": ids, "System": prose, "Brief": prose, "Handover": prose,
 			"Task": prose, "Label": prose, "Ask": prose, "Spec": inSet, "Skills": prose, "Model": ids, "Effort": ids,
 			"MemoryAuthors": ids, "GitHubMirrors": paths, "Browser": ids, "ProviderKey": ids, "Fleet": ids, "Entry": ids,

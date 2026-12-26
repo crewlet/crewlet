@@ -686,28 +686,28 @@ func TestAnAddressIsTakenOutOfAnyLineThatSetsIt(t *testing.T) {
 		for _, end := range []string{"\n", "\r\n", "\r", ""} {
 			content := line + end
 			if end != "" {
-				content = line + end + "A='1'" + end + "# " + address + "=x" + end + "A=2" + end + line + end
+				content = line + end + "A='1'" + end + "# " + address + "=x" + end + "A=2" + end + strings.TrimPrefix(line, "\ufeff") + end
 			}
-			rest, names := rule.LessAddresses([]byte(content), []string{"OPENAI_API_KEY"}, nil)
-			want := commentMark + strings.TrimSpace(strings.TrimPrefix(line, "\ufeff")) + end
+			rest, names, _ := rule.LessAddresses([]byte(content), []string{"OPENAI_API_KEY"}, nil)
+			want := markOf(whyAddress) + strings.TrimSpace(strings.TrimPrefix(line, "\ufeff")) + end
 			if end != "" {
 				want += "A='1'" + end + "# " + address + "=x" + end + "A=2" + end
 			}
 			if string(rest) != want || !slices.Equal(names, []string{address}) {
 				t.Errorf("%q leaves %q without %q, want %q", content, rest, names, want)
 			}
-			if again, _ := rule.LessAddresses(append(slices.Clone(rest), "\n"+line...), []string{"OPENAI_API_KEY"}, nil); strings.Count(
+			if again, _, _ := rule.LessAddresses(append(slices.Clone(rest), "\n"+line...), []string{"OPENAI_API_KEY"}, nil); strings.Count(
 				string(again), commentMark) != 1 {
 				t.Errorf("%q set anew leaves %q, want it said once", line, again)
 			}
 		}
 	}
-	for _, own := range []string{"OPENAI_API_KEY=k\n", "export OPENAI_API_KEY='k'\n"} {
-		if rest, names := rule.LessAddresses([]byte(own+address+"=x\n"), []string{"OPENAI_API_KEY"}, nil); len(names) > 0 {
+	for _, own := range []string{"OPENAI_API_KEY=key-1\n", "export OPENAI_API_KEY='key-1'\n"} {
+		if rest, names, _ := rule.LessAddresses([]byte(own+address+"=x\n"), []string{"OPENAI_API_KEY"}, nil); len(names) > 0 {
 			t.Errorf("a key the file holds lost its address: %q", rest)
 		}
 	}
-	if rest, _ := rule.LessAddresses([]byte("OPENAI_API_KEY=\n"+address+"=x\n"), []string{"OPENAI_API_KEY"}, nil); sets(rest, address) {
+	if rest, _, _ := rule.LessAddresses([]byte("OPENAI_API_KEY=\n"+address+"=x\n"), []string{"OPENAI_API_KEY"}, nil); sets(rest, address) {
 		t.Error("an empty key kept its address")
 	}
 }
@@ -726,7 +726,7 @@ func TestAnAddressIsOfTheKeyBesideIt(t *testing.T) {
 		t.Fatal("no built-in hermes profile")
 	}
 	rule := hermes.FileRule(".env")
-	const at, own = "OPENROUTER_BASE_URL", "OPENROUTER_API_KEY=own\n"
+	const at, own = "OPENROUTER_BASE_URL", "OPENROUTER_API_KEY=own-1\n"
 	for name, tc := range map[string]struct {
 		file, address string
 		entrys        []string
@@ -739,7 +739,7 @@ func TestAnAddressIsOfTheKeyBesideIt(t *testing.T) {
 		"not the entry's file's":            {"", "OPENAI_BASE_URL", nil, false},
 	} {
 		file := tc.file + tc.address + "=https://a.example.com\n"
-		if rest, names := rule.LessAddresses([]byte(file), []string{"OPENAI_API_KEY"}, tc.entrys); sets(rest, tc.address) != tc.stays ||
+		if rest, names, _ := rule.LessAddresses([]byte(file), []string{"OPENAI_API_KEY"}, tc.entrys); sets(rest, tc.address) != tc.stays ||
 			(len(names) == 0) != tc.stays {
 			t.Errorf("%s: with OpenAI's key in the environment the file holds %q less %q, want %s there: %v",
 				name, rest, names, tc.address, tc.stays)
@@ -775,7 +775,7 @@ func TestAnotherServicesKeyStaysBesideALogin(t *testing.T) {
 	rule := hermes.FileRule(".env")
 	const (
 		shared = "OPENAI_API_KEY=key-a\nOPENAI_BASE_URL=https://a.example.com\n"
-		steps  = "GEMINI_API_KEY=own\nGEMINI_BASE_URL=https://own.example.com\n"
+		steps  = "GEMINI_API_KEY=own-1\nGEMINI_BASE_URL=https://own.example.com\n"
 		over   = "OPENAI_BASE_URL=https://step.example.com\n"
 	)
 	by, err := rule.Brings([]byte(shared))
@@ -806,7 +806,7 @@ func TestAnotherServicesKeyStaysBesideALogin(t *testing.T) {
 	rest, taken, dropped, err := rule.Without([]byte(shared+steps+over), &by)
 	if err != nil || !sets(rest, "GEMINI_API_KEY") || !sets(rest, "GEMINI_BASE_URL") || sets(rest, "OPENAI_API_KEY") ||
 		sets(rest, "OPENAI_BASE_URL") || !slices.Equal(dropped, []string{"OPENAI_BASE_URL"}) ||
-		!strings.Contains(string(rest), commentMark+"OPENAI_BASE_URL=https://step.example.com") ||
+		!strings.Contains(string(rest), markOf(whyAddress)+"OPENAI_BASE_URL=https://step.example.com") ||
 		strings.Contains(string(rest), "a.example.com") || strings.Contains(string(taken), "own") {
 		t.Errorf("less its login the file holds %q, %q taken and %q dropped (%v)", rest, taken, dropped, err)
 	}
@@ -820,14 +820,16 @@ func TestAnotherServicesKeyStaysBesideALogin(t *testing.T) {
 	}
 }
 
-// AN ADDRESS TWO KEYS SIGN IN AT, of which a login has one, goes by which of them the
-// file at hand keeps. A box's keeps the other, so the address stays with that one as
-// the login goes in or out. A seat's home never gets it, so there the address comes
-// with the login's.
+// AN ADDRESS SEVERAL KEYS ARE SENT TO GOES WITH THEM, whichever the harness takes first, as a
+// login goes into a file that holds another, or is handed beside one: the other key was meant
+// for that address alone. Once the login is out again the address stays with the one that is
+// left. A seat's home never gets the other, so there it comes with the login's.
 //
-// Mutations, each red: in a box, take the address with the login's key; in a seat's
-// home, leave it with the key that stays out.
-func TestAnAddressTwoKeysSignInAtStaysWithTheOneThatIsKept(t *testing.T) {
+// Mutations, each red: leave the address, or the other key, beside the login's; take one that
+// is none of the provider's, one the harness takes for no key, or one with no address beside
+// it; pass over a numbered one; take the address out with the login's key; in a seat's home,
+// leave it with the key that stays out.
+func TestAnAddressSeveralKeysAreSentToGoesWithThem(t *testing.T) {
 	t.Parallel()
 	hermes, ok := Builtin("hermes")
 	if !ok {
@@ -838,17 +840,44 @@ func TestAnAddressTwoKeysSignInAtStaysWithTheOneThatIsKept(t *testing.T) {
 	if !slices.Contains(rule.LoginKeys, login) || slices.Contains(rule.LoginKeys, other) {
 		t.Fatalf("the premise: %s is a login key of the file's and %s is none", login, other)
 	}
-	const file = other + "=own\n" + address + "=https://a.example.com\n"
-	if rest, names := rule.LessAddresses([]byte(file), []string{login}, nil); !sets(rest, address) || len(names) > 0 {
-		t.Errorf("with %s in the environment a box's file holds %q less %q, want %s there", login, rest, names, address)
+	const at = address + "=https://a.example.com\n"
+	for _, tc := range []struct {
+		given, own, value string
+		goes              bool // The person's key, with the address where there is one.
+		at                string
+	}{
+		{given: login, own: other, value: "own-1", at: at, goes: true}, {given: other, own: login, value: "own-1", at: at, goes: true},
+		{given: login, own: login + "_2", value: "own-1", at: at, goes: true}, {given: login, own: other + "_12", value: "own-1", at: at, goes: true},
+		{given: login, own: other, value: "${MINE}", at: at, goes: true}, {given: login, own: other, value: "changeme", at: at},
+		{given: login, own: other, value: "${" + login + "}", at: at}, {given: login, own: login + "_1", value: "own-1", at: at},
+		{given: login, own: "DEEPSEEK_API_KEY", value: "own-1", at: at}, {given: login, own: other, value: "own-1"},
+	} {
+		file := tc.own + "=" + tc.value + "\n" + tc.at
+		var want []string
+		if tc.at != "" {
+			want = append(want, address)
+		}
+		if tc.goes {
+			want = append(want, tc.own)
+		}
+		slices.Sort(want)
+		judge := func(how string, rest []byte, names []string, err error) {
+			if err != nil || !slices.Equal(names, want) || sets(rest, address) || sets(rest, tc.own) == tc.goes ||
+				strings.Contains(string(rest), whyOther(tc.given)) != tc.goes {
+				t.Errorf("with %s %s, %q becomes %q less %q (%v), want less %q", tc.given, how, file, rest, names, err, want)
+			}
+		}
+		rest, names, err := rule.LessAddresses([]byte(file), []string{tc.given}, nil)
+		judge("in the environment", rest, names, err)
+		rest, names, err = rule.Onto([]byte(file), []byte(tc.given+"=new-1\n"))
+		judge("put in", rest, names, err)
 	}
-	in, dropped, err := rule.Onto([]byte(file), []byte(login+"=new\n"))
-	if err != nil || !sets(in, address) || !sets(in, login) || len(dropped) > 0 {
-		t.Errorf("with %s put in a box's file holds %q less %q (%v), want %s there", login, in, dropped, err, address)
-	}
-	out, _, _, err := rule.Without([]byte(file+login+"=old\n"), &Brought{Keys: []string{login}})
-	if err != nil || !sets(out, address) || !sets(out, other) || sets(out, login) {
-		t.Errorf("with %s taken out a box's file holds %q (%v), want %s beside %s", login, out, err, address, other)
+	const file = other + "=own-1\n" + at
+	for _, left := range []string{other, login + "_2"} {
+		out, _, _, err := rule.Without([]byte(left+"=own-1\n"+at+login+"=old\n"), &Brought{Keys: []string{login}})
+		if err != nil || !sets(out, address) || !sets(out, left) || sets(out, login) {
+			t.Errorf("with %s taken out a box's file holds %q (%v), want %s beside %s", login, out, err, address, left)
+		}
 	}
 	seat, err := rule.SeatLogin([]byte(file + login + "=new\n"))
 	if err != nil || !sets(seat, address) || !sets(seat, login) || sets(seat, other) {
@@ -878,7 +907,7 @@ func TestAKeyThatStaysKeepsItsAddress(t *testing.T) {
 					continue
 				}
 				pairs++
-				own := key + "=own\n" + address + "=https://store.example.com\n"
+				own := key + "=own-1\n" + address + "=https://store.example.com\n"
 				const given = "OPENAI_API_KEY=old\nOPENAI_BASE_URL=https://old.example.com\n"
 				by, err := rule.Brings([]byte(given))
 				if err != nil {

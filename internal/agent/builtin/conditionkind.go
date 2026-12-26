@@ -121,6 +121,11 @@ func sandboxClassIsTheNodes(why sandbox.Why) bool {
 		// an image the runtime refuses), which a person's edit changes and
 		// nothing in a mail reaches.
 		return true
+	case sandbox.WhySignInAddress:
+		// THE NODE'S: a settings file the company's setup recipe or the box image
+		// puts in the box, read before the run's job starts, so nothing a mail
+		// asked wrote it.
+		return true
 	}
 	return false
 }

@@ -173,6 +173,14 @@ type Spec struct {
 	// launch that continues in a box looks at ([Coordinator.settleLogin]).
 	LoginPaths map[string]harnessprofile.FileRule
 
+	// AddressFiles is each file of Harness's own settings under a box's home that may
+	// name a sign-in's address ([Coordinator.settleAddresses]), looked at in order.
+	AddressFiles []harnessprofile.AddressRule
+
+	// Naming is how a launch names Harness's provider where nobody does
+	// ([fitEnvironment]).
+	Naming harnessprofile.ProviderNaming
+
 	// Secrets is every value the launch hands the box from a credential
 	// position ([HandedSecrets.Values]). A container box's home cache
 	// ([Local.CreateProvisioned]) caches no step that writes one into a file,
@@ -1491,6 +1499,27 @@ type HoldTries struct {
 	Given int
 }
 
+// ErrUnheard is a question NOTHING IN THE BOX HEARD: it could not be put, or its shell never
+// began it. It is no word of the harness's, so nothing is decided by it.
+var ErrUnheard = errors.New("nothing in the box heard the question")
+
+// ProviderNamer is the optional word of a runner whose harness can be asked whose the
+// names in its settings are, before a job starts. A question nothing heard is [ErrUnheard],
+// told from one the harness could not answer.
+type ProviderNamer interface {
+	// ProviderIDs is the provider's id, in small letters, for each of names that the
+	// harness in box knows, an alias's too; a name it does not know is not in it.
+	ProviderIDs(ctx context.Context, box Sandbox, names []string) (map[string]string, error)
+
+	// HarnessRelease is the release of the harness in box, as [ValidRelease] holds one.
+	HarnessRelease(ctx context.Context, box Sandbox) (string, error)
+
+	// ProviderHomes is where the harness itself calls each provider of ids, by its id,
+	// AS NOTHING OF THE BOX'S SAYS IT: no setting, variable or plugin of a person's has
+	// a word in the answer.
+	ProviderHomes(ctx context.Context, box Sandbox, ids []string) (map[string]string, error)
+}
+
 // HoldAsker is the optional word of a runner whose box asks the engine what to
 // do once its main agent rests with work of its own still running ([RunHold]):
 // its run is offered the tool that chooses. A runner without it ends its run by
@@ -1628,6 +1657,10 @@ type RunRequest struct {
 	RefusedBrief string
 
 	Env map[string]string
+
+	// Held is each variable that the run's wrapper sets to this value once the box's login
+	// shell has read its profile, unset where that is "" ([fitEnvironment]).
+	Held map[string]string
 
 	// SeededLogin is a run whose launch put its entry's login into the box's
 	// home ([Spec.CredentialFiles]), false where nobody is signed in to it: a

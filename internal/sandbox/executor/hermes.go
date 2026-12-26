@@ -457,15 +457,15 @@ func (Hermes) Parse(stdout []byte) sandbox.Result { return decodeAll(&hermesEven
 // artifactFiles is what a Hermes run leaves in its box beside the session it
 // continues: the overlays with their tokens and the managed .env beside them,
 // the plugin's settings and record, the routes, the kept brief, the client's
-// error stream, the carry script, and the note helper with its launch config
-// and the system prompt with the checkouts' sections.
+// error stream, the carry script and the one that asks for its providers, and the
+// note helper with its launch config and the system prompt with the checkouts' sections.
 func (Hermes) artifactFiles(p Paths) []string {
 	return []string{p.HermesOverlay(), p.HermesManagedEnv(), p.HermesOverlayStaged(), p.HermesOverlayFresh(), p.HermesPluginConfig(),
 		p.HermesRecord(), p.HermesOpenRequests(), p.HermesNotesURL(), p.HermesNotesURLFresh(), p.HermesSkillsURL(),
 		p.HermesSkillsURLFresh(), p.HermesBrief(), p.HermesStderr(), p.HermesCarry(), p.HermesCarryErrors(),
 		p.HermesRecordRead(), p.HermesRunStart(), p.HermesNoteHelper(), p.HermesCheckoutLaunch(),
 		p.HermesCheckoutSections(), p.HermesSystem(), p.HermesSearched(),
-		p.HermesSessions() + ".next", p.HermesReleaseSaid()}
+		p.HermesSessions() + ".next", p.HermesReleaseSaid(), p.HermesProviders()}
 }
 
 // artifactDirs is the staging directory a Hermes run installs its plugin from

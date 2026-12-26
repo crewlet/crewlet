@@ -132,8 +132,8 @@ func TestACatalogueGapIsConfiguration(t *testing.T) {
 func TestEveryClassIsKnown(t *testing.T) {
 	t.Parallel()
 	waits := map[sandbox.Why]bool{
-		sandbox.WhyConfiguration: false, sandbox.WhySetupUnavailable: true,
-		sandbox.WhyProviderUnavailable: true,
+		sandbox.WhyConfiguration: false, sandbox.WhySignInAddress: false,
+		sandbox.WhySetupUnavailable: true, sandbox.WhyProviderUnavailable: true,
 	}
 	if len(sandbox.Whys) != len(waits) {
 		t.Fatalf("%d classes declared, %d judged here", len(sandbox.Whys), len(waits))

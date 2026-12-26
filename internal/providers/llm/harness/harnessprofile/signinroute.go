@@ -53,6 +53,14 @@ type SignInRoute struct {
 	// agent itself turns on, or in place of the entry's own ([SignIns.displaces]).
 	MaySign []string `yaml:"may_sign,omitempty"`
 
+	// ByHost says that the key its address's host is named for may sign its calls in
+	// too, whichever that is ([keysAt]).
+	ByHost bool `yaml:"by_host,omitempty"`
+
+	// NamedByLaunch says that a launch that brings the route's key and an address of it
+	// names it as the run's provider, where nobody names one ([ProviderNaming]).
+	NamedByLaunch bool `yaml:"named_by_launch,omitempty"`
+
 	// Skip is the one of MaySign that turns off the signing of the route's calls by
 	// a cloud's keys (CLAUDE_CODE_SKIP_BEDROCK_AUTH); empty for none.
 	Skip string `yaml:"skip,omitempty"`
@@ -156,6 +164,130 @@ type RegionalService struct {
 // ProviderNamedByModel is the [Profile.ProviderNamedBy] of a harness whose model
 // begins with its provider's name and a slash.
 const ProviderNamedByModel = "model"
+
+// ProviderNaming is how a launch names its run's provider where nobody else does.
+type ProviderNaming struct {
+	// Variable names it ([Profile.ProviderNamedBy]), and Routes is each route it
+	// names ([SignInRoute.NamedByLaunch]).
+	Variable string
+	Routes   []SignInRoute
+}
+
+// Naming is the profile's [ProviderNaming], the zero one where it names no route.
+func (p *Profile) Naming() ProviderNaming {
+	n := ProviderNaming{Variable: p.ProviderNamedBy}
+	for _, r := range p.SignInRoutes {
+		if r.NamedByLaunch {
+			n.Routes = append(n.Routes, r)
+		}
+	}
+	if len(n.Routes) == 0 {
+		return ProviderNaming{}
+	}
+	return n
+}
+
+// Of is the variable a launch that signs its run in with by sets, and to which provider:
+// one it gives a key and an address, where by's environment names none. Both are empty
+// otherwise. What the harness's files say goes first ([ProviderNaming.SaidIn]).
+func (n ProviderNaming) Of(by Launched) (variable, provider string) {
+	if namesProvider(by.Env[n.Variable]) {
+		return "", ""
+	}
+	for _, r := range n.Routes {
+		if by.places(r) && slices.ContainsFunc(r.Signs, func(key string) bool {
+			return strings.TrimSpace(by.Env[key]) != "" || slices.Contains(by.Keys, key)
+		}) {
+			return n.Variable, r.ID
+		}
+	}
+	return "", ""
+}
+
+// SaidIn reports whether content, a copy of rule's file, says where the run's model is
+// called: it names a provider, by the variable or beside the model, or gives the model an
+// address that isn't by's.
+func (n ProviderNaming) SaidIn(rule AddressRule, content []byte, by Launched) bool {
+	if rule.dotenv() {
+		said := lastSets(content)[n.Variable]
+		return said.sure && slices.ContainsFunc(said.values, namesProvider)
+	}
+	doc, err := decodeYAML(content)
+	if err != nil {
+		return false
+	}
+	if rule.Variables && namesProvider(textOf(doc[n.Variable])) {
+		return true
+	}
+	return slices.ContainsFunc(rule.Parts, func(part AddressPart) bool {
+		settings := doc
+		if part.Part != "" {
+			settings, _ = doc[part.Part].(map[string]any)
+		}
+		if part.Part != "" && !part.AsTop {
+			return false
+		}
+		return namesProvider(textOf(settings[rule.Provider])) || slices.ContainsFunc(part.Address, func(name string) bool {
+			at := textOf(settings[name])
+			return at != "" && !slices.ContainsFunc(n.Routes, func(r SignInRoute) bool { return by.names(at, r) })
+		})
+	})
+}
+
+// LessAuto is content, a copy of rule's file, with each setting commented out that says no
+// more than that the harness picks the provider itself, with its name, for a
+// launch that names one ([ProviderNaming.Of]).
+func (n ProviderNaming) LessAuto(rule AddressRule, content []byte) (rest []byte, names []string, err error) {
+	picks := func(value string) bool { return value != "" && !namesProvider(value) }
+	if rule.dotenv() {
+		read, readErr := readEnv(content)
+		if readErr != nil {
+			return nil, nil, readErr
+		}
+		less, taken := read.less(content, nil, func(set envSet) string {
+			if set.name == n.Variable && picks(set.raw) {
+				return whyOpen
+			}
+			return ""
+		})
+		return less, taken.Settings(), nil
+	}
+	doc, err := decodeYAML(content)
+	if err != nil {
+		//nolint:nilerr // [AddressRule.LessAddress] answers for a file nobody can read.
+		return content, nil, nil
+	}
+	var out []goneSetting
+	if rule.Variables && picks(textOf(doc[n.Variable])) {
+		out = append(out, goneSetting{path: []any{n.Variable}, why: whyOpen})
+	}
+	for _, part := range rule.Parts {
+		settings, at := doc, []any{rule.Provider}
+		if part.Part != "" {
+			settings, _ = doc[part.Part].(map[string]any)
+			at = []any{part.Part, rule.Provider}
+		}
+		if (part.Part == "" || part.AsTop) && picks(textOf(settings[rule.Provider])) {
+			out = append(out, goneSetting{path: at, why: whyOpen})
+		}
+	}
+	if len(out) == 0 {
+		return content, nil, nil
+	}
+	for _, one := range out {
+		names = append(names, pathText(one.path))
+	}
+	if rest, err = settingsOut(content, out); err != nil {
+		return nil, nil, fmt.Errorf("%s: %w", strings.Join(names, ", "), err)
+	}
+	return rest, names, nil
+}
+
+// namesProvider reports whether value, of a variable that names the run's provider, does.
+func namesProvider(value string) bool {
+	value = strings.TrimSpace(value)
+	return value != "" && !strings.EqualFold(value, "auto")
+}
 
 // signs reports whether the route lists name as signing its calls in.
 func (r SignInRoute) signs(name string) bool {
@@ -576,6 +708,12 @@ func (p *Profile) validateSignInRoutes(add func(string, ...any)) {
 		}
 		if r.Skip != "" && !slices.Contains(r.MaySign, r.Skip) {
 			add("sign_in_routes[%d] skip %q is not one of the route's may_sign", i, r.Skip)
+		}
+		if r.ByHost && len(r.Address) == 0 {
+			add("sign_in_routes[%d] by_host is set without an address, whose host names the key", i)
+		}
+		if r.NamedByLaunch && (len(r.Address) == 0 || len(r.Signs) == 0 || p.ProviderNamedBy == "" || p.ProviderNamedBy == ProviderNamedByModel) {
+			add("sign_in_routes[%d] named_by_launch needs an address, a key that signs and the variable provider_named_by names", i)
 		}
 		if r.SkipValue != "" && r.Skip == "" {
 			add("sign_in_routes[%d] skip_value is set without skip", i)

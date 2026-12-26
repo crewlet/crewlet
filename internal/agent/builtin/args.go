@@ -435,6 +435,10 @@ var sandboxConditions = map[sandbox.Why]conditionSaid{
 	sandbox.WhyConfiguration: {clause: "the coding sandbox isn't set up for this",
 		person: "The coding sandbox isn't set up for this. An administrator needs " +
 			"to fix its setup.", stuck: true},
+	sandbox.WhySignInAddress: {clause: "a settings file in the coding sandbox may name " +
+		"another address for its model's sign-in",
+		person: "A settings file in the coding sandbox may name another address for its " +
+			"model's sign-in. An administrator needs to fix its setup.", stuck: true},
 	sandbox.WhySetupUnavailable: {clause: "a download the coding sandbox's setup " +
 		"makes failed for now",
 		person: "A download the coding sandbox's setup makes failed for now. " +
