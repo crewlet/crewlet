@@ -278,6 +278,7 @@ func TestAStreamThatSaysARequestWasLostMarksItsRun(t *testing.T) {
 		{"agy, a reply cut off with no usage stated", AntigravityCLI{}.Events(), `{"event":"step_update","step_update":{"step_index":1,"state":"ERROR","step_type":"agent_response"}}` + "\n" + `{"event":"step_update","step_update":{"step_index":2,"state":"DONE","step_type":"error_message"}}` + "\n" + `{"event":"step_update","step_update":{"step_index":3,"state":"DONE","step_type":"agent_response","usage":{"input_tokens":5002,"output_tokens":90}}}`, true},
 		{"agy, an empty reply", AntigravityCLI{}.Events(), `{"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"agent_response"}}` + "\n" + `{"event":"step_update","step_update":{"step_index":2,"state":"DONE","step_type":"error_message"}}` + "\n" + `{"event":"step_update","step_update":{"step_index":3,"state":"DONE","step_type":"agent_response","usage":{"input_tokens":5002,"output_tokens":90}}}`, true},
 		{"agy, a word on a reply that came whole", AntigravityCLI{}.Events(), `{"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"agent_response","usage":{"input_tokens":5002,"output_tokens":90}}}` + "\n" + `{"event":"step_update","step_update":{"step_index":2,"state":"DONE","step_type":"error_message"}}` + "\n" + `{"event":"step_update","step_update":{"step_index":3,"state":"DONE","step_type":"agent_response","usage":{"input_tokens":5002,"output_tokens":90}}}`, false},
+		{"agy, a reply still being written", AntigravityCLI{}.Events(), `{"event":"step_update","step_update":{"step_index":1,"state":"ACTIVE","step_type":"agent_response"}}` + "\n" + `{"event":"step_update","step_update":{"step_index":2,"state":"DONE","step_type":"error_message"}}`, false},
 		{"agy, no reply at all", AntigravityCLI{}.Events(), `{"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"error_message"}}` + "\n" + `{"event":"step_update","step_update":{"step_index":2,"state":"DONE","step_type":"agent_response","usage":{"input_tokens":5002,"output_tokens":90}}}`, false},
 	} {
 		decodeAll(c.dec, []byte(c.line))
@@ -310,6 +311,7 @@ func TestAntigravitysStreamIsItsLogsWitness(t *testing.T) {
 		"its answer begun":              {failed + step("agent_response", "ACTIVE", ""), true},
 		"failed for good":               {reply + step("tool", "DONE", "") + failed, false},
 		"about a reply that came whole": {reply + failed + reply, false},
+		"a reply that never ended":      {step("agent_response", "ACTIVE", "") + failed + reply, true},
 		"a reply that broke off":        {step("agent_response", "ERROR", "") + failed + reply, false},
 	} {
 		dec := &agyEvents{}
