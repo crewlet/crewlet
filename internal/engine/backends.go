@@ -110,7 +110,8 @@ type Backends struct {
 	carrier func() func() error
 	// dataWrites and leaseWrites have a client's acknowledged writes prove the link they
 	// crossed ([jetstream.Queue.DataWrites], [jetstream.Queue.LeaseWrites]).
-	dataWrites, leaseWrites func(natsjs.JetStream) natsjs.JetStream
+	dataWrites  func(natsjs.JetStream) jetstream.DataWriter
+	leaseWrites func(natsjs.JetStream) jetstream.LeaseWriter
 
 	// api is the JetStream API this node's broker is addressed in.
 	api jsapi.API
@@ -937,7 +938,7 @@ func countFeedRestarts(rec *metrics.Recorder) func(jetstream.FeedRestart) {
 // (an executor row's owner_epoch), so a single node mints from the persistent
 // counter a fleet does (coord/kv.Epochs).
 func attachCoordination(ctx context.Context, b *config.Bootstrap, out *Backends,
-	js, leases natsjs.JetStream) error {
+	js jetstream.DataWriter, leases jetstream.LeaseWriter) error {
 	// ONE CEILING OVER THE WHOLE BRING-UP, because this is where the
 	// sequence actually is: every replicated bucket of both coordination
 	// stores, across two calls, each of which would otherwise discover a

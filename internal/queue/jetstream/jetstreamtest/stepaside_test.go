@@ -291,3 +291,57 @@ func TestAMemberTurnedOffByItsServerGoesWithItsNode(t *testing.T) {
 		return err == nil && len(f.clients[off].StoppedWrites()) == 0
 	})
 }
+
+// A MEMBER CUT OFF FROM ITS PEERS ACKNOWLEDGES WHAT IS WRITTEN TO A STREAM THAT IT ALONE KEEPS, for as long
+// as it is cut off, so that proves nothing of its data path: a node that went on by it would keep
+// its agents on a side of the cluster that serves nobody.
+//
+// Mutation: a stream of one copy proves too.
+func TestAnAcknowledgementOfOneCopyProvesNothingOfACutOffMember(t *testing.T) {
+	c := StartPartitionableCluster(t, 3, js.Config{})
+	conn, api := memberAPI(t, c, 0)
+	alone := ""
+	for n := 0; alone == ""; n++ {
+		if n == 30 {
+			t.Fatal("none of 30 streams of one copy is on member 0")
+		}
+		name := fmt.Sprint("ALONE", n)
+		if _, err := api.CreateStream(t.Context(), jetstream.StreamConfig{Name: name, Subjects: []string{name}, Replicas: 1, MaxBytes: 1 << 20}); err != nil {
+			t.Fatalf("make a stream: %v", err)
+		}
+		eventually(t, stepping, name+" led", func() bool {
+			return slices.ContainsFunc(c.Servers, func(s *js.Server) bool { return s.LeadsStream(name) })
+		})
+		if c.Servers[0].LeadsStream(name) {
+			alone = name
+		}
+	}
+	q := c.Client(t, 0)
+	path, writes := q.ProveDataPath(), q.DataWrites(api)
+	write := func() {
+		if _, err := writes.Publish(t.Context(), alone, nil); err != nil {
+			t.Fatalf("premise: a write to a stream on the member itself: %v", err)
+		}
+	}
+	asked, err := conn.SubscribeSync("$JS.>")
+	if err != nil {
+		t.Fatalf("listen to what the client asks: %v", err)
+	}
+	write()
+	// UNTIL IT KNOWS THE STREAM'S COPIES: before that no write to it counts, one copy or three. One goroutine asks
+	// for them and probes, so its next probe goes out once it has read the answer.
+	for _, request := range []string{".STREAM.INFO." + alone, ".API.INFO"} {
+		eventually(t, stepping, "the client asking "+request, func() bool {
+			msg, err := asked.NextMsg(time.Second)
+			return err == nil && strings.HasSuffix(msg.Subject, request)
+		})
+	}
+	if err := path(); err != nil {
+		t.Fatalf("premise: a whole cluster's member reads its data path as %v", err)
+	}
+	c.Partition(t, 0)
+	eventually(t, stepping, "the data path refused though every write is acknowledged", func() bool {
+		write()
+		return errors.Is(path(), js.ErrDataPathUnproven)
+	})
+}

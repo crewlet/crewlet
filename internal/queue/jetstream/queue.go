@@ -453,6 +453,8 @@ type Queue struct {
 	// pathTiming is ZERO FOR PRODUCTION ([Queue.dataPathTiming]); set only by
 	// this package's tests, before the probe starts.
 	pathTiming dataPathTiming
+	// copies is what an acknowledged write is judged by (provingwrite.go).
+	copies streamCopies
 	// leases is the lease connection last handed out ([Queue.LeaseLink]),
 	// and leasePath its link's probe where it crosses one; under mu.
 	leases    *nats.Conn

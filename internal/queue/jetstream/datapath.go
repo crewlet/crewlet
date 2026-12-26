@@ -72,6 +72,9 @@ type dataPathTiming struct {
 	// probe asks the fleet's JetStream once: an AccountInfo on the queue's
 	// own client.
 	probe func(context.Context) error
+	// after runs once a probe is answered with success, before the next one goes out: the data
+	// path's reads what its writes are judged by ([Queue.learnCopies]). Nil runs nothing.
+	after func(context.Context)
 }
 
 // dataPath is a queue's proof that the fleet's JetStream answers on the path
@@ -179,7 +182,10 @@ func (d *dataPath) run(ctx context.Context) {
 		var probeCtx context.Context
 		probeCtx, cancel = context.WithTimeout(ctx, d.timing.cap)
 		go func(asked uint64) {
-			d.answer(asked, d.timing.probe(probeCtx))
+			err := d.timing.probe(probeCtx)
+			if d.answer(asked, err); err == nil && d.timing.after != nil {
+				d.timing.after(probeCtx)
+			}
 			answered <- struct{}{}
 		}(gen)
 	}
@@ -429,6 +435,7 @@ func (q *Queue) dataPathTiming() dataPathTiming {
 			return err
 		}
 	}
+	t.after = q.learnCopies
 	return t
 }
 
