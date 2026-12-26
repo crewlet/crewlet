@@ -22,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/module/pack"
 	"github.com/crewlet/crewlet/internal/module/registry"
 	"github.com/crewlet/crewlet/internal/module/storeindex"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // `crewlet module`: writing an integration, and installing one.
@@ -221,7 +222,7 @@ func describe(w io.Writer, offer modulesapi.Offer, name string) {
 		}
 	}
 	section("Sends requests to", now.Hosts)
-	var secrets, writes, reads, events, words []string
+	var secrets, writes, reads, events, reworded []string
 	for _, s := range now.Secrets {
 		whose := "the company's"
 		if s.Agents {
@@ -246,9 +247,9 @@ func describe(w io.Writer, offer modulesapi.Offer, name string) {
 	}
 	section("Wakes agents, and tells them", events)
 	for _, r := range offer.Reworded {
-		words = append(words, r.Of, "  was: "+strings.Join(r.Was, " / "), "  now: "+strings.Join(r.Now, " / "))
+		reworded = append(reworded, r.Of, "  was: "+strings.Join(r.Was, " / "), "  now: "+strings.Join(r.Now, " / "))
 	}
-	section("Words that changed", words)
+	section("Words that changed", reworded)
 	section("It no longer asks for these, whose answers are removed", answers(offer.Stale))
 	section("It doesn't work until somebody fills these in", answers(offer.Needed))
 	fmt.Fprintln(w)
@@ -374,7 +375,7 @@ func moduleRemove(environ config.Source, args []string, stdin io.Reader, stdout,
 		return fmt.Errorf("this company installed no module named %s", name)
 	case len(m.Connections) > 0:
 		return fmt.Errorf("%s is connected as %s; disconnect it first, on the dashboard's Integrations page",
-			m.Title, strings.Join(m.Connections, " and "))
+			m.Title, words.And(m.Connections))
 	}
 	if err := agree(stdin, stdout, fmt.Sprintf("Remove %s %s (%s)?", m.Title, m.Version, name), yes); err != nil {
 		return err
