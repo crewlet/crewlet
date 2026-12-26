@@ -14,8 +14,8 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'say ./internal/engine ^TestANodeWithASnapshotOfItsOwnNeedsNoReanchor$ 3'
-          - 'brkset zo-own-snapshot-refused'
+          - 'race ./internal/engine ^TestAReanchorOpensNoGenerationAFloorStandsAt$ 5'
+          - 'race ./internal/engine ^TestAReanchorOpensNoGenerationAFloorStandsAt$ 5'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -24,7 +24,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: fc904381fc37377403506c059a0a1623a4fec17a
+          ref: 6290080e0e0909a614465b16d2c1d976fac62c4b
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:

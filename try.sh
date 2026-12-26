@@ -88,6 +88,10 @@ for g in s[max(i,0):].split('\n\n'):
         if n<9: print('\n'.join(l[:200] for l in g.split('\n')[:44])); print()
 PY
 	;;
+race) # PKG REGEX COUNT: vet, then the rounds under the race detector
+	go vet "$1" || exit 3; echo "vet ok"
+	go test -race -vet=off -count="$3" -v -timeout 25m -run "$2" "$1" > /tmp/m.log 2>&1; rc=$?
+	echo "rc $rc pass $(grep -cE "^--- PASS" /tmp/m.log) fail $(grep -cE "^--- FAIL" /tmp/m.log) races $(grep -c 'DATA RACE' /tmp/m.log)"; exit $rc ;;
 say)
 	go test -vet=off -count="$3" -v -timeout 15m -run "$2" "$1" > /tmp/m.log 2>&1; rc=$?
 	echo "pass $(grep -cE "^--- PASS" /tmp/m.log) fail $(grep -cE "^--- FAIL" /tmp/m.log)"; grep -E "^\s*--- FAIL|^\s+[a-z_]+\.go:[0-9]+:|^(ok|FAIL|#)" /tmp/m.log | grep -v "a forced reanchor while" | cut -c1-7000 | head -40; exit $rc ;;
