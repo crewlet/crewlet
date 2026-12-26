@@ -58,7 +58,7 @@ type ReviewInput struct {
 	Outcome string
 
 	// Rescued marks an outcome the engine synthesised because the executor
-	// never submitted one. It selects the wording of the outcome line, so
+	// submitted none it could read. It selects the wording of the outcome line, so
 	// the reviewer is told nobody committed to that word.
 	Rescued bool
 
@@ -364,7 +364,7 @@ func RefusedReplies(replies []RefusedReply) string {
 func outcomeLine(outcome string, rescued bool) string {
 	if rescued {
 		return "`" + outcome + "` — written by the engine: the agent's pass ended " +
-			"without reporting an outcome at all."
+			"without reporting an outcome the engine could read."
 	}
 	return "`" + outcome + "` — the agent's own word for how this round ended."
 }

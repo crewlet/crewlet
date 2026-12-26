@@ -55,18 +55,28 @@ type Wrapper interface {
 	Unwrap() Callable
 }
 
-// TargetOf is the target a call of tool acts on, through every [Wrapper]
-// around it, or "" (the whole tool) for a tool that is not [Targeted].
-func TargetOf(tool Callable, args map[string]any) string {
+// declaring is tool as the T it declares itself, through every [Wrapper] around
+// it, and false where neither it nor what it wraps is one.
+func declaring[T any](tool Callable) (T, bool) {
 	for tool != nil {
-		if t, ok := tool.(Targeted); ok {
-			return t.RefusalTarget(args)
+		if t, ok := tool.(T); ok {
+			return t, true
 		}
 		w, ok := tool.(Wrapper)
 		if !ok {
-			return ""
+			break
 		}
 		tool = w.Unwrap()
+	}
+	var none T
+	return none, false
+}
+
+// TargetOf is the target a call of tool acts on, through every [Wrapper]
+// around it, or "" (the whole tool) for a tool that is not [Targeted].
+func TargetOf(tool Callable, args map[string]any) string {
+	if t, ok := declaring[Targeted](tool); ok {
+		return t.RefusalTarget(args)
 	}
 	return ""
 }

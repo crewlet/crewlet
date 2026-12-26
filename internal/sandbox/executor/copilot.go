@@ -65,6 +65,10 @@ func (Copilot) Name() string { return CopilotName }
 // answered whole (measured on 1.0.129).
 func (Copilot) MCPCallCeiling() time.Duration { return 0 }
 
+// NamesTool is `<server>-<tool>` (measured on 1.0.129). The characters it writes as `-`
+// in a server's name are none a run's server is named with (internal/config's rule).
+func (Copilot) NamesTool(name, server, tool string) bool { return name == server+"-"+tool }
+
 // ResidentPeak is measured on 1.0.129 (residentpeak.go): MiB at
 // one turn, then resuming 16, 64, 128 and 256 MiB of session.
 func (Copilot) ResidentPeak() ResidentPeak {

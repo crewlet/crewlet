@@ -942,7 +942,7 @@
   - `internal/engine.TestASavesIntervalIsReadOffThisNodesRevision`
   - `internal/engine.TestTheDrainSavesBesideItsWaitForTurns`
   - `internal/agent/runner.TestTheReviewerReadsALateCallAsAnEarlierRunsCall`
-  - `internal/agent/runner.TestAResumedRunMayCiteADeliveryALateCallMade`
+  - `internal/agent/runner.TestARunMayCiteADeliveryItsTurnMadeBeforeIt`
   - `internal/engine.TestARecordOfAnEarlierRoundReachesTheNextRoundsLogThroughItsSessionsLedger`
   - `internal/engine.TestACallLandingBeforeASendBacksOpeningReachesTheSentBackJob`
   - `internal/engine.TestASendBacksLaunchHandsItsOpeningTheReadItsBriefsWereBuiltFrom`
