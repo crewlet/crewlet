@@ -34,7 +34,8 @@ func keepHolds(rig *coordRig, run PendingRun) (slots int, conversation, seat boo
 //
 // Mutations: let the box go on any one of them, and its work is deleted; count a store's silence
 // as a cell's, and a longer one deletes it; scan again for a record or a count that failed, and
-// the next turn is not told what the scan removed; hold the seat for it, and its mail waits.
+// the next turn is not told what the scan removed; hold the seat for it, and its mail waits; count
+// the box as needed ([PendingRun.needsBox]), and a node that is to stop waits for it.
 func TestAnUnansweredKeepLeavesItsBox(t *testing.T) {
 	t.Parallel()
 	store := func(call string) func(*coordRig, *keptStore, bool) {
@@ -92,6 +93,9 @@ func TestAnUnansweredKeepLeavesItsBox(t *testing.T) {
 						t.Fatalf("with no answer the box is still to keep %v, killed %v, the run holding %d slots, its "+
 							"conversation %v and the whole seat %v; want it there and its conversation alone waiting",
 							row.KeepingBox(), killed(), slots, conversation, seat)
+					}
+					if rig.get("t2").needsBox() {
+						t.Error("the box still to keep holds its node from a stop, its job's result collected")
 					}
 					if long {
 						rig.now = rig.now.Add(2 * keepUnlookedFor)
@@ -155,6 +159,52 @@ func TestAStoresSilenceAfterTheRecordsLeavesTheBox(t *testing.T) {
 		rig.fireRetries()
 		if _, kept := records.record(run.SandboxID); !kept || !rig.gone("t2") {
 			t.Errorf("once both answered the box is recorded %v, its ending finished %v; want it kept", kept, rig.gone("t2"))
+		}
+	})
+}
+
+// A NODE STOPPED WHILE A STORE IS SILENT KEEPS THE BOX ONCE IT IS BACK: the job's result is kept and
+// its box holds the turn's files alone, so nothing waits for it to go ([Waiter.Hosted]); the row
+// still says the box is to keep, and the next process keeps it.
+//
+// Mutations: let the box go on the clock's silence, and the turn's files are deleted; leave a
+// recovered ending's keep to nobody, and the box and its conversation wait for good.
+func TestANodeBackFromAStopKeepsTheBoxAStoresSilenceLeft(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		rig, logbook, provider, records, _, m := keepingNode(t, 32<<30)
+		launchBase(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"), nil)
+		run := decideSettled(t, rig, "t2", CaptureLanded)
+		if err := rig.pending.KeepOutcome(t.Context(), run, KeptOutcome{Launch: run.LaunchID}); err != nil {
+			t.Fatalf("KeepOutcome: %v", err)
+		}
+		first := rig.coordinator
+		first.pending = &refusingStore{inner: rig.pending, refuse: []string{"RunsNow"}}
+		endUnanswered(t, rig, run)
+		first.Stop()
+		if row := rig.get("t2"); !row.KeepingBox() || row.needsBox() {
+			t.Fatalf("the stopped node's row says its box is still to keep %v and needed %v; want it to keep, "+
+				"holding no stop", row.KeepingBox(), row.needsBox())
+		}
+
+		opts, lease := rig.opts, Fence{Owner: "node-a:2", Epoch: rigLease.Epoch + 1}
+		opts.Lease = leased(lease)
+		next, err := NewCoordinator(opts)
+		if err != nil {
+			t.Fatalf("NewCoordinator: %v", err)
+		}
+		t.Cleanup(next.Stop)
+		next.SetManager(m)
+		next.node, next.keep, next.sessions, next.restore = first.node, first.keep, first.sessions, first.restore
+		next.kept.heads, next.kept.meter = first.kept.heads, first.kept.meter
+		if err := next.RecoverSeat(t.Context(), "swe", lease.Owner, lease.Epoch, rigInbox, nil); err != nil {
+			t.Fatalf("RecoverSeat: %v", err)
+		}
+		rig.fireRetries()
+		_, kept := records.record(run.SandboxID)
+		if killed := slices.Contains(provider.KilledIDs(), run.SandboxID); !kept || killed || !rig.gone("t2") {
+			t.Errorf("the next process recorded the box %v, killed it %v and finished its ending %v; want it kept",
+				kept, killed, rig.gone("t2"))
 		}
 	})
 }

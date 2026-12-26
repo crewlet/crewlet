@@ -236,6 +236,10 @@ func decideSettled(t *testing.T, rig *coordRig, turnID string, state CaptureStat
 			State: state, Final: true}); err != nil || !stamped {
 		t.Fatalf("StampCapture = %v, %v", stamped, err)
 	}
+	if marked, err := rig.pending.MarkHarnessEnd(t.Context(), turnID, run.LaunchID,
+		EndRead{End: HarnessEndOwnRun}); err != nil || !marked { // as the read that collected its job does
+		t.Fatalf("MarkHarnessEnd = %v, %v", marked, err)
+	}
 	if _, _, err := rig.pending.DecideEnding(t.Context(), turnID, Decision{
 		License: License{WhileIn: Active, Launch: EveryLaunch}, Reclaim: true}); err != nil {
 		t.Fatalf("DecideEnding: %v", err)
