@@ -671,6 +671,9 @@ const LostRequestMark = lostRequestMark
 // LostUnreadMark is the line that says a run's record of its requests was not read.
 const LostUnreadMark = lostUnreadMark
 
+// LostHeardMark is the line that says a run's record told of a request sent again.
+const LostHeardMark = lostHeardMark
+
 // DroppedMark is the line that says a reply was dropped for a newer message.
 const DroppedMark = droppedMark
 

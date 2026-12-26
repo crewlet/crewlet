@@ -12,7 +12,7 @@ import (
 // unanswered within its client's bound, it has no HTTP status, so its vendor may
 // have billed the answer, and the harness states the second answer's usage alone
 // (measured on every runner, but for the prompt Claude Code and Antigravity CLI
-// state). A REFUSED one, a 429 or a 500, has its status and bills nothing. What
+// 1.5.30 state). A REFUSED one, a 429 or a 500, has its status and bills nothing. What
 // was lost is not guessed: the figure is marked short ([types.SpendWhyRequestLost]).
 //
 // Where its stream says so, a harness's decoder reads it ([requestLoser]). Most
@@ -109,19 +109,18 @@ func lostRequestRead(file, lost, except string) string {
 // lostReleases is, for each runner, the releases what it says of a lost request
 // was measured on. A SET, NEVER A RANGE: another release may word one otherwise,
 // and what it lost would go unsaid. A runner's own pinned release is in its set
-// (TestEveryRegisteredRunnerSaysALostRequest). Claude Code has none: its log is read
-// by its form ([claudeLostLine]).
+// (TestEveryRegisteredRunnerSaysALostRequest). Claude Code and Antigravity CLI have
+// none: their logs are read by their form ([claudeLostLine], [agyLostLine]).
 var lostReleases = map[string][]string{
-	AntigravityCLIName: {"1.5.30"},
-	CodexName:          {"0.171.0", "0.180.0"},
-	CopilotName:        {"1.0.129"},
-	GrokName:           {"2.0.15"},
-	HermesName:         {"0.23.3", "1.0.8", "1.1.0"},
-	KimiName:           {"2.7.2"},
-	MuseName:           {"1.4.25"},
-	OpenCodeName:       {"2.3.2"},
-	PiName:             {"1.6.0", "1.12.0"},
-	QwenCodeName:       {"0.28.4"},
+	CodexName:    {"0.171.0", "0.180.0"},
+	CopilotName:  {"1.0.129"},
+	GrokName:     {"2.0.15"},
+	HermesName:   {"0.23.3", "1.0.8", "1.1.0"},
+	KimiName:     {"2.7.2"},
+	MuseName:     {"1.4.25"},
+	OpenCodeName: {"2.3.2"},
+	PiName:       {"1.6.0", "1.12.0"},
+	QwenCodeName: {"0.28.4"},
 }
 
 // lostWords is the runners that tell a lost request from a refused one by WORDS of
@@ -138,7 +137,7 @@ var lostWords = map[string]struct {
 	record, ended, asked bool
 	floor                string
 }{
-	AntigravityCLIName: {record: true},
+	AntigravityCLIName: {record: true, floor: agyFloor()},
 	ClaudeCodeName:     {record: true, floor: claudeLostFloor},
 	GrokName:           {record: true, ended: true},
 	HermesName:         {record: true, asked: true},

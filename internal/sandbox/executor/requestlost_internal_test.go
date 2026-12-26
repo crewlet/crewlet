@@ -57,7 +57,7 @@ func TestEveryRegisteredRunnerSaysALostRequest(t *testing.T) {
 		if len(measured) == 0 {
 			t.Errorf("%s's lost requests are read on no release: measure them, then add it to lostReleases", h.Name())
 		}
-		worded := slices.Contains([]string{AntigravityCLIName, GrokName, HermesName}, h.Name())
+		worded := slices.Contains([]string{GrokName, HermesName}, h.Name())
 		if got := lostOn(h.Name(), chargedOn("99.0.0"), true, lostSigns{}); (got == types.SpendWhyLostUnread) != worded || !worded && got != "" {
 			t.Errorf("%s on a release not measured says %q of its lost requests, read by its words %v", h.Name(), got, worded)
 		}
@@ -88,7 +88,10 @@ func TestALostRequestsWordsAreReadOnAMeasuredReleaseAlone(t *testing.T) {
 		measured, elsewhere types.SpendGapWhy
 	}{
 		{AntigravityCLIName, streamed, lost, lost},
-		{AntigravityCLIName, recorded, lost, notRead},
+		{AntigravityCLIName, recorded, lost, lost},
+		{AntigravityCLIName, lostSigns{}, "", ""},
+		{AntigravityCLIName, lostSigns{resent: true}, notRead, notRead},
+		{AntigravityCLIName, lostSigns{resent: true, heard: true}, "", ""},
 		{ClaudeCodeName, lostSigns{streamed: true, stated: true}, lost, lost},
 		{ClaudeCodeName, lostSigns{stated: true}, "", ""},
 		{ClaudeCodeName, recorded, lost, lost},
@@ -272,6 +275,10 @@ func TestAStreamThatSaysARequestWasLostMarksItsRun(t *testing.T) {
 		{"pi, a 500", Pi{}.Events(), pi(`500: {\"message\":\"terminated\"}`), false},
 		{"agy, a reply cut off", AntigravityCLI{}.Events(), `{"event":"step_update","step_update":{"step_index":3,"state":"ERROR","step_type":"agent_response","usage":{"input_tokens":5002,"output_tokens":0}}}`, true},
 		{"agy, a 500", AntigravityCLI{}.Events(), `{"event":"step_update","step_update":{"step_index":3,"state":"DONE","step_type":"error_message"}}`, false},
+		{"agy, a reply cut off with no usage stated", AntigravityCLI{}.Events(), `{"event":"step_update","step_update":{"step_index":1,"state":"ERROR","step_type":"agent_response"}}` + "\n" + `{"event":"step_update","step_update":{"step_index":2,"state":"DONE","step_type":"error_message"}}` + "\n" + `{"event":"step_update","step_update":{"step_index":3,"state":"DONE","step_type":"agent_response","usage":{"input_tokens":5002,"output_tokens":90}}}`, true},
+		{"agy, an empty reply", AntigravityCLI{}.Events(), `{"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"agent_response"}}` + "\n" + `{"event":"step_update","step_update":{"step_index":2,"state":"DONE","step_type":"error_message"}}` + "\n" + `{"event":"step_update","step_update":{"step_index":3,"state":"DONE","step_type":"agent_response","usage":{"input_tokens":5002,"output_tokens":90}}}`, true},
+		{"agy, a word on a reply that came whole", AntigravityCLI{}.Events(), `{"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"agent_response","usage":{"input_tokens":5002,"output_tokens":90}}}` + "\n" + `{"event":"step_update","step_update":{"step_index":2,"state":"DONE","step_type":"error_message"}}` + "\n" + `{"event":"step_update","step_update":{"step_index":3,"state":"DONE","step_type":"agent_response","usage":{"input_tokens":5002,"output_tokens":90}}}`, false},
+		{"agy, no reply at all", AntigravityCLI{}.Events(), `{"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"error_message"}}` + "\n" + `{"event":"step_update","step_update":{"step_index":2,"state":"DONE","step_type":"agent_response","usage":{"input_tokens":5002,"output_tokens":90}}}`, false},
 	} {
 		decodeAll(c.dec, []byte(c.line))
 		if got := c.dec.(requestLoser).lostRequest(); got != c.lost {
@@ -279,10 +286,46 @@ func TestAStreamThatSaysARequestWasLostMarksItsRun(t *testing.T) {
 		}
 	}
 }
-// A LINE TOO LONG TO READ WHOLE SAYS A LOST REQUEST BY ITS ENDS: a failed message of
-// pi's by the error in its tail.
+
+// ANTIGRAVITY CLI'S STREAM SAYS WHERE A REQUEST WAS SENT AGAIN, whatever ended the
+// first, so a log with no line of one is in a form not known. What failed for good, or
+// was about a reply that came whole, was not sent again.
 //
-// Mutation: read neither end of one, and it goes red.
+// Mutation: take any `error_message` step for one, or leave the reply after it out,
+// and a row goes red.
+func TestAntigravitysStreamIsItsLogsWitness(t *testing.T) {
+	t.Parallel()
+	step := func(kind, state, usage string) string {
+		return `{"event":"step_update","step_update":{"state":"` + state + `","step_type":"` + kind + `"` + usage + `}}` + "\n"
+	}
+	const usage = `,"usage":{"input_tokens":5002,"output_tokens":90}`
+	failed, reply := step("error_message", "DONE", ""), step("agent_response", "DONE", usage)
+	for name, c := range map[string]struct {
+		lines string
+		again bool
+	}{
+		"no failure":                    {reply + reply, false},
+		"sent again":                    {failed + reply, true},
+		"sent again after a tool":       {reply + step("tool", "DONE", "") + failed + reply, true},
+		"its answer begun":              {failed + step("agent_response", "ACTIVE", ""), true},
+		"failed for good":               {reply + step("tool", "DONE", "") + failed, false},
+		"about a reply that came whole": {reply + failed + reply, false},
+		"a reply that broke off":        {step("agent_response", "ERROR", "") + failed + reply, false},
+	} {
+		dec := &agyEvents{}
+		decodeAll(dec, []byte(c.lines))
+		if got := dec.resent(); got != c.again {
+			t.Errorf("%s: sent again %v, want %v", name, got, c.again)
+		}
+	}
+}
+
+// A LINE TOO LONG TO READ WHOLE SAYS A LOST REQUEST BY ITS ENDS: a failed message of
+// pi's by the error in its tail, and one of Antigravity CLI's by being a reply, the
+// answer to a request sent again and none lost itself.
+//
+// Mutation: read neither end of one, or take it for a reply that came empty, and it
+// goes red.
 func TestALineTooLongToReadWholeStillTellsOfALostRequest(t *testing.T) {
 	t.Parallel()
 	long := func(head, tail string) LongLine {
@@ -299,6 +342,20 @@ func TestALineTooLongToReadWholeStillTellsOfALostRequest(t *testing.T) {
 		if dec.lost != lost {
 			t.Errorf("pi, %q: lost %v, want %v", words, dec.lost, lost)
 		}
+	}
+	failed := []byte(`{"event":"step_update","step_update":{"step_index":2,"state":"DONE","step_type":"error_message"}}`)
+	reply := long(`{"event":"step_update","step_update":{"step_index":3,"state":"DONE","step_type":"agent_response","text_delta":"`, `"}}`)
+	about, answer := &agyEvents{}, &agyEvents{}
+	about.Skipped(reply)
+	about.Line(failed)
+	about.Skipped(reply)
+	if about.lost || about.again {
+		t.Errorf("Antigravity CLI, about a long reply: lost %v and sent again %v, want neither", about.lost, about.again)
+	}
+	answer.Line(failed)
+	answer.Skipped(reply)
+	if answer.lost || !answer.again {
+		t.Errorf("Antigravity CLI, a long answer: lost %v and sent again %v, want it sent again alone", answer.lost, answer.again)
 	}
 }
 

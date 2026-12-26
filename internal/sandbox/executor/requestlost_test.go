@@ -209,7 +209,8 @@ func qwenStarted(prompt string) string {
 // beside it.
 //
 // Mutation: leave the read out of a runner's script, narrow its pattern to one
-// of the lines, or let a refused one through, and its row goes red.
+// of the lines, let a refused one through, or don't say that Antigravity CLI's log
+// told of one, and its row goes red.
 func TestARequestAHarnessLostMarksItsRun(t *testing.T) {
 	t.Parallel()
 	prereqtest.OnPath(t, "ps", "a stand-in reads how it was launched", "install procps")
@@ -250,6 +251,9 @@ func TestARequestAHarnessLostMarksItsRun(t *testing.T) {
 					marks := strings.Count(stream, executor.LostRequestMark)
 					if lost && marks != 1 || !lost && marks != 0 {
 						t.Errorf("the stream holds the mark %d times, for a request lost: %v:\n%s", marks, lost, stream)
+					}
+					if name == executor.AntigravityCLIName && strings.Count(stream, executor.LostHeardMark) != 1 {
+						t.Errorf("the stream doesn't say that the log told of a request sent again:\n%s", stream)
 					}
 					if strings.Contains(stream, "words") {
 						t.Errorf("the stream holds the record's own words:\n%s", stream)
@@ -807,7 +811,7 @@ func TestARunOnAReleaseNotMeasuredSaysItsLostRequestsWereNotRead(t *testing.T) {
 	const lost, unread = types.SpendWhyRequestLost, types.SpendWhyLostUnread
 	// What a run says there with no mark, and with its script's.
 	elsewhere := map[string][2]types.SpendGapWhy{
-		executor.AntigravityCLIName: {unread, unread}, executor.ClaudeCodeName: {"", lost},
+		executor.AntigravityCLIName: {"", lost}, executor.ClaudeCodeName: {"", lost},
 		executor.CodexName: {"", lost}, executor.CopilotName: {"", lost},
 		executor.HermesName: {unread, lost}, executor.MuseName: {"", lost}, executor.PiName: {"", lost},
 	}
