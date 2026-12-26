@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -37,8 +38,143 @@ var placedLayouts = []string{"a file", "a link", "a link to a link", "a link int
 	"a linked directory", "a linked directory closed to new files", "a link in a linked directory", "a file in a closed directory",
 	"no file", "no directory"}
 
-// newPlacedHome holds the file and writes the run's in its place.
+// heldHomes is each home [newPlacedHome] was asked for, by its shell and layout: held once, by the
+// real hold, and copied for every case, which meets a script at each of its steps.
+var heldHomes sync.Map
+
+// heldHome is a home as its hold left it: its files by their paths below the root, at when.
+type heldHome struct {
+	once sync.Once
+	home placedHome
+	tree []heldEntry
+	when time.Time
+}
+
+type heldEntry struct {
+	at, link string
+	info     os.FileInfo
+	text     []byte
+}
+
+// newPlacedHome is a home whose file a run holds, the run's in its place.
 func newPlacedHome(t *testing.T, argv []string, layout string) *placedHome {
+	t.Helper()
+	kept, _ := heldHomes.LoadOrStore(strings.Join(argv, " ")+", "+layout, &heldHome{})
+	held := kept.(*heldHome) //nolint:errcheck,forcetypeassert // the map holds nothing else
+	held.once.Do(func() {
+		home := holdPlacedHome(t, argv, layout)
+		held.home, held.when, held.tree = *home, time.Now(), home.entries()
+	})
+	if held.tree == nil {
+		t.Fatalf("no home was held for %q under %q", layout, argv)
+	}
+	return held.copied(t)
+}
+
+// entries is all below the home's root, a directory before what is in it.
+func (h *placedHome) entries() []heldEntry {
+	h.t.Helper()
+	var all []heldEntry
+	h.do(filepath.WalkDir(h.root, func(at string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		e := heldEntry{at: strings.TrimPrefix(at, h.root)}
+		if e.info, err = d.Info(); err != nil {
+			return err
+		}
+		switch {
+		case d.Type()&os.ModeSymlink != 0:
+			e.link, err = os.Readlink(at)
+		case !d.IsDir():
+			for _, other := range all {
+				if os.SameFile(other.info, e.info) {
+					return fmt.Errorf("%s and %s are one file, which a copy would make two", other.at, e.at)
+				}
+			}
+			e.text, err = os.ReadFile(at) //nolint:gosec // the test's own directory
+		}
+		all = append(all, e)
+		return err
+	}))
+	return all
+}
+
+// copied is the home at a root of t's own: its records name that root, and its times are as long
+// ago as they were when it was held.
+func (held *heldHome) copied(t *testing.T) *placedHome {
+	t.Helper()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, since := held.home, time.Since(held.when)
+	moved := func(text string) string { return strings.ReplaceAll(text, held.home.root, root) }
+	h.t, h.root = t, root
+	for _, at := range []*string{&h.live, &h.target, &h.held, &h.theirs, &h.dir} {
+		*at = moved(*at)
+	}
+	for _, e := range held.tree {
+		switch at := root + e.at; {
+		case e.link != "":
+			h.do(os.Symlink(moved(e.link), at))
+		case e.info.IsDir():
+			h.do(os.MkdirAll(at, 0o700))
+		default:
+			h.do(os.WriteFile(at, []byte(moved(string(e.text))), 0o600))
+		}
+	}
+	for _, e := range slices.Backward(held.tree) { // a directory once all in it is there
+		if e.link != "" {
+			continue
+		}
+		at := root + e.at
+		h.do(os.Chtimes(at, time.Time{}, e.info.ModTime().Add(since)))
+		h.do(os.Chmod(at, e.info.Mode().Perm()))
+		if e.info.IsDir() && e.info.Mode().Perm()&0o200 == 0 {
+			t.Cleanup(func() { _ = os.Chmod(at, 0o700) }) //nolint:gosec // the test's own directory
+		}
+	}
+	return &h
+}
+
+// A COPIED HOME READS AS ONE HELD ANEW, in every layout: the same files, links, modes and texts, but
+// for the root and the hold's own token, and nothing in it leads to the home it was copied from.
+//
+// Mutations, each red: leave the root in a copied text or link; copy no mode.
+func TestACopiedHomeReadsAsOneHeldAnew(t *testing.T) {
+	t.Parallel()
+	for _, layout := range placedLayouts {
+		t.Run(layout, func(t *testing.T) {
+			t.Parallel()
+			argv := []string{"dash"}
+			reads := func(h *placedHome) []string {
+				token := strings.TrimSpace(readAt(h.held + heldToken))
+				if token == "" { // held for the box alone
+					token = "no token"
+				}
+				var all []string
+				for _, e := range h.entries() {
+					all = append(all, strings.NewReplacer(h.root, "ROOT", token, "TOKEN").Replace(fmt.Sprintf("%s %s %q %q", e.at, e.info.Mode(), e.link, e.text)))
+				}
+				return all
+			}
+			copied, anew := newPlacedHome(t, argv, layout), holdPlacedHome(t, argv, layout)
+			if got, want := reads(copied), reads(anew); !slices.Equal(got, want) {
+				t.Errorf("a copied home reads\n%s\nand one held anew\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+			}
+			kept, _ := heldHomes.Load("dash, " + layout)
+			for _, e := range copied.entries() {
+				if from := kept.(*heldHome).home.root; from == copied.root || strings.Contains(e.link+string(e.text), from) { //nolint:errcheck,forcetypeassert // the map holds nothing else
+					t.Errorf("%s leads to the home it was copied from: %q %q", e.at, e.link, e.text)
+				}
+			}
+		})
+	}
+}
+
+// holdPlacedHome holds the file and writes the run's in its place.
+func holdPlacedHome(t *testing.T, argv []string, layout string) *placedHome {
 	t.Helper()
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -441,10 +577,10 @@ func TestAPutBackKilledAtAnyStepIsFinishedByTheNext(t *testing.T) {
 func (h *placedHome) onceFull(cmd string, n int) (int, string, int) {
 	h.t.Helper()
 	calls := h.t.TempDir()
-	bin := numberedPrograms(h.t, []string{"cat", "cp", "ln"}, calls, "if [ $n -ge "+strconv.Itoa(n)+" ]; then case $name in "+
+	numbered := numberedPrograms(h.t, []string{"cat", "cp", "ln"}, calls, "[ $_sn -ge "+strconv.Itoa(n)+" ]", "if [ $n -ge "+strconv.Itoa(n)+" ]; then case $name in "+
 		"cp) for at do :; done; printf '{' > \"$at\"; exit 1;; ln) exit 1;; "+
 		"cat) if [ -f /proc/self/fd/1 ]; then printf '{'; exit 1; fi;; esac; fi")
-	code, _, said := saidUnder(h.t, h.argv, "", standIns(h.t, bin)+soonLock(h.t, cmd))
+	code, _, said := saidUnder(h.t, h.argv, "", numbered+soonLock(h.t, cmd))
 	started, err := os.ReadDir(calls)
 	h.do(err)
 	return code, said, len(started)
@@ -891,22 +1027,38 @@ func TestAHoldWithNoRecordLeftIsGivenBackOnceItsLeaseLapsed(t *testing.T) {
 // homePrograms are the programs a hold and a put-back start.
 var homePrograms = strings.Fields("cat chmod cp ln mkdir mv od readlink rm rmdir stat touch tr uname")
 
-// numberedPrograms is a directory of names standing in for the real programs ([standIns]):
-// each takes the first number n nobody has, by a file of that name in at, runs body, and goes on
-// as the program it is named for, name, body meeting no stand-in on PATH. A pipe starts two at
-// once, so the number is taken in one step. ONE FILE UNDER EVERY NAME, and no program started to
-// count: a case runs a script once for each program it starts.
-func numberedPrograms(t *testing.T, names []string, at, body string) string {
+// numberedPrograms begins a script in which each program named takes the first number n nobody has,
+// by a file of that name in at, and runs body before it goes on as itself, name, body meeting no
+// stand-in on PATH. THE SCRIPT'S OWN SHELL TAKES THE NUMBER, and starts nothing more where when, a
+// test of "$_sn", says that body has nothing to do: a case runs a script once for each program it
+// starts. A pipe starts two at once, so the number is taken in one step, looked for from the last
+// one noted, which may be behind. A name reached past its function takes its number itself.
+func numberedPrograms(t *testing.T, names []string, at, when, body string) string {
 	t.Helper()
-	bin, one := t.TempDir(), t.TempDir()+"/stand-in"
-	writeHostProgram(t, one, []byte("#!/bin/sh\nPATH="+shellword.Quote(os.Getenv("PATH"))+"\nname=${0##*/} n=1; set -C\n"+
-		"until { printf '' > "+at+"/$n; } 2> /dev/null || [ $n -gt 9999 ]; do n=$((n+1)); done; set +C\n"+body+"\nexec \"$name\" \"$@\"\n"), 0o700)
+	dir := t.TempDir()
+	one, last := dir+"/stand-in", dir+"/last"
+	bin := dir + "/bin"
+	if err := os.Mkdir(bin, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeHostProgram(t, one, []byte("#!/bin/sh\nPATH="+shellword.Quote(os.Getenv("PATH"))+"\nname=${0##*/} n=${numbered-}; unset numbered\n"+
+		"if [ -z \"$n\" ]; then n=1; set -C; until { printf '' > "+at+"/$n; } 2> /dev/null || [ $n -gt 9999 ]; do n=$((n+1)); done; set +C; fi\n"+
+		body+"\nexec \"$name\" \"$@\"\n"), 0o700)
+	script := "PATH=" + shellword.Quote(bin) + `:"$PATH"; _snum() { _sn=; { read -r _sn < ` + last + ` || :; } 2> /dev/null; ` +
+		`case $_sn in ''|*[!0-9]*) _sn=1;; esac; case $- in *C*) _sc=;; *) _sc=1; set -C;; esac; ` +
+		`until { true > ` + at + `/$_sn; } 2> /dev/null || [ $_sn -gt 9999 ]; do _sn=$((_sn+1)); done; ` +
+		`echo $_sn >| ` + last + `; [ -z "$_sc" ] || set +C; ` + when + `; }; `
 	for _, name := range names {
 		if err := os.Symlink(one, bin+"/"+name); err != nil {
 			t.Fatal(err)
 		}
+		itself, err := exec.LookPath(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		script += name + "() { if _snum; then numbered=$_sn " + bin + "/" + name + ` "$@"; else ` + itself + ` "$@"; fi; }; `
 	}
-	return bin
+	return script
 }
 
 // homeStep is what a script had left, and said, as it started program: what a kill there leaves.
@@ -919,10 +1071,10 @@ func (h *placedHome) steps(cmd string) []homeStep {
 	h.t.Helper()
 	trees := h.t.TempDir()
 	heard := trees + "/said"
-	bin := numberedPrograms(h.t, homePrograms, h.t.TempDir(), "cp "+heard+" "+trees+"/$$.said && cp -a "+h.root+" "+trees+"/$$.$name || echo $$ >> "+trees+"/uncopied")
+	numbered := numberedPrograms(h.t, homePrograms, h.t.TempDir(), ":", "cp "+heard+" "+trees+"/$$.said && cp -a "+h.root+" "+trees+"/$$.$name || echo $$ >> "+trees+"/uncopied")
 	said, err := os.Create(heard) //nolint:gosec // the test's own directory
 	h.do(err)
-	c := exec.CommandContext(h.t.Context(), h.argv[0], append(h.argv[1:len(h.argv):len(h.argv)], "-c", standIns(h.t, bin)+cmd)...) //nolint:gosec // the case's own shell
+	c := exec.CommandContext(h.t.Context(), h.argv[0], append(h.argv[1:len(h.argv):len(h.argv)], "-c", numbered+cmd)...) //nolint:gosec // the case's own shell
 	c.Dir, c.Stderr = h.root, said
 	err = errors.Join(c.Run(), said.Close())
 	if missed := readAt(trees + "/uncopied"); err != nil || missed != "" {
@@ -1740,15 +1892,16 @@ func whileAt(t *testing.T, argv []string, n int, cmd, other string, goesOn bool)
 	if err != nil {
 		t.Fatal(err)
 	}
-	writeHostProgram(t, waits+"/sleep", []byte("#!/bin/sh\n: > "+at+"/other-waits\nexec "+sleep+" \"$@\"\n"), 0o700)
+	told := at + "/told" // a pipe, held open both ways, so that no writer waits for a reader
+	writeHostProgram(t, waits+"/sleep", []byte("#!/bin/sh\n"+map[bool]string{true: "echo 1<> " + told + "\n"}[goesOn]+"exec "+sleep+" \"$@\"\n"), 0o700)
 	script := at + "/other.sh"
 	putAt(t, script, standIns(t, waits)+other)
 	// The other keeps no output of the program's open, or a `$(...)` around it would wait for the
 	// other, which may wait for the lock.
-	bin := numberedPrograms(t, homePrograms, at, "if [ $n = "+strconv.Itoa(n)+" ]; then ( "+strings.Join(argv, " ")+" "+script+" > /dev/null 2> "+at+"/other-said; "+
-		"echo $? > "+at+"/other-code; mv "+at+"/other-code "+at+"/other-done ) > /dev/null & until [ -e "+at+"/other-done ]"+
-		map[bool]string{true: " || [ -e " + at + "/other-waits ]"}[goesOn]+"; do "+sleep+" 0.01; done; fi")
-	c := exec.CommandContext(t.Context(), argv[0], append(argv[1:len(argv):len(argv)], "-c", standIns(t, bin)+cmd)...) //nolint:gosec // the case's own shell
+	numbered := numberedPrograms(t, homePrograms, at, "[ $_sn = "+strconv.Itoa(n)+" ]", "if [ $n = "+strconv.Itoa(n)+" ]; then mkfifo "+told+"; exec 9<> "+told+"; ( "+
+		strings.Join(argv, " ")+" "+script+" > /dev/null 2> "+at+"/other-said 9>&-; echo $? > "+at+"/other-code; mv "+at+"/other-code "+at+"/other-done; "+
+		"echo 1<> "+told+" ) > /dev/null 9>&- & read -r _ <&9; exec 9>&-; fi")
+	c := exec.CommandContext(t.Context(), argv[0], append(argv[1:len(argv):len(argv)], "-c", numbered+cmd)...) //nolint:gosec // the case's own shell
 	var stderr strings.Builder
 	c.Dir, c.Stderr = t.TempDir(), &stderr // a pipe the other holds open too, so the wait is for both
 	if err = c.Run(); err != nil {
@@ -1788,8 +1941,8 @@ func underLock(t *testing.T, ready func(argv []string) (h *placedHome, path, cmd
 	for i, argv := range shells {
 		_, path, cmd := ready(argv)
 		at := t.TempDir()
-		bin := numberedPrograms(t, homePrograms, at, "[ ! -e "+path+heldShared+".lock ] || : > "+at+"/$n.locked")
-		if code, _, said := saidUnder(t, argv, bin, cmd); code != 0 {
+		numbered := numberedPrograms(t, homePrograms, at, ":", "[ ! -e "+path+heldShared+".lock ] || : > "+at+"/$n.locked")
+		if code, _, said := saidUnder(t, argv, "", numbered+cmd); code != 0 {
 			t.Fatalf("by itself it exited %d saying %q", code, said)
 		}
 		locked, _ := filepath.Glob(at + "/*.locked")
