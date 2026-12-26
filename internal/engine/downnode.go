@@ -54,6 +54,8 @@ type DownNode struct {
 	reach func(context.Context) (*fleetReached, error)
 	// starts keeps the mode that the next start is asked to run in.
 	starts nodestart.Files
+	// settings is the file its next start goes by.
+	settings *SettingsFile
 
 	// fleet is nil while nothing reaches it. It is the loop's, and after that Leave's.
 	fleet *fleetReached
@@ -91,17 +93,19 @@ type fleetReached struct {
 }
 
 // NewFailedNode is the node called id, configured as b, whose engine failed as failed says. The
-// fleet knew that one as follows, empty where it failed before it had a name there.
-func NewFailedNode(b *config.Bootstrap, id, follows string, failed coord.NodeFailure) *DownNode {
+// fleet knew that one as follows, empty where it failed before it had a name there. settings is the file
+// it goes by, nil where nobody will ask for it.
+func NewFailedNode(b *config.Bootstrap, id, follows string, failed coord.NodeFailure, settings *SettingsFile) *DownNode {
 	failed.Error = coord.FitText(failed.Error, coord.MaxAwayErrorBytes)
-	n := configuredDown(b, id)
+	n := configuredDown(b, id, settings)
 	n.follows, n.failed = follows, failed
 	return n
 }
 
-// NewStoppedNode is the node called id, configured as b, that by had stopped.
-func NewStoppedNode(b *config.Bootstrap, id string, by engineparent.Stopped) *DownNode {
-	return configuredDown(b, id).stoppedBy(by)
+// NewStoppedNode is the node called id, configured as b, that by had stopped, with settings as
+// [NewFailedNode] has them.
+func NewStoppedNode(b *config.Bootstrap, id string, by engineparent.Stopped, settings *SettingsFile) *DownNode {
+	return configuredDown(b, id, settings).stoppedBy(by)
 }
 
 // stoppedBy has it be a node that by had stopped, before anything else is said of it.
@@ -111,10 +115,12 @@ func (n *DownNode) stoppedBy(by engineparent.Stopped) *DownNode {
 	return n
 }
 
-func configuredDown(b *config.Bootstrap, id string) *DownNode {
+func configuredDown(b *config.Bootstrap, id string, settings *SettingsFile) *DownNode {
 	own := *b // a keyring kept in Vault is opened into it, which others read b beside
-	return newDownNode(id, incarnation.New(id), "", coord.NodeFailure{}, leaseTTL(b), nodestart.Beside(b.Store.Path),
+	n := newDownNode(id, incarnation.New(id), "", coord.NodeFailure{}, leaseTTL(b), nodestart.Beside(b.Store.Path),
 		func(ctx context.Context) (*fleetReached, error) { return reachFleet(ctx, &own) })
+	n.settings = settings
+	return n
 }
 
 func newDownNode(id, process, follows string, failed coord.NodeFailure, ttl time.Duration, starts nodestart.Files,
@@ -474,7 +480,7 @@ func (n *DownNode) beat(ctx context.Context) error {
 func (n *DownNode) takeOrders(ctx context.Context) (err error) {
 	if n.fleet.withdraw == nil {
 		n.fleet.withdraw, err = nodeOrderDesk{node: n.id, process: n.process, wire: n.fleet.wire, held: idsHeld(nil),
-			take: n.take}.serve(ctx, n.fleet.orders)
+			take: n.take, settings: n.Settings}.serve(ctx, n.fleet.orders)
 	}
 	return err
 }
