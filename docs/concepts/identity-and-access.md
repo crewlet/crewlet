@@ -1829,8 +1829,28 @@ to. The first verdict that finds the copy sound again ends it.
   show.** Where they can't be read it is put to the ones on this node's own copy,
   and the log says so: who may answer is decided again on the answer.
 
-Single sign-on, confirming who you are after it included, invitations, password
-links and changing people still need this node's own copy.
+- **Taking somebody's access away is written by another data node too**: signing
+  out one person or everybody, suspending or removing a person, revoking a
+  machine token or a password, removing a single sign-on link, withdrawing an
+  invitation. That node decides on its own rows whether you may, in the
+  transaction it writes the record from, by the permission and the recent
+  confirmation the change always needs. What it ended closes on this node at once
+  and stays ended here.
+- **A refusal is that node's, with its reason**, once no other node makes the
+  change. Where its rows are newer than those you were let in on, the answer is
+  `503` with the operation's id, and the same request sent again is decided on
+  rows as new.
+- **This node never makes such a change on its own copy.** With no other node to
+  make it, it is `503` and nothing is changed; one whose answer was lost is
+  `503` with `outcome: unknown`, and is sent again under its operation's id.
+- **An edit that suspends somebody and changes anything else is refused whole**,
+  before its first record, and so are a reactivation, revoking an authenticator
+  app or recovery codes, and any change the Dashboard Assistant makes to people.
+  The answer says to sign in to another server or to try again later.
+
+Single sign-on, confirming who you are after it included, redeeming invitations
+and password links, and giving somebody access or changing what they may do still
+need this node's own copy.
 
 ### The three credential shapes meet at one frame
 

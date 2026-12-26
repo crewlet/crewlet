@@ -105,6 +105,14 @@ type directoryCopy struct {
 	ends   estate.IdentityEnder
 	opens  estate.IdentityOpener
 	people estate.PeopleReader
+
+	changes estate.PeopleChanger
+}
+
+func (c *directoryCopy) changeBy(changes estate.PeopleChanger) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.changes = changes
 }
 
 func (c *directoryCopy) listBy(people estate.PeopleReader) {
@@ -134,7 +142,7 @@ func (c *directoryCopy) set(dir estate.IdentityReader) {
 func (c *directoryCopy) For(context.Context, string) (estate.Backend, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return estate.Backend{Identity: c.dir, Ends: c.ends, Opens: c.opens,
+	return estate.Backend{Identity: c.dir, Ends: c.ends, Opens: c.opens, Changes: c.changes,
 		People: estate.PeopleHalf{Reader: c.people}}, true
 }
 

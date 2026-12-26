@@ -436,6 +436,12 @@ func (b patchBody) refusal() string {
 	return ""
 }
 
+// onlySuspends reports an edit that suspends somebody and changes nothing else.
+func (b patchBody) onlySuspends() bool {
+	return b.Stage != nil && *b.Stage == iam.StageSuspended && b.Login == nil && b.Seat == nil &&
+		b.Name == nil && b.Grants == nil && len(b.AddGrants) == 0 && len(b.RemoveGrants) == 0
+}
+
 // PatchPerson is `PATCH /iam/people/{id}`.
 //
 // One PATCH is up to three records. LOGIN and SEAT are the directory's (two
@@ -489,6 +495,13 @@ func (s *Service) PatchPerson(w http.ResponseWriter, r *http.Request) {
 	// THE ANSWER'S OPERATION IS THE KEY a retry sends back; every record
 	// below is published under op.id, a step of it bound to this request.
 	opID := op.key
+	if s.elsewhere(r.Context()) && !in.onlySuspends() {
+		// WHOLE, BEFORE THE FIRST RECORD: the suspension beside another edit
+		// would land through another node and the edit not.
+		s.answerWrite(w, r, opID, statelog.Result{}, iamdomain.ErrOwnCopyNeeded,
+			map[string]any{"id": id})
+		return
+	}
 	reason := reasonOr(in.Reason, byCaller(r.Context(), "changed"))
 	after, touchesGrants := in.grantsEdit().On(held.Grants)
 	if touchesGrants {

@@ -318,6 +318,12 @@ type Options struct {
 	// Now is the clock, injectable so a case can pin an expiry.
 	Now func() time.Time
 
+	// Elsewhere reports that this node's own copy of the directory is out of
+	// service, so [Authority]'s writer makes the changes that take access away
+	// through another node and refuses every other
+	// ([iamdomain.ErrOwnCopyNeeded]). Nil never is.
+	Elsewhere func(context.Context) bool
+
 	// Fleet is the fleet's time every window this surface mints or judges is
 	// on: a session's liveness, and a reset link's, a first password link's,
 	// an invitation's and a token's expiry (ADR-0203), held to
@@ -355,6 +361,7 @@ type Service struct {
 	now       func() time.Time
 	fleet     fleettime.Clock
 	withheld  func(coord.Feature) error
+	elsewhere func(context.Context) bool
 }
 
 // New builds it, or says which half is missing.
@@ -398,6 +405,10 @@ func New(opts Options) (*Service, error) {
 		mail:    opts.Mail,
 		now:     opts.Now,
 		fleet:   opts.Fleet.WithinAtMost(fleettime.WindowClockErr), withheld: opts.Withheld,
+		elsewhere: opts.Elsewhere,
+	}
+	if s.elsewhere == nil {
+		s.elsewhere = func(context.Context) bool { return false }
 	}
 	if s.now == nil {
 		s.now = func() time.Time { return time.Now().UTC() }

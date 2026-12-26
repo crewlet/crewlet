@@ -287,7 +287,7 @@ func TestWhatWasEndedEverywhereIsHeldToItsEpoch(t *testing.T) {
 	}
 	row := routedToken()
 	ended.revoke(row.Owner.ID, 3, endAt)
-	ended.held.token(&row)
+	ended.held.token(routedTokenID, &row)
 	if row.Owner.Epoch != 3 || row.Epoch != 2 {
 		t.Errorf("the token's owner is at epoch %d and it at %d, want 3 and 2", row.Owner.Epoch, row.Epoch)
 	}

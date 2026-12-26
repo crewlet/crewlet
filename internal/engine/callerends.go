@@ -110,15 +110,21 @@ func (s SessionEnds) Revoke(ctx context.Context, person, opID, reason string) (
 			return s.own.EndSessions(ctx, s.own.Author(), person, reason, opID)
 		})
 	if err == nil && durable(ended.Result) {
-		e.endedThrough.revoke(person, ended.Epoch, ended.Result.Position)
-		moved := iamdomain.Moved{People: []string{person}}
-		if strings.HasPrefix(person, iam.TokenLoginPrefix) {
-			// A TIER A TOKEN'S SESSIONS are held under its login.
-			moved.Logins = []string{person}
-		}
-		e.identityMoved(moved)
+		e.revokedThrough(person, ended)
 	}
 	return ended.Result, err
+}
+
+// revokedThrough holds here an end of everything person holds, as
+// [Engine.closedThrough] holds one session's.
+func (e *Engine) revokedThrough(person string, ended iamdomain.Ended) {
+	e.endedThrough.revoke(person, ended.Epoch, ended.Result.Position)
+	moved := iamdomain.Moved{People: []string{person}}
+	if strings.HasPrefix(person, iam.TokenLoginPrefix) {
+		// A TIER A TOKEN'S SESSIONS are held under its login.
+		moved.Logins = []string{person}
+	}
+	e.identityMoved(moved)
 }
 
 // durable reports a write whose record is on the log.
@@ -194,12 +200,23 @@ type endedView struct {
 	// where that end is, so it is kept, and stays true.
 	sessions map[string]statelog.Position
 	people   map[string]endedEpoch
+
+	// credentials is where each revoked credential's end stands.
+	credentials map[string]statelog.Position
+
+	// everybody is the session generation the company was moved to, as an epoch
+	// is a person's.
+	everybody endedEpoch
 }
 
 // endedEpoch is the revocation epoch a person was moved to, and where.
 type endedEpoch struct {
 	epoch uint64
 	at    statelog.Position
+
+	// gone is a person removed or suspended, who may not act and whose row binds
+	// nobody to a seat.
+	gone bool
 }
 
 func (t *endedThrough) close(lineage string, at statelog.Position) {
@@ -214,17 +231,49 @@ func (t *endedThrough) close(lineage string, at statelog.Position) {
 }
 
 func (t *endedThrough) revoke(person string, epoch uint64, at statelog.Position) {
+	t.move(person, endedEpoch{epoch: epoch, at: at})
+}
+
+// gone is [endedThrough.revoke] for a person who may not act from at on.
+func (t *endedThrough) gone(person string, epoch uint64, at statelog.Position) {
+	t.move(person, endedEpoch{epoch: epoch, at: at, gone: true})
+}
+
+// move adds one end to those held of person, each the furthest of its kind: a
+// later sign-out lets nobody back in, and a removal states no epoch.
+func (t *endedThrough) move(person string, to endedEpoch) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if epoch < t.held.people[person].epoch {
-		return
+	held := t.held.people[person]
+	to.epoch, to.gone = max(to.epoch, held.epoch), to.gone || held.gone
+	if held.at.Packed() > to.at.Packed() {
+		to.at = held.at
 	}
 	next := maps.Clone(t.held.people)
 	if next == nil {
 		next = map[string]endedEpoch{}
 	}
-	next[person] = endedEpoch{epoch: epoch, at: at}
+	next[person] = to
 	t.held.people = next
+}
+
+func (t *endedThrough) credential(id string, at statelog.Position) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	next := maps.Clone(t.held.credentials)
+	if next == nil {
+		next = map[string]statelog.Position{}
+	}
+	next[id] = at
+	t.held.credentials = next
+}
+
+func (t *endedThrough) everybody(generation uint64, at statelog.Position) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if generation >= t.held.everybody.epoch {
+		t.held.everybody = endedEpoch{epoch: generation, at: at}
+	}
 }
 
 // before is what own's next read is corrected by, taken BEFORE that read, so
@@ -241,17 +290,24 @@ func (t *endedThrough) before(own ownCallerRows, out bool) endedView {
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if out || len(t.held.sessions) == 0 && len(t.held.people) == 0 {
+	if out || len(t.held.sessions) == 0 && len(t.held.people) == 0 &&
+		len(t.held.credentials) == 0 && t.held.everybody == (endedEpoch{}) {
 		return t.held
 	}
 	reached := own.Through()
 	holds := func(at statelog.Position) bool {
 		return reached.Known() && !at.IsZero() && reached.At.Packed() >= at.Packed()
 	}
-	sessions, people := maps.Clone(t.held.sessions), maps.Clone(t.held.people)
-	maps.DeleteFunc(sessions, func(_ string, at statelog.Position) bool { return holds(at) })
-	maps.DeleteFunc(people, func(_ string, e endedEpoch) bool { return holds(e.at) })
-	t.held = endedView{sessions: sessions, people: people}
+	ended := func(_ string, at statelog.Position) bool { return holds(at) }
+	next := endedView{sessions: maps.Clone(t.held.sessions), people: maps.Clone(t.held.people),
+		credentials: maps.Clone(t.held.credentials), everybody: t.held.everybody}
+	maps.DeleteFunc(next.sessions, ended)
+	maps.DeleteFunc(next.credentials, ended)
+	maps.DeleteFunc(next.people, func(_ string, e endedEpoch) bool { return holds(e.at) })
+	if holds(next.everybody.at) {
+		next.everybody = endedEpoch{}
+	}
+	t.held = next
 	return t.held
 }
 
@@ -269,12 +325,31 @@ func (v endedView) session(lineage, person string, facts *session.Identity) {
 		facts.Session.Found, facts.Session.Ended = true, true
 	}
 	facts.Person.Epoch = max(facts.Person.Epoch, epoch)
+	facts.Generation = max(facts.Generation, v.everybody.epoch)
+	if v.people[person].gone {
+		facts.Person.Stage = iam.StageSuspended
+	}
 }
 
-// token corrects one machine token's.
-func (v endedView) token(row *credential.TokenRow) {
+// token corrects one machine token's, whose name is id.
+func (v endedView) token(id string, row *credential.TokenRow) {
 	_, epoch := v.of("", row.Owner.ID)
 	row.Owner.Epoch = max(row.Owner.Epoch, epoch)
+	row.FleetGeneration = max(row.FleetGeneration, v.everybody.epoch)
+	if v.people[row.Owner.ID].gone {
+		row.Owner.Stage = iam.StageSuspended
+	}
+	if _, revoked := v.credentials[id]; revoked && row.RevokedAt.IsZero() {
+		row.RevokedAt = revokedAlready
+	}
+}
+
+// binding is the row a login names, or none where whoever holds it is gone.
+func (v endedView) binding(row iamdomain.Sighting) iamdomain.Sighting {
+	if v.people[row.ID].gone {
+		return iamdomain.Sighting{}
+	}
+	return row
 }
 
 // standing corrects a named session's, whose own epoch the answer does not
@@ -283,13 +358,14 @@ func (v endedView) standing(ctx context.Context, own ownCallerRows, lineage stri
 	held *iamdomain.HeldSession) error {
 
 	closed, epoch := v.of(lineage, held.Owner)
-	if epoch > 0 && !closed {
+	if (epoch > 0 || v.everybody.epoch > 0) && !closed {
 		facts, err := own.Resolve(ctx, lineage, held.Owner)
 		if err != nil {
 			return err
 		}
-		closed = facts.Session.Epoch < epoch
+		// ROWS SHORT OF THE COMPANY'S NEW GENERATION hold no session opened since.
+		closed = facts.Session.Epoch < epoch || facts.Generation < v.everybody.epoch
 	}
-	held.Superseded = held.Superseded || closed
+	held.Superseded = held.Superseded || closed || v.people[held.Owner].gone
 	return nil
 }
