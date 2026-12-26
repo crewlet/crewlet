@@ -171,8 +171,9 @@ func TestTheLoopsConnectionsAreTheCompanysAndTheOnesThatLeft(t *testing.T) {
 	}
 }
 
-// INSTALLED IS NOT CONNECTED: a module nobody connected has no pass, and one
-// whose package this node has not read is no module nobody connected.
+// INSTALLED IS NOT CONNECTED: a module nobody connected has no pass. One whose
+// package this node has not read is not such a module: the company that has it
+// does not run here, so no connection is ever told to be none for it.
 func TestAModuleNobodyConnectedHasNoPass(t *testing.T) {
 	t.Parallel()
 	e := connectedEngine(t, "")
@@ -186,17 +187,8 @@ func TestAModuleNobodyConnectedHasNoPass(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	company, err := NewCompanyWith(unread, e.resolver())
-	if err != nil {
-		t.Fatal(err)
-	}
-	e.epoch.current.Store(company)
-	pass, ok := e.connectionPass("desk")
-	if !ok {
-		t.Fatal("a connection has no pass while its module is unread")
-	}
-	if _, err := pass.Run(t.Context(), setup.PassInput{}); !errors.Is(err, config.ErrModuleUnavailable) {
-		t.Errorf("it says %v, want that the module could not be read", err)
+	if _, err := NewCompanyWith(unread, e.resolver()); !errors.Is(err, config.ErrModuleUnavailable) {
+		t.Errorf("a company runs with a module nobody read: %v", err)
 	}
 }
 
@@ -239,7 +231,7 @@ func TestAConnectionsSenderOutlivesARevision(t *testing.T) {
 		t.Error("a revision that kept the package made another sender")
 	}
 
-	runs(t, e, connected("${DESK_KEY}"), strings.Replace(moduletest.Desk, "version: 1.0.0", "version: 1.1.0", 1))
+	runs(t, e, connected("${DESK_KEY}"), strings.Replace(moduletest.Desk, "nobody runs", "somebody runs", 1))
 	if caller() == first {
 		t.Error("another package's requests go out by the last one's definition")
 	}
@@ -326,11 +318,11 @@ func TestTheAddressAVendorWasGiven(t *testing.T) {
 			t.Errorf("%s of %q is reached at %q, want %q", c.connection, c.agent, got, c.want)
 		}
 	}
-	if d, err := e.ConnectionModule("desk_eu"); err != nil || d.Name != "desk" {
-		t.Errorf("its deliveries are read by %+v, %v", d, err)
+	if d, ok := e.ConnectionModule("desk_eu"); !ok || d.Name != "desk" {
+		t.Errorf("its deliveries are read by %+v, %t", d, ok)
 	}
-	if _, err := e.ConnectionModule("desk"); !errors.Is(err, connection.ErrNone) {
-		t.Errorf("a module nobody connected takes deliveries: %v", err)
+	if _, ok := e.ConnectionModule("desk"); ok {
+		t.Error("a module nobody connected takes deliveries")
 	}
 	if v, ok, err := e.ConnectionValue(t.Context(), "desk", "", "company.plan"); v != "" || ok || err != nil {
 		t.Errorf("a connection nobody has holds %q, %t, %v", v, ok, err)

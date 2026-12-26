@@ -136,7 +136,7 @@ func (s *Service) verify(w http.ResponseWriter, r *http.Request) {
 
 	probe := s.probes[kind]
 	if state.Module != nil {
-		if c, err := connection.Of(company, string(kind)); err == nil {
+		if c, none := connection.Of(company, string(kind)); none == nil {
 			probe = c.Probe(s.resolve)
 		}
 	}

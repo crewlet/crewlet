@@ -11,16 +11,15 @@ import (
 // The webhook route of the company's connections asks these about one, for the
 // company's address where agent is empty and for one agent's where it is not.
 
-// ConnectionModule is the definition a connection's deliveries are read by. It
-// fails with [connection.ErrNone] where the company has no such connection, and
-// with [config.ErrModuleUnavailable] where this node has not read its package
-// yet, which a sender is asked to wait for.
-func (e *Engine) ConnectionModule(name string) (*module.Definition, error) {
+// ConnectionModule is the definition a connection's deliveries are read by,
+// false where the company has no such connection. There is no third answer: a
+// company runs on a node only once it has read every module of it.
+func (e *Engine) ConnectionModule(name string) (*module.Definition, bool) {
 	c, err := e.connection(name)
 	if err != nil {
-		return nil, err
+		return nil, false
 	}
-	return c.Module, nil
+	return c.Module, true
 }
 
 // ConnectionValue is what stands in one place of a connection's definition.
@@ -43,13 +42,13 @@ func (e *Engine) ConnectionValue(ctx context.Context, name, agent, place string)
 		if v, ok := e.LookupSecret(name); ok && v != "" {
 			return v, true
 		}
-		seal, err := e.sealer(loopActor())
-		if err != nil {
-			unread = errors.Join(unread, err)
+		seal, failed := e.sealer(loopActor())
+		if failed != nil {
+			unread = errors.Join(unread, failed)
 			return "", false
 		}
-		v, ok, err := seal.Value(ctx, name)
-		unread = errors.Join(unread, err)
+		v, ok, failed := seal.Value(ctx, name)
+		unread = errors.Join(unread, failed)
 		return v, ok
 	}, agent, place)
 	if err = errors.Join(err, unread); err != nil {

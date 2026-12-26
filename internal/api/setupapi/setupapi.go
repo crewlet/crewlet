@@ -2147,7 +2147,7 @@ func (s *Service) writeInputs(w http.ResponseWriter, r *http.Request, fc fleetCo
 	// the ingress, not on a pass running: Slack's Request URL has no write API
 	// ([ingress]).
 	if ingress(kind, state) == integration.IngressOperator {
-		s.recordEndpoint(r.Context(), kind, s.webhookBase)
+		s.recordEndpoint(r.Context(), kind, state.installed(), s.webhookBase)
 	}
 	// The state the write left, read back; if that fails the write still
 	// landed, so the answer carries the state it was decided on.
@@ -2267,7 +2267,7 @@ func (s *Service) disconnect(w http.ResponseWriter, r *http.Request) {
 	// an app that never accepts the delete (revoked token, gone instance) would
 	// otherwise hold the integration in Disconnecting for ever.
 	if !req.Force {
-		if err := s.markDisconnecting(r.Context(), kind, req.RemoveSeats,
+		if err := s.markDisconnecting(r.Context(), kind, state.installed(), req.RemoveSeats,
 			attributionOf(r)); err != nil {
 			refuseDisconnect(w, r, kind, err)
 			return
@@ -2557,9 +2557,9 @@ const disconnectRetryEvery = 500 * time.Millisecond
 // markDisconnecting records the intent on the fleet row, so the loop picks it
 // up and the screen stops showing a connected integration. The row is written
 // even when there is none, or a disconnect asked before the first pass would
-// be lost.
+// be lost. module is [ToolState.installed]'s.
 func (s *Service) markDisconnecting(
-	ctx context.Context, kind integration.Kind, removeSeats bool, by iam.Actor,
+	ctx context.Context, kind integration.Kind, module string, removeSeats bool, by iam.Actor,
 ) error {
 	// Under the surface's own lease ([setup.Runner.Hold]): a tick that read the
 	// row earlier would write its own back over the intent, losing the
@@ -2600,6 +2600,7 @@ func (s *Service) markDisconnecting(
 			"setupapi: the fleet's record of %s could not be read, so the "+
 				"disconnect was not started: %w", kind, err)
 	}
+	state.Module = module
 	// Through the package that owns the row ([integration.AskTeardown]), which
 	// also records who asked ([integration.State.RequestedBy]) for the teardown's
 	// writes.
