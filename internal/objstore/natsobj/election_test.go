@@ -16,6 +16,7 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
+	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/jsapi/jsapitest"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/objstore"
@@ -282,6 +283,66 @@ func TestAReadWhoseConsumerCreateWasDroppedAsksAgain(t *testing.T) {
 	}
 	if n := dropped.Count(); n != 1 {
 		t.Errorf("the broker dropped %d creates, want the 1 the case staged", n)
+	}
+}
+
+// A GET GIVES UP EVERY CONSUMER IT ASKED FOR, the one it read and one nobody
+// answered for, each by the name its create carried: its own member's client numbers
+// the consumer it makes, and a link's does not. And each says whose it is.
+//
+// Mutation: give up only a consumer that was made, or a member's by the name without
+// its number, or a link's by the one with it, and the lost one is not.
+func TestAGetGivesUpEveryConsumerItAskedFor(t *testing.T) {
+	t.Parallel()
+	for name, cfg := range map[string]natsobj.Config{
+		"on its own member": {MaxBytes: testCeiling, Replicas: 1},
+		"across a link": {MaxBytes: testCeiling, Replicas: 1, AcrossLink: true,
+			Window: jsapi.NewLinkWindow()},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			srv, _, object := accountBucket(t)
+			nc, err := nats.Connect("", nats.InProcessServer(srv))
+			if err != nil {
+				t.Fatalf("connect: %v", err)
+			}
+			t.Cleanup(nc.Close)
+			api := jsapi.Account().For("object.node", "object-process")
+			client, err := api.Client(nc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			b, err := natsobj.OpenAt(t.Context(), client, cfg, jsprovision.Clustered(true).Timing())
+			if err != nil {
+				t.Fatalf("open the bucket: %v", err)
+			}
+			creates := jsapitest.Hold(t, srv, jsapitest.ConsumerCreate(natsobj.Stream))
+			removals := jsapitest.Hold(t, srv, jsapitest.ConsumerDelete(natsobj.Stream))
+			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+			defer cancel()
+			done := make(chan error, 1)
+			go func() { done <- get(ctx, b, object) }()
+			lost, err := creates.Next(ctx)
+			if err != nil {
+				t.Fatalf("the get never asked for a consumer: %v", err)
+			}
+			again, err := creates.Next(ctx)
+			if err != nil {
+				t.Fatalf("a get whose consumer nobody answered for asked for no other: %v", err)
+			}
+			if whose := api.OwnConsumer("object", ""); !strings.HasPrefix(lost.Consumer(), whose) {
+				t.Errorf("the get asked for the consumer %q, want one of its own under %q", lost.Consumer(), whose)
+			}
+			if err := again.Pass(); err != nil {
+				t.Fatal(err)
+			}
+			if err := <-done; err != nil {
+				t.Errorf("the get given its second consumer = %v", err)
+			}
+			if err := removals.GivenUp(ctx, lost, again); err != nil {
+				t.Errorf("the get is over: %v", err)
+			}
+		})
 	}
 }
 

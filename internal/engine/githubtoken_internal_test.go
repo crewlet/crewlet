@@ -25,6 +25,7 @@ import (
 	"github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 )
 
 // appGitHub stands in for an Enterprise Server's token endpoint: every mint
@@ -701,7 +702,7 @@ func TestTheWaiterKeepsARunsTokenFileCurrent(t *testing.T) {
 			t.Fatalf("AttachSandbox %s: %v", name, err)
 		}
 		if ok, err := pending.MarkSuspended(ctx, turn, sandbox.Suspension{
-			State: json.RawMessage(`{"version":4,"iteration":1}`), Iteration: 1,
+			Launch: sandboxtest.JobOf(t, pending, turn), State: json.RawMessage(`{"version":4,"iteration":1}`), Iteration: 1,
 		}); err != nil || !ok {
 			t.Fatalf("MarkSuspended %s = %v, %v", name, ok, err)
 		}
@@ -817,7 +818,7 @@ func TestAJobCarriedOnInItsKeptBoxStartsOnACurrentTokenFile(t *testing.T) {
 		t.Fatalf("AttachSandbox: %v", err)
 	}
 	if ok, err := pending.MarkSuspended(ctx, "turn-1", sandbox.Suspension{
-		State: json.RawMessage(`{"version":4,"iteration":1}`), Iteration: 1,
+		Launch: sandboxtest.JobOf(t, pending, "turn-1"), State: json.RawMessage(`{"version":4,"iteration":1}`), Iteration: 1,
 	}); err != nil || !ok {
 		t.Fatalf("MarkSuspended = %v, %v", ok, err)
 	}

@@ -43,9 +43,9 @@ Gitlet node that claimed the check, through the same backend, namespace, image
 and ceiling as a seat's, at `default_size` since it belongs to no seat
 ([ADR-0194](0194-a-kubernetes-box-asks-for-what-its-seats-last-boxes-used.md)),
 labelled as a check's and recording its attempt.
-Its environment rides the pod's Secret, never its spec, and its check's token
-file is written over the pod's exec, never on a command line. The engine's
-rights in the namespace do not change.
+Its environment rides each command's stdin, never the pod's spec, and its
+check's token file is written over the pod's exec, never on a command line. The
+engine's rights in the namespace do not change.
 
 **A pod reaches Gitlet where a run's box does.** A check's bases are the node's
 `CREWLET_BOX_GIT_URL` and its `/box/gitlet` sibling, written as a pod dials
@@ -99,8 +99,8 @@ timeout reads as the commit's, never as a lost box.
 
 **A box an attempt left is reclaimed as a container is.** The node's runner
 lists its check pods, judges each by its attempt's row and deletes those whose
-attempt is over, the Secret going with the pod. A pod whose node never returns
-is ended by the box meter's sweep
+attempt is over. A pod whose node never returns is ended by the box meter's
+sweep
 ([ADR-0192](0192-an-engine-on-kubernetes-starts-its-boxes-as-pods-itself-and-drives-them-over-exec.md))
 and its deadline.
 

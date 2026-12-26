@@ -84,6 +84,10 @@ type FactorSpend struct {
 	// OpID is this use's alone: two uses under one would be one in the ledger.
 	OpID   string
 	Reason string
+
+	// After is what the rows the code was checked on were current through, which
+	// the judging snapshot waits for, or zero for this node's own.
+	After statelog.Position
 }
 
 // FactorSpent is what recording a use answers. Remaining is how many recovery
@@ -108,7 +112,7 @@ func (w *Writer) SpendSecondFactor(ctx context.Context, in FactorSpend) (FactorS
 			"recovery code that was used")
 	}
 	var spent FactorSpent
-	result, err := w.rewriteCredentials(ctx, in.PersonID, in.OpID, in.Reason,
+	result, err := w.rewriteCredentials(ctx, in.PersonID, in.OpID, in.Reason, in.After,
 		func(person Person) (held []Credential, err error) {
 			held, spent.Remaining, err = in.Of(person)
 			return held, err

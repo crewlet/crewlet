@@ -138,7 +138,7 @@ func TestAnEndOnACopyOutOfServiceSaysWhatIsKnown(t *testing.T) {
 func TestSilentPeersLeaveTheOwnEndItsTime(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		for _, whole := range []time.Duration{ownEndBudget + estate.EndAttempt, ownEndBudget + 2*peerEndBudget} {
+		for _, whole := range []time.Duration{ownEndBudget + estate.WayInAttempt, ownEndBudget + 2*peerEndBudget} {
 			ctx, cancel := context.WithTimeout(t.Context(), whole)
 			begun, left := time.Now(), time.Duration(0)
 			_, err := endThrough(ctx, "op-1",

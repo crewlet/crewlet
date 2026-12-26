@@ -339,7 +339,8 @@ flowchart TD
     knowledge-base or chat write carrying its caller's key (a seat's always
     does), a chat erase or prune under its own operation. A knowledge-base or
     chat write with no key that went unanswered is reported unknown and never
-    sent twice. A write one data node answered *unvouched* (its ledger cannot
+    sent twice. A node with no process there to take the request, one that died a
+    moment ago, was handed nothing, so every write moves on from it. A write one data node answered *unvouched* (its ledger cannot
     say whether the operation landed) is asked of the next under the same id
     before the caller is told the outcome is unknown.
 - **The executor log is written by the engine alone.** Its writes are the
@@ -803,6 +804,8 @@ A node therefore **asks before it creates**: it reads the broker's subscription 
 Both columns are **per node**. Every node ensures every seat, so a fleet of three used to pay the metadata group `seats × nodes` writes on every boot and configuration change. A hire now costs one proposal per node that reaches the create before a peer's has landed, at most one each (against `seats` each before) and in practice one in total: nodes apply a revision on their own reconcile ticks, so by the time the second node lists, the first's mailbox exists.
 
 A converged node spends **nothing** per [seat sweep](seat-ownership.md#the-unowned-seat) in steady state: with every seat in its set and the set younger than a lease, the pass makes no broker call. The listing returns on a boot, a revision that adds a seat, a failed create, or when the set is older than the **seat lease TTL**, the interval at which a node re-asks rather than trusting itself. That last case makes convergence survive a recreated stream: the consumers are gone, nothing announces it, and a node trusting its own memory would leave every seat silently dropping its mail.
+
+The embedded broker doesn't limit how many consumers a stream holds, so it never decides how many agents a company has. nats-server does unless told otherwise, so an external cluster [has to be](../guides/deployment.md#the-consumer-limit-every-server-must-lift).
 
 ---
 

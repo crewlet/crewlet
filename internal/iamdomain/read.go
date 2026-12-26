@@ -489,7 +489,28 @@ type SignIn struct {
 	// could sign in with one are sealed under, in order. About the COMPANY,
 	// never this person, so an answer that depends on it is every login's.
 	PasswordKeys []string
+
+	// At is what these rows were current through before they were read, and Lag
+	// how far behind the log they were.
+	At  statelog.Position
+	Lag time.Duration
+
+	// Elsewhere is set by an asker that had another node answer (internal/engine):
+	// what this sign-in writes is written through another node too. No node
+	// states it of its own answer.
+	Elsewhere bool
 }
+
+// ErrRowUnreadable is a name this node's rows can't resolve for a reason about
+// THAT NAME'S ROW alone: two people hold it, or its document doesn't open. It
+// says nothing about any other name, so a sign-in answers it as nobody.
+var ErrRowUnreadable = errors.New("iamdomain: the person this name leads to can't be read here")
+
+// rowFault is a failure [ErrRowUnreadable] is asked of, in its own words.
+type rowFault struct{ error }
+
+func (f rowFault) Unwrap() error        { return f.error }
+func (f rowFault) Is(target error) bool { return target == ErrRowUnreadable }
 
 // SignIn resolves a login or, where that is empty, an address's blind to the
 // person who holds it, with the keys passwords are sealed under in the same
@@ -502,8 +523,9 @@ type SignIn struct {
 // address would reach a seat and a different person.
 func (r *Reader) SignIn(ctx context.Context, login, emailBlind string) (SignIn, error) {
 	var out SignIn
+	at, lag := r.reached(), r.lag()
 	err := r.withTx(ctx, func(tx *sql.Tx) error {
-		out = SignIn{}
+		out = SignIn{At: at, Lag: lag}
 		var err error
 		if out.PasswordKeys, err = r.passwordKeysIn(ctx, tx); err != nil {
 			return fmt.Errorf("iamdomain: read which keys passwords are sealed under: %w", err)
@@ -641,9 +663,9 @@ func sightingIn(ctx context.Context, tx *sql.Tx, by sightingQuery, token string,
 	for rows.Next() {
 		found++
 		if found > 1 {
-			return fmt.Errorf("%w: this node has two people with the same "+
+			return rowFault{fmt.Errorf("%w: this node has two people with the same "+
 				"%s. Try again on another node",
-				statelog.ErrUnavailable, by.value)
+				statelog.ErrUnavailable, by.value)}
 		}
 		if err = rows.Scan(&id, &stage, &login, &seat, &document); err != nil {
 			return fmt.Errorf("iamdomain: resolve a person: %w", err)
@@ -660,7 +682,7 @@ func sightingIn(ctx context.Context, tx *sql.Tx, by sightingQuery, token string,
 	out.ID = id
 	doc, err := DecodePerson(document)
 	if err != nil {
-		return fmt.Errorf("iamdomain: open person %q: %w", out.ID, err)
+		return rowFault{fmt.Errorf("iamdomain: open person %q: %w", out.ID, err)}
 	}
 	out.Kind = doc.Kind
 	// THE COLUMN, for [readPersonRow]'s reason: else a suspended person

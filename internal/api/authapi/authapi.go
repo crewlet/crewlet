@@ -460,11 +460,23 @@ type Writer interface {
 	SetIssuerLink(ctx context.Context, in iamdomain.IssuerLinkEdit) (statelog.Result, error)
 }
 
-// Ender is what a SIGN-OUT writes through, apart from [Writer] because it
+// Opener is what a password sign-in writes through where its rows came from
+// another node ([iamdomain.SignIn.Elsewhere], internal/engine's SignInElsewhere):
+// the same writes [Writer] makes here, judged on that node's rows. CloseSession is
+// the end of the session a step-up replaces, and leaves the time to open the new.
+type Opener interface {
+	OpenSession(ctx context.Context, in iamdomain.SessionStart) (iamdomain.SessionOpened, error)
+	SpendSecondFactor(ctx context.Context, in iamdomain.FactorSpend) (iamdomain.FactorSpent, error)
+	CloseSession(ctx context.Context, lineage, person, reason, opID string) (statelog.Result, error)
+}
+
+// ErrNoRows is a sign-in's look-up no rows answered, this node's own being out of
+// service: it says nothing about the login, and is answered alike for every one.
+var ErrNoRows = errors.New("authapi: no node's rows can say who may sign in")
+
+// Ender is what ending a session writes through, apart from [Writer] because it
 // reaches further: on a node whose own identity copy is out of service it ends
-// a session through another data node (internal/engine's SessionEnds). A step-up and a
-// sign-in close the session they replace through [Writer] all the same, since
-// the one they would open in its place can only be opened here.
+// one through another data node (internal/engine's SessionEnds).
 type Ender interface {
 	CloseSession(ctx context.Context, lineage, person, reason,
 		opID string) (statelog.Result, error)
@@ -723,6 +735,10 @@ type Options struct {
 	Ends    Ender
 	EndsFor func(person iam.Principal) Ender
 
+	// Elsewhere is what a person's sign-in writes through where another node
+	// answered its look-up ([Opener]). REQUIRED.
+	Elsewhere func(person iam.Principal) Opener
+
 	// Seats is the organisation this node runs, which an invitation's view
 	// names its seat from. Optional: with none, the view names the seat by
 	// the handle the invitation holds and nothing more.
@@ -811,6 +827,7 @@ type Service struct {
 	behalf    func(person iam.Principal) Writer
 	ends      Ender
 	endsFor   func(person iam.Principal) Ender
+	elsewhere func(person iam.Principal) Opener
 	seats     session.Chart
 	signer    *session.Signer
 	hasher    *credential.Hasher
@@ -873,6 +890,7 @@ func New(opts Options) (*Service, error) {
 		{"Behalf", opts.Behalf == nil},
 		{"Ends", opts.Ends == nil},
 		{"EndsFor", opts.EndsFor == nil},
+		{"Elsewhere", opts.Elsewhere == nil},
 		{"Signer", opts.Signer == nil},
 		{"Hasher", opts.Hasher == nil},
 		{"Throttle", opts.Throttle == nil},
@@ -895,7 +913,7 @@ func New(opts Options) (*Service, error) {
 	}
 	s := &Service{
 		boot: opts.Bootstrap, policy: opts.SignIn, directory: opts.Directory, writer: opts.Writer,
-		behalf: opts.Behalf, ends: opts.Ends, endsFor: opts.EndsFor,
+		behalf: opts.Behalf, ends: opts.Ends, endsFor: opts.EndsFor, elsewhere: opts.Elsewhere,
 		signer: opts.Signer, hasher: opts.Hasher, throttle: opts.Throttle,
 		blinder: opts.Blinder,
 		// THE GUARD'S READING OF A BEARER'S SUBJECT, built from the same

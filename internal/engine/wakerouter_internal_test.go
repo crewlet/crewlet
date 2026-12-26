@@ -366,7 +366,8 @@ func newRouterRigFor(t *testing.T, requester, conversation string) *routerRig {
 		t.Fatalf("BeginLaunch: %v", err)
 	}
 	if ok, err := store.MarkSuspended(ctx, "run-1",
-		sandbox.Suspension{State: json.RawMessage(`{"version":4}`), Iteration: 1}); err != nil || !ok {
+		sandbox.Suspension{Launch: sandboxtest.JobOf(t, store, "run-1"),
+			State: json.RawMessage(`{"version":4}`), Iteration: 1}); err != nil || !ok {
 		t.Fatalf("MarkSuspended = %v, %v", ok, err)
 	}
 	return &routerRig{e: e, q: q, store: store, runs: runs, ledger: ledger, seen: seen, job: opened.LaunchID,

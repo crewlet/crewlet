@@ -372,27 +372,9 @@ type patchBody struct {
 	Reason string `json:"reason"`
 }
 
-// grantsOn is what the body makes of the grants somebody holds, and whether
-// it touches them at all.
-func (b patchBody) grantsOn(held []iam.Grant) ([]iam.Grant, bool) {
-	if b.Grants != nil {
-		return *b.Grants, true
-	}
-	if len(b.AddGrants) == 0 && len(b.RemoveGrants) == 0 {
-		return held, false
-	}
-	out := make([]iam.Grant, 0, len(held)+len(b.AddGrants))
-	for _, g := range held {
-		if !slices.Contains(b.RemoveGrants, g) {
-			out = append(out, g)
-		}
-	}
-	for _, g := range b.AddGrants {
-		if !slices.Contains(out, g) {
-			out = append(out, g)
-		}
-	}
-	return out, true
+// grantsEdit is the change to somebody's grants the body asks for.
+func (b patchBody) grantsEdit() iamdomain.GrantsEdit {
+	return iamdomain.GrantsEdit{Set: b.Grants, Add: b.AddGrants, Remove: b.RemoveGrants}
 }
 
 // trim takes the whitespace off the two values the directory looks up as
@@ -508,7 +490,7 @@ func (s *Service) PatchPerson(w http.ResponseWriter, r *http.Request) {
 	// below is published under op.id, a step of it bound to this request.
 	opID := op.key
 	reason := reasonOr(in.Reason, byCaller(r.Context(), "changed"))
-	after, touchesGrants := in.grantsOn(held.Grants)
+	after, touchesGrants := in.grantsEdit().On(held.Grants)
 	if touchesGrants {
 		// THE RECORD'S OWN CONFERRAL RULE, asked before anything lands:
 		// it reads nothing, so a grant the caller may not confer is
@@ -598,19 +580,8 @@ func (s *Service) PatchPerson(w http.ResponseWriter, r *http.Request) {
 		s.answerWritten(w, r, id, opID, done)
 		return
 	}
-	updated, err := writer.UpdatePerson(r.Context(), iamdomain.PersonUpdate{
-		PersonID: id,
-		// THE NAME GOES TO THE WRITER rather than through Apply: it is
-		// sealed once, before the decide, and a decide may run again —
-		// sealed inside Apply it would be sealed afresh on every run.
-		Name: in.Name,
-		// A CHANGE TO THE GRANTS IS APPLIED TO THE SNAPSHOT'S, never to
-		// the row read above: another administrator's edit may have landed
-		// in between, and this one changes only what it names.
-		Apply: func(p iamdomain.Person) (iamdomain.Person, error) {
-			p.Grants, _ = in.grantsOn(p.Grants)
-			return p, nil
-		},
+	updated, err := writer.EditPerson(r.Context(), iamdomain.PersonEdit{
+		PersonID: id, Name: in.Name, Grants: in.grantsEdit(),
 		OpID: op.id, Reason: reason,
 	})
 	extra := map[string]any{"id": id}
@@ -671,20 +642,8 @@ func (s *Service) PostMFAReset(w http.ResponseWriter, r *http.Request) {
 	}
 	opID := op.key
 	const reason = "two-step verification was reset"
-	cleared, err := writer.SetCredentials(r.Context(), iamdomain.CredentialSet{
-		PersonID: id,
-		Apply: func(held []iamdomain.Credential) ([]iamdomain.Credential, error) {
-			out := held[:0:0]
-			for _, c := range held {
-				if c.Method == iamdomain.MethodTOTP ||
-					c.Method == iamdomain.MethodRecovery {
-					continue
-				}
-				out = append(out, c)
-			}
-			return out, nil
-		},
-		OpID: op.id, Reason: reason,
+	cleared, err := writer.ResetSecondFactor(r.Context(), iamdomain.SecondFactorReset{
+		PersonID: id, OpID: op.id, Reason: reason,
 	})
 	if err != nil || !landed(cleared) {
 		s.answerWrite(w, r, opID, cleared, err, map[string]any{"id": id})

@@ -178,11 +178,12 @@ func TestAnEndedTurnIsAnsweredClosedForAWhile(t *testing.T) {
 	}
 }
 
-// launcherStub is an executor launcher no case launches through.
-type launcherStub struct{}
+// launcherStub is an executor launcher that opens no row: a case that parks a
+// turn on its job opens the row itself and names its job here.
+type launcherStub struct{ job string }
 
-func (launcherStub) LaunchExecutor(context.Context, runner.AgentRunRequest) (runner.Launched, error) {
-	return runner.Launched{}, nil
+func (l launcherStub) LaunchExecutor(context.Context, runner.AgentRunRequest) (runner.Launched, error) {
+	return runner.Launched{LaunchID: l.job}, nil
 }
 
 // A NOTE THAT MISSED THE TURN IS REPORTED EXPIRED: taken while the first

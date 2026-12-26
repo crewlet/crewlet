@@ -3,6 +3,7 @@ package search
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/crewlet/crewlet/internal/knowledge"
@@ -80,6 +81,9 @@ func (b Broker) Scatter(ctx context.Context, q FanQuery, table []Assigned) ([]Sl
 		return nil, fmt.Errorf("search: encode a slice request: %w", err)
 	}
 	replies, err := b.Queue.Ask(ctx, SliceSubject, request, len(table))
+	if errors.Is(err, queue.ErrNobodyServes) {
+		return nil, nil // No peer was there, so each is missing from the answer as a silent one is.
+	}
 	if err != nil {
 		// NOT A SEARCH FAILURE. The coordinator holds the whole corpus
 		// and has already scanned its own assignment; a broker that

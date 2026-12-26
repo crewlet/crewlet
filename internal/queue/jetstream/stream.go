@@ -687,8 +687,8 @@ const consumerNameMax = 180
 //
 // So the readable part is for operators and the HASH is the identity: over the
 // raw pair joined by NUL, which neither half can contain. Forty-eight bits put
-// a collision below one in ten million at ten thousand subscriptions, against
-// a real ceiling in the hundreds.
+// a collision at one in five million for ten thousand subscriptions, a company
+// of five thousand agents.
 func consumerName(topic, group string) string {
 	sum := sha256.Sum256([]byte(group + "\x00" + topic))
 	id := hex.EncodeToString(sum[:consumerDigestBytes])

@@ -637,7 +637,7 @@ func (s *Service) IssuerFactor(w http.ResponseWriter, r *http.Request) {
 	}
 	adm := s.uncounted(r)
 	attempt := authevents.Failure{Source: adm.source, Method: types.FailSecondFactor}
-	factor, factored := s.proveSecondFactor(w, r, adm, attempt, person, in.Code)
+	factor, factored := s.proveSecondFactor(w, r, adm, attempt, iamdomain.SignIn{Person: person}, in.Code)
 	if !factored {
 		return
 	}

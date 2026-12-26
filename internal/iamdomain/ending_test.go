@@ -20,6 +20,8 @@ type stoppedNode struct {
 	writer *iamdomain.Writer
 	// rebuilt says the log it finds is not the one its rows came from.
 	rebuilt atomic.Bool
+	// apply brings its rows to the log's end, for a case whose node goes on.
+	apply func() error
 }
 
 // identity is node-b's reading of the stream.
@@ -42,8 +44,12 @@ func (r *writeRig) stopped(prepare func(*sql.Tx) error) *stoppedNode {
 	const name = "node-b"
 	db := openNodeEstate(r.t, "node-b's store")
 	waiter := &rigWaiter{at: statelog.Position{Stream: iamdomain.Domain{}.Stream().Name}}
-	if _, err := applyLog(r.t, r.log, r.verifier, db, iamdomain.NewApplier(name, nil), 0,
-		brokerAt, waiter.reach); err != nil {
+	applier, consumed := iamdomain.NewApplier(name, nil), uint64(0)
+	apply := func() (err error) {
+		consumed, err = applyLog(r.t, r.log, r.verifier, db, applier, consumed, brokerAt, waiter.reach)
+		return err
+	}
+	if err := apply(); err != nil {
 		r.t.Fatalf("apply the log on %s: %v", name, err)
 	}
 	if err := db.Tx(r.t.Context(), prepare); err != nil {
@@ -68,7 +74,7 @@ func (r *writeRig) stopped(prepare func(*sql.Tx) error) *stoppedNode {
 	if err != nil {
 		r.t.Fatal(err)
 	}
-	node := &stoppedNode{}
+	node := &stoppedNode{apply: apply}
 	publisher, err := statelog.NewPublisher(statelog.Deps{
 		Domain: iamdomain.Domain{}, Spec: spec, Log: r.log, Rows: rows,
 		Fence: fence, Signer: testSigner(r.t),

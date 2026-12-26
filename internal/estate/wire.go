@@ -592,8 +592,8 @@ type opSpec struct {
 	// attempt is a git write's attempt on one Gitlet node FOR ITS ARGUMENTS
 	// ([op.attemptBy]) — an engine write's, which follows its kind's build
 	// (Timing.GitWriteAttemptFor) — a caller check's [CallerAttempt]
-	// ([op.checksACaller]) or a sign-out's [EndAttempt]
-	// ([op.endsWhatACallerHolds]), and nil for every operation whose attempt is its
+	// ([op.checksACaller]) or a way-in write's [WayInAttempt]
+	// ([op.byTheWayIn]), and nil for every operation whose attempt is its
 	// class's alone ([Router.wholeAttempt]).
 	attempt func(args any, t Timing) time.Duration
 }
@@ -910,20 +910,15 @@ func (s *opSpec) originatedByEngine() {
 	s.origin = originEngine
 }
 
-// byTheWayIn declares a write the sign-in surface makes ([originWayIn]).
+// byTheWayIn declares a write the sign-in surface makes ([originWayIn]), which a
+// person waits on: it waits [WayInAttempt] on one node, whatever its caller's own
+// deadline, so a silent node leaves time to ask another.
 func (o op[A, R]) byTheWayIn() op[A, R] {
 	if o.spec.class == opRead {
 		panic(fmt.Sprintf("estate: %s is a read, and only a write has an originator", o.spec.name))
 	}
 	o.spec.origin = originWayIn
-	return o
-}
-
-// endsWhatACallerHolds declares a write a person waits on as they sign out: it
-// waits [EndAttempt] on one node, whatever its caller's own deadline, so a
-// silent node leaves time to ask another.
-func (o op[A, R]) endsWhatACallerHolds() op[A, R] {
-	o.spec.attempt = func(_ any, t Timing) time.Duration { return min(t.WriteAttempt, EndAttempt) }
+	o.spec.attempt = func(_ any, t Timing) time.Duration { return min(t.WriteAttempt, WayInAttempt) }
 	return o
 }
 

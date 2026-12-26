@@ -216,7 +216,7 @@ func (e *Engine) RepairCode(ctx context.Context) (CodeRepairs, error) {
 		}
 		return len(replies) < len(nodes)
 	})
-	if err != nil {
+	if err != nil && !errors.Is(err, queue.ErrNobodyServes) { // Which each node's coverage says.
 		return CodeRepairs{}, fmt.Errorf("engine: ask the Gitlet nodes to repair their damaged copies: %w", err)
 	}
 	return codeRepairs(nodes, replies), nil

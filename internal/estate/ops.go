@@ -260,6 +260,7 @@ type IdentityReader interface {
 	MachineToken(ctx context.Context, id string) (credential.TokenRow, error)
 	Resolve(ctx context.Context, lineage, person string) (session.Identity, error)
 	SessionStanding(ctx context.Context, lineage string, end uint64) (iamdomain.HeldSession, error)
+	SignIn(ctx context.Context, login, emailBlind string) (iamdomain.SignIn, error)
 	Through() iamdomain.Through
 }
 
@@ -406,6 +407,10 @@ type Backend struct {
 	// Ends is the identity log's two ending writes ([IdentityEnder]), nil until
 	// the core runtime is up and where the node publishes nothing.
 	Ends IdentityEnder
+
+	// Opens is the identity log's two writes a sign-in makes ([IdentityOpener]),
+	// nil where Ends is.
+	Opens IdentityOpener
 
 	// Artifacts is the artifacts estate, run from boot by every data node
 	// ([ArtifactsHalf]): each side nil until the core runtime is up, and the

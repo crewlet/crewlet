@@ -36,8 +36,8 @@ const (
 	ownEndResolve = time.Second
 
 	// peerEndBudget bounds the ask of the other data nodes: two whole
-	// [estate.EndAttempt], one lost on a node gone silent.
-	peerEndBudget = 2 * estate.EndAttempt
+	// [estate.WayInAttempt], one lost on a node gone silent.
+	peerEndBudget = 2 * estate.WayInAttempt
 )
 
 // ownEnds is this node's own identity writer, as an end is made through it.
@@ -81,11 +81,17 @@ func (s SessionEnds) CloseSession(ctx context.Context, lineage, person, reason,
 			result, err := s.own.CloseSession(ctx, lineage, person, reason, opID)
 			return iamdomain.Ended{Result: result}, err
 		})
-	if err == nil && durable(ended.Result) || errors.Is(err, iamdomain.ErrSessionEnded) {
-		e.endedThrough.close(lineage, ended.Result.Position)
+	e.closedThrough(lineage, ended.Result, err)
+	return ended.Result, err
+}
+
+// closedThrough holds here an end of one session that stands, whichever node made
+// it, until this node's own rows have it, and closes what the session had open.
+func (e *Engine) closedThrough(lineage string, ended statelog.Result, err error) {
+	if err == nil && durable(ended) || errors.Is(err, iamdomain.ErrSessionEnded) {
+		e.endedThrough.close(lineage, ended.Position)
 		e.identityMoved(iamdomain.Moved{Sessions: []string{lineage}})
 	}
-	return ended.Result, err
 }
 
 // Revoke ends everything person holds ([iamdomain.Writer.Revoke]).
@@ -120,6 +126,16 @@ func durable(r statelog.Result) bool {
 	return r.Outcome == statelog.OutcomeApplied || r.Outcome == statelog.OutcomePending
 }
 
+// endMayStand reports a failed ask of the other data nodes that may have an end's
+// record behind it: an answer lost, a node gone silent, or a refusal in doubt.
+func endMayStand(err error) bool {
+	var unserved *estate.ErrUnserved
+	if errors.As(err, &unserved) {
+		return unserved.Silent() || errors.Is(err, estate.ErrOutcomeUnknown)
+	}
+	return errors.Is(err, estate.ErrOutcomeUnknown) || iamdomain.EndInDoubt(err)
+}
+
 // endThrough is one end asked of the other data nodes, then made here where
 // none made it, under one operation id: a second ask of an end that landed finds
 // it landed.
@@ -143,13 +159,7 @@ func endThrough(ctx context.Context, opID string,
 	if err == nil && durable(ended.Result) || iamdomain.EndRefused(err) {
 		return ended, err
 	}
-	var unserved *estate.ErrUnserved
-	lost := err == nil || errors.Is(err, estate.ErrOutcomeUnknown)
-	if errors.As(err, &unserved) {
-		lost = lost || unserved.Silent()
-	} else {
-		lost = lost || iamdomain.EndInDoubt(err)
-	}
+	lost := err == nil || endMayStand(err)
 
 	making, cancelOwn := context.WithTimeout(
 		statelog.WithResolveBudget(ctx, ownEndResolve), ownEndBudget)
