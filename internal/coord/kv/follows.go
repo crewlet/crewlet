@@ -188,7 +188,7 @@ func (f *FleetStore) Followers(ctx context.Context, backend, channel, thread str
 	}
 	followers := map[string]string{}
 	err := f.eachUnder(ctx, f.follows,
-		coord.DocumentMatch(followsClass, backend, coord.AnySegment, channel, thread),
+		coord.DocumentMatch([]string{followsClass, backend}, []string{channel, thread}),
 		fmt.Sprintf("the followers of %s thread %s", backend, thread),
 		func(entry jetstream.KeyValueEntry) error {
 			segments, ok := coord.DocumentSegments(entry.Key())
