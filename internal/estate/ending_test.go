@@ -93,8 +93,10 @@ func TestAnEndCrossesWithWhoMadeIt(t *testing.T) {
 
 // A DATA NODE TAKES SIXTEEN WRITES ON THE IDENTITY LOG AND NO OTHER: a sign-in's
 // two, a sign-out's two, and the people pages' twelve, seven that take somebody's
-// access away and five that give it, each judged there again ([PeopleChanger]). No
-// other log's write waits as these do.
+// access away and five that give it, each judged there again ([PeopleChanger]).
+// Whoever holds the fleet's bus alone can ask for none: a request is signed under
+// the keyring every record of the log is signed under too, so who can ask could
+// write the record itself. No other log's write waits as these do.
 //
 // Mutation: define another write on identityDomain, or drop byTheWayIn from one
 // of them.

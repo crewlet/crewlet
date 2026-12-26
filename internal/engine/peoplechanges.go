@@ -500,6 +500,7 @@ func (w PeopleWriter) EditPerson(ctx context.Context, in iamdomain.PersonEdit) (
 				OpID: in.OpID})
 		}, unknownEnd)
 	if err == nil && durable(ended.Result) {
+		w.engine.endedThrough.granted(in.PersonID, in.Grants, w.on(ended.Result.Position))
 		w.given(ended.Result, iamdomain.Moved{People: []string{in.PersonID}, Recheck: true})
 	}
 	return ended.Result, err

@@ -367,14 +367,15 @@ func TestWhatIsTakenAwayElsewhereIsGoneHere(t *testing.T) {
 }
 
 // SOMEBODY SUSPENDED AND LET BACK IN THROUGH THIS SERVER IS SERVED ON ITS OWN ROWS
-// AGAIN, and what is open here is told, while the session they had stays over.
-// Mutation: leave out what a reactivation takes back.
+// AGAIN, and what is open here is told, while the session they had stays over. A
+// permission taken away holds on those rows too. Mutations: leave out what a
+// reactivation takes back; or what an edit takes away.
 func TestAReactivationMadeElsewhereHoldsHere(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		served := &directoryCopy{}
 		served.changeBy(made{endOutcome(statelog.OutcomeApplied)})
-		served.listBy(listed{through: peopleThrough(50)})
+		served.listBy(listed{through: peopleThrough(60)})
 		e := statelessWithDirectory(t, served)
 		var moved []iamdomain.Moved
 		e.SetOnIdentityMoved(func(m iamdomain.Moved) { moved = append(moved, m) })
@@ -398,6 +399,15 @@ func TestAReactivationMadeElsewhereHoldsHere(t *testing.T) {
 			if session.Standing(openBearer, facts, nil).Row == session.RowValid {
 				t.Errorf("%s, the session they had before is served", stage)
 			}
+		}
+		// A permission taken away is held as well.
+		if got, err := w.EditPerson(t.Context(), iamdomain.PersonEdit{PersonID: callerPerson, OpID: "op-2",
+			Grants: iamdomain.GrantsEdit{Remove: []iam.Grant{iam.GrantDoclet}}}); err != nil || !durable(got) {
+			t.Fatalf("taking a permission away = %+v, %v, want it to land", got, err)
+		}
+		row := iamdomain.Sighting{ID: callerPerson, Grants: []iam.Grant{iam.GrantWorklet, iam.GrantDoclet}}
+		if left := e.endedThrough.before(&ownRows{}, true).binding(row).Grants; !slices.Equal(left, []iam.Grant{iam.GrantWorklet}) {
+			t.Errorf("they may still do %v on this server's own rows, want one permission left", left)
 		}
 	})
 }

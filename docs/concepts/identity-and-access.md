@@ -1868,6 +1868,8 @@ to. The first verdict that finds the copy sound again ends it.
   confirm there is no link.
 - **Somebody reactivated is served here again** from that change on. What they were
   signed in with before stays ended.
+- **A permission taken away through another node holds on this server's own rows
+  too**, for sessions, tokens and what agents do for that person.
 - **This node never makes such a change on its own copy.** With no other node to
   make it, it is `503` and nothing is changed; one whose answer was lost is
   `503` with `outcome: unknown`, and is sent again under its operation's id.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -318,7 +319,8 @@ func TestEverybodysEndIsHeldToTheFurthestRecord(t *testing.T) {
 // suspension puts them out again, and what they held before it stays ended.
 //
 // Mutations: keep gone once it was set; let the answer told last stand; read a
-// position without its log; forget the end once those rows hold it.
+// position without its log; forget the end once those rows hold it; ask those rows
+// for a later sign-out's position too.
 func TestWhoIsLetBackInIsServedHere(t *testing.T) {
 	t.Parallel()
 	on := func(seq uint64) iamdomain.Through { return rowsAt(seq, tokenDirectory{}).through }
@@ -348,6 +350,9 @@ func TestWhoIsLetBackInIsServedHere(t *testing.T) {
 			served: []bool{false}, epoch: 3},
 		"rows that go on applying": {told: []func(*endedThrough){gone(60)},
 			own: []iamdomain.Through{on(59), on(60), on(59)}, served: []bool{false, true, false}, epoch: 3},
+		"rows that go on applying, signed out since": {
+			told: []func(*endedThrough){gone(60), func(e *endedThrough) { e.revoke(callerPerson, 4, on(62).At) }},
+			own:  []iamdomain.Through{on(59), on(61), on(64)}, served: []bool{false, true, true}, epoch: 4},
 		"rows of another log": {told: []func(*endedThrough){gone(60)}, own: []iamdomain.Through{another},
 			served: []bool{false}, epoch: 3},
 	} {
@@ -365,6 +370,83 @@ func TestWhoIsLetBackInIsServedHere(t *testing.T) {
 			}
 			if _, epoch := ended.held.of("", callerPerson); epoch != tc.epoch {
 				t.Errorf("what they held is over up to epoch %d, want %d", epoch, tc.epoch)
+			}
+		})
+	}
+}
+
+// A PERMISSION TAKEN AWAY THROUGH ANOTHER NODE HOLDS ON THIS SERVER'S OWN ROWS TOO,
+// for a session, a token, a login's row and a turn worked for whoever holds a seat,
+// until rows on the same log hold the change. What the rows hold is corrected by
+// each change in the order of their records, and never to more than they hold.
+//
+// Mutations: apply the changes in the order they were told; answer what they leave
+// uncut; read a position without its log; leave out any one of the four.
+func TestAPermissionTakenAwayElsewhereIsNotUsedHere(t *testing.T) {
+	t.Parallel()
+	const worklet, doclet, admin = iam.GrantWorklet, iam.GrantDoclet, iam.GrantAdmin
+	on := func(seq uint64) iamdomain.Through { return rowsAt(seq, tokenDirectory{}).through }
+	another := on(61)
+	another.KeyedTo = another.KeyedTo.Add(time.Hour)
+	takes := func(g ...iam.Grant) iamdomain.GrantsEdit { return iamdomain.GrantsEdit{Remove: g} }
+	gives := func(g ...iam.Grant) iamdomain.GrantsEdit { return iamdomain.GrantsEdit{Add: g} }
+	whole := func(g ...iam.Grant) iamdomain.GrantsEdit { return iamdomain.GrantsEdit{Set: &g} }
+	type told struct {
+		at   uint64
+		edit iamdomain.GrantsEdit
+	}
+	for name, tc := range map[string]struct {
+		held []iam.Grant
+		told []told
+		own  iamdomain.Through
+		in   bool
+		want []iam.Grant
+	}{
+		"nothing changed": {held: []iam.Grant{worklet}, own: on(40), want: []iam.Grant{worklet}},
+		"taken away": {held: []iam.Grant{worklet, doclet}, told: []told{{60, takes(doclet)}}, own: on(40),
+			want: []iam.Grant{worklet}},
+		"taken and given back": {held: []iam.Grant{doclet}, told: []told{{60, takes(doclet)}, {61, gives(doclet)}},
+			own: on(40), want: []iam.Grant{doclet}},
+		"given back, told first": {held: []iam.Grant{doclet}, told: []told{{61, gives(doclet)}, {60, takes(doclet)}},
+			own: on(40), want: []iam.Grant{doclet}},
+		"told twice": {held: []iam.Grant{doclet}, told: []told{{60, takes(doclet)}, {61, gives(doclet)}, {60, takes(doclet)}},
+			own: on(40), want: []iam.Grant{doclet}},
+		"a whole list": {held: []iam.Grant{worklet}, told: []told{{60, whole(doclet)}}, own: on(40)},
+		"given, never more than the rows hold": {held: []iam.Grant{worklet}, told: []told{{60, gives(admin)}}, own: on(40),
+			want: []iam.Grant{worklet}},
+		"an admin left with one app": {held: []iam.Grant{admin}, told: []told{{60, whole(worklet)}}, own: on(40),
+			want: []iam.Grant{worklet}},
+		"rows that hold it": {held: []iam.Grant{doclet}, told: []told{{60, takes(doclet)}}, own: on(60),
+			want: []iam.Grant{doclet}},
+		"rows that hold the first of two": {held: []iam.Grant{worklet, doclet},
+			told: []told{{60, takes(doclet)}, {62, takes(worklet)}}, own: on(61), want: []iam.Grant{doclet}},
+		"rows of another log":        {held: []iam.Grant{doclet}, told: []told{{60, takes(doclet)}}, own: another},
+		"back in service, behind it": {held: []iam.Grant{doclet}, told: []told{{60, takes(doclet)}}, own: on(59), in: true},
+		"back in service, past it": {held: []iam.Grant{doclet}, told: []told{{60, takes(doclet)}}, own: on(60), in: true,
+			want: []iam.Grant{doclet}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var ended endedThrough
+			for _, made := range tc.told {
+				ended.granted(callerPerson, made.edit, on(made.at))
+			}
+			over := ended.before(&ownRows{tokenDirectory: tokenDirectory{through: tc.own}}, !tc.in)
+			facts := liveCaller(40)
+			facts.Person.Grants = tc.held
+			over.session(callerLineage, callerPerson, &facts)
+			row := routedToken()
+			row.Owner.ID, row.Owner.Grants = callerPerson, tc.held
+			over.token(routedTokenID, &row)
+			holder := iamdomain.Requester{SeatHolder: iamdomain.SeatHolder{Person: callerPerson}, Grants: tc.held}
+			over.requester(&holder)
+			for where, got := range map[string][]iam.Grant{
+				"a session": facts.Person.Grants, "a token's owner": row.Owner.Grants, "a seat's holder": holder.Grants,
+				"a login's row": over.binding(iamdomain.Sighting{ID: callerPerson, Grants: tc.held}).Grants,
+			} {
+				if !slices.Equal(got, tc.want) {
+					t.Errorf("%s may do %v, want %v", where, got, tc.want)
+				}
 			}
 		})
 	}

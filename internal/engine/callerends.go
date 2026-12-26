@@ -1,10 +1,12 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -202,6 +204,10 @@ type endedView struct {
 	sessions map[string]statelog.Position
 	people   map[string]endedEpoch
 
+	// edits is each change made to a person's permissions, in the order of their
+	// records ([endedView.granted]).
+	edits map[string][]grantsMade
+
 	// credentials is where each revoked credential's end stands.
 	credentials map[string]statelog.Position
 
@@ -215,14 +221,17 @@ type endedEpoch struct {
 	epoch uint64
 	at    statelog.Position
 
-	// log is when the log at is on was created, zero where nobody said.
-	log time.Time
-
 	// gone is a person removed or suspended, who may not act and whose row binds
 	// nobody to a seat; stood is where that, or that they may act again, was
-	// recorded, zero where neither was.
+	// recorded, with its log where somebody said, zero where neither was.
 	gone  bool
-	stood statelog.Position
+	stood iamdomain.Through
+}
+
+// grantsMade is one change to a person's permissions, and where.
+type grantsMade struct {
+	edit iamdomain.GrantsEdit
+	at   iamdomain.Through
 }
 
 func (t *endedThrough) close(lineage string, at statelog.Position) {
@@ -242,13 +251,13 @@ func (t *endedThrough) revoke(person string, epoch uint64, at statelog.Position)
 
 // gone is [endedThrough.revoke] for a person who may not act from at on.
 func (t *endedThrough) gone(person string, epoch uint64, at iamdomain.Through) {
-	t.move(person, endedEpoch{epoch: epoch, at: at.At, log: at.KeyedTo, gone: true, stood: at.At})
+	t.move(person, endedEpoch{epoch: epoch, at: at.At, gone: true, stood: at})
 }
 
 // back is a person who may act again from at on. What they held before stays
 // ended.
 func (t *endedThrough) back(person string, at iamdomain.Through) {
-	t.move(person, endedEpoch{at: at.At, log: at.KeyedTo, stood: at.At})
+	t.move(person, endedEpoch{at: at.At, stood: at})
 }
 
 // move adds one record to what is held of person, each the furthest of its kind:
@@ -259,11 +268,11 @@ func (t *endedThrough) move(person string, to endedEpoch) {
 	defer t.mu.Unlock()
 	held := t.held.people[person]
 	to.epoch = max(to.epoch, held.epoch)
-	if held.stood.Packed() > to.stood.Packed() {
+	if held.stood.At.Packed() > to.stood.At.Packed() {
 		to.gone, to.stood = held.gone, held.stood
 	}
 	if held.at.Packed() > to.at.Packed() {
-		to.at, to.log = held.at, held.log
+		to.at = held.at
 	}
 	next := maps.Clone(t.held.people)
 	if next == nil {
@@ -271,6 +280,25 @@ func (t *endedThrough) move(person string, to endedEpoch) {
 	}
 	next[person] = to
 	t.held.people = next
+}
+
+// granted is a change to what person may do. One told of twice is held once.
+func (t *endedThrough) granted(person string, edit iamdomain.GrantsEdit, at iamdomain.Through) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	made := slices.Clone(t.held.edits[person])
+	i, told := slices.BinarySearchFunc(made, at.At.Packed(), func(m grantsMade, packed int64) int {
+		return cmp.Compare(m.at.At.Packed(), packed)
+	})
+	if told {
+		return
+	}
+	next := maps.Clone(t.held.edits)
+	if next == nil {
+		next = map[string][]grantsMade{}
+	}
+	next[person] = slices.Insert(made, i, grantsMade{edit: edit, at: at})
+	t.held.edits = next
 }
 
 func (t *endedThrough) credential(id string, at statelog.Position) {
@@ -304,27 +332,28 @@ func (t *endedThrough) everybody(generation uint64, at statelog.Position) {
 // THERE THE POSITIONS ALONE ORDER THE TWO, with neither one's log beside them
 // ([iamdomain.Through.Covers]): rows of a log built again serve nothing before
 // a reanchor, whose later generation orders after every end made before it. OUT
-// OF SERVICE a position may be another log's, so only what became of a person is
-// left out, where a copy that goes on applying holds it on the same log: those
-// rows also know whom another server let back in. It stays held, since such a
-// copy may go back.
+// OF SERVICE a position may be another log's, so only a record a copy that goes on
+// applying holds on the same log is left out, and only of what another server may
+// have given back since: that somebody is gone, and their permissions. It stays
+// held, since such a copy may go back.
 func (t *endedThrough) before(own ownCallerRows, out bool) endedView {
 	if t == nil {
 		return endedView{}
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if len(t.held.sessions) == 0 && len(t.held.people) == 0 &&
+	if len(t.held.sessions) == 0 && len(t.held.people) == 0 && len(t.held.edits) == 0 &&
 		len(t.held.credentials) == 0 && t.held.everybody == (endedEpoch{}) {
 		return t.held
 	}
 	reached := own.Through()
 	if out {
 		view := t.held
-		view.people = maps.Clone(view.people)
-		maps.DeleteFunc(view.people, func(_ string, e endedEpoch) bool {
-			return reached.Covers(iamdomain.Through{At: e.at, KeyedTo: e.log})
-		})
+		view.people, view.edits = maps.Clone(view.people), editsPast(view.edits, reached.Covers)
+		for person, e := range view.people {
+			e.gone = e.gone && !reached.Covers(e.stood)
+			view.people[person] = e
+		}
 		return view
 	}
 	holds := func(at statelog.Position) bool {
@@ -332,6 +361,7 @@ func (t *endedThrough) before(own ownCallerRows, out bool) endedView {
 	}
 	ended := func(_ string, at statelog.Position) bool { return holds(at) }
 	next := endedView{sessions: maps.Clone(t.held.sessions), people: maps.Clone(t.held.people),
+		edits:       editsPast(t.held.edits, func(at iamdomain.Through) bool { return holds(at.At) }),
 		credentials: maps.Clone(t.held.credentials), everybody: t.held.everybody}
 	maps.DeleteFunc(next.sessions, ended)
 	maps.DeleteFunc(next.credentials, ended)
@@ -341,6 +371,34 @@ func (t *endedThrough) before(own ownCallerRows, out bool) endedView {
 	}
 	t.held = next
 	return t.held
+}
+
+// editsPast is edits without those held says some rows hold.
+func editsPast(edits map[string][]grantsMade, held func(iamdomain.Through) bool) map[string][]grantsMade {
+	past := maps.Clone(edits)
+	for person, made := range past {
+		left := slices.DeleteFunc(slices.Clone(made), func(m grantsMade) bool { return held(m.at) })
+		if past[person] = left; len(left) == 0 {
+			delete(past, person)
+		}
+	}
+	return past
+}
+
+// granted is what is left of the permissions a row holds person to have, after the
+// changes made since. NEVER MORE THAN THE ROW HOLDS: what was given through another
+// node, only rows that hold it may show.
+func (v endedView) granted(person string, held []iam.Grant) []iam.Grant {
+	made := v.edits[person]
+	if len(made) == 0 {
+		return held
+	}
+	left := held
+	for _, m := range made {
+		left, _ = m.edit.On(left)
+	}
+	had := iam.Expand(held)
+	return slices.DeleteFunc(slices.Clone(left), func(g iam.Grant) bool { return !slices.Contains(had, g) })
 }
 
 // of is whether lineage was closed, and the epoch person was moved to.
@@ -357,6 +415,7 @@ func (v endedView) session(lineage, person string, facts *session.Identity) {
 		facts.Session.Found, facts.Session.Ended = true, true
 	}
 	facts.Person.Epoch = max(facts.Person.Epoch, epoch)
+	facts.Person.Grants = v.granted(person, facts.Person.Grants)
 	facts.Generation = max(facts.Generation, v.everybody.epoch)
 	if v.people[person].gone {
 		facts.Person.Stage = iam.StageSuspended
@@ -367,6 +426,7 @@ func (v endedView) session(lineage, person string, facts *session.Identity) {
 func (v endedView) token(id string, row *credential.TokenRow) {
 	_, epoch := v.of("", row.Owner.ID)
 	row.Owner.Epoch = max(row.Owner.Epoch, epoch)
+	row.Owner.Grants = v.granted(row.Owner.ID, row.Owner.Grants)
 	row.FleetGeneration = max(row.FleetGeneration, v.everybody.epoch)
 	if v.people[row.Owner.ID].gone {
 		row.Owner.Stage = iam.StageSuspended
@@ -381,12 +441,14 @@ func (v endedView) binding(row iamdomain.Sighting) iamdomain.Sighting {
 	if v.people[row.ID].gone {
 		return iamdomain.Sighting{}
 	}
+	row.Grants = v.granted(row.ID, row.Grants)
 	return row
 }
 
 // requester corrects who holds a seat: somebody gone may not act, and holds
 // nothing a turn could use.
 func (v endedView) requester(held *iamdomain.Requester) {
+	held.Grants = v.granted(held.Person, held.Grants)
 	if v.people[held.Person].gone {
 		held.Stage, held.Grants = iam.StageSuspended, nil
 	}
