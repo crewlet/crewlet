@@ -1066,6 +1066,9 @@ func (s *Service) openSignIn(w http.ResponseWriter, r *http.Request,
 		unresolved(w, r, "api_sign_in_session_unresolved", opened.Result)
 		return loginResponse{}, false
 	}
+	// THE ACCOUNT LINKED WHEN THE SESSION WAS RECORDED, not when its person was
+	// looked up: a link and its notice may both have landed in between.
+	held.IssuerLink = opened.IssuerLink
 	if !s.recordedBeforeNotices(w, r, held, how, lineage) {
 		return loginResponse{}, false
 	}

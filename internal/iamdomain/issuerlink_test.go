@@ -322,6 +322,18 @@ func TestAnIssuersWordIsReadWithThePersonsCounters(t *testing.T) {
 		_, err := rig.writer.Revoke(t.Context(), in.PersonID, operationKey(), "signed out everywhere")
 		return err
 	})
+	// THE SESSION'S RECORD SAYS WHOSE ACCOUNT IT IS, from the snapshot it is judged in.
+	var opened iamdomain.SessionOpened
+	lineage := uuid.Must(uuid.NewV7()).String()
+	rig.does(func() (err error) {
+		opened, err = rig.writer.OpenSession(t.Context(), iamdomain.SessionStart{Lineage: lineage,
+			Person: in.PersonID, OpID: statelog.StepOpID(lineage, "session"), AbsoluteExpiresAt: fleettime.StoredDeadline(brokerAt.Add(time.Hour)),
+			Proof: iamdomain.SessionProof{Issuer: blind, VouchedAt: &iamdomain.Counters{Epoch: 1, Generation: 1}}})
+		return err
+	})
+	if opened.IssuerLink != blind {
+		t.Errorf("the session was recorded of the account %q, want %q", opened.IssuerLink, blind)
+	}
 	// AND WHO HOLDS IT IS VOUCHED FOR AT THE LOG'S END, nobody as somebody.
 	end, err := rig.end(t.Context())
 	if err != nil {

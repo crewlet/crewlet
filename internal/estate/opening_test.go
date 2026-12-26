@@ -45,7 +45,7 @@ func (o *opener) OpenSessionBy(_ context.Context, by iamdomain.Author, in iamdom
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.opened = append(o.opened, openSessionArgs{By: by, Start: in})
-	return iamdomain.SessionOpened{Result: o.answer, Epoch: 4, Generation: 2}, o.err
+	return iamdomain.SessionOpened{Result: o.answer, Epoch: 4, Generation: 2, IssuerLink: "issuer:jane"}, o.err
 }
 
 func (o *opener) SpendSecondFactorBy(_ context.Context, by iamdomain.Author, in iamdomain.FactorSpend) (
@@ -185,7 +185,7 @@ func TestASignInsWritesCrossWhole(t *testing.T) {
 	}
 	run.answer.Position.Seq++
 	opened, err := f.client.Opens().Session(t.Context(), janeHerself, aSignIn)
-	if err != nil || opened != (iamdomain.SessionOpened{Result: run.answer, Epoch: 4, Generation: 2}) {
+	if err != nil || opened != (iamdomain.SessionOpened{Result: run.answer, Epoch: 4, Generation: 2, IssuerLink: "issuer:jane"}) {
 		t.Fatalf("the session = %+v, %v", opened, err)
 	}
 	if floors := f.client.floorsFor(opIdentitySession.spec); len(floors) != 1 || floors[0] != run.answer.Position {

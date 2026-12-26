@@ -1305,10 +1305,11 @@ func (w *Writer) OpenSession(ctx context.Context, in SessionStart) (
 		if err != nil {
 			return err
 		}
-		if err = in.Proof.judge(ctx, tx, in.Person, now); err != nil {
+		link, err := in.Proof.judge(ctx, tx, in.Person, now)
+		if err != nil {
 			return err
 		}
-		opened = SessionOpened{Epoch: now.Epoch, Generation: now.Generation}
+		opened = SessionOpened{Epoch: now.Epoch, Generation: now.Generation, IssuerLink: link}
 		rec.Mutation, err = EncodeSession(Session{
 			V: DocumentVersion, Person: in.Person, Epoch: now.Epoch,
 			AbsoluteExpiresAt: in.AbsoluteExpiresAt,
@@ -1368,6 +1369,11 @@ type SessionOpened struct {
 	// anything below either is over.
 	Epoch      uint64
 	Generation uint64
+
+	// IssuerLink is the blind of the issuer's account linked to the person in that
+	// snapshot, empty for none: not the bearer's, but what a notice from the issuer
+	// may name the session by.
+	IssuerLink string
 }
 
 // epochOf is one person's revocation epoch, read inside a decide. No row is

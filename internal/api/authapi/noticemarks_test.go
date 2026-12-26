@@ -408,7 +408,7 @@ func TestAnUnreadableMarkOpensNothing(t *testing.T) {
 func TestASessionOpenedElsewhereAndRefusedIsEndedWhereItCanBe(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		there := &writtenElsewhere{}
+		there := &writtenElsewhere{link: "issuer:dana"}
 		ends := &signOutEnder{answer: func(context.Context, string) (statelog.Result, error) {
 			return applied(statelog.Position{Stream: "CREWLET_IAM_LOG", Seq: 69}), nil
 		}}
@@ -698,6 +698,26 @@ func TestANoticeIsFinishedOnRowsThatHoldTheLogsEnd(t *testing.T) {
 				t.Errorf("left %v open and revoked %v once the node caught up", open, r.revoked())
 			}
 		})
+	}
+}
+
+// THE ACCOUNT A SESSION IS ENDED BY IS THE ONE LINKED WHEN IT WAS RECORDED: a person
+// looked up before they were linked, and linked and disabled before their session is
+// recorded, opens none. Mutation: read the marks for the account the look-up saw.
+func TestANoticeEndsASignInWhoseAccountWasLinkedMeanwhile(t *testing.T) {
+	t.Parallel()
+	r, _ := marked(t, nil)
+	passwordOnly(r.estate)
+	r.estate.recording = sync.OnceFunc(func() {
+		r.link(t, dana)
+		r.deliver(t, auth.PathAuthOIDCEvents, r.disableFor(t, dana, nil), http.StatusAccepted)
+	})
+	rec := r.post(t, "/auth/login", `{"login":"jane.doe","password":"`+password+`"}`, "")
+	if rec.Code != http.StatusUnauthorized || held(rec) {
+		t.Errorf("answered %d %s, a session held: %v; want 401 and none", rec.Code, rec.Body, held(rec))
+	}
+	if open := r.stillOpen(); r.startCount() != 1 || len(open) != 0 {
+		t.Errorf("recorded %d sessions and left %v open, want one, closed", r.startCount(), open)
 	}
 }
 

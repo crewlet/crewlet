@@ -286,6 +286,7 @@ func (e *estate) OpenSession(_ context.Context, in iamdomain.SessionStart) (iamd
 		return iamdomain.SessionOpened{}, err
 	}
 	opened := e.counters
+	opened.IssuerLink = e.person.IssuerLink
 	opened.Result = e.outcome("OpenSession", in.OpID, 9)
 	if opened.Result.Collapsed {
 		// THE DOMAIN'S OWN ANSWER to a collapsed start: the counters are

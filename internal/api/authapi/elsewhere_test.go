@@ -58,6 +58,9 @@ type writtenElsewhere struct {
 	closes []string
 	due    []time.Time
 
+	// link is the issuer's account a session's person is linked to there.
+	link string
+
 	// closeErr and openErr are what a close and an open are refused with.
 	closeErr, openErr error
 }
@@ -83,7 +86,7 @@ func (w *writtenElsewhere) OpenSession(ctx context.Context, in iamdomain.Session
 		return iamdomain.SessionOpened{}, w.openErr
 	}
 	w.starts = append(w.starts, in)
-	return iamdomain.SessionOpened{Epoch: 5, Generation: 1,
+	return iamdomain.SessionOpened{Epoch: 5, Generation: 1, IssuerLink: w.link,
 		Result: applied(statelog.Position{Stream: "CREWLET_IAM_LOG", Seq: 71})}, nil
 }
 
