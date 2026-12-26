@@ -1519,6 +1519,8 @@ A notice can be lost, and some issuers send none, so the engine also asks. An is
 
 **A sign-in with no refresh token can't be asked about**, so its sessions end an hour and the grace after it. `/health` (`issuer_checks`) and the `issuer_sign_ins_unconfirmed` alarm say so at once. If your issuer gives a refresh token only for the `offline_access` scope, set `api.auth.oidc.offline_access: true`. It has a price: an issuer normally keeps such a token when the person signs out there. A closed account still ends the session within the hour; a sign-out whose notice was lost doesn't.
 
+**If no node asks any more**, nothing would end these sessions. So the node that asks writes down when it last went through every sign-in, and each node serving the API reads that once a minute. When it is more than an hour old, `/health` (`issuer_checks.waiting`) and the `issuer_sign_ins_unconfirmed` alarm say so on every such node. Once the grace is over too, a session older than that is answered `503`: nobody is signed out, and the sessions are served again after the next pass. Meanwhile a person can sign out and sign in with a password; password sessions and machine tokens are not affected. A node that can't read the record goes on from the last one it read, and one that has just started waits 15 minutes for the fleet's first pass before it judges.
+
 Asking may count as use at the issuer, so its own idle limit may not end a session there while one is open here.
 
 ### An invitation is handed to the issuer signed
@@ -1708,7 +1710,7 @@ within seconds of the activation pointer moving.
 | Row ended, the person's epoch ahead of the bearer's, the person suspended, or the generation moved | 401 `session_revoked` | 401 | 401 |
 | Row absent, and this node's iam position covers the bearer's start position | 401 `session_revoked` | 401 | 401 |
 | Row absent, this node below the bearer's start position, applier lag under 60 s | serve: the signature and the epoch are the proof, and the cookie's own scope what it may reach | wait up to 5 s for this node to apply the bearer's start position, then decide on the rows; 503 `identity_unavailable` if it has not | the same wait, then the same answer |
-| The iam applier stalled past 60 s, the person's bucket deferred, the replicated store answers `ErrNoEstate`, or a row is absent from a copy [out of service](#a-node-whose-identity-copy-is-out-of-service-asks-another) that no other node could answer for | 503 | 503 | 503 |
+| The iam applier stalled past 60 s, the person's bucket deferred, the replicated store answers `ErrNoEstate`, or a row is absent from a copy [out of service](#a-node-whose-identity-copy-is-out-of-service-asks-another) that no other node could answer for, or the session is an issuer's and [no node asks about it any more](#the-issuer-is-asked-again-every-hour) | 503 | 503 | 503 |
 | Not a bearer of this format at all | 401 | 401 | 401 |
 
 | What the company this node runs says about the seat | Answer |

@@ -47,7 +47,9 @@ interface HealthIssuerChecks {
   unanswered: number;
   /** How many the issuer can't be asked about, no refresh token being kept. */
   unasked: number;
-  /** What to do where some can't be asked about; absent where none is so. */
+  /** How many no node has asked about again for over an hour. */
+  waiting: number;
+  /** What to do where some wait, or can't be asked about; absent where none is so. */
   detail?: string;
 }
 

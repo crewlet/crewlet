@@ -96,6 +96,9 @@ type App struct {
 	// issuerChecks is [Options.IssuerChecks].
 	issuerChecks *issuercheck.Duty
 
+	// issuerWatch is [Options.IssuerWatch].
+	issuerWatch *issuercheck.Watch
+
 	// stopDuties ends the loop of each duty this node serves ([App.serve]).
 	stopDuties []func()
 
@@ -601,6 +604,9 @@ type Options struct {
 	// IssuerChecks is the duty that asks the OpenID Connect issuer again whether each
 	// sign-in through it stands. Nil runs none.
 	IssuerChecks *issuercheck.Duty
+
+	// IssuerWatch is this node's view of whether any node still asks. Nil runs none.
+	IssuerWatch *issuercheck.Watch
 
 	// Objectives is the node's service objective meter, which every
 	// committed change the socket pushes is timed into (change visibility,
@@ -1165,7 +1171,7 @@ func New(opts Options) (*App, error) {
 	if a.push, err = a.pushDuty(opts.Push, sources); err != nil {
 		return nil, err
 	}
-	a.issuerChecks = opts.IssuerChecks
+	a.issuerChecks, a.issuerWatch = opts.IssuerChecks, opts.IssuerWatch
 	a.queries = queries.NewRegistry()
 	queries.Register(a.queries, sources)
 	a.sources = sources
@@ -1849,6 +1855,9 @@ func (a *App) Start(ctx context.Context) {
 	}
 	if a.issuerChecks != nil {
 		a.serve(ctx, a.issuerChecks.Serve)
+	}
+	if a.issuerWatch != nil {
+		a.serve(ctx, a.issuerWatch.Serve)
 	}
 }
 

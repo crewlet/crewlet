@@ -61,6 +61,10 @@ const (
 	// so its answer isn't lost.
 	stopsWithin = 3 * time.Second
 
+	// passEvery is how often a finished pass is written down: a twelfth of the hour
+	// it is judged against, for a write in five minutes at most.
+	passEvery = 5 * Tick
+
 	// orphanAfter is how long a record goes unnamed by any live session before it is
 	// removed: past the longest sign-in under way, whose session comes last.
 	orphanAfter = coord.SignInUnderWay
@@ -124,6 +128,9 @@ type Duty struct {
 	// silent is whether the last ask was not answered, so the next pass begins with
 	// one alone.
 	silent bool
+
+	// written is when a finished pass was last written down, zero for never.
+	written time.Time
 
 	// orphans is when each record no live session names was first seen so.
 	orphans map[uuid.UUID]time.Time
@@ -195,6 +202,7 @@ func (d *Duty) Step(ctx context.Context) error {
 // forget drops what this holder knows, which another holder makes old.
 func (d *Duty) forget() {
 	d.tried, d.orphans, d.silent = map[uuid.UUID]try{}, map[uuid.UUID]time.Time{}, false
+	d.written = time.Time{}
 	d.publish(Standing{})
 }
 
@@ -234,7 +242,8 @@ func (s *signIn) answered() fleettime.Proved {
 
 // pass asks about every sign-in that is due, then ends those whose time is over.
 func (d *Duty) pass(ctx context.Context) error {
-	all, err := d.load(ctx)
+	began := d.o.Fleet.Proved()
+	all, whole, err := d.load(ctx)
 	if err != nil {
 		return err
 	}
@@ -245,12 +254,17 @@ func (d *Duty) pass(ctx context.Context) error {
 	var failed error
 	left := d.o.Grace() + coord.IssuerCheckEvery
 	standing := Standing{Held: true, Refusal: refusal}
+	undecided := !whole
 	for _, s := range all {
 		if s.sessions == nil {
 			continue
 		}
 		standing.count(s, d)
-		if s.answered().Fresh(d.o.Fleet, left) || !d.given(s) {
+		if s.answered().Fresh(d.o.Fleet, left) {
+			continue
+		}
+		if !d.given(s) {
+			undecided = true
 			continue
 		}
 		if !s.filed {
@@ -261,6 +275,7 @@ func (d *Duty) pass(ctx context.Context) error {
 				failed = errors.Join(failed, fmt.Errorf("read what sign-in %s is asked with: %w", s.id, err))
 				continue
 			case found:
+				undecided = true
 				continue
 			}
 		}
@@ -271,32 +286,49 @@ func (d *Duty) pass(ctx context.Context) error {
 		failed = errors.Join(failed, d.end(ctx, s, why))
 	}
 	d.publish(standing)
-	return failed
+	if failed != nil || undecided || standing.SignIns == 0 {
+		return failed
+	}
+	return d.finished(ctx, began)
+}
+
+// finished writes down that a pass begun at began left no session past its time open,
+// by a list that holds them all: what every node goes by ([Watch]).
+func (d *Duty) finished(ctx context.Context, began fleettime.Proved) error {
+	now := d.o.Now()
+	if !d.written.IsZero() && now.Sub(d.written) < passEvery {
+		return nil
+	}
+	if err := d.o.Records.PutIssuerPass(ctx, coord.IssuerPass{Finished: began}); err != nil {
+		return fmt.Errorf("write down that the sign-ins were gone through: %w", err)
+	}
+	d.written = now
+	return nil
 }
 
 // given is whether a sign-in past its time had its chance: nothing to ask with, an
 // issuer that is silent, or an ask of its own this holder saw refused.
 func (d *Duty) given(s *signIn) bool { return !s.filed || d.silent || d.tried[s.id].refused }
 
-// load reads the live sessions and the records, by sign-in, and removes the records
-// nothing names.
-func (d *Duty) load(ctx context.Context) ([]*signIn, error) {
+// load reads the live sessions and the records, by sign-in, and whether these are
+// all, and removes the records nothing names.
+func (d *Duty) load(ctx context.Context) ([]*signIn, bool, error) {
 	// THE RECORDS FIRST: a sign-in writes its record before its session, so one read
 	// second would show a session whose record was not there yet.
 	records, err := d.o.Records.ListIssuerChecks(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("read what the issuer is asked with: %w", err)
+		return nil, false, fmt.Errorf("read what the issuer is asked with: %w", err)
 	}
 	sessions, whole, err := d.o.Sessions(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("read the sessions the issuer is asked about: %w", err)
+		return nil, false, fmt.Errorf("read the sessions the issuer is asked about: %w", err)
 	}
 	var all []*signIn
 	by := map[uuid.UUID]*signIn{}
 	for _, s := range sessions {
 		id, err := uuid.Parse(s.Check.ID)
 		if err != nil {
-			return nil, fmt.Errorf("session %s names no sign-in this build reads: %w", s.Lineage, err)
+			return nil, false, fmt.Errorf("session %s names no sign-in this build reads: %w", s.Lineage, err)
 		}
 		if by[id] == nil {
 			by[id] = &signIn{id: id, since: s.Check.Since}
@@ -317,7 +349,7 @@ func (d *Duty) load(ctx context.Context) ([]*signIn, error) {
 			delete(d.tried, id)
 		}
 	}
-	return all, d.sweep(ctx, orphans, whole)
+	return all, whole, d.sweep(ctx, orphans, whole)
 }
 
 // sweep removes each record no live session has named for [orphanAfter], which only a

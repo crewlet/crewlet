@@ -154,6 +154,60 @@ func TestASignInTheIssuerCantBeAskedAboutIsToldAndEndsAfterTheGrace(t *testing.T
 	}
 }
 
+// A SIGN-IN NOBODY ASKS ABOUT IS UNKNOWN WHERE ITS COOKIE IS CHECKED, neither served nor
+// signed out, and raises the alarm on a node that holds no duty; a session a password
+// opened is served as ever, and a finished pass brings the sign-in back.
+//
+// Mutation: leave the reading off the rows a cookie is checked against.
+func TestASignInNobodyAsksAboutIsUnknownAtTheCookiesCheck(t *testing.T) {
+	t.Parallel()
+	r := newIssuerDutyRig(t, false)
+	old := r.through(r.admin, r.proof, "dana", 6*time.Hour, false)
+	ctx, grace := t.Context(), func() time.Duration { return 4 * time.Hour }
+	row := func(lineage, person string) session.Row {
+		t.Helper()
+		var rows []session.Row
+		for _, d := range []session.Directory{r.node.SessionRows(), judgedDirectory{r.node.IAM(), r.node}} {
+			identity, err := d.Resolve(ctx, lineage, person)
+			rows = append(rows, session.StandingByName(uuid.MustParse(lineage), person, identity, err).Row)
+		}
+		if rows[0] != rows[1] {
+			t.Errorf("a cookie is on row %q and the browser told of news on %q", rows[0], rows[1])
+		}
+		return rows[0]
+	}
+	if got := row(old, r.admin); got != session.RowValid {
+		t.Fatalf("on a node that watches nothing the session is %q", got)
+	}
+	watch, err := r.node.IssuerWatch(grace)
+	r.must("build the watch", err)
+	// A PASS LONG AGO, after one just now, which ends the wait a starting node grants.
+	for _, ago := range []time.Duration{0, 6 * time.Hour} {
+		at := fleettime.New(func() time.Time { return time.Now().Add(-ago) }, nil).Proved()
+		r.must("write a pass down", r.node.backends.Fleet.PutIssuerPass(ctx, coord.IssuerPass{Finished: at}))
+		r.must("look for the last pass", watch.Step(ctx))
+	}
+
+	if got := row(old, r.admin); got != session.RowStalled {
+		t.Errorf("with no pass for longer than the grace the session is %q, want %q", got, session.RowStalled)
+	}
+	if got := row(r.lineage, r.admin); got != session.RowValid {
+		t.Errorf("a session a password opened is %q", got)
+	}
+	var reading statelog.Reading
+	r.node.issuerReading(&reading)
+	if reading.IssuerWaiting != 1 || reading.IssuerSignIns != 0 {
+		t.Errorf("the node reads %d waiting and %d asked about, want one and none", reading.IssuerWaiting,
+			reading.IssuerSignIns)
+	}
+	r.must("write a pass down",
+		r.node.backends.Fleet.PutIssuerPass(ctx, coord.IssuerPass{Finished: r.node.FleetTime().Proved()}))
+	r.must("look for the last pass", watch.Step(ctx))
+	if got := row(old, r.admin); got != session.RowValid {
+		t.Errorf("after a pass the session is %q", got)
+	}
+}
+
 // ONE NODE ASKS THE ISSUER, and only one that writes: it gives the lease back once it
 // writes nothing.
 //

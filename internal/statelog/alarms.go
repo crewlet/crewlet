@@ -781,6 +781,10 @@ type Reading struct {
 	IssuerRefusal    string
 	IssuerOffline    bool
 
+	// IssuerWaiting is how many sign-ins through the issuer no node has gone through for
+	// over an hour, on every node that serves the API. Zero while one does.
+	IssuerWaiting int
+
 	// SpendUnread is how many launch records this node's event log keeps from
 	// the last [SpendUnreadWindow] whose spend Crewlet could not read whole
 	// (`spend_gap` of either kind), SpendUnreadUnknown how many of them read
@@ -2347,10 +2351,14 @@ var table = []rule{
 		// later one is the same.
 		kind:  KindIssuerUnconfirmed,
 		title: "Single sign-on isn't confirming who is signed in",
-		person: "People signed in through single sign-on will be signed out, because the sign-in service doesn't " +
+		person: "People signed in through single sign-on will lose access, because the sign-in service doesn't " +
 			"confirm them. Check that it runs and still knows Crewlet.",
 		fires: func(r Reading) (string, bool) {
 			var said []string
+			if r.IssuerWaiting > 0 {
+				said = append(said, fmt.Sprintf("no node has asked the issuer again about %d sign-in(s) for over "+
+					"an hour, so their sessions will be answered 503", r.IssuerWaiting))
+			}
 			if r.IssuerUnanswered > 0 {
 				one := fmt.Sprintf("the issuer hasn't confirmed %d of %d sign-in(s) for over an hour",
 					r.IssuerUnanswered, r.IssuerSignIns)
@@ -2373,7 +2381,10 @@ var table = []rule{
 			"last confirmation, and the person signs in again. Read the issuer_check_unanswered lines on this " +
 			"node: silence is the issuer or the network to it, and a refusal is this client's registration " +
 			"there (`api.auth.oidc.client_id`, the refresh token grant, no client secret). Where no refresh token " +
-			"comes, look for api_issuer_check_not_filed lines. See docs/concepts/identity-and-access.md, The " +
+			"comes, look for api_issuer_check_not_filed lines. Where no node asks, one that writes, serves the " +
+			"API with `api.auth.oidc` set and holds sound identity data has to run: look for " +
+			"issuer_check_step_failed and issuer_pass_unread lines. Until then an administrator signs in with a " +
+			"password. See docs/concepts/identity-and-access.md, The " +
 			"issuer is asked again every hour.",
 	},
 	{

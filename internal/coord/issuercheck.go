@@ -75,6 +75,14 @@ func (c IssuerCheck) Validate() error {
 	return nil
 }
 
+// Validate reports why a pass can't be written.
+func (p IssuerPass) Validate() error {
+	if p.Finished.IsZero() {
+		return errors.New("coord: a pass over the issuer's sign-ins needs when it began")
+	}
+	return nil
+}
+
 var errNoIssuerCheckID = errors.New("coord: an issuer check needs its sign-in's id")
 
 // IssuerCheckClass is the key class a check is filed under.
@@ -92,6 +100,20 @@ func IssuerCheckEntryOf(key string) (string, bool) {
 	}
 	id, err := uuid.Parse(segments[1])
 	return segments[1], err == nil && id != uuid.Nil && id.String() == segments[1]
+}
+
+// IssuerPassClass is the key class the last finished pass is filed under, one record.
+const IssuerPassClass = "issuer_pass"
+
+// IssuerPassKey is that record's key.
+func IssuerPassKey() string { return DocumentKey(IssuerPassClass, "last") }
+
+// IssuerPass is the last pass over every sign-in through the issuer that finished:
+// what tells the nodes that somebody still asks. It goes with its bucket's age, which
+// is longer than anything stands on it.
+type IssuerPass struct {
+	// Finished is when it began, so everything it judged was judged later.
+	Finished fleettime.Proved `json:"finished"`
 }
 
 // IssuerChecks holds the fleet's checks.
@@ -113,4 +135,10 @@ type IssuerChecks interface {
 	UpdateIssuerCheck(ctx context.Context, c IssuerCheck) (IssuerCheck, bool, error)
 	// DeleteIssuerCheck removes a check at a version, false as above.
 	DeleteIssuerCheck(ctx context.Context, id uuid.UUID, version uint64) (bool, error)
+
+	// IssuerPass reads the last finished pass, false where there is definitely none.
+	IssuerPass(ctx context.Context) (IssuerPass, bool, error)
+	// PutIssuerPass keeps p in place of the last. Two holders at a hand-over may write
+	// theirs in either order, which are minutes apart.
+	PutIssuerPass(ctx context.Context, p IssuerPass) error
 }

@@ -225,7 +225,11 @@ func (g *Guard) resolve(w http.ResponseWriter, r *http.Request, open bool) (
 					iam.WithPrincipal(r.Context(), answer.principal)), answer.refusal
 			}
 			if answer.how == iam.Unknown {
-				return r.WithContext(iam.WithUnresolved(r.Context(), errIdentityUnavailable)), answer.refusal
+				why := errIdentityUnavailable
+				if errors.Is(answer.why, session.ErrIssuerUnasked) {
+					why = answer.why
+				}
+				return r.WithContext(iam.WithUnresolved(r.Context(), why)), answer.refusal
 			}
 			ctx := iam.WithAnonymous(r.Context())
 			if answer.malformed {

@@ -9,6 +9,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/stream"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/eventfan"
+	"github.com/crewlet/crewlet/internal/issuercheck"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/usage"
@@ -233,7 +234,8 @@ type Health struct {
 	Objects *HealthObjects `json:"objects,omitempty"`
 
 	// IssuerChecks is how the OpenID Connect issuer's hourly word on the sign-ins
-	// through it stands. ABSENT on every node but the one that asks the issuer.
+	// through it stands. ABSENT on every node but the one that asks the issuer, unless
+	// none does.
 	IssuerChecks *HealthIssuerChecks `json:"issuer_checks,omitempty"`
 }
 
@@ -246,7 +248,10 @@ type HealthIssuerChecks struct {
 	Unanswered int `json:"unanswered"`
 	// Unasked is how many the issuer can't be asked about, no refresh token being kept.
 	Unasked int `json:"unasked"`
-	// Detail says what to do where some can't be asked about.
+	// Waiting is how many no node has asked about again for over an hour: their
+	// sessions are answered `503` once the grace is over too.
+	Waiting int `json:"waiting"`
+	// Detail says what to do where some wait, or can't be asked about.
 	Detail string `json:"detail,omitempty"`
 }
 
@@ -255,17 +260,30 @@ const issuerUnaskedDetail = "The issuer gave no refresh token with some sign-ins
 	"and sign_in.issuer_grace_seconds after signing in. If it gives one only for offline_access, set " +
 	"api.auth.oidc.offline_access to true"
 
-// issuerChecksHealth is that on the node holding the duty, nil on every other.
+// issuerWaitingDetail is that where no node asks the issuer again.
+const issuerWaitingDetail = "No node has asked the issuer again for over an hour. One that writes, serves the API with " +
+	"api.auth.oidc set and holds sound identity data has to run"
+
+// issuerChecksHealth is that on the node holding the duty, and on every node while
+// sign-ins wait for one to hold it.
 func (a *App) issuerChecksHealth() *HealthIssuerChecks {
-	if a.issuerChecks == nil {
+	var stands issuercheck.Standing
+	if a.issuerChecks != nil {
+		stands = a.issuerChecks.Standing()
+	}
+	waiting := 0
+	if a.issuerWatch != nil {
+		waiting = a.issuerWatch.Waiting()
+	}
+	if !stands.Held && waiting == 0 {
 		return nil
 	}
-	stands := a.issuerChecks.Standing()
-	if !stands.Held {
-		return nil
-	}
-	out := &HealthIssuerChecks{SignIns: stands.SignIns, Unanswered: stands.Unanswered, Unasked: stands.Unasked}
-	if out.Unasked > 0 {
+	out := &HealthIssuerChecks{SignIns: max(stands.SignIns, waiting), Unanswered: stands.Unanswered,
+		Unasked: stands.Unasked, Waiting: waiting}
+	switch {
+	case waiting > 0:
+		out.Detail = issuerWaitingDetail
+	case out.Unasked > 0:
 		out.Detail = issuerUnaskedDetail
 	}
 	return out

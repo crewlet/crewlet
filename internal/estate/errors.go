@@ -238,6 +238,7 @@ var sentinels = []sentinel{
 	{"iam.ErrNoHolder", iam.ErrNoHolder},
 	{"iam.ErrUnresolved", iam.ErrUnresolved},
 
+	{"session.ErrIssuerUnasked", session.ErrIssuerUnasked},
 	{"session.ErrMalformed", session.ErrMalformed},
 	{"session.ErrNoCompany", session.ErrNoCompany},
 	{"session.ErrNoKeyring", session.ErrNoKeyring},

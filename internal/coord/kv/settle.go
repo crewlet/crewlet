@@ -193,9 +193,10 @@ var (
 	// ([coord.HarnessPendingMaxBytes]).
 	claimHolding = holding{rest: smallValue}
 	// issuerCheckHolding is the issuer checks' bucket's: a sealed token
-	// ([coord.MaxIssuerCheckSealed]) and an instant.
+	// ([coord.MaxIssuerCheckSealed]) and an instant, and the last pass's instant.
 	issuerCheckHolding = holding{classes: []keyClass{
 		{keys: coord.DocumentFilter(coord.IssuerCheckClass), class: smallValue},
+		{keys: coord.DocumentFilter(coord.IssuerPassClass), class: smallValue},
 	}, rest: smallValue}
 	// firesHolding is the scheduled fires' bucket's: the mark of how far they
 	// are settled, which names every schedule and whose read decides a tick, and

@@ -27,6 +27,14 @@
 // tried to ask about: after every node was down past the grace, the issuer is asked
 // before anybody is signed out.
 //
+// # Where nobody asks
+//
+// The ends stop with the duty, so the holder writes down when it began the last pass
+// that left nothing past its time open ([coord.IssuerPass]), and every node that checks
+// cookies reads it ([Watch]). Once it is older than the hour and the grace, a sign-in as
+// old is UNKNOWN there: 503, never a sign-out. A session can so go unconfirmed for
+// twice that time: up to one before the last pass, and one after it.
+//
 // # A silent issuer, and one that refuses
 //
 // One silent answer stops the pass, or a down issuer would be asked for every session

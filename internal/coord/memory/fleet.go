@@ -48,10 +48,15 @@ type Fleet struct {
 	// issuerChecks are versioned from issuerCheckVersion.
 	issuerChecks       map[uuid.UUID]issuerCheck
 	issuerCheckVersion uint64
-	worked             map[string]workedEntry
-	applies            map[string]coord.NodeApply
-	budgets            map[string]coord.Tally
-	meets              map[uuid.UUID][]byte
+
+	// issuerPass is the last finished pass over them, zero for none, and
+	// issuerPassWritten when it was kept.
+	issuerPass        coord.IssuerPass
+	issuerPassWritten time.Time
+	worked            map[string]workedEntry
+	applies           map[string]coord.NodeApply
+	budgets           map[string]coord.Tally
+	meets             map[uuid.UUID][]byte
 	// meetWatchers are the open watches of one meet each, told of every
 	// write of it under the lock that made it ([Fleet.WatchMeet]).
 	meetWatchers map[uuid.UUID]map[*watcher[coord.MeetUpdate]]struct{}

@@ -478,6 +478,26 @@ func TestANodeThatCannotReadTheEstateAnswers503AndKeepsTheCookie(t *testing.T) {
 	}
 }
 
+// A SESSION NOBODY ASKS THE ISSUER ABOUT IS 503 IN ITS OWN WORDS, which name the way in
+// that is left, asked again a minute later, with the cookie kept. Mutation: answer the
+// node's own unread estate.
+func TestASignInNobodyAsksAboutIsToldTheWayIn(t *testing.T) {
+	t.Parallel()
+	rig := newSignedIn(t)
+	rig.dir.identity.Unasked = true
+	got := rig.call(rig.guard(), http.MethodGet, "/agents", rig.withCookie)
+	detail, _ := got.body["detail"].(string)
+	if got.status != http.StatusServiceUnavailable || !strings.Contains(detail, "sign in with your password") ||
+		got.header.Get("Retry-After") != "60" {
+		t.Errorf("answered %d %q, Retry-After %q", got.status, detail, got.header.Get("Retry-After"))
+	}
+	for _, c := range got.cookies {
+		if c.MaxAge < 0 {
+			t.Errorf("the cookie was cleared: %v", c)
+		}
+	}
+}
+
 // A NODE THAT STAYS BEHIND SERVES READS AND REFUSES WRITES.
 //
 // The `behind` row of the session table, reached through the guard rather
