@@ -82,8 +82,8 @@ type fleetReached struct {
 		coord.NodesAwayRecords
 		coord.StoreClocks
 	}
-	// live is every node that a process holds the presence of, with that process.
-	live func(context.Context) (map[string]string, error)
+	// live is every node that a process holds the presence of, with the lease it does that by.
+	live func(context.Context) (map[string]coord.Lease, error)
 	// orders is where the fleet passes this node its orders, wire what they are signed in,
 	// and withdraw ends their being taken, nil while none are.
 	orders   nodeOrderServer
@@ -156,7 +156,7 @@ func reachFleet(ctx context.Context, b *config.Bootstrap) (*fleetReached, error)
 		guest.Close()
 		return nil, fmt.Errorf("engine: find the nodes away on %s: %w", guest.Where(), err)
 	}
-	live := func(ctx context.Context) (map[string]string, error) {
+	live := func(ctx context.Context) (map[string]coord.Lease, error) {
 		return kv.LivePresences(ctx, guest.JetStream(), fleet.BucketPrefix, fleet.Clustered)
 	}
 	return &fleetReached{records: records, live: live, orders: guest, wire: wire, close: guest.Close}, nil
@@ -192,7 +192,7 @@ func (n *DownNode) alone(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("engine: read who holds this node's presence: %w", err)
 	}
-	if n.another(live[n.id]) {
+	if n.another(live[n.id].Owner) {
 		return errAnswered
 	}
 	return nil
