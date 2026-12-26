@@ -14,12 +14,9 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'cases'
-          - 'suite ./internal/engine'
-          - 'suite ./internal/statelog'
-          - 'brkset zv-nothing-read-is-asked zv-behind-by-number zv-untold-is-behind'
-          - 'brkset r-engine-row-whoever-opened r-engine-floor-whoever-opened r-engine-asks-nothing'
-          - 'brkset r-engine-out-of-time-is-none x-engine-own-of-other-rows-again'
+          - 'one TestAPeerThatHasReadNothingIsGonePast'
+          - 'seeds 1000000-1000500'
+          - 'seeds 4000000-4000500'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -28,7 +25,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 2b0b5e9d03e8919ce4ab4b22ad3950962dbb0ea6
+          ref: df23bff355667b1f18d9d7fedcc58325cdffea33
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
