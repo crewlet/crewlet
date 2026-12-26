@@ -11,6 +11,7 @@ import (
 
 	"github.com/nats-io/nats.go/jetstream"
 
+	"github.com/crewlet/crewlet/internal/brokerleave"
 	js "github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/shortcopy"
@@ -32,6 +33,15 @@ import (
 func TestWhatIsReadGoesOnPastAMemberWhoseListStopped(t *testing.T) {
 	for name, listFirst := range map[string]bool{"its list first": true, "its copy first": false} {
 		t.Run(name, func(t *testing.T) { readsPastAStoppedList(t, listFirst) })
+	}
+}
+
+// aboutToGo has a member's node about to go, for as long as the test runs, so that one whose list of
+// streams stopped doesn't step aside ([TestAMemberStaysWhileAnotherNodeGoes]).
+func aboutToGo(t *testing.T, client *js.Queue) {
+	t.Helper()
+	if _, err := client.LeaveCluster(t.Context(), brokerleave.Spared); err != nil {
+		t.Fatalf("a member of a fleet that is well is kept: %v", err)
 	}
 }
 
@@ -99,6 +109,7 @@ func readsPastAStoppedList(t *testing.T, listFirst bool) {
 	})
 	readsThere()
 
+	aboutToGo(t, clients[well])
 	if listFirst {
 		clients[leads] = stopsList(t, c, still, leads, clients[still])
 	}
@@ -178,13 +189,12 @@ func readsPastAStoppedList(t *testing.T, listFirst bool) {
 // none of 800 letters was read (measured).
 //
 // The short ones can't be refilled while that member refuses every change of a group, and it can't be
-// restarted while they lack what it holds. So each says that it is to be restarted itself, need not
-// wait for that member, and is filled as it starts. Then that one may go.
+// restarted while they lack what it holds, nor steps aside. So each says that it is to be restarted
+// itself, need not wait for that member, and is filled as it starts. Then that one steps aside.
 //
-// NOT PARALLEL, as the case above.
-//
-// Mutation: take every copy of a member whose list stopped for one that stands still; have a short
-// one wait for its restart, or tell anybody to; or leave nobody told that the others are short.
+// NOT PARALLEL, as the case above. Mutation: take every copy of a member whose list stopped for one
+// that stands still; have a short one wait for its restart, or tell anybody to; leave nobody told that
+// the others are short; or have that member step aside whatever they lack.
 func TestTheOnlyWholeCopyIsKeptWhereTheListStopped(t *testing.T) {
 	const stream, reader, all = "MAIL", "one", 800
 	c := StartCluster(t, 3, js.Config{SyncAlways: true, RefillSettled: time.Second})
@@ -227,6 +237,7 @@ func TestTheOnlyWholeCopyIsKeptWhereTheListStopped(t *testing.T) {
 		}
 		return stands && reads
 	})
+	aboutToGo(t, c.Client(t, others[1])) // Until its copy is short: with every copy whole that member would step aside.
 	stopsList(t, c, whole, leads, queues[whole])
 	for _, member := range others {
 		restartShort(t, c, api, member, stream)
@@ -264,7 +275,7 @@ func TestTheOnlyWholeCopyIsKeptWhereTheListStopped(t *testing.T) {
 		t.Helper()
 		found, err := queues[member].OthersLack(t.Context())
 		if err != nil || !maps.EqualFunc(found.Lacking, want.Lacking, slices.Equal) || !slices.Equal(found.Unlisted, want.Unlisted) ||
-			!slices.Equal(found.Fuller, want.Fuller) || len(found.Stopped)+len(found.Untold)+len(found.CopyFirst) > 0 || len(found.Heard) != 2 {
+			!slices.Equal(found.Fuller, want.Fuller) || len(found.Aside) != len(want.Aside) || len(found.Stopped)+len(found.Untold)+len(found.CopyFirst) > 0 || len(found.Heard) != 2 {
 			t.Errorf("member %d finds of the others %+v (%v), want %+v", member, found, err, want)
 		}
 	}
@@ -283,8 +294,9 @@ func TestTheOnlyWholeCopyIsKeptWhereTheListStopped(t *testing.T) {
 		eventually(t, time.Minute, fmt.Sprintf("member %d's copy whole", member), func() bool { return len(queues[member].ShortCopies()) == 0 })
 		fuller = append(fuller, member)
 	}
+	eventually(t, stepping, name+" aside once the others' copies are whole", func() bool { return queues[whole].SteppedAside().Off })
 	for _, member := range others {
-		finds(member, shortcopy.Others{Unlisted: []string{name}})
+		finds(member, shortcopy.Others{Aside: []string{name}})
 	}
 	finds(whole, shortcopy.Others{})
 }
