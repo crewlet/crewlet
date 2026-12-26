@@ -8,6 +8,8 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/crewlet/crewlet/internal/coord"
 )
 
 // unclaimedOnNodeA is a rig on node-b, which holds t1's seat and whose gate admits no turn of it, with
@@ -450,4 +452,63 @@ func TestANodeThatStopsEndsTheReadItIsInAndBeginsNone(t *testing.T) {
 			t.Errorf("a job handed over once the node stopped was kept: %v, %v", found, err)
 		}
 	})
+}
+
+// A STOP OF A JOB WHOSE RESULT IS KEPT WAITS FOR NO BOX: the job was over when it was read, so the run is
+// ended at once, charged for what is kept. Its turn's answer alone is not the whole of it, past which its
+// harness worked on, and a store that doesn't say whether anything is kept is asked again.
+//
+// Mutations, each red: ask the box alone, and the stop waits out the host grace and charges nothing; take the
+// answer for the job; or take the store's silence for a job that spent nothing.
+func TestAStopOfAJobWhoseResultIsKeptWaitsForNoBox(t *testing.T) {
+	t.Parallel()
+	silent := &boxAsks{err: ErrBoxHostSilent}
+	for name, tc := range map[string]struct {
+		asks     *boxAsks
+		kept     KeptOutcome
+		unsaid   bool
+		finished bool
+	}{
+		"its host silent": {asks: silent, finished: true},
+		"its box gone":    {asks: &boxAsks{err: ErrBoxGone}, finished: true},
+		"its turn's answer alone kept, its host silent": {asks: silent, kept: KeptOutcome{Answer: true}},
+		"the store silent on what is kept":              {asks: silent, unsaid: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			rig := newCoordRig(t)
+			rig.onNode(t, "node-b", tc.asks, &nudges{})
+			run := rig.launchedBy("t1", "node-a")
+			kept := tc.kept
+			kept.Launch = run.LaunchID
+			kept.Result = Result{Success: true, Text: "fixed the flake", InputTokens: 900, OutputTokens: 100}
+			if ok, err := rig.pending.KeepOutcome(t.Context(), run, kept); err != nil || !ok {
+				t.Fatalf("KeepOutcome = %v, %v", ok, err)
+			}
+			if tc.unsaid {
+				rig.pending.runs = &silentPart{fleetRuns: rig.pending.runs, part: coord.RunResult}
+			}
+			rig.stop(t)
+			rig.fireRetries()
+			if tc.unsaid {
+				rig.now = rig.now.Add(DefaultHostGrace)
+				rig.fireRetries()
+			}
+			_, found, err := rig.pending.Get(t.Context(), "t1")
+			if err != nil || found == tc.finished {
+				t.Fatalf("the stopped run's record is there %v (%v), want it gone %v", found, err, tc.finished)
+			}
+			charged, records := 0, 0
+			if tc.finished {
+				charged, records = 1000, 1
+			}
+			if total, published := rig.accountant.total(), rig.collected(); total != charged || len(published) != records {
+				t.Fatalf("charged %d and published %+v; want %d and %d", total, published, charged, records)
+			}
+			if tc.finished && (rig.collected()[0].SpendGap != "" || len(rig.stopAnnouncements()) != 1) {
+				t.Errorf("published %+v and announced %d stops; want the whole of its spend, and one", rig.collected()[0],
+					len(rig.stopAnnouncements()))
+			}
+		})
+	}
 }
