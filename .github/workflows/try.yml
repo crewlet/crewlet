@@ -14,8 +14,12 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'histp 9001941'
           - 'cases'
+          - 'suite ./internal/statelog/...'
+          - 'suite ./internal/worklet ./internal/chatlet ./internal/gitlet ./internal/iamdomain ./internal/executordomain ./internal/doclet ./internal/atlasdomain ./internal/advisordomain ./internal/accessdomain ./internal/artifactdata ./internal/artifactsdomain ./internal/assistantdomain'
+          - 'seeds 9000000-9000500 9001500-9002000'
+          - 'seeds 7030000-7030500 7000000-7000500'
+          - 'suite ./internal/engine'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -24,7 +28,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 86551b1dfe3c612d2cf38bdca5e67d85191e9d27
+          ref: e35f0ba313eb224b0837ed518c6eb65172513573
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
