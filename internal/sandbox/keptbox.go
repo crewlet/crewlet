@@ -186,9 +186,9 @@ const keepTimeout = keepScanTimeout + 2*discardGrace
 // opening, so that an exec nobody opened is told as that ([errKubeUnopened]), not cut.
 const keepReadyTimeout = discardGrace + kubeCallBudget
 
-// keepUnlookedFor is how long an ending goes on trying a box its cell cannot look at, as long
-// as a take asks an API server that is away: past it the box goes, its conversation's mail
-// held no longer.
+// keepUnlookedFor is how long an ending goes on trying a box its cell cannot look at, from
+// the first look that got no answer ([Coordinator.unlookedSince]), as long as a take asks an
+// API server that is away: past it the box goes, its conversation's mail held no longer.
 const keepUnlookedFor = kubeClaimTakeWait
 
 // errKeepUnlooked is a keep whose cell did not answer ([WhyProviderUnavailable]): a cluster
@@ -894,7 +894,7 @@ func (c *Coordinator) notKept(whole context.Context, run PendingRun, err error) 
 	}
 	ctx := whole
 	if unasked(ctx, err) {
-		if c.now().Sub(run.Ending.At) < keepUnlookedFor {
+		if since := c.unlookedSince(run); since.IsZero() || c.now().Sub(since) < keepUnlookedFor {
 			log.WarnContext(ctx, "sandbox_box_unlooked", "turn_id", run.TurnID, "sandbox_id", run.SandboxID,
 				"error", err.Error(), "detail", "the box stays as it is and its keep is tried again; its "+
 					"conversation's next message waits")

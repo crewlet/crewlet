@@ -5275,7 +5275,16 @@ func (c *Coordinator) endRun(ctx context.Context, run PendingRun, e ending, mayA
 		// and job: the retry finishes the decision recorded.
 		kept := e
 		kept.whileIn, kept.launch = Active, EveryLaunch
+		if c.mayHaveKept(decided) {
+			c.finishKeeping(decided, kept, answerRetryCeiling, false) // A KEEP OF MINUTES, maybe
+			return &ending, nil
+		}
 		c.oweEndingAfter(ctx, decided, kept, answerRetryCeiling)
+		return &ending, nil
+	case !finished && c.mayHaveKept(decided):
+		// THE OTHER ATTEMPT MAY BE KEEPING ITS BOX, minutes of reading that hold the run's
+		// slot and conversation alone, whichever attempt meets it.
+		c.finishKeeping(decided, e, answerRetryCeiling, false)
 		return &ending, nil
 	case !finished:
 		return &ending, c.keepEnding(ctx, decided, e, errEndingBusy)
@@ -5287,7 +5296,7 @@ func (c *Coordinator) endRun(ctx context.Context, run PendingRun, e ending, mayA
 	case errors.Is(err, errKeepUnlooked):
 		// ITS BOX IS STILL TO KEEP: tried again as a recovered one is, holding the run's
 		// slot and conversation alone.
-		c.finishKeeping(decided, e, answerRetryCeiling)
+		c.finishKeeping(decided, e, answerRetryCeiling, true)
 		return &ending, nil
 	case errors.Is(err, errPassesRunning):
 		// THE ENDING WAITS IN FINISHING for its job's passes, holding no slot
@@ -6247,7 +6256,7 @@ func (c *Coordinator) recoverRun(ctx context.Context, run PendingRun, owner stri
 			// ITS BOX IS STILL TO KEEP, minutes of reading a seat's recovery does not
 			// wait for: this node's retry makes it, the run holding its slot and its
 			// conversation until then as it did before the engine stopped.
-			c.finishKeeping(run, kept, 0)
+			c.finishKeeping(run, kept, 0, false)
 			tally.keeping++
 			return run.Status
 		}

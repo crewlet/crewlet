@@ -201,18 +201,22 @@ func TestAFailedCountIsNotAFullBudget(t *testing.T) {
 //
 // Mutations: take an unopened exec for a refusal, and a moment's silence deletes the work; end
 // the steps before the scan as their first exec is given up, and it is told as cut; owe the
-// ending as one that failed, and the whole seat waits; try for ever, and the last case never ends.
+// ending as one that failed, and the whole seat waits; try for ever, and the last case never
+// ends; count from the decision, and a node that was off has spent the time before its first
+// look; count from each look, and it never ends either.
 func TestABoxNobodyCouldLookAtStaysUntilOneCan(t *testing.T) {
 	t.Parallel()
 	unopened := Because(WhyProviderUnavailable, errKubeUnopened)
 	for name, tc := range map[string]struct {
-		before bool // in the steps before the scan, not at it
+		before bool          // in the steps before the scan, not at it
+		old    time.Duration // how long ago the ending was decided at the first look
 		after  time.Duration
 		opens  bool
 		kept   bool
 	}{
 		"at the scan":            {opens: true, kept: true},
 		"before the scan":        {before: true, opens: true, kept: true},
+		"decided long ago":       {old: 10 * keepUnlookedFor, opens: true, kept: true},
 		"away longer than asked": {after: keepUnlookedFor},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -223,7 +227,7 @@ func TestABoxNobodyCouldLookAtStaysUntilOneCan(t *testing.T) {
 				run := decideSettled(t, rig, "t2", CaptureLanded)
 				c, away := rig.coordinator, true
 				c.seatCap = func(string) int { return 2 }
-				rig.now = run.Ending.At
+				rig.now = run.Ending.At.Add(tc.old)
 				silent := func(ctx context.Context) error {
 					if !away {
 						return nil
@@ -256,7 +260,13 @@ func TestABoxNobodyCouldLookAtStaysUntilOneCan(t *testing.T) {
 					t.Fatalf("the box is to be kept %v, killed %v, and the whole seat waits %v; want it there, to be "+
 						"kept, and only its conversation waiting", row.KeepingBox(), provider.KilledIDs(), seat)
 				}
-				away, rig.now = !tc.opens, rig.now.Add(tc.after)
+				if !tc.opens { // A SECOND LOOK, half way, that starts the count no second time
+					rig.now = rig.now.Add(tc.after / 2)
+					if rig.fireRetries(); slices.Contains(provider.KilledIDs(), run.SandboxID) {
+						t.Fatal("the box is gone before its cell was asked for as long as a take asks")
+					}
+				}
+				away, rig.now = !tc.opens, rig.now.Add(tc.after/2)
 				if rig.fireRetries() == 0 {
 					t.Fatal("nothing tries the keep again")
 				}
@@ -264,6 +274,68 @@ func TestABoxNobodyCouldLookAtStaysUntilOneCan(t *testing.T) {
 				if killed := slices.Contains(provider.KilledIDs(), run.SandboxID); recorded != tc.kept || killed == tc.kept || !rig.gone("t2") {
 					t.Errorf("tried again the box is recorded %v, killed %v, its ending finished %v; want it kept: %v",
 						recorded, killed, rig.gone("t2"), tc.kept)
+				}
+			})
+		})
+	}
+}
+
+// A KEEP HOLDS ITS CONVERSATION ALONE, WHOEVER MEETS IT: the seat's lease lapses and comes back
+// while its last holding's keep still reads, and neither the retry nor another ending of the run
+// that finds it at work holds the rest of the seat's mail for the minutes it takes.
+//
+// Mutations: owe the ending the retry met at work, or the one another caller did, and the whole
+// seat waits for the scan.
+func TestAnAttemptBesideAKeepHoldsNoMoreOfTheSeat(t *testing.T) {
+	t.Parallel()
+	for name, asks := range map[string]bool{"the seat's own retry": true, "another ending of the run": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				rig, logbook, provider, store, _, m := keepingNode(t, 32<<30)
+				launchBase(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"), nil)
+				run := decideSettled(t, rig, "t2", CaptureLanded)
+				c := rig.coordinator
+				c.seatCap = func(string) int { return 2 }
+				var keeps atomic.Int32
+				read := make(chan struct{})
+				provider.onKeep = func(context.Context) error { keeps.Add(1); <-read; return nil }
+				ended := make(chan error, 1)
+				go func() {
+					_, err := c.finishOnce(t.Context(), run, rigLease, true, true)
+					ended <- err
+				}()
+				synctest.Wait()
+				c.ReleaseSeat("swe")
+				if err := rig.recoverSeat(t.Context(), rigLease.Owner, rigLease.Epoch); err != nil {
+					t.Fatalf("RecoverSeat: %v", err)
+				}
+				if asks {
+					rig.fireRetries()
+				} else if _, err := c.endRecord(t.Context(), run, ending{fence: rigLease, whileIn: Active, launch: EveryLaunch}); err != nil {
+					t.Errorf("the ending beside the keep = %v, want it left to that keep", err)
+				}
+				c.mu.Lock()
+				holding, conversation, seat := c.runs["swe"].holding, c.busyLocked("swe", run.ConversationKey), c.wantsHoldLocked("swe")
+				c.mu.Unlock()
+				if keeps.Load() != 1 || holding != 1 || !conversation || seat {
+					t.Errorf("beside %d keeps the run holds %d slots, its conversation %v and the whole seat %v; want one keep, "+
+						"its slot and its conversation alone", keeps.Load(), holding, conversation, seat)
+				}
+				close(read)
+				if err := <-ended; err != nil {
+					t.Errorf("the keep's own ending = %v", err)
+				}
+				rig.fireRetries()
+				if _, recorded := store.record(run.SandboxID); !recorded || !rig.gone("t2") || keeps.Load() != 1 {
+					t.Errorf("the box is recorded %v after %d keeps, its ending finished %v; want one keep and both",
+						recorded, keeps.Load(), rig.gone("t2"))
+				}
+				c.mu.Lock()
+				defer c.mu.Unlock()
+				if c.runs["swe"].holding != 0 || c.wantsHoldLocked("swe") || len(c.retries) != 0 {
+					t.Errorf("once the ending is finished the seat holds %d runs, waits %v and has %d retries; want none",
+						c.runs["swe"].holding, c.wantsHoldLocked("swe"), len(c.retries))
 				}
 			})
 		})

@@ -585,6 +585,10 @@ type answerRetry struct {
 	// waiter counts a launch node's absence from its own first sight.
 	silent silence
 
+	// unlooked is when a keep of the box this series ends its run with first got no answer
+	// of the box's cell, by this node's clock; zero until then ([Coordinator.notKept]).
+	unlooked time.Time
+
 	// stop cancels the pending attempt, reporting whether it had not yet
 	// started.
 	stop func() bool
@@ -1607,7 +1611,8 @@ func (c *Coordinator) oweEndingAfter(ctx context.Context, run PendingRun, e endi
 // kept, after delay. NOT OWED BY THE SEAT, as [Coordinator.oweEndingAfter] has it: the keep takes
 // minutes, and holds up only what waits for this run (its slot, its conversation), counted by
 // the caller. One that fails is kept, and owed, as any ending ([Coordinator.keepEnding]).
-func (c *Coordinator) finishKeeping(run PendingRun, e ending, delay time.Duration) {
+// unlooked is one whose cell did not answer ([errKeepUnlooked]), tried from the first of them.
+func (c *Coordinator) finishKeeping(run PendingRun, e ending, delay time.Duration, unlooked bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	r := c.retries[run.TurnID]
@@ -1616,7 +1621,22 @@ func (c *Coordinator) finishKeeping(run PendingRun, e ending, delay time.Duratio
 		c.retries[run.TurnID] = r
 	}
 	r.ending = &e
+	if unlooked && r.unlooked.IsZero() {
+		r.unlooked = c.now()
+	}
 	c.scheduleOwedLocked(run.TurnID, delay)
+}
+
+// unlookedSince is when run's box first got no answer of its cell here, zero where it has
+// not yet. FROM THIS PROCESS'S OWN LOOK, never from the decision: a node that was off, or up
+// before its container runtime, would have spent the time it asks in before it asked once.
+func (c *Coordinator) unlookedSince(run PendingRun) time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if r := c.retries[run.TurnID]; r != nil {
+		return r.unlooked
+	}
+	return time.Time{}
 }
 
 // oweRevival keeps a dead claim's revival that did not land
