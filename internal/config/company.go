@@ -343,7 +343,7 @@ func (c *Company) validateAdmission(o *org.Organization) error {
 		c.validateFileRules(), c.validateMCPNames(), c.validateAssistant(), c.validateAdvisor(), c.validateSeatAccess(),
 		c.validateMCPRegistry(), c.validateMCPAccess(o), c.validateMCPRequiredKeys(o), c.validateBoxToolLevels(),
 		c.validateMCPLimits(o), c.Code.validateAdmission(field("code")), c.validateSSHApprovers(),
-		c.validateDelegatedDecisions(o), c.validateGrowth(), c.validatePublicHosts(), c.validateModuleNames())
+		c.validateDelegatedDecisions(o), c.validateGrowth(), c.validatePublicHosts(), c.validateModuleNames(), c.validateConnections(o))
 }
 
 // validateUnitIDs requires an id on every authored unit, at any depth. See

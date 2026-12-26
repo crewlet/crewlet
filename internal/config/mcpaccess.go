@@ -141,7 +141,7 @@ func (c *Company) markAccessLanes(o *org.Organization) {
 			continue
 		}
 		var lanes []string
-		for _, lane := range SeatAccessLanes() {
+		for _, lane := range role.seatLanes() {
 			if role.SeatAccessEnabled(lane) {
 				lanes = append(lanes, lane)
 			}
