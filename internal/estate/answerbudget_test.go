@@ -2,6 +2,8 @@ package estate
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -55,10 +57,10 @@ func (w weighedReads) record(read string) {
 	w.saw[read] = w.meter.bytes()
 }
 
-func (w weighedReads) Commands(context.Context, accessdomain.AuditQuery,
-	statelog.Freshness) (accessdomain.CommandPage, error) {
+func (w weighedReads) Commands(ctx context.Context, _ accessdomain.AuditQuery,
+	_ statelog.Freshness) (accessdomain.CommandPage, error) {
 	w.record("commands")
-	return accessdomain.CommandPage{}, nil
+	return accessdomain.CommandPage{}, ctx.Err()
 }
 
 func (w weighedReads) SealedKeys(context.Context) (accessdomain.SealedCount, error) {
@@ -127,6 +129,89 @@ func TestAPageHoldsItsWeightUntilItsReplyAndOneValueNone(t *testing.T) {
 	case <-wait.Done():
 		t.Fatal("the page's reply was written and the budget never gave its hold back")
 	}
+}
+
+// steppedCopy is weighedCopy once its applier has reached the asker's floor.
+type steppedCopy struct {
+	weighedCopy
+	reached func(context.Context, statelog.Position) error
+}
+
+func (c steppedCopy) For(ctx context.Context, domain string) (Backend, bool) {
+	b, ok := c.weighedCopy.For(ctx, domain)
+	b.Reached = c.reached
+	return b, ok
+}
+
+// A NODE WHOSE ANSWER BUDGET STAYS FULL SAYS SO WHILE ITS ASKER LISTENS, so it is
+// never taken for a silent one, and it has waited out no floor: the node asked
+// next still waits its own bound for the asker's write.
+//
+// Mutations: wait for the budget until the asker's own deadline, and both nodes
+// are silent; name the floor on the reply, and the node a moment behind it is not
+// waited for; run the read on the wait's own context, and its answer is an error.
+func TestANodeWithAFullAnswerBudgetSaysSoWhileItsAskerListens(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		f := &fleet{broker: memory.NewBroker()}
+		nodes := []string{"data-a", "data-b"}
+		r, err := NewRouter(RouterOptions{Self: "agent-1", Queue: f.start(t),
+			Placement: &fakePlacement{nodes: nodes}, Git: &fakePlacement{},
+			Session: NewSession(), Timing: Production(), Envelopes: fleetEnvelopes})
+		if err != nil {
+			t.Fatal(err)
+		}
+		last := r.order(opAccessCommands.spec, nodes)[1]
+		// The last node reaches the floor a second after it is first ASKED for it.
+		applied := make(chan struct{})
+		catchUp := sync.OnceFunc(func() { time.AfterFunc(time.Second, func() { close(applied) }) })
+		var free func()
+		for _, node := range nodes {
+			budget := queue.NewAnswerBudget(nil)
+			release, err := budget.Acquire(t.Context(), queue.AnswerEstate, queue.AnswerBudgetBytes)
+			if err != nil {
+				t.Fatal(err)
+			}
+			reached := func(context.Context, statelog.Position) error { return nil }
+			if node == last {
+				free = release
+				reached = func(ctx context.Context, _ statelog.Position) error {
+					catchUp()
+					select {
+					case <-applied:
+						return nil
+					case <-ctx.Done():
+						return ctx.Err()
+					}
+				}
+			}
+			copied := weighedCopy{reads: weighedReads{meter: &budgetMeter{freed: make(chan struct{})},
+				mu: &sync.Mutex{}, saw: map[string]int64{}}}
+			stop, err := Serve(t.Context(), f.start(t), ServerOptions{Incarnation: bootOf(node),
+				Local: steppedCopy{weighedCopy: copied, reached: reached},
+				Held:  signedasktest.Uncounted, Envelopes: fleetEnvelopes, Answers: budget})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = stop(context.Background()) })
+		}
+		read := func() error {
+			_, err := r.AccessReads().Commands(t.Context(), accessdomain.AuditQuery{},
+				statelog.Freshness{Level: statelog.ReadStale})
+			return err
+		}
+		var unserved *ErrUnserved
+		if err := read(); !errors.As(err, &unserved) || unserved.Silent() ||
+			strings.Count(unserved.Detail, "answer budget") != len(nodes) {
+			t.Errorf("a page no node has the budget for = %v, want each node saying so", err)
+		}
+
+		free()
+		r.Observe(statelog.Position{Stream: opAccessCommands.spec.floorStream, Generation: 1, Seq: 5})
+		if err := read(); err != nil {
+			t.Errorf("a page the second node reaches the floor for = %v, want its answer", err)
+		}
+	})
 }
 
 // A READ WEIGHS ITS DECLARED SHAPE: a page five times the bytes it is read or
