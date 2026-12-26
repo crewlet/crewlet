@@ -1089,7 +1089,7 @@ func TestAnEvictionNobodyCanPlaceReleasesNobody(t *testing.T) {
 		a.takes("z1", false)
 		a.takes("z2", false)
 		w.agrees()
-		w.log.first = 3
+		w.trims(3)
 		w.say("  THE TRIM REMOVES 1 AND 2")
 		return w, a, d
 	}
@@ -1194,7 +1194,7 @@ func TestAGateAfterAnEvictionNobodyCanPlaceIsUnknown(t *testing.T) {
 	w.restored(saved)
 	b.goesOn(false)
 	c.takes("d", false)
-	w.log.first = uint64(saved) + 1
+	w.trims(uint64(saved) + 1)
 	w.say("  THE TRIM REMOVES WHAT THE RESTORE LEFT")
 	if res, err := d.gates("b", false, w.op()); err != nil || res.Outcome != statelog.OutcomeUnknown {
 		w.fails("d's eviction of b is %v (%v), want it unknown", res, err)
@@ -1227,7 +1227,7 @@ func (n *fleetNode) wentPast(peers ...string) {
 
 // trimmedTo is the trim, up to first.
 func (w *fleetWorld) trimmedTo(first uint64) {
-	w.log.first = first
+	w.trims(first)
 	w.say("  THE TRIM REMOVES 1 TO %d", first-1)
 }
 

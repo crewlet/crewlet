@@ -212,7 +212,8 @@ type ReanchorInputs struct {
 	// those among them whose eviction this node then applies ([Rebuilt]). PassedAt is the
 	// highest generation ReanchoredPeers opened or stand at, and Passed the rows the register
 	// has of theirs on the live log, or that log up to LastSeq for one with no row: what a
-	// forced reanchor opens past, and gives up.
+	// forced reanchor opens past, and gives up. PassedAt is also where the trim's floor stands,
+	// which outlives the record that opened that generation.
 	Trimmed           bool
 	Unplaced, Lasting []string
 
@@ -233,6 +234,10 @@ type ReanchorInputs struct {
 	// all. When it could not, the comparison above cannot be made and only
 	// an explicit force proceeds.
 	RegisterReadable bool
+
+	// FloorUnread is that the trim's floor couldn't be read: whether the trim removed the record
+	// of a later generation isn't known then, and only an explicit force opens the next.
+	FloorUnread bool
 
 	// Generation is THIS DOMAIN's generation, read LOCALLY from its own
 	// checkpoint: the verb runs when coordination may be what was lost, and
@@ -1214,6 +1219,9 @@ func PermitReanchor(in ReanchorInputs, guard ReanchorGuard) (ReanchorPlan, error
 		if refusal := in.surpassed(); refusal != nil {
 			return ReanchorPlan{}, refusal
 		}
+		if in.FloorUnread {
+			return ReanchorPlan{}, in.unnumbered()
+		}
 	}
 	next := in.Next()
 	if next > MaxGeneration {
@@ -1248,6 +1256,14 @@ func PermitReanchor(in ReanchorInputs, guard ReanchorGuard) (ReanchorPlan, error
 	return plan, nil
 }
 
+// unnumbered is the refusal of opening a generation while the trim's floor can't be read.
+func (in ReanchorInputs) unnumbered() error {
+	return refuseReanchor("the floor that %s's trim published couldn't be read, so whether the trim removed the "+
+		"record of a later generation isn't known, and this reanchor could open that number a second time, over "+
+		"other rows. Re-run in a minute. If the floor stays unreadable and no other node is left whose rows could "+
+		"stand there, re-run with the force flag", in.Stream)
+}
+
 // permitFollowing is [PermitReanchor] for the REPLACED case, once no peer that counts is as far:
 // what is lost for good is all there is to accept, since the generation is open already.
 func (in ReanchorInputs) permitFollowing(guard ReanchorGuard) (ReanchorPlan, error) {
@@ -1279,6 +1295,9 @@ func (in ReanchorInputs) permitFollowing(guard ReanchorGuard) (ReanchorPlan, err
 			plan.Then = in.Abandoned
 		}
 		return plan, nil
+	}
+	if in.FloorUnread && !guard.Force {
+		return ReanchorPlan{}, in.unnumbered()
 	}
 	plan.Opens, plan.Generation, plan.From = true, in.Next(), in.Followed.Generation
 	plan.Holders, plan.Evicted = in.Followed.Holders, in.Followed.Evicted

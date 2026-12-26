@@ -436,6 +436,116 @@ func TestWhatLandsAfterASecondRestoreIsApplied(t *testing.T) {
 	}
 }
 
+// A NUMBER WHOSE RECORD THE TRIM REMOVED ISN'T OPENED AGAIN. a opened generation 1 and b took its rows, the trim
+// removed that record, and what is left was written before anybody read it. a is gone, its row in the register
+// too, and b's database is replaced: the trim's floor alone says that the number is used, whoever published it.
+//
+// Mutation: count the floor's generation only where its publisher is evicted.
+func TestANumberWhoseRecordWasTrimmedIsntOpenedAgain(t *testing.T) {
+	t.Parallel()
+	for name, by := range map[string]int{"a published the floor": 0, "b did itself": 1} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w, a, b, c := fleetOf(t)
+			w.deleted()
+			a.goesOn(false)
+			_, _ = c.gates("z1", false, w.op())
+			a.sync()
+			b.adopts(a)
+			b.sync()
+			w.trimmedTo(2)
+			if len(w.log.recs) < 2 || w.floor.gen != 1 {
+				w.fails("the log holds %d records and its floor is %+v: the premise fails", len(w.log.recs), w.floor)
+			}
+			w.floorBy = w.nodes[by].id
+			delete(w.register, "a")
+			delete(w.register, "c")
+			b.replaced(nil)
+			b.goesOnAsTold()
+			if at := b.stands(); at.gen != 2 {
+				w.fails("b opens generation %d, want 2: a's rows stand in 1", at.gen)
+			}
+			a.build()
+			a.sync()
+			a.adoptsFrom("b")
+			w.agrees()
+		})
+	}
+}
+
+// THE SAME COMMAND OPENS NOTHING ONCE A TRIM PUBLISHED ITS FLOOR at the generation that it opened.
+func TestAFloorOfItsOwnGenerationOpensNoOther(t *testing.T) {
+	t.Parallel()
+	w := newFleetWorld(t, "a")
+	a := w.nodes[0]
+	a.opensRoom(1)
+	a.sync()
+	w.deleted()
+	a.goesOn(false)
+	a.opensRoom(2)
+	a.opensRoom(3)
+	a.sync()
+	w.trimmedTo(3)
+	if at := a.stands(); w.floor.gen != 1 || at.gen != 1 {
+		w.fails("a stands at %+v and the floor is %+v: the premise fails", at, w.floor)
+	}
+	if a.opensAgain() {
+		w.fails("the same command opens another generation: a stands at %+v", a.stands())
+	}
+}
+
+// A DELETED LOG'S FLOOR NUMBERS NOTHING ON THE ONE BUILT SINCE, which starts at 1 again.
+//
+// Mutation: count a floor whatever log it is of.
+func TestADeletedLogsFloorTakesNoNumber(t *testing.T) {
+	t.Parallel()
+	w := newFleetWorld(t, "a")
+	a := w.nodes[0]
+	a.opensRoom(1)
+	a.sync()
+	kept := a.copied()
+	for range 2 {
+		w.deleted()
+		a.goesOn(false)
+	}
+	a.opensRoom(2)
+	a.opensRoom(3)
+	a.sync()
+	w.trimmedTo(2)
+	if w.floor.gen != 2 {
+		w.fails("the floor is %+v, want generation 2: the premise fails", w.floor)
+	}
+	w.deleted()
+	a.replaced(kept)
+	a.goesOnAsTold()
+	if at := a.stands(); at.gen != 1 {
+		w.fails("a opens generation %d of the log built since, want 1", at.gen)
+	}
+}
+
+// NO NUMBER IS OPENED WHILE THE TRIM'S FLOOR CAN'T BE READ, also over an open generation, unless the operator
+// forces it.
+//
+// Mutation: ask of a generation opened over none alone.
+func TestAnUnreadFloorOpensNoNumber(t *testing.T) {
+	t.Parallel()
+	w := newFleetWorld(t, "b")
+	b := w.nodes[0]
+	b.opensRoom(1)
+	b.opensRoom(2)
+	b.sync()
+	kept := b.copied()
+	b.opensRoom(3)
+	b.sync()
+	w.trimmedTo(2)
+	b.replaced(nil)
+	b.goesOnAsTold()
+	b.replaced(kept)
+	w.floorUnread = true
+	b.staysOutUnasked("the floor that", "a second time, over other rows", "force flag")
+	b.goesOnAsTold()
+}
+
 // A REANCHOR THAT MAY HAVE BEEN FINISHED ISN'T DONE AGAIN UNDER ITS NUMBER where a trim took what its rows
 // read next: b's older database, put back, would stand beside this one under the same number with rows that
 // these can't have.

@@ -374,7 +374,7 @@ func (p *fleetCopies) restores() {
 	if first > uint64(seq) {
 		return
 	}
-	w.log.first = first
+	w.log.first = first // [fleetWorld.restored] keeps where the log begins
 	w.restored(seq)
 	for _, m := range w.nodes {
 		m.build()

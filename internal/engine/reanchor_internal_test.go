@@ -151,6 +151,46 @@ func TestAPeerIsOnThisStreamOnlyWhereItsRowSaysSo(t *testing.T) {
 	}
 }
 
+// THE NUMBER A TRIM'S FLOOR STANDS AT IS USED, whoever published it: the trim may have removed the
+// record that opened it. A floor at this node's own generation or of a deleted log uses none, and
+// one that can't be read says so.
+//
+// Mutations: count it only where its publisher is evicted; take an unreadable one for none.
+func TestAReanchorOpensNoGenerationAFloorStandsAt(t *testing.T) {
+	t.Parallel()
+	e, _ := aRunningNode(t)
+	quietRetention(t, e)
+	running := e.core.Load().log.Domain(worklet.Domain{}.Name())
+	mustEvict(t, e, "a write", "op-1", "node-x")
+	own, live := running.runner.Committed().Generation, running.runner.StreamCreatedAt()
+	for _, tc := range []struct {
+		name, by string
+		gen      uint32
+		of       time.Time
+		next     uint32
+	}{
+		{"this node's own generation", e.core.Load().nodeID, own, live, own + 1},
+		{"a later one, published by this node before", e.core.Load().nodeID, own + 1, live, own + 2},
+		{"a later one of a peer that isn't evicted", "node-gone", own + 3, live, own + 4},
+		{"a later one of a deleted log", "node-gone", own + 3, live.Add(-time.Hour), own + 1},
+	} {
+		if err := e.backends.Fleet.PutFloor(t.Context(), coord.TrimFloor{Domain: running.domain.Name(), Generation: tc.gen,
+			TrimTo: 1, Floor: 1, RemovedFrom: tc.of, At: time.Now().UTC(), By: tc.by}); err != nil {
+			t.Fatalf("%s: publish the floor: %v", tc.name, err)
+		}
+		in, err := e.reanchorInputs(t.Context(), running)
+		if err != nil || in.Next() != tc.next || in.FloorUnread {
+			t.Errorf("over a floor at %s the next generation is %d (%v, unread %v), want %d", tc.name, in.Next(), err,
+				in.FloorUnread, tc.next)
+		}
+	}
+	s := e.core.Load().log
+	s.fleet = &oneFloorUnread{fleetRegister: s.fleet, domain: running.domain.Name()}
+	if in, err := e.reanchorInputs(t.Context(), running); err != nil || !in.FloorUnread {
+		t.Errorf("a floor that can't be read is said to be one that isn't there (%v)", err)
+	}
+}
+
 // ONLY A PEER HOLDING HISTORY THE LOG DOES NOT COUNTS AS AHEAD.
 //
 // "Only the most caught-up node may reanchor" protects history a peer applied
@@ -294,6 +334,15 @@ func TestALogRecreatedBetweenBootsIsReanchoredWithoutARestart(t *testing.T) {
 	waitUntil(t, 10*time.Second, "the tracker to stop on its recreated log", func() bool {
 		return errors.Is(running.runner.Stopped(), statelog.ErrStreamRecreated)
 	})
+	// A FLOOR OF THE LOST STREAM NUMBERS NOTHING ON THIS ONE, which starts at 1 again.
+	quietRetention(t, e2)
+	if err := e2.backends.Fleet.PutFloor(t.Context(), coord.TrimFloor{Domain: running.domain.Name(), Generation: 5,
+		TrimTo: 1, Floor: 1, RemovedFrom: lost, At: time.Now().UTC(), By: "node-gone"}); err != nil {
+		t.Fatalf("publish the lost stream's floor: %v", err)
+	}
+	if in, err := e2.reanchorInputs(t.Context(), running); err != nil || in.Next() != 1 {
+		t.Fatalf("beside a floor of the lost stream at 5 the next generation is %d (%v), want 1", in.Next(), err)
+	}
 	// THE POSITION THIS NODE PUBLISHES NAMES THE LOST STREAM, which its rows
 	// came from — not the rebuilt one this runner was built against at boot
 	// — or a peer would compare this node's sequences with the new stream's.

@@ -355,6 +355,18 @@ type fleetWorld struct {
 	// register no more: their rows there stay as they were.
 	floor fleetStands
 	quiet map[string]bool
+	// floorBy published it, floors is every one before, floorUnread that a verb can't read it, and
+	// floorStays that a restore of the log leaves it: a whole broker's brings back that of the copy.
+	floorBy                 string
+	floors                  []fleetFloor
+	floorUnread, floorStays bool
+}
+
+// fleetFloor is what a trim published while the log ended at seq at.
+type fleetFloor struct {
+	fleetStands
+	by string
+	at int
 }
 
 type fleetAccepted struct {
@@ -465,6 +477,9 @@ func (n *fleetNode) build() {
 			if at.gen > gen && sameLog(at.created, n.runner.StreamCreatedAt()) {
 				return 0, fmt.Errorf("%w: %s published it at %d and this node is on %d", statelog.ErrFloorAhead, id, at.gen, gen)
 			}
+		}
+		if w.floor.gen > gen && sameLog(w.floor.created, n.runner.StreamCreatedAt()) {
+			return 0, fmt.Errorf("%w: a trim published it at %d and this node is on %d", statelog.ErrFloorAhead, w.floor.gen, gen)
 		}
 		if w.floor.gen == gen && sameLog(w.floor.created, n.runner.StreamCreatedAt()) {
 			return w.floor.seq, nil
@@ -972,6 +987,11 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 			candidates = append(candidates, id)
 		}
 	}
+	in.FloorUnread = w.floorUnread
+	floorPast := w.floorBy != "" && !w.floorUnread && past.passed(w.floor)
+	if floorPast && w.floorBy != n.id {
+		candidates = append(candidates, w.floorBy)
+	}
 	openers, err := statelog.GenerationOpeners(ctx, d, spec, enc, w.standing(), past.after())
 	if err != nil {
 		return in, err
@@ -1085,6 +1105,12 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 		if evicted[id] && past.passed(at) {
 			in.AbandonStood(at.gen, openers, evicted)
 		}
+	}
+	if floorPast && evicted[w.floorBy] {
+		in.AbandonStood(w.floor.gen, openers, evicted)
+	}
+	if floorPast && sameLog(w.floor.created, created) {
+		in.PassedAt = max(in.PassedAt, w.floor.gen)
 	}
 	live := map[string]bool{}
 	for id, at := range w.register {
@@ -1470,6 +1496,24 @@ func (n *fleetNode) stands() fleetAt {
 	return fleetAt{n.keyed(created), n.runner.Stopped() != nil, cp.At.Generation, cp.At.Seq}
 }
 
+// trims is the trim removing what is below first. IT PUBLISHES ITS FLOOR BEFORE THAT, at the generation
+// the fleet is on: a node left behind publishes none ([internal/engine.nextFloor]).
+func (w *fleetWorld) trims(first uint64) {
+	created, _ := w.log.CreatedAt(w.t.Context())
+	var by *fleetNode
+	for _, n := range w.nodes {
+		if cp, found := n.checkpoint(w.t.Context()); found && sameLog(cp.KeyedTo, created) &&
+			(by == nil || n.stands().gen > by.stands().gen) {
+			by = n
+		}
+	}
+	if w.log.first = first; by == nil {
+		return
+	}
+	w.floor, w.floorBy = by.stands().floor(created, first-1), by.id
+	w.floors = append(w.floors, fleetFloor{w.floor, by.id, len(w.log.recs)})
+}
+
 // floor is what a trim of the log created then publishes from rows that stand at a.
 func (a fleetAt) floor(created time.Time, seq uint64) fleetStands {
 	return fleetStands{gen: a.gen, seq: seq, created: created}
@@ -1529,6 +1573,15 @@ func (w *fleetWorld) truths() []*fleetNode {
 func (w *fleetWorld) shorten(recs []fleetRecord, ids map[string]uint64, first uint64) {
 	w.log.recs, w.log.ids, w.log.first = recs, ids, first
 	created, _ := w.log.CreatedAt(w.t.Context())
+	if !w.floorStays && sameLog(w.floor.created, created) {
+		w.floors = slices.DeleteFunc(w.floors, func(f fleetFloor) bool {
+			return f.at > len(recs) || !sameLog(f.created, created) || f.seq >= first
+		})
+		w.floor, w.floorBy = fleetStands{}, ""
+		if last := len(w.floors) - 1; last >= 0 {
+			w.floor, w.floorBy = w.floors[last].fleetStands, w.floors[last].by
+		}
+	}
 	for _, m := range w.nodes {
 		if m.wentOn > uint64(len(recs)) {
 			m.wentOn = 0

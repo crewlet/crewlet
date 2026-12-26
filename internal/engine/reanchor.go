@@ -363,9 +363,10 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 	// tempting and least justified, so RegisterReadable stays false and the
 	// permission refuses on it; the read's error goes no further.
 	rows, readErr := c.log.fleet.Positions(ctx)
-	// A FLOOR IS ONLY EVER A SOURCE OF AN ABANDONED GENERATION here, and one
-	// that cannot be read leaves that number to the log's own records.
+	// A FLOOR SHOWS A GENERATION WHOSE RECORD THE TRIM REMOVED, so one that can't be read
+	// leaves open whether the next number is free.
 	floor, published, floorErr := readFloorsOf(ctx, c.log.fleet, []string{domain}).row(domain)
+	in.FloorUnread = floorErr != nil
 	past := pastOf(in.Generation, in.KeyedTo, in.StreamCreatedAt)
 	var candidates []string
 	if readErr == nil {
@@ -544,6 +545,11 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 	}
 	if floorPast && evicted[floor.By] {
 		in.AbandonStood(floor.Generation, openers, evicted)
+	}
+	if floorPast && sameStream(floor.RemovedFrom, in.StreamCreatedAt) {
+		// WHOEVER PUBLISHED IT, this node included: rows may stand in that generation though no
+		// record says so and no row of a peer's does. One of a deleted log numbers nothing here.
+		in.PassedAt = max(in.PassedAt, floor.Generation)
 	}
 	for gen, writer := range openers {
 		if evicted[writer] {

@@ -205,7 +205,7 @@ func fleetLives(t *testing.T, seed int64) *fleetWorld {
 		}
 	}
 	if long {
-		w.log.first = 6
+		w.trims(6)
 		w.say("  the trim removes up to 5")
 	}
 	if lone {
@@ -329,6 +329,7 @@ func fleetLives(t *testing.T, seed int64) *fleetWorld {
 	if restored {
 		copied()
 	}
+	w.floorStays = faults
 	rebuilds, z := 0, 2
 	for i := range steps {
 		w.say("%d", i)
@@ -452,7 +453,7 @@ func fleetLives(t *testing.T, seed int64) *fleetWorld {
 						_, _ = d.gates(x, false, w.op())
 					}
 					d.sync()
-					w.log.first = 2
+					w.trims(2)
 					w.say("  the trim removes up to 1")
 				}
 			}
@@ -471,11 +472,8 @@ func fleetLives(t *testing.T, seed int64) *fleetWorld {
 				}
 			}
 			if low > first {
-				w.log.first = first + 1 + uint64(r.Int63n(int64(low-first)))
+				w.trims(first + 1 + uint64(r.Int63n(int64(low-first))))
 				w.say("  the trim removes up to %d", w.log.first-1)
-				if faults {
-					w.floor = n.stands().floor(created, w.log.first-1)
-				}
 				for _, m := range ups() {
 					if m.keyed(created) && m.stands().gen == n.stands().gen {
 						m.forgets(w.log.first - 1)

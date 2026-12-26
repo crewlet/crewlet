@@ -121,6 +121,15 @@ func TestAReanchorRefusesEveryWayItCanBeWrong(t *testing.T) {
 			guard: confirmed(),
 			names: "force flag",
 		},
+		"the trim's floor could not be read": {
+			in: func() statelog.ReanchorInputs {
+				in := reanchorInputs()
+				in.FloorUnread = true
+				return in
+			}(),
+			guard: confirmed(),
+			names: "could open that number a second time, over other rows. Re-run in a minute",
+		},
 		"the last generation the packed form can carry": {
 			in: func() statelog.ReanchorInputs {
 				in := reanchorInputs()
