@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -415,6 +416,61 @@ func TestAChangeThatIsNotMadeLeavesEverythingAsItWas(t *testing.T) {
 			t.Errorf("it leaves %v there (%v)", entries, err)
 		}
 	})
+}
+
+// A TEXT IS LOOKED AT WHERE THE FILE IS, as open as that is, and nothing of it stays: not after a look that fails, nor of a
+// process that was killed in the middle of one. Of two at once each sees its own.
+//
+// Mutations: let anybody read it; leave it there; keep to itself what the look found; trip over one that a kill left there;
+// have two look at once.
+func TestATextIsLookedAtBesideTheFile(t *testing.T) {
+	t.Parallel()
+	at := filepath.Join(t.TempDir(), "crewlet.yaml")
+	write(t, at, was)
+	if err := os.Chmod(at, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	file := settingsAt(t, filepath.Dir(at), "crewlet.yaml")
+	if err := file.Hold(t.Context(), "a"); err != nil {
+		t.Fatal(err)
+	}
+	killed := filepath.Join(filepath.Dir(at), ".crewlet.yaml@a.check")
+	write(t, killed, third)
+	found := errors.New("no such key")
+	if err := file.Staged("a", []byte(is), func(path string) error {
+		as, err := os.Stat(path)
+		if held, unread := os.ReadFile(path); err != nil || unread != nil || string(held) != is || as.Mode().Perm() != 0o640 ||
+			filepath.Dir(path) != filepath.Dir(at) {
+			t.Errorf("what is to be looked at is %s, %v (%v), and holds %q (%v)", path, as, err, held, unread)
+		}
+		return found
+	}); !errors.Is(err, found) {
+		t.Errorf("the look comes to %v, want what it found", err)
+	}
+	lies(t, at, was)
+
+	var looks sync.WaitGroup
+	for i := range 8 {
+		looks.Go(func() {
+			own := strings.Repeat("#", i+1) + "\n"
+			for range 10 {
+				if err := file.Staged("a", []byte(own), func(path string) error {
+					if held, err := os.ReadFile(path); string(held) != own {
+						t.Errorf("a look at %q sees %q (%v)", own, held, err)
+					}
+					return nil
+				}); err != nil {
+					t.Error(err)
+				}
+			}
+		})
+	}
+	looks.Wait()
+	lies(t, at, was)
+
+	write(t, killed, third)
+	follows(t, file, at, (*settingsfile.File).Begin)
+	lies(t, at, was)
 }
 
 // A CHANGE THAT NO ENGINE WAS STARTED WITH YET CAN BE CHANGED AGAIN, and stays one, as it was asked for last: where the

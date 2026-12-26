@@ -218,7 +218,7 @@ A node told to [stop or restart](#restarting-and-draining-a-node), or to stop by
 | A new git fetch: `GET`/`HEAD /git/{repo}/info/refs` asking for `git-upload-pack` (or no service) | `503`, `text/plain` | The advertisement begins every fetch, and a fetch runs git's upload-pack here after syncing the repository from the object store: new work the shutdown would wait out. Refused at its first request, a clone fails at once and is retried against a peer rather than cut part way. A box's under `/box/git/` (a coding box's or a check's) is the same. |
 | A download: `GET /git/{repo}/-/raw`, `GET /git/{repo}/-/archive.zip` | `503`, `text/plain` | New work: a sync and a git process on the transfer lane. One begun before the drain finishes before the listener closes. |
 | A git push: `GET`/`HEAD /git/{repo}/info/refs` asking for any other service, `POST /git/{repo}/git-receive-pack`, and every other path under `/git/` but the two downloads | `503`, `text/plain` | Every request of a push is refused, its advertisement included, because the `GET` is where git prints the reason (`remote: this node is draining …`); on the `POST` it prints only `RPC failed; HTTP 503`. In git's own form, not the JSON below, which git prints as nothing. A coding box's push under `/box/git/` is refused the same. |
-| `POST /fleet/restart/{node}`, `POST /fleet/drain/{node}`, `POST /fleet/stop/{node}` and `POST /fleet/start/{node}`, and everything under `/auth/` | Served | An order to restart is what brings a drained node back, and it needs a sign-in and a recent proof. In a company of one node there is no other to ask. |
+| `POST /fleet/restart/{node}`, `POST /fleet/drain/{node}`, `POST /fleet/stop/{node}` and `POST /fleet/start/{node}`, `PATCH /fleet/settings/{node}`, and everything under `/auth/` | Served | An order to restart, or a change of its settings, is what brings a drained node back, and it needs a sign-in and a recent proof. In a company of one node there is no other to ask. |
 | Every `/operate/*` route, writes included | Served | The operate grant's holder runs the drain itself: a backup after it is the copy to roll back to, and the stop of every box ends what the drain does not wait for ([Operating an engine](../guides/operate.md)). |
 | Every `/webhooks/*` route, whatever its method | `503` | A delivery is new work, and one of the two `GET` landings acts: the GitHub App return seals a credential and writes a config revision, and an install arrival asks the reconcile loop for a pass. The Slack OAuth landing only renders a page and is refused with the rest, since a per-route carve-out is what refusing by default avoids. |
 | Every other write: `/config`, `/secrets`, `/setup`, `/backup`, the `/worklet/*` writes, `POST /operator/mcp`, `POST /operator/act/{tool}` | `503` | Each starts work or changes the company the drain is leaving. Refusing by default keeps a later write route from slipping through. `POST /secrets/reveal` rides with them although it changes nothing (it is a `POST` so the names travel in a body), and the CLI run asking it is told to try another node, as for a write. |
@@ -290,6 +290,7 @@ The CLI and dashboard rely on it. A non-2xx answer with no code was written by s
 | `POST` | `/fleet/stop/{node}` | Have a node finish its work and go down until somebody starts it. `?confirm=` repeats the node id. **Takes `admin`** and a recent proof |
 | `POST` | `/fleet/start/{node}` | Start a node that was stopped, or that can't run its engine now, rather than at its next try. An engine that runs is left as it is. `?confirm=` repeats the node id. **Takes `admin`** and a recent proof |
 | `GET` | `/fleet/settings/{node}` | What a node runs with and what gives each value, what its settings file says now, and what would keep Crewlet from changing that file. `?defaults=false` leaves out what is at its default. **Takes `admin`** (see [A node's settings](#a-nodes-settings)) |
+| `PATCH` | `/fleet/settings/{node}` | Change a node's settings file and have the node restart with it. `?confirm=` repeats the node id; `?dry_run=true` judges the change and does nothing. **Takes `admin`** and a recent proof (see [Changing a node's settings](#changing-a-nodes-settings)) |
 | `POST` | `/fleet/broker/remove/{node}` | Remove a member from the metadata group through a live member's system account. `?confirm=` repeats the node id; refused while the node holds a live presence lease as a member unless `?force=true`. **Takes `admin`** and a [recent proof](#some-gestures-ask-how-recently-you-proved-who-you-are) |
 | `POST` | `/fleet/broker/remove-peer/{peer}` | The same removal by the raft peer id `GET /fleet/broker` shows, for a voter whose name no member has heard. `?confirm=` repeats the peer id. **Takes `admin`** and a recent proof |
 | `GET` | `/fleet/history` | Every node whose [machine has a history](#what-each-nodes-machine-did), the last heard of first, a node that is gone included, each with from when until when it is kept. **Takes `admin`** |
@@ -586,7 +587,7 @@ The CLI and dashboard rely on it. A non-2xx answer with no code was written by s
 > | `Authorization` | the guard: the bearer token |
 > | `Content-Type` | every route that takes a body |
 > | `Idempotency-Key` | [`/operator/act`](#operatoract--the-dashboards-write-surface), which requires it, and `/worklet`, `/doclet/pages`, `/chatlet` and `/iam`, which make a retry the same write by it |
-> | `If-Match`, `If-None-Match` | `/config` and its entities, a work item, a page, a project file, an artifact's publish and `/setup`'s forced disconnect; see [Conditional requests](#conditional-requests) |
+> | `If-Match`, `If-None-Match` | `/config` and its entities, a work item, a page, a project file, an artifact's publish, [a node's settings](#a-nodes-settings) and `/setup`'s forced disconnect; see [Conditional requests](#conditional-requests) |
 > | `X-Summary` | a `/config` write's revision summary |
 > | `X-Crewlet-Invite-Secret`, `X-Crewlet-Reset-Secret` | `GET /auth/invite/{id}` and `GET /auth/reset/{id}`: a link's secret, kept out of the URL |
 >
@@ -594,7 +595,7 @@ The CLI and dashboard rely on it. A non-2xx answer with no code was written by s
 > |---|---|
 > | `ETag` | writes it back as `If-Match`, or revalidates with it as `If-None-Match` |
 > | `Retry-After` | waits that many seconds before asking again |
-> | `Accept-Patch` | resends a refused `PATCH /config` in a format it names |
+> | `Accept-Patch` | resends a refused `PATCH` in a format it names |
 > | `Allow` | uses a method an `OPTIONS` or a `405` lists |
 > | `Content-Disposition` | saves a downloaded project file under its name |
 > | `Location` | reads a started verification of a Gitlet node's copy (`POST /gitlet/repos/{name}/verify`'s `202`) at [`GET /gitlet/repos/{name}/verify/{id}`](#get-gitletreposnameverifyid) |
@@ -768,7 +769,7 @@ admitted you: a caller who could never make the gesture is told what they lack.
 
 | Window | Setting (default) | What asks for it |
 |---|---|---|
-| `step_up` | `sign_in.step_up_seconds` (1 hour) | Every write under `/config*` (a [dry run](#dry-runs) excepted), `/setup`'s writes, `PUT`/`DELETE /secrets/{name}`, `POST /secrets/rekey` and revealing a value (`GET /secrets/{name}?reveal=true`, `POST /secrets/reveal`), the deployment's own controls (`POST /backup`, `POST /objects/migrate`, every `POST /worklet/retention*`, `POST /fleet/restart/{node}`, `/drain`, `/stop` and `/start`, both `POST /fleet/broker/remove*` and `POST /feeds/dead-letters/{id}/discard`), the three purges (`POST /worklet/items/{key}/purge`, `POST /doclet/pages/{id}/purge`, `POST /artifacts/{id}/purge`), chat's three destructions (`POST /chatlet/channels/{channel_id}/erase` and `/prune`, `PUT /chatlet/channels/{channel_id}/retention`), and every `/iam` write: `POST /iam/people`, `PATCH /iam/people/{id}`, `DELETE /iam/people/{id}`, `POST /iam/invitations`, `DELETE /iam/invitations/{id}`, `POST /iam/people/{id}/mfa/reset`, `DELETE /iam/people/{id}/issuer-link`, `POST /iam/people/{id}/password-reset`, `POST /iam/credentials`, `DELETE /iam/credentials/{id}`, ending somebody else's sessions and `POST /iam/invalidate-all`; and your own `POST /auth/totp`, `POST /auth/totp/recovery`, `POST /auth/oidc/link` and `POST /auth/push` with `turned_on` |
+| `step_up` | `sign_in.step_up_seconds` (1 hour) | Every write under `/config*` (a [dry run](#dry-runs) excepted), `/setup`'s writes, `PUT`/`DELETE /secrets/{name}`, `POST /secrets/rekey` and revealing a value (`GET /secrets/{name}?reveal=true`, `POST /secrets/reveal`), the deployment's own controls (`POST /backup`, `POST /objects/migrate`, every `POST /worklet/retention*`, `POST /fleet/restart/{node}`, `/drain`, `/stop` and `/start`, `PATCH /fleet/settings/{node}` (a check excepted), both `POST /fleet/broker/remove*` and `POST /feeds/dead-letters/{id}/discard`), the three purges (`POST /worklet/items/{key}/purge`, `POST /doclet/pages/{id}/purge`, `POST /artifacts/{id}/purge`), chat's three destructions (`POST /chatlet/channels/{channel_id}/erase` and `/prune`, `PUT /chatlet/channels/{channel_id}/retention`), and every `/iam` write: `POST /iam/people`, `PATCH /iam/people/{id}`, `DELETE /iam/people/{id}`, `POST /iam/invitations`, `DELETE /iam/invitations/{id}`, `POST /iam/people/{id}/mfa/reset`, `DELETE /iam/people/{id}/issuer-link`, `POST /iam/people/{id}/password-reset`, `POST /iam/credentials`, `DELETE /iam/credentials/{id}`, ending somebody else's sessions and `POST /iam/invalidate-all`; and your own `POST /auth/totp`, `POST /auth/totp/recovery`, `POST /auth/oidc/link` and `POST /auth/push` with `turned_on` |
 | none | | Every read (including `GET /worklet/retention/maintenance`, `GET /worklet/retention/reanchor`, `GET /feeds/dead-letters`); ending your own sessions (`DELETE /iam/people/{id}/sessions` naming yourself; an administrator ending somebody else's asks `step_up`); changing your own password (`POST /auth/password`), whose current password (and code, if you hold a second factor) is the proof; and every work, knowledge, artifact and chat verb but the three purges and chat's three destructions: the tools, `/operator/mcp`, `/operator/act` and the rest of the human write surface |
 
 A proof that is too old is **`403 step_up_required`**, the code the sign-in
@@ -3906,7 +3907,7 @@ or not it went through:
 | `operator_acted` | Every [operator tool](#operatormcp--your-own-assistant) call that is not a proven read and not a person's own bookkeeping (`own_record_marked`, below), on **all three** transports: a dashboard button (`/operator/act`), a person's own assistant (`/operator/mcp`) and a script on the [human write surface](#the-human-write-surface) (`/worklet`, `/doclet/pages`), whose verbs with no tool behind them are recorded too. A write Ask Crewlet sent after you approved it is recorded under the transport `assistant`, its credential `assist:<grant>`, with an `assistant` reference (`conversation_id`, `turn_id`, `grant_id`, `session`, `proposal_id`) and `conversation_id` beside it as a listing field. The [operate grant's](../guides/operate.md) drain, stop of every box and limits write are recorded under the transport `operate`, actor `operate`, `tool` `drain`, `stop_boxes` or `set_limits`, with the caller's `remote` address and, for a stop, the `count` of seats stopped |
 | `own_record_marked` | Every such call to a tool that keeps only the caller's OWN bookkeeping: `mark_chat_read`, `mark_inbox`, the code inbox's marks and `set_pins`, each taking no name. Same fields as `operator_acted`, under a type the activity feed leaves out ([stored, not in the activity feed](../guides/deployment.md#what-gets-stored-and-under-which-category)): reading one's rooms is not something the company did. A write to a person's record BY NAME (`PUT /worklet/people/{handle}/inbox` and `/pins`) is `operator_acted`, whoever's record it names |
 | `backup_requested` | Every [`POST /backup`](#post-backup) and `POST /operate/v1/backup` that began copying, finished or not, with the caller's `remote` address |
-| `node_ordered` | Every [`POST /fleet/restart/{node}`, `/drain`, `/stop` and `/start`](#restarting-and-draining-a-node) whose confirmation matched, refused ones included: the node told (`ordered_node`), the `action`, its `mode`, `now` and `force`, the caller's `remote` address, and the `outcome`, with its `refusal`. `unknown` is a node that gave no answer |
+| `node_ordered` | Every [`POST /fleet/restart/{node}`, `/drain`, `/stop` and `/start`](#restarting-and-draining-a-node) whose confirmation matched, and every [change of a node's settings](#changing-a-nodes-settings) but a check or one that changes nothing, refused ones included: the node told (`ordered_node`), the `action` (`change` for its settings, with the path of each in `settings` and never a value), its `mode`, `now` and `force`, the caller's `remote` address, and the `outcome`, with its `refusal`. `unknown` is a node that gave no answer |
 | `code_repair_requested` | Every [`POST /gitlet/repair`](#post-gitletrepair), refused ones included: how many damaged `copies` the Gitlet servers are repairing, and the `outcome`, with its `refusal` |
 | `assistant_conversation_read` | Every administrator's compliance read of a person's Ask Crewlet conversation: the reader, `conversation_id`, `owner_id` and the reason given, and `file_id` for a compliance download of one file. The conversation itself is never copied here |
 | `assistant_turn_completed` | Every segment of a person's Ask Crewlet turn: answered, stopped, failed, out of budget, or parked on a proposal. It names the conversation, the turn (`assistant_turn_id`, never a seat's `turn_id`), how it ended and every step's tool, route pattern, outcome, HTTP status and bytes read; never an argument, an answer or the person's question |
@@ -9683,6 +9684,7 @@ GET /fleet/settings/{node}[?defaults=false]
 ```json
 {
   "node": "node-b",
+  "tag": "9f2c41d0…",
   "file": "/etc/crewlet/crewlet.yaml",
   "settings": {
     "node": {"id": "node-b", "managed_by": "ansible"},
@@ -9704,6 +9706,7 @@ GET /fleet/settings/{node}[?defaults=false]
 
 | Field | What it is |
 |---|---|
+| `tag` | The answer's `ETag`, for the `If-Match` of [a change](#changing-a-nodes-settings). It moves with the file, and with everything else the answer says |
 | `file` | The file, on the node's machine |
 | `settings` | What the file says now, as it is written: a `${VAR}` stays one, and a credential written out is masked. `null` where the file can't be read |
 | `effective` | Every setting the node runs with, by `path`: a list or a map is one setting, a `${VAR}` is what it stands for, a credential is masked. `from` is `file`, `flag`, `environment` or `default`, and `by` names the flag or the variable. One that is empty and that nobody gives is left out, and with `defaults=false` every one at its default is. While the engine is down this is what the next one would run with, and empty where none could start |
@@ -9720,7 +9723,64 @@ GET /fleet/settings/{node}[?defaults=false]
 | `node_settings_edited` | Somebody edited it since the node started, so nothing says that a node runs with it |
 | `node_settings_undecided` | None of that could be told, and `detail` says why |
 
-**Takes `admin`.** Where the node can't be asked the answer is what [an order to it](#restarting-and-draining-a-node) gets: `404 node_not_running`, `409 node_stopping` or `node_restarted`, `503 node_not_asked`, or `504 node_unanswered`. Anything else is `500 node_settings_failed`.
+**Takes `admin`.** No cache keeps an answer (`Cache-Control: no-store`), and `If-None-Match` with its `ETag` is `304` while it holds. Where the node can't be asked the answer is what [an order to it](#restarting-and-draining-a-node) gets: `404 node_not_running`, `409 node_stopping` or `node_restarted`, `503 node_not_asked`, or `504 node_unanswered`. Anything else is `500 node_settings_failed`.
+
+### Changing a node's settings
+
+```
+PATCH /fleet/settings/{node}?confirm={node}[&dry_run=true][&now=true][&force=true]
+Content-Type: application/merge-patch+json
+
+{"settings": {"node": {"max_concurrent": 4, "owner": null}}}
+```
+
+[Change a node's settings file](../guides/node-settings.md#changing-a-setting) through any node. `settings` is a [JSON Merge Patch](https://www.rfc-editor.org/rfc/rfc7396) of the `settings` that [the `GET`](#a-nodes-settings) answers: what is to change, `null` for what is to go, and a list as a whole. The node judges it, puts the changed file in the place of the old one and restarts. `crewlet fleet set` is a client.
+
+| | |
+|---|---|
+| `confirm` | The node id again |
+| `dry_run` | `true` answers what the change would do, or why it is refused, and does nothing. It asks for no recent proof |
+| `now`, `force` | As for [a restart](#restarting-and-draining-a-node), but nothing forces a file on a node that wouldn't start with it |
+| `If-Match` | The `ETag` of the `GET` that the change was made from. Without it, or with `*`, the change is made to what the file holds by then |
+
+The answer is `202` where the node restarts with the changed file, and `200` for a check and for a change that changes nothing:
+
+```json
+{
+  "node": "node-b",
+  "changed": true,
+  "moves": [
+    {"path": "node.max_concurrent", "class": "open", "before": 2, "after": 4},
+    {"path": "node.owner", "class": "open", "before": "platform"}
+  ],
+  "warnings": [],
+  "away": {"node": "node-b", "reason": "restart", "state": "draining", "in_flight": 2}
+}
+```
+
+| Field | What it is |
+|---|---|
+| `moves` | Every setting that comes to hold something else, by `path`: `before` and `after` as the file writes it, left out where it doesn't, a credential masked. `class` is `person` for one that only a person changes, and otherwise `open` |
+| `warnings` | What is worth knowing about the changed file, each with its `path`, its `message` and whether the change `introduced` it |
+| `away` | The node's entry in [`GET /fleet`](#get-fleet)'s `away`, `null` where it doesn't restart. What came of the change is then the `GET`'s `change` |
+
+**Takes `admin`** and a [recent proof](#some-gestures-ask-how-recently-you-proved-who-you-are). [Some settings](../guides/node-settings.md#changing-a-setting) also take a person who is there, or a token of the node's own file: `403 unauthorized`, with their paths in `settings`.
+
+| Status | `error` | When |
+|---|---|---|
+| `400` | `confirm_required`, `node_order_invalid`, `invalid_query`, `invalid_body`, `bad_if_match` | The request doesn't say what to change, and where: `detail` says what is wrong with it |
+| `400` | `validation_error` | No node would start with the changed file, or a flag of this one gives a setting in it. `problems` has each, [as for the company's configuration](#refusals-carry-located-problems) |
+| `409` | `node_would_not_start` | This node wouldn't: `detail` says why |
+| `409` | `node_settings_procedure` | [It takes more than a restart](../guides/node-settings.md#settings-that-take-more-than-a-restart): `settings` has the paths, and `detail` the page with the steps for each |
+| `409` | `node_settings_managed`, `node_settings_unwritable`, `node_settings_shared`, `node_settings_by_hand` | Crewlet can't change the file, for the reason the `GET` gives, or because of how it is written (`by_hand`), with an anchor for one. `change` is what to write there by hand: `give`, a piece of YAML, and `remove`, the paths to take out |
+| `409` | `node_settings_unreadable`, `node_settings_changing`, `node_settings_edited` | For the reason the `GET` gives |
+| `412` | `version_moved` | The node's settings aren't what `If-Match` names any more |
+| `413` | `body_too_large` | The body is over 256 KiB |
+| `415` | `unsupported_patch_media_type` | The body is another kind of patch |
+| `503` | `node_settings_undecided` | Whether Crewlet can change the file could not be told. It has `change` too |
+| `500` | `node_settings_failed` | Anything else |
+
+The rest is refused as [a restart](#restarting-and-draining-a-node) is, `node_needed` also where the node gives up a role that no other has. A node whose engine is stopped or can't run is `404 node_not_running`: change its file there.
 
 ### The broker's membership
 

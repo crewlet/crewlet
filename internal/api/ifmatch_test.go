@@ -75,6 +75,11 @@ func TestEveryIfMatchReaderIsAReviewedPrecondition(t *testing.T) {
 			"where it moved, at the read or at the store's compare-and-set; " +
 			"TestARevokeRemovesNothingButTheVersionItRead and " +
 			"TestARevokeThatLosesItsRaceSaysWhatTheTrustIsNow",
+		"settingschange.go:settingsBase": "the tag of what a node says of its settings, " +
+			"which that node judges: 412 version_moved where it says something else now, " +
+			"400 bad_if_match for what is no one tag; " +
+			"TestTheTagIsOfAllThatTheNodeSays, TestEveryRefusalOfAChangeIsAnsweredAsItIs " +
+			"and TestARequestThatDoesNotSayWhatItChangesIsRefused",
 		"refusallog.go:logRefusals": "read to log the base revision a refused " +
 			"write named (`base_revision`), never to decide anything; " +
 			"TestAStaleCompanyWriteLogsOneLineThroughTheApp",

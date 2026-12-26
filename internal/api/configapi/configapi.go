@@ -733,54 +733,22 @@ func (s *Service) writeDocument(w http.ResponseWriter, r *http.Request, company 
 	_, _ = w.Write(body)
 }
 
-// patchMediaTypes are the patch document formats this resource accepts.
-//
-// The registered type for RFC 7396 is application/merge-patch+json. Plain
-// application/json and an absent type are accepted too: published examples
-// send one of those.
-//
-// A different patch format is refused, application/json-patch+json above all:
-// its document is a LIST of operations, and a merge patch that is not an
-// object replaces the target outright, so the error must say the format was
-// wrong, not the shape.
-var patchMediaTypes = []string{"application/merge-patch+json", "application/json"}
-
-// acceptPatch is the Accept-Patch value, RFC 5789 §3.1.
-const acceptPatch = "application/merge-patch+json"
-
 // optionsDocument answers OPTIONS /config.
 func (s *Service) optionsDocument(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Allow", "GET, HEAD, OPTIONS, PATCH, PUT")
-	w.Header().Set("Accept-Patch", acceptPatch)
+	w.Header().Set("Accept-Patch", httpjson.MergePatchType)
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// checkPatchMediaType refuses a patch document this resource cannot read,
-// and reports whether the request may go on.
-func (s *Service) checkPatchMediaType(w http.ResponseWriter, r *http.Request) bool {
-	header := r.Header.Get("Content-Type")
-	if header == "" {
-		return true
-	}
-	media := strings.TrimSpace(strings.Split(header, ";")[0])
-	if media == "" || slices.Contains(patchMediaTypes, strings.ToLower(media)) {
-		return true
-	}
-	// 415 WITH Accept-Patch, which is the pair RFC 5789 §2.2 names: the
-	// refusal has to say what would have worked.
-	w.Header().Set("Accept-Patch", acceptPatch)
-	httpjson.FailWithFields(w, http.StatusUnsupportedMediaType,
-		httpjson.CodeUnsupportedPatchMediaType, httpjson.Detail{
-			"accept_patch": acceptPatch,
-			"you_sent":     media,
-			"hint": "PATCH /config takes a JSON Merge Patch (RFC 7396): an object " +
-				"shaped like the document. A JSON Patch (RFC 6902) list of " +
-				"operations is a different format this surface does not serve. " +
-				"Editing one list member is its own route: editing one seat is " +
-				"PUT /config/roles/{handle}, and PUT /config/{kind}/{id} " +
-				"edits one member of " + words.Or(EntityKinds()),
-		})
-	return false
+// patchHint is what a patch sent as anything but a merge patch is told
+// ([httpjson.SendsMergePatch]).
+func patchHint() string {
+	return "PATCH /config takes a JSON Merge Patch (RFC 7396): an object " +
+		"shaped like the document. A JSON Patch (RFC 6902) list of " +
+		"operations is a different format this surface does not serve. " +
+		"Editing one list member is its own route: editing one seat is " +
+		"PUT /config/roles/{handle}, and PUT /config/{kind}/{id} " +
+		"edits one member of " + words.Or(EntityKinds())
 }
 
 // listRevisions serves GET /config/revisions — metadata only, newest first.
@@ -872,12 +840,8 @@ func missingSide(err error) httpjson.Code {
 // included, so a caller who mistyped the parameter is told about the
 // parameter: a check misread as a write would be refused for a missing
 // summary, and a write misread as a check would store nothing and say so.
-//
-// Exactly `true` or `false`, or absent. Anything else (`1`, `yes`, an empty
-// value, the parameter twice) is refused rather than guessed, because the two
-// readings of a guess differ by whether the fleet's configuration changes.
 func dryRunOf(w http.ResponseWriter, r *http.Request) (dryRun, ok bool) {
-	return flagOf(w, r, "dry_run", "dry_run=true validates the write and answers "+
+	return httpjson.Flag(w, r, "dry_run", "dry_run=true validates the write and answers "+
 		"what it would produce without storing or activating anything; leave it "+
 		"out to write")
 }
@@ -886,32 +850,9 @@ func dryRunOf(w http.ResponseWriter, r *http.Request) (dryRun, ok bool) {
 // itself; ok is false when the request has been answered. See
 // [Service.mayImport] for what it changes.
 func importOf(w http.ResponseWriter, r *http.Request) (importing, ok bool) {
-	return flagOf(w, r, "import", "import=true writes the document as a restored "+
+	return httpjson.Flag(w, r, "import", "import=true writes the document as a restored "+
 		"file, whose charter faults are warned about rather than refused; leave "+
 		"it out for an edit")
-}
-
-// flagOf reads a boolean query parameter: exactly `true` or `false`, given
-// once, or absent for false. Anything else is refused naming the parameter,
-// because the two readings of a guess write different things.
-func flagOf(w http.ResponseWriter, r *http.Request, name, hint string) (set, ok bool) {
-	values, present := r.URL.Query()[name]
-	if !present {
-		return false, true
-	}
-	if len(values) == 1 {
-		switch values[0] {
-		case "true":
-			return true, true
-		case "false":
-			return false, true
-		}
-	}
-	httpjson.FailWithFields(w, http.StatusBadRequest, httpjson.CodeInvalidQuery, map[string]any{
-		"detail": name + " must be true or false, given once",
-		"hint":   hint,
-	})
-	return false, false
 }
 
 // put serves PUT /config — a full-document replacement.
@@ -1020,7 +961,7 @@ func (s *Service) patch(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !s.checkPatchMediaType(w, r) {
+	if !httpjson.SendsMergePatch(w, r, patchHint()) {
 		return
 	}
 	body, err := readBody(w, r)
