@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"slices"
 	"strconv"
@@ -18,6 +19,8 @@ import (
 	"github.com/crewlet/crewlet/internal/api/configapi"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/module/kept"
+	"github.com/crewlet/crewlet/internal/module/registry"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/textcut"
@@ -708,7 +711,9 @@ func activateRevision(ctx context.Context, cs *configStore, revisionID string, s
 	}
 	company, err := config.DecodeCompany(document)
 	if err == nil {
-		err = company.ValidateRunnable()
+		// ITS MODULES ARE THE START'S TO READ: the company's object store
+		// has their packages, and no offline command reaches it.
+		err = config.WithoutFaultsAt(company.ValidateRunnable(), company.UnreadModules())
 	}
 	if err != nil {
 		return fmt.Errorf("revision %s cannot run on this build, so this node could "+
@@ -867,11 +872,17 @@ func importCompany(ctx context.Context, t importTarget, stdout io.Writer) error 
 	// one that cannot be built is refused by each of them, one after
 	// another — a fleet-wide incident from a typo that could have been
 	// caught on this machine.
-	company, err := config.LoadCompany(t.path, knownRevision(ctx, cs))
+	company, err := config.LoadCompany(ctx, t.path, knownRevision(ctx, cs), offlineModules(cs.boot))
 	if err != nil {
 		return err
 	}
 	return importConfig(ctx, cs, t.path, company, summary, stdout)
+}
+
+// offlineModules reads modules beside a stopped node: from its folder, else from
+// where each was published, saved to the folder for its next start.
+func offlineModules(boot *config.Bootstrap) *kept.Packages {
+	return &kept.Packages{Dir: kept.Dir(boot.Store.Path), Registry: registry.New(), Log: slog.Default()}
 }
 
 // knownRevision is the company this node knows ([store.Configs.Restorable]),

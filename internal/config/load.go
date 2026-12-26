@@ -2,6 +2,7 @@ package config
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -124,8 +125,13 @@ type PriorRevision func() (*Company, error)
 // mask inline credentials, each restored from the revision it replaces
 // ([Company.RestoreRedacted]). A mask the prior cannot answer stays, and
 // validation names its field.
-func LoadCompany(path string, prior PriorRevision) (*Company, error) {
-	return loadCompanyFile(path, prior, (*Company).Validate)
+//
+// Its modules are read from modules ([Company.AttachModules]), since a revision
+// that names a package nobody can read is one no node applies.
+func LoadCompany(ctx context.Context, path string, prior PriorRevision, modules ModuleReader) (*Company, error) {
+	return loadCompanyFile(path, prior, func(c *Company) error {
+		return c.JudgeModules(ctx, modules, (*Company).Validate)
+	})
 }
 
 // LoadCompanyToRun reads Tier B from a YAML file that is RUN or acted on, not
@@ -140,8 +146,14 @@ func LoadCompany(path string, prior PriorRevision) (*Company, error) {
 //
 // Masks are restored against prior as in [LoadCompany]; commands that write no
 // revision pass nil, and a mask in the file is refused by name.
+//
+// NO MODULE IS READ, and that is no fault here: a vendor command does nothing
+// with one, and a node reads them once it reaches the company's object store,
+// before it writes the file as a revision.
 func LoadCompanyToRun(path string, prior PriorRevision) (*Company, error) {
-	return loadCompanyFile(path, prior, (*Company).ValidateRunnable)
+	return loadCompanyFile(path, prior, func(c *Company) error {
+		return WithoutFaultsAt(c.ValidateRunnable(), c.UnreadModules())
+	})
 }
 
 // loadCompanyFile reads and parses a Tier B file, restores what a redacted

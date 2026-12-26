@@ -6,13 +6,17 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/module/kept"
 	"github.com/crewlet/crewlet/internal/module/pack"
 	"github.com/crewlet/crewlet/internal/module/registry"
@@ -32,6 +36,7 @@ type company struct {
 
 	rowsAway, storeAway, registryAway error
 	uploads, fetches                  int
+	now                               time.Time
 }
 
 func newCompany(t *testing.T) *company {
@@ -63,7 +68,37 @@ func (c *company) KeepModule(_ context.Context, _ artifactsdomain.Call, o objsto
 
 func (c *company) HoldModule(ctx context.Context, _ artifactsdomain.Call, h objstore.Hash) (artifactsdomain.Written, error) {
 	_, err := c.Module(ctx, h, statelog.Freshness{})
-	return artifactsdomain.Written{}, err
+	return artifactsdomain.Written{}, c.release(h, time.Time{}, err)
+}
+
+func (c *company) release(h objstore.Hash, at time.Time, err error) error {
+	if row, ok := c.rows[h]; ok && err == nil {
+		row.ReleasedAt = at
+		c.rows[h] = row
+	}
+	return err
+}
+
+func (c *company) ReleaseModule(_ context.Context, _ artifactsdomain.Call, h objstore.Hash) (artifactsdomain.Written, error) {
+	return artifactsdomain.Written{}, c.release(h, c.now, c.rowsAway)
+}
+
+func (c *company) RemoveModule(_ context.Context, _ artifactsdomain.Call, h objstore.Hash, by time.Time) (artifactsdomain.Written, error) {
+	if row := c.rows[h]; !row.ReleasedAt.IsZero() && !row.ReleasedAt.After(by) {
+		delete(c.rows, h)
+	}
+	return artifactsdomain.Written{}, c.rowsAway
+}
+
+func (c *company) Modules(_ context.Context, after objstore.Hash, _ statelog.Freshness) ([]artifactsdomain.ModulePackage, error) {
+	for _, h := range slices.Sorted(maps.Keys(c.rows)) {
+		if h > after {
+			// ONE A PAGE, so a reader that takes the first page for all of
+			// them leaves the second package as it was.
+			return []artifactsdomain.ModulePackage{c.rows[h]}, c.rowsAway
+		}
+	}
+	return nil, c.rowsAway
 }
 
 func (c *company) Put(ctx context.Context, r io.Reader, limit int64, m objstore.PutMeta) (objstore.Object, error) {
@@ -99,40 +134,60 @@ func (c *company) node() *kept.Packages {
 		Log: slog.New(slog.DiscardHandler)}
 }
 
-// publish puts a package in the registry and answers how settings name it.
-func (c *company) publish(words string) (kept.Source, []byte) {
+// restarted is the node n after a restart: its folder, and nothing it read.
+func (c *company) restarted(n *kept.Packages) *kept.Packages {
+	again := c.node()
+	again.Dir = n.Dir
+	return again
+}
+
+// publish puts one version of a package in the registry and answers how
+// settings name it.
+func (c *company) publish(version string) (config.Module, []byte) {
 	c.t.Helper()
-	archive, err := pack.Write(pack.Files{Definition: []byte("name: stripe\n# " + words + "\n"),
-		Logo: []byte("<svg/>"), Readme: []byte("# Stripe\n"), Licence: []byte("MIT\n")})
+	definition, err := os.ReadFile("../testdata/tracker.yaml")
 	if err != nil {
 		c.t.Fatal(err)
 	}
-	s := kept.Source{Name: "stripe", Address: "registry.example.com/acme/crewlet-stripe", Digest: pack.Digest(archive)}
-	c.registry[s.Address+"@"+s.Digest] = archive
-	return s, archive
-}
-
-func reads(t *testing.T, p *kept.Packages, s kept.Source, words string) {
-	t.Helper()
-	files, err := p.Get(t.Context(), s)
+	written := regexp.MustCompile(`(?m)^version: .*$`).ReplaceAll(definition, []byte("version: "+version))
+	archive, err := pack.Write(pack.Files{Definition: written, Logo: []byte("<svg/>"),
+		Readme: []byte("# Tracker\n"), Licence: []byte("MIT\n")})
 	if err != nil {
-		t.Fatalf("get: %v", err)
+		c.t.Fatal(err)
 	}
-	if !strings.Contains(string(files.Definition), words) {
-		t.Errorf("read %q, want %q in it", files.Definition, words)
+	m := config.Module{Source: "registry.example.com/acme/crewlet-tracker", Version: version, Digest: pack.Digest(archive)}
+	c.registry[m.Source+"@"+m.Digest] = archive
+	return m, archive
+}
+
+func reads(t *testing.T, p *kept.Packages, m config.Module) {
+	t.Helper()
+	d, err := p.Definition(t.Context(), "tracker", m)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if d.Version != m.Version {
+		t.Errorf("read version %q, want %q", d.Version, m.Version)
 	}
 }
 
-func refuses(t *testing.T, p *kept.Packages, s kept.Source, says ...string) {
+func refuses(t *testing.T, p *kept.Packages, m config.Module, says ...string) {
 	t.Helper()
-	files, err := p.Get(t.Context(), s)
+	d, err := p.Definition(t.Context(), "tracker", m)
 	if err == nil {
-		t.Fatalf("read %q, want a refusal", files.Definition)
+		t.Fatalf("read %+v, want a refusal", d)
 	}
-	for _, want := range append(says, "module stripe") {
+	for _, want := range says {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("says %q, want %q in it", err, want)
 		}
+	}
+}
+
+func keeps(t *testing.T, p *kept.Packages, m config.Module) {
+	t.Helper()
+	if err := p.Keep(t.Context(), map[string]config.Module{"tracker": m}); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -141,20 +196,18 @@ func TestAKeptPackageIsReadWithTheRegistryGone(t *testing.T) {
 	c := newCompany(t)
 	s, _ := c.publish("2.1.0")
 	first := c.node()
-	reads(t, first, s, "2.1.0")
+	reads(t, first, s)
 	if len(c.rows) != 0 || c.uploads != 0 {
 		t.Fatal("a package that was only looked at is kept")
 	}
 	for range 2 {
-		if err := first.Keep(t.Context(), artifactsdomain.Call{}, s); err != nil {
-			t.Fatal(err)
-		}
+		keeps(t, first, s)
 	}
 	if c.uploads != 1 || c.fetches != 1 {
 		t.Errorf("fetched %d times and uploaded %d, want once each", c.fetches, c.uploads)
 	}
 	c.registryAway = errors.New("gone")
-	reads(t, c.node(), s, "2.1.0")
+	reads(t, c.node(), s)
 	if c.fetches != 1 {
 		t.Errorf("asked the registry %d times, want the one of the install", c.fetches)
 	}
@@ -166,16 +219,14 @@ func TestANodeStartsFromItsOwnCopy(t *testing.T) {
 	c := newCompany(t)
 	s, _ := c.publish("2.1.0")
 	n := c.node()
-	reads(t, n, s, "2.1.0")
-	if err := n.Keep(t.Context(), artifactsdomain.Call{}, s); err != nil {
-		t.Fatal(err)
-	}
+	reads(t, n, s)
+	keeps(t, n, s)
 	away := errors.New("no route to it")
 	c.registryAway, c.storeAway = away, away
-	reads(t, n, s, "2.1.0")
+	reads(t, c.restarted(n), s)
 	refuses(t, c.node(), s, "the company's object store", "no route to it")
 	c.storeAway, c.rowsAway = nil, away
-	reads(t, n, s, "2.1.0")
+	reads(t, c.restarted(n), s)
 	refuses(t, c.node(), s, "the company's object store", "no route to it")
 	if c.fetches != 1 {
 		t.Errorf("asked the registry %d times: a store that doesn't answer is not one that has nothing", c.fetches)
@@ -186,9 +237,9 @@ func TestAPackageThatCannotBeKeptIsNotSaidToBe(t *testing.T) {
 	c := newCompany(t)
 	s, _ := c.publish("2.1.0")
 	n := c.node()
-	reads(t, n, s, "2.1.0")
+	reads(t, n, s)
 	c.storeAway = errors.New("no route to it")
-	if err := n.Keep(t.Context(), artifactsdomain.Call{}, s); !errors.Is(err, c.storeAway) || len(c.rows) != 0 {
+	if err := n.Keep(t.Context(), map[string]config.Module{"tracker": s}); !errors.Is(err, c.storeAway) || len(c.rows) != 0 {
 		t.Errorf("says %v, with %d rows", err, len(c.rows))
 	}
 }
@@ -197,24 +248,22 @@ func TestAPackageThatCannotBeKeptIsNotSaidToBe(t *testing.T) {
 func TestALostCopyComesFromTheRegistryAgain(t *testing.T) {
 	c := newCompany(t)
 	s, _ := c.publish("2.1.0")
-	if err := c.node().Keep(t.Context(), artifactsdomain.Call{}, s); err != nil {
-		t.Fatal(err)
-	}
+	keeps(t, c.node(), s)
 	for _, row := range c.rows {
 		if err := c.backend.Delete(t.Context(), row.Object.Key.Name()); err != nil {
 			t.Fatal(err)
 		}
 	}
-	reads(t, c.node(), s, "2.1.0")
-	s.Address = ""
-	refuses(t, c.node(), s, "added as a file", "crewlet module add")
+	reads(t, c.node(), s)
+	s.Source = ""
+	refuses(t, c.node(), s, "added as a file", "add the file again")
 }
 
 func TestADamagedCopyOnTheNodeIsReadElsewhere(t *testing.T) {
 	c := newCompany(t)
 	s, archive := c.publish("2.1.0")
 	n := c.node()
-	reads(t, n, s, "2.1.0")
+	reads(t, n, s)
 	files, err := filepath.Glob(filepath.Join(n.Dir, "*"))
 	if err != nil || len(files) != 1 {
 		t.Fatalf("the node's folder holds %v, %v", files, err)
@@ -222,7 +271,7 @@ func TestADamagedCopyOnTheNodeIsReadElsewhere(t *testing.T) {
 	if err := os.WriteFile(files[0], archive[:len(archive)-1], 0o600); err != nil {
 		t.Fatal(err)
 	}
-	reads(t, n, s, "2.1.0")
+	reads(t, c.restarted(n), s)
 	if c.fetches != 2 {
 		t.Errorf("fetched %d times, want again for the damaged copy", c.fetches)
 	}
@@ -234,37 +283,35 @@ func TestADamagedCopyOnTheNodeIsReadElsewhere(t *testing.T) {
 // A PACKAGE ADDED AS A FILE reaches the other nodes once a change keeps it.
 func TestAPackageAddedAsAFileIsKeptLikeAnyOther(t *testing.T) {
 	c := newCompany(t)
-	_, archive := c.publish("private")
+	_, archive := c.publish("1.0.0")
 	clear(c.registry)
 	n := c.node()
-	digest, files, err := n.Add(t.Context(), archive)
-	if err != nil || !strings.Contains(string(files.Definition), "private") {
-		t.Fatalf("added %q, %v", files.Definition, err)
+	digest, d, files, err := n.Add(archive)
+	if err != nil || d.Version != "1.0.0" || string(files.Readme) != "# Tracker\n" {
+		t.Fatalf("added %+v, %q, %v", d, files.Readme, err)
 	}
-	s := kept.Source{Name: "stripe", Digest: digest}
+	s := config.Module{Version: "1.0.0", Digest: digest}
 	refuses(t, c.node(), s, "added as a file")
-	if err := n.Keep(t.Context(), artifactsdomain.Call{}, s); err != nil {
-		t.Fatal(err)
-	}
-	reads(t, c.node(), s, "private")
-	if _, _, err := n.Add(t.Context(), archive[:10]); err == nil {
+	keeps(t, n, s)
+	reads(t, c.node(), s)
+	if _, _, _, err := n.Add(archive[:10]); err == nil {
 		t.Error("a file that is no package was added")
 	}
 }
 
 func TestTheNodesFolderKeepsWhatIsInUse(t *testing.T) {
 	c := newCompany(t)
-	used, _ := c.publish("used")
-	old, _ := c.publish("old")
-	fresh, _ := c.publish("fresh")
+	used, _ := c.publish("1.0.0")
+	old, _ := c.publish("2.0.0")
+	fresh, _ := c.publish("3.0.0")
 	n := c.node()
 	if swept, err := n.Sweep(nil, time.Now()); err != nil || swept != 0 {
 		t.Errorf("a node without a folder swept %d, %v", swept, err)
 	}
-	for _, s := range []kept.Source{used, old, fresh} {
-		reads(t, n, s, "stripe")
+	for _, s := range []config.Module{used, old, fresh} {
+		reads(t, n, s)
 	}
-	path := func(s kept.Source) string {
+	path := func(s config.Module) string {
 		return filepath.Join(n.Dir, strings.TrimPrefix(s.Digest, "sha256:")+".module")
 	}
 	stranger := filepath.Join(n.Dir, "notes.txt")
@@ -277,7 +324,7 @@ func TestTheNodesFolderKeepsWhatIsInUse(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	swept, err := n.Sweep([]kept.Source{used}, time.Now().Add(-24*time.Hour))
+	swept, err := n.Sweep(map[string]config.Module{"tracker": used}, time.Now().Add(-24*time.Hour))
 	if err != nil || swept != 1 {
 		t.Errorf("swept %d, %v; want the old one alone", swept, err)
 	}
@@ -291,9 +338,74 @@ func TestTheNodesFolderKeepsWhatIsInUse(t *testing.T) {
 func TestADigestThatIsNoneReachesNoPlace(t *testing.T) {
 	c := newCompany(t)
 	for _, digest := range []string{"", "2.1.0", "sha256:../../etc/passwd", "sha256:" + strings.Repeat("A", 64)} {
-		refuses(t, c.node(), kept.Source{Name: "stripe", Digest: digest}, "64 hex digits")
+		refuses(t, c.node(), config.Module{Version: "1.0.0", Digest: digest}, "64 hex digits")
 	}
 	if c.fetches != 0 {
 		t.Errorf("asked the registry %d times", c.fetches)
 	}
+}
+
+// A PACKAGE GOES 400 DAYS AFTER THE SETTINGS STOPPED NAMING IT, and naming it
+// again in that time takes it back.
+func TestThePackagesTheSettingsNameAreKept(t *testing.T) {
+	c := newCompany(t)
+	c.now = time.Date(2031, 3, 3, 9, 0, 0, 0, time.UTC)
+	n := c.node()
+	named, _ := c.publish("1.0.0")
+	dropped, _ := c.publish("2.0.0")
+	keeps(t, n, named)
+	keeps(t, n, dropped)
+	current := map[string]config.Module{"tracker": named}
+	row := func(m config.Module) (artifactsdomain.ModulePackage, bool) {
+		r, ok := c.rows[objstore.Hash(strings.TrimPrefix(m.Digest, "sha256:"))]
+		return r, ok
+	}
+	settle := func(current map[string]config.Module, cutoff time.Time, want int64) {
+		t.Helper()
+		if removed, err := n.Settle(t.Context(), current, cutoff); err != nil || removed != want {
+			t.Fatalf("removed %d, %v; want %d", removed, err, want)
+		}
+	}
+	settle(current, c.now.Add(-time.Hour), 0)
+	if r, _ := row(named); !r.ReleasedAt.IsZero() {
+		t.Error("the package the settings name was let go")
+	}
+	if r, _ := row(dropped); !r.ReleasedAt.Equal(c.now) {
+		t.Errorf("the package they stopped naming was let go at %s, want %s", r.ReleasedAt, c.now)
+	}
+	settle(map[string]config.Module{"tracker": named, "older": dropped}, c.now, 0)
+	if r, _ := row(dropped); !r.ReleasedAt.IsZero() {
+		t.Error("a package named again is still let go")
+	}
+	settle(current, c.now.Add(-time.Hour), 0)
+	settle(current, c.now, 1)
+	if _, ok := row(dropped); ok {
+		t.Error("a package let go long ago is still kept")
+	}
+	if _, ok := row(named); !ok {
+		t.Error("the package the settings name was removed")
+	}
+	c.rowsAway = errors.New("no route to it")
+	if _, err := n.Settle(t.Context(), current, c.now); !errors.Is(err, c.rowsAway) {
+		t.Errorf("rows that can't be read settle with %v", err)
+	}
+}
+
+// A PROCESS THAT REACHES ONLY SOME PLACES says which it lacks: a node that is
+// starting has its folder alone, and a command beside a stopped one has no
+// object store.
+func TestAPlaceThatIsNotThereIsPassedOver(t *testing.T) {
+	c := newCompany(t)
+	m, _ := c.publish("1.0.0")
+	starting := &kept.Packages{Dir: t.TempDir(), Log: slog.New(slog.DiscardHandler)}
+	refuses(t, starting, m, "no copy of its package yet")
+	command := &kept.Packages{Dir: starting.Dir, Registry: c, Log: starting.Log}
+	reads(t, command, m)
+	reads(t, starting, m)
+	if err := command.Keep(t.Context(), map[string]config.Module{"tracker": m}); err == nil {
+		t.Error("a command that reaches no object store kept a package")
+	}
+	file, _ := c.publish("2.0.0")
+	file.Source = ""
+	refuses(t, command, file, "added as a file", "running nodes")
 }

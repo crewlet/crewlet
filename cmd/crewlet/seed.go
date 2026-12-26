@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/configplane"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/engine"
+	"github.com/crewlet/crewlet/internal/module/kept"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/version"
@@ -81,7 +82,8 @@ type seedPlan struct {
 	// applied from, which the engine stamps the org chart and the knowledge
 	// spaces with at boot ([engine.Options.ActivatedAt]): zero for an offline
 	// offer, which nothing has activated yet. Nil when the node boots
-	// unconfigured.
+	// unconfigured, which it also does while a module of the revision is not
+	// on this node: boot is then set, and the first tick applies it.
 	company     *config.Company
 	activatedAt time.Time
 
@@ -138,6 +140,15 @@ func (p seedPlan) decided() error {
 		return errUndecidedSeed
 	}
 	return nil
+}
+
+// booted is the revision the engine starts out serving: boot, and none where the
+// engine starts without it.
+func (p seedPlan) booted() store.Revision {
+	if p.company == nil {
+		return store.Revision{}
+	}
+	return p.boot
 }
 
 // startsOn is what the boot line calls the company the engine starts on.
@@ -416,9 +427,20 @@ func decideStored(ctx context.Context, boot *config.Bootstrap, seed tierBSeed,
 		}
 		differs = !same
 	}
-	company, err := runnableRevision(boot, booted, state.over())
+	company, unread, err := runnableRevision(ctx, boot, booted, state.over(), log)
 	if err != nil {
 		return seedPlan{}, err
+	}
+	if len(unread) > 0 {
+		// THE PACKAGE MAY BE IN THE COMPANY'S OBJECT STORE, which this node
+		// reaches only once its engine is up. So the engine starts on nothing
+		// and the first tick, which can look there, applies the company:
+		// refusing the start here would leave the node no way to get it.
+		log.WarnContext(ctx, "module_not_on_this_node", "revision", booted.revision.ID,
+			"modules", unread,
+			"detail", "the node starts without its company and applies it once it has read these from "+
+				"the company's object store")
+		company = nil
 	}
 	if differs {
 		// THE COMPANY EXISTS AND THIS FILE IS ONLY A BOOTSTRAP, so the store
@@ -524,13 +546,20 @@ func (s tierBSeed) isFleets(ctx context.Context, plane coord.Plane, configs *sto
 // revision this check refuses) nor `-import-company` (it replaces whatever the
 // fleet runs). Where the import is refused (ADR-0030) the list leaves Tier A for
 // one start.
-func runnableRevision(boot *config.Bootstrap, booted storedRevision, over store.Offer) (*config.Company, error) {
+//
+// ITS MODULES ARE READ FROM THIS NODE'S OWN FOLDER ALONE, the one place there is
+// before the engine. Those that aren't there come back named, and refuse
+// nothing: they say nothing about the revision.
+func runnableRevision(ctx context.Context, boot *config.Bootstrap, booted storedRevision, over store.Offer,
+	log *slog.Logger) (*config.Company, []config.Path, error) {
+
 	company, err := config.DecodeCompany(booted.document)
 	if err == nil {
-		err = company.ValidateRunnable()
-	}
-	if err == nil {
-		return company, nil
+		_ = company.AttachModules(ctx, &kept.Packages{Dir: kept.Dir(boot.Store.Path), Log: log})
+		unread := company.UnreadModules()
+		if err = config.WithoutFaultsAt(company.ValidateRunnable(), unread); err == nil {
+			return company, unread, nil
+		}
 	}
 	published := publishedWhile(over)
 	const written = "revision %s, which this node boots on, cannot run on this build. A " +
@@ -538,7 +567,7 @@ func runnableRevision(boot *config.Bootstrap, booted storedRevision, over store.
 		"chose, so this one was written by another build or another store: start " +
 		"the build that wrote it, or a newer one, again. "
 	if boot.API.Auth.CompanyManaged() {
-		return nil, fmt.Errorf(written+"The company config is managed by another system "+
+		return nil, nil, fmt.Errorf(written+"The company config is managed by another system "+
 			"(`api.auth.company_writers`: %s), which refuses an offline import, so to "+
 			"start this build on another document take it back on this node for one "+
 			"start: remove api.auth.company_writers from this node's Tier A, import the "+
@@ -548,7 +577,7 @@ func runnableRevision(boot *config.Bootstrap, booted storedRevision, over store.
 			booted.revision.ID, strings.Join(boot.API.Auth.CompanyWriters, ", "),
 			published, err)
 	}
-	return nil, fmt.Errorf(written+"To start this build on another document instead, "+
+	return nil, nil, fmt.Errorf(written+"To start this build on another document instead, "+
 		"import a corrected one with `crewlet config import` and start again: the "+
 		"node boots on the import and publishes it to the fleet %s; if the fleet has "+
 		"moved on, the import is this node's alone until it applies the fleet's "+

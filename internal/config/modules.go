@@ -3,6 +3,7 @@ package config
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"reflect"
 	"regexp"
@@ -14,11 +15,16 @@ import (
 	"github.com/crewlet/crewlet/internal/module/registry"
 )
 
-// ErrModuleUnread reports a module whose definition this process has not read,
-// so nothing can be said about what the company does with it. A sentinel of its
-// own because a starting node decides on it: the document is sound, and the
-// package is somewhere this node can't look yet.
-var ErrModuleUnread = errors.New("module not read")
+// ErrModuleUnavailable reports a module whose package could not be read, or not
+// kept for the company. A sentinel of its own because the document may be
+// sound: it is the package that is missing.
+var ErrModuleUnavailable = errors.New("module unavailable")
+
+// ModuleUnavailable is why the module connected under name can't be had, at its
+// place in the document.
+func ModuleUnavailable(name string, why error) error {
+	return fault(entry(field("modules"), name), ErrModuleUnavailable, "%v", why)
+}
 
 // MaxModules bounds `modules`. A company connects a few dozen apps, and every
 // node reads each definition before it applies a revision.
@@ -54,6 +60,18 @@ var (
 // maxModuleName is the longest name an author gives a module, and so a company.
 const maxModuleName = 40
 
+// ModuleUnchecked warns that the module connected under name was not looked at:
+// it was added as a file, which only the company's own nodes hold.
+func ModuleUnchecked(name string) Warning {
+	path := entry(field("modules"), name)
+	return moduleUnchecked.raise(path, fmt.Sprintf("%s: the module was added as a file, which only this company's "+
+		"nodes hold, so nothing it is set to was checked here", path))
+}
+
+var moduleUnchecked = says("Modules nobody checked here",
+	"This module was added as a file, and only your company's own servers hold it, so its settings were not checked. "+
+		"They are checked when you save.")
+
 // ModuleReader reads the definition of a module a company names.
 type ModuleReader interface {
 	Definition(ctx context.Context, name string, m Module) (*module.Definition, error)
@@ -71,19 +89,20 @@ type attachedModule struct {
 // company says where its modules are read from.
 //
 // It reports every module that can't be read, each at its own key, and leaves
-// one whose digest is none to the rules, which say so better.
+// one whose digest is none to the rules, which say so better. A nil reader
+// reads none, and says nothing of it: the rules do.
 func (c *Company) AttachModules(ctx context.Context, from ModuleReader) error {
 	read := make(map[string]attachedModule, len(c.Modules))
 	var p problems
 	for _, name := range slices.Sorted(maps.Keys(c.Modules)) {
 		m, path := c.Modules[name], entry(field("modules"), name)
-		if !moduleDigest().MatchString(m.Digest) {
+		if from == nil || !moduleDigest().MatchString(m.Digest) {
 			continue
 		}
 		d, err := from.Definition(ctx, name, m)
 		switch {
 		case err != nil:
-			p.add(path, ErrModuleUnread, "%v", err)
+			p.wrap(ModuleUnavailable(name, err))
 		case d.Version != m.Version:
 			p.add(at(path, "version"), ErrConflict,
 				"the package with this digest is version %s, not %q; write its own version, or the digest of "+
@@ -94,6 +113,30 @@ func (c *Company) AttachModules(ctx context.Context, from ModuleReader) error {
 	}
 	c.attached = read
 	return p.err()
+}
+
+// JudgeModules attaches the company's modules and then holds it to rules,
+// answering both: why a module could not be read, and every fault the rules
+// find beside it.
+func (c *Company) JudgeModules(ctx context.Context, from ModuleReader, rules func(*Company) error) error {
+	unread := c.AttachModules(ctx, from)
+	if unread == nil {
+		return rules(c)
+	}
+	return errors.Join(unread, WithoutFaultsAt(rules(c), c.UnreadModules()))
+}
+
+// UnreadModules is the place of every module whose definition this process has
+// not read: what a caller that can do without it leaves out of the rules'
+// answer ([WithoutFaultsAt]).
+func (c *Company) UnreadModules() []Path {
+	var out []Path
+	for _, name := range slices.Sorted(maps.Keys(c.Modules)) {
+		if _, read := c.Module(name); !read {
+			out = append(out, entry(field("modules"), name))
+		}
+	}
+	return out
 }
 
 // Module is the definition of the module connected under one name, and false
@@ -126,7 +169,7 @@ func (c *Company) validateModules() error {
 		case !moduleDigest().MatchString(m.Digest):
 			p.add(at(path, "digest"), ErrShape, "%q must be sha256: and 64 hex digits", m.Digest)
 		case !read:
-			p.add(path, ErrModuleUnread, "its package was not read, so nothing can say what the company does with it")
+			p.add(path, ErrModuleUnavailable, "its package was not read, so nothing can say what the company does with it")
 		}
 	}
 	return p.err()

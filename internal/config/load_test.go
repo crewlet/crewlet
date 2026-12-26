@@ -222,14 +222,14 @@ func TestLoadFromDisk(t *testing.T) {
 	if err := os.WriteFile(path, []byte("name: Acme\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := LoadCompany(path, nil)
+	cfg, err := LoadCompany(t.Context(), path, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if cfg.Name != "Acme" {
 		t.Fatalf("name = %q", cfg.Name)
 	}
-	if _, err := LoadCompany(filepath.Join(dir, "missing.yaml"), nil); err == nil {
+	if _, err := LoadCompany(t.Context(), filepath.Join(dir, "missing.yaml"), nil, nil); err == nil {
 		t.Fatal("a missing file should fail")
 	}
 }

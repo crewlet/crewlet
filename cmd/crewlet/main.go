@@ -53,6 +53,9 @@ import (
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/mcprelay"
 	"github.com/crewlet/crewlet/internal/meet"
+	"github.com/crewlet/crewlet/internal/module"
+	"github.com/crewlet/crewlet/internal/module/kept"
+	"github.com/crewlet/crewlet/internal/module/registry"
 	"github.com/crewlet/crewlet/internal/nodestart"
 	"github.com/crewlet/crewlet/internal/observe"
 	"github.com/crewlet/crewlet/internal/org"
@@ -808,7 +811,7 @@ func validateOne(file string, tier Tier, asJSON bool, stdout io.Writer) error {
 		return report(stdout, res, asJSON)
 	}
 
-	company, warnings, companyErr := checkCompany(raw)
+	company, warnings, companyErr := checkCompany(raw, publishedModules())
 	res.Warnings = warnings
 	if companyErr != nil {
 		res.Problems = config.Problems(companyErr)
@@ -838,20 +841,54 @@ type checkedCompany struct {
 // [config.Company.Warnings] and the advisories stay off that path (an
 // admission rule is already a problem, and advisories are noise beside a
 // refusal); a document that held up carries the whole set.
-func checkCompany(raw []byte) (*checkedCompany, []config.Warning, error) {
+//
+// THE MODULES IT NAMES ARE FETCHED where each was published, and saved nowhere.
+// One added as a file is on the company's own nodes alone, so it is a warning:
+// the document may be sound, and only a node can say.
+func checkCompany(raw []byte, modules config.ModuleReader) (*checkedCompany, []config.Warning, error) {
 	company, err := config.ParseCompanyDocument(raw)
 	if err != nil {
 		return nil, []config.Warning{}, err
 	}
 	warnings := company.ReferenceWarnings()
-	if err = errors.Join(company.Validate(), company.ValidateHost(os.Geteuid())); err != nil {
+	files := filesOnly{ModuleReader: modules}
+	err = company.JudgeModules(context.Background(), &files, func(c *config.Company) error {
+		return errors.Join(c.Validate(), c.ValidateHost(os.Geteuid()))
+	})
+	for _, name := range files.unread {
+		warnings = append(warnings, config.ModuleUnchecked(name))
+		err = config.WithoutFaultsAt(err, []config.Path{{"modules", name}})
+	}
+	if err != nil {
 		return nil, warnings, err
 	}
 	epoch, err := engine.NewCompany(company)
 	if err != nil {
 		return nil, warnings, err
 	}
-	return &checkedCompany{Company: company, epoch: epoch}, company.Warnings(), nil
+	all := company.Warnings()
+	for _, name := range files.unread {
+		all = append(all, config.ModuleUnchecked(name))
+	}
+	return &checkedCompany{Company: company, epoch: epoch}, all, nil
+}
+
+// publishedModules reads modules from where each was published, and saves none.
+func publishedModules() config.ModuleReader {
+	return &kept.Packages{Registry: registry.New(), Log: slog.Default()}
+}
+
+// filesOnly notes the modules a document names that were added as files.
+type filesOnly struct {
+	config.ModuleReader
+	unread []string
+}
+
+func (f *filesOnly) Definition(ctx context.Context, name string, m config.Module) (*module.Definition, error) {
+	if m.Source == "" {
+		f.unread = append(f.unread, name)
+	}
+	return f.ModuleReader.Definition(ctx, name, m)
 }
 
 // validateBoth is the two-flag form: both tiers, reporting both's problems,
@@ -865,7 +902,7 @@ func validateBoth(cfg configFlags, asJSON bool, stdout io.Writer) error {
 	var company *checkedCompany
 	raw, companyErr := os.ReadFile(*cfg.company)
 	if companyErr == nil {
-		company, res.Warnings, companyErr = checkCompany(raw)
+		company, res.Warnings, companyErr = checkCompany(raw, publishedModules())
 	}
 	if err := errors.Join(bootErr, companyErr); err != nil {
 		res.Problems = config.Problems(err)
@@ -1816,6 +1853,8 @@ func companySurface(e *engine.Engine, boot *config.Bootstrap,
 		// The agent seat limit set through the operate grant, which a
 		// written document is held to.
 		AgentSeatLimit: e.AgentSeatLimit,
+		// The modules' packages, which a write reads and keeps for the company.
+		Modules: e.Modules(),
 		// What whatever runs the engine withholds, which no write takes up
 		// (ADR-0209).
 		Withheld: engine.WithheldFeatures(e),

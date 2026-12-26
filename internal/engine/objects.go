@@ -17,6 +17,8 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/iamdomain"
+	"github.com/crewlet/crewlet/internal/module/kept"
+	"github.com/crewlet/crewlet/internal/module/registry"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/objstore/collect"
 	"github.com/crewlet/crewlet/internal/objstore/references"
@@ -71,7 +73,11 @@ type objectStore struct {
 
 // startObjects builds this node's object store over the backend its Tier A
 // named, which [OpenBackends] opened and agreed with the fleet.
-func (e *Engine) startObjects() error {
+//
+// THE MODULES' PACKAGES ARE BUILT HERE because the store is where the company
+// keeps them; an engine with none reads its own folder and the registry.
+func (e *Engine) startObjects(storePath string) error {
+	e.modules = &kept.Packages{Dir: kept.Dir(storePath), Registry: registry.New(), Log: log}
 	if e.backends == nil || e.backends.Objects == nil {
 		return nil
 	}
@@ -83,6 +89,9 @@ func (e *Engine) startObjects() error {
 		store.LimitRoom(&storageRoom{records: e.backends.Fleet, now: time.Now, clock: e.FleetTime()})
 	}
 	e.objects = &objectStore{store: store}
+	if e.router != nil {
+		e.modules.Rows, e.modules.Objects = e.router.Artifacts(), store
+	}
 	return nil
 }
 
@@ -738,6 +747,9 @@ func (e *Engine) Objects() *objstore.Store {
 	}
 	return e.objects.store
 }
+
+// Modules is the packages of the company's modules, as this node reaches them.
+func (e *Engine) Modules() *kept.Packages { return e.modules }
 
 // DirectUploadStatus is what health reports as `objects.direct_upload`:
 // "available" where the object store can hand a client a presigned put,
