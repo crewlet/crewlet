@@ -354,6 +354,7 @@ B('zh-parted-unsaid','internal/statelog/replaced.go','	return err == nil && !hel
 B('zh-asks-for-half','internal/statelog/reanchor.go','	if in.Discarding() == nil || guard.Discard {\n','	if true || in.Discarding() == nil || guard.Discard {\n','./internal/chatlet ./internal/statelog','.'),
 B('zq-lost-with-it-unsaid','internal/statelog/reanchor.go','			if in.Followed.Gone != nil {\n				missing +=','			if false {\n				missing +=','./internal/chatlet','TestAPeerThatDiedUnevicted'),
 B('zo-unread-unsaid-standing','internal/statelog/reanchor.go','			err = in.unlooked(err) // it can','			_ = in.unlooked(err) // it can','./internal/chatlet ./internal/statelog','TestAnUnreadPresence|TestAReanchorNeverGoes'),
+B('zv-nothing-read-is-asked','internal/statelog/reanchorparted.go','	if at.Generation == 0 && at.Seq == 0 {','	if false {','./internal/chatlet ./internal/statelog','HasReadNothing|ThreeAnswers'),
 B('zv-behind-by-number','internal/statelog/reanchorparted.go','!in.beyond(p.GivenUp) && p.Held == HeldThere','!in.beyond(p.GivenUp)','./internal/chatlet ./internal/statelog','AnotherLine|ThreeAnswers|LostRecordIsAsked'),
 B('zv-untold-is-behind','internal/statelog/reanchorparted.go','!in.beyond(p.GivenUp) && p.Held == HeldThere','!in.beyond(p.GivenUp) && p.Held != HeldAnother','./internal/chatlet ./internal/statelog','AnotherLine|ThreeAnswers|LostRecordIsAsked'),
 B('zv-held-is-asked','internal/statelog/reanchorparted.go','!in.beyond(p.GivenUp) && p.Held == HeldThere','false','./internal/chatlet ./internal/statelog','AnotherLine|ThreeAnswers|LostRecordIsAsked'),

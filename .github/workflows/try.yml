@@ -14,12 +14,12 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'step 177336d269988aa565ea9d48b9e694af1d983608 7219ec47f38897ffd168d8ede6ecd5f91537adc6'
-          - 'step 0e57a9c1eefa04a8de78189525f99bf85a9f1b87 f328ece3af7bf158965fa5c41a39235cc757ae63'
-          - 'step 5e5d9ed45eb54e26159bb7241b745b30331cda4d e40535d86fb982088689c7ef4a306952f4db5040'
+          - 'cases'
           - 'suite ./internal/engine'
-          - 'suite ./internal/queue/jetstream'
-          - 'brkset n-two-open-one zo-unnamed-goes zo-void-meanwhile-uncounted zo-stops-at-any zo-writer-unsaid zo-end-uncompared'
+          - 'suite ./internal/statelog'
+          - 'brkset zv-nothing-read-is-asked zv-behind-by-number zv-untold-is-behind'
+          - 'brkset r-engine-row-whoever-opened r-engine-floor-whoever-opened r-engine-asks-nothing'
+          - 'brkset r-engine-out-of-time-is-none x-engine-own-of-other-rows-again'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -28,7 +28,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 3454c1491bc4c5b9957887850e3154364b8d3122
+          ref: 2b0b5e9d03e8919ce4ab4b22ad3950962dbb0ea6
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
