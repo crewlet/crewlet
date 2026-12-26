@@ -14,15 +14,16 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'brkset zy-by-the-number zy-off-the-log-goes-nowhere zy-gone-from-their-number'
-          - 'brkset zy-never-had-them zy-off-is-forgotten zw-unnamed'
-          - 'brkset zw-not-in-the-answer zw-unasked zw-maybe-unsaid'
-          - 'brkset zw-sure-unsaid zw-maybe-for-certain'
-          - 'brkset zw-shared-too zw-every-reanchor'
-          - 'brkset zw-lacked-unread zw-lacked-is-maybe'
-          - 'brkset zw-on-the-log-too zw-past-what-they-read'
-          - 'brkset zw-past-its-record zw-older-goes-on-unsaid'
-          - 'brkset zw-newest-alone b-opener-gone-unsaid'
+          - 'seeds 0-500 1000000-1000500'
+          - 'seeds 2000000-2000500 3000000-3000500'
+          - 'seeds 4000000-4000500 5000000-5000500'
+          - 'seeds 6000000-6000500 7000000-7000500'
+          - 'seeds 8000000-8000500 9000000-9000500'
+          - 'seeds 10000000-10000500 7030000-7030500'
+          - 'suite ./internal/chatlet'
+          - 'suite ./internal/statelog/... ./internal/worklet'
+          - 'suite ./cmd/crewlet'
+          - 'suite ./internal/engine'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -31,7 +32,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: e8a514021a55d79f7ebe7516436d2e063623adf3
+          ref: 993afbeae9620b46293a3319357ee0e08b897ba7
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
