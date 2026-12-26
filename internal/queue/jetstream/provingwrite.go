@@ -1,8 +1,12 @@
 package jetstream
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"maps"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -146,6 +150,10 @@ func (b provingBucket) Purge(ctx context.Context, key string, opts ...jetstream.
 // some thirty streams in this time take a third of what the probe does.
 const copiesReadAgain = 10 * time.Minute
 
+// copiesAskAgain is when a stream that nobody answered for is asked about again: each such asking takes
+// a whole [dataPathBound], and what it waits for is a member's start or a stopped copy's repair.
+const copiesAskAgain = time.Minute
+
 // streamCopies is how many copies each stream keeps that this node writes to, AS ITS LEADER SAYS: a
 // satellite's own `stream.replicas` says nothing of the members'. Zero until it was read, so that a
 // node which never heard proves its links by the probe alone. While the list of streams answers
@@ -161,7 +169,14 @@ type copiesSaid struct {
 	copies int
 	// on names the members that hold them.
 	on []string
-	at time.Time
+	// at is when it was read, and tried when that was last asked for, in vain too.
+	at, tried time.Time
+}
+
+// due reports whether it is time to ask.
+func (s copiesSaid) due() bool {
+	return (s.at.IsZero() || time.Since(s.at) >= copiesReadAgain) &&
+		(s.tried.IsZero() || s.tried.Equal(s.at) || time.Since(s.tried) >= copiesAskAgain)
 }
 
 // prove reports whether what stream's copies acknowledge proves a link, as last read; and has a stream
@@ -213,35 +228,42 @@ func (c *streamCopies) counted(voters int) {
 	}
 }
 
-// learn has read ask for each stream not read for [copiesReadAgain], until one isn't answered.
+// learn has read ask for each stream that is due, the one tried longest ago first, until one isn't
+// answered: THAT ONE WAITS ITS TURN from then on, so it keeps the others' numbers unread only once.
 func (c *streamCopies) learn(read func(stream string) (copiesSaid, error)) {
 	c.mu.Lock()
-	var due []string
+	tried := map[string]time.Time{}
 	for stream, said := range c.of {
-		if said.at.IsZero() || time.Since(said.at) >= copiesReadAgain {
-			due = append(due, stream)
+		if said.due() {
+			tried[stream] = said.tried
 		}
 	}
 	c.mu.Unlock()
-	for _, stream := range due {
+	for _, stream := range slices.SortedFunc(maps.Keys(tried), func(a, b string) int {
+		return cmp.Or(tried[a].Compare(tried[b]), strings.Compare(a, b))
+	}) {
 		said, err := read(stream)
-		gone := errors.Is(err, jetstream.ErrStreamNotFound)
-		if err != nil && !gone {
-			return
-		}
+		now := time.Now()
 		c.mu.Lock()
-		if gone {
+		switch {
+		case errors.Is(err, jetstream.ErrStreamNotFound):
 			delete(c.of, stream)
-		} else {
-			said.at = time.Now()
+		case err != nil:
+			last := c.of[stream]
+			last.tried = now
+			c.of[stream] = last
+		default:
+			said.at, said.tried = now, now
 			c.of[stream] = said
 		}
 		c.mu.Unlock()
+		if err != nil && !errors.Is(err, jetstream.ErrStreamNotFound) {
+			return
+		}
 	}
 }
 
-// learnCopies reads what [streamCopies] lacks, right after the fleet answered a probe: it answers this
-// too then, and nothing waits for it but the next probe.
+// learnCopies reads what [streamCopies] lacks, once the fleet answered a probe: it answers this too then.
 func (q *Queue) learnCopies(ctx context.Context) {
 	ctx, done := context.WithTimeout(ctx, dataPathBound)
 	defer done()

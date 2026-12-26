@@ -3,7 +3,10 @@ package jetstream
 import (
 	"context"
 	"errors"
+	"fmt"
+	"log/slog"
 	"slices"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -277,7 +280,7 @@ func TestEveryKindOfWriteProvesTheLink(t *testing.T) {
 // and again ten minutes later; what was said last stands while nobody answers, and one that is gone
 // is asked for no more.
 //
-// Mutations: read once for good; forgotten on a refusal; a deleted stream kept.
+// Mutations: read once for good; forgotten on a refusal; asked again at once; a deleted stream kept.
 func TestAStreamsCopiesAreWhatItsLeaderSays(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -304,8 +307,10 @@ func TestAStreamsCopiesAreWhatItsLeaderSays(t *testing.T) {
 		time.Sleep(copiesReadAgain)
 		refused = refusal
 		c.learn(read)
+		c.learn(read)
 		want("asked again in vain", true, 2)
 		refused, copies["S"] = nil, 1
+		time.Sleep(copiesAskAgain)
 		c.learn(read)
 		want("lowered to one", false, 3)
 		time.Sleep(copiesReadAgain)
@@ -318,7 +323,90 @@ func TestAStreamsCopiesAreWhatItsLeaderSays(t *testing.T) {
 	})
 }
 
-// THE PROBE'S GOROUTINE READS IT, once the fleet answered: from the stream itself, whatever the node's
+// STREAMS THAT NOBODY ANSWERS FOR KEEP THE OTHERS' NUMBERS UNREAD ONLY ONCE EACH, though they are so
+// many that the first is due again before the last was tried.
+//
+// Mutations: a vain asking not noted; the streams asked about by name alone.
+func TestAStreamNobodyAnswersForWaitsItsTurn(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		c, silent := streamCopies{of: map[string]copiesSaid{}}, []string{}
+		for i := range 30 {
+			stream := fmt.Sprintf("S%02d", i)
+			c.of[stream] = copiesSaid{}
+			if i < 14 {
+				silent = append(silent, stream)
+			}
+		}
+		var asked []string
+		read := func(stream string) (copiesSaid, error) {
+			if slices.Contains(silent, stream) {
+				asked = append(asked, stream)
+				time.Sleep(dataPathBound)
+				return copiesSaid{}, nats.ErrTimeout
+			}
+			return copiesSaid{copies: 3}, nil
+		}
+		for range len(silent) + 1 {
+			c.learn(read)
+		}
+		for stream, said := range c.of {
+			if known := said.copies == 3; known == slices.Contains(silent, stream) {
+				t.Errorf("after %d readings the copies of %s are known: %v", len(silent)+1, stream, known)
+			}
+		}
+		if want := append(slices.Clone(silent), silent[0]); !slices.Equal(asked, want) {
+			t.Errorf("asked in vain about %q, want %q: each once, and the first again a minute later", asked, want)
+		}
+	})
+}
+
+// A READING THAT NOBODY ANSWERS HOLDS NO PROBE UP, so a link that dies meanwhile is refused as soon as
+// any: a probe goes out every five seconds, and there is one reading at a time.
+//
+// Mutations: the reading run in the probe's own turn; one more begun with each probe.
+func TestAReadingHoldsNoProbeUp(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		var mu sync.Mutex
+		var last time.Time
+		var longest time.Duration
+		readings, most := 0, 0
+		d := startDataPath(dataPathTiming{every: dataPathProbeEvery, bound: dataPathBound, notAvailable: time.Hour, cap: time.Hour,
+			probe: func(context.Context) error {
+				mu.Lock()
+				defer mu.Unlock()
+				if !last.IsZero() {
+					longest = max(longest, time.Since(last))
+				}
+				last = time.Now()
+				return nil
+			},
+			after: func(ctx context.Context) {
+				mu.Lock()
+				readings++
+				most = max(most, readings)
+				mu.Unlock()
+				select {
+				case <-ctx.Done():
+				case <-time.After(3 * dataPathProbeEvery):
+				}
+				mu.Lock()
+				readings--
+				mu.Unlock()
+			}}, func() error { return nil }, nil, slog.New(slog.DiscardHandler), time.Now())
+		time.Sleep(20 * dataPathProbeEvery)
+		d.stop()
+		mu.Lock()
+		defer mu.Unlock()
+		if longest != dataPathProbeEvery || most != 1 || readings != 0 {
+			t.Errorf("%v between two probes at most, %d readings at once and %d left at the end, want %v, one and none",
+				longest, most, readings, dataPathProbeEvery)
+		}
+	})
+}
+
+// AN ANSWERED PROBE HAS IT READ: from the stream itself, whatever the node's
 // own configuration says.
 //
 // Mutation: nothing read after a probe.
