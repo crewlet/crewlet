@@ -245,7 +245,7 @@ func (s *Service) look(w http.ResponseWriter, r *http.Request) {
 		Address string `json:"address"`
 		Name    string `json:"name"`
 	}
-	if err := httpjson.DecodeStrict(raw, &body); err != nil {
+	if err = httpjson.DecodeStrict(raw, &body); err != nil {
 		httpjson.FailWith(w, http.StatusBadRequest, httpjson.CodeInvalidBody, map[string]string{"detail": err.Error()})
 		return
 	}
