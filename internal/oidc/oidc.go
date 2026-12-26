@@ -370,6 +370,9 @@ func CheckIssuer(issuer string) error {
 // Issuer is the issuer this relying party signs in through, as configured.
 func (rp *RelyingParty) Issuer() string { return rp.issuer }
 
+// ClientID is the client this relying party is at the issuer.
+func (rp *RelyingParty) ClientID() string { return rp.clientID }
+
 // Flight is one sign-in between its start and the issuer's return: the state
 // and nonce that bind the answer to it and the PKCE verifier only it holds.
 type Flight struct {
@@ -468,15 +471,16 @@ func (rp *RelyingParty) AuthorizationURL(ctx context.Context, f Flight, prompt P
 type Identity struct {
 	// Issuer is the configured issuer, which the token's `iss` equals.
 	Issuer string
+	// ClientID is the configured client, which the token was issued to.
+	ClientID string
 	// Subject is `sub`: who signed in, local to this client.
 	Subject string
 	// Email is `email`, which the issuer said it verified.
 	Email string
 	// SessionID is `sid` where the issuer sent one, for its logout.
 	SessionID string
-	// Refresh is what [RelyingParty.Renew] asks with, or empty where the issuer
-	// gave none this engine keeps ([MaxRefreshToken]).
-	Refresh RefreshToken
+	// Refresh is what [RelyingParty.Renew] asks with.
+	Refresh Refresh
 }
 
 // Redeem exchanges the code the issuer returned to f for an ID token and
@@ -511,7 +515,7 @@ func (rp *RelyingParty) Redeem(ctx context.Context, f Flight, code string) (Iden
 	if err != nil {
 		return Identity{}, err
 	}
-	identity.Refresh = answer.Refresh.kept()
+	identity.Refresh = Refresh{Token: answer.Refresh.kept(), Lasts: time.Duration(answer.Lasts)}
 	return identity, nil
 }
 

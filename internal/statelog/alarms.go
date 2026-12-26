@@ -2365,7 +2365,7 @@ var table = []rule{
 					way = "`api.auth.oidc.offline_access` is on, so let the issuer give this client one"
 				}
 				said = append(said, fmt.Sprintf("%d of %d sign-in(s) can't be asked about, since the issuer gave "+
-					"no refresh token or it could not be kept: %s", r.IssuerUnasked, r.IssuerSignIns, way))
+					"no refresh token, it could not be kept or they are another issuer's: %s", r.IssuerUnasked, r.IssuerSignIns, way))
 			}
 			return strings.Join(said, "; "), len(said) > 0
 		},

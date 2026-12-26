@@ -292,7 +292,7 @@ var alarmMeaning = map[Kind]string{
 		"It names how many of either wait, the seat of the first and what failed last, and clears when none has " +
 		"waited that long.",
 	KindIssuerUnconfirmed: "Sessions opened through the OpenID Connect issuer whose sign-in it has not confirmed for " +
-		"over an hour, or can't be asked about because it gave no refresh token. The node that asks the issuer " +
+		"over an hour, or can't be asked about because no refresh token of its is kept. The node that asks the issuer " +
 		"raises it. It names how many of each, what the issuer last refused with and, where no refresh token came, " +
 		"the setting that asks for one, and clears when every sign-in is confirmed again or has ended.",
 	KindSpendUnread: "A launch this node's event log keeps from the last " + spoken(SpendUnreadWindow) +

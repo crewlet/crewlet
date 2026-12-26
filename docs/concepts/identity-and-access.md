@@ -1473,7 +1473,7 @@ Register the client at the issuer as a **public client with no secret**, whose o
 
 - a **public client with PKCE and no secret**, whose token endpoint a server may call;
 - **`email_verified: true`** in the ID token;
-- a **refresh token**, with `offline_access` where it gives one only then ([The issuer is asked again every hour](#the-issuer-is-asked-again-every-hour)).
+- a **refresh token**, with `offline_access` where it gives one only then ([The issuer is asked again every hour](#the-issuer-is-asked-again-every-hour)), that lives unused for **an hour at least**, or whose life the issuer states beside it (`refresh_expires_in`, as Keycloak does) and is ten minutes at least.
 
 As documented, Okta, Auth0 and Keycloak offer these; Microsoft Entra ID doesn't today.
 
@@ -1506,7 +1506,7 @@ An administrator removes a link with `DELETE /iam/people/{id}/issuer-link`, whic
 
 ### The issuer is asked again every hour
 
-A notice can be lost, and some issuers send none, so the engine also asks. An issuer's sign-in keeps the **refresh token** the issuer gave with it, sealed under the fleet keyring in the [coordination store](coordination.md) and never in the browser, and one node presents it at least once an hour, under the [`issuer-check` duty](seat-ownership.md#singleton-duties). What the issuer answers decides about every session of that sign-in, a step-up's or a password change's replacement included:
+A notice can be lost, and some issuers send none, so the engine also asks. An issuer's sign-in keeps the **refresh token** the issuer gave with it, sealed under the fleet keyring in the [coordination store](coordination.md) and never in the browser, and one node presents it at least once an hour, or at half of the life the issuer states for it, under the [`issuer-check` duty](seat-ownership.md#singleton-duties). What the issuer answers decides about every session of that sign-in, a step-up's or a password change's replacement included:
 
 | The issuer | The sessions |
 |---|---|
@@ -1515,11 +1515,11 @@ A notice can be lost, and some issuers send none, so the engine also asks. An is
 | refuses for another reason (`invalid_client`, `consent_required`) | Go on through the grace, with an alarm: it may be the client's registration, which says nothing about the person |
 | doesn't answer, or answers what can't be read or verified | Go on through the grace, asked again every minute |
 
-**The grace** is the company's `sign_in.issuer_grace_seconds`, 4 hours by default and at most the node's `api.auth.limits.max_issuer_grace`. A session ends an hour and the grace after the issuer last confirmed its sign-in, and the person signs in again. Some issuers don't say that an account is closed; its session then ends after the grace. Password sessions and machine tokens are never asked about, so a pipeline survives an issuer's outage.
+**The grace** is the company's `sign_in.issuer_grace_seconds`, 4 hours by default and at most the node's `api.auth.limits.max_issuer_grace`. A session ends an hour and the grace after the issuer last confirmed its sign-in, and the person signs in again. The node that asks ends one only after ten minutes of its own without a good answer, so it can be a quarter of an hour later; after fifteen minutes it hands the asking to another node. Some issuers don't say that an account is closed; its session then ends after the grace. Password sessions and machine tokens are never asked about, so a pipeline survives an issuer's outage.
 
-**A sign-in with no refresh token can't be asked about**, so its sessions end an hour and the grace after it. `/health` (`issuer_checks`) and the `issuer_sign_ins_unconfirmed` alarm say so at once. If your issuer gives a refresh token only for the `offline_access` scope, set `api.auth.oidc.offline_access: true`. It has a price: an issuer normally keeps such a token when the person signs out there. A closed account still ends the session within the hour; a sign-out whose notice was lost doesn't.
+**A sign-in with no refresh token can't be asked about**, so its sessions end an hour and the grace after it. `/health` (`issuer_checks`) and the `issuer_sign_ins_unconfirmed` alarm say so at once. If your issuer gives a refresh token only for the `offline_access` scope, set `api.auth.oidc.offline_access: true`. It has a price: an issuer normally keeps such a token when the person signs out there. A closed account still ends the session within the hour; a sign-out whose notice was lost doesn't. After a change of issuer or client, the sign-ins before it are such ones too: a token is sent only to the issuer and client that gave it.
 
-Asking may count as use at the issuer, so its own idle limit may not end a session there while one is open here.
+Asking counts as use at the issuer, so a person's session there doesn't reach its idle limit while one is open here.
 
 ### An invitation is handed to the issuer signed
 

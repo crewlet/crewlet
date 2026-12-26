@@ -77,13 +77,13 @@ func (e *Engine) IssuerChecks(issuer issuercheck.Issuer, grace func() time.Durat
 	return duty, nil
 }
 
-// issuerCheckClaim claims or renews the lease, and gives it back while this node writes
-// nothing or its identity copy is out of service: the duty reads who is signed in off
-// that copy.
-func (e *Engine) issuerCheckClaim() func(context.Context) (bool, error) {
+// issuerCheckClaim claims or renews the lease, and gives it back while the duty doesn't
+// want it, this node writes nothing or its identity copy is out of service: the duty
+// reads who is signed in off that copy.
+func (e *Engine) issuerCheckClaim() func(context.Context, bool) (bool, error) {
 	lease := e.liveDuty(issuerCheckDutyName, issuerCheckDutyTTL)
-	return func(ctx context.Context) (bool, error) {
-		return lease.holds(ctx, e.mode.Publishes() && !e.identityOut(ctx))
+	return func(ctx context.Context, wanted bool) (bool, error) {
+		return lease.holds(ctx, wanted && e.mode.Publishes() && !e.identityOut(ctx))
 	}
 }
 

@@ -178,12 +178,19 @@ type Refreshing struct {
 	Same bool
 	// NoIDToken leaves the ID token out of a renewal's answer.
 	NoIDToken bool
+	// Idle is how long a refresh token lives unused, zero for ever, and is stated
+	// beside each as `refresh_expires_in` unless Unstated.
+	Idle     time.Duration
+	Unstated bool
+	// Long makes each token longer than an engine keeps.
+	Long bool
 }
 
 // refresh is one refresh token, and the grant it renews.
 type refresh struct {
 	grant *grant
 	spent bool
+	dies  time.Time
 }
 
 // Issuer is the issuer a test serves.
@@ -549,6 +556,7 @@ func (i *Issuer) serveToken(w http.ResponseWriter, r *http.Request) {
 		"expires_in": 3600, "id_token": token}
 	if g.offline || !i.refreshing.OnlyOffline {
 		answer["refresh_token"] = i.mintRefresh(g)
+		i.stateIdle(answer)
 	}
 	writeJSON(w, http.StatusOK, answer)
 }
@@ -556,8 +564,18 @@ func (i *Issuer) serveToken(w http.ResponseWriter, r *http.Request) {
 // mintRefresh is a new refresh token for g. Called with i.mu held.
 func (i *Issuer) mintRefresh(g *grant) string {
 	token := "rt-" + random()
-	i.refreshes[token] = &refresh{grant: g}
+	if i.refreshing.Long {
+		token += strings.Repeat("x", 8<<10)
+	}
+	i.refreshes[token] = &refresh{grant: g, dies: i.now().Add(i.refreshing.Idle)}
 	return token
+}
+
+// stateIdle says in answer how long its refresh token lives. Called with i.mu held.
+func (i *Issuer) stateIdle(answer map[string]any) {
+	if i.refreshing.Idle > 0 && !i.refreshing.Unstated {
+		answer["refresh_expires_in"] = int(i.refreshing.Idle.Seconds())
+	}
 }
 
 // renew answers a refresh token's request. Called with i.mu held.
@@ -565,7 +583,8 @@ func (i *Issuer) renew(w http.ResponseWriter, form url.Values) {
 	held := i.refreshes[form.Get("refresh_token")]
 	switch {
 	case held == nil || form.Get("client_id") != held.grant.clientID,
-		i.ended[held.grant.sid] && !held.grant.offline:
+		i.ended[held.grant.sid] && !held.grant.offline,
+		i.refreshing.Idle > 0 && !i.now().Before(held.dies):
 		oauthError(w, http.StatusBadRequest, "invalid_grant")
 		return
 	case held.spent:
@@ -577,10 +596,11 @@ func (i *Issuer) renew(w http.ResponseWriter, form url.Values) {
 		return
 	}
 	answer := map[string]any{"access_token": "at-" + random(), "token_type": "Bearer", "expires_in": 3600}
-	if !i.refreshing.Same {
+	if held.dies = i.now().Add(i.refreshing.Idle); !i.refreshing.Same {
 		held.spent = true
 		answer["refresh_token"] = i.mintRefresh(held.grant)
 	}
+	i.stateIdle(answer)
 	if !i.refreshing.NoIDToken {
 		// NO NONCE, as Core 1.0 section 12.2 has a renewal's.
 		renewed := *held.grant

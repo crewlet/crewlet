@@ -234,13 +234,13 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 		"sign-ins the issuer gave no refresh token with": {
 			statelog.KindIssuerUnconfirmed,
 			statelog.Reading{IssuerSignIns: 3, IssuerUnasked: 3},
-			"3 of 3 sign-in(s) can't be asked about, since the issuer gave no refresh token or it could not be " +
-				"kept: set `api.auth.oidc.offline_access: true` if the issuer gives one only then",
+			"3 of 3 sign-in(s) can't be asked about, since the issuer gave no refresh token, it could not be " +
+				"kept or they are another issuer's: set `api.auth.oidc.offline_access: true` if the issuer gives one only then",
 		},
 		"sign-ins with no refresh token though offline access is asked": {
 			statelog.KindIssuerUnconfirmed,
 			statelog.Reading{IssuerSignIns: 3, IssuerUnasked: 1, IssuerOffline: true},
-			"kept: `api.auth.oidc.offline_access` is on, so let the issuer give this client one",
+			"another issuer's: `api.auth.oidc.offline_access` is on, so let the issuer give this client one",
 		},
 		"capped runs' counts past the readings' budget": {
 			statelog.KindReadingCountsOver,

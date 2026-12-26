@@ -80,7 +80,7 @@ func widestFleetRecords(t *testing.T) []widestRecord {
 		{"an issuer's notice", claimHolding, encodeKey("subject"),
 			must(json.Marshal(noticeMarkRecord{At: fleettime.StoredHappened(widestInstant)}))},
 		{"an issuer check", issuerCheckHolding, coord.IssuerCheckKey(uuid.NewString()), must(json.Marshal(coord.IssuerCheck{
-			Sealed: widestText(coord.MaxIssuerCheckSealed), Answered: fleettime.New(func() time.Time {
+			Sealed: widestText(coord.MaxIssuerCheckSealed), LastsSeconds: math.MaxInt64, Answered: fleettime.New(func() time.Time {
 				return widestInstant
 			}, nil).Proved()}))},
 		{"a scheduled fire", firesHolding, fireKey("minute", "runner"),

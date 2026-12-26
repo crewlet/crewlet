@@ -30,6 +30,7 @@ type tokens struct {
 	Access  string       `json:"access_token"`
 	IDToken string       `json:"id_token"`
 	Refresh RefreshToken `json:"refresh_token"`
+	Lasts   lifetime     `json:"refresh_expires_in"`
 }
 
 // exchange redeems code at the token endpoint and answers the raw ID token, and
@@ -165,7 +166,7 @@ func (rp *RelyingParty) verify(ctx context.Context, doc *document, raw string, f
 	if err := rp.dated(c, f); err != nil {
 		return Identity{}, err
 	}
-	return Identity{Issuer: rp.issuer, Subject: c.Subject, Email: c.Email, SessionID: c.SessionID}, nil
+	return Identity{Issuer: rp.issuer, ClientID: rp.clientID, Subject: c.Subject, Email: c.Email, SessionID: c.SessionID}, nil
 }
 
 // signed parses a compact JWS and verifies its header and signature, the

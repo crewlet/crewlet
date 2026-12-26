@@ -244,16 +244,18 @@ type HealthIssuerChecks struct {
 	SignIns int `json:"sign_ins"`
 	// Unanswered is how many of them the issuer has not confirmed for over an hour.
 	Unanswered int `json:"unanswered"`
-	// Unasked is how many the issuer can't be asked about, no refresh token being kept.
+	// Unasked is how many the issuer can't be asked about, no refresh token of its being
+	// kept.
 	Unasked int `json:"unasked"`
 	// Detail says what to do where some can't be asked about.
 	Detail string `json:"detail,omitempty"`
 }
 
 // issuerUnaskedDetail is [HealthIssuerChecks.Detail].
-const issuerUnaskedDetail = "The issuer gave no refresh token with some sign-ins, so their sessions end an hour " +
-	"and sign_in.issuer_grace_seconds after signing in. If it gives one only for offline_access, set " +
-	"api.auth.oidc.offline_access to true"
+const issuerUnaskedDetail = "There is no refresh token to ask the issuer with for some sign-ins, so their sessions " +
+	"end an hour and sign_in.issuer_grace_seconds after it last confirmed them. If it gives one only for " +
+	"offline_access, set api.auth.oidc.offline_access to true. After a change of issuer or client, the sign-ins " +
+	"before it are such ones"
 
 // issuerChecksHealth is that on the node holding the duty, nil on every other.
 func (a *App) issuerChecksHealth() *HealthIssuerChecks {

@@ -13,9 +13,12 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/session"
+	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
+
+var readLog = logging.Get("iam.read")
 
 // THE DIRECTORY READS, for a caller already authorised to see the directory:
 // pages, where read.go's request-path lookups are keyed and deliberately
@@ -850,7 +853,8 @@ const issuerCheckedStatement = `
 // IssuerCheckedSessions lists every live session an issuer's sign-in opened, by
 // check, a counter's ends left out as [SessionRecord.Live] leaves them. VOUCHED IS
 // WHAT MAKES AN ABSENCE COUNT: false where these rows do not hold every record the
-// log held at end, so a check whose session isn't listed may yet have one.
+// log held at end, or one doesn't decode and is left out, so a check whose session
+// isn't listed may yet have one.
 func (r *Reader) IssuerCheckedSessions(ctx context.Context, fleet fleettime.Clock, end uint64) (
 	[]IssuerCheckedSession, bool, error) {
 
@@ -887,7 +891,9 @@ func (r *Reader) IssuerCheckedSessions(ctx context.Context, fleet fleettime.Cloc
 			}
 			held, err := DecodeSession(doc)
 			if err != nil {
-				return fmt.Errorf("iamdomain: open session %q: %w", row.Lineage, err)
+				readLog.WarnContext(ctx, "iam_session_undecodable", "session", row.Lineage, "error", err.Error())
+				vouched = false
+				continue
 			}
 			row.Check = held.IssuerCheck
 			out = append(out, row)

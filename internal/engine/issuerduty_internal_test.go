@@ -155,26 +155,35 @@ func TestASignInTheIssuerCantBeAskedAboutIsToldAndEndsAfterTheGrace(t *testing.T
 }
 
 // ONE NODE ASKS THE ISSUER, and only one that writes: it gives the lease back once it
-// writes nothing.
+// writes nothing, or the duty wants it no more.
 //
-// Mutation: claim it whatever the node's mode, or keep it once unfit.
+// Mutation: claim it whatever the node's mode, or keep it once unfit or unwanted.
 func TestTheLeaseOnAskingTheIssuerIsAWritingNodes(t *testing.T) {
 	t.Parallel()
 	ctx, backend := t.Context(), coordmemory.New()
 	idle := dutyMember(t, backend, "a", statelog.ModeMaintenance)
 	holder, peer := dutyMember(t, backend, "b", statelog.ModeNormal), dutyMember(t, backend, "c", statelog.ModeNormal)
-	if held, err := idle.issuerCheckClaim()(ctx); err != nil || held {
+	if held, err := idle.issuerCheckClaim()(ctx, true); err != nil || held {
 		t.Errorf("a node in maintenance holds the lease %t (%v)", held, err)
 	}
 	claim := holder.issuerCheckClaim()
-	if held, err := claim(ctx); err != nil || !held {
+	if held, err := claim(ctx, true); err != nil || !held {
 		t.Fatalf("a node in service holds the lease %t (%v), want it held", held, err)
 	}
-	if held, err := peer.issuerCheckClaim()(ctx); err != nil || held {
+	if held, err := peer.issuerCheckClaim()(ctx, true); err != nil || held {
 		t.Errorf("its peer holds the lease beside it: %t (%v)", held, err)
 	}
+	if held, err := claim(ctx, false); err != nil || held {
+		t.Errorf("a holder that wants it no more holds it still: %t (%v)", held, err)
+	}
+	if lease, err := backend.Get(ctx, coord.WorkerResource(issuerCheckDutyName)); err != nil || lease != nil {
+		t.Errorf("the lease it wants no more was not given back: %+v, %v", lease, err)
+	}
+	if held, err := claim(ctx, true); err != nil || !held {
+		t.Fatalf("wanting it again it holds the lease %t (%v)", held, err)
+	}
 	holder.mode = statelog.ModeSeal
-	if held, err := claim(ctx); err != nil || held {
+	if held, err := claim(ctx, true); err != nil || held {
 		t.Errorf("a holder that writes nothing any more holds it still: %t (%v)", held, err)
 	}
 	if lease, err := backend.Get(ctx, coord.WorkerResource(issuerCheckDutyName)); err != nil || lease != nil {

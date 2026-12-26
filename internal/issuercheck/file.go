@@ -2,9 +2,12 @@ package issuercheck
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -34,14 +37,16 @@ var ErrNothingToAskWith = errors.New("issuercheck: the issuer gave no refresh to
 func File(ctx context.Context, records Creates, cipher Cipher, id uuid.UUID, who oidc.Identity,
 	asked fleettime.Proved) error {
 
-	if who.Refresh == "" {
+	if who.Refresh.Token == "" {
 		return ErrNothingToAskWith
 	}
-	sealed, err := seal(cipher, id, held{subject: who.Subject, token: who.Refresh})
+	sealed, err := seal(cipher, id, held{client: clientAt(who.Issuer, who.ClientID), subject: who.Subject,
+		token: who.Refresh.Token})
 	if err != nil {
 		return err
 	}
-	_, created, err := records.CreateIssuerCheck(ctx, coord.IssuerCheck{ID: id, Sealed: sealed, Answered: asked})
+	_, created, err := records.CreateIssuerCheck(ctx, coord.IssuerCheck{ID: id, Sealed: sealed, Answered: asked,
+		LastsSeconds: int64(who.Refresh.Lasts / time.Second)})
 	switch {
 	case err != nil:
 		return fmt.Errorf("issuercheck: keep the sign-in's refresh token: %w", err)
@@ -53,15 +58,26 @@ func File(ctx context.Context, records Creates, cipher Cipher, id uuid.UUID, who
 
 // held is what one record seals.
 type held struct {
+	// client is whose token it is ([clientAt]): IT IS SENT TO NOBODY ELSE, so a company
+	// that moves to another issuer or client shows that one no token of the last.
+	client  string
 	subject string
-	token   oidc.RefreshToken
+	// token is empty where the issuer's last one can't be kept.
+	token oidc.RefreshToken
 }
 
-// seal writes h as its subject, a line break and its token. NOT JSON, which writes
-// some of a token's characters as six bytes and so breaks the record's bound; neither
-// half can hold a line break (printable ASCII both, internal/oidc).
+// clientAt names a client at an issuer. A DIGEST, since an issuer's URL has no bound a
+// record could count on.
+func clientAt(issuer, clientID string) string {
+	sum := sha256.Sum256([]byte(issuer + "\n" + clientID))
+	return base64.RawURLEncoding.EncodeToString(sum[:])
+}
+
+// seal writes h as its three parts, each on a line. NOT JSON, which writes some of a
+// token's characters as six bytes and so breaks the record's bound; no part can hold a
+// line break (printable ASCII all, internal/oidc).
 func seal(cipher Cipher, id uuid.UUID, h held) (string, error) {
-	sealed, err := cipher.Encrypt(h.subject+"\n"+string(h.token), secrets.AADForIssuerCheck(id.String()))
+	sealed, err := cipher.Encrypt(h.client+"\n"+h.subject+"\n"+string(h.token), secrets.AADForIssuerCheck(id.String()))
 	if err != nil {
 		return "", fmt.Errorf("issuercheck: seal the refresh token: %w", err)
 	}
@@ -74,9 +90,9 @@ func unseal(cipher Cipher, c coord.IssuerCheck) (held, error) {
 	if err != nil {
 		return held{}, fmt.Errorf("issuercheck: open the refresh token of sign-in %s: %w", c.ID, err)
 	}
-	subject, token, ok := strings.Cut(plain, "\n")
-	if !ok || subject == "" || token == "" {
-		return held{}, fmt.Errorf("issuercheck: sign-in %s holds no subject and token", c.ID)
+	parts := strings.Split(plain, "\n")
+	if len(parts) != 3 || parts[0] == "" || parts[1] == "" {
+		return held{}, fmt.Errorf("issuercheck: sign-in %s holds no client, subject and token", c.ID)
 	}
-	return held{subject: subject, token: oidc.RefreshToken(token)}, nil
+	return held{client: parts[0], subject: parts[1], token: oidc.RefreshToken(parts[2])}, nil
 }
