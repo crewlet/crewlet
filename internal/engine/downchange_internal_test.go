@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -166,14 +167,26 @@ func TestADownNodeMakesOneChangeAfterTheOther(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		n := into(newToldFleet()).stopped(t, "stand-in")
 		s := goesDownBy(t, n, "")
+		var checks atomic.Bool
 		s.CheckStart = func(context.Context, string) error {
+			checks.Store(true)
+			defer checks.Store(false)
 			time.Sleep(time.Second)
 			return nil
 		}
+		// ONE THAT IS JUDGED TOO EARLY is turned away here. It would wait for the first one's check, where the bubble can't
+		// see that it does, and the test for ever.
+		over := s.Over
+		s.Over = func(b *config.Bootstrap) error {
+			if checks.Load() {
+				return errors.New("judged before the first change was made")
+			}
+			return over(b)
+		}
 		n.Start(t.Context())
-		synctest.Wait()
 		answered := make(chan error, 2)
 		for _, patch := range []string{`{"node": {"max_concurrent": 4}}`, `{"node": {"labels": {"disk": "fast"}}}`} {
+			synctest.Wait()
 			go func() {
 				_, err := n.Change(t.Context(), changes(patch))
 				answered <- err
