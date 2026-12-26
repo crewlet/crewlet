@@ -49,12 +49,12 @@ const EventLifetime = 24 * time.Hour
 const LogoutLifetime = 5 * time.Minute
 
 // ReplayWindow is how long the caller claims a notice's `jti` fleet-wide: a
-// logout token's whole lifetime, an `iat` [Skew] ahead accepted until
-// [LogoutLifetime] and another [Skew] past it, and under the fleet's longest
-// claim. A SET verifying past it is held to once by the operation its effect
-// is written under, derived from its `jti`, which the identity log remembers
-// for far longer than [EventLifetime].
-const ReplayWindow = LogoutLifetime + 2*Skew
+// logout token's whole lifetime, taken by the first node from [Ahead] before its
+// `iat` and by the last until [Ahead] past [LogoutLifetime], and under the fleet's
+// longest claim. A SET verifying past it is held to once by the operation its
+// effect is written under, derived from its `jti`, which the identity log
+// remembers for far longer than [EventLifetime].
+const ReplayWindow = LogoutLifetime + 2*Ahead
 
 // MaxNoticeBytes bounds a notice as an ID token is bounded.
 const MaxNoticeBytes = maxIDToken
@@ -164,22 +164,26 @@ func (rp *RelyingParty) notice(ctx context.Context, raw, typ string,
 	if json.Unmarshal(t.payload, &c) != nil {
 		return noticeClaims{}, &Refusal{Reason: ReasonMalformed}
 	}
-	now := rp.now()
 	switch {
 	case c.Issuer != rp.issuer:
 		return c, &Refusal{Reason: ReasonIssuer}
 	case !slices.Contains(c.Audience, rp.clientID):
 		return c, &Refusal{Reason: ReasonAudience}
-	case c.IssuedAt == nil || c.IssuedAt.time().After(now.Add(Skew)) ||
-		c.IssuedAt.time().Before(now.Add(-lifetime-Skew)):
+	case c.IssuedAt == nil:
 		return c, &Refusal{Reason: ReasonIssuedAt}
-	case c.Expires != nil && c.Expires.time().Add(Skew).Before(now):
-		return c, &Refusal{Reason: ReasonExpired}
 	case !printable(c.ID):
 		return c, &Refusal{Reason: ReasonNoticeID}
 	case len(c.Nonce) > 0:
 		// A NONCE, EVEN null, marks an ID token: a notice never carries one.
 		return c, &Refusal{Reason: ReasonNonce}
+	}
+	// ITS TIME LAST: a node that can't date it refuses it for anything else.
+	at, issued := rp.fleet.Outside(), c.IssuedAt.time()
+	switch {
+	case at.ToCome(issued.Add(-Skew)), at.Past(issued.Add(lifetime + Skew)):
+		return c, late(at, ReasonIssuedAt)
+	case c.Expires != nil && at.Past(c.Expires.time().Add(Skew)):
+		return c, late(at, ReasonExpired)
 	}
 	return c, nil
 }

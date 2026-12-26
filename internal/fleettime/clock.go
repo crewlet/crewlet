@@ -123,6 +123,31 @@ func (c Clock) AskedAt() (floor, ceiling time.Time) {
 // a [CalendarDeadline].
 func (c Clock) CalendarAt() time.Time { return c.latest() }
 
+// Outside is ONE reading of c to judge what somebody outside the engine dates on a
+// clock of their own, as a token's issuer does: neither stamped nor handed on, only
+// taken or refused here (package doc, "Converting at receipt").
+type Outside struct {
+	earliest, latest time.Time
+	measured         bool
+}
+
+// Outside reads it.
+func (c Clock) Outside() Outside {
+	t, within, measured := c.read()
+	return Outside{earliest: t.Add(-within), latest: t.Add(within), measured: measured}
+}
+
+// Past reports whether t has surely gone by, on the earliest it can be now.
+func (o Outside) Past(t time.Time) bool { return o.earliest.After(t) }
+
+// ToCome reports whether t is surely still to come, on the latest it can be now.
+func (o Outside) ToCome(t time.Time) bool { return t.After(o.latest) }
+
+// Measured reports whether a measure within c's cap bounded the reading. Without
+// one both answers are this node's own clock's, so a refusal by either may be that
+// clock's fault: it is "ask again", never "no".
+func (o Outside) Measured() bool { return o.measured }
+
 // Pinned is c fixed at ONE reading: this node's clock and its measure, read
 // once, here, so every later stamp and judgement of the result is made at that
 // one instant, on the edges it gave. For one decision asked several times, as

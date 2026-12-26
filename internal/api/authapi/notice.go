@@ -509,10 +509,10 @@ func noticeAgain(w http.ResponseWriter) {
 }
 
 // noticeOp is the operation a notice's effect is written under, the same on
-// every delivery of it: named by verb, at the notice's `iat` less [oidc.Skew]
-// (an `iat` may run that far ahead of this node), over the issuer and `jti`.
+// every delivery of it: named by verb, at the notice's `iat` less [oidc.Ahead]
+// (an `iat` may run that far ahead of the fleet), over the issuer and `jti`.
 func (s *Service) noticeOp(issuedAt time.Time, verb, id string) string {
-	return statelog.DeriveOpID(issuedAt.Add(-oidc.Skew), verb, s.issuer.Issuer(), id)
+	return statelog.DeriveOpID(issuedAt.Add(-oidc.Ahead), verb, s.issuer.Issuer(), id)
 }
 
 // releaseNotice drops a notice's claim once taking it failed, so the issuer's
