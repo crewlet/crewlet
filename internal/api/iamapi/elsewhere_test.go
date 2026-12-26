@@ -14,13 +14,15 @@ import (
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
-// A NODE WHOSE OWN COPY IS OUT TAKES AN EDIT THAT ONLY SUSPENDS, and refuses every
-// other whole, before a first record: the suspension beside it would land and the
-// rest not. In service it takes them all.
+// A NODE WHOSE OWN COPY IS OUT TAKES AN EDIT EVERY STEP OF WHICH ANOTHER NODE
+// MAKES, a stage and permissions together too, and refuses one with a name, a login,
+// a seat or another stage whole, before a first record: the suspension beside it
+// would land and the rest not. A login or a seat they hold already is no step. In
+// service it takes them all.
 //
-// Mutations: refuse at the step that needs the copy; ask whether the edit
-// suspends and not whether it does more.
-func TestAnEditOfMoreThanASuspensionIsRefusedWhole(t *testing.T) {
+// Mutations: refuse at the step that needs the copy; ask whether a login is named
+// and not whether it moves; leave any one arm out.
+func TestAnEditWithAStepNobodyElseMakesIsRefusedWhole(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
 		body map[string]any
@@ -28,12 +30,15 @@ func TestAnEditOfMoreThanASuspensionIsRefusedWhole(t *testing.T) {
 	}{
 		"a suspension":               {map[string]any{"stage": "suspended"}, true},
 		"a suspension and why":       {map[string]any{"stage": "suspended", "reason": "left"}, true},
-		"a reactivation":             {map[string]any{"stage": "active"}, false},
-		"a permission":               {map[string]any{"add_grants": []string{"doclet"}}, false},
+		"a reactivation":             {map[string]any{"stage": "active"}, true},
+		"a permission":               {map[string]any{"add_grants": []string{"doclet"}}, true},
+		"a suspension and no grants": {map[string]any{"stage": "suspended", "grants": []string{}}, true},
+		"the login they hold":        {map[string]any{"stage": "active", "login": "bob.sre"}, true},
+		"another stage":              {map[string]any{"stage": "retired"}, false},
+		"a name":                     {map[string]any{"name": "Bob"}, false},
 		"a suspension and a login":   {map[string]any{"stage": "suspended", "login": "bob.gone"}, false},
 		"a suspension and a seat":    {map[string]any{"stage": "suspended", "seat": "founder"}, false},
 		"a suspension and a name":    {map[string]any{"stage": "suspended", "name": "Bob"}, false},
-		"a suspension and no grants": {map[string]any{"stage": "suspended", "grants": []string{}}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

@@ -11,13 +11,14 @@ import (
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
-// TAKING ACCESS AWAY THROUGH ANOTHER DATA NODE, from the people pages of one
-// whose own identity copy is out of service.
+// TAKING ACCESS AWAY AND GIVING IT THROUGH ANOTHER DATA NODE, from the people
+// pages of one whose own identity copy is out of service.
 //
 // THE NODE THAT MAKES THE RECORD DECIDES WHETHER ITS AUTHOR MAY, on its own rows
 // and in the record's own snapshot. What crosses is the NAME of the credential
 // the caller was admitted through ([ChangeAuthor]), beside what the asking
-// node's configuration says of its callers; never a decision.
+// node's configuration says of its callers; never a decision. Of somebody new it is
+// their name and address sealed, and what checks their link, never what opens it.
 //
 // A REFUSAL THERE IS ONE NODE'S while its rows are no newer than those the
 // caller was admitted on: the next is asked, and it is the answer once every
@@ -57,6 +58,16 @@ type PeopleChange struct {
 	OpID   string
 }
 
+// GrantsChange is a change to what one person may do, applied to what the rows it
+// is decided on say they hold.
+type GrantsChange struct {
+	Person string
+	Grants iamdomain.GrantsEdit
+
+	Reason string
+	OpID   string
+}
+
 // PeopleChanger makes the people pages' changes on a data node, each judged on
 // that node's rows as [ChangeAuthor]'s.
 type PeopleChanger interface {
@@ -67,11 +78,17 @@ type PeopleChanger interface {
 	RevokeCredential(ctx context.Context, by ChangeAuthor, c PeopleChange) (iamdomain.CredentialRevoked, error)
 	RemoveIssuerLink(ctx context.Context, by ChangeAuthor, c PeopleChange) (iamdomain.Ended, error)
 	CancelInvitation(ctx context.Context, by ChangeAuthor, c PeopleChange) (iamdomain.Ended, error)
+
+	Reactivate(ctx context.Context, by ChangeAuthor, c PeopleChange) (iamdomain.Ended, error)
+	SetGrants(ctx context.Context, by ChangeAuthor, c GrantsChange) (iamdomain.Ended, error)
+	ResetSecondFactor(ctx context.Context, by ChangeAuthor, c PeopleChange) (iamdomain.Ended, error)
+	Invite(ctx context.Context, by ChangeAuthor, c iamdomain.SealedInvitation) (iamdomain.InvitedSealed, error)
+	CreatePerson(ctx context.Context, by ChangeAuthor, c iamdomain.SealedCreation) (iamdomain.CreatedSealed, error)
 }
 
-type changeArgs struct {
+type changeArgs[C any] struct {
 	By     ChangeAuthor
-	Change PeopleChange
+	Change C
 
 	// NotBefore is what the rows a change is judged on must hold.
 	NotBefore iamdomain.Through
@@ -83,11 +100,11 @@ var errUnnamed = errors.New("estate: a change to people made through another nod
 
 // defineChange declares one change, made by whichever data node's rows hold
 // everything the asking node's do.
-func defineChange[T any](name string,
-	run func(PeopleChanger, context.Context, ChangeAuthor, PeopleChange) (T, error)) op[changeArgs, T] {
+func defineChange[C, T any](name string,
+	run func(PeopleChanger, context.Context, ChangeAuthor, C) (T, error)) op[changeArgs[C], T] {
 
 	return define(name, opIdempotentWrite, identityDomain, false,
-		func(ctx context.Context, b Backend, _ *Actor, a changeArgs) (T, error) {
+		func(ctx context.Context, b Backend, _ *Actor, a changeArgs[C]) (T, error) {
 			var none T
 			if b.Changes == nil {
 				return none, errNoHalf
@@ -96,7 +113,7 @@ func defineChange[T any](name string,
 				return none, err
 			}
 			return wayInHere(run(b.Changes, statelog.WithResolveBudget(ctx, wayInResolve), a.By, a.Change))
-		}).refusedBeforeAsking(func(a changeArgs) error {
+		}).refusedBeforeAsking(func(a changeArgs[C]) error {
 		if a.By.Credential == "" || !a.By.Admin.Valid() {
 			return errUnnamed
 		}
@@ -112,6 +129,11 @@ var (
 	opPeopleRevoke       = defineChange("identity.revoke_credential", PeopleChanger.RevokeCredential)
 	opPeopleUnlink       = defineChange("identity.remove_issuer_link", PeopleChanger.RemoveIssuerLink)
 	opPeopleCancelInvite = defineChange("identity.cancel_invitation", PeopleChanger.CancelInvitation)
+	opPeopleReactivate   = defineChange("identity.reactivate", PeopleChanger.Reactivate)
+	opPeopleSetGrants    = defineChange("identity.set_grants", PeopleChanger.SetGrants)
+	opPeopleResetFactor  = defineChange("identity.reset_second_factor", PeopleChanger.ResetSecondFactor)
+	opPeopleInvite       = defineChange("identity.invite", PeopleChanger.Invite)
+	opPeopleCreate       = defineChange("identity.create_person", PeopleChanger.CreatePerson)
 )
 
 // refusedOnRows is a change one node's rows refuse and another's may not
@@ -136,14 +158,21 @@ func (r *Router) Changes(by ChangeAuthor, notBefore iamdomain.Through) Changes {
 	return Changes{r: r, by: by, notBefore: notBefore}
 }
 
-func askChange[T any](ctx context.Context, x Changes, o op[changeArgs, T], c PeopleChange,
+func askChange[C, T any](ctx context.Context, x Changes, o op[changeArgs[C], T], c C,
 	at func(T) statelog.Position) (T, error) {
 
-	answer, err := call(ctx, x.r, o, nil, changeArgs{By: x.by, Change: c, NotBefore: x.notBefore})
+	answer, err := call(ctx, x.r, o, nil, changeArgs[C]{By: x.by, Change: c, NotBefore: x.notBefore})
 	x.r.Observe(at(answer))
-	var refused *authz.Refused
-	if errors.As(err, &refused) && refused.Newer {
+	var (
+		refused *authz.Refused
+		unread  *iamdomain.NotReadBack
+	)
+	switch {
+	case errors.As(err, &refused) && refused.Newer:
 		x.r.Observe(iamdomain.ThroughOf(refused.Rows).At)
+	case errors.As(err, &unread):
+		// IT LANDED, so the same ask is answered on rows that hold it.
+		x.r.Observe(unread.Result.Position)
 	}
 	return answer, err
 }
@@ -184,4 +213,32 @@ func (x Changes) RemoveIssuerLink(ctx context.Context, c PeopleChange) (iamdomai
 // CancelInvitation withdraws the invitation Target.
 func (x Changes) CancelInvitation(ctx context.Context, c PeopleChange) (iamdomain.Ended, error) {
 	return askChange(ctx, x, opPeopleCancelInvite, c, endAt)
+}
+
+// Reactivate lets Target act again. What they held before stays ended.
+func (x Changes) Reactivate(ctx context.Context, c PeopleChange) (iamdomain.Ended, error) {
+	return askChange(ctx, x, opPeopleReactivate, c, endAt)
+}
+
+// SetGrants changes what one person may do.
+func (x Changes) SetGrants(ctx context.Context, c GrantsChange) (iamdomain.Ended, error) {
+	return askChange(ctx, x, opPeopleSetGrants, c, endAt)
+}
+
+// ResetSecondFactor clears Target's authenticators and recovery codes, and ends
+// nothing.
+func (x Changes) ResetSecondFactor(ctx context.Context, c PeopleChange) (iamdomain.Ended, error) {
+	return askChange(ctx, x, opPeopleResetFactor, c, endAt)
+}
+
+// Invite issues an invitation this node sealed.
+func (x Changes) Invite(ctx context.Context, c iamdomain.SealedInvitation) (iamdomain.InvitedSealed, error) {
+	return askChange(ctx, x, opPeopleInvite, c,
+		func(i iamdomain.InvitedSealed) statelog.Position { return i.Position })
+}
+
+// CreatePerson adds a person this node sealed.
+func (x Changes) CreatePerson(ctx context.Context, c iamdomain.SealedCreation) (iamdomain.CreatedSealed, error) {
+	return askChange(ctx, x, opPeopleCreate, c,
+		func(i iamdomain.CreatedSealed) statelog.Position { return i.Position })
 }
