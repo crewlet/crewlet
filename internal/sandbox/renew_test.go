@@ -1106,26 +1106,25 @@ func TestARefiresRefusedAnnouncementIsPublishedAgain(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			rig, store := refusedRefire(t)
 			brokerTakes(rig)
-			// THE HOST'S STORE ANSWERS A COLLECTION whose resume then fails:
-			// the clock goes with that answer, and the run, handed back for
-			// its retry, has not settled, so the refused announcement is still
-			// owed.
+			// THE HOST'S STORE ANSWERS, AND THE BOX DOES NOT: the clock goes with
+			// that answer, and the run, handed back with nothing read, has not
+			// settled, so the refused announcement is still owed.
 			store.answer()
-			rig.resumer.failWith(errors.New("the model provider did not answer"))
-			spentByAFailedResume(t, collectAgain(t, rig))
-			if delays := rig.retries.delays(); clocked(rig) ||
-				!slices.Equal(delays, []time.Duration{answerRetryDelay(1), resumeRetryBase}) {
-				t.Fatalf("the premise: clocked %v with attempts armed after %v; want the clock gone with the "+
-					"host's answer, the refused announcement still owed and the failed resume's next attempt due",
-					clocked(rig), delays)
+			rig.runner.CollectErr = errBoxBlip
+			if err := collectAgain(t, rig); err == nil || !strings.Contains(err.Error(), errBoxBlip.Error()) {
+				t.Fatalf("the collection of a box that can't be read = %v; want it handed back for its retry", err)
 			}
-			rig.pastItsWait()
+			if delays := rig.retries.delays(); clocked(rig) ||
+				!slices.Equal(delays, []time.Duration{answerRetryDelay(1)}) {
+				t.Fatalf("the premise: clocked %v with attempts armed after %v; want the clock gone with the "+
+					"host's answer and the refused announcement still owed", clocked(rig), delays)
+			}
 			// THE HOST'S STORE GOES SILENT AGAIN, and a completion the gate
 			// refuses meanwhile, no clock running, is kept and re-fired once
 			// its condition clears, into a collection that starts the clock
 			// again: that re-fire's own announcement afresh lands.
 			store.silence("Get")
-			rig.resumer.failWith(nil)
+			rig.runner.CollectErr = nil
 			gate := gated(rig)
 			gate.refuse(true)
 			payload, kept := rig.completion("t1")
@@ -1478,9 +1477,10 @@ func TestAWaiterAnnouncementMadeSinceTheClockEndsIt(t *testing.T) {
 // The clock stands, a refusal of it is handed back, and a claim learning
 // nothing of the host's store leaves the record.
 //
-// Mutation: compare the announcement's own stamp with the clock's start, and a
+// Mutations: compare the announcement's own stamp with the clock's start, and a
 // refusal of it is acknowledged with the store still silent, and a claim the
-// host does not answer clears the record.
+// host does not answer clears the record; or take what is kept of the job for
+// its host's answer.
 func TestAnAnnouncementFromAReadBeforeTheClockEndsNothing(t *testing.T) {
 	t.Parallel()
 	// readBefore makes ev the host's waiter's announcement made a minute after
@@ -1538,6 +1538,27 @@ func TestAnAnnouncementFromAReadBeforeTheClockEndsNothing(t *testing.T) {
 		if got := rig.get("t1"); got.Status != StatusRunning || !got.Launch.HostStoreSilentSince.Equal(since) {
 			t.Errorf("the release left the run %s, its host's store silent since %v; want it running, still "+
 				"silent since %v", got.Status, got.Launch.HostStoreSilentSince, since)
+		}
+	})
+
+	t.Run("a claim that goes by what is kept of the job, after a restart", func(t *testing.T) {
+		t.Parallel()
+		rig := newCoordRig(t)
+		store, _ := unsettledHost(t, rig)
+		store.answer()
+		rig.now = heldBack(t, rig).Add(time.Second)
+		store.silence("Get")
+		rig.now = heldBack(t, rig).Add(time.Second)
+		since := rig.get("t1").Launch.HostStoreSilentSince
+		if since.IsZero() {
+			t.Fatal("the premise: the hand-back recorded no silence of the host's store")
+		}
+		rig.restart(t, rig.queue, "node-b", rigLease, nil)
+		rig.coordinator.boxes = &boxAsks{err: fmt.Errorf("%w: node-a, within a minute", ErrBoxHostSilent)}
+		heldBack(t, rig)
+		if got := rig.get("t1").Launch; !got.Collected || !got.HostStoreSilentSince.Equal(since) {
+			t.Errorf("the release left the job collected %v, its host's store silent since %v; want it collected, "+
+				"still silent since %v", got.Collected, got.HostStoreSilentSince, since)
 		}
 	})
 }

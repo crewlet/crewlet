@@ -216,7 +216,7 @@ func (p *holdingsPairing) pairs(chain *threadChain, asks []*pairAsk) {
 		// every variant it is handed under hands them.
 		switch {
 		case !ok: // C0
-		case chain.Handed(a.use) != handedYes || chain.Handed(a.result) != handedYes: // C2
+		case chain.Sent(a.use) != handedYes || chain.Sent(a.result) != handedYes: // C2
 		default:
 			a.reply, a.paired = reply, true
 			if replies[reply] == nil {

@@ -11,7 +11,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/origin"
-	"github.com/crewlet/crewlet/internal/redact"
 )
 
 // RunRelaunch is a job reserved on a claim ([PendingStore.ReserveLaunch]). The
@@ -209,59 +208,4 @@ func (s *CoordStore) WithdrawLaunch(ctx context.Context, turnID string, w Withdr
 		return false, fmt.Errorf("sandbox: withdraw run %s's launch: %w", turnID, err)
 	}
 	return withdrew, nil
-}
-
-// KeptOutcome is a collected job's result as its box was read, and whether the
-// read ended the job ([Coordinator.boxResult]): what a retry collects once the
-// box is gone.
-type KeptOutcome struct {
-	Launch string `json:"launch"`
-	Ended  bool   `json:"ended,omitempty"`
-	Result Result `json:"result"`
-}
-
-// outcomeOf is result as a retry needs it, fitted and redacted as its record is
-// ([fitText]) since it is stored, less the transcript and the session, which the
-// first read published and kept.
-func outcomeOf(launch string, result Result, ended bool) KeptOutcome {
-	result = fitText(result)
-	result.Event, result.Limits = redact.Secrets(result.Event), redact.Secrets(result.Limits)
-	result.Transcript, result.Captured = "", nil
-	return KeptOutcome{Launch: launch, Ended: ended, Result: result}
-}
-
-// KeepOutcome keeps a collected job's result beside its row. See the contract on
-// [PendingStore].
-func (s *CoordStore) KeepOutcome(ctx context.Context, run PendingRun, kept KeptOutcome) error {
-	raw, err := json.Marshal(kept)
-	switch {
-	case err != nil:
-		return fmt.Errorf("sandbox: encode run %s's result: %w", run.TurnID, err)
-	case len(raw) > RowBytes:
-		return fmt.Errorf("sandbox: run %s's result is %d bytes, past the %d the store holds", run.TurnID,
-			len(raw), RowBytes)
-	}
-	_, _, err = s.runs.MutateSandboxRunPart(ctx, run.TurnID, coord.RunResult,
-		func(coord.Record, bool) ([]byte, error) { return raw, nil })
-	if err != nil {
-		return fmt.Errorf("sandbox: keep run %s's result: %w", run.TurnID, err)
-	}
-	return nil
-}
-
-// Outcome reads the result kept of run's job. See the contract on
-// [PendingStore].
-func (s *CoordStore) Outcome(ctx context.Context, run PendingRun) (KeptOutcome, bool, error) {
-	record, found, err := s.runs.SandboxRunPart(ctx, run.TurnID, coord.RunResult)
-	switch {
-	case err != nil:
-		return KeptOutcome{}, false, fmt.Errorf("sandbox: read run %s's kept result: %w", run.TurnID, err)
-	case !found:
-		return KeptOutcome{}, false, nil
-	}
-	var kept KeptOutcome
-	if err := json.Unmarshal(record.Value, &kept); err != nil {
-		return KeptOutcome{}, false, fmt.Errorf("sandbox: decode run %s's kept result: %w", run.TurnID, err)
-	}
-	return kept, kept.Launch == run.LaunchID, nil
 }

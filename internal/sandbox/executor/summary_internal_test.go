@@ -174,13 +174,23 @@ func TestTheNewestSummaryIsTheMainThreadsLast(t *testing.T) {
 				})
 			},
 			want: func(*testing.T) string { return "NEWEST: the second compaction's summary" }},
-		{name: "claude code, another release",
+		{name: "claude code, a later release",
 			box: func(t *testing.T) summaryBox {
 				b := claudeSummaryBox(t, same)
-				b.release = "2.1.330"
+				b.release = "2.1.358"
 				return b
 			},
-			unread: `the job ran release "2.1.330", and this build reads the summary of release "2.1.310" and "2.1.322" alone`},
+			want: func(t *testing.T) string {
+				_, l := lineWith(t, claudeSummaryFixture(t), `"isCompactSummary":true`)
+				return valueAt(objectOf(t, l), "message", "content").(string)
+			}},
+		{name: "claude code, an older release",
+			box: func(t *testing.T) summaryBox {
+				b := claudeSummaryBox(t, same)
+				b.release = "2.1.309"
+				return b
+			},
+			unread: `the job ran release "2.1.309", and this build reads the summary of release 2.1.310 and later alone`},
 		{name: "codex, two compactions (built from recorded lines)",
 			box: func(t *testing.T) summaryBox {
 				return codexSummaryBox(t, func(lines [][]byte) [][]byte {

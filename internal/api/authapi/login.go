@@ -788,11 +788,13 @@ type signIn struct {
 	// stepUp marks a signed-in person confirming who they are again, which
 	// announces itself as a step-up rather than as a fresh sign-in; replaces
 	// is the session the confirmation was made from, which is ENDED before
-	// its replacement opens, and signedIn and absolute are that session's
-	// sign-in and deadline, which the replacement keeps — see [Service.StepUp].
+	// its replacement opens, and signedIn, undated and absolute are that session's
+	// sign-in, whether no measure dated it, and its deadline, which the replacement
+	// keeps ([signIn.replacing]) — see [Service.StepUp].
 	stepUp   bool
 	replaces string
 	signedIn fleettime.Started
+	undated  bool
 	absolute fleettime.Deadline
 
 	// provedAt is when this sign-in's person proved who they are where that
@@ -831,6 +833,16 @@ type signIn struct {
 	// policy: an invitation redeemed through the issuer, whose person enrols
 	// the engine's own factor before anything else (ADR-0185).
 	enrol bool
+}
+
+// replacing is how, opening its session in the place of replaced: under the issuer's
+// session that one was opened under, which still ends it, and as old as it is.
+func (how signIn) replacing(replaced session.Validation) signIn {
+	how.replaces = replaced.Bearer.Lineage.String()
+	how.signedIn, how.undated = replaced.Bearer.SignedInAt, replaced.Bearer.Undated
+	how.absolute = replaced.Bearer.AbsoluteExpiresAt
+	how.issuerSession = replaced.Session.IssuerSession
+	return how
 }
 
 // enrolmentOnly reports whether a sign-in opens a session that may do nothing
@@ -942,10 +954,10 @@ func (s *Service) openSignIn(w http.ResponseWriter, r *http.Request,
 	}
 	// A REPLACEMENT CONTINUES ITS SESSION'S SIGN-IN AND DEADLINE, so a step-up
 	// never stretches a session past the lifetime it signed in under.
-	signedIn := s.signer.Clock().Started()
+	signedIn, undated := s.startsNow(r.Context())
 	expires := signedIn.Deadline(s.policy().SessionLifetime)
 	if !how.absolute.IsZero() {
-		signedIn, expires = how.signedIn, how.absolute
+		signedIn, undated, expires = how.signedIn, how.undated, how.absolute
 	}
 	if !s.sparedByNotices(w, r, held, how) {
 		return loginResponse{}, false
@@ -1090,6 +1102,7 @@ func (s *Service) openSignIn(w http.ResponseWriter, r *http.Request,
 		// included — and a node serves reads on the bearer alone until it
 		// does. See [session.Bearer.EnrolmentOnly].
 		EnrolmentOnly: restricted,
+		Undated:       undated,
 		Issuer:        how.issuer,
 	})
 	if err != nil {

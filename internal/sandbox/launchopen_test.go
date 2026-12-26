@@ -2,7 +2,6 @@ package sandbox
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -441,33 +440,6 @@ func TestAClaimAStopWithdrewIsReleasedWithoutItsBox(t *testing.T) {
 	handBack(t, rig, claim, true)
 	if now := rig.get("t1"); now.HasBox() || now.Relaunch != nil {
 		t.Errorf("handed back, the run is in box %q, relaunching %+v; want neither", now.SandboxID, now.Relaunch)
-	}
-}
-
-// A KEPT OUTCOME IS STORED AS ITS RECORD IS: redacted and within the run's bounds,
-// with neither the transcript nor the session.
-//
-// Mutation: keep the result as the box wrote it, and the secret is stored.
-func TestAKeptOutcomeIsRedactedAndBounded(t *testing.T) {
-	t.Parallel()
-	const secret = "ghp_" + "0123456789abcdefghijABCDEFGHIJ012345"
-	long := strings.Repeat("a line of the report\n", 2*MaxRunTextBytes/20)
-	kept := outcomeOf("job", Result{Text: secret + "\n" + long, Error: "refused " + secret, Success: true,
-		Event: `{"error":"` + secret + `"}`, Limits: `{"key":"` + secret + `"}`, Transcript: secret,
-		Captured: &SessionArchive{}}, true)
-	raw, err := json.Marshal(kept)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(raw), secret) {
-		t.Error("the kept outcome holds a secret the job reported")
-	}
-	got := kept.Result
-	// The note of what was left out stands outside the bound ([wholeLines]).
-	if len(got.Text) > MaxRunTextBytes+1024 || got.Transcript != "" || got.Captured != nil || !got.Success || !kept.Ended ||
-		!json.Valid([]byte(got.Event)) || !json.Valid([]byte(got.Limits)) {
-		t.Errorf("the kept outcome = %d bytes of text, transcript %q, session %v, event %q", len(got.Text),
-			got.Transcript, got.Captured, got.Event)
 	}
 }
 

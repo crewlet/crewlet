@@ -343,13 +343,9 @@ func enrolled(principal iam.Principal, replaced session.Validation) (iamdomain.S
 		Login: principal.Login, Seat: principal.Seat, IssuerLink: replaced.Person.IssuerLink,
 	}, signIn{
 		method: method, factor: types.FactorTOTP, issuer: replaced.Bearer.Issuer,
-		issuerSession: replaced.Session.IssuerSession,
-		stepUp:        true, replaces: replaced.Bearer.Lineage.String(),
-		signedIn: replaced.Bearer.SignedInAt,
-		absolute: replaced.Bearer.AbsoluteExpiresAt,
-		provedAt: &proved,
-		because:  "replaced after setting up two-step verification",
-	}
+		stepUp: true, provedAt: &proved,
+		because: "replaced after setting up two-step verification",
+	}.replacing(replaced)
 }
 
 // RegenerateRecovery issues a fresh set of single-use codes, retiring the old.

@@ -848,7 +848,8 @@ func worstRow(t *testing.T) PendingRun {
 		ContentKey: plain(256), Home: markup(1024), Workspace: markup(1024), Final: true, Interrupted: true,
 		Trimmed: true, SeatBudget: math.MaxInt64, Minted: worstAt, Taker: plain(maxIncarnationBytes),
 		TakerEpoch: math.MaxInt64, StandbyTaker: plain(maxIncarnationBytes), StandbyTakerEpoch: math.MaxInt64,
-		StandbyAt: worstAt, ResumedCount: worstCount(), CountAnchor: plain(MaxCountAnchorBytes)}
+		StandbyAt: worstAt, ResumedCount: worstCount(), CountAnchor: plain(MaxCountAnchorBytes),
+		OwnCalls: slices.Repeat([]string{plain(ownCallNameMax)}, OwnCallsMax)}
 	for i := range capture.BridgeOpen {
 		capture.BridgeOpen[i] = math.MaxInt
 	}
@@ -1054,8 +1055,6 @@ func worstRow(t *testing.T) PendingRun {
 		FellBackRefusal: executorkeep.Loss(plain(executorkeep.WordMaxBytes)), BridgeConnected: true,
 		Minted:      plain(128),
 		ResumeCarry: ResumeCarry(plain(32)), Iteration: math.MaxInt, Published: true, CollectFailures: math.MaxInt,
-		Spent: &ReadSpend{InputTokens: math.MaxInt, OutputTokens: math.MaxInt, CacheReadTokens: math.MaxInt,
-			CacheWriteTokens: math.MaxInt, Turns: math.MaxInt, Gap: types.SpendUnknown},
 		// Seen over beside the failures, one of which marks it ([Release.SeenOver]).
 		CollectFailingSince: worstAt, CollectFailingOn: worstWindow(), SeenOver: true,
 		ResumeFailures: math.MaxInt, ResumeFailingSince: worstAt, ResumeFailingOn: worstWindow(),

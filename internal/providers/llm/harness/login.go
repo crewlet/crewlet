@@ -1316,6 +1316,7 @@ func (p *Provider) runInCredentialHome(
 		// blocked on EOF that was never coming: an operator's Ctrl+C left the
 		// command hanging.
 		cmd.WaitDelay = p.termGrace
+		p.hooks.aboutToStart(cmd)
 		if err := cmd.Run(); err != nil {
 			return fmt.Errorf("harness: %s %s: %w", p.profile.Binary, strings.Join(args, " "), err)
 		}

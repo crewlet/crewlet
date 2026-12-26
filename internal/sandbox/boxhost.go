@@ -791,7 +791,7 @@ func (c *Coordinator) hostStoreSeen(ctx context.Context, run PendingRun, failed 
 	if since, clocked := c.hostClockedSince(run.TurnID, run.LaunchID); clocked {
 		return since, false
 	}
-	return time.Time{}, run.BoxAnswered || run.Collected || !failed.collectFailed.IsZero() ||
+	return time.Time{}, run.BoxAnswered || !failed.collectFailed.IsZero() ||
 		announcedAfter(deliveredIn(ctx), run.Launch.HostStoreSilentSince)
 }
 

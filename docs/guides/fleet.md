@@ -805,8 +805,9 @@ it leaves nothing that only it can do or mend:
   streams](deployment.md#when-it-is-the-list-of-streams)**, or to have stepped aside.
   Otherwise restart the node first, then stop it: until its next start that broker refuses
   the whole fleet nearly every request, those that a stop is judged by among them.
-- **What its agents run in boxes there finishes first**, and is read by whoever holds the
-  seat by then. `-now` ends it, and it is carried on elsewhere from what it had pushed.
+- **What its agents run in boxes there finishes first**, and its result is kept for their
+  turns to go on with elsewhere. `-now` ends it, and it is carried on elsewhere from what it
+  had pushed.
 
 `-force` gets past the first three, which is how a company's only node is stopped: the company
 stands still until it is started.

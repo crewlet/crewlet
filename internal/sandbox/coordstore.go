@@ -1308,7 +1308,6 @@ func (s *CoordStore) ReleaseClaim(ctx context.Context, turnID string, release Re
 		if release.Published {
 			run.Launch.Published = true
 		}
-		run.Launch.Spent = cmp.Or(release.Spent, run.Launch.Spent)
 		// EACH RUN OF FAILURES TIMED ON THE NODE RECORDING IT, restarted where
 		// another node timed it (rowclock.go).
 		if at := release.CollectFailedAt; !at.IsZero() {
@@ -2141,7 +2140,6 @@ func (s *CoordStore) CollectPasses(ctx context.Context, turnID string, c PassCol
 		}
 		run.Charge = run.Charge.raised(c.Charge)
 		run.Launch.Published = run.Launch.Published || c.Published
-		run.Launch.Spent = cmp.Or(c.Spent, run.Launch.Spent)
 		next := *p
 		next.Collector = nil
 		if ending == c.Ending && !p.Collected {
@@ -2301,18 +2299,29 @@ func (s *CoordStore) ExpirePause(ctx context.Context, turnID string) (bool, erro
 // a job and its host, not an ownership decision; what it licenses is the seat
 // holder's carrying on, under that holder's lease. The job, status and judged
 // node guard it.
+//
+// WHETHER ITS RESULT IS KEPT IS READ IN THE DECISION: one is kept under a claim
+// alone, whose release changes the row, so a decision it was kept behind is made
+// again. Not of a job lost already: what was kept then is of the lost job.
 func (s *CoordStore) MarkLost(ctx context.Context, turnID, launch string, loss JobLoss) (bool, error) {
 	if launch == "" {
 		return false, nil
 	}
-	stands := false
+	var stands, kept bool
+	var unread error
 	_, won, err := s.mutate(ctx, turnID, func(run *PendingRun) bool {
+		stands, kept, unread = false, false, nil
 		if run.LaunchID != launch || run.Status != StatusRunning || run.LaunchNode != loss.Node {
 			return false
 		}
 		if run.Lost != nil && !run.Lost.boxWentSince(loss.Cause) {
 			stands = true
 			return false
+		}
+		if run.Lost == nil {
+			if _, kept, unread = s.Outcome(ctx, *run); kept || unread != nil {
+				return false
+			}
 		}
 		at := loss.At
 		if run.Lost != nil {
@@ -2326,8 +2335,14 @@ func (s *CoordStore) MarkLost(ctx context.Context, turnID, launch string, loss J
 		run.Lost = &recorded
 		return true
 	})
-	if err != nil {
+	if err == nil {
+		err = unread
+	}
+	switch {
+	case err != nil:
 		return false, fmt.Errorf("sandbox: record run %s's job as lost: %w", turnID, err)
+	case kept:
+		return false, fmt.Errorf("sandbox: run %s: %w", turnID, ErrOutcomeKept)
 	}
 	return won || stands, nil
 }
@@ -3894,7 +3909,6 @@ func (s *CoordStore) MarkResumeBegun(ctx context.Context, turnID, launch string,
 		run.RoundSteps = cmp.Or(begun.Steps, run.RoundSteps)
 		run.Charge = run.Charge.raised(begun.Charge)
 		run.Launch.Published = run.Launch.Published || begun.Published
-		run.Launch.Spent = cmp.Or(begun.Spent, run.Launch.Spent)
 		return true
 	})
 	return marked, err

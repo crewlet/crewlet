@@ -64,29 +64,31 @@ func endThrough(ctx context.Context, r *Router) (iamdomain.Ended, error) {
 // refusedBeforeAsking.
 func TestAnEndCrossesWithWhoMadeIt(t *testing.T) {
 	t.Parallel()
-	f := newFleet(t, "data-a")
-	run := &ender{answer: endedAt}
-	f.nodes["data-a"].set(func(n *fakeNode) { n.ends = run })
-	got, err := endThrough(t.Context(), f.client)
-	if err != nil || got != endedAt {
-		t.Fatalf("the end = %+v, %v, want %+v", got, err, endedAt)
-	}
-	if ran := run.calls(); len(ran) != 1 || ran[0] != signedOut {
-		t.Errorf("the data node ran %+v, want %+v", ran, signedOut)
-	}
-	floors := f.client.floorsFor(opIdentitySession.spec)
-	if len(floors) != 1 || floors[0] != endedAt.Result.Position {
-		t.Errorf("the next caller is checked at %v, want %v", floors, endedAt.Result.Position)
-	}
-	if got, err := f.client.Ends().Sessions(t.Context(), signedOut.By, signedOut.Person,
-		signedOut.Reason, signedOut.OpID); err != nil || got.Epoch != endedAt.Epoch {
-		t.Errorf("everything ended = %+v, %v, want epoch %d", got, err, endedAt.Epoch)
-	}
-	before := len(run.calls())
-	if _, err := f.client.Ends().Session(t.Context(), iamdomain.Author{}, sessionLineage, sessionPerson,
-		"signed out", "op-2"); err == nil || len(run.calls()) != before {
-		t.Errorf("an end naming nobody = %v and ran %d times, want it refused here", err, len(run.calls())-before)
-	}
+	inBubble(t, func(t *testing.T) {
+		f := newFleet(t, "data-a")
+		run := &ender{answer: endedAt}
+		f.nodes["data-a"].set(func(n *fakeNode) { n.ends = run })
+		got, err := endThrough(t.Context(), f.client)
+		if err != nil || got != endedAt {
+			t.Fatalf("the end = %+v, %v, want %+v", got, err, endedAt)
+		}
+		if ran := run.calls(); len(ran) != 1 || ran[0] != signedOut {
+			t.Errorf("the data node ran %+v, want %+v", ran, signedOut)
+		}
+		floors := f.client.floorsFor(opIdentitySession.spec)
+		if len(floors) != 1 || floors[0] != endedAt.Result.Position {
+			t.Errorf("the next caller is checked at %v, want %v", floors, endedAt.Result.Position)
+		}
+		if got, err := f.client.Ends().Sessions(t.Context(), signedOut.By, signedOut.Person,
+			signedOut.Reason, signedOut.OpID); err != nil || got.Epoch != endedAt.Epoch {
+			t.Errorf("everything ended = %+v, %v, want epoch %d", got, err, endedAt.Epoch)
+		}
+		before := len(run.calls())
+		if _, err := f.client.Ends().Session(t.Context(), iamdomain.Author{}, sessionLineage, sessionPerson,
+			"signed out", "op-2"); err == nil || len(run.calls()) != before {
+			t.Errorf("an end naming nobody = %v and ran %d times, want it refused here", err, len(run.calls())-before)
+		}
+	})
 }
 
 // A DATA NODE TAKES FOUR WRITES ON THE IDENTITY LOG AND NO OTHER, every one the
@@ -149,25 +151,27 @@ func TestAnEndMovesOnFromANodeThatCannotMakeIt(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			f := newFleet(t, "data-a", "data-b")
-			_, first := f.first(t, f.client)
-			next := &ender{answer: endedAt}
-			first.set(func(n *fakeNode) {
-				if tc.first != nil {
-					n.ends = tc.first
+			inBubble(t, func(t *testing.T) {
+				f := newFleet(t, "data-a", "data-b")
+				_, first := f.first(t, f.client)
+				next := &ender{answer: endedAt}
+				first.set(func(n *fakeNode) {
+					if tc.first != nil {
+						n.ends = tc.first
+					}
+				})
+				f.other(first).set(func(n *fakeNode) { n.ends = next })
+				got, err := endThrough(t.Context(), f.client)
+				if moved := len(next.calls()) == 1; moved != tc.moves {
+					t.Fatalf("the next node was asked = %v, want %v (answer %+v, %v)", moved, tc.moves, got, err)
+				}
+				if tc.moves && (err != nil || got != endedAt) {
+					t.Errorf("the end = %+v, %v, want the next node's", got, err)
+				}
+				if !tc.moves && !tc.want(err) {
+					t.Errorf("the end = %v, want the first node's own answer", err)
 				}
 			})
-			f.other(first).set(func(n *fakeNode) { n.ends = next })
-			got, err := endThrough(t.Context(), f.client)
-			if moved := len(next.calls()) == 1; moved != tc.moves {
-				t.Fatalf("the next node was asked = %v, want %v (answer %+v, %v)", moved, tc.moves, got, err)
-			}
-			if tc.moves && (err != nil || got != endedAt) {
-				t.Errorf("the end = %+v, %v, want the next node's", got, err)
-			}
-			if !tc.moves && !tc.want(err) {
-				t.Errorf("the end = %v, want the first node's own answer", err)
-			}
 		})
 	}
 }
