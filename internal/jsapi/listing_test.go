@@ -577,39 +577,66 @@ func TestASubjectCountIsOnePagePastTheNames(t *testing.T) {
 	}
 }
 
-// THE STREAM NAMES ARE ASKED A PAGE AT A TIME, a dropped page asked again —
-// only the metadata leader answers them, and the backup and the mailbox sweep
-// list them — and every stream there throughout is named once.
-func TestTheStreamNamesAreAskedAPageAtATime(t *testing.T) {
+// NAMES ARE ASKED A PAGE AT A TIME, the streams' and a stream's consumers' alike, a
+// dropped page asked again (only the metadata leader answers them), and every one there
+// throughout is named once.
+//
+// Mutation: page on by what a page held, and the two that move back are stepped over.
+func TestNamesAreAskedAPageAtATime(t *testing.T) {
 	t.Parallel()
+	for listing, tc := range map[string]struct {
+		subject string
+		answer  func(paged server.ApiPaged, names []string) any
+		list    func(*jsapi.Meta, context.Context, func(string) error) error
+	}{
+		"the streams": {server.JSApiStreams, func(paged server.ApiPaged, names []string) any {
+			return server.JSApiStreamNamesResponse{ApiPaged: paged, Streams: names,
+				ApiResponse: server.ApiResponse{Type: server.JSApiStreamNamesResponseType}}
+		}, (*jsapi.Meta).StreamNames},
+		"a stream's consumers": {jsapitest.ConsumerNames("S"), func(paged server.ApiPaged, names []string) any {
+			return server.JSApiConsumerNamesResponse{ApiPaged: paged, Consumers: names,
+				ApiResponse: server.ApiResponse{Type: server.JSApiConsumerNamesResponseType}}
+		}, func(m *jsapi.Meta, ctx context.Context, visit func(string) error) error {
+			return m.ConsumerNames(ctx, "S", visit)
+		}},
+	} {
+		t.Run(listing, func(t *testing.T) {
+			t.Parallel()
+			askedAPageAtATime(t, tc.subject, tc.answer, tc.list)
+		})
+	}
+}
+
+// askedAPageAtATime is one listing of [TestNamesAreAskedAPageAtATime]: its pages are asked on
+// subject and answered as answer encodes them, and list reads it whole.
+func askedAPageAtATime(t *testing.T, subject string, answer func(server.ApiPaged, []string) any,
+	list func(*jsapi.Meta, context.Context, func(string) error) error) {
+
+	t.Helper()
 	names := []string{"A", "B", "C", "D", "E", "F", "G"}
 	var mu sync.Mutex
 	current := slices.Clone(names)
 	pages := 0
 	var dropped sync.Once
-	f := fakeBroker(t, server.JSApiStreams, func(_ int, req []byte) any {
+	f := fakeBroker(t, subject, func(_ int, req []byte) any {
 		offset := offsetOf(req)
-		answer := true
+		drop := false
 		if offset > 0 {
-			dropped.Do(func() { answer = false })
+			dropped.Do(func() { drop = true })
 		}
-		if !answer {
+		if drop {
 			return nil
 		}
 		mu.Lock()
 		defer mu.Unlock()
 		list := slices.Clone(current)
 		if pages++; pages == 1 {
-			// TWO STREAMS DELETED behind the first page: offset paging
-			// would step over the two that move back across the
-			// boundary.
+			// TWO DELETED behind the first page: offset paging would step
+			// over the two that move back across the boundary.
 			current = current[2:]
 		}
-		return server.JSApiStreamNamesResponse{
-			ApiResponse: server.ApiResponse{Type: server.JSApiStreamNamesResponseType},
-			ApiPaged:    server.ApiPaged{Total: len(list), Offset: offset, Limit: 3},
-			Streams:     list[min(offset, len(list)):min(offset+3, len(list))],
-		}
+		return answer(server.ApiPaged{Total: len(list), Offset: offset, Limit: 3},
+			list[min(offset, len(list)):min(offset+3, len(list))])
 	})
 	meta, err := jsapi.NewMeta(f.js)
 	if err != nil {
@@ -618,7 +645,7 @@ func TestTheStreamNamesAreAskedAPageAtATime(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 4*(jsprovision.ReadTerm+jsprovision.ReAsk))
 	defer cancel()
 	var got []string
-	if err := meta.StreamNames(ctx, func(name string) error {
+	if err := list(meta, ctx, func(name string) error {
 		got = append(got, name)
 		return nil
 	}); err != nil {
@@ -626,7 +653,7 @@ func TestTheStreamNamesAreAskedAPageAtATime(t *testing.T) {
 	}
 	if !slices.Equal(got, names) {
 		t.Errorf("named %v, want %v once each, in order: the first page's and every "+
-			"stream there throughout", got, names)
+			"one there throughout", got, names)
 	}
 	if offsets := f.offsets(t); len(offsets) < 3 || offsets[0] != 0 || offsets[1] != offsets[2] {
 		t.Errorf("the listing asked pages from %v, want the first once and the dropped "+

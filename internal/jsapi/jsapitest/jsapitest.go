@@ -27,7 +27,8 @@
 //
 // A subject MAPPING in the account: every request on one leader read's API
 // subject — [MsgGet], [StreamInfo] or [ConsumerInfo] of a stream, or one of
-// the metadata leader's: [StreamNames], [ConsumerList], [AccountInfo] — is
+// the metadata leader's: [StreamNames], [ConsumerList], [ConsumerNames],
+// [AccountInfo] — is
 // mapped to a subject only this package listens on, so it reaches the case
 // rather than JetStream: held, or never answered at all. Releasing removes the mapping, and every later
 // read reaches the stream's leader again; a held read is then sent on to the
@@ -51,6 +52,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -82,6 +85,10 @@ func StreamNames() string { return server.JSApiStreams }
 // ConsumerList is the account API subject stream's consumers are listed on —
 // which only the metadata leader answers ([jsapi.Meta]).
 func ConsumerList(stream string) string { return fmt.Sprintf(server.JSApiConsumerListT, stream) }
+
+// ConsumerNames is the account API subject the names of stream's consumers are
+// listed on — which only the metadata leader answers ([jsapi.Meta]).
+func ConsumerNames(stream string) string { return fmt.Sprintf(server.JSApiConsumersT, stream) }
 
 // AccountInfo is the account API subject the account's JetStream limits are
 // read on — which only the metadata leader answers.
@@ -153,6 +160,29 @@ func (r *Read) Answer() error {
 // Subject is what the read was asked on, which for a consumer's create or
 // removal names the consumer.
 func (r *Read) Subject() string { return r.asked }
+
+// Consumer is the name of the consumer a create or a removal asks for
+// ([ConsumerCreate], [ConsumerDelete]).
+func (r *Read) Consumer() string { return strings.Split(r.asked, ".")[5] }
+
+// GivenUp waits until the removal of every consumer asks asked for has been asked
+// for on h, which holds their stream's ([ConsumerDelete]), and answers those that
+// were not before ctx ended.
+func (h *Held) GivenUp(ctx context.Context, asks ...*Read) error {
+	kept := map[string]struct{}{}
+	for _, ask := range asks {
+		kept[ask.Consumer()] = struct{}{}
+	}
+	for len(kept) > 0 {
+		removal, err := h.Next(ctx)
+		if err != nil {
+			return fmt.Errorf("jsapitest: %d of %d consumers asked for were never given up, %q: %w",
+				len(kept), len(asks), slices.Sorted(maps.Keys(kept)), err)
+		}
+		delete(kept, removal.Consumer())
+	}
+	return nil
+}
 
 // Request is what the read asked for, as the reader encoded it.
 func (r *Read) Request() []byte { return r.msg.Data }

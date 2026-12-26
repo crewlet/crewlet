@@ -494,8 +494,8 @@ func (l *Leader) SubjectCount(ctx context.Context, filter string) (held int, las
 	return info.Total, info.State.LastSeq, nil
 }
 
-// Meta reads the listings only the METADATA leader answers (the stream names,
-// a stream's consumers), each page its own read.
+// Meta reads the listings only the METADATA leader answers (the streams, a
+// stream's consumers), each page its own read.
 //
 // The pages go on the client's connection unless the client answers requests
 // itself (RequestWithContext, the one call a page makes). No client the engine
@@ -536,7 +536,7 @@ func NewMeta(js jetstream.JetStream) (*Meta, error) {
 // 1,024 names, and every stream that exists throughout the listing is visited
 // once (see this file's head).
 func (m *Meta) StreamNames(ctx context.Context, visit func(name string) error) error {
-	return sorted(func(offset int) (map[string]struct{}, int, error) {
+	return named(func(offset int) ([]string, int, error) {
 		var resp server.JSApiStreamNamesResponse
 		if err := page(ctx, m.conn, m.names,
 			server.JSApiStreamNamesRequest{ApiPagedRequest: server.ApiPagedRequest{Offset: offset}},
@@ -547,11 +547,50 @@ func (m *Meta) StreamNames(ctx context.Context, visit func(name string) error) e
 			return nil, 0, fmt.Errorf("jsapi: list the streams from the metadata leader: %w",
 				resp.Error)
 		}
-		names := make(map[string]struct{}, len(resp.Streams))
-		for _, name := range resp.Streams {
+		return resp.Streams, resp.Total, nil
+	}, visit)
+}
+
+// ConsumerNames is [Meta.StreamNames] of the consumers stream holds, and
+// [ErrNoStream] where the metadata leader does not hold the stream.
+//
+// NO CONSUMER'S OWN LEADER IS ASKED, as [Meta.Consumers] asks each: the metadata
+// leader answers from its own record, so a consumer whose member is away is named
+// at once, and nothing but its name is known of any.
+func (m *Meta) ConsumerNames(ctx context.Context, stream string, visit func(name string) error) error {
+	//metaterm:bound a listing's page, hedged at the read term (ReadBoundedWith; this file's head)
+	subject, err := m.api.Subject(fmt.Sprintf(server.JSApiConsumersT, stream))
+	if err != nil {
+		return err
+	}
+	return named(func(offset int) ([]string, int, error) {
+		var resp server.JSApiConsumerNamesResponse
+		if err := page(ctx, m.conn, subject,
+			server.JSApiConsumersRequest{ApiPagedRequest: server.ApiPagedRequest{Offset: offset}},
+			jsprovision.ReadTerm, m.timeout, &resp); err != nil {
+			return nil, 0, fmt.Errorf("jsapi: list the names of %s's consumers from the metadata leader: %w",
+				stream, err)
+		}
+		switch {
+		case resp.Error != nil && server.IsNatsErr(resp.Error, server.JSStreamNotFoundErr):
+			return nil, 0, fmt.Errorf("jsapi: list the names of %s's consumers: %w", stream, ErrNoStream)
+		case resp.Error != nil:
+			return nil, 0, fmt.Errorf("jsapi: list the names of %s's consumers from the metadata leader: %w",
+				stream, resp.Error)
+		}
+		return resp.Consumers, resp.Total, nil
+	}, visit)
+}
+
+// named is [sorted] over a listing of names alone.
+func named(fetch func(offset int) (names []string, total int, err error), visit func(name string) error) error {
+	return sorted(func(offset int) (map[string]struct{}, int, error) {
+		page, total, err := fetch(offset)
+		names := make(map[string]struct{}, len(page))
+		for _, name := range page {
 			names[name] = struct{}{}
 		}
-		return names, resp.Total, nil
+		return names, total, err
 	}, func(fresh map[string]struct{}) error {
 		for _, name := range slices.Sorted(maps.Keys(fresh)) {
 			if err := visit(name); err != nil {

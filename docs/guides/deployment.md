@@ -969,6 +969,14 @@ So the engine distinguishes three answers to "does this object exist": it is the
 
 **And it needs room for the state logs.** Every state log reserves its byte ceiling against the account's JetStream storage limit when its stream is created, and the node sizes them to five eighths of what that limit has left. An untiered limit counts every replica, so a `replicas: 3` fleet needs three times the bytes; a tiered one needs its `R3` tier. An account that states no limit leaves the node nothing to size against but its own disk, and a server's own cap then refuses what does not fit, by name. See [Replication](replication.md#how-the-byte-ceilings-are-sized).
 
+#### A node leaves no consumer of its own behind
+
+A listing, a watch, a live feed and a download each read the broker through a consumer that only their maker reads. Its name says what it is for, which node made it and which process of that node, the last two as digests (`feed_<node>_<process>_<id>`). Its maker gives it up once it is done with it, and a node that stops gives up the rest before it disconnects.
+
+A node that was killed can't, so its next start has the broker remove what its earlier processes left, and logs `left_consumers_removed` with their number. It spares those of the process holding the node's presence, so a second server given the same id by mistake never deafens the one at work.
+
+The broker removes an idle one by itself, a live feed's after a minute. But only the member holding it counts that minute, and it starts again whenever that member does. Left to that, a server that failed soon after every start would leave a few more each time, until a stream held as many as its server allows and no node of the fleet could start.
+
 #### The largest message every server must carry
 
 **A `max_payload` of at least 8 MiB, on every server.** That is the largest single message the engine sends: an event, a webhook delivery, a state-log record at the largest its log declares (the tracker's, the knowledge base's, the usage log's and the code log's are 8 MiB less 4 KiB, which is 8 MiB on the wire once signed). The embedded broker is configured at exactly that; nats-server's own default is 1 MiB. Set `max_payload: 8MB` in the configuration of every server in the cluster (`MB` is mebibytes, exactly the 8388608 bytes needed). A server holds a connection to the **lowest** of its own `max_payload` and the payload limits of the account the engine signs in to and of its user (an account's `limits { max_payload }` in the server's file, or the `payload` limit in an account's or user's JWT on an operator-mode deployment), so where either states one, raise it to 8 MiB or leave it unlimited too.

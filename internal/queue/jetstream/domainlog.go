@@ -14,7 +14,6 @@ import (
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
-	"github.com/nats-io/nuid"
 
 	"github.com/crewlet/crewlet/internal/backoff"
 	"github.com/crewlet/crewlet/internal/jsapi"
@@ -939,13 +938,9 @@ type DomainWatch struct {
 // watcher and a proposal a delivery for state one create replaces — so a lost
 // consumer is replaced, never waited for ([DomainWatch.replace]).
 func (w *DomainWatch) config(name string) jetstream.ConsumerConfig {
-	description := "a watch on " + w.filter
-	if node := w.l.q.contract.Node; node != "" {
-		description = "node " + node + "'s watch on " + w.filter
-	}
 	return jetstream.ConsumerConfig{
 		Name:              name,
-		Description:       description,
+		Description:       w.l.q.whose("watch on " + w.filter),
 		FilterSubject:     w.filter,
 		DeliverPolicy:     jetstream.DeliverNewPolicy,
 		AckPolicy:         jetstream.AckNonePolicy,
@@ -957,17 +952,18 @@ func (w *DomainWatch) config(name string) jetstream.ConsumerConfig {
 }
 
 // begin creates generation gen's consumer at the log's end, under ctx, and
-// starts its standing pull.
+// starts its standing pull. It gives up what it made and does not serve, and,
+// once the broker has answered it, its predecessor's consumer.
 func (w *DomainWatch) begin(ctx context.Context, gen uint64) error {
 	// READ BEFORE THE CONSUMER EXISTS, so a reconnect during the create is
 	// noticed at the next recheck. One before it needs no Gap of its own:
 	// what it lost lies at or below where this consumer begins, which the
 	// loss's Gap reaches, or this consumer delivers it.
 	reconnects := w.l.js.Conn().Stats().Reconnects
-	cons, err := jsprovision.MakeOwn(ctx, w.l.q.provisioning(), func(ctx context.Context) (jetstream.Consumer, error) {
+	cons, err := jsprovision.MakeOwn(ctx, w.l.q.provisioning(), func(ctx context.Context, id string) (jetstream.Consumer, error) {
 		w.l.q.noteConsumerProposal()
-		return w.l.js.CreateConsumer(ctx, w.l.name, w.config("watch_"+nuid.Next()))
-	}, w.l.q.discarding(w.l.name))
+		return w.l.js.CreateConsumer(ctx, w.l.name, w.config(w.l.q.ownConsumer("watch", id)))
+	}, func(id string, _ jetstream.Consumer) { w.l.q.discard(w.l.name, w.l.q.ownConsumer("watch", id)) })
 	if err != nil {
 		return fmt.Errorf("create a consumer: %w", err)
 	}
@@ -976,13 +972,19 @@ func (w *DomainWatch) begin(ctx context.Context, gen uint64) error {
 	// record after, so that end is how far the rows must reach, at no extra
 	// request.
 	name, began := cons.CachedInfo().Name, cons.CachedInfo().Delivered.Stream
+	before, serves := "", false
+	defer func() {
+		w.l.q.discard(w.l.name, before)
+		if !serves {
+			w.l.q.discard(w.l.name, name)
+		}
+	}()
 	w.mu.Lock()
 	if w.stopped {
-		// The consumer stays behind, and the broker reaps it within
-		// [ephemeralInactive]: nothing will ever pull from it.
 		w.mu.Unlock()
 		return errWatchStopped
 	}
+	before = w.name
 	w.gen, w.live, w.name, w.delivered, w.began = gen, true, name, 0, began
 	w.reconnects = reconnects
 	w.mu.Unlock()
@@ -1016,6 +1018,7 @@ func (w *DomainWatch) begin(ctx context.Context, gen uint64) error {
 		cc.Stop()
 		return errWatchStopped
 	}
+	serves = true
 	return nil
 }
 
@@ -1295,11 +1298,8 @@ func (w *DomainWatch) replace(life context.Context) bool {
 }
 
 // Stop ends the watch: when it returns, the handler is not being called and
-// never will be again. Safe to call more than once, concurrently.
-//
-// THE CONSUMER IS LEFT for the broker to reap ([ephemeralInactive]): a delete
-// is a metadata proposal on the stopping path, where a node can least wait for
-// one, and an unpulled consumer costs its member little for a minute.
+// never will be again, and its consumer is given up, which waits for no answer
+// ([Queue.discard]). Safe to call more than once, concurrently.
 func (w *DomainWatch) Stop() {
 	w.stop.Do(func() {
 		w.mu.Lock()
@@ -1312,11 +1312,14 @@ func (w *DomainWatch) Stop() {
 			cc.Stop()
 		}
 		<-w.done
+		// Read once no other can begin.
+		name, _ := w.consumer()
+		w.l.q.discard(w.l.name, name)
 	})
 }
 
-// consumer is the watch's current consumer and whether it serves the watch
-// with no Gap still owed, for this package's tests.
+// consumer is the watch's current consumer, and whether it serves the watch
+// with no Gap still owed.
 func (w *DomainWatch) consumer() (name string, serving bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()

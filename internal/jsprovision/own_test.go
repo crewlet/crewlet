@@ -3,8 +3,9 @@ package jsprovision
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
-	"sync/atomic"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -17,51 +18,84 @@ import (
 // made it.
 type consumer int32
 
+// maker makes the consumers of one case, and keeps what became of each ask.
+type maker struct {
+	mu sync.Mutex
+	// ids is every ask's id, the first ask's first.
+	ids []string
+	// dropped is what each ask given up had made, zero for nothing, by the
+	// number of the ask.
+	dropped map[consumer]consumer
+}
+
+// ask is one ask's number, under the id it was given.
+func (m *maker) ask(id string) consumer {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.ids = append(m.ids, id)
+	return consumer(len(m.ids))
+}
+
+// drop gives up one ask, which nobody else may have been given the id of.
+func (m *maker) drop(id string, made consumer) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.dropped == nil {
+		m.dropped = map[consumer]consumer{}
+	}
+	m.dropped[consumer(slices.Index(m.ids, id)+1)] = made
+}
+
 // A CONSUMER LOST WITH A MEMBER COSTS A READ'S TERM, NOT A WRITE'S: one nobody
 // answers for a second is taken for lost, and the next is asked for a second
 // later beside it. Asked once and waited on for a create's fifteen seconds, a
-// server that left held every reader that asked it for one that long.
+// server that left held every reader that asked it for one that long. And the
+// lost one is given up: its member makes it once it is back.
 //
 // Mutation: ask through [Timing.Ask], or leave t.ReadTerm where a write's term
-// was, and the reader waits fifteen seconds or more.
+// was, and the reader waits fifteen seconds or more; drop only what was made,
+// and the lost one is left to its member.
 func TestAConsumerNobodyAnswersForIsAskedForAgainAtAReadsPace(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		start := time.Now()
-		var asks atomic.Int32
-		got, err := MakeOwn(t.Context(), Clustered(true).Timing(), func(ctx context.Context) (consumer, error) {
-			n := consumer(asks.Add(1))
+		var m maker
+		got, err := MakeOwn(t.Context(), Clustered(true).Timing(), func(ctx context.Context, id string) (consumer, error) {
+			n := m.ask(id)
 			if n == 1 {
 				<-ctx.Done()
 				return 0, ctx.Err()
 			}
 			return n, nil
-		}, func(c consumer) { t.Errorf("consumer %d was given up, and none was made beside the one read", c) })
+		}, m.drop)
 		if err != nil || got != 2 {
 			t.Errorf("made consumer %d, %v, want the second ask's", got, err)
 		}
 		if took, want := time.Since(start), ReadTerm+ReAsk; took != want {
 			t.Errorf("a consumer whose first request was lost took %v, want %v", took, want)
 		}
+		if want := map[consumer]consumer{1: 0}; !maps.Equal(m.dropped, want) {
+			t.Errorf("the asks given up and what each had made are %v, want %v: the lost one alone", m.dropped, want)
+		}
 	})
 }
 
 // ONE A LOADED MEMBER IS STILL MAKING IS TAKEN WHEN IT COMES, and every one
-// made beside it is given up: the first request stays out while the next are
-// asked, so a member slower than the term is waited for as long as a write is
-// (#2468), and a reader is left with one consumer.
+// asked for beside it is given up, under an id no other has: the first request
+// stays out while the next are asked, so a member slower than the term is waited
+// for as long as a write is (#2468), and a reader is left with one consumer.
 //
 // Mutation: abandon an ask at its term, and nothing is made at all; drop
-// nothing, or drop the one read too, and the list of those given up says so.
-func TestEveryConsumerMadeBesideTheOneReadIsGivenUp(t *testing.T) {
+// nothing, or drop the one read too, and the list of those given up says so;
+// give two asks one id, and one of them is dropped in the other's place.
+func TestEveryConsumerAskedForBesideTheOneReadIsGivenUp(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		const slow = 9 * time.Second
 		start := time.Now()
-		var asks atomic.Int32
-		var dropped []consumer
-		got, err := MakeOwn(t.Context(), Clustered(true).Timing(), func(ctx context.Context) (consumer, error) {
-			n := consumer(asks.Add(1))
+		var m maker
+		got, err := MakeOwn(t.Context(), Clustered(true).Timing(), func(ctx context.Context, id string) (consumer, error) {
+			n := m.ask(id)
 			select {
 			case <-time.After(slow):
 			case <-ctx.Done():
@@ -71,42 +105,43 @@ func TestEveryConsumerMadeBesideTheOneReadIsGivenUp(t *testing.T) {
 				// THE BROKER HAD MADE IT as the asking ended.
 			}
 			return n, nil
-		}, func(c consumer) { dropped = append(dropped, c) })
+		}, m.drop)
 		if err != nil || got != 1 {
 			t.Errorf("made consumer %d, %v, want the first ask's", got, err)
 		}
 		if took := time.Since(start); took != slow {
 			t.Errorf("a consumer its member took %v over was handed on after %v", slow, took)
 		}
-		slices.Sort(dropped)
-		if want := []consumer{2, 4}; !slices.Equal(dropped, want) {
-			t.Errorf("consumers %v were given up, want %v: every one made beside the one read", dropped, want)
+		if want := map[consumer]consumer{2: 2, 3: 0, 4: 4, 5: 0}; !maps.Equal(m.dropped, want) {
+			t.Errorf("the asks given up and what each had made are %v, want %v: every one beside the one read",
+				m.dropped, want)
 		}
 	})
 }
 
 // A REFUSAL IS THE ANSWER, and leaves nothing behind: what another ask had made
-// by then is given up, since its maker is handed none.
+// by then is given up, since its maker is handed none, and the refused one made
+// nothing to give up.
 //
-// Mutation: drop only where one was handed on, and the first ask's stays.
+// Mutation: drop only where one was handed on, and the first ask's stays; drop
+// the refused ask's too, and the broker is asked to remove what it never made.
 func TestAMakerThatIsRefusedLeavesNoConsumer(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		refused := &jetstream.APIError{Code: 404, ErrorCode: 10059, Description: "stream not found"}
-		var asks atomic.Int32
-		var dropped []consumer
-		_, err := MakeOwn(t.Context(), Clustered(true).Timing(), func(ctx context.Context) (consumer, error) {
-			if n := consumer(asks.Add(1)); n == 1 {
+		var m maker
+		got, err := MakeOwn(t.Context(), Clustered(true).Timing(), func(ctx context.Context, id string) (consumer, error) {
+			if n := m.ask(id); n == 1 {
 				<-ctx.Done()
 				return n, nil
 			}
-			return 0, refused
-		}, func(c consumer) { dropped = append(dropped, c) })
-		if !errors.Is(err, refused) {
-			t.Errorf("a maker that was refused was told %v, want the refusal", err)
+			return 7, refused
+		}, m.drop)
+		if !errors.Is(err, refused) || got != 0 {
+			t.Errorf("a maker that was refused was told %v and handed consumer %d, want the refusal and none", err, got)
 		}
-		if want := []consumer{1}; !slices.Equal(dropped, want) {
-			t.Errorf("consumers %v were given up, want %v", dropped, want)
+		if want := map[consumer]consumer{1: 1}; !maps.Equal(m.dropped, want) {
+			t.Errorf("the asks given up and what each had made are %v, want %v", m.dropped, want)
 		}
 	})
 }
@@ -119,39 +154,47 @@ func TestAMakerThatIsRefusedLeavesNoConsumer(t *testing.T) {
 func TestABrokerWithNoPeersIsAskedForAConsumerOnce(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		var asks atomic.Int32
-		got, err := MakeOwn(t.Context(), Clustered(false).Timing(), func(ctx context.Context) (consumer, error) {
-			n := consumer(asks.Add(1))
+		var m maker
+		got, err := MakeOwn(t.Context(), Clustered(false).Timing(), func(ctx context.Context, id string) (consumer, error) {
+			n := m.ask(id)
 			select {
 			case <-time.After(AskTerm(false) - time.Second):
 				return n, nil
 			case <-ctx.Done():
 				return 0, ctx.Err()
 			}
-		}, func(c consumer) { t.Errorf("consumer %d was given up", c) })
-		if err != nil || got != 1 || asks.Load() != 1 {
-			t.Errorf("made consumer %d, %v after %d asks, want the first and only ask's", got, err, asks.Load())
+		}, m.drop)
+		if err != nil || got != 1 || len(m.ids) != 1 || len(m.dropped) != 0 {
+			t.Errorf("made consumer %d, %v after %d asks of which %v were given up, want the first and only ask's",
+				got, err, len(m.ids), m.dropped)
 		}
 	})
 }
 
 // A MAKER WITH NO DEADLINE GIVES UP ONCE A WRITE'S TERM HAS PASSED, told that
-// nobody answered, so its caller can say the broker is away.
+// nobody answered, so its caller can say the broker is away, and every ask with
+// it: each may still be made, by a member that hears of it later.
 //
-// Mutation: bound it at the read's ceiling instead, and it waits thirty seconds.
+// Mutation: bound it at the read's ceiling instead, and it waits thirty seconds;
+// drop nothing where nothing was answered, and every ask is left.
 func TestAMakerNobodyAnswersGivesUpAtAWritesTerm(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		start := time.Now()
-		_, err := MakeOwn(t.Context(), Clustered(true).Timing(), func(ctx context.Context) (consumer, error) {
+		var m maker
+		_, err := MakeOwn(t.Context(), Clustered(true).Timing(), func(ctx context.Context, id string) (consumer, error) {
+			m.ask(id)
 			<-ctx.Done()
 			return 0, nats.ErrTimeout
-		}, func(consumer) {})
+		}, m.drop)
 		if !Unanswered(t.Context(), err) {
 			t.Errorf("a maker nobody answered was told %v, want silence", err)
 		}
 		if took := time.Since(start); took != AskTerm(true) {
 			t.Errorf("a maker with no deadline gave up after %v, want %v", took, AskTerm(true))
+		}
+		if len(m.dropped) != len(m.ids) || len(m.ids) < 2 {
+			t.Errorf("%d of %d asks were given up, want every one", len(m.dropped), len(m.ids))
 		}
 	})
 }
