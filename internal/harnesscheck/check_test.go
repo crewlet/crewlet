@@ -139,9 +139,10 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 			f.broke("the run's session could not be taken: %v", taken.err)
 		}
 	})
+	point := sandbox.BoxPoint{Mark: sandbox.PointUnread, Why: "a box is asked only for a session that was taken"}
 	if taken.err == nil {
 		c.fact(t, "kept", func(f *fact) { f.keptWhole(run, taken) })
-		c.continued(t, taken)
+		point = c.continued(t, taken)
 	}
 
 	var told ran
@@ -162,6 +163,10 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 			f.confirmed(box, told, *take, taken.resumeRead)
 		}
 	})
+
+	if c.rig.receiptsByResume {
+		c.fact(t, "note-compacted", func(f *fact) { f.compactedNote(t, point) })
+	}
 
 	c.fact(t, "message", func(f *fact) {
 		switch heard := saidLines(spokeWord); {
@@ -240,8 +245,8 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 
 // continued carries taken into a second box and holds what the harness does
 // there: whether it goes on in the session, and whether it says where it would
-// have summarised it.
-func (c *check) continued(t *testing.T, taken takenSession) {
+// have summarised it, which it returns.
+func (c *check) continued(t *testing.T, taken takenSession) sandbox.BoxPoint {
 	second := c.box(t)
 	check, err := c.runner.CheckCarry(t.Context(), second, taken.archive)
 	c.fact(t, "continue", func(f *fact) {
@@ -299,6 +304,7 @@ func (c *check) continued(t *testing.T, taken takenSession) {
 		}
 	})
 	c.edgeOf(t, point)
+	return point
 }
 
 // check is one harness, driven as the engine drives it.
@@ -489,15 +495,15 @@ func (c *check) env(box sandbox.Sandbox) map[string]string {
 const runWait = 3 * time.Minute
 
 // withNote has a note waiting for the run as it starts.
-const withNote = true
+const withNote = 1
 
 // run launches req in box as the engine would, waits for it and collects it. One
 // still going when its time is up is killed: it would ask the stand-in beside the
 // next run, and never let it close.
-func (c *check) run(t *testing.T, box sandbox.Sandbox, what string, req sandbox.RunRequest, told ...bool) ran {
+func (c *check) run(t *testing.T, box sandbox.Sandbox, what string, req sandbox.RunRequest, told ...int) ran {
 	t.Helper()
 	before := len(c.server.Asked())
-	out := ran{bridge: serveBridge(t, c.name, slices.Contains(told, withNote))}
+	out := ran{bridge: serveBridge(t, c.name, cmp.Or(told...))}
 	req = out.bridge.wire(req)
 	req.Env, req.Model, req.Placement = c.env(box), c.rig.model, sandbox.Direct
 	// A LAUNCH HANDS A SEAT'S TRUSTS THOUGH THERE ARE NONE: handed nothing, a run
