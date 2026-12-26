@@ -21,7 +21,7 @@ func (r AddressRule) LessAll(content []byte, by Launched) (rest []byte, taken Al
 		if readErr != nil {
 			return nil, nil, readErr
 		}
-		rest, taken = read.less(content, r.knowsVariable, func(set envSet) string {
+		rest, taken = read.less(content, r.KnowsVariable, func(set envSet) string {
 			if by.Login[set.name] == digestOf(set.raw) || !r.saysWho(set.name) && !refersOrHolds(set.raw, by) {
 				return ""
 			}

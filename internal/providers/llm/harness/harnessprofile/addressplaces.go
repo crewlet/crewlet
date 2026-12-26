@@ -77,13 +77,14 @@ func (p *addressPlace) usesOwnKey(by Launched, between *AddressNames) bool {
 	if p.entries == EntriesVendor { // Which is sent it as it is, a short one too.
 		return p.keySigns && p.signsItself(HoldsText, by, between)
 	}
-	return p.signsItself(HoldsKey, by, between) &&
-		(p.keySigns && p.signsHere(between) || slices.ContainsFunc(p.providers, func(name string) bool {
-			if id, known := between.id(name); known {
-				name = id
-			}
-			return slices.Contains(p.needs, name)
-		}))
+	needs := func(name string) bool {
+		if id, known := between.id(name); known {
+			name = id
+		}
+		return slices.Contains(p.needs, name)
+	}
+	return p.signsItself(HoldsKey, by, between) && (p.keySigns && p.signsHere(between) ||
+		len(p.providers) > 0 && every(p.providers, needs))
 }
 
 // signsHere reports whether [AddressPart.KeySigns] holds for each provider p names on the
@@ -137,13 +138,13 @@ type namedKey struct {
 	own  bool
 }
 
-// besideKey is a setting that may give a mapping a key, with the provider that mapping names;
+// besideKey is a setting that may give a mapping a key, with each name of its provider;
 // byName that no part reads one by it, but its name says it holds a variable's.
 type besideKey struct {
-	path     []any
-	text     string
-	provider string
-	byName   bool
+	path      []any
+	text      string
+	providers []string
+	byName    bool
 }
 
 // moreKey is a setting that names variable for one more key of the mapping's provider.
@@ -193,11 +194,12 @@ type AddressNames struct {
 	held      map[string]heldBy // what each variable holds ([AddressNames.holding])
 	last      *lastKnown        // What [AddressRule.Knowing] answered last.
 
-	asks    map[string]bool
-	given   map[string][]string // each variable a file of settings sets, to what
-	meant   []string            // each that a line sets which a launch commented out
-	dotenvs []dotenvDoc         // each file of variables
-	files   []addressDoc        // each file of settings
+	asks     map[string]bool
+	referred map[string]bool     // each variable a name refers to ([AddressNames.valuesOf])
+	given    map[string][]string // each variable a file of settings sets, to what
+	meant    []string            // each that a line sets which a launch commented out
+	dotenvs  []dotenvDoc         // each file of variables
+	files    []addressDoc        // each file of settings
 
 	// Of dotenvs and given, as the launch's keys are known ([AddressNames.settle]): what each
 	// variable MAY be set to, what each that fills in is, what the login's file leaves it at,
@@ -597,7 +599,7 @@ func (n *AddressNames) place(by Launched) {
 	n.keyless = map[string]bool{}
 	for i := range n.files {
 		r := n.files[i].rule
-		n.files[i].places = r.places(n.files[i].doc, by)
+		n.files[i].places = r.places(n.files[i].doc, by, n)
 		callsOf(n.files[i].places)
 		for _, p := range n.files[i].places {
 			for _, name := range p.endpoint {
@@ -734,8 +736,8 @@ func endpointName(name string) string {
 
 // places is each mapping of doc that may say where calls go or whom by, with what of by's
 // keys each names.
-func (r AddressRule) places(doc map[string]any, by Launched) []*addressPlace {
-	w := addressWalk{file: r.AddressFile, by: by, parts: r.partSteps(), keyNames: r.keyNames(), routed: map[string]bool{}, vendors: map[string][]string{}}
+func (r AddressRule) places(doc map[string]any, by Launched, between *AddressNames) []*addressPlace {
+	w := addressWalk{file: r.AddressFile, by: by, called: func(text string) []string { return r.called(text, by, between) }, parts: r.partSteps(), keyNames: r.keyNames(), routed: map[string]bool{}, vendors: map[string][]string{}}
 	for _, route := range r.Routes {
 		for _, key := range slices.Concat(route.Signs, route.MaySign) {
 			if vendor := vendorOf(key); vendor != "" && !w.routed[key] {
@@ -809,14 +811,15 @@ type addressWalk struct {
 	parts    [][]string // Of file's, each as its steps.
 	keyNames []string   // Of file's.
 	by       Launched
-	routed   map[string]bool     // Each variable a provider of the profile's is signed in by.
-	vendors  map[string][]string // Each key of by's that one named for a vendor carries, by the vendor.
+	called   func(text string) []string // [AddressRule.called]
+	routed   map[string]bool            // Each variable a provider of the profile's is signed in by.
+	vendors  map[string][]string        // Each key of by's that one named for a vendor carries, by the vendor.
 	part     AddressPart
 	depth    int // Of the part itself, in steps.
 	places   []*addressPlace
 
-	elsewhere bool   // The part is none of the file's.
-	beside    string // The provider that the mapping read now names.
+	elsewhere bool     // The part is none of the file's.
+	beside    []string // The provider that the mapping read now names.
 }
 
 // value walks what is at path, part of in, nil for a mapping that is a place of its own. PATH
@@ -846,7 +849,7 @@ func (w *addressWalk) value(value any, path []any, in *addressPlace) {
 		for _, name := range slices.Sorted(maps.Keys(value)) {
 			at := below(path, name)
 			text := textOf(value[name])
-			w.beside = textOf(value[w.file.Provider])
+			w.beside = w.called(textOf(value[w.file.Provider]))
 			switch {
 			case text != "":
 				own := len(path) == len(in.path)
@@ -902,7 +905,7 @@ func (w *addressWalk) named(p *addressPlace, value map[string]any, entry bool) {
 		// A number for a name is a key of no text ([textKeyed]), and the harness reads
 		// it as its digits.
 		_, digits, _ := strings.Cut(own, " ")
-		for _, name := range []string{own, digits, textOf(value["name"])} {
+		for _, name := range append([]string{own, digits}, w.called(textOf(value["name"]))...) {
 			if name = endpointName(name); name != "" && !slices.Contains(p.endpoint, name) {
 				p.endpoint = append(p.endpoint, name)
 			}
@@ -923,7 +926,7 @@ func (w *addressWalk) read(p *addressPlace, path []any, text string, own bool) {
 	}
 	name := path[len(path)-1].(string)
 	if known := slices.Contains(w.keyNames, name); known || w.file.namesVariables(name) {
-		p.keys = append(p.keys, besideKey{path: slices.Clone(path), text: text, provider: w.beside, byName: !known})
+		p.keys = append(p.keys, besideKey{path: slices.Clone(path), text: text, providers: w.beside, byName: !known})
 	}
 	isOwn := own && slices.Contains(w.part.Key, name) && p.entries != EntriesAlias
 	keys := slices.DeleteFunc(w.by.keysNamed(text, w.file.namesVariables(name)), func(key string) bool { return !w.routed[key] && !w.routed[unnumbered(key)] })
@@ -936,10 +939,14 @@ func (w *addressWalk) read(p *addressPlace, path []any, text string, own bool) {
 	switch {
 	case name == w.file.Provider && p.entries == EntriesVendor:
 		if own {
-			p.refers = append(p.refers, endpointRef{path: slices.Clone(path), name: text})
+			for _, name := range w.called(text) {
+				p.refers = append(p.refers, endpointRef{path: slices.Clone(path), name: name})
+			}
 		}
 	case name == w.file.Provider:
-		p.providers = append(p.providers, strings.ToLower(text))
+		for _, name := range w.called(text) {
+			p.providers = append(p.providers, strings.ToLower(name))
+		}
 	case len(keys) > 0:
 		p.named = append(p.named, namedKey{path: slices.Clone(path), keys: keys, own: isOwn})
 	case own && p.entries == EntriesEndpoint && slices.Contains(w.file.KeyCommand, name):
@@ -1033,9 +1040,9 @@ func (r AddressRule) placing(content []byte) func(path []any) string {
 			switch at := nodes.keyIndex(in, name); {
 			case !isName:
 				fmt.Fprintf(&b, "[%d]", step)
-			case !known[name] && !r.knowsVariable(name) && at < 0:
+			case !known[name] && !r.KnowsVariable(name) && at < 0:
 				b.WriteString("[?]")
-			case !known[name] && !r.knowsVariable(name):
+			case !known[name] && !r.KnowsVariable(name):
 				fmt.Fprintf(&b, "[%d]", at/2)
 			case b.Len() > 0:
 				b.WriteString("." + name)
@@ -1048,9 +1055,9 @@ func (r AddressRule) placing(content []byte) func(path []any) string {
 	}
 }
 
-// knowsVariable reports whether a route's profile names the variable name, or the one it is
+// KnowsVariable reports whether a route's profile names the variable name, or the one it is
 // a numbered one of.
-func (r AddressRule) knowsVariable(name string) bool {
+func (r AddressRule) KnowsVariable(name string) bool {
 	for _, route := range r.Routes {
 		if route.isSignedBy(name) || slices.Contains(route.addresses(), name) {
 			return true

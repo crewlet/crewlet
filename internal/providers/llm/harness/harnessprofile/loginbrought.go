@@ -409,7 +409,7 @@ func (r FileRule) signer(name string, keys map[string]any) string {
 	return slices.Min(signing)
 }
 
-// pools reports whether key is one the harness takes in turn for the address name, a numbered
+// pools reports whether key is one the harness may sign calls to the address name by, a numbered
 // one too ([SignInRoute.isSignedBy]).
 func (r FileRule) pools(name, key string) bool {
 	return slices.Contains(r.Pool[name], key) || slices.Contains(r.Pool[name], unnumbered(key))

@@ -523,7 +523,7 @@ func fitEnvironment(ctx context.Context, req LaunchRequest, box Sandbox) (held m
 	}
 	between := &harnessprofile.AddressNames{}
 	between.Gather(rules, contents, by)
-	if err = ownBetween(ctx, box, rules[0].AsksKeys(by, between), rules[0].AsksAddresses(), by, between); err != nil {
+	if err = ownBetween(ctx, box, rules[0], rules[0].AsksKeys(by, between), rules[0].AsksAddresses(between), by, between); err != nil {
 		return nil, err
 	}
 	if rules[0].BringsAddress(by) {
@@ -641,6 +641,12 @@ func namesBetween(ctx context.Context, box Sandbox, runner Runner, rules []harne
 		contents[i] = content
 	}
 	between.Gather(rules, contents, by)
+	if len(between.AsksNamed()) > 0 { // A name is known only by what it refers to.
+		if err = ownBetween(ctx, box, rules[0], nil, rules[0].AsksAddresses(between), by, between); err != nil {
+			return nil, err
+		}
+		rules[0].Knowing(by, between)
+	}
 	namer, names := runner.(ProviderNamer)
 	if asks := between.Asks(); names && len(asks) > 0 {
 		if between.IDs, err = namer.ProviderIDs(ctx, box, asks); err != nil {
@@ -659,10 +665,10 @@ func namesBetween(ctx context.Context, box Sandbox, runner Runner, rules []harne
 	var asks, addresses []string
 	for i, rule := range rules {
 		if asks = append(asks, rule.AsksOwn(contents[i], by, between)...); len(bytes.TrimSpace(contents[i])) > 0 {
-			asks, addresses = append(asks, rules[0].AsksKeys(by, between)...), rules[0].AsksAddresses()
+			asks, addresses = append(asks, rules[0].AsksKeys(by, between)...), rules[0].AsksAddresses(between)
 		}
 	}
-	if err = ownBetween(ctx, box, asks, addresses, by, between); err != nil {
+	if err = ownBetween(ctx, box, rules[0], asks, addresses, by, between); err != nil {
 		return nil, err
 	}
 	if names {
@@ -673,8 +679,9 @@ func namesBetween(ctx context.Context, box Sandbox, runner Runner, rules []harne
 
 // ownBetween asks box's login shell what it has in each variable of names, a key's, and of
 // addresses, for between: the harness starts in such a shell, and a profile may set one anew.
-func ownBetween(ctx context.Context, box Sandbox, names, addresses []string, by harnessprofile.Launched,
-	between *harnessprofile.AddressNames) error {
+// A NAME RULE'S PROFILE DOESN'T KNOW IS COUNTED, not said: a setting may hold a key in its place.
+func ownBetween(ctx context.Context, box Sandbox, rule harnessprofile.AddressRule, names, addresses []string,
+	by harnessprofile.Launched, between *harnessprofile.AddressNames) error {
 	if len(names) == 0 && len(addresses) == 0 {
 		return nil
 	}
@@ -685,9 +692,13 @@ func ownBetween(ctx context.Context, box Sandbox, names, addresses []string, by 
 		if len(names) == 0 {
 			names = by.Keys
 		}
+		known := slices.DeleteFunc(slices.Clone(names), func(name string) bool { return !rule.KnowsVariable(name) })
+		if others := len(names) - len(known); others > 0 {
+			known = append(known, fmt.Sprintf("%d more that the harness's settings name", others))
+		}
 		return settingsStay(fmt.Errorf("sandbox: the run may sign in by %s, and the login shell of box %s did not say what it "+
 			"has there: have its profile leave a shell that runs a command, or set them in the harness's login file: %w",
-			strings.Join(names, ", "), box.ID(), err))
+			strings.Join(known, ", "), box.ID(), err))
 	}
 	return nil
 }

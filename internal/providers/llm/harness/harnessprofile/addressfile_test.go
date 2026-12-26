@@ -1191,6 +1191,8 @@ func TestNoKeyOfAPersonsOwnIsLeftWithoutItsAddress(t *testing.T) {
 		"a helper's, by a setting it reads":  {"auxiliary:\n  title_generation:\n    provider: deepseek\n    key_env: MINE\n    base_url: " + step + "\nMINE: " + own + "\n", ""},
 		"another's, by one it doesn't":       {"auxiliary:\n  curator:\n    provider: deepseek\n    key_env: MINE\n    base_url: " + step + "\nMINE: " + own + "\n", "auxiliary.curator.base_url,auxiliary.curator.key_env"},
 		"another's, by the one it does":      {"auxiliary:\n  curator:\n    provider: deepseek\n    api_key: " + own + "\n    base_url: " + step + "\n", ""},
+		"another such, by one it doesn't":    {"auxiliary:\n  background_review:\n    provider: deepseek\n    key_env: MINE\n    base_url: " + step + "\nMINE: " + own + "\n", "auxiliary.background_review.base_url,auxiliary.background_review.key_env"},
+		"a setting nobody reads, of no real": {"fallback_model:\n  provider: deepseek\n  base_url: " + step + "\n  some_new_key_env: MINE\nMINE: x\n", "fallback_model.base_url"},
 		"a helper's that runs as a subagent": {"auxiliary:\n  review:\n    provider: deepseek\n    api_key: " + own + "\n    base_url: " + step + "\n", "auxiliary[0].api_key,auxiliary[0].base_url"},
 		"a helper's, which nothing sets":     {"auxiliary:\n  compression:\n    provider: deepseek\n    key_env: MINE\n    base_url: " + step + "\n", "auxiliary.compression.base_url,auxiliary.compression.key_env"},
 	} {
@@ -1231,17 +1233,21 @@ func TestAKeyThatSignsFromAReleaseOnGoesWithItsAddressBefore(t *testing.T) {
 		"by another name":            {provider: "claude", ids: claude, release: "0.23.3", out: both},
 		"by another name, after":     {provider: "claude", ids: claude, release: "1.1.1"},
 		"by one that wasn't settled": {provider: "claude", release: "1.1.1", out: both, unasked: true},
+		"one the harness knows not":  {provider: "somebody", ids: claude, release: "0.23.3", unasked: true},
 		"another provider":           {provider: "deepseek", release: "0.23.3", unasked: true},
 	} {
-		content := []byte("fallback_model:\n  provider: " + tc.provider + "\n  model: m2\n  base_url: https://step.example.com\n  key_env: MINE\n")
-		between := AddressNames{IDs: tc.ids, Release: tc.release}
-		between.Gather([]AddressRule{r}, [][]byte{content}, by)
-		if asks := between.AsksRelease(); asks == tc.unasked {
-			t.Errorf("%s: the release is asked for %v", name, asks)
-		}
-		settled, err := r.Settle(content, by, &between)
-		if got := strings.Join(settled.TakenOut.Settings(), ","); err != nil || got != tc.out {
-			t.Errorf("%s: %q taken out, %v; want %q", name, got, err, tc.out)
+		entry := "provider: " + tc.provider + "\n    model: m2\n    base_url: https://step.example.com\n    key_env: MINE\n"
+		listed := []byte("fallback_providers:\n  - " + entry)
+		for path, content := range map[string][]byte{"fallback_model": []byte("fallback_model:\n    " + entry), "fallback_providers[0]": listed} {
+			between := AddressNames{IDs: tc.ids, Release: tc.release}
+			between.Gather([]AddressRule{r}, [][]byte{content}, by)
+			if asks := between.AsksRelease(); asks == tc.unasked {
+				t.Errorf("%s, %s: the release is asked for %v", name, path, asks)
+			}
+			settled, err := r.Settle(content, by, &between)
+			if got := strings.Join(settled.TakenOut.Settings(), ","); err != nil || got != strings.ReplaceAll(tc.out, "fallback_model", path) {
+				t.Errorf("%s, %s: %q taken out, %v; want %q", name, path, got, err, tc.out)
+			}
 		}
 	}
 	for name, file := range map[string]string{

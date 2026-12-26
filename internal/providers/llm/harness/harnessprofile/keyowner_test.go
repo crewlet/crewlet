@@ -53,6 +53,7 @@ func TestAProvidersKeysHaveOneOwnerWhereAnAddressIsNamed(t *testing.T) {
 		"so named, an address of theirs":    {env: entry, login: "MINE" + own + at, settings: model + "  key_env: MINE\n", goes: []string{"GLM_BASE_URL", "model.key_env"}},
 		"so named, by the seat":             {env: seat, settings: model + "  key_env: MINE\n", goes: []string{"model.key_env"}},
 		"so named, by a reference":          {env: both, login: "WHICH=MINE\nMINE" + own, settings: model + "  key_env: ${WHICH}\n", goes: []string{"model.key_env"}},
+		"so named beside another name":      {env: both, login: "MINE" + own, settings: "model: {provider: glm, key_env: MINE}\n", goes: []string{"model.key_env"}},
 		"so named, for an endpoint too":     {env: both, login: "MINE" + own, settings: model + "  key_env: MINE\nproviders: {mine: {base_url: \"https://mine.example.com/v1\", key_env: MINE}}\n", goes: []string{"model.key_env"}},
 		"of a sister provider":              {env: plan, login: "ALIBABA_CODING_PLAN_API_KEY" + own + "ALIBABA_CODING_PLAN_BASE_URL=https://mine.example.com/v1\n", settings: sister, goes: []string{"ALIBABA_CODING_PLAN_API_KEY", "ALIBABA_CODING_PLAN_BASE_URL"}},
 
@@ -92,7 +93,7 @@ func TestAProvidersKeysHaveOneOwnerWhereAnAddressIsNamed(t *testing.T) {
 				t.Fatalf("%s: %v", name, err)
 			}
 			contents[2], went = rest, append(went, names...)
-			between := AddressNames{Homes: map[string]string{"zai": "https://api.z.ai/api/paas/v4"}}
+			between := AddressNames{IDs: map[string]string{"glm": "zai"}, Homes: map[string]string{"zai": "https://api.z.ai/api/paas/v4"}}
 			between.Gather(rules, contents, by)
 			for i, rule := range rules {
 				settled, err := rule.Settle(contents[i], by, &between)
@@ -210,7 +211,7 @@ func TestAProfilesAddressIsHeldToTheLaunchs(t *testing.T) {
 		if !slices.Equal(goes, tc.goes) {
 			t.Errorf("%s: %q goes from the files, want %q", name, goes, tc.goes)
 		}
-		if asks := settings.AsksAddresses(); !slices.Contains(asks, "GLM_BASE_URL") || !slices.Contains(asks, "OPENROUTER_BASE_URL") {
+		if asks := settings.AsksAddresses(&AddressNames{}); !slices.Contains(asks, "GLM_BASE_URL") || !slices.Contains(asks, "OPENROUTER_BASE_URL") {
 			t.Errorf("the login shell is asked for %q", asks)
 		}
 	}

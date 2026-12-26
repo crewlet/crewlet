@@ -151,7 +151,7 @@ func (r AddressRule) addressable(doc map[string]any, by Launched, between *Addre
 			section, _ := value.(map[string]any)
 			for _, vendor := range part.WriteAddress {
 				entry, isEntry := section[vendor].(map[string]any)
-				if !isEntry && (section[vendor] != nil || !strings.EqualFold(textOf(section[r.Provider]), vendor)) {
+				if !isEntry && (section[vendor] != nil || !strings.EqualFold(r.calledOne(textOf(section[r.Provider]), by, between), vendor)) {
 					continue
 				}
 				signed := slices.DeleteFunc(slices.Clone(by.Keys), func(key string) bool {
@@ -171,7 +171,7 @@ func (r AddressRule) addressable(doc map[string]any, by Launched, between *Addre
 					under(item, append(at, i))
 				}
 			case map[string]any:
-				name := strings.ToLower(textOf(value[r.Provider]))
+				name := strings.ToLower(r.calledOne(textOf(value[r.Provider]), by, between))
 				id := name
 				if known, ok := between.id(name); ok {
 					id = known
@@ -308,7 +308,7 @@ func (r AddressRule) AsksOwn(content []byte, by Launched, between *AddressNames)
 		}
 		asked[variable] = true
 	}
-	for _, p := range r.places(doc, known) {
+	for _, p := range r.places(doc, known, between) {
 		for _, key := range p.own {
 			ask(key.variable)
 		}
@@ -351,9 +351,10 @@ func (r AddressRule) AsksKeys(by Launched, between *AddressNames) []string {
 }
 
 // AsksAddresses is each variable the box's login shell is asked for that says where a
-// provider's calls go, sorted: a profile may set it, over the launch's.
-func (r AddressRule) AsksAddresses() []string {
-	var names []string
+// provider's calls go, or that a name in the files refers to, sorted: a profile may set it,
+// over the launch's.
+func (r AddressRule) AsksAddresses(between *AddressNames) []string {
+	names := between.AsksNamed()
 	for _, route := range r.Routes {
 		names = append(names, route.addresses()...)
 	}

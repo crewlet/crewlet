@@ -823,7 +823,8 @@ func TestTheLoginShellSaysWhatItSets(t *testing.T) {
 // leaves it as the first did, whichever the box's profile sets, and its log has no value.
 //
 // Not parallel: it captures the process-wide logger. Mutations, each red: ask no login shell;
-// ask the harness for no usual address; go on where the login shell doesn't answer.
+// ask the harness for no usual address; go on where the login shell doesn't answer, or say
+// the name that the file gives for a variable.
 func TestASecondLaunchLeavesAHelpersKeyAsTheFirstDid(t *testing.T) {
 	profile, _ := harnessprofile.Builtin("hermes")
 	const rel, usual = ".hermes/config.yaml", "https://openrouter.example/api/v1"
@@ -851,7 +852,7 @@ func TestASecondLaunchLeavesAHelpersKeyAsTheFirstDid(t *testing.T) {
 		for launch := range 2 {
 			err := settleAll(t, coordinator, req, box, runner, launch == 0)
 			got := readOr(t, filepath.Join(box.Home(), rel))
-			if (err != nil) != tc.ends || tc.ends && !strings.Contains(err.Error(), "OWN_KEY") {
+			if (err != nil) != tc.ends || tc.ends && (strings.Contains(err.Error(), "OWN_KEY") || !strings.Contains(err.Error(), "OPENROUTER_API_KEY, OPENROUTER_API_KEY_2, 1 more that")) {
 				t.Fatalf("%s: launch %d: %v, want it ended %v", name, launch, err, tc.ends)
 			}
 			if !strings.Contains(got, tc.has) || tc.lacks != "" && strings.Contains(got, tc.lacks) || launch == 1 && got != first {
@@ -1165,6 +1166,40 @@ func TestTheHarnesssReleaseSaysWhetherAKeyKeepsItsAddress(t *testing.T) {
 				t.Errorf("the log says the harness could not say: %v", said)
 			}
 		})
+	}
+}
+
+// A NAME THAT A SHELL PROFILE GIVES IS KNOWN BEFORE ANYBODY IS ASKED ABOUT IT: the file is
+// judged as with the name written out, and the harness is asked whose no reference is.
+//
+// Mutations, each red: ask the login shell for the keys' variables and the addresses' alone;
+// go on with what the names were before it answered.
+func TestANameThatAProfileGivesIsKnownBeforeAnybodyIsAsked(t *testing.T) {
+	t.Parallel()
+	profile, _ := harnessprofile.Builtin("hermes")
+	const file = "fallback_providers:\n  - provider: ${PV}\n    model: m2\n    base_url: https://step.example.com\n    key_env: MINE\n"
+	for provider, tc := range map[string]struct {
+		stays bool
+		asked []string
+	}{"anthropic": {}, "deepseek": {stays: true}, "somebody": {stays: true, asked: []string{"somebody"}}} {
+		local := newDirect(t)
+		req := launchReq("t1")
+		req.Spec.AddressFiles, req.given.EntryVars = profile.AddressRules(), []string{"ANTHROPIC_API_KEY"}
+		req.given.Env = map[string]string{"ANTHROPIC_API_KEY": "sk-value-1", "ANTHROPIC_BASE_URL": "https://entry.example.com", "MINE": "own-key-0123"}
+		box := mustCreate(t, local, Spec{TurnID: "t1", Placement: local.opts.Placement})
+		home := filepath.Join(box.Home(), ".hermes/config.yaml")
+		writeFile(t, home, file)
+		writeFile(t, filepath.Join(box.Home(), ".profile"), "export PV="+provider+"\n")
+		runner := &namedProviders{ids: map[string]string{}, release: "0.23.3"}
+		if err := settleAll(t, newCoordRig(t).coordinator, req, box, runner, true); err != nil {
+			t.Fatalf("%s: settleAddresses: %v", provider, err)
+		}
+		if got := readOr(t, home); (got == file) != tc.stays {
+			t.Errorf("%s: the file holds\n%s\nwant it as it was %v", provider, got, tc.stays)
+		}
+		if asked := slices.Compact(slices.Sorted(slices.Values(runner.asked))); !slices.Equal(asked, tc.asked) {
+			t.Errorf("%s: the harness is asked whose %q are, want %q", provider, asked, tc.asked)
+		}
 	}
 }
 

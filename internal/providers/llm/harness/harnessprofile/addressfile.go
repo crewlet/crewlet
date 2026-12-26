@@ -370,7 +370,7 @@ func (r AddressRule) LessAddress(content []byte, by Launched, between *AddressNa
 		}
 		return nil, nil, fmt.Errorf("reading it as YAML: %w", err)
 	}
-	places := r.places(doc, by)
+	places := r.places(doc, by, between)
 	all := map[string]bool{}
 	for _, p := range places {
 		for _, name := range p.providers {
@@ -454,7 +454,7 @@ func (r AddressRule) keysAstray(places []*addressPlace, by Launched, between *Ad
 			len(p.at()) == 0 && slices.ContainsFunc(p.names(), func(name string) bool { return lost[name] })
 		for _, key := range p.keys {
 			own := len(key.path) == len(p.path)+1
-			if own && !beside || !own && !lost[endpointName(key.provider)] ||
+			if own && !beside || !own && !slices.ContainsFunc(key.providers, func(name string) bool { return lost[endpointName(name)] }) ||
 				key.byName && between.holding(key.text, by) < HoldsKey ||
 				slices.ContainsFunc(p.named, func(named namedKey) bool { return pathKey(named.path) == pathKey(key.path) }) {
 				continue
@@ -515,7 +515,7 @@ func (r AddressRule) lessVariables(content []byte, by Launched, between *Address
 	if read = between.resolve(r, read, by); read.past != nil {
 		return nil, nil, read.past
 	}
-	rest, taken = read.less(content, r.knowsVariable, func(set envSet) string {
+	rest, taken = read.less(content, r.KnowsVariable, func(set envSet) string {
 		if between.unalike[lineSet{r.Path, set.from, set.name, set.raw}] {
 			return whyUnalike
 		}
