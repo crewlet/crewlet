@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
@@ -24,30 +25,30 @@ func (e *Engine) moduleJobs() []maintenance.Job {
 	if e.modules == nil {
 		return nil
 	}
-	named := func(ctx context.Context) (map[string]config.Module, error) {
-		company, err := e.servedFleetRevision(ctx)
-		if err != nil {
-			return nil, err
-		}
-		return company.Config.Modules, nil
-	}
-	jobs := []maintenance.Job{{Name: "module_files", Scope: maintenance.NodeLocal,
-		Run: func(ctx context.Context, now, _ time.Time) (int64, error) {
-			modules, err := named(ctx)
-			if err != nil {
+	job := func(name string, scope maintenance.Scope, keep func(context.Context, map[string]config.Module, time.Time) (int64, error)) maintenance.Job {
+		return maintenance.Job{Name: name, Scope: scope, Run: func(ctx context.Context, now, _ time.Time) (int64, error) {
+			company, err := e.servedFleetRevision(ctx)
+			switch {
+			// NO FAULT, and nothing to judge by: a fleet with no company yet,
+			// and a node that is still applying the newest one.
+			case errors.Is(err, maintenance.ErrNoActiveRevision), errors.Is(err, maintenance.ErrRevisionPropagating):
+				log.DebugContext(ctx, "modules_not_judged", "job", name, "reason", err.Error())
+				return 0, nil
+			case err != nil:
 				return 0, err
 			}
-			return e.modules.Sweep(modules, now.Add(-moduleFileAge))
-		}}}
+			return keep(ctx, company.Config.Modules, now)
+		}}
+	}
+	jobs := []maintenance.Job{job("module_files", maintenance.NodeLocal,
+		func(_ context.Context, named map[string]config.Module, now time.Time) (int64, error) {
+			return e.modules.Sweep(named, now.Add(-moduleFileAge))
+		})}
 	if e.modules.Rows == nil {
 		return jobs
 	}
-	return append(jobs, maintenance.Job{Name: "module_packages", Scope: maintenance.Fleet,
-		Run: func(ctx context.Context, now, _ time.Time) (int64, error) {
-			modules, err := named(ctx)
-			if err != nil {
-				return 0, err
-			}
-			return e.modules.Settle(ctx, modules, now.Add(-maintenance.RevisionRetention))
-		}})
+	return append(jobs, job("module_packages", maintenance.Fleet,
+		func(ctx context.Context, named map[string]config.Module, now time.Time) (int64, error) {
+			return e.modules.Settle(ctx, named, now.Add(-maintenance.RevisionRetention))
+		}))
 }
