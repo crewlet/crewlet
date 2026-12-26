@@ -58,6 +58,11 @@ type Entry struct {
 	// Logo is the module's own, an SVG file.
 	Logo string `json:"logo"`
 
+	// Readme is its README, in Markdown, and Licence the first line of its
+	// licence, which names it.
+	Readme  string `json:"readme"`
+	Licence string `json:"licence"`
+
 	// Versions are the published ones, the newest first.
 	Versions []Version `json:"versions"`
 }
@@ -67,6 +72,9 @@ type Version struct {
 	Version string `json:"version"`
 	Source  string `json:"source"`
 	Digest  string `json:"digest"`
+
+	// Published is the day it was, as the store's folder says.
+	Published time.Time `json:"published"`
 
 	// Format is the module format it is written in.
 	Format int `json:"format"`
@@ -155,8 +163,8 @@ func (x *Index) check() error {
 	seen := map[string]bool{}
 	for _, e := range x.Modules {
 		switch {
-		case e.Name == "" || e.Title == "" || e.Summary == "" || e.Publisher == "" || e.Logo == "" || len(e.Versions) == 0:
-			return fmt.Errorf("%q needs a name, a title, a summary, a publisher, a logo and a version", e.Name)
+		case e.Name == "" || e.Title == "" || e.Summary == "" || e.Publisher == "" || e.Logo == "" || e.Readme == "" || e.Licence == "" || len(e.Versions) == 0:
+			return fmt.Errorf("%q needs a name, a title, a summary, a publisher, a logo, a README, a licence and a version", e.Name)
 		case seen[e.Name]:
 			return fmt.Errorf("%q is listed twice", e.Name)
 		case !slices.Contains(module.Categories, e.Category):
@@ -166,9 +174,9 @@ func (x *Index) check() error {
 		versions := map[string]bool{}
 		for _, v := range e.Versions {
 			if r, err := registry.ParseReference(v.Source); err != nil || r.Version != "" || !digestShape.MatchString(v.Digest) ||
-				v.Version == "" || v.Format < 1 || versions[v.Version] {
+				v.Version == "" || v.Published.IsZero() || v.Format < 1 || versions[v.Version] {
 				return fmt.Errorf("%q has a version %q that can't be fetched: it needs an address without a version, "+
-					"a digest and a format, and to be listed once", e.Name, v.Version)
+					"a digest, a day and a format, and to be listed once", e.Name, v.Version)
 			}
 			versions[v.Version] = true
 		}

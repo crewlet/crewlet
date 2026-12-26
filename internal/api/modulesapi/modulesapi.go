@@ -176,6 +176,10 @@ type Offered struct {
 	// into a page.
 	Logo string `json:"logo"`
 
+	// Readme is Markdown, and Licence its licence's name.
+	Readme  string `json:"readme"`
+	Licence string `json:"licence"`
+
 	// Newest is the newest version this engine can run, and null where every
 	// one needs a newer engine.
 	Newest *storeindex.Version `json:"newest"`
@@ -195,7 +199,8 @@ func (s *Service) store(w http.ResponseWriter, r *http.Request) {
 			shelf.Problem = listing.Late.Error()
 		}
 		for _, e := range listing.Modules {
-			o := Offered{Name: e.Name, Title: e.Title, Summary: e.Summary, Category: e.Category, Publisher: e.Publisher, Logo: e.Logo}
+			o := Offered{Name: e.Name, Title: e.Title, Summary: e.Summary, Category: e.Category, Publisher: e.Publisher,
+				Logo: e.Logo, Readme: e.Readme, Licence: e.Licence}
 			if v, ok := e.Newest(); ok {
 				o.Newest = &v
 			}

@@ -1087,10 +1087,12 @@ For whoever publishes a store, the signed list of modules a node [offers](../get
 publisher: Acme
 source: ghcr.io/acme/crewlet-stripe
 versions:
-  2.1.0: "sha256:9f2c…"     # as crewlet module push prints it
+  2.1.0:
+    published: 2026-12-14
+    digest: "sha256:9f2c…"     # as crewlet module push prints it
 ```
 
-The command fetches every version named, checks it as the engine will, and reads the title, the logo and what it asks for out of the package. Without an address it stops there, so a pull request can be checked without the key. With one it signs the list and publishes it, in place of the one before. The key is an Ed25519 private key as `openssl genpkey -algorithm ed25519` writes it. An engine takes a list only from a key it ships.
+The command fetches every version named, checks it as the engine will, and reads its title, logo, README, licence and what it asks for out of the package. Without an address it stops there, so a pull request can be checked without the key. With one it signs the list and publishes it, in place of the one before. The key is an Ed25519 private key as `openssl genpkey -algorithm ed25519` writes it. An engine takes a list only from a key it ships.
 
 ---
 

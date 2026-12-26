@@ -88,7 +88,7 @@ func built(t *testing.T, s *shelf, at time.Time, versions ...string) *storeindex
 	t.Helper()
 	entry := "publisher: Acme\nsource: " + source + "\nversions:\n"
 	for _, v := range versions {
-		entry += "  " + v + ": " + s.published(t, v) + "\n"
+		entry += "  " + v + ": {published: 2026-12-14, digest: \"" + s.published(t, v) + "\"}\n"
 	}
 	index, err := storeindex.Build(t.Context(), fstest.MapFS{"tracker.yaml": {Data: []byte(entry)}}, s, at)
 	if err != nil {
@@ -125,7 +125,8 @@ func TestAListIsBuiltFromThePackages(t *testing.T) {
 	if !ok || newest.Version != "1.10.0" || newest.Source != source || len(newest.Asks.Hosts) == 0 {
 		t.Errorf("the newest is %+v", newest)
 	}
-	if e.Name != "tracker" || e.Title != "Acme Tracker" || e.Publisher != "Acme" || e.Logo != "<svg/>" || e.Category != "work" {
+	if e.Name != "tracker" || e.Title != "Acme Tracker" || e.Publisher != "Acme" || e.Logo != "<svg/>" || e.Category != "work" ||
+		e.Readme != "# T\n" || e.Licence != "MIT" || newest.Published.Day() != 14 {
 		t.Errorf("the entry is %+v", e)
 	}
 	for i := range e.Versions {
@@ -142,15 +143,16 @@ func TestAStoreThatListsWhatIsNotThereIsNotBuilt(t *testing.T) {
 	digest := s.published(t, "1.4.0")
 	none := "sha256:" + strings.Repeat("0", 64)
 	for says, file := range map[string]string{
-		"no such public package":         "publisher: Acme\nsource: " + source + "\nversions: {1.4.0: \"" + none + "\"}\n",
-		"the package says it is":         "publisher: Acme\nsource: " + source + "\nversions: {1.5.0: \"" + digest + "\"}\n",
-		"is no digest":                   "publisher: Acme\nsource: " + source + "\nversions: {1.4.0: latest}\n",
-		"needs a publisher":              "source: " + source + "\nversions: {1.4.0: \"" + digest + "\"}\n",
-		"list it under versions":         "publisher: Acme\nsource: " + source + ":1.4.0\nversions: {1.4.0: \"" + digest + "\"}\n",
-		"field licence not found in typ": "publisher: Acme\nlicence: MIT\nsource: " + source + "\nversions: {1.4.0: \"" + digest + "\"}\n",
+		"no such public package":         "publisher: Acme\nsource: " + source + "\nversions: {1.4.0: {published: 2026-12-14, digest: \"" + none + "\"}}\n",
+		"the package says it is":         "publisher: Acme\nsource: " + source + "\nversions: {1.5.0: {published: 2026-12-14, digest: \"" + digest + "\"}}\n",
+		"is no digest":                   "publisher: Acme\nsource: " + source + "\nversions: {1.4.0: {published: 2026-12-14, digest: latest}}\n",
+		"needs a publisher":              "source: " + source + "\nversions: {1.4.0: {published: 2026-12-14, digest: \"" + digest + "\"}}\n",
+		"a digest, a day":                "publisher: Acme\nsource: " + source + "\nversions: {1.4.0: {digest: \"" + digest + "\"}}\n",
+		"list it under versions":         "publisher: Acme\nsource: " + source + ":1.4.0\nversions: {1.4.0: {published: 2026-12-14, digest: \"" + digest + "\"}}\n",
+		"field licence not found in typ": "publisher: Acme\nlicence: MIT\nsource: " + source + "\nversions: {1.4.0: {published: 2026-12-14, digest: \"" + digest + "\"}}\n",
 	} {
 		_, err := storeindex.Build(t.Context(), fstest.MapFS{"tracker.yaml": {Data: []byte(file)}}, s, monday)
-		if err == nil || !strings.Contains(err.Error(), says) || !strings.Contains(err.Error(), "tracker.yaml") {
+		if err == nil || !strings.Contains(err.Error(), says) || !strings.Contains(err.Error(), "tracker") {
 			t.Errorf("%q says %v", says, err)
 		}
 	}

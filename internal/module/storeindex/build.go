@@ -26,8 +26,11 @@ import (
 type listed struct {
 	Publisher string `yaml:"publisher"`
 	Source    string `yaml:"source"`
-	// Versions gives each listed version's digest.
-	Versions map[string]string `yaml:"versions"`
+	// Versions are the listed ones, by their numbers.
+	Versions map[string]struct {
+		Digest    string    `yaml:"digest"`
+		Published time.Time `yaml:"published"`
+	} `yaml:"versions"`
 }
 
 // Build makes the list of the modules a store's folder names, fetching every
@@ -75,7 +78,8 @@ func entry(ctx context.Context, folder fs.FS, file string, from Registry) (Entry
 	}
 	e := Entry{Name: strings.TrimSuffix(path.Base(file), ".yaml"), Publisher: l.Publisher}
 	for _, version := range slices.SortedFunc(maps.Keys(l.Versions), newerFirst) {
-		files, d, err := published(ctx, from, at, l.Versions[version])
+		v := l.Versions[version]
+		files, d, err := fetched(ctx, from, at, v.Digest)
 		switch {
 		case err != nil:
 			return Entry{}, fmt.Errorf("version %s: %w", version, err)
@@ -85,14 +89,16 @@ func entry(ctx context.Context, folder fs.FS, file string, from Registry) (Entry
 		// AS THE NEWEST HAS THEM.
 		if len(e.Versions) == 0 {
 			e.Title, e.Summary, e.Category, e.Logo = d.Title, d.Summary, d.Category, string(files.Logo)
+			named, _, _ := strings.Cut(strings.TrimSpace(string(files.Licence)), "\n")
+			e.Readme, e.Licence = string(files.Readme), strings.TrimSpace(named)
 		}
-		e.Versions = append(e.Versions, Version{Version: version, Source: l.Source, Digest: l.Versions[version],
-			Format: module.Format, Asks: asks.Of(d)})
+		e.Versions = append(e.Versions, Version{Version: version, Source: l.Source, Digest: v.Digest,
+			Published: v.Published, Format: module.Format, Asks: asks.Of(d)})
 	}
 	return e, nil
 }
 
-func published(ctx context.Context, from Registry, at registry.Reference, digest string) (pack.Files, *module.Definition, error) {
+func fetched(ctx context.Context, from Registry, at registry.Reference, digest string) (pack.Files, *module.Definition, error) {
 	if !digestShape.MatchString(digest) {
 		return pack.Files{}, nil, fmt.Errorf("%q is no digest; crewlet module push prints it", digest)
 	}
