@@ -14,9 +14,11 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'cases'
-          - 'seeds 7000000-7000500'
+          - 'seeds 9000000-9000500'
           - 'seeds 9001000-9001500'
+          - 'seeds 9001500-9002000'
+          - 'seeds 9002000-9002500'
+          - 'seeds 9002500-9003000'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -25,7 +27,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 09f3d02981dc15afb901908f370c5a233a3e0717
+          ref: f16d0fc27eb66b86b07aef543048a87300bda568
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
