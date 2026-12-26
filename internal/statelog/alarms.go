@@ -2379,7 +2379,8 @@ var table = []rule{
 			"last confirmation, and the person signs in again. Read the issuer_check_unanswered lines on this " +
 			"node: silence is the issuer or the network to it, and a refusal is this client's registration " +
 			"there (`api.auth.oidc.client_id`, the refresh token grant, no client secret). Answers the store " +
-			"doesn't take end nobody's session: read the issuer_check_answers_unkept lines. Where no refresh token " +
+			"doesn't take end nobody's session for about a day, then everybody signs in again: read the " +
+			"issuer_check_answers_unkept lines. Where no refresh token " +
 			"comes, look for api_issuer_check_not_filed lines. See docs/concepts/identity-and-access.md, The " +
 			"issuer is asked again every hour.",
 	},

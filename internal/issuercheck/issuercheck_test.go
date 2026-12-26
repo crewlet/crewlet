@@ -70,7 +70,7 @@ func (i *issuer) Renew(_ context.Context, held oidc.RefreshToken, subject string
 			return oidc.Refresh{Token: held}, err
 		}
 	}
-	if dies := i.dies[subject]; i.good[subject] != held || !dies.IsZero() && !time.Now().Before(dies) {
+	if dies := i.dies[subject]; i.good[subject] != held || !dies.IsZero() && !time.Now().Before(dies) { //fixedwait:stated the bubble's clock, by which its tokens die
 		if i.mute {
 			return oidc.Refresh{Token: held}, down()
 		}
@@ -159,6 +159,8 @@ func (r *rig) node(asks Issuer, cipher Cipher) *Duty {
 		},
 		Grace: func() time.Duration { return r.grace },
 		Claim: func(_ context.Context, wanted bool) (bool, error) {
+			r.mu.Lock()
+			defer r.mu.Unlock()
 			switch {
 			case wanted && r.holder == nil:
 				r.holder = d
@@ -190,7 +192,7 @@ func (r *rig) CreateIssuerCheck(ctx context.Context, c coord.IssuerCheck) (coord
 }
 
 func (r *rig) UpdateIssuerCheck(ctx context.Context, c coord.IssuerCheck) (coord.IssuerCheck, bool, error) {
-	if time.Now().Before(r.noWritesUntil) {
+	if time.Now().Before(r.noWritesUntil) { //fixedwait:stated the bubble's clock, by which the store's trouble ends
 		return coord.IssuerCheck{}, false, errors.New("the store can't be reached")
 	}
 	return r.fleet.UpdateIssuerCheck(ctx, c)
@@ -226,7 +228,20 @@ func (r *rig) signInAll(n int) {
 	}
 }
 
+// signInApart signs n people in over [askAfter], the node at work meanwhile.
+//
+//fixedwait:bubble
+func (r *rig) signInApart(n int) {
+	r.t.Helper()
+	for i := range n {
+		r.signIn(fmt.Sprint("p", i), "rt")
+		r.stepFor(r.duty, askAfter/time.Duration(n))
+	}
+}
+
 // stepFor steps d every tick for that long.
+//
+//fixedwait:bubble
 func (r *rig) stepFor(d *Duty, long time.Duration) {
 	r.t.Helper()
 	r.stepAll(long, d)
@@ -372,6 +387,27 @@ func TestALongStopAndOneBadAnswerEndNobody(t *testing.T) {
 			return nil
 		}
 	}
+	refusing := func(asks int, silent ...int) func(int, string) error {
+		return func(n int, subject string) error {
+			if n <= asks {
+				return refuse(n, subject)
+			}
+			return nth(silent...)(n, subject)
+		}
+	}
+	eachOf := func(people, asks int) func(int, string) error {
+		had := map[string]int{}
+		return func(_ int, subject string) error {
+			var n int
+			if _, err := fmt.Sscanf(subject, "p%d", &n); err != nil {
+				return err
+			}
+			if had[subject]++; n < people && had[subject] <= asks {
+				return down()
+			}
+			return nil
+		}
+	}
 	for name, c := range map[string]struct {
 		answer func(int, string) error
 		long   time.Duration // until when it holds
@@ -386,6 +422,16 @@ func TestALongStopAndOneBadAnswerEndNobody(t *testing.T) {
 		"refused for twelve minutes":        {refuse, 12 * Tick},
 		"silent for twelve minutes":         {silent, 12 * Tick},
 		"nine minutes of silence":           {nth(1, 2, 3, 4, 5, 6, 7, 8, 9), always},
+		"refused to the middle of a round":  {refusing(60), always},
+		"the same, then one silence":        {refusing(60, 70), always},
+		"silent, about one a while longer": {func(n int, subject string) error {
+			if n <= asksOfOne || subject == "p0" && n <= 50 {
+				return down()
+			}
+			return nil
+		}, always},
+		"silent about one for two asks":         {nth(1, 2), always},
+		"silent about each of twenty six times": {eachOf(20, 6), always},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -488,8 +534,12 @@ func TestALongStopAndOneNodeCutOffEndNobody(t *testing.T) {
 				if r.holder != cut {
 					t.Fatal("the lease didn't come back")
 				}
-				if len(r.ended) != 0 {
-					t.Errorf("%d of 40 are signed out: %v", len(r.ended), r.ended)
+				want := map[string]Why{}
+				if name == "no key to the tokens" {
+					want["p7"] = WhySilent // it had its chance on both
+				}
+				if !maps.Equal(r.ended, want) {
+					t.Errorf("signed out: %v, want %v", r.ended, want)
 				}
 			})
 		})
@@ -611,7 +661,7 @@ func TestWithNoGraceAMinutesTroubleEndsNobody(t *testing.T) {
 	refusing := func(r *rig) *Duty {
 		stops := time.Now().Add(askAfter + 9*Tick)
 		return r.node(&issuer{good: r.issuer.good, dies: r.issuer.dies, answer: func(int, string) error {
-			if time.Now().Before(stops) {
+			if time.Now().Before(stops) { //fixedwait:stated the bubble's clock, by which the issuer's trouble ends
 				return about("temporarily_unavailable")
 			}
 			return nil
@@ -658,13 +708,17 @@ func TestAnotherNodesAnswerThatCantBeReadEndsNobody(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				r := newRig(t)
-				r.signIn("jane", "rt") // whom the ask is about
 				id := r.signIn("omar", "rt")
+				time.Sleep(time.Second)
+				r.signIn("jane", "rt")
 				time.Sleep(12 * time.Hour)
 				r.issuer.answer = silent
 				r.stepFor(r.duty, handsOnAfter+stayOff)
 				if len(r.ended) != 0 {
 					t.Fatalf("ended %v before the lease came back", r.ended)
+				}
+				if asked := r.issuer.all(); asked[0] != "omar" {
+					t.Fatalf("asked about %v, want omar first, so jane once the lease is back", asked)
 				}
 
 				old, err := r.fleet.ListIssuerChecks(t.Context())
@@ -689,6 +743,9 @@ func TestAnotherNodesAnswerThatCantBeReadEndsNobody(t *testing.T) {
 				}
 				if _, gone := r.ended["omar"]; gone {
 					t.Error("omar is signed out, whom another node had an answer about")
+				}
+				if _, gone := r.ended["jane"]; !gone && name == "the list is behind" {
+					t.Error("jane stands, whom no node had one about")
 				}
 			})
 		})
@@ -846,34 +903,416 @@ func TestASessionEndsAfterTheHourAndTheGraceUnanswered(t *testing.T) {
 	}
 }
 
-// A PERSON REFUSED FOR GOOD ENDS ALONE beside a company the issuer answers for, once
-// their time is over: also one so large that somebody else's good answer always comes
-// within minutes. Mutation: end one only while nobody has a good answer.
+// A PERSON THE ISSUER GIVES NO GOOD ANSWER ABOUT ENDS ALONE beside a company it answers
+// for, once their time is over: also one so large that somebody else's good answer always
+// comes within minutes. Mutation: end one only while nobody has a good answer.
 func TestAPersonRefusedForGoodEndsAlone(t *testing.T) {
+	t.Parallel()
+	for name, answer := range map[string]error{"refused": about("consent_required"), "silent": down()} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				r := newRig(t)
+				r.issuer.answer = func(_ int, subject string) error {
+					if subject == "p0" {
+						return answer
+					}
+					return nil
+				}
+				r.signInApart(10)
+				r.stepFor(r.duty, 5*time.Hour-askAfter-Tick)
+				if len(r.ended) != 0 {
+					t.Fatalf("ended inside the grace: %v", r.ended)
+				}
+				r.stepFor(r.duty, 2*refusedRest)
+				if len(r.ended) != 1 || r.ended["p0"] != WhySilent {
+					t.Errorf("past the grace: %v, want p0 alone", r.ended)
+				}
+			})
+		})
+	}
+}
+
+// A REFUSAL SOON AFTER ANOTHER ENDS NOBODY, though the lease was away in between and the
+// issuer answers for the others. Mutation: count two refusals, whenever they came.
+func TestARefusalSoonAfterAnotherEndsNobody(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		r := newRig(t)
+		r.signInAll(6)
+		time.Sleep(12 * time.Hour)
+		until := time.Now().Add(5 * Tick)
 		r.issuer.answer = func(_ int, subject string) error {
-			if subject == "p0" {
-				return about("consent_required")
+			if subject == "p0" && time.Now().Before(until) {
+				return about("temporarily_unavailable")
 			}
 			return nil
 		}
-		const others = 10
-		apart := askAfter / others
-		for i := range others {
-			r.signIn(fmt.Sprint("p", i), "rt")
-			r.stepFor(r.duty, apart)
+		r.duty = r.node(late{r.issuer, time.Second}, binding{})
+		r.stepFor(r.duty, Tick)
+		r.holder = r.node(r.issuer, binding{})
+		r.stepFor(r.duty, Tick)
+		r.holder = nil
+		r.stepFor(r.duty, Tick)
+		if asked := r.issuer.all(); slices.Index(asked, "p0") == len(asked)-1 || asked[len(asked)-1] != "p0" {
+			t.Fatalf("asked about %v, want p0 again last", asked)
 		}
-		r.stepFor(r.duty, 5*time.Hour-askAfter-Tick)
+		r.stepFor(r.duty, 2*time.Hour)
 		if len(r.ended) != 0 {
-			t.Fatalf("ended inside the grace: %v", r.ended)
-		}
-		r.stepFor(r.duty, 2*refusedRest)
-		if len(r.ended) != 1 || r.ended["p0"] != WhySilent {
-			t.Errorf("past the grace: %v, want p0 alone", r.ended)
+			t.Errorf("ended %v", r.ended)
 		}
 	})
+}
+
+// A SILENCE ABOUT SOME IS NOT THE ISSUER'S ABOUT ALL: the others are asked about in time
+// for tokens that live ten minutes, and those it is silent about end alone. Mutation: ask
+// about one of them for ten ticks, and the others' tokens die meanwhile.
+func TestASilenceAboutSomeCostsNobodyElse(t *testing.T) {
+	t.Parallel()
+	for _, some := range []int{1, 3} {
+		for _, idle := range []time.Duration{10 * time.Minute, 15 * time.Minute, 30 * time.Minute, 0} {
+			t.Run(fmt.Sprintf("%d of 40, tokens live %v", some, idle), func(t *testing.T) {
+				t.Parallel()
+				synctest.Test(t, func(t *testing.T) {
+					r := newRig(t)
+					r.issuer.idle = idle
+					r.signInAll(40)
+					r.issuer.answer = func(_ int, subject string) error {
+						if len(subject) == 2 && subject < fmt.Sprint("p", some) {
+							return down()
+						}
+						return nil
+					}
+					r.stepFor(r.duty, 5*time.Hour-2*Tick)
+					if len(r.ended) != 0 {
+						t.Fatalf("ended inside the grace: %v", r.ended)
+					}
+					r.stepFor(r.duty, handsOnAfter+2*stayOff)
+					if len(r.ended) != some {
+						t.Errorf("past the grace: %v, want the %d it is silent about", r.ended, some)
+					}
+					r.stepFor(r.duty, 6*time.Hour)
+					if len(r.ended) != some {
+						t.Errorf("later: %v, want the %d it is silent about", r.ended, some)
+					}
+				})
+			})
+		}
+	}
+}
+
+// THOSE IT IS SILENT ABOUT ALONE TAKE ONE BATCH A MINUTE, since each may take [askFor],
+// and the lease stays where the others are answered. Mutations: ask about all of them at
+// every tick; take their silence for the issuer's.
+func TestThoseItIsSilentAboutTakeOneBatchAMinute(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		r := newRig(t)
+		r.signInAll(30)
+		r.issuer.answer = func(_ int, subject string) error {
+			if len(subject) == 3 && subject[1] == '1' { // p10 to p19
+				return down()
+			}
+			return nil
+		}
+		r.stepFor(r.duty, askAfter+40*Tick)
+		if r.issuer.all(); r.duty.Standing().Unanswered != 10 {
+			t.Fatalf("the standing is %+v, want ten unanswered", r.duty.Standing())
+		}
+		about := map[string]bool{}
+		for range 9 {
+			r.stepFor(r.duty, Tick)
+			asked := r.issuer.all()
+			if len(asked) != asksAtOnce || r.holder != r.duty {
+				t.Fatalf("a tick asked about %v, and the lease is kept: %t", asked, r.holder == r.duty)
+			}
+			for _, who := range asked {
+				about[who] = true
+			}
+		}
+		if len(about) != 10 {
+			t.Errorf("nine ticks asked about %v, want each of the ten", about)
+		}
+	})
+}
+
+// WHOM IT WAS SILENT ABOUT ALONE HAS A TURN AGAIN ONCE IT IS SILENT ABOUT THE OTHERS.
+// Mutation: leave them last, and they are never asked about while the others get no answer.
+func TestASilenceThatMovesOnLeavesNobodyLast(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		r := newRig(t)
+		r.signInAll(3)
+		moves := time.Now().Add(2*askAfter + 3*Tick/2) // the others are due at the next tick
+		r.issuer.answer = func(_ int, subject string) error {
+			if (subject == "p0") == time.Now().Before(moves) {
+				return down()
+			}
+			return nil
+		}
+		r.stepFor(r.duty, 8*time.Hour)
+		if _, gone := r.ended["p0"]; gone || len(r.ended) != 2 {
+			t.Errorf("ended %v, want p1 and p2 alone", r.ended)
+		}
+	})
+}
+
+// partly opens every token but those of the sign-ins in not, as a node that lacks one of
+// the keys.
+type partly struct {
+	binding
+	not map[string]bool
+}
+
+func (p partly) Decrypt(token, aad string) (string, error) {
+	for id := range p.not {
+		if strings.Contains(aad, id) {
+			return "", errors.New("no such key")
+		}
+	}
+	return p.binding.Decrypt(token, aad)
+}
+
+// unopened signs in lost people whose tokens the node answered can't open, and others
+// after them over the hour.
+//
+//fixedwait:bubble
+func (r *rig) unopened(lost, others int) *Duty {
+	r.t.Helper()
+	p := partly{not: map[string]bool{}}
+	for i := range lost {
+		p.not[r.signIn(fmt.Sprint("lost", i), "rt").String()] = true
+	}
+	r.duty = r.node(r.issuer, p)
+	r.signInApart(others)
+	return r.duty
+}
+
+// restarted is d's node started anew.
+func (r *rig) restarted(d *Duty) *Duty {
+	r.holder = nil
+	return r.node(d.o.Issuer, d.o.Cipher)
+}
+
+// A TOKEN NO NODE CAN OPEN KEEPS NOBODY IN past the grace, though the others' answers
+// come all the time, and ends nobody else. Mutation: hand on only without any answer.
+func TestATokenNoNodeOpensEndsAfterTheGrace(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct{ lost, others int }{{1, 10}, {5, 10}, {10, 2}} {
+		t.Run(fmt.Sprint(c), func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				r := newRig(t)
+				d := r.unopened(c.lost, c.others)
+				r.stepFor(d, 5*time.Hour-askAfter-Tick)
+				if len(r.ended) != 0 {
+					t.Fatalf("ended inside the grace: %v", r.ended)
+				}
+				r.stepFor(d, handsOnAfter+2*stayOff)
+				if len(r.ended) != c.lost {
+					t.Errorf("past the grace: %v, want the %d whose tokens don't open", r.ended, c.lost)
+				}
+				r.stepFor(d, 6*time.Hour)
+				if len(r.ended) != c.lost {
+					t.Errorf("later: %v, want the %d whose tokens don't open", r.ended, c.lost)
+				}
+			})
+		})
+	}
+}
+
+// A NODE THAT LACKS A KEY ENDS NOBODY WHILE ANOTHER HAS IT, after a long stop too, and with
+// no grace, though the issuer answers it about everybody else all the time. Mutation: take
+// what doesn't open for the issuer's refusal.
+func TestATokenAnotherNodeOpensEndsNobody(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct{ stood, grace time.Duration }{
+		"after a long stop": {stood: 12 * time.Hour, grace: 4 * time.Hour},
+		"with no grace":     {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				r := newRig(t)
+				r.grace = c.grace
+				peer := r.duty
+				lacks := r.unopened(3, 10)
+				if c.stood > 0 {
+					time.Sleep(c.stood)
+					lacks = r.restarted(lacks)
+				}
+				r.stepAll(12*time.Hour, lacks, peer)
+				if len(r.ended) != 0 {
+					t.Errorf("ended %v", r.ended)
+				}
+				if s := peer.Standing(); !s.Held || s.Unanswered != 0 {
+					t.Errorf("the node with the key says %+v", s)
+				}
+			})
+		})
+	}
+}
+
+// A LEASE THAT NOBODY COULD HAVE WAS AWAY FROM NOBODY: where its store can't be reached, no
+// other node had its turn, so nobody ends before one could. Mutations: go by the ten
+// minutes alone, for a silent issuer or for a token that doesn't open.
+func TestALeaseNobodyCouldHaveEndsNobody(t *testing.T) {
+	t.Parallel()
+	for name, silence := range map[string]func(int, string) error{"silent": silent, "unopened": nil} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				r := newRig(t)
+				d := r.duty
+				if silence == nil {
+					d = r.unopened(1, 2)
+				} else {
+					r.signInAll(3)
+				}
+				r.issuer.answer = silence
+				time.Sleep(12 * time.Hour)
+				d = r.restarted(d)
+				r.stepFor(d, 2*Tick)
+				claim := d.o.Claim
+				d.o.Claim = func(context.Context, bool) (bool, error) { return false, errors.New("no lease store") }
+				for range 12 {
+					time.Sleep(Tick)
+					if err := d.Step(t.Context()); err == nil {
+						t.Fatal("a step without the lease's store says nothing")
+					}
+				}
+				d.o.Claim = claim
+				r.stepFor(d, handsOnAfter)
+				if len(r.ended) != 0 {
+					t.Fatalf("ended %v before another node could have had the lease", r.ended)
+				}
+				r.stepFor(d, stayOff+Tick)
+				if len(r.ended) == 0 {
+					t.Error("nobody is signed out once one could")
+				}
+			})
+		})
+	}
+}
+
+// A TOKEN ANOTHER NODE WROTE MEANWHILE IS ANOTHER ONE, which one can open: whose this node
+// can't begins its ten minutes again. Mutation: go by the sign-in alone.
+func TestATokenWrittenMeanwhileBeginsAgain(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		r := newRig(t)
+		d := r.unopened(1, 2)
+		time.Sleep(12 * time.Hour)
+		d = r.restarted(d)
+		r.stepFor(d, handsOnAfter+stayOff)
+		all, err := r.fleet.ListIssuerChecks(t.Context())
+		if err != nil || len(r.ended) != 0 {
+			t.Fatalf("before the lease is back: ended %v, %v", r.ended, err)
+		}
+		for _, c := range all {
+			if _, won, err := r.fleet.UpdateIssuerCheck(t.Context(), c); err != nil || !won {
+				t.Fatalf("the other node's token isn't written: %t, %v", won, err)
+			}
+		}
+		r.stepFor(d, handsOnAfter+stayOff)
+		if len(r.ended) != 0 {
+			t.Fatalf("ended %v for a token of a minute ago", r.ended)
+		}
+		r.stepFor(d, 2*Tick)
+		if len(r.ended) != 1 {
+			t.Errorf("ended %v, want the one whose token doesn't open", r.ended)
+		}
+	})
+}
+
+// A HOLDER WITH AN ANSWER THE STORE DOESN'T TAKE KEEPS ITS LEASE, whatever it can't open:
+// the next one would ask with the spent token. Mutation: hand on all the same.
+func TestAnAnswerAtHandKeepsTheLease(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		r := newRig(t)
+		d := r.unopened(1, 2)
+		time.Sleep(12 * time.Hour)
+		d = r.restarted(d)
+		// The first ask is about the one that doesn't open, the others' come after it.
+		r.noWritesUntil = time.Now().Add(time.Hour)
+		r.stepFor(d, 2*Tick)
+		for minute := range 30 {
+			r.stepFor(d, Tick)
+			if s := d.Standing(); r.holder != d || s.Unkept == 0 {
+				t.Fatalf("minute %d without a write: holds the lease %t, %+v", minute, r.holder == d, s)
+			}
+		}
+	})
+}
+
+// late is a way to the issuer whose answers take that long.
+type late struct {
+	*issuer
+	wait time.Duration
+}
+
+func (l late) Renew(ctx context.Context, held oidc.RefreshToken, subject string) (oidc.Refresh, error) {
+	time.Sleep(l.wait) //fixedwait:simulated an answer that takes a while
+	return l.issuer.Renew(ctx, held, subject)
+}
+
+// slow is a node without a way out, whose asks take that long to fail.
+type slow struct {
+	*issuer
+	wait time.Duration
+}
+
+func (s slow) Renew(ctx context.Context, held oidc.RefreshToken, _ string) (oidc.Refresh, error) {
+	select {
+	case <-ctx.Done():
+	case <-time.After(s.wait): //fixedwait:simulated an ask that takes a while to fail
+	}
+	return oidc.Refresh{Token: held}, down()
+}
+
+// THE NODE WITH A WAY OUT HAS ITS TURN wherever in the minute each node ticks, though the
+// others' asks take a while to fail. Mutation: hand on after the asks, and whoever ticks
+// while one runs is passed over each time.
+//
+//fixedwait:bubble
+func TestTheNodeWithAWayOutHasItsTurn(t *testing.T) {
+	t.Parallel()
+	for _, wait := range []time.Duration{0, 15 * time.Second, askFor} {
+		for sound := 2 * time.Second; sound < Tick; sound += 11 * time.Second {
+			for cut := 5 * time.Second; cut < Tick; cut += 11 * time.Second {
+				t.Run(fmt.Sprintf("asks fail after %v, it ticks at %v, another without at %v", wait, sound, cut), func(t *testing.T) {
+					t.Parallel()
+					synctest.Test(t, func(t *testing.T) {
+						r := newRig(t)
+						r.signInAll(6)
+						time.Sleep(12 * time.Hour)
+						ctx, stop := context.WithCancel(t.Context())
+						var all sync.WaitGroup
+						for at, d := range map[time.Duration]*Duty{
+							0:     r.node(slow{r.issuer, wait}, binding{}),
+							cut:   r.node(slow{r.issuer, wait}, binding{}),
+							sound: r.duty,
+						} {
+							all.Go(func() {
+								time.Sleep(at)
+								d.Serve(ctx)
+							})
+						}
+						time.Sleep(2 * time.Hour)
+						stop()
+						all.Wait()
+						if len(r.ended) != 0 {
+							t.Errorf("%d of 6 are signed out", len(r.ended))
+						}
+						if s := r.duty.Standing(); !s.Held || s.Unanswered != 0 {
+							t.Errorf("the node with a way out says %+v", s)
+						}
+					})
+				})
+			}
+		}
+	}
 }
 
 // A SILENT ISSUER IS ASKED ABOUT ONE SIGN-IN A TICK, the same one for [asksOfOne] ticks,
@@ -887,15 +1326,16 @@ func TestASilentIssuerIsAskedAboutOneAtATime(t *testing.T) {
 		r.issuer.answer = silent
 		r.stepFor(r.duty, askAfter+(asksOfOne-1)*Tick)
 		asked := r.issuer.all()
-		if len(asked) != asksOfOne || len(slices.Compact(slices.Clone(asked))) != 1 {
-			t.Fatalf("%d ticks asked about %v, want one person each time", asksOfOne, asked)
+		if len(asked) != asksOfOne || len(slices.Compact(slices.Sorted(slices.Values(asked)))) != 2 ||
+			!slices.Equal(asked[:2], asked[3:5]) || asked[2] == asked[0] {
+			t.Fatalf("%d ticks asked about %v, want one person each time but the third", asksOfOne, asked)
 		}
-		r.stepFor(r.duty, Tick)
+		r.stepFor(r.duty, stayOff+Tick) // it hands on meanwhile
 		if next := r.issuer.all(); len(next) != 1 || next[0] == asked[0] {
 			t.Errorf("then about %v, want one other person", next)
 		}
 		r.issuer.answer = nil
-		r.stepFor(r.duty, stayOff+Tick) // it handed on meanwhile
+		r.stepFor(r.duty, Tick)
 		if again := r.issuer.all(); len(again) != 6 {
 			t.Errorf("once it answers, %v were asked about, want all six", again)
 		}
@@ -912,7 +1352,7 @@ func TestLostAnswersSpendFewTokens(t *testing.T) {
 		long time.Duration
 		mute bool
 		most int
-	}{{10 * time.Minute, true, 1}, {time.Hour, true, 6}, {10 * time.Minute, false, 5}, {time.Hour, false, 30}} {
+	}{{10 * time.Minute, true, 2}, {time.Hour, true, 7}, {10 * time.Minute, false, 5}, {time.Hour, false, 30}} {
 		t.Run(fmt.Sprintf("%v mute=%v", c.long, c.mute), func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
@@ -1074,7 +1514,13 @@ func TestALongStopAndAStoreThatTakesNoAnswerEndNobody(t *testing.T) {
 				time.Sleep(12 * time.Hour)
 				all := []*Duty{r.duty, r.node(r.issuer, binding{})}
 				r.issuer.answer = silent
-				r.stepAll(quiet, all...)
+				if quiet > 0 { // and the lease was away for a moment
+					r.stepFor(r.duty, 2*Tick)
+					r.holder = all[1]
+					r.stepFor(r.duty, Tick)
+					r.holder = nil
+					r.stepAll(quiet-3*Tick, all...)
+				}
 				r.issuer.answer = nil
 				r.noWritesUntil = time.Now().Add(3 * time.Hour)
 				r.stepAll(2*time.Hour, all...)

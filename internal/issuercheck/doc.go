@@ -32,9 +32,9 @@
 //     is silent, refuses this client, or gave nothing to ask with. The time counts
 //     from its last good answer, or from the sign-in.
 //
-// A STORE THAT CAN'T BE READ ENDS NOTHING, nor does one bad answer ([Duty.given]). So
-// after every node was down past the grace, the issuer has its chance before anybody is
-// signed out.
+// A STORE THAT CAN'T BE READ ENDS NOTHING, nor does one bad answer: a sign-in past its
+// time has its chance first ([Duty.given]). So after every node was down past the grace,
+// the issuer is asked before anybody is signed out.
 //
 // # A silent issuer, and one that refuses
 //
@@ -44,11 +44,17 @@
 // next: answers may be all that is lost, each with a spent token. A refusal is an
 // answer, so the pass goes on, and what was refused rests for [refusedRest].
 //
-// After [handsOnAfter] with no good answer it gives its lease back, HAVING ENDED NOBODY
-// FOR THAT: another node may reach the issuer, or hold the key to the tokens. It ends
-// what is past its time once it has the lease again, still gets no answer, and no record
-// shows that another node had one meanwhile. A lone node does so a quarter of an hour
-// after its first ask, and of several, none with a way out, the first to come round.
+// ONE PERSON'S TROUBLE IS NOT THE ISSUER'S. It may be silent about a single account, whose
+// ten asks would let everybody else's tokens die, so the third ask is about somebody
+// answered lately ([Duty.witness]): one token more at risk, which tells the two apart
+// ([Duty.settle]). And others' good answers say nothing about it, so each sign-in has a
+// count of its own ([Duty.bad]).
+//
+// After [handsOnAfter] with no good answer, or with a token it can't open, it gives its
+// lease back, HAVING ENDED NOBODY FOR THAT: another node may reach the issuer, or hold the
+// key. It ends what is past its time once it has the lease again, still gets no answer,
+// and no record shows that another node had one meanwhile. A lone node does so a quarter of
+// an hour after its first ask, and of several, none with a way out, the first to come round.
 //
 // # A token that is spent by its use
 //
