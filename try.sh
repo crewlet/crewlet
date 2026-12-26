@@ -20,6 +20,7 @@ brkset)
 		# shellcheck disable=SC2086 # packages are a list
 		go test -vet=off -count=1 -timeout 10m -run "$re" $pkgs > /tmp/m.log 2>&1; rc=$?
 		if grep -qE '^#|build failed' /tmp/m.log; then echo "BREAK $n DOES NOT BUILD"; grep -E '\.go:' /tmp/m.log | head -3; bad=1
+		elif [ $rc = 0 ] && ! grep -E '^ok' /tmp/m.log | grep -qv 'no tests to run'; then echo "BREAK $n RAN NO TEST"; bad=1
 		elif [ $rc = 0 ]; then echo "BREAK $n UNNOTICED"; bad=1
 		else echo "BREAK $n red: $(grep -oE '^--- FAIL: [^ ]*' /tmp/m.log | awk '{print $3}' | head -4 | tr '\n' ' ')"; fi
 	done
