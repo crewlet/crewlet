@@ -307,11 +307,12 @@ func (w *Watch) askEveryone() {
 	}
 }
 
-// askAll asks every member, once this one's own copies were read ([record.madeUp]).
+// askAll asks every member, once this one's own copies were read ([compare], [record.madeUp]).
 func (w *Watch) askAll() {
 	if before, err := w.ownCopies(); err == nil {
 		w.mu.Lock()
 		w.record.before = before
+		clear(w.record.lagged)
 		w.mu.Unlock()
 	}
 	w.ask(everyServer)
