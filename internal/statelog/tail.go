@@ -337,6 +337,17 @@ func (s SkippedRecords) count() string {
 	return least + words.Count(s.Records, "record", "records")
 }
 
+// with is s and other counted together, of records that no two of them count.
+func (s SkippedRecords) with(other SkippedRecords) SkippedRecords {
+	if s.Newest == nil || other.Newest != nil && other.Newest.Seq > s.Newest.Seq {
+		s.Newest = other.Newest
+	}
+	s.Records, s.Evicted = s.Records+other.Records, s.Evicted+other.Evicted
+	s.Writers = slices.Compact(slices.Sorted(slices.Values(slices.Concat(s.Writers, other.Writers))))
+	s.AtLeast, s.Through = s.AtLeast || other.AtLeast, max(s.Through, other.Through)
+	return s
+}
+
 // skippedCounted is how many records past the newest one lost a refusal counts: that something is
 // lost is known by then, and the number says no more than "a lot".
 const skippedCounted = 2000
@@ -351,9 +362,25 @@ const skippedCounted = 2000
 func SkippedBy(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncoder, log GenerationLog,
 	in ReanchorInputs, gone PeerGone) (SkippedRecords, error) {
 
-	if in.Followed != nil && in.Followed.Another {
-		return in.Followed.dropsLate(ctx, d, spec, enc, log, in)
+	if f := in.Followed; f != nil && (f.undecided() || f.Off) {
+		last := in.LastSeq
+		if !f.undecided() {
+			last = f.Cursor
+		}
+		dropped, err := f.drops(ctx, d, spec, enc, log, last, f.dropsFrom(in))
+		if err != nil || f.Another {
+			return dropped, err
+		}
+		skipped, err := skippedPast(ctx, d, spec, enc, log, in, gone)
+		return dropped.with(skipped), err
 	}
+	return skippedPast(ctx, d, spec, enc, log, in, gone)
+}
+
+// skippedPast is [SkippedBy] in the generations past the one these rows go on over.
+func skippedPast(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncoder, log GenerationLog,
+	in ReanchorInputs, gone PeerGone) (SkippedRecords, error) {
+
 	v, skips := in.skips(in.Next())
 	if !skips {
 		return SkippedRecords{}, nil
@@ -374,16 +401,29 @@ func SkippedBy(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEnc
 func SkippedMeanwhile(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncoder, log VerifiedReader,
 	in ReanchorInputs, gen uint32, opened uint64, gone PeerGone) (SkippedRecords, error) {
 
+	dropped := SkippedRecords{}
+	if f := in.Followed; f != nil && f.Unseen {
+		after := f.dropsFrom(in)
+		if in.Skipped.Through < opened {
+			after = max(after, in.Skipped.Through)
+		}
+		var err error
+		if dropped, err = f.drops(ctx, d, spec, enc, log, opened-1, after); err != nil {
+			return dropped, err
+		}
+	}
 	v, skips := in.skips(gen)
 	if !skips {
-		return SkippedRecords{}, nil
+		return dropped, nil
 	}
 	v.Last, v.Below, v.Gone = opened-1, opened, gone
 	// WHOLE AGAIN where the log came back shorter since.
 	if in.Skipped.Through <= v.Last {
 		v.After = max(v.After, in.Skipped.Through)
 	}
-	return countSkipped(ctx, log, v.Last, v.After, voidWalk{d: d, spec: spec, enc: enc, v: v, evicted: map[string]bool{}}.at)
+	skipped, err := countSkipped(ctx, log, v.Last, v.After,
+		voidWalk{d: d, spec: spec, enc: enc, v: v, evicted: map[string]bool{}}.at)
+	return dropped.with(skipped), err
 }
 
 // skips is which records a reanchor from these facts into opens makes void with nobody asked, up

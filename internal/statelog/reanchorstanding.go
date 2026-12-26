@@ -279,16 +279,21 @@ func opens(events []gateEvent, gen uint32, node string) (gateEvent, bool) {
 // records: these rows never had them, whoever stands on that log does, and an eviction of node
 // can be among them. evicts is whether the log still holds one, by a writer nobody can place.
 func (in ReanchorInputs) lostBeginning(node string, evicts bool) error {
-	holds := "lost its first records, which this node's rows never had, and an eviction of this node can be among " +
-		"them. If a node that counts there is left, start it, and let this one take its snapshot"
+	lost := ""
+	if gone := in.beginning(); gone != nil {
+		lost = fmt.Sprintf(" (%d to %d)", gone.From, gone.To)
+	}
+	holds := fmt.Sprintf("lost its first records, which this node's rows never had%s, and an eviction of this node can be "+
+		"among them. If a node that counts there is left, start it, and let this one take its snapshot", lost)
 	if evicts {
-		holds = fmt.Sprintf("holds an eviction of this node, and lost its first records, so nobody can tell "+
+		holds = fmt.Sprintf("holds an eviction of this node, and lost its first records%s, so nobody can tell "+
 			"whether who wrote it was evicted itself. If a node that counts there is left, start it: readmit this one "+
-			"there (`crewlet retention readmit %s -confirm %s`), and this one takes its snapshot", node, node)
+			"there (`crewlet retention readmit %s -confirm %s`), and this one takes its snapshot", lost, node, node)
 	}
 	return refuseReanchor("%s %s. `crewlet retention status` says who counts there: every node it lists on that log "+
 		"with anything but `left gen`. If none is left, stop every other node and re-run with the force flag, which "+
-		"gives up what only their rows hold, and what they were told is applied", in.Stream, holds)
+		"gives up what only their rows hold, and what they were told is applied, and what the removed records wrote", in.Stream,
+		holds)
 }
 
 // rowsStand refuses a node its own rows hold evicted.
@@ -337,7 +342,7 @@ func (d ReanchorDeps) readable(ctx context.Context, in ReanchorInputs, record []
 			"and one that can't stops there. Nothing was committed. Re-run in a minute, or with the force flag")
 	}
 	gone := "or evict it if it's gone for good. Then re-run. The force flag goes on without waiting for it"
-	if in.Trimmed || in.offLog() {
+	if in.Trimmed || in.offLog() || in.below() {
 		gone = "then re-run. If it's gone for good, re-run with the force flag, which goes on without it, and evict " +
 			"it afterwards: until this log is re-anchored, this node can evict nobody on it"
 	}

@@ -229,11 +229,11 @@ func TestAReanchorThatSkipsRecordsAsksForTheWord(t *testing.T) {
 // ROWS OLDER THAN THIS NODE'S OWN REANCHOR ARE TOLD SO, where the log is the one they are keyed
 // to and nobody else is on it: the applier has stopped, so nothing "follows" it.
 //
-// TOLD TO START EMPTY only over a log that still holds its first record: on a trimmed one an
-// empty database goes on nowhere, and the copy is all that is left.
+// TOLD TO START EMPTY on a trimmed log too, where an empty database goes on with the force flag and
+// what the trim took is lost with the copy: that is said, or the last node would think it has no way.
 //
-// Mutations: answer that there is nothing to re-anchor and the applier follows the log; tell it
-// to start empty over a trimmed log.
+// Mutations: answer that there is nothing to re-anchor and the applier follows the log; say nothing of
+// what an empty database loses on a trimmed log.
 func TestRowsOlderThanTheNodesOwnReanchorAreToldSo(t *testing.T) {
 	t.Parallel()
 	in := skippingInputs(newReanchorFixture(t))
@@ -249,9 +249,10 @@ func TestRowsOlderThanTheNodesOwnReanchorAreToldSo(t *testing.T) {
 		}
 	}
 	in.FirstSeq = 2
-	if _, _, err = in.Case(); err == nil || strings.Contains(err.Error(), "start it empty") ||
-		!strings.Contains(err.Error(), "KEEP THIS COPY") || !strings.Contains(err.Error(), "put the replaced database back") {
-		t.Errorf("on a trimmed log Case = %v, want the copy kept and no empty database", err)
+	if _, _, err = in.Case(); err == nil || !strings.Contains(err.Error(), "start it empty") ||
+		!strings.Contains(err.Error(), "with the force flag") || !strings.Contains(err.Error(), "LOSES what the trim took below 2") ||
+		!strings.Contains(err.Error(), "put the replaced database back") {
+		t.Errorf("on a trimmed log Case = %v, want an empty database named as the way on, and what it costs", err)
 	}
 	in.ReanchoredPeers = []string{"node-c"}
 	if _, _, err = in.Case(); err == nil || !strings.Contains(err.Error(), "Adopt its snapshot") ||

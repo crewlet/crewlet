@@ -98,7 +98,7 @@ func TestAReanchorRefusesEveryWayItCanBeWrong(t *testing.T) {
 			guard: confirmed(),
 			names: "already re-anchored",
 		},
-		// THE REFUSAL NAMES WHO IS AHEAD, and sends the operator there.
+		// THE REFUSAL NAMES WHO IS AHEAD, and sends the operator there, or past one that never comes back.
 		"a named peer holds history the log does not": {
 			in: func() statelog.ReanchorInputs {
 				in := reanchorInputs()
@@ -109,7 +109,8 @@ func TestAReanchorRefusesEveryWayItCanBeWrong(t *testing.T) {
 			guard: confirmed(),
 			names: "node-ahead reached 9000 holding history the log doesn't. Only " +
 				"the most caught-up node may reanchor, because everything above its " +
-				"own position is what the reanchor discards; re-anchor on node-ahead",
+				"own position is what the reanchor discards; re-anchor on node-ahead instead. If a " +
+				"peer named here is gone for good, evict it on a node this log takes an eviction from",
 		},
 		"the register could not be read": {
 			in: func() statelog.ReanchorInputs {
@@ -691,9 +692,13 @@ func TestAReanchorNamesTheCaseItAnswers(t *testing.T) {
 			if tc.want == statelog.ReanchorRecreated && tc.in.ClaimsIdentity {
 				from = 0
 			}
+			var gone *statelog.GoneRecords // what the new log lost before anybody here read it
+			if from == 0 && tc.want == statelog.ReanchorRecreated && tc.cursor > 0 {
+				gone = &statelog.GoneRecords{From: 1, To: tc.cursor}
+			}
 			if want := (statelog.ReanchorPlan{
 				Generation: tc.in.Generation + 1 + tc.skip, Case: tc.want,
-				Cursor: tc.cursor, From: from,
+				Cursor: tc.cursor, From: from, Gone: gone,
 			}); !reflect.DeepEqual(plan, want) {
 				t.Fatalf("PermitReanchor = %+v, want %+v — the plan is the case the "+
 					"status names", plan, want)

@@ -215,6 +215,16 @@ type Followed struct {
 	Another bool
 	Evicted []EvictedThere
 	stood   standsThere
+
+	// Unseen is that nobody was ever seen in it: as far as anybody can tell, the reanchor that opened it
+	// stopped after its record, and NOBODY ACCEPTED WHAT THE RECORD DROPS. So [SkippedBy] counts that
+	// too, and the peers it went past are asked about again.
+	Unseen bool
+
+	// Lacks is, where Off, the first record below Cursor that writes rows and these don't hold. THE
+	// LOG'S COPY NEED NOT BE A PREFIX OF THEIR HISTORY: that generation's rows may have read it from the
+	// start, after these had gone another way. [SkippedBy] counts what lies from there on.
+	Lacks uint64
 }
 
 // EvictedThere is one node an eviction keeps out of the generation this one goes on in, which its
@@ -255,7 +265,7 @@ type FollowFacts struct {
 	Wrote func(gen uint32) bool
 
 	// In is every node seen in it, by a record or by its row: none is before the reanchor that
-	// opened it is done.
+	// opened it is done, and a record alone says that of none.
 	In func(gen uint32) []string
 
 	// Evictions is who stands evicted by this node's rows.
@@ -274,11 +284,11 @@ func (f FollowFacts) belongs(gates foldedGates, subject string, gen uint32) bool
 	return f.Wrote(gen) || found && !word.evicts && word.gen == gen
 }
 
-// FollowOf is the generation of the log these rows go on into without opening another, nil where
-// there is none: none is past them that this node had a part in, or that an evicted node opened over
-// rows which these end up as, its record says nothing of its
-// rows, the reanchor that opened it stopped before it committed and is done again, or these rows
-// went another way than the ones it was opened over.
+// FollowOf is the generation of the log these rows go on into, or open the next one over
+// ([Followed.Differs]), nil where there is none: none is past them that this node had a part in or
+// that an evicted node opened, its record says nothing of its rows, the reanchor that opened it
+// stopped before it committed and is done again, or these rows went another way than the ones it was
+// opened over.
 func FollowOf(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncoder, log StandingLog, db ReadEstate,
 	in ReanchorInputs, facts FollowFacts) (*Followed, error) {
 
@@ -307,9 +317,12 @@ func FollowOf(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEnco
 	// The newest one this node had a part in, and the newest any evicted node opened past it.
 	var part, newest followable
 	for _, r := range records {
-		if _, out := gates.dropped[r.gen]; out || r.gen <= max(at, cp.At.Generation, newest.rec.gen) {
+		// BY THE NUMBER THESE ROWS HAVE ON THIS LOG: one they carry from a deleted log is past nothing
+		// here. Where that is no lower they hold more, so the next they open is past both.
+		if _, out := gates.dropped[r.gen]; out || r.gen <= max(at, newest.rec.gen) {
 			continue // a dropped one applies nowhere
 		}
+		unseen := len(facts.In(r.gen)) == 0
 		if r.writer != in.Node {
 			gone, err := facts.Gone(ctx, r.writer)
 			if err != nil {
@@ -323,7 +336,7 @@ func FollowOf(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEnco
 		if err != nil {
 			return nil, fmt.Errorf("statelog: decode over which rows %s's generation %d was opened: %w", spec.Name, r.gen, err)
 		}
-		if r.writer == in.Node && len(says.Rows) > 0 && says.Rows[0].Held.is(mine) && len(facts.In(r.gen)) == 0 {
+		if r.writer == in.Node && len(says.Rows) > 0 && says.Rows[0].Held.is(mine) && unseen {
 			continue // that reanchor died before it committed, and is done again
 		}
 		newest = followable{r, says}
@@ -331,23 +344,41 @@ func FollowOf(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEnco
 			part = newest
 		}
 	}
+	t, err := newTables(d, spec)
+	if err != nil {
+		return nil, err
+	}
 	follow := func(c followable) (*Followed, error) {
 		if len(c.says.Rows) == 0 {
 			return nil, nil
 		}
-		return followInto(ctx, log, cp, own, in, facts, c, anew, at, mine)
+		f, err := followInto(ctx, log, cp, own, in, facts, c, anew, at, mine, func(h HeldRecord) (bool, error) {
+			if h.Seq == 0 || h.StoredAt.IsZero() {
+				return false, nil
+			}
+			return t.hasConsumed(ctx, db, h.Generation, h.Seq, h.StoredAt)
+		})
+		if err == nil && f != nil && f.Off {
+			f.Lacks, err = lackedFrom(ctx, d, spec, db, log, at, in.FirstSeq, f.Cursor)
+		}
+		return f, err
 	}
 	if newest.rec.gen > part.rec.gen {
-		// ONE THIS NODE HAD NO PART IN only where its rows end up as every node's there, by the
-		// records themselves. Otherwise a reanchor of its own goes past it.
+		// ONE THIS NODE HAD NO PART IN, by the records themselves: gone on in only where its rows end up as
+		// every node's there. Otherwise it is an evicted peer's, whose eviction gave it up.
 		if f, err := follow(newest); err != nil || f != nil && !f.Differs() {
 			if f != nil && err == nil {
-				err = f.another(ctx, gates, at, facts)
+				f.weigh(gates, at)
+				err = f.another(ctx, gates, facts)
 			}
 			return f, err
 		}
 	}
-	return follow(part)
+	f, err := follow(part)
+	if f != nil {
+		f.weigh(gates, at)
+	}
+	return f, err
 }
 
 // followable is a generation record that rows may go on over, and what it says.
@@ -358,34 +389,42 @@ type followable struct {
 
 // followInto is [Followed] for rows at cp that go on over c's record, nil where they went another way.
 func followInto(ctx context.Context, log StandingLog, cp Checkpoint, own reanchorRows, in ReanchorInputs, facts FollowFacts,
-	c followable, anew bool, at uint32, mine HeldRecord) (*Followed, error) {
+	c followable, anew bool, at uint32, mine HeldRecord, holds func(HeldRecord) (bool, error)) (*Followed, error) {
 
 	rec := c.rec
 	rows := slices.Clone(c.says.Rows)
 	rows[0].Seq, rows[0].StoredAt = rec.seq, AppliedInstant(rec.stored)
 	f := &Followed{Opener: rows[0].row().openerOf(), Writer: rec.writer, Rows: rows, Anew: anew}
+	seen := facts.In(rec.gen)
+	f.Unseen = len(seen) == 0
 	if !f.knows(own, at) {
 		return nil, nil
 	}
 	if ok, err := f.place(ctx, log, cp, in, at, facts.OnLog); err != nil || !ok {
 		return nil, err
 	}
-	f.Holders = append(facts.In(rec.gen), rec.writer)
+	f.Holders = append(seen, rec.writer)
 	slices.Sort(f.Holders)
 	f.Holders = slices.DeleteFunc(slices.Compact(f.Holders), func(node string) bool {
 		return node == in.Node || node == "" // a record can name no writer
 	})
-	return f, f.loses(ctx, log, mine, in, at)
+	return f, f.loses(ctx, log, mine, in, at, holds)
 }
 
-// another fills in what a generation that another node opened says of who is evicted, to rows that
-// stand at generation at. A node evicted there itself goes nowhere ([ReanchorDeps.followedRows]).
-func (f *Followed) another(ctx context.Context, gates foldedGates, at uint32, facts FollowFacts) error {
+// weigh is who counts in f, and by the gates of rows at generation at.
+func (f *Followed) weigh(gates foldedGates, at uint32) {
+	if gates.reader.probe != nil { // or a log that says of nobody whether they're evicted
+		f.stood = standsThere{gates: gates, left: gates.left(at, math.MaxUint64)}
+	}
+}
+
+// another fills in what a generation that another node opened says of who is evicted. A node evicted
+// there itself goes nowhere ([ReanchorDeps.followedRows]).
+func (f *Followed) another(ctx context.Context, gates foldedGates, facts FollowFacts) error {
 	f.Another = true
 	if gates.reader.probe == nil {
-		return nil // a log that says of nobody whether they're evicted
+		return nil
 	}
-	f.stood = standsThere{gates: gates, left: gates.left(at, math.MaxUint64)}
 	held, err := facts.Evictions(ctx)
 	if err != nil {
 		return err
@@ -400,15 +439,37 @@ func (f *Followed) another(ctx context.Context, gates foldedGates, at uint32, fa
 	return nil
 }
 
-// dropsLate counts what landed after f's record and no node in f applies, for one that another node
-// opened: nobody decided about those yet. JUDGED AS THE APPLIER DOES, by f's reanchors and by who
-// stood evicted at each record. One of a node that this one's own generation evicted is given up.
-func (f *Followed) dropsLate(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncoder, log VerifiedReader,
-	in ReanchorInputs) (SkippedRecords, error) {
+// undecided is whether something f drops was never decided about: what landed after the record of
+// one that another node opened, and all that one nobody was seen in drops.
+func (f *Followed) undecided() bool { return f != nil && (f.Another || f.Unseen) }
+
+// dropsFrom is the record after which [Followed.drops] counts: f's own, or for one nobody was seen in
+// the one these rows go on at, and below that what the rows it was opened over lacked. In either what
+// these lack below where they go on.
+func (f *Followed) dropsFrom(in ReanchorInputs) uint64 {
+	after := f.Seq
+	if f.Unseen {
+		if after = f.Cursor; f.Rows[0].Lacked > 0 {
+			after = min(after, f.Rows[0].Lacked-1)
+		}
+	}
+	if f.Off {
+		after = min(after, f.Lacks-1)
+	}
+	return max(after, max(in.FirstSeq, 1)-1)
+}
+
+// drops counts what landed past after, up to last, that no node in f applies and nobody decided about
+// ([Followed.undecided]). JUDGED AS THE APPLIER DOES, by f's reanchors and by who stood evicted at
+// each record. One of a node that this one's own generation evicted is given up. BELOW f's record only
+// what that itself drops counts, if nobody was seen there, and from f.Lacks on what f's rows applied,
+// whoever wrote it: the reanchors before it were done.
+func (f *Followed) drops(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncoder, log VerifiedReader,
+	last, after uint64) (SkippedRecords, error) {
 
 	rows, gates := f.stands(), f.stood.gates
 	stood := map[int]gateView{} // by how many gate records came before
-	return countSkipped(ctx, log, in.LastSeq, max(f.Seq, max(in.FirstSeq, 1)-1),
+	return countSkipped(ctx, log, last, after,
 		func(_ context.Context, seq uint64, read loggedRecord) (*TailRecord, bool, error) {
 			env, err := read.envelope(d, spec, seq, "whether a node of that generation applies it")
 			if err != nil || frameworkRecord(env.Subject.Kind) {
@@ -417,7 +478,16 @@ func (f *Followed) dropsLate(ctx context.Context, d Domain, spec StreamSpec, enc
 			if opener, keeps := enc.GenerationSubject(env.Gen); keeps && read.subject == wireSubject(spec.SubjectPrefix, opener) {
 				return nil, false, nil
 			}
+			if f.Unseen && !f.Another && env.Gen > f.Generation {
+				return nil, false, nil // [ReanchorInputs.skips]
+			}
 			_, void := rows.voids(env.Gen, seq, d.NodeGate(env))
+			applied := !void && f.Off && seq >= f.Lacks && seq <= f.Cursor && !d.NodeGate(env)
+			if seq < f.Seq && !applied {
+				if _, before := rows[1:].voids(env.Gen, seq, d.NodeGate(env)); before || !void || !f.Unseen {
+					return nil, false, nil
+				}
+			}
 			gaveUp := false
 			if gates.reader.probe != nil {
 				before, _ := slices.BinarySearchFunc(gates.events, seq, func(e gateEvent, seq uint64) int { return cmp.Compare(e.seq, seq) })
@@ -431,7 +501,12 @@ func (f *Followed) dropsLate(ctx context.Context, d Domain, spec StreamSpec, enc
 				void = void || view.standing[subject].evicts || unplaced
 				gaveUp = f.stood.left.standing[subject].evicts
 			}
-			if !void && env.Gen <= f.Generation {
+			switch {
+			case applied && void:
+				return nil, false, nil // its writer stood evicted, so f's rows don't hold it either
+			case applied:
+				return tailRecordOf(env, seq, read), false, nil
+			case !void && env.Gen <= f.Generation:
 				return nil, false, nil
 			}
 			return tailRecordOf(env, seq, read), gaveUp, nil
@@ -440,6 +515,28 @@ func (f *Followed) dropsLate(ctx context.Context, d Domain, spec StreamSpec, enc
 
 // dropping refuses to go on in f over lost, which landed there and no node of it applies.
 func (f *Followed) dropping(stream string, lost SkippedRecords) error {
+	if f.Off && lost.Newest.Seq <= f.Cursor && lost.Newest.Seq >= f.Lacks && !f.Unseen {
+		return refuseReanchor("%s holds %s by %s that the rows in generation %d had read and this node's don't. This "+
+			"node's rows reach past what a restore left of the log, so they go on from record %d and never read those. "+
+			"The newest is %s, stored at %s. To keep them, replace this node's rows with those of a node that read "+
+			"them (stop it, "+MoveAside+" and start it again: it adopts a snapshot or replays the log), which gives "+
+			"up what only this node's rows hold. Or re-run with the discard flag, which gives them up for good", stream,
+			lost.count(), words.And(lost.Writers), f.Generation, f.Cursor, *lost.Newest,
+			lost.Newest.StoredAt.UTC().Format(time.RFC3339Nano))
+	}
+	if f.Unseen {
+		opener := "This node"
+		if f.Another {
+			opener = words.And([]string{f.Writer})
+		}
+		return refuseReanchor("%s holds %s by %s that this node's rows don't and that a reanchor here drops. %s "+
+			"opened generation %d, and no node was ever seen in it, so that reanchor may have stopped before it was "+
+			"done, and nobody was asked about them. The newest is %s, stored at %s. To keep them, re-anchor the log on "+
+			"a node whose rows hold them instead, which gives up what only this node's rows hold. Or re-run with the "+
+			"discard flag, which gives them up for good, and have what they wrote done again afterwards", stream,
+			lost.count(), words.And(lost.Writers), opener, f.Generation, *lost.Newest,
+			lost.Newest.StoredAt.UTC().Format(time.RFC3339Nano))
+	}
 	return refuseReanchor("%s holds %s by %s that landed after %s opened generation %d, and no node applies them there: "+
 		"their writers were evicted in it, or hadn't read of it yet. Going on in it loses what they wrote. The newest is "+
 		"%s, stored at %s. Re-run with the discard flag, which gives them up for good, and have what they wrote done "+
@@ -463,6 +560,13 @@ func (f *Followed) knows(own reanchorRows, at uint32) bool {
 	return true
 }
 
+// trimmedOff is whether rows at seq of generation at stand off the log though it no longer holds their
+// record to compare: they are at or past a record that reads on into a later generation, and rows of the
+// log's own history stop at that one.
+func (f *Followed) trimmedOff(seq uint64, at uint32, in ReanchorInputs) bool {
+	return seq < in.FirstSeq && slices.ContainsFunc(f.unknown(at), func(r ReanchoredRows) bool { return seq >= r.Seq })
+}
+
 // place decides where these rows go on, false where that is nowhere on this log.
 func (f *Followed) place(ctx context.Context, log StandingLog, cp Checkpoint, in ReanchorInputs, at uint32,
 	onLog bool) (bool, error) {
@@ -470,7 +574,7 @@ func (f *Followed) place(ctx context.Context, log StandingLog, cp Checkpoint, in
 	switch {
 	case f.Anew:
 		f.Cursor = 0
-	case onLog && !pastEnd(cp.At.Seq, in.LastSeq):
+	case onLog && !pastEnd(cp.At.Seq, in.LastSeq) && !f.trimmedOff(cp.At.Seq, at, in):
 		f.Cursor = cp.At.Seq
 		for _, r := range f.unknown(at) {
 			if r.row().lacks(cp.At.Seq) {
@@ -490,6 +594,10 @@ func (f *Followed) place(ctx context.Context, log StandingLog, cp Checkpoint, in
 			}
 			if onIt {
 				f.Cursor = r.Seq - 1
+				if f.Unseen && r.Seq == f.Seq && in.FirstSeq > r.Lacked {
+					// OF WHAT THAT ONE DROPS nobody can say any more what it was.
+					f.Gone = &GoneRecords{From: r.Lacked, To: in.FirstSeq - 1}
+				}
 				return r.Restored, nil
 			}
 		}
@@ -511,23 +619,30 @@ func (f *Followed) unknown(at uint32) []ReanchoredRows {
 // the newest alone: rows that lost a log's tail and were re-anchored went on along it, so the
 // record they had read by the next one is on it, and what they kept before is not. BUT NOT ONE THAT
 // A LATER WAS OPENED WITHOUT ([ReanchorPlan.Opens]): what its rows held was given up there, so
-// nobody in this generation has it, and rows that stand after it hold more.
-func (f *Followed) loses(ctx context.Context, log StandingLog, mine HeldRecord, in ReanchorInputs, at uint32) error {
+// nobody in this generation has it, and rows that stand after it hold more. One nobody was seen in
+// gave nothing up: what its operator accepted then was never carried out. holds is whether these rows
+// have read a record, whichever log it is of.
+func (f *Followed) loses(ctx context.Context, log StandingLog, mine HeldRecord, in ReanchorInputs, at uint32,
+	holds func(HeldRecord) (bool, error)) error {
+
 	// OFF THE LOG only the very record says that both hold the same.
 	f.More = f.Off || f.Anew && !mine.nothing()
-	line := uint32(math.MaxUint32) // the generation that the rows of the reanchor before stood at
+	line, lower := uint32(math.MaxUint32), false // the generation that the rows of the reanchor before stood at
 	for _, r := range f.unknown(at) {
 		if r.Opened > line {
 			continue
 		}
 		if r.Held.is(mine) {
-			f.More = false
-			return nil // the very rows it was opened over
+			f.More = f.More && lower
+			return nil // the very rows it was opened over, and f too if nothing between went on from others
 		}
 		live := SameRecord(r.Held.StreamCreatedAt, in.StreamCreatedAt)
 		if live && r.Held.Generation < r.From {
-			line = r.Held.Generation
-			f.More = f.More || line < at
+			lower = true
+			f.More = f.More || r.Held.Generation < at
+			if !f.Unseen || r.Opened < f.Generation {
+				line = r.Held.Generation
+			}
 		}
 		switch {
 		case !r.Held.StreamCreatedAt.IsZero() && r.Held.nothing():
@@ -540,6 +655,14 @@ func (f *Followed) loses(ctx context.Context, log StandingLog, mine HeldRecord, 
 			if onIt || in.FirstSeq > r.Held.Seq {
 				continue // what a trim took is Gone's
 			}
+		}
+		has, err := holds(r.Held)
+		if err != nil {
+			return err
+		}
+		if has {
+			f.More = true // these are a better copy than the one it was opened over
+			continue
 		}
 		f.Lost = append(f.Lost, r)
 	}

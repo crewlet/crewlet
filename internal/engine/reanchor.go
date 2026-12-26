@@ -409,6 +409,13 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 			candidates = append(candidates, writer)
 		}
 	}
+	if in.OwnOpened > in.Generation && in.ClaimsIdentity {
+		if in.OwnElsewhere, err = statelog.OpenedOverOthers(ctx, running.domain, running.spec, enc, running.standing(),
+			c.log.estate().Reader(), in.StreamCreatedAt, in.OwnOpened); err != nil {
+			return statelog.ReanchorInputs{}, reanchorUnread(err, "over which rows this node opened generation %d of "+
+				"%s couldn't be read", in.OwnOpened, stream)
+		}
+	}
 	var stamps statelog.Stamps
 	err = walkUntil(ctx, by, func(ctx context.Context) (walkErr error) {
 		stamps, walkErr = c.log.stampsPast(ctx, running, enc, in, past, len(openers) > 0)
@@ -473,15 +480,16 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 		return statelog.ReanchorInputs{}, reanchorUnread(err, "whether this node's rows go on into a generation of "+
 			"%s that stands open already couldn't be read", stream)
 	}
-	if in.Followed != nil {
+	if in.Followed != nil && !in.Followed.Unseen {
 		// ONLY WHO STANDS AS FAR AS THAT GENERATION is past these rows: it makes void what a
-		// node left below it holds.
+		// node left below it holds, once somebody stood in it.
 		past = pastRows{own: in.Followed.Generation - 1, keyed: in.StreamCreatedAt, created: in.StreamCreatedAt}
 		maps.DeleteFunc(openers, func(gen uint32, _ string) bool { return gen < in.Followed.Generation })
 	}
 
 	if readErr == nil {
 		in.RegisterReadable = true
+		highest := in.Generation // of the peer at in.Highest
 		for _, row := range rows {
 			if row.NodeID == self || evicted[row.NodeID] {
 				continue
@@ -490,10 +498,12 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 			// another generation, or on another stream at this one (a node
 			// up with no rows after the rebuild counts the new stream from
 			// 1), is in another number space and says nothing about who went
-			// further along the stream this node's rows came from.
+			// further along the stream this node's rows came from. Rows that go on
+			// in an open generation also meet peers between the two, who hold more.
 			at, runs := row.Domains[domain]
 			at = at.Judged()
-			if !runs || at.Generation != in.Generation || !sameStream(at.StreamCreatedAt, in.KeyedTo) {
+			between := in.Followed != nil && at.Generation > in.Generation && at.Generation < in.Followed.Generation
+			if !runs || at.Generation != in.Generation && !between || !sameStream(at.StreamCreatedAt, in.KeyedTo) {
 				continue
 			}
 			// AND ONLY A PEER HOLDING HISTORY THE LOG DOES NOT: one whose
@@ -516,8 +526,8 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 			}
 			in.Ahead = append(in.Ahead, statelog.GivenUp{Node: row.NodeID, Generation: at.Generation,
 				Seq: at.Seq, StoredAt: at.CheckpointStoredAt})
-			if at.Seq > in.Highest {
-				in.Highest, in.HighestPeer = at.Seq, row.NodeID
+			if at.Generation > highest || at.Generation == highest && at.Seq > in.Highest {
+				highest, in.Highest, in.HighestPeer = at.Generation, at.Seq, row.NodeID
 			}
 		}
 		for _, row := range rows {

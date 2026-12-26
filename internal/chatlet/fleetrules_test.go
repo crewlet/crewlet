@@ -1,0 +1,270 @@
+package chatlet_test
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// again is the log brought back from its copy at seq under every node, which reads on.
+func (w *fleetWorld) again(seq int) {
+	w.restored(seq)
+	for _, m := range w.nodes {
+		m.build()
+		m.sync()
+	}
+}
+
+// NOTHING IS CALLED LOST THAT A PEER WHICH COUNTS HOLDS. b stands at the very record a's generation was
+// opened over, and a's database is replaced by an older copy. So a is told of b and of the way that
+// loses nothing, which is to evict itself, and b then goes on with everything.
+//
+// Mutations: ask for the force flag without weighing the peers; weigh only those at these rows' own
+// generation; leave out how b goes on.
+func TestAPeerThatHoldsWhatIsMissingIsNamed(t *testing.T) {
+	t.Parallel()
+	for name, empty := range map[string]bool{"an older copy": false, "an empty database": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newFleetWorld(t, "a", "b")
+			a, b := w.nodes[0], w.nodes[1]
+			a.opensRoom(1)
+			a.sync()
+			b.sync()
+			kept := a.copied()
+			if empty {
+				kept = nil
+			}
+			a.opensRoom(2)
+			a.opensRoom(3)
+			a.sync()
+			b.sync()
+			w.again(1)
+			a.goesOn(false)
+			a.opensRoom(4)
+			a.sync()
+			b.sync()
+			a.replaced(kept)
+			_, err := a.reanchorsAs(false, false, false)
+			if err == nil {
+				w.fails("a goes on without what b holds, unasked")
+			}
+			a.says(err.Error(), "b reached 3 in generation 0", "TO LOSE NOTHING, evict this node (`crewlet retention evict a -confirm a`)",
+				"re-anchor on b", "force flag")
+			if strings.Contains(err.Error(), "none is known to hold it") {
+				w.fails("a is told that nobody holds it: %v", err)
+			}
+			a.takes("a", false)
+			if plan := b.goesOnUnasked(); plan.Generation != 1 {
+				w.fails("b goes on in generation %d, want 1", plan.Generation)
+			}
+			a.beat(true, map[string]bool{"a": true, "b": true})
+			for _, n := range w.nodes {
+				if got := n.rooms(); !slices.Equal(got, []string{"room-1", "room-2", "room-3", "room-4"}) {
+					w.fails("%s holds %v, want all four rooms", n.id, got)
+				}
+			}
+			w.agrees()
+		})
+	}
+}
+
+// THE LAST NODE ALWAYS HAS A WAY ON THAT ITS REFUSALS NAME: the peer is gone for good and evicted, a trim
+// took the start of the log, as far as the records that say who re-anchored and who is evicted, and then
+// a's database is lost or an older copy is put in. From there it can evict nobody.
+//
+// Mutations: let the force flag past a peer only where the log was built again or ends too early; send
+// rows below the log's first record to a peer's snapshot and nowhere else.
+func TestTheLastNodeOnATrimmedLogIsToldAWayOn(t *testing.T) {
+	t.Parallel()
+	for _, peers := range []bool{true, false} {
+		for _, first := range []uint64{1, 2, 3, 4} {
+			for _, empty := range []bool{true, false} {
+				t.Run(fmt.Sprintf("the peer opened it %v, from %d, empty %v", peers, first, empty), func(t *testing.T) {
+					t.Parallel()
+					w := newFleetWorld(t, "a", "b")
+					a, b := w.nodes[0], w.nodes[1]
+					a.opensRoom(1)
+					a.sync()
+					b.sync()
+					kept := a.copied()
+					a.opensRoom(2)
+					a.sync()
+					b.sync()
+					w.again(1)
+					opens, adopts := a, b
+					if peers {
+						opens, adopts = b, a
+					}
+					opens.goesOn(false)
+					adopts.adoptsFrom(opens.id)
+					a.leftAlone("b", a)
+					a.opensRoom(10)
+					a.opensRoom(11)
+					a.sync()
+					w.trimmedTo(first)
+					if empty {
+						kept = nil
+					}
+					a.replaced(kept)
+					a.goesOnByWord("room-10", "room-11")
+				})
+			}
+		}
+	}
+}
+
+// goesOnByWord is n's operator, who does what the refusals name: n then runs and writes. It holds
+// these rooms, which the log holds, or its operator was told of the newest it doesn't before giving a flag.
+func (n *fleetNode) goesOnByWord(rooms ...string) {
+	w := n.w
+	w.t.Helper()
+	told, err := n.goesByWord()
+	if err != nil || !n.up() {
+		w.fails("%s is told no way on: %v", n.id, err)
+	}
+	newest := 0
+	for _, room := range w.rooms {
+		if slices.Contains(rooms, room.name) && !slices.Contains(n.rooms(), room.name) {
+			newest = max(newest, 1+slices.IndexFunc(w.log.recs, func(rec fleetRecord) bool { return rec.id == room.op }))
+		}
+	}
+	named := fmt.Sprintf("at sequence %d,", newest)
+	if newest > 0 && !slices.ContainsFunc(told, func(text string) bool { return strings.Contains(text, named) }) {
+		w.fails("%s holds %v, and its operator wasn't told of record %d, which the log holds", n.id, n.rooms(), newest)
+	}
+	if op := n.opensRoom(99); op == "" {
+		w.fails("%s can't write", n.id)
+	}
+	if n.sync(); !slices.Contains(n.rooms(), "room-99") {
+		w.fails("%s's write isn't applied", n.id)
+	}
+	n.runs()
+}
+
+// THE SAME WHERE A RESTORE AND A TRIM TOOK THE EVICTION ITSELF, and the peer's row in the register is all
+// that is left of it.
+//
+// Mutation: as above.
+func TestTheLastNodeWhoseEvictionATrimTookIsToldAWayOn(t *testing.T) {
+	t.Parallel()
+	for _, first := range []uint64{4, 5} {
+		for _, empty := range []bool{true, false} {
+			t.Run(fmt.Sprintf("from %d, empty %v", first, empty), func(t *testing.T) {
+				t.Parallel()
+				w := newFleetWorld(t, "a", "b")
+				a, b := w.nodes[0], w.nodes[1]
+				for z := range 4 {
+					a.opensRoom(z)
+				}
+				a.sync()
+				b.sync()
+				kept := a.copied()
+				w.again(3)
+				a.goesOn(false)
+				b.adoptsFrom("a")
+				a.leftAlone("b", a)
+				a.opensRoom(10)
+				a.sync()
+				w.again(3)
+				a.goesOn(false)
+				a.opensRoom(11)
+				a.opensRoom(12)
+				a.sync()
+				w.trimmedTo(first)
+				if empty {
+					kept = nil
+				}
+				a.replaced(kept)
+				a.goesOnByWord("room-11", "room-12")
+			})
+		}
+	}
+}
+
+// A COPY FROM A TAIL A RESTORE TOOK IS OFF THE LOG ALTHOUGH A TRIM LEFT NOTHING TO COMPARE. It stands at 5
+// of the lost tail, the log was re-anchored at 2 and at 6 since, and begins right after 5 or one beside
+// it. Taken for the log's own it would stand under the second generation beside the database it had
+// before, with other rows.
+//
+// Mutation: take rows below the log's first record for its own.
+func TestACopyThatATrimLeftBesideTheLogIsOffIt(t *testing.T) {
+	t.Parallel()
+	for _, first := range []uint64{5, 6, 7} {
+		t.Run(fmt.Sprintf("from %d", first), func(t *testing.T) {
+			t.Parallel()
+			w := newFleetWorld(t, "a")
+			a := w.nodes[0]
+			var kept *fleetNode
+			for z := range 6 {
+				a.opensRoom(z)
+				if a.sync(); z == 4 {
+					kept = a.copied()
+				}
+			}
+			w.again(1)
+			a.goesOn(false)
+			for z := range 3 {
+				a.opensRoom(10 + z)
+			}
+			a.sync()
+			a.replaced(nil)
+			a.goesOn(true)
+			a.opensRoom(20)
+			a.opensRoom(21)
+			a.sync()
+			w.trimmedTo(first)
+			a.replaced(kept)
+			if plan, err := a.reanchorsAs(false, false, false); err == nil {
+				w.fails("a goes on in generation %d with a lost tail's rows, and nobody was asked", plan.Generation)
+			}
+			a.goesOnByWord("room-21")
+		})
+	}
+}
+
+// A BETTER COPY THAT IS FOUND AGAIN GOES ON UNASKED, and nobody is told to put the worse one back. The
+// operator went on from an older copy with the force flag; the first database holds the record which that
+// one ended at, and more.
+//
+// Mutation: call a record lost without asking these rows for it.
+func TestABetterCopyFoundAgainGoesOnUnasked(t *testing.T) {
+	t.Parallel()
+	for name, writes := range map[string]bool{"at once": false, "after a write": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newFleetWorld(t, "a")
+			a := w.nodes[0]
+			var older *fleetNode
+			want := []string{"room-0", "room-1", "room-10", "room-2", "room-3", "room-4"}
+			for z := range 5 {
+				a.opensRoom(z)
+				if a.sync(); z == 2 {
+					older = a.copied()
+				}
+			}
+			w.again(1)
+			a.goesOn(false)
+			a.opensRoom(10)
+			a.sync()
+			first := a.copied()
+			a.replaced(older)
+			a.staysOutUnasked("force flag")
+			a.goesOn(true)
+			if writes {
+				a.opensRoom(20)
+				a.sync()
+				want = slices.Insert(want, 4, "room-20")
+			}
+			a.replaced(first)
+			if plan := a.goesOnUnasked(); plan.Generation != 3 || !plan.HoldsMore {
+				w.fails("the better copy goes on in generation %d (holds more: %v), want 3, with more", plan.Generation, plan.HoldsMore)
+			}
+			if got := a.rooms(); !slices.Equal(got, want) {
+				w.fails("a holds %v, want %v", got, want)
+			}
+			w.agrees()
+		})
+	}
+}

@@ -20,7 +20,9 @@ import (
 // a node with an empty database joins, from 2000000 up a node's database is replaced, and from
 // 3000000 up, where it is too, the broker stops answering while a node re-anchors, a heartbeat
 // stays away and a trim publishes its floor. From 5000000 up a node writes on that the one which
-// re-anchored has evicted, and the third goes on.
+// re-anchored has evicted, and the third goes on. From 6000000 up a re-anchor is stopped after its
+// record, over a room that landed below it, or a node is given a copy of a deleted log's rows. From
+// 7000000 up one node's copies are put back at will, and from 8000000 up two nodes' ([fleetCopies]).
 func fleetSeeds(t *testing.T) (seeds []int) {
 	more := os.Getenv("CREWLET_FLEET_SEEDS")
 	if more == "" {
@@ -134,6 +136,10 @@ func (n *fleetNode) stuck() bool { return n.stands().stopped || n.pastEnd() }
 
 // fleetLives is one history.
 func fleetLives(t *testing.T, seed int64) {
+	if seed >= 7_000_000 {
+		fleetCopiesLive(t, seed, seed >= 8_000_000)
+		return
+	}
 	r := rand.New(rand.NewSource(seed))
 	w := newFleetWorld(t, "a", "b", "c")
 	w.log.idFirst = seed%2 == 1
@@ -148,7 +154,11 @@ func fleetLives(t *testing.T, seed int64) {
 	lone := seed >= 4_000_000 && seed < 5_000_000
 	// FROM FIVE MILLION UP ONE RE-ANCHORS AND EVICTS A NODE THAT WRITES ON before it has read of
 	// either, and the third is left to go on: in that one's generation, or past it.
-	voids := seed >= 5_000_000
+	voids := seed >= 5_000_000 && seed < 6_000_000
+	// FROM SIX MILLION UP ONE'S RE-ANCHOR PUTS ITS RECORD ON THE LOG AND IS STOPPED, a room of another
+	// below it, and it is gone then or its database is replaced ([fleetWorld.stopped]); or one goes on
+	// with the rows it had of a log that was deleted since ([fleetWorld.ofADeletedLog]).
+	late := seed >= 6_000_000
 	restored := seed%6 == 0 || lone && seed%2 == 0
 	restores, trims := restored || seed%4 == 2, seed%4 == 1 && !skews || seed%12 == 6
 	// FROM A MILLION UP A NODE WITH AN EMPTY DATABASE JOINS a log built again: it writes there at
@@ -168,8 +178,8 @@ func fleetLives(t *testing.T, seed int64) {
 	// as in most fleets: what else they write are rooms, and no rows hold an eviction to go by.
 	// One in eleven goes on from there with a node left alone, evicted on the log by a peer that is
 	// gone and yet to read that.
-	lonely := seed%11 == 6 && !voids
-	bare := seed/7%3 == 1 || lonely || replaces && seed%2 == 0 // [fleetWorld.asBefore] reads rooms
+	lonely := seed%11 == 6 && !voids && !late
+	bare := seed/7%3 == 1 || lonely || late || replaces && seed%2 == 0 // [fleetWorld.asBefore] reads rooms
 	writes := func(n *fleetNode, z int) {
 		if bare {
 			n.opensRoom(z)
@@ -266,6 +276,12 @@ func fleetLives(t *testing.T, seed int64) {
 		w.say("  %s and %s go down", opens.id, out.id)
 		_ = last.reanchors(false)
 		last.sync()
+	}
+	switch {
+	case late && seed%2 == 0:
+		w.stopped(r, seed%4 == 0, up, kept)
+	case late:
+		w.ofADeletedLog(r, up, kept)
 	}
 	ups := func() (out []*fleetNode) {
 		for _, n := range w.nodes {
@@ -531,4 +547,98 @@ func fleetLives(t *testing.T, seed int64) {
 	if len(seen) > 0 || len(final) > 0 || len(ends) > 0 {
 		t.Errorf("seed %d: the nodes disagree\n%s", seed, strings.Join(w.said, "\n"))
 	}
+}
+
+// stopped is a history up to where one node's re-anchor is refused after its record, or nobody hears
+// what became of it, with a room of another below the record. Then that node is gone and evicted, and
+// the third goes on, or its own database is replaced and it does.
+func (w *fleetWorld) stopped(r *rand.Rand, restores bool, up map[string]bool, kept map[string]*fleetNode) {
+	order := r.Perm(3)
+	opens, out, last := w.nodes[order[0]], w.nodes[order[1]], w.nodes[order[2]]
+	kept[opens.id] = opens.copied()
+	at := len(w.log.recs)
+	opens.opensRoom(200)
+	opens.sync()
+	if r.Intn(3) > 0 {
+		last.sync()
+	}
+	if restores {
+		w.restored(at)
+	} else {
+		w.deleted()
+		out.replaced(nil) // rows of the deleted log write nothing on this one
+	}
+	for _, m := range w.nodes {
+		m.sync()
+	}
+	w.log.before = func() {
+		if r.Intn(4) > 0 {
+			out.opensRoom(300)
+			out.sync()
+		}
+		if r.Intn(2) == 0 {
+			w.log.after = func() { w.log.answers = 1 }
+		}
+	}
+	force, dies, discard := r.Intn(4) == 0, r.Intn(4) == 0, r.Intn(4) == 0
+	_, _ = opens.reanchorsAs(force, dies, discard)
+	w.log.before, w.log.after = nil, nil
+	next := last
+	if r.Intn(3) == 0 {
+		next = opens
+		if r.Intn(4) == 0 {
+			kept[opens.id] = nil
+		}
+		opens.replaced(kept[opens.id])
+	} else {
+		up[opens.id] = false
+		w.say("  %s goes down", opens.id)
+		by := []*fleetNode{out, last}[r.Intn(2)]
+		by.sync()
+		_, _ = by.gates(opens.id, false, w.op())
+	}
+	next.sync()
+	_ = next.reanchors(r.Intn(3) == 0)
+	next.sync()
+}
+
+// ofADeletedLog is a history up to where one node, the others evicted and down, goes on with a copy of
+// the rows it had of a log deleted since, which it had re-anchored some times, as the live one.
+func (w *fleetWorld) ofADeletedLog(r *rand.Rand, up map[string]bool, kept map[string]*fleetNode) {
+	first := r.Intn(3)
+	n := w.nodes[first]
+	for _, m := range w.nodes {
+		if m != n {
+			_, _ = n.gates(m.id, false, w.op())
+			up[m.id] = false
+			w.say("  %s goes down", m.id)
+		}
+	}
+	n.sync()
+	loses := func(room int) {
+		at := len(w.log.recs)
+		n.opensRoom(room)
+		n.sync()
+		w.restored(at)
+		n.sync()
+		_ = n.reanchors(false)
+		n.sync()
+	}
+	for i := range r.Intn(4) {
+		loses(200 + i)
+	}
+	kept[n.id] = n.copied()
+	w.deleted()
+	n.replaced(nil)
+	n.opensRoom(210)
+	for i := range 1 + r.Intn(2) {
+		loses(211 + i)
+	}
+	if r.Intn(2) == 0 {
+		n.opensRoom(220)
+		n.sync()
+	}
+	n.replaced(kept[n.id])
+	_ = n.reanchors(r.Intn(2) == 0)
+	n.sync()
 }

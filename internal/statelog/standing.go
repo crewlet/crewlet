@@ -637,3 +637,21 @@ func OwnGeneration(ctx context.Context, d Domain, spec StreamSpec, enc Generatio
 	}
 	return rec.seq, rec.writer == nodeID, nil
 }
+
+// OpenedOverOthers is whether the record that opened gen says it was opened over other rows than db's.
+// One that names no rows doesn't say so. Read BEFORE anything is asked: what the log holds past a
+// generation that is finished is dropped with it where these rows go another way.
+func OpenedOverOthers(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncoder, log GenerationLog,
+	db ReadEstate, live time.Time, gen uint32) (bool, error) {
+
+	rec, err := generationAt(ctx, d, spec, enc, log, gen)
+	if err != nil || rec.payload == nil {
+		return false, err
+	}
+	says, err := enc.GenerationDecided(rec.payload)
+	if err != nil {
+		return false, fmt.Errorf("statelog: decode over which rows %s's generation %d was opened: %w", spec.Name, gen, err)
+	}
+	cp, _, _, err := reanchoredCheckpoint(ctx, db, spec.Name)
+	return err == nil && len(says.Rows) > 0 && !says.Rows[0].Held.is(heldBy(cp, live)), err
+}

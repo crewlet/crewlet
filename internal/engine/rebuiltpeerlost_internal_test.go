@@ -30,7 +30,7 @@ func TestAPeerLostAfterReanchoringARebuiltLogIsEvictedOverTheRowsItLeft(t *testi
 			b, cfg := leftOnARebuiltLog(t)
 			e, _ := bootNode(t, &b, cfg)
 			running := opensAsALostPeer(t, e, published)
-			res := evictsTheLostPeer(t, e)
+			res := evictsTheLostPeer(t, e, statelog.NewOpID(time.Now(), "evict-x"))
 			for _, d := range res.Domains {
 				rebuilt := d.Domain == running.domain.Name()
 				if d.AfterReanchor != rebuilt || rebuilt && !strings.Contains(d.Remedy().Detail, "re-anchor that log here") {
@@ -150,7 +150,7 @@ func TestAPeerLostAfterEvictingTheNodeItLeftIsEvictedFromANodeStartedEmpty(t *te
 	running := opensAsALostPeer(t, e, true)
 	appendEvictionAs(t, running, statelog.NewOpID(time.Now(), "evict-b"), b.Node.ID, 1, "node-x")
 	refused := false
-	for _, d := range evictsTheLostPeer(t, e).Domains {
+	for _, d := range evictsTheLostPeer(t, e, statelog.NewOpID(time.Now(), "evict-x")).Domains {
 		if d.Domain != running.domain.Name() {
 			continue
 		}
@@ -168,11 +168,12 @@ func TestAPeerLostAfterEvictingTheNodeItLeftIsEvictedFromANodeStartedEmpty(t *te
 	b.Node.ID, b.Store.Path = "node-d", filepath.Join(filepath.Dir(b.Store.Path), "..", "d", "crewlet.db")
 	SeedStore(t, &b)
 	e, _ = bootNode(t, &b, cfg)
-	// ASKED AGAIN WHILE IT IS BEHIND, as the verb says to: it reads every log from the start, and on a
-	// busy machine that outlasts the seconds an eviction waits.
+	// THE SAME GESTURE ASKED AGAIN WHILE IT IS BEHIND, as the verb says to: it reads every log from the
+	// start, and on a busy machine that outlasts the seconds an eviction waits.
 	var res GateResult
+	op := statelog.NewOpID(time.Now(), "evict-x")
 	waitUntil(t, 60*time.Second, "node-d to have read its logs", func() bool {
-		res = evictsTheLostPeer(t, e)
+		res = evictsTheLostPeer(t, e, op)
 		return !slices.ContainsFunc(res.Domains, func(d DomainGate) bool {
 			var refusal *statelog.Unavailable
 			return errors.As(d.Err, &refusal) && refusal.Reason == statelog.ReasonBehind
@@ -306,10 +307,9 @@ func opensAsALostPeer(t *testing.T, e *Engine, published bool) *runningLog {
 	return running
 }
 
-func evictsTheLostPeer(t *testing.T, e *Engine) GateResult {
+func evictsTheLostPeer(t *testing.T, e *Engine, op string) GateResult {
 	t.Helper()
-	res, err := e.NodeGate().Evict(t.Context(), GateRequest{Node: "node-x",
-		OpID: statelog.NewOpID(time.Now(), "evict-x"), By: gateOperator})
+	res, err := e.NodeGate().Evict(t.Context(), GateRequest{Node: "node-x", OpID: op, By: gateOperator})
 	if err != nil {
 		t.Fatalf("evict node-x: %v", err)
 	}

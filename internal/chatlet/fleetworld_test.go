@@ -292,6 +292,31 @@ type fleetNode struct {
 	// unsaid is what n's operator was told as it went on in a generation another node opened, until
 	// its rows have read that ([fleetNode.dropsUnsaid]).
 	unsaid *fleetUnsaid
+	// had is the rooms in the rows that n had since it last took a peer's, before its database was
+	// replaced, and went what its operator was told as it last re-anchored ([fleetNode.wentWithout]).
+	had  map[string]bool
+	went *fleetWent
+}
+
+// fleetWent is a re-anchor that was done on the log created then: up to which record of it something
+// was named as given up, and whether the operator gave the force flag.
+type fleetWent struct {
+	created time.Time
+	upTo    uint64
+	forced  bool
+}
+
+type fleetShown struct{ id, by string }
+
+// fleetRoom is a room as it was opened, applied once its writer's own rows held it, and given once
+// somebody was told that it's gone.
+type fleetRoom struct {
+	by, op, name   string
+	seq            uint64
+	created        time.Time
+	applied, given bool
+	// shown is the generation records written from rows that held it, and by whom.
+	shown []fleetShown
 }
 
 // fleetUnsaid is the records of the log created then after one and up to another, of which nobody
@@ -312,6 +337,7 @@ type fleetWorld struct {
 	verifier *recordseal.Verifier
 	said     []string
 	accepted []fleetAccepted
+	rooms    []*fleetRoom
 	// evicts is every eviction that landed, taken or not, and opened how many had as each
 	// generation's record did.
 	evicts []fleetEviction
@@ -535,7 +561,56 @@ func (n *fleetNode) sync() {
 		}
 	}
 	n.dropsUnsaid(created)
+	for _, room := range w.rooms {
+		room.applied = room.applied || room.by == n.id && n.holdsOp(room.op)
+	}
+	n.wentWithout(created)
 	n.publish()
+}
+
+// wentWithout finds the rooms somebody was told are applied and n's rows went on without, where its
+// operator was told of no such thing. ONE THE LOG STILL HOLDS is named as given up, or its writer
+// is evicted. One it doesn't is asked about where n's own rows had it, and a generation record on
+// the log was written from rows that did: nothing else shows that it ever was.
+func (n *fleetNode) wentWithout(created time.Time) {
+	w, went := n.w, n.went
+	if went == nil || !n.up() {
+		return
+	}
+	if n.went = nil; !went.created.Equal(created) {
+		return
+	}
+	var writers []string
+	for _, room := range w.rooms {
+		writers = append(writers, room.by)
+		for _, by := range room.shown {
+			writers = append(writers, by.by)
+		}
+	}
+	evicted, err := n.evictedOn(w.t.Context(), writers...)
+	w.must(err)
+	rooms, rows := n.rooms(), n.rows()
+	for _, room := range w.rooms {
+		if !room.applied || room.given || n.holdsOp(room.op) || slices.Contains(rooms, room.name) {
+			continue
+		}
+		on := func(id string) bool {
+			at := slices.IndexFunc(w.log.recs, func(rec fleetRecord) bool { return rec.id == id })
+			return at >= 0 && uint64(at)+1 >= w.log.first
+		}
+		held := sameLog(room.created, created) && on(room.op)
+		// AN EVICTED NODE'S RECORD shows nothing that its eviction didn't give up.
+		shows := func(by fleetShown) bool { return on(by.id) && (by.by == n.id || !evicted[by.by]) }
+		switch {
+		case !held && !(n.had[room.op] && slices.ContainsFunc(room.shown, shows)):
+			continue
+		case evicted[room.by] || rows[room.by] || held && room.seq <= went.upTo || !held && went.forced:
+		default:
+			w.unasked = append(w.unasked, fmt.Sprintf("LOST: %s was told that its %s at %d is applied, and %s went on without it "+
+				"with nobody told", room.by, room.name, room.seq, n.id))
+		}
+		room.given = true
+	}
 }
 
 // dropsUnsaid finds the rooms that n's rows went past without, where its operator went on in another
@@ -774,6 +849,8 @@ func (n *fleetNode) writesUnread(z int) (op string) {
 	seq, _, err := w.log.Append(w.t.Context(), subject, rec.OpID, nil, w.signer.Seal(body))
 	w.must(err)
 	w.say("  %s opens %s at %d", n.id, name, seq)
+	created, _ := w.log.CreatedAt(w.t.Context())
+	w.rooms = append(w.rooms, &fleetRoom{by: n.id, op: rec.OpID, name: name, seq: seq, created: created})
 	return rec.OpID
 }
 
@@ -912,6 +989,12 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 			candidates = append(candidates, writer)
 		}
 	}
+	if in.OwnOpened > in.Generation {
+		if in.OwnElsewhere, err = statelog.OpenedOverOthers(ctx, d, spec, enc, w.standing(), db, in.StreamCreatedAt,
+			in.OwnOpened); err != nil {
+			return in, err
+		}
+	}
 	// WHERE internal/engine reads them, which spares a healthy log the walk ([stateLog.stampsPast]).
 	stamps := statelog.Stamps{}
 	short := in.Diverged || max(in.Position, in.Opener) > last
@@ -967,13 +1050,15 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 			return in, err
 		}
 	}
-	if in.Followed != nil {
+	if in.Followed != nil && !in.Followed.Unseen {
 		past = fleetPast{in.Followed.Generation - 1, created, created, false}
 		maps.DeleteFunc(openers, func(gen uint32, _ string) bool { return gen < in.Followed.Generation })
 	}
+	highest := in.Generation
 	for _, id := range slices.Sorted(maps.Keys(w.register)) {
 		at := w.register[id]
-		if id == n.id || evicted[id] || at.gen != in.Generation ||
+		between := in.Followed != nil && at.gen > in.Generation && at.gen < in.Followed.Generation
+		if id == n.id || evicted[id] || at.gen != in.Generation && !between ||
 			(!in.KeyedTo.IsZero() && !sameLog(at.created, in.KeyedTo)) {
 			continue
 		}
@@ -985,8 +1070,8 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 			continue
 		}
 		in.Ahead = append(in.Ahead, statelog.GivenUp{Node: id, Generation: at.gen, Seq: at.seq, StoredAt: at.stored})
-		if at.seq > in.Highest {
-			in.Highest, in.HighestPeer = at.seq, id
+		if at.gen > highest || at.gen == highest && at.seq > in.Highest {
+			highest, in.Highest, in.HighestPeer = at.gen, at.seq, id
 		}
 	}
 	for id, at := range w.register {
@@ -1157,10 +1242,18 @@ func (n *fleetNode) reanchorsAs(force, dies, discard bool) (statelog.ReanchorPla
 			number, _ := strconv.ParseUint(gen, 10, 32)
 			w.opened[uint32(number)] = len(w.evicts)
 			w.passed[uint32(number)] = fleetPassed{in.StreamCreatedAt, len(w.accepted), force}
+			for _, room := range w.rooms {
+				if n.holdsOp(room.op) || slices.Contains(n.rooms(), room.name) {
+					room.shown = append(room.shown, fleetShown{rec.id, n.id})
+				}
+			}
 		}
 	}
 	for i := range w.accepted {
-		if a := &w.accepted[i]; force && err == nil {
+		a := &w.accepted[i]
+		// THE QUESTION BEFORE A DISCARD named the newest of what it drops.
+		dropped := plan.Discarded != nil && sameLog(a.created, in.StreamCreatedAt) && a.seq <= plan.Discarded.Seq
+		if err == nil && (force || dropped) {
 			a.given = true
 			from := plan.From
 			if plan.Case == statelog.ReanchorRecreated {
@@ -1176,6 +1269,19 @@ func (n *fleetNode) reanchorsAs(force, dies, discard bool) (statelog.ReanchorPla
 	w.say("  %s re-anchors (%s) into %d from %d at %d", n.id, plan.Case, plan.Generation, plan.From, plan.Cursor)
 	if n.unsaid = nil; in.Followed != nil && in.Followed.Another && plan.Discarded == nil {
 		n.unsaid = &fleetUnsaid{in.StreamCreatedAt, int(in.Followed.Seq), landed, plan.VoidOfEvicted}
+	}
+	if n.went == nil || !n.went.created.Equal(in.StreamCreatedAt) {
+		n.went = &fleetWent{created: in.StreamCreatedAt}
+	}
+	if n.went.forced = n.went.forced || force; plan.Discarded != nil {
+		n.went.upTo = max(n.went.upTo, plan.Discarded.Seq)
+	}
+	for _, room := range w.rooms {
+		// TOLD NOW, though n may stop before it reads on: whoever goes on in that generation has it so.
+		if room.applied && sameLog(room.created, in.StreamCreatedAt) && room.seq <= min(plan.Cursor, n.went.upTo) &&
+			!n.holdsOp(room.op) {
+			room.given = true
+		}
 	}
 	n.astray, n.wentOn = false, w.openedAt(plan.Generation)
 	n.follows = plan.Case == statelog.ReanchorReplaced
@@ -1256,6 +1362,7 @@ func (n *fleetNode) adopts(from *fleetNode) {
 	}))
 	n.astray, n.shared, n.took, n.wentOn = from.astray, from.shared, maps.Clone(from.took), 0
 	n.left, n.given, n.was, n.follows = maps.Clone(from.left), maps.Clone(from.given), nil, false
+	n.had, n.went = nil, nil
 	n.build()
 }
 
@@ -1301,32 +1408,16 @@ func (n *fleetNode) up() bool {
 	return at.live && !at.stopped && !n.pastEnd() && at.seq+1 >= n.w.log.first
 }
 
-// goesOnAlone is [fleetNode.alone] of a node that counts, which evicts every other, and spared
-// too once a refusal still stands: it names whoever its operator has to evict again. It answers
-// the last refusal too, nil once it went on.
+// goesOnAlone is [fleetNode.alone] of a node that counts, whose operator does what each refusal names
+// and nothing else ([fleetNode.goesByWord]), and evicts spared too once nothing else is left. It
+// answers the last refusal too, nil once it went on.
 func (n *fleetNode) goesOnAlone(spared ...string) (found []string, last error) {
 	w := n.w
-	for try := range 3 {
-		w.log.forget() // each try is minutes after the one before
-		n.sync()
-		if at := n.stands(); at.live && !at.stopped && !n.pastEnd() {
-			break
-		}
-		for _, m := range w.nodes {
-			if m != n && (try > 0 || !slices.Contains(spared, m.id)) {
-				_, _ = n.gates(m.id, false, w.op())
-			}
-		}
-		if last = n.reanchors(false); last != nil {
-			last = n.reanchors(true)
-		}
+	if _, last = n.goesByWord(spared...); last != nil && len(spared) > 0 {
+		_, last = n.goesByWord()
 	}
-	n.sync()
-	if at := n.stands(); at.live && !at.stopped && at.seq+1 < w.log.first {
-		return nil, nil
-	}
-	if at := n.stands(); !at.live || at.stopped || n.pastEnd() {
-		return []string{fmt.Sprintf("DEAD END: %s is alone and nothing brings it on: %v", n.id, last)}, last
+	if !n.up() {
+		return []string{fmt.Sprintf("DEAD END: %s is alone and no answer it gets names a way on: %v", n.id, last)}, last
 	}
 	if res, err := n.gates("z-alone", false, w.op()); err != nil || res.Outcome != statelog.OutcomeApplied {
 		return []string{fmt.Sprintf("DEAD END: %s is alone and its write is %s (%v)", n.id, res.Outcome, err)}, nil

@@ -1,0 +1,479 @@
+package chatlet_test
+
+import (
+	"fmt"
+	"maps"
+	"math/rand"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/statelog"
+)
+
+var evictNamed = regexp.MustCompile("`crewlet retention evict (\\S+) -confirm")
+
+// goesByWord is n's operator once every other node is gone for good, who does only what a refusal
+// itself names, each thing once until n goes on: evict a node, give a flag, start n empty. It answers
+// what n's operator was told, and the refusal that names nothing more, nil where n goes on.
+func (n *fleetNode) goesByWord(spared ...string) (told []string, last error) {
+	w := n.w
+	force, discard, emptied, did := false, false, false, map[string]bool{}
+	for range 16 {
+		w.log.forget() // each try is minutes after the one before
+		if n.sync(); n.up() {
+			return told, nil
+		}
+		_, err := n.reanchorsAs(force, false, discard)
+		if err == nil {
+			force, discard = false, false
+			clear(did)
+			continue
+		}
+		text, evicts := err.Error(), ""
+		told = append(told, text)
+		for _, named := range evictNamed.FindAllStringSubmatch(text, -1) {
+			for _, id := range w.known() {
+				if id != n.id && !did[id] && !slices.Contains(spared, id) &&
+					(named[1] == id || named[1] == "<node>" && strings.Contains(text, strconv.Quote(id))) {
+					evicts = id
+				}
+			}
+		}
+		switch {
+		case evicts != "":
+			did[evicts] = true
+			_, _ = n.gates(evicts, false, w.op())
+		case !discard && strings.Contains(text, "discard flag"):
+			discard = true
+		case !force && strings.Contains(text, "force flag"):
+			force = true
+		case !emptied && strings.Contains(text, statelog.MoveAside):
+			emptied, force, discard = true, false, false
+			clear(did)
+			n.startsEmpty()
+		default:
+			return told, err
+		}
+	}
+	return told, fmt.Errorf("%s does as it is told and is told again", n.id)
+}
+
+// known is every node the operator can name.
+func (w *fleetWorld) known() []string {
+	ids := slices.Collect(maps.Keys(w.register))
+	for _, m := range w.nodes {
+		ids = append(ids, m.id)
+	}
+	slices.Sort(ids)
+	return slices.Compact(ids)
+}
+
+// startsEmpty is n's database moved aside, as its operator is told to and what that costs: what the
+// log no longer holds of it is given up.
+func (n *fleetNode) startsEmpty() {
+	w := n.w
+	for _, room := range w.rooms {
+		at := slices.IndexFunc(w.log.recs, func(rec fleetRecord) bool { return rec.id == room.op })
+		if at < 0 || uint64(at)+1 < w.log.first {
+			room.given = true
+		}
+	}
+	n.replaced(nil)
+	n.was, n.had = nil, nil
+}
+
+// fleetCopies is a history of one node or two whose operator takes copies of the database and puts
+// any of them back, on a log restored, trimmed beside a copy's position, deleted and built again.
+//
+// JUDGED BY NAMES, apart from what [fleetWorld.judge] knows: every room somebody was told is applied,
+// where it was on the log, and which generation record was opened over rows that held it.
+type fleetCopies struct {
+	t       *testing.T
+	w       *fleetWorld
+	r       *rand.Rand
+	next    int
+	told    map[string]fleetSpot
+	given   map[string]bool
+	openers []fleetOpenedOver
+	copies  []*fleetNode
+	filled  []bool
+	aside   *fleetNode
+	begins  map[int]uint64
+	found   []string
+}
+
+// fleetSpot is a record of the log created then.
+type fleetSpot struct {
+	created, at time.Time
+	seq         uint64
+}
+
+type fleetOpenedOver struct {
+	fleetSpot
+	rooms map[string]bool
+}
+
+func (p *fleetCopies) finds(format string, args ...any) {
+	p.found = append(p.found, fmt.Sprintf(format, args...))
+	p.w.say("    !! "+format, args...)
+}
+
+func (p *fleetCopies) on(s fleetSpot) bool {
+	l := p.w.log
+	return s.created.Equal(l.created) && uint64(len(l.recs)) >= s.seq && l.recs[s.seq-1].at.Equal(s.at)
+}
+
+func (p *fleetCopies) holds(n *fleetNode) map[string]bool {
+	out := map[string]bool{}
+	for _, name := range n.rooms() {
+		out[name] = true
+	}
+	return out
+}
+
+// side is a database beside the fleet.
+func (p *fleetCopies) side() *fleetNode {
+	n := p.w.join("copy-" + strconv.Itoa(len(p.copies)))
+	p.w.nodes = slices.DeleteFunc(p.w.nodes, func(m *fleetNode) bool { return m == n })
+	delete(p.w.register, n.id)
+	return n
+}
+
+func (p *fleetCopies) writes(n *fleetNode) {
+	log := p.w.log
+	p.begins[len(log.recs)] = log.first
+	p.next++
+	name, before := "room-"+strconv.Itoa(p.next), len(log.recs)
+	if op := n.opensRoom(p.next); op == "" || len(log.recs) != before+1 {
+		return
+	}
+	if n.sync(); p.holds(n)[name] {
+		p.told[name] = fleetSpot{log.created, log.recs[before].at, uint64(before + 1)}
+	}
+}
+
+// missing is what n has to hold and doesn't: what is on the log, and what the rows held that a record
+// still on it was opened over. NOT a tail a restore took after everybody who held it was gone, which
+// nothing shows any more.
+func (p *fleetCopies) missing(n *fleetNode) (out map[string]string) {
+	out = map[string]string{}
+	has := p.holds(n)
+	for name, spot := range p.told {
+		if has[name] || p.given[name] {
+			continue
+		}
+		if p.on(spot) {
+			if out[name] = onTheLog; spot.seq < p.w.log.first {
+				out[name] = trimmedOff
+			}
+			continue
+		}
+		for _, o := range p.openers {
+			if o.rooms[name] && p.on(o.fleetSpot) && o.seq >= p.w.log.first {
+				out[name] = fmt.Sprintf("was held as record %d opened its generation", o.seq)
+			}
+		}
+	}
+	return out
+}
+
+const (
+	onTheLog   = "is on the log"
+	trimmedOff = "a trim took from it"
+)
+
+// judges holds n to the rules once it goes on. asked is whether its operator gave a flag, and named
+// whether the answer says that something of this kind is given up.
+func (p *fleetCopies) judges(n *fleetNode, asked bool, named map[string]bool) {
+	if !n.up() {
+		return
+	}
+	missing := p.missing(n)
+	for name, why := range missing {
+		p.given[name] = true
+		if !asked {
+			p.finds("LOST: %s goes on without %s, which %s, with nobody asked", n.id, name, why)
+		} else if (why == onTheLog || why == trimmedOff) && !named[why] {
+			p.finds("UNNAMED: %s goes on without %s, which %s, and its answer doesn't say so", n.id, name, why)
+		}
+	}
+	p.sameNumber(n)
+}
+
+// sameNumber puts each copy of n's generation in beside it: two databases under one number that follow
+// the log to one record hold the same.
+func (p *fleetCopies) sameNumber(n *fleetNode) {
+	w, at := p.w, n.stands()
+	if at.gen == 0 || !at.live {
+		return
+	}
+	want := p.holds(n)
+	for i, kept := range p.copies {
+		cp, _ := kept.checkpoint(p.t.Context())
+		if !p.filled[i] || !kept.keyed(w.log.created) || cp.At.Generation != at.gen {
+			continue
+		}
+		p.aside.adopts(n)
+		delete(w.register, p.aside.id)
+		n.adopts(kept)
+		n.sync()
+		if now, has := n.stands(), p.holds(n); n.up() && now.gen == at.gen && now.seq == at.seq && !maps.Equal(has, want) {
+			p.finds("NOT ALIKE: at %d:%d a copy of %s holds %v and its rows hold %v", at.gen, at.seq, n.id,
+				slices.Sorted(maps.Keys(has)), slices.Sorted(maps.Keys(want)))
+		}
+		n.adopts(p.aside)
+		n.sync()
+	}
+}
+
+// verb is a re-anchor of n's. While it runs beside a peer, that one may write and the broker stop
+// answering.
+func (p *fleetCopies) verb(n *fleetNode, force, discard bool) (statelog.ReanchorPlan, error) {
+	w := p.w
+	w.log.forget()
+	before, landed := p.holds(n), len(w.log.recs)
+	p.begins[landed] = w.log.first
+	if len(w.nodes) > 1 && p.r.Intn(3) == 0 {
+		w.log.before = func() {
+			for _, m := range w.nodes {
+				if m != n {
+					p.writes(m)
+				}
+			}
+			if p.r.Intn(2) == 0 {
+				w.log.after = func() { w.log.answers = 1 + p.r.Intn(4) }
+			}
+		}
+	}
+	plan, err := n.reanchorsAs(force, false, discard)
+	w.log.before, w.log.after, w.log.answers = nil, nil, 0
+	p.opened(landed, before)
+	n.sync()
+	return plan, err
+}
+
+// opened keeps over which rooms each generation record after landed was opened.
+func (p *fleetCopies) opened(landed int, rooms map[string]bool) {
+	for i, rec := range p.w.log.recs[min(landed, len(p.w.log.recs)):] {
+		if strings.HasPrefix(rec.subject, openerSubject) {
+			p.openers = append(p.openers, fleetOpenedOver{fleetSpot{p.w.log.created, rec.at, uint64(landed + i + 1)}, rooms})
+		}
+	}
+}
+
+// goesOn is n's operator, who asks without a flag and then may give them.
+func (p *fleetCopies) goesOn(n *fleetNode) {
+	if n.up() {
+		return
+	}
+	if _, err := p.verb(n, false, false); err == nil {
+		p.judges(n, false, nil)
+		return
+	}
+	if p.r.Intn(2) == 0 {
+		return
+	}
+	for _, flags := range [][2]bool{{true, false}, {false, true}, {true, true}} {
+		if plan, err := p.verb(n, flags[0], flags[1]); err == nil {
+			p.judges(n, true, map[string]bool{onTheLog: plan.Discarded != nil || plan.VoidOfEvicted > 0,
+				trimmedOff: plan.Gone != nil || len(plan.Lost) > 0})
+			return
+		}
+	}
+}
+
+// takes is m's heartbeat beside its peer, whose rows it takes where that one went past it.
+func (p *fleetCopies) takes(m *fleetNode) {
+	if m.sync(); m.up() {
+		return
+	}
+	for _, o := range p.w.nodes {
+		if o == m || !o.up() {
+			continue
+		}
+		had := p.holds(m)
+		if m.beat(true, map[string]bool{m.id: true, o.id: true}); !m.up() {
+			continue
+		}
+		has := p.holds(m)
+		for name := range had {
+			if _, told := p.told[name]; told && !has[name] && !p.given[name] {
+				p.finds("LOST: %s takes %s's rows and loses %s, which nobody gave up", m.id, o.id, name)
+				p.given[name] = true
+			}
+		}
+	}
+}
+
+// leaves is one node gone for good and evicted by the other, which gives up what only its rows held.
+func (p *fleetCopies) leaves() {
+	w := p.w
+	i := p.r.Intn(len(w.nodes))
+	gone := w.nodes[i]
+	w.say("  %s IS GONE FOR GOOD", gone.id)
+	w.nodes = slices.Delete(slices.Clone(w.nodes), i, i+1)
+	n := w.nodes[0]
+	n.sync()
+	_, _ = n.gates(gone.id, false, w.op())
+	n.sync()
+	has := p.holds(n)
+	for name := range p.told {
+		p.given[name] = p.given[name] || !has[name]
+	}
+}
+
+func (p *fleetCopies) replaces(n *fleetNode) {
+	if i := p.r.Intn(len(p.copies) + 1); i < len(p.copies) && p.filled[i] {
+		p.w.say("  copy %d is put back", i)
+		n.replaced(p.copies[i])
+	} else {
+		n.replaced(nil)
+	}
+	p.judges(n, false, nil)
+}
+
+func (p *fleetCopies) keeps(n *fleetNode) {
+	i := p.r.Intn(len(p.copies))
+	p.copies[i].adopts(n)
+	delete(p.w.register, p.copies[i].id)
+	p.filled[i] = true
+	p.w.say("  copy %d is taken of %s, at %+v", i, n.id, n.stands())
+}
+
+func (p *fleetCopies) restores() {
+	w := p.w
+	if len(w.log.recs) < 2 {
+		return
+	}
+	seq := 1 + p.r.Intn(len(w.log.recs)-1)
+	first, known := p.begins[seq]
+	if !known {
+		first = w.log.first
+	}
+	if first > uint64(seq) {
+		return
+	}
+	w.log.first = first
+	w.restored(seq)
+	for _, m := range w.nodes {
+		m.build()
+		m.sync()
+		p.judges(m, false, nil)
+	}
+}
+
+// trims takes what every node has read, in half the cases up to beside a copy's own position.
+func (p *fleetCopies) trims() {
+	w, least := p.w, uint64(1<<40)
+	for _, n := range w.nodes {
+		if !n.up() {
+			return
+		}
+		least = min(least, n.stands().seq)
+	}
+	if least <= w.log.first {
+		return
+	}
+	first := w.log.first + 1 + uint64(p.r.Intn(int(least-w.log.first)))
+	if i := p.r.Intn(len(p.copies)); p.filled[i] && p.r.Intn(2) == 0 {
+		cp, _ := p.copies[i].checkpoint(p.t.Context())
+		if at := cp.At.Seq + uint64(p.r.Intn(3)); at > w.log.first && at <= least {
+			first = at
+		}
+	}
+	w.trimmedTo(first)
+}
+
+func newFleetCopies(t *testing.T, seed int64, names ...string) *fleetCopies {
+	p := &fleetCopies{t: t, w: newFleetWorld(t, names...), r: rand.New(rand.NewSource(seed)), next: 100,
+		told: map[string]fleetSpot{}, given: map[string]bool{}, begins: map[int]uint64{}}
+	for range 3 {
+		p.copies = append(p.copies, p.side())
+	}
+	p.aside, p.filled = p.side(), make([]bool, len(p.copies))
+	return p
+}
+
+// fleetCopiesLive is one such history, of two nodes from pair on.
+func fleetCopiesLive(t *testing.T, seed int64, pair bool) {
+	names := []string{"a"}
+	if pair {
+		names = append(names, "b")
+	}
+	p := newFleetCopies(t, seed, names...)
+	w, r := p.w, p.r
+	deletes := r.Intn(2) == 0
+	for range 10 + r.Intn(16) {
+		n := w.nodes[r.Intn(len(w.nodes))]
+		switch k := r.Intn(100); {
+		case k < 42:
+			p.writes(n)
+		case k < 56:
+			p.keeps(n)
+		case k < 68:
+			p.replaces(n)
+		case k < 80:
+			p.restores()
+		case k < 84 && deletes:
+			w.deleted()
+			clear(p.begins)
+			for _, m := range w.nodes {
+				m.sync()
+			}
+		case k < 92:
+			p.trims()
+		case k < 95 && len(w.nodes) > 1:
+			p.leaves()
+		}
+		for _, m := range slices.Clone(w.nodes) {
+			if len(w.nodes) > 1 {
+				p.takes(m)
+			}
+			if !m.up() && r.Intn(10) < 7 {
+				p.goesOn(m)
+			}
+		}
+	}
+	for len(w.nodes) > 1 {
+		p.leaves()
+	}
+	n := w.nodes[0]
+	if _, err := n.goesByWord(); err != nil || !n.up() {
+		p.finds("DEAD END: %s is alone and no answer it gets names a way on: %v", n.id, err)
+	} else {
+		p.sameNumber(n)
+		before := len(p.told)
+		if p.writes(n); len(p.told) == before {
+			p.finds("DEAD END: %s is alone and its write isn't applied", n.id)
+		}
+	}
+	if len(p.found) > 0 {
+		t.Errorf("seed %d: a rule is broken\n%s", seed, strings.Join(w.said, "\n"))
+	}
+}
+
+// THE THREE RULES OVER COPIES OF THE DATABASE PUT BACK AT WILL: nothing is lost that nobody was asked
+// about, no two databases under one number hold other rows, and the last node is always told a way on.
+//
+// Mutations: compare a generation's number with a deleted log's; take rows for the log's own once a
+// trim left nothing to compare; drop what nobody accepted.
+func TestCopiesPutBackKeepTheRules(t *testing.T) {
+	t.Parallel()
+	for name, seed := range map[string]int64{
+		"an empty database on a trimmed log":              7000014,
+		"an older copy below a trimmed log":               7000128,
+		"the same after another restore":                  7000410,
+		"one node, a deletion":                            7000001,
+		"two nodes, one leaves":                           8000001,
+		"two nodes, the broker stops answering meanwhile": 8000003,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fleetLives(t, seed)
+		})
+	}
+}

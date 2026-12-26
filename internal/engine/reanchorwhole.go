@@ -34,7 +34,7 @@ func (e *Engine) reanchoredElsewhere(ctx context.Context, on *runningLog) ([]sta
 		return reanchorUnread(err, "whether a peer already re-anchored %s couldn't be read, "+
 			"and a second node re-anchoring %s would leave the two unable to adopt from each other", other.spec.Name, on.spec.Name)
 	}
-	created, offLog := map[string]time.Time{}, map[string]bool{}
+	created, offLog, below := map[string]time.Time{}, map[string]bool{}, map[string]bool{}
 	for _, running := range c.log.running() {
 		if !running.domain.ClaimsIdentity() {
 			continue
@@ -44,7 +44,9 @@ func (e *Engine) reanchoredElsewhere(ctx context.Context, on *runningLog) ([]sta
 			return nil, unread(err, running)
 		}
 		created[running.domain.Name()] = stats.CreatedAt
-		offLog[running.domain.Name()] = leftBehindBy(stats, running.runner.Stance(), running.runner.Diverged())
+		stance := running.runner.Stance()
+		offLog[running.domain.Name()] = leftBehindBy(stats, stance, running.runner.Diverged())
+		below[running.domain.Name()] = beginsPast(stats, stance)
 	}
 	var out []statelog.ReanchoredElsewhere
 	for _, other := range c.log.running() {
@@ -67,7 +69,7 @@ func (e *Engine) reanchoredElsewhere(ctx context.Context, on *runningLog) ([]sta
 			}
 			out = append(out, statelog.ReanchoredElsewhere{Stream: other.spec.Name, Peer: peer, Needs: holds,
 				Behind: c.log.aheadOf(rows, peer, created), Level: stands.level, Deleted: stands.deleted,
-				Trimmed: rebuilt.Trimmed, OffLog: offLog[other.domain.Name()]})
+				Trimmed: rebuilt.Trimmed || below[other.domain.Name()], OffLog: offLog[other.domain.Name()]})
 		}
 	}
 	return out, nil
@@ -199,6 +201,13 @@ func peerHoldsPast(ctx context.Context, on *runningLog, rows []coord.NodePositio
 	}
 	_, _, stored, held, err := on.log.At(ctx, at.Seq)
 	return held && !at.CheckpointStoredAt.IsZero() && !statelog.SameRecord(stored, at.CheckpointStoredAt), err
+}
+
+// beginsPast is whether the log begins past the next record the rows at stance would read, an empty
+// database's among them: it takes no eviction from them.
+func beginsPast(log jetstream.LogStats, stance statelog.Stance) bool {
+	return (stance.KeyedTo.IsZero() || sameStream(stance.KeyedTo, log.CreatedAt)) &&
+		!statelog.Replayable(stance.At.Seq, log.FirstSeq)
 }
 
 // leftBehindBy is whether a restore left the log behind the rows at stance

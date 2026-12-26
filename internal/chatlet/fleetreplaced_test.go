@@ -23,9 +23,17 @@ func (n *fleetNode) replaced(kept *fleetNode) {
 		w.nodes = slices.DeleteFunc(w.nodes, func(m *fleetNode) bool { return m == kept })
 		delete(w.register, kept.id)
 	}
-	was := n.copied()
+	was, had := n.copied(), maps.Clone(n.had)
+	if had == nil {
+		had = map[string]bool{}
+	}
+	for _, room := range w.rooms {
+		if n.holdsOp(room.op) || slices.Contains(n.rooms(), room.name) {
+			had[room.op] = true
+		}
+	}
 	n.adopts(kept)
-	n.was = was
+	n.was, n.had = was, had
 	n.sync()
 }
 
@@ -113,6 +121,9 @@ func (w *fleetWorld) asBefore() (found []string) {
 		for seq := w.log.first; seq <= min(now.seq, then.seq, uint64(len(w.log.recs))); seq++ {
 			rec := w.log.recs[seq-1]
 			if strings.HasPrefix(rec.subject, openerSubject) || strings.HasPrefix(rec.subject, gateSubject("")) {
+				continue
+			}
+			if slices.ContainsFunc(w.rooms, func(room *fleetRoom) bool { return room.op == rec.id && room.given }) {
 				continue
 			}
 			has, had := n.holdsOp(rec.id), n.was.holdsOp(rec.id)
@@ -998,11 +1009,13 @@ func TestWhatAnOperatorGaveUpIsNotAskedAboutAgain(t *testing.T) {
 	a.replaced(nil)
 	a.staysOutUnasked("record 2 of generation 0", "FINAL")
 	a.goesOn(true)
+	a.opensRoom(4) // without which nobody could tell that the reanchor was done
+	a.sync()
 	a.replaced(kept)
 	if plan := a.goesOnUnasked(); plan.Generation != 2 || plan.Opens {
 		w.fails("a goes on in generation %d, opened by it %v, want the second as it stands", plan.Generation, plan.Opens)
 	}
-	if !slices.Equal(a.rooms(), []string{"room-1", "room-3"}) {
+	if !slices.Equal(a.rooms(), []string{"room-1", "room-3", "room-4"}) {
 		w.fails("a holds %q", a.rooms())
 	}
 	a.runs()

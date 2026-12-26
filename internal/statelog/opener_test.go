@@ -371,7 +371,7 @@ func TestARepeatedReanchorGoesOnFromTheRowsOwnCheckpoint(t *testing.T) {
 	// A PEER BETWEEN THE CHECKPOINT AND THE LOST RECORD holds nothing past what these rows
 	// were to read.
 	in = repeatedInputs()
-	in.Highest, in.HighestPeer, in.Ahead = 35, "node-c", []statelog.GivenUp{{Node: "node-c", Seq: 35}}
+	in.Highest, in.HighestPeer, in.Ahead = 35, "node-c", []statelog.GivenUp{{Node: "node-c", Generation: in.Generation, Seq: 35}}
 	if _, err := statelog.PermitReanchor(in, confirmed()); err != nil {
 		t.Errorf("a peer at 35, below the lost record: %v", err)
 	}
