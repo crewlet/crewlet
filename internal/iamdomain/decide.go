@@ -1133,11 +1133,17 @@ func (w *Writer) revoke(ctx context.Context, personID, opID, reason string) (End
 func (w *Writer) InvalidateAll(ctx context.Context, opID, reason string) (
 	statelog.Result, error) {
 
+	ended, err := w.invalidateAll(ctx, opID, reason)
+	return ended.Result, err
+}
+
+// invalidateAll is [Writer.InvalidateAll] with the generation it moved to.
+func (w *Writer) invalidateAll(ctx context.Context, opID, reason string) (Ended, error) {
 	if err := w.mayAdminister(OpInvalidate); err != nil {
-		return statelog.Result{}, err
+		return Ended{}, err
 	}
 	if opID == "" {
-		return statelog.Result{}, errors.New("iamdomain: invalidating every " +
+		return Ended{}, errors.New("iamdomain: invalidating every " +
 			"session needs an operation id — without one a retry of the " +
 			"gesture bumps the generation twice, which ends the sessions " +
 			"opened between the two")
@@ -1145,13 +1151,12 @@ func (w *Writer) InvalidateAll(ctx context.Context, opID, reason string) (
 	rec, err := w.record(InvalidationSubject(), OpInvalidate, "", RootScope(),
 		nil, reason)
 	if err != nil {
-		return statelog.Result{}, err
+		return Ended{}, err
 	}
-	var generation uint64
+	var current, generation uint64
 	decide := func(tx *sql.Tx) (err error) {
 		// NEVER BUMPED IS ZERO, so the first bump lands at 1.
-		current, err := generationOf(ctx, tx)
-		if err != nil {
+		if current, err = generationOf(ctx, tx); err != nil {
 			return err
 		}
 		generation = current + 1
@@ -1166,43 +1171,62 @@ func (w *Writer) InvalidateAll(ctx context.Context, opID, reason string) (
 		Generation: generation, By: w.Actor, OperatorID: w.OperatorID,
 		Reason: reason,
 	})
-	return result, err
+	ended := Ended{Result: result, Generation: generation}
+	if result.Collapsed {
+		// THE ONE BEFORE IT, for [Writer.revoke]'s reason.
+		ended.Generation = current
+	}
+	return ended, err
 }
 
 // SetStage moves a person between enrolment stages.
 func (w *Writer) SetStage(ctx context.Context, personID string, stage iam.Stage,
 	opID, reason string) (statelog.Result, error) {
 
+	ended, err := w.setStage(ctx, personID, stage, opID, reason)
+	return ended.Result, err
+}
+
+// setStage is [Writer.SetStage] with the epoch a stage that may not act moved
+// the person to, zero for one that may.
+func (w *Writer) setStage(ctx context.Context, personID string, stage iam.Stage,
+	opID, reason string) (Ended, error) {
+
 	if err := w.mayAdminister(OpStatus); err != nil {
-		return statelog.Result{}, err
+		return Ended{}, err
 	}
 	if !stage.Valid() {
-		return statelog.Result{}, fmt.Errorf("%w: %q isn't a stage "+
+		return Ended{}, fmt.Errorf("%w: %q isn't a stage "+
 			"this engine knows",
 			ErrInvalid, stage)
 	}
 	rec, err := w.record(PersonSubject(personID), OpStatus, personID,
 		PeopleScope(personID), nil, reason)
 	if err != nil {
-		return statelog.Result{}, err
+		return Ended{}, err
 	}
+	var current, epoch uint64
 	decide := func(tx *sql.Tx) (err error) {
 		change := StatusChange{V: DocumentVersion, Stage: stage}
 		if !stage.MayAct() {
 			// A STAGE THAT MAY NOT ACT ENDS WHAT THEY HOLD, at the next
 			// epoch — see [StatusChange.Epoch].
-			var current uint64
 			if current, err = epochOf(ctx, tx, personID); err != nil {
 				return err
 			}
 			change.Epoch = current + 1
 		}
+		epoch = change.Epoch
 		rec.Mutation, err = EncodeStatus(change)
 		return err
 	}
 	result, err := w.publish(ctx,
 		w.request(ctx, &rec, opID, statelog.PatternArbitrated, decide))
-	return result, err
+	if result.Collapsed {
+		// THE ONE BEFORE IT, for [Writer.revoke]'s reason.
+		epoch = current
+	}
+	return Ended{Result: result, Epoch: epoch}, err
 }
 
 // Remove is the one operation here with no inverse, and it rides the DIRECTORY
