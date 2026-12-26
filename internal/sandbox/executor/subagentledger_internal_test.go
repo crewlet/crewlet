@@ -208,7 +208,7 @@ func TestASubAgentCutAtWorkShortensTheSpendOnlyAsItAsks(t *testing.T) {
 				lines := strings.Join(subagentLines(t, run.harness, run.release, name), "\n") + "\n"
 				// A run that is asked says first that it hears its losses: the plugin
 				// that recorded these did not say it yet.
-				if lostWords[run.harness.Name()].asked {
+				if lostWords()[run.harness.Name()].asked {
 					lines = lostHeardMark + "\n" + lines
 				}
 				if err := reading.feed(bufio.NewReader(strings.NewReader(lines)), true); err != nil {
