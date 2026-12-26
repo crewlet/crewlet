@@ -37,261 +37,6 @@ index f9be4bcd4f..7d23fe3ccf 100644
 +and password links, and changing how you sign in yourself still need this node's
 +own copy.
  
-diff --git a/internal/api/authapi/authapi.go b/internal/api/authapi/authapi.go
-index f355ca9349..dcfeb7a84a 100644
---- a/internal/api/authapi/authapi.go
-+++ b/internal/api/authapi/authapi.go
-@@ -469,2 +469,8 @@ type Writer interface {
- 
-+	// EnrolAuthenticator gives a person an authenticator app, and
-+	// ReplaceRecoveryCodes a new set of recovery codes, each in place of what
-+	// they held and refused by its own rule over it in the snapshot.
-+	EnrolAuthenticator(ctx context.Context, in iamdomain.AuthenticatorEnrolment) (statelog.Result, error)
-+	ReplaceRecoveryCodes(ctx context.Context, in iamdomain.RecoveryCodes) (statelog.Result, error)
-+
- 	// SpendSecondFactor records a second factor as used, judged in the
-@@ -475,5 +481,9 @@ type Writer interface {
- 	// epoch in ONE record, judged by the caller's own proof in its snapshot
--	// — a person's change, or a reset link's spend.
-+	// — a reset link's spend.
- 	SetPassword(ctx context.Context, in iamdomain.PasswordSet) (statelog.Result, error)
- 
-+	// ChangeOwnPassword is SetPassword for somebody who proved the password
-+	// they hold, refused where that is no longer the one held.
-+	ChangeOwnPassword(ctx context.Context, in iamdomain.OwnPassword) (statelog.Result, error)
-+
- 	// SetIssuerLink links a person's own account at the issuer, the one
-diff --git a/internal/api/authapi/events_test.go b/internal/api/authapi/events_test.go
-index 15e2ca3c51..02b7a8357c 100644
---- a/internal/api/authapi/events_test.go
-+++ b/internal/api/authapi/events_test.go
-@@ -306,2 +306,29 @@ func (e *estate) SetCredentials(ctx context.Context, in iamdomain.CredentialSet)
- 
-+// EnrolAuthenticator, ReplaceRecoveryCodes and ChangeOwnPassword are the domain's
-+// own forms over this estate's two writes, by the requests' own rules.
-+func (e *estate) EnrolAuthenticator(ctx context.Context,
-+	in iamdomain.AuthenticatorEnrolment) (statelog.Result, error) {
-+
-+	return e.SetCredentials(ctx, iamdomain.CredentialSet{
-+		PersonID: in.PersonID, OpID: in.OpID, Reason: in.Reason, Apply: in.Of})
-+}
-+
-+func (e *estate) ReplaceRecoveryCodes(ctx context.Context, in iamdomain.RecoveryCodes) (
-+	statelog.Result, error) {
-+
-+	return e.SetCredentials(ctx, iamdomain.CredentialSet{
-+		PersonID: in.PersonID, OpID: in.OpID, Reason: in.Reason, Apply: in.Of})
-+}
-+
-+func (e *estate) ChangeOwnPassword(ctx context.Context, in iamdomain.OwnPassword) (
-+	statelog.Result, error) {
-+
-+	return e.SetPassword(ctx, iamdomain.PasswordSet{
-+		PersonID: in.PersonID, CredentialID: in.CredentialID, Verifier: in.Verifier,
-+		Check: func(p iamdomain.Person, _ iamdomain.Counters) error {
-+			return in.Check(p.Credentials)
-+		},
-+		OpID: in.OpID, Reason: in.Reason})
-+}
-+
- // SpendSecondFactor records a use as the domain does, by its own verdict on the
-diff --git a/internal/api/authapi/fixture_test.go b/internal/api/authapi/fixture_test.go
-index 996ca14832..2a618878e5 100644
---- a/internal/api/authapi/fixture_test.go
-+++ b/internal/api/authapi/fixture_test.go
-@@ -270,2 +270,14 @@ func (stubWriter) SetPassword(context.Context, iamdomain.PasswordSet) (statelog.
- 
-+func (stubWriter) EnrolAuthenticator(context.Context, iamdomain.AuthenticatorEnrolment) (statelog.Result, error) {
-+	return applied(statelog.Position{}), nil
-+}
-+
-+func (stubWriter) ReplaceRecoveryCodes(context.Context, iamdomain.RecoveryCodes) (statelog.Result, error) {
-+	return applied(statelog.Position{}), nil
-+}
-+
-+func (stubWriter) ChangeOwnPassword(context.Context, iamdomain.OwnPassword) (statelog.Result, error) {
-+	return applied(statelog.Position{}), nil
-+}
-+
- func (stubWriter) SetIssuerLink(context.Context, iamdomain.IssuerLinkEdit) (statelog.Result, error) {
-diff --git a/internal/api/authapi/machinetoken_test.go b/internal/api/authapi/machinetoken_test.go
-index 981d634ba3..9953e378dc 100644
---- a/internal/api/authapi/machinetoken_test.go
-+++ b/internal/api/authapi/machinetoken_test.go
-@@ -144,2 +144,20 @@ func (c *credentialCounter) SetPassword(context.Context, iamdomain.PasswordSet)
- 
-+func (c *credentialCounter) EnrolAuthenticator(ctx context.Context, _ iamdomain.AuthenticatorEnrolment) (
-+	statelog.Result, error) {
-+
-+	return c.SetCredentials(ctx, iamdomain.CredentialSet{})
-+}
-+
-+func (c *credentialCounter) ReplaceRecoveryCodes(ctx context.Context, _ iamdomain.RecoveryCodes) (
-+	statelog.Result, error) {
-+
-+	return c.SetCredentials(ctx, iamdomain.CredentialSet{})
-+}
-+
-+func (c *credentialCounter) ChangeOwnPassword(ctx context.Context, _ iamdomain.OwnPassword) (
-+	statelog.Result, error) {
-+
-+	return c.SetCredentials(ctx, iamdomain.CredentialSet{})
-+}
-+
- func (c *credentialCounter) count() int {
-diff --git a/internal/api/authapi/password.go b/internal/api/authapi/password.go
-index a26ccb8812..4a73944ed5 100644
---- a/internal/api/authapi/password.go
-+++ b/internal/api/authapi/password.go
-@@ -57,8 +57,2 @@ const ownPasswordChanged = "changed their own password"
- 
--// errPasswordMoved refuses a change whose person's password is no longer the
--// one this request verified, in the record's own snapshot: somebody changed or
--// reset it in between, which ended this session too.
--var errPasswordMoved = errors.New("authapi: the password this request " +
--	"verified is no longer the one held")
--
- // ChangePassword is `POST /auth/password`.
-@@ -206,16 +200,5 @@ func (s *Service) ChangePassword(w http.ResponseWriter, r *http.Request) {
- 	opID := statelog.NewOpID(s.now(), "password-change")
--	changed, err := s.behalf(principal).SetPassword(r.Context(), iamdomain.PasswordSet{
--		PersonID: held.ID, CredentialID: fresh.ID, Verifier: fresh.Verifier,
--		Check: func(p iamdomain.Person, _ iamdomain.Counters) error {
--			// BY ITS ID, never its bytes: every password set is a new
--			// credential, while a re-hash or a rekey rewrites how the same
--			// password is stored.
--			for _, c := range p.Credentials {
--				if c.ID == current.ID && c.Method == iamdomain.MethodPassword &&
--					c.RevokedAt.IsZero() {
--					return nil
--				}
--			}
--			return errPasswordMoved
--		},
-+	changed, err := s.behalf(principal).ChangeOwnPassword(r.Context(), iamdomain.OwnPassword{
-+		PersonID: held.ID, Proved: current.ID,
-+		CredentialID: fresh.ID, Verifier: fresh.Verifier,
- 		OpID: opID, Reason: ownPasswordChanged,
-@@ -223,3 +206,3 @@ func (s *Service) ChangePassword(w http.ResponseWriter, r *http.Request) {
- 	switch {
--	case errors.Is(err, errPasswordMoved):
-+	case errors.Is(err, iamdomain.ErrPasswordMoved):
- 		s.clearSession(w)
-diff --git a/internal/api/authapi/totp.go b/internal/api/authapi/totp.go
-index df1bd11662..76a3f899e9 100644
---- a/internal/api/authapi/totp.go
-+++ b/internal/api/authapi/totp.go
-@@ -107,3 +107,3 @@ func (s *Service) EnrolTOTP(w http.ResponseWriter, r *http.Request) {
- 	// written: an enrolment-only one is held to a rule a whole one is not
--	// (see [errFactorHeld]), and is the session the enrolment replaces.
-+	// (see [iamdomain.ErrFactorHeld]), and is the session the enrolment replaces.
- 	replaced, restricted, ok := s.enrolmentSession(w, r, person)
-@@ -168,18 +168,8 @@ func (s *Service) EnrolTOTP(w http.ResponseWriter, r *http.Request) {
- 	opID := statelog.NewOpID(s.now(), "totp-enrol")
--	stored, err := s.behalf(principal).SetCredentials(r.Context(), iamdomain.CredentialSet{
--		PersonID: person,
--		Apply: func(held []iamdomain.Credential) ([]iamdomain.Credential, error) {
--			// IN THE SNAPSHOT THE FACTOR LANDS ON, never from a read
--			// made first: a factor enrolled between that read and this
--			// write is exactly the one this refusal is about.
--			if restricted && holdsFactor(held) {
--				return nil, errFactorHeld
--			}
--			return append(without(held, iamdomain.MethodTOTP),
--				iamdomain.TOTPCredential(id, sealed, step)), nil
--		},
--		OpID:   opID,
--		Reason: reason,
--	})
--	if errors.Is(err, errFactorHeld) {
-+	stored, err := s.behalf(principal).EnrolAuthenticator(r.Context(),
-+		iamdomain.AuthenticatorEnrolment{
-+			PersonID: person, CredentialID: id, SealedSeed: sealed, Step: step,
-+			FirstFactor: restricted, OpID: opID, Reason: reason,
-+		})
-+	if errors.Is(err, iamdomain.ErrFactorHeld) {
- 		log.WarnContext(r.Context(), "api_totp_enrol_refused_factor_held",
-@@ -210,3 +200,3 @@ func (s *Service) EnrolTOTP(w http.ResponseWriter, r *http.Request) {
- 		// enrol, a retry that finds the first attempt landed after all is
--		// refused as [errFactorHeld]: the factor it holds is the seed in
-+		// refused as [iamdomain.ErrFactorHeld]: the factor it holds is the seed in
- 		// hand, so signing in with it is the way on.
-@@ -236,16 +226,2 @@ func (s *Service) EnrolTOTP(w http.ResponseWriter, r *http.Request) {
- 
--// errFactorHeld refuses an enrolment-only session's enrolment over a second
--// factor its person has come to hold since the session opened.
--//
--// # A password must never override a factor
--//
--// An enrolment-only session is proved by a password alone and fresh for the
--// step-up window, so it passes what an enrolment asks. Without this refusal,
--// someone who knew the password of a person with no factor could enrol THEIR
--// authenticator over the owner's once the owner enrolled one, lock the owner
--// out and be handed a whole session. Sign-in and step-up already demand the
--// code once a factor is held. A whole session may still replace its own.
--var errFactorHeld = errors.New("authapi: an enrolment-only session cannot " +
--	"enrol over a second factor its person already holds")
--
- // holdsFactor reports whether a credential set holds any live second factor —
-@@ -356,3 +332,3 @@ func enrolled(principal iam.Principal, replaced session.Validation) (iamdomain.S
- //
--// ONLY BESIDE AN AUTHENTICATOR ([errNoAuthenticator]): recovery codes stand in
-+// ONLY BESIDE AN AUTHENTICATOR ([iamdomain.ErrNoAuthenticator]): recovery codes stand in
- // for one, and held alone they are a second factor every sign-in then asks for
-@@ -376,18 +352,8 @@ func (s *Service) RegenerateRecovery(w http.ResponseWriter, r *http.Request) {
- 	opID := statelog.NewOpID(s.now(), "recovery-codes")
--	stored, err := s.behalf(principal).SetCredentials(r.Context(), iamdomain.CredentialSet{
--		PersonID: person,
--		Apply: func(held []iamdomain.Credential) ([]iamdomain.Credential, error) {
--			// IN THE SNAPSHOT THE CODES LAND ON, for the enrolment's
--			// reason: an authenticator revoked a moment ago is exactly the
--			// one this refusal is about.
--			if _, ok := firstCredential(held, iamdomain.MethodTOTP); !ok {
--				return nil, errNoAuthenticator
--			}
--			return append(without(held, iamdomain.MethodRecovery),
--				iamdomain.RecoveryCredential(id, verifiers)), nil
--		},
--		OpID:   opID,
--		Reason: reason,
--	})
--	if errors.Is(err, errNoAuthenticator) {
-+	stored, err := s.behalf(principal).ReplaceRecoveryCodes(r.Context(),
-+		iamdomain.RecoveryCodes{
-+			PersonID: person, CredentialID: id, Verifiers: verifiers,
-+			OpID: opID, Reason: reason,
-+		})
-+	if errors.Is(err, iamdomain.ErrNoAuthenticator) {
- 		httpjson.FailWith(w, http.StatusConflict, httpjson.CodeInvalid,
-@@ -427,15 +393,2 @@ func (s *Service) RegenerateRecovery(w http.ResponseWriter, r *http.Request) {
- 
--// errNoAuthenticator refuses recovery codes to a person who holds no
--// authenticator app, in the snapshot the codes would land on.
--//
--// A RECOVERY CREDENTIAL IS A SECOND FACTOR ON ITS OWN ([holdsFactor]), so a set
--// issued to somebody with a password alone turned every later sign-in into a
--// demand for a code that only those ten single-use codes could answer — a
--// person who opened "new recovery codes" to look locked themselves into
--// spending them, and an administrator's reset was the way back. Codes are
--// issued with the first authenticator (the dashboard's enrolment
--// asks for them at once) and replaced beside one.
--var errNoAuthenticator = errors.New("authapi: recovery codes need an " +
--	"authenticator they stand in for")
--
- // proofOfRemoved answers a change to somebody's proof whose person was removed
-@@ -508,12 +461 @@ func (s *Service) issuerLabel() string {
- }
--
--// without is a credential set with one method removed.
--func without(held []iamdomain.Credential, method iamdomain.CredentialMethod) []iamdomain.Credential {
--	out := make([]iamdomain.Credential, 0, len(held))
--	for _, c := range held {
--		if c.Method != method {
--			out = append(out, c)
--		}
--	}
--	return out
--}
 diff --git a/internal/api/iamapi/elsewhere_test.go b/internal/api/iamapi/elsewhere_test.go
 index 81e30deeb6..c80fbeb646 100644
 --- a/internal/api/iamapi/elsewhere_test.go
@@ -540,7 +285,7 @@ index b211f55b91..5a7bd79f90 100644
 +	held.Grants = v.granted(held.Person, held.Grants)
  	if v.people[held.Person].gone {
 diff --git a/internal/engine/callerends_internal_test.go b/internal/engine/callerends_internal_test.go
-index ad7102e5cf..70ceaec27d 100644
+index ad7102e5cf..2c18d2a7d0 100644
 --- a/internal/engine/callerends_internal_test.go
 +++ b/internal/engine/callerends_internal_test.go
 @@ -6,2 +6,3 @@ import (
@@ -589,7 +334,7 @@ index ad7102e5cf..70ceaec27d 100644
 +			own: []iamdomain.Through{on(59), on(60), on(59)}, served: []bool{false, true, false}, epoch: 3},
 +		"rows that go on applying, signed out since": {
 +			told: []func(*endedThrough){gone(60), func(e *endedThrough) { e.revoke(callerPerson, 4, on(62).At) }},
-+			own:  []iamdomain.Through{on(59), on(64)}, served: []bool{false, true}, epoch: 4},
++			own:  []iamdomain.Through{on(59), on(61), on(64)}, served: []bool{false, true, true}, epoch: 4},
 +		"rows of another log": {told: []func(*endedThrough){gone(60)}, own: []iamdomain.Through{another},
 +			served: []bool{false}, epoch: 3},
 +	} {
@@ -1778,22 +1523,6 @@ index f6c7280813..c7d30a3472 100644
 +		"identity.revoke_credential", "identity.set_grants", "identity.sign_out_everyone",
 +		"identity.sign_out_person", "identity.spend_factor", "identity.suspend"}
  	if !slices.Equal(got, want) || !slices.Equal(wayIn, want) {
-diff --git a/internal/estate/errors.go b/internal/estate/errors.go
-index 0b78656b14..b20140a4fc 100644
---- a/internal/estate/errors.go
-+++ b/internal/estate/errors.go
-@@ -207,2 +207,3 @@ var sentinels = []sentinel{
- 	{"iamdomain.ErrCollapsed", iamdomain.ErrCollapsed},
-+	{"iamdomain.ErrFactorHeld", iamdomain.ErrFactorHeld},
- 	{"iamdomain.ErrFactorSpent", iamdomain.ErrFactorSpent},
-@@ -211,2 +212,3 @@ var sentinels = []sentinel{
- 	{"iamdomain.ErrInvalidToken", iamdomain.ErrInvalidToken},
-+	{"iamdomain.ErrNoAuthenticator", iamdomain.ErrNoAuthenticator},
- 	{"iamdomain.ErrNoBlindKey", iamdomain.ErrNoBlindKey},
-@@ -222,2 +224,3 @@ var sentinels = []sentinel{
- 	{"iamdomain.ErrOwnCopyNeeded", iamdomain.ErrOwnCopyNeeded},
-+	{"iamdomain.ErrPasswordMoved", iamdomain.ErrPasswordMoved},
- 	{"iamdomain.ErrPeopleLimit", iamdomain.ErrPeopleLimit},
 diff --git a/internal/iamdomain/confer_test.go b/internal/iamdomain/confer_test.go
 index 0854042b91..5dba62a3c1 100644
 --- a/internal/iamdomain/confer_test.go
@@ -1839,117 +1568,66 @@ index 0854042b91..5dba62a3c1 100644
 +
  // A REDEMPTION CONFERS WHAT THE INVITATION SAID, and the node's own writer —
 diff --git a/internal/iamdomain/decide.go b/internal/iamdomain/decide.go
-index 9c2295c690..2aa6efa3c3 100644
+index 5b08635b14..2aa6efa3c3 100644
 --- a/internal/iamdomain/decide.go
 +++ b/internal/iamdomain/decide.go
-@@ -96,7 +96,45 @@ func (e *ErrTaken) Error() string {
+@@ -96,3 +96,3 @@ func (e *ErrTaken) Error() string {
  func (w *Writer) Create(ctx context.Context, in Creation) (Created, error) {
--	if err := w.mayAdminister(OpEnrol); err != nil {
+-	sealed, link, err := w.sealCreation(ctx, in)
 +	sealed, link, err := w.SealCreation(ctx, in)
-+	if err != nil {
- 		return Created{}, err
+ 	if err != nil {
+@@ -100,14 +100,10 @@ func (w *Writer) Create(ctx context.Context, in Creation) (Created, error) {
  	}
+-	done, err := w.createSealed(ctx, sealed)
+-	created := Created{Result: done.Result, LinkClosed: done.LinkClosed}
+-	if !done.LinkExpiresAt.IsZero() {
+-		link.ExpiresAt = done.LinkExpiresAt
+-		created.Link = link
+-	}
+-	return created, err
 +	done, err := w.CreateSealed(ctx, sealed)
 +	return done.With(link), err
-+}
-+
+ }
+ 
+-// sealedCreation is a create as its record is formed from it: plain values, with
+-// no address, name or link secret in the clear.
+-type sealedCreation struct {
 +// SealedCreation is a create as its record is formed from it: plain values, with
 +// no address, name or link secret in the clear, so another node's rows can decide
 +// it ([Writer.CreateSealed]).
 +type SealedCreation struct {
-+	PersonID string
-+	Kind     iam.Kind
-+	Stage    iam.Stage
-+
-+	NameSealed  string
-+	EmailSealed string
-+	EmailBlind  string
-+
-+	Login  string
-+	Seat   string
-+	Grants []iam.Grant
-+
-+	// Link is the first password link's credential, nil for a service account.
-+	Link *Credential
-+
-+	OpID   string
-+	Reason string
-+}
-+
+ 	PersonID string
+@@ -131,8 +127,9 @@ type sealedCreation struct {
+ 
+-// sealCreation is everything of a create that takes the company's keys and none
+-// of its rows, and the link whose secret only this caller learns.
+-func (w *Writer) sealCreation(ctx context.Context, in Creation) (
+-	sealedCreation, *PasswordLink, error) {
 +// SealCreation is everything of a create that takes the company's keys and none
 +// of its rows, and the link whose secret only this caller learns ([Writer.Create]
 +// is it and [Writer.CreateSealed]).
 +func (w *Writer) SealCreation(ctx context.Context, in Creation) (
 +	SealedCreation, *PasswordLink, error) {
-+
+ 
+-	none := sealedCreation{}
 +	none := SealedCreation{}
-+	if err := w.mayAdminister(OpEnrol); err != nil {
-+		return none, nil, err
-+	}
- 	if err := in.validate(w.Fleet); err != nil {
--		return Created{}, err
-+		return none, nil, err
+ 	if err := w.mayAdminister(OpEnrol); err != nil {
+@@ -162,3 +159,3 @@ func (w *Writer) sealCreation(ctx context.Context, in Creation) (
  	}
-@@ -104,3 +142,3 @@ func (w *Writer) Create(ctx context.Context, in Creation) (Created, error) {
- 	if err := w.MayConfer(nil, in.Grants); err != nil {
--		return Created{}, err
-+		return none, nil, err
- 	}
-@@ -114,3 +152,3 @@ func (w *Writer) Create(ctx context.Context, in Creation) (Created, error) {
- 		if seat, err = w.humanSeat(ctx, in.Seat); err != nil {
--			return Created{}, err
-+			return none, nil, err
- 		}
-@@ -119,8 +157,9 @@ func (w *Writer) Create(ctx context.Context, in Creation) (Created, error) {
- 	if err != nil {
--		return Created{}, err
-+		return none, nil, err
- 	}
--	var (
--		link        *PasswordLink
--		credentials []Credential
--	)
+-	sealed := sealedCreation{
 +	sealed := SealedCreation{
-+		PersonID: in.PersonID, Kind: in.Kind, Stage: in.Stage, EmailBlind: blind,
-+		Login: in.Login, Seat: seat, Grants: in.Grants, OpID: in.OpID, Reason: in.Reason,
-+	}
-+	var link *PasswordLink
- 	if in.Kind == iam.KindPerson {
-@@ -128,7 +167,6 @@ func (w *Writer) Create(ctx context.Context, in Creation) (Created, error) {
- 		// derives the link.
--		if link, err = firstPasswordLink(blinder, in.PersonID,
--			in.LinkExpiresAt); err != nil {
--			return Created{}, err
-+		if link, err = firstPasswordLink(blinder, in.PersonID, in.LinkExpiresAt); err != nil {
-+			return none, nil, err
- 		}
--		credentials = []Credential{{
-+		sealed.Link = &Credential{
- 			V: DocumentVersion, ID: link.Credential, Method: MethodReset,
-@@ -136,8 +174,55 @@ func (w *Writer) Create(ctx context.Context, in Creation) (Created, error) {
- 			ExpiresAt: link.ExpiresAt,
--		}}
-+		}
-+	}
-+	if sealed.NameSealed, sealed.EmailSealed, err = w.sealPerson(in.PersonID,
-+		in.Name, in.Email); err != nil {
-+		return none, nil, err
-+	}
-+	return sealed, link, nil
-+}
-+
+ 		PersonID: in.PersonID, Kind: in.Kind, Stage: in.Stage, EmailBlind: blind,
+@@ -186,4 +183,4 @@ func (w *Writer) sealCreation(ctx context.Context, in Creation) (
+ 
+-// createdSealed is what a sealed create came to.
+-type createdSealed struct {
 +// CreatedSealed is what a sealed create came to.
 +type CreatedSealed struct {
-+	statelog.Result
-+
-+	// LinkExpiresAt is when the first password link stops opening, zero where
-+	// there is no link to show: [Created.Link] is nil then.
-+	LinkExpiresAt fleettime.Deadline
-+
-+	// LinkClosed is [Created.LinkClosed].
-+	LinkClosed bool
-+}
-+
+ 	statelog.Result
+@@ -198,4 +195,23 @@ type createdSealed struct {
+ 
+-// createSealed decides a sealed create on the rows and publishes its record.
+-func (w *Writer) createSealed(ctx context.Context, in sealedCreation) (createdSealed, error) {
 +// With is the create's answer to whoever sealed it, who alone holds link.
 +func (c CreatedSealed) With(link *PasswordLink) Created {
 +	created := Created{Result: c.Result, LinkClosed: c.LinkClosed}
@@ -1971,253 +1649,88 @@ index 9c2295c690..2aa6efa3c3 100644
 +	if err := w.MayConfer(nil, in.Grants); err != nil {
 +		return CreatedSealed{}, err
 +	}
-+	var (
-+		credentials []Credential
-+		limit       *int
-+		err         error
-+	)
-+	if in.Link != nil {
-+		credentials = []Credential{*in.Link}
- 	}
--	var limit *int
- 	if in.Kind == iam.KindPerson {
+ 	var (
+@@ -210,3 +226,3 @@ func (w *Writer) createSealed(ctx context.Context, in sealedCreation) (createdSe
  		if limit, err = w.limitOfPeople(ctx); err != nil {
--			return Created{}, err
+-			return createdSealed{}, err
 +			return CreatedSealed{}, err
  		}
-@@ -146,4 +231,4 @@ func (w *Writer) Create(ctx context.Context, in Creation) (Created, error) {
- 		personID: in.PersonID, kind: in.Kind, stage: in.Stage,
--		name: in.Name, email: in.Email, blind: blind,
--		login: in.Login, seat: seat,
-+		nameSealed: in.NameSealed, emailSealed: in.EmailSealed, blind: in.EmailBlind,
-+		login: in.Login, seat: in.Seat,
- 		credentials: credentials, grants: in.Grants,
-@@ -152,10 +237,10 @@ func (w *Writer) Create(ctx context.Context, in Creation) (Created, error) {
- 	switch {
--	case err != nil || result.Outcome == statelog.OutcomeUnknown || link == nil:
-+	case err != nil || result.Outcome == statelog.OutcomeUnknown || in.Link == nil:
- 		// No link beside an outcome nobody can confirm: it may open no person,
+@@ -224,3 +240,3 @@ func (w *Writer) createSealed(ctx context.Context, in sealedCreation) (createdSe
  		// and the same key's retry derives it again.
--		return Created{Result: result}, err
+-		return createdSealed{Result: result}, err
 +		return CreatedSealed{Result: result}, err
  	case result.Collapsed:
--		return w.firstLinkAs(ctx, result, in.PersonID, *link)
-+		return w.firstLinkAs(ctx, result, in.PersonID, *in.Link)
+@@ -228,3 +244,3 @@ func (w *Writer) createSealed(ctx context.Context, in sealedCreation) (createdSe
  	}
--	return Created{Result: result, Link: link}, nil
+-	return createdSealed{Result: result, LinkExpiresAt: in.Link.ExpiresAt}, nil
 +	return CreatedSealed{Result: result, LinkExpiresAt: in.Link.ExpiresAt}, nil
  }
-@@ -180,3 +265,3 @@ func firstPasswordLink(blinder *Blinder, personID string,
- // create's retry ([statelog.Result.Collapsed]): the decide never ran, so the
--// rows are asked with the spend path's predicate ([ResetRow.Opens]):
-+// rows are asked what the spend path asks ([ResetRow.Opens]), by the verifier:
- //
-@@ -188,3 +273,3 @@ func firstPasswordLink(blinder *Blinder, personID string,
+@@ -257,3 +273,3 @@ func firstPasswordLink(blinder *Blinder, personID string,
  func (w *Writer) firstLinkAs(ctx context.Context, result statelog.Result,
--	personID string, link PasswordLink) (Created, error) {
+-	personID string, link Credential) (createdSealed, error) {
 +	personID string, link Credential) (CreatedSealed, error) {
  
-@@ -207,3 +292,3 @@ func (w *Writer) firstLinkAs(ctx context.Context, result statelog.Result,
- 		}
--		row = ResetOf(person, link.Credential, counters)
-+		row = ResetOf(person, link.ID, counters)
- 		return nil
-@@ -212,10 +297,9 @@ func (w *Writer) firstLinkAs(ctx context.Context, result statelog.Result,
+@@ -281,9 +297,9 @@ func (w *Writer) firstLinkAs(ctx context.Context, result statelog.Result,
  	case err != nil:
--		return Created{Result: result}, err
+-		return createdSealed{Result: result}, err
 +		return CreatedSealed{Result: result}, err
  	case !found && result.Outcome != statelog.OutcomeApplied:
--		return Created{Result: result}, &NotReadBack{Result: result}
--	case found && row.Opens(link.Secret, w.Fleet):
--		link.ExpiresAt = row.ExpiresAt
--		return Created{Result: result, Link: &link}, nil
+-		return createdSealed{Result: result}, &NotReadBack{Result: result}
 +		return CreatedSealed{Result: result}, &NotReadBack{Result: result}
-+	case found && row.stands(w.Fleet) && row.Verifier == link.Verifier:
+ 	case found && row.stands(w.Fleet) && row.Verifier == link.Verifier:
+-		return createdSealed{Result: result, LinkExpiresAt: row.ExpiresAt}, nil
 +		return CreatedSealed{Result: result, LinkExpiresAt: row.ExpiresAt}, nil
  	}
--	return Created{Result: result, LinkClosed: true}, nil
+-	return createdSealed{Result: result, LinkClosed: true}, nil
 +	return CreatedSealed{Result: result, LinkClosed: true}, nil
  }
-@@ -374,5 +458,9 @@ func (w *Writer) Redeem(ctx context.Context, in Redemption) (Redeemed, error) {
- 	}
-+	sealedName, sealedEmail, err := w.sealPerson(in.PersonID, in.Name, in.Email)
-+	if err != nil {
-+		return Redeemed{}, err
-+	}
- 	result, at, err := w.enrol(ctx, enrolment{
- 		personID: in.PersonID, kind: iam.KindPerson, stage: in.Stage,
--		name: in.Name, email: in.Email, blind: blind,
-+		nameSealed: sealedName, emailSealed: sealedEmail, blind: blind,
- 		login: in.Login, seat: seat, issuer: in.Issuer,
-@@ -486,3 +574,5 @@ type enrolment struct {
- 	stage            iam.Stage
--	name, email      string
-+	name, email      string // in the clear, for [validateEnrolment] alone
-+	nameSealed       string
-+	emailSealed      string
- 	blind            string
-@@ -525,2 +615,15 @@ func (w *Writer) enrolmentBlind(ctx context.Context, email string) (
+@@ -2139,3 +2155,3 @@ func (w *Writer) Invite(ctx context.Context, in InviteMint) (
  
-+// sealPerson is a person's name and address sealed as theirs, the address empty
-+// where they have none. A machine has no mailbox, but its name (`Release
-+// pipeline, raised by Dana`) can name a person, and a removal erases it.
-+func (w *Writer) sealPerson(personID, name, email string) (
-+	sealedName, sealedEmail string, err error) {
-+
-+	if sealedName, err = w.sealer.Seal(personID, FieldName, name); err != nil || email == "" {
-+		return sealedName, "", err
-+	}
-+	sealedEmail, err = w.sealer.Seal(personID, FieldEmail, email)
-+	return sealedName, sealedEmail, err
-+}
-+
- // enrol publishes one enrolment: the decide both verbs share, and the one
-@@ -532,19 +635,6 @@ func (w *Writer) enrolmentBlind(ctx context.Context, email string) (
- // the session generation after its issue ([Credential.EndedBy]), so stamped
--// zero it would end at the first company-wide invalidation. Sealing stays
--// outside: it reads no snapshot and would draw a fresh nonce on every run.
-+// zero it would end at the first company-wide invalidation. Sealing is the
-+// caller's ([Writer.sealPerson]): it reads no snapshot, and inside the decide it
-+// would draw a fresh nonce on every run.
- func (w *Writer) enrol(ctx context.Context, e enrolment) (statelog.Result, Counters, error) {
--	// SEALED ONCE, before the decide. A machine has no mailbox, but its name
--	// (`Release pipeline, raised by Dana`) can name a person, and a removal
--	// erases it.
--	sealedName, err := w.sealer.Seal(e.personID, FieldName, e.name)
--	if err != nil {
--		return statelog.Result{}, Counters{}, err
--	}
--	var sealedEmail string
--	if e.email != "" {
--		if sealedEmail, err = w.sealer.Seal(e.personID, FieldEmail,
--			e.email); err != nil {
--			return statelog.Result{}, Counters{}, err
--		}
--	}
- 	// THE SCOPE: the new person's bucket, every leaver whose tombstone the
-@@ -630,3 +720,3 @@ func (w *Writer) enrol(ctx context.Context, e enrolment) (statelog.Result, Count
- 				V: DocumentVersion, Kind: e.kind, Stage: e.stage,
--				NameSealed: sealedName, EmailSealed: sealedEmail,
-+				NameSealed: e.nameSealed, EmailSealed: e.emailSealed,
- 				Credentials: stampIssued(nil, e.credentials, at),
-@@ -809,3 +899,3 @@ func (w *Writer) redeemable(ctx context.Context, tx *sql.Tx,
- 		// enrolled meanwhile spends a first-person invitation unredeemed.
--		if err = claimedBefore(ctx, tx, InviteMint{Unclaimed: true}); err != nil {
-+		if err = claimedBefore(ctx, tx, true); err != nil {
- 			return "", forbidden("this invitation was for the company's first "+
-@@ -2065,9 +2155,45 @@ func (w *Writer) Invite(ctx context.Context, in InviteMint) (
- 
--	if err := w.mayAdminister(OpInvite); err != nil {
+-	sealed, secret, err := w.sealInvitation(ctx, in)
 +	sealed, secret, err := w.SealInvitation(ctx, in)
-+	if err != nil {
- 		return InviteIssued{}, err
+ 	if err != nil {
+@@ -2143,12 +2159,10 @@ func (w *Writer) Invite(ctx context.Context, in InviteMint) (
  	}
+-	issued, err := w.inviteSealed(ctx, sealed)
+-	if issued.ID != "" {
+-		issued.Secret = secret
+-	}
+-	return issued, err
 +	issued, err := w.InviteSealed(ctx, sealed)
 +	return issued.With(secret), err
-+}
-+
+ }
+ 
+-// sealedInvitation is an invitation as its record is formed from it: plain
+-// values, with no address or link secret in the clear.
+-type sealedInvitation struct {
 +// SealedInvitation is an invitation as its record is formed from it: plain
 +// values, with no address or link secret in the clear, so another node's rows can
 +// decide it ([Writer.InviteSealed]).
 +type SealedInvitation struct {
-+	ID          string
-+	EmailBlind  string
-+	EmailSealed string
-+
-+	// Verifier is the link secret's, and Minted whether the issuer brought it
-+	// ([InviteMint.Link]).
-+	Verifier string
-+	Minted   bool
-+
-+	Seat      string
-+	Grants    []iam.Grant
-+	ExpiresAt fleettime.Deadline
-+	Unclaimed bool
-+
-+	OpID   string
-+	Reason string
-+}
-+
+ 	ID          string
+@@ -2171,8 +2185,8 @@ type sealedInvitation struct {
+ 
+-// sealInvitation is everything of an issue that takes the company's keys and none
 +// SealInvitation is everything of an issue that takes the company's keys and none
-+// of its rows, and the link's secret, which only this caller learns.
+ // of its rows, and the link's secret, which only this caller learns.
+-func (w *Writer) sealInvitation(ctx context.Context, in InviteMint) (
+-	_ sealedInvitation, secret string, err error) {
 +func (w *Writer) SealInvitation(ctx context.Context, in InviteMint) (
 +	_ SealedInvitation, secret string, err error) {
-+
+ 
+-	none := sealedInvitation{}
 +	none := SealedInvitation{}
-+	if err = w.mayAdminister(OpInvite); err != nil {
-+		return none, "", err
-+	}
- 	// WHAT IT CONFERS IS DECIDED HERE, ONCE, against the issuer; the
- 	// redemption reads it back.
--	if err := w.MayConfer(nil, in.Grants); err != nil {
--		return InviteIssued{}, err
-+	if err = w.MayConfer(nil, in.Grants); err != nil {
-+		return none, "", err
+ 	if err = w.mayAdminister(OpInvite); err != nil {
+@@ -2237,3 +2251,3 @@ func (w *Writer) sealInvitation(ctx context.Context, in InviteMint) (
  	}
-@@ -2075,6 +2201,6 @@ func (w *Writer) Invite(ctx context.Context, in InviteMint) (
- 	case in.OpID == "":
--		return InviteIssued{}, errors.New("iamdomain: an invitation needs an " +
-+		return none, "", errors.New("iamdomain: an invitation needs an " +
- 			"operation key — its id is derived from it")
- 	case iam.NormalizeEmail(in.Email) == "":
--		return InviteIssued{}, fmt.Errorf("%w: an invitation needs "+
-+		return none, "", fmt.Errorf("%w: an invitation needs "+
- 			"an email address",
-@@ -2082,3 +2208,3 @@ func (w *Writer) Invite(ctx context.Context, in InviteMint) (
- 	case len(in.Email) > MaxAddress:
--		return InviteIssued{}, fmt.Errorf("%w: the email address is %d "+
-+		return none, "", fmt.Errorf("%w: the email address is %d "+
- 			"bytes, and the limit is %d", ErrInvalid,
-@@ -2086,6 +2212,6 @@ func (w *Writer) Invite(ctx context.Context, in InviteMint) (
- 	case in.ExpiresAt.IsZero():
--		return InviteIssued{}, fmt.Errorf("%w: an invitation "+
-+		return none, "", fmt.Errorf("%w: an invitation "+
- 			"needs an expiry date", ErrInvalid)
- 	case in.Seat == "":
--		return InviteIssued{}, fmt.Errorf("%w: an invitation creates a person, "+
-+		return none, "", fmt.Errorf("%w: an invitation creates a person, "+
- 			"so it names the human seat they will hold", ErrSeatRequired)
-@@ -2098,6 +2224,6 @@ func (w *Writer) Invite(ctx context.Context, in InviteMint) (
- 	if err != nil {
--		return InviteIssued{}, err
-+		return none, "", err
- 	}
- 	if w.blinds == nil || w.sealer == nil {
--		return InviteIssued{}, fmt.Errorf("iamdomain: this node can't create "+
-+		return none, "", fmt.Errorf("iamdomain: this node can't create "+
- 			"invitations: it has %s", w.missingKeys())
-@@ -2106,3 +2232,3 @@ func (w *Writer) Invite(ctx context.Context, in InviteMint) (
- 	if err != nil {
--		return InviteIssued{}, fmt.Errorf("iamdomain: this node cannot "+
-+		return none, "", fmt.Errorf("iamdomain: this node cannot "+
- 			"derive the blind an invitation's address is compared by: %w", err)
-@@ -2111,3 +2237,3 @@ func (w *Writer) Invite(ctx context.Context, in InviteMint) (
- 	if err != nil {
--		return InviteIssued{}, fmt.Errorf("iamdomain: blind an "+
-+		return none, "", fmt.Errorf("iamdomain: blind an "+
- 			"invitation's address: %w", err)
-@@ -2116,7 +2242,3 @@ func (w *Writer) Invite(ctx context.Context, in InviteMint) (
- 	if err != nil {
--		return InviteIssued{}, err
--	}
--	limit, err := w.limitOfPeople(ctx)
--	if err != nil {
--		return InviteIssued{}, err
-+		return none, "", err
- 	}
-@@ -2126,9 +2248,51 @@ func (w *Writer) Invite(ctx context.Context, in InviteMint) (
- 	if err != nil {
--		return InviteIssued{}, fmt.Errorf("iamdomain: seal an "+
-+		return none, "", fmt.Errorf("iamdomain: seal an "+
- 			"invitation's address: %w", err)
- 	}
+-	return sealedInvitation{
 +	return SealedInvitation{
-+		ID: id, EmailBlind: blind, EmailSealed: sealed, Verifier: verifier,
-+		Minted: in.Link != nil, Seat: seat, Grants: in.Grants, ExpiresAt: in.ExpiresAt,
-+		Unclaimed: in.Unclaimed, OpID: in.OpID, Reason: in.Reason,
-+	}, secret, nil
-+}
-+
+ 		ID: id, EmailBlind: blind, EmailSealed: sealed, Verifier: verifier,
+@@ -2244,8 +2258,36 @@ func (w *Writer) sealInvitation(ctx context.Context, in InviteMint) (
+ 
+-// inviteSealed decides a sealed invitation on the rows and publishes its record.
+-// Its answer carries no secret.
+-func (w *Writer) inviteSealed(ctx context.Context, in sealedInvitation) (InviteIssued, error) {
 +// InvitedSealed is what a sealed invitation came to: its link's secret is with
 +// whoever sealed it.
 +type InvitedSealed struct {
@@ -2249,433 +1762,32 @@ index 9c2295c690..2aa6efa3c3 100644
 +	if err := w.MayConfer(nil, in.Grants); err != nil {
 +		return InvitedSealed{}, err
 +	}
-+	limit, err := w.limitOfPeople(ctx)
-+	if err != nil {
-+		return InvitedSealed{}, err
-+	}
- 	mutation, err := EncodeInvitation(Invitation{
--		V: DocumentVersion, ID: id, EmailBlind: blind, Sealed: sealed,
-+		V: DocumentVersion, ID: in.ID, EmailBlind: in.EmailBlind, Sealed: in.EmailSealed,
- 		InvitedBy: w.Actor, Grants: in.Grants,
--		Verifier: verifier, Seat: seat,
-+		Verifier: in.Verifier, Seat: in.Seat,
- 		ExpiresAt: in.ExpiresAt, FirstPerson: in.Unclaimed,
-@@ -2136,3 +2300,3 @@ func (w *Writer) Invite(ctx context.Context, in InviteMint) (
+ 	limit, err := w.limitOfPeople(ctx)
  	if err != nil {
 -		return InviteIssued{}, err
 +		return InvitedSealed{}, err
  	}
-@@ -2141,3 +2305,3 @@ func (w *Writer) Invite(ctx context.Context, in InviteMint) (
- 	scopeOf := func(context.Context, *sql.Tx) (ScopeSet, error) {
--		return BucketScope(BucketOf(blind)), nil
-+		return BucketScope(BucketOf(in.EmailBlind)), nil
+@@ -2258,3 +2300,3 @@ func (w *Writer) inviteSealed(ctx context.Context, in sealedInvitation) (InviteI
+ 	if err != nil {
+-		return InviteIssued{}, err
++		return InvitedSealed{}, err
  	}
-@@ -2150,6 +2314,6 @@ func (w *Writer) Invite(ctx context.Context, in InviteMint) (
- 		expires = in.ExpiresAt
--		if err = claimedBefore(ctx, tx, in); err != nil {
-+		if err = claimedBefore(ctx, tx, in.Unclaimed); err != nil {
- 			return nil, err
- 		}
--		if err = w.issuedBefore(ctx, tx, id, blind, seat, in, &expires); err != nil {
-+		if err = w.issuedBefore(ctx, tx, in, &expires); err != nil {
- 			return nil, err
-@@ -2162,12 +2326,12 @@ func (w *Writer) Invite(ctx context.Context, in InviteMint) (
- 		}
--		if err = taken(ctx, tx, UniqueSeat, seat, ""); err != nil {
-+		if err = taken(ctx, tx, UniqueSeat, in.Seat, ""); err != nil {
- 			return nil, err
- 		}
--		if err = heldByInvitation(ctx, tx, UniqueSeat, seat, w.Fleet); err != nil {
-+		if err = heldByInvitation(ctx, tx, UniqueSeat, in.Seat, w.Fleet); err != nil {
- 			return nil, err
- 		}
--		if err = taken(ctx, tx, UniqueEmail, blind, ""); err != nil {
-+		if err = taken(ctx, tx, UniqueEmail, in.EmailBlind, ""); err != nil {
- 			return nil, err
- 		}
--		if err = heldByInvitation(ctx, tx, UniqueEmail, blind, w.Fleet); err != nil {
-+		if err = heldByInvitation(ctx, tx, UniqueEmail, in.EmailBlind, w.Fleet); err != nil {
- 			return nil, err
-@@ -2181,8 +2345,7 @@ func (w *Writer) Invite(ctx context.Context, in InviteMint) (
- 		// terms or read the kept deadline: read both back from the row.
--		if expires, err = w.issuedAs(ctx, id, blind, seat, in, result); err != nil {
+@@ -2304,6 +2346,6 @@ func (w *Writer) inviteSealed(ctx context.Context, in sealedInvitation) (InviteI
+ 		if expires, err = w.issuedAs(ctx, in, result); err != nil {
 -			return InviteIssued{Result: result}, err
-+		if expires, err = w.issuedAs(ctx, in, result); err != nil {
 +			return InvitedSealed{Result: result}, err
  		}
  	}
--	return InviteIssued{Result: result, ID: id, Secret: secret,
--		ExpiresAt: expires}, err
+-	return InviteIssued{Result: result, ID: in.ID, ExpiresAt: expires}, err
 +	return InvitedSealed{Result: result, ID: in.ID, ExpiresAt: expires}, err
  }
-@@ -2199,4 +2362,4 @@ func (w *Writer) Invite(ctx context.Context, in InviteMint) (
+@@ -2320,3 +2362,3 @@ func (w *Writer) inviteSealed(ctx context.Context, in sealedInvitation) (InviteI
  //     [ErrOperationReused], never a retry that would meet the same absence.
--func (w *Writer) issuedAs(ctx context.Context, id, blind, seat string,
--	in InviteMint, result statelog.Result) (fleettime.Deadline, error) {
+-func (w *Writer) issuedAs(ctx context.Context, in sealedInvitation,
 +func (w *Writer) issuedAs(ctx context.Context, in SealedInvitation,
-+	result statelog.Result) (fleettime.Deadline, error) {
- 
-@@ -2206,3 +2369,3 @@ func (w *Writer) issuedAs(ctx context.Context, id, blind, seat string,
- 	err := w.db.Read(ctx, func(tx *sql.Tx) error {
--		return w.issuedBefore(ctx, tx, id, blind, seat, in, &expires)
-+		return w.issuedBefore(ctx, tx, in, &expires)
- 	})
-@@ -2265,4 +2428,4 @@ var ErrOperationReused = errors.New("that Idempotency-Key was already used " +
+ 	result statelog.Result) (fleettime.Deadline, error) {
+@@ -2386,3 +2428,3 @@ var ErrOperationReused = errors.New("that Idempotency-Key was already used " +
  // seat): the same address on other terms is a different request reusing the key.
--func (w *Writer) issuedBefore(ctx context.Context, tx *sql.Tx, id, blind, seat string,
--	in InviteMint, expiresAt *fleettime.Deadline) error {
+-func (w *Writer) issuedBefore(ctx context.Context, tx *sql.Tx, in sealedInvitation,
 +func (w *Writer) issuedBefore(ctx context.Context, tx *sql.Tx, in SealedInvitation,
-+	expiresAt *fleettime.Deadline) error {
- 
-@@ -2273,3 +2436,3 @@ func (w *Writer) issuedBefore(ctx context.Context, tx *sql.Tx, id, blind, seat s
- 	)
--	err := tx.QueryRowContext(ctx, invitationStateStatement, id).
-+	err := tx.QueryRowContext(ctx, invitationStateStatement, in.ID).
- 		Scan(&held, &expires, &redeemed, &document)
-@@ -2279,3 +2442,3 @@ func (w *Writer) issuedBefore(ctx context.Context, tx *sql.Tx, id, blind, seat s
- 	case err != nil:
--		return fmt.Errorf("iamdomain: read invitation %s: %w", id, err)
-+		return fmt.Errorf("iamdomain: read invitation %s: %w", in.ID, err)
- 	}
-@@ -2283,7 +2446,7 @@ func (w *Writer) issuedBefore(ctx context.Context, tx *sql.Tx, id, blind, seat s
- 	if err != nil {
--		return fmt.Errorf("iamdomain: open invitation %s: %w", id, err)
-+		return fmt.Errorf("iamdomain: open invitation %s: %w", in.ID, err)
- 	}
- 	switch {
--	case held != blind || !sameGrants(stored.Grants, in.Grants) ||
--		stored.Seat != seat || (in.Link != nil && stored.Verifier != in.Link.Verifier):
-+	case held != in.EmailBlind || !sameGrants(stored.Grants, in.Grants) ||
-+		stored.Seat != in.Seat || (in.Minted && stored.Verifier != in.Verifier):
- 		return fmt.Errorf("%w: it sent an invitation with different "+
-@@ -2516,4 +2679,4 @@ const peopleHeldStatement = `SELECT
- // ([InviteMint.Unclaimed]) where a person already holds a row.
--func claimedBefore(ctx context.Context, tx *sql.Tx, in InviteMint) error {
--	if !in.Unclaimed {
-+func claimedBefore(ctx context.Context, tx *sql.Tx, unclaimed bool) error {
-+	if !unclaimed {
- 		return nil
-diff --git a/internal/iamdomain/invitelink_test.go b/internal/iamdomain/invitelink_test.go
-index 1781583597..9366e7d815 100644
---- a/internal/iamdomain/invitelink_test.go
-+++ b/internal/iamdomain/invitelink_test.go
-@@ -67,2 +67,29 @@ func redemptionOf(issued iamdomain.InviteIssued, address, secret, seat string) i
- 
-+// WHOEVER JOINS IS STORED SEALED: the name and the address they joined with open under
-+// their own row, and neither is in it as typed. Mutation: publish either as typed.
-+func TestAJoinersNameAndAddressAreStoredSealed(t *testing.T) {
-+	t.Parallel()
-+	rig := newWriteRig(t)
-+	issued, err := inviteFor(t, rig, "priya@example.com", rig.vacantSeat("platform-lead"))
-+	if err != nil {
-+		t.Fatalf("invite: %v", err)
-+	}
-+	in := redemptionOf(issued, "priya@example.com", issued.Secret, "platform-lead")
-+	if err := rig.draining(func() error {
-+		_, err := nodeWriter(rig).Redeem(t.Context(), in)
-+		return err
-+	}); err != nil {
-+		t.Fatalf("redeem: %v", err)
-+	}
-+	rig.drain()
-+	held, sealer := rig.heldBy(in.PersonID), newSealer(t)
-+	for field, c := range map[iamdomain.Field]struct{ stored, typed string }{
-+		iamdomain.FieldName: {held.NameSealed, in.Name}, iamdomain.FieldEmail: {held.EmailSealed, in.Email},
-+	} {
-+		if opened, err := sealer.Open(in.PersonID, field, c.stored); err != nil || opened != c.typed || c.stored == c.typed {
-+			t.Errorf("the %s is stored as %q, which opens to %q (%v); want %q, sealed", field, c.stored, opened, err, c.typed)
-+		}
-+	}
-+}
-+
- // AN INVITATION KEEPS ITS LINK'S SECRET ONLY AS A VERIFIER.
-diff --git a/internal/iamdomain/ownwrites.go b/internal/iamdomain/ownwrites.go
-new file mode 100644
-index 0000000000..a17cefb977
---- /dev/null
-+++ b/internal/iamdomain/ownwrites.go
-@@ -0,0 +1,150 @@
-+package iamdomain
-+
-+import (
-+	"context"
-+	"errors"
-+	"slices"
-+
-+	"github.com/crewlet/crewlet/internal/statelog"
-+)
-+
-+// THE CHANGES SOMEBODY MAKES TO HOW THEY PROVE WHO THEY ARE, each a write whose
-+// request is plain values, for the people API's reason (namedwrites.go). What a
-+// request states of its session or its proof is the caller's to have judged; the
-+// rule over what the person HOLDS is the request's own, run in the snapshot.
-+
-+// AuthenticatorEnrolment is what giving a person an authenticator app needs.
-+type AuthenticatorEnrolment struct {
-+	PersonID string
-+
-+	// CredentialID and SealedSeed are the authenticator's, the seed sealed as
-+	// that credential's by the caller, and Step the one its first code was at.
-+	CredentialID string
-+	SealedSeed   string
-+	Step         int64
-+
-+	// FirstFactor is whether the enrolment may only be the person's first
-+	// second factor: it is asked through a session a password alone opened.
-+	// One they already hold is then [ErrFactorHeld].
-+	FirstFactor bool
-+
-+	OpID   string
-+	Reason string
-+}
-+
-+// ErrFactorHeld refuses a first enrolment for a person who holds a second factor.
-+//
-+// A PASSWORD NEVER OVERRIDES A FACTOR: a session that may only enrol is proved
-+// by a password alone, so without this whoever knew the password could enrol
-+// their own authenticator over the owner's. A whole session replaces its own.
-+var ErrFactorHeld = errors.New("two-step verification is already set up on " +
-+	"this account, and this session may only set up the first")
-+
-+// Of is the credentials held with this authenticator in place of any other.
-+func (e AuthenticatorEnrolment) Of(held []Credential) ([]Credential, error) {
-+	if e.FirstFactor && slices.ContainsFunc(held, func(c Credential) bool {
-+		return c.Method.SecondFactor() && c.RevokedAt.IsZero()
-+	}) {
-+		return nil, ErrFactorHeld
-+	}
-+	return append(withoutMethod(held, MethodTOTP),
-+		TOTPCredential(e.CredentialID, e.SealedSeed, e.Step)), nil
-+}
-+
-+// EnrolAuthenticator gives a person an authenticator app, in place of the one
-+// they hold.
-+func (w *Writer) EnrolAuthenticator(ctx context.Context, in AuthenticatorEnrolment) (
-+	statelog.Result, error) {
-+
-+	return w.SetCredentials(ctx, CredentialSet{
-+		PersonID: in.PersonID, OpID: in.OpID, Reason: in.Reason, Apply: in.Of,
-+	})
-+}
-+
-+// RecoveryCodes is what giving a person a new set of recovery codes needs.
-+type RecoveryCodes struct {
-+	PersonID string
-+
-+	// CredentialID is the set's, and Verifiers the codes' hashes, never a code.
-+	CredentialID string
-+	Verifiers    []string
-+
-+	OpID   string
-+	Reason string
-+}
-+
-+// ErrNoAuthenticator refuses recovery codes to a person who holds no
-+// authenticator app. Codes held alone are a second factor every sign-in asks
-+// for, with ten single-use answers and no way to make more.
-+var ErrNoAuthenticator = errors.New("recovery codes need an authenticator " +
-+	"app they stand in for")
-+
-+// Of is the credentials held with this set in place of any other.
-+func (r RecoveryCodes) Of(held []Credential) ([]Credential, error) {
-+	if !slices.ContainsFunc(held, unrevoked(MethodTOTP)) {
-+		return nil, ErrNoAuthenticator
-+	}
-+	return append(withoutMethod(held, MethodRecovery),
-+		RecoveryCredential(r.CredentialID, r.Verifiers)), nil
-+}
-+
-+// ReplaceRecoveryCodes gives a person a new set of recovery codes, in place of
-+// the one they hold.
-+func (w *Writer) ReplaceRecoveryCodes(ctx context.Context, in RecoveryCodes) (
-+	statelog.Result, error) {
-+
-+	return w.SetCredentials(ctx, CredentialSet{
-+		PersonID: in.PersonID, OpID: in.OpID, Reason: in.Reason, Apply: in.Of,
-+	})
-+}
-+
-+// withoutMethod is a copy of held with no credential of one method.
-+func withoutMethod(held []Credential, method CredentialMethod) []Credential {
-+	return slices.DeleteFunc(slices.Clone(held),
-+		func(c Credential) bool { return c.Method == method })
-+}
-+
-+// OwnPassword is what somebody changing their own password needs.
-+type OwnPassword struct {
-+	PersonID string
-+
-+	// Proved is the id of the password credential the caller verified. BY ITS
-+	// ID, never its bytes: every password set is a new credential, while a
-+	// re-hash or a rekey rewrites how the same password is stored.
-+	Proved string
-+
-+	// CredentialID and Verifier are the new password's ([PasswordSet]).
-+	CredentialID string
-+	Verifier     string
-+
-+	OpID   string
-+	Reason string
-+}
-+
-+// ErrPasswordMoved refuses a change whose person's password is no longer the one
-+// its caller verified: somebody changed or reset it in between.
-+var ErrPasswordMoved = errors.New("the password this request verified is no " +
-+	"longer the one held")
-+
-+// Check refuses unless held still has the password this change was proved by.
-+func (o OwnPassword) Check(held []Credential) error {
-+	proved := unrevoked(MethodPassword)
-+	if !slices.ContainsFunc(held, func(c Credential) bool {
-+		return c.ID == o.Proved && proved(c)
-+	}) {
-+		return ErrPasswordMoved
-+	}
-+	return nil
-+}
-+
-+// ChangeOwnPassword replaces the password its caller proved, under
-+// [Writer.SetPassword]'s rules.
-+func (w *Writer) ChangeOwnPassword(ctx context.Context, in OwnPassword) (
-+	statelog.Result, error) {
-+
-+	return w.SetPassword(ctx, PasswordSet{
-+		PersonID: in.PersonID, CredentialID: in.CredentialID, Verifier: in.Verifier,
-+		Check: func(p Person, _ Counters) error { return in.Check(p.Credentials) },
-+		OpID:  in.OpID, Reason: in.Reason,
-+	})
-+}
-diff --git a/internal/iamdomain/ownwrites_test.go b/internal/iamdomain/ownwrites_test.go
-new file mode 100644
-index 0000000000..e4ba23e5ee
---- /dev/null
-+++ b/internal/iamdomain/ownwrites_test.go
-@@ -0,0 +1,110 @@
-+package iamdomain_test
-+
-+import (
-+	"errors"
-+	"testing"
-+	"time"
-+
-+	"github.com/crewlet/crewlet/internal/iamdomain"
-+	"github.com/crewlet/crewlet/internal/statelog"
-+)
-+
-+// WHAT SOMEBODY DOES TO HOW THEY PROVE WHO THEY ARE REPLACES WHAT IT NAMES AND
-+// NOTHING ELSE, AND IS REFUSED BY WHAT THEY HOLD IN THE RECORD'S SNAPSHOT.
-+//
-+// A refusal puts nothing on the log. Mutations: leave out the first-factor rule,
-+// or read a revoked factor as held, and its rows land or are refused the other
-+// way round; give codes without an authenticator, or count a revoked one; append
-+// without taking the old one away, and two are held; compare no password id, or
-+// a revoked one's, and a change proved by a password that is gone lands.
-+func TestWhatSomebodyChangesOfTheirOwnProofReplacesWhatItNames(t *testing.T) {
-+	t.Parallel()
-+	enrol := func(first bool) func(*writeRig, string) (statelog.Result, error) {
-+		return func(r *writeRig, person string) (statelog.Result, error) {
-+			return r.writer.EnrolAuthenticator(r.t.Context(), iamdomain.AuthenticatorEnrolment{
-+				PersonID: person, CredentialID: "totp-new", SealedSeed: "sealed", Step: 7,
-+				FirstFactor: first, OpID: operationKey(), Reason: "an enrolment"})
-+		}
-+	}
-+	codes := func(r *writeRig, person string) (statelog.Result, error) {
-+		return r.writer.ReplaceRecoveryCodes(r.t.Context(), iamdomain.RecoveryCodes{
-+			PersonID: person, CredentialID: "recovery-new", Verifiers: []string{"hash"},
-+			OpID: operationKey(), Reason: "new codes"})
-+	}
-+	password := func(r *writeRig, person string) (statelog.Result, error) {
-+		return r.writer.ChangeOwnPassword(r.t.Context(), iamdomain.OwnPassword{
-+			PersonID: person, Proved: "password-a", CredentialID: "password-new",
-+			Verifier: sealedDigest(person, "password-new", "argon"),
-+			OpID:     operationKey(), Reason: "a change"})
-+	}
-+	for _, tc := range []struct {
-+		name    string
-+		held    []string
-+		revoked string // one of held, withdrawn before the write
-+		write   func(*writeRig, string) (statelog.Result, error)
-+		refused error
-+		left    string
-+	}{
-+		{name: "a first authenticator", held: []string{"password-a"}, write: enrol(true),
-+			left: "password-a totp-new"},
-+		{name: "a first one over an authenticator", held: []string{"password-a", "totp-a"},
-+			write: enrol(true), refused: iamdomain.ErrFactorHeld, left: "password-a totp-a"},
-+		{name: "a first one over recovery codes", held: []string{"password-a", "recovery-a"},
-+			write: enrol(true), refused: iamdomain.ErrFactorHeld, left: "password-a recovery-a"},
-+		{name: "a first one after a revoked one", held: []string{"password-a", "totp-a"},
-+			revoked: "totp-a", write: enrol(true), left: "password-a totp-new"},
-+		{name: "an authenticator in place of one", held: []string{"password-a", "totp-a", "recovery-a"},
-+			write: enrol(false), left: "password-a recovery-a totp-new"},
-+		{name: "codes beside an authenticator", held: []string{"password-a", "totp-a", "recovery-a"},
-+			write: codes, left: "password-a recovery-new totp-a"},
-+		{name: "codes with no authenticator", held: []string{"password-a"},
-+			write: codes, refused: iamdomain.ErrNoAuthenticator, left: "password-a"},
-+		{name: "codes beside a revoked authenticator", held: []string{"password-a", "totp-a"},
-+			revoked: "totp-a", write: codes, refused: iamdomain.ErrNoAuthenticator, left: "password-a"},
-+		{name: "a password proved", held: []string{"password-a", "totp-a"},
-+			write: password, left: "password-new totp-a"},
-+		{name: "a password replaced since", held: []string{"password-b", "totp-a"},
-+			write: password, refused: iamdomain.ErrPasswordMoved, left: "password-b totp-a"},
-+		{name: "a password revoked since", held: []string{"password-a", "totp-a"},
-+			revoked: "password-a", write: password, refused: iamdomain.ErrPasswordMoved, left: "totp-a"},
-+	} {
-+		t.Run(tc.name, func(t *testing.T) {
-+			t.Parallel()
-+			rig := newWriteRig(t)
-+			person := tokenOwner(t, rig, "jane.doe")
-+			rig.credentialsOf(person, tc.held...)
-+			if tc.revoked != "" {
-+				rig.setCredentials(person, func(held []iamdomain.Credential) []iamdomain.Credential {
-+					for i := range held {
-+						if held[i].ID == tc.revoked {
-+							held[i].RevokedAt = brokerAt.Add(-time.Minute)
-+						}
-+					}
-+					return held
-+				})
-+			}
-+			before, err := rig.log.End(t.Context())
-+			if err != nil {
-+				t.Fatal(err)
-+			}
-+			err = rig.draining(func() error {
-+				_, err := tc.write(rig, person)
-+				return err
-+			})
-+			if !errors.Is(err, tc.refused) || (err != nil && tc.refused == nil) {
-+				t.Fatalf("the write answered %v, want %v", err, tc.refused)
-+			}
-+			rig.drain()
-+			after, err := rig.log.End(t.Context())
-+			if err != nil {
-+				t.Fatal(err)
-+			}
-+			if (after == before) != (tc.refused != nil) {
-+				t.Errorf("the log moved from %d to %d, refused with %v", before, after, tc.refused)
-+			}
-+			if got := liveIDs(rig.heldBy(person)); got != tc.left {
-+				t.Errorf("the person is left with %q, want %q", got, tc.left)
-+			}
-+		})
-+	}
-+}
-diff --git a/internal/iamdomain/read.go b/internal/iamdomain/read.go
-index 8232e59941..227d507e08 100644
---- a/internal/iamdomain/read.go
-+++ b/internal/iamdomain/read.go
-@@ -1080,6 +1080,11 @@ type ResetRow struct {
- func (r ResetRow) Opens(secret string, fleet fleettime.Clock) bool {
-+	return r.stands(fleet) && credential.VerifyReset(r.Verifier, r.ID, secret)
-+}
-+
-+// stands is [ResetRow.Opens] without the secret: whether the link would open for
-+// whoever holds it.
-+func (r ResetRow) stands(fleet fleettime.Clock) bool {
- 	return r.ID != "" && r.Kind == iam.KindPerson &&
- 		slices.Contains(ResetStages, r.Stage) &&
--		r.RevokedAt.IsZero() && !r.Ended && !r.ExpiresAt.Passed(windowClock(fleet)) &&
--		credential.VerifyReset(r.Verifier, r.ID, secret)
-+		r.RevokedAt.IsZero() && !r.Ended && !r.ExpiresAt.Passed(windowClock(fleet))
- }
+ 	expiresAt *fleettime.Deadline) error {
