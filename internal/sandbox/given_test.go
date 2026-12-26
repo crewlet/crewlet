@@ -448,11 +448,15 @@ func TestAKeyThatStaysBesideTheLaunchsIsSaid(t *testing.T) {
 		"the settings name it":     {config: named, shell: "GLM_API_KEY_2 key\n", said: "GLM_API_KEY_2"},
 		"the settings, over two passes": {config: named, file: ".hermes/.op.env", env: "GLM_API_KEY_3='own-key-value-3\n'NOTE'='x'\n",
 			shell: "GLM_API_KEY_2 key\n", said: "GLM_API_KEY_2"},
-		"over two lines":     {file: ".hermes/.op.env", env: "GLM_BASE_URL='https://step.example.com\n'\n", shell: "GLM_API_KEY_2 key\n", said: "GLM_API_KEY_2"},
-		"over two passes":    {file: ".hermes/.op.env", env: "GLM_BASE_URL='https://step.example.com\n'NOTE'='x'\n", shell: "GLM_API_KEY_2 key\n", said: "GLM_API_KEY_2"},
-		"nobody names one":   {env: "NOTE=1\n", shell: "GLM_API_KEY_2 key\n"},
-		"by a file":          {address: ours, env: "GLM_API_KEY_2=own-key-value-2\n"},
-		"another provider's": {address: ours, shell: "XAI_API_KEY key\n"},
+		"over two lines":                        {file: ".hermes/.op.env", env: "GLM_BASE_URL='https://step.example.com\n'\n", shell: "GLM_API_KEY_2 key\n", said: "GLM_API_KEY_2"},
+		"over two passes":                       {file: ".hermes/.op.env", env: "GLM_BASE_URL='https://step.example.com\n'NOTE'='x'\n", shell: "GLM_API_KEY_2 key\n", said: "GLM_API_KEY_2"},
+		"named in the settings, by the seat":    {address: ours, config: "model: {provider: zai, key_env: MINE}\n", seat: "MINE", said: "MINE"},
+		"named in the settings, by the profile": {address: ours, config: "model: {provider: zai, api_key_env: MINE}\n", shell: "MINE key\n", said: "MINE"},
+		"named in the settings, by a file":      {address: ours, config: "model: {provider: zai, key_env: MINE}\n", env: "MINE=own-key-value-2\n"},
+		"past the launch's second":              {address: ours, env: "GLM_API_KEY_2=key-1\n", shell: "GLM_API_KEY_3 key\n", said: "GLM_API_KEY_3"},
+		"nobody names one":                      {env: "NOTE=1\n", shell: "GLM_API_KEY_2 key\n"},
+		"by a file":                             {address: ours, env: "GLM_API_KEY_2=own-key-value-2\n"},
+		"another provider's":                    {address: ours, shell: "XAI_API_KEY key\n"},
 	} {
 		logs := captureLogs(t)
 		rig := newCoordRig(t)

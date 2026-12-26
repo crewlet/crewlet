@@ -7,6 +7,7 @@ import (
 	"path"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -78,6 +79,10 @@ type AddressPart struct {
 	// used only with an address beside it: where a person set such a key and no address,
 	// the provider's usual one is written in ([AddressNames.Homes]).
 	KeyNeedsAddress []string `yaml:"key_needs_address,omitempty"`
+
+	// ProviderKey is each setting there that names a variable the harness takes for one more
+	// key of the provider the part names, whatever address it calls that one at.
+	ProviderKey []string `yaml:"provider_key,omitempty"`
 
 	// AsTop says that the harness reads the part's own settings and the top's as one.
 	AsTop bool `yaml:"as_top,omitempty"`
@@ -316,6 +321,20 @@ func unnumbered(name string) string {
 		return name
 	}
 	return name[:at]
+}
+
+// numberedNext is the variable the harness looks for after name: NAME_2, or that of name's
+// number and one more.
+func numberedNext(name string) string {
+	base := unnumbered(name)
+	if base == name {
+		return name + "_2"
+	}
+	number, err := strconv.Atoi(name[len(base)+1:])
+	if err != nil {
+		return name // Past what a number holds, and looked for by none.
+	}
+	return base + "_" + strconv.Itoa(number+1)
 }
 
 // LessAddress is content, a copy of the file, with each address commented out where a key
@@ -931,6 +950,11 @@ func (p *Profile) addressFileFaults(add func(format string, args ...any)) {
 			if len(part.KeyNeedsAddress) > 0 && (part.Part == "" || part.Entries != "" || len(part.Key) == 0) {
 				add("address_files[%d] part %q has key_needs_address: set it on a part of its own that names its provider "+
 					"and has a key", i, part.Part)
+			}
+			if len(part.ProviderKey) > 0 && (part.Part == "" || part.Entries != "" || slices.ContainsFunc(part.ProviderKey,
+				func(name string) bool { return !slices.Contains(f.KeyVariable, name) })) {
+				add("address_files[%d] part %q has provider_key: set it on a part of its own that names its provider, "+
+					"each name one of key_variable", i, part.Part)
 			}
 			if len(part.WriteAddress) > 0 && (part.Part == "" || part.AsTop || part.Entries.byHost()) {
 				add("address_files[%d] part %q has write_address: set it on a part of its own whose entries name their "+

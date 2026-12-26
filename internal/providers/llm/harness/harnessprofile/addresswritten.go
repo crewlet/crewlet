@@ -336,11 +336,9 @@ func (r AddressRule) AsksKeys(by Launched, between *AddressNames) []string {
 			names = append(names, key)
 		}
 		for _, route := range r.routesOf(key) {
+			names = append(names, between.takenFor(route, by)...)
 			for _, other := range between.keysOf(route, by) {
-				names = append(names, other)
-				if base := unnumbered(other); base == other {
-					names = append(names, other+"_2") // The harness looks for no third without it.
-				}
+				names = append(names, numberedNext(other)) // The harness looks for none past one that is missing.
 			}
 		}
 	}

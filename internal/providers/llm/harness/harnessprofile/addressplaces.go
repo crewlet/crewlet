@@ -36,6 +36,9 @@ type addressPlace struct {
 	own     []ownKey
 	command bool
 
+	// more is each variable it names for one more key of its provider's ([AddressPart.ProviderKey]).
+	more []string
+
 	// needs is each provider p's own key is used for beside an address alone
 	// ([AddressPart.KeyNeedsAddress]).
 	needs []string
@@ -433,6 +436,24 @@ func (n *AddressNames) keysOf(route SignInRoute, by Launched) []string {
 		for name := range set {
 			if unnumbered(name) != name && route.isSignedBy(name) {
 				names = append(names, name)
+			}
+		}
+	}
+	slices.Sort(names)
+	return slices.Compact(names)
+}
+
+// takenFor is keysOf, with each variable that a file's settings name for one more of route's
+// keys ([AddressPart.ProviderKey]): the harness may sign its calls by any of them.
+func (n *AddressNames) takenFor(route SignInRoute, by Launched) []string {
+	names := n.keysOf(route, by)
+	for _, file := range n.files {
+		for _, p := range file.places {
+			if len(p.more) > 0 && slices.ContainsFunc(p.providers, func(name string) bool {
+				id, known := n.id(name)
+				return name == route.ID || known && id == route.ID
+			}) {
+				names = append(names, p.more...)
 			}
 		}
 	}
@@ -872,6 +893,9 @@ func (w *addressWalk) read(p *addressPlace, path []any, text string, own bool) {
 	keys := slices.DeleteFunc(w.by.keysNamed(text, w.file.namesVariables(name)), func(key string) bool { return !w.routed[key] && !w.routed[unnumbered(key)] })
 	if (p.elsewhere || len(p.path) == 0) && !slices.Contains(w.keyNames, name) {
 		keys = nil
+	}
+	if own && slices.Contains(w.part.ProviderKey, name) {
+		p.more = append(p.more, w.file.variable(name, text))
 	}
 	switch {
 	case name == w.file.Provider && p.entries == EntriesVendor:

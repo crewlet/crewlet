@@ -379,6 +379,8 @@ func TestAnAddressFileNamesAFileAndItsKeys(t *testing.T) {
 		`part "" has entries "vendor"`:          {"path": "x", "provider": "a", "parts": []any{map[string]any{"address": []any{"c"}, "entries": "vendor"}}},
 		`part "b" has write_address`:            {"path": "x", "provider": "a", "parts": []any{map[string]any{"part": "b", "address": []any{"c"}, "entries": "alias", "write_address": []any{"d"}}}},
 		`part "b" has key_needs_address`:        {"path": "x", "provider": "a", "parts": []any{map[string]any{"part": "b", "address": []any{"c"}, "key_needs_address": []any{"d"}}}},
+		`part "" has provider_key`:              {"path": "x", "provider": "a", "key_variable": []any{"d"}, "parts": []any{map[string]any{"address": []any{"c"}, "provider_key": []any{"d"}}}},
+		`part "b" has provider_key`:             {"path": "x", "provider": "a", "key_variable": []any{"d"}, "parts": []any{map[string]any{"part": "b", "address": []any{"c"}, "provider_key": []any{"e"}}}},
 		`path "x.env" is a file of variables`:   {"path": "x.env", "parts": part, "variables": true},
 		"by_host holds a name":                  {"path": "x", "provider": "a", "parts": part, "by_host": []any{"Custom"}},
 	} {

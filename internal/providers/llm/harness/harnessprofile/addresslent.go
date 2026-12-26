@@ -186,7 +186,7 @@ func (n *AddressNames) others(r AddressRule, by Launched) map[string]string {
 		if signer == "" || !n.placed(route, by) {
 			continue
 		}
-		for _, name := range n.keysOf(route, by) {
+		for _, name := range n.takenFor(route, by) {
 			if others[name] == "" && slices.ContainsFunc(n.sets[name], maySign) {
 				others[name] = signer
 			}
@@ -241,7 +241,7 @@ func (r AddressRule) Beside(by Launched, between *AddressNames) []string {
 		if by.signerOf(route) == "" || !between.placed(route, by) {
 			continue
 		}
-		for _, name := range between.keysOf(route, by) {
+		for _, name := range between.takenFor(route, by) {
 			if !between.over[name].sure && between.outside(name, by) == HoldsKey && len(by.carries(name)) == 0 {
 				names = append(names, name)
 			}

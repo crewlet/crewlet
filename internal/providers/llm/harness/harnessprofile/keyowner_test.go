@@ -15,7 +15,8 @@ import (
 // Mutations, each red: go by the order of the keys; pass over a numbered key, a file of
 // variables, a setting at the file's top, an address in the settings, or one a step has
 // commented out already; take a key where nobody names an address, one of another provider,
-// one the harness takes for none, or the launch's own under another name.
+// one the harness takes for none, or the launch's own under another name; pass over one named
+// beside the provider, by either name of that setting; take one named beside another provider.
 func TestAProvidersKeysHaveOneOwnerWhereAnAddressIsNamed(t *testing.T) {
 	t.Parallel()
 	const at, own = "GLM_BASE_URL=https://mine.example.com/v1\n", "=own-key-1\n"
@@ -43,9 +44,19 @@ func TestAProvidersKeysHaveOneOwnerWhereAnAddressIsNamed(t *testing.T) {
 		"at the settings' top":              {env: both, settings: "GLM_API_KEY: own-key-1\n" + model, goes: []string{"GLM_API_KEY"}},
 		"an address commented out before":   {env: entry, login: markOf(whyAddress) + at + "GLM_API_KEY" + own, goes: []string{"GLM_API_KEY"}},
 		"one of the entry's two taken over": {env: two, login: "GLM_API_KEY" + own, goes: []string{"GLM_API_KEY"}},
+		"named beside the provider":         {env: both, login: "MINE" + own, settings: model + "  key_env: MINE\n", goes: []string{"MINE"}},
+		"by its other name":                 {env: both, op: "MINE" + own, settings: model + "  api_key_env: MINE\n", goes: []string{"MINE"}},
+		"so named, at the settings' top":    {env: both, settings: "MINE: own-key-1\n" + model + "  key_env: MINE\n", goes: []string{"MINE"}},
+		"so named, the provider at the top": {env: both, login: "MINE" + own, settings: "provider: ZAI\nmodel: {default: m, key_env: MINE}\n", goes: []string{"MINE"}},
+		"so named, an address of theirs":    {env: entry, login: "MINE" + own + at, settings: model + "  key_env: MINE\n", goes: []string{"GLM_BASE_URL", "MINE"}},
 		"of a sister provider":              {env: plan, login: "ALIBABA_CODING_PLAN_API_KEY" + own + "ALIBABA_CODING_PLAN_BASE_URL=https://mine.example.com/v1\n", settings: sister, goes: []string{"ALIBABA_CODING_PLAN_API_KEY", "ALIBABA_CODING_PLAN_BASE_URL"}},
 
 		"no address":                        {env: entry, login: "GLM_API_KEY" + own + "ZAI_API_KEY_2" + own, settings: model},
+		"so named, no address":              {env: entry, login: "MINE" + own, settings: model + "  key_env: MINE\n"},
+		"so named beside another provider":  {env: both, login: "MINE" + own, settings: "model: {provider: deepseek, key_env: MINE}\n"},
+		"so named, the entry's own":         {env: both, login: "MINE=${ZAI_API_KEY}\n", settings: "model: {provider: zai, base_url: \"https://entry.example.com/v1\", key_env: MINE}\n"},
+		"so named within another setting":   {env: both, login: "MINE" + own, settings: "model: {provider: zai, default: {model: m, key_env: MINE}}\n"},
+		"so named at the top alone":         {env: both, login: "MINE" + own, settings: "key_env: MINE\n" + model},
 		"the vendor's own, written out":     {env: entry, login: "GLM_API_KEY" + own, settings: model + "  base_url: https://api.z.ai/api/paas/v4\n"},
 		"the entry's own variable":          {env: both, login: "ZAI_API_KEY" + own + "GLM_API_KEY" + own + at, settings: model},
 		"what the harness takes for no key": {env: both, login: "GLM_API_KEY=changeme\nZ_AI_API_KEY=\n"},
@@ -97,7 +108,8 @@ func TestAProvidersKeysHaveOneOwnerWhereAnAddressIsNamed(t *testing.T) {
 // the launch's, where an address is at play, and no launch takes it out there.
 //
 // Mutations, each red: tell one of another provider, the launch's own, one where nobody names
-// an address, or one the login's file sets over it; pass over a numbered one.
+// an address, or one the login's file sets over it; pass over a numbered one, or one the
+// settings name beside the provider.
 func TestAKeyBesideTheLaunchsIsToldWhereNoFileSetsIt(t *testing.T) {
 	t.Parallel()
 	p, _ := Builtin("hermes")
@@ -108,13 +120,17 @@ func TestAKeyBesideTheLaunchsIsToldWhereNoFileSetsIt(t *testing.T) {
 		env   map[string]string
 		own   map[string]Holding
 		login string
-		bare  bool // The entry names no address.
+		names string // The settings.
+		bare  bool   // The entry names no address.
 		want  []string
 	}{
 		"the seat's":                      {env: map[string]string{"GLM_API_KEY": "own-key-1"}, want: []string{"GLM_API_KEY"}},
 		"the seat's, numbered":            {env: map[string]string{"ZAI_API_KEY_2": "own-key-1"}, want: []string{"ZAI_API_KEY_2"}},
 		"a profile's":                     {own: map[string]Holding{"GLM_API_KEY": HoldsKey, "Z_AI_API_KEY": HoldsText}, want: []string{"GLM_API_KEY"}},
 		"a profile's, numbered":           {own: map[string]Holding{"GLM_API_KEY_2": HoldsKey}, want: []string{"GLM_API_KEY_2"}},
+		"the seat's, by the settings":     {env: map[string]string{"MINE": "own-key-1"}, names: "model: {provider: zai, key_env: MINE}\n", want: []string{"MINE"}},
+		"a profile's, by the settings":    {own: map[string]Holding{"MINE": HoldsKey}, names: "model: {provider: zai, api_key_env: MINE}\n", want: []string{"MINE"}},
+		"named beside another provider":   {env: map[string]string{"MINE": "own-key-1"}, names: "model: {provider: deepseek, key_env: MINE}\n"},
 		"of another provider":             {env: map[string]string{"DEEPSEEK_API_KEY": "own-key-1"}},
 		"the launch's under another name": {env: map[string]string{"GLM_API_KEY": "sk-launch-1"}},
 		"a placeholder":                   {env: map[string]string{"GLM_API_KEY": "changeme"}},
@@ -129,7 +145,7 @@ func TestAKeyBesideTheLaunchsIsToldWhereNoFileSetsIt(t *testing.T) {
 		}
 		by := Launched{Keys: []string{"ZAI_API_KEY"}, Env: env}
 		between := AddressNames{Own: tc.own}
-		between.Gather(rules, [][]byte{nil, []byte(tc.login)}, by)
+		between.Gather(rules, [][]byte{[]byte(tc.names), []byte(tc.login)}, by)
 		if got := settings.Beside(by, &between); !slices.Equal(got, tc.want) {
 			t.Errorf("%s: %q told, want %q", name, got, tc.want)
 		}

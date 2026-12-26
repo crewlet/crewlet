@@ -4548,7 +4548,9 @@ hermes:
       # A KEY COUNTS ONLY WHERE 0.23.3, 1.0.8 AND 1.1.0 ALL READ IT (measured on each).
       parts: &hermes_parts
         - {address: [base_url, api_base]}
-        - {part: model, address: [base_url, api_base], key: [api_key], as_top: true}
+        - {part: model, address: [base_url, api_base], key: [api_key], as_top: true,
+           # Taken for one more key of the provider it names (read on each of the three).
+           provider_key: [key_env, api_key_env]}
         - {part: model.aliases, address: [base_url], key: [api_key, key_env], entries: alias}
         - {part: fallback_providers, address: [base_url], key: [api_key, key_env, api_key_env], key_signs: true, write_address: [openrouter]}
         - {part: fallback_model, address: [base_url], key: [api_key, key_env, api_key_env], key_signs: true, write_address: [openrouter]}
