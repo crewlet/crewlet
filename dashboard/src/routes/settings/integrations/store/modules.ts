@@ -7,7 +7,15 @@
  * is what a node installs from.
  */
 
-import type { ModuleOffer, ModuleRow, ModulesAnswer, StoreAnswer } from "~/contract/modules.ts";
+import type {
+  ModuleAnswer,
+  ModuleOffer,
+  ModuleRow,
+  ModulesAnswer,
+  StoreAnswer,
+} from "~/contract/modules.ts";
+import type { CompanyDocument } from "~/protocol/types.ts";
+import { agentRoles } from "~/lib/modelUses.ts";
 import { rest } from "~/protocol/rest.ts";
 import { useRest, type RestResult } from "~/lib/useRest.ts";
 import type { SettingChange } from "~/lib/useSettingWrite.ts";
@@ -69,18 +77,53 @@ export async function look(asked: Asked, signal: AbortSignal): Promise<ModuleOff
   return answer.body as ModuleOffer;
 }
 
-/** The change that installs `m` under its name, or puts it in the place of what is there. */
-export function installChange(m: ModuleRow, was: ModuleRow | null): SettingChange {
+/**
+ * The change that installs a module under its name, or puts it in the place of
+ * what is there, less the answers it doesn't take.
+ */
+export function installChange(
+  document: CompanyDocument,
+  { module: m, installed: was, stale }: ModuleOffer,
+): SettingChange {
   return {
     // A MERGE KEEPS WHAT IT DOESN'T NAME, so a file that takes the place of a
     // published version takes its address off.
     patch: {
       modules: { [m.name]: { source: m.source || null, version: m.version, digest: m.digest } },
+      ...withoutAnswers(document, stale),
     },
     summary: was
       ? `Changed ${m.title} from ${was.version} to ${m.version}`
       : `Installed ${m.title} ${m.version}`,
   };
+}
+
+type Settings = Record<string, unknown>;
+
+/**
+ * The part of a patch that takes answers out. A PATCH REPLACES A LIST WHOLE, so
+ * where an agent gave one, the agents go back as they were read, less it.
+ */
+function withoutAnswers(document: CompanyDocument, stale: readonly ModuleAnswer[]): Settings {
+  const patch: Settings = {};
+  const connections: Record<string, { settings: Settings }> = {};
+  for (const a of stale.filter((a) => a.agent === "")) {
+    (connections[a.connection] ??= { settings: {} }).settings[a.setting] = null;
+  }
+  if (Object.keys(connections).length > 0) patch.integrations = connections;
+  for (const list of ["roles", "units"]) {
+    const copy = structuredClone({ [list]: (document as Settings)[list] });
+    const agents = agentRoles(copy);
+    for (const a of stale) {
+      const parts = agents.get(a.agent)?.integrations as
+        Record<string, { settings?: Settings }> | undefined;
+      const settings = parts?.[a.connection]?.settings;
+      if (!settings || !(a.setting in settings)) continue;
+      delete settings[a.setting];
+      patch[list] = copy[list];
+    }
+  }
+  return patch;
 }
 
 export function removeChange(m: ModuleRow): SettingChange {

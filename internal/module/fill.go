@@ -179,13 +179,8 @@ func notInHost(r rune) bool {
 func (d *Definition) Find(place string) (*Setting, *Keep) {
 	of, name, _ := strings.Cut(place, ".")
 	name, _, _ = strings.Cut(name, ".")
-	var p *Party
-	switch {
-	case of == companyHalf.String():
-		p = &d.Company
-	case of == agentHalf.String() && d.Agent != nil:
-		p = &d.Agent.Party
-	default:
+	p := d.party(of)
+	if p == nil {
 		return nil, nil
 	}
 	if i := slices.IndexFunc(p.Settings, func(s Setting) bool { return s.Name == name }); i >= 0 {
@@ -195,6 +190,17 @@ func (d *Definition) Find(place string) (*Setting, *Keep) {
 		return nil, &p.Keeps[i]
 	}
 	return nil, nil
+}
+
+// party is the half a place begins with, nil for a place in neither.
+func (d *Definition) party(of string) *Party {
+	switch {
+	case of == companyHalf.String():
+		return &d.Company
+	case of == agentHalf.String() && d.Agent != nil:
+		return &d.Agent.Party
+	}
+	return nil
 }
 
 // Secret reports whether what a place names is a secret.
@@ -211,22 +217,21 @@ func (d *Definition) Secret(place string) bool {
 // A SETTING THAT IS NOT ASKED HAS NO VALUE, whatever is still stored for it: an
 // earlier answer's key would else go on signing requests.
 func (d *Definition) Value(place string, stored Values) (any, bool, error) {
-	s, _ := d.Find(place)
-	if s == nil {
+	if s, _ := d.Find(place); s == nil {
 		return stored(place)
 	}
-	of, rest, _ := strings.Cut(place, ".")
-	_, further, isFurther := strings.Cut(rest, ".")
-	if s.Only != nil {
-		on, ok, err := d.Value(of+"."+s.Only.Setting, stored)
-		if err != nil {
-			return nil, false, err
-		}
-		if answer, _ := scalarText(on); !ok || !slices.Contains(s.Only.Is, answer) {
-			return nil, false, nil
-		}
+	of, name, _ := strings.Cut(place, ".")
+	return d.party(of).value(name, func(name string) (any, bool, error) { return stored(of + "." + name) })
+}
+
+// value is [Definition.Value] of one of the party's settings, by its own name.
+func (p *Party) value(name string, stored Values) (any, bool, error) {
+	name, further, isFurther := strings.Cut(name, ".")
+	s := &p.Settings[slices.IndexFunc(p.Settings, func(s Setting) bool { return s.Name == name })]
+	if asked, err := p.asked(s, stored); err != nil || !asked {
+		return nil, false, err
 	}
-	v, ok, err := stored(of + "." + s.Name)
+	v, ok, err := stored(s.Name)
 	if err != nil {
 		return nil, false, err
 	}
@@ -256,6 +261,19 @@ func (d *Definition) Value(place string, stored Values) (any, bool, error) {
 		}
 	}
 	return v, true, nil
+}
+
+// asked reports whether a setting is asked, by the answers to the others.
+func (p *Party) asked(s *Setting, stored Values) (bool, error) {
+	if s.Only == nil {
+		return true, nil
+	}
+	on, ok, err := p.value(s.Only.Setting, stored)
+	if err != nil || !ok {
+		return false, err
+	}
+	answer, _ := scalarText(on)
+	return slices.Contains(s.Only.Is, answer), nil
 }
 
 // listOf is a stored list as [Values] hands one over.

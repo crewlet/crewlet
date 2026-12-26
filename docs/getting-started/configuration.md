@@ -1935,6 +1935,34 @@ What there is to install comes from a signed list, the store, which each node re
 - **Only public registries**, over https. A package from anywhere else is added as a file and has no `source`: the company's nodes hold the only copies.
 - **A name** is small letters, digits and single underscores, beginning with a letter, at most 40 characters, and neither `store` nor that of an integration the engine has itself. A company names at most 100 modules.
 
+### Connecting an installed module
+
+A module is connected under `integrations`, beside the engine's own, with the answers to its form:
+
+```yaml
+integrations:
+  stripe:
+    settings:
+      account: acme
+      secret_key: "${STRIPE_SECRET_KEY}"   # a secret: write the name it is kept under
+  stripe_eu:                               # a second account at the same app
+    module: stripe
+    settings: {account: acme-eu, secret_key: "${STRIPE_EU_SECRET_KEY}"}
+
+roles:
+  - name: Billing
+    integrations:
+      stripe:
+        enabled: true
+        settings: {nickname: billing-bot}
+```
+
+- **The module says what it asks**: which settings there are, what each may hold and which of them is a secret. A change with an answer that doesn't fit, or to a question the module doesn't ask, is refused at that setting. One that is only missing is a warning, since some apps show their key only once they have the connection's address.
+- **An agent is off until its part says `enabled: true`.** The `settings` there answer what the module asks about each agent. An agent's own secret is never one of them. Turning an agent on, or changing one of its answers, takes an administrator, as for every integration.
+- **Texts go in quotes** where YAML would read something else: an account number is a text.
+- **A secret is masked wherever the settings are shown.** On a node that couldn't read the module's package every answer is, because only the package says which of them is a secret.
+- **A name under `integrations`** that is neither an integration of the engine's own nor an installed module's is refused. A second connection to one module takes a name of its own and says which `module` it is.
+
 ## Knowledge
 
 ```yaml

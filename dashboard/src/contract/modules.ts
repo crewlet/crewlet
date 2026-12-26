@@ -95,6 +95,19 @@ export interface ModuleOffer {
   /** What it asks for that `installed` does not; everything where none is. */
   new: ModuleAsks;
   reworded: ModuleRewording[];
+  /** Answers to its form this version doesn't take, which leave with the change. */
+  stale: ModuleAnswer[];
+  /** What it is the first to need. It doesn't work until somebody fills them in. */
+  needed: ModuleAnswer[];
+}
+
+/** One answer to a module's form, given for a connection to it. */
+export interface ModuleAnswer {
+  connection: string;
+  /** The handle of the agent whose answer it is, empty for the company's own. */
+  agent: string;
+  setting: string;
+  label: string;
 }
 
 /** One version in the store's list. */

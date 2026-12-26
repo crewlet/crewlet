@@ -89,7 +89,7 @@ const SHELF: StoreAnswer = {
   modules: [LISTED],
 };
 
-const FRESH: ModuleOffer = { module: STRIPE, installed: null, new: ASKS, reworded: [] };
+const FRESH: ModuleOffer = { module: STRIPE, installed: null, new: ASKS, reworded: [], stale: [], needed: [] };
 
 /** `stripe` as it is installed before an update. */
 const OLD: ModuleRow = { ...STRIPE, version: "2.0.0", digest: digest("b") };
@@ -124,6 +124,8 @@ interface Engine {
   offer?: ModuleOffer | Response;
   fleet?: unknown;
   viewer?: Record<string, unknown>;
+  /** The company's settings as they are read before a change. */
+  document?: Record<string, unknown>;
 }
 
 async function open(hash: string, engine: Engine = {}): Promise<EngineCall[]> {
@@ -137,7 +139,7 @@ async function open(hash: string, engine: Engine = {}): Promise<EngineCall[]> {
     if (path === "/modules/store") return say(engine.shelf ?? SHELF);
     if (path === "/setup/integrations") return say({ tools: [], external_url: null });
     if (path === "/config" && call.method === "GET") {
-      return engineAnswer({ name: "Acme" }, 200, { ETag: '"r1"' });
+      return engineAnswer(engine.document ?? { name: "Acme" }, 200, { ETag: '"r1"' });
     }
     if (call.path.includes("dry_run")) return validAnswer();
     if (path === "/config") return savedAnswer();
@@ -258,6 +260,8 @@ test("an update asks only for what the installed version didn't", async () => {
       installed: OLD,
       new: { ...NOTHING, hosts: ["files.stripe.com"] },
       reworded: [{ of: "find", was: ["Find a customer."], now: ["Look a customer up."] }],
+      stale: [],
+      needed: [],
     },
   });
   fireEvent.click(await screen.findByRole("button", { name: "Update to 2.1.0" }));
@@ -272,6 +276,65 @@ test("an update asks only for what the installed version didn't", async () => {
   expect(within(asked).getByRole("button", { name: "Keep 2.0.0" })).toBeTruthy();
   fireEvent.click(within(asked).getByRole("button", { name: "Update" }));
   await waitFor(() => expect(saves(calls)).toHaveLength(1));
+});
+
+// WHAT THE NEW VERSION DOESN'T TAKE LEAVES WITH THE CHANGE, which the engine
+// refuses otherwise, and nobody else's answers go with it.
+test("an update names the answers it removes and those it needs, and removes them", async () => {
+  const answer = { connection: "stripe", agent: "", setting: "region", label: "Region" };
+  const calls = await open(PAGE, {
+    installed: [OLD],
+    offer: {
+      ...FRESH,
+      installed: OLD,
+      new: NOTHING,
+      stale: [answer, { ...answer, agent: "ana", setting: "nickname", label: "Nickname" }],
+      needed: [{ ...answer, setting: "plan", label: "Plan" }],
+    },
+    document: {
+      name: "Acme",
+      roles: [{ handle: "rex", integrations: { stripe: { settings: { nickname: "R" } } } }],
+      units: [
+        {
+          id: "eng",
+          children: [
+            {
+              id: "web",
+              roles: [
+                {
+                  handle: "ana",
+                  integrations: { stripe: { settings: { nickname: "A", team: "x" } } },
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    },
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Update to 2.1.0" }));
+  const asked = await dialog();
+  expect(asked.textContent).toContain(
+    "It no longer asks for Region and Nickname for ana. Those answers are removed.",
+  );
+  expect(asked.textContent).toContain("It needs Plan filled in. Until then, Stripe doesn't work.");
+  fireEvent.click(within(asked).getByRole("button", { name: "Update" }));
+  await waitFor(() => expect(saves(calls)).toHaveLength(1));
+  const { modules: _, ...rest } = saves(calls)[0]!.body as Record<string, unknown>;
+  expect(rest).toEqual({
+    integrations: { stripe: { settings: { region: null } } },
+    units: [
+      {
+        id: "eng",
+        children: [
+          {
+            id: "web",
+            roles: [{ handle: "ana", integrations: { stripe: { settings: { team: "x" } } } }],
+          },
+        ],
+      },
+    ],
+  });
 });
 
 test("a module is removed by taking its entry out", async () => {

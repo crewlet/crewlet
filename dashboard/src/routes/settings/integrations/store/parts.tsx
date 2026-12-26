@@ -10,7 +10,9 @@ import {
   ServerGlyph,
   WrenchGlyph,
 } from "@crewlethq/icons/glyphs";
-import type { ModuleAsks, ModuleRewording } from "~/contract/modules.ts";
+import type { ModuleAnswer, ModuleAsks, ModuleOffer, ModuleRewording } from "~/contract/modules.ts";
+import { listed } from "~/lib/format.ts";
+import { useOrgIndex } from "~/lib/seats.ts";
 import { managerOf } from "~/protocol/configAnswer.ts";
 import { snippetOf } from "./modules.ts";
 
@@ -138,6 +140,32 @@ export function Reworded({ words }: { words: readonly ModuleRewording[] }) {
         ))}
       </ul>
     </Disclosure>
+  );
+}
+
+/** What becomes of the answers to a module's form: those that go, and those it now needs. */
+export function Answers({ offer: { module: m, stale, needed } }: { offer: ModuleOffer }) {
+  const { byHandle } = useOrgIndex();
+  const names = (answers: readonly ModuleAnswer[]) =>
+    listed(
+      answers.map((a) =>
+        a.agent ? `${a.label} for ${byHandle.get(a.agent)?.name ?? a.agent}` : a.label,
+      ),
+    );
+  return (
+    <>
+      {stale.length > 0 && (
+        <p>
+          It no longer asks for {names(stale)}.{" "}
+          {stale.length === 1 ? "That answer is" : "Those answers are"} removed.
+        </p>
+      )}
+      {needed.length > 0 && (
+        <p>
+          It needs {names(needed)} filled in. Until then, {m.title} doesn&apos;t work.
+        </p>
+      )}
+    </>
   );
 }
 

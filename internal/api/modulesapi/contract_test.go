@@ -17,7 +17,7 @@ import (
 func TestThePageReadsWhatTheRoutesSend(t *testing.T) {
 	t.Parallel()
 	was := &packages{definition: tracker(t)}
-	next := &packages{definition: tracker(t, "version: 1.4.0", "version: 1.5.0", "Comment on an issue.", "Write a comment.")}
+	next := &packages{definition: tracker(t, "version: 1.4.0", "version: 1.5.0", "nickname", "alias", "Comment on an issue.", "Write a comment.")}
 	next.listing = storeindex.Listing{ReadAt: time.Now(), Index: &storeindex.Index{Modules: []storeindex.Entry{{
 		Name: "tracker", Title: "Tracker", Category: module.CategoryWork, Publisher: "acme",
 		Versions: []storeindex.Version{{Version: "1.5.0", Source: "ghcr.io/acme/tracker", Digest: digest,
@@ -33,6 +33,7 @@ func TestThePageReadsWhatTheRoutesSend(t *testing.T) {
 	held(t, "StoreAnswer", shelf)
 	held(t, "ModuleOffer", offer)
 	held(t, "ModuleRewording", first(t, offer["reworded"]))
+	held(t, "ModuleAnswer", first(t, offer["stale"]))
 	entry := first(t, shelf["modules"])
 	held(t, "StoreModule", entry)
 	version := entry["newest"].(map[string]any)

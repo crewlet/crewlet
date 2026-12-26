@@ -1,6 +1,7 @@
 package config_test
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"reflect"
@@ -240,6 +241,7 @@ var humanSeatKeys = []humanSeatKey{
 	{"integrations.google_ads", "{enabled: false}", seatAccessOnHumanSeat},
 	{"integrations.search_console", "{enabled: false}", seatAccessOnHumanSeat},
 	{"integrations.google_play", "{enabled: false}", seatAccessOnHumanSeat},
+	{"integrations." + anyModule, "{enabled: false}", seatAccessOnHumanSeat},
 	{"avatar", "{character: hexlet, color: cyan}", avatarOnHuman},
 }
 
@@ -370,6 +372,9 @@ type seatField struct {
 	field reflect.StructField
 }
 
+// anyModule stands for the name of any module a company connected.
+const anyModule = "stripe"
+
 // authoredSeatFields is every key a seat is authored with, in config.Role's
 // order, a seat's own integrations by their dotted key.
 func authoredSeatFields(t *testing.T) []seatField {
@@ -389,7 +394,7 @@ func authoredSeatFields(t *testing.T) []seatField {
 		for j := range field.Type.NumField() {
 			sub := field.Type.Field(j)
 			name, _, _ := strings.Cut(sub.Tag.Get("yaml"), ",")
-			out = append(out, seatField{key + "." + name, sub})
+			out = append(out, seatField{key + "." + cmp.Or(name, anyModule), sub})
 		}
 	}
 	return out

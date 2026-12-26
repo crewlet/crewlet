@@ -62,8 +62,14 @@ func (c *carrier) carry(stored, written any, t reflect.Type) {
 		}
 		from, _ := stored.(map[string]any)
 		fields := jsonFields(t)
+		entries, open := entriesOf(t)
 		for key, value := range from {
 			if _, known := fields[key]; known {
+				continue
+			}
+			// An entry this build reads was there to be written, so one
+			// that is not was taken out.
+			if open && readsAs(encodeFields(value), reflect.New(entries).Interface()) {
 				continue
 			}
 			if _, named := into[key]; !named {
@@ -73,6 +79,8 @@ func (c *carrier) carry(stored, written any, t reflect.Type) {
 		for key, value := range into {
 			if field, known := fields[key]; known {
 				c.carry(from[key], value, field)
+			} else if open {
+				c.carry(from[key], value, entries)
 			}
 		}
 	case reflect.Map:
@@ -233,8 +241,12 @@ var (
 // encodesItself reports a type whose JSON form is its own encoder's rather
 // than its fields': a toggle, a provider chain, a timestamp. Nothing inside
 // one is a field this walk can reason about, and an interface holds no type
-// to reason with at all.
+// to reason with at all. A struct with entries beside its fields has an encoder
+// for those alone, so it is followed.
 func encodesItself(t reflect.Type) bool {
+	if _, open := entriesOf(t); open {
+		return false
+	}
 	pointer := reflect.PointerTo(t)
 	return t.Kind() == reflect.Interface ||
 		t.Implements(jsonMarshalerType) || pointer.Implements(jsonMarshalerType) ||

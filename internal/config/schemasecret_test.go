@@ -158,6 +158,8 @@ func fillLiterals(v reflect.Value, filling map[reflect.Type]bool) {
 	switch v.Kind() {
 	case reflect.String:
 		v.SetString("literal")
+	case reflect.Interface:
+		v.Set(reflect.ValueOf("literal"))
 	case reflect.Pointer:
 		p := reflect.New(v.Type().Elem())
 		fillLiterals(p.Elem(), filling)

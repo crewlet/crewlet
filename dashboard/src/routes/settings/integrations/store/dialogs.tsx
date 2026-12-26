@@ -14,7 +14,7 @@ import type { SettingWrite } from "~/lib/useSettingWrite.ts";
 import { refusalText } from "~/lib/refusal.ts";
 import { isAbort } from "~/protocol/rest.ts";
 import { installChange, look, newer, removeChange, type Asked } from "./modules.ts";
-import { Asks, asksNothing, Managed, ModuleLogo, Reworded, Unlisted } from "./parts.tsx";
+import { Answers, Asks, asksNothing, Managed, ModuleLogo, Reworded, Unlisted } from "./parts.tsx";
 
 /** An offer, and the store's word on who made it where the store lists it. */
 export interface Listed {
@@ -46,7 +46,7 @@ export function InstallDialog({
   const update = was !== null && newer(m.version, was.version);
   const verb = was === null ? "Install" : update ? "Update" : "Change";
   const nothingNew = asksNothing(offer.new);
-  const install = () => write.submit(() => installChange(m, was));
+  const install = () => write.submit((document) => installChange(document, offer));
   const title =
     was === null
       ? `Install ${m.title}?`
@@ -94,6 +94,7 @@ export function InstallDialog({
           <p className="t-caption">The rest stays as you agreed to it.</p>
         )}
         {!same && <Reworded words={offer.reworded} />}
+        <Answers offer={offer} />
         {!same && managedBy && <Managed by={managedBy} module={m} update={was !== null} />}
         <SettingWriteStatus
           write={write}

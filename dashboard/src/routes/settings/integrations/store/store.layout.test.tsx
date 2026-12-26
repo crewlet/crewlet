@@ -67,7 +67,7 @@ function open(hash: string) {
     const m = SHELF[0]!;
     if (path === "/modules/look") {
       const offered = { ...m, ...m.newest! };
-      return engineAnswer({ module: offered, installed: null, new: ASKS, reworded: [] }, 200);
+      return engineAnswer({ module: offered, installed: null, new: ASKS, reworded: [], stale: [], needed: [] }, 200);
     }
     if (path === "/modules") return engineAnswer({ modules: [] }, 200);
     if (path === "/modules/store") {
