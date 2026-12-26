@@ -14,16 +14,8 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'brkset a-repeat-lands-again reanchor-though-its-record-leaves-it-evicted gone-though-it-wrote left-behind-without-the-opener r-api-leaves-the-evicted-out v-own-rows-only x-trim-left-nothing-to-compare zr-unread-unsaid'
-          - 'brkset the-rows-refuse-a-gate-once-a-record-stands evicted-while-it-reanchors-goes-on gone-though-it-was-readmitted left-behind-though-it-diverged z-kept-stays-when-applied v-old-generation-stays x-lost-without-asking-the-rows zr-away-is-gone'
-          - 'brkset an-evicted-node-writes gates-past-its-record-count-at-it gone-by-a-gate-its-reanchor-makes-void r-reopens-uncounted r-gate-asks-the-floor v-evictions-unasked x-below-names-no-way zr-given-up-unsaid'
-          - 'brkset a-trimmed-log-takes-a-gate the-deleted-logs-evictions-stay-in-the-rows gone-asked-of-every-peer r-meanwhile-everything-again r-every-write-goes-past-it v-gave-up-asked z-lacks-for-ever zu-later-unweighed'
-          - 'brkset force-passes-a-whole-log a-restored-logs-evictions-not-set gone-never-by-one-the-rows-read r-meanwhile-leaves-one-out r-gate-past-any-floor v-latest-view z-ends-at-the-nearest zu-apart-unsaid'
-          - 'brkset force-never-passes an-eviction-asks-for-the-discard-flag gone-asked-without-its-row r-meanwhile-past-its-own r-floor-ahead-names-no-way v-names-known z-record-rows-never-end zu-peers-all-serve'
-          - 'brkset a-peer-judged-by-the-whole-log a-restored-logs-dropped-record-not-known gone-past-this-nodes-record r-walk-faults-read-ahead r-floor-ahead-before-the-log v-names-nobody z-done-again-over-a-trim zu-shorter-goes-on'
-          - 'brkset ask-nobody-who-reads-it a-record-that-says-who-stood-carries a-walk-goes-on-past-the-logs-end r-walk-skips-one-a-window r-gate-cleared-without-the-log v-goes-on-unasked z-opened-over-nothing zu-evicts-anywhere'
-          - 'brkset unsaid-reads-it the-trackers-record-that-says-who-stood-carries a-walk-goes-on-over-a-restored-log r-partial-count-says-whole r-gate-expects-nothing v-says-replaced z-repeat-at-the-end zt-stamps-unread'
-          - 'brkset force-waits-too left-behind-expects-its-rows-word nobody-looked-for-a-peer-that-came-back r-empty-on-a-trimmed-log r-engine-gate-asks-the-floor v-more-unsaid z-out-unsaid zt-floor-unread'
+          - 'hist 3000074'
+          - 'seeds 3000000-3000500'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -32,7 +24,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 53c77fdaee95a97953f6f20ec1e3e6ac5698895a
+          ref: cad319ddbc7fc1d77b6c9f621beec2a045b428d6
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
