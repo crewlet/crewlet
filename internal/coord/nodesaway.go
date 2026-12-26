@@ -372,6 +372,11 @@ func (a NodesAway) Validate() error {
 // Standing reports whether somebody still answers for what the entry says: it hasn't lapsed.
 func (n NodeAway) Standing(now fleettime.Clock) bool { return !n.Until.Passed(now) }
 
+// Underway reports whether the node is on its way down or back, and so keeps another one from
+// going. ONE THAT WAS STOPPED IS ON NEITHER, and may stay so for weeks: what the fleet can't
+// spare beside it is for its broker and its roles to say, as of a node that was removed.
+func (n NodeAway) Underway(now fleettime.Clock) bool { return !n.stopped() && n.Standing(now) }
+
 // Ordered reports whether somebody asked for it, and not only what runs the node.
 func (n NodeAway) Ordered() bool { return n.ByKind != "" }
 
@@ -410,13 +415,11 @@ func (a NodesAway) Of(node string) (NodeAway, bool) {
 	return a.Nodes[i], true
 }
 
-// Others is every node but node that is on its way down or back, and so keeps that one from
-// going. ONE THAT WAS STOPPED IS ON NEITHER, and may stay so for weeks: what the fleet can't
-// spare beside it is for its broker and its roles to say, as of a node that was removed.
+// Others is every node but node that is on its way down or back ([NodeAway.Underway]).
 func (a NodesAway) Others(node string, now fleettime.Clock) []NodeAway {
 	var others []NodeAway
 	for _, n := range a.Nodes {
-		if n.Node != node && !n.stopped() && n.Standing(now) {
+		if n.Node != node && n.Underway(now) {
 			others = append(others, n)
 		}
 	}
@@ -501,7 +504,7 @@ func NodesAwayEntryOf(key string) (string, bool) {
 // Every read RAISES rather than answering empty when the store cannot be read:
 // "nobody is away" lets a node go that the second fact must not.
 type NodesAwayRecords interface {
-	// NodesAway reads the record, empty where none was ever written.
+	// NodesAway reads the record, empty and at version 0 where none was ever written.
 	NodesAway(ctx context.Context) (NodesAway, error)
 
 	// SetNodesAway writes a at the version it was read at (0: none written yet),

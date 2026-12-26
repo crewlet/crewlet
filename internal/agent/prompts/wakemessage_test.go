@@ -343,6 +343,56 @@ func TestAMessageThatBringsARunIntoAMeetSaysWhatTheRunWasNeverSent(t *testing.T)
 	}
 }
 
+// WHAT A MESSAGE IS IN ITS MEET IS SAID, AND WHAT THE MEET WAITS FOR FROM ITS READER, in
+// a note and in a turn's brief alike: an outcome put is one, and asks for the reader's
+// word on it; what is missing is said to be that; neither is said to ask for no answer,
+// now or later; and any message says that an outcome waits for its reader, whoever put
+// it. Told later, in a meet that closed, was left or could not be read, none says that
+// anything is awaited.
+//
+// Mutation: tell an outcome as a plain message, say that it or what is missing asks for
+// no answer, or drop what the meet waits for, or say it of a meet that is over: red.
+func TestAMeetsMessageSaysWhatItIsAndWhatTheMeetWaitsFor(t *testing.T) {
+	t.Parallel()
+	token := provenance.NewBoundary()
+	id := uuid.MustParse("6f1c1a52-8a3e-4d47-9a52-0d2f1f2b9c11")
+	in := " meet " + id.String()
+	const back = "Anything you say back goes in the meet, with `" + toolname.SpeakInMeet + "`. "
+	const no = "It asks for no answer. " + back
+	for name, tc := range map[string]struct {
+		kind   types.MeetMessageKind
+		awaits types.MeetAwaits
+		line   string
+	}{
+		"an outcome": {types.MeetKindOutcome, types.MeetAwaits{Seq: 3}, "ops put this outcome to" + in + ", message 3. "},
+		"what is missing": {types.MeetKindMissing, types.MeetAwaits{Seq: 2, Own: true}, "ops is not done with the outcome " +
+			"of" + in + ", and says what is missing, message 3. " + back},
+		"a plain one, an outcome waiting": {"", types.MeetAwaits{Seq: 2}, "ops said this in" + in + ", message 3. " + no},
+		"a plain one, none waiting":       {"", types.MeetAwaits{}, "ops said this in" + in + ", message 3. " + no},
+	} {
+		want := tc.line + MeetWeigh
+		if tc.awaits.Seq > 0 {
+			want += " " + tc.awaits.Said()
+		}
+		msg := types.MeetMessage{MeetID: id, Seq: 3, For: "swe", From: "ops", Kind: tc.kind, Awaits: tc.awaits, Text: "Friday."}
+		note := steer.Wake{ID: "m-1", Name: "ops", Meet: id.String(), Seq: 3, Relation: steer.RelationColleague,
+			MeetKind: tc.kind, MeetAwaits: tc.awaits, Text: "Friday."}
+		for how, text := range map[string]string{"brief": MeetBrief(msg, token), "note": WakeMessage(note, token, "")} {
+			if lead, _, fenced := strings.Cut(text, "\n\n[untrusted:"); !fenced || !strings.HasSuffix(lead, want) {
+				t.Errorf("%s: the %s does not say %q over its fence:\n%s", name, how, want, text)
+			}
+		}
+		for _, now := range []steer.MeetNow{steer.MeetClosed, steer.MeetLeft, steer.MeetUnknown} {
+			note.MeetNow = now
+			if text := WakeMessage(note, token, ""); strings.Contains(text, "waits for you") ||
+				strings.Contains(text, "It asked for no answer.") != (tc.kind == "") {
+				t.Errorf("%s, told in a meet %s: the note says that the meet waits for its reader, or what a message "+
+					"of another kind asks:\n%s", name, now, text)
+			}
+		}
+	}
+}
+
 // A MEET'S MESSAGE TOLD LATER SAYS HOW ITS MEET STANDS, and never that an answer is
 // awaited, or goes, in one that closed or that the run left; the engine's word stays its
 // record whatever the meet does.

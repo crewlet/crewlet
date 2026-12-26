@@ -348,7 +348,7 @@ var claudeMemoryScopes = []memoryScope{
 		}},
 }
 
-// claudeInitLine is how the first line of a Claude Code run's stream begins,
+// claudeInitLine is how the init event of a Claude Code run's stream begins,
 // and claudeNoStream what [claudeStatedMemory]'s read says of a stream that
 // holds nothing, which no line of one begins with.
 const (

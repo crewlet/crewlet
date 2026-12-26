@@ -20,10 +20,11 @@ import (
 // A CREATE OF A KEY A FLEET HOLDS REPLACES NOTHING WHERE THE LEADER CANNOT READ IT.
 // The leader's check that the key holds nothing passes over the message, so a write at
 // zero made on it alone goes to every member, and the two that can store it do: the
-// value is gone from the fleet.
+// value is gone from the fleet. So the leader's word that there is none, by itself, is
+// never an answer either ([namedByLeader]).
 //
 // Mutation: write at zero before the first read ([createKey]), and the key holds the
-// second value.
+// second value; or answer [jetstream.ErrKeyNotFound] for a leader that names 0.
 func TestACreateThroughALeaderThatCannotReadTheKeyReplacesNothing(t *testing.T) {
 	t.Parallel()
 	c := jetstreamtest.StartCluster(t, 3, js.Config{})
@@ -98,6 +99,10 @@ func TestACreateThroughALeaderThatCannotReadTheKeyReplacesNothing(t *testing.T) 
 	defer cancel()
 	if at, err := createKey(short, via, kv, "held", []byte("second"), nil); !errors.Is(err, jsapi.ErrUnread) {
 		t.Errorf("a create of the held key = revision %d, %v; want ErrUnread", at, err)
+	}
+	asked := settled(via, kv, InProcess, true, positionsHolding).(settledBucket)
+	if kve, err := namedByLeader(short, asked, "held"); err == nil || errors.Is(err, jetstream.ErrKeyNotFound) {
+		t.Errorf("the held key by its leader's word = %v, %v; want that it can't be told", kve, err)
 	}
 	mend()
 	read, err := newLeaderReader(via, kv)

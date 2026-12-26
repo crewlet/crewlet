@@ -16,12 +16,12 @@ import (
 )
 
 // meetWaited is what a wait in a meet answered ([Engine.waitInMeet]): the
-// meet's messages it heard, in order, how it ended, and every seat in the
-// meet asked since it last spoke ([meet.Meet.Owed]).
+// meet's messages it heard, in order, how it ended, and how the meet then stood, with
+// the others in it where nothing was heard.
 type meetWaited struct {
-	Heard []types.MeetMessage
-	Ended meetHold
-	Owed  []string
+	Heard  []types.MeetMessage
+	Ended  meetHold
+	Stands meetStanding
 }
 
 // meetHoldParked is a wait that parked its run on the meet: its job ends,
@@ -41,7 +41,8 @@ const meetWaitMargin = time.Minute
 // for its next messages, held for at most bound, or parked on it (park). The
 // run's seat must be joined in the open meet through this run. Its refusals are
 // errors to tell apart with errors.Is: [meet.ErrNoMeet], [meet.ErrNotParticipant],
-// [errMeetLeft], [meet.ErrEveryoneWaits] and [errHoldCut] (the job moved on). A
+// [errMeetLeft], [meet.ErrAwaited], [meet.ErrEveryoneWaits], answered with who the
+// others are and what each is doing, and [errHoldCut] (the job moved on). A
 // wait in a closed meet is none: it hears the closing word at once, and any wait
 // that hears it takes the meet off the run's row. Nor is a wait begun with
 // something still to be read ([Engine.meetRead]), whoever else waits: it ends with
@@ -80,6 +81,8 @@ func (e *Engine) waitInMeet(ctx context.Context, turn, job string, id uuid.UUID,
 	switch m, park, err = e.placeMeetWait(ctx, m, key, job, read, park, bound); {
 	case errors.Is(err, meet.ErrClosed):
 		return e.waitedClosed(ctx, run, m, key), nil
+	case errors.Is(err, meet.ErrEveryoneWaits):
+		return meetWaited{Stands: e.meetStands(ctx, m, key, true)}, err
 	case err != nil:
 		return meetWaited{}, err
 	case park:
@@ -140,7 +143,7 @@ func (e *Engine) meetRead(ctx context.Context, run sandbox.PendingRun, m meet.Me
 // said to it up to message read, on m's record: until bound and its margin, or for
 // good where it parks, which park asks for and something unread refuses. Whether
 // another may still speak is read off each joined participant's run row first
-// ([Engine.runOnSpeaks]), one parked in m among them, which the record's write asks
+// ([Engine.runSpeaks]), one parked in m among them, which the record's write asks
 // after only where nothing keeps it waiting; that write decides the rest
 // ([meet.Meet.Wait]).
 // It answers the record as its write left it, or, refused, as it found it.
@@ -150,7 +153,7 @@ func (e *Engine) placeMeetWait(ctx context.Context, m meet.Meet, key, job string
 	speaks := map[string]bool{}
 	for _, q := range m.Participants {
 		if q.Key() != key && q.State == meet.StateJoined {
-			speaks[q.Key()] = e.runOnSpeaks(ctx, q, m.ID)
+			speaks[q.Key()] = e.runSpeaks(ctx, m.ID, q)
 		}
 	}
 	now := e.runSteers.now().UTC()
@@ -201,7 +204,7 @@ func (e *Engine) parkInMeet(ctx context.Context, run sandbox.PendingRun, m meet.
 		return meetWaited{}, errHoldCut
 	}
 	e.handBackWords(ctx, run.AgentHandle, run.TurnID)
-	return meetWaited{Ended: meetHoldParked, Owed: m.Owed(key)}, nil
+	return meetWaited{Ended: meetHoldParked}, nil
 }
 
 // holdMeetWait is [Engine.hearMeet] for a wait placed on the meet's record, which
@@ -215,7 +218,7 @@ func (e *Engine) holdMeetWait(ctx context.Context, run sandbox.PendingRun, id uu
 
 // hearMeet holds run's job, as key's participant, in meet id for at most bound
 // ([Engine.holdInMeet]), over a watch of the meet's record, and answers what it
-// heard, with who still owes an answer as the record stands while the meet is open.
+// heard and how the meet stands by then.
 func (e *Engine) hearMeet(ctx context.Context, run sandbox.PendingRun, id uuid.UUID, key string,
 	bound time.Duration) (meetWaited, error) {
 
@@ -240,16 +243,18 @@ func (e *Engine) hearMeet(ctx context.Context, run sandbox.PendingRun, id uuid.U
 	closing := false
 	for _, h := range heard {
 		out.Heard = append(out.Heard, h.msg)
-		closing = closing || h.msg.Closing
+		closing = closing || h.msg.Kind == types.MeetKindClosing
 	}
 	if closing {
-		// NOBODY OWES AN ANSWER in a meet that is over.
 		e.dropMeet(ctx, run, id)
 		return out, nil
 	}
-	if m, err := e.meets.Get(ctx, id); err == nil {
-		out.Owed = m.Owed(key)
+	m, err := e.meets.Get(ctx, id)
+	if err != nil {
+		log.DebugContext(ctx, "meet_standing_unread", "seat", seat, "meet", id.String(), "error", err.Error())
+		return out, nil
 	}
+	out.Stands = e.meetStands(ctx, m, key, ended == meetNothingYet)
 	return out, nil
 }
 

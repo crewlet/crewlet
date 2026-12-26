@@ -49,10 +49,15 @@ func TestEveryRegisteredRunnerSaysALostRequest(t *testing.T) {
 			t.Errorf("%s's decoder says a lost request: %v, want %v", h.Name(), loser, stream)
 		}
 		measured := lostReleases[h.Name()]
+		if formed := lostWords()[h.Name()].floor != ""; formed == (len(measured) != 0) {
+			t.Errorf("%s's lost requests are read by their form %v, and on the releases %v: one of the two", h.Name(), formed, measured)
+		} else if formed {
+			continue
+		}
 		if len(measured) == 0 {
 			t.Errorf("%s's lost requests are read on no release: measure them, then add it to lostReleases", h.Name())
 		}
-		worded := slices.Contains([]string{AntigravityCLIName, ClaudeCodeName, GrokName, HermesName, PiName}, h.Name())
+		worded := slices.Contains([]string{GrokName, HermesName}, h.Name())
 		if got := lostOn(h.Name(), chargedOn("99.0.0"), true, lostSigns{}); (got == types.SpendWhyLostUnread) != worded || !worded && got != "" {
 			t.Errorf("%s on a release not measured says %q of its lost requests, read by its words %v", h.Name(), got, worded)
 		}
@@ -65,10 +70,10 @@ func TestEveryRegisteredRunnerSaysALostRequest(t *testing.T) {
 
 // WORDS ARE READ ON A RELEASE MEASURED ALONE, FIELDS ON ANY: what a run's stream
 // or its record says of a lost request by a field marks it wherever it ran, and
-// what either says in words marks it as not read where the release was not
+// what its record says in words marks it as not read where the release was not
 // measured, but where its stream states each by a field.
 //
-// Mutation: take the words of a stream or of a record on any release, gate a
+// Mutation: take the words of a record on any release, gate a
 // field, drop what a stream states, ask Hermes Agent's release and not its run,
 // or name another reason first where several hold, and a row goes red.
 func TestALostRequestsWordsAreReadOnAMeasuredReleaseAlone(t *testing.T) {
@@ -83,10 +88,21 @@ func TestALostRequestsWordsAreReadOnAMeasuredReleaseAlone(t *testing.T) {
 		measured, elsewhere types.SpendGapWhy
 	}{
 		{AntigravityCLIName, streamed, lost, lost},
-		{AntigravityCLIName, recorded, lost, notRead},
+		{AntigravityCLIName, recorded, lost, lost},
+		{AntigravityCLIName, lostSigns{}, "", ""},
+		{AntigravityCLIName, lostSigns{resent: true}, notRead, notRead},
+		{AntigravityCLIName, lostSigns{resent: true, heard: true}, "", ""},
 		{ClaudeCodeName, lostSigns{streamed: true, stated: true}, lost, lost},
 		{ClaudeCodeName, lostSigns{stated: true}, "", ""},
-		{ClaudeCodeName, recorded, lost, notRead},
+		{ClaudeCodeName, recorded, lost, lost},
+		// Claude Code's log is read by its form too, and its stream is the log's witness.
+		{ClaudeCodeName, lostSigns{}, "", ""},
+		{ClaudeCodeName, lostSigns{unworded: true}, notRead, notRead},
+		{ClaudeCodeName, lostSigns{unworded: true, stated: true}, "", ""},
+		{ClaudeCodeName, lostSigns{resent: true}, notRead, notRead},
+		{ClaudeCodeName, lostSigns{resent: true, stated: true}, "", ""},
+		{ClaudeCodeName, lostSigns{resent: true, heard: true}, "", ""},
+		{ClaudeCodeName, lostSigns{resent: true, unread: true}, refused, refused},
 		{CodexName, streamed, lost, lost},
 		{CodexName, recorded, lost, lost},
 		{CodexName, unread, refused, refused},
@@ -105,7 +121,8 @@ func TestALostRequestsWordsAreReadOnAMeasuredReleaseAlone(t *testing.T) {
 		{KimiName, recorded, lost, lost},
 		{MuseName, recorded, lost, lost},
 		{OpenCodeName, recorded, lost, lost},
-		{PiName, streamed, lost, notRead},
+		{PiName, streamed, lost, lost},
+		{PiName, lostSigns{}, "", ""},
 		{QwenCodeName, recorded, lost, lost},
 		{QwenCodeName, unread, refused, refused},
 		// A request unanswered, and a reply dropped.
@@ -132,13 +149,18 @@ func TestALostRequestsWordsAreReadOnAMeasuredReleaseAlone(t *testing.T) {
 		{QwenCodeName, lostSigns{recallLogMissing: true, unanswered: true}, noLog, noLog},
 		{KimiName, lostSigns{unanswered: true, dropped: true}, cut, cut},
 	} {
-		if got := lostOn(c.harness, chargedOn(lostReleases[c.harness][0]), true, c.signs); got != c.measured {
+		if got := lostOn(c.harness, chargedOn(lostMeasured(c.harness)), true, c.signs); got != c.measured {
 			t.Errorf("%s, %+v, on a release measured: %q, want %q", c.harness, c.signs, got, c.measured)
 		}
 		if got := lostOn(c.harness, chargedOn("99.0.0"), true, c.signs); got != c.elsewhere {
 			t.Errorf("%s, %+v, on another release: %q, want %q", c.harness, c.signs, got, c.elsewhere)
 		}
 	}
+}
+
+// lostMeasured is a release harness's lost requests are read on.
+func lostMeasured(harness string) string {
+	return cmp.Or(lostWords()[harness].floor, append(slices.Clone(lostReleases[harness]), "")[0])
 }
 
 // chargedOn is a run on release charged a token.
@@ -181,10 +203,12 @@ func TestNoExpectedGapHidesOneThatRaises(t *testing.T) {
 			"one out alone":                  {"", "", lostSigns{unanswered: true}, types.SpendWhyInterrupted, false, false},
 			"cut, on a release not measured": {"", "99.0.0", lostSigns{unanswered: true, subagentCut: true}, types.SpendWhyLostUnread, true, true},
 		} {
-			if _, worded := lostWords[harness]; c.release != "" && !worded {
+			if words, worded := lostWords()[harness]; c.release != "" && !worded {
 				continue
+			} else if c.release != "" && words.floor != "" {
+				c.release = "2.1.142"
 			}
-			res := chargedOn(cmp.Or(c.release, lostReleases[harness][0]))
+			res := chargedOn(cmp.Or(c.release, lostMeasured(harness)))
 			c.signs.heard = c.release == ""
 			if c.own != "" {
 				res.SpendGap, res.SpendGapWhy = types.SpendCut, c.own
@@ -200,30 +224,13 @@ func TestNoExpectedGapHidesOneThatRaises(t *testing.T) {
 	}
 }
 
-// CLAUDE CODE'S LOG IS READ ONLY ON RELEASES WHOSE RESUME IS, and on the one its
-// runner pins: it is a set, since another release's log may hold a request's own
-// text, where the resume's model answers by a session's form.
-//
-// Mutation: name a release older than the resume's in the set, or drop the
-// pinned one, and it goes red.
-func TestClaudeCodesLostRequestsAreReadWhereItsResumeIs(t *testing.T) {
-	t.Parallel()
-	for _, release := range lostReleases[ClaudeCodeName] {
-		if !claudeResumeRead(release) {
-			t.Errorf("%s: its lost requests are read, its resume is not", release)
-		}
-	}
-	if pinned := "2.1.330"; !slices.Contains(lostReleases[ClaudeCodeName], pinned) {
-		t.Errorf("%s: its lost requests are not read", pinned)
-	}
-}
-
 // A STREAM THAT SAYS A REQUEST WAS LOST MARKS ITS RUN, the main agent's or a
 // sub-agent's, dropped or never answered; one a status refused marks nothing.
 // Each line is its harness's own, measured.
 //
-// Mutation: take a status's retry as lost, or one of the causes alone, and a row
-// goes red.
+// Mutation: take a status's retry as lost, or one of the causes alone, or for pi hear
+// its announced retries alone, a compaction's asking again as one, or a failure no
+// message follows, and a row goes red.
 func TestAStreamThatSaysARequestWasLostMarksItsRun(t *testing.T) {
 	t.Parallel()
 	codex := func(said string) string { return `{"type":"error","message":"Reconnecting... ` + said + `"}` }
@@ -233,6 +240,9 @@ func TestAStreamThatSaysARequestWasLostMarksItsRun(t *testing.T) {
 	}
 	pi := func(words string) string {
 		return `{"type":"auto_retry_start","attempt":1,"maxAttempts":3,"delayMs":2000,"errorMessage":"` + words + `"}`
+	}
+	piSaid := func(stop, words string) string {
+		return `{"type":"message_end","message":{"role":"assistant","content":[],"stopReason":"` + stop + `","errorMessage":"` + words + `"}}`
 	}
 	for _, c := range []struct {
 		name string
@@ -256,14 +266,98 @@ func TestAStreamThatSaysARequestWasLostMarksItsRun(t *testing.T) {
 		{"pi, an overload naming no status", Pi{}.Events(), pi("Overloaded"), false},
 		{"pi, a status word in capitals", Pi{}.Events(), pi("Status code: 503 no body"), false},
 		{"pi, no connection", Pi{}.Events(), pi("Connection error.: connect ECONNREFUSED 127.0.0.1:9425"), false},
+		{"pi, a dropped reply no retry is said of", Pi{}.Events(), piSaid("error", "terminated: other side closed (UND_ERR_SOCKET)") + "\n" + piSaid("stop", ""), true},
+		{"pi, a failure in words of next year", Pi{}.Events(), piSaid("error", "the reply went away") + "\n" + piSaid("stop", ""), true},
+		{"pi, a dropped reply not sent again", Pi{}.Events(), piSaid("error", "terminated: other side closed (UND_ERR_SOCKET)"), false},
+		{"pi, a 429 no retry is said of", Pi{}.Events(), piSaid("error", "429 too many requests") + "\n" + piSaid("stop", ""), false},
+		{"pi, a prompt too long", Pi{}.Events(), piSaid("error", "the prompt is too long") + "\n" + `{"type":"compaction_start","reason":"overflow"}` + "\n" + piSaid("stop", ""), false},
+		{"pi, a dropped reply and a compaction at its threshold", Pi{}.Events(), piSaid("error", "terminated: other side closed (UND_ERR_SOCKET)") + "\n" + `{"type":"compaction_start","reason":"threshold"}` + "\n" + piSaid("stop", ""), true},
 		{"pi, a 500", Pi{}.Events(), pi(`500: {\"message\":\"terminated\"}`), false},
 		{"agy, a reply cut off", AntigravityCLI{}.Events(), `{"event":"step_update","step_update":{"step_index":3,"state":"ERROR","step_type":"agent_response","usage":{"input_tokens":5002,"output_tokens":0}}}`, true},
 		{"agy, a 500", AntigravityCLI{}.Events(), `{"event":"step_update","step_update":{"step_index":3,"state":"DONE","step_type":"error_message"}}`, false},
+		{"agy, a reply cut off with no usage stated", AntigravityCLI{}.Events(), `{"event":"step_update","step_update":{"step_index":1,"state":"ERROR","step_type":"agent_response"}}` + "\n" + `{"event":"step_update","step_update":{"step_index":2,"state":"DONE","step_type":"error_message"}}` + "\n" + `{"event":"step_update","step_update":{"step_index":3,"state":"DONE","step_type":"agent_response","usage":{"input_tokens":5002,"output_tokens":90}}}`, true},
+		{"agy, an empty reply", AntigravityCLI{}.Events(), `{"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"agent_response"}}` + "\n" + `{"event":"step_update","step_update":{"step_index":2,"state":"DONE","step_type":"error_message"}}` + "\n" + `{"event":"step_update","step_update":{"step_index":3,"state":"DONE","step_type":"agent_response","usage":{"input_tokens":5002,"output_tokens":90}}}`, true},
+		{"agy, a word on a reply that came whole", AntigravityCLI{}.Events(), `{"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"agent_response","usage":{"input_tokens":5002,"output_tokens":90}}}` + "\n" + `{"event":"step_update","step_update":{"step_index":2,"state":"DONE","step_type":"error_message"}}` + "\n" + `{"event":"step_update","step_update":{"step_index":3,"state":"DONE","step_type":"agent_response","usage":{"input_tokens":5002,"output_tokens":90}}}`, false},
+		{"agy, a reply still being written", AntigravityCLI{}.Events(), `{"event":"step_update","step_update":{"step_index":1,"state":"ACTIVE","step_type":"agent_response"}}` + "\n" + `{"event":"step_update","step_update":{"step_index":2,"state":"DONE","step_type":"error_message"}}`, false},
+		{"agy, no reply at all", AntigravityCLI{}.Events(), `{"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"error_message"}}` + "\n" + `{"event":"step_update","step_update":{"step_index":2,"state":"DONE","step_type":"agent_response","usage":{"input_tokens":5002,"output_tokens":90}}}`, false},
 	} {
 		decodeAll(c.dec, []byte(c.line))
 		if got := c.dec.(requestLoser).lostRequest(); got != c.lost {
 			t.Errorf("%s: lost %v, want %v", c.name, got, c.lost)
 		}
+	}
+}
+
+// ANTIGRAVITY CLI'S STREAM SAYS WHERE A REQUEST WAS SENT AGAIN, whatever ended the
+// first, so a log with no line of one is in a form not known. What failed for good, or
+// was about a reply that came whole, was not sent again.
+//
+// Mutation: take any `error_message` step for one, or leave the reply after it out,
+// and a row goes red.
+func TestAntigravitysStreamIsItsLogsWitness(t *testing.T) {
+	t.Parallel()
+	step := func(kind, state, usage string) string {
+		return `{"event":"step_update","step_update":{"state":"` + state + `","step_type":"` + kind + `"` + usage + `}}` + "\n"
+	}
+	const usage = `,"usage":{"input_tokens":5002,"output_tokens":90}`
+	failed, reply := step("error_message", "DONE", ""), step("agent_response", "DONE", usage)
+	for name, c := range map[string]struct {
+		lines string
+		again bool
+	}{
+		"no failure":                    {reply + reply, false},
+		"sent again":                    {failed + reply, true},
+		"sent again after a tool":       {reply + step("tool", "DONE", "") + failed + reply, true},
+		"its answer begun":              {failed + step("agent_response", "ACTIVE", ""), true},
+		"failed for good":               {reply + step("tool", "DONE", "") + failed, false},
+		"about a reply that came whole": {reply + failed + reply, false},
+		"a reply that never ended":      {step("agent_response", "ACTIVE", "") + failed + reply, true},
+		"a reply that broke off":        {step("agent_response", "ERROR", "") + failed + reply, false},
+	} {
+		dec := &agyEvents{}
+		decodeAll(dec, []byte(c.lines))
+		if got := dec.resent(); got != c.again {
+			t.Errorf("%s: sent again %v, want %v", name, got, c.again)
+		}
+	}
+}
+
+// A LINE TOO LONG TO READ WHOLE SAYS A LOST REQUEST BY ITS ENDS: a failed message of
+// pi's by the error in its tail, and one of Antigravity CLI's by being a reply, the
+// answer to a request sent again and none lost itself.
+//
+// Mutation: read neither end of one, or take it for a reply that came empty, and it
+// goes red.
+func TestALineTooLongToReadWholeStillTellsOfALostRequest(t *testing.T) {
+	t.Parallel()
+	long := func(head, tail string) LongLine {
+		return LongLine{Size: 1 << 30, Bound: maxLineBytes, Head: []byte(head), Tail: []byte(tail)}
+	}
+	piLong := func(stop, words string) LongLine {
+		return long(`{"type":"message_end","message":{"role":"assistant","content":[`,
+			`],"stopReason":"`+stop+`","errorMessage":"`+words+`"}}`)
+	}
+	for words, lost := range map[string]bool{"terminated: other side closed (UND_ERR_SOCKET)": true, "429 too many requests": false} {
+		dec := &piEvents{}
+		dec.Skipped(piLong("error", words))
+		dec.Skipped(piLong("stop", ""))
+		if dec.lost != lost {
+			t.Errorf("pi, %q: lost %v, want %v", words, dec.lost, lost)
+		}
+	}
+	failed := []byte(`{"event":"step_update","step_update":{"step_index":2,"state":"DONE","step_type":"error_message"}}`)
+	reply := long(`{"event":"step_update","step_update":{"step_index":3,"state":"DONE","step_type":"agent_response","text_delta":"`, `"}}`)
+	about, answer := &agyEvents{}, &agyEvents{}
+	about.Skipped(reply)
+	about.Line(failed)
+	about.Skipped(reply)
+	if about.lost || about.again {
+		t.Errorf("Antigravity CLI, about a long reply: lost %v and sent again %v, want neither", about.lost, about.again)
+	}
+	answer.Line(failed)
+	answer.Skipped(reply)
+	if answer.lost || !answer.again {
+		t.Errorf("Antigravity CLI, a long answer: lost %v and sent again %v, want it sent again alone", answer.lost, answer.again)
 	}
 }
 
@@ -347,7 +441,7 @@ func TestALostRequestsLogThatCannotBeReadIsSaid(t *testing.T) {
 	p := Paths{Home: t.TempDir()}
 	agyBefore, agyAfter := agyLost(p)
 	for name, c := range map[string]struct{ link, script string }{
-		"claude":     {p.ClaudeDebugLog(), lostRequestRead(p.ClaudeDebugLog(), claudeLostLine, claudeLastAttempt)},
+		"claude":     {p.ClaudeDebugLog(), "dl=1\n" + claudeLostRead(p)},
 		"codex":      {p.CodexServerLog(), lostRequestRead(p.CodexServerLog(), codexLostLine, codexRefusedLine)},
 		"agy, a log": {p.AgyLogs() + "/cli-1.log", agyBefore + "ln -s /dev/null " + shellword.Quote(p.AgyLogs()+"/cli-1.log") + "\n" + agyAfter},
 		"qwen":       {p.WorkDir() + "/chat.jsonl", "cf=" + shellword.Quote(p.WorkDir()+"/chat.jsonl") + " n=0\n" + qwenLost()},

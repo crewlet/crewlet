@@ -239,16 +239,18 @@ func serviceInstruments() []Instrument {
 				"tools (docs/concepts/meets.md), by `tool` (the meet tool called; " +
 				"a speak's wait counts as a wait): `started`, or `not_started` " +
 				"when a needed colleague could not join; `sent`; a wait's end: " +
-				"`heard`, `other_mail`, `no_message_yet` or `parked`; `left`, " +
-				"`closed`, `unread` for a close that left the meet open because " +
-				"something said to its closer had not reached it, `answered`, " +
-				"`read`; `failed` when a store or the " +
+				"`heard`, `other_mail`, `no_message_yet` or `parked`; `left`; " +
+				"`put` for an outcome, `done` and `missing` for the answers to one, " +
+				"`closed` for a close on whoever was not done; `unread` for one of " +
+				"these held up because something said to its caller had not reached " +
+				"it; `read`; `failed` when a store or the " +
 				"publish failed; or `refused_` and the reason (`unknown_meet`, " +
-				"`not_in_meet`, `left`, `closed`, `not_closed`, `answered`, " +
-				"`budget`, `everyone_waits`, `meets_full`, `caller_done`, " +
-				"`invalid`). `not_started` climbing is seats " +
+				"`not_in_meet`, `left`, `closed`, `no_outcome`, `outcome_stands`, " +
+				"`budget`, `everyone_waits`, `awaited`, `meets_full`, " +
+				"`caller_done`, `invalid`). `not_started` climbing is seats " +
 				"calling colleagues who are busy, paused or choosing to stay out; " +
-				"`refused_budget` meets " +
+				"`closed` against `put`, meets closed before everyone in them was " +
+				"done; `refused_budget`, meets " +
 				"talking past their 16 messages. The `seat_meet_*` lines name the meet.",
 		},
 

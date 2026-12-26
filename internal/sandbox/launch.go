@@ -706,6 +706,11 @@ type OpenedJob struct {
 	// it works ([MemorySaver]), empty for a job whose box sends none: the runner's.
 	SavedMemoryDir string
 
+	// NamesTool reports whether name is how the job's harness shows its model tool, as
+	// the MCP server named server lists it ([ToolNamer]); nil where the runner says
+	// nothing of it. The runner's, as CallIDMeta is.
+	NamesTool func(name, server, tool string) bool
+
 	// ParkedCalls is how many calls the job is parked on already, as its row
 	// holds them ([PendingRun.ParkedCalls]): zero for a job just opened, and
 	// the row's count for one a node serves again after taking its seat over.
@@ -738,11 +743,12 @@ const (
 type JobTerms struct {
 	CallIDMeta  string
 	CallCeiling time.Duration
-	// AsksHold is [HoldAsker]'s, ShellLimit [ShellLimiter]'s, and SavedMemoryDir
-	// [MemorySaver]'s.
+	// AsksHold is [HoldAsker]'s, ShellLimit [ShellLimiter]'s, SavedMemoryDir
+	// [MemorySaver]'s, and NamesTool [ToolNamer]'s.
 	AsksHold       bool
 	ShellLimit     string
 	SavedMemoryDir string
+	NamesTool      func(name, server, tool string) bool
 }
 
 // NamedJob is the job r's row names, as what serves its box is told it
@@ -756,7 +762,7 @@ type JobTerms struct {
 func (r PendingRun) NamedJob(lastSeq int, terms JobTerms) OpenedJob {
 	job := OpenedJob{LaunchID: r.LaunchID, Round: r.Round, LastSeq: lastSeq, CallIDMeta: terms.CallIDMeta,
 		CallCeiling: terms.CallCeiling, ParkedCalls: len(r.ParkedCalls), AsksHold: terms.AsksHold,
-		ShellLimit: terms.ShellLimit, SavedMemoryDir: terms.SavedMemoryDir}
+		ShellLimit: terms.ShellLimit, SavedMemoryDir: terms.SavedMemoryDir, NamesTool: terms.NamesTool}
 	if RelaysScreen(r.Launch.Browser) {
 		job.Browser = JobBrowserReady
 	}

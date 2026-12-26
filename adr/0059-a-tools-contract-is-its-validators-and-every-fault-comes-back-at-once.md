@@ -72,6 +72,9 @@
   - `internal/tools.TestANullIsTheSameWriteAsNoArgument`
   - `internal/agent/builtin.TestANullReachesNoBuiltinAsAValue`
   - `internal/tools.TestAToolRunsWithoutWhatItDropsAndCannotRead`
+  - `internal/api/mcpbridge.TestAToolARunCitesIsReadAsTheToolItWasShown`
+  - `internal/agent/builtin.TestEveryArgumentNamingACalledToolDeclaresIt`
+  - `internal/sandbox/executor.TestEachHarnessReadsTheNamesItShowsATool`
 - **Measured:** GP-38 (brand kit): 14 refusals, rounds 11 to 24 and beyond, more than eight minutes of one turn, 12 distinct structural faults learned one per attempt. The brief (#407): 4 of 4 briefs ended `brief_invalid` at 7 steps. Replayed after this change: the GP-38 version gets all 14 of its findings in one refusal and its fixed version lands on the next attempt; a kit written from the format reference lands on the first.
 - **Cost-when-tried:** the brief fix (#407) repaired one tool: its caps went into its schema and its validator started naming every fault. Two days later the brand kit failed the same way through a different tool, because nothing had changed for any other tool.
 - **Tag-status:** unreleased
@@ -138,14 +141,13 @@ silent cap.
 **Every first-party tool's call is held to the schema it advertises, whoever
 makes it.** Every caller calls a tool through `tools.Invoke`: a phase's surface
 (a seat's executor run, over the tool bridge in `internal/api/mcpbridge`; every
-other phase, over its tool session), the operator surface (an
-operator's assistant over `/operator/mcp`, the work API's dispatch) and a
-replay of a run's submission. A test walks the tree and refuses a tool's own
-call made anywhere else, so a caller added later inherits the check by calling
-a tool at all. `tools.CheckArgs` checks the call against the tool's
-`Parameters`, every finding in one pass with its path and the shape read there,
-and `tools.Invoke` acts on three kinds of finding. Third-party MCP servers hold
-their own schemas and are not checked.
+other phase, over its tool session) and the operator surface (an operator's
+assistant over `/operator/mcp`, the work API's dispatch). A test walks the tree
+and refuses a tool's own call made anywhere else, so a caller added later
+inherits the check by calling a tool at all. `tools.CheckArgs` checks the call
+against the tool's `Parameters`, every finding in one pass with its path and
+the shape read there, and `tools.Invoke` acts on three kinds of finding.
+Third-party MCP servers hold their own schemas and are not checked.
 
 THE CHECK IS ON THE CALL PATH, NOT ON ONE CALLER: its first version sat in
 `tools.Surface`, and the operator surface, which calls the same builtins
@@ -216,7 +218,9 @@ seeds its call log with the turn's closed rounds and the calls its bridge
 recorded by the same form, made through the surface it is served
 (`tools.Surface.ArgsOf`, required by `turnctx.SeededCall`), so the tools the
 surface adds are read by one universe too, while its records keep the
-spelling the model sent.
+spelling the model sent. The name of a tool an argument cites
+(`tools.Citing`) is the one exception: the bridge makes it the tool's own
+before the entry, since only the run's harness knows the name it showed.
 The form was first made in the middle, inside
 `tools.Invoke`, so the call log recorded a retry spelt `"Draft"` as sent while
 the tool counted it as `"draft"`: the retry took a fresh repeat count and a

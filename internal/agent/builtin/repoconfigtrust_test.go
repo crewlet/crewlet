@@ -192,6 +192,34 @@ func TestATrustCarriesOnlyRootsARecordCanHold(t *testing.T) {
 	}
 }
 
+// A CLAUDE CODE TRUST NAMES ITS FOLDERS OF PLUGINS AFTER THE HARNESS'S OWN ROOTS, whatever
+// order they came in: a person reads what is always loaded first.
+//
+// Mutation, red: order by the fixed roots alone, which puts a folder before them.
+func TestATrustNamesAFolderOfPluginsLast(t *testing.T) {
+	t.Parallel()
+	args := trustArgsFor(t, "web")
+	args["harness"] = string(repoconfig.ClaudeCode)
+	args["roots"] = []any{}
+	for _, path := range []string{"tools", "a/plugins", ".mcp.json", ".claude/settings.json"} {
+		args["roots"] = append(args["roots"].([]any), map[string]any{"path": path, "files": float64(1), "bytes": float64(1)})
+	}
+	desk := &trustDesk{}
+	if got := trustCall(t, desk, args); got.Failed || len(desk.trusts) != 1 {
+		t.Fatalf("a trust with folders of plugins was refused: %s", got.Output)
+	}
+	var paths []string
+	for _, root := range desk.trusts[0].Roots {
+		paths = append(paths, root.Path)
+	}
+	fixed := slices.DeleteFunc(repoconfig.Roots(repoconfig.ClaudeCode), func(p string) bool {
+		return p != ".mcp.json" && p != ".claude/settings.json"
+	})
+	if want := append(fixed, "a/plugins", "tools"); !slices.Equal(paths, want) {
+		t.Errorf("the roots are stored as %q, want %q", paths, want)
+	}
+}
+
 // A CALL IS READ STRICTLY, as a checkout is: a trust enables code, so an
 // unknown key, a harness Crewlet does not gate, a reason past its bound, a
 // commit that is no commit's id, or a withdrawal carrying a trust's fields is
@@ -212,7 +240,7 @@ func TestATrustCallIsReadStrictly(t *testing.T) {
 		want string
 	}{
 		{"an unknown key", with("reasons", "x"), `it was given "reasons"`},
-		{"a harness Crewlet does not gate", with("harness", "claude-code"), "`harness` is \"claude-code\""},
+		{"a harness Crewlet does not gate", with("harness", "codex"), "`harness` is \"codex\""},
 		{"a reason past its bound", with("reason", strings.Repeat("x", coord.MaxRepoConfigReasonBytes+1)),
 			"it holds at most"},
 		{"no reason", with("reason", ""), "it needs `reason`"},
@@ -344,8 +372,8 @@ func TestATrustIsRefusedWhereNoRunOfASeatCanHoldIt(t *testing.T) {
 	}{
 		{builtin.ErrRepoNotCheckedOut, tools.RefusalNotFound, builtin.CodeCheckoutTool},
 		{builtin.ErrRepoConfigRunEnded, tools.RefusalNotRunning, "no longer running"},
-		{fmt.Errorf("%w: your seat's runs run claude-code", builtin.ErrRepoConfigOtherHarness),
-			tools.RefusalInvalid, "your seat's runs run claude-code: trust only"},
+		{fmt.Errorf("%w: your seat's runs run codex", builtin.ErrRepoConfigOtherHarness),
+			tools.RefusalInvalid, "your seat's runs run codex: trust only"},
 		{fmt.Errorf("%w: name it as you checked it out", builtin.ErrRepoConfigRepoRefused), tools.RefusalInvalid,
 			"name it as you checked it out. Nothing was trusted."},
 		{builtin.ErrRepoConfigContended, tools.RefusalConflict, "kept landing first while this call tried. " +

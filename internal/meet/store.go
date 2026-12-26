@@ -200,6 +200,13 @@ func toRecord(m Meet) (coord.Meet, error) {
 		Seq: m.Seq, Budget: m.Budget, Used: m.Used,
 		ClosedBy: m.ClosedBy, CloseReason: string(m.CloseReason),
 		OpenedAt: m.OpenedAt, LastAt: m.LastAt, ClosedAt: m.ClosedAt}
+	if m.Outcome != nil {
+		by := m.indexOf(m.Outcome.By)
+		if by < 0 {
+			return coord.Meet{}, fmt.Errorf("meet: meet %s's outcome is by %q: %w", m.ID, m.Outcome.By, ErrNotParticipant)
+		}
+		rec.Outcome = &coord.MeetOutcome{Seq: m.Outcome.Seq, By: by, At: m.Outcome.At}
+	}
 	if m.OutcomePosted != nil {
 		posted := refRecord(*m.OutcomePosted)
 		rec.OutcomePosted = &posted
@@ -208,7 +215,7 @@ func toRecord(m Meet) (coord.Meet, error) {
 		stored := coord.MeetParticipant{Seat: p.Seat, Run: p.Run, Needed: p.Needed, State: string(p.State),
 			How:    string(p.How),
 			Reason: string(p.Reason), LaunchID: p.LaunchID, TurnID: p.TurnID,
-			Since: p.Since, Spoke: p.Spoke, Asked: p.Asked, Unread: p.Unread, At: p.At}
+			Since: p.Since, Spoke: p.Spoke, Asked: p.Asked, Done: p.Done, Unread: p.Unread, At: p.At}
 		if p.ClaimedBy != nil {
 			claim := coord.MeetClaim(*p.ClaimedBy)
 			stored.ClaimedBy = &claim
@@ -218,10 +225,6 @@ func toRecord(m Meet) (coord.Meet, error) {
 			stored.Waiting = &waiting
 		}
 		rec.Participants = append(rec.Participants, stored)
-	}
-	for _, c := range m.Confirmations {
-		rec.Confirmations = append(rec.Confirmations, coord.MeetConfirmation{Seat: c.Seat, Verdict: string(c.Verdict),
-			At: c.At})
 	}
 	for _, w := range m.Unsent {
 		word, err := m.wordRecord(w)
@@ -241,7 +244,8 @@ func refRecord(r Ref) coord.MeetRef { return coord.MeetRef{Kind: string(r.Kind),
 func refOf(r coord.MeetRef) Ref { return Ref{Kind: named.Kind(r.Kind), ID: r.ID} }
 
 // fromRecord is the meet the fleet stores. Its codes are read as written, a
-// newer build's included; only JSON that does not decode is refused.
+// newer build's included; only JSON that does not decode is refused, and an
+// outcome of nobody in the meet.
 func fromRecord(rec coord.Meet) (Meet, error) {
 	m := Meet{ID: rec.ID, Work: refOf(rec.Work), Summary: rec.Summary, Conversation: rec.Conversation,
 		Basis: types.WorkItemBasis(rec.Basis), Caller: Caller(rec.Caller), Depth: rec.Depth,
@@ -263,7 +267,7 @@ func fromRecord(rec coord.Meet) (Meet, error) {
 		read := Participant{Seat: p.Seat, Run: p.Run, Needed: p.Needed, State: State(p.State),
 			How:    How(p.How),
 			Reason: Reason(p.Reason), LaunchID: p.LaunchID, TurnID: p.TurnID,
-			Since: p.Since, Spoke: p.Spoke, Asked: p.Asked, Unread: p.Unread, At: p.At}
+			Since: p.Since, Spoke: p.Spoke, Asked: p.Asked, Done: p.Done, Unread: p.Unread, At: p.At}
 		if p.ClaimedBy != nil {
 			claim := Claim(*p.ClaimedBy)
 			read.ClaimedBy = &claim
@@ -274,8 +278,12 @@ func fromRecord(rec coord.Meet) (Meet, error) {
 		}
 		m.Participants = append(m.Participants, read)
 	}
-	for _, c := range rec.Confirmations {
-		m.Confirmations = append(m.Confirmations, Confirmation{Seat: c.Seat, Verdict: Verdict(c.Verdict), At: c.At})
+	if o := rec.Outcome; o != nil {
+		if o.By < 0 || o.By >= len(m.Participants) {
+			return Meet{}, fmt.Errorf("meet: meet %s holds an outcome of its participant %d, of %d: %w", rec.ID, o.By,
+				len(m.Participants), ErrNotParticipant)
+		}
+		m.Outcome = &Outcome{Seq: o.Seq, By: m.Participants[o.By].Key(), At: o.At}
 	}
 	for _, w := range rec.Unsent {
 		m.Unsent = append(m.Unsent, m.wordOf(w))

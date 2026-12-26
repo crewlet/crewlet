@@ -127,6 +127,43 @@ func TestEveryBuiltinSchemaIsOneAnMCPClientTakes(t *testing.T) {
 	}
 }
 
+// EVERY ARGUMENT NAMING A TOOL THE CALLER CALLED DECLARES IT ([tools.Citing]): a run
+// names a tool as its harness shows it, and only a declared argument reaches its tool
+// under the tool's own name, the one the record of the turn's calls holds.
+//
+// Mutation: declare nothing on atlas_dispute, or an argument it does not take, and this
+// names it.
+func TestEveryArgumentNamingACalledToolDeclaresIt(t *testing.T) {
+	t.Parallel()
+	reg := tools.NewRegistry()
+	if _, err := builtin.Register(reg, gated(fullDeps(t))); err != nil {
+		t.Fatal(err)
+	}
+	held := reg.Snapshot()
+	surface := tools.NewSurface("execute", held, nil)
+	declared := 0
+	for _, entry := range held.Entries() {
+		props, _ := entry.Tool.Parameters()["properties"].(map[string]any)
+		cites := surface.Cites(entry.Name())
+		declared += len(cites)
+		for name, raw := range props {
+			said, _ := raw.(map[string]any)["description"].(string)
+			if names := strings.Contains(said, "tool you called"); names != slices.Contains(cites, name) {
+				t.Errorf("%s says of %s: %q, and declares %v as naming a tool its caller called", entry.Name(), name, said,
+					cites)
+			}
+		}
+		for _, name := range cites {
+			if props[name] == nil {
+				t.Errorf("%s declares %s, an argument it does not take", entry.Name(), name)
+			}
+		}
+	}
+	if declared == 0 {
+		t.Fatal("no builtin declares an argument that names a tool, so this held nothing")
+	}
+}
+
 // declaredTypes is every type each argument name is declared with, at any
 // depth, across every builtin's schema.
 func declaredTypes(schemas map[string]map[string]any) map[string]map[string]bool {

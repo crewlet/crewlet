@@ -17,7 +17,8 @@ crewlet fleet set node-b node.max_concurrent=4 logging.level=debug -wait
 ```
 
 The node changes that in its file, leaves the rest as it was written, comments too, and
-[restarts](fleet.md#restarting-or-draining-a-node). It refuses what it wouldn't start with.
+[restarts](fleet.md#restarting-or-draining-a-node): what holds a restart up holds up a change too.
+It refuses what it wouldn't start with.
 
 **It keeps the change once it is at work with it.** If it isn't within 10 minutes, or can't run
 its engine, it goes back to the file it had. `-wait` tells you which of the two it was, and
@@ -42,6 +43,12 @@ crewlet fleet set node-b -keep
 
 `-wait` does so for you once it gets in, which takes its token alone. To try a changed sign-in in
 the browser first, leave it out.
+
+What holds a [restart](fleet.md#restarting-or-draining-a-node) up holds this one up for 10 more
+minutes at most. Two things hold it for as long as they last: a start that would fail, and another
+node's [copy that lacks messages](deployment.md#a-member-whose-copy-is-short) which this node's own
+copy holds. Where the copies can't be compared it goes after those minutes, and its log says that
+messages may be lost.
 
 **An administrator may change most settings.** Who gets in to the node and at what address, what
 the engine trusts, and where credentials or the company's data go take one who is signed in as

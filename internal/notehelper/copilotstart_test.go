@@ -112,7 +112,7 @@ func (r copilotRig) start(t *testing.T, person bool, trusted []launchTrust, firs
 		t.Fatal(err)
 	}
 	_, err = os.Stat(filepath.Join(r.state, copilotTrustedFile))
-	return read(t, filepath.Join(r.state, copilotStartFile)), err == nil, folders
+	return read(t, filepath.Join(r.state, startFile)), err == nil, folders
 }
 
 // A COPILOT RUN STARTS IN ITS FIRST CHECKOUT WHATEVER ITS TRUST, AND EVERY

@@ -123,7 +123,7 @@ func TestAMessageToAKeyReachesOnlyTheRunItNames(t *testing.T) {
 		t.Fatalf("lead-two speaks as %q, want lead/lead-two", key)
 	}
 	sent, err := r.e.sendMeet(t.Context(), meetWriterOf(two), cur,
-		cur.Message(0, key, two.TurnID, nil, "the canary is green", false, false))
+		cur.Message(0, key, two.TurnID, nil, "the canary is green", false, ""))
 	if err != nil {
 		t.Fatalf("sendMeet: %v", err)
 	}
@@ -168,7 +168,7 @@ func TestARunReadsAnotherRunOfItsSeatAsOne(t *testing.T) {
 	}
 	two := r.row(t, "lead-two")
 	said, err := r.e.sendMeet(t.Context(), meetWriterOf(two), m,
-		m.Message(0, meetSpeaker(m, two), two.TurnID, nil, "I have started nothing, the push is yours", false, false))
+		m.Message(0, meetSpeaker(m, two), two.TurnID, nil, "I have started nothing, the push is yours", false, ""))
 	if err != nil {
 		t.Fatalf("sendMeet: %v", err)
 	}
@@ -234,7 +234,7 @@ func TestARunAskedByItsKeyOwesTheAnswerInTheMeet(t *testing.T) {
 		}
 		lead := r.row(t, "lead-turn")
 		sent, err := r.e.sendMeet(t.Context(), meetWriterOf(lead), cur,
-			cur.Message(0, "lead", lead.TurnID, []string{"lead/lead-two"}, "is the canary green?", tc.asks, false))
+			cur.Message(0, "lead", lead.TurnID, []string{"lead/lead-two"}, "is the canary green?", tc.asks, ""))
 		if err != nil {
 			t.Fatalf("sendMeet: %v", err)
 		}
@@ -355,38 +355,17 @@ func TestARunGoingOnInAFreshSessionTellsItsMeets(t *testing.T) {
 	})
 }
 
-// A RUN PARTICIPANT OWES NO ANSWER TO AN OUTCOME: its seat answers, so the
-// outcome waits on the other seats alone, and the closer's seat is never
-// asked, whichever of its places closed.
+// EVERY OTHER MEMBER IS ASKED WHETHER IT IS DONE WITH AN OUTCOME, A RUN OF ITS WRITER'S
+// OWN SEAT AMONG THEM: each is handed the outcome waiting for its word, and the meet
+// closes with the last of their answers, whichever of the seat's places put it.
 //
-// Mutation: ask a joined run of a seat other than the closer's, or every
-// joined participant but the closer's key, and this goes red.
-func TestTheOutcomeIsNotAskedOfARun(t *testing.T) {
-	t.Parallel()
-	m := meet.Meet{ClosedBy: "lead/lead-two", Participants: []meet.Participant{
-		{Seat: "lead", State: meet.StateJoined},
-		{Seat: "lead", Run: "lead-two", State: meet.StateJoined},
-		{Seat: "lead", Run: "lead-three", State: meet.StateJoined},
-		{Seat: "swe", State: meet.StateJoined}}}
-	if got := outcomeOwed(m, "lead/lead-two"); !slices.Equal(got, []string{"swe"}) {
-		t.Errorf("the outcome is owed by %v, want swe alone", got)
-	}
-	if got := outcomeOwed(m, "swe"); !slices.Equal(got, []string{"lead"}) {
-		t.Errorf("closed by swe, the outcome is owed by %v, want lead's seat alone, never its runs", got)
-	}
-}
-
-// A CLOSE ASKS FOR AN ANSWER ONLY OF WHOM ONE IS TAKEN FROM: the other seat is
-// asked to confirm or object, and its answer is taken; the closer's seat in its
-// other place, its own or a run's, is told the meet closed and that it has nothing
-// to answer, and an answer of its is refused. Whichever of the seat's places closed.
-//
-// Mutation: word the close alike for everyone in the meet, and this goes red.
-func TestACloseAsksForAnAnswerOnlyOfWhomOneIsTakenFrom(t *testing.T) {
+// Mutation: ask no other run of the writer's seat, or take one of the seat's places done
+// for all of them, and this goes red.
+func TestEveryOtherMemberIsAskedWhetherItIsDone(t *testing.T) {
 	t.Parallel()
 	inMeet := map[string]string{"lead-turn": "lead", "lead-two": "lead/lead-two", "swe-work": "swe"}
-	for _, closer := range []string{"lead-turn", "lead-two"} {
-		t.Run(closer+" closes", func(t *testing.T) {
+	for _, writer := range []string{"lead-turn", "lead-two"} {
+		t.Run(writer+" puts it", func(t *testing.T) {
 			t.Parallel()
 			r := newMeetRig(t)
 			waitHeld(t, r.e, "swe")
@@ -397,39 +376,34 @@ func TestACloseAsksForAnAnswerOnlyOfWhomOneIsTakenFrom(t *testing.T) {
 			if called.Meet == nil {
 				t.Fatalf("the call opened nothing: %+v", called.Seats)
 			}
-			m, desk := *called.Meet, newMeetDesk(r.e)
-			turn, job := r.deskTurn(t, closer)
-			heldUp := func() bool {
-				got, err := desk.Close(t.Context(), turn, job, m.ID, "ship on Friday", 0)
-				if err != nil {
-					t.Fatalf("Close: %v", err)
-				}
-				return got.Unread != nil
+			m := *called.Meet
+			r.took(t, "lead-two", m, 1, "lead/lead-two")
+			r.took(t, "swe-work", m, 1, "swe")
+			put, err := r.endsMeet(t, writer, m.ID, putsOutcome)
+			if err != nil || put.Held {
+				t.Fatalf("the outcome came to %+v, %v; want it put", put, err)
 			}
-			// lead-two has not read what it was called with, which holds up one close.
-			if held := heldUp(); held != (closer == "lead-two") || held && heldUp() {
-				t.Fatalf("%s's close was held up %v, or twice; want lead-two's, once", closer, held)
-			}
-			final := r.meetOf(t, m.ID)
 			for run, key := range inMeet {
-				if run == closer {
+				if run == writer {
 					continue
 				}
-				var word string
-				eventually(t, "the closing word to reach "+run, func() bool {
-					for _, w := range r.wakesOf(t, run) {
-						if w.ID == meetWakeID(m, final.Seq, key) {
-							word = w.Text
-						}
-					}
-					return word != ""
-				})
-				asked := strings.Contains(word, "confirm or object")
-				turn, job := r.deskTurn(t, run)
-				err := desk.Answer(t.Context(), turn, job, m.ID, meet.VerdictConfirm, "")
-				if want := run == "swe-work"; asked != want || (err == nil) != want {
-					t.Errorf("%s was told %q and its answer came to %v; want it asked and taken %v", run, word, err, want)
+				r.took(t, run, m, put.Seq, key)
+				if !slices.ContainsFunc(r.wakesOf(t, run), func(w steer.Wake) bool {
+					return w.Seq == put.Seq && w.MeetAwaits == types.MeetAwaits{Seq: put.Seq}
+				}) {
+					t.Errorf("%s holds %+v, want the outcome waiting for its word", run, r.wakesOf(t, run))
 				}
+				got := r.meetOf(t, m.ID)
+				if p, _ := got.Participant(key); !got.Open() || !p.Owes() || !slices.Contains(got.NotDone(), key) {
+					t.Fatalf("before %s says it is done the meet is open %v, asks for its word %v and waits for %v",
+						run, got.Open(), p.Owes(), got.NotDone())
+				}
+				if done, err := r.endsMeet(t, run, m.ID, saysDone); err != nil || done.Held {
+					t.Fatalf("%s's done came to %+v, %v; want it taken", run, done, err)
+				}
+			}
+			if got := r.meetOf(t, m.ID); got.Open() || got.CloseReason != meet.CloseOutcome || got.ClosedBy != "" {
+				t.Errorf("with everyone done the meet is %+v, want it closed on its outcome by the engine", got)
 			}
 		})
 	}
@@ -452,7 +426,7 @@ func TestADeliveryNamingNobodyOfTheSeatIsSettledUnrun(t *testing.T) {
 		"no participant's":  "swe/" + uuid.NewString(),
 		"not a seat's name": "Swe Team",
 	} {
-		ev := events.New(meetFor(key, m.Message(2, "lead", "lead-turn", nil, "and the canary?", true, false)),
+		ev := events.New(meetFor(key, m.Message(2, "lead", "lead-turn", nil, "and the canary?", true, "")),
 			tracing.TraceOf(t.Context()))
 		res, decided := r.dispatch(t, ev, r.e.conditionsFor(nil)("swe"))
 		if !decided || res.Outcome != queue.Ack().Outcome {
@@ -534,7 +508,7 @@ func TestARelaunchedRunInAMeetByItsKeyTakesItsNoteInItsNewJob(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	msg := cur.Message(cur.Seq+1, "lead", "lead-turn", []string{"lead/lead-two"}, "is the canary green?", false, false)
+	msg := cur.Message(cur.Seq+1, "lead", "lead-turn", []string{"lead/lead-two"}, "is the canary green?", false, "")
 	ev := events.New(msg, events.TraceContext{})
 	got := r.e.noteMeet(t.Context(), meetSeat{handle: "lead", key: "lead/lead-two"}, ev, &msg, cur,
 		meetVerdict{act: meetNote, run: stale})

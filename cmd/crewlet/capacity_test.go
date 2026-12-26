@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -57,6 +58,14 @@ type fakeCapacityNode struct {
 
 	// reanchorEvicted is how many records of evicted nodes the answer says it skipped.
 	reanchorEvicted int
+
+	// reanchorOver is the open generation the answer says it opened the next one over, and
+	// reanchorHolders who was seen there.
+	reanchorOver    int
+	reanchorHolders []string
+	// reanchorMore is what else the answer holds of an open generation.
+	reanchorMore map[string]any
+
 	reanchorGone    bool
 	reanchorDiscard bool
 
@@ -201,6 +210,10 @@ func newFakeCapacityNode(t *testing.T) *fakeCapacityNode {
 		}
 		if n.reanchorEvicted > 0 {
 			answer["void_of_evicted"] = n.reanchorEvicted
+		}
+		maps.Copy(answer, n.reanchorMore)
+		if n.reanchorOver > 0 {
+			answer["over"], answer["holders"] = n.reanchorOver, n.reanchorHolders
 		}
 		if r.URL.Query().Get("force") == "true" {
 			answer["given_up"] = []map[string]any{{"node": "node-b", "generation": 2}, {"node": "node-c", "generation": 3}}
@@ -1260,6 +1273,57 @@ func TestAReanchorSaysWhatItSkipped(t *testing.T) {
 			strings.Contains(stdout, "after the restore") {
 			t.Errorf("%s: the reanchor answered %v:\n%s", which, err, stdout)
 		}
+	}
+}
+
+// A REANCHOR OVER A REPLACED DATABASE SAYS WHICH GENERATION IT IS IN, and where it opened the
+// next one, who loses by coming back afterwards.
+//
+// Mutations: say it goes on in the open generation in both; name nobody.
+func TestAReanchorOfAReplacedDatabaseSaysWhoLosesByComingBack(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		over    int
+		holders []string
+		more    map[string]any
+		says    []string
+		not     string
+	}{
+		"in the open one": {says: []string{"in the generation that was open already"}, not: "comes back"},
+		"in the next one": {over: 2, holders: []string{"node-b", "node-c"},
+			says: []string{"through every record of generation 2",
+				"If node-b or node-c comes back from generation 2 now, it takes this node's rows"}, not: "open already"},
+		"in the next one, with nobody seen there": {over: 2,
+			more: map[string]any{"gone": map[string]any{"from": 3, "to": 9}, "lost": statelog.HeldRecords{
+				{StreamCreatedAt: time.Unix(1_700_000_000, 0).UTC(), Generation: 1, Seq: 40}}},
+			says: []string{"had read up to record 40 of generation 1. Neither the log nor this node's rows hold that",
+				"Its records from 3 to 9 were gone from it", "If another node comes back from generation 2 now"}, not: "open already"},
+		"in the next one, with nothing lost": {over: 2, more: map[string]any{"holds_more": true},
+			says: []string{"hold records that the ones of generation 2 never had"}, not: "A trim had removed"},
+		"in the next one, past one whose beginning is trimmed": {over: 2, more: map[string]any{"opener_gone": 3},
+			says: []string{"A trim had removed the record that opened generation 3"}, not: "open already"},
+		"in the open one, which keeps a node out": {
+			more: map[string]any{"evicted": []statelog.EvictedThere{{Node: "node-b", By: "node-a", Seq: 7}},
+				"discarded": statelog.TailRecord{Seq: 9, Kind: "task", Writer: "node-b"}},
+			says: []string{"node-a evicted node-b in that generation, at sequence 7", "crewlet retention readmit node-b -confirm node-b",
+				"no node of that generation applies are given up"}, not: "comes back"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			node := newFakeCapacityNode(t)
+			node.reanchorCase, node.reanchorCursor = "replaced", 30
+			node.reanchorOver, node.reanchorHolders, node.reanchorMore = tc.over, tc.holders, tc.more
+			stdout, _, err := cli(t, "retention", "reanchor", bootstrapForURL(t, node.server.URL),
+				"-stream", "CREWLET_TRACKER_LOG", "-confirm", "2031-04-02T03:00:00Z")
+			if err != nil || strings.Contains(stdout, tc.not) {
+				t.Errorf("the reanchor answered %v:\n%s", err, stdout)
+			}
+			for _, says := range tc.says {
+				if !strings.Contains(stdout, says) {
+					t.Errorf("the answer doesn't say %q:\n%s", says, stdout)
+				}
+			}
+		})
 	}
 }
 
