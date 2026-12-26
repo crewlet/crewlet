@@ -158,15 +158,24 @@ func (e *endpoint) Offered() []toolsession.Tool {
 
 // Call is the opening's, through whichever endpoint the harness reached.
 //
-// A call on an alias is made as the tool it names, so the surface, the record
-// and the seat's guards see the tool's own name.
+// A call on an alias is made as the tool it names, and each tool its arguments cite
+// is read as that tool ([binding.ownNames]), so the surface, the record and the
+// seat's guards see a tool's own name.
 func (e *endpoint) Call(in toolsession.Call) toolsession.Result {
-	e.mu.Lock()
-	if name, ok := e.toolOf[in.Name]; ok {
-		in.Name = name
-	}
-	e.mu.Unlock()
+	in.Name = e.ownName(in.Name)
+	in.Arguments = e.opening.ownNames(in.Name, in.Arguments)
 	return e.opening.Call(in)
+}
+
+// ownName is the tool's own name where listed is the alias the engine's own server
+// last listed it under ([aliased]), and listed itself otherwise.
+func (e *endpoint) ownName(listed string) string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if name, ok := e.toolOf[listed]; ok {
+		return name
+	}
+	return listed
 }
 
 // listedName is the name the endpoint's server is listed under.
