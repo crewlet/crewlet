@@ -344,7 +344,7 @@ B('zt-floor-unread','internal/engine/reanchor.go','max(floor.Floor, floor.Remove
 B('zt-died-is-in-the-way','internal/statelog/replaced.go','if !gone && !facts.belongs(gates, subject, r.gen) {','if !gone {','./internal/chatlet','TestAPeerThatDiedUnevicted'),
 B('zo-lands-anywhere','internal/statelog/reanchor.go','		if in.ClaimsIdentity {\n			opened, plan.VoidOfEvicted, err','		if false {\n			opened, plan.VoidOfEvicted, err','./internal/chatlet','TestWhatARunningPeerWrites|TestWhatLandedWhile'),
 B('zo-unnamed-goes','internal/statelog/reanchornamed.go','		if newest != nil {','		if false {','./internal/chatlet ./internal/statelog','TestWhatARunningPeerWrites|TestWhatLandsMeanwhile'),
-B('zo-void-meanwhile-uncounted','internal/statelog/reanchornamed.go','end, void = last, plan.VoidOfEvicted+more','end, void = last, plan.VoidOfEvicted','./internal/statelog','TestWhatLandsMeanwhile'),
+B('zo-void-meanwhile-uncounted','internal/statelog/reanchornamed.go','end, void = last, plan.VoidOfEvicted+more','end, void = last, plan.VoidOfEvicted+0*more','./internal/statelog','TestWhatLandsMeanwhile'),
 B('zo-stops-at-any','internal/statelog/reanchornamed.go','		end, void = last, plan.VoidOfEvicted+more\n','		return 0, void, refuseReanchor("moved %d", more)\n','./internal/statelog','TestWhatLandsMeanwhile'),
 B('zo-writer-unsaid','internal/statelog/reanchornamed.go','	if in.Unheld == nil || in.Writing == nil {','	if true {','./internal/chatlet','TestWhatARunningPeerWrites'),
 B('zo-end-uncompared','internal/queue/jetstream/domainlog.go','	msg.Header.Set(jetstream.ExpectedLastSeqHeader, strconv.FormatUint(end, 10))\n','','./internal/queue/jetstream','TestAnAppendAfterTheEnd'),

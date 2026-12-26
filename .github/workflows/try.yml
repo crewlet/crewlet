@@ -14,7 +14,14 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'histp 8000077 8000465'
+          - 'cases'
+          - 'suite ./internal/statelog/'
+          - 'seeds 0-500'
+          - 'seeds 7000000-7000500'
+          - 'seeds 8000000-8000500'
+          - 'seeds 9000000-9000500'
+          - 'seeds 10000000-10000500'
+          - 'brkset zt-evicted-gave-up zo-void-meanwhile-uncounted nobody-looked-for-before-the-record nobody-looked-for-behind-the-record'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -23,7 +30,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: a55dd6247c591cf0cb0fbe2ef2cc45a06ae5a102
+          ref: 5a9f5f8c433eb7b430ea149f67b5c23e626d447f
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
