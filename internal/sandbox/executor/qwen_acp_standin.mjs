@@ -107,6 +107,8 @@
 //                     heldStop, how a prompt's turn after the brief's ends
 //                     (end_turn where unset; max_turn_requests, as 0.28.4
 //                     ends the turn that reaches the run's cap, qwen.go);
+//                     heldUpdates, the session/update objects such a turn sends
+//                     before its reply;
 //                     cancelQuiet, a task's cancel told of in no turn, the
 //                     session beaten at rest at once ("together", in the
 //                     answer's own write, so the helper reads both at once)
@@ -119,8 +121,16 @@
 //                     logged as {memory, phase} when sent; a step naming a file
 //                     under the memory's directory writes content there
 //                     instead, as a rewrite of a note does, which Qwen Code
-//                     announces nothing of, or removes it, given none. One
-//                     whose when is "agent" is taken between two requests of the
+//                     announces nothing of, or removes it, given none; one with
+//                     ended or failed adds that many to the requests
+//                     session/stats counts, 1 before any, as 0.32.0 counts an
+//                     extraction it announces nothing of; and one with a record
+//                     writes extract-cursor.json as an extraction that ended well
+//                     leaves it: "this" turn's of the session, "equal" one begun
+//                     in the millisecond its last request did, "old" one in
+//                     0.28.4's form, "earlier" one begun before that request,
+//                     "brief" one begun with the brief's last, or "other", another
+//                     session's. One whose when is "agent" is taken between two requests of the
 //                     main agent's, "late" once the last one started and before
 //                     its start is sent, as a helper behind in its reading finds
 //                     it, "turn" between that one's end and the prompt's answer,
@@ -315,6 +325,7 @@ function dated(m) {
   if (life?.kind !== "request") return m
   if (life.phase === "started") begun.set(life.executionId, Date.now())
   const startedAt = begun.get(life.executionId)
+  if (life.phase === "started" && life.subagentId === undefined) lastAsked = startedAt
   const told = { ...life, startedAt, ...(life.phase === "ended" ? { endedAt: startedAt + life.durationMs } : {}) }
   const { update } = m.params
   return { ...m, params: { ...m.params, update: { ...update, _meta: { ...update._meta, executionLifecycle: told } } } }
@@ -443,9 +454,16 @@ async function replay(promptID) {
   }
 }
 
+// lastAsked is when the main agent's newest request began, and counted what
+// session/stats says of the session's; briefAsked is lastAsked as the brief's turn ended.
+let lastAsked = 0
+let briefAsked = 0
+const counted = { totalRequests: 1, totalErrors: 0 }
+
 // memory sends the lifecycle of memory's own agents past the turn
 // (QWEN_FAKE_MEMORY).
 async function memory() {
+  briefAsked = lastAsked
   for (const step of memorySteps()) {
     await new Promise((resolve) => setTimeout(resolve, step.ms))
     memoryStep(step)
@@ -466,8 +484,30 @@ function memorySteps(when) {
   return JSON.parse(env.QWEN_FAKE_MEMORY ?? "[]").filter((step) => step.when === when)
 }
 
+// extracted writes the record of an extraction (QWEN_FAKE_MEMORY's record), the
+// other sessions' entries kept, as 0.32.0 does.
+function extracted(which) {
+  const dir = env.QWEN_CODE_MEMORY_LOCAL === "1" ? path.join(process.cwd(), ".qwen")
+    : path.join(env.QWEN_CODE_MEMORY_BASE_DIR, "projects", "-a-box")
+  fs.mkdirSync(dir, { recursive: true })
+  const file = path.join(dir, "extract-cursor.json")
+  const began = { equal: lastAsked, earlier: lastAsked - 1, brief: briefAsked }[which] ?? lastAsked + 5
+  const one = { processedOffset: 3, updatedAt: new Date(began).toISOString() }
+  const sessionId = which === "other" ? "22222222-3333-4444-8555-666666666666" : session
+  const was = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : {}
+  fs.writeFileSync(file, JSON.stringify({ sessionId, ...one,
+    ...(which === "old" ? {} : { sessions: { ...was.sessions, [sessionId]: one } }) }))
+}
+
 // memoryStep takes one step.
 function memoryStep(step) {
+  if (step.record || step.ended || step.failed) {
+    counted.totalRequests += (step.ended ?? 0) + (step.failed ?? 0)
+    counted.totalErrors += step.failed ?? 0
+    if (step.record) extracted(step.record)
+    log({ memory: step.record ?? "counted" })
+    return
+  }
   if (step.file) {
     const file = path.join(env.QWEN_CODE_MEMORY_BASE_DIR, step.file)
     if (step.content === undefined) fs.rmSync(file)
@@ -565,6 +605,7 @@ async function held(id, text) {
     beat()
     return
   }
+  for (const fields of background?.heldUpdates ?? []) update(fields)
   update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "NOTE-HEARD" } })
   request(`${session}########${n}`, "ended")
   usage()
@@ -741,6 +782,9 @@ process.stdin.on("data", (chunk) => {
         else window()
         break
       }
+      case "qwen/status/session/stats":
+        send({ jsonrpc: "2.0", id: m.id, result: { v: 1, sessionId: session, models: { "stand-in": { api: counted } } } })
+        break
       case "qwen/status/session/tasks":
         tasks(m.id)
         break
