@@ -290,6 +290,9 @@ func (in ReanchorInputs) lostBeginning(node string, evicts bool) error {
 	if gone != nil {
 		lost, never = fmt.Sprintf(" (%d to %d)", gone.From, gone.To), ", which this node's rows never had"
 		wrote = ", and what the removed records wrote"
+		if in.Followed != nil && in.Followed.Trimmed && !in.Followed.Anew && in.Position > 0 {
+			never = ", which this node's rows may lack"
+		}
 	}
 	holds := fmt.Sprintf("lost its first records%s%s, and an eviction of this node can be "+
 		"among them. If a node that counts there is left, start it, and let this one take its snapshot", never, lost)

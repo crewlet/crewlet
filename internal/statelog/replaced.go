@@ -219,7 +219,7 @@ type Followed struct {
 
 	// Lost is the reanchors these rows don't know whose own had read what the log doesn't hold,
 	// the newest first, and Gone the records after these rows that a trim took off the log, nil
-	// for none. Nothing brings either back, so it takes [ReanchorGuard.Force].
+	// for none, and all it took where Trimmed: which of those they hold nothing says. Nothing brings either back, so it takes [ReanchorGuard.Force].
 	Lost []ReanchoredRows
 	Gone *GoneRecords
 
@@ -398,7 +398,7 @@ func FollowOf(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEnco
 	}
 	if part.rec.gen == 0 {
 		// NONE THAT THE LOG STILL HOLDS THE RECORD OF.
-		if f := trimmedOpener(in, facts, records, at, place, anew, own); f != nil {
+		if f := trimmedOpener(in, facts, records, at, anew, own); f != nil {
 			f.weigh(gates, at)
 			return f, nil
 		}
@@ -443,7 +443,7 @@ func FollowOf(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEnco
 	return f, err
 }
 
-// trimmedOpener is the generation past rows at place of generation at whose record a trim took and in which
+// trimmedOpener is the generation past rows of generation at whose record a trim took and in which
 // this node stood, by what it wrote there or by the floor it published there; nil where there is none, or
 // the log holds no record of it, so that nothing of it is there to keep. A PEER THAT COUNTS and was seen in it
 // is gone past with the force flag, as any other ([ReanchorInputs.Splitting]): the trim may have taken its
@@ -451,13 +451,14 @@ func FollowOf(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEnco
 //
 // THE NEXT IS OPENED OVER IT, never it gone on in: nothing says over which rows it was opened, nor who was
 // evicted by what the trim took. What the log still holds of it is kept, and what is stamped with an older
-// one is void after its record, as for every node that read that ([ReanchoredRows.Restored]). NOT FOR ROWS
-// OF ANOTHER HISTORY, which hold what this log doesn't.
-func trimmedOpener(in ReanchorInputs, facts FollowFacts, records []openedGeneration, at uint32, place uint64, anew bool,
+// one is void after its record, as for every node that read that ([ReanchoredRows.Restored]). HOWEVER FAR THE
+// NUMBER OF THESE ROWS GOES: rows of an older generation never read past a later one's record, so where theirs
+// is as high they went on along the line that a restore cut below them, and hold what this log doesn't.
+func trimmedOpener(in ReanchorInputs, facts FollowFacts, records []openedGeneration, at uint32, anew bool,
 	own reanchorRows) *Followed {
 
 	trim := in.Trim
-	if in.FirstSeq <= 1 || !anew && (Replayable(place, in.FirstSeq) || !facts.OnLog) {
+	if in.FirstSeq <= 1 {
 		return nil
 	}
 	gen := uint32(0)
@@ -475,7 +476,7 @@ func trimmedOpener(in ReanchorInputs, facts FollowFacts, records []openedGenerat
 	})
 	last := in.FirstSeq - 1 // its record lies there or below
 	f := &Followed{Opener: Opener{Generation: gen, Seq: last, From: gen - 1, Restored: true}, Writer: in.Node, Anew: anew,
-		Cursor: last, Gone: &GoneRecords{From: place + 1, To: last}, Holders: seen, Trimmed: true,
+		Cursor: last, Gone: in.beginning(), Holders: seen, Trimmed: true, // these rows' number says nothing of that line
 		Rows: []ReanchoredRows{{Opened: gen, From: gen - 1, Restored: true, Seq: last}}}
 	for _, r := range own {
 		if r.opened < gen {
@@ -867,6 +868,11 @@ func (f *Followed) held() string {
 // missing says what the log lacks of the rows f was opened over.
 func (f *Followed) missing(in ReanchorInputs) string {
 	missing := ""
+	if f.Trimmed && !f.Anew && in.Position > 0 {
+		return fmt.Sprintf(" A trim removed records %d to %d, and with them the one that opened generation %d. So nothing says "+
+			"which rows it was opened with, nor which of the removed records the rows this node has now hold. What they lack of "+
+			"either is lost, and so is any eviction among the removed records.", f.Gone.From, f.Gone.To, f.Generation)
+	}
 	if f.Trimmed {
 		return fmt.Sprintf(" A trim removed records %d to %d, which these rows don't hold, and with them the one that opened "+
 			"generation %d. So nothing says which rows it was opened with. What they held is lost, and so is any eviction "+

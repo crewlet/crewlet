@@ -68,8 +68,8 @@ func goneReason(f statelog.GenerationFacts) string {
 	if f.Gone == nil {
 		return ""
 	}
-	return fmt.Sprintf("; its records from %d to %d were gone from it and in none of these rows, which the "+
-		"operator accepted", f.Gone.From, f.Gone.To)
+	return fmt.Sprintf("; its records from %d to %d were gone from it, and the operator accepted going on "+
+		"without those that these rows don't hold", f.Gone.From, f.Gone.To)
 }
 
 // lostReason is what the rows it was opened over had read, and neither the log nor these hold.

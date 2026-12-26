@@ -349,7 +349,8 @@ func (in ReanchorInputs) goesOn() bool {
 // another record at their checkpoint: every write of this node's is then refused.
 func (in ReanchorInputs) offLog() bool {
 	which, _, err := in.Case()
-	return err == nil && (which == ReanchorRestored || which == ReanchorRepeated || in.Followed != nil && in.Followed.Off)
+	return err == nil && (which == ReanchorRestored || which == ReanchorRepeated || in.Followed != nil &&
+		(in.Followed.Off || in.Followed.Trimmed))
 }
 
 // below is whether the log begins past the next record these rows would read, an empty database's
@@ -1010,7 +1011,7 @@ func reanchoredPast(peers []string) (have, snapshot, evict string) {
 func (in ReanchorInputs) reach() uint64 { return max(in.Position, in.Opener) }
 
 // GoneRecords are the records of a log from the sequence From to To, which it no longer
-// holds and these rows never had.
+// holds and these rows never had, or may lack ([Followed.Trimmed]).
 type GoneRecords struct {
 	From uint64 `json:"from"`
 	To   uint64 `json:"to"`

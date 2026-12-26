@@ -1024,8 +1024,8 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 			"it once more then: that goes past it.\n", answer.Then)
 	}
 	if answer.Gone != nil {
-		fmt.Fprintf(stdout, "Its records from %d to %d were gone from it and never in this node's "+
-			"rows: it goes on without them, as you accepted.\n", answer.Gone.From, answer.Gone.To)
+		fmt.Fprintf(stdout, "Its records from %d to %d were gone from it: this node goes on without "+
+			"those that its rows don't hold, as you accepted.\n", answer.Gone.From, answer.Gone.To)
 	}
 	if len(answer.GivenUp) > 0 {
 		past := make([]words.Said, len(answer.GivenUp))

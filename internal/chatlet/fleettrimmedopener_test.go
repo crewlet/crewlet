@@ -1,7 +1,9 @@
 package chatlet_test
 
 import (
+	"fmt"
 	"slices"
+	"strconv"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -67,11 +69,9 @@ func TestALostDatabaseKeepsAGenerationWithoutItsOpener(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			w, a, kept, _, gen := trimmedOpener(t, tc.twice)
-			gone := statelog.GoneRecords{From: 1, To: w.log.first - 1}
+			gone := statelog.GoneRecords{From: 1, To: w.log.first - 1} // where the opener lay among them nothing says
 			if !tc.older {
 				kept = nil
-			} else {
-				gone.From = 3
 			}
 			a.replaced(kept)
 			a.staysOutUnasked("put that one back", "newest backup", "with them the one that opened", "force flag")
@@ -117,6 +117,67 @@ func TestABackupOfAGenerationWithoutItsOpenerIsTaken(t *testing.T) {
 			err, plan.Generation, gen+2, plan.Lost)
 	}
 	a.hasRooms("room-1", "room-2", "room-10", "room-11", "room-12")
+}
+
+// ROWS OF AN OLDER GENERATION NEVER READ PAST A LATER ONE'S OPENER, however far their number goes: they went on along
+// the line that a restore cut below them. So where the trim took that opener they go on over its generation too, with
+// what both hold, whether the log begins past their number, right after it or before it. What the trim took of the
+// log's own line lies below their number as well, and the answer names that.
+//
+// Mutations: go by the number alone; leave out rows whose very record the log doesn't hold; name what is gone from
+// their number on.
+func TestABackupOfTheLineARestoreCutKeepsBothSides(t *testing.T) {
+	t.Parallel()
+	for name, first := range map[string]uint64{"the log begins past it": 9, "right after it": 8, "at its number": 7, "before it": 6} {
+		for _, again := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, again %v", name, again), func(t *testing.T) {
+				t.Parallel()
+				w := newFleetWorld(t, "a")
+				a, gen, shift := w.nodes[0], uint32(1), 0
+				if again { // the backup is of a generation itself
+					a.opensRoom(20)
+					a.opensRoom(21)
+					a.sync()
+					w.again(1)
+					a.goesOn(false)
+					gen, shift = 2, 2
+				}
+				for z := 1; z <= 7-shift; z++ {
+					a.opensRoom(z)
+				}
+				a.sync()
+				backup := a.copied()
+				w.again(4)
+				a.goesOn(false)
+				for z := range 4 { // at 6 to 9
+					a.opensRoom(10 + z)
+				}
+				a.sync()
+				w.trimmedTo(first)
+				a.replaced(backup)
+				a.staysOutUnasked("put that one back", fmt.Sprintf("records 1 to %d", first-1), "the one that opened",
+					"nor which of the removed records the rows this node has now hold", "force flag")
+				plan, err := a.reanchorsAs(true, false, false)
+				if a.sync(); err != nil || !a.up() {
+					w.fails("with the force flag a goes on: %v (%v)", a.up(), err)
+				}
+				if plan.Generation != gen+1 || plan.OpenerGone != gen || plan.Discarded != nil || plan.Gone == nil ||
+					*plan.Gone != (statelog.GoneRecords{From: 1, To: first - 1}) {
+					w.fails("the answer is %+v, want generation %d over %d with nothing on the log dropped", plan, gen+1, gen)
+				}
+				for z := 1; z <= 7-shift; z++ {
+					a.hasRooms("room-" + strconv.Itoa(z))
+				}
+				for z := int(first) - 6; z < 4; z++ {
+					a.hasRooms("room-" + strconv.Itoa(10+z))
+				}
+				if a.opensAgain() {
+					w.fails("the same command opens another generation")
+				}
+				w.agrees()
+			})
+		}
+	}
 }
 
 // THE DISCARD FLAG IS ASKED FOR WHERE NOTHING SAYS THAT GENERATION COUNTED, and the question says what isn't
@@ -340,20 +401,83 @@ func TestAPeerThatDiedUnevictedCostsNothingTheLogHolds(t *testing.T) {
 	}
 }
 
-// A BACKUP THAT WENT ANOTHER WAY BELOW A TRIM holds none of what the log has left, so where the two parted lies
-// among the records the trim took. The question names all of those, not only the ones past the backup's end, of
-// which there are none here. So does the answer.
+// WHAT NOBODY CAN NAME IS SAID WITH WHAT CAN BE: a never stood in the generation it skips, and the record that opened
+// that one is gone. So the discard flag gives up the records the log holds of it, and what the rows it was opened
+// with held besides.
+//
+// Mutation: name the records alone.
+func TestASkippedGenerationWithoutItsOpenerCostsMoreThanItsRecords(t *testing.T) {
+	t.Parallel()
+	w := newFleetWorld(t, "a", "b")
+	a, b := w.nodes[0], w.nodes[1]
+	a.opensRoom(1)
+	a.opensRoom(5)
+	a.sync()
+	b.sync()
+	b.opensRoom(2)
+	b.sync()
+	w.restored(1)
+	b.goesOn(false)
+	b.opensRoom(3)
+	b.opensRoom(4)
+	b.sync()
+	w.trimmedTo(3)
+	w.nodes = []*fleetNode{a}
+	a.build()
+	a.sync()
+	a.takes("b", false)
+	a.staysOutUnasked(`2 records by "b" that this node's rows don't`, "THAT GIVES UP MORE THAN THOSE RECORDS",
+		"the one that opened generation 1", "discard flag")
+}
+
+// ROWS OF A CUT LINE CAN EVICT NOBODY, though their number is one the log still holds: what they write is refused. So
+// a peer that died unevicted is gone past with the force flag, as for rows that reach past the log's end.
+//
+// Mutation: tell this node to evict that peer, and no more.
+func TestAPeerThatDiedIsGonePastFromACutLine(t *testing.T) {
+	t.Parallel()
+	w := newFleetWorld(t, "a", "b")
+	a, b := w.nodes[0], w.nodes[1]
+	for z := range 7 {
+		b.opensRoom(1 + z)
+	}
+	a.sync()
+	b.sync()
+	backup := b.copied()
+	w.again(4)
+	b.goesOn(false)
+	a.adoptsFrom("b")
+	a.opensRoom(10)
+	a.sync()
+	b.sync()
+	for z := range 3 {
+		b.opensRoom(11 + z)
+	}
+	a.sync()
+	b.sync()
+	w.trimmedTo(6)
+	b.replaced(backup)
+	w.say("  a IS GONE FOR GOOD, UNEVICTED")
+	w.nodes = []*fleetNode{b}
+	b.staysOutUnasked("From these rows it can evict nobody", "force flag")
+	b.goesOn(true)
+	b.hasRooms("room-1", "room-4", "room-5", "room-7", "room-10", "room-11", "room-13")
+}
+
+// ROWS THAT WENT ANOTHER WAY BELOW A TRIM, than a generation that this node never stood in, hold none of what the log
+// has left, so where the two parted lies among the records the trim took. The question names all of those, not only
+// the ones past the rows' own end, of which there are none here. So does the answer.
 //
 // Mutation: name only what was removed past the rows' own position.
-func TestABackupThatPartedBelowATrimIsToldWhatItLacks(t *testing.T) {
+func TestRowsThatPartedBelowATrimAreToldWhatTheyLack(t *testing.T) {
 	t.Parallel()
-	w := newFleetWorld(t, "a")
-	a := w.nodes[0]
+	w := newFleetWorld(t, "a", "b")
+	a, b := w.nodes[0], w.nodes[1]
 	for z := range 4 {
 		a.opensRoom(1 + z)
 	}
 	a.sync()
-	kept := a.copied()
+	b.sync()
 	w.again(1)
 	a.goesOn(false)
 	for z := range 3 {
@@ -361,14 +485,15 @@ func TestABackupThatPartedBelowATrimIsToldWhatItLacks(t *testing.T) {
 	}
 	a.sync()
 	w.trimmedTo(4)
-	a.replaced(kept)
-	_, err := a.reanchorsAs(true, false, false)
+	w.say("  a IS GONE FOR GOOD")
+	w.nodes = []*fleetNode{b}
+	_, err := b.reanchorsAs(true, false, false)
 	if err == nil {
-		w.fails("a goes on with the force flag alone, over rows the log went another way than")
+		w.fails("b goes on with the force flag alone, over rows the log went another way than")
 	}
-	a.says(err.Error(), "from 1 to 3 are gone", "went another way somewhere below 4", "newest backup", "discard flag")
-	plan, err := a.reanchorsAs(true, false, true)
-	if a.sync(); err != nil || !a.up() || plan.Gone == nil || plan.Gone.From != 1 || plan.Gone.To != 3 {
-		w.fails("with both flags a goes on: %v (%v), %+v, want 1 to 3 named as gone", a.up(), err, plan)
+	b.says(err.Error(), "from 1 to 3 are gone", "went another way somewhere below 4", "discard flag")
+	plan, err := b.reanchorsAs(true, false, true)
+	if b.sync(); err != nil || !b.up() || plan.Gone == nil || plan.Gone.From != 1 || plan.Gone.To != 3 {
+		w.fails("with both flags b goes on: %v (%v), %+v, want 1 to 3 named as gone", b.up(), err, plan)
 	}
 }

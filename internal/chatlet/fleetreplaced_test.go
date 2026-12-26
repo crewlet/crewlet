@@ -505,9 +505,9 @@ func TestAReplacedNodeGoesOnOverTheGenerationItWasReadmittedIn(t *testing.T) {
 	}
 }
 
-// WHAT A SKIPPED GENERATION WAS OPENED WITH IS LOST WITH IT, and where a trim took the record that says so, the
-// question says that there is more than it can name. a re-anchored twice, each time without the room before, then
-// a copy from before both is put back. Where the record is still there, it is named as ever.
+// WHAT A GENERATION WAS OPENED WITH IS LOST WITH ITS RECORD, and where a trim took that, the question says so. a
+// re-anchored twice, each time without the room before, then a copy from before both is put back. What the log holds
+// of that generation is kept. Where the record is still there, those rows are named as ever.
 //
 // Mutations: name the records alone; say it of a generation whose opening record is there.
 func TestWhatASkippedGenerationWasOpenedWithIsAskedAbout(t *testing.T) {
@@ -535,7 +535,7 @@ func TestWhatASkippedGenerationWasOpenedWithIsAskedAbout(t *testing.T) {
 				w.trimmedTo(3)
 			}
 			a.replaced(kept)
-			more := "a trim removed the one that opened generation 2"
+			more := "the one that opened generation 2"
 			if !trimmed {
 				_, err := a.reanchorsAs(false, false, false)
 				if !errors.Is(err, statelog.ErrReanchorRefused) || strings.Contains(err.Error(), more) {
@@ -544,12 +544,13 @@ func TestWhatASkippedGenerationWasOpenedWithIsAskedAbout(t *testing.T) {
 				a.says(err.Error(), "record 3 of generation 1", "force flag")
 				return
 			}
-			a.staysOutUnasked("2 records by \"a\"", more, "discard flag")
-			if plan, err := a.reanchorsAs(false, false, true); err != nil || plan.OpenerGone != 2 {
-				w.fails("on the word a goes on (%v), and names generation %d, want 2", err, plan.OpenerGone)
+			a.staysOutUnasked(more, "force flag")
+			if plan, err := a.reanchorsAs(true, false, false); err != nil || plan.OpenerGone != 2 || plan.Discarded != nil {
+				w.fails("with the force flag a goes on (%v), and names generation %d, want 2", err, plan.OpenerGone)
 			}
 			a.sync()
 			a.runs()
+			a.hasRooms("room-1", "room-2", "room-6", "room-9")
 		})
 	}
 }
