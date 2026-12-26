@@ -234,7 +234,7 @@ func (e *Engine) changeSettings(ctx context.Context, c SettingsChange, from stri
 		return none, err
 	}
 	if err = e.sparesSettings(ctx, judged); err != nil && (!c.Force || isRefused(err)) {
-		return none, err
+		return none, e.unchanged(ctx, err)
 	}
 	starts := func(ctx context.Context) error { return e.startsWith(ctx, judged.text) }
 	if t.again || c.Force {
@@ -242,8 +242,8 @@ func (e *Engine) changeSettings(ctx context.Context, c SettingsChange, from stri
 	} else {
 		err = e.mayGo(ctx, &t, starts)
 	}
-	if _, fails := errors.AsType[*WouldNotStart](err); err != nil && (!c.Force || fails) {
-		return none, err
+	if err != nil && (!c.Force || isRefused(err)) {
+		return none, e.unchanged(ctx, err)
 	}
 	out := settingsOutcome{Moves: judged.moves, Warnings: e.settingsWarnings(ctx, judged)}
 	if c.Check {
@@ -260,10 +260,20 @@ func (e *Engine) changeSettings(ctx context.Context, c SettingsChange, from stri
 	return out, nil
 }
 
-// isRefused reports whether err is a rule that settings break, which nothing gets past.
+// isRefused reports whether err is a rule that settings break, or a start that they fail, which nothing gets past.
 func isRefused(err error) bool {
-	_, is := errors.AsType[*SettingsInvalid](err)
-	return is
+	_, breaks := errors.AsType[*SettingsInvalid](err)
+	_, fails := errors.AsType[*WouldNotStart](err)
+	return breaks || fails
+}
+
+// unchanged is err, for which this node keeps its settings and doesn't restart, as a restart's refusal is where force gets
+// past it: beside what the node's copies hold.
+func (e *Engine) unchanged(ctx context.Context, err error) error {
+	if isRefused(err) {
+		return err
+	}
+	return e.besideItsCopies(ctx, err)
 }
 
 // sparesSettings is nil where the changed settings leave the company and the broker what they need of this node: a role
@@ -318,6 +328,9 @@ func (e *Engine) settingsWarnings(ctx context.Context, judged settingsJudged) []
 		return out
 	}
 	others := "every other node"
+	// BOUNDED, or the names alone keep a node from going whose list of streams stopped: no lease is read then.
+	ctx, cancel := context.WithTimeout(ctx, placeWait)
+	defer cancel()
 	if all, err := e.whereAll(ctx); err == nil {
 		names := slices.Sorted(maps.Keys(all.nodes))
 		names = append(names, slices.Sorted(maps.Keys(all.stopped))...)

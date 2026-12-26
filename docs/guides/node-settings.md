@@ -17,7 +17,8 @@ crewlet fleet set node-b node.max_concurrent=4 logging.level=debug -wait
 ```
 
 The node changes that in its file, leaves the rest as it was written, comments too, and
-[restarts](fleet.md#restarting-or-draining-a-node). It refuses what it wouldn't start with.
+[restarts](fleet.md#restarting-or-draining-a-node): what holds a restart up holds up a change too.
+It refuses what it wouldn't start with.
 
 **It keeps the change once it is at work with it.** If it isn't within 10 minutes, or can't run
 its engine, it goes back to the file it had. `-wait` tells you which of the two it was, and

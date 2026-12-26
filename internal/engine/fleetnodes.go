@@ -54,8 +54,9 @@ const (
 	// that couldn't be told, for what forcing the node could lose. The members are asked three
 	// times how a stream's copies stand, each up to one second ([jetstream.Queue.StreamCopies]), two
 	// pauses of one second between them. That is 17 s for an order that is refused. One that is
-	// taken needs no third comparison, and what is left writes the record, through an election of the
-	// store that keeps it if need be. The node's next start is checked meanwhile ([startsAgainWait]).
+	// taken needs no third comparison, and a change of the settings reads who the others are in its
+	// place ([placeWait]). What is left writes the record, through an election of the store that keeps it
+	// if need be. The node's next start is checked meanwhile ([startsAgainWait]).
 	nodeJudgeWait = 20 * time.Second
 
 	// nodeReplyMargin is what the asker waits beyond that for the answer to cross.
