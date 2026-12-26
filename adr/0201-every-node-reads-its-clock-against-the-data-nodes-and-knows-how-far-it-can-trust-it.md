@@ -45,7 +45,8 @@ beat are rare, and this is accepted. What reports members that disagree is
 
 **A clock row has no age and is never removed**, as a positions row or a
 capture stamp record is not: one stored outside the freshness window counts
-for nothing. Their number is bounded by the node ids a fleet has ever run,
+for nothing in the measure, and is still the node's last word
+([ADR-0065](0065-a-local-box-is-driven-by-the-node-that-launched-it.md)). Their number is bounded by the node ids a fleet has ever run,
 which is why a node id is stable per process (a StatefulSet pod's name,
 never a Deployment's).
 

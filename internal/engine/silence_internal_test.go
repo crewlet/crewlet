@@ -3,8 +3,6 @@ package engine
 import (
 	"context"
 	"errors"
-	"fmt"
-	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -17,50 +15,35 @@ import (
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
-// heardFleet is node-b, which asks about node-a, over a fleet's stores in a bubble.
+// heardFleet is node-b, which asks about node-a, over a fleet's stores in a bubble: a and b write
+// the row a node with `data` writes at each heartbeat, and aClock the one node-a writes without.
 type heardFleet struct {
 	*Engine
-	leases *leasesDown
-	rows   map[string]*stateLog
-}
-
-// leasesDown is the leases' store, which answers no read while down.
-type leasesDown struct {
-	coord.Backend
-	down atomic.Bool
-}
-
-func (l *leasesDown) Get(ctx context.Context, resource string) (*coord.Lease, error) {
-	if l.down.Load() {
-		return nil, errStoreDown
-	}
-	return l.Backend.Get(ctx, resource)
-}
-
-func (l *leasesDown) ListLive(ctx context.Context, class coord.Class) ([]coord.Lease, error) {
-	if l.down.Load() {
-		return nil, errStoreDown
-	}
-	return l.Backend.ListLive(ctx, class)
+	a, b, aClock func(context.Context)
 }
 
 func newHeardFleet(t *testing.T) heardFleet {
 	t.Helper()
-	fleet, leases := coordmem.NewFleet(), &leasesDown{Backend: coordmem.New()}
+	fleet := coordmem.NewFleet()
 	e := archiveAsker(t, startedQueue(t, memory.NewBroker()), "")
-	e.backends.Coord, e.backends.Fleet = leases, fleet
-	t.Cleanup(e.stopSilences)
-	return heardFleet{e, leases, map[string]*stateLog{
-		"node-a": {fleet: fleet, nodeID: "node-a"}, "node-b": {fleet: fleet, nodeID: "node-b"}}}
+	e.backends.Coord, e.backends.Fleet = coordmem.New(), fleet
+	return heardFleet{Engine: e,
+		a: (&stateLog{fleet: fleet, nodeID: "node-a"}).publishPositions,
+		b: (&stateLog{fleet: fleet, nodeID: "node-b"}).publishPositions,
+		aClock: func(ctx context.Context) {
+			if err := fleet.PutClock(ctx, coord.NodeClock{NodeID: "node-a"}); err != nil {
+				t.Errorf("PutClock: %v", err)
+			}
+		}}
 }
 
-// beat has each of nodes write its row once a heartbeat for d.
-func (f heardFleet) beat(t *testing.T, d time.Duration, nodes ...string) {
+// beat has each of rows written once a heartbeat for d.
+func (f heardFleet) beat(t *testing.T, d time.Duration, rows ...func(context.Context)) {
 	t.Helper()
 	for range d / statelog.PositionHeartbeat {
 		time.Sleep(statelog.PositionHeartbeat)
-		for _, node := range nodes {
-			f.rows[node].publishPositions(t.Context())
+		for _, write := range rows {
+			write(t.Context())
 		}
 	}
 }
@@ -85,34 +68,59 @@ func (f heardFleet) waits(t *testing.T) (bool, time.Duration) {
 }
 
 // A NODE THAT WENT WITHOUT A WORD IS GONE ONCE IT HAS BEEN SILENT FOR THE HOST GRACE, counted from
-// the last row it wrote, whoever asks first and however late. One that keeps no row is counted from
-// when it was first missed, and after the whole company was down, or its store, nobody has been
-// silent for longer than somebody was there to hear.
+// the last row it wrote, whoever asks first and however late: the one a node with `data` writes or the
+// one a node without does, whichever is the later, since the other stays from before it changed. After
+// the whole company was down nobody has been silent for longer than somebody was there to hear.
 //
-// Mutation: take a node that no record names for gone; count from the first look alone, or by the
-// register alone; go by a row's age without asking who else was heard.
+// Mutation: take a node that no record names for gone; count from the first look; go by one of the
+// two rows, or by the one with `data` where there is one; go by a row's age without asking who else
+// was heard; wait for ever for a node with neither.
 func TestASilentNodeIsGoneOnceTheHostGraceIsOver(t *testing.T) {
 	t.Parallel()
-	const grace, long = sandbox.DefaultHostGrace, 20 * time.Minute
+	const grace, long, beat = sandbox.DefaultHostGrace, 20 * time.Minute, statelog.PositionHeartbeat
 	for name, tc := range map[string]struct {
 		before func(*testing.T, heardFleet)
 		left   time.Duration
 	}{
 		"it wrote its last row ten minutes ago": {func(t *testing.T, f heardFleet) {
-			f.beat(t, long, "node-a", "node-b")
-			f.beat(t, 10*time.Minute, "node-b")
+			f.beat(t, long, f.a, f.b)
+			f.beat(t, 10*time.Minute, f.b)
 		}, grace - 10*time.Minute},
-		"it wrote it just now": {func(t *testing.T, f heardFleet) { f.beat(t, long, "node-a", "node-b") }, grace},
-		"it keeps no row":      {func(t *testing.T, f heardFleet) { f.beat(t, long, "node-b") }, grace},
+		"it wrote it just now": {func(t *testing.T, f heardFleet) { f.beat(t, long, f.a, f.b) }, grace},
 		"it wrote it long ago": {func(t *testing.T, f heardFleet) {
-			f.beat(t, long, "node-a", "node-b")
-			f.beat(t, long, "node-b")
+			f.beat(t, long, f.a, f.b)
+			f.beat(t, long, f.b)
 		}, 0},
+		"without data, ten minutes ago": {func(t *testing.T, f heardFleet) {
+			f.beat(t, long, f.aClock, f.b)
+			f.beat(t, 10*time.Minute, f.b)
+		}, grace - 10*time.Minute},
+		"without data, long ago": {func(t *testing.T, f heardFleet) {
+			f.beat(t, long, f.aClock, f.b)
+			f.beat(t, long, f.b)
+		}, 0},
+		"it gave data up, ran on and went ten minutes ago": {func(t *testing.T, f heardFleet) {
+			f.beat(t, long, f.a, f.b)
+			f.beat(t, long, f.aClock, f.b)
+			f.beat(t, 10*time.Minute, f.b)
+		}, grace - 10*time.Minute},
+		"it took data on, ran on and went ten minutes ago": {func(t *testing.T, f heardFleet) {
+			f.beat(t, long, f.aClock, f.b)
+			f.beat(t, long, f.a, f.b)
+			f.beat(t, 10*time.Minute, f.b)
+		}, grace - 10*time.Minute},
+		"no row of it is left": {func(t *testing.T, f heardFleet) { f.beat(t, 10*time.Minute, f.b) },
+			grace - 10*time.Minute + beat},
 		"the whole company was down for a night": {func(t *testing.T, f heardFleet) {
-			f.beat(t, long, "node-a", "node-b")
+			f.beat(t, long, f.a, f.b)
 			time.Sleep(8 * time.Hour)
-			f.beat(t, time.Minute, "node-b")
-		}, grace - time.Minute + statelog.PositionHeartbeat},
+			f.beat(t, beat, f.b)
+		}, grace},
+		"the whole company was down for a night, it without data": {func(t *testing.T, f heardFleet) {
+			f.beat(t, long, f.aClock, f.b)
+			time.Sleep(8 * time.Hour)
+			f.beat(t, beat, f.b)
+		}, grace},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -126,11 +134,11 @@ func TestASilentNodeIsGoneOnceTheHostGraceIsOver(t *testing.T) {
 				if !waits {
 					return
 				}
-				f.beat(t, tc.left-statelog.PositionHeartbeat, "node-b")
+				f.beat(t, tc.left-beat, f.b)
 				if waits, _ := f.waits(t); !waits {
 					t.Error("a heartbeat before the grace is over it is gone")
 				}
-				f.beat(t, statelog.PositionHeartbeat, "node-b")
+				f.beat(t, beat, f.b)
 				if waits, left := f.waits(t); waits {
 					t.Errorf("once the grace is over it is waited for, for %v more", left)
 				}
@@ -163,138 +171,59 @@ func TestANodeStoppedByWhatRunsItIsWaitedForUntilItIsBack(t *testing.T) {
 	})
 }
 
-// A NODE IS SILENT FOR NO LONGER THAN SINCE IT WAS SEEN TO RUN, however old the last row it wrote: one
-// that gave up `data` runs on and writes none.
+// A NODE THAT RUNS ISN'T SILENT, however old its last row: its writes may fail while its lease stands.
 //
-// Mutation: go by the register's row, whatever this process saw since.
-func TestANodeSeenToRunSinceItsLastRowIsSilentFromThenOn(t *testing.T) {
+// Mutation: count by the rows without asking whether an engine runs there.
+func TestANodeThatRunsIsNotSilentHoweverLateItsRow(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		f := newHeardFleet(t)
-		f.beat(t, 20*time.Minute, "node-a", "node-b")
-		f.beat(t, 20*time.Minute, "node-b")
-		holdsPresence(t, f.leases, "node-a", "node-a:1")
-		if host, err := f.boxHost(t.Context(), "node-a"); err != nil || host.Boot != "node-a:1" {
-			t.Fatalf("the premise: the box's host is %+v (%v), want one that runs", host, err)
+		f.beat(t, 20*time.Minute, f.aClock, f.b)
+		f.beat(t, 20*time.Minute, f.b)
+		holdsPresence(t, f.backends.Coord, "node-a", "node-a:1")
+		if silent, err := (nodeRoster{f.Engine}).Silent(t.Context(), "node-a"); err != nil || silent != 0 {
+			t.Errorf("a node that runs has been silent for %v (%v), want not at all", silent, err)
 		}
-		lease, err := f.leases.Get(t.Context(), coord.NodeResource("node-a"))
-		if err != nil || lease == nil {
-			t.Fatalf("node-a's lease = %v, %v", lease, err)
-		}
-		if released, err := f.leases.Release(t.Context(), lease.Resource, lease.Owner, lease.Epoch); err != nil || !released {
-			t.Fatalf("Release = %v, %v", released, err)
-		}
-		time.Sleep(time.Minute)
-		if waits, left := f.waits(t); !waits || left != sandbox.DefaultHostGrace-time.Minute {
-			t.Errorf("a minute after it ran it is waited for: %v, for %v more, want the rest of the grace", waits, left)
+		if host, err := f.boxHost(t.Context(), "node-a"); err != nil || host != (sandbox.BoxHost{Boot: "node-a:1"}) {
+			t.Errorf("the box's host is %+v (%v), want its engine", host, err)
 		}
 	})
 }
 
-// ONLY A SILENCE HEARD WHOLE COUNTS: a node without a row that was back between two asks minutes
-// apart begins another, and so it does where its records couldn't be read for a while.
+// NOT KNOWN IS NOT GONE: where either row can't be read, the node is neither waited for as silent
+// nor let go, and the message that wants its box waits.
 //
-// Mutation: look for it only as somebody asks, or keep the count across looks that failed.
-func TestASilenceBeginsAgainWhereTheNodeWasOrMayHaveBeenBack(t *testing.T) {
+// Mutation: count by the row that was read where the other's reading fails.
+func TestASilenceNobodyCanTellDecidesNothing(t *testing.T) {
 	t.Parallel()
-	for name, between := range map[string]func(*testing.T, heardFleet){
-		"it was back for a minute": func(t *testing.T, f heardFleet) {
-			lease, _, err := f.leases.TryAcquire(t.Context(), coord.NodeResource("node-a"),
-				coord.AcquireOptions{Owner: "node-a:2", TTL: time.Minute})
-			if err != nil || lease == nil {
-				t.Fatalf("node-a's lease = %v, %v", lease, err)
-			}
-			time.Sleep(time.Minute + silenceLook)
-		},
-		"the store was away": func(t *testing.T, f heardFleet) {
-			f.leases.down.Store(true)
-			time.Sleep(silenceGap + silenceLook)
-			f.leases.down.Store(false)
-		},
+	for name, unread := range map[string]func(wholeFleet) wholeFleet{
+		"the positions": func(f wholeFleet) wholeFleet { return positionsUnread{f} },
+		"the clocks":    func(f wholeFleet) wholeFleet { return clocksUnread{f} },
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				f := newHeardFleet(t)
-				if waits, left := f.waits(t); !waits || left != sandbox.DefaultHostGrace {
-					t.Fatalf("missed first now, it is waited for: %v, for %v more", waits, left)
+				f.backends.Fleet = unread(f.backends.Fleet)
+				if host, err := f.boxHost(t.Context(), "node-a"); !errors.Is(err, errStoreDown) {
+					t.Errorf("the box's holder is told %+v (%v), want what failed", host, err)
 				}
-				time.Sleep(4 * time.Minute)
-				synctest.Wait()
-				between(t, f)
-				synctest.Wait()
-				if waits, left := f.waits(t); !waits || left < sandbox.DefaultHostGrace-silenceLook {
-					t.Errorf("silent anew, it is waited for: %v, for %v more, want the whole grace", waits, left)
+				if moved := f.moveKept(t.Context(), askedFor); !errors.Is(moved.unread, errStoreDown) {
+					t.Errorf("the ask ended %+v, want its message to wait", moved)
 				}
 			})
 		})
 	}
 }
 
-// NOT KNOWN IS NOT GONE: where the register can't be read, the node is neither waited for as silent
-// nor let go, and the message that wants its box waits.
-//
-// Mutation: count by the looks alone where the register fails.
-func TestASilenceNobodyCanTellDecidesNothing(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		f := newHeardFleet(t)
-		f.backends.Fleet = registerUnread{f.backends.Fleet}
-		if host, err := f.boxHost(t.Context(), "node-a"); !errors.Is(err, errStoreDown) {
-			t.Errorf("the box's holder is told %+v (%v), want what failed", host, err)
-		}
-		if moved := f.moveKept(t.Context(), askedFor); !errors.Is(moved.unread, errStoreDown) {
-			t.Errorf("the ask ended %+v, want its message to wait", moved)
-		}
-	})
-}
+// positionsUnread and clocksUnread are a fleet's store that doesn't answer for the one or the other.
+type (
+	positionsUnread struct{ wholeFleet }
+	clocksUnread    struct{ wholeFleet }
+)
 
-// registerUnread is a fleet's store whose positions register can't be read.
-type registerUnread struct{ wholeFleet }
-
-func (registerUnread) Positions(context.Context) ([]coord.NodePositions, error) {
+func (positionsUnread) Positions(context.Context) ([]coord.NodePositions, error) {
 	return nil, errStoreDown
 }
 
-// THE LOOKS END: at the first with nobody left to look for, asked about too long ago or back, and
-// with the engine. And they hold no more nodes than their bound, the one asked about last kept.
-//
-// Mutation: look on for a node nobody asks about, start the looks again once stopped, or count any
-// number of nodes.
-func TestTheLooksForSilentNodesEnd(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		f := newHeardFleet(t)
-		looking := func() (nodes int, looks bool) {
-			f.silences.mu.Lock()
-			defer f.silences.mu.Unlock()
-			for _, n := range f.silences.nodes {
-				if !n.found.IsZero() {
-					nodes++
-				}
-			}
-			return nodes, f.silences.looks != nil
-		}
-		f.waits(t)
-		if nodes, looks := looking(); nodes != 1 || !looks {
-			t.Fatalf("asked about one node, %d are looked for (%v)", nodes, looks)
-		}
-		time.Sleep(silenceAsked + 2*silenceLook)
-		synctest.Wait()
-		if nodes, looks := looking(); nodes != 0 || looks {
-			t.Errorf("asked about no more, %d are looked for (%v)", nodes, looks)
-		}
-		for i := range silencesMost + 1 {
-			f.noteSilence(t.Context(), fmt.Sprintf("node-%d", i), false)
-			time.Sleep(time.Millisecond)
-		}
-		if nodes, _ := looking(); nodes != silencesMost || f.silences.nodes["node-0"] != nil {
-			t.Errorf("%d nodes are looked for, the first of them among them: %v", nodes, f.silences.nodes["node-0"] != nil)
-		}
-		f.stopSilences()
-		f.noteSilence(t.Context(), "node-a", false)
-		if _, looks := looking(); looks {
-			t.Error("the engine stopped, and the looks go on")
-		}
-	})
-}
+func (clocksUnread) Clocks(context.Context) ([]coord.NodeClock, error) { return nil, errStoreDown }

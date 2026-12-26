@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/signedask/signedasktest"
+	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // askedFor is node-b's ask, as its launch of t3 makes it, for the box t2 left
@@ -282,7 +283,6 @@ func TestANodeThatDrainsIsAskedForItsBoxes(t *testing.T) {
 						handed: make(chan sandbox.ArchiveAsk, 1)})
 				}
 				e := archiveAsker(t, q, "")
-				t.Cleanup(e.stopSilences)
 				away := isAway("node-a", tc.state)
 				if tc.state == coord.AwayStopped {
 					away = isStopped("node-a")
@@ -315,7 +315,6 @@ func TestAKeeperWhoseStartsFailIsWaitedForAtEveryLook(t *testing.T) {
 		w := into(newToldFleet())
 		w.leaves(t, goneFor(returnWithin))
 		e := archiveAsker(t, startedQueue(t, memory.NewBroker()), "")
-		t.Cleanup(e.stopSilences)
 		e.backends.Fleet = w.Fleet
 		look := func(state coord.AwayState, failed int) {
 			t.Helper()
@@ -351,7 +350,12 @@ func TestAKeeperWhoseStartsFailIsWaitedForAtEveryLook(t *testing.T) {
 		if moved := e.moveKept(t.Context(), askedFor); moved.unread == nil {
 			t.Errorf("as its entry has lapsed, the ask ended %+v, want its message to wait", moved)
 		}
-		time.Sleep(sandbox.DefaultHostGrace)
+		// Another node is heard meanwhile, for the grace from its first row on.
+		peer := &stateLog{fleet: w.Fleet, nodeID: "node-b"}
+		for range sandbox.DefaultHostGrace/statelog.PositionHeartbeat + 1 {
+			time.Sleep(statelog.PositionHeartbeat)
+			peer.publishPositions(t.Context())
+		}
 		if moved := e.moveKept(t.Context(), askedFor); moved != (movedBox{loss: executorkeep.BoxKeeperGone}) {
 			t.Errorf("once nothing answers for the node, the ask ended %+v, want its keeper gone", moved)
 		}

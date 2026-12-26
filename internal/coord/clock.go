@@ -11,7 +11,8 @@ import (
 // row on every beat, stamped by its own clock, and the register's stream
 // leader stores it, so the one leader that stamps the data nodes' positions
 // rows stamps it too. A data node is measured off its positions row and writes
-// none. In the positions register, never a bucket of its own: a second bucket
+// none. For the same reason the later of a node's two rows is when it was last
+// heard (silence.go there). In the positions register, never a bucket of its own: a second bucket
 // has a stream of its own, led by whichever member it elects, and an offset
 // taken against another member's clock is off by the two members' disagreement.
 

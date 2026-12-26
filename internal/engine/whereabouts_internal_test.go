@@ -181,7 +181,6 @@ func TestABoxsHostIsWaitedForWhileItRunsOrStartsAgain(t *testing.T) {
 			if tc.evicted {
 				e.backends.Store = evictedOnExecutorLog(t, "node-a", tc.back)
 			}
-			t.Cleanup(e.stopSilences)
 			if got, err := e.boxHost(t.Context(), "node-a"); err != nil || got != tc.want {
 				t.Errorf("the box's holder is told %+v (%v), want %+v", got, err, tc.want)
 			}
