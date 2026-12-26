@@ -249,6 +249,25 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 				"its spend is marked %q (%q)", lost.SpendGap, lost.SpendGapWhy)
 		}
 		f.ended(lost, firstAnswer)
+		if c.rig.delegates == "" {
+			return
+		}
+		// A SUB-AGENT'S IS IN THE BOX'S OWN RECORD ALONE, so this is what goes red where that
+		// record can't be read at all.
+		below := c.run(t, c.box(t), "lost-below", sandbox.RunRequest{Brief: handBrief})
+		asked := 0
+		for _, a := range below.asked {
+			if a.Request.Prompted(belowBrief) {
+				asked++
+			}
+		}
+		switch {
+		case asked < 2:
+			f.broke("a sub-agent's reply broke off and its request was not sent again: it made %d (%v): %.600s", asked, below.err, below.Error)
+		case below.SpendGapWhy != types.SpendWhyRequestLost:
+			f.broke("a sub-agent's reply broke off, its request was sent again, and the run says nothing of the one it lost: "+
+				"its spend is marked %q (%q)", below.SpendGap, below.SpendGapWhy)
+		}
 	})
 
 	// A REPLY CUT AT ITS LIMIT IS ASKED FOR AFRESH OR CONTINUED, and the answer says it once.
@@ -382,7 +401,7 @@ type check struct {
 func newCheck(t *testing.T, name string) *check {
 	t.Helper()
 	rigged, ok := rigs[name]
-	c := &check{name: name, model: &script{wholeNames: rigged.wholeNames, spent: rigged.spent}}
+	c := &check{name: name, model: &script{wholeNames: rigged.wholeNames, spent: rigged.spent, delegates: rigged.delegates}}
 	i := slices.IndexFunc(executor.Registered(), func(h executor.Harness) bool { return h.Name() == name })
 	if i < 0 || !ok {
 		t.Fatalf("%s=%q names no harness this build drives: one of %s", harnessVar, name,

@@ -659,14 +659,20 @@ const (
 	RecordsReadMark = recordsReadMark
 )
 
-// LostReleases is each runner's releases its lost requests were measured on.
-var LostReleases = lostReleases
+// LostMeasured is a release a runner's lost requests are read on.
+func LostMeasured(name string) string { return lostMeasured(name) }
 
 // CodexLogUnformed is what a run says of a server's log that is not JSON.
 const CodexLogUnformed = codexLogUnformed
 
 // LostRequestMark is the line that says a run's harness lost a model request.
 const LostRequestMark = lostRequestMark
+
+// LostUnreadMark is the line that says a run's record of its requests was not read.
+const LostUnreadMark = lostUnreadMark
+
+// LostHeardMark is the line that says a run's record told of a request sent again.
+const LostHeardMark = lostHeardMark
 
 // DroppedMark is the line that says a reply was dropped for a newer message.
 const DroppedMark = droppedMark

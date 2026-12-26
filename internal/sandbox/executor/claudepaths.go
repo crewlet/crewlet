@@ -45,8 +45,10 @@ func (p Paths) ClaudeSettings() string { return p.WorkDir() + "/claude-settings.
 func (p Paths) ClaudeMarks() string { return p.WorkDir() + "/claude-marks" }
 
 // ClaudeDebugLog is the harness's warnings and errors, kept for the requests it
-// lost alone ([claudeLostLine]), read and removed as the run ends.
-func (p Paths) ClaudeDebugLog() string { return p.WorkDir() + "/claude-debug.log" }
+// lost alone ([claudeLostLine]), read and removed as the run ends. AMONG THE HOME'S
+// TEMPORARY FILES, which no archive of the home takes along: a run killed outright leaves
+// it, and it may hold a server's own words.
+func (p Paths) ClaudeDebugLog() string { return p.Home + "/.tmp/crewlet-claude-debug.log" }
 
 // ClaudeNoProxy is the NO_PROXY and no_proxy entries of the settings files a
 // Claude Code run loads, comma-joined, which its script merges into its own
