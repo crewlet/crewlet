@@ -14,10 +14,7 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'hist 9001429 9001170 9001076'
-          - 'hist 9001941 9001890 9002713'
-          - 'hist 9002403 9002224'
-          - 'hist 9002034 9002020'
+          - 'say ./internal/chatlet ^TestANodePastItsOwnReanchorIsAskedWhatThatHolds$ 1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -26,7 +23,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: b9d80d019ef88a04c9ab88dadd46236e4e7071bc
+          ref: 9c83f5e55c5fd801d2998fc809eec2369ea86399
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
