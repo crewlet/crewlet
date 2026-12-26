@@ -17,11 +17,8 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'b-react-unjudged b-grants-unjudged b-reset-unjudged b-invite-unjudged b-create-unjudged b-another-method'
-          - 'b-unread-unobserved b-invite-unconferred b-create-unconferred b-own-writer-invite b-own-writer-create b-name-sent'
-          - 'b-machine-sent b-minted-link-sent b-retired-sent b-page-may-go-back b-secret-beside-unknown b-link-beside-unknown'
-          - 'b-address-in-clear b-secret-crosses b-not-taken-back b-gone-for-good b-last-told-stands b-no-log-read'
-          - 'b-out-never-dropped b-out-forgotten b-login-named-not-moved b-seat-let-through b-name-let-through b-any-stage'
+          - 'b-gone-for-good b-last-told-stands b-no-log-read b-out-never-dropped b-out-forgotten p-asked-at-the-furthest p-as-told p-uncut p-cut-unexpanded'
+          - 'p-log-unread p-never-dropped-out p-never-dropped-in p-session-left-out p-token-left-out p-login-left-out p-seat-left-out p-edit-not-held'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {path: rig, persist-credentials: false}

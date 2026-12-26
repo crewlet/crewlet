@@ -33,6 +33,7 @@ def unjudged(fn,was):
         return None if k==b else s[:i]+k+s[j:]
     return f
 DW='w, err := c.as(ctx, by, gesture{action: authz.ActionDirectoryWrite}, nil)'; SW='w, err := c.as(ctx, by, gesture{action: authz.ActionSignInWrite}, nil)'
+TAKEN='TestAPermissionTakenAwayElsewhereIsNotUsedHere'
 BREAKS=[
 ('b-react-unjudged',PC,unjudged('Reactivate',DW),None,E,EACH),
 ('b-grants-unjudged',PC,unjudged('SetGrants',DW),None,E,EACH),
@@ -55,11 +56,23 @@ BREAKS=[
 ('b-address-in-clear',DE,'EmailBlind: blind, EmailSealed: sealed, Verifier: verifier,','EmailBlind: blind, EmailSealed: sealed[:0] + in.Email, Verifier: verifier,',E,HOLDS),
 ('b-secret-crosses',DE,'Verifier: verifier,\n		Minted:','Verifier: verifier[:0] + secret,\n		Minted:',E,HOLDS),
 ('b-not-taken-back',PC,'		w.engine.endedThrough.back(person, w.on(ended.Result.Position))\n','',E,REACT),
-('b-gone-for-good',CE,'	if held.stood.Packed() > to.stood.Packed() {\n		to.gone, to.stood = held.gone, held.stood\n	}\n','	to.gone = to.gone || held.gone\n',E,BACK),
-('b-last-told-stands',CE,'	if held.stood.Packed() > to.stood.Packed() {\n','	if held.stood.Packed() > to.stood.Packed() && to.stood.IsZero() {\n',E,BACK),
-('b-no-log-read',CE,'			return reached.Covers(iamdomain.Through{At: e.at, KeyedTo: e.log})\n','			return reached.At.Packed() >= e.at.Packed()\n',E,BACK),
-('b-out-never-dropped',CE,'			return reached.Covers(iamdomain.Through{At: e.at, KeyedTo: e.log})\n','			return false\n',E,BACK),
-('b-out-forgotten',CE,'			return reached.Covers(iamdomain.Through{At: e.at, KeyedTo: e.log})\n		})\n','			return reached.Covers(iamdomain.Through{At: e.at, KeyedTo: e.log})\n		})\n		t.held = view\n',E,BACK),
+('b-gone-for-good',CE,'	if held.stood.At.Packed() > to.stood.At.Packed() {\n		to.gone, to.stood = held.gone, held.stood\n	}\n','	to.gone = to.gone || held.gone\n',E,BACK),
+('b-last-told-stands',CE,'	if held.stood.At.Packed() > to.stood.At.Packed() {\n','	if held.stood.At.Packed() > to.stood.At.Packed() && to.stood.At.IsZero() {\n',E,BACK),
+('b-no-log-read',CE,'e.gone && !reached.Covers(e.stood)','e.gone && reached.At.Packed() < e.stood.At.Packed()',E,BACK),
+('b-out-never-dropped',CE,'e.gone && !reached.Covers(e.stood)','e.gone',E,BACK),
+('b-out-forgotten',CE,'			view.people[person] = e\n		}\n		return view\n','			view.people[person] = e\n		}\n		t.held = view\n		return view\n',E,BACK),
+('p-asked-at-the-furthest',CE,'reached.Covers(e.stood)','reached.Covers(iamdomain.Through{At: e.at, KeyedTo: e.stood.KeyedTo})',E,BACK),
+('p-as-told',CE,'slices.Insert(made, i, grantsMade{edit: edit, at: at})','append(made[:len(made):len(made)], grantsMade{edit: edit, at: at})\n	_ = i',E,TAKEN),
+('p-uncut',CE,'	had := iam.Expand(held)\n	return slices.DeleteFunc(slices.Clone(left), func(g iam.Grant) bool { return !slices.Contains(had, g) })\n','	return left\n',E,TAKEN),
+('p-cut-unexpanded',CE,'had := iam.Expand(held)','had := held',E,TAKEN),
+('p-log-unread',CE,'editsPast(view.edits, reached.Covers)','editsPast(view.edits, func(at iamdomain.Through) bool { return reached.At.Packed() >= at.At.Packed() })',E,TAKEN),
+('p-never-dropped-out',CE,'maps.Clone(view.people), editsPast(view.edits, reached.Covers)','maps.Clone(view.people), view.edits',E,TAKEN),
+('p-never-dropped-in',CE,'editsPast(t.held.edits, func(at iamdomain.Through) bool { return holds(at.At) })','t.held.edits',E,TAKEN),
+('p-session-left-out',CE,'	facts.Person.Grants = v.granted(person, facts.Person.Grants)\n','',E,TAKEN),
+('p-token-left-out',CE,'	row.Owner.Grants = v.granted(row.Owner.ID, row.Owner.Grants)\n','',E,TAKEN),
+('p-login-left-out',CE,'	row.Grants = v.granted(row.ID, row.Grants)\n','',E,TAKEN),
+('p-seat-left-out',CE,'	held.Grants = v.granted(held.Person, held.Grants)\n','',E,TAKEN),
+('p-edit-not-held',PC,'		w.engine.endedThrough.granted(in.PersonID, in.Grants, w.on(ended.Result.Position))\n','',E,'TestAReactivationMadeElsewhereHoldsHere'),
 ('b-login-named-not-moved',PP,'b.Login != nil && *b.Login != held.Login','b.Login != nil',IA,WHOLE),
 ('b-seat-let-through',PP,' || b.Seat != nil && *b.Seat != held.Seat','',IA,WHOLE),
 ('b-name-let-through',PP,'	return b.Name != nil || b.Login','	return b.Login',IA,WHOLE),

@@ -1,8 +1,8 @@
 diff --git a/docs/concepts/identity-and-access.md b/docs/concepts/identity-and-access.md
-index f9be4bcd4f..c92bd3eaf3 100644
+index f9be4bcd4f..7d23fe3ccf 100644
 --- a/docs/concepts/identity-and-access.md
 +++ b/docs/concepts/identity-and-access.md
-@@ -1859,2 +1859,13 @@ to. The first verdict that finds the copy sound again ends it.
+@@ -1859,2 +1859,15 @@ to. The first verdict that finds the copy sound again ends it.
    rows as new.
 +- **Giving somebody access goes the same way**: inviting, adding a person,
 +  reactivating somebody, changing what they may do, and resetting their two-step
@@ -15,8 +15,10 @@ index f9be4bcd4f..c92bd3eaf3 100644
 +  confirm there is no link.
 +- **Somebody reactivated is served here again** from that change on. What they were
 +  signed in with before stays ended.
++- **A permission taken away through another node holds on this server's own rows
++  too**, for sessions, tokens and what agents do for that person.
  - **This node never makes such a change on its own copy.** With no other node to
-@@ -1862,10 +1873,12 @@ to. The first verdict that finds the copy sound again ends it.
+@@ -1862,10 +1875,12 @@ to. The first verdict that finds the copy sound again ends it.
    `503` with `outcome: unknown`, and is sent again under its operation's id.
 -- **An edit that suspends somebody and changes anything else is refused whole**,
 -  before its first record, and so are a reactivation, revoking an authenticator
@@ -364,60 +366,96 @@ index 5a33b6d0a8..4e256d6d32 100644
 +		// through another node and the rest not.
  		s.answerWrite(w, r, opID, statelog.Result{}, iamdomain.ErrOwnCopyNeeded,
 diff --git a/internal/engine/callerends.go b/internal/engine/callerends.go
-index b211f55b91..6cf89e9a44 100644
+index b211f55b91..5a7bd79f90 100644
 --- a/internal/engine/callerends.go
 +++ b/internal/engine/callerends.go
-@@ -188,3 +188,4 @@ func endThrough(ctx context.Context, opID string,
+@@ -3,2 +3,3 @@ package engine
+ import (
++	"cmp"
+ 	"context"
+@@ -7,2 +8,3 @@ import (
+ 	"maps"
++	"slices"
+ 	"strings"
+@@ -188,3 +190,4 @@ func endThrough(ctx context.Context, opID string,
  // copy out of service may never take the record, and one back IN service may
 -// still be behind it, as a copy within the grace is.
 +// still be behind it, as a copy within the grace is. Who was let back in through
 +// another node is held beside it, for an older end told of later.
  type endedThrough struct {
-@@ -216,5 +217,10 @@ type endedEpoch struct {
+@@ -203,2 +206,6 @@ type endedView struct {
  
-+	// log is when the log at is on was created, zero where nobody said.
-+	log time.Time
++	// edits is each change made to a person's permissions, in the order of their
++	// records ([endedView.granted]).
++	edits map[string][]grantsMade
 +
+ 	// credentials is where each revoked credential's end stands.
+@@ -217,4 +224,12 @@ type endedEpoch struct {
  	// gone is a person removed or suspended, who may not act and whose row binds
 -	// nobody to a seat.
 -	gone bool
 +	// nobody to a seat; stood is where that, or that they may act again, was
-+	// recorded, zero where neither was.
++	// recorded, with its log where somebody said, zero where neither was.
 +	gone  bool
-+	stood statelog.Position
++	stood iamdomain.Through
++}
++
++// grantsMade is one change to a person's permissions, and where.
++type grantsMade struct {
++	edit iamdomain.GrantsEdit
++	at   iamdomain.Through
  }
-@@ -237,8 +243,15 @@ func (t *endedThrough) revoke(person string, epoch uint64, at statelog.Position)
+@@ -237,8 +252,15 @@ func (t *endedThrough) revoke(person string, epoch uint64, at statelog.Position)
  // gone is [endedThrough.revoke] for a person who may not act from at on.
 -func (t *endedThrough) gone(person string, epoch uint64, at statelog.Position) {
 -	t.move(person, endedEpoch{epoch: epoch, at: at, gone: true})
 +func (t *endedThrough) gone(person string, epoch uint64, at iamdomain.Through) {
-+	t.move(person, endedEpoch{epoch: epoch, at: at.At, log: at.KeyedTo, gone: true, stood: at.At})
-+}
-+
-+// back is a person who may act again from at on. What they held before stays
-+// ended.
-+func (t *endedThrough) back(person string, at iamdomain.Through) {
-+	t.move(person, endedEpoch{at: at.At, log: at.KeyedTo, stood: at.At})
++	t.move(person, endedEpoch{epoch: epoch, at: at.At, gone: true, stood: at})
  }
  
 -// move adds one end to those held of person, each the furthest of its kind: a
 -// later sign-out lets nobody back in, and a removal states no epoch.
++// back is a person who may act again from at on. What they held before stays
++// ended.
++func (t *endedThrough) back(person string, at iamdomain.Through) {
++	t.move(person, endedEpoch{at: at.At, stood: at})
++}
++
 +// move adds one record to what is held of person, each the furthest of its kind:
 +// a later sign-out lets nobody back in, a removal states no epoch, and of being
 +// gone and being back the later RECORD stands, whichever answer came last.
  func (t *endedThrough) move(person string, to endedEpoch) {
-@@ -247,5 +260,8 @@ func (t *endedThrough) move(person string, to endedEpoch) {
+@@ -247,3 +269,6 @@ func (t *endedThrough) move(person string, to endedEpoch) {
  	held := t.held.people[person]
 -	to.epoch, to.gone = max(to.epoch, held.epoch), to.gone || held.gone
 +	to.epoch = max(to.epoch, held.epoch)
-+	if held.stood.Packed() > to.stood.Packed() {
++	if held.stood.At.Packed() > to.stood.At.Packed() {
 +		to.gone, to.stood = held.gone, held.stood
 +	}
  	if held.at.Packed() > to.at.Packed() {
--		to.at = held.at
-+		to.at, to.log = held.at, held.log
- 	}
-@@ -285,8 +301,11 @@ func (t *endedThrough) everybody(generation uint64, at statelog.Position) {
+@@ -259,2 +284,21 @@ func (t *endedThrough) move(person string, to endedEpoch) {
+ 
++// granted is a change to what person may do. One told of twice is held once.
++func (t *endedThrough) granted(person string, edit iamdomain.GrantsEdit, at iamdomain.Through) {
++	t.mu.Lock()
++	defer t.mu.Unlock()
++	made := slices.Clone(t.held.edits[person])
++	i, told := slices.BinarySearchFunc(made, at.At.Packed(), func(m grantsMade, packed int64) int {
++		return cmp.Compare(m.at.At.Packed(), packed)
++	})
++	if told {
++		return
++	}
++	next := maps.Clone(t.held.edits)
++	if next == nil {
++		next = map[string][]grantsMade{}
++	}
++	next[person] = slices.Insert(made, i, grantsMade{edit: edit, at: at})
++	t.held.edits = next
++}
++
+ func (t *endedThrough) credential(id string, at statelog.Position) {
+@@ -285,8 +329,11 @@ func (t *endedThrough) everybody(generation uint64, at statelog.Position) {
  // what is dropped here is in the rows read. Dropped is every end the rows of a
 -// copy IN SERVICE are current through: out of service, the position a copy
 -// names may be another log's, and proves nothing.
@@ -428,32 +466,88 @@ index b211f55b91..6cf89e9a44 100644
  // ([iamdomain.Through.Covers]): rows of a log built again serve nothing before
 -// a reanchor, whose later generation orders after every end made before it.
 +// a reanchor, whose later generation orders after every end made before it. OUT
-+// OF SERVICE a position may be another log's, so only what became of a person is
-+// left out, where a copy that goes on applying holds it on the same log: those
-+// rows also know whom another server let back in. It stays held, since such a
-+// copy may go back.
++// OF SERVICE a position may be another log's, so only a record a copy that goes on
++// applying holds on the same log is left out, and only of what another server may
++// have given back since: that somebody is gone, and their permissions. It stays
++// held, since such a copy may go back.
  func (t *endedThrough) before(own ownCallerRows, out bool) endedView {
-@@ -297,3 +316,3 @@ func (t *endedThrough) before(own ownCallerRows, out bool) endedView {
+@@ -297,3 +344,3 @@ func (t *endedThrough) before(own ownCallerRows, out bool) endedView {
  	defer t.mu.Unlock()
 -	if out || len(t.held.sessions) == 0 && len(t.held.people) == 0 &&
-+	if len(t.held.sessions) == 0 && len(t.held.people) == 0 &&
++	if len(t.held.sessions) == 0 && len(t.held.people) == 0 && len(t.held.edits) == 0 &&
  		len(t.held.credentials) == 0 && t.held.everybody == (endedEpoch{}) {
-@@ -302,2 +321,10 @@ func (t *endedThrough) before(own ownCallerRows, out bool) endedView {
+@@ -302,2 +349,11 @@ func (t *endedThrough) before(own ownCallerRows, out bool) endedView {
  	reached := own.Through()
 +	if out {
 +		view := t.held
-+		view.people = maps.Clone(view.people)
-+		maps.DeleteFunc(view.people, func(_ string, e endedEpoch) bool {
-+			return reached.Covers(iamdomain.Through{At: e.at, KeyedTo: e.log})
-+		})
++		view.people, view.edits = maps.Clone(view.people), editsPast(view.edits, reached.Covers)
++		for person, e := range view.people {
++			e.gone = e.gone && !reached.Covers(e.stood)
++			view.people[person] = e
++		}
 +		return view
 +	}
  	holds := func(at statelog.Position) bool {
+@@ -307,2 +363,3 @@ func (t *endedThrough) before(own ownCallerRows, out bool) endedView {
+ 	next := endedView{sessions: maps.Clone(t.held.sessions), people: maps.Clone(t.held.people),
++		edits:       editsPast(t.held.edits, func(at iamdomain.Through) bool { return holds(at.At) }),
+ 		credentials: maps.Clone(t.held.credentials), everybody: t.held.everybody}
+@@ -318,2 +375,30 @@ func (t *endedThrough) before(own ownCallerRows, out bool) endedView {
+ 
++// editsPast is edits without those held says some rows hold.
++func editsPast(edits map[string][]grantsMade, held func(iamdomain.Through) bool) map[string][]grantsMade {
++	past := maps.Clone(edits)
++	for person, made := range past {
++		left := slices.DeleteFunc(slices.Clone(made), func(m grantsMade) bool { return held(m.at) })
++		if past[person] = left; len(left) == 0 {
++			delete(past, person)
++		}
++	}
++	return past
++}
++
++// granted is what is left of the permissions a row holds person to have, after the
++// changes made since. NEVER MORE THAN THE ROW HOLDS: what was given through another
++// node, only rows that hold it may show.
++func (v endedView) granted(person string, held []iam.Grant) []iam.Grant {
++	made := v.edits[person]
++	if len(made) == 0 {
++		return held
++	}
++	left := held
++	for _, m := range made {
++		left, _ = m.edit.On(left)
++	}
++	had := iam.Expand(held)
++	return slices.DeleteFunc(slices.Clone(left), func(g iam.Grant) bool { return !slices.Contains(had, g) })
++}
++
+ // of is whether lineage was closed, and the epoch person was moved to.
+@@ -332,2 +417,3 @@ func (v endedView) session(lineage, person string, facts *session.Identity) {
+ 	facts.Person.Epoch = max(facts.Person.Epoch, epoch)
++	facts.Person.Grants = v.granted(person, facts.Person.Grants)
+ 	facts.Generation = max(facts.Generation, v.everybody.epoch)
+@@ -342,2 +428,3 @@ func (v endedView) token(id string, row *credential.TokenRow) {
+ 	row.Owner.Epoch = max(row.Owner.Epoch, epoch)
++	row.Owner.Grants = v.granted(row.Owner.ID, row.Owner.Grants)
+ 	row.FleetGeneration = max(row.FleetGeneration, v.everybody.epoch)
+@@ -356,2 +443,3 @@ func (v endedView) binding(row iamdomain.Sighting) iamdomain.Sighting {
+ 	}
++	row.Grants = v.granted(row.ID, row.Grants)
+ 	return row
+@@ -362,2 +450,3 @@ func (v endedView) binding(row iamdomain.Sighting) iamdomain.Sighting {
+ func (v endedView) requester(held *iamdomain.Requester) {
++	held.Grants = v.granted(held.Person, held.Grants)
+ 	if v.people[held.Person].gone {
 diff --git a/internal/engine/callerends_internal_test.go b/internal/engine/callerends_internal_test.go
-index ad7102e5cf..92940d8c01 100644
+index ad7102e5cf..70ceaec27d 100644
 --- a/internal/engine/callerends_internal_test.go
 +++ b/internal/engine/callerends_internal_test.go
-@@ -313 +313,59 @@ func TestEverybodysEndIsHeldToTheFurthestRecord(t *testing.T) {
+@@ -6,2 +6,3 @@ import (
+ 	"fmt"
++	"slices"
+ 	"testing"
+@@ -313 +314,140 @@ func TestEverybodysEndIsHeldToTheFurthestRecord(t *testing.T) {
  }
 +
 +// WHOEVER IS LET BACK IN IS SERVED HERE, from their reactivation's record on: made
@@ -462,7 +556,8 @@ index ad7102e5cf..92940d8c01 100644
 +// suspension puts them out again, and what they held before it stays ended.
 +//
 +// Mutations: keep gone once it was set; let the answer told last stand; read a
-+// position without its log; forget the end once those rows hold it.
++// position without its log; forget the end once those rows hold it; ask those rows
++// for a later sign-out's position too.
 +func TestWhoIsLetBackInIsServedHere(t *testing.T) {
 +	t.Parallel()
 +	on := func(seq uint64) iamdomain.Through { return rowsAt(seq, tokenDirectory{}).through }
@@ -492,6 +587,9 @@ index ad7102e5cf..92940d8c01 100644
 +			served: []bool{false}, epoch: 3},
 +		"rows that go on applying": {told: []func(*endedThrough){gone(60)},
 +			own: []iamdomain.Through{on(59), on(60), on(59)}, served: []bool{false, true, false}, epoch: 3},
++		"rows that go on applying, signed out since": {
++			told: []func(*endedThrough){gone(60), func(e *endedThrough) { e.revoke(callerPerson, 4, on(62).At) }},
++			own:  []iamdomain.Through{on(59), on(64)}, served: []bool{false, true}, epoch: 4},
 +		"rows of another log": {told: []func(*endedThrough){gone(60)}, own: []iamdomain.Through{another},
 +			served: []bool{false}, epoch: 3},
 +	} {
@@ -513,6 +611,83 @@ index ad7102e5cf..92940d8c01 100644
 +		})
 +	}
 +}
++
++// A PERMISSION TAKEN AWAY THROUGH ANOTHER NODE HOLDS ON THIS SERVER'S OWN ROWS TOO,
++// for a session, a token, a login's row and a turn worked for whoever holds a seat,
++// until rows on the same log hold the change. What the rows hold is corrected by
++// each change in the order of their records, and never to more than they hold.
++//
++// Mutations: apply the changes in the order they were told; answer what they leave
++// uncut; read a position without its log; leave out any one of the four.
++func TestAPermissionTakenAwayElsewhereIsNotUsedHere(t *testing.T) {
++	t.Parallel()
++	const worklet, doclet, admin = iam.GrantWorklet, iam.GrantDoclet, iam.GrantAdmin
++	on := func(seq uint64) iamdomain.Through { return rowsAt(seq, tokenDirectory{}).through }
++	another := on(61)
++	another.KeyedTo = another.KeyedTo.Add(time.Hour)
++	takes := func(g ...iam.Grant) iamdomain.GrantsEdit { return iamdomain.GrantsEdit{Remove: g} }
++	gives := func(g ...iam.Grant) iamdomain.GrantsEdit { return iamdomain.GrantsEdit{Add: g} }
++	whole := func(g ...iam.Grant) iamdomain.GrantsEdit { return iamdomain.GrantsEdit{Set: &g} }
++	type told struct {
++		at   uint64
++		edit iamdomain.GrantsEdit
++	}
++	for name, tc := range map[string]struct {
++		held []iam.Grant
++		told []told
++		own  iamdomain.Through
++		in   bool
++		want []iam.Grant
++	}{
++		"nothing changed": {held: []iam.Grant{worklet}, own: on(40), want: []iam.Grant{worklet}},
++		"taken away": {held: []iam.Grant{worklet, doclet}, told: []told{{60, takes(doclet)}}, own: on(40),
++			want: []iam.Grant{worklet}},
++		"taken and given back": {held: []iam.Grant{doclet}, told: []told{{60, takes(doclet)}, {61, gives(doclet)}},
++			own: on(40), want: []iam.Grant{doclet}},
++		"given back, told first": {held: []iam.Grant{doclet}, told: []told{{61, gives(doclet)}, {60, takes(doclet)}},
++			own: on(40), want: []iam.Grant{doclet}},
++		"told twice": {held: []iam.Grant{doclet}, told: []told{{60, takes(doclet)}, {61, gives(doclet)}, {60, takes(doclet)}},
++			own: on(40), want: []iam.Grant{doclet}},
++		"a whole list": {held: []iam.Grant{worklet}, told: []told{{60, whole(doclet)}}, own: on(40)},
++		"given, never more than the rows hold": {held: []iam.Grant{worklet}, told: []told{{60, gives(admin)}}, own: on(40),
++			want: []iam.Grant{worklet}},
++		"an admin left with one app": {held: []iam.Grant{admin}, told: []told{{60, whole(worklet)}}, own: on(40),
++			want: []iam.Grant{worklet}},
++		"rows that hold it": {held: []iam.Grant{doclet}, told: []told{{60, takes(doclet)}}, own: on(60),
++			want: []iam.Grant{doclet}},
++		"rows that hold the first of two": {held: []iam.Grant{worklet, doclet},
++			told: []told{{60, takes(doclet)}, {62, takes(worklet)}}, own: on(61), want: []iam.Grant{doclet}},
++		"rows of another log":        {held: []iam.Grant{doclet}, told: []told{{60, takes(doclet)}}, own: another},
++		"back in service, behind it": {held: []iam.Grant{doclet}, told: []told{{60, takes(doclet)}}, own: on(59), in: true},
++		"back in service, past it": {held: []iam.Grant{doclet}, told: []told{{60, takes(doclet)}}, own: on(60), in: true,
++			want: []iam.Grant{doclet}},
++	} {
++		t.Run(name, func(t *testing.T) {
++			t.Parallel()
++			var ended endedThrough
++			for _, made := range tc.told {
++				ended.granted(callerPerson, made.edit, on(made.at))
++			}
++			over := ended.before(&ownRows{tokenDirectory: tokenDirectory{through: tc.own}}, !tc.in)
++			facts := liveCaller(40)
++			facts.Person.Grants = tc.held
++			over.session(callerLineage, callerPerson, &facts)
++			row := routedToken()
++			row.Owner.ID, row.Owner.Grants = callerPerson, tc.held
++			over.token(routedTokenID, &row)
++			holder := iamdomain.Requester{SeatHolder: iamdomain.SeatHolder{Person: callerPerson}, Grants: tc.held}
++			over.requester(&holder)
++			for where, got := range map[string][]iam.Grant{
++				"a session": facts.Person.Grants, "a token's owner": row.Owner.Grants, "a seat's holder": holder.Grants,
++				"a login's row": over.binding(iamdomain.Sighting{ID: callerPerson, Grants: tc.held}).Grants,
++			} {
++				if !slices.Equal(got, tc.want) {
++					t.Errorf("%s may do %v, want %v", where, got, tc.want)
++				}
++			}
++		})
++	}
++}
 diff --git a/internal/engine/credentialrequester_internal_test.go b/internal/engine/credentialrequester_internal_test.go
 index 840604c53a..53d25f7d1c 100644
 --- a/internal/engine/credentialrequester_internal_test.go
@@ -523,7 +698,7 @@ index 840604c53a..53d25f7d1c 100644
 +	rows.over.gone(own.bound.ID, 3, iamdomain.Through{At: at})
  	if p, placed, err := credentialOf(t.Context(), rows, nil, "ci:release"); err != nil || placed {
 diff --git a/internal/engine/peoplechanges.go b/internal/engine/peoplechanges.go
-index b06d7efa91..6b00cdc84f 100644
+index b06d7efa91..a2dafe22b6 100644
 --- a/internal/engine/peoplechanges.go
 +++ b/internal/engine/peoplechanges.go
 @@ -245,5 +245,74 @@ func (c peopleChanges) CancelInvitation(ctx context.Context, by estate.ChangeAut
@@ -653,7 +828,7 @@ index b06d7efa91..6b00cdc84f 100644
 -		w.engine.goneThrough(person, ended.Epoch, ended.Result.Position)
 +		w.engine.goneThrough(person, ended.Epoch, w.on(ended.Result.Position))
  	}
-@@ -382,2 +475,99 @@ func (w PeopleWriter) SetStage(ctx context.Context, person string, stage iam.Sta
+@@ -382,2 +475,100 @@ func (w PeopleWriter) SetStage(ctx context.Context, person string, stage iam.Sta
  
 +func (w PeopleWriter) reactivate(ctx context.Context, person, opID, reason string) (statelog.Result, error) {
 +	ended, err := changeElsewhere(ctx, w, opID,
@@ -682,6 +857,7 @@ index b06d7efa91..6b00cdc84f 100644
 +				OpID: in.OpID})
 +		}, unknownEnd)
 +	if err == nil && durable(ended.Result) {
++		w.engine.endedThrough.granted(in.PersonID, in.Grants, w.on(ended.Result.Position))
 +		w.given(ended.Result, iamdomain.Moved{People: []string{in.PersonID}, Recheck: true})
 +	}
 +	return ended.Result, err
@@ -753,18 +929,18 @@ index b06d7efa91..6b00cdc84f 100644
 +}
 +
  // Remove removes a person ([iamdomain.Writer.Remove]).
-@@ -392,3 +582,3 @@ func (w PeopleWriter) Remove(ctx context.Context, person, opID, reason string) (
+@@ -392,3 +583,3 @@ func (w PeopleWriter) Remove(ctx context.Context, person, opID, reason string) (
  	if err == nil && durable(ended.Result) {
 -		w.engine.goneThrough(person, ended.Epoch, ended.Result.Position)
 +		w.engine.goneThrough(person, ended.Epoch, w.on(ended.Result.Position))
  	}
-@@ -450,3 +640,3 @@ func (w PeopleWriter) CancelInvitation(ctx context.Context, id, opID, reason str
+@@ -450,3 +641,3 @@ func (w PeopleWriter) CancelInvitation(ctx context.Context, id, opID, reason str
  // through the person's row under a login nobody here was told.
 -func (e *Engine) goneThrough(person string, epoch uint64, at statelog.Position) {
 +func (e *Engine) goneThrough(person string, epoch uint64, at iamdomain.Through) {
  	e.endedThrough.gone(person, epoch, at)
 diff --git a/internal/engine/peoplechanges_internal_test.go b/internal/engine/peoplechanges_internal_test.go
-index 67a03c6500..55069448b9 100644
+index 67a03c6500..9585d49fc5 100644
 --- a/internal/engine/peoplechanges_internal_test.go
 +++ b/internal/engine/peoplechanges_internal_test.go
 @@ -3,4 +3,7 @@ package engine
@@ -863,17 +1039,18 @@ index 67a03c6500..55069448b9 100644
 -				over := e.endedThrough.before(nil, true)
 +				over := e.endedThrough.before(&ownRows{}, true)
  				facts, standing, row := liveCaller(50), iamdomain.HeldSession{Owner: callerPerson}, token
-@@ -329,2 +368,38 @@ func TestWhatIsTakenAwayElsewhereIsGoneHere(t *testing.T) {
+@@ -329,2 +368,48 @@ func TestWhatIsTakenAwayElsewhereIsGoneHere(t *testing.T) {
  
 +// SOMEBODY SUSPENDED AND LET BACK IN THROUGH THIS SERVER IS SERVED ON ITS OWN ROWS
-+// AGAIN, and what is open here is told, while the session they had stays over.
-+// Mutation: leave out what a reactivation takes back.
++// AGAIN, and what is open here is told, while the session they had stays over. A
++// permission taken away holds on those rows too. Mutations: leave out what a
++// reactivation takes back; or what an edit takes away.
 +func TestAReactivationMadeElsewhereHoldsHere(t *testing.T) {
 +	t.Parallel()
 +	synctest.Test(t, func(t *testing.T) {
 +		served := &directoryCopy{}
 +		served.changeBy(made{endOutcome(statelog.OutcomeApplied)})
-+		served.listBy(listed{through: peopleThrough(50)})
++		served.listBy(listed{through: peopleThrough(60)})
 +		e := statelessWithDirectory(t, served)
 +		var moved []iamdomain.Moved
 +		e.SetOnIdentityMoved(func(m iamdomain.Moved) { moved = append(moved, m) })
@@ -898,11 +1075,20 @@ index 67a03c6500..55069448b9 100644
 +				t.Errorf("%s, the session they had before is served", stage)
 +			}
 +		}
++		// A permission taken away is held as well.
++		if got, err := w.EditPerson(t.Context(), iamdomain.PersonEdit{PersonID: callerPerson, OpID: "op-2",
++			Grants: iamdomain.GrantsEdit{Remove: []iam.Grant{iam.GrantDoclet}}}); err != nil || !durable(got) {
++			t.Fatalf("taking a permission away = %+v, %v, want it to land", got, err)
++		}
++		row := iamdomain.Sighting{ID: callerPerson, Grants: []iam.Grant{iam.GrantWorklet, iam.GrantDoclet}}
++		if left := e.endedThrough.before(&ownRows{}, true).binding(row).Grants; !slices.Equal(left, []iam.Grant{iam.GrantWorklet}) {
++			t.Errorf("they may still do %v on this server's own rows, want one permission left", left)
++		}
 +	})
 +}
 +
  // made is a data node that makes every change with one answer.
-@@ -357,2 +432,24 @@ func (m made) RemoveIssuerLink(context.Context, estate.ChangeAuthor, estate.Peop
+@@ -357,2 +442,24 @@ func (m made) RemoveIssuerLink(context.Context, estate.ChangeAuthor, estate.Peop
  
 +func (m made) Reactivate(context.Context, estate.ChangeAuthor, estate.PeopleChange) (iamdomain.Ended, error) {
 +	return iamdomain.Ended{Result: m.ended.Result}, nil
@@ -927,7 +1113,7 @@ index 67a03c6500..55069448b9 100644
 +}
 +
  func (m made) CancelInvitation(context.Context, estate.ChangeAuthor, estate.PeopleChange) (iamdomain.Ended, error) {
-@@ -369,8 +466,20 @@ func (lateChanger) Suspend(context.Context, estate.ChangeAuthor, estate.PeopleCh
+@@ -369,8 +476,20 @@ func (lateChanger) Suspend(context.Context, estate.ChangeAuthor, estate.PeopleCh
  
 +func (lateChanger) Invite(context.Context, estate.ChangeAuthor, iamdomain.SealedInvitation) (
 +	iamdomain.InvitedSealed, error) {
@@ -951,7 +1137,7 @@ index 67a03c6500..55069448b9 100644
 -// Mutations: fall back to the own writer; send a reactivation, or an assistant's.
 +// Mutations: fall back to the own writer in any one; send what needs the own copy.
  func TestACopyOutOfServiceChangesNobodyItself(t *testing.T) {
-@@ -390,5 +499,36 @@ func TestACopyOutOfServiceChangesNobodyItself(t *testing.T) {
+@@ -390,5 +509,36 @@ func TestACopyOutOfServiceChangesNobodyItself(t *testing.T) {
  		Issuer: "blind", Reason: "a case"})
 +	name := "Priya"
 +	edit := func(edit iamdomain.PersonEdit) error {
@@ -990,12 +1176,12 @@ index 67a03c6500..55069448b9 100644
 +		"a company's first":         {invite(func(in *iamdomain.InviteMint) { in.Unclaimed = true }), iamdomain.ErrOwnCopyNeeded},
 +		"a service account":         {create(func(in *iamdomain.Creation) { in.Kind = iam.KindMachine }), iamdomain.ErrOwnCopyNeeded},
  		"a link":                    {link, iamdomain.ErrOwnCopyNeeded},
-@@ -457,3 +597,3 @@ func TestASignOutAskedForAgainHoldsHere(t *testing.T) {
+@@ -457,3 +607,3 @@ func TestASignOutAskedForAgainHoldsHere(t *testing.T) {
  		row := stood
 -		w.engine.endedThrough.before(nil, true).token(d.token, &row)
 +		w.engine.endedThrough.before(&ownRows{}, true).token(d.token, &row)
  		if row.Owner.Epoch <= row.Epoch && row.FleetGeneration <= row.Generation {
-@@ -538 +678,209 @@ func changeUnanswered(t *testing.T, node estate.PeopleChanger, through func(esta
+@@ -538 +688,209 @@ func changeUnanswered(t *testing.T, node estate.PeopleChanger, through func(esta
  }
 +
 +// sameStored is whether two deadlines are one, to the millisecond a row keeps.
@@ -1563,10 +1749,10 @@ index b4832335a0..217f94c6c6 100644
 +	}
 +}
 diff --git a/internal/estate/ending_test.go b/internal/estate/ending_test.go
-index f6c7280813..0d57935b16 100644
+index f6c7280813..c7d30a3472 100644
 --- a/internal/estate/ending_test.go
 +++ b/internal/estate/ending_test.go
-@@ -93,7 +93,6 @@ func TestAnEndCrossesWithWhoMadeIt(t *testing.T) {
+@@ -93,7 +93,8 @@ func TestAnEndCrossesWithWhoMadeIt(t *testing.T) {
  
 -// A DATA NODE TAKES ELEVEN WRITES ON THE IDENTITY LOG AND NO OTHER: a sign-in's
 -// two, a sign-out's two, and the seven that take somebody's access away, each
@@ -1575,10 +1761,12 @@ index f6c7280813..0d57935b16 100644
 -// log's write waits as these do.
 +// A DATA NODE TAKES SIXTEEN WRITES ON THE IDENTITY LOG AND NO OTHER: a sign-in's
 +// two, a sign-out's two, and the people pages' twelve, seven that take somebody's
-+// access away and five that give it, each judged there again ([PeopleChanger]). No
-+// other log's write waits as these do.
++// access away and five that give it, each judged there again ([PeopleChanger]).
++// Whoever holds the fleet's bus alone can ask for none: a request is signed under
++// the keyring every record of the log is signed under too, so who can ask could
++// write the record itself. No other log's write waits as these do.
  //
-@@ -114,6 +113,7 @@ func TestTheIdentityLogTakesOnlyTheseWritesFromAnotherNode(t *testing.T) {
+@@ -114,6 +115,7 @@ func TestTheIdentityLogTakesOnlyTheseWritesFromAnotherNode(t *testing.T) {
  	slices.Sort(wayIn)
 -	want := []string{"identity.cancel_invitation", "identity.end_session", "identity.end_sessions",
 -		"identity.open_session", "identity.remove", "identity.remove_issuer_link",
