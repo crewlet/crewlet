@@ -108,7 +108,7 @@ func TestAPeerLostOnATrimmedRebuiltLogIsGonePast(t *testing.T) {
 				upTo = 2
 			}
 			if len(plan.GivenUp) != 1 || plan.GivenUp[0].Node != "node-x" || plan.GivenUp[0].Generation != 1 ||
-				plan.GivenUp[0].Seq != upTo || plan.GivenUp[0].StoredAt.IsZero() != published {
+				plan.GivenUp[0].Seq != upTo || plan.GivenUp[0].StoredAt.IsZero() {
 				t.Errorf("it went past %+v, want node-x at generation 1 up to %d", plan.GivenUp, upTo)
 			}
 			mustEvict(t, e, "a write after the reanchor", "op-after", "node-after")
@@ -305,9 +305,14 @@ func opensAsALostPeer(t *testing.T, e *Engine, published bool) *runningLog {
 		t.Fatalf("append node-x's generation record: %v", err)
 	}
 	if published {
+		_, _, stored, held, err := running.log.At(t.Context(), seq)
+		if err != nil || !held {
+			t.Fatalf("read node-x's generation record back: %v, %v", held, err)
+		}
 		if err := e.backends.Fleet.PutPositions(t.Context(), coord.NodePositions{NodeID: "node-x", At: time.Now().UTC(),
 			Domains: map[string]coord.DomainPosition{running.domain.Name(): {Generation: 1, Seq: seq,
-				AppliedThrough: seq, StreamCreatedAt: stats.CreatedAt}}}); err != nil {
+				AppliedThrough: seq, StreamCreatedAt: stats.CreatedAt,
+				CheckpointStoredAt: statelog.AppliedInstant(stored)}}}); err != nil {
 			t.Fatalf("publish node-x's row: %v", err)
 		}
 	}

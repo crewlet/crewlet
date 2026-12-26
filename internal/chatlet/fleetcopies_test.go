@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -188,6 +189,10 @@ type fleetCopies struct {
 	aside   *fleetNode
 	begins  map[int]uint64
 	found   []string
+
+	// apart is whether the rows that a verb is asked over went through a generation record that a restore
+	// took ([fleetCopies.passedLost]).
+	apart bool
 }
 
 // fleetSpot is a record of the log created then, and who wrote it in which generation.
@@ -281,12 +286,13 @@ const (
 
 // forNothing is whether n, whose rows held had before it went on, gave up the room at spot though the log
 // could have given it back: n wrote in that generation itself, so it stood there, and had held nothing that
-// the log doesn't. FLAGS DON'T EXCUSE THAT: they accept a loss, and here is none to accept. A record that an
+// the log doesn't, no generation that a restore took either: nobody can tell what else such rows have. FLAGS
+// DON'T EXCUSE THAT: they accept a loss, and here is none to accept. A record that an
 // operator gave up before is void for as long as the generation record that says so stands, so the log gives
 // it back to nobody.
 func (p *fleetCopies) forNothing(n *fleetNode, had map[string]bool, name string) bool {
 	spot := p.told[name]
-	if by, void := p.voided[name]; void && p.on(by) {
+	if by, void := p.voided[name]; p.apart || void && p.on(by) {
 		return false
 	}
 	for name := range had {
@@ -318,12 +324,21 @@ func (p *fleetCopies) judges(n *fleetNode, had map[string]bool, asked bool, name
 			p.finds("LOST: %s goes on without %s, which %s, with nobody asked", n.id, name, why)
 		} else if why == onTheLog && p.forNothing(n, had, name) {
 			p.finds("FOR NOTHING: %s goes on without %s, which %s, where its rows held nothing else", n.id, name, why)
-		} else if said, kind := named[why]; kind && !said {
+		} else if said, kind := named[p.kept(name, why)]; kind && !said {
 			p.finds("UNNAMED: %s goes on without %s, which %s, and its answer doesn't say so", n.id, name, why)
 		}
 	}
 	p.voids(n, asked)
 	p.sameNumber(n)
+}
+
+// kept is the kind of loss that an answer has to name the room as: why, unless the log's record of it was given
+// up before. Then only rows that were put back since held it, and the answer says how far those had read.
+func (p *fleetCopies) kept(name, why string) string {
+	if by, void := p.voided[name]; void && why == onTheLog && p.on(by) {
+		return overTrimmed
+	}
+	return why
 }
 
 // voids keeps by which generation record what n lacks of the log was given up, now or before: asked is as for
@@ -387,16 +402,23 @@ func (p *fleetCopies) verb(n *fleetNode, force, discard bool) (statelog.Reanchor
 	}
 	plan, err := n.reanchorsAs(force, false, discard)
 	w.log.before, w.log.after, w.log.answers = nil, nil, 0
-	p.opened(landed, before)
+	p.opened(landed, map[string]map[string]bool{n.id: before})
 	n.sync()
 	return plan, err
 }
 
-// opened keeps over which rooms each generation record after landed was opened.
-func (p *fleetCopies) opened(landed int, rooms map[string]bool) {
+// opened keeps over which rooms each generation record after landed was opened, held by who can have opened it.
+func (p *fleetCopies) opened(landed int, held map[string]map[string]bool) {
 	for i, rec := range p.w.log.recs[min(landed, len(p.w.log.recs)):] {
 		if strings.HasPrefix(rec.subject, openerSubject) {
-			p.openers = append(p.openers, fleetOpenedOver{fleetSpot{created: p.w.log.created, at: rec.at, seq: uint64(landed + i + 1)}, rooms})
+			gen, err := strconv.ParseUint(strings.TrimPrefix(rec.subject, openerSubject), 10, 32)
+			p.w.must(err)
+			body, err := statelog.OpenRecord(p.w.verifier, rec.frame)
+			p.w.must(err)
+			env, err := chatlet.Domain{}.Envelope(body)
+			p.w.must(err)
+			p.openers = append(p.openers, fleetOpenedOver{fleetSpot{p.w.log.created, rec.at, uint64(landed + i + 1),
+				env.Writer, uint32(gen)}, held[env.Writer]})
 		}
 	}
 }
@@ -407,6 +429,7 @@ func (p *fleetCopies) goesOn(n *fleetNode) {
 		return
 	}
 	had, beside := p.holds(n), p.running(n)
+	p.apart = p.passedLost(n)
 	if _, err := p.verb(n, false, false); err == nil {
 		p.passes(n, had, beside, 0)
 		p.judges(n, had, false, nil)
@@ -446,6 +469,22 @@ func (p *fleetCopies) goesOn(n *fleetNode) {
 	for _, m := range p.w.nodes {
 		p.w.runs[m.id] = true
 	}
+}
+
+// passedLost is whether n's rows, which are of this log, went through a generation record that it lost: the
+// newest of their generation that was there as the record they stand on landed.
+func (p *fleetCopies) passedLost(n *fleetNode) bool {
+	cp, found := n.checkpoint(p.w.t.Context())
+	if !found || !n.keyed(p.w.log.created) {
+		return false
+	}
+	for _, o := range slices.Backward(p.openers) {
+		if o.gen == cp.At.Generation && o.created.Equal(p.w.log.created) &&
+			!statelog.AppliedInstant(o.at).After(statelog.AppliedInstant(cp.StoredAt)) { //fixedwait:stated instants of the model's clock
+			return !p.on(o.fleetSpot)
+		}
+	}
+	return false
 }
 
 // running is what the rows of each node that runs beside n hold.
@@ -527,7 +566,7 @@ func (p *fleetCopies) together() {
 	for _, m := range w.nodes {
 		w.runs[m.id] = true
 	}
-	p.opened(landed, had[0])
+	p.opened(landed, map[string]map[string]bool{w.nodes[0].id: had[0], w.nodes[1].id: had[1]})
 	has := p.holds(w.nodes[0])
 	for name, spot := range p.told {
 		if has[name] {

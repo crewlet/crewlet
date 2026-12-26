@@ -324,6 +324,66 @@ func TestABetterCopyFoundAgainGoesOnUnasked(t *testing.T) {
 	}
 }
 
+// AN OLDER COPY THAT A TRIM PASSED IS TOLD ITS WAY ON where nobody ever re-anchored the log: no reanchor brings
+// such rows on and there is no peer to take newer ones from, so it's the replaced database, or an empty one.
+//
+// Mutation: answer that there is nothing to re-anchor, and name nothing to do.
+func TestAnOlderCopyThatATrimPassedIsToldItsWayOn(t *testing.T) {
+	t.Parallel()
+	w := newFleetWorld(t, "a")
+	a := w.nodes[0]
+	a.opensRoom(1)
+	a.sync()
+	older := a.copied()
+	for z := range 5 {
+		a.opensRoom(2 + z)
+	}
+	a.sync()
+	w.trimmedTo(4)
+	a.replaced(older)
+	a.staysOutUnasked("put that one back", statelog.MoveAside, "WITHOUT ANOTHER NODE THAT LOSES what the trim took below 4")
+	a.goesOnAsTold()
+	a.hasRooms("room-4", "room-5", "room-6")
+}
+
+// WHAT AN EVICTED PEER WROTE IS GIVEN UP WITH IT, and the answer counts it, though the reanchor's own record
+// makes that eviction void: the operator decided while it stood. e starts with an empty database once both
+// others are gone.
+//
+// Mutation: leave an evicted node's records out of the count.
+func TestTheAnswerCountsWhatAnEvictedPeerWrote(t *testing.T) {
+	t.Parallel()
+	w := newFleetWorld(t, "b", "c")
+	b, c := w.nodes[0], w.nodes[1]
+	b.opensRoom(1)
+	b.sync()
+	c.sync()
+	kept := c.copied()
+	w.deleted()
+	c.goesOn(false)
+	b.adoptsFrom("c")
+	c.opensRoom(6)
+	c.sync()
+	b.sync()
+	b.takes("c", false)
+	b.sync()
+	w.restored(2)
+	b.build()
+	b.goesOn(false)
+	b.reads("c")
+	c.replaced(kept)
+	c.sync()
+	e := w.join("e")
+	w.nodes = []*fleetNode{e}
+	if _, err := e.gates("b", false, w.op()); err != nil {
+		t.Fatal(err)
+	}
+	if plan := e.goesOnUnasked(); plan.VoidOfEvicted == 0 {
+		w.fails("e goes on in generation %d and counts nothing of c's as void", plan.Generation)
+	}
+	w.agrees()
+}
+
 // THE LAST NODE BESIDE A PEER THAT STANDS FURTHER ON A DELETED LOG is told a way on where the new one lost
 // its first records, so that it takes no eviction from this node: b's rows are of the deleted log or empty.
 //

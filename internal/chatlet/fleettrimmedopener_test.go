@@ -183,7 +183,8 @@ func TestAGenerationNothingSpeaksForIsAskedAbout(t *testing.T) {
 		if err == nil {
 			w.fails("b goes on without a's room, which it had read, and isn't asked")
 		}
-		b.says(err.Error(), "No record of this node stands in generation 1", "newest backup", "discard flag")
+		b.says(err.Error(), `holds 2 records by "a" and "c"`, "No record of this node stands in generation 1", "newest backup",
+			"discard flag")
 	})
 }
 

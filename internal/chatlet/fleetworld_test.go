@@ -316,11 +316,14 @@ type fleetNode struct {
 }
 
 // fleetWent is a re-anchor that was done on the log created then: up to which record of it something
-// was named as given up, and whether the operator gave the force flag.
+// was named as given up, whether the operator gave the force flag, and who was evicted when they decided, with
+// how many of such nodes' records the answer counts as void: the re-anchor's own record can make the eviction void.
 type fleetWent struct {
 	created time.Time
 	upTo    uint64
 	forced  bool
+	gone    []string
+	void    int
 }
 
 type fleetShown struct {
@@ -649,7 +652,10 @@ func (n *fleetNode) wentWithout(created time.Time) {
 		switch {
 		case !held && (!n.had[room.op] || !slices.ContainsFunc(room.shown, shows)):
 			continue
-		case evicted[room.by] || rows[room.by] || held && room.seq <= went.upTo || !held && went.forced:
+		case evicted[room.by] || rows[room.by]:
+		case held && went.void > 0 && slices.Contains(went.gone, room.by):
+			went.void-- // IN THE COUNT that the answer gives, as many as there are
+		case held && room.seq <= went.upTo || !held && went.forced:
 		default:
 			w.unasked = append(w.unasked, fmt.Sprintf("LOST: %s was told that its %s at %d is applied, and %s went on without it "+
 				"with nobody told", room.by, room.name, room.seq, n.id))
@@ -1370,6 +1376,7 @@ func (n *fleetNode) reanchorsAs(force, dies, discard bool) (statelog.ReanchorPla
 	if n.went == nil || !n.went.created.Equal(in.StreamCreatedAt) {
 		n.went = &fleetWent{created: in.StreamCreatedAt}
 	}
+	n.went.gone, n.went.void = append(n.went.gone, in.GonePeers...), n.went.void+plan.VoidOfEvicted
 	if n.went.forced = n.went.forced || force; plan.Discarded != nil {
 		n.went.upTo = max(n.went.upTo, plan.Discarded.Seq)
 	}
