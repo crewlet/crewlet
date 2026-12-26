@@ -986,6 +986,10 @@ func (s *Service) completeSignIn(w http.ResponseWriter, r *http.Request,
 	httpjson.Write(w, http.StatusOK, answer)
 }
 
+// replacedAndOver is what somebody is told whose old session ended and whose new one
+// nothing opened: asked again, the request would come from a session that is over.
+const replacedAndOver = "Couldn't finish that, and you've been signed out. Sign in again."
+
 // openSignIn opens the session, sets its cookie and announces it, answering
 // what a JSON caller is told — or false once it has written a refusal.
 //
@@ -1116,6 +1120,14 @@ func (s *Service) openSignIn(w http.ResponseWriter, r *http.Request,
 			httpjson.Fail(w, http.StatusInternalServerError, httpjson.CodeInternalError)
 			return loginResponse{}, false
 		}
+		if how.replaces != "" {
+			opID := sessionOpID(lineage)
+			log.WarnContext(r.Context(), "api_step_up_open_failed",
+				"replaces", how.replaces, "op_id", opID, "error", err)
+			httpjson.UnavailableWith(w, httpjson.CodeUnavailable, 0,
+				httpjson.Detail{"detail": replacedAndOver, "op_id": opID})
+			return loginResponse{}, false
+		}
 		// A COLLAPSED START ([iamdomain.ErrCollapsed]) arrives here too:
 		// the epoch and the generation a bearer carries are the decide's,
 		// and nothing can prove they are the landed record's — so no
@@ -1128,6 +1140,10 @@ func (s *Service) openSignIn(w http.ResponseWriter, r *http.Request,
 		// zero, which every node that has applied anything reads as a
 		// session that ended — a cookie that signs its holder out on
 		// their first request, beside an event saying they signed in.
+		if how.replaces != "" {
+			unresolvedSaying(w, r, "api_step_up_session_unresolved", opened.Result, replacedAndOver)
+			return loginResponse{}, false
+		}
 		unresolved(w, r, "api_sign_in_session_unresolved", opened.Result)
 		return loginResponse{}, false
 	}

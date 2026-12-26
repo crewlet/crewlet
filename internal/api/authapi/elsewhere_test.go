@@ -111,8 +111,8 @@ type writtenElsewhere struct {
 
 	// closeErr and openErr are what a close and an open are refused with.
 	closeErr, openErr error
-	// unsure is a close nobody can say landed.
-	unsure bool
+	// unsure and openUnsure are a close and an open nobody can say landed.
+	unsure, openUnsure bool
 }
 
 func (w *writtenElsewhere) asPerson(p iam.Principal) authapi.Opener {
@@ -137,6 +137,9 @@ func (w *writtenElsewhere) OpenSession(ctx context.Context, in iamdomain.Session
 	}
 	if _, err := estatenode.ProvedElsewhere(in); err != nil {
 		return iamdomain.SessionOpened{}, err
+	}
+	if w.openUnsure {
+		return iamdomain.SessionOpened{Result: statelog.Result{Outcome: statelog.OutcomeUnknown, OpID: in.OpID}}, nil
 	}
 	w.starts = append(w.starts, in)
 	if w.log != nil {
@@ -257,10 +260,11 @@ func TestASignInLookedUpElsewhereIsWrittenThere(t *testing.T) {
 // A STEP-UP NO OTHER NODE CAN FINISH IS THIS SERVER'S TROUBLE: a 503, no cookie,
 // nothing written here and no try counted. Refused at the end of the session it
 // replaces, or that end being one nobody can confirm, it opens none; refused at the
-// open, that session is over, and the person signs in again.
+// open, or by nobody who can confirm it, that session is over, and the person is told
+// to sign in again, never to try again.
 //
 // Mutations: end the replaced session through what may end it on this node; open
-// beside an end nobody can confirm.
+// beside an end nobody can confirm; answer the open as any other write.
 func TestAStepUpNoOtherNodeFinishesOpensNothing(t *testing.T) {
 	t.Parallel()
 	none := errors.New("no data node took it")
@@ -268,6 +272,7 @@ func TestAStepUpNoOtherNodeFinishesOpensNothing(t *testing.T) {
 		"no node ends the old session":             {closeErr: none},
 		"nobody can say the old session ended":     {unsure: true},
 		"a node ends it, and none opens a new one": {openErr: none},
+		"nobody can say the new one opened":        {openUnsure: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -281,8 +286,14 @@ func TestAStepUpNoOtherNodeFinishesOpensNothing(t *testing.T) {
 			if rec.Code != http.StatusServiceUnavailable || len(rec.Result().Cookies()) != 0 {
 				t.Errorf("answered %d %s with cookies %v, want 503 and none", rec.Code, rec.Body, rec.Result().Cookies())
 			}
-			if len(there.starts) != 0 || len(there.closes) != 0 != (there.openErr != nil) {
+			over := there.openErr != nil || there.openUnsure
+			if len(there.starts) != 0 || len(there.closes) != 0 != over {
 				t.Errorf("elsewhere it opened %v and closed %v", there.starts, there.closes)
+			}
+			var said struct{ Detail string }
+			if err := json.Unmarshal(rec.Body.Bytes(), &said); err != nil ||
+				strings.Contains(said.Detail, "Sign in again") != over || strings.Contains(said.Detail, "ry again") == over {
+				t.Errorf("said %s (%v) with the old session over: %t", rec.Body, err, over)
 			}
 			if len(r.estate.starts)+r.estate.closeCalls != 0 {
 				t.Errorf("this node opened %d and closed %d, want neither", len(r.estate.starts), r.estate.closeCalls)
