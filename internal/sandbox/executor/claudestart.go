@@ -279,8 +279,8 @@ printf 'crewlet: the run was ended as it started: %s\n' "$gw" >&2; end "$harness
 
 // claudeDistrust is the shell taking what a run's start put into Claude Code's own files out
 // again, the folder it trusted and the marketplaces it listed, by its record
-// ([Paths.ClaudeTrustAdded]), at the run's end and by the clear after one that was killed. One that cannot goes on, the record kept: the
-// next start in this box takes it out first.
+// ([Paths.ClaudeTrustAdded]), at the run's end and by the clear after one that was killed.
+// One that cannot goes on, the record kept: the next start in this box takes it out first.
 func claudeDistrust(p Paths) string {
 	record, helper := shellword.Quote(p.ClaudeTrustAdded()), shellword.Quote(p.ClaudeNoteHelper())
 	return fmt.Sprintf(`if %[1]s; then %[2]s; elif [ -f %[3]s ] && [ -f %[4]s ]; then { chmod 700 %[4]s && %[4]s -adapter claude-distrust -config %[3]s < /dev/null; } || `+
