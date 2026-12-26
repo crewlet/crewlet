@@ -75,4 +75,6 @@ somebody to come. Here what is wrong is known, and so is what worked.
 ## What this does not decide
 
 Who may change what, and how the change reaches the node. Whether a person can still sign in at
-an address that the change moved: the node is at work either way.
+an address that the change moved: the node is at work either way, and
+[ADR-3733](3733-a-change-that-may-shut-everybody-out-stays-once-somebody-who-got-in-keeps-it.md)
+has it wait for one who does.

@@ -286,7 +286,7 @@ var categories = map[string]placement{
 	"meet_left":           {"meet", RateEngine},
 	"meet_message_sent":   {"meet", RateEngine},
 	"meet_closed":         {"meet", RateEngine},
-	"meet_confirmed":      {"meet", RateEngine},
+	"meet_done":           {"meet", RateEngine},
 	"meet_outcome_posted": {"meet", RateEngine},
 
 	// Nothing in Crewlet publishes these four. DACI discussion is

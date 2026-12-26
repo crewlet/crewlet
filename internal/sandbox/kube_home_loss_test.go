@@ -335,9 +335,11 @@ func TestAHomeThatWentBeforeItsTakeLandedIsCountedByWhy(t *testing.T) {
 				t.Errorf("CreateProvisioned: %v", err)
 			}
 		}, executorkeep.BoxEvicted},
-		{"aged, by the watch", func(t *testing.T, r race) {
-			r.node.Pass(sandbox.KeptBoxMaxAge)
-			r.node.Watch(t)
+		// ANOTHER NODE'S: this one's leaves a home its own launch writes in.
+		{"aged, by another node's watch", func(t *testing.T, r race) {
+			peer := sandbox.NewKeptHomesNode(t, r.f.homes(t, "f1eet/node-2"), r.f.cluster.Now())
+			peer.Pass(sandbox.KeptBoxMaxAge)
+			peer.Watch(t)
 		}, executorkeep.BoxAged},
 		{"deleted outside the engine", func(t *testing.T, r race) { deleteClaims(t, r.f) }, executorkeep.BoxGone},
 		{"taken, its record unwritten", func(t *testing.T, r race) {

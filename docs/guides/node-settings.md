@@ -31,6 +31,18 @@ its engine, it goes back to the file it had. `-wait` tells you which of the two 
 - **A credential is given as the `${VAR}` that holds it**, never itself: single-quote it, or the
   shell fills it in.
 
+**A change of who gets in, or where, may need your word as well.** Where it moves `api.auth`,
+`api.external_url`, `api.host`, `api.port` or `api.trusted_proxies` and no other node is known to
+take requests, the node can't tell whether it shut everybody out. So 10 minutes after it is at work
+with the change it goes back to the file it had, unless somebody who gets in has it keep that:
+
+```sh
+crewlet fleet set node-b -keep
+```
+
+`-wait` does so for you once it gets in, which takes its token alone. To try a changed sign-in in
+the browser first, leave it out.
+
 **An administrator may change most settings.** Who gets in to the node and at what address, what
 the engine trusts, and where credentials or the company's data go take one who is signed in as
 themselves, or a [token of the node's own file](../getting-started/configuration.md#tier-a): never
@@ -40,7 +52,8 @@ a person's machine token, or Ask Crewlet.
 `api.public.external_url`, `api.artifacts.external_url`, `api.auth.tokens`, `api.auth.oidc`,
 `artifacts.limits`, `platform_mail`, `stream.tracker_retention.min_age`,
 `stream.tracker_retention.backup_max_age` and `stream.tracker_retention.backup_floor`. Change one
-node, wait until it keeps the change, then change the next.
+node, wait until it keeps the change, then change the next. After a change of who gets in, sign in
+at the first one before that: nothing takes back what shuts you out of every node.
 
 ### In the file itself
 

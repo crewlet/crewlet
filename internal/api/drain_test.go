@@ -173,9 +173,10 @@ func TestADrainRefusesEveryRequestThatWouldStartWork(t *testing.T) {
 func TestADrainedNodeTakesWhatBringsItBack(t *testing.T) {
 	t.Parallel()
 	a := drainingApp(t, true)
-	for _, path := range []string{"/fleet/restart/node-a?confirm=node-a", "/fleet/drain/node-a?confirm=node-a&now=true",
-		"/fleet/start/node-b?confirm=node-b"} {
-		if rec := send(t, a, http.MethodPost, path); rec.Code != http.StatusAccepted {
+	for path, status := range map[string]int{"/fleet/restart/node-a?confirm=node-a": http.StatusAccepted,
+		"/fleet/drain/node-a?confirm=node-a&now=true": http.StatusAccepted, "/fleet/start/node-b?confirm=node-b": http.StatusAccepted,
+		"/fleet/settings/node-b/keep": http.StatusOK} {
+		if rec := send(t, a, http.MethodPost, path); rec.Code != status {
 			t.Errorf("POST %s answered %d %s on a drained node, want the order taken", path, rec.Code, rec.Body)
 		}
 	}

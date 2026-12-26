@@ -417,7 +417,7 @@ func TestEachTrustHasAnAddressOfItsOwn(t *testing.T) {
 	for name, ref := range map[string]coord.RepoConfigTrustRef{
 		"the trust":          base,
 		"another repo":       {Seat: seat, RepoKey: "git:github.com/acme/api", Harness: base.Harness, Digest: base.Digest},
-		"another harness":    {Seat: seat, RepoKey: base.RepoKey, Harness: "claude-code", Digest: base.Digest},
+		"another harness":    {Seat: seat, RepoKey: base.RepoKey, Harness: repoconfig.ClaudeCode, Digest: base.Digest},
 		"another digest":     {Seat: seat, RepoKey: base.RepoKey, Harness: base.Harness, Digest: digestOf('b')},
 		"another seat":       {Seat: uuid.New(), RepoKey: base.RepoKey, Harness: base.Harness, Digest: base.Digest},
 		"a shifted boundary": {Seat: seat, RepoKey: base.RepoKey + "a", Harness: "ntigravity-cli", Digest: base.Digest},

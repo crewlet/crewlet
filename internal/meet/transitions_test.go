@@ -153,7 +153,7 @@ func TestATransitionNeverChangesTheMeetItWasCalledOn(t *testing.T) {
 	if _, _, err := m.Leave("eng", meet.ReasonEnded, opened.Add(time.Minute)); err != nil {
 		t.Fatalf("Leave: %v", err)
 	}
-	if _, _, err := m.Send("eng", nil, true, false, opened.Add(time.Minute)); err != nil {
+	if _, _, err := m.Send("eng", nil, true, "", opened.Add(time.Minute)); err != nil {
 		t.Fatalf("Send: %v", err)
 	}
 	if m.Participants[1].State != meet.StateJoined || m.Participants[1].Asked != before.Asked || m.Seq != 0 {
@@ -203,14 +203,15 @@ func TestEachRefusalIsItsOwnError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Close: %v", err)
 	}
-	answered, _, err := closed.Answer("eng", meet.VerdictConfirm, at)
-	if err != nil {
-		t.Fatalf("Answer: %v", err)
+	put := outcome(t, m, "lead")
+	kind := func(m meet.Meet, from string, to []string, kind types.MeetMessageKind) error {
+		_, _, err := m.Send(from, to, false, kind, at)
+		return err
 	}
-	_, _, sendClosed := closed.Send("eng", nil, false, false, at)
-	_, _, sendStranger := m.Send("mallory", nil, false, false, at)
-	_, _, sendCalled := m.Send("qa", nil, false, false, at)
-	_, _, sendToStranger := m.Send("eng", []string{"mallory"}, false, false, at)
+	_, _, sendClosed := closed.Send("eng", nil, false, "", at)
+	_, _, sendStranger := m.Send("mallory", nil, false, "", at)
+	_, _, sendCalled := m.Send("qa", nil, false, "", at)
+	_, _, sendToStranger := m.Send("eng", []string{"mallory"}, false, "", at)
 	for name, c := range map[string]struct{ got, want error }{
 		"joining a closed meet":    {second(closed.Join("qa", meet.HowRun, "l", "t", at)), meet.ErrClosed},
 		"sending in a closed meet": {sendClosed, meet.ErrClosed},
@@ -218,44 +219,68 @@ func TestEachRefusalIsItsOwnError(t *testing.T) {
 		"a declined seat sending":  {sendCalled, meet.ErrNotParticipant},
 		"addressing a stranger":    {sendToStranger, meet.ErrNotParticipant},
 		"a stranger joining":       {second(m.Join("mallory", meet.HowRun, "l", "t", at)), meet.ErrNotParticipant},
-		"answering an open meet":   {second(m.Answer("eng", meet.VerdictConfirm, at)), meet.ErrNotClosed},
-		"answering twice":          {second(answered.Answer("eng", meet.VerdictObject, at)), meet.ErrAlreadyConfirmed},
-		"a stranger answering":     {second(closed.Answer("mallory", meet.VerdictObject, at)), meet.ErrNotParticipant},
+		"done with no outcome":     {second(m.SayDone("eng", at)), meet.ErrNoOutcome},
+		"missing in no outcome":    {kind(m, "eng", nil, types.MeetKindMissing), meet.ErrNoOutcome},
+		"closing on no outcome":    {only(m.CloseNow("lead", at)), meet.ErrNoOutcome},
+		"another's outcome stands": {kind(put, "eng", nil, types.MeetKindOutcome), meet.ErrOutcomeStands},
+		"done again":               {second(put.SayDone("lead", at)), meet.ErrNoChange},
+		"a declined seat done":     {second(put.SayDone("qa", at)), meet.ErrNotParticipant},
+		"done in a closed meet":    {second(closed.SayDone("eng", at)), meet.ErrClosed},
+		"closing a closed meet":    {only(closed.CloseNow("lead", at)), meet.ErrClosed},
 	} {
 		if !errors.Is(c.got, c.want) {
 			t.Errorf("%s = %v, want %v", name, c.got, c.want)
 		}
 	}
-	if _, _, err := m.Send("eng", nil, false, true, at); err == nil {
-		t.Error("a seat's message closed the meet, which only the engine's word does")
+	for name, err := range map[string]error{
+		"a seat's closing word":             kind(m, "eng", nil, types.MeetKindClosing),
+		"the engine's outcome":              kind(m, "", nil, types.MeetKindOutcome),
+		"an outcome to one of the meet":     kind(m, "lead", []string{"eng"}, types.MeetKindOutcome),
+		"what is missing, to one of it":     kind(put, "eng", []string{"lead"}, types.MeetKindMissing),
+		"a kind this build does not know":   kind(m, "lead", nil, "a_later_kind"),
+		"a close by a seat not in the meet": second(m.Close("mallory", meet.CloseOutcome, at)),
+	} {
+		if err == nil {
+			t.Errorf("%s was taken", name)
+		}
 	}
 }
 
+// only is a transition's error, its record let go.
+func only(_ meet.Meet, err error) error { return err }
+
 // THE BUDGET COUNTS THE PARTICIPANTS' MESSAGES ALONE: the engine's word (a
 // seat leaving, the close) is numbered with them but spends none of it, so it
-// can always be said, the closing one included.
+// can always be said, the closing one included. Nor does the first outcome, so a
+// meet always has room for one; another one does.
 //
-// Mutation: count the engine's messages, and the sixteenth seat's message is
-// refused; drop the check, and the seventeenth is sent.
+// Mutation: count the engine's messages, or the first outcome, and the sixteenth
+// seat's message is refused; drop the check, or never count an outcome, and one
+// past the budget is sent.
 func TestTheBudgetCountsOnlyTheParticipantsMessages(t *testing.T) {
 	t.Parallel()
-	m := joined(t)
+	m := outcome(t, joined(t), "lead")
 	at := opened.Add(time.Minute)
+	if m.Used != 0 {
+		t.Errorf("the first outcome spent %d of the budget, want none of it", m.Used)
+	}
 	var err error
 	for i := range meet.MessageBudget {
-		if m, _, err = m.Send("", nil, false, false, at); err != nil {
+		if m, _, err = m.Send("", nil, false, "", at); err != nil {
 			t.Fatalf("the engine's word %d: %v", i, err)
 		}
 		from := []string{"lead", "eng"}[i%2]
-		if m, _, err = m.Send(from, nil, false, false, at); err != nil {
+		if m, _, err = m.Send(from, nil, false, "", at); err != nil {
 			t.Fatalf("message %d of the budget: %v", i+1, err)
 		}
 	}
-	if _, _, err := m.Send("eng", nil, false, false, at); !errors.Is(err, meet.ErrBudgetSpent) {
-		t.Errorf("a message past the budget = %v, want ErrBudgetSpent", err)
+	for from, kind := range map[string]types.MeetMessageKind{"eng": "", "lead": types.MeetKindOutcome} {
+		if _, _, err := m.Send(from, nil, false, kind, at); !errors.Is(err, meet.ErrBudgetSpent) {
+			t.Errorf("%s's message past the budget = %v, want ErrBudgetSpent", from, err)
+		}
 	}
-	m, seq, err := m.Send("", nil, false, true, at)
-	if err != nil || seq != 2*meet.MessageBudget+1 || m.Used != meet.MessageBudget {
+	m, seq, err := m.Send("", nil, false, types.MeetKindClosing, at)
+	if err != nil || seq != 2*meet.MessageBudget+2 || m.Used != meet.MessageBudget {
 		t.Errorf("the engine's closing word = seq %d, used %d, %v; want it numbered after every message and "+
 			"counted against nothing", seq, m.Used, err)
 	}
@@ -268,7 +293,7 @@ func TestASendMarksWhoSpokeAndWhoWasAskedAndAJoinWhereItStarts(t *testing.T) {
 	t.Parallel()
 	at := opened.Add(time.Minute)
 	m := joined(t)
-	m, seq, err := m.Send("lead", []string{"eng"}, true, false, at)
+	m, seq, err := m.Send("lead", []string{"eng"}, true, "", at)
 	if err != nil {
 		t.Fatalf("Send: %v", err)
 	}
@@ -278,7 +303,7 @@ func TestASendMarksWhoSpokeAndWhoWasAskedAndAJoinWhereItStarts(t *testing.T) {
 	if seq != 1 || lead.Spoke != 1 || eng.Asked != 1 || qa.Asked != 0 || lead.Asked != 0 || !m.LastAt.Equal(at) {
 		t.Errorf("after lead asked eng: lead %+v, eng %+v, qa %+v", lead, eng, qa)
 	}
-	m, _, err = m.Send("eng", nil, true, false, at)
+	m, _, err = m.Send("eng", nil, true, "", at)
 	if err != nil {
 		t.Fatalf("Send to everyone: %v", err)
 	}
@@ -298,8 +323,8 @@ func TestASendMarksWhoSpokeAndWhoWasAskedAndAJoinWhereItStarts(t *testing.T) {
 	}
 }
 
-// A CLOSE ENDS EVERY WAIT, and its row says how long the meet ran and how many
-// messages it carried; an answer is a closed meet's alone.
+// A CLOSE ENDS EVERY WAIT, and its row says how long the meet ran, how many
+// messages it carried, on which outcome it closed and without whom.
 func TestACloseEndsEveryWaitAndItsRowCountsTheMeet(t *testing.T) {
 	t.Parallel()
 	m := joined(t)
@@ -310,7 +335,11 @@ func TestACloseEndsEveryWaitAndItsRowCountsTheMeet(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m, _, _ = m.Send("lead", nil, false, false, opened)
+	m, _, _ = m.Send("lead", nil, false, "", opened)
+	if _, row, err := m.Close("", meet.CloseIdle, opened); err != nil || row.OutcomeSeq != 0 || row.Without != nil {
+		t.Errorf("a close with no outcome put = %+v, %v; want none on its row, and nobody it closed without", row, err)
+	}
+	m = outcome(t, m, "lead")
 	closed, row, err := m.Close("lead", meet.CloseOutcome, opened.Add(90*time.Second))
 	if err != nil {
 		t.Fatalf("Close: %v", err)
@@ -318,13 +347,9 @@ func TestACloseEndsEveryWaitAndItsRowCountsTheMeet(t *testing.T) {
 	if eng, _ := closed.Participant("eng"); eng.Waiting != nil || closed.Open() || closed.ClosedBy != "lead" {
 		t.Errorf("after the close eng waits %+v and the meet is %+v", eng.Waiting, closed)
 	}
-	if row.CloseReason != "outcome" || row.ClosedBy != "lead" || row.MessageCount != 1 || row.DurationMS != 90_000 {
-		t.Errorf("the close's row is %+v", row)
-	}
-	answered, confirmed, err := closed.Answer("eng", meet.VerdictObject, opened.Add(2*time.Minute))
-	if err != nil || len(answered.Confirmations) != 1 || answered.Confirmations[0].Verdict != meet.VerdictObject ||
-		confirmed.Verdict != "object" || confirmed.Seat != "eng" {
-		t.Errorf("eng's answer = %+v, row %+v, %v", answered.Confirmations, confirmed, err)
+	if row.CloseReason != "outcome" || row.ClosedBy != "lead" || row.MessageCount != 2 || row.DurationMS != 90_000 ||
+		row.OutcomeSeq != 2 || !slices.Equal(row.Without, []string{"eng"}) {
+		t.Errorf("the close's row is %+v, want it on message 2, without eng", row)
 	}
 }
 
@@ -342,7 +367,7 @@ func TestAJoinTakesAStartedTurnWithNoLaunchAndASeatsMoveToAnotherRun(t *testing.
 	if _, _, err := m.Join("eng", meet.HowStarted, "", "turn-2", at); !errors.Is(err, meet.ErrNoChange) {
 		t.Errorf("the same join again = %v, want ErrNoChange", err)
 	}
-	m, _, _ = m.Send("lead", nil, false, false, at)
+	m, _, _ = m.Send("lead", nil, false, "", at)
 	m, row, err := m.Join("eng", meet.HowRun, "launch-9", "turn-9", at)
 	if err != nil {
 		t.Fatalf("a move to another run: %v", err)
@@ -364,9 +389,10 @@ func update(m meet.Meet, apply func(meet.Meet) (meet.Meet, error)) (meet.Meet, e
 func TestAMessagesRowCarriesItsWordsRedacted(t *testing.T) {
 	t.Parallel()
 	id := uuid.New()
-	row := meet.MessageSent(id, 3, "eng", []string{"lead"}, "the key is "+token, true, false)
+	row := meet.MessageSent(id, 3, "eng", []string{"lead"}, "the key is "+token, true, types.MeetKindMissing)
 	if strings.Contains(row.Content, token) || !strings.HasPrefix(row.Content, "the key is") ||
-		row.MeetID != id || row.Seq != 3 || row.Sender != "eng" || !row.AsksAnswer || len(row.To) != 1 {
+		row.MeetID != id || row.Seq != 3 || row.Sender != "eng" || !row.AsksAnswer || len(row.To) != 1 ||
+		row.Kind != types.MeetKindMissing {
 		t.Errorf("the message's row is %+v", row)
 	}
 }

@@ -185,7 +185,7 @@ var contract = []Entry{
 	{"MEET_REASONS", ReadLiteral, "internal/meet.TestTheDashboardKnowsEveryMeetCode"},
 	{"MEET_CLOSE_REASONS", ReadLiteral, "internal/meet.TestTheDashboardKnowsEveryMeetCode"},
 	{"MEET_PARTICIPANT_STATES", ReadLiteral, "internal/meet.TestTheDashboardKnowsEveryMeetCode"},
-	{"MEET_VERDICTS", ReadLiteral, "internal/meet.TestTheDashboardKnowsEveryMeetCode"},
+	{"MEET_MESSAGE_KINDS", ReadLiteral, "internal/meet.TestTheDashboardKnowsEveryMeetCode"},
 
 	// named.ts
 	{"NAMED_REF_KINDS", ReadLiteral, "internal/api/queries.TestTheDashboardNamesWhatTheEngineNames"},

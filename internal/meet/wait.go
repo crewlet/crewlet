@@ -12,18 +12,24 @@ import (
 var ErrEveryoneWaits = errors.New("meet: everyone else in the meet waits already; say what they need, " +
 	"or leave the meet")
 
+// ErrAwaited refuses the wait of a participant its meet waits for: everybody else
+// still in it is done with the outcome, or waits too, so nobody is left to say
+// anything to it. Say whether you are done with the outcome, or what is missing.
+var ErrAwaited = errors.New("meet: everyone else in the meet is done with its outcome, or waits; say whether " +
+	"you are done with it, or what is missing")
+
 // Wait is m with the run of the participant key names, handed what was said to it
 // up to message read, waiting on m for job until until, a zero until being a run
 // parked on it. A wait changes no audit row, so none is answered.
 //
 // A meet wait ends at ANY message, so the meet is stuck only once every seat
-// in it waits with nothing on its way to it: Wait is [ErrEveryoneWaits] unless a
-// message past read was said to it, which ends this wait, or another seat may
-// still speak. One may when it is called (its turn is starting) or joined with no
-// live wait and its run able to speak, which speaks reports from what only
-// the run's row says (nil for every run). Run inside [Store.Update], the
-// record's revision makes it exact within one meet: of the last two seats to
-// wait at once, one is refused.
+// in it waits with nothing on its way to it: Wait is refused unless a message past
+// read was said to it, which ends this wait, or another seat may still speak. One
+// may when it is called (its turn is starting) or joined with no live wait and its
+// run able to speak, as speaks reports from the run's row (nil for every run). ONE DONE
+// WITH THE OUTCOME HAS NOTHING LEFT TO SAY, so nobody waits for it. The refusal is
+// [ErrAwaited] to a seat not done itself, else [ErrEveryoneWaits]. Run inside
+// [Store.Update], so of the last two seats to wait at once one is refused.
 func (m Meet) Wait(key, job string, until, now time.Time, read int, speaks func(Participant) bool) (Meet, error) {
 	if job == "" {
 		return Meet{}, errors.New("meet: a wait needs the job that waits")
@@ -46,36 +52,19 @@ func (m Meet) Wait(key, job string, until, now time.Time, read int, speaks func(
 			return false
 		case q.State == StateCalled:
 			return true
-		case q.State != StateJoined || q.waits(now):
+		case q.State != StateJoined || q.Waits(now) || m.IsDone(q):
 			return false
 		}
 		return speaks == nil || speaks(q)
 	})
-	if !another && p.Unread == 0 {
+	switch {
+	case another || p.Unread > 0:
+	case m.Outcome != nil && !m.IsDone(p):
+		return Meet{}, ErrAwaited
+	default:
 		return Meet{}, ErrEveryoneWaits
 	}
 	p.Waiting, p.At = &Waiting{Job: job, Until: until.UTC()}, now
-	return m.with(i, p), nil
-}
-
-// HoldClose is m left open where the participant key names closes it over
-// something said to it past message read, the last its run has been handed: its
-// outcome was written without it. It is unread no longer, as the close's answer
-// tells of it, so each message holds up one close at most. [ErrNoChange] is a
-// participant handed everything, whose close may go on.
-func (m Meet) HoldClose(key string, read int, at time.Time) (Meet, error) {
-	i := m.indexOf(key)
-	switch {
-	case !m.Open():
-		return Meet{}, ErrClosed
-	case i < 0 || m.Participants[i].State != StateJoined:
-		return Meet{}, ErrNotParticipant
-	}
-	p := m.Participants[i]
-	if p.Unread <= read {
-		return Meet{}, ErrNoChange
-	}
-	p.Unread, p.At = 0, at.UTC()
 	return m.with(i, p), nil
 }
 
@@ -96,17 +85,9 @@ func (m Meet) Unwait(key, job string, at time.Time) (Meet, error) {
 	return m.with(i, p), nil
 }
 
-// Owed is the key of every participant still in the meet, key aside, asked
-// after it last spoke: who a wait that heard nothing names as not answering.
-func (m Meet) Owed(key string) []string {
-	var owed []string
-	for _, p := range m.Participants {
-		if p.Key() != key && p.State.in() && p.Asked > p.Spoke {
-			owed = append(owed, p.Key())
-		}
-	}
-	return owed
-}
+// Owes reports whether p was asked something it has not answered since, by a message
+// or by saying it is done.
+func (p Participant) Owes() bool { return p.State.in() && p.Asked > max(p.Spoke, p.Done) }
 
 // Seated is how many participants are still in m: called or joined. Below two, a
 // meet has nobody left to answer anybody, and the engine closes it.
@@ -120,11 +101,11 @@ func (m Meet) Seated() int {
 	return n
 }
 
-// waits reports whether p's wait is live at now: a parked run's has no end, and
+// Waits reports whether p's wait is live at now: a parked run's has no end, and
 // a wait call's ends at its Until, so one that never cleared its own blocks
 // nobody. A MESSAGE SAID TO p SINCE IT BEGAN HAS ENDED IT, returned or not: read as
 // live until it does, it would have the wait of whoever spoke refused for as long
 // as the message takes to arrive.
-func (p Participant) waits(now time.Time) bool {
+func (p Participant) Waits(now time.Time) bool {
 	return p.Waiting != nil && p.Unread == 0 && (p.Waiting.Until.IsZero() || now.Before(p.Waiting.Until))
 }

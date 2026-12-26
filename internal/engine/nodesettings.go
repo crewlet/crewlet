@@ -25,6 +25,8 @@ type SettingsFile struct {
 	// of it.
 	Flags config.FlagSettings
 	Over  func(*config.Bootstrap) error
+	// Keep has the process settle the change that it tries, which stays from then on. An engine's alone.
+	Keep func() error
 }
 
 // NodeSettings is a node's settings, as its own process says them.
@@ -61,7 +63,7 @@ const (
 	// SettingsShared is a file that other nodes of the machine go by too.
 	SettingsShared SettingsRefusalCode = "shared"
 	// SettingsChanging is a file whose last change an engine of the node is trying: it hasn't got to work with it
-	// yet, and hasn't failed to.
+	// yet, and hasn't failed to, or nobody has had it keep that yet.
 	SettingsChanging SettingsRefusalCode = "changing"
 	// SettingsEdited is a file that was edited since the node started: nothing says that the node runs with
 	// what it holds, which is what a change is taken back to.
@@ -81,6 +83,8 @@ type SettingsRefusal struct {
 	Nodes []string `json:"nodes,omitempty"`
 	// Detail is what the machine said of it.
 	Detail string `json:"detail,omitempty"`
+	// AtWork is that the node is at work with its last change, which waits to be kept ([settingsfile.Change.KeepBy]).
+	AtWork bool `json:"at_work"`
 }
 
 func (r *SettingsRefusal) Error() string {
@@ -100,6 +104,9 @@ func (r *SettingsRefusal) Why() string {
 		return words.AndMore(r.Nodes, namesSaid) + oneOr(r.Nodes, " reads", " read") +
 			" the same file, and would go by what is changed here as well"
 	case SettingsChanging:
+		if r.AtWork {
+			return "the node is at work with its last change, and goes back to what it had unless somebody has it keep that"
+		}
 		return "the file was changed, and the node hasn't got to work with that yet"
 	case SettingsEdited:
 		return "the file was edited since the node started, so what it says now was never tried"
@@ -189,7 +196,7 @@ func passes(last *settingsfile.Change, unknown error, another bool) *SettingsRef
 	case unknown != nil:
 		return untold(unknown)
 	case last != nil && last.State == settingsfile.ChangeTrying:
-		return &SettingsRefusal{Code: SettingsChanging}
+		return &SettingsRefusal{Code: SettingsChanging, AtWork: !last.KeepBy.IsZero()}
 	case another && (last == nil || last.State != settingsfile.ChangeUntried):
 		return &SettingsRefusal{Code: SettingsEdited}
 	}

@@ -7,9 +7,11 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -21,11 +23,13 @@ import (
 	"github.com/crewlet/crewlet/internal/words"
 )
 
-// `crewlet fleet set`: a change of one node's settings file, which the node judges, makes and restarts with. Any node takes
-// it for any other, so it is a client of PATCH /fleet/settings/{node} (internal/api/settingschange.go).
+// `crewlet fleet set`: a change of one node's settings file, which the node judges, makes and restarts with, and `-keep` for
+// one that stays only once somebody who got in with it says so. Any node takes either for any other, so it is a client of
+// PATCH /fleet/settings/{node} and of POST …/keep (internal/api/settingschange.go).
 
 const fleetSetUsage = "usage: crewlet fleet set <node-id> <setting>=<value> … [<config.yaml>] [-check] [-now] [-force] [-wait] " +
-	"[-api URL]"
+	"[-api URL]\n" +
+	"       crewlet fleet set <node-id> -keep [<config.yaml>] [-api URL]"
 
 // settingsChangedView is its answer: a shape of this command's own, for [brokerView]'s reason.
 type settingsChangedView struct {
@@ -35,8 +39,9 @@ type settingsChangedView struct {
 		Before json.RawMessage `json:"before"`
 		After  json.RawMessage `json:"after"`
 	} `json:"moves"`
-	Warnings []config.CheckedWarning `json:"warnings"`
-	Away     *awayNodeView           `json:"away"`
+	Warnings     []config.CheckedWarning `json:"warnings"`
+	NeedsKeeping bool                    `json:"needs_keeping"`
+	Away         *awayNodeView           `json:"away"`
 }
 
 func fleetSet(environ config.Source, args []string, stdout, stderr io.Writer) error {
@@ -56,7 +61,7 @@ func fleetSet(environ config.Source, args []string, stdout, stderr io.Writer) er
 			others = append(others, arg)
 		}
 	}
-	var check, now, force, wait bool
+	var check, now, force, wait, keep bool
 	var typed *flag.FlagSet
 	client, err := nodeClientFor(environ, others, "fleet set", stderr, func(fs *flag.FlagSet) {
 		typed = fs
@@ -64,13 +69,20 @@ func fleetSet(environ config.Source, args []string, stdout, stderr io.Writer) er
 		fs.BoolVar(&now, "now", false, "don't wait for the work the node runs: "+orderFlags[engine.NodeRestart].now)
 		fs.BoolVar(&force, "force", false, "go although another node is away, or the fleet's broker or the company needs "+
 			"this one. Never with settings that it wouldn't start with")
-		fs.BoolVar(&wait, "wait", false, "wait until the node is back, and say whether it kept the change")
+		fs.BoolVar(&wait, "wait", false, "wait until the node is back, and say whether it kept the change. One that "+
+			"somebody who gets in has to have it keep, this does")
+		fs.BoolVar(&keep, "keep", false, "have the node keep the change that it is at work with and would go back from")
 	})
 	switch {
 	case typed != nil && slices.ContainsFunc(typed.Args(), givesSetting):
 		return errors.New("give every setting before the flags")
 	case err != nil:
 		return err
+	case keep && (len(settings) > 0 || check || now || force || wait):
+		return errors.New("-keep is about the change that the node is at work with already: give no setting beside it, and " +
+			"none of the other flags")
+	case keep && node != "":
+		return keepSettings(context.Background(), client, node, stdout, stderr)
 	case node == "" || len(settings) == 0:
 		fmt.Fprintln(stderr, fleetSetUsage)
 		if node == "" {
@@ -103,15 +115,70 @@ func fleetSet(environ config.Source, args []string, stdout, stderr io.Writer) er
 		return err
 	}
 	if check || says.Away == nil {
-		fmt.Fprintf(stdout, "%s would change that and restart.\n", node)
+		fmt.Fprintf(stdout, "%s would change that and restart.%s\n", node, says.keeping(node, false))
 		return nil
 	}
-	fmt.Fprintf(stdout, "%s %s. It keeps the change once it is at work with it, and otherwise goes back to what it had.\n",
-		node, says.Away.doing())
+	fmt.Fprintf(stdout, "%s %s.%s\n", node, says.Away.doing(), says.keeping(node, wait))
 	if !wait {
 		return nil
 	}
-	return followChange(context.Background(), client, *says.Away, followEvery, stdout)
+	return followChange(context.Background(), client, says, followEvery, stdout)
+}
+
+// keeping is what has node keep the change, after what it does now. waits is that this command follows it.
+func (v settingsChangedView) keeping(node string, waits bool) string {
+	const word = " The change may keep everybody out, and no other node is known to take requests. So once it is at work " +
+		"with that it goes back to what it had, unless "
+	switch {
+	case v.NeedsKeeping && waits:
+		return word + "this command still gets in."
+	case v.NeedsKeeping:
+		return fmt.Sprintf(word+"somebody who gets in has it keep the change within %.0f minutes: crewlet fleet set %s -keep",
+			engine.NodeReturnWait().Minutes(), node)
+	case v.Away == nil:
+		return ""
+	}
+	return " It keeps the change once it is at work with it, and otherwise goes back to what it had."
+}
+
+// movesTo is where the API that base names is once the change has its node listen on another port, and empty where it stays:
+// a base without that port goes through something in front of the node, or names another one.
+func (v settingsChangedView) movesTo(base string) string {
+	at, err := url.Parse(base)
+	if err != nil {
+		return ""
+	}
+	for _, move := range v.Moves {
+		if port, err := strconv.Atoi(string(move.After)); err == nil && move.Path == "api.port" && string(move.Before) == at.Port() {
+			at.Host = net.JoinHostPort(at.Hostname(), strconv.Itoa(port))
+			return at.String()
+		}
+	}
+	return ""
+}
+
+// keepSettings has node keep the change of its settings that it is at work with.
+func keepSettings(ctx context.Context, client *nodeClient, node string, stdout, stderr io.Writer) error {
+	kept, err := keptSettings(ctx, client, node)
+	if err != nil {
+		var lost noAnswer
+		if errors.As(err, &lost) {
+			fmt.Fprintf(stderr, "No answer came, so whether %s keeps it is unknown. Asking again is safe.\n", node)
+		}
+		return err
+	}
+	fmt.Fprintf(stdout, "%s keeps its change of %s.\n", node, words.And(settingPaths(kept.Settings)))
+	return nil
+}
+
+// keptSettings is the change that node keeps from here on.
+func keptSettings(ctx context.Context, client *nodeClient, node string) (*nodeSettingsChange, error) {
+	var says struct {
+		Change nodeSettingsChange `json:"change"`
+	}
+	err := client.patiently(engine.NodeOrderWait()+nodeRequestTimeout).post(ctx,
+		"/fleet/settings/"+url.PathEscape(node)+"/keep", &says)
+	return &says.Change, err
 }
 
 // givesSetting reports whether arg is one, `<setting>=<value>`, and no flag.
@@ -204,12 +271,26 @@ func byHand(node string, change *config.HandChange) string {
 }
 
 // followChange is [followOrder] for a change of the node's settings, which the node may be back without: it says what came
-// of the change, and fails where the node didn't keep it.
-func followChange(ctx context.Context, client *nodeClient, said awayNodeView, every time.Duration, stdout io.Writer) error {
-	node := said.Node
-	if err := followOrder(ctx, client, engine.NodeRestart, said, every, stdout); err != nil {
-		return fmt.Errorf("%w\n  Where the change keeps it from getting to work, it goes back to what it had by itself: "+
-			"`crewlet fleet settings %s` says what came of it", err, node)
+// of the change, and fails where the node didn't keep it. ONE THAT WAITS FOR SOMEBODY WHO GETS IN it has the node keep, since
+// that is what this command just did.
+func followChange(ctx context.Context, client *nodeClient, says settingsChangedView, every time.Duration, stdout io.Writer) error {
+	node, asked := says.Away.Node, client.base
+	if moved := says.movesTo(asked); moved != "" {
+		client.moved = func() string {
+			if client.base == asked {
+				return moved
+			}
+			return asked
+		}
+	}
+	if err := followOrder(ctx, client, engine.NodeRestart, *says.Away, every, stdout); err != nil {
+		after := "Where the change keeps it from getting to work, it goes back to what it had by itself: `crewlet fleet settings " +
+			node + "` says what came of it"
+		if says.NeedsKeeping {
+			after = "It goes back to what it had by itself, unless somebody who gets in has it keep the change: `crewlet fleet set " +
+				node + " -keep`"
+		}
+		return fmt.Errorf("%w\n  %s", err, after)
 	}
 	tick, back := time.NewTicker(every), time.Now()
 	defer tick.Stop()
@@ -217,16 +298,23 @@ func followChange(ctx context.Context, client *nodeClient, said awayNodeView, ev
 		var now nodeSettingsView
 		err := client.patiently(engine.NodeOrderWait()+nodeRequestTimeout).get(ctx,
 			"/fleet/settings/"+url.PathEscape(node)+"?defaults=false", &now)
+		if err == nil && now.Change != nil && now.Change.waits() {
+			now.Change, err = keptSettings(ctx, client, node)
+		}
+		client.movesOn(ctx, node, err)
 		switch {
 		case err != nil && !comesBack(err):
 			return err
 		case err == nil && now.Change == nil:
 			return fmt.Errorf("%s says nothing of the change any more", node)
 		case err == nil && now.Change.State == settingsfile.ChangeKept:
-			fmt.Fprintln(stdout, now.Change.became())
+			fmt.Fprintln(stdout, now.Change.became(node))
+			if client.base != asked {
+				fmt.Fprintf(stdout, "It answers at %s now.\n", client.base)
+			}
 			return nil
 		case err == nil && now.Change.settled():
-			return errors.New(now.Change.became())
+			return errors.New(now.Change.became(node))
 		case time.Since(back) > engine.NodeReturnWait():
 			return fmt.Errorf("%s is back, and doesn't say what came of the change", node)
 		}

@@ -19,8 +19,15 @@ import (
 	"github.com/crewlet/crewlet/internal/settingsfile"
 )
 
+// listensNowhere is the `api` of a settings file whose node takes no requests, and atItsAddress of one whose node does.
+const (
+	listensNowhere = "api: {auth: {admin: refuse}}"
+	atItsAddress   = `api: {port: 8000, external_url: "http://localhost:8000", auth: {admin: serve, tokens: [` +
+		"{id: ops, token: a-token-long-enough-to-pass, grants: [admin]}]}}"
+)
+
 // ownFile is a settings file in dir that a node can start with, holding more besides, as a node goes by it that was
-// started with -debug.
+// started with -debug and tries no change.
 func ownFile(t *testing.T, dir, more string) *SettingsFile {
 	t.Helper()
 	key, err := secrets.GenerateKey()
@@ -30,7 +37,7 @@ func ownFile(t *testing.T, dir, more string) *SettingsFile {
 	at := filepath.Join(dir, "crewlet.yaml")
 	writeSettings(t, at, "stream: {store_dir: "+strconv.Quote(filepath.Join(dir, "stream"))+"}\n"+
 		"secrets: {active_key_id: k1, keys: [{id: k1, material: "+secrets.EncodeKey(key)+"}]}\n"+
-		"api: {auth: {admin: refuse}}\n"+more)
+		listensNowhere+"\n"+more)
 	file, err := settingsfile.Read(at)
 	if err != nil {
 		t.Fatal(err)
@@ -39,7 +46,7 @@ func ownFile(t *testing.T, dir, more string) *SettingsFile {
 		Over: func(b *config.Bootstrap) error {
 			b.Logging.Level = "debug"
 			return nil
-		}}
+		}, Keep: func() error { return nil }}
 }
 
 func writeSettings(t *testing.T, at, text string) {
@@ -185,6 +192,11 @@ func TestWhatKeepsASettingsFileAsItIs(t *testing.T) {
 			changesIt(t, s, "node-a", "# Changed.\n")
 			triesIt(t, s, "node-a")
 		}, SettingsChanging, "the file was changed, and the node hasn't got to work with that yet"},
+		"changed, tried, and to be kept": {"", func(t *testing.T, s *SettingsFile) {
+			changesIt(t, s, "node-a", "# Changed.\n")
+			s.File = triesIt(t, s, "node-a")
+			s.File.AwaitsKeeping(time.Now().Add(time.Minute))
+		}, SettingsChanging, "the node is at work with its last change, and goes back to what it had unless somebody has it keep that"},
 		"changed, tried, and shared": {"", func(t *testing.T, s *SettingsFile) {
 			changesIt(t, s, "node-a", "# Changed.\n")
 			triesIt(t, s, "node-a")

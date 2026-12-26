@@ -354,6 +354,20 @@ func TestACrashOnAnExposedPathIsHeld(t *testing.T) {
 	}
 }
 
+// A CRASH WHOSE TOP FRAME NO REPORT MAY NAME CARRIES NO FRAMES: those below it are not where
+// it stopped, and a report says that they start there.
+func TestACrashWithNoPlaceCarriesNoFrames(t *testing.T) {
+	t.Parallel()
+	read, ok := parseCrash(moduleTrace("panic: assignment to entry in nil map",
+		modulePrefix+"internal/x.init.func1", modulePrefix+"internal/x.load"))
+	if !ok || len(read.frames) != 2 {
+		t.Fatalf("the premise: read %v, %d frames, want two", ok, len(read.frames))
+	}
+	if signal := crashSignal(read); signal.Location.Site != "" || len(signal.Frames) != 0 {
+		t.Errorf("a crash at a made-up symbol names %q and carries %+v", signal.Location.Site, signal.Frames)
+	}
+}
+
 // A HELD REPORT IS KEPT AND NEVER SENT: the company's record holds it, frames and
 // all, for a person to report privately, and the relay hears nothing.
 func TestAHeldReportIsKeptAndNeverSent(t *testing.T) {
