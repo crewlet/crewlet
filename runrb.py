@@ -15,6 +15,7 @@ B=lambda n,f,o,w,p=CH,t=CASES:(n,f,o,w,p,t)
 BREAKS=[
 B('w-model-never-excuses-a-copy','internal/chatlet/fleetcopies_test.go','\treturn back\n}','\treturn back && false\n}','./internal/chatlet ./internal/statelog','.'),
 B('zv-back-again-unsaid','internal/statelog/reanchorstanding.go','stays = after.keepOut(g, plan.GivenUp)','stays = after.keepOut(g, nil)','./internal/chatlet ./internal/statelog','.'),
+B('zv-unplaced-unsaid','internal/statelog/reanchorstanding.go','		if !untold {\n','		if untold = false; !untold {\n','./internal/chatlet ./internal/statelog','.'),
 B('zv-named-below-the-log','internal/statelog/reanchor.go','!in.evictsNobody() || in.belowFloor() && !in.Trimmed','!in.evictsNobody() || !in.Trimmed','./internal/chatlet ./internal/statelog','.'),
 B('zt-reads-past-the-first','internal/statelog/replaced.go','if cp.At.Seq >= in.FirstSeq {','if true {','./internal/chatlet ./internal/statelog','.'),
 B('zv-none-evicted-below-the-floor','internal/statelog/reanchor.go','return !in.evictsNobody() || in.belowFloor() &&','return !in.evictsNobody() || false && in.belowFloor() &&','./internal/chatlet ./internal/statelog','.'),
@@ -418,7 +419,7 @@ B('zx-never-given-up','internal/statelog/replaced.go','\t\t\tgen = min(gen, r.He
 B('x-holder-only-where-unseen','internal/statelog/reanchor.go','if (in.Followed.Unseen || in.Followed.Asks()) && !guard.Force {','if in.Followed.Unseen && !guard.Force {','./internal/chatlet ./internal/statelog','.'),
 B('x-between-unweighed','internal/statelog/replaced.go','return gen == in.Generation || in.Followed != nil','return gen == in.Generation || false && in.Followed != nil','./internal/chatlet ./internal/statelog','.'),
 B('x-below-has-no-way','internal/statelog/reanchor.go','in.offLog() || in.below() || in.belowFloor()','in.offLog() || in.belowFloor()','./internal/chatlet ./internal/statelog','.'),
-B('x-below-elsewhere-unsaid','internal/engine/reanchorwhole.go','rebuilt.Trimmed || shut && (rebuilt.Out != "" || !slices.Contains(but, peer)),','rebuilt.Trimmed,','./internal/engine','Reanchor|Replaced|Rebuilt|Undecided|Register|Below'),
+B('x-below-elsewhere-unsaid','internal/engine/reanchorwhole.go','rebuilt.Trimmed || shut && (rebuilt.Out','rebuilt.Trimmed || false && shut && (rebuilt.Out','./internal/engine','Reanchor|Replaced|Rebuilt|Undecided|Register|Below'),
 B('x-trim-left-nothing-to-compare','internal/statelog/replaced.go',' && !f.trimmedOff(cp.At.Seq, at, in):',':','./internal/chatlet ./internal/statelog','.'),
 B('x-lost-without-asking-the-rows','internal/statelog/replaced.go','\t\tif has {','\t\tif has && false {','./internal/chatlet ./internal/statelog','.'),
 B('z-ends-at-the-nearest','internal/statelog/reanchored.go',' && (until == 0 || r.openerSeq < until)','','./internal/chatlet ./internal/statelog','.'),
