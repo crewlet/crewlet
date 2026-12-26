@@ -14,10 +14,17 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'step 61b4ada32f59dea8b6cd50abf7cb3038f36f4f97 cac6118879a26bd22e66f805055a2e742560ccb1'
-          - 'step 0f215f7a87ef9857f55ce664670a503c5039f3dc adb4d0c36765c9d72abe363d80e6806296eb043d'
-          - 'step b676ef9e6f62cc1a692abe17bd7347d6a61f19ab df9476b78fac8d9fcfe8466d812cd35b95a0b31d'
-          - 'step 76d635bf59718bee02d0e4bace42ec3f71607f0d 8fbd1ec6a6a6e0b3a042fd9a99202511d35954d3'
+          - 'brkset a-later-eviction-refuses-a-gate nobody-looked-for-before-the-record no-way-on-past-a-restored-log r-abandon-whoever-opened f-died-is-replaced w-peers-unfinished-is-done z-out-gate-applies-nowhere zq-lost-with-it-unsaid'
+          - 'brkset a-copy-refused-for-this-node nobody-looked-for-behind-the-record another-log-a-restore-took-splits r-engine-row-whoever-opened f-replaced-is-died w-own-unfinished-is-done z-out-not-asked zo-unread-unsaid-standing'
+          - 'brkset a-gate-nobody-can-place-is-pending openers-up-to-a-gap told-to-evict-where-it-cant r-engine-floor-whoever-opened f-knows-not-asked w-counts-past-the-record z-given-for-good zv-behind-by-number'
+          - 'brkset fold-an-evicted-writers-gate deciders-up-to-a-gap an-unplaced-eviction-of-it-not-said r-engine-asks-nothing f-says-this-one-alone w-dropped-forgotten-at-the-next b-stray-gate-is-its-own zv-untold-is-behind'
+          - 'brkset a-lost-eviction-drops-what-its-node-wrote sent-to-an-eviction-the-log-takes-from-nobody a-lost-eviction-of-it-not-said r-own-left-out f-evictions-as-the-copy w-unfinished-gave-up b-opener-gone-unsaid zv-held-is-asked'
+          - 'brkset an-eviction-counts-on-a-trimmed-log a-row-judged-by-its-number-alone rows-asked-of-a-node-with-none r-evicted-counted-with-the-others f-old-gates-unread w-trim-below-unasked b-opener-gone-whatever zv-untold-says-another'
+          - 'brkset only-generation-0-cant-be-placed a-row-on-the-new-log-by-its-number alone-past-a-restored-log-it-stays-out r-past-its-own-opener f-lacked-unsaid w-later-counted-twice b-opener-gone-not-in-plan zv-number-is-the-record'
+          - 'brkset rows-the-trim-went-past-place-a-gate left-said-of-an-unread-log a-readmission-on-the-new-log-not-asked r-asks-in-the-restored-case-too f-off-stays-at-its-checkpoint w-before-counted b-opener-gone-one-side zv-ledger-by-number'
+          - 'brkset no-rows-place-a-gate rows-judged-by-the-deleted-stream a-readmitted-one-writes-nothing r-from-the-deleted-logs-number f-peers-cant-be-passed w-meanwhile-unasked b-opener-gone-of-evicted zv-ledger-any-generation'
+          - 'brkset a-record-that-says-who-stood-places-nobody a-peer-with-no-row-not-named what-a-reanchor-took-asked-of-the-clock r-a-stopped-count-is-whole f-through-unsaid w-furthest-unasked zt-not-gone-on-over zv-later-is-no-sign'
+          - 'brkset a-restored-logs-record-not-asked its-record-doesnt-say-it-is-back taken-over-by-its-sequence-alone r-steps-over-a-lost-record f-holders-unnamed w-other-logs-number zt-stood-unasked zv-earlier-is-no-sign'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -26,7 +33,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: a95a31bfeee428bc5fcd46af86814238073fe54d
+          ref: 4b3d1007dda3c9c619606243eb99296223dc3967
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
