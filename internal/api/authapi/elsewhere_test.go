@@ -274,6 +274,7 @@ func (d askedElsewhere) SignIn(ctx context.Context, login, blind string) (iamdom
 // WHAT A PERSON TYPED STAYS ON THE NODE IT WAS TYPED ON, their login aside: neither
 // the password nor the code is in anything a sign-in asks another node for, an
 // address is asked about by its blind, and a recovery code by its stored digest.
+// READ AS HANDED OVER, not off the wire: internal/engine reads a look-up's bytes.
 //
 // Mutation: ask with the address itself; spend the recovery code as typed.
 func TestNoTypedSecretIsInWhatASignInAsks(t *testing.T) {

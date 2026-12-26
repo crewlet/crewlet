@@ -211,24 +211,27 @@ func TestASignInElsewhereNeverWritesHere(t *testing.T) {
 	alone.core.Store(node.core.Load())
 	in := alone.SignInElsewhere(iamdomain.Author{Name: "dana.founder", Kind: iam.KindPerson,
 		OperatorID: iam.SessionName(replaced.Lineage)})
-	before, err := node.IdentityLogEnd(t.Context())
-	must("read the log's end", err)
+	unopened := start()
 	_, spent := in.SpendSecondFactor(t.Context(), use(8))
 	_, closed := in.CloseSession(t.Context(), replaced.Lineage, person, "replaced", opID())
-	_, opened := in.OpenSession(t.Context(), start())
-	after, err := node.IdentityLogEnd(t.Context())
-	must("read the log's end again", err)
+	_, opened := in.OpenSession(t.Context(), unopened)
 	for what, err := range map[string]error{"the code": spent, "the end": closed, "the session": opened} {
 		var unserved *estate.ErrUnserved
 		if !errors.As(err, &unserved) {
 			t.Errorf("%s no node could take = %v, want it unserved", what, err)
 		}
 	}
-	if after != before {
-		t.Errorf("this node's log moved from %d to %d, want nothing written", before, after)
-	}
+	// WHAT THE OWN WRITER STILL TAKES was not done, and once it has applied these two
+	// its rows hold whatever was written before them.
+	_, err = own.SpendSecondFactor(t.Context(), use(8))
+	must("the own writer records the code nobody took", err)
 	_, err = own.CloseSession(t.Context(), replaced.Lineage, person, "signed out", opID())
-	must("the own writer ends the session", err)
+	must("the own writer ends the session nobody ended", err)
+	sessions, err := node.IAM().Sessions(t.Context(), person)
+	must("list the person's sessions", err)
+	if len(sessions) != 1 || sessions[0].Lineage != replaced.Lineage {
+		t.Errorf("the person has %+v, want %s alone and none under %s", sessions, replaced.Lineage, unopened.Lineage)
+	}
 }
 
 // THE END OF A REPLACED SESSION LEAVES THE TIME TO OPEN THE NEW ONE, however long

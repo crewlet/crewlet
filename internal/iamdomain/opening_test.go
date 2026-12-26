@@ -76,7 +76,9 @@ func TestASignInMadeForAnotherNodeIsJudgedOnTheseRows(t *testing.T) {
 
 // ONE CODE IS USED ONCE, WHICHEVER NODES IT IS TYPED THROUGH: with its use on the
 // log, a second node records none, before its own rows hold the first or after,
-// so the sign-in typed there opens nothing. The CONTROL is that node's next code.
+// so the sign-in typed there, which opens its session after the use, opens none.
+// The second node's writer is asked here itself, not over the estate's router. The
+// CONTROL is that node's next code.
 //
 // Mutation: drop the used step's arm of [iamdomain.FactorSpend.Of].
 func TestOneCodeAtTwoNodesIsUsedOnce(t *testing.T) {
