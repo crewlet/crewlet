@@ -17,15 +17,8 @@ type DescribedAmong interface {
 // in offered: a [DescribedAmong] tool's own, through every [Wrapper] around it,
 // else its Description.
 func DescriptionAmong(tool Callable, offered []string) string {
-	for t := tool; t != nil; {
-		if d, ok := t.(DescribedAmong); ok {
-			return d.DescriptionAmong(offered)
-		}
-		w, ok := t.(Wrapper)
-		if !ok {
-			break
-		}
-		t = w.Unwrap()
+	if d, ok := declaring[DescribedAmong](tool); ok {
+		return d.DescriptionAmong(offered)
 	}
 	return tool.Description()
 }

@@ -292,6 +292,11 @@ func walkUntil(ctx context.Context, by time.Time, walk func(context.Context) err
 	}
 	reading, cancel := context.WithDeadline(ctx, by)
 	defer cancel()
+	// A TIME ALREADY UP BEGINS NO WALK: a read can still answer on a context that is done, and what is
+	// known would then hang on which came first.
+	if reading.Err() != nil && ctx.Err() == nil {
+		return errTimeUp
+	}
 	err := walk(reading)
 	if err != nil && reading.Err() != nil && ctx.Err() == nil {
 		return errTimeUp
