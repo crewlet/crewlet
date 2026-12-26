@@ -14,8 +14,7 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'say ./internal/engine ^TestZv[123]$|^TestANodeLeftBehindEvictsAPeerThatTrimmed$ 3'
-          - 'stress ^TestANodeLeftBehindEvictsAPeerThatTrimmed$ 8 6 no'
+          - 'look ./internal/engine ^TestZZSplit$ 90'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -24,7 +23,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 2bd071823c571d11e690b673fd78a95850c74d96
+          ref: 5d578e0b8a9a6babef2848f1a548b3c2db23557a
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
