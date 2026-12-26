@@ -500,6 +500,9 @@ func (f *Fleet) NodeRecords(ctx context.Context) (out coord.NodeRecords, err err
 	if out.Positions, err = f.Positions(ctx); err != nil {
 		return out, err
 	}
+	if out.Clocks, err = f.Clocks(ctx); err != nil {
+		return out, err
+	}
 	if out.Retirements, err = f.NodeRetirements(ctx); err != nil {
 		return out, err
 	}

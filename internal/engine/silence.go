@@ -12,8 +12,10 @@ import (
 // HOW LONG A NODE HAS RUN NO ENGINE, for what is given up with it. One that was killed writes
 // nothing of it, so from its lease's lapse to its next start no record names it: for the minutes
 // its machine takes to boot, mostly, with every box still on its disk. IT IS GONE ONLY ONCE THAT
-// HAS LASTED THE HOST GRACE ([sandbox.Manager.HostGrace]), by one count whoever asks: from the last
-// row it wrote in the fleet's store, which every node does each [statelog.PositionHeartbeat].
+// HAS LASTED THE HOST GRACE ([sandbox.Manager.HostGrace]), by one count whoever asks: from when its
+// row in the fleet's store, which every node writes each [statelog.PositionHeartbeat], says that an
+// engine last ran there. NOT FROM THE ROW: a node that fails its start tries again, and writes one
+// each time.
 
 // silentFor is how long node has run no engine as far as can be told, at being where it is: zero
 // for one that runs. An error is a register that couldn't be read, which says nothing of the node.
@@ -21,34 +23,31 @@ func (e *Engine) silentFor(ctx context.Context, node string, at whereabouts) (ti
 	if _, runs := at.engine(); runs || e.backends.Fleet == nil {
 		return 0, nil
 	}
-	rows, err := e.backends.Fleet.Positions(ctx)
+	nodes, err := e.backends.Fleet.NodeRecords(ctx)
 	if err != nil {
-		return 0, fmt.Errorf("engine: read when node %s was last heard from: %w", node, err)
+		return 0, fmt.Errorf("engine: read when an engine last ran on node %s: %w", node, err)
 	}
-	clocks, err := e.backends.Fleet.Clocks(ctx)
-	if err != nil {
-		return 0, fmt.Errorf("engine: read when node %s last wrote its clock: %w", node, err)
-	}
-	return heardBefore(rows, clocks, node), nil
+	return ranBefore(nodes.Positions, nodes.Clocks, node), nil
 }
 
-// heardBefore is how long before the newest of rows node was last heard: by its row among them, or,
-// without `data`, among clocks. THE LATER OF THE TWO, since neither ever leaves the store and a node
+// ranBefore is how long before the newest of rows an engine last ran on node: by its row among them,
+// or, without `data`, among clocks. THE LATER OF THE TWO, since neither ever leaves the store and a node
 // may have given up `data` or taken it on. NOBODY IS SILENT FOR LONGER THAN ANOTHER WAS HEARD
 // ([registerKept]): after the whole company was down every other node's row is as old as that
-// lasted. One with neither row has been silent for as long as that. Stamp against stamp, all of
+// lasted. One with neither row has been silent for as long as that, and one that never got its first
+// engine started since its first row. Stamp against stamp, all of
 // them the store's.
-func heardBefore(rows []coord.NodePositions, clocks []coord.NodeClock, node string) time.Duration {
+func ranBefore(rows []coord.NodePositions, clocks []coord.NodeClock, node string) time.Duration {
 	newest, listened := registerKept(rows)
 	var last coord.Stored[coord.InPositions]
 	for _, row := range rows {
 		if row.NodeID == node {
-			last = row.StoredAt
+			last = row.Ran()
 		}
 	}
 	for _, clock := range clocks {
-		if clock.NodeID == node && last.Before(clock.StoredAt) {
-			last = clock.StoredAt
+		if clock.NodeID == node && last.Before(clock.Ran()) {
+			last = clock.Ran()
 		}
 	}
 	if last.IsZero() {
