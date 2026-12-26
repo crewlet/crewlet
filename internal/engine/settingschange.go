@@ -298,10 +298,10 @@ func (e *Engine) sparesSettings(ctx context.Context, judged settingsJudged) erro
 	if judged.moved("node.roles") || judged.moved("api.port") {
 		// BOUNDED, as in [Engine.changeSettings], or nothing is left to check the file's start in, which holds a change
 		// that is forced as well.
-		ctx, cancel := context.WithTimeout(ctx, placeWait)
-		defer cancel()
+		others, read := context.WithTimeout(ctx, placeWait)
+		defer read()
 		roles := judged.is.Profile(e.id).Roles
-		return undecided(e.rolesSpare(ctx, func(role placement.NodeRole) bool {
+		return undecided(e.rolesSpare(others, func(role placement.NodeRole) bool {
 			return roles.Has(role) && (role != placement.RoleIngress || takesRequests(judged.is, e.id))
 		}))
 	}
