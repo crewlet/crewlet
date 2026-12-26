@@ -337,7 +337,8 @@ const (
 	exitError = 1
 	exitUsage = 2
 	// exitNothing is -interrupt-once finding no turn in flight: nothing was
-	// cut short, so the next turn would start with no helper bounding it.
+	// cut short, so the next turn would start with no helper bounding it; and
+	// claude-init finding a stream past where its init event stands.
 	exitNothing = 3
 	// exitLost is codex-hold or codex-alive finding the harness's server gone:
 	// the work the run held went with it, so nothing the engine says can be

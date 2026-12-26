@@ -610,7 +610,7 @@ func startedPlugins(f flags, stderr io.Writer, getenv func(string) string) (stra
 	if err = json.Unmarshal(raw, &own); err != nil {
 		return "", err
 	}
-	line, err := claudeInitEvent(f.stream)
+	line, _, err := claudeInitEvent(f.stream)
 	if err != nil {
 		return "", err
 	}
