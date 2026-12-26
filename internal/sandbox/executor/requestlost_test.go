@@ -586,6 +586,7 @@ func TestAClaudeCodeRunThatLostARequestKeepsItsResult(t *testing.T) {
 // Mutation: leave the read out of a signal's trap, and its row goes red.
 func TestATeardownReadsAndRemovesClaudeCodesLog(t *testing.T) {
 	t.Parallel()
+	signalsDeliverable()
 	for _, sig := range []string{"TERM", "INT", "HUP"} {
 		p := executor.Paths{Home: t.TempDir()}
 		for _, dir := range []string{p.WorkDir(), p.ClaudeConfigDir()} {
