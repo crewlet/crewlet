@@ -14,7 +14,24 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'histp 9000620'
+          - 'seeds 0-500'
+          - 'seeds 1000000-1000500'
+          - 'seeds 2000000-2000500'
+          - 'seeds 3000000-3000500'
+          - 'seeds 4000000-4000500'
+          - 'seeds 5000000-5000500'
+          - 'seeds 6000000-6000500'
+          - 'seeds 7000000-7000500'
+          - 'seeds 8000000-8000500'
+          - 'seeds 9000000-9000500'
+          - 'seeds 10000000-10000500'
+          - 'cases'
+          - 'suite ./internal/statelog/... ./internal/queue/jetstream ./internal/worklet'
+          - 'suite ./cmd/crewlet'
+          - 'suite ./internal/engine'
+          - 'step 2e2b63c2d55a694659bf6b30f925c20801253ec9 79f94e36e1de6e57dd204742c7696f72ae2dd260 61f29aa8871f29daad3e95d079cce4df1ed3be64'
+          - 'step a5227f9bcb8092bcd5e0ebd4b297b150a0da4c36 57f43ec5c91bf88abe0f4c4b0dadfde3a751dedf fb710dcac7f3994d855317fc5f2e7b25c9010b2f'
+          - 'step 7f2b8d1b0b94cec6f127208b671776795e4c3a3e 2e0e78c50b9513691b665df337cc07f47768c880 58bcaa1808336ffc901de8a888aebd5e9a78a933'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -23,7 +40,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 61f21d25d733e927b7e361c450c1104005c65fb1
+          ref: 7eef6a2469829f43d0f6455d718d067a84b69933
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
