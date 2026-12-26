@@ -14,7 +14,15 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'seeds 10090179-10090180 10090111-10090112 10070175-10070176 10070067-10070068'
+          - 'brkset f-asks-over-the-newest f-more-than-the-line-unsaid w-unfinished-gave-up zx-unfinished-asks-what-stands'
+          - 'brkset zx-unfinished-asks-its-own zx-by-number zx-asks-what-both-went-through f-asks-again-what-was-given-up'
+          - 'brkset zx-deleted-rows-went-through zx-same-rows-asked zx-same-rows-more zx-same-rows-never-more'
+          - 'brkset zx-never-given-up w-model-log-excuses-what-never-was w-model-log-excuses-a-left-one zf-first-record-alone'
+          - 'brkset zf-every-floor-counts zf-peer-by-first-record zf-own-by-first-record zf-engine-says-no-floor'
+          - 'brkset zf-unread-names-one zf-unread-unsaid zf-an-empty-ones-counts zs-by-numbers-alone'
+          - 'brkset zs-further-is-certain zs-past-its-record force-passes-a-whole-log force-never-passes'
+          - 'brkset sent-to-an-eviction-the-log-takes-from-nobody no-way-on-past-a-restored-log x-below-has-no-way'
+          - 'brkset zu-peers-all-serve zu-evicts-anywhere'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -23,7 +31,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 233a21faaea0bcbc1b922b87d7cb204cfe7ab879
+          ref: b688a0534ab9c0eb4b05dafc157d8724a8c136ce
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
