@@ -15,9 +15,11 @@ jobs:
       matrix:
         what:
           - 'cases'
-          - 'suite ./internal/statelog/ ./cmd/crewlet/ ./internal/queue/jetstream/ ./internal/worklet/'
-          - 'one TestALoneNodeGoesOnOver'
+          - 'suite ./internal/statelog/ ./cmd/crewlet/ ./internal/worklet/ ./internal/queue/jetstream/'
+          - 'suite ./internal/engine/'
+          - 'seeds 10000000-10000250'
           - 'hist 10000021 10000190 10000155 10000015 10000066'
+          - 'brkset nobody-looked-for-before-the-record nobody-looked-for-behind-the-record nobody-looked-for-a-peer-that-came-back zo-lands-anywhere zo-unnamed-goes zo-stops-at-any zo-writer-unsaid zo-end-uncompared zo-floor-of-before zo-unread-unsaid-standing zt-stamps-unread zt-floor-unread zt-died-is-in-the-way'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -26,7 +28,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 00bf60b6f8261db50715ffd95afc2eabddb5f36e
+          ref: 9d37c25ac30f9de06411cdf389e99411d82c9439
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
