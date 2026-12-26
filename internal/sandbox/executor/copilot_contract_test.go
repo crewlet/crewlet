@@ -63,10 +63,6 @@ func copilotReachesTheBridgesRoute(t *testing.T) {
 	if err := box.WriteFile(t.Context(), p.CopilotAttempt(), []byte("1\n")); err != nil {
 		t.Fatal(err)
 	}
-	extension, err := box.ReadFile(t.Context(), p.CopilotExtension()+"/extension.mjs")
-	if err != nil || extension == nil {
-		t.Fatalf("the run was written no extension (%v)", err)
-	}
 	stub, err := os.ReadFile(executor.CopilotProbeSDK)
 	if err != nil {
 		t.Fatal(err)
@@ -76,11 +72,16 @@ func copilotReachesTheBridgesRoute(t *testing.T) {
 	files := map[string][]byte{
 		filepath.Join(sdk, "package.json"): []byte(`{"name":"@microsoft/copilot-sdk","type":"module",` +
 			`"exports":{"./extension":"./extension.mjs"}}`),
-		filepath.Join(sdk, "extension.mjs"):        stub,
-		filepath.Join(dir, "ext", "extension.mjs"): extension,
+		filepath.Join(sdk, "extension.mjs"): stub,
 	}
-	for _, name := range []string{"copilot_hold.mjs", "hold_client.mjs"} {
-		files[filepath.Join(dir, "ext", name)] = []byte(boxFile(t, box, p.CopilotExtension()+"/"+name))
+	// EVERY FILE THE RUN WAS WRITTEN, never a list of them: an import this left out
+	// would end the extension before it joined.
+	written, err := os.ReadDir(p.CopilotExtension())
+	if err != nil || len(written) == 0 {
+		t.Fatalf("the run was written no extension (%v)", err)
+	}
+	for _, file := range written {
+		files[filepath.Join(dir, "ext", file.Name())] = []byte(boxFile(t, box, p.CopilotExtension()+"/"+file.Name()))
 	}
 	for name, body := range files {
 		if err := os.MkdirAll(filepath.Dir(name), 0o700); err != nil {
