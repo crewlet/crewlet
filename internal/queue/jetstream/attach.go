@@ -18,6 +18,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/backoff"
 	"github.com/crewlet/crewlet/internal/events"
+	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/panics"
 	"github.com/crewlet/crewlet/internal/queue"
@@ -709,7 +710,7 @@ func (q *Queue) Loops() []Loop {
 // than its unsubscribe returning: the client ends the consumption on its own
 // goroutine, and a message already in the callback's path can still be handed
 // over. Read off the consumption's Closed signal, which the client closes once
-// its callback has returned for the last time.
+// its callback has returned for the last time ([feed.end]).
 func (q *Queue) StreamSubscriptions() int {
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -718,15 +719,46 @@ func (q *Queue) StreamSubscriptions() int {
 }
 
 // consumingFeeds drops the feeds whose consumption has ended.
-func consumingFeeds(feeds []<-chan struct{}) []<-chan struct{} {
-	return slices.DeleteFunc(feeds, func(ended <-chan struct{}) bool {
+func consumingFeeds(feeds []*feed) []*feed {
+	return slices.DeleteFunc(feeds, func(f *feed) bool {
 		select {
-		case <-ended:
+		case <-f.ended:
 			return true
 		default:
 			return false
 		}
 	})
+}
+
+// endFeeds ends every live feed still open at q's stop, and waits until each has
+// given up its consumer and the broker has taken that: for a request's term at
+// most, which a subscriber still at work on an event may outlast, and not at all
+// with the connection down, which carries nothing.
+func (q *Queue) endFeeds(ctx context.Context) {
+	q.mu.Lock()
+	q.feeds = consumingFeeds(q.feeds)
+	feeds := slices.Clone(q.feeds)
+	q.mu.Unlock()
+	for _, f := range feeds {
+		_ = f.unsubscribe(ctx)
+	}
+	if !q.nc.IsConnected() {
+		return
+	}
+	q.waitsFor(waitForFeeds)
+	ctx, cancel := context.WithTimeout(ctx, jsapi.RequestTerm)
+	defer cancel()
+	for _, f := range feeds {
+		select {
+		case <-f.ended:
+		case <-ctx.Done():
+			return
+		}
+	}
+	// One unsubscribed just before gave its consumer up by itself, and one of
+	// these a moment ago: neither waits for an answer, and an embedded broker
+	// ends right after this connection.
+	_ = q.nc.FlushWithContext(ctx)
 }
 
 // --- attaching ------------------------------------------------------------

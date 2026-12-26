@@ -186,9 +186,9 @@ func TestATimingWithAnyFieldUnsetIsRefused(t *testing.T) {
 		"ReadWith":   func(tm Timing) error { return read(t.Context(), tm, ask) },
 		"Place":      func(tm Timing) error { return tm.Place(t.Context(), ask, nil) },
 		"MakeOwn": func(tm Timing) error {
-			_, err := MakeOwn(t.Context(), tm, func(ctx context.Context) (struct{}, error) {
+			_, err := MakeOwn(t.Context(), tm, func(ctx context.Context, _ string) (struct{}, error) {
 				return struct{}{}, ask(ctx)
-			}, func(struct{}) {})
+			}, func(string, struct{}) {})
 			return err
 		},
 	}

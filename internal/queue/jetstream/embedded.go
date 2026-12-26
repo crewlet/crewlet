@@ -1911,9 +1911,11 @@ func dialLeaseOptions(cfg Config) ([]nats.Option, *infoDialer, error) {
 // ([Queue.SubscribeStream]) and a domain log's watch ([DomainLog.Watch]).
 //
 // A minute for both: long enough that a client whose connection blipped (it
-// redials every second, [dialOptions]) finds its consumer, short enough that
-// one whose client is gone stops costing the member memory and matching, with
-// nothing having to delete it.
+// redials every second, [dialOptions]) finds its consumer. THE BACKSTOP, not
+// what removes one: its client gives it up ([Queue.discard]), and what a killed
+// process left goes with its node's next start ([jsapi.ClearLeft]). The broker
+// counts the minute anew each time the member holding the consumer starts, so
+// one that never stays up for it reaps nothing.
 const ephemeralInactive = time.Minute
 
 // SubscribeStream creates an ephemeral per-caller broadcast subscription.
@@ -1947,9 +1949,16 @@ func (q *Queue) SubscribeStream(ctx context.Context, pattern string, h queue.Str
 		return nil, err
 	}
 	q.mu.Lock()
-	q.feeds = append(consumingFeeds(q.feeds), f.ended)
+	q.feeds = append(consumingFeeds(q.feeds), f)
+	stopping := q.closed
 	q.mu.Unlock()
 	go f.supervise() //nolint:contextcheck // the feed's own scope, detached so it outlives the call (above)
+	if stopping {
+		// BEGUN AS THE QUEUE STOPPED, which may have ended the feeds already
+		// ([Queue.endFeeds]).
+		_ = f.unsubscribe(ctx)
+		return nil, ErrClosed
+	}
 	return f.unsubscribe, nil
 }
 

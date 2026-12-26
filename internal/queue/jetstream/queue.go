@@ -164,8 +164,9 @@ type Config struct {
 
 	// Process is the engine process this member runs in (internal/incarnation),
 	// which its server names in every answer to the other members
-	// ([Queue.OthersLack]): ServerName outlives it. Embedded only, and empty for
-	// one that runs in no node's engine.
+	// ([Queue.OthersLack]): ServerName outlives it. With ServerName it is also
+	// whose the consumers are that this client makes for itself alone, on any
+	// broker ([jsapi.API.For]). Empty for one that runs in no node's engine.
 	Process string
 
 	// Replicas is the stream replica count. 1 for solo; 3 for a fleet,
@@ -374,12 +375,12 @@ type Queue struct {
 	// idlePulls keeps the standing pulls no attachment holds (mailbox.go).
 	idlePulls pullPool
 
-	// feeds is the end of consumption of every live feed this client
-	// opened ([Queue.SubscribeStream]) that had not ended when it was last
-	// read, for [Queue.StreamSubscriptions]. Pruned of the ended ones
-	// whenever it is touched, so it holds no more than the feeds open at
-	// once since.
-	feeds []<-chan struct{}
+	// feeds is every live feed this client opened ([Queue.SubscribeStream])
+	// whose consumption had not ended when it was last read, for
+	// [Queue.StreamSubscriptions] and the stop ([Queue.endFeeds]). Pruned of
+	// the ended ones whenever it is touched, so it holds no more than the
+	// feeds open at once since.
+	feeds []*feed
 
 	// feedGaps and feedRestarts count every gap and restart a live feed
 	// reports ([Queue.OnFeedGap], [Queue.OnFeedRestart]), nil counting
@@ -700,15 +701,16 @@ func (c Config) Clustered() jsprovision.Clustered {
 	return jsprovision.Clustered(c.URL != "" || c.ClusterName != "" || len(c.LeafURLs) > 0)
 }
 
-// API is the JetStream this configuration's clients address: the embedded
-// fleet's own domain for every broker the engine starts, member and leaf
-// alike, and an external cluster's account for one it dials. See
-// [jsapi].
+// API is the JetStream this configuration's clients address, as its node's
+// process: the embedded fleet's own domain for every broker the engine starts,
+// member and leaf alike, and an external cluster's account for one it dials.
+// See [jsapi].
 func (c Config) API() jsapi.API {
+	api := jsapi.Embedded()
 	if c.URL != "" {
-		return jsapi.Account()
+		api = jsapi.Account()
 	}
-	return jsapi.Embedded()
+	return api.For(c.ServerName, c.Process)
 }
 
 // API is the JetStream this queue's clients address, which every other
@@ -2138,6 +2140,7 @@ const (
 	waitForLoops   stopWait = "the loops to return"
 	waitForKeeps   stopWait = "the dead letters being kept"
 	waitForPulls   stopWait = "what was on its way to the pulls it ended"
+	waitForFeeds   stopWait = "the live feeds to give up their consumers"
 	waitForAnswers stopWait = "the broker to have taken the last answers"
 )
 
@@ -2156,6 +2159,7 @@ func (q *Queue) waitsFor(what stopWait) {
 // held, one that spends its budget kept as a dead letter first, a write that
 // crosses a link at its bytes' pace ([Queue.endLoops]); so has what was on its way
 // to a pull ([Queue.endPulls]); and the broker took it all ([Queue.awaitAnswers]).
+// Nor does it leave a live feed's consumer behind ([Queue.endFeeds]).
 // Each wait is bounded by ctx, the stop's own allowance, and by its own; a keep the
 // close cuts all the same leaves its message unterminated, for the next delivery to
 // keep ([attachment.returnMsg]).
@@ -2199,6 +2203,7 @@ func (q *Queue) Stop(ctx context.Context) error {
 	}
 
 	if q.nc != nil {
+		q.endFeeds(ctx)
 		// LAST before the close: what a loop hands back as it ends is an
 		// answer too, and so is what goes back from an ended pull.
 		q.awaitAnswers(ctx)
