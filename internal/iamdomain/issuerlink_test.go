@@ -142,6 +142,9 @@ func TestALinkIsADirectoryValueWithOneHolder(t *testing.T) {
 		if err != nil || held.ID != want {
 			t.Errorf("the subject resolves to %q (%v), want %q", held.ID, err, want)
 		}
+		if want != "" && held.IssuerLink != blind {
+			t.Errorf("%s is read as linked to %q, want %q", want, held.IssuerLink, blind)
+		}
 	}
 
 	if _, err := set(rig.sarah, blind, "op-link-sarah"); err != nil {
@@ -328,5 +331,15 @@ func TestAnIssuersWordIsReadWithThePersonsCounters(t *testing.T) {
 	}
 	if err := rig.opens(in.PersonID, iamdomain.SessionProof{Issuer: blind, VouchedAt: &at}); err != nil {
 		t.Errorf("a sign-in vouched for since was refused: %v", err)
+	}
+	// THE LINK IS READ BY LOGIN AND BESIDE A SESSION TOO: an issuer's notice names
+	// whoever signs in with a password, or carries a session on, by it alone.
+	byLogin, err := rig.reader(t).PersonByLogin(t.Context(), held.Login)
+	if err != nil || byLogin.IssuerLink != blind {
+		t.Errorf("read by login as linked to %q (%v), want %q", byLogin.IssuerLink, err, blind)
+	}
+	seen, err := rig.reader(t).Resolve(t.Context(), "", in.PersonID)
+	if err != nil || seen.Person.IssuerLink != blind {
+		t.Errorf("read beside a session as linked to %q (%v), want %q", seen.Person.IssuerLink, err, blind)
 	}
 }

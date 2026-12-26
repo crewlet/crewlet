@@ -126,6 +126,10 @@ type PersonRow struct {
 	// Seat is the seat handle this person is bound to. seat.go is what it
 	// is for.
 	Seat string
+
+	// IssuerLink is the blind of the issuer's account linked to this person
+	// (ADR-0185), empty for none: what an issuer's notice names them by.
+	IssuerLink string
 }
 
 // Row is which row of the session table a bearer landed on.
