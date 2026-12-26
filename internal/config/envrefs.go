@@ -67,7 +67,9 @@ func References(payload any) []Reference {
 // it while naming nothing, so an index of the names written called it read by
 // nothing, and deleting it signed the entry out. Reported at the field that
 // falls back — `providers.llm.default.auth.token` — because that is where an
-// operator would write the reference instead.
+// operator would write the reference instead. A connection to a module reads
+// what the engine keeps for it and every agent's secrets the same way, under
+// names only the module's definition gives ([Company.AttachModules]).
 func (c *Company) VariablesRead() []Reference {
 	if c == nil {
 		return References(nil)
@@ -75,6 +77,9 @@ func (c *Company) VariablesRead() []Reference {
 	out := References(c)
 	for key, entry := range c.Providers.LLM {
 		out = append(out, fallbackReads(key, entry)...)
+	}
+	for f := range c.forms(c.Connected) {
+		out = append(out, f.keptReads()...)
 	}
 	slices.SortFunc(out, func(a, b Reference) int {
 		return cmp.Or(cmp.Compare(a.Path, b.Path), cmp.Compare(a.Name, b.Name))

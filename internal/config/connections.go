@@ -88,6 +88,26 @@ func (f form) unanswered() []*module.Setting {
 	})
 }
 
+// keptReads is every value the engine keeps for f under a name of its own
+// making, at the connection it is kept for.
+func (f form) keptReads() []Reference {
+	var out []Reference
+	add := func(value string) {
+		out = append(out, Reference{Path: f.path.String(), Name: module.SecretName(f.connection, value, f.agent)})
+	}
+	for _, k := range f.Keeps {
+		if k.Issued == nil {
+			add(k.Name)
+		}
+	}
+	for _, s := range f.Settings {
+		if s.Kind == module.SettingSecret && f.agent != "" {
+			add(s.Name)
+		}
+	}
+	return out
+}
+
 // forms is every form somebody of the company filled in, by the definition of
 // says each connection has. A connection it has none for is passed over.
 func (c *Company) forms(of func(connection string) (*module.Definition, bool)) iter.Seq[form] {
