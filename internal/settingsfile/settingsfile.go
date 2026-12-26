@@ -32,7 +32,7 @@
 // is what the node got to work with last.
 //
 // ONE THAT MAY HAVE SHUT EVERYBODY OUT stays on trial while the node is at work with it, until somebody
-// who got in has the node keep it ([Asked.NeedsKeeping], [File.AwaitsKeeping]).
+// who got in has the node keep it (ADR-3733; [Asked.NeedsKeeping], [File.AwaitsKeeping]).
 //
 // NOTHING IS PUT BACK OVER AN EDIT: the record has the digests of the text before the change and
 // after it, and where the file holds neither, somebody else wrote it.
