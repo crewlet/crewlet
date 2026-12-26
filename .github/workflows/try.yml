@@ -14,7 +14,11 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'hang ./internal/chatlet TestProbeStood 120s'
+          - 'seeds 9000500-9001000'
+          - 'seeds 9001000-9001500'
+          - 'seeds 9001500-9002000'
+          - 'seeds 9002000-9002500'
+          - 'seeds 9002500-9003000'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -23,7 +27,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: f87279c55936ba3da87b31084baf9791ef7bf817
+          ref: 55294cbe547e65a149e090c30440e480f2dbfb45
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
