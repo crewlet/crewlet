@@ -70,6 +70,11 @@ async function shown(hash: string, issuer: boolean | null): Promise<HTMLElement>
       </ClientContext.Provider>,
     ),
   );
+  // BACK ON AN INVITATION there is no form, only why.
+  if (hash.startsWith("#/invite") && hash.includes("issuer_error")) {
+    await expect.element(page.getByRole("alert")).toBeVisible();
+    return host;
+  }
   await expect.element(page.getByLabelText("Password", { exact: true })).toBeVisible();
   if (issuer) {
     await expect.element(page.getByRole("button", { name: /single sign-on/ })).toBeVisible();
@@ -110,6 +115,8 @@ test.each([
 test.each([
   "#/login?issuer_error=issuer_second_factor_missing",
   "#/login?issuer_error=issuer_not_member",
+  `#/invite/${ID}?issuer_error=issuer_cancelled`,
+  `#/invite/${ID}?issuer_error=issuer_unfinished`,
 ])("%s fits a 320px screen", async (hash) => {
   await page.viewport(320, 700);
   expect(overflowing(await shown(hash, true))).toEqual([]);

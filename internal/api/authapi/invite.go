@@ -415,21 +415,20 @@ func refuseEnrolment(w http.ResponseWriter, r *http.Request, event, opID,
 	case errors.As(err, &taken):
 		log.InfoContext(r.Context(), event, "refused", "taken",
 			"invitation", invitation, "field", string(taken.Field))
-		detail := "That login is already taken. Choose another."
+		outcome, detail := outcomeLoginTaken, "That login is already taken. Choose another."
 		switch taken.Field {
 		case iamdomain.UniqueIssuer:
-			detail = "That single sign-on account already belongs to someone " +
+			outcome, detail = outcomeTaken, "That single sign-on account already belongs to someone "+
 				"here. Sign in with it instead."
 		case iamdomain.UniqueSeat:
 			// NAMING NEITHER THE SEAT'S HOLDER NOR THE SEAT'S OTHER
 			// NAMES, for the paragraph above's reason: what the caller
 			// can act on is that the seat is gone, and the remedy is
 			// whoever sent them.
-			detail = "Someone else already has this invitation's seat. Ask " +
-				"whoever sent it for a new one."
+			outcome, detail = outcomeSeatTaken, "Someone else already has this "+
+				"invitation's seat. Ask whoever sent it for a new one."
 		}
-		httpjson.FailWith(w, http.StatusConflict, httpjson.CodeBadParams,
-			map[string]string{"detail": detail})
+		failAs(w, outcome, http.StatusConflict, httpjson.CodeBadParams, detail)
 	default:
 		gestureFailed(w, r, event, opID, err, "invitation", invitation)
 	}

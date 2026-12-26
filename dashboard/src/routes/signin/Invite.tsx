@@ -72,7 +72,7 @@ import { loginProblem } from "~/lib/login.ts";
 import { handleLabel } from "~/lib/seats.ts";
 import { LANDING, useSignedIn } from "~/lib/session.ts";
 import { auth, readThroughWaits, RestError, type InvitationView } from "~/protocol/index.ts";
-import { issuerWords } from "./issuerWords.ts";
+import { issuerSays, WAY_ON_NAMED } from "./issuerWords.ts";
 import { parseLink } from "./link.ts";
 import { NewPasswordFields, newPasswordReady } from "./NewPassword.tsx";
 import { SignInPage } from "./SignInPage.tsx";
@@ -89,7 +89,7 @@ export function Invite({ link }: { link: string }) {
   const nav = useNavigator();
   const parsed = parseLink(link);
   const issuerError = useIssuerError();
-  if (!parsed && issuerError !== null) return <NotJoined code={issuerError} />;
+  if (!parsed && issuerError !== null) return <BackFromIssuer code={issuerError} />;
   if (!parsed) {
     return (
       <SignInPage title="This invitation link is incomplete" lede="Copy the whole link.">
@@ -198,25 +198,38 @@ function Spent({ sentence }: { sentence: string }) {
 }
 
 /**
- * Back from the issuer without having joined. The address holds the link's id
- * and never its secret, so there is no form to go on with: the link itself
- * opens one, as often as it takes until somebody has joined.
+ * Back from the issuer without a session. The address holds the link's id and
+ * never its secret, so there is no form to go on with: the link itself opens
+ * one, as often as it takes until somebody has joined.
+ *
+ * WHETHER THEY JOINED IS SAID ONLY WHERE THE CODE SAYS IT. One with no words here
+ * may be an enrolment nobody could confirm, so neither is claimed, and the link
+ * is what tells: it opens the form again, or says it was used.
  */
-function NotJoined({ code }: { code: string }) {
+function BackFromIssuer({ code }: { code: string }) {
   const nav = useNavigator();
   if (code === "invite_spent") {
     return (
       <Spent sentence="This invitation is no longer valid. Ask whoever sent it for a new one." />
     );
   }
+  const why = issuerSays("invitation", code);
   return (
-    <SignInPage title="You haven’t joined yet">
-      <Callout variant="warning" role="alert" title="Single sign-on didn’t finish">
-        {issuerWords("invitation", code)}
-      </Callout>
-      <Text as="p" variant="body">
-        To try again, open your invitation link.
-      </Text>
+    <SignInPage title={why === null ? "Single sign-on didn’t finish" : "You haven’t joined yet"}>
+      {why === null ? (
+        <Callout variant="warning" role="alert">
+          Something went wrong on the way. Open your invitation link to see whether you’ve joined.
+        </Callout>
+      ) : (
+        <Callout variant="warning" role="alert" title="Single sign-on didn’t finish">
+          {why}
+        </Callout>
+      )}
+      {why !== null && !WAY_ON_NAMED.includes(code) && (
+        <Text as="p" variant="body">
+          To try again, open your invitation link.
+        </Text>
+      )}
       <div>
         <Button variant="secondary" onClick={() => nav.to(["login"])}>
           Go to sign in

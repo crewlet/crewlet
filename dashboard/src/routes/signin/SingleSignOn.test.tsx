@@ -16,7 +16,7 @@ import { ClientContext } from "~/lib/store-hooks.ts";
 import { LiveSocket, Store, sessionRestored } from "~/protocol/index.ts";
 import { engineJson } from "~/test/engineAnswer.ts";
 import { afterMicrotasks } from "~/test/settle.ts";
-import { issuerWords, UNFINISHED } from "./issuerWords.ts";
+import { issuerSays, issuerWords, UNFINISHED, WAY_ON_NAMED } from "./issuerWords.ts";
 
 class InertWebSocket {
   static CONNECTING = 0;
@@ -38,6 +38,9 @@ const ID = "0190b8f0-0000-7000-8000-00000000000a";
 const SECRET = "a-link-secret";
 const ISSUER = "https://sso.example.com/authorize?state=s&nonce=n";
 const TASK = "#/worklet/ENG-42";
+/** What an invitation says of a return that tells it nothing. */
+const UNTOLD =
+  "Something went wrong on the way. Open your invitation link to see whether you’ve joined.";
 
 const config = (issuer: boolean): Answer => ({
   status: 200,
@@ -278,7 +281,9 @@ describe("a browser that comes back without a session", () => {
       engine({ "GET /auth/config": config(true) });
       await open(`#/${screenAt}?issuer_error=${encodeURIComponent("Call 555-0100 to sign in")}`);
       expect(document.body.textContent).not.toContain("555");
-      expect(alerts()).toEqual([`Single sign-on didn’t finish${UNFINISHED}`]);
+      expect(alerts()).toEqual([
+        screenAt === "login" ? `Single sign-on didn’t finish${UNFINISHED}` : UNTOLD,
+      ]);
     },
   );
 
@@ -389,17 +394,34 @@ describe("on an invitation", () => {
     expect(screen.queryByText(/single sign-on/i)).toBeNull();
   });
 
-  // THE LANDING HOLDS NO SECRET, so there is no form to offer. Mutation: draw
-  // the incomplete link's page.
-  test.each(ISSUER_RETURNS.filter((code) => issuerWords("invitation", code) !== UNFINISHED))(
-    "coming back with %s says why, and asks for the link",
+  // THE LANDING HOLDS NO SECRET, so there is no form to offer. Mutations: draw
+  // the incomplete link's page; offer the link where the words name another way.
+  test.each(ISSUER_RETURNS.filter((code) => issuerSays("invitation", code) !== null))(
+    "coming back with %s says why, and the way on",
     async (code) => {
       const sent = engine({ "GET /auth/config": config(true) });
       await open(`#/invite/${ID}?issuer_error=${code}`);
       expect(alerts()).toEqual([`Single sign-on didn’t finish${issuerWords("invitation", code)}`]);
-      expect(screen.getByText("To try again, open your invitation link.")).toBeDefined();
+      expect(screen.getByText("You haven’t joined yet")).toBeDefined();
+      expect(screen.queryAllByText("To try again, open your invitation link.")).toHaveLength(
+        WAY_ON_NAMED.includes(code) ? 0 : 1,
+      );
       expect(location.hash).toBe(`#/invite/${ID}`);
       expect(sent.filter((s) => s.url.startsWith("/auth/invite"))).toEqual([]);
+    },
+  );
+
+  // NOBODY COULD SAY whether they joined, so the page doesn't either. Mutation: say
+  // they haven't.
+  test.each(["issuer_unfinished", "issuer_joined", "a_code_of_a_later_engine"])(
+    "coming back with %s claims neither, and the link tells",
+    async (code) => {
+      engine({ "GET /auth/config": config(true) });
+      await open(`#/invite/${ID}?issuer_error=${code}`);
+      expect(alerts()).toEqual([UNTOLD]);
+      expect(screen.getByText("Single sign-on didn’t finish")).toBeDefined();
+      expect(document.body.textContent).not.toContain("haven’t joined");
+      expect(screen.queryByText("To try again, open your invitation link.")).toBeNull();
     },
   );
 

@@ -7,9 +7,9 @@
  * nothing in it is ever drawn. A code with no words here is said as
  * [UNFINISHED], never by its name.
  *
- * NULL IS A CODE THAT PLACE IS NEVER SENT, said as one it does not know: each
- * table names every outcome, so one the engine grew does not compile until
- * both places have decided what to say of it.
+ * NULL IS A CODE THAT PLACE IS NEVER SENT, OR ONE THAT TELLS IT NOTHING, and is
+ * said as one it does not know: each table names every outcome, so one the
+ * engine grew does not compile until both places have decided what to say of it.
  */
 
 import { ISSUER_RETURNS } from "~/contract/identity.ts";
@@ -30,17 +30,21 @@ const WORDS: Record<IssuerPlace, Record<IssuerReturn, string | null>> = {
       "That account isn’t linked to anyone here. Use your password, or ask an admin for an invitation.",
     issuer_address_mismatch: null,
     issuer_taken: null,
+    issuer_login_taken: null,
+    issuer_seat_taken: null,
     // DRAWN AS A SCREEN OF THEIR OWN (`SignIn.tsx`), not as a sentence.
     issuer_second_factor: null,
     issuer_joined: null,
     issuer_second_factor_missing:
       "Your company also asks for two-step verification, and you haven’t set it up. Ask an admin for a sign-in link.",
+    issuer_unfinished: null,
     sign_in_refused: "You can’t sign in with that account right now. Try again, or ask an admin.",
     invite_spent: null,
   },
   invitation: {
     issuer_flight_lost: "It took too long, or started in another browser.",
-    issuer_cancelled: "It was cancelled, or your company’s sign-in service has no room for you.",
+    issuer_cancelled:
+      "It was cancelled, or your company has no free place there. If you didn’t cancel it, ask an admin.",
     issuer_refused: "Your company’s sign-in service refused it.",
     issuer_invitation_refused:
       "Your company’s sign-in service refused this invitation. Ask an admin to look into it.",
@@ -49,9 +53,14 @@ const WORDS: Record<IssuerPlace, Record<IssuerReturn, string | null>> = {
     issuer_address_mismatch:
       "You signed in with a different email address. Use the one your invitation was sent to.",
     issuer_taken: "That account already belongs to someone here. Sign in with it instead.",
+    issuer_login_taken:
+      "Someone else took that login meanwhile. Open your invitation link again and choose another.",
+    issuer_seat_taken:
+      "Someone else already has this invitation’s seat. Ask whoever sent it for a new one.",
     issuer_second_factor: null,
     issuer_joined: null,
     issuer_second_factor_missing: null,
+    issuer_unfinished: null,
     sign_in_refused: "That account can’t be used right now. Ask an admin.",
     // DRAWN AS THE INVITATION'S OWN "can't be used" page (`Invite.tsx`).
     invite_spent: null,
@@ -61,8 +70,23 @@ const WORDS: Record<IssuerPlace, Record<IssuerReturn, string | null>> = {
 /** What is said of anything else, true whatever happened. */
 export const UNFINISHED = "Something went wrong on the way. Try again.";
 
+/** What `place` knows `code` to mean, or null: nothing is then known of what was done. */
+export function issuerSays(place: IssuerPlace, code: string): string | null {
+  const known = ISSUER_RETURNS.find((name) => name === code);
+  return known ? WORDS[place][known] : null;
+}
+
 /** Why `code` stopped a sign-in, or a redemption, as `place` says it. */
 export function issuerWords(place: IssuerPlace, code: string): string {
-  const known = ISSUER_RETURNS.find((name) => name === code);
-  return (known && WORDS[place][known]) ?? UNFINISHED;
+  return issuerSays(place, code) ?? UNFINISHED;
 }
+
+/** The returns to an invitation whose own words name the way on, so the link is not
+ *  offered beside them as the same thing tried again. */
+export const WAY_ON_NAMED: readonly string[] = [
+  "issuer_taken",
+  "issuer_login_taken",
+  "issuer_seat_taken",
+  "issuer_invitation_refused",
+  "sign_in_refused",
+] satisfies IssuerReturn[];

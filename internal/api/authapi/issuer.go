@@ -364,6 +364,12 @@ const (
 	outcomeAddressMismatch = "issuer_address_mismatch"
 	// outcomeTaken: the subject is already linked to somebody else here.
 	outcomeTaken = "issuer_taken"
+	// outcomeLoginTaken: somebody took the login chosen for a redemption while
+	// the person was at the issuer. The link stands, for another login.
+	outcomeLoginTaken = "issuer_login_taken"
+	// outcomeSeatTaken: somebody was bound to the invitation's seat since, which
+	// only a new invitation mends.
+	outcomeSeatTaken = "issuer_seat_taken"
 	// outcomeFactor: the company asks this person's own second factor after
 	// the issuer's sign-in; the screen asks for the code
 	// ([Service.IssuerFactor]).
@@ -375,6 +381,9 @@ const (
 	// node not having applied it yet or its sign-in refused. Sign in with single
 	// sign-on.
 	outcomeJoined = "issuer_joined"
+	// outcomeUnfinished: this node could not finish it, or can't say whether it
+	// did, so the screen claims neither ([landsAs]).
+	outcomeUnfinished = "issuer_unfinished"
 )
 
 // The dashboard screens a callback lands a browser on: the screens around the
@@ -832,6 +841,16 @@ func (n *navigation) refuseOn(screen, outcome string) {
 	n.screen = screen
 }
 
+// failAs answers a refusal in code and detail, or, for a callback's browser, which is
+// handed no sentence, lands it on outcome.
+func failAs(w http.ResponseWriter, outcome string, status int, code httpjson.Code, detail string) {
+	if nav, ok := w.(*navigation); ok {
+		nav.refuse(outcome)
+		return
+	}
+	httpjson.FailWith(w, status, code, map[string]string{"detail": detail})
+}
+
 func newNavigation() *navigation { return &navigation{header: http.Header{}} }
 
 func (n *navigation) Header() http.Header { return n.header }
@@ -866,10 +885,22 @@ func (n *navigation) arrive(w http.ResponseWriter, r *http.Request, done, failed
 	}
 	// THE ENVELOPE'S OWN CODE ([httpjson.Fail]): every refusal names it.
 	var refusal struct {
-		Code string `json:"error"`
+		Code httpjson.Code `json:"error"`
 	}
-	if json.Unmarshal(n.body.Bytes(), &refusal) != nil || refusal.Code == "" {
-		refusal.Code = outcomeUnavailable
+	_ = json.Unmarshal(n.body.Bytes(), &refusal)
+	land(w, r, failed, landsAs(refusal.Code))
+}
+
+// landsAs is the outcome a gesture's own refusal lands a browser on. A CLOSED SET,
+// since a landing carries no sentence and the screen says each in its own words: the
+// two a person can act on by their own code, a read this node could not make, and for
+// every other code that it did not finish, which claims nothing about what was saved.
+func landsAs(code httpjson.Code) string {
+	switch code {
+	case httpjson.CodeSignInRefused, httpjson.CodeInviteSpent:
+		return string(code)
+	case httpjson.CodeIdentityUnavailable:
+		return outcomeUnavailable
 	}
-	land(w, r, failed, refusal.Code)
+	return outcomeUnfinished
 }

@@ -285,7 +285,7 @@ export interface IssuerStarted {
 /**
  * Why a browser came back from the issuer without a session, as the callback
  * names it in the landing address's `issuer_error`: every outcome of the
- * callback's own, and the two refusals a gesture inside it answers most.
+ * callback's own, and the refusals it hands on from a gesture inside it.
  *
  * HELD BY `internal/api/authapi.TestTheDashboardKnowsEveryWayBackFromTheIssuer`,
  * so an outcome the engine grew has words here (`routes/signin/issuerWords.ts`).
@@ -299,9 +299,12 @@ export const ISSUER_RETURNS = [
   "issuer_not_member",
   "issuer_address_mismatch",
   "issuer_taken",
+  "issuer_login_taken",
+  "issuer_seat_taken",
   "issuer_second_factor",
   "issuer_second_factor_missing",
   "issuer_joined",
+  "issuer_unfinished",
   "sign_in_refused",
   "invite_spent",
 ] as const;

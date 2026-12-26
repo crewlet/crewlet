@@ -2,6 +2,7 @@ package authapi_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -15,7 +16,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/authapi"
-	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/clientsource"
 	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/webpush/webpushtest"
@@ -187,7 +187,10 @@ func TestTheDashboardKnowsEveryWayBackFromTheIssuer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{string(httpjson.CodeSignInRefused), string(httpjson.CodeInviteSpent)}
+	want := gestureCodesLanded(t, file)
+	if len(want) < 2 {
+		t.Fatalf("read %v off landsAs, which hands on two codes at least", want)
+	}
 	ast.Inspect(file, func(n ast.Node) bool {
 		spec, ok := n.(*ast.ValueSpec)
 		if !ok || len(spec.Names) != 1 || !strings.HasPrefix(spec.Names[0].Name, "outcome") {
@@ -223,4 +226,62 @@ func TestTheDashboardKnowsEveryWayBackFromTheIssuer(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Errorf("the dashboard has words for %v and the callback names %v", got, want)
 	}
+}
+
+// gestureCodesLanded is every code of the JSON surface's own that issuer.go lands a
+// browser on: what landsAs hands on as it came, and what it names itself.
+func gestureCodesLanded(t *testing.T, issuer *ast.File) []string {
+	t.Helper()
+	codes, err := parser.ParseFile(token.NewFileSet(), "../httpjson/httpjson.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	valueOf := map[string]string{}
+	ast.Inspect(codes, func(n ast.Node) bool {
+		if spec, ok := n.(*ast.ValueSpec); ok && len(spec.Names) == 1 && len(spec.Values) == 1 {
+			if value, ok := spec.Values[0].(*ast.BasicLit); ok {
+				valueOf[spec.Names[0].Name], _ = strconv.Unquote(value.Value)
+			}
+		}
+		return true
+	})
+	var found []string
+	add := func(e ast.Expr) {
+		if code, ok := e.(*ast.SelectorExpr); ok && fmt.Sprint(code.X) == "httpjson" {
+			value := valueOf[code.Sel.Name]
+			if value == "" {
+				t.Errorf("httpjson.%s has no value this gate can read", code.Sel.Name)
+			} else if !slices.Contains(found, value) {
+				found = append(found, value)
+			}
+		}
+	}
+	// asText is e in string(e), or nil.
+	asText := func(e ast.Expr) ast.Expr {
+		if call, ok := e.(*ast.CallExpr); ok && len(call.Args) == 1 {
+			if to, ok := call.Fun.(*ast.Ident); ok && to.Name == "string" {
+				return call.Args[0]
+			}
+		}
+		return nil
+	}
+	ast.Inspect(issuer, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.CallExpr:
+			add(asText(n))
+		case *ast.CaseClause:
+			if len(n.Body) == 0 {
+				return true
+			}
+			if back, ok := n.Body[0].(*ast.ReturnStmt); ok && len(back.Results) == 1 {
+				if as, ok := asText(back.Results[0]).(*ast.Ident); ok && as.Name == "code" {
+					for _, e := range n.List {
+						add(e)
+					}
+				}
+			}
+		}
+		return true
+	})
+	return found
 }

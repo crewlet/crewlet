@@ -341,6 +341,44 @@ func TestAnIssuersWordHoldsWhereItWasGiven(t *testing.T) {
 	}
 }
 
+// WHAT STOPPED A REDEMPTION THROUGH THE ISSUER HAS A NAME OF ITS OWN where the person
+// can act on it, since a landing carries no sentence: another login, another
+// invitation, the account's own sign-in. What nobody could confirm is named as neither
+// joined nor not. Mutations: land the JSON answer's own code; call an unconfirmed
+// enrolment unavailable, which says nothing was done.
+func TestARefusedRedemptionNamesWhatStoodInItsWay(t *testing.T) {
+	t.Parallel()
+	taken := func(field iamdomain.Unique) error { return &iamdomain.ErrTaken{Field: field, Value: "a-value"} }
+	for _, tc := range []struct {
+		name    string
+		refused error
+		want    string
+	}{
+		{"the login, taken meanwhile", taken(iamdomain.UniqueLogin), "issuer_login_taken"},
+		{"the seat, taken meanwhile", taken(iamdomain.UniqueSeat), "issuer_seat_taken"},
+		{"the account, linked meanwhile", taken(iamdomain.UniqueIssuer), "issuer_taken"},
+		{"the address, enrolled meanwhile", taken(iamdomain.UniqueEmail), "invite_spent"},
+		{"a login outside the rules", iamdomain.ErrInvalidLogin, "issuer_unfinished"},
+		{"a lost race", fmt.Errorf("publish: %w", statelog.ErrConflict), "issuer_unfinished"},
+		{"an outage", &statelog.Unavailable{Reason: statelog.ReasonBehind}, "issuer_unfinished"},
+		{"nobody can say", nil, "issuer_unfinished"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			r := newIssuerRig(t, invited)
+			r.estate.refuse = map[string]error{"Redeem": tc.refused}
+			r.estate.unresolved = map[string]bool{"Redeem": tc.refused == nil}
+			rec := r.redeemThroughIssuer(t)
+			if screen, outcome := landedOn(t, rec); screen != "/dashboard#/invite/"+invitationID || outcome != tc.want {
+				t.Errorf("landed on %q naming %q, want the invitation naming %s", screen, outcome, tc.want)
+			}
+			if r.startCount() != 0 {
+				t.Error("a session was opened")
+			}
+		})
+	}
+}
+
 // SOMEBODY WHO JOINED IS TOLD SO WHATEVER KEPT THEIR SESSION FROM OPENING, by either
 // way in: their link is spent, so the way on is the sign-in, and the session this
 // browser held is ended, as joining said it would be. Mutation: answer the session's
