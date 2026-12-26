@@ -88,7 +88,7 @@ answers:
     - {status: 400, when: {error.message: {has: is no longer valid}}}
   busy: [{status: 429}, {status: 403, when: {header.X-Remaining: "0"}}]
   says: error.message
-  wait: [{header: Retry-After}, {header: X-Reset, unit: unix}]
+  wait: X-Reset
 
 webhook:
   steps:
@@ -104,7 +104,7 @@ webhook:
     secret: "{company.signing_secret}"
   handshakes: {when: {type: ping}, echo: challenge}
   id: header.X-Tracker-Delivery
-  at: {from: created_at, unit: rfc3339}
+  at: created_at
   events:
     - when: {type: comment, action: created}
       did: Somebody commented

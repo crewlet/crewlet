@@ -21,8 +21,9 @@ type Webhook struct {
 	// ID is what makes two deliveries the same one.
 	ID Value
 
-	// At is when it happened by the vendor's clock. Nil takes the arrival.
-	At *Instant
+	// At is when it happened by the vendor's clock, read by [Moment]. Zero,
+	// and a delivery that does not say, take the arrival.
+	At Path
 
 	Events []Event
 }
@@ -107,7 +108,8 @@ var Hashes = []Hash{SHA256, SHA512, SHA1}
 // Valid reports whether h is one this build knows.
 func (h Hash) Valid() bool { return slices.Contains(Hashes, h) }
 
-// ProofTime is where the time of signing stands, and how old one may be.
+// ProofTime is where the time of signing stands, read by [Moment], and how old
+// one may be.
 type ProofTime struct {
 	Header string
 	Part   string
@@ -115,13 +117,18 @@ type ProofTime struct {
 }
 
 // Handshake is a delivery the vendor sends to try the address. It is
-// answered, and never read as an event.
+// answered, and never read as an event. One that comes as a GET, as some
+// vendors send theirs, can be nothing else.
 type Handshake struct {
 	When Condition
 
-	// Echo is the value sent back, in the body or in Header.
+	// Echo is the value sent back: in Header, as the whole body where Text,
+	// and otherwise as JSON under Key, which is the last key of its own path
+	// unless the definition names another.
 	Echo   Value
 	Header string
+	Text   bool
+	Key    string
 
 	// Unsigned answers before the proof, for a vendor that tries the address
 	// before it has shown anybody the secret.
@@ -131,28 +138,6 @@ type Handshake struct {
 	// taken once, while there is none, or a stranger could replace it.
 	Keep string
 }
-
-// Instant is a moment in a message.
-type Instant struct {
-	From Path
-	Unit InstantUnit
-}
-
-// InstantUnit is how a vendor writes a moment.
-type InstantUnit string
-
-// How a vendor writes a moment.
-const (
-	InstantRFC3339 InstantUnit = "rfc3339"
-	InstantUnix    InstantUnit = "unix"
-	InstantUnixMS  InstantUnit = "unix_ms"
-)
-
-// InstantUnits is every one.
-var InstantUnits = []InstantUnit{InstantRFC3339, InstantUnix, InstantUnixMS}
-
-// Valid reports whether u is one this build knows.
-func (u InstantUnit) Valid() bool { return slices.Contains(InstantUnits, u) }
 
 const maxEvents = 100
 
@@ -164,15 +149,8 @@ func (a at) webhook() *Webhook {
 		"proof":      func(v at) { w.Proof = v.proof() },
 		"handshakes": func(v at) { v.oneOrMore(4, func(v at) { w.Handshakes = append(w.Handshakes, v.handshake()) }) },
 		"id":         func(v at) { w.ID = v.value() },
-		"at": func(v at) {
-			i := &Instant{}
-			v.object(keys{
-				"from": func(v at) { i.From = v.pathInto() },
-				"unit": func(v at) { i.Unit = oneOf(v, InstantUnits) },
-			}, "from", "unit")
-			w.At = i
-		},
-		"events": func(v at) { v.list(maxEvents, func(v at) { w.Events = append(w.Events, v.event()) }) },
+		"at":         func(v at) { w.At = v.pathInto() },
+		"events":     func(v at) { v.list(maxEvents, func(v at) { w.Events = append(w.Events, v.event()) }) },
 	}
 	a.object(known, "proof", "id", "events")
 	return w
@@ -190,7 +168,8 @@ func (a at) proof() Proof {
 		"hash":   func(v at) { p.Hash = oneOf(v, Hashes) },
 		"value":  func(v at) { p.Value = v.template(maxLabel, spot{own: []string{"hex", "base64"}}) },
 		"signs":  func(v at) { p.Signs = v.template(maxValue, signed) },
-		"secret": func(v at) { p.Secret = v.template(maxLabel, spot{half: agentHalf, secrets: true}) },
+		// An optional secret is a webhook a company may leave alone.
+		"secret": func(v at) { p.Secret = v.template(maxLabel, spot{half: agentHalf, secrets: true, alone: true}) },
 		"time": func(v at) {
 			t := &ProofTime{}
 			v.object(keys{
@@ -214,6 +193,8 @@ func (a at) proof() Proof {
 		}
 		signsTime := slices.Contains(p.Signs.Places(), "time")
 		switch {
+		case len(p.Value.Places()) != 1:
+			a.fail("has a value that is not one signature: it holds {hex} or {base64}, once")
 		case !slices.Contains(p.Signs.Places(), "body"):
 			a.fail("does not sign {body}, so a copied signature would carry any event")
 		case signsTime != (p.Time != nil):
@@ -240,14 +221,23 @@ func (a at) handshake() Handshake {
 		"when":     func(v at) { h.When = v.condition() },
 		"echo":     func(v at) { h.Echo = v.value() },
 		"header":   func(v at) { h.Header = v.phrase(maxLabel) },
+		"text":     func(v at) { h.Text = v.flag() },
+		"key":      func(v at) { h.Key = v.phrase(maxLabel) },
 		"unsigned": func(v at) { h.Unsigned = v.flag() },
 		"keep": func(v at) {
 			h.Keep = v.phrase(maxName)
 			a.r.fills = append(a.r.fills, fill{at: v, name: h.Keep, secret: true})
 		},
 	}, "when", "echo")
-	if h.Keep != "" && !h.Unsigned {
+	switch {
+	case h.Keep != "" && !h.Unsigned:
 		a.fail("brings the secret itself, so nothing can have signed it: write unsigned: true")
+	case h.Header != "" && (h.Text || h.Key != ""), h.Text && h.Key != "":
+		a.fail("sends its echo back in one way: header, text or key")
+	case h.Header == "" && !h.Text && h.Key == "":
+		if h.Key = h.Echo.key(); h.Key == "" && !h.Echo.IsZero() {
+			a.fail("sends back an echo that has no name of its own: write header, text or key")
+		}
 	}
 	return h
 }
