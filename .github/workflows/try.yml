@@ -14,14 +14,8 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'step 07ef7a337bea861f552c0940a84669f4d0123f33 17a91f2f83b9e6e28b2a1395e7afbc998c648cc3 486286a4f71e94d28dc57d50e622ffee2cc31047 '
-          - 'suite ./internal/chatlet ./internal/statelog/...'
-          - 'seeds 0-500 1000000-1000500 2000000-2000500'
-          - 'seeds 3000000-3000500 4000000-4000500 5000000-5000500'
-          - 'seeds 6000000-6000500 7000000-7000500 8000000-8000500'
-          - 'seeds 9000000-9000500 10000000-10000500 7030000-7030500'
-          - 'brkset zy-never-had-them zy-off-is-forgotten zy-by-the-number zw-sure-unsaid'
-          - 'brkset zw-lacked-is-maybe zw-lacked-unread zw-maybe-for-certain b-opener-gone-unsaid'
+          - 'histp 9001941'
+          - 'cases'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -30,7 +24,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 9ab7386c53ba354115bdc1437000f4da5fb65ac2
+          ref: 86551b1dfe3c612d2cf38bdca5e67d85191e9d27
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
