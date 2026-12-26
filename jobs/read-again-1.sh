@@ -1,0 +1,2 @@
+set -u
+date +%T; ONLY='takes-another-text-for-the-same takes-a-tool-of-any-length counts-a-tools-bytes fails-where-no-lock-can-be-put says-that-a-debug-of-false-gives holds-nothing-while-it-runs holds-nothing-while-it-is-down says-the-edit-first takes-what-it-cant-tell-for-a-yes takes-a-file-it-cant-read-for-a-yes says-one-node-reads-as-many-do says-what-it-was-started-with forgets-the-tool forgets-who-shares-it has-it-read-the-defaults' python3 -u rig/breaks/run.py run_p4b 1/2 2>&1 | cut -c1-420; date +%T
