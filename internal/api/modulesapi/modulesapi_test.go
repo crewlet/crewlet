@@ -157,10 +157,9 @@ func TestAnOfferSaysWhichAnswersItDropsAndNeeds(t *testing.T) {
 	if err := company.AttachModules(t.Context(), &packages{definition: tracker(t)}); err != nil {
 		t.Fatal(err)
 	}
-	next := &packages{definition: tracker(t, "version: 1.4.0", "version: 2.0.0", "nickname", "alias",
-		"api_key: {kind: secret, label: API key}", "api_key: {kind: secret, label: API key}\n    team_id: {kind: text, label: Team ID}")}
+	next := &packages{definition: tracker(t, "version: 1.4.0", "version: 2.0.0", "nickname", "alias", "api_key", "api_token")}
 	stale := modulesapi.Answer{Connection: "second", Agent: "ana", Setting: "nickname", Label: "Name in the tracker"}
-	needed := modulesapi.Answer{Connection: "second", Setting: "team_id", Label: "Team ID"}
+	needed := modulesapi.Answer{Connection: "second", Setting: "api_token", Label: "API key"}
 	others := needed
 	others.Connection = "other"
 	for route, body := range map[string]string{
