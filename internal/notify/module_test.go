@@ -55,11 +55,18 @@ func (m *moduleRig) Allow(ctx context.Context, bucket string, limit int, window 
 	return m.coord.Allow(ctx, bucket, limit, window, now)
 }
 
-func newModuleRig(t *testing.T) *moduleRig {
+// The passages of the file given as pairs are replaced.
+func newModuleRig(t *testing.T, replace ...string) *moduleRig {
 	t.Helper()
 	raw, err := os.ReadFile("../module/testdata/tracker.yaml")
 	if err != nil {
 		t.Fatal(err)
+	}
+	for i := 0; i+1 < len(replace); i += 2 {
+		if strings.Count(string(raw), replace[i]) != 1 {
+			t.Fatalf("%q does not stand in the file once", replace[i])
+		}
+		raw = []byte(strings.Replace(string(raw), replace[i], replace[i+1], 1))
 	}
 	d, err := module.Parse(raw)
 	if err != nil {
@@ -220,11 +227,15 @@ func TestTwoAgentsAreNamedForAReasonEach(t *testing.T) {
 	}
 }
 
+// awaited is the file where somebody waits for whom it asked before, also in
+// what follows.
+var awaited = []string{"- {followers: true}", "- {followers: true, waits: true}"}
+
 // TestAConversationReachesWhoIsInIt is the follow rule: who was named hears
 // what comes after and still owes an answer, who only spoke hears it and does
 // not, and neither hears another conversation or its own words.
 func TestAConversationReachesWhoIsInIt(t *testing.T) {
-	m := newModuleRig(t)
+	m := newModuleRig(t, awaited...)
 	woke, _ := m.send(t, comment(7, "u-x", "first"))
 	wantWoken(t, "a comment before anybody is in it", woke)
 
@@ -233,6 +244,9 @@ func TestAConversationReachesWhoIsInIt(t *testing.T) {
 	wantWoken(t, "lee's comment", woke, "backend-engineer")
 	if !woke["backend-engineer"].Addressed {
 		t.Error("ana was asked in this conversation, and owes no answer to what follows")
+	}
+	if !strings.Contains(woke["backend-engineer"].Body, "**Why you:** You are in this conversation.") {
+		t.Errorf("ana is not told why this reaches it:\n%s", woke["backend-engineer"].Body)
 	}
 
 	woke, _ = m.send(t, comment(7, "u-x", "and?"))
@@ -254,12 +268,24 @@ func TestAConversationReachesWhoIsInIt(t *testing.T) {
 // TestOneThatNamedOnlyItselfOwesNothing: nobody waits for an agent that wrote
 // its own name.
 func TestOneThatNamedOnlyItselfOwesNothing(t *testing.T) {
-	m := newModuleRig(t)
+	m := newModuleRig(t, awaited...)
 	m.send(t, comment(7, "u-ana", "@ana note to self"))
 	woke, _ := m.send(t, comment(7, "u-x", "ok"))
 	wantWoken(t, "what follows", woke, "backend-engineer")
 	if woke["backend-engineer"].Addressed {
 		t.Error("ana named only itself, and owes an answer to what follows")
+	}
+}
+
+// TestAFileDecidesWhetherWhoFollowsOwesAnAnswer: the tracker's own does not
+// say so, and then nobody does.
+func TestAFileDecidesWhetherWhoFollowsOwesAnAnswer(t *testing.T) {
+	m := newModuleRig(t)
+	m.send(t, comment(7, "u-x", "@ana look"))
+	woke, _ := m.send(t, comment(7, "u-x", "and this"))
+	wantWoken(t, "what follows", woke, "backend-engineer")
+	if woke["backend-engineer"].Addressed {
+		t.Error("ana owes an answer the file does not ask for")
 	}
 }
 

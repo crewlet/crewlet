@@ -162,6 +162,11 @@ func (p *moduleParser) Parse(ctx context.Context, w types.RawWebhook, r *Registr
 
 	out := make([]Routed, 0, len(wakes))
 	for _, wake := range wakes {
+		if wake.Because == "" && slices.ContainsFunc(company.Followers,
+			func(f deliver.Follower) bool { return f.Handle == wake.Handle }) {
+			// The one reason the engine knows better than the file does.
+			wake.Because = "You are in this conversation"
+		}
 		routed := Routed{Inbound: p.inbound(reading, wake), To: Recipient{Handle: wake.Handle}}
 		if reading.By == "" && !p.allow(ctx, wake.Handle, thread) {
 			routed.Refused = ReasonNobodyActed
