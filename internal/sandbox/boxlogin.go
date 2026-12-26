@@ -725,9 +725,9 @@ const ownAnswered = "crewlet-variables-asked"
 // finds holding NONE OF THE KEYS BY BRINGS, and what the harness has in it there
 // ([harnessprofile.Holding]); and each of addresses it finds holding another value than by
 // gives it, with that value, and has whether each of those is set there, to nothing too. A KEY
-// IS ANSWERED BY ITS NAME ALONE, never a value. Asked in a shell of its own, which has what the profile exports and no more, and against the launch's
-// keys as the launch has them, by names of the question's own: the profile may have set the
-// key's.
+// IS ANSWERED BY ITS NAME ALONE, never a value. Asked in a shell of its own, which has what
+// the profile exports and no more, and against the launch's keys as the launch has them, by
+// names of the question's own: the profile may have set the key's.
 func ownVariables(ctx context.Context, box Sandbox, names, addresses []string, by harnessprofile.Launched) (
 	own map[string]harnessprofile.Holding, moved map[string]string, has map[string]bool, err error) {
 	env := maps.Clone(by.Env)
