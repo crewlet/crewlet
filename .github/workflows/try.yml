@@ -14,8 +14,7 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'hang ./internal/chatlet TestProbeEvictAtABadRecord/missing 90s'
-          - 'suite ./internal/chatlet'
+          - 'hang ./internal/chatlet TestProbeStood 120s'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -24,7 +23,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 50895e736f8c31decb3ea5b964b5bb28997925ca
+          ref: ffa5ab38ee4cc2ff59b091aeb631aa534c1e8c3e
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
