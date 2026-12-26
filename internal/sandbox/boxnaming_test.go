@@ -422,6 +422,21 @@ func TestABoxBeingNamedGoesOnceTheCompanySealsNone(t *testing.T) {
 	})
 }
 
+// A BOX CLOSED TO BE NAMED SINCE IT WAS READ IS LEFT TO ITS SEAL by whatever was to drop it: the log
+// may name its archive yet, and a box dropped for another reason would leave nobody to ask.
+//
+// Mutation: hold the record to its turn and taker alone.
+func TestABoxClosedForItsNameSinceItWasReadIsLeft(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		r := newNamingRig(t, true)
+		if closed, gone := r.coordinator.dropAsRead(t.Context(), r.m, r.kept, executorkeep.BoxMismatch); closed || gone {
+			t.Errorf("the drop closed its record %v and deleted it %v, want neither", closed, gone)
+		}
+		r.standing(t, "after a drop off the record it had before")
+	})
+}
+
 // A BOX BEING NAMED IS NEVER BOTH TAKEN AND RESTORED, NOR NEITHER, whatever the log did with its
 // name and whoever asks next: its next turn on the node or on another, before the log answers
 // or after. While it is silent the turn waits; then the work is in one place, and there.
