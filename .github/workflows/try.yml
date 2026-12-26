@@ -14,17 +14,8 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'seeds 0-500'
-          - 'seeds 1000000-1000500'
-          - 'seeds 2000000-2000500'
-          - 'seeds 3000000-3000500'
-          - 'seeds 4000000-4000500'
-          - 'seeds 5000000-5000500'
-          - 'seeds 6000000-6000500'
-          - 'seeds 7000000-7000500'
-          - 'seeds 8000000-8000500'
-          - 'seeds 9000000-9000500'
-          - 'seeds 10000000-10000500'
+          - 'one TestWhatABackupBroughtBackIsAskedAboutAgain TestALossAcceptedOnceIsNotAskedAboutAfterFewerRows'
+          - 'brkset zx-brought-back-is-given-up zx-never-given-up zx-fewer-rows-held-it zx-goes-past-later-ones zx-asks-between'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -33,7 +24,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: c0687419dcd271fee464a9c5fe4f14ef80ad4e41
+          ref: e232244288defa48581a03b14f8cbac827c7422a
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
