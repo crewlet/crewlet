@@ -211,7 +211,7 @@ func TestAPullWithNoExpiryThatIsLostIsSentAgain(t *testing.T) {
 					t.Fatalf("a pull after the lost one stated a wait of %v, want one stated: %v", to.wait, stated)
 				}
 				if stated {
-					time.Sleep(wait) //fixedwait:simulated the pull runs out at the broker
+					time.Sleep(wait)
 					p.ranOut(to)
 				} else {
 					p.mail(to)
