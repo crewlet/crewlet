@@ -3,6 +3,7 @@ package estate
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"reflect"
 	"strings"
 	"sync"
@@ -146,8 +147,7 @@ func TestANameThatLeadsToNobodyIsOneAnswer(t *testing.T) {
 	}
 }
 
-// ROWS OLDER THAN THE ASKER'S OWN SIGN NOBODY IN: a password replaced before the
-// asker's copy stopped would still open there. Mutation: look up with the zero
+// ROWS OLDER THAN THE ASKER'S OWN SIGN NOBODY IN. Mutation: look up with the zero
 // NotBefore.
 func TestASignInIsNeverLookedUpOnRowsOlderThanTheAskers(t *testing.T) {
 	t.Parallel()
@@ -196,6 +196,48 @@ func TestASignInsWritesCrossWhole(t *testing.T) {
 	}
 	if len(gotSpent) != 1 || gotSpent[0] != (spendFactorArgs{By: janeHerself, Spend: aCode}) {
 		t.Errorf("the data node spent %+v, want %+v by %+v", gotSpent, aCode, janeHerself)
+	}
+}
+
+// A SESSION OPENS FOR ANOTHER NODE ON A PASSWORD, with the second factor proved
+// beside it or none, and on nothing else: no node that answers makes one, the
+// next is not asked, and the refusal is the one for a proof stated wrong.
+//
+// Mutation: drop onAPassword, or any arm of it.
+func TestASessionOpensForAnotherNodeOnAPasswordAlone(t *testing.T) {
+	t.Parallel()
+	at := &iamdomain.Counters{Epoch: 3, Generation: 2}
+	for name, tc := range map[string]struct {
+		proof iamdomain.SessionProof
+		under string
+		opens bool
+	}{
+		"a password":                    {proof: iamdomain.SessionProof{Password: "c-1"}, opens: true},
+		"a password and a factor":       {proof: iamdomain.SessionProof{Password: "c-1", Factor: "c-app"}, opens: true},
+		"nothing":                       {},
+		"a factor alone":                {proof: iamdomain.SessionProof{Factor: "c-app"}},
+		"a config token":                {proof: iamdomain.SessionProof{Token: true}},
+		"an issuer's word":              {proof: iamdomain.SessionProof{Issuer: "blind", VouchedAt: at}},
+		"a continued sign-in":           {proof: iamdomain.SessionProof{Continues: at, Factor: "c-app"}},
+		"a password and a token":        {proof: iamdomain.SessionProof{Password: "c-1", Token: true}},
+		"a password, an issuer's under": {proof: iamdomain.SessionProof{Password: "c-1"}, under: "blind"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFleet(t, "data-a", "data-b")
+			run := &opener{answer: openedAt}
+			for _, n := range f.nodes {
+				n.set(func(n *fakeNode) { n.opens = run })
+			}
+			in := aSignIn
+			in.Proof, in.IssuerSession = tc.proof, tc.under
+			_, err := f.client.Opens().Session(t.Context(), janeHerself, in)
+			opened, _ := run.ran()
+			if (len(opened) == 1) != tc.opens || errors.Is(err, iamdomain.ErrProofUnstated) == tc.opens ||
+				tc.opens && err != nil {
+				t.Errorf("%d opened, %v; want one opened = %v", len(opened), err, tc.opens)
+			}
+		})
 	}
 }
 

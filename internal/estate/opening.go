@@ -3,6 +3,7 @@ package estate
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -11,7 +12,9 @@ import (
 // SIGNING IN THROUGH ANOTHER DATA NODE, for a data node whose own identity copy
 // is out of service: one read of the rows a password sign-in is decided on, and
 // the two writes it makes. THE ASKING NODE CHECKS WHAT WAS TYPED, against rows
-// that cross as they are stored, so nothing a person typed is in any request.
+// that cross as they are stored. What crosses of what a person typed is their
+// login, as typed, where it could be one, an address's blind, and for a recovery
+// code used, its stored digest: never a password, a code or an address.
 //
 // THESE TWO GIVE ACCESS, where an end only takes it away (ending.go). The node
 // that publishes one judges it on its own rows, in the record's snapshot: a
@@ -67,6 +70,9 @@ var opIdentityOpenSession = define("identity.open_session", opIdempotentWrite, i
 		if b.Opens == nil {
 			return iamdomain.SessionOpened{}, errNoHalf
 		}
+		if err := onAPassword(a.Start); err != nil {
+			return iamdomain.SessionOpened{}, err
+		}
 		opened, err := wayInHere(b.Opens.OpenSessionBy(
 			statelog.WithResolveBudget(ctx, wayInResolve), a.By, a.Start))
 		if err == nil {
@@ -79,6 +85,18 @@ var opIdentityOpenSession = define("identity.open_session", opIdempotentWrite, i
 		return opened, err
 	}).refusedBeforeAsking(func(a openSessionArgs) error { return authored(a.By) }).
 	byTheWayIn()
+
+// onAPassword refuses a session opened for another node on anything but a password,
+// with the second factor proved beside it or none. A token's, an issuer's and a
+// continued sign-in are each made on the asking node's own rows or not at all.
+func onAPassword(in iamdomain.SessionStart) error {
+	if in.Proof.Password == "" || in.IssuerSession != "" ||
+		in.Proof != (iamdomain.SessionProof{Password: in.Proof.Password, Factor: in.Proof.Factor}) {
+		return fmt.Errorf("%w: another node's sign-in opens a session on a password",
+			iamdomain.ErrProofUnstated)
+	}
+	return nil
+}
 
 type spendFactorArgs struct {
 	By    iamdomain.Author
