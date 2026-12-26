@@ -840,11 +840,12 @@ func partiesOf(tags map[string]string, handles []string, seats SeatResolver) []s
 
 // meetSeats is every seat a meet's row names, read off its payload: who wrote
 // it (`sender`), the seat it is about (`seat`), who called the meet (`caller`),
-// each addressee (`to`), each seat called (`seats`) and who closed it
-// (`closed_by`). Only on a row carrying `meet_id`, where each is a participant's
-// key by the meet's own contract, a seat's handle or one of its runs', which is
-// the seat's too ([types.MeetSeatOf]); another type's `to` or `seat` may be
-// anything (a fleet member, a node).
+// each addressee (`to`), each seat called (`seats`), who closed it (`closed_by`)
+// and each that was not done with its outcome by then (`without`). Only on a row
+// carrying `meet_id`, where each is a participant's key by the meet's own
+// contract, a seat's handle or one of its runs', which is the seat's too
+// ([types.MeetSeatOf]); another type's `to` or `seat` may be anything (a fleet
+// member, a node).
 func meetSeats(tags map[string]string, payload []byte) []string {
 	if tags["meet_id"] == "" {
 		return nil
@@ -856,13 +857,14 @@ func meetSeats(tags map[string]string, payload []byte) []string {
 		To       []string `json:"to"`
 		Seats    []string `json:"seats"`
 		ClosedBy string   `json:"closed_by"`
+		Without  []string `json:"without"`
 	}
 	// A payload that does not read names no more than its tags do: the row
 	// is still written, with the parties the tags name.
 	if json.Unmarshal(payload, &row) != nil {
 		return nil
 	}
-	named := slices.Concat([]string{row.Sender, row.Seat, row.Caller, row.ClosedBy}, row.To, row.Seats)
+	named := slices.Concat([]string{row.Sender, row.Seat, row.Caller, row.ClosedBy}, row.To, row.Seats, row.Without)
 	for i, key := range named {
 		named[i] = types.MeetSeatOf(key)
 	}

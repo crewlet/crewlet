@@ -150,7 +150,7 @@ func (e *Engine) heardInMeet(ctx context.Context, handle string, runs []sandbox.
 			return sandbox.PendingRun{}, false, err
 		}
 		outcome, err := e.hearInMeet(ctx, handle, run, sandbox.Hearing{Launch: run.LaunchID, Meet: msg.MeetID,
-			Wake: &sealed, Closing: msg.Closing})
+			Wake: &sealed, Closing: msg.Kind == types.MeetKindClosing})
 		switch {
 		case err != nil:
 			return run, false, err
@@ -204,7 +204,7 @@ func (e *Engine) holdInMeet(ctx context.Context, handle, key, turn, job string, 
 		for _, h := range append(handed, take()...) {
 			w := h.wake
 			refused := e.runSteers.fileWake(context.WithoutCancel(ctx), turn, job, w)
-			if h.msg.Closing {
+			if h.msg.Kind == types.MeetKindClosing {
 				// THE MEET IS OVER for the run, whether its job takes the word or not.
 				e.dropMeet(ctx, sandbox.PendingRun{TurnID: turn}, id)
 			}
@@ -244,7 +244,7 @@ func (e *Engine) holdInMeet(ctx context.Context, handle, key, turn, job string, 
 	over := func(m meet.Meet) ([]meetHeardMsg, meetHold, error) {
 		e.dropMeet(ctx, sandbox.PendingRun{TurnID: turn}, id)
 		heard, _, _ := end(meetHeard)
-		if !slices.ContainsFunc(heard, func(h meetHeardMsg) bool { return h.msg.Closing }) {
+		if !slices.ContainsFunc(heard, func(h meetHeardMsg) bool { return h.msg.Kind == types.MeetKindClosing }) {
 			heard = append(heard, meetHeardMsg{msg: closingWord(m, key)})
 		}
 		return heard, meetHeard, nil
