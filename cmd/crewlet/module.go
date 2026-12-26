@@ -21,6 +21,7 @@ import (
 	moduleasks "github.com/crewlet/crewlet/internal/module/asks"
 	"github.com/crewlet/crewlet/internal/module/pack"
 	"github.com/crewlet/crewlet/internal/module/registry"
+	"github.com/crewlet/crewlet/internal/module/storeindex"
 )
 
 // `crewlet module`: writing an integration, and installing one.
@@ -32,17 +33,20 @@ import (
 const (
 	registryUserEnv  = "CREWLET_REGISTRY_USER"
 	registryTokenEnv = "CREWLET_REGISTRY_TOKEN"
+	storeKeyEnv      = "CREWLET_STORE_SIGNING_KEY"
 )
 
 const moduleUsage = `crewlet module: integrations from outside the engine
 
 Usage:
   crewlet module list                      What this company installed
+  crewlet module add NAME                  Install one from the store, or update it
   crewlet module add ADDRESS[:VERSION]     Install one from a public registry, or update it
   crewlet module add FILE                  Install one from a package file
   crewlet module remove NAME               Remove one
   crewlet module pack DIR [-o FILE]        Write a module's folder as one package file
   crewlet module push FILE|DIR ADDRESS     Publish a module to a registry, under its version
+  crewlet module store DIR [ADDRESS]       Check a store's folder; with an address, sign and publish its list
 
 Flags of list, add and remove:
   -config PATH   Tier A config of the node to ask (default ./crewlet.yaml)
@@ -52,7 +56,8 @@ Flags of list, add and remove:
 
 add prints what the module asks for, and asks before it changes the company's
 settings. The node's token comes from ` + apiTokenEnv + `. push signs in to the
-registry with ` + registryUserEnv + ` and ` + registryTokenEnv + `.
+registry with ` + registryUserEnv + ` and ` + registryTokenEnv + `, and so does store, which
+signs with ` + storeKeyEnv + `.
 `
 
 func runModule(environ config.Source, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
@@ -68,6 +73,8 @@ func runModule(environ config.Source, args []string, stdin io.Reader, stdout, st
 		return modulePack(rest, stdout, stderr)
 	case "push":
 		return modulePush(environ, rest, stdout, stderr)
+	case "store":
+		return moduleStore(environ, rest, stdout, stderr)
 	case "", "help":
 		fmt.Fprint(stderr, moduleUsage)
 		return flag.ErrHelp
@@ -105,7 +112,7 @@ func moduleList(environ config.Source, args []string, stdout, stderr io.Writer) 
 func moduleAdd(environ config.Source, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	from, args := splitSubject(args)
 	if from == "" {
-		return errors.New("name the module's address, such as ghcr.io/acme/crewlet-stripe, or its package file")
+		return errors.New("name a module of the store, a module's address, such as ghcr.io/acme/crewlet-stripe, or its package file")
 	}
 	var name string
 	var yes bool
@@ -163,11 +170,14 @@ func moduleAdd(environ config.Source, args []string, stdin io.Reader, stdout, st
 	return nil
 }
 
-// offered has the node look at what from names: a file here, else an address.
+// offered has the node look at what from names: a file here, an address, or, as
+// one word, a module of the store.
 func offered(ctx context.Context, client *nodeClient, from string) (modulesapi.Offer, error) {
 	var offer modulesapi.Offer
 	info, err := os.Stat(from)
 	switch {
+	case !strings.Contains(from, "/") && (err != nil || info.IsDir()):
+		return offer, client.sendKeyed(ctx, http.MethodPost, "/modules/look", "", map[string]string{"name": from}, &offer)
 	case err == nil && info.IsDir():
 		return offer, fmt.Errorf("%s is a folder; pack it first with `crewlet module pack %s`", from, from)
 	case err == nil:
@@ -417,5 +427,56 @@ func pushModule(environ config.Source, args []string, stdout, stderr io.Writer,
 		return err
 	}
 	fmt.Fprintf(stdout, "%s\n%s\n", r, pack.Digest(archive))
+	return nil
+}
+
+// moduleStore builds the signed list of modules a store's folder names. Without
+// an address it only checks the folder, which needs no key: a pull request to a
+// store is checked by somebody who doesn't hold it.
+func moduleStore(environ config.Source, args []string, stdout, stderr io.Writer) error {
+	dir, args := splitSubject(args)
+	address, args := splitSubject(args)
+	fs := flag.NewFlagSet("module store", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if dir == "" || fs.NArg() > 0 {
+		return errors.New("name the folder with one file for each module, and the address to publish the list at")
+	}
+	client := registry.New()
+	index, err := storeindex.Build(context.Background(), os.DirFS(dir), client, time.Now())
+	if err != nil {
+		return err
+	}
+	for _, e := range index.Modules {
+		fmt.Fprintf(stdout, "%s: %s, %d versions, the newest %s\n", e.Name, e.Title, len(e.Versions), e.Versions[0].Version)
+	}
+	if address == "" {
+		return nil
+	}
+	r, err := registry.ParseReference(address)
+	if err != nil {
+		return err
+	}
+	r.Version = cmp.Or(r.Version, storeindex.Tag)
+	written, _ := environ.Lookup(storeKeyEnv)
+	if written == "" {
+		return fmt.Errorf("%s is not set; it holds the store's private key, as openssl genpkey -algorithm ed25519 writes it", storeKeyEnv)
+	}
+	key, err := storeindex.ParseSigningKey([]byte(written))
+	if err != nil {
+		return fmt.Errorf("%s: %w", storeKeyEnv, err)
+	}
+	file, err := storeindex.Seal(index, key)
+	if err != nil {
+		return err
+	}
+	user, _ := environ.Lookup(registryUserEnv)
+	token, _ := environ.Lookup(registryTokenEnv)
+	if err := client.Replace(context.Background(), r, file, registry.Login{User: user, Token: token}); err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "%s lists %d modules\n", r, len(index.Modules))
 	return nil
 }

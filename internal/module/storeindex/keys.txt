@@ -1,0 +1,5 @@
+The public keys a store's list may be signed with, as openssl pkey -pubout prints
+them. The list's own signing key is not in this repository.
+-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEAfJI1Z3RD9CT2UjFuUgJTPUhUVXxJM22af1H8XdoaJCI=
+-----END PUBLIC KEY-----

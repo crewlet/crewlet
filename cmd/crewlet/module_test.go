@@ -152,6 +152,37 @@ func TestAModuleIsInstalledUnderAnotherName(t *testing.T) {
 	}
 }
 
+// ONE WORD IS THE STORE'S.
+func TestAModuleOfTheStoreIsNamedInOneWord(t *testing.T) {
+	t.Parallel()
+	n := &moduleNode{offer: offeredTracker()}
+	if _, err := moduleCmd(t, n, "y\n", "add", "tracker"); err != nil || n.looked != `{"name":"tracker"}` || n.patched == "" {
+		t.Errorf("%v, looked at %s, sent %s", err, n.looked, n.patched)
+	}
+}
+
+// A STORE'S FOLDER IS CHECKED WITHOUT ITS KEY, and nothing is published
+// without it.
+func TestAStoreIsPublishedOnlyWithItsKey(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	store := func(args ...string) error {
+		return runModule(config.MapSource{}, append([]string{"store", dir}, args...), nil, io.Discard, io.Discard)
+	}
+	if err := store(); err != nil {
+		t.Errorf("an empty store: %v", err)
+	}
+	if err := store("registry.example.com/acme/store"); err == nil || !strings.Contains(err.Error(), storeKeyEnv) {
+		t.Errorf("without the key: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "tracker.yaml"), []byte("publisher: Acme\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := store(); err == nil || !strings.Contains(err.Error(), "tracker.yaml") {
+		t.Errorf("an entry without an address: %v", err)
+	}
+}
+
 func TestAModuleIsRemovedByName(t *testing.T) {
 	t.Parallel()
 	n := &moduleNode{installed: []modulesapi.Module{offeredTracker().Module}}

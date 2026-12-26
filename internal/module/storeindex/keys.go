@@ -9,7 +9,7 @@ import (
 	"fmt"
 )
 
-//go:embed keys.pem
+//go:embed keys.txt
 var shipped []byte
 
 // Keys are the public keys this engine takes a list from.

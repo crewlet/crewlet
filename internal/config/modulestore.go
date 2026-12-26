@@ -30,7 +30,7 @@ func (m NodeModules) validate(path Path) error {
 	var p problems
 	if m.Store != "" && m.Store != NoModuleStore {
 		if _, err := registry.ParseReference(m.Store); err != nil {
-			p.add(at(path, "store"), ErrInvalid, "%s; or write none, to offer no list", err)
+			p.add(at(path, "store"), ErrMissing, "%s; or write none, to offer no list", err)
 		}
 	}
 	return p.err()
