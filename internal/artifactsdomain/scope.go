@@ -31,8 +31,7 @@ import (
 //	a/s/<owner>.<token>       one owner's hold on one republish-in-place address
 //	a/r/<record>              one person's pins and opened marks
 //	a/x                       every artifact
-//	a/f                       the folder tree: every folder, its shares and history
-//	a/f/<folder>              one folder, as a placement reads it
+//	a/f, a/f/<folder>         every folder with its shares and history; one, as a placement reads it
 //	a/b                       the company's adopted brand and the files it serves
 //	a/m/<hash>                one kept module package, which no other object's record names
 const (

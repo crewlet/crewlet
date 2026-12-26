@@ -1950,6 +1950,22 @@ cleared, secrets, oauth}`, where `removed` is the server's name and `cleared` is
 Assistant never takes it, so it may remove a server and never its values),
 `412 version_moved` (the server changed since its `ETag`),
 `422 validation_error` and `400 summary_required`.
+### `/modules`: integrations from outside the engine (auth-gated)
+
+What the company installed is [`modules`](../getting-started/configuration.md#modules) in its settings, so installing, updating and removing one is a `PATCH /config`. These routes say what there is to install.
+
+| Route | Needs | Answer |
+|---|---|---|
+| `GET /modules` | `config.read` | `{modules}`: every installed module, by name; empty on a node that runs no company |
+| `POST /modules/look` `{"address": "ghcr.io/acme/crewlet-stripe:2.1.0"}` | `config.write` | The node fetches the package from its public registry and answers an offer. Without a version it takes the highest one that is three plain numbers |
+| `POST /modules`, the package file as the body, at most 32 MiB | `config.write` | The node checks the file, has the company keep it, and answers an offer |
+
+A module is `{name, title, summary, category, source, version, digest, asks}`, `source` empty for one added as a file. `asks` is what it asks of the company, every list always present: `hosts` it sends requests to; `secrets` as `{label, agents}`, `agents` true where each agent has its own; `box`, the names of the variables and files it puts in an agent's box; `told`, every sentence it tells agents; `tools` as `{name, about, writes}`; and `servers`, the vendor tool servers it connects agents to.
+
+An offer is `{module, installed, new}`: `installed` is the version installed under the module's own name, or null, and `new` is what `module` asks for that `installed` does not. To install it, write `source` (none for a file), `version` and `digest` under `modules.<name>`.
+
+Refusals: `422 module_unusable`, `detail` saying what is wrong with the package or why it could not be fetched; `503 unavailable` with a `Retry-After` when the object store did not take a file.
+
 ### `/secrets/*` — the company's credentials (auth-gated)
 
 Every `/secrets/*` and `/setup/*` route takes `admin`, reads included: the listing alone says which credentials a company holds and when each last changed. Every node serving the API serves them, because every node opens the fleet's [coordination store](../concepts/coordination.md) that holds the rows.

@@ -342,6 +342,9 @@ func wireAPI(
 		return fail("model surface", err)
 	}
 	opts.Models = modelSurface
+	if opts.Modules, err = api.NewModuleSurface(e); err != nil {
+		return fail("module surface", err)
+	}
 	api.ModelSources(&opts.Sources, e)
 	if amend != nil {
 		amend(&opts)
