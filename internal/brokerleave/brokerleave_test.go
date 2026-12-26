@@ -216,6 +216,47 @@ func TestAMemberIsKeptByName(t *testing.T) {
 			t.Errorf("%+v: %s", no, no.Why())
 		}
 	})
+	// A COPY THAT COULDN'T BE COMPARED is no whole one, and is said to be that: not to lack messages.
+	untold := func(copies int, whole, uncompared string) []brokerleave.Stream {
+		return []brokerleave.Stream{{Name: "MAIL", Copies: copies, Whole: strings.Split(whole, ""), Uncompared: strings.Split(uncompared, "")}}
+	}
+	const uncompared, short = "too few copies of 1 stream are known to be whole, since they couldn't be compared", "1 stream would have too few whole copies left"
+	for name, c := range map[string]struct {
+		voters  string
+		streams []brokerleave.Stream
+		stopped []string
+		says    string
+	}{
+		"one of two copies beside it can't be compared": {voters: "abc", streams: untold(3, "b", "c"), says: uncompared},
+		"neither can": {voters: "abc", streams: untold(3, "", "bc"), says: uncompared},
+		"one can't, and is no longer written either":     {voters: "abc", streams: untold(3, "b", "c"), stopped: []string{"MAIL"}, says: short},
+		"one of four can't, and the others are whole":    {voters: "abcde", streams: untold(5, "bde", "c")},
+		"one of four can't, and another lacks something": {voters: "abcde", streams: untold(5, "be", "c"), says: uncompared},
+		"one of four can't, and too many lack something": {voters: "abcde", streams: untold(5, "b", "c"), says: short},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFleet(t, c.voters)
+			for _, name := range f.voters {
+				own := brokerleave.Own{Voters: len(f.voters), List: brokerleave.ListLevel}
+				if name == "c" {
+					own.Stopped = c.stopped
+				}
+				f.joins(name, own)
+			}
+			need := f.need("a", true)
+			need.Streams = c.streams
+			err := ask(t, f, need)
+			if c.says == "" {
+				if err != nil {
+					t.Error(err)
+				}
+				return
+			}
+			if no := kept(t, err); no.Why() != c.says {
+				t.Errorf("%+v: %s, want %s", no, no.Why(), c.says)
+			}
+		})
+	}
 	for name, c := range map[string]struct {
 		streams []brokerleave.Stream
 		stopped []string
@@ -249,6 +290,10 @@ func TestTheKindOfAReasonNamesNobody(t *testing.T) {
 	other := brokerleave.NotSpared{Stopped: []string{"b"}, Streams: []string{"S"}}
 	if one.Kind() != same.Kind() || one.Kind() == other.Kind() {
 		t.Errorf("kinds %q, %q and %q, want the first two alike and the third another", one.Kind(), same.Kind(), other.Kind())
+	}
+	short, untold := brokerleave.NotSpared{Streams: []string{"S"}}, brokerleave.NotSpared{Uncompared: []string{"S"}}
+	if short.Kind() == untold.Kind() || untold.Kind() == "" {
+		t.Errorf("a stream whose copies lack messages is of the kind %q, and one whose copies couldn't be compared of %q, want two", short.Kind(), untold.Kind())
 	}
 }
 

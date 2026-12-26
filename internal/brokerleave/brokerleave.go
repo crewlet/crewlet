@@ -224,6 +224,9 @@ type Stream struct {
 	// Whole is the other members that show a copy which lacks no messages for good, by peer id. One
 	// that is only behind counts: it catches up from the rest.
 	Whole []string
+	// Uncompared is those that show one of which it couldn't be told whether it lacks messages. It
+	// counts as no whole one, and is told apart from one that lacks some: nothing has to be mended.
+	Uncompared []string
 }
 
 // round is one asking, from the question to the decision.
@@ -288,17 +291,23 @@ func (r *round) judge(need Need) *NotSpared {
 		return no.unlessAlone(r.over)
 	}
 	for _, s := range need.Streams {
-		whole := 0
-		for _, peer := range s.Whole {
-			if a, stays := staying[peer]; stays && !slices.Contains(a.Stopped, s.Name) {
-				whole++
+		written := func(peers []string) (n int) {
+			for _, peer := range peers {
+				if a, stays := staying[peer]; stays && !slices.Contains(a.Stopped, s.Name) {
+					n++
+				}
 			}
+			return n
 		}
-		if whole*2 <= s.Copies {
+		switch whole := written(s.Whole); {
+		case whole*2 > s.Copies:
+		case (whole+written(s.Uncompared))*2 > s.Copies:
+			no.Uncompared = append(no.Uncompared, s.Name)
+		default:
 			no.Streams = append(no.Streams, s.Name)
 		}
 	}
-	if no.Staying*2 > no.Voters && len(no.Streams) == 0 {
+	if no.Staying*2 > no.Voters && len(no.Streams)+len(no.Uncompared) == 0 {
 		return nil
 	}
 	return no.sorted()
@@ -317,7 +326,7 @@ func (n *NotSpared) unlessAlone(over bool) *NotSpared {
 }
 
 func (n *NotSpared) sorted() *NotSpared {
-	for _, names := range [][]string{n.Leaving, n.Stopped, n.Off, n.Behind, n.Silent, n.Streams} {
+	for _, names := range [][]string{n.Leaving, n.Stopped, n.Off, n.Behind, n.Silent, n.Streams, n.Uncompared} {
 		slices.Sort(names)
 	}
 	return n
@@ -330,8 +339,9 @@ type NotSpared struct {
 	// Leaving is the members that go themselves or ask to; Stopped, Off and Behind those whose copy of
 	// the list of streams stands so ([List]); and Silent those that gave no answer.
 	Leaving, Stopped, Off, Behind, Silent []string
-	// Streams is those that would be left with too few copies.
-	Streams []string
+	// Streams is those that would be left with too few whole copies, and Uncompared those that would only
+	// be where the copies that couldn't be compared lack messages.
+	Streams, Uncompared []string
 }
 
 func (n *NotSpared) Error() string { return "brokerleave: " + n.Why() }
@@ -343,7 +353,7 @@ func (n *NotSpared) Kind() string {
 	for _, of := range []struct {
 		kind  string
 		names []string
-	}{{"leaving", n.Leaving}, {"stopped", n.Stopped}, {"off", n.Off}, {"behind", n.Behind}, {"silent", n.Silent}, {"streams", n.Streams}} {
+	}{{"leaving", n.Leaving}, {"stopped", n.Stopped}, {"off", n.Off}, {"behind", n.Behind}, {"silent", n.Silent}, {"streams", n.Streams}, {"uncompared", n.Uncompared}} {
 		if len(of.names) > 0 {
 			kinds = append(kinds, of.kind)
 		}
@@ -375,6 +385,10 @@ func (n *NotSpared) Why() string {
 	add(n.Silent, "'s broker gave no answer", "'s brokers gave no answer")
 	if len(n.Streams) > 0 {
 		why = append(why, words.Said(words.Count(len(n.Streams), "stream", "streams")+" would have too few whole copies left"))
+	}
+	if len(n.Uncompared) > 0 {
+		why = append(why, words.Said("too few copies of "+words.Count(len(n.Uncompared), "stream", "streams")+
+			" are known to be whole, since they couldn't be compared"))
 	}
 	if len(why) == 0 {
 		return fmt.Sprintf("the broker has %s, too few to go on without one", words.Count(n.Voters, "member", "members"))
