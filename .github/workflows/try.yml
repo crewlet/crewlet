@@ -14,8 +14,7 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'one TestAStoppedPeerIsPassedOnlyWhereNoEvictionCounts TestNobodyIsSentToEvictWhereTheFloorCantBeRead TestTwoRunningNodesThatBothStoppedAreToldOneWay'
-          - 'one TestWhatTwoCopiesOfALostTailNeverReadIsNotNamed TestTheJudgeGoesBackWithTheLog TestWhatAPeersBackupBroughtBackIsAskedAbout TestWhatABackupBroughtBackIsAskedAboutAgain TestWhatABackupBroughtBackIsAskedAboutOverAnyRows'
+          - 'one TestAStoppedPeerIsPassedOnlyWhereNoEvictionCounts TestWhatTwoCopiesOfALostTailNeverReadIsNotNamed TestWhatAPeersBackupBroughtBackIsAskedAbout'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -24,7 +23,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: a61cb627986128eb4ac30c35d0c8521b98046347
+          ref: 6b93f01815f014ec7f0cbbc132bb66e3f5bbf432
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
