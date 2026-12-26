@@ -85,8 +85,10 @@ type estate struct {
 	// recorded, free to call the surface again.
 	recording func()
 
-	// starts are the sessions this estate was asked to open, in order.
-	starts []iamdomain.SessionStart
+	// starts are the sessions this estate was asked to open, in order, and
+	// endedStarts how many of them a new password has ended.
+	starts      []iamdomain.SessionStart
+	endedStarts int
 
 	// behind is a node whose rows cannot vouch for the identity log's end,
 	// unlisted one that cannot read its sessions to sign out at all, and
@@ -231,8 +233,10 @@ func (e *estate) CloseSession(_ context.Context, lineage, person, reason,
 	if e.closeErr != nil {
 		return statelog.Result{}, e.closeErr
 	}
-	// A SESSION ALREADY CLOSED IS REFUSED, as the estate's writer refuses it.
-	if slices.ContainsFunc(e.closes, func(c closedSession) bool { return c.lineage == lineage }) {
+	// A SESSION ALREADY OVER IS REFUSED, as the estate's writer refuses it, whether a
+	// close or a new password ended it.
+	if slices.ContainsFunc(e.closes, func(c closedSession) bool { return c.lineage == lineage }) ||
+		slices.ContainsFunc(e.starts[:e.endedStarts], func(s iamdomain.SessionStart) bool { return s.Lineage == lineage }) {
 		return statelog.Result{}, fmt.Errorf("close session %s: %w", lineage, iamdomain.ErrSessionEnded)
 	}
 	e.closes = append(e.closes, closedSession{lineage, person, reason, opID})
@@ -323,15 +327,14 @@ func (e *estate) ReplaceRecoveryCodes(ctx context.Context, in iamdomain.Recovery
 		PersonID: in.PersonID, OpID: in.OpID, Reason: in.Reason, Apply: in.Of})
 }
 
-func (e *estate) ChangeOwnPassword(ctx context.Context, in iamdomain.OwnPassword) (
-	statelog.Result, error) {
-
-	return e.SetPassword(ctx, iamdomain.PasswordSet{
+func (e *estate) ChangeOwnPassword(ctx context.Context, in iamdomain.OwnPassword) (iamdomain.Ended, error) {
+	result, err := e.SetPassword(ctx, iamdomain.PasswordSet{
 		PersonID: in.PersonID, CredentialID: in.CredentialID, Verifier: in.Verifier,
 		Check: func(p iamdomain.Person, _ iamdomain.Counters) error {
 			return in.Check(p.Credentials)
 		},
 		OpID: in.OpID, Reason: in.Reason})
+	return iamdomain.Ended{Result: result}, err
 }
 
 // SpendSecondFactor records a use as the domain does, by its own verdict on the
@@ -439,6 +442,7 @@ func (e *estate) SetPassword(_ context.Context, in iamdomain.PasswordSet) (
 	e.person.Credentials = append(kept, iamdomain.Credential{
 		ID: in.CredentialID, Method: iamdomain.MethodPassword, Verifier: in.Verifier})
 	e.counters.Epoch++
+	e.endedStarts = len(e.starts)
 	if e.passwordOps == nil {
 		e.passwordOps = map[string]bool{}
 	}

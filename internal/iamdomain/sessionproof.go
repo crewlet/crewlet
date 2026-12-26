@@ -44,7 +44,8 @@ type SessionProof struct {
 
 	// Continues is what the replaced session was opened at, for a session that
 	// keeps its sign-in's proof, judged as VouchedAt is. A second factor is
-	// always proved beside it.
+	// always proved beside it. That the replaced session itself still stood is
+	// judged by its close, which comes first ([Writer.CloseSession]), and not here.
 	Continues *Counters
 
 	// Factor is the id of the second factor's credential that was proved, an

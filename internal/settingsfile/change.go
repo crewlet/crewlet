@@ -23,9 +23,10 @@ type ChangeState string
 const (
 	// ChangeUntried is one that no engine was started with yet.
 	ChangeUntried ChangeState = "untried"
-	// ChangeTrying is one that an engine was started with, which hasn't got to work yet.
+	// ChangeTrying is one that an engine was started with and that isn't settled: the node isn't at work with it yet, or
+	// is and waits to be told to keep it ([Change.KeepBy]).
 	ChangeTrying ChangeState = "trying"
-	// ChangeKept is one that an engine got to work with.
+	// ChangeKept is one that an engine got to work with, and that somebody had it keep where that takes somebody.
 	ChangeKept ChangeState = "kept"
 	// ChangePutBack is one whose file holds again what it held before.
 	ChangePutBack ChangeState = "put_back"
@@ -50,6 +51,9 @@ type Asked struct {
 	At         time.Time     `json:"at"`
 	// Settings are the ones it moves, by path.
 	Settings []string `json:"settings"`
+	// NeedsKeeping is that the node being at work with it isn't enough, and somebody has to come in to the node and have
+	// it keep the change: one that may have shut everybody out.
+	NeedsKeeping bool `json:"needs_keeping"`
 }
 
 // Change is the last change that a node's process made in the file, and what became of it.
@@ -62,6 +66,9 @@ type Change struct {
 	Why string `json:"why,omitempty"`
 	// SettledAt is when nothing was to become of it any more, zero until then.
 	SettledAt time.Time `json:"settled_at,omitzero"`
+	// KeepBy is when the node goes back to what it had unless it was told by then to keep the change, which it is at
+	// work with. Zero for any other: the time is counted by the process that tries it, and ends with that.
+	KeepBy time.Time `json:"keep_by,omitzero"`
 }
 
 // record is a change as it lies beside the file, with the digests of what that held before and after it: by them what
@@ -178,7 +185,9 @@ func (f *File) Change(node string) (*Change, error) {
 	if err != nil || lies.change == nil {
 		return nil, err
 	}
-	lies.change.State = lies.state()
+	if lies.change.State = lies.state(); lies.change.State == ChangeTrying {
+		lies.change.KeepBy = f.keepBy
+	}
 	return &lies.change.Change, nil
 }
 

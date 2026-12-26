@@ -199,7 +199,10 @@ var resources = []resource{
 				"does what it gives up, which can leave the company unable to write until enough nodes are "+
 				"back, lose for good the messages that only this node's copy holds, or leave undone what "+
 				"only this node did."),
-		Note: "A node that isn't at work with it within 10 minutes goes back to the file it had."},
+		Note: "A node that isn't at work with it within 10 minutes goes back to the file it had. Where the " +
+			"change may keep everybody out, so does one that nobody then has keep it."},
+	{Path: "/fleet/settings/{node}/keep", Action: "keep the changed settings of", Noun: "node",
+		Summary: "It goes on with the settings it was changed to last, and doesn't go back to those it had."},
 	{Path: "/fleet/start/{node}", Says: func(subject) wire.Phrase {
 		return wire.Plain("If somebody stopped it, or its engine can't run, the next one is started now. " +
 			"An engine that runs is left as it is.")

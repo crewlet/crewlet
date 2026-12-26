@@ -54,12 +54,17 @@ func newDirectoryOfTwo(t *testing.T) *directoryOfTwo {
 }
 
 // signIn opens the administrator a session, the one every later ask is made under.
-func (d *directoryOfTwo) signIn() {
+func (d *directoryOfTwo) signIn() { d.signInTo(func(*iamdomain.SessionStart) {}) }
+
+// signInTo is [directoryOfTwo.signIn] to a session amend makes another kind of.
+func (d *directoryOfTwo) signInTo(amend func(*iamdomain.SessionStart)) {
 	d.t.Helper()
 	d.lineage = uuid.Must(uuid.NewV7()).String()
-	_, err := d.node.IAMWriter().OpenSession(d.t.Context(), iamdomain.SessionStart{Lineage: d.lineage, Person: d.admin,
+	start := iamdomain.SessionStart{Lineage: d.lineage, Person: d.admin,
 		OpID: statelog.StepOpID(d.lineage, "session"), AbsoluteExpiresAt: d.node.FleetTime().DeadlineIn(time.Hour),
-		ProvedAt: d.node.FleetTime().Proved(), Proof: iamdomain.SessionProof{Password: d.proof}})
+		ProvedAt: d.node.FleetTime().Proved(), Proof: iamdomain.SessionProof{Password: d.proof}}
+	amend(&start)
+	_, err := d.node.IAMWriter().OpenSession(d.t.Context(), start)
 	d.must("open the administrator's session", err)
 }
 
@@ -464,6 +469,27 @@ func (m made) CreatePerson(_ context.Context, _ estate.ChangeAuthor, in iamdomai
 
 func (m made) CancelInvitation(context.Context, estate.ChangeAuthor, estate.PeopleChange) (iamdomain.Ended, error) {
 	return iamdomain.Ended{Result: m.ended.Result}, nil
+}
+
+func (m made) ChangePassword(context.Context, estate.ChangeAuthor, iamdomain.OwnPassword) (iamdomain.Ended, error) {
+	return m.ended, nil
+}
+
+func (m made) EnrolAuthenticator(context.Context, estate.ChangeAuthor, iamdomain.AuthenticatorEnrolment) (
+	iamdomain.Ended, error) {
+	return iamdomain.Ended{Result: m.ended.Result}, nil
+}
+
+func (m made) ReplaceRecoveryCodes(context.Context, estate.ChangeAuthor, iamdomain.RecoveryCodes) (iamdomain.Ended, error) {
+	return iamdomain.Ended{Result: m.ended.Result}, nil
+}
+
+func (m made) LinkIssuer(context.Context, estate.ChangeAuthor, iamdomain.IssuerLinkEdit) (iamdomain.Ended, error) {
+	return iamdomain.Ended{Result: m.ended.Result}, nil
+}
+
+func (m made) MintToken(_ context.Context, _ estate.ChangeAuthor, in iamdomain.TokenMint) (iamdomain.TokenMinted, error) {
+	return iamdomain.TokenMinted{Result: m.ended.Result, Grants: in.Grants}, nil
 }
 
 // lateChanger answers that its time ran out as it made a change. At once, since an

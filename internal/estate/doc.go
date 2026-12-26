@@ -81,8 +81,8 @@
 // is handed that ([request.Spent], [statelog.WithSpent]), so none re-waits a
 // position already waited out. When no data node runs the operation it is refused
 // as [ErrUnserved], never an empty answer, which would say the company has none.
-// A WRITE some node never answered may have run, so the walk
-// ends in [ErrOutcomeUnknown] and the same operation id is the retry.
+// A WRITE some node never answered may have run, so no refusal is
+// its answer: it is [ErrOutcomeUnknown], retried under the same id.
 //
 // # Who originates a write: a surface, or the engine
 //

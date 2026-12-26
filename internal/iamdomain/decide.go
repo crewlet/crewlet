@@ -1138,6 +1138,10 @@ type IssuerLinkEdit struct {
 	// empty to remove the one they hold.
 	Issuer string
 
+	// Began is when the person set out to link their account, whose step-up was
+	// asked for then: zero for a change asked for and made in one request.
+	Began fleettime.Started
+
 	// OpID is the record's operation id in the state log's grammar.
 	OpID   string
 	Reason string
@@ -2788,19 +2792,27 @@ func (e *InvitationRedeemed) Error() string {
 func (w *Writer) SetPassword(ctx context.Context, in PasswordSet) (
 	statelog.Result, error) {
 
+	ended, err := w.setPassword(ctx, in)
+	return ended.Result, err
+}
+
+// setPassword is [Writer.SetPassword], answering the epoch it ended their
+// sessions at too.
+func (w *Writer) setPassword(ctx context.Context, in PasswordSet) (Ended, error) {
 	switch {
 	case in.PersonID == "" || in.OpID == "":
-		return statelog.Result{}, errors.New("iamdomain: setting a password " +
+		return Ended{}, errors.New("iamdomain: setting a password " +
 			"needs a person and an operation id")
 	case in.CredentialID == "":
-		return statelog.Result{}, errors.New("iamdomain: setting a password " +
+		return Ended{}, errors.New("iamdomain: setting a password " +
 			"needs the id of the credential its digest was sealed as")
 	}
 	rec, err := w.record(PersonSubject(in.PersonID), OpPassword, in.PersonID,
 		PeopleScope(in.PersonID), nil, in.Reason)
 	if err != nil {
-		return statelog.Result{}, err
+		return Ended{}, err
 	}
+	var current uint64
 	decide := func(tx *sql.Tx) error {
 		person, err := heldPerson(ctx, tx, in.PersonID)
 		if err != nil {
@@ -2819,6 +2831,7 @@ func (w *Writer) SetPassword(ctx context.Context, in PasswordSet) (
 				return err
 			}
 		}
+		current = counters.Epoch
 		now := w.Now()
 		kept := make([]Credential, 0, len(person.Credentials)+1)
 		for _, c := range RevokeResetLinks(person.Credentials, now) {
@@ -2840,12 +2853,17 @@ func (w *Writer) SetPassword(ctx context.Context, in PasswordSet) (
 			return err
 		}
 		rec.Mutation, err = EncodePasswordChange(PasswordChange{
-			V: DocumentVersion, Person: person, Epoch: counters.Epoch + 1,
+			V: DocumentVersion, Person: person, Epoch: current + 1,
 		})
 		return err
 	}
-	return w.publish(ctx,
+	result, unwritten := w.publish(ctx,
 		w.request(ctx, &rec, in.OpID, statelog.PatternArbitrated, decide))
+	ended := Ended{Result: result, Epoch: current + 1}
+	if result.Collapsed {
+		ended.Epoch = w.standsAt(ctx, current, func(tx *sql.Tx) (uint64, error) { return epochOf(ctx, tx, in.PersonID) })
+	}
+	return ended, unwritten
 }
 
 // RevokeResetLinks answers a copy of held with every outstanding reset link
