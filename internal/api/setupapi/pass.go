@@ -376,8 +376,8 @@ func (s *Service) recheck(ctx context.Context, kind integration.Kind) {
 // observed this surface, so there is no phase, no finding and no attempt to
 // report. What the row carries is the one fact only this write knows, and a
 // reader that finds a report on it is reading one some other writer put
-// there.
-func (s *Service) recordEndpoint(ctx context.Context, kind integration.Kind, base string) {
+// there. module is [ToolState.installed]'s.
+func (s *Service) recordEndpoint(ctx context.Context, kind integration.Kind, module, base string) {
 	if base == "" {
 		return
 	}
@@ -401,10 +401,10 @@ func (s *Service) recordEndpoint(ctx context.Context, kind integration.Kind, bas
 				"reported for this surface until a pass records one")
 		return
 	}
-	if current.Endpoint == base {
+	if current.Endpoint == base && current.Module == module {
 		return
 	}
-	current.Kind, current.Endpoint = kind, base
+	current.Kind, current.Module, current.Endpoint = kind, module, base
 	if err := s.status.SaveIntegration(ctx, current); err != nil {
 		log.WarnContext(ctx, "setup_endpoint_unrecorded",
 			"integration", kind, "error", err,
@@ -476,13 +476,11 @@ func (s *Service) runByID(w http.ResponseWriter, r *http.Request) {
 // coordination blip turns into erased history reported as freshly reconciled.
 //
 // An absent row IS the zero State, a real answer, not an error. The status
-// alone, by its key at the read term: no write here reads the findings. Either
-// carries the module a connection is to, as every row about one does.
+// alone, by its key at the read term: no write here reads the findings.
 func (s *Service) currentState(
 	ctx context.Context, kind integration.Kind,
 ) (integration.State, error) {
 	state, _, err := s.status.LoadIntegration(ctx, kind)
-	state.Module = s.passes.Module(kind)
 	return state, err
 }
 
@@ -510,6 +508,7 @@ func (s *Service) record(ctx context.Context, kind integration.Kind, run *setup.
 	}
 	integration.LogWhole(ctx, kind, run.Findings, passErr)
 	next, forget := integration.Observe(current, kind, run.Findings, passErr, now)
+	next.Module = s.passes.Module(kind)
 	// THE ADDRESS THIS PASS RAN AGAINST, and only where this pass is what
 	// keeps that address current — the same three-way rule the loop applies,
 	// through the same helper, so a row cannot mean one thing when a tick

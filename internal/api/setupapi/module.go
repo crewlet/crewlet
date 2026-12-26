@@ -32,6 +32,19 @@ type ModuleState struct {
 	Kept []connection.Kept `json:"kept,omitempty"`
 }
 
+// installed is the module the state is of a connection to, "" for a surface this
+// build has itself: what every row about it carries ([integration.State.Module]).
+//
+// READ FROM THE SETTINGS A REQUEST WORKS ON, never asked of the engine: a node
+// runs what was just saved a moment later, and a row that names no module is
+// taken for a newer build's and never cleared.
+func (s ToolState) installed() string {
+	if s.Module == nil {
+		return ""
+	}
+	return s.Module.Name
+}
+
 // ingress says who keeps the address kind's events arrive at: at a module's
 // vendor, a person typed it.
 func ingress(kind integration.Kind, state ToolState) integration.Ingress {
