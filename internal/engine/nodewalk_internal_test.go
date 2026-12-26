@@ -14,6 +14,8 @@ import (
 
 // walks is how many a run takes, each its own by its number alone. Where nobody asks whether another's
 // copy lacks what this one's holds, 13 of them go wrong, and 70 of the first 400, which take a minute.
+// THEY DON'T GUARD HOW A TURN IS CLAIMED: none goes wrong without it, so that has tests of its own, as
+// TestAClaimedTurnIsNotOneThatWaits.
 const walks = 60
 
 // NO ORDER THAT NOBODY FORCES TAKES THE LAST OF ANYTHING, whatever befalls three nodes and whatever they are
@@ -31,6 +33,7 @@ func TestNoWalkTakesTheLastOfAnything(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				w := &trioWalk{trio: newTrio(t), draws: rand.New(rand.NewPCG(uint64(walk), 7))} //nolint:gosec // drawn alike each time
 				w.stepsAside = walk%2 == 1
+				w.nodes[trioIDs[walk%3]].untold = walk%4 == 3 // For good, as of streams that are written all the time.
 				if walk%3 == 2 {
 					w.beginsWithOneThatWaits()
 				}

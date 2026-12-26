@@ -64,6 +64,8 @@ type trioNode struct {
 	// messages.
 	list, aside   bool
 	copies, short map[string]bool
+	// untold is that nobody can tell that its copies are whole, though it is heard.
+	untold bool
 	// works is how long what the node has under way takes once it is told to go down, and goes is closed once
 	// it may.
 	works time.Duration
@@ -222,7 +224,10 @@ func (f *trio) needs(n *trioNode, terms brokerleave.Terms) brokerleave.Need {
 			}
 			s := brokerleave.Stream{Name: stream, Copies: len(trioIDs)}
 			for _, o := range f.beside(n) {
-				if shows := o.broker != "" && !o.unheard && !o.evicted && !o.aside; shows && (!n.list || !o.short[stream] || n.short[stream]) {
+				switch shows := o.broker != "" && !o.unheard && !o.evicted && !o.aside; {
+				case shows && n.list && o.untold && !o.short[stream]:
+					s.Uncompared = append(s.Uncompared, raftpeer.IDOf(o.id))
+				case shows && (!n.list || !o.short[stream] || n.short[stream]):
 					s.Whole = append(s.Whole, raftpeer.IDOf(o.id))
 				}
 			}
@@ -517,7 +522,7 @@ func (q trioQueue) OthersLack(context.Context) (shortcopy.Others, error) {
 					if q.f.wholeBeside(self, stream) && !slices.Contains(out.Elsewhere, stream) {
 						out.Elsewhere = append(out.Elsewhere, stream)
 					}
-				case o.aside:
+				case o.aside || o.untold && !o.short[stream]:
 					untold(stream, o)
 				case self.short[stream] && !o.short[stream]:
 					fuller = append(fuller, o.id)
@@ -611,6 +616,7 @@ func trioStates() []trioState {
 		{name: "works"},
 		{name: "works and isn't heard", becomes: unheard},
 		{name: "is short", becomes: short},
+		{name: "works, and its copies can't be compared", becomes: func(f *trio, n *trioNode) { f.is(func() { n.untold = true }) }},
 		{name: "writes its list no more", becomes: func(f *trio, n *trioNode) { f.is(func() { n.list = true }) }},
 		{name: "writes its copy no more", becomes: func(f *trio, n *trioNode) { f.is(func() { n.copies["S"] = true }) }},
 		// The third of a circle: node-a's copy of S, this one's list, and another that is short of S.
@@ -934,6 +940,76 @@ func TestTwoThatWaitedForWhatIsOverGoOneAfterTheOther(t *testing.T) {
 				f.isSeenTo(trioIDs)
 				if a.boots != 2 {
 					t.Errorf("node-a was started %d times, want it restarted", a.boots)
+				}
+			})
+		})
+	}
+}
+
+// A STOP THAT WAITED MAY GO BEFORE A RESTART THAT WAITS, whose broker runs on: where the rest has a majority of
+// every copy with it, and else after it. The restart then waits until somebody has started the stopped node.
+//
+// Mutation: hold a stop that waited for one that only waits; or have it go whatever the waiting one still writes.
+func TestAStopGoesBeforeARestartThatWaits(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		// copy is whether the waiting node no longer writes its copy of S, so that two write it only with the
+		// one that is to stop.
+		copy bool
+	}{
+		"with every copy written":               {},
+		"but not where it would leave one copy": {copy: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				f := newTrio(t)
+				restarts, stops, c := f.nodes["node-a"], f.nodes["node-b"], f.nodes["node-c"]
+				restarts.engine.orders.pause = func() time.Duration { return time.Hour } // So the stop asks first.
+				if err := f.told(stops, stop); err != nil {
+					t.Fatal(err)
+				}
+				f.is(func() { c.list, restarts.short["S"] = true, true })
+				f.runsFor(time.Minute)
+				restarts.works = 5 * time.Minute
+				if err := f.told(restarts, restart); err != nil {
+					t.Fatal(err)
+				}
+				f.ends(c.id, false)
+				f.runsFor(6 * time.Minute) // Its copy is filled, and it waits for node-c to be back.
+				for _, n := range []*trioNode{restarts, stops} {
+					if says, _ := f.says(t, n.id); says.State != coord.AwayWaiting || len(n.short) > 0 {
+						t.Fatalf("%s says %+v, short of %v; want both well and waiting", n.id, says, n.short)
+					}
+				}
+				f.is(func() {
+					if tc.copy {
+						restarts.copies["S"] = true
+					}
+				})
+				f.runs(c.id)
+				f.runsFor(5 * time.Minute)
+				// has is whether node-b was stopped, and what each of the two says.
+				has := func() (stopped bool, node, other coord.NodeAway) {
+					node, _ = f.says(t, stops.id)
+					other, _ = f.says(t, restarts.id)
+					return node.State == coord.AwayStopped, node, other
+				}
+				if stopped, node, other := has(); stopped == tc.copy || other.State != coord.AwayWaiting {
+					t.Fatalf("node-b says %+v and node-a %+v; want node-b stopped: %t, and node-a to wait", node, other, !tc.copy)
+				}
+				f.runsFor(2 * time.Hour)
+				if !tc.copy {
+					if _, _, other := has(); restarts.boots != 1 || !strings.Contains(other.Waits, `"node-b" is stopped`) {
+						t.Fatalf("node-a was started %d times and says %+v, want it to wait for node-b's start", restarts.boots, other)
+					}
+					if err := f.told(stops, start); err != nil {
+						t.Fatal(err)
+					}
+					f.runsFor(2 * time.Hour)
+				}
+				if stopped, node, _ := has(); restarts.boots != 2 || stopped != tc.copy {
+					t.Errorf("node-a was started %d times, and node-b says %+v; want it restarted, and node-b stopped: %t", restarts.boots, node, tc.copy)
 				}
 			})
 		})
