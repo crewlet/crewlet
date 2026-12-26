@@ -3,6 +3,7 @@ package chatlet_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -86,13 +87,19 @@ func (n *fleetNode) takes(node string, readmit bool) statelog.Result {
 	return res
 }
 
-// refusedGate is n's gate on node, which has to be refused for reason, saying says.
+// refusedGate is n's gate on node, which has to be refused for reason, saying says. It
+// stands on the log only where the answer says that it was dropped there.
 func (n *fleetNode) refusedGate(node string, reason statelog.Reason, says ...string) {
 	n.w.t.Helper()
+	landed, raced := len(n.w.log.recs), n.w.log.before != nil || n.w.log.after != nil
 	_, err := n.gates(node, false, n.w.op())
 	var no *statelog.Unavailable
 	if !errors.As(err, &no) || no.Reason != reason {
 		n.w.fails("%s's gate on %s answers %v, want it refused as %s", n.id, node, err, reason)
+	}
+	if stands := len(n.w.log.recs) != landed; !raced && stands != no.Dropped {
+		n.w.fails("%s's gate on %s is refused as %s (dropped %v), and it stands on the log: %v", n.id, node, reason, no.Dropped,
+			stands)
 	}
 	n.says(no.Detail, says...)
 }
@@ -193,6 +200,8 @@ func TestAnEvictionTheDeletedLogHeldKeepsItsNodeOut(t *testing.T) {
 
 // THE ORDER ON THE NEW LOG DECIDES where the node evicted on the deleted one writes first:
 // its eviction of the other comes before that one's record could carry its own.
+//
+// Mutation: let a node write a gate on a log that says it is evicted.
 func TestTheFirstEvictionOnTheNewLogDecides(t *testing.T) {
 	t.Parallel()
 	w, a, b, c := fleetOf(t)
@@ -200,9 +209,13 @@ func TestTheFirstEvictionOnTheNewLogDecides(t *testing.T) {
 	w.deleted()
 	c.takes("a", false)
 	a.sync()
-	a.staysOut(false, "c evicted this node", "crewlet retention readmit a")
+	a.staysOut(false, "c evicted this node", "crewlet retention readmit a",
+		"start a data node under another id", "is lost if that one has to re-anchor the log first")
 	a.staysOut(true, "c evicted this node")
-	a.refusedGate("z1", statelog.ReasonEvicted, "c evicted this node")
+	written := len(w.log.recs)
+	if a.refusedGate("z1", statelog.ReasonEvicted, "c evicted this node"); len(w.log.recs) != written {
+		w.fails("a's gate landed, though the log says already that a is evicted")
+	}
 	c.goesOn(false)
 	a.staysOut(false)
 	b.adoptsFrom("c")
@@ -254,8 +267,8 @@ type fleetBehind struct {
 	behind func()
 }
 
-func (f fleetBehind) Append(ctx context.Context, subject, id string, expect *uint64, body []byte) (uint64, bool, error) {
-	seq, dup, err := f.fleetStream.Append(ctx, subject, id, expect, body)
+func (f fleetBehind) AppendAfter(ctx context.Context, subject, id string, end uint64, body []byte) (uint64, bool, error) {
+	seq, dup, err := f.fleetStream.AppendAfter(ctx, subject, id, end, body)
 	f.behind()
 	return seq, dup, err
 }
@@ -378,8 +391,11 @@ func TestAnOpenerThatMissedAReadmissionStopsTheNodeItReadmits(t *testing.T) {
 	w.agrees()
 }
 
-// A NODE'S OWN RECORD CAN MAKE ITS READMISSION VOID, with the generation it was written in,
-// and then it would stand evicted by the gate before that. It's told so before it opens one.
+// A NODE'S OWN RECORD COULD MAKE ITS READMISSION VOID, with the generation it was written in,
+// and then it would stand evicted by the gate before that. It had a part in that generation, so
+// it goes on there and opens none. Over records that don't say their rows, it's told so before.
+//
+// Mutation: go on only where the node wrote.
 func TestAReadmissionItsOwnReanchorMakesVoidKeepsANodeOut(t *testing.T) {
 	t.Parallel()
 	w, a, b, c := fleetOf(t)
@@ -389,6 +405,25 @@ func TestAReadmissionItsOwnReanchorMakesVoidKeepsANodeOut(t *testing.T) {
 	a.takes("b", true)
 	w.say("  a is gone for good")
 	c.takes("a", false)
+	b.sync()
+	b.goesOn(false)
+	if at := b.stands(); at.gen != 1 {
+		w.fails("b stands in generation %d, want the one it was readmitted in", at.gen)
+	}
+	b.runs()
+	w.agrees()
+}
+
+func TestAReadmissionAnOlderRecordsReanchorMakesVoidKeepsANodeOut(t *testing.T) {
+	t.Parallel()
+	w, a, b, c := fleetOf(t)
+	w.deleted()
+	c.takes("b", false)
+	a.goesOn(false)
+	a.takes("b", true)
+	w.say("  a is gone for good")
+	c.takes("a", false)
+	w.recordsSayNoRows()
 	b.sync()
 	b.staysOut(false, "c evicted this node", "crewlet retention readmit b")
 	c.goesOn(false)
@@ -510,6 +545,8 @@ func TestANodeEvictedWhileItReanchorsARestoredLogStops(t *testing.T) {
 	b.reads("b")
 	c.sync()
 	b.staysOut(false, "c evicted this node")
+	c.staysOut(false, "\"b\" stands on record 2", "retention evict") // b wrote past that eviction
+	c.takes("b", false)
 	c.goesOn(false)
 	c.takes("b", true)
 	b.adoptsFrom("c")
@@ -800,7 +837,7 @@ func TestAGateItsRowsReadEndsWithItsGeneration(t *testing.T) {
 }
 
 // THE RECORD OF A RESTORED LOG LEAVES OUT THE GATES OF A GENERATION IT PASSES, those written on that
-// log included: the node one of them evicted counts for whoever goes on.
+// log included: the node one of them evicted counts for whoever goes on. C lacks what only b had read.
 func TestAReanchorOfARestoredLogSaysNothingOfAPassedGeneration(t *testing.T) {
 	t.Parallel()
 	w, a, b, c := fleetOf(t, "d")
@@ -809,7 +846,7 @@ func TestAReanchorOfARestoredLogSaysNothingOfAPassedGeneration(t *testing.T) {
 	for _, z := range []string{"z1", "z2", "z3", "z4", "z5"} {
 		c.takes(z, false)
 	}
-	b.sync()
+	b.takes("z6", false)
 	w.restored(saved)
 	b.goesOn(false)
 	b.takes("d", false)
@@ -899,7 +936,7 @@ func TestAPeerPassedInTurnComesBackByTheRowsPastIt(t *testing.T) {
 	a.goesOn(false)
 	a.takes("c", false)
 	c.takes("b", false)
-	b.refusedGate("a", statelog.ReasonEvicted, "is b's, which is evicted there")
+	b.refusedGate("a", statelog.ReasonEvicted, "is b's, which counts only among the nodes further on")
 	c.staysOut(false, `"a" has re-anchored it past this node`, `The eviction of "a" on the log`)
 	c.takes("a", false)
 	c.goesOn(false)
@@ -1055,7 +1092,7 @@ func TestAnEvictionNobodyCanPlaceReleasesNobody(t *testing.T) {
 		a.takes("z1", false)
 		a.takes("z2", false)
 		w.agrees()
-		w.log.first = 3
+		w.trims(3)
 		w.say("  THE TRIM REMOVES 1 AND 2")
 		return w, a, d
 	}
@@ -1095,11 +1132,13 @@ func TestAnEvictionNobodyCanPlaceReleasesNobody(t *testing.T) {
 }
 
 // A GATE WRITTEN IN A GENERATION SOMEBODY RE-ANCHORED PAST applies to nobody, and a node left
-// behind reads that off the record that opened the next: it says which its rows went through.
+// behind reads that off the record that opened the next: it says which its rows went through. C goes
+// past that one because it lacks what a's rows held: with the same rows it would go on in it.
 func TestAGateOfAnAbandonedGenerationCountsForNobody(t *testing.T) {
 	t.Parallel()
 	w, a, b, c := fleetOf(t, "d")
 	d := w.nodes[3]
+	a.takes("z4", false)
 	w.deleted()
 	a.goesOn(false)
 	a.takes("b", false)
@@ -1158,7 +1197,7 @@ func TestAGateAfterAnEvictionNobodyCanPlaceIsUnknown(t *testing.T) {
 	w.restored(saved)
 	b.goesOn(false)
 	c.takes("d", false)
-	w.log.first = uint64(saved) + 1
+	w.trims(uint64(saved) + 1)
 	w.say("  THE TRIM REMOVES WHAT THE RESTORE LEFT")
 	if res, err := d.gates("b", false, w.op()); err != nil || res.Outcome != statelog.OutcomeUnknown {
 		w.fails("d's eviction of b is %v (%v), want it unknown", res, err)
@@ -1191,7 +1230,7 @@ func (n *fleetNode) wentPast(peers ...string) {
 
 // trimmedTo is the trim, up to first.
 func (w *fleetWorld) trimmedTo(first uint64) {
-	w.log.first = first
+	w.trims(first)
 	w.say("  THE TRIM REMOVES 1 TO %d", first-1)
 }
 
@@ -1340,7 +1379,6 @@ func TestAReanchorMeanwhileStopsOneUnderTheForceFlag(t *testing.T) {
 			}
 			in, err := d.inputs(t.Context())
 			w.must(err)
-			opened := uint32(4)
 			if tc.behind {
 				w.log.before = meanwhile
 			} else {
@@ -1351,13 +1389,11 @@ func TestAReanchorMeanwhileStopsOneUnderTheForceFlag(t *testing.T) {
 			if !errors.Is(err, statelog.ErrReanchorRefused) {
 				w.fails("d re-anchors past %s, which came meanwhile: %v", other.id, err)
 			}
-			if tc.behind {
-				d.says(err.Error(), "generation 4 is open at sequence")
-			} else {
-				d.says(err.Error(), "Nothing was committed")
-				if len(w.log.recs) != landed {
-					w.fails("d's record is on the log though what came before it was known")
-				}
+			d.says(err.Error(), "Nothing was committed")
+			if slices.ContainsFunc(w.log.recs[min(landed, len(w.log.recs)):], func(rec fleetRecord) bool {
+				return rec.subject == openerSubject+"4"
+			}) {
+				w.fails("d's record is on the log though what came before it was known")
 			}
 			named := `"` + other.id + `"`
 			if tc.named {
@@ -1365,8 +1401,8 @@ func TestAReanchorMeanwhileStopsOneUnderTheForceFlag(t *testing.T) {
 			}
 			d.says(err.Error(), named+" opened generation", "stop "+named+" and re-run with the force flag")
 			d.goesOn(true)
-			if at := d.stands(); at.gen != opened {
-				w.fails("d stands at %d, want %d", at.gen, opened)
+			if at := d.stands(); at.gen != 4 {
+				w.fails("d stands at %d, want 4", at.gen)
 			}
 			d.takes("z2", false)
 			for _, n := range []*fleetNode{a, b, c} {
@@ -1380,7 +1416,8 @@ func TestAReanchorMeanwhileStopsOneUnderTheForceFlag(t *testing.T) {
 
 // A GENERATION OPENED BY A NODE THAT NEVER STOOD IN IT KEEPS NOBODY OUT, on a log built again
 // once more under rows of a later generation than its first: the refusal names that node and
-// its eviction, not a snapshot nobody has, and the others go on past it, one after the other.
+// its eviction, not a snapshot nobody has. The others hold what it did, so they go on in the one
+// it opened, one after the other.
 //
 // Mutations: look for openers by number, up to the first one missing; look above this node's
 // own number.
@@ -1406,11 +1443,11 @@ func TestAGenerationNobodyStandsInKeepsNobodyOut(t *testing.T) {
 				a.takes("b", false)
 			}
 			a.goesOn(false)
-			if at := a.stands(); at.gen != 3 {
-				w.fails("a stands at %d, want 3: 2 is b's", at.gen)
+			if at := a.stands(); at.gen != 2 {
+				w.fails("a stands at %d, want 2, which b opened over the same rows", at.gen)
 			}
 			a.takes("z1", false)
-			// A IS GONE TOO, and c, which stood where b did, goes on past both.
+			// A IS GONE TOO, and c, which stood where b did, goes on after both.
 			c.staysOut(false, "\"a\" has already re-anchored")
 			c.takes("a", false)
 			c.goesOn(false)
@@ -1640,7 +1677,7 @@ func TestAnEvictionIsOfThePeerAsTheRegisterHadIt(t *testing.T) {
 	ctx, named := t.Context(), w.register["b"]
 	gone := func(want bool, what string) {
 		t.Helper()
-		out, err := a.goneOn(ctx, true, 0, "b")
+		out, err := a.goneOn(ctx, true, "b")
 		if err != nil || out["b"] != want {
 			w.fails("a goes past b %v (%v) where %s, want %v", out["b"], err, what, want)
 		}
@@ -1707,7 +1744,7 @@ func TestACarriedEvictionLetsNobodyPastAPeerThatWentOn(t *testing.T) {
 	created, _ := w.log.CreatedAt(t.Context())
 	w.register["b"] = fleetStands{created: created, gen: 2, seq: 1, stored: created}
 	for _, want := range []bool{false, true} {
-		if out, err := d.goneOn(t.Context(), true, 0, "b"); err != nil || out["b"] != want {
+		if out, err := d.goneOn(t.Context(), true, "b"); err != nil || out["b"] != want {
 			w.fails("d goes past b %v (%v), want %v", out["b"], err, want)
 		}
 		d.takes("b", false)
@@ -1750,7 +1787,7 @@ func TestAPeerThatWritesWhileANodeGoesPastItStopsThat(t *testing.T) {
 	if !errors.Is(err, statelog.ErrReanchorRefused) {
 		w.fails("a re-anchors (%v) past what b wrote meanwhile", err)
 	}
-	a.says(err.Error(), "b came back to", "evict b -confirm b")
+	a.says(err.Error(), "b came back to", "Nothing was committed", "stop it, evict it again")
 	a.takes("b", false)
 	a.goesOn(false)
 	w.agrees()
@@ -2001,6 +2038,38 @@ func TestAnAttemptThatDiedBeforeItsNodeWasEvictedOpensTheNext(t *testing.T) {
 	d.runs()
 }
 
+// THE SAME WHERE THE EVICTION LANDED BELOW THE RECORD while the attempt ran, and a trim then took what
+// says where its writer stood: it may count, so finishing the attempt would answer it with nothing. Two rules
+// hold that, each enough alone: the log no longer has what comes after d's rows, and nobody can place e.
+//
+// Mutation: drop both.
+func TestAnAttemptThatDiedOverAnEvictionNobodyCanPlaceOpensTheNext(t *testing.T) {
+	t.Parallel()
+	w, _, _, _ := fleetOf(t, "d")
+	d := w.nodes[3]
+	w.deleted()
+	e := w.join("e")
+	e.sync()
+	for _, node := range []string{"z1", "z2", "z3"} {
+		e.takes(node, false)
+	}
+	w.log.before = func() { e.takes("d", false) }
+	if err := d.reanchorsUntil(false, true); err == nil {
+		w.fails("d's re-anchor didn't stop behind its record")
+	}
+	w.log.before = nil
+	w.trimmedTo(4)
+	d.build()
+	d.staysOut(false)
+	d.goesOn(true)
+	if at := d.stands(); at.gen != 2 {
+		w.fails("d stands at %d, want the generation after its first attempt's", at.gen)
+	}
+	d.takes("z4", false)
+	d.sync()
+	d.runs()
+}
+
 // NOR IS ONE FINISHED WHOSE RECORD SAYS THAT ITS NODE COUNTS, evicted after it by a node left
 // behind: these rows would apply that eviction next, and the node would stop for good.
 //
@@ -2114,6 +2183,70 @@ func TestANodeThatWentOnAloneOutlivesARestoreOfItsRecord(t *testing.T) {
 			d.runs()
 			d.reads()
 		})
+	}
+}
+
+// A STRAY GATE WHERE A LOST EVICTION STOOD IS NOT THAT EVICTION. c evicted b, a restore took the record, and
+// a, whose generation b's re-anchor made void, writes a gate on b on the log again. b was never told of c's, so
+// it counts, and its eviction of c does: it was told that this is applied. Whatever place a's gate has.
+//
+// Mutation: take any gate on the node whose end these rows know for the record that they read.
+func TestAStrayGateIsNotTheEvictionThatARestoreTook(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct{ before, after int }{
+		"in its place": {}, "one place before it": {before: 1}, "one place after it": {after: 1},
+	} {
+		for _, meanwhile := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, b evicts c while c re-anchors %v", name, meanwhile), func(t *testing.T) {
+				t.Parallel()
+				w, a, b, c := fleetOf(t)
+				b.opensRoom(1)
+				for _, m := range w.nodes {
+					m.sync()
+				}
+				a.opensRoom(2)
+				a.sync()
+				w.restored(1)
+				a.goesOn(false)
+				if _, err := b.gates("a", false, w.op()); err != nil {
+					w.fails("b can't evict a: %v", err)
+				}
+				b.goesOn(false)
+				b.sync()
+				c.adoptsFrom("b")
+				read := len(w.log.recs)
+				for z := range tc.before {
+					c.opensRoom(3 + z)
+				}
+				c.sync()
+				c.takes("b", false)
+				lost := len(w.log.recs)
+				w.restored(read)
+				b.sync()
+				for z := range tc.after {
+					b.opensRoom(5 + z)
+				}
+				a.refusedGate("b", statelog.ReasonEvicted)
+				if at := len(w.log.recs); at != lost-tc.before+tc.after {
+					w.fails("a's gate landed at %d and c's stood at %d, want it as the case says", at, lost)
+				}
+				b.sync()
+				evicts := func() { b.takes("c", false) }
+				if meanwhile {
+					w.log.before = evicts
+				} else {
+					evicts()
+				}
+				c.build()
+				c.sync()
+				c.staysOut(false, "b evicted this node")
+				w.log.before = nil
+				c.build()
+				if c.sync(); c.up() {
+					w.fails("c goes on, though b was told that its eviction is applied")
+				}
+			})
+		}
 	}
 }
 

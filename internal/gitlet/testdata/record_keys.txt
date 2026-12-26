@@ -856,6 +856,10 @@ statelog.GivenUp.generation
 statelog.GivenUp.node
 statelog.GivenUp.seq
 statelog.GivenUp.stored_at
+statelog.HeldRecord.generation
+statelog.HeldRecord.seq
+statelog.HeldRecord.stored_at
+statelog.HeldRecord.stream_created_at
 statelog.PeerStands.generation
 statelog.PeerStands.opener_seq
 statelog.PeerStands.opener_stored_at
@@ -865,6 +869,13 @@ statelog.PeerStands.stream_created_at
 statelog.Position.generation
 statelog.Position.seq
 statelog.Position.stream
+statelog.ReanchoredRows.from
+statelog.ReanchoredRows.held
+statelog.ReanchoredRows.lacked
+statelog.ReanchoredRows.opened
+statelog.ReanchoredRows.restored
+statelog.ReanchoredRows.seq
+statelog.ReanchoredRows.stored_at
 types.WorkBackend github
 types.WorkBackend gitlab
 types.WorkBackend jira

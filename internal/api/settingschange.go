@@ -74,7 +74,7 @@ func (a *App) changeNodeSettings(w http.ResponseWriter, r *http.Request) {
 	change.Trusted = trusted.Allowed
 	// WithoutCancel, as [App.serveNodeOrder] has it.
 	out, err := a.fleetNodes.Change(context.WithoutCancel(r.Context()), asked.node, change)
-	refusal := renderChangeRefusal(err, asked.patch, trusted)
+	refusal := renderChangeRefusal(asked.node, err, asked.patch, trusted)
 	settings := config.SettingsNamed(asked.patch)
 	said := []any{"by", change.By.Name, "operator", change.By.OperatorID, "node", asked.node, "op", opSettingsChange,
 		"settings", settings, "now", change.Now, "force", change.Force}
@@ -128,7 +128,7 @@ func (a *App) keepNodeSettings(w http.ResponseWriter, r *http.Request) {
 	by, trusted := iam.ActorFor(caller), a.trusts(r.Context(), caller)
 	kept, err := a.fleetNodes.KeepSettings(context.WithoutCancel(r.Context()), node,
 		engine.SettingsKeep{Trusted: trusted.Allowed, By: by})
-	refusal := renderKeepRefusal(err, trusted)
+	refusal := renderKeepRefusal(node, err, trusted)
 	record := types.NodeOrdered{Ordered: node, Action: opSettingsKeep}
 	if err == nil {
 		record.Settings = kept.Settings
@@ -144,8 +144,8 @@ func (a *App) keepNodeSettings(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, nodeSettingsKept{Node: node, Change: kept})
 }
 
-// renderKeepRefusal renders err, for which a node wasn't told to keep its settings, as [renderChangeRefusal] does.
-func renderKeepRefusal(err error, trusted authz.Decision) FleetRefusal {
+// renderKeepRefusal renders err, for which node wasn't told to keep its settings, as [renderChangeRefusal] does.
+func renderKeepRefusal(node string, err error, trusted authz.Decision) FleetRefusal {
 	if errors.Is(err, engine.ErrNothingToKeep) {
 		return FleetRefusal{Status: http.StatusConflict, Code: httpjson.CodeNodeSettingsNothingToKeep,
 			Fields: httpjson.Detail{"detail": err.Error(),
@@ -157,7 +157,7 @@ func renderKeepRefusal(err error, trusted authz.Decision) FleetRefusal {
 				"it trusts, and this one changed " + settings + "; confirm who you are and send it again"
 		})
 	}
-	return renderChangeRefusal(err, nil, trusted)
+	return renderChangeRefusal(node, err, nil, trusted)
 }
 
 // settingsAskedOf is what r asks to change in the settings of which node, less who asks. False is a request that asks
@@ -236,9 +236,9 @@ func settingsBase(w http.ResponseWriter, r *http.Request) (string, bool) {
 	return tag, true
 }
 
-// renderChangeRefusal renders err, for which a node's settings weren't changed. patch is the change as it was sent, for
+// renderChangeRefusal renders err, for which the settings of node weren't changed. patch is the change as it was sent, for
 // whoever has to make it by hand, and trusted what was decided of whoever asks about what only a person changes.
-func renderChangeRefusal(err error, patch map[string]any, trusted authz.Decision) FleetRefusal {
+func renderChangeRefusal(node string, err error, patch map[string]any, trusted authz.Decision) FleetRefusal {
 	conflict := func(code httpjson.Code, fields httpjson.Detail) FleetRefusal {
 		return FleetRefusal{Status: http.StatusConflict, Code: code, Fields: fields}
 	}
@@ -284,7 +284,7 @@ func renderChangeRefusal(err error, patch map[string]any, trusted authz.Decision
 		return conflict(httpjson.CodeNodeWouldNotStart, httpjson.Detail{"detail": fails.Why(),
 			"hint": "the file is as it was. Put that right and send the change again"})
 	}
-	if refusal, known := RenderNodeRefusal(err); known {
+	if refusal, known := RenderNodeRefusal(node, err); known {
 		return refusal
 	}
 	return FleetRefusal{Status: http.StatusInternalServerError, Code: httpjson.CodeNodeSettingsFailed,

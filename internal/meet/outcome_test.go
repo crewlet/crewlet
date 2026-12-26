@@ -47,26 +47,33 @@ func TestWordsCiteAMeetByItsIDWholeOrShort(t *testing.T) {
 // AN OUTCOME'S PLACE IS THE FIRST ITS SEAT POSTED IT ON, UNTIL IT IS ON THE
 // WORK the meet is about: a word about it in a room, or the task's later
 // comments, move nothing, and neither does another seat's comment, which is not
-// the outcome. The engine closes a meet with nobody's word, so its caller posts.
+// the outcome. Whoever put it may post it before the meet closes, and still may once
+// it has left, when the first still in the meet posts it for them; a meet that closed
+// with none is its caller's to post.
 //
 // Mutation: let any later place replace the first, and a room written to after
 // the task is where the page sends a reader; take any seat's post, and eng's
-// reply to the outcome is the outcome.
+// reply to the outcome is the outcome; go by who closed it, and the writer's post
+// counts for nothing.
 func TestAnOutcomesPlaceIsTheFirstUntilItIsOnTheWork(t *testing.T) {
 	t.Parallel()
 	at := opened.Add(time.Minute)
 	open := joined(t)
-	closedBy := func(key string, why meet.CloseReason) meet.Meet {
+	idle := func(m meet.Meet) meet.Meet {
 		t.Helper()
-		m, _, err := open.Close(key, why, at)
+		m, _, err := m.Close("", meet.CloseIdle, at)
 		if err != nil {
-			t.Fatalf("Close by %q: %v", key, err)
+			t.Fatalf("Close: %v", err)
 		}
 		return m
 	}
-	closed := closedBy("lead", meet.CloseOutcome)
-	byARun := closed
-	byARun.ClosedBy = "lead/turn-9"
+	put := outcome(t, open, "lead")
+	closed, byEng, byARun := idle(put), idle(outcome(t, open, "eng")), idle(outcome(t, withRuns(t), "lead/turn-2"))
+	gone, _, err := outcome(t, threeIn(t), "eng").Leave("eng", meet.ReasonEnded, at)
+	if err != nil {
+		t.Fatalf("Leave: %v", err)
+	}
+	gone = idle(gone)
 	task, room := named.Item("t-1", "ENG-1"), named.RoomRef("room-1", "#launch")
 	page := named.PageRef("page-1", "Release plan")
 
@@ -92,13 +99,16 @@ func TestAnOutcomesPlaceIsTheFirstUntilItIsOnTheWork(t *testing.T) {
 		"the first place again":               {inRoom, "lead", room, meet.ErrNoChange},
 		"a room once it is on the work":       {onTask, "lead", room, meet.ErrNoChange},
 		"the work again":                      {onTask, "lead", task, meet.ErrNoChange},
-		"a seat that did not close it":        {closed, "eng", task, meet.ErrNoChange},
-		"a meet still open":                   {open, "lead", task, meet.ErrNotClosed},
-		"the closer's own post":               {closedBy("eng", meet.CloseOutcome), "eng", task, nil},
-		"the caller's where eng closed it":    {closedBy("eng", meet.CloseOutcome), "lead", task, meet.ErrNoChange},
-		"the seat's where its run closed it":  {byARun, "lead", task, nil},
-		"the caller's where Crewlet closed":   {closedBy("", meet.CloseIdle), "lead", task, nil},
-		"another's where Crewlet closed":      {closedBy("", meet.CloseIdle), "eng", task, meet.ErrNoChange},
+		"a seat that did not put it":          {closed, "eng", task, meet.ErrNoChange},
+		"a meet still open with none put":     {open, "lead", task, meet.ErrNoOutcome},
+		"its writer's before the close":       {put, "lead", task, nil},
+		"the caller's where eng put it":       {byEng, "lead", task, meet.ErrNoChange},
+		"the seat's where its run put it":     {byARun, "lead", task, nil},
+		"the first left in, its writer gone":  {gone, "lead", task, nil},
+		"its writer's own, though it left":    {gone, "eng", task, nil},
+		"the second left in, its writer gone": {gone, "ops", task, meet.ErrNoChange},
+		"the caller's where none was put":     {idle(open), "lead", task, nil},
+		"another's where none was put":        {idle(open), "eng", task, meet.ErrNoChange},
 	} {
 		if _, _, err := c.m.PostOutcome(c.seat, c.on); !errors.Is(err, c.want) {
 			t.Errorf("%s = %v, want %v", name, err, c.want)
