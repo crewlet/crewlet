@@ -542,18 +542,14 @@ test("a hidden field is submitted from its default and never rendered", async ()
 // of, which is worse than no link at all.
 test("a templated vendor link waits for the field it needs", () => {
   const url = "https://admin.atlassian.com/o/{org_id}/api-keys";
-  const same = (f: string) => f;
-  expect(vendorLink(url, {}, same)).toBe("");
-  expect(vendorLink(url, { org_id: "   " }, same)).toBe("");
-  expect(vendorLink(url, { org_id: "f124-abc" }, same)).toBe(
-    "https://admin.atlassian.com/o/f124-abc/api-keys",
-  );
+  const at = (org_id = "") => vendorLink(url, (field) => ({ org_id })[field] ?? "");
+  expect(at()).toBe("");
+  expect(at("   ")).toBe("");
+  expect(at("f124-abc")).toBe("https://admin.atlassian.com/o/f124-abc/api-keys");
   // AND AN ANSWER IS ESCAPED, because it lands in a path.
-  expect(vendorLink(url, { org_id: "a/b" }, same)).toBe(
-    "https://admin.atlassian.com/o/a%2Fb/api-keys",
-  );
+  expect(at("a/b")).toBe("https://admin.atlassian.com/o/a%2Fb/api-keys");
   // A plain link is untouched.
-  expect(vendorLink("https://example.com/keys", {}, same)).toBe("https://example.com/keys");
+  expect(vendorLink("https://example.com/keys", () => "")).toBe("https://example.com/keys");
 });
 
 // CONNECT FIELDS COME FIRST, AND NOTHING IS HIDDEN.
@@ -1362,6 +1358,18 @@ test("fillTemplate falls back to the default a blank field is read as", () => {
 // with neither a value nor a default is an authoring mistake.
 test("fillTemplate leaves a placeholder nothing answers alone", () => {
   expect(fillTemplate("tag {nothing}", () => "")).toBe("tag {nothing}");
+});
+
+test("a place takes a digit in its name, and what a choice settles", () => {
+  const resolve = (field: string, settled?: string) =>
+    ({ key2: "k", "region.files": "eu-files" })[settled ? `${field}.${settled}` : field] ?? "";
+  expect(fillTemplate("{key2} at {region.files}, {region.other}", resolve)).toBe(
+    "k at eu-files, {region.other}",
+  );
+  expect(vendorLink("https://example.com/{region.files}/{key2}", resolve)).toBe(
+    "https://example.com/eu-files/k",
+  );
+  expect(vendorLink("https://example.com/{region.other}", resolve)).toBe("");
 });
 
 test("fillTemplate passes text with no placeholder through unchanged", () => {
