@@ -83,18 +83,14 @@ func credentialOf(ctx context.Context, dir credentialDirectory, tokens map[strin
 	account, vouch, err := dir.serviceAccount(ctx, login)
 	// UNVOUCHED IS UNKNOWN WHATEVER THE ROW SAYS, as a data node asked for it
 	// answers nothing then: an account these rows lack may be one not applied yet.
-	switch {
-	case err != nil:
+	if err != nil {
 		return iam.Principal{}, false, fmt.Errorf("engine: read the directory's row "+
 			"for %s: %w", login, err)
-	case vouch.Lag > statelog.StallGrace:
-		return iam.Principal{}, false, fmt.Errorf("engine: can't confirm what %s may "+
-			"use: this node is %s behind on identity changes (limit %s)",
-			login, vouch.Lag, statelog.StallGrace)
-	case vouch.Deferred:
-		return iam.Principal{}, false, fmt.Errorf("engine: can't confirm what %s may "+
-			"use: this node holds an identity change it can't read", login)
-	case account.ID == "" || account.Seat != "" || !account.Stage.MayAct():
+	}
+	if err = vouchedFor(vouch, login); err != nil {
+		return iam.Principal{}, false, err
+	}
+	if account.ID == "" || account.Seat != "" || !account.Stage.MayAct() {
 		return iam.Principal{}, false, nil
 	}
 	// THE APPS THIS BUILD KNOWS, whichever build answered.
@@ -104,6 +100,20 @@ func credentialOf(ctx context.Context, dir credentialDirectory, tokens map[strin
 		p.ID = id
 	}
 	return p, true, nil
+}
+
+// vouchedFor is why the rows whom's permissions were read from can't be gone by,
+// or nil where they can.
+func vouchedFor(vouch iamdomain.Vouch, whom string) error {
+	switch {
+	case vouch.Lag > statelog.StallGrace:
+		return fmt.Errorf("engine: can't confirm what %s may use: this node is %s "+
+			"behind on identity changes (limit %s)", whom, vouch.Lag, statelog.StallGrace)
+	case vouch.Deferred:
+		return fmt.Errorf("engine: can't confirm what %s may use: this node holds an "+
+			"identity change it can't read", whom)
+	}
+	return nil
 }
 
 // errNoSuchSeat is a requester's handle the organisation holds no seat for:
@@ -132,7 +142,11 @@ func (r turnRequesters) Requester(ctx context.Context, handle string) (iam.Princ
 	// ONE SEAT'S REQUESTER, never the whole directory: this runs on a call
 	// of any tool that decides for somebody, so it is the routed point read,
 	// whose cost does not grow with everyone the company ever hired or removed.
-	h, held, err := r.engine.router.Identity().Requester(ctx, seat.Handle)
+	rows, ok := r.engine.callerRows(ctx)
+	if !ok {
+		return iam.Principal{}, errNoDirectory
+	}
+	h, held, err := rows.requester(ctx, r.engine.router, seat.Handle)
 	switch {
 	case err != nil:
 		return iam.Principal{}, err

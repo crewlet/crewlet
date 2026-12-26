@@ -120,13 +120,13 @@ func (d directory) Requester(ctx context.Context, seat string) (iamdomain.Reques
 		if h.Seat != seat {
 			continue
 		}
-		out := iamdomain.Requester{SeatHolder: h}
+		out := iamdomain.Requester{SeatHolder: h, Vouch: d.vouch}
 		if !h.Removed {
 			out.Grants = []iam.Grant{iam.GrantAdmin}
 		}
 		return out, true, nil
 	}
-	return iamdomain.Requester{}, false, nil
+	return iamdomain.Requester{Vouch: d.vouch}, false, nil
 }
 
 // MachineToken is the row held under id: [machineID]'s token, or the absent
@@ -231,6 +231,10 @@ func TestACallersFactsNeverComeFromRowsOlderThanTheAskers(t *testing.T) {
 		},
 		"service account": func(c Callers) error {
 			_, _, err := c.ServiceAccount(t.Context(), "ci:release")
+			return err
+		},
+		"a seat's holder": func(c Callers) error {
+			_, _, err := c.Requester(t.Context(), "jane")
 			return err
 		},
 	}
@@ -468,7 +472,7 @@ func TestARequesterCrossesAsOneSeatsAnswer(t *testing.T) {
 		{"sam", iamdomain.SeatHolder{Seat: "sam", Person: "p-2", Removed: true}, nil, true},
 		{"nobody", iamdomain.SeatHolder{}, nil, false},
 	} {
-		got, held, err := f.client.Identity().Requester(t.Context(), tc.seat)
+		got, held, err := f.client.Callers(iamdomain.Through{}).Requester(t.Context(), tc.seat)
 		if err != nil || held != tc.held || got.SeatHolder != tc.want || !slices.Equal(got.Grants, tc.grants) {
 			t.Errorf("seat %s's requester = (%+v, %v, %v), want (%+v with %v, %v)", tc.seat,
 				got, held, err, tc.want, tc.grants, tc.held)
@@ -478,7 +482,7 @@ func TestARequesterCrossesAsOneSeatsAnswer(t *testing.T) {
 	f.nodes["data-a"].set(func(n *fakeNode) {
 		n.directory = directory{err: store.ErrNoEstate}
 	})
-	if got, held, err := f.client.Identity().Requester(t.Context(), "jane"); !errors.Is(err,
+	if got, held, err := f.client.Callers(iamdomain.Through{}).Requester(t.Context(), "jane"); !errors.Is(err,
 		store.ErrNoEstate) || held || got.SeatHolder != (iamdomain.SeatHolder{}) || got.Grants != nil {
 		t.Fatalf("an unreadable directory's requester = (%+v, %v, %v), want its error",
 			got, held, err)
@@ -493,7 +497,7 @@ func TestARequesterCrossesAsOneSeatsAnswer(t *testing.T) {
 // to it is a decision this test makes somebody take.
 //
 // Mutation: carry the person's credentials on iamdomain.Requester — the
-// answer's fields are more than the five.
+// answer's fields are more than these.
 func TestTheRequesterReadCarriesGrantsAndNothingElse(t *testing.T) {
 	t.Parallel()
 	var fields []string
@@ -511,7 +515,7 @@ func TestTheRequesterReadCarriesGrantsAndNothingElse(t *testing.T) {
 		}
 	}
 	walk(reflect.TypeFor[heldRequester]())
-	want := []string{"Seat", "Person", "Stage", "Removed", "Grants", "Held"}
+	want := []string{"Seat", "Person", "Stage", "Removed", "Grants", "Lag", "Deferred", "Held"}
 	if !slices.Equal(fields, want) {
 		t.Errorf("identity.requester's answer crosses %v, want %v and nothing else", fields, want)
 	}
@@ -605,6 +609,45 @@ func TestAServiceAccountIsAskedOfANodeThatCanVouch(t *testing.T) {
 				var unserved *ErrUnserved
 				if !errors.As(err, &unserved) || got.ID != "" {
 					t.Errorf("with no node to vouch = (%+v, %v), want it unserved", got, err)
+				}
+			})
+		})
+	}
+}
+
+// NOR ABOUT WHO HOLDS A SEAT, the person a turn is worked for: a node that can't
+// vouch leaves it to the next, whether its rows name the holder or nobody, and
+// with none left it is unserved, never a seat the chart alone speaks for.
+//
+// Mutation: drop the check in identity.requester, and the first node's word is
+// taken for both.
+func TestASeatsHolderIsAskedOfANodeThatCanVouch(t *testing.T) {
+	t.Parallel()
+	for name, vouch := range map[string]iamdomain.Vouch{
+		"too far behind":      {Lag: statelog.StallGrace + time.Second},
+		"a record unreadable": {Deferred: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				f := newFleet(t, "data-a", "data-b")
+				_, first := f.first(t, f.client)
+				second := f.other(first)
+				first.set(func(n *fakeNode) { n.directory = directory{vouch: vouch} })
+				sound := iamdomain.Vouch{Lag: time.Second}
+				second.set(func(n *fakeNode) { n.directory = directory{vouch: sound} })
+				callers := f.client.Callers(iamdomain.Through{})
+				for seat, want := range map[string]bool{"jane": true, "nobody": false} {
+					got, held, err := callers.Requester(t.Context(), seat)
+					if err != nil || held != want || got.Vouch != sound {
+						t.Errorf("seat %s = (%+v, %v, %v), want the second node's word, held = %v", seat, got,
+							held, err, want)
+					}
+				}
+				second.set(func(n *fakeNode) { n.directory = directory{vouch: vouch} })
+				var unserved *ErrUnserved
+				if got, held, err := callers.Requester(t.Context(), "nobody"); !errors.As(err, &unserved) || held {
+					t.Errorf("with no node to vouch = (%+v, %v, %v), want it unserved", got, held, err)
 				}
 			})
 		})

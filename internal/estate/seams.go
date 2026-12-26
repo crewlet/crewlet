@@ -1135,6 +1135,17 @@ func (c Callers) ServiceAccount(ctx context.Context, login string) (iamdomain.Se
 	return out.Account, out.Vouch, err
 }
 
+// Requester answers who holds one seat, with the holder's grants, and whether
+// anybody does, read in one snapshot on the node that answered:
+// [Identity.SeatHolders]' answer for that seat alone, as two seeks. A seat's
+// turn composes the person it acts for from it. An error is UNKNOWN, never a
+// seat nobody holds; a node that can't vouch, or does not know the question,
+// leaves it unserved, and none answering is an error.
+func (c Callers) Requester(ctx context.Context, seat string) (iamdomain.Requester, bool, error) {
+	out, err := call(ctx, c.r, opRequester, nil, seatArgs{Seat: seat, NotBefore: c.notBefore})
+	return out.Requester, out.Held, err
+}
+
 // SeatHolders answers every seat binding the directory holds, read in one
 // snapshot on the node that answered. An error is UNKNOWN, never an empty
 // directory.
@@ -1145,17 +1156,6 @@ func (i Identity) SeatHolders(ctx context.Context) ([]iamdomain.SeatHolder, erro
 // SeatHoldersHeld is [Identity.SeatHolders]: the routed answer is the held one.
 func (i Identity) SeatHoldersHeld(ctx context.Context) ([]iamdomain.SeatHolder, error) {
 	return i.SeatHolders(ctx)
-}
-
-// Requester answers who holds one seat, with the holder's grants, and whether
-// anybody does, read in one snapshot on the node that answered:
-// [Identity.SeatHolders]' answer for that seat alone, as two seeks. A seat's
-// turn composes the person it acts for from it. An error is UNKNOWN, never a
-// seat nobody holds; a node that does not know the question leaves it
-// unserved, and none answering is an error.
-func (i Identity) Requester(ctx context.Context, seat string) (iamdomain.Requester, bool, error) {
-	out, err := call(ctx, i.r, opRequester, nil, seatArgs{Seat: seat})
-	return out.Requester, out.Held, err
 }
 
 // MachineToken answers the row a presented machine token is checked against

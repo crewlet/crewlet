@@ -24,6 +24,9 @@
   - `internal/estate.TestAServiceAccountIsAskedOfANodeThatCanVouch`
   - `internal/engine.TestAServiceAccountsAppsAreReadThroughAnotherNode`
   - `internal/engine.TestATurnsCredentialIsPlacedWhileTheOwnCopyIsOut`
+  - `internal/estate.TestASeatsHolderIsAskedOfANodeThatCanVouch`
+  - `internal/engine.TestATurnsPersonIsNeverReadBehindTheOwnCopy`
+  - `internal/iamdomain.TestASeatsHolderIsVouchedForOnlyWhereNothingRetainedCoversThem`
   - `internal/iamdomain.TestTheRequesterIsTheSeatHolderWithTheirGrants`
   - `internal/agent/turnctx.TestASeatHoldsEveryAppAndNeverAdmin`
   - `internal/agent/builtin.TestATokensWorkUsesTheAppsItHolds`
@@ -172,7 +175,8 @@
 **The requester's permissions are read per call, from one row.**
 - `identity.requester` answers one seat's holder with the person's grants, read in one snapshot on a data node, and nothing else of the person: never a credential, a verifier or a sealed field.
 - It costs the seeks the seat's holder cost, plus one decode of one document (Measured), and does not grow with the people the company has hired or removed.
-- `identity.service_account` answers the service account a login names with the apps it uses, never that it holds admin, and nobody for a person's login. A node asks it of another where it holds no data or its own identity copy is out of service, and a data node that can't vouch for its rows, or is behind the asking node's own, leaves it to the next.
+- `identity.service_account` answers the service account a login names with the apps it uses, never that it holds admin, and nobody for a person's login.
+- A node that holds no data, or whose own identity copy is out of service, asks another one. A data node that can't vouch for its rows, or is behind the asking node's own, leaves either question to the next, so nobody a node knew as suspended is active again there.
 - Neither is cached across calls: an administrator's revocation applies at the turn's next call.
 
 **A node that cannot read the requester refuses,** with a sentence that says to try again.

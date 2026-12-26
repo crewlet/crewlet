@@ -30,6 +30,7 @@ type ownCallerRows interface {
 	MachineToken(ctx context.Context, id string) (credential.TokenRow, error)
 	SessionStanding(ctx context.Context, lineage string, end uint64) (iamdomain.HeldSession, error)
 	SignIn(ctx context.Context, login, emailBlind string) (iamdomain.SignIn, error)
+	Requester(ctx context.Context, seat string) (iamdomain.Requester, bool, error)
 	AwaitApplied(ctx context.Context, position uint64) error
 	Through() iamdomain.Through
 }
@@ -187,6 +188,7 @@ type (
 	}
 	loginKey   string
 	accountKey string
+	seatKey    string
 )
 
 // errAbsentWhileOut is a row a copy out of service does not hold, which says
@@ -356,6 +358,55 @@ func (r callerRows) serviceAccount(ctx context.Context, login string) (
 			return vouchedAccount{account: iamdomain.ServiceAccountOf(over.binding(row)), vouch: vouch}, nil
 		})
 	return held.account, held.vouch, err
+}
+
+// heldSeat is who holds one seat, with their grants, and whether anybody does.
+type heldSeat struct {
+	requester iamdomain.Requester
+	held      bool
+}
+
+// requester is who holds seat, with the grants a turn worked for them is held to.
+//
+// THROUGH THE ROUTER WHILE THIS NODE'S COPY IS IN SERVICE TOO, unlike the rest
+// here: it reads that copy first, once it holds what this node wrote through
+// another, and asks the next node where it can't vouch. So no answer of the
+// router's is from before an end this node made elsewhere, and only the rows
+// read here with no node answering are corrected by what was ended.
+func (r callerRows) requester(ctx context.Context, router *estate.Router, seat string) (
+	iamdomain.Requester, bool, error) {
+
+	if r.peers == nil {
+		reached := r.own.Through()
+		if !reached.Known() {
+			reached = iamdomain.Through{}
+		}
+		return router.Callers(reached).Requester(ctx, seat)
+	}
+	found, err := orOwn(ctx, r, seatKey(seat), "who holds seat "+seat,
+		func(h heldSeat) time.Duration { return h.requester.Vouch.Lag },
+		func(ctx context.Context, peer estate.Callers) (heldSeat, error) {
+			requester, held, err := peer.Requester(ctx, seat)
+			return heldSeat{requester: requester, held: held}, err
+		},
+		func(ctx context.Context, _ bool) (heldSeat, error) {
+			bounded, cancel := context.WithTimeout(ctx, requestReadBudget)
+			defer cancel()
+			over := r.over.before(r.own, true)
+			requester, held, err := r.own.Requester(bounded, seat)
+			switch {
+			case err != nil:
+				return heldSeat{}, err
+			case !held:
+				return heldSeat{}, errAbsentWhileOut
+			}
+			if err = vouchedFor(requester.Vouch, "seat "+seat); err != nil {
+				return heldSeat{}, err
+			}
+			over.requester(&requester)
+			return heldSeat{requester: requester, held: true}, nil
+		})
+	return found.requester, found.held, err
 }
 
 // awaitApplied waits until the rows a session is checked against hold the

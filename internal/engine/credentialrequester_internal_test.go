@@ -200,6 +200,27 @@ func TestAServiceAccountTakenAwayElsewhereActsForNobodyHere(t *testing.T) {
 	}
 }
 
+// engineWhoseCopyIsOut is a data node whose identity copy is judged out of service,
+// its file never opened and its rows known to reach at, and whose router asks one
+// data node serving served.
+func engineWhoseCopyIsOut(t *testing.T, served *directoryCopy, at uint64) *Engine {
+	t.Helper()
+	e := &Engine{router: statelessWithDirectory(t, served).router}
+	reader, err := iamdomain.NewReader(iamdomain.ReaderOptions{DB: new(store.DB).Replicated().Reader(),
+		ReachedOn: func() (statelog.Position, time.Time) {
+			reached := rowsAt(at, tokenDirectory{}).through
+			return reached.At, reached.KeyedTo
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	withCore(e).iamReader = reader
+	e.local = localWith(e, time.Now, func(context.Context, *core) copyVerdict { return copyVerdict{shut: true} })
+	e.callerRows(t.Context())
+	landed(e.local)
+	return e
+}
+
 // THE CREDENTIAL A TURN IS WORKED FOR IS PLACED FROM THE ROWS A REQUEST'S CALLER
 // IS: on a data node whose own copy is out of service, another's, for a service
 // account and for whether a Tier A token is a person's alike.
@@ -210,21 +231,8 @@ func TestATurnsCredentialIsPlacedWhileTheOwnCopyIsOut(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		served := &directoryCopy{}
-		e := &Engine{router: statelessWithDirectory(t, served).router,
-			tierATokens: map[string][]iam.Grant{"ops": {iam.GrantWorklet}}}
-		// A FILE NEVER OPENED, whose rows are known to reach the position named.
-		reader, err := iamdomain.NewReader(iamdomain.ReaderOptions{DB: new(store.DB).Replicated().Reader(),
-			ReachedOn: func() (statelog.Position, time.Time) {
-				at := rowsAt(40, tokenDirectory{}).through
-				return at.At, at.KeyedTo
-			}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		withCore(e).iamReader = reader
-		e.local = localWith(e, time.Now, func(context.Context, *core) copyVerdict { return copyVerdict{shut: true} })
-		e.callerRows(t.Context())
-		landed(e.local)
+		e := engineWhoseCopyIsOut(t, served, 40)
+		e.tierATokens = map[string][]iam.Grant{"ops": {iam.GrantWorklet}}
 		r := turnRequesters{engine: e}
 
 		served.set(releaseBot(50, iam.StageActive, ""))

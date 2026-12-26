@@ -40,6 +40,9 @@ type tokenDirectory struct {
 	standing iamdomain.HeldSession
 	through  iamdomain.Through
 
+	// holder is who holds the one seat it names, and nil answers nobody.
+	holder *iamdomain.Requester
+
 	// signIn answers a sign-in's look-up, and nil answers nobody.
 	signIn func(ctx context.Context, login string) (iamdomain.SignIn, error)
 }
@@ -84,8 +87,13 @@ func (d tokenDirectory) SeatHolders(context.Context) ([]iamdomain.SeatHolder, er
 	return nil, d.err
 }
 
-func (d tokenDirectory) Requester(context.Context, string) (iamdomain.Requester, bool, error) {
-	return iamdomain.Requester{}, false, d.err
+func (d tokenDirectory) Requester(_ context.Context, seat string) (iamdomain.Requester, bool, error) {
+	if d.err != nil || d.holder == nil || d.holder.Seat != seat {
+		return iamdomain.Requester{Vouch: d.vouch}, false, d.err
+	}
+	held := *d.holder
+	held.Vouch = d.vouch
+	return held, true, nil
 }
 
 func (d tokenDirectory) MachineToken(_ context.Context, id string) (credential.TokenRow, error) {
