@@ -86,7 +86,7 @@ func newKubeAPI(in *rest.Config) (*KubeAPI, error) {
 // kubeConfig is in with the engine's settings: no proxy, whatever the
 // environment says, as the engine dials its own cluster; no client-side rate
 // limit (QPS -1); each answer's Date recorded for a timed read ([kubeDating]);
-// the API server's warnings and client-go's own log in the engine's log.
+// the API server's warnings in the engine's log.
 //
 // NO CLIENT-SIDE LIMIT because client-go's default of 5 a second, bursting to
 // 10, throttles a node at about 70 running boxes (two reads and three execs
@@ -99,12 +99,13 @@ func kubeConfig(in *rest.Config) *rest.Config {
 	cfg.UserAgent = "crewlet"
 	cfg.WarningHandlerWithContext = kubeWarnings{}
 	cfg.Wrap(func(rt http.RoundTripper) http.RoundTripper { return kubeDating{next: rt} })
-	kubeLogOnce()
 	return cfg
 }
 
-// kubeLogOnce sends client-go's own log (klog, process-wide) to the engine's.
-var kubeLogOnce = sync.OnceFunc(func() { klog.SetSlogLogger(log) })
+// CLIENT-GO'S OWN LOG GOES TO THE ENGINE'S as the package loads, never as a
+// client is made: klog keeps one logger for the process and sets it with no lock,
+// so none may be set once a goroutine of client-go's could read it.
+func init() { klog.SetSlogLogger(log) }
 
 // kubeWarnings logs the API server's warnings, a deprecation among them.
 type kubeWarnings struct{}
