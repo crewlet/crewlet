@@ -228,7 +228,7 @@ func claudeScript(req sandbox.RunRequest, session Session, paths Paths, configPa
 	b.WriteString(claudeTotalsRead)
 	b.WriteString(claudeMemorySelected(paths))
 	line("claudeended() {\n%s\n}", claudeEndedRead(paths))
-	line("lost() {\n{ %s\nclaudeended; } >> %s\nrm -f %s; }", lostRequestRead(paths.ClaudeDebugLog(), claudeLostLine, claudeLastAttempt),
+	line("lost() {\n{ %s\nclaudeended; } >> %s\ndl=\nrm -f %s; }", claudeLostRead(paths),
 		shellword.Quote(paths.ClaudeMarks()), shellword.Quote(paths.ClaudeDebugLog()))
 	line(`trap 'end "$harness"; lost; chome; trap - EXIT; exit 143' TERM; trap 'end "$harness"; lost; chome; trap - EXIT; exit 130' INT; trap 'end "$harness"; lost; chome; trap - EXIT; exit 129' HUP`)
 	// WHERE IT KEEPS ITS STATE, AND BEFORE THE CHECKOUTS' GATE: this links the directory's
@@ -295,9 +295,8 @@ func claudeScript(req sandbox.RunRequest, session Session, paths Paths, configPa
 	if guarded {
 		guardBefore, guardAfter = claudeGuardLines(paths)
 	}
-	// ITS LOST REQUESTS LOGGED ([claudeLostLine]), on a release whose log was read.
-	line(`case "$n" in %s) set -- "$@" --debug-file %s; export CLAUDE_CODE_DEBUG_LOG_LEVEL=warn;; esac`,
-		strings.Join(lostReleases[ClaudeCodeName], "|"), shellword.Quote(paths.ClaudeDebugLog()))
+	// ITS LOST REQUESTS LOGGED.
+	b.WriteString(claudeLogOn(paths))
 	// EVERY SUB-AGENT'S TRANSCRIPT NAMED for the count ([claudeThreads]) as
 	// the run goes, and once more when its harness is gone, for its collection,
 	// which counts those named alone: a last naming that failed is said, among
@@ -405,24 +404,6 @@ const claudeNotesFloor = "2.1.163"
 // claudeEffortFloor is the oldest Claude Code release a run is handed the
 // entry's `--effort` on: 2.1.163, the oldest measured to take the flag.
 const claudeEffortFloor = "2.1.163"
-
-// claudeLostLine matches the log's line for a request that ended with no HTTP
-// status, the main thread's or a subagent's, where the stream states only some of
-// the main thread's. Measured on each of [lostReleases], where a run writes
-// a dozen short lines at most: `API error (attempt 1/11): undefined Request timed
-// out.` for one that answered nothing; `Stream connection error (ECONNRESET) —
-// retrying streaming (1/10)` for a reply dropped part-way; `Error streaming,
-// falling back to non-streaming mode: Stream idle timeout …` for one gone quiet.
-// A 500's names `500 ` where each opens its cause with a word. A refused port
-// reads as a connection that broke (`undefined Connection error.`), so it is
-// marked too. claudeLastAttempt matches those never sent again: the last
-// attempt, and one its run aborted.
-const (
-	claudeLostLine = `^[0-9T:.Z-]* \[[A-Z]*\] \(API error (attempt [0-9]*/[0-9]*): undefined ` +
-		`\|Stream connection error (.*retrying streaming` +
-		`\|Error streaming, falling back to non-streaming mode: [^0-9]\)`
-	claudeLastAttempt = `API error (attempt \([0-9]*\)/\1): \|: undefined Request was aborted`
-)
 
 // claudeSnapshotFloor is the oldest Claude Code release a resumed run is
 // started with `--system-prompt-snapshot off` on: 2.1.267, which added the

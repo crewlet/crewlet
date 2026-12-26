@@ -54,6 +54,9 @@ type rig struct {
 	// cutReplies is a harness that asks again for a reply cut at its length limit in a
 	// stream that joins the two, so its answer is held to say it once.
 	cutReplies bool
+	// extracts is a harness whose memory asks its model what to keep of a turn once it is
+	// answered, which its run waits for ([extracts]).
+	extracts bool
 	// staysPut is a harness that continues a session only at the path it began
 	// at: its boxes all have one path, as a container's and a pod's do.
 	staysPut bool
@@ -66,6 +69,10 @@ type rig struct {
 	// handsUnseen is a harness whose stream shows nothing of what it is handed at
 	// work, so a run's transcript has none of a message a colleague sent it there.
 	handsUnseen bool
+	// delegates is the tool that hands a sub-agent its work, for a harness whose stream
+	// says nothing of a request a sub-agent lost: what does is read in the box, and is
+	// held to one a sub-agent loses.
+	delegates string
 	// outsideImports is the state, by path below the home, in which a harness keeps that a
 	// person approved imports from outside {WORK}, the run's directory: what a run reads to
 	// know whether one loads. None for a harness whose run reads no such thing.
@@ -135,6 +142,7 @@ var rigs = map[string]rig{
 		edge:           &edge{slack: 200, counts: claudeCounts},
 		startsTrusted:  true,
 		startHook:      map[string]string{".claude/settings.json": `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"true"}]}]}}`},
+		delegates:      "Agent",
 		outsideImports: map[string]string{".claude.json": `{"projects":{"{WORK}":{"hasClaudeMdExternalIncludesApproved":true}}}`},
 	},
 	executor.CodexName: {
@@ -156,6 +164,7 @@ var rigs = map[string]rig{
 		env:   map[string]string{"OPENAI_BASE_URL": "{URL}/v1"},
 
 		cutReplies: true,
+		extracts:   true,
 	},
 	executor.OpenCodeName: {
 		model:       "standin/stand-in",

@@ -198,7 +198,7 @@ Other requests a harness's own record states nothing for are not marked: they ar
 
 ### Requests a harness lost and sent again
 
-A model request whose connection drops, or that goes unanswered until its client gives up, ends with no HTTP status. The vendor may have made the answer and billed it, but the harness sends the request again and states the second answer's usage alone. A run that lost one, the main agent's or a subagent's, is marked `lost request sent again`: cut, or unknown where nothing else stated its spend. The missing tokens are never estimated. Where the harness states part of what it lost, that part is charged too: Claude Code and Antigravity CLI state the prompt of a reply cut off part-way.
+A model request whose connection drops, or that goes unanswered until its client gives up, ends with no HTTP status. The vendor may have made the answer and billed it, but the harness sends the request again and states the second answer's usage alone. A run that lost one, the main agent's or a subagent's, is marked `lost request sent again`: cut, or unknown where nothing else stated its spend. The missing tokens are never estimated. Where the harness states part of what it lost, that part is charged too: Claude Code states the prompt of a reply cut off part-way, and so did Antigravity CLI 1.5.30.
 
 A request the vendor **refused**, a 429 or a 500, is billed nothing and marks nothing. Nor does a request never sent, its port refused or its host unknown, or one the harness did not send again. On Codex and Grok Build an error the vendor sends inside a reply it had begun is marked too, since they word it as a reply cut off.
 
@@ -206,8 +206,8 @@ Where Crewlet reads that a request was lost: by a field, or where the harness gi
 
 | Harness | Read from | Measured on |
 |---|---|---|
-| Antigravity CLI | its stream, a reply cut off part-way; **words** of its own log, the rest | 1.5.30 |
-| Claude Code | its stream, the main thread's (`api_retry`, its `error_status`); **words** of its debug log at the `warn` level, the rest, which the run starts for this on these releases alone. Known gap: on any other release, a lost request of a hook of type `prompt` or `agent` in the box's own settings is not marked where it ran on the run's own model, as a `prompt` one does by default | 2.1.310, 2.1.322, 2.1.330 |
+| Antigravity CLI | its stream, a reply cut off part-way or empty; the **form** of its own log's lines on a retry, the rest; on every release from 1.5.30 | 1.5.30, 1.6.4 |
+| Claude Code | its stream, the main thread's (`api_retry`, its `error_status`); the **form** of its debug log's lines at the `warn` level, the rest, which the run switches on for this; on every release from 2.1.143 | 2.1.143, 2.1.163, 2.1.267, 2.1.310, 2.1.330, 2.1.358 |
 | Codex | the **form** of its server's log lines on a retry, which the run switches on for its core and its HTTP client (`RUST_LOG`), and its stream's notice of one; on every release from 0.171.0 | 0.171.0, 0.180.0 |
 | Copilot | its stream's `model.call_failure` (`failureKind`, `statusCode`) | 1.0.129 |
 | Grok Build | **words** of its daemon logs | 2.0.15 |
@@ -215,14 +215,15 @@ Where Crewlet reads that a request was lost: by a field, or where the harness gi
 | Kimi Code | its server's events, each subagent's included (a retry's `status_code`) | 2.7.2 |
 | Muse Code | its session's `session.jsonl` and each subagent's (`error_kind`, `http_status`) | 1.4.25 |
 | OpenCode | its server's events, through the run's count plugin (a retry's `status`) | 2.3.2 |
-| Pi | **words** of its stream's retries | 1.6.0 |
+| Pi | its stream: a failed message sent again (`stopReason`) whose error names no refusal and no connection never made, so one in words this build doesn't know counts as lost; on every release | 1.6.0, 1.12.0 |
 | Qwen Code | its records of requests (`api_error`, its `status_code`); **words** of its debug log, a memory recall's, which the run switches on for this on this release alone (`QWEN_DEBUG_LOG_FILE`) | 0.28.4 |
 
 - **A connection never made reads as one that broke** in Claude Code, Grok Build and Hermes Agent, and in Muse Code's own retries, so there it marks the run as well.
-- **A Codex that words a retry in no form this build knows**, or whose log no longer says when a request is over, marks the run cut, `lost requests not read on this release`, and `spend_unread` names the release: a loss it cannot read is never taken for none.
-- **On any other release** a field is read all the same, and words are not, since another release may word a lost request otherwise. There a run that spent anything is marked cut, `lost requests not read on this release`, whether it lost one or not, and `spend_unread` names the release: every run of a harness read by words, but Hermes Agent's only where its plugin, asking the Hermes that runs, finds that it no longer words a lost request so or no longer lets the plugin hear it, and Claude Code's only where its stream would not say: its subagents made requests, it compacted, it called WebFetch or WebSearch (each asks a model itself), its result charges a model none of its answers named, or a reply came without streaming, as the one after a reply gone quiet does. Run one of these releases, or take the Crewlet build that measured yours. Claude Code's debug log is not kept there either, since it may hold a request's text, nor is Qwen Code's, whose run is marked so only where it started with a memory to recall.
-- **Only the fact is kept**, never a line of a log. Claude Code's and Qwen Code's debug logs and Codex's server log are deleted as the run ends, a teardown included. Where the box's own environment has Qwen Code's log on, its files stay.
-- **A log that is there and cannot be read** marks the run as any record refused does, its cap held all the same.
+- **A retry in no form this build knows**, in Codex's log, Claude Code's or Antigravity CLI's, marks the run cut, `lost requests not read on this release`, and `spend_unread` names the release: a loss it cannot read is never taken for none. So does a Codex log that no longer says when a request is over, and a Claude Code or Antigravity CLI log with no line for a request its stream says was sent again.
+- **Claude Code's run is marked so only where its stream would not say a loss**: its subagents made requests, it compacted, it called WebFetch or WebSearch (each asks a model itself), its result charges a model none of its answers named, or a reply came without streaming, as the one after a reply gone quiet does. So is such a run on a release before 2.1.143, which keeps no log.
+- **On any other release** a field is read all the same, and words are not, since another release may word a lost request otherwise. There a run that spent anything is marked cut, `lost requests not read on this release`, whether it lost one or not, and `spend_unread` names the release: every run of a harness read by words, but Hermes Agent's only where its plugin, asking the Hermes that runs, finds that it no longer words a lost request so or no longer lets the plugin hear it. Run one of these releases, or take the Crewlet build that measured yours. Qwen Code's debug log is not kept there either, since it may hold a request's text, and its run is marked so only where it started with a memory to recall.
+- **Only the fact is kept**, never a line of a log. Claude Code's and Qwen Code's debug logs and Codex's server log are deleted as the run ends, a teardown included; one a killed run leaves is cleared by the next launch, and Claude Code's is never in a box kept for another node. Where the box's own environment has Qwen Code's log on, its files stay.
+- **A log that is there and cannot be read**, and one of Claude Code's that could not be made, marks the run as any record refused does, its cap held all the same.
 - **Not marked:** a compaction's of a Codex subagent cut off part-way, where Codex compacts by itself, which nothing says.
 
 ### Requests still unanswered when a run ended
@@ -241,7 +242,7 @@ A run stopped while a model request is out, its own or a subagent's, is charged 
 | Muse Code | its session's `session.jsonl` and each subagent's: a trace or an attempt with no `model_completed` |
 | OpenCode | its server's message list: a stopped session's newest request states no tokens |
 | Pi | its stream: a turn or a compaction begun with no message after it |
-| Qwen Code | its stream, and its records of requests for a background subagent's, which the stream leaves out: a request's lifecycle never ended, or ended `cancelled`; its memory's extraction, dream and skill review are waited for past the turn, up to 450 seconds, or twice the box's `memory.agentTimeoutMinutes` and 30 seconds where it is set (0: an hour; no setting takes it past that), and one still working then is marked so |
+| Qwen Code | its stream, and its records of requests for a background subagent's, which the stream leaves out: a request's lifecycle never ended, or ended `cancelled`; its memory's extraction, dream and skill review are waited for past the turn, up to 450 seconds, or twice the box's `memory.agentTimeoutMinutes` and 30 seconds where it is set (0: an hour; no setting takes it past that), and one still working then is marked so. From 0.32.0 the extraction is a plain request its stream leaves out: it is waited for up to two minutes, or that setting once, and charged from the usage file Qwen Code writes as it exits; one not known to have ended by then is marked so |
 
 ### Side requests given up
 
