@@ -430,6 +430,13 @@ const (
 	// fetch on the node is served from: an operation on the node, as a backup
 	// is, not something a repository's grant decides.
 	ActionFleetOperate Action = "fleet.operate"
+	// ActionFleetTrust changes a setting of a node's own file that only a person
+	// changes (config.SettingPerson): who gets in and at what address, what the
+	// engine trusts, loads into itself or writes over, and where a credential or
+	// the company's data goes. Asked beside [ActionFleetOperate], which any change
+	// of the file takes, because what holds Crewlet's own AI in is a person's to
+	// say, never a pipeline's token's or Ask Crewlet's.
+	ActionFleetTrust Action = "fleet.trust"
 	// ActionFleetRead is those controls READ (maintenance status, the value a
 	// reanchor must echo, dead letters, a verify's outcome). Admin's, and its
 	// own verb because it asks for no step-up: a status an operator cannot see
@@ -1710,7 +1717,11 @@ var rules = map[Action]rule{
 	// A SETTING IS ADMIN'S AT THE STEP-UP, as the connect it is part of.
 	ActionSetupSettingsWrite: {class: ClassAdmin, recency: iam.RecencyStepUp, assist: AssistApprove},
 	ActionFleetOperate:       {class: ClassAdmin, recency: iam.RecencyStepUp, assist: AssistApprove},
-	ActionFleetRead:          {class: ClassAdmin, recency: iam.RecencyAny, assist: AssistRead},
+	// WHAT A NODE TRUSTS is changed as what the Advisor may do unasked is
+	// ([ActionAdvisorAlone]), and for its reason.
+	ActionFleetTrust: {class: ClassAdmin, humanOnly: true, recency: iam.RecencyStepUp,
+		presence: PresenceRequired, assist: AssistApprove},
+	ActionFleetRead: {class: ClassAdmin, recency: iam.RecencyAny, assist: AssistRead},
 	// THE FLEET'S HEALTH IS ADMIN'S, as the `fleet` question is, and A SEAT'S
 	// ONLY BY ITS ROLE'S GRANT: an agent whose role carries `health_tools` reads
 	// both, every other is refused before the class is read ([rule.seatGrant]).
@@ -2220,6 +2231,8 @@ const (
 		"stays with you."
 	tellAlone = "What the Advisor may do without asking is yours to decide, so this stays with " +
 		"you: use Advisor in Settings."
+	tellTrust = "Who gets in to a node and what it trusts is yours to decide, so this stays with " +
+		"you: use `crewlet fleet set`, or edit the node's settings file."
 	tellSeat     = "Only an agent does this, as part of its own work."
 	tellReady    = "Only an open artifact reports that it has finished drawing."
 	tellApproval = "A call an agent waits on is approved by a person, so this stays with " +
@@ -2240,7 +2253,7 @@ const (
 // which: a sign-in or session ceremony; an answer or body carrying a
 // credential in clear (it would sit in a model's context and stored
 // proposal); Crewlet's own AI deciding about itself (the assistant's own verbs,
-// and what the Advisor may do unasked); a gesture whose effect a grant
+// what the Advisor may do unasked, and what a node trusts); a gesture whose effect a grant
 // would falsify (spend outside the turn's meter, a render or check result only
 // its source reports, a hold of an agent's browser in a person's own hands);
 // an agent seat's own verb, which no person takes; a person's approval of an
@@ -2273,6 +2286,8 @@ var assistantNever = sync.OnceValue(func() map[Action]neverEntry {
 			"administrator's own, recorded beside their name", tellOwn},
 		ActionAdvisorAlone: {"what the Advisor may do with nobody asked is a person's to say, and the " +
 			"assistant changing it would be Crewlet's own AI widening what its AI does unasked", tellAlone},
+		ActionFleetTrust: {"who gets in to a node and what it trusts holds Crewlet's own AI in, so the " +
+			"assistant changing it would be that AI deciding about itself", tellTrust},
 		ActionArtifactReady: {"render telemetry an open frame reports; a grant renders nothing, " +
 			"so its report would falsify the service objective", tellReady},
 		ActionMeetCall: {"an agent seat's own verb: a person is asked on the work, and calls no meet",

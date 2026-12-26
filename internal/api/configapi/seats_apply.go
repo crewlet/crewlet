@@ -81,12 +81,8 @@ func (s *Service) ApplySeats(ctx context.Context, req ApplySeatsRequest) (Applie
 type SeatsCheck struct {
 	Company  *config.Company
 	Base     string
-	Warnings []CheckedWarning
+	Warnings []config.CheckedWarning
 }
-
-// CheckedWarning is one warning a dry run answers, and whether the write
-// introduces it rather than the active revision already carrying it.
-type CheckedWarning = checkedWarning
 
 // CheckSeats is [Service.ApplySeats] judged and not stored: the same draft, the
 // same rules, in the same order, so a check cannot answer "valid" for a write

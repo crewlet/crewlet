@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -83,7 +84,8 @@ func newNodeOrderWire(ring recordseal.Keyring) (*nodeOrderWire, error) {
 	return wire, nil
 }
 
-// nodeRequest is one order as it crosses to the node it is for, or a question ([nodeSaysSettings]).
+// nodeRequest is one order as it crosses to the node it is for, a question ([nodeSaysSettings]), or a change
+// of the node's settings ([nodeChangesSettings]).
 type nodeRequest struct {
 	// ID and Deadline bind the request ([signedask.Request]), and WaitMS is the same
 	// wait for the asked node to count on its own clock ([signedask.Due]).
@@ -98,6 +100,9 @@ type nodeRequest struct {
 	Mode  statelog.MaintenanceMode `json:"mode,omitempty"`
 	Now   bool                     `json:"now,omitempty"`
 	Force bool                     `json:"force,omitempty"`
+
+	// Change is what to change, for [nodeChangesSettings].
+	Change *settingsRequest `json:"change,omitempty"`
 
 	// By, ByKind and OperatorID are who asked ([NodeOrder.By]), and From the node
 	// that took the request, for the asked one's log.
@@ -128,8 +133,10 @@ type nodeReply struct {
 	Request string `json:"request,omitempty"`
 
 	Entry *coord.NodeAway `json:"entry,omitempty"`
-	// Settings is the answer to [nodeSaysSettings].
-	Settings *NodeSettings `json:"settings,omitempty"`
+	// Settings is the answer to [nodeSaysSettings], and Changed that to [nodeChangesSettings], beside Entry
+	// where the node restarts for it.
+	Settings *NodeSettings    `json:"settings,omitempty"`
+	Changed  *settingsOutcome `json:"changed,omitempty"`
 
 	Code   nodeOrderCode `json:"code,omitempty"`
 	Detail string        `json:"detail,omitempty"`
@@ -139,6 +146,11 @@ type nodeReply struct {
 	Needs  *BrokerNeedsNode `json:"needs,omitempty"`
 	Roles  *RolesNeedNode   `json:"roles,omitempty"`
 	Fails  *WouldNotStart   `json:"fails,omitempty"`
+
+	// Unchanged, Moves and Problems are what a refusal of a change of its settings names.
+	Unchanged *SettingsRefusal     `json:"unchanged,omitempty"`
+	Moves     []config.SettingMove `json:"moves,omitempty"`
+	Problems  []config.Problem     `json:"problems,omitempty"`
 }
 
 // Answers is the id of the request this reply answers ([signedask.Reply]).
@@ -161,6 +173,15 @@ const (
 	nodeCodeWouldNotStart nodeOrderCode = "would_not_start"
 	nodeCodeUndecided     nodeOrderCode = "undecided"
 	nodeCodeFailed        nodeOrderCode = "failed"
+	nodeCodeNotRunning    nodeOrderCode = "not_running"
+
+	// The refusals of a change of its settings: [SettingsRefusal], [config.ProcedureError], [PersonOnly],
+	// [SettingsInvalid] and [ErrSettingsMoved].
+	nodeCodeSettingsKept      nodeOrderCode = "settings_kept"
+	nodeCodeSettingsProcedure nodeOrderCode = "settings_procedure"
+	nodeCodeSettingsPerson    nodeOrderCode = "settings_person"
+	nodeCodeSettingsInvalid   nodeOrderCode = "settings_invalid"
+	nodeCodeSettingsMoved     nodeOrderCode = "settings_moved"
 
 	// nodeCodeAnotherProcess is an ask for a process that has gone since: the node
 	// restarted.
@@ -181,6 +202,8 @@ var nodeOrderRefusals = map[nodeOrderCode]error{
 	nodeCodeStopped:        ErrNodeStopped,
 	nodeCodeKeptRunning:    ErrNodeKeptRunning,
 	nodeCodeUndecided:      ErrNodeUndecided,
+	nodeCodeNotRunning:     ErrNodeNotRunning,
+	nodeCodeSettingsMoved:  ErrSettingsMoved,
 	nodeCodeAnotherProcess: ErrNodeRestarted,
 	nodeCodeUntaken:        ErrNodeNotAsked,
 }
@@ -209,7 +232,19 @@ func nodeReplyFor(err error) nodeReply {
 	var needs *BrokerNeedsNode
 	var roles *RolesNeedNode
 	var fails *WouldNotStart
+	var kept *SettingsRefusal
+	var steps *config.ProcedureError
+	var persons *PersonOnly
+	var invalid *SettingsInvalid
 	switch {
+	case errors.As(err, &kept):
+		reply.Code, reply.Unchanged = nodeCodeSettingsKept, kept
+	case errors.As(err, &steps):
+		reply.Code, reply.Moves = nodeCodeSettingsProcedure, steps.Moves
+	case errors.As(err, &persons):
+		reply.Code, reply.Moves = nodeCodeSettingsPerson, persons.Moves
+	case errors.As(err, &invalid):
+		reply.Code, reply.Problems = nodeCodeSettingsInvalid, invalid.Problems
 	case errors.As(err, &away):
 		reply.Code, reply.Others = nodeCodeOthersAway, away.Nodes
 	case errors.As(err, &needs):
@@ -249,6 +284,14 @@ func (r nodeReply) refusal() error {
 		return r.Roles
 	case r.Code == nodeCodeWouldNotStart && r.Fails != nil:
 		return r.Fails
+	case r.Code == nodeCodeSettingsKept && r.Unchanged != nil:
+		return r.Unchanged
+	case r.Code == nodeCodeSettingsProcedure && len(r.Moves) > 0:
+		return &config.ProcedureError{Moves: r.Moves}
+	case r.Code == nodeCodeSettingsPerson && len(r.Moves) > 0:
+		return &PersonOnly{Moves: r.Moves}
+	case r.Code == nodeCodeSettingsInvalid && len(r.Problems) > 0:
+		return &SettingsInvalid{Problems: r.Problems}
 	case known && r.Detail == refusal.Error(): // Which is all that it says.
 		return fmt.Errorf("%w (%s)", refusal, r.Node)
 	case known:
@@ -267,15 +310,20 @@ type nodeOrderDesk struct {
 	// take judges an order and carries it out, and answers what the node says of itself from
 	// then on. from is the node that passed it.
 	take func(ctx context.Context, order NodeOrder, from string) (coord.NodeAway, error)
-	// settings is what the node's settings file says.
+	// settings is what the node's settings file says, and change changes it, as take does an order.
 	settings func() (NodeSettings, error)
+	change   func(ctx context.Context, c SettingsChange, from string) (settingsOutcome, error)
 }
 
 // does is the answer to req, which is for this process and in time.
 func (d nodeOrderDesk) does(ctx context.Context, req nodeRequest) (nodeReply, error) {
-	if req.Op == nodeSaysSettings {
+	switch req.Op {
+	case nodeSaysSettings:
 		says, err := d.settings()
 		return nodeReply{Settings: &says}, err
+	case nodeChangesSettings:
+		out, err := d.change(ctx, req.change(), req.From)
+		return nodeReply{Changed: &out, Entry: out.entry}, err
 	}
 	entry, err := d.take(ctx, req.order(), req.From)
 	return nodeReply{Entry: &entry}, err
@@ -305,7 +353,8 @@ func (d nodeOrderDesk) serve(ctx context.Context, broker nodeOrderServer) (queue
 // started for maintenance has to be told to come back.
 func (e *Engine) serveNodeOrders(ctx context.Context) (err error) {
 	e.stopNodeOrders, err = nodeOrderDesk{node: e.id, process: e.incarnation, wire: e.nodeWire,
-		held: idsHeld(e.metrics), take: e.orderSelf, settings: e.ownSettings}.serve(ctx, e.backends.Queue)
+		held: idsHeld(e.metrics), take: e.orderSelf, settings: e.ownSettings,
+		change: e.changeSettings}.serve(ctx, e.backends.Queue)
 	return err
 }
 
@@ -479,24 +528,29 @@ func (f *FleetNodes) order(ctx context.Context, node string, order NodeOrder) (c
 		defer cancel()
 		return f.e.orderSelf(judged, order, f.e.id)
 	}
-	ctx, cancel := context.WithTimeout(ctx, NodeOrderWait())
-	defer cancel()
-	at, err := f.e.whereIs(ctx, node)
-	if err != nil {
-		return coord.NodeAway{}, fmt.Errorf("%w: %w", ErrNodeNotAsked, err)
-	}
-	if says := at.doesAlready(order); says != nil {
-		return *says, nil
-	}
-	process, err := at.answering(node, f.e.FleetTime())
-	if err != nil {
-		return coord.NodeAway{}, err
-	}
-	reply, err := f.ask(ctx, node, process, orderRequest(order))
+	reply, err := f.passOn(ctx, node, orderRequest(order))
 	if err != nil {
 		return coord.NodeAway{}, err
 	}
 	return reply.result()
+}
+
+// passOn has the process that answers for node, another one than this, answer what.
+func (f *FleetNodes) passOn(ctx context.Context, node string, what nodeRequest) (nodeReply, error) {
+	ctx, cancel := context.WithTimeout(ctx, NodeOrderWait())
+	defer cancel()
+	at, err := f.e.whereIs(ctx, node)
+	if err != nil {
+		return nodeReply{}, fmt.Errorf("%w: %w", ErrNodeNotAsked, err)
+	}
+	if says := at.doesAlready(what.order()); says != nil {
+		return nodeReply{Entry: says}, nil
+	}
+	process, err := at.answering(node, f.e.FleetTime())
+	if err != nil {
+		return nodeReply{}, err
+	}
+	return f.ask(ctx, node, process, what)
 }
 
 // doesAlready is what the node says of itself where it does what order says and has nobody left

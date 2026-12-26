@@ -6,7 +6,7 @@
   - `internal/authz.TestTheVerbsTheAdvisorTakesAloneAreExactlyTheIntendedSet`
   - `internal/authz.TestTheEnginesOwnRequestTakesReadsAndItsListAlone`
   - `internal/authz.TestTheEnginesOwnRequestSendsAWriteOnlyOnItsList`
-  - `internal/authz.TestWhatTheAdvisorMayDoUnaskedIsAPersonsToChange`
+  - `internal/authz.TestWhatHoldsItsOwnAIInIsAPersonsToChange`
   - `internal/api.TestWhatTheAdvisorMaySendIsExactlyTheIntendedSet`
   - `internal/api.TestALookActsThroughThisNodesOwnAPI`
   - `internal/api.TestTheAdvisorNamesOnlyWhatTheCompanyHas`

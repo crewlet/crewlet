@@ -7,6 +7,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -329,6 +330,10 @@ Usage:
                               that can't run it now, rather than at its next try
   crewlet fleet settings <node>  What a node runs with, what gives each value, and
                               whether something keeps its file from being changed
+  crewlet fleet set <node> <setting>=<value> …
+                              Change a node's settings file and restart it with that,
+                              which it keeps once it is at work again (-check says
+                              only what would change)
   crewlet fleet broker <cmd>  The fleet broker's members, as the nodes advertise them
                               and as its metadata group counts them: list, and
                               remove a member that is gone for good
@@ -1191,12 +1196,12 @@ func runEngine(args []string, stderr io.Writer, bind bindFunc, parent enginepare
 	start.process = incarnation.New(nodeID)
 	e, plan, err := bootEngine(ctx, boot, seed, stored,
 		func(ctx context.Context, opts engine.Options) (*engine.Engine, error) {
-			opts.Metrics, opts.Mode, opts.NextStart = recorder, nodeMode, nextStart
+			opts.Metrics, opts.NextStart, opts.Mode, opts.AskedMode = recorder, nextStart, nodeMode, asked
 			opts.Process, opts.HasParent, opts.GoesDown = start.process, parent.Beside(), start.goesDown
 			opts.SettingsFile = flags.settingsFile(read.file)
 			// By the program that would make it, as whatever starts the node again would.
-			opts.CheckStart = func(ctx context.Context) error {
-				return engineparent.Check(ctx, installed, flags.startedAgain(true)...)
+			opts.CheckStart = func(ctx context.Context, file string) error {
+				return engineparent.Check(ctx, installed, flags.startedBy(cmp.Or(file, *flags.cfg.bootstrap), true)...)
 			}
 			// When /health turns 200: [engine.Options.Recovered].
 			opts.Recovered = listeners.recovered
