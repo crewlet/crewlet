@@ -226,6 +226,12 @@ type checkoutRepoConfig struct {
 	// Trusts is, for a harness that starts in a checkout, the folders it
 	// trusts, in place of Servers, Hooks, Agent and Home.
 	Trusts *checkoutRepoTrusts `json:"trusts,omitempty"`
+	// OwnServers, Plugin, SignIn and TrustAdded are for a harness that starts in
+	// a checkout only where the seat trusts it ([claudeRepoConfig]).
+	OwnServers []string        `json:"ownServers,omitempty"`
+	Plugin     string          `json:"plugin,omitempty"`
+	SignIn     *checkoutSignIn `json:"signIn,omitempty"`
+	TrustAdded string          `json:"trustAdded,omitempty"`
 }
 
 // repoConfigInstruction is what a run of h is told of its checkouts' own

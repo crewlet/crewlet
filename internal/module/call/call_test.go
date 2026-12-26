@@ -564,7 +564,7 @@ func TestAVendorThatAsksToWaitIsWaitedFor(t *testing.T) {
 
 	b = newBench(t)
 	b.vendor.answer = func(w http.ResponseWriter, _ seen, _ int) { w.WriteHeader(http.StatusTooManyRequests) }
-	_, err := b.tool(t, "bare", "ada", nil)
+	_, err := b.tool(t, "list", "ada", nil)
 	if failed := failure(t, err); failed.Outcome != module.Busy || failed.Wait != httpx.DefaultRetryAfter || len(b.vendor.requests()) != 1+b.limit.Retries {
 		t.Errorf("a vendor that is busy for good said %+v after %d tries", failed, len(b.vendor.requests()))
 	}

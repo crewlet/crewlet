@@ -206,17 +206,18 @@ var heardStreams = map[string]heardStream{
 
 // heardAnswer is what one of a meet's tools answers a run (internal/agent/builtin,
 // whose own test reads its real answers): what the seat lead said, then Crewlet's
-// word, then the answer seat to the outcome.
-func heardAnswer(lead, crewlet, reason string) string {
+// word, then the outcome the seat ops put and what is missing for qa.
+func heardAnswer(lead, crewlet, missing string) string {
 	b := provenance.NewBoundary()
 	fence := func(kind iam.ActorKind, by, words string) string {
 		return asJSON(provenance.Fence(b, provenance.SourceMeetMessage, provenance.TrustColleague,
 			[]provenance.Author{{Kind: kind, Seat: by}}, words))
 	}
-	return `{"meet_id":"` + heardMeet + `","wait":"messages","messages":[{"seq":2,"from":"lead","text":` +
+	return `{"meet_id":"` + heardMeet + `","wait":"heard","messages":[{"seq":2,"from":"lead","text":` +
 		fence(iam.ActorAgent, "lead", lead) + `},{"seq":3,"text":` + fence(iam.ActorSystem, "", crewlet) +
-		`}],"answers":[{"seat":"qa","verdict":"object","reason":` + fence(iam.ActorAgent, "qa", reason) +
-		`},{"seat":"ops","verdict":"confirm"}],"next":"Weigh what they said."}`
+		`},{"seq":4,"from":"ops","kind":"outcome","text":` + fence(iam.ActorAgent, "ops", "Ship it Friday.") +
+		`},{"seq":5,"from":"qa","kind":"missing","text":` + fence(iam.ActorAgent, "qa", missing) +
+		`}],"next":"Weigh what they said."}`
 }
 
 // heardLines is the transcript's lines of what the run heard, of lines fed in order.
@@ -247,8 +248,8 @@ func heardStreamOf(t *testing.T, h executor.Harness) heardStream {
 
 // WHAT A COLLEAGUE SAID IN A MEET IS IN THE TRANSCRIPT OF THE RUN THAT HEARD IT, on
 // every registered runner: each message its call waited for, under its writer's key and
-// whole, Crewlet's own word under none, and each answer to an outcome; numbered through
-// the run, never fenced, no credential in it. A meet read again, a call that failed and
+// whole, Crewlet's own word under none, an outcome and what is missing said as what they
+// are; numbered through the run, never fenced, no credential in it. A meet read again, a call that failed and
 // another server's tool of the same name add nothing, as no other answer does.
 //
 // Mutation: drop the call of answeredInMeet from any runner's result branch, or count
@@ -262,7 +263,7 @@ func TestWhatAColleagueSaidInAMeetIsInTheTranscriptOfTheRunThatHeardIt(t *testin
 		"not before Friday")
 	want := []string{
 		"[heard 1 lead] Keep the flag.", "[heard 1 lead]", "[heard 2] ops left the meet.",
-		"[heard 3 qa] objected to the outcome: not before Friday", "[heard 4 ops] confirmed the outcome",
+		"[heard 3 ops] put this outcome: Ship it Friday.", "[heard 4 qa] is not done with the outcome: not before Friday",
 	}
 	for _, h := range executor.Registered() {
 		t.Run(h.Name(), func(t *testing.T) {
@@ -300,8 +301,8 @@ func TestWhatAColleagueSaidInAMeetIsInTheTranscriptOfTheRunThatHeardIt(t *testin
 const heardCut = "[note] the harness showed only the start of this answer: what else the run heard is not here"
 
 // AN ANSWER A HARNESS CUTS SHORT IS HEARD AS FAR AS IT GOES, wherever it is cut: each
-// message and each answer that is there whole, none in part, and a note that there may
-// be more until all the run heard is there. One that shows no meet yet says nothing.
+// message that is there whole, none in part, and a note that there may be more until all
+// the run heard is there. One that shows no meet yet says nothing.
 //
 // Mutation: read the answer only where it is whole, drop the note, or say it where only
 // the engine's own words after what was heard are cut.
@@ -309,46 +310,38 @@ func TestAnAnswerCutShortIsHeardAsFarAsItGoes(t *testing.T) {
 	t.Parallel()
 	claude := executor.Registered()[slices.Index(executor.Names(), executor.ClaudeCodeName)]
 	stream := heardStreamOf(t, claude)
-	next := heardAnswer("Keep the flag.\nIt stays.", "ops left the meet.", "not before Friday")
-	// By the key the engine's own words open on, after what was heard.
-	for after, answer := range map[string]string{
-		`"next"`:         next,
-		`"not_answered"`: strings.Replace(next, `"next"`, `"not_answered":["pm"],"next"`, 1),
-	} {
-		t.Run(after, func(t *testing.T) {
-			t.Parallel()
-			before := func(what string) int {
-				at := strings.Index(answer, what)
-				if at < 0 {
-					t.Fatalf("the answer holds no %s:\n%s", what, answer)
-				}
-				return at
+	answer := heardAnswer("Keep the flag.\nIt stays.", "ops left the meet.", "not before Friday")
+	before := func(what string) int {
+		at := strings.Index(answer, what)
+		if at < 0 {
+			t.Fatalf("the answer holds no %s:\n%s", what, answer)
+		}
+		return at
+	}
+	// Where each thing the run heard is whole, and the lines heard by then.
+	const after = `"next"` // the engine's own words open on it, after what was heard
+	heardBy := []struct{ at, lines int }{
+		{0, 0}, {before(`,{"seq":3`), 2}, {before(`,{"seq":4`), 3}, {before(`,{"seq":5`), 4}, {before(`],` + after), 5},
+	}
+	meet, over := before(`,"wait"`), before(after)+len(after)
+	var whole []string
+	for cut := len(answer); cut >= 0; cut-- {
+		heard, rest := heardLines(claude, stream.called("1", "crewlet", toolname.WaitInMeet, answer[:cut])...)
+		if cut == len(answer) {
+			if whole = heard; len(whole) != 5 {
+				t.Fatalf("the whole answer is heard as %d lines, want 5:\n%s", len(whole), strings.Join(whole, "\n"))
 			}
-			// Where each thing the run heard is whole, and the lines heard by then.
-			heardBy := []struct{ at, lines int }{
-				{0, 0}, {before(`,{"seq":3`), 2}, {before(`],"answers"`), 3}, {before(`,{"seat":"ops"`), 4}, {before(`],` + after), 5},
-			}
-			meet, over := before(`,"wait"`), before(after)+len(after)
-			var whole []string
-			for cut := len(answer); cut >= 0; cut-- {
-				heard, rest := heardLines(claude, stream.called("1", "crewlet", toolname.WaitInMeet, answer[:cut])...)
-				if cut == len(answer) {
-					if whole = heard; len(whole) != 5 {
-						t.Fatalf("the whole answer is heard as %d lines, want 5:\n%s", len(whole), strings.Join(whole, "\n"))
-					}
-				}
-				for heardBy[len(heardBy)-1].at > cut {
-					heardBy = heardBy[:len(heardBy)-1]
-				}
-				if want := whole[:heardBy[len(heardBy)-1].lines]; !slices.Equal(heard, want) {
-					t.Fatalf("cut to %q the answer is heard as\n%s\nwant\n%s", answer[:cut], strings.Join(heard, "\n"),
-						strings.Join(want, "\n"))
-				}
-				if said, want := slices.Contains(rest, heardCut), cut >= meet && cut < over; said != want {
-					t.Fatalf("cut to %q the transcript says it is cut: %t, want %t", answer[:cut], said, want)
-				}
-			}
-		})
+		}
+		for heardBy[len(heardBy)-1].at > cut {
+			heardBy = heardBy[:len(heardBy)-1]
+		}
+		if want := whole[:heardBy[len(heardBy)-1].lines]; !slices.Equal(heard, want) {
+			t.Fatalf("cut to %q the answer is heard as\n%s\nwant\n%s", answer[:cut], strings.Join(heard, "\n"),
+				strings.Join(want, "\n"))
+		}
+		if said, want := slices.Contains(rest, heardCut), cut >= meet && cut < over; said != want {
+			t.Fatalf("cut to %q the transcript says it is cut: %t, want %t", answer[:cut], said, want)
+		}
 	}
 }
 
@@ -368,7 +361,7 @@ func TestALongAnswerIsHeardAsFarAsItsHarnessShowsIt(t *testing.T) {
 			words))+`}`)
 		want = append(want, "[heard "+strconv.Itoa(i+1)+" lead] "+words)
 	}
-	answer := `{"meet_id":"` + heardMeet + `","wait":"messages","messages":[` + strings.Join(messages, ",") + `],"next":"Weigh it."}`
+	answer := `{"meet_id":"` + heardMeet + `","wait":"heard","messages":[` + strings.Join(messages, ",") + `],"next":"Weigh it."}`
 	for _, h := range executor.Registered() {
 		t.Run(h.Name(), func(t *testing.T) {
 			t.Parallel()

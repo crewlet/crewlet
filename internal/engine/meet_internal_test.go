@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
+	"github.com/crewlet/crewlet/internal/agent/steer"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/config"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
@@ -118,77 +119,187 @@ func meetRefusedFor(err error) builtin.MeetRefusal {
 	return ""
 }
 
-// waitSeen is a close's wait's record, saying on watching when the wait
-// begins.
-type waitSeen struct {
-	meetWatch
-	watching chan struct{}
+// meetEnds is one call toward a meet's end, as a run makes it.
+type meetEnds = func(context.Context, *meetDesk, *turnctx.Turn, string, uuid.UUID) (builtin.MeetEnding, error)
+
+// The four calls toward a meet's end.
+func putsOutcome(ctx context.Context, d *meetDesk, turn *turnctx.Turn, job string, id uuid.UUID) (
+	builtin.MeetEnding, error) {
+
+	return d.PutOutcome(ctx, turn, job, id, "ship on Friday")
 }
 
-func (w waitSeen) Watch(ctx context.Context, id uuid.UUID) (<-chan meet.Meet, error) {
-	close(w.watching)
-	return w.meetWatch.Watch(ctx, id)
+func saysMissing(ctx context.Context, d *meetDesk, turn *turnctx.Turn, job string, id uuid.UUID) (
+	builtin.MeetEnding, error) {
+
+	return d.SayMissing(ctx, turn, job, id, "Friday is a freeze")
 }
 
-// A CLOSE TAKES THE MEET OFF THE CLOSER'S ROW ONLY ONCE ITS WAIT RETURNS. The
-// close is recorded at once as the closer's, with its outcome's reason; the
-// closer's row keeps the meet while it waits for the others' answers, and
-// drops it once the last of them answers, the objection's reason read back.
+func saysDone(ctx context.Context, d *meetDesk, turn *turnctx.Turn, job string, id uuid.UUID) (
+	builtin.MeetEnding, error) {
+
+	return d.SayDone(ctx, turn, job, id)
+}
+
+func closesNow(ctx context.Context, d *meetDesk, turn *turnctx.Turn, job string, id uuid.UUID) (
+	builtin.MeetEnding, error) {
+
+	return d.CloseNow(ctx, turn, job, id)
+}
+
+// endsMeet makes call from turn's run in meet id, and answers what it came to. The run
+// has read all its row holds, as at its next step: a meet's message it had not would
+// hold the call up.
+func (r *meetRig) endsMeet(t *testing.T, turn string, id uuid.UUID, call meetEnds) (builtin.MeetEnding, error) {
+	t.Helper()
+	readAll(t, r.rt.pending, turn)
+	as, job := r.deskTurn(t, turn)
+	return call(t.Context(), newMeetDesk(r.e), as, job, id)
+}
+
+// AN OUTCOME LEAVES THE MEET OPEN UNTIL EVERYONE IN IT IS DONE, AND THE LAST TO SAY SO
+// CLOSES IT, AS THE ENGINE: what lead put reaches swe as the meet's outcome, waiting for
+// swe's word, and both runs keep the meet; swe's done then closes it, told in the same
+// call, lead by the engine's word.
 //
-// Mutation: drop the meet before the wait, keep it after, or close as the
-// engine, and this goes red.
-func TestACloseTakesTheMeetOffTheClosersRowOnlyOnceItsWaitReturns(t *testing.T) {
+// Mutations, each red: close the meet as the outcome is put, or as whoever spoke last;
+// leave the word that it waits for swe off its delivery; keep the closed meet on the
+// row of the run whose call closed it.
+func TestAnOutcomeLeavesTheMeetOpenUntilEveryoneIsDone(t *testing.T) {
 	t.Parallel()
 	r := newMeetRig(t)
 	m := r.meetWithSwe(t)
-	desk := newMeetDesk(r.e)
-	watching := make(chan struct{})
-	desk.outcomes = waitSeen{meetWatch: desk.outcomes, watching: watching}
-	if !slices.Contains(r.row(t, "lead-turn").Meets, m.ID) {
-		t.Fatalf("the caller's row does not list the meet it called: %v", r.row(t, "lead-turn").Meets)
+	put, err := r.endsMeet(t, "lead-turn", m.ID, putsOutcome)
+	if err != nil || put.Seq != 2 || put.Held || put.Heard.Outcome != 2 || put.Heard.Awaits.Seq != 0 ||
+		len(put.Heard.Messages) != 0 {
+		t.Fatalf("the outcome came to %+v, %v; want message 2, the meet waiting for nothing of lead's", put, err)
 	}
-	lead, leadJob := r.deskTurn(t, "lead-turn")
-	type closed struct {
-		got builtin.MeetAnswered
-		err error
+	if want := []builtin.MeetOther{{Seat: "swe", Owes: true, Doing: builtin.MeetDoingWork}}; !slices.Equal(
+		put.Heard.Others, want) {
+		t.Errorf("lead is told of the others %+v, want %+v", put.Heard.Others, want)
 	}
-	done := make(chan closed, 1)
-	go func() {
-		got, err := desk.Close(t.Context(), lead, leadJob, m.ID, "ship on Friday", time.Minute)
-		done <- closed{got, err}
-	}()
-	eventually(t, "the close's wait for the answers to begin", func() bool {
-		select {
-		case <-watching:
-			return true
-		default:
-			return false
-		}
+	if got := r.meetOf(t, m.ID); !got.Open() || got.Outcome == nil || got.Outcome.By != "lead" ||
+		!slices.Equal(got.NotDone(), []string{"swe"}) {
+		t.Fatalf("with the outcome put the meet is %+v, want it open on lead's outcome, swe not done", got)
+	}
+	r.took(t, "swe-work", m, 2, "swe")
+	if !slices.ContainsFunc(r.wakesOf(t, "swe-work"), func(w steer.Wake) bool {
+		return w.Seq == 2 && w.MeetKind == types.MeetKindOutcome && w.MeetAwaits == types.MeetAwaits{Seq: 2}
+	}) {
+		t.Errorf("swe-work holds %+v, want lead's outcome waiting for swe's word", r.wakesOf(t, "swe-work"))
+	}
+
+	done, err := r.endsMeet(t, "swe-work", m.ID, saysDone)
+	if err != nil || done.Held || len(done.Heard.Messages) != 1 ||
+		done.Heard.Messages[0].Kind != types.MeetKindClosing || done.Heard.Outcome != 0 {
+		t.Fatalf("swe's done came to %+v, %v; want the closing word", done, err)
+	}
+	got := r.meetOf(t, m.ID)
+	if got.Open() || got.ClosedBy != "" || got.CloseReason != meet.CloseOutcome || len(got.NotDone()) != 0 {
+		t.Fatalf("with everyone done the meet is %+v, want it closed on its outcome by the engine", got)
+	}
+	if slices.Contains(r.row(t, "swe-work").Meets, m.ID) {
+		t.Error("the row of the run whose done closed the meet lists it still")
+	}
+	eventually(t, "lead's run told that the meet closed", func() bool {
+		return !slices.Contains(r.row(t, "lead-turn").Meets, m.ID) &&
+			slices.Contains(r.wakesOn(t, "lead-turn"), meetWakeID(got, got.Seq, "lead"))
 	})
-	if got := r.meetOf(t, m.ID); got.ClosedBy != "lead" || got.CloseReason != meet.CloseOutcome {
-		t.Fatalf("the meet closed by %q for %q, want lead's outcome", got.ClosedBy, got.CloseReason)
+}
+
+// WHAT IS MISSING GOES TO EVERYONE AND KEEPS THE MEET OPEN, waiting for the word of the
+// one that put the outcome: the one that misses something takes back its own done with
+// it. An answer from the writer is then all it takes for the meet to go on to its end.
+//
+// Mutations, each red: close the meet whoever misses something; ask nothing of the
+// outcome's writer; leave the one that misses something done.
+func TestWhatIsMissingKeepsTheMeetOpen(t *testing.T) {
+	t.Parallel()
+	r := newMeetRig(t)
+	m := r.meetWithSwe(t)
+	if _, err := r.endsMeet(t, "lead-turn", m.ID, putsOutcome); err != nil {
+		t.Fatalf("the outcome: %v", err)
 	}
-	if !slices.Contains(r.row(t, "lead-turn").Meets, m.ID) {
-		t.Errorf("the closer's row dropped the meet while its close waits for the answers")
+	r.took(t, "swe-work", m, 2, "swe")
+	missing, err := r.endsMeet(t, "swe-work", m.ID, saysMissing)
+	if err != nil || missing.Seq != 3 || missing.Heard.Outcome != 2 || missing.Heard.Awaits.Seq != 2 {
+		t.Fatalf("what is missing came to %+v, %v; want message 3, the meet waiting for swe's own word too",
+			missing, err)
 	}
-	swe, sweJob := r.deskTurn(t, "swe-work")
-	if err := desk.Answer(t.Context(), swe, sweJob, m.ID, meet.VerdictObject, "Friday is a freeze"); err != nil {
-		t.Fatalf("swe's objection: %v", err)
+	if got := r.meetOf(t, m.ID); !got.Open() || !slices.Equal(got.NotDone(), []string{"lead", "swe"}) {
+		t.Fatalf("with something missing the meet is open %v and waits for %v, want lead and swe", got.Open(),
+			got.NotDone())
 	}
-	end := <-done
-	if end.err != nil || len(end.got.Owed) != 0 || len(end.got.Answers) != 1 ||
-		end.got.Answers[0].Seat != "swe" || end.got.Answers[0].Verdict != meet.VerdictObject {
-		t.Fatalf("the close answered %+v, %v; want swe's objection and nobody owing", end.got, end.err)
+	r.took(t, "lead-turn", m, 3, "lead")
+	if !slices.ContainsFunc(r.wakesOf(t, "lead-turn"), func(w steer.Wake) bool {
+		return w.Seq == 3 && w.MeetKind == types.MeetKindMissing && w.MeetAwaits == types.MeetAwaits{Seq: 2, Own: true}
+	}) {
+		t.Errorf("lead-turn holds %+v, want what is missing, waiting for lead's word on its own outcome",
+			r.wakesOf(t, "lead-turn"))
+	}
+	lead, job := r.deskTurn(t, "lead-turn")
+	if _, err := newMeetDesk(r.e).Speak(t.Context(), lead, job, m.ID, builtin.MeetSaid{Text: "Monday, then"}); err != nil {
+		t.Fatalf("lead's answer: %v", err)
+	}
+	r.took(t, "swe-work", m, 4, "swe")
+	if _, err := r.endsMeet(t, "swe-work", m.ID, saysDone); err != nil {
+		t.Fatalf("swe's done: %v", err)
+	}
+	if got := r.meetOf(t, m.ID); got.Open() || got.CloseReason != meet.CloseOutcome || got.ClosedBy != "" {
+		t.Errorf("with the question answered and swe done the meet is %+v, want it closed on its outcome", got)
+	}
+}
+
+// took waits until message seq of m, delivered to its participant key, is on turn's row
+// and settled, so a call of turn's finds it handed over.
+func (r *meetRig) took(t *testing.T, turn string, m meet.Meet, seq int, key string) {
+	t.Helper()
+	eventually(t, fmt.Sprintf("message %d to reach %s", seq, turn), func() bool {
+		return slices.Contains(r.wakesOn(t, turn), meetWakeID(m, seq, key)) && r.e.meetSettled(t.Context(),
+			types.MeetSeatOf(key), &events.Event{ID: meetDeliveryID(m, seq, key)})
+	})
+}
+
+// joinsMeet puts meet id on turn's row, as its join does.
+func (r *meetRig) joinsMeet(t *testing.T, turn string, id uuid.UUID) {
+	t.Helper()
+	if _, err := r.rt.pending.JoinMeet(t.Context(), turn, id); err != nil {
+		t.Fatalf("%s in meet %s: %v", turn, id, err)
+	}
+}
+
+// A MEMBER CLOSES A MEET THE REST ARE NOT DONE WITH, AND THE CLOSE NAMES THEM: it is that
+// member's, on the outcome standing, and its row and its word both say who was not done.
+//
+// Mutation: close it as the engine, refuse it while somebody is not done, or drop who
+// was not from the row or the word, and this goes red.
+func TestAMemberClosesAMeetTheRestAreNotDoneWith(t *testing.T) {
+	t.Parallel()
+	r := newMeetRig(t)
+	m := r.meetWithSwe(t)
+	if _, err := r.endsMeet(t, "lead-turn", m.ID, putsOutcome); err != nil {
+		t.Fatalf("the outcome: %v", err)
+	}
+	closed, err := r.endsMeet(t, "lead-turn", m.ID, closesNow)
+	if err != nil || closed.Held || len(closed.Heard.Messages) != 1 ||
+		!strings.HasPrefix(closed.Heard.Messages[0].Text, "You closed this meet on the outcome in message 2, "+
+			"without waiting for swe.") {
+		t.Fatalf("lead's close came to %+v, %v; want its own closing word, naming swe", closed, err)
+	}
+	got := r.meetOf(t, m.ID)
+	if row := got.ClosedRow(); got.Open() || got.ClosedBy != "lead" || row.OutcomeSeq != 2 ||
+		!slices.Equal(row.Without, []string{"swe"}) {
+		t.Errorf("the meet closed as %+v, its row %+v; want lead's close without swe", got, got.ClosedRow())
 	}
 	if slices.Contains(r.row(t, "lead-turn").Meets, m.ID) {
-		t.Errorf("the closer's row still lists the meet after its close returned")
+		t.Error("the closer's row lists the meet still")
 	}
 }
 
 // A MEET TOOL THAT FINDS THE MEET CLOSED SAYS HOW IT CLOSED, AND TAKES IT OFF THE
 // RUN'S ROW, so its router leaves the meet's faster read. The closing word on its
 // way then finds the run out of the meet, so the refusal is where the run hears
-// who closed the meet and that it is asked to answer the outcome.
+// how the meet closed and who posts its outcome.
 //
 // Mutation: refuse the closed meet without its closing word, or without dropping
 // it, and this goes red.
@@ -231,7 +342,7 @@ func TestAMessageGoesOnlyToTheOthersInTheMeet(t *testing.T) {
 		t.Fatalf("the refused messages were numbered: the meet is at message %d", seq)
 	}
 	got, err := desk.Speak(t.Context(), lead, job, m.ID, builtin.MeetSaid{Text: "Friday?", AsksAnswer: true})
-	if err != nil || got.Seq != 2 || !slices.Equal(got.To, []string{"swe"}) || got.Closed {
+	if err != nil || got.Seq != 2 || !slices.Equal(got.To, []string{"swe"}) || got.Closing != nil {
 		t.Fatalf("a message to everyone answered %+v, %v; want message 2 to swe", got, err)
 	}
 }
@@ -261,46 +372,52 @@ func TestLeavingSaysTheReasonAsTheSeatsOwnMessage(t *testing.T) {
 	}
 }
 
-// AN OUTCOME IS THE OTHERS' TO ANSWER, ONCE, AND ONLY A SEAT'S: an open meet's
-// answer waits for its close, the closer's own is refused, a second is
-// refused, and a meet Crewlet closed has no outcome to answer.
+// ONLY AN OUTCOME IS ANSWERED OR CLOSED ON, AND ONLY ITS WRITER CHANGES IT: before one is
+// put there is nothing to be done with, nothing to miss and nothing to close on; once one
+// stands, another member says what is missing in it rather than put its own over it, and
+// its writer puts a new one. Saying it is done twice changes nothing.
 //
-// Mutation: let the closer answer its own outcome, or answer a close with no
-// outcome, and this goes red.
-func TestAnOutcomeIsTheOthersToAnswerOnce(t *testing.T) {
+// Mutations, each red: answer or close a meet with no outcome; let a member put its own
+// over another's; refuse a done said again.
+func TestOnlyAnOutcomeIsAnsweredAndOnlyItsWriterChangesIt(t *testing.T) {
 	t.Parallel()
 	r := newMeetRig(t)
-	m := r.meetWithSwe(t)
-	desk := newMeetDesk(r.e)
-	lead, leadJob := r.deskTurn(t, "lead-turn")
-	swe, sweJob := r.deskTurn(t, "swe-work")
-	answer := func(turn *turnctx.Turn, job string, id uuid.UUID) builtin.MeetRefusal {
-		return meetRefusedFor(desk.Answer(t.Context(), turn, job, id, meet.VerdictConfirm, ""))
+	m := r.openMeet(t, "lead-turn", map[string]string{"swe": "swe-work", "qa": "qa-work"})
+	waitHeld(t, r.e, "swe")
+	waitHeld(t, r.e, "lead")
+	r.launchSwe(t, "swe-work", "chatlet:c1", m.ID)
+	r.works(t, "qa", "qa-work", "ceo")
+	r.joinsMeet(t, "qa-work", m.ID)
+	r.joinsMeet(t, "lead-turn", m.ID)
+	refusal := func(turn string, call meetEnds) builtin.MeetRefusal {
+		t.Helper()
+		_, err := r.endsMeet(t, turn, m.ID, call)
+		return meetRefusedFor(err)
 	}
-	if got := answer(swe, sweJob, m.ID); got != builtin.MeetRefusedNotClosed {
-		t.Errorf("an answer to an open meet was %q, want not_closed", got)
+	for what, call := range map[string]meetEnds{"done": saysDone, "missing": saysMissing, "a close": closesNow} {
+		if got := refusal("swe-work", call); got != builtin.MeetRefusedNoOutcome {
+			t.Errorf("%s with no outcome put was refused %q, want no_outcome", what, got)
+		}
 	}
-	if _, err := desk.Close(t.Context(), lead, leadJob, m.ID, "ship on Friday", 0); err != nil {
-		t.Fatalf("Close: %v", err)
+	if put, err := r.endsMeet(t, "swe-work", m.ID, putsOutcome); err != nil || put.Seq != 1 {
+		t.Fatalf("the outcome came to %+v, %v; want message 1", put, err)
 	}
-	if got := answer(lead, leadJob, m.ID); got != builtin.MeetRefusedInvalid {
-		t.Errorf("the closer's answer to its own outcome was %q, want invalid", got)
+	r.took(t, "lead-turn", m, 1, "lead")
+	if got := refusal("lead-turn", putsOutcome); got != builtin.MeetRefusedOutcomeStands {
+		t.Errorf("lead's outcome over swe's was refused %q, want outcome_stands", got)
 	}
-	if got := answer(swe, sweJob, m.ID); got != "" {
-		t.Errorf("swe's answer was refused %q", got)
+	if put, err := r.endsMeet(t, "swe-work", m.ID, putsOutcome); err != nil || put.Seq != 2 || put.Heard.Outcome != 2 {
+		t.Errorf("swe's new outcome came to %+v, %v; want message 2 standing", put, err)
 	}
-	if got := answer(swe, sweJob, m.ID); got != builtin.MeetRefusedAnswered {
-		t.Errorf("swe's second answer was %q, want answered", got)
+	r.took(t, "lead-turn", m, 2, "lead")
+	for range 2 {
+		if done, err := r.endsMeet(t, "lead-turn", m.ID, saysDone); err != nil || done.Heard.Awaits.Seq != 0 ||
+			done.Heard.Outcome != 2 {
+			t.Fatalf("lead's done came to %+v, %v; want it taken, qa still to be done", done, err)
+		}
 	}
-	idle := r.openMeet(t, "lead-turn", map[string]string{"swe": "swe-work"})
-	if _, err := r.e.meets.Update(t.Context(), idle.ID, func(cur meet.Meet) (meet.Meet, error) {
-		next, _, err := cur.Close("", meet.CloseIdle, time.Now())
-		return next, err
-	}); err != nil {
-		t.Fatalf("closing the record: %v", err)
-	}
-	if got := answer(swe, sweJob, idle.ID); got != builtin.MeetRefusedInvalid {
-		t.Errorf("an answer to a meet Crewlet closed was %q, want invalid", got)
+	if got := r.meetOf(t, m.ID); !got.Open() || !slices.Equal(got.NotDone(), []string{"qa"}) {
+		t.Errorf("the meet is open %v and waits for %v, want qa alone", got.Open(), got.NotDone())
 	}
 }
 
@@ -329,14 +446,13 @@ func TestEveryRefusalOfTheRecordOrTheWaitIsSaidAsItsOwnReason(t *testing.T) {
 	for err, want := range map[error]builtin.MeetRefusal{
 		meet.ErrNoMeet: builtin.MeetRefusedUnknown,
 		fmt.Errorf("%w: %q", meet.ErrNotParticipant, "qa"): builtin.MeetRefusedNotIn,
-		errMeetLeft:              builtin.MeetRefusedLeft,
-		meet.ErrClosed:           builtin.MeetRefusedClosed,
-		meet.ErrNotClosed:        builtin.MeetRefusedNotClosed,
-		meet.ErrAlreadyConfirmed: builtin.MeetRefusedAnswered,
-		meet.ErrBudgetSpent:      builtin.MeetRefusedBudget,
-		meet.ErrEveryoneWaits:    builtin.MeetRefusedEveryoneWaits,
-		errHoldCut:               builtin.MeetRefusedCallerDone,
-		errors.New("the store"):  "",
+		errMeetLeft:             builtin.MeetRefusedLeft,
+		meet.ErrClosed:          builtin.MeetRefusedClosed,
+		meet.ErrNoOutcome:       builtin.MeetRefusedNoOutcome,
+		meet.ErrBudgetSpent:     builtin.MeetRefusedBudget,
+		meet.ErrAwaited:         builtin.MeetRefusedAwaited,
+		errHoldCut:              builtin.MeetRefusedCallerDone,
+		errors.New("the store"): "",
 	} {
 		if got, said := meetRefusalOf(err); got != want || (want != "" && said == "") {
 			t.Errorf("%v is refused %q (%q), want %q", err, got, said, want)
@@ -346,10 +462,13 @@ func TestEveryRefusalOfTheRecordOrTheWaitIsSaidAsItsOwnReason(t *testing.T) {
 
 // A READ OF A MEET IS ITS ROWS, THE MESSAGES PAST `after`, WITH THE RECORD'S
 // SEATS WHILE IT IS KEPT: the record alone says which seat was needed, the
-// rows alone hold the words, and a row this build cannot read cuts the read.
+// rows alone hold the words, and a row this build cannot read cuts the read. Its
+// outcome is the last one put, and once the record is gone the closed row says who was
+// not done with it.
 //
-// Mutation: ignore `after`, take the seats from the rows over the record, or
-// drop an unreadable row silently, and this goes red.
+// Mutation: ignore `after`, take the seats from the rows over the record, call the first
+// outcome the meet's, call everyone done whoever the close went without, or drop an
+// unreadable row silently, and this goes red.
 func TestAReadOfAMeetIsItsRowsWithTheRecordsSeats(t *testing.T) {
 	t.Parallel()
 	id := uuid.New()
@@ -367,29 +486,30 @@ func TestAReadOfAMeetIsItsRowsWithTheRecordsSeats(t *testing.T) {
 		row(&types.MeetCalled{MeetID: id, Caller: "lead", Seats: []string{"swe", "qa"}, Summary: "Friday"}),
 		row(&types.MeetJoined{MeetID: id, Seat: "swe", How: string(meet.HowRun)}),
 		row(&types.MeetDeclined{MeetID: id, Seat: "qa", Reason: string(meet.ReasonPaused)}),
-		row(&types.MeetMessageSent{MeetID: id, Seq: 1, Sender: "lead", Content: "Friday?"}),
-		row(&types.MeetMessageSent{MeetID: id, Seq: 2, Sender: "swe", Content: "a freeze"}),
-		row(&types.MeetClosed{MeetID: id, ClosedBy: "lead", CloseReason: string(meet.CloseOutcome),
-			Outcome: "Monday"}),
-		row(&types.MeetConfirmed{MeetID: id, Seat: "swe", Verdict: string(meet.VerdictObject), Reason: "late"}),
+		row(&types.MeetMessageSent{MeetID: id, Seq: 1, Sender: "lead", Content: "Friday", Kind: types.MeetKindOutcome}),
+		row(&types.MeetMessageSent{MeetID: id, Seq: 2, Sender: "swe", Content: "a freeze", Kind: types.MeetKindMissing}),
+		row(&types.MeetMessageSent{MeetID: id, Seq: 3, Sender: "lead", Content: "Monday", Kind: types.MeetKindOutcome}),
+		row(&types.MeetClosed{MeetID: id, ClosedBy: "lead", CloseReason: string(meet.CloseOutcome), OutcomeSeq: 3,
+			Without: []string{"swe"}}),
 		{Type: "meet_joined", Time: at, Payload: []byte("{")},
 	}
 	got, found := meetReadOf(id, rows, nil, 1)
-	if !found || got.Summary != "Friday" || got.CalledBy != "lead" || got.MeetOutcome != "Monday" ||
-		len(got.Messages) != 1 || got.Messages[0].Seq != 2 || len(got.Answers) != 1 ||
-		got.Answers[0].Reason != "late" || got.Incomplete != meetReadCut {
+	if !found || got.Summary != "Friday" || got.CalledBy != "lead" || got.Outcome != 3 || got.ClosedBy != "lead" ||
+		len(got.Messages) != 2 || got.Messages[0].Seq != 2 || got.Messages[0].Kind != types.MeetKindMissing ||
+		got.Messages[1].Text != "Monday" || got.Incomplete != meetReadCut {
 		t.Fatalf("the read is %+v (found %v)", got, found)
 	}
-	if want := []builtin.MeetSeat{{Seat: "lead", State: meet.StateJoined, How: meet.HowRun},
+	if want := []builtin.MeetSeat{{Seat: "lead", State: meet.StateJoined, How: meet.HowRun, Done: true},
 		{Seat: "swe", State: meet.StateJoined, How: meet.HowRun},
 		{Seat: "qa", State: meet.StateDeclined, Reason: meet.ReasonPaused}}; !slices.Equal(got.Participants, want) {
 		t.Errorf("the rows' seats are %+v, want %+v", got.Participants, want)
 	}
-	record := meet.Meet{ID: id, Participants: []meet.Participant{{Seat: "lead", State: meet.StateJoined},
-		{Seat: "swe", Needed: true, State: meet.StateJoined, How: meet.HowRun}}}
+	record := meet.Meet{ID: id, Outcome: &meet.Outcome{Seq: 3, By: "lead"}, Participants: []meet.Participant{
+		{Seat: "lead", State: meet.StateJoined, Done: 3},
+		{Seat: "swe", Needed: true, State: meet.StateJoined, How: meet.HowRun, Done: 3}}}
 	got, _ = meetReadOf(id, rows, &record, 0)
-	if len(got.Messages) != 2 || len(got.Participants) != 2 || !got.Participants[1].Needed {
-		t.Errorf("with the record kept the read is %+v, want both messages and its seats", got)
+	if len(got.Messages) != 3 || len(got.Participants) != 2 || !got.Participants[1].Needed || !got.Participants[1].Done {
+		t.Errorf("with the record kept the read is %+v, want all three messages and its seats, swe done since", got)
 	}
 	if _, found := meetReadOf(id, nil, nil, 0); found {
 		t.Errorf("a meet with no rows and no record was found")
@@ -398,8 +518,8 @@ func TestAReadOfAMeetIsItsRowsWithTheRecordsSeats(t *testing.T) {
 
 // A SEAT'S CLOSE IS TOLD TO EVERYONE ELSE, AND ITS ROW IS THE CLOSER'S:
 // Crewlet's closing word reaches every other seat joined in the meet and not
-// the closer, which knows, and the close's row names the closer's turn. What the
-// meet keeps of the word, read by everybody, asks nobody for an answer.
+// the closer, whose own call told it, and the close's row names the closer's turn. What
+// the meet keeps of the word, read by everybody, is told to nobody in particular.
 //
 // Mutation: deliver the word to the closer too, publish the close as the
 // engine's, or keep the word as one seat was told it, and this goes red.
@@ -426,7 +546,10 @@ func TestASeatsCloseIsToldToEveryoneElseAsTheClosersRow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the meet: %v", err)
 	}
-	final, err := m.CloseSaid("swe", meet.CloseOutcome, now)
+	if m, _, err = m.SendSaid("swe", nil, false, types.MeetKindOutcome, now); err != nil {
+		t.Fatalf("the outcome: %v", err)
+	}
+	final, err := m.CloseNow("swe", now)
 	if err == nil {
 		err = meets.Create(ctx, final)
 	}
@@ -458,8 +581,9 @@ func TestASeatsCloseIsToldToEveryoneElseAsTheClosersRow(t *testing.T) {
 	if row == nil || row.ClosedBy != "swe" || row.TurnID != "swe-turn" {
 		t.Errorf("the close's row is %+v, want swe's, from its turn", row)
 	}
-	if word == nil || !word.Closing || word.Seq != final.Seq || word.Content != meetCloseSaid(final) {
-		t.Errorf("the meet keeps the closing word as %+v, want %q, message %d", word, meetCloseSaid(final), final.Seq)
+	if word == nil || word.Kind != types.MeetKindClosing || word.Seq != final.Seq ||
+		word.Content != meetCloseSaid(final, "") {
+		t.Errorf("the meet keeps the closing word as %+v, want %q, message %d", word, meetCloseSaid(final, ""), final.Seq)
 	}
 }
 

@@ -2,6 +2,7 @@ package shortcopy
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -24,44 +25,71 @@ const (
 	lacksWithin = 3 * lacksFor
 )
 
-// Others is what the other members say of their copies.
+// Others is what whoever wants to stop this member has to know of the other members' copies
+// of the streams it writes, each member by its name, or by its peer id where nobody knows that.
 type Others struct {
-	// Lacking is the members whose copies hold fewer messages than this one's, by stream: each by
-	// name, or by peer id where nobody knows it.
-	Lacking map[string][]string
+	// Lacking is the members whose copies hold fewer messages than this one's, by stream,
+	// and Stopped those that no longer write theirs: only their servers' start ends that.
+	Lacking, Stopped map[string][]string
+	// Elsewhere is the streams of Lacking that yet another member writes and holds as whole as this
+	// one does, by what it answered just now: what the lacking copies lack doesn't go with this member.
+	Elsewhere []string
+	// Uncompared is the members, by stream, that hold a copy of one this one writes and of which it
+	// couldn't be told whether that lacks messages: they gave no answer, or none that decides it.
+	Uncompared map[string][]string
+	// CopyFirst is those in Stopped that may be the only ones to hold a stream whole, so their
+	// stores are to be copied before they start.
+	CopyFirst []string
+	// Unlisted is the members that no longer write their list of streams, whatever streams
+	// they hold.
+	Unlisted []string
+	// Fuller is the members whose copies hold messages that this one's lack, while a list of
+	// streams that stopped keeps this one's from being refilled ([record.spare]). NONE OF THEM CAN
+	// BE SPARED BEFORE THIS ONE STARTS AGAIN, which alone fills its copies then.
+	Fuller []string
 	// Heard is the process that runs each member that answered, by its peer id ([RunBy]), and
-	// Aside those of them whose server has switched its streams off, until it is started again.
-	// Who isn't heard in time has said nothing.
-	Heard map[string]string
+	// Untold those of them that didn't say whether they still write a copy. Who isn't heard in
+	// time has said nothing.
+	Heard  map[string]string
+	Untold []string
+	// Aside is those of Heard, by peer id, whose servers have switched their streams off, until
+	// they are started again. They show no copy, and refuse nobody's requests any more.
 	Aside []string
 }
 
 // OthersLack is what the other members' copies lack of this one's, for whoever wants to stop
 // it (package doc). It asks now and knows within four seconds. A nil watch has no others to
-// compare with.
+// compare with, and one whose own server has switched its streams off no copies: it tells only who
+// answered, who stepped aside and who no longer writes the list.
 func (w *Watch) OthersLack(ctx context.Context) (Others, error) {
 	if w == nil {
 		return Others{}, nil
 	}
-	found := map[pair]difference{}
+	var own map[string]streamCopy
 	var asked time.Time
 	w.mu.Lock()
-	seen := w.record.seenLacking()
+	c := comparison{found: map[pair]difference{}, seen: w.record.seenLacking(), whole: map[pair]bool{}}
 	w.mu.Unlock()
 	for began := time.Now(); ; {
 		asked = w.hear(ctx, w.voters()...)
-		own, unread := w.ownCopies()
+		var unread error
+		own, unread = w.ownCopies()
 		if ctx.Err() != nil {
 			return Others{}, fmt.Errorf("shortcopy: compare the other members' copies with this one's: %w", ctx.Err())
 		}
-		if unread != nil {
+		switch {
+		case errors.Is(unread, errSwitchedOff):
+			w.mu.Lock()
+			defer w.mu.Unlock()
+			return w.record.answered(asked), nil
+		case unread != nil:
 			return Others{}, unread
 		}
 		now := time.Now()
 		w.mu.Lock()
-		w.record.lookAtOthers(found, seen, own, asked, now)
+		w.record.lookAtOthers(&c, own, asked, now)
 		w.mu.Unlock()
-		undecided := slices.ContainsFunc(slices.Collect(maps.Values(found)), func(d difference) bool { return !d.lasts() })
+		undecided := slices.ContainsFunc(slices.Collect(maps.Values(c.found)), func(d difference) bool { return !d.lasts() })
 		if !undecided || now.Add(lacksEvery).Sub(began) > lacksWithin {
 			break
 		}
@@ -70,27 +98,44 @@ func (w *Watch) OthersLack(ctx context.Context) (Others, error) {
 		case <-time.After(lacksEvery):
 		}
 	}
-	lacks := map[string][]peerID{}
-	for p, d := range found {
-		if d.lasts() || seen[p] {
-			lacks[p.stream] = append(lacks[p.stream], p.member)
+	var lacks []pair
+	for p, d := range c.found {
+		if d.lasts() || c.seen[p] {
+			lacks = append(lacks, p)
 		}
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	out := Others{Lacking: map[string][]string{}, Heard: map[string]string{}}
-	for stream, members := range lacks {
-		out.Lacking[stream] = w.record.names.list(members)
+	r, now := w.record, time.Now()
+	out := r.answered(asked)
+	out.Lacking, out.Stopped = r.names.byStream(lacks), r.names.byStream(c.still)
+	out.Uncompared, out.Untold = r.names.byStream(r.uncompared(c, lacks, own, asked)), r.names.list(membersOf(c.unsure))
+	for _, p := range lacks {
+		if !slices.Contains(out.Elsewhere, p.stream) && slices.ContainsFunc(own[p.stream].members, func(m peerID) bool { return c.whole[pair{p.stream, m}] }) {
+			out.Elsewhere = append(out.Elsewhere, p.stream)
+		}
 	}
-	for member, said := range w.record.said {
+	slices.Sort(out.Elsewhere)
+	if len(r.refusing(now)) > 0 {
+		out.Fuller = r.names.list(r.fuller())
+	}
+	out.CopyFirst = r.names.list(membersOf(slices.DeleteFunc(slices.Clone(c.still), func(p pair) bool { return !r.alone(p.stream, p.member, now) })))
+	return out, nil
+}
+
+// answered is who gave an answer since asked, and what those said of themselves.
+func (r *record) answered(asked time.Time) Others {
+	out := Others{Unlisted: r.names.list(r.unlisted()), Heard: map[string]string{}}
+	for member, said := range r.said {
 		if !said.at.Before(asked) {
-			out.Heard[string(member)] = w.record.processes[member]
+			out.Heard[string(member)] = r.processes[member]
 			if said.off {
 				out.Aside = append(out.Aside, string(member))
 			}
 		}
 	}
-	return out, nil
+	slices.Sort(out.Aside)
+	return out
 }
 
 // voters is the members the cluster's metadata group counts and has lately heard from. One
@@ -109,9 +154,33 @@ func (w *Watch) voters() []peerID {
 	return out
 }
 
+// byStream is the members of pairs, by stream.
+func (n names) byStream(pairs []pair) map[string][]string {
+	members := map[string][]peerID{}
+	for _, p := range pairs {
+		members[p.stream] = append(members[p.stream], p.member)
+	}
+	out := map[string][]string{}
+	for stream, of := range members {
+		out[stream] = n.list(of)
+	}
+	return out
+}
+
 // lasts is whether looks lacksFor apart found it, which is enough to wait for a copy. To
 // report one takes longer ([difference.stands]).
 func (d difference) lasts() bool { return d.last.Sub(d.since) >= lacksFor }
+
+// fuller is the members whose copy of any stream was found to hold messages that this one's lacks,
+// for as long as a member that wants to stop looks for that ([difference.lasts]), and is written.
+func (r *record) fuller() (members []peerID) {
+	for p, d := range r.differs {
+		if (d.lasts() || !d.known.IsZero()) && r.said[p.member].copies[p.stream].writes != writingStopped && !slices.Contains(members, p.member) {
+			members = append(members, p.member)
+		}
+	}
+	return members
+}
 
 // seenLacking is the copies that lacked messages of this member's at the last look that could
 // tell ([fullness]). Not where this one is short itself: they were held against a fuller one.
@@ -121,56 +190,121 @@ func (r *record) seenLacking() map[pair]bool {
 		if _, short := r.fullest(stream); short {
 			continue
 		}
-		for member, c := range copies {
-			if c == copyLacking {
-				out[pair{stream, member}] = true
+		for member := range copies {
+			if p := (pair{stream, member}); r.told(p) == copyLacking {
+				out[p] = true
 			}
 		}
 	}
 	return out
 }
 
-// lookAtOthers compares what the others said since asked with this member's copies, read
-// after that, and keeps in found what theirs lack. One that said nothing changes nothing.
+// comparison is what one asking of [Watch.OthersLack] finds, look after look.
+type comparison struct {
+	// found is what the others' copies lack of this member's, seen the ones that were seen lacking
+	// before ([record.seenLacking]) and don't show that they made up for it, and whole the ones that
+	// lacked nothing at the last look here that could tell.
+	found       map[pair]difference
+	seen, whole map[pair]bool
+	// unsure and still are the last look's copies of which nobody told whether they are written, and
+	// those that stand still.
+	unsure, still []pair
+}
+
+// membersOf is whose copies pairs are, each once.
+func membersOf(pairs []pair) (members []peerID) {
+	for _, p := range pairs {
+		if !slices.Contains(members, p.member) {
+			members = append(members, p.member)
+		}
+	}
+	return members
+}
+
+// uncompared is [Others.Uncompared] of c, by what was said since asked. A copy of a stream that is
+// always written may be told at no look: then the last one of the regular looks that could stands.
+func (r *record) uncompared(c comparison, lacks []pair, own map[string]streamCopy, asked time.Time) (of []pair) {
+	for stream, mine := range own {
+		if mine.writes == writingStopped {
+			continue // What it holds more, the others may have dropped.
+		}
+		for _, member := range mine.members {
+			said, p := r.said[member], pair{stream, member}
+			told := c.whole[p] || slices.Contains(lacks, p) || slices.Contains(c.still, p) || r.told(p) == copyWhole
+			if member != r.self && (said.at.Before(asked) || said.off || slices.Contains(c.unsure, p) || !told) {
+				of = append(of, p)
+			}
+		}
+	}
+	return of
+}
+
+// lookAtOthers compares what the others said since asked with this member's copies, read after that, for
+// c. One that said nothing changes nothing. Of a stream that this member no longer writes it finds only
+// who else doesn't: what its own copy holds more, the others may have dropped, and only a stop mends it.
 //
 // A COPY HERE THAT DOESN'T GO AS FAR AS THEIRS PROVES NOTHING: what it holds more can be
 // what the stream has dropped since. Nor does a member that shows no copy of the stream, or
 // has its streams off. Then WHAT WAS SEEN BEFORE STANDS, until a look finds the copy whole or
 // it has made up for what it lacked ([record.madeUp]), as it does for the alarm: of a stream
 // that is always written no look may be able to tell.
-func (r *record) lookAtOthers(found map[pair]difference, seen map[pair]bool, own map[string]streamCopy, asked, now time.Time) {
+func (r *record) lookAtOthers(c *comparison, own map[string]streamCopy, asked, now time.Time) {
+	c.unsure, c.still = nil, nil
 	for stream, mine := range own {
+		if mine.writes == writingStopped {
+			maps.DeleteFunc(c.found, func(p pair, _ difference) bool { return p.stream == stream })
+			for _, member := range mine.members {
+				if said := r.said[member]; member != r.self && !said.at.Before(asked) && said.copies[stream].writes == writingStopped {
+					c.still = append(c.still, pair{stream, member})
+				}
+			}
+			continue
+		}
 		for _, member := range mine.members {
 			said, p := r.said[member], pair{stream, member}
+			d := c.found[p]
 			switch v := judge(said.copies[stream], mine); {
-			case member == r.self || said.at.Before(asked):
+			case member == r.self:
+			case said.at.Before(asked):
+				delete(c.whole, p)
+			case said.copies[stream].writes == writingStopped:
+				c.still = append(c.still, p)
+				delete(c.found, p)
+				delete(c.whole, p)
+			case v.unsure && v.missing == 0:
+				c.unsure = append(c.unsure, p)
+				delete(c.whole, p)
+				c.found[p] = d // Not decided yet, so it is asked again.
 			case !v.compared || v.open || mine.last < said.copies[stream].last:
-				d, looked := found[p]
-				if seen[p] && r.full[stream][member] != copyLacking {
-					// The very answer that decides nothing here showed that it has them now ([record.madeUp]).
-					delete(seen, p)
-					if d.since.IsZero() {
-						delete(found, p)
-					}
-				} else if seen[p] && !looked {
-					found[p] = difference{}
+				if !v.compared {
+					delete(c.whole, p)
+				}
+				if c.seen[p] && r.full[stream][member] != copyLacking {
+					delete(c.seen, p) // The very answer that decides nothing here showed that it has them now.
+				}
+				switch {
+				case c.seen[p]:
+					c.found[p] = d
+				case d.since.IsZero():
+					delete(c.found, p)
 				}
 			case v.missing == 0:
-				if seen[p] {
+				c.whole[p] = true
+				if c.seen[p] {
 					r.weighed(p, copyWhole, lack{})
 				}
-				delete(found, p)
-				delete(seen, p)
+				delete(c.found, p)
+				delete(c.seen, p)
 			default:
-				if seen[p] {
+				if c.seen[p] {
 					r.weighed(p, fullnessOf(v, copyLacking), lackOf(v, mine))
 				}
-				d := found[p]
 				if d.since.IsZero() {
 					d.since = now
 				}
+				delete(c.whole, p)
 				d.last, d.missing = now, v.missing
-				found[p] = d
+				c.found[p] = d
 			}
 		}
 	}

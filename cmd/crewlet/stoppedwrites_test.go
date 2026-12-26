@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"strings"
 	"testing"
 
@@ -63,9 +62,7 @@ func TestStoppedWritesAreSaidWithTheLeasesThemselvesStopped(t *testing.T) {
 		t.Fatalf("the broker's API: %v", err)
 	}
 	const bucket = "crewlet_leases"
-	brokertest.StopWrites(t, api, n.boot.Stream.StoreDir, "KV_"+bucket, "$KV."+bucket+".filler", func(err error) bool {
-		return errors.Is(err, context.DeadlineExceeded)
-	})
+	brokertest.StopWrites(t, api, n.boot.Stream.StoreDir, "KV_"+bucket, "$KV."+bucket+".filler")
 
 	if err := n.await("/health never counted the alarm", func(ctx context.Context) (bool, string) {
 		_, body := n.getWithin(ctx, t, "/health")

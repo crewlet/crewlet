@@ -65,7 +65,7 @@ func (e *embeddedServer) watchList(ctx context.Context) error {
 		return fmt.Errorf("jetstream: connect to tell the other members where this one stands: %w", err)
 	}
 	a := &stepper{e: e, system: system, done: make(chan struct{})}
-	if a.member, err = brokerleave.Join(system, e.ns.Name(), e.ns.Node(), a.own); err != nil {
+	if a.member, err = brokerleave.Join(brokerleave.System{Conn: system}, e.ns.Name(), e.ns.Node(), a.own); err != nil {
 		system.Close()
 		return fmt.Errorf("jetstream: %w", err)
 	}
@@ -143,22 +143,32 @@ func (a *stepper) off() bool { return !a.e.ns.JetStreamEnabled() }
 
 // need is what has to go on without this member.
 func (a *stepper) need(ctx context.Context, broken bool) (brokerleave.Need, error) {
-	need := brokerleave.Need{Broken: broken, Voters: map[string]string{}}
-	info, err := a.e.ns.Jsz(&server.JSzOptions{})
-	switch {
-	case err != nil:
-		return need, fmt.Errorf("jetstream: read the metadata group: %w", err)
-	case info.Disabled || info.Meta == nil:
-		return need, ErrMetaGroupDown
-	}
-	for _, p := range metaGroupOf(info.Meta, a.e.ns.Name(), a.e.ns.Node()).Peers {
-		if p.Peer != a.e.ns.Node() {
-			need.Voters[p.Peer] = p.Name
-		}
+	voters, err := a.voters()
+	need := brokerleave.Need{Broken: broken, Voters: voters}
+	if err != nil {
+		return need, err
 	}
 	_, unwritten := a.stops()
 	need.Streams, err = a.e.copies.Held(ctx, unwritten, broken)
 	return need, err
+}
+
+// voters is the others in the list's group, each one's name by its peer id.
+func (a *stepper) voters() (map[string]string, error) {
+	info, err := a.e.ns.Jsz(&server.JSzOptions{})
+	switch {
+	case err != nil:
+		return nil, fmt.Errorf("jetstream: read the metadata group: %w", err)
+	case info.Disabled || info.Meta == nil:
+		return nil, ErrMetaGroupDown
+	}
+	others := map[string]string{}
+	for _, p := range metaGroupOf(info.Meta, a.e.ns.Name(), a.e.ns.Node()).Peers {
+		if p.Peer != a.e.ns.Node() {
+			others[p.Peer] = p.Name
+		}
+	}
+	return others, nil
 }
 
 // stopped is whether this member's list stopped. Of one that is written there is nothing to say.
@@ -260,22 +270,28 @@ func (q *Queue) SteppedAside() StepAside {
 	return a.stood
 }
 
-// LeaveCluster asks the other members whether they go on without this node's, as it is about to go
-// down, and has them count it as gone from then on. A [*brokerleave.NotSpared] says who keeps it.
+// LeaveCluster asks the other members, as this node is about to go down, whether its member may go on
+// terms, and has them count it as gone from then on. A [*brokerleave.NotSpared] says who keeps it.
 // Where nobody could take over whoever goes, with fewer than three members or copies, there is
 // nothing to ask (a list that stopped before the fleet grew counts too few, and its member isn't
 // held either); and none has a copy to lose where this one's streams are off already: only its
-// restart brings those back. A forced leave asks nobody. back is for a node that stays after all.
-func (q *Queue) LeaveCluster(ctx context.Context, forced bool) (back func(), err error) {
+// restart brings those back. back is for a node that stays after all.
+func (q *Queue) LeaveCluster(ctx context.Context, terms brokerleave.Terms) (back func(), err error) {
 	if q.embedded == nil || q.embedded.steps == nil {
 		return func() {}, nil
 	}
 	a := q.embedded.steps
-	if forced || a.off() {
+	if terms == brokerleave.Unasked || a.off() {
 		return a.member.Goes().Back, nil
 	}
 	list, _ := a.stops()
-	need, err := a.need(ctx, list)
+	var need brokerleave.Need
+	if terms == brokerleave.Alone {
+		need = brokerleave.Need{Broken: list, Alone: true}
+		need.Voters, err = a.voters()
+	} else {
+		need, err = a.need(ctx, list)
+	}
 	if err != nil {
 		return nil, err
 	}

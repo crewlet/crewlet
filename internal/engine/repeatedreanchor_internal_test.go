@@ -364,7 +364,8 @@ func TestAReanchorRefusesOverAnotherNodesOfALogBuiltAgain(t *testing.T) {
 // restarted. And with A gone the refusal's other way out keeps B's own rows: B gets them back,
 // evicts A from there and re-anchors. An eviction it made over A's rows isn't enough.
 //
-// Mutations: count a row, whatever stream it is of; let the trim of a node keyed to the deleted
+// Mutations: weigh the open generation by the number B's rows have on the deleted log; count a row,
+// whatever stream it is of; let the trim of a node keyed to the deleted
 // stream publish.
 func TestARowOfTheDeletedLogStopsNobodyOnTheNewOne(t *testing.T) {
 	t.Parallel()
@@ -445,9 +446,22 @@ func TestARowOfTheDeletedLogStopsNobodyOnTheNewOne(t *testing.T) {
 	if err != nil || !res.Complete() {
 		t.Fatalf("B's eviction of A from its own rows = %+v (%v), want every log to hold it", res, err)
 	}
-	reanchorWhatItIsAheadOn(t, eb)
+	// B WENT ON IN A'S GENERATION FOR A WHILE, and its rows of the deleted log, whatever number they carry,
+	// don't show that they hold all A's did when it opened that one. So B is asked, and loses nothing the
+	// new log holds.
+	view, err := eb.ReanchorStatus(t.Context(), stream)
+	if err != nil {
+		t.Fatalf("ReanchorStatus: %v", err)
+	}
+	_, err = eb.Reanchor(t.Context(), ReanchorRequest{Stream: stream, Confirm: statelog.ConfirmationOf(view.CreatedAt),
+		Discard: true, By: reanchorOperator})
+	if !errors.Is(err, statelog.ErrReanchorRefused) || !strings.Contains(err.Error(), "force flag") ||
+		!strings.Contains(err.Error(), `"`+d.a.Node.ID+`" stood in that generation`) {
+		t.Fatalf("over the rows A's generation was opened over B's re-anchor = %v, want it asked, A named", err)
+	}
+	reanchorsWhatItIsAheadOn(t, eb, true)
 	servesItsRows(t, eb, "B, over its own rows again")
-	holdsExactly(t, eb, onlyOnB)
+	holdsExactly(t, eb, onlyOnB, "t-a", "t-a-later")
 }
 
 // BOTH STAND ON THE LOGS THAT WERE DELETED, B a generation further, and neither has been on

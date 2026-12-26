@@ -1,8 +1,10 @@
 package jetstreamtest
 
 import (
+	"context"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
 
@@ -23,19 +25,26 @@ func TestAMembersCopyNoLongerWrittenIsItsOwn(t *testing.T) {
 		Replicas: 3, MaxBytes: 64 << 20}); err != nil {
 		t.Fatalf("create the stream: %v", err)
 	}
-	// THE LEADER, whose failure the writer meets: one write goes unanswered.
+	// THE LEADER, whose word is what tells: a write that meets its closed files goes
+	// unanswered, but none does where its own snapshot meets them first.
 	failing := slices.IndexFunc(c.Servers, func(s *js.Server) bool { return s.LeadsStream(stream) })
 	if failing < 0 {
 		t.Fatalf("no member leads %s as it was just made", stream)
 	}
-	brokertest.StopWrites(t, api, c.Configs[failing].StoreDir, stream, stream+".a", func(err error) bool {
-		return err != nil
+	broker := c.Client(t, failing)
+	mend := brokertest.Unopenable(t, c.Configs[failing].StoreDir, stream)
+	eventually(t, time.Minute, "the member saying that it no longer writes a copy", func() bool {
+		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+		defer cancel()
+		_, _ = api.Publish(ctx, stream+".a", make([]byte, 512<<10)) // A new file is due every few MiB.
+		return len(broker.StoppedWrites()) > 0
 	})
-	got := c.Client(t, failing).StoppedWrites()
+	mend()
+	got := broker.StoppedWrites()
 	if len(got) != 1 || got[0].Scope != stoppedwrites.Stream || got[0].Stream != stream || got[0].Copies != 3 {
 		t.Errorf("the member no longer writes %+v, want its copy of %s, one of 3", got, stream)
 	}
-	// The first write after the failure waits for another leader.
+	// Two copies are a majority: the stream goes on under another leader.
 	if _, err := api.Publish(t.Context(), stream+".a", nil, jetstream.WithRetryAttempts(50)); err != nil {
 		t.Errorf("a write with two copies written: %v", err)
 	}
