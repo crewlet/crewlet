@@ -14,10 +14,9 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'cases'
-          - 'suite ./internal/statelog'
-          - 'brkset f-wrote-only r-reopens-uncounted w-before-counted w-meanwhile-unasked'
-          - 'brkset an-evicted-node-writes evicted-since-by-one-nobody-can-place x-trim-left-nothing-to-compare z-stood-is-unfinished'
+          - 'hist 3000326'
+          - 'hist 5000478'
+          - 'hist 7000428'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -26,7 +25,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 2132db98a36b644d963040614fb9e8dae3c3c655
+          ref: acbdf5cdbbc14db40abcc512ffbc4c6370b6c59f
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
