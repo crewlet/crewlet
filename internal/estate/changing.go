@@ -58,11 +58,16 @@ type PeopleChange struct {
 	OpID   string
 }
 
-// GrantsChange is a change to what one person may do, applied to what the rows it
-// is decided on say they hold.
+// GrantsChange is a change to what one person may do and is called, applied to what the
+// rows it is decided on say they hold.
 type GrantsChange struct {
 	Person string
 	Grants iamdomain.GrantsEdit
+
+	// NameSealed is a new name for them, sealed on the asking node, empty for none.
+	// LEFT OFF THE WIRE THEN: a build that doesn't know it takes an edit without one,
+	// and refuses one with it whole.
+	NameSealed string `json:",omitempty"`
 
 	Reason string
 	OpID   string
@@ -81,6 +86,7 @@ type PeopleChanger interface {
 
 	Reactivate(ctx context.Context, by ChangeAuthor, c PeopleChange) (iamdomain.Ended, error)
 	SetGrants(ctx context.Context, by ChangeAuthor, c GrantsChange) (iamdomain.Ended, error)
+	SetIdentity(ctx context.Context, by ChangeAuthor, c iamdomain.IdentityEdit) (iamdomain.Ended, error)
 	ResetSecondFactor(ctx context.Context, by ChangeAuthor, c PeopleChange) (iamdomain.Ended, error)
 	Invite(ctx context.Context, by ChangeAuthor, c iamdomain.SealedInvitation) (iamdomain.InvitedSealed, error)
 	CreatePerson(ctx context.Context, by ChangeAuthor, c iamdomain.SealedCreation) (iamdomain.CreatedSealed, error)
@@ -133,6 +139,7 @@ var (
 	opPeopleCancelInvite = defineChange("identity.cancel_invitation", PeopleChanger.CancelInvitation)
 	opPeopleReactivate   = defineChange("identity.reactivate", PeopleChanger.Reactivate)
 	opPeopleSetGrants    = defineChange("identity.set_grants", PeopleChanger.SetGrants)
+	opPeopleSetIdentity  = defineChange("identity.set_identity", PeopleChanger.SetIdentity)
 	opPeopleResetFactor  = defineChange("identity.reset_second_factor", PeopleChanger.ResetSecondFactor)
 	opPeopleInvite       = defineChange("identity.invite", PeopleChanger.Invite)
 	opPeopleCreate       = defineChange("identity.create_person", PeopleChanger.CreatePerson)
@@ -229,9 +236,15 @@ func (x Changes) Reactivate(ctx context.Context, c PeopleChange) (iamdomain.Ende
 	return askChange(ctx, x, opPeopleReactivate, c, endAt)
 }
 
-// SetGrants changes what one person may do.
+// SetGrants changes what one person may do, their name, or both.
 func (x Changes) SetGrants(ctx context.Context, c GrantsChange) (iamdomain.Ended, error) {
 	return askChange(ctx, x, opPeopleSetGrants, c, endAt)
+}
+
+// SetIdentity changes somebody's login, seat or both, the seat by the handle the
+// organisation running here has for it ([iamdomain.Writer.PlaceIdentity]).
+func (x Changes) SetIdentity(ctx context.Context, c iamdomain.IdentityEdit) (iamdomain.Ended, error) {
+	return askChange(ctx, x, opPeopleSetIdentity, c, endAt)
 }
 
 // ResetSecondFactor clears Target's authenticators and recovery codes, and ends

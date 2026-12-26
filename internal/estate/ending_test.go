@@ -91,10 +91,10 @@ func TestAnEndCrossesWithWhoMadeIt(t *testing.T) {
 	})
 }
 
-// A DATA NODE TAKES TWENTY-ONE WRITES ON THE IDENTITY LOG AND NO OTHER: a sign-in's
-// two, a sign-out's two, the people pages' twelve, seven that take somebody's access
-// away and five that give it, and five of one's own account, each judged there again
-// ([PeopleChanger]).
+// A DATA NODE TAKES TWENTY-TWO WRITES ON THE IDENTITY LOG AND NO OTHER: a sign-in's
+// two, a sign-out's two, the people pages' thirteen (seven that take somebody's access
+// away, five that give it, one that changes a login or a seat), and five of one's own
+// account, each judged there again ([PeopleChanger]).
 // Whoever holds the fleet's bus alone can ask for none: a request is signed under
 // the keyring every record of the log is signed under too, so who can ask could
 // write the record itself. No other log's write waits as these do.
@@ -119,7 +119,8 @@ func TestTheIdentityLogTakesOnlyTheseWritesFromAnotherNode(t *testing.T) {
 		"identity.link_issuer", "identity.mint_own_token", "identity.open_session", "identity.reactivate",
 		"identity.remove", "identity.remove_issuer_link", "identity.replace_recovery_codes",
 		"identity.reset_second_factor",
-		"identity.revoke_credential", "identity.set_grants", "identity.sign_out_everyone",
+		"identity.revoke_credential", "identity.set_grants", "identity.set_identity",
+		"identity.sign_out_everyone",
 		"identity.sign_out_person", "identity.spend_factor", "identity.suspend"}
 	if !slices.Equal(got, want) || !slices.Equal(wayIn, want) {
 		t.Errorf("the identity log's routed writes are %v and the way in's %v, want %v for both", got, wayIn, want)

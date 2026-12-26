@@ -275,8 +275,8 @@ func (c peopleChanges) Reactivate(ctx context.Context, by estate.ChangeAuthor, i
 	return iamdomain.Ended{Result: result}, err
 }
 
-// SetGrants is the permissions of `PATCH /iam/people/{id}`: what the author may
-// give is asked where the record is formed ([iamdomain.Writer.UpdatePerson]).
+// SetGrants is the permissions and the name of `PATCH /iam/people/{id}`: what the author
+// may give is asked where the record is formed ([iamdomain.Writer.UpdatePerson]).
 func (c peopleChanges) SetGrants(ctx context.Context, by estate.ChangeAuthor, in estate.GrantsChange) (
 	iamdomain.Ended, error) {
 
@@ -284,8 +284,21 @@ func (c peopleChanges) SetGrants(ctx context.Context, by estate.ChangeAuthor, in
 	if err != nil {
 		return iamdomain.Ended{}, err
 	}
-	result, err := w.EditPerson(ctx, iamdomain.PersonEdit{PersonID: in.Person, Grants: in.Grants, OpID: in.OpID,
-		Reason: in.Reason})
+	result, err := w.EditPerson(ctx, iamdomain.PersonEdit{PersonID: in.Person, Grants: in.Grants,
+		NameSealed: in.NameSealed, OpID: in.OpID, Reason: in.Reason})
+	return iamdomain.Ended{Result: result}, err
+}
+
+// SetIdentity is the login and the seat of `PATCH /iam/people/{id}`, the seat as the
+// asking node's organisation has it.
+func (c peopleChanges) SetIdentity(ctx context.Context, by estate.ChangeAuthor, in iamdomain.IdentityEdit) (
+	iamdomain.Ended, error) {
+
+	w, err := c.as(ctx, by, gesture{action: authz.ActionDirectoryWrite}, nil)
+	if err != nil {
+		return iamdomain.Ended{}, err
+	}
+	result, err := w.SetPlacedIdentity(ctx, in)
 	return iamdomain.Ended{Result: result}, err
 }
 
@@ -506,22 +519,27 @@ func (w PeopleWriter) reactivate(ctx context.Context, person, opID, reason strin
 	return ended.Result, err
 }
 
-// EditPerson changes what a person may do ([iamdomain.Writer.EditPerson]); their
-// name needs this node's own copy.
+// EditPerson changes what a person may do and is called
+// ([iamdomain.Writer.EditPerson]), their name sealed here.
 func (w PeopleWriter) EditPerson(ctx context.Context, in iamdomain.PersonEdit) (statelog.Result, error) {
-	switch {
-	case !w.out(ctx):
+	if !w.out(ctx) {
 		return w.Writer.EditPerson(ctx, in)
-	case in.Name != nil:
-		return statelog.Result{}, iamdomain.ErrOwnCopyNeeded
+	}
+	change := estate.GrantsChange{Person: in.PersonID, Grants: in.Grants, NameSealed: in.NameSealed,
+		Reason: in.Reason, OpID: in.OpID}
+	if in.Name != nil {
+		var err error
+		if change.NameSealed, err = w.SealName(in.PersonID, *in.Name); err != nil {
+			return statelog.Result{}, err
+		}
 	}
 	ended, err := changeElsewhere(ctx, w, in.OpID,
-		func(ctx context.Context, x estate.Changes) (iamdomain.Ended, error) {
-			return x.SetGrants(ctx, estate.GrantsChange{Person: in.PersonID, Grants: in.Grants, Reason: in.Reason,
-				OpID: in.OpID})
-		}, unknownEnd)
+		func(ctx context.Context, x estate.Changes) (iamdomain.Ended, error) { return x.SetGrants(ctx, change) },
+		unknownEnd)
 	if err == nil && durable(ended.Result) {
-		w.engine.endedThrough.granted(in.PersonID, in.Grants, w.on(ended.Result.Position))
+		if _, touched := in.Grants.On(nil); touched {
+			w.engine.endedThrough.granted(in.PersonID, in.Grants, w.on(ended.Result.Position))
+		}
 		w.given(ended.Result, iamdomain.Moved{People: []string{in.PersonID}, Recheck: true})
 	}
 	return ended.Result, err
@@ -654,13 +672,27 @@ func (w PeopleWriter) IssuePasswordLink(ctx context.Context, in iamdomain.Passwo
 	return w.Writer.IssuePasswordLink(ctx, in)
 }
 
-// SetIdentity changes a login, a seat or both ([iamdomain.Writer.SetIdentity]), which
-// no other node does for this one.
+// SetIdentity changes a login, a seat or both ([iamdomain.Writer.SetIdentity]), the
+// seat checked in the organisation running here.
 func (w PeopleWriter) SetIdentity(ctx context.Context, in iamdomain.IdentityEdit) (statelog.Result, error) {
-	if w.out(ctx) {
-		return statelog.Result{}, iamdomain.ErrOwnCopyNeeded
+	if !w.out(ctx) {
+		return w.Writer.SetIdentity(ctx, in)
 	}
-	return w.Writer.SetIdentity(ctx, in)
+	placed, err := w.PlaceIdentity(ctx, in)
+	if err != nil {
+		return statelog.Result{}, err
+	}
+	ended, err := changeElsewhere(ctx, w, in.OpID,
+		func(ctx context.Context, x estate.Changes) (iamdomain.Ended, error) {
+			return x.SetIdentity(ctx, placed)
+		},
+		unknownEnd)
+	// ONE THAT CHANGED NOTHING HAS NO RECORD, and so nothing to hold.
+	if err == nil && durable(ended.Result) && !ended.Result.Position.IsZero() {
+		w.engine.endedThrough.moved(in.PersonID, w.on(ended.Result.Position))
+		w.given(ended.Result, iamdomain.Moved{Seats: true, People: []string{in.PersonID}, Recheck: true})
+	}
+	return ended.Result, err
 }
 
 // CancelInvitation withdraws an invitation ([iamdomain.Writer.CancelInvitation]).

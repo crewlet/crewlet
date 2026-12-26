@@ -85,6 +85,10 @@ func (c *changer) SetGrants(_ context.Context, by ChangeAuthor, in GrantsChange)
 	return c.end("set grants", by, in)
 }
 
+func (c *changer) SetIdentity(_ context.Context, by ChangeAuthor, in iamdomain.IdentityEdit) (iamdomain.Ended, error) {
+	return c.end("set identity", by, in)
+}
+
 func (c *changer) ResetSecondFactor(_ context.Context, by ChangeAuthor, in PeopleChange) (iamdomain.Ended, error) {
 	return c.end("reset factor", by, in)
 }
@@ -162,8 +166,11 @@ var linkUntil = fleettime.StoredDeadline(time.Unix(9000, 0).UTC())
 
 var (
 	aGrantsChange = GrantsChange{Person: "p-1", Reason: "their new role", OpID: "op-1", Grants: iamdomain.GrantsEdit{
-		Set: &[]iam.Grant{}, Add: []iam.Grant{iam.GrantWorklet}, Remove: []iam.Grant{iam.GrantAdmin}}}
-	anInvitation = iamdomain.SealedInvitation{ID: "i-1", EmailBlind: "blind", EmailSealed: "sealed", Verifier: "check",
+		Set: &[]iam.Grant{}, Add: []iam.Grant{iam.GrantWorklet}, Remove: []iam.Grant{iam.GrantAdmin}},
+		NameSealed: "a name"}
+	aLogin, noSeat = "jane.smith", ""
+	aMove          = iamdomain.IdentityEdit{PersonID: "p-1", Login: &aLogin, Seat: &noSeat, OpID: "op-1", Reason: "married"}
+	anInvitation   = iamdomain.SealedInvitation{ID: "i-1", EmailBlind: "blind", EmailSealed: "sealed", Verifier: "check",
 		Seat: "jane", Grants: []iam.Grant{iam.GrantWorklet}, ExpiresAt: linkUntil, OpID: "op-1", Reason: "hired"}
 	aCreation = iamdomain.SealedCreation{PersonID: "p-9", Kind: iam.KindPerson, Stage: iam.StageActive,
 		NameSealed: "a name", EmailSealed: "an address", EmailBlind: "blind", Login: "jane.doe", Seat: "jane",
@@ -192,6 +199,7 @@ var everyChange = map[string]asked{
 	"cancel":       ends(Changes.CancelInvitation),
 	"reactivate":   ends(Changes.Reactivate),
 	"reset factor": ends(Changes.ResetSecondFactor),
+	"set identity": ownEnds(Changes.SetIdentity, aMove),
 	"revoke": {aChange, func(x Changes, ctx context.Context) (statelog.Result, error) {
 		r, err := x.RevokeCredential(ctx, aChange)
 		return r.Result, err
@@ -425,6 +433,44 @@ func TestAnOlderNodeIsPassedOverForAChange(t *testing.T) {
 				}
 				if made := len(older.calls()); made != 0 {
 					t.Errorf("a node of the older build made it %d times", made)
+				}
+			})
+		})
+	}
+}
+
+// A NAME IS SET WITH THE PERMISSIONS BESIDE IT OR NOT AT ALL: a node whose build
+// doesn't know the name is passed over with both, having set neither, and takes an
+// edit without one. Mutation: send the name to every node, set or not.
+func TestANodeThatKnowsNoNameSetsNoPermissionsBesideOne(t *testing.T) {
+	t.Parallel()
+	nameless := aGrantsChange
+	nameless.NameSealed = ""
+	for name, tc := range map[string]struct {
+		change       GrantsChange
+		older, newer int
+	}{
+		"with a name": {aGrantsChange, 0, 1},
+		"without one": {nameless, 1, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				f := newFleet(t, "data-a", "data-b")
+				_, first := f.first(t, f.client)
+				older, newer := &changer{}, &changer{}
+				first.set(func(n *fakeNode) {
+					n.peopleChanges, n.people = older, &peopleRows{through: peopleAt(50)}
+					n.undeclared = []string{"args.Change.NameSealed"}
+				})
+				f.other(first).set(func(n *fakeNode) {
+					n.peopleChanges, n.people = newer, &peopleRows{through: peopleAt(50)}
+				})
+				if _, err := f.client.Changes(anAdministrator, peopleAt(50)).SetGrants(t.Context(), tc.change); err != nil {
+					t.Fatal(err)
+				}
+				if a, b := len(older.calls()), len(newer.calls()); a != tc.older || b != tc.newer {
+					t.Errorf("the older build made it %d times and the newer %d, want %d and %d", a, b, tc.older, tc.newer)
 				}
 			})
 		})

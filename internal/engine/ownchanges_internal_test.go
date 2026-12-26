@@ -313,7 +313,9 @@ func TestAPasswordChangedElsewhereEndsTheirOtherSessionsHere(t *testing.T) {
 			t.Fatalf("the change = %+v, %v, want it to land", ended, err)
 		}
 		facts, over := liveCaller(50), changed.endedThrough.before(&ownRows{}, true)
-		over.session(callerLineage, callerPerson, &facts)
+		if err := over.session(callerLineage, callerPerson, &facts); err != nil {
+			t.Fatal(err)
+		}
 		if row := session.Standing(openBearer, facts, nil).Row; row == session.RowValid {
 			t.Error("a session they had before is served on this node's own rows")
 		}

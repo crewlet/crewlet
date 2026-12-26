@@ -436,11 +436,10 @@ func (b patchBody) refusal() string {
 	return ""
 }
 
-// needsOwnCopy reports an edit of held with a step no other node makes: their
-// name, their login or their seat, or a stage beyond suspended and active.
-func (b patchBody) needsOwnCopy(held iamdomain.PersonRow) bool {
-	return b.Name != nil || b.Login != nil && *b.Login != held.Login || b.Seat != nil && *b.Seat != held.Seat ||
-		b.Stage != nil && *b.Stage != iam.StageSuspended && *b.Stage != iam.StageActive
+// needsOwnCopy reports an edit with a step no other node makes: a stage beyond
+// suspended and active.
+func (b patchBody) needsOwnCopy() bool {
+	return b.Stage != nil && *b.Stage != iam.StageSuspended && *b.Stage != iam.StageActive
 }
 
 // PatchPerson is `PATCH /iam/people/{id}`.
@@ -496,9 +495,9 @@ func (s *Service) PatchPerson(w http.ResponseWriter, r *http.Request) {
 	// THE ANSWER'S OPERATION IS THE KEY a retry sends back; every record
 	// below is published under op.id, a step of it bound to this request.
 	opID := op.key
-	if s.elsewhere(r.Context()) && in.needsOwnCopy(held) {
-		// WHOLE, BEFORE THE FIRST RECORD: a suspension beside it would land
-		// through another node and the rest not.
+	if s.elsewhere(r.Context()) && in.needsOwnCopy() {
+		// WHOLE, BEFORE THE FIRST RECORD: a change of seat beside it would
+		// land through another node and the stage not.
 		s.answerWrite(w, r, opID, statelog.Result{}, iamdomain.ErrOwnCopyNeeded,
 			map[string]any{"id": id})
 		return

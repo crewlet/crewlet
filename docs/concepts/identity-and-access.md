@@ -1882,6 +1882,11 @@ to. The first verdict that finds the copy sound again ends it.
   signed in with before stays ended.
 - **A permission taken away through another node holds on this server's own rows
   too**, for sessions, tokens and what agents do for that person.
+- **A name, a login and a seat are changed the same way.** This node seals the name
+  and checks the seat against the org chart it runs; the other decides whether the
+  login or the seat is free. Until this node's own rows hold a changed login or
+  seat, they answer nothing about that person: with no other node to ask, their
+  requests are `503`.
 - **You change your own account the same way**: your password, your authenticator
   app, your recovery codes, your own access tokens, and the link to your single
   sign-on account. This node checks what you typed and makes the codes and the
@@ -1894,12 +1899,12 @@ to. The first verdict that finds the copy sound again ends it.
 - **This node never makes such a change on its own copy.** With no other node to
   make it, it is `503` and nothing is changed; one whose answer was lost is
   `503` with `outcome: unknown`, and is sent again under its operation's id.
-- **What still needs this node's own copy** is a person's name, login and seat, a
-  stage other than suspended and active, a password link for somebody, a service
-  account and its tokens, revoking an authenticator app or recovery codes, and any
-  change the Dashboard Assistant makes to people. An edit with one of them in it is
-  refused whole, before its first record. The answer says to sign in to another
-  server or to try again later.
+- **What still needs this node's own copy** is a stage other than suspended and
+  active, a password link for somebody, a service account and its tokens,
+  revoking an authenticator app or recovery codes, and any change the Dashboard
+  Assistant makes to people. An edit with one of them in it is refused whole,
+  before its first record. The answer says to sign in to another server or to
+  try again later.
 
 Redeeming invitations and password links still needs this node's own copy.
 

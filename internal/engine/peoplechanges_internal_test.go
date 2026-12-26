@@ -150,6 +150,9 @@ func (d *directoryOfTwo) changesPeople() []struct {
 	d.must("seal an invitation", err)
 	person, _, err := d.node.IAMWriter().SealCreation(ctx, d.newcomer("lee.park", colleagueSeat))
 	d.must("seal a person", err)
+	login := "priya.kowalski"
+	named, err := d.node.IAMWriter().SealName(d.colleague, "Priya Kowalski")
+	d.must("seal a name", err)
 	ends := func(end func(context.Context, estate.ChangeAuthor, estate.PeopleChange) (iamdomain.Ended, error),
 		target string) func(estate.ChangeAuthor) error {
 		return func(by estate.ChangeAuthor) error { _, err := end(ctx, by, about(target, "")); return err }
@@ -175,6 +178,16 @@ func (d *directoryOfTwo) changesPeople() []struct {
 		{"give a permission", func(by estate.ChangeAuthor) error {
 			_, err := c.SetGrants(ctx, by, estate.GrantsChange{Person: d.colleague, OpID: caseOp(), Reason: "a case",
 				Grants: iamdomain.GrantsEdit{Add: []iam.Grant{iam.GrantWorklet}}})
+			return err
+		}, nil},
+		{"change a name", func(by estate.ChangeAuthor) error {
+			_, err := c.SetGrants(ctx, by, estate.GrantsChange{Person: d.colleague, OpID: caseOp(), Reason: "a case",
+				NameSealed: named})
+			return err
+		}, nil},
+		{"change a login", func(by estate.ChangeAuthor) error {
+			_, err := c.SetIdentity(ctx, by, iamdomain.IdentityEdit{PersonID: d.colleague, Login: &login, OpID: caseOp(),
+				Reason: "a case"})
 			return err
 		}, nil},
 		{"remove", ends(c.Remove, d.colleague), nil},
@@ -350,18 +363,18 @@ func TestWhatIsTakenAwayElsewhereIsGoneHere(t *testing.T) {
 				over := e.endedThrough.before(&ownRows{}, true)
 				facts, standing, row := liveCaller(50), iamdomain.HeldSession{Owner: callerPerson}, token
 				row.Owner.ID = callerPerson
-				over.session(callerLineage, callerPerson, &facts)
-				if err := over.standing(t.Context(), &ownRows{tokenDirectory: answering(liveCaller(50))}, callerLineage,
-					&standing); err != nil {
+				bound, err := over.binding(iamdomain.Sighting{ID: callerPerson})
+				if err = errors.Join(err, over.session(callerLineage, callerPerson, &facts),
+					over.standing(t.Context(), &ownRows{tokenDirectory: answering(liveCaller(50))}, callerLineage, &standing),
+					over.token(routedTokenID, &row)); err != nil {
 					t.Fatal(err)
 				}
-				over.token(routedTokenID, &row)
 				got := seen{
 					session: session.Standing(openBearer, facts, nil).Row == session.RowValid,
 					named:   !standing.Superseded,
 					token: row.Owner.Stage.MayAct() && row.RevokedAt.IsZero() && row.Owner.Epoch <= row.Epoch &&
 						row.FleetGeneration <= row.Generation,
-					binding: over.binding(iamdomain.Sighting{ID: callerPerson}).ID != "",
+					binding: bound.ID != "",
 				}
 				if got != tc.want {
 					t.Errorf("still served here: %+v, want %+v", got, tc.want)
@@ -393,14 +406,16 @@ func TestAReactivationMadeElsewhereHoldsHere(t *testing.T) {
 				t.Fatalf("moving them to %s = %+v, %v, want it to land", stage, got, err)
 			}
 			over := e.endedThrough.before(&ownRows{}, true)
-			if served := over.binding(iamdomain.Sighting{ID: callerPerson}).ID != ""; served != stage.MayAct() {
-				t.Errorf("%s, their login is served = %v here", stage, served)
+			if bound, err := over.binding(iamdomain.Sighting{ID: callerPerson}); err != nil || (bound.ID != "") != stage.MayAct() {
+				t.Errorf("%s, their login is served as %+v, %v here", stage, bound, err)
 			}
 			if len(moved) != i+1 {
 				t.Errorf("%s: what is open here was told %d times, want %d", stage, len(moved), i+1)
 			}
 			facts := liveCaller(50)
-			over.session(callerLineage, callerPerson, &facts)
+			if err := over.session(callerLineage, callerPerson, &facts); err != nil {
+				t.Fatal(err)
+			}
 			if session.Standing(openBearer, facts, nil).Row == session.RowValid {
 				t.Errorf("%s, the session they had before is served", stage)
 			}
@@ -411,8 +426,9 @@ func TestAReactivationMadeElsewhereHoldsHere(t *testing.T) {
 			t.Fatalf("taking a permission away = %+v, %v, want it to land", got, err)
 		}
 		row := iamdomain.Sighting{ID: callerPerson, Grants: []iam.Grant{iam.GrantWorklet, iam.GrantDoclet}}
-		if left := e.endedThrough.before(&ownRows{}, true).binding(row).Grants; !slices.Equal(left, []iam.Grant{iam.GrantWorklet}) {
-			t.Errorf("they may still do %v on this server's own rows, want one permission left", left)
+		if left, err := e.endedThrough.before(&ownRows{}, true).binding(row); err != nil ||
+			!slices.Equal(left.Grants, []iam.Grant{iam.GrantWorklet}) {
+			t.Errorf("they may still do %v (%v) on this server's own rows, want one permission left", left.Grants, err)
 		}
 	})
 }
@@ -450,6 +466,10 @@ func (m made) Reactivate(context.Context, estate.ChangeAuthor, estate.PeopleChan
 }
 
 func (m made) SetGrants(context.Context, estate.ChangeAuthor, estate.GrantsChange) (iamdomain.Ended, error) {
+	return iamdomain.Ended{Result: m.ended.Result}, nil
+}
+
+func (m made) SetIdentity(context.Context, estate.ChangeAuthor, iamdomain.IdentityEdit) (iamdomain.Ended, error) {
 	return iamdomain.Ended{Result: m.ended.Result}, nil
 }
 
@@ -512,7 +532,7 @@ func (lateChanger) CreatePerson(context.Context, estate.ChangeAuthor, iamdomain.
 
 // A COPY OUT OF SERVICE CHANGES NOBODY ITSELF, though its own writer would take
 // each: with no other node to ask, nothing is written and the answer says so, and
-// so it does for what no other node makes: a link, a name, a stage beyond suspended
+// so it does for what no other node makes: a link, a stage beyond suspended
 // and active, a service account, an invitation whose link was made elsewhere, and
 // anything asked through a credential no other node knows. The CONTROL is another
 // node, which suspends.
@@ -533,7 +553,12 @@ func TestACopyOutOfServiceChangesNobodyItself(t *testing.T) {
 	}
 	_, link := w.SetIssuerLink(t.Context(), iamdomain.IssuerLinkEdit{PersonID: d.colleague, OpID: caseOp(),
 		Issuer: "blind", Reason: "a case"})
-	name := "Priya"
+	name, login, seat := "Priya", "priya.kowalski", ""
+	move := func(in iamdomain.IdentityEdit) error {
+		in.PersonID, in.OpID, in.Reason = d.colleague, caseOp(), "a case"
+		_, err := w.SetIdentity(t.Context(), in)
+		return err
+	}
 	edit := func(edit iamdomain.PersonEdit) error {
 		edit.PersonID, edit.OpID, edit.Reason = d.colleague, caseOp(), "a case"
 		_, err := w.EditPerson(t.Context(), edit)
@@ -562,7 +587,9 @@ func TestACopyOutOfServiceChangesNobodyItself(t *testing.T) {
 		"an invitation, alone":   {invite(func(*iamdomain.InviteMint) {}), statelog.ErrUnavailable},
 		"a person, alone":        {create(func(*iamdomain.Creation) {}), statelog.ErrUnavailable},
 		"a retirement":           {stage(w, iam.StageRetired), iamdomain.ErrOwnCopyNeeded},
-		"a name":                 {edit(iamdomain.PersonEdit{Name: &name}), iamdomain.ErrOwnCopyNeeded},
+		"a name, alone":          {edit(iamdomain.PersonEdit{Name: &name}), statelog.ErrUnavailable},
+		"a login, alone":         {move(iamdomain.IdentityEdit{Login: &login}), statelog.ErrUnavailable},
+		"a seat, alone":          {move(iamdomain.IdentityEdit{Seat: &seat}), statelog.ErrUnavailable},
 		"a link made elsewhere": {invite(func(in *iamdomain.InviteMint) { in.Link = &iamdomain.InviteLink{} }),
 			iamdomain.ErrOwnCopyNeeded},
 		"a company's first":         {invite(func(in *iamdomain.InviteMint) { in.Unclaimed = true }), iamdomain.ErrOwnCopyNeeded},
@@ -631,7 +658,7 @@ func TestASignOutAskedForAgainHoldsHere(t *testing.T) {
 			t.Fatalf("%s asked for again = %+v, %v, want the one that landed", name, result, err)
 		}
 		row := stood
-		w.engine.endedThrough.before(&ownRows{}, true).token(d.token, &row)
+		d.must("correct the token", w.engine.endedThrough.before(&ownRows{}, true).token(d.token, &row))
 		if row.Owner.Epoch <= row.Epoch && row.FleetGeneration <= row.Generation {
 			t.Errorf("%s: the token is served on this node's own rows, at epoch %d and generation %d", name,
 				row.Owner.Epoch, row.FleetGeneration)
@@ -919,4 +946,78 @@ func TestWhatTwoServersGiveAtOnceIsGivenOnce(t *testing.T) {
 		in := d.newcomer("lee.park", colleagueSeat)
 		return func() (statelog.Result, error) { created, err := w.Create(ctx, in); return created.Result, err }
 	})
+}
+
+// A NAME, A LOGIN AND A SEAT CHANGED THROUGH ANOTHER NODE ARE WHAT THE DIRECTORY THEN
+// HOLDS, by an administrator who changes their own login on the way. The name crosses
+// sealed. THE SEAT IS CHECKED IN THE ORGANISATION RUNNING HERE, and one the other node's
+// doesn't have yet is taken from here; one somebody holds is refused naming them. An
+// edit that changes nothing leaves nothing to wait for.
+//
+// Mutations: send the name in the clear; ask the other node's organisation; ask none;
+// hold a change without a record; hold none.
+func TestANameALoginAndASeatChangedElsewhere(t *testing.T) {
+	t.Parallel()
+	d := newDirectoryOfTwo(t)
+	ctx := t.Context()
+	bus := &carried{}
+	w := d.pagesOver(d.changes(), func(q estate.Asker) estate.Asker { bus.Asker = q; return bus }, nil)
+	name, own, login, taken, unheard := "Priya Kowalski", "dana.new", "priya.kowalski", founderSeat, "head-of-nothing"
+	edit := iamdomain.PersonEdit{PersonID: d.colleague, Name: &name, OpID: caseOp(), Reason: "a case"}
+	move := func(in iamdomain.IdentityEdit) func() (statelog.Result, error) {
+		in.OpID, in.Reason = caseOp(), "a case"
+		return func() (statelog.Result, error) { return w.SetIdentity(ctx, in) }
+	}
+	for _, step := range []struct {
+		what string
+		ask  func() (statelog.Result, error)
+		held string
+	}{
+		{"their own login", move(iamdomain.IdentityEdit{PersonID: d.admin, Login: &own}), d.admin},
+		{"a name", func() (statelog.Result, error) { return w.EditPerson(ctx, edit) }, ""},
+		{"a login", move(iamdomain.IdentityEdit{PersonID: d.colleague, Login: &login}), d.colleague},
+	} {
+		result, err := untilAnswered(step.ask)
+		if err != nil || !durable(result) {
+			t.Fatalf("%s = %+v, %v, want it to land", step.what, result, err)
+		}
+		if shown := w.engine.peopleShown.through(); shown.At.Packed() < result.Position.Packed() {
+			t.Errorf("%s: the next people page may be read at %v, short of %v", step.what, shown.At, result.Position)
+		}
+		if at, held := w.engine.endedThrough.held.seats[step.held]; held != (step.held != "") || held && at.At != result.Position {
+			t.Errorf("%s: held here until %v (%v), want %v", step.what, at.At, held, result.Position)
+		}
+	}
+	row, err := d.node.IAM().Person(ctx, d.colleague)
+	d.must("read the colleague", err)
+	opened, err := d.node.PersonSealer().Open(d.colleague, iamdomain.FieldName, string(row.NameSealed))
+	if err != nil || opened != name || row.Login != login || row.Seat != colleagueSeat {
+		t.Errorf("the colleague is %q, %q on %q (%v), want %q, %q on their seat", opened, row.Login, row.Seat, err, name, login)
+	}
+	if sent := bus.all(); bytes.Contains(sent, []byte(name)) || !bytes.Contains(sent, []byte(login)) {
+		t.Error("the name crossed in the clear, or the questions can't be read off the bus")
+	}
+
+	held := w.engine.endedThrough.held.seats[d.colleague]
+	if same, err := untilAnswered(move(iamdomain.IdentityEdit{PersonID: d.colleague, Login: &login})); err != nil ||
+		!durable(same) || w.engine.endedThrough.held.seats[d.colleague] != held {
+		t.Errorf("the login they hold = %+v, %v, held until %v, want it to change nothing", same, err,
+			w.engine.endedThrough.held.seats[d.colleague])
+	}
+	var holder *iamdomain.ErrTaken
+	if _, err := untilAnswered(move(iamdomain.IdentityEdit{PersonID: d.colleague, Seat: &taken})); !errors.As(err, &holder) ||
+		holder.Person != d.admin {
+		t.Errorf("a seat somebody holds = %v, want it refused naming them", err)
+	}
+	asked := len(bus.sent)
+	unknownSeat := iamdomain.IdentityEdit{PersonID: d.colleague, Seat: &unheard, OpID: caseOp(), Reason: "a case"}
+	if _, err := w.SetIdentity(ctx, unknownSeat); !errors.Is(err, iamdomain.ErrInvalid) || len(bus.sent) != asked {
+		t.Errorf("a seat this organisation lacks = %v after %d questions, want it refused here", err, len(bus.sent)-asked)
+	}
+	if _, err := d.changes().SetIdentity(ctx, d.asker(), unknownSeat); err != nil {
+		t.Errorf("a seat the other node's organisation lacks = %v, want it taken as stated", err)
+	}
+	if row, err = d.node.IAM().Person(ctx, d.colleague); err != nil || row.Seat != unheard {
+		t.Errorf("the colleague is on %q (%v), want %q", row.Seat, err, unheard)
+	}
 }
