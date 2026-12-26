@@ -82,7 +82,7 @@ func TestADefinitionSaysWhatItsFileSays(t *testing.T) {
 		t.Errorf("a changed issue wakes %+v", a)
 	}
 
-	if len(d.Answers.Waits) != 2 || d.Answers.Waits[0].Unit != WaitSeconds || d.Answers.Waits[1].Unit != WaitUnix {
+	if len(d.Answers.Waits) != 1 || d.Answers.Waits[0] != "X-Reset" {
 		t.Errorf("the vendor's waits are %+v", d.Answers.Waits)
 	}
 

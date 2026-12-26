@@ -35,9 +35,13 @@
 //   - SEND ANYTHING ELSEWHERE. Every request names a host that [Definition.Hosts]
 //     lists, compared as the file wrote it. A setting may be part of a host as
 //     a closed choice, as one label of a name the definition finishes itself,
-//     or as a whole address a person gave ([reader.settleHost]).
+//     or as a whole address a person gave ([reader.settleHost]), and what fills
+//     a place in an address never adds to it ([Template.Address]).
 //   - ASK FOR WHAT IT DOES NOT USE. A setting, a host or an auth that nothing
 //     uses is refused, because the page that asks a person to agree lists them.
+//   - LEAN ON A VALUE THAT MAY BE ABSENT. An optional setting or argument
+//     stands alone, and what it stands in is left out where it is empty, so a
+//     definition does not work for one company and fail for the next.
 //   - TURN A VENDOR'S WORDS INTO AN INSTRUCTION. What an agent is told to do is
 //     the definition's own sentence. What the vendor sent is data, and what
 //     fills a place is never read as a template again.

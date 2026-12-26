@@ -210,7 +210,12 @@ func isHost(t Template) bool {
 	for _, place := range t.Places() {
 		plain = strings.Replace(plain, "{"+place+"}", "x", 1)
 	}
-	name, port, ported := strings.Cut(plain, ":")
+	return isHostName(plain)
+}
+
+// isHostName reports a host written out, with a port where it needs one.
+func isHostName(s string) bool {
+	name, port, ported := strings.Cut(s, ":")
 	if ported {
 		if n, err := strconv.ParseUint(port, 10, 16); err != nil || n == 0 {
 			return false

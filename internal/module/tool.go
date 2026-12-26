@@ -49,8 +49,11 @@ const (
 
 func (a at) tool(name string) Tool {
 	t := &Tool{Name: name}
-	s := spot{half: agentHalf, args: func(arg string) bool {
-		return slices.ContainsFunc(t.Args, func(g Arg) bool { return g.Name == arg })
+	s := spot{half: agentHalf, args: func(name string) *Arg {
+		if i := slices.IndexFunc(t.Args, func(g Arg) bool { return g.Name == name }); i >= 0 {
+			return &t.Args[i]
+		}
+		return nil
 	}}
 	known := a.requestKeys(&t.Request, s)
 	known["about"] = func(v at) { t.About = v.paragraph(maxToolAbout) }

@@ -268,8 +268,9 @@ func (a at) template(limit int, s spot) Template {
 		a.fail("%s", err)
 		return Template{}
 	}
+	_, only := t.Only()
 	for _, place := range t.Places() {
-		a.r.uses = append(a.r.uses, use{at: a, place: place, spot: s})
+		a.r.uses = append(a.r.uses, use{at: a, place: place, only: only, spot: s})
 	}
 	return t
 }
