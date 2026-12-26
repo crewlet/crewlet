@@ -1696,6 +1696,9 @@ type Inbound struct {
 	// CloudIDs reads a url-named Cloud site's cloud id for the Forge route:
 	// the engine's one reader, shared with the node's passes and setup.
 	CloudIDs webhooks.CloudIDSource
+
+	// Modules answers for the company's modules. See [webhooks.Options.Modules].
+	Modules webhooks.Modules
 }
 
 // mountWebhooks registers the inbound edge.
@@ -1716,6 +1719,7 @@ func (a *App) mountWebhooks(mux httpjson.Router, in Inbound, signIns webhooks.OA
 
 		SlackInstalls: in.SlackInstalls,
 		OAuthSignIns:  signIns,
+		Modules:       in.Modules,
 	})
 	if err != nil {
 		return fmt.Errorf("api: %w", err)

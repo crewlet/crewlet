@@ -86,3 +86,27 @@ func TestASecretTheVendorCouldNotHaveProducedIsRefused(t *testing.T) {
 		})
 	}
 }
+
+// ANOTHER VENDOR'S KEY MAY BE ANY LENGTH THE SPECIFICATION ALLOWS, and GitLab's
+// stays exactly its own. Read by one rule, either a good vendor's every
+// delivery is refused or GitLab's malformed key passes for a set one.
+func TestAVendorsKeyIsHeldToTheSpecificationAndGitLabsToItsOwn(t *testing.T) {
+	t.Parallel()
+	for size, want := range map[int]struct{ vendor, gitlab bool }{
+		16: {}, 23: {}, 24: {vendor: true}, 32: {vendor: true, gitlab: true}, 64: {vendor: true}, 65: {},
+	} {
+		secret := whsec.Prefix + base64.StdEncoding.EncodeToString(make([]byte, size))
+		key, ok := whsec.VendorKey(secret)
+		if ok != want.vendor || ok && len(key) != size {
+			t.Errorf("a vendor's key of %d bytes: read %v as %d bytes, want %v", size, ok, len(key), want.vendor)
+		}
+		if _, ok := whsec.Key(secret); ok != want.gitlab {
+			t.Errorf("GitLab's key of %d bytes: read %v, want %v", size, ok, want.gitlab)
+		}
+	}
+	for _, none := range []string{"", whsec.Prefix, "MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw", whsec.Prefix + "not base64"} {
+		if _, ok := whsec.VendorKey(none); ok {
+			t.Errorf("%q is read as a key", none)
+		}
+	}
+}
