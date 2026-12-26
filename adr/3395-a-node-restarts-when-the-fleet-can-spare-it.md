@@ -13,6 +13,8 @@
   - `internal/engine.TestANodeStaysWhileAnothersCopyLacksMessages`
   - `internal/engine.TestANodeWhoseCopyStoppedGoesPastOneThatWaitsForIt`
   - `internal/engine.TestNoTwoNodesWaitForEachOtherForGood`
+  - `internal/engine.TestANodeAsksByWhatItGoesFor`
+  - `internal/engine.TestANodeIsRestartedBeforeItIsStoppedWhereItsListStopped`
   - `internal/shortcopy.TestWhatTheOthersLackIsFoundAtOnce`
   - `internal/engineparent.TestAProgramSaysWhetherItWouldStart`
   - `cmd/crewlet.TestACheckRefusesWhatTheStartWould`
@@ -83,16 +85,29 @@ node that starts, or whose engine failed, once that node's broker is up: that en
 run before the list is written again, which waits for just this node. The broker is
 counted for its copies instead, so the majority stays the bound.
 
+A copy that lacks what a third member still writes and holds whole keeps neither of the
+two: a node with a copy that is no longer written, or one that only its own start fills.
+Two that are short crosswise, or three in a ring, would wait for each other. It keeps
+every other node.
+
 Until that broker restarts, no node that starts gets up, since it is refused what a
 start asks for. So the node with the stopped list waits only for what can finish
 without its restart: not for one that is down or isn't up yet, nor for a copy that only
 a leader whose own list stopped can take in, but for a copy that catches up. Of a node
 that went to be started again it waits for the broker, ten minutes at most, or both
 would be down at once. One that was told to stop owes no return, so it waits until that
-one is down and no longer.
+one is down and no longer. The node with the stopped list waits for one whose broker has
+switched its streams off, and so that one goes by the same rule for as long as another's
+list is stopped.
+
+A node that goes past others for any of this asks the broker's other members last of
+all only whether another one goes too (`internal/brokerleave`): a majority of them may be
+waiting for just its start.
 
 All of this is for a restart, which mends what stopped. A stop mends nothing until
-somebody starts the node, so it goes past nobody.
+somebody starts the node, so it goes past nobody. And a node whose own broker no longer
+writes the list isn't stopped at all until it was restarted: that broker refuses what a
+stop is judged by, for as long as it runs.
 
 Nor do the leases say who runs meanwhile. A claim can't be read back, so nodes that run
 lose their presence. Each member's own broker then says which process runs it, for the

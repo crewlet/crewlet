@@ -33,8 +33,19 @@
 // that comes later as staying, since it will count me as gone, holds between two members. Three
 // can each rely on the next one in a circle, and all go.
 //
-// Force, a signal and a crash ask nobody. They can come after an answer was relied on, and no
-// question could prevent that.
+// Force, a signal and a crash ask nobody ([Unasked]). They can come after an answer was relied on,
+// and no question could prevent that.
+//
+// # One that goes for its own start
+//
+// A copy that is no longer written, or one that a stopped list keeps from being filled, is mended by
+// its node's next start alone, and the members that are down or broken may be waiting for just that
+// start. Held for a majority the node would wait for them, and they for it. So once the engine has
+// found that nothing is lost by its going, it asks only whether ANOTHER ONE GOES ([Alone]). Whoever
+// leaves holds it, and whoever asks, in the order above: one that comes later until it has ended its
+// asking, since it may rely on an answer from before this one asked. One that is silent for the whole
+// time doesn't, nor does one that is broken: that is what it goes in spite of. So a member that goes
+// and can't be heard is not seen here, but on the fleet's record of who is away (internal/coord).
 //
 // An answer or a question that is lost only makes somebody stay. The orders of events between
 // two and three members are walked through by this package's tests.
@@ -177,10 +188,28 @@ type answer struct {
 	Own
 }
 
+// Terms is on what a member goes.
+type Terms string
+
+const (
+	// Spared is on the others going on without it.
+	Spared Terms = "spared"
+	// Alone is on nobody else going: for one whose own start mends what keeps the others from
+	// sparing it (the package doc has why).
+	Alone Terms = "alone"
+	// Unasked is on nothing: it goes in any case ([Member.Goes]).
+	Unasked Terms = "unasked"
+)
+
+// Valid reports whether t is one that this build knows.
+func (t Terms) Valid() bool { return t == Spared || t == Alone || t == Unasked }
+
 // Need is what has to go on without the member that asks.
 type Need struct {
 	// Broken is whether the member's own list stopped.
 	Broken bool
+	// Alone is whether nothing has to, and only one that goes too keeps it ([Alone]).
+	Alone bool
 	// Voters is the others in the list's group: each one's name by its peer id.
 	Voters map[string]string
 	// Streams is those it holds a copy of.
@@ -200,8 +229,10 @@ type Stream struct {
 // round is one asking, from the question to the decision.
 type round struct {
 	me rank
-	// said is what the others answered since it began. Only the asking itself touches it.
+	// said is what the others answered since it began, and over whether the time for that is. Only
+	// the asking itself touches them.
 	said map[string]answer
+	over bool
 }
 
 // stays reports whether the member that gave the answer goes on without the one that asks. A
@@ -253,6 +284,9 @@ func (r *round) judge(need Need) *NotSpared {
 		}
 	}
 	no.Staying = len(staying)
+	if need.Alone {
+		return no.unlessAlone(r.over)
+	}
 	for _, s := range need.Streams {
 		whole := 0
 		for _, peer := range s.Whole {
@@ -267,10 +301,26 @@ func (r *round) judge(need Need) *NotSpared {
 	if no.Staying*2 > no.Voters && len(no.Streams) == 0 {
 		return nil
 	}
-	for _, names := range [][]string{no.Leaving, no.Stopped, no.Off, no.Behind, no.Silent, no.Streams} {
+	return no.sorted()
+}
+
+// unlessAlone is nil for a member that goes [Alone], where no other goes: whoever hasn't answered may,
+// until the time for that is over.
+func (n *NotSpared) unlessAlone(over bool) *NotSpared {
+	n.Stopped, n.Off, n.Behind = nil, nil, nil
+	if len(n.Leaving) > 0 {
+		n.Silent = nil
+	} else if over || len(n.Silent) == 0 {
+		return nil
+	}
+	return n.sorted()
+}
+
+func (n *NotSpared) sorted() *NotSpared {
+	for _, names := range [][]string{n.Leaving, n.Stopped, n.Off, n.Behind, n.Silent, n.Streams} {
 		slices.Sort(names)
 	}
-	return no
+	return n
 }
 
 // NotSpared is a member that the others can't do without.
@@ -332,32 +382,54 @@ func (n *NotSpared) Why() string {
 	return words.And(why)
 }
 
-// wire takes a question to every member, and their answers back.
-type wire interface {
-	// opens has got take what is sent to an address of its own, until shut.
-	opens(got func(answer []byte)) (address string, shut func(), err error)
-	// asks sends question to every member that answers, itself among them, the answers to address.
-	asks(address string, question []byte) error
+// Wire takes a member's question to every member, and their answers back: [System], or between the
+// members of one test brokerleavetest's.
+type Wire interface {
+	// Answers has say answer what is asked from then on, nil for nothing, until end.
+	Answers(say func(question []byte) []byte) (end func(), err error)
+	// Opens has got take what is sent to an address of its own, until shut.
+	Opens(got func(answer []byte)) (address string, shut func(), err error)
+	// Asks sends question to every member that answers, itself among them, the answers to address.
+	Asks(address string, question []byte) error
 }
 
-// systemWire is a broker's system account.
-type systemWire struct{ conn *nats.Conn }
+// System is a member's broker's system account, over a connection that stays the caller's.
+type System struct{ Conn *nats.Conn }
 
-func (w systemWire) opens(got func([]byte)) (string, func(), error) {
-	inbox := w.conn.NewInbox()
-	sub, err := w.conn.Subscribe(inbox, func(msg *nats.Msg) { got(msg.Data) })
+// Answers implements [Wire].
+func (w System) Answers(say func([]byte) []byte) (func(), error) {
+	sub, err := w.Conn.Subscribe(subject, func(msg *nats.Msg) {
+		if body := say(msg.Data); body != nil {
+			_ = msg.Respond(body) // Lost, it counts as silence.
+		}
+	})
+	if err != nil {
+		return nil, err
+	}
+	if err = w.Conn.Flush(); err != nil {
+		_ = sub.Unsubscribe()
+		return nil, err
+	}
+	return func() { _ = sub.Unsubscribe() }, nil
+}
+
+// Opens implements [Wire].
+func (w System) Opens(got func([]byte)) (string, func(), error) {
+	inbox := w.Conn.NewInbox()
+	sub, err := w.Conn.Subscribe(inbox, func(msg *nats.Msg) { got(msg.Data) })
 	return inbox, func() { _ = sub.Unsubscribe() }, err
 }
 
-func (w systemWire) asks(address string, question []byte) error {
-	return w.conn.PublishRequest(subject, address, question)
+// Asks implements [Wire].
+func (w System) Asks(address string, question []byte) error {
+	return w.Conn.PublishRequest(subject, address, question)
 }
 
 // Member is one member's part in it: it answers the others, and asks them.
 type Member struct {
 	me   rank
 	own  func() Own
-	wire wire
+	wire Wire
 	// ends stops the answers.
 	ends func()
 	// asks is held by the one asking at a time.
@@ -370,23 +442,15 @@ type Member struct {
 	round  *round
 }
 
-// Join has the member called name, with that peer id, answer on system, a connection to its
-// broker's system account that stays the caller's. own is asked for each answer.
-func Join(system *nats.Conn, name, peer string, own func() Own) (*Member, error) {
+// Join has the member called name, with that peer id, answer on wire. own is asked for each answer.
+func Join(wire Wire, name, peer string, own func() Own) (*Member, error) {
 	m := newMember(name, peer, own)
-	m.wire = systemWire{system}
-	sub, err := system.Subscribe(subject, func(msg *nats.Msg) {
-		if body := m.answers(msg.Data); body != nil {
-			_ = msg.Respond(body) // Lost, it counts as silence.
-		}
-	})
-	if err == nil {
-		m.ends = func() { _ = sub.Unsubscribe() }
-		err = system.Flush()
-	}
+	m.wire = wire
+	ends, err := wire.Answers(m.answers)
 	if err != nil {
 		return nil, fmt.Errorf("brokerleave: answer the members that want to leave: %w", err)
 	}
+	m.ends = ends
 	return m, nil
 }
 
@@ -506,7 +570,7 @@ func (m *Member) put(ctx context.Context, r *round, need Need) error {
 	over, done := context.WithTimeout(ctx, AnswerWithin)
 	defer done()
 	// OF THIS ASKING ALONE: an answer to the last one can be older than its member's own asking.
-	address, shut, err := m.wire.opens(func(body []byte) {
+	address, shut, err := m.wire.Opens(func(body []byte) {
 		var a answer
 		if json.Unmarshal(body, &a) != nil || a.Peer == "" {
 			return
@@ -549,7 +613,11 @@ func (m *Member) put(ctx context.Context, r *round, need Need) error {
 			if ctx.Err() != nil {
 				return fmt.Errorf("brokerleave: ask the other members: %w", ctx.Err())
 			}
-			return no
+			r.over = true
+			if no, _ = m.decide(r, need); no != nil {
+				return no
+			}
+			return nil
 		}
 	}
 }
@@ -557,7 +625,7 @@ func (m *Member) put(ctx context.Context, r *round, need Need) error {
 func (m *Member) publish(address string, q question) error {
 	body, err := json.Marshal(q)
 	if err == nil {
-		err = m.wire.asks(address, body)
+		err = m.wire.Asks(address, body)
 	}
 	if err != nil {
 		return fmt.Errorf("brokerleave: ask the other members: %w", err)

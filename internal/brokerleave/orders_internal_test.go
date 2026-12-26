@@ -12,32 +12,45 @@ import (
 // WHOEVER LEAVES, A MAJORITY THAT WRITES THE LIST STAYS, in every order of events between members
 // that ask at once: when each begins, which question and which answer comes through and when, or
 // not at all, when each decides, and whether it asks again after it stayed. And as many can go as
-// can be spared. The package doc has the proof.
+// can be spared. The package doc has the proof. OF THOSE THAT GO ALONE, for which no majority is asked,
+// never two are gone, and one always can go, though another member is down.
 //
 // Mutations, each of which turns it red: a member that asks counted as staying, always or where it
-// comes later in the order; an answer that says "here" while asking; a bare half taken for a majority.
+// comes later in the order; an answer that says "here" while asking; a bare half taken for a majority;
+// one that goes alone held by none that asks, or by none that comes later in the order; held by one
+// that is silent; or one that doesn't wait for the answers.
 func TestInEveryOrderOfEventsAMajorityStays(t *testing.T) {
-	broken, ordered := true, false
+	broken, ordered := asker{broken: true}, asker{}
+	mends, brokenMends := asker{alone: true}, asker{broken: true, alone: true}
 	for _, c := range []struct {
 		name string
-		// asks are the members that want to leave, by peer id in order; quiet is the healthy others.
-		asks  []bool
+		// asks are the members that want to leave, by peer id in order; quiet is the healthy others,
+		// and down one more that is silent for good.
+		asks  []asker
 		quiet int
+		down  bool
 		// again is how often each may ask, and most how many go at once.
 		again, most int
 	}{
-		{"three voters, two broken", []bool{broken, broken}, 1, 2, 0},
-		{"three voters, a broken one with the lower id and an ordered one", []bool{broken, ordered}, 1, 2, 1},
-		{"three voters, a broken one with the higher id and an ordered one", []bool{ordered, broken}, 1, 2, 1},
-		{"three voters, two ordered", []bool{ordered, ordered}, 1, 2, 1},
-		{"four voters, two ordered", []bool{ordered, ordered}, 2, 1, 1},
-		{"five voters, two broken", []bool{broken, broken}, 3, 1, 2},
-		{"five voters, three ordered", []bool{ordered, ordered, ordered}, 2, 1, 2},
-		{"five voters, two ordered and a broken one", []bool{ordered, ordered, broken}, 2, 1, 2},
+		{"three voters, two broken", []asker{broken, broken}, 1, false, 2, 0},
+		{"three voters, a broken one with the lower id and an ordered one", []asker{broken, ordered}, 1, false, 2, 1},
+		{"three voters, a broken one with the higher id and an ordered one", []asker{ordered, broken}, 1, false, 2, 1},
+		{"three voters, two ordered", []asker{ordered, ordered}, 1, false, 2, 1},
+		{"four voters, two ordered", []asker{ordered, ordered}, 2, false, 1, 1},
+		{"five voters, two broken", []asker{broken, broken}, 3, false, 1, 2},
+		{"five voters, three ordered", []asker{ordered, ordered, ordered}, 2, false, 1, 2},
+		{"five voters, two ordered and a broken one", []asker{ordered, ordered, broken}, 2, false, 1, 2},
+		{"three voters, two that go alone", []asker{mends, mends}, 1, false, 2, 1},
+		{"three voters, two broken ones that go alone", []asker{brokenMends, brokenMends}, 1, false, 2, 1},
+		{"three voters, two that go alone beside one that is down", []asker{mends, brokenMends}, 0, true, 2, 1},
+		{"three voters, one that goes alone and an ordered one", []asker{mends, ordered}, 1, false, 2, 1},
+		{"three voters, an ordered one and one that goes alone", []asker{ordered, mends}, 1, false, 2, 1},
+		{"three voters, three that go alone", []asker{mends, brokenMends, mends}, 0, false, 1, 1},
+		{"five voters, two that go alone and an ordered one", []asker{mends, ordered, mends}, 2, false, 1, 2},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			w := newWalk(c.asks, c.quiet, c.again)
-			w.from(newWorld(c.asks, c.quiet))
+			w := newWalk(c.asks, c.quiet, c.again, c.down)
+			w.from(newWorld(c.asks, w.voters))
 			if w.lost != "" {
 				t.Fatal(w.lost)
 			}
@@ -52,14 +65,18 @@ func TestInEveryOrderOfEventsAMajorityStays(t *testing.T) {
 // very same walk finds the fleet without a majority. That a member doesn't is
 // TestALateAnswerCountsForNothing's.
 func TestCountingALateAnswerWouldLoseTheMajority(t *testing.T) {
-	asks := []bool{false, false}
-	w := newWalk(asks, 1, 2)
+	asks := []asker{{}, {}}
+	w := newWalk(asks, 1, 2, false)
 	w.late = true
-	w.from(newWorld(asks, 1))
+	w.from(newWorld(asks, w.voters))
 	if w.lost == "" {
 		t.Error("the walk lost no majority, so it doesn't show what a late answer does")
 	}
 }
+
+// asker is a member that wants to leave: broken where its own list stopped, and alone where it goes on
+// nobody else going.
+type asker struct{ broken, alone bool }
 
 // letter is a question or an answer on its way, for the asking of that number.
 type letter struct {
@@ -78,18 +95,18 @@ type world struct {
 
 func peerOf(i int) string { return fmt.Sprintf("p%d", i) }
 
-func newWorld(asks []bool, quiet int) world {
+func newWorld(asks []asker, count int) world {
 	var w world
 	voters := map[string]string{}
-	for i := range len(asks) + quiet {
+	for i := range count {
 		voters[peerOf(i)] = "node-" + peerOf(i)
 	}
-	for i, broken := range asks {
+	for i, a := range asks {
 		w.members = append(w.members, newMember(voters[peerOf(i)], peerOf(i), nil))
-		w.broken, w.rounds = append(w.broken, broken), append(w.rounds, 0)
+		w.broken, w.rounds = append(w.broken, a.broken), append(w.rounds, 0)
 		others := maps.Clone(voters)
 		delete(others, peerOf(i))
-		w.need = append(w.need, Need{Broken: broken, Voters: others})
+		w.need = append(w.need, Need{Broken: a.broken, Alone: a.alone, Voters: others})
 	}
 	return w
 }
@@ -135,6 +152,8 @@ func (w world) key() string {
 // walk goes through every state that can follow.
 type walk struct {
 	voters, again int
+	// down is whether the last of the voters is silent for good.
+	down bool
 	// late is whether an answer counts whichever asking it was given to.
 	late bool
 	seen map[string]bool
@@ -143,8 +162,12 @@ type walk struct {
 	lost string
 }
 
-func newWalk(asks []bool, quiet, again int) *walk {
-	return &walk{voters: len(asks) + quiet, again: again, seen: map[string]bool{}, left: map[int]bool{}}
+func newWalk(asks []asker, quiet, again int, down bool) *walk {
+	w := &walk{voters: len(asks) + quiet, again: again, down: down, seen: map[string]bool{}, left: map[int]bool{}}
+	if down {
+		w.voters++
+	}
+	return w
 }
 
 func (w *walk) from(at world) {
@@ -161,17 +184,25 @@ func (w *walk) from(at world) {
 		return
 	}
 	w.seen[key] = true
-	gone, writes := 0, w.voters
+	gone, alone, writes := 0, 0, w.voters
 	for i, m := range at.members {
 		if m.stands().State == Leaving {
 			gone++
+			if at.need[i].Alone {
+				alone++
+			}
 		}
 		if m.stands().State == Leaving || at.broken[i] {
 			writes--
 		}
 	}
 	w.left[gone] = true
-	if gone > 0 && writes*2 <= w.voters {
+	if alone > 1 {
+		w.lost = fmt.Sprintf("%d gone that each went alone: %s", alone, key)
+		return
+	}
+	// One that went alone was let go in spite of what the others lack.
+	if gone > alone && writes*2 <= w.voters {
 		w.lost = fmt.Sprintf("%d gone and %d of %d left that write the list: %s", gone, writes, w.voters, key)
 		return
 	}
@@ -195,7 +226,7 @@ func (w *walk) begins(at world, i int) {
 	for j := range w.voters {
 		if j < len(at.members) && j != i {
 			next.letters = append(next.letters, letter{from: i, to: j, round: next.rounds[i]})
-		} else if j != i {
+		} else if j != i && (!w.down || j != w.voters-1) {
 			// The quiet ones' answers are always the same, so they are in at once.
 			next.members[i].take(r, answer{rank: rank{Peer: peerOf(j)}, State: Here, Own: Own{Voters: w.voters, List: ListLevel}})
 		}
@@ -207,6 +238,9 @@ func (w *walk) begins(at world, i int) {
 func (w *walk) decides(at world, i int) {
 	next := at.clone()
 	r := next.members[i].round
+	// THE TIME IS OVER ONLY ONCE ALL HAVE ANSWERED BUT WHO IS DOWN: one that goes alone doesn't see a member
+	// whose answer is lost.
+	r.over = w.down && len(r.said) == w.voters-2
 	no, again := next.members[i].decide(r, at.need[i])
 	if no == nil {
 		w.from(next)

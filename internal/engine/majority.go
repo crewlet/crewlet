@@ -67,6 +67,9 @@ type BrokerNeedsNode struct {
 	// ShortStreams how many streams they lack them of.
 	Short        []string
 	ShortStreams int
+	// Untold are the members that hold a copy of one of those streams too and don't say whether that has
+	// them, where the node would go if it did.
+	Untold []string
 	// Unanswered is how many streams couldn't say how their copies stand.
 	Unanswered int
 	// FewMembers says that the broker has one or two members, and FewCopies is how many streams
@@ -76,8 +79,12 @@ type BrokerNeedsNode struct {
 	FewCopies  int
 
 	// lone are the streams that have no majority without this node for a copy that isn't
-	// written any more, which holds nobody here ([Engine.brokerSpares]). [listOfStreams] is one.
-	lone []string
+	// written any more, which holds nobody here ([Engine.brokerSpares]). [listOfStreams] is one. mends
+	// is whether it would go in spite of members that are missed ([spare]), and copies how the
+	// others' compared then.
+	lone   []string
+	mends  bool
+	copies *shortcopy.Others
 }
 
 // listOfStreams is what the metadata group keeps, among the streams a person is told of: without
@@ -137,6 +144,9 @@ func (b *BrokerNeedsNode) Why() string {
 		copies, lack := "the copies of ", " lack messages"
 		if len(b.Short) == 1 && b.ShortStreams == 1 {
 			copies, lack = "the copy of ", " lacks messages"
+		}
+		if len(b.Untold) > 0 {
+			lack += " that " + words.AndMore(b.Untold, namesSaid) + oneOr(b.Untold, " doesn't say it holds", " don't say they hold")
 		}
 		why = append(why, words.Said(copies+words.Count(b.ShortStreams, "stream", "streams")+" on "+
 			words.AndMore(b.Short, namesSaid)+lack))
@@ -313,57 +323,75 @@ const (
 	sparePause    = jsprovision.ReAsk
 )
 
-// brokerSpares is nil where the fleet's broker goes on without this node, for the seconds that a
+// spare is how the fleet's broker goes on without this node.
+type spare struct {
+	// lone is the streams that take no writes until the node is back.
+	lone []string
+	// mends is whether it goes in spite of members that the broker needs, for what only its own start
+	// mends. Asked last of all ([Engine.leavesBroker]), they may keep it only for one that goes too.
+	mends bool
+}
+
+// brokerSpares is how the fleet's broker goes on without this node, for the seconds that a
 // restart takes or for as long as the node stays down, and loses nothing by it; and a
-// [*BrokerNeedsNode] where it wouldn't. Any other error is a broker that couldn't be asked. It goes
-// on with one exception, lone: the streams that take no writes until a node that restarts is back.
+// [*BrokerNeedsNode] where it wouldn't. Any other error is a broker that couldn't be asked.
 //
 // ANOTHER NODE'S COPY THAT IS NO LONGER WRITTEN IS NONE OF A MAJORITY, as one that is down: its
 // member confirms no write (internal/shortcopy). So that node goes first, and the cluster's list
 // of streams counts as they do. A node that has such a copy itself doesn't wait for it, or two
-// would wait for each other for ever: that leaves lone. Nor does one whose copies only its own
-// start fills wait for those that hold more ([shortcopy.Others.Fuller]), as they wait for it. ITS
-// RESTART LOSES NOTHING: they hold more, and what it alone holds keeps it here (Lacking). ONE THAT
-// STAYS DOWN mends nothing by going, and waits for all of them.
-func (e *Engine) brokerSpares(ctx context.Context, stays bool) (lone []string, err error) {
+// would wait for each other for ever: that leaves some lone. Nor does one whose copies only its own
+// start fills wait for those that hold more ([shortcopy.Others.Fuller]), as they wait for it. And neither
+// waits for one that lacks what a third holds whole ([shortcopy.Others.Elsewhere]), which may wait for it.
+// ITS RESTART LOSES NOTHING: what it alone holds keeps it here. ONE THAT STAYS DOWN mends nothing by
+// going, and waits for all of them.
+func (e *Engine) brokerSpares(ctx context.Context, stays bool) (spare, error) {
 	idle := e.unwritten()
 	if e.backends.broker == nil || idle.all {
-		return nil, nil
+		return spare{}, nil
 	}
 	// BEFORE THE MAJORITY IS READ, whose word on who is running is then the later one: a
 	// member that went down meanwhile is among those it finds down.
 	var copies shortcopy.Others
 	if b, ok := e.backends.Queue.(copyComparer); ok {
+		var err error
 		if copies, err = b.OthersLack(ctx); err != nil {
-			return nil, fmt.Errorf("engine: compare the copies on the fleet's broker: %w", err)
+			return spare{}, fmt.Errorf("engine: compare the copies on the fleet's broker: %w", err)
 		}
 	}
 	needs, silent, err := e.majorityNeeds(ctx, stays, idle, copies)
 	if err != nil || needs == nil {
-		return nil, err
+		return spare{}, err
 	}
-	needs.CopyFirst = copies.CopyFirst
-	needs.Short, needs.ShortStreams = lackingBeside(idle, copies)
+	needs.CopyFirst, needs.copies = copies.CopyFirst, &copies
+	var elsewhere []string
+	fills := !stays && (len(idle.streams) > 0 || len(copies.Fuller) > 0)
+	if fills {
+		elsewhere = copies.Elsewhere
+	}
+	short, streams := lackingBeside(idle, copies, elsewhere)
+	if needs.Short, needs.ShortStreams = short, len(streams); fills {
+		needs.Untold = untoldOf(copies, streams)
+	}
 	if !needs.nothing() {
-		return nil, needs
+		return spare{}, needs
 	}
 	// What the copies of a member that is down hold is nobody's to read. One that runs and
 	// says nothing has said no yes.
 	if len(silent) > 0 {
-		return nil, fmt.Errorf("engine: the broker on %s gave no answer, or not the whole of it", words.AndMore(silent, namesSaid))
+		return spare{}, fmt.Errorf("engine: the broker on %s gave no answer, or not the whole of it", words.AndMore(silent, namesSaid))
 	}
-	return needs.lone, nil
+	return spare{lone: needs.lone, mends: needs.mends || len(elsewhere) > 0}, nil
 }
 
-// lackingBeside is the members whose copies lack messages of what this node writes, and how many streams
-// they lack them of.
-func lackingBeside(idle unwritten, copies shortcopy.Others) (members []string, streams int) {
+// lackingBeside is the members whose copies lack messages of what this node writes, and the streams
+// they lack them of, elsewhere left out.
+func lackingBeside(idle unwritten, copies shortcopy.Others, elsewhere []string) (members, streams []string) {
 	short := map[string]bool{}
 	for stream, lack := range copies.Lacking {
-		if idle.streams[stream] {
+		if idle.streams[stream] || slices.Contains(elsewhere, stream) {
 			continue
 		}
-		streams++
+		streams = append(streams, stream)
 		for _, member := range lack {
 			short[member] = true
 		}
@@ -371,8 +399,20 @@ func lackingBeside(idle unwritten, copies shortcopy.Others) (members []string, s
 	return slices.Sorted(maps.Keys(short)), streams
 }
 
+// untoldOf is the members of whose copies of streams nobody can tell whether they lack messages.
+func untoldOf(copies shortcopy.Others, streams []string) []string {
+	untold := map[string]bool{}
+	for _, stream := range streams {
+		for _, member := range copies.Uncompared[stream] {
+			untold[member] = true
+		}
+	}
+	return slices.Sorted(maps.Keys(untold))
+}
+
 // HoldsMore is a refusal of a node whose copies hold messages that those of Lacking, other members,
-// don't. Forcing the node gets past the refusal, and may take away the only copy that has them.
+// don't, or may hold some, where Lacking is empty: not every copy could be compared. Forcing the node
+// gets past the refusal, and may take away the only copy that has them.
 type HoldsMore struct {
 	Refusal error
 	Lacking []string
@@ -382,20 +422,29 @@ func (h *HoldsMore) Error() string { return h.Refusal.Error() }
 
 func (h *HoldsMore) Unwrap() error { return h.Refusal }
 
-// besideItsCopies is refusal, for which this node doesn't go down, as a [*HoldsMore] where it is one.
-// The broker's own says so already ([BrokerNeedsNode]), and one that nothing could be told for isn't
-// asked about again.
+// MayLose is what is said to whoever has a node go in spite of what holds it, where its copies weren't
+// all compared.
+const MayLose = "which may lose messages that only its copies hold"
+
+// besideItsCopies is refusal, for which this node doesn't go down, as a [*HoldsMore] where it is one,
+// whatever it is for: also one that nothing could be told for.
 func (e *Engine) besideItsCopies(ctx context.Context, refusal error) error {
 	idle := e.unwritten()
 	b, compares := e.backends.Queue.(copyComparer)
-	_, needed := errors.AsType[*BrokerNeedsNode](refusal)
-	if _, known := whyHeld(refusal); !known || needed || !compares || e.backends.broker == nil || idle.all {
+	if !compares || e.backends.broker == nil || idle.all {
 		return refusal
 	}
-	if copies, err := b.OthersLack(ctx); err == nil {
-		if members, _ := lackingBeside(idle, copies); len(members) > 0 {
-			return &HoldsMore{Refusal: refusal, Lacking: members}
+	var copies shortcopy.Others
+	if needs, is := errors.AsType[*BrokerNeedsNode](refusal); is && needs.copies != nil {
+		copies = *needs.copies // Compared a moment ago.
+	} else {
+		var err error
+		if copies, err = b.OthersLack(ctx); err != nil {
+			return &HoldsMore{Refusal: refusal}
 		}
+	}
+	if members, _ := lackingBeside(idle, copies, nil); len(members) > 0 || len(copies.Uncompared) > 0 {
+		return &HoldsMore{Refusal: refusal, Lacking: members}
 	}
 	return refusal
 }
@@ -506,13 +555,13 @@ func (e *Engine) brokerNeeds(ctx context.Context, stays bool, level map[[2]strin
 			}
 		}
 		if o.stopped = waits; alone && o.enough() {
-			needs.lone = append(needs.lone, kept)
+			needs.lone, needs.mends = append(needs.lone, kept), true
 		}
 	}
 	voters := othersInGroup(group, by)
 	needs.FewMembers = stays && voters.few()
 	if passes(listOfStreams, &voters); mends.metadata {
-		needs.lone = nil // It takes no change with this node either.
+		needs.lone, needs.mends = nil, true // It takes no change with this node either.
 	}
 	if !voters.enough() {
 		needs.Unlisted, voters.stopped = slices.Sorted(slices.Values(voters.stopped)), nil

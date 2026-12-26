@@ -48,12 +48,13 @@ func nodeOrderSubject(node string) string {
 
 const (
 	// nodeJudgeWait is how long a node may take to judge an order. A broker that is
-	// well answers at once. At worst the copies are compared for four seconds
-	// ([jetstream.Queue.OthersLack]), then the members are asked three times how a
-	// stream's copies stand, each up to one second ([jetstream.Queue.StreamCopies]), two
-	// pauses of one second between them, and what is left writes the record, through an
-	// election of the store that keeps it if need be. The node's next start is checked
-	// meanwhile ([startsAgainWait]).
+	// well answers at once. At worst the copies are compared three times, for four seconds each
+	// ([jetstream.Queue.OthersLack]): for who may be gone past, for what the broker needs and, where
+	// that couldn't be told, for what forcing the node could lose. The members are asked three
+	// times how a stream's copies stand, each up to one second ([jetstream.Queue.StreamCopies]), two
+	// pauses of one second between them. That is 17 s for an order that is refused. One that is
+	// taken needs no third comparison, and what is left writes the record, through an election of the
+	// store that keeps it if need be. The node's next start is checked meanwhile ([startsAgainWait]).
 	nodeJudgeWait = 20 * time.Second
 
 	// nodeReplyMargin is what the asker waits beyond that for the answer to cross.
@@ -135,8 +136,11 @@ type nodeReply struct {
 	Needs  *BrokerNeedsNode `json:"needs,omitempty"`
 	Roles  *RolesNeedNode   `json:"roles,omitempty"`
 	Fails  *WouldNotStart   `json:"fails,omitempty"`
-	// Lacking is whose copies lack messages that this node's hold ([HoldsMore]).
-	Lacking []string `json:"lacking,omitempty"`
+	// HoldsMore is whether the refusal is a [HoldsMore], and Lacking whose copies lack messages that
+	// this node's hold. Unwritten is a [ListUnwritten], of this node.
+	HoldsMore bool     `json:"holds_more,omitempty"`
+	Lacking   []string `json:"lacking,omitempty"`
+	Unwritten bool     `json:"unwritten,omitempty"`
 }
 
 // Answers is the id of the request this reply answers ([signedask.Reply]).
@@ -204,13 +208,16 @@ var (
 func nodeReplyFor(err error) nodeReply {
 	reply := nodeReply{Code: nodeCodeFailed, Detail: err.Error()}
 	if more, is := errors.AsType[*HoldsMore](err); is {
-		reply.Lacking = more.Lacking
+		reply.HoldsMore, reply.Lacking = true, more.Lacking
 	}
 	var away *OthersAway
 	var needs *BrokerNeedsNode
 	var roles *RolesNeedNode
 	var fails *WouldNotStart
+	var unwritten *ListUnwritten
 	switch {
+	case errors.As(err, &unwritten):
+		reply.Code, reply.Unwritten = nodeCodeNeeded, true
 	case errors.As(err, &away):
 		reply.Code, reply.Others = nodeCodeOthersAway, away.Nodes
 	case errors.As(err, &needs):
@@ -233,7 +240,7 @@ func nodeReplyFor(err error) nodeReply {
 // whichever node judged the order.
 func (r nodeReply) result() (coord.NodeAway, error) {
 	entry, err := r.judged()
-	if err != nil && len(r.Lacking) > 0 {
+	if err != nil && r.HoldsMore {
 		err = &HoldsMore{Refusal: err, Lacking: r.Lacking}
 	}
 	return entry, err
@@ -247,6 +254,8 @@ func (r nodeReply) judged() (coord.NodeAway, error) {
 		return *r.Entry, nil
 	case r.Code == nodeCodeOthersAway && len(r.Others) > 0:
 		return coord.NodeAway{}, &OthersAway{Nodes: r.Others}
+	case r.Code == nodeCodeNeeded && r.Unwritten:
+		return coord.NodeAway{}, &ListUnwritten{Node: r.Node}
 	case r.Code == nodeCodeNeeded && r.Needs != nil:
 		return coord.NodeAway{}, r.Needs
 	case r.Code == nodeCodeNeeded && r.Roles != nil:

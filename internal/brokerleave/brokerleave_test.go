@@ -42,7 +42,7 @@ func (f *fleet) joins(name string, own brokerleave.Own) *brokerleave.Member {
 		f.t.Fatal(err)
 	}
 	f.t.Cleanup(conn.Close)
-	m, err := brokerleave.Join(conn, name, name, func() brokerleave.Own { return own })
+	m, err := brokerleave.Join(brokerleave.System{Conn: conn}, name, name, func() brokerleave.Own { return own })
 	if err != nil {
 		f.t.Fatal(err)
 	}

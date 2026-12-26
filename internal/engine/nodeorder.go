@@ -422,7 +422,7 @@ func (e *Engine) claimAway(ctx context.Context, entry coord.NodeAway) error {
 		}
 		starts <- err
 	}()
-	lone, held := e.spared(ctx, entry.Reason, holds)
+	goes, held := e.spared(ctx, entry.Reason, holds)
 	err := <-starts
 	// WHAT SOMEBODY HAS TO PUT RIGHT is said before what has only to be waited for, and
 	// either before what couldn't be told.
@@ -432,8 +432,8 @@ func (e *Engine) claimAway(ctx context.Context, entry coord.NodeAway) error {
 	if err == nil {
 		err = e.away.claim(ctx, entry, holds)
 	}
-	if err == nil && len(lone) > 0 {
-		log.WarnContext(ctx, "node_restart_leaves_one_copy", "node", e.id, "streams", lone,
+	if err == nil && len(goes.lone) > 0 {
+		log.WarnContext(ctx, "node_restart_leaves_one_copy", "node", e.id, "streams", goes.lone,
 			"detail", "too few other nodes run and write their copies of these streams, so they take no "+
 				"writes until this one is back; then see to those")
 	}
@@ -450,14 +450,14 @@ func standsAway(n coord.NodeAway, now fleettime.Clock) bool { return n.Underway(
 // STILL, and may be waiting for just this node: where this one no longer writes a copy, or another's
 // stopped list leaves a short one to its own start alone ([shortcopy.Others.Fuller]), only its
 // restart ends that. Not the other way round, which would leave a stream one written copy. So it is
-// with one that somebody drained, whose restart may be refused for this one; and of two that were
-// drained neither holds the other. Still one goes at a time ([Engine.AwaitSpared]). A stop ends
-// nothing, and goes past nobody.
+// with one that somebody drained, whose restart may be refused for this one; of two such neither holds
+// the other. Still one goes at a time ([Engine.AwaitSpared]). A stop ends nothing, and goes past nobody.
 //
-// WHAT IS HELD UP BY THIS NODE DOESN'T HOLD IT. No engine starts while a list of streams is stopped,
-// whoever asks that broker. So a node with a stopped list waits for one that goes on running, and for
-// the broker of one that went and comes back ([brokerBack]), so that never both are down. One whose
-// short copy waits for its own start goes past one that doesn't get up, once its broker does ([brokerUp]).
+// WHAT IS HELD UP BY THIS NODE DOESN'T HOLD IT. No engine starts while a list of streams is stopped. So a
+// node with one waits for whoever goes on running, and for the broker of one that comes back
+// ([brokerBack]), so that never both are down; and so does one that switched its streams off, which the
+// one with the stopped list waits for. One whose short copy waits for its own start goes past one that
+// doesn't get up, once its broker does ([brokerUp]).
 func (e *Engine) holdsGoing(ctx context.Context, reason coord.AwayReason) awayHolds {
 	if reason != coord.AwayRestart {
 		return standsAway
@@ -477,10 +477,14 @@ func (e *Engine) holdsGoing(ctx context.Context, reason coord.AwayReason) awayHo
 	})
 	broker := func(n coord.NodeAway) string { return copies().Heard[raftpeer.IDOf(n.Node)] }
 	short := func() bool { return len(copies().Fuller) > 0 }
+	// blocks is whether no engine gets up before this node was restarted.
+	blocks := func() bool { return own.metadata || own.all && len(copies().Unlisted) > 0 }
 	return func(n coord.NodeAway, now fleettime.Clock) bool {
 		waits, drained := n.State == coord.AwayWaiting, n.Reason == coord.AwayDrain && n.State == coord.AwayDrained
 		switch {
-		case own.metadata && n.Reason == coord.AwayRestart && n.State != coord.AwayFailed:
+		case own.all && (waits || drained):
+			return false // What its broker keeps it has given up already.
+		case n.Reason == coord.AwayRestart && n.State != coord.AwayFailed && blocks():
 			return !brokerBack(n, broker(n), now)
 		case !n.Underway(now):
 			return false
@@ -488,7 +492,7 @@ func (e *Engine) holdsGoing(ctx context.Context, reason coord.AwayReason) awayHo
 			return broker(n) == ""
 		case waits || drained:
 			return (!drained || !drains) && !own.any() && !short()
-		case own.metadata:
+		case blocks():
 			return n.Runs() && n.State != coord.AwayJoining
 		}
 		return !short() || !brokerUp(n, broker(n))
@@ -515,30 +519,45 @@ func brokerBack(n coord.NodeAway, process string, now fleettime.Clock) bool {
 	return brokerUp(n, process) || until.Passed(now) || n.Trying >= returnWithin
 }
 
-// spared is nil where the rest of the fleet goes on without this node, which goes for reason:
-// no other node that holds is away; for one that goes down, the broker has what it needs, lone
-// aside ([Engine.brokerSpares]); and for one that stays down, so has the company.
-func (e *Engine) spared(ctx context.Context, reason coord.AwayReason, holds awayHolds) (lone []string, err error) {
+// spared is how the rest of the fleet goes on without this node, which goes for reason, and an error
+// where it doesn't: no other node that holds is away; for one that goes down, the broker has what it
+// needs ([Engine.brokerSpares]); and for one that stays down, so has the company.
+func (e *Engine) spared(ctx context.Context, reason coord.AwayReason, holds awayHolds) (spare, error) {
+	stays := reason == coord.AwayStop
+	// BEFORE ANYTHING IS READ THAT ITS OWN BROKER REFUSES: who else is away, and who does what it does.
+	if stays && e.unwritten().metadata {
+		return spare{}, &ListUnwritten{Node: e.id}
+	}
 	others, err := e.away.others(ctx, holds)
 	if err != nil {
-		return nil, undecided(err)
+		return spare{}, undecided(err)
 	}
 	if len(others) > 0 {
-		return nil, &OthersAway{Nodes: others}
+		return spare{}, &OthersAway{Nodes: others}
 	}
-	stays := reason == coord.AwayStop
 	if stays {
 		err = e.rolesSpare(ctx)
 	}
 	if _, needed := whyHeld(err); needed || reason == coord.AwayDrain {
-		return nil, undecided(err)
+		return spare{}, undecided(err)
 	}
 	// WHAT KEEPS THE COMPANY FROM BEING READ may be what the broker names: a list of streams that stopped.
-	lone, needs := e.brokerSpares(ctx, stays)
+	goes, needs := e.brokerSpares(ctx, stays)
 	if _, needed := whyHeld(needs); needed || err == nil {
 		err = needs
 	}
-	return lone, undecided(err)
+	return goes, undecided(err)
+}
+
+// ListUnwritten is a stop refused because the node's own broker no longer writes its list of streams, so
+// that it refuses whatever a stop is judged by, for the whole fleet. Its next start alone mends that.
+type ListUnwritten struct{ Node string }
+
+func (l *ListUnwritten) Error() string { return "engine: " + l.Why() }
+
+// Why is what keeps the node, in a sentence's words.
+func (l *ListUnwritten) Why() string {
+	return l.Node + " no longer writes its list of streams and has to be restarted before it is stopped"
 }
 
 // whyHeld is err, what keeps a node from going, in a sentence's words, and false for one that
@@ -550,7 +569,10 @@ func whyHeld(err error) (string, bool) {
 	var fails *WouldNotStart
 	var boxes *boxesHold
 	var kept *brokerleave.NotSpared
+	var unwritten *ListUnwritten
 	switch {
+	case errors.As(err, &unwritten):
+		return unwritten.Why(), true
 	case errors.As(err, &away):
 		return away.Why(), true
 	case errors.As(err, &roles):
@@ -591,7 +613,7 @@ func (e *Engine) AwaitSpared(ctx context.Context) {
 	o := e.orders
 	// WHATEVER TURNS THE WAITING, the node goes: a signal, an order not to wait, a broker that died.
 	// The others count its member as gone from here on, before anything of it ends.
-	defer func() { _, _ = e.leavesBroker(context.WithoutCancel(ctx), true) }()
+	defer func() { _, _ = e.leavesBroker(context.WithoutCancel(ctx), brokerleave.Unasked) }()
 	if !o.down.is() {
 		return
 	}
@@ -601,9 +623,9 @@ func (e *Engine) AwaitSpared(ctx context.Context) {
 	boxes := e.boxWait() //nolint:contextcheck // what a nudge starts runs on the waiter's own lifetime
 	for ctx.Err() == nil {
 		goes := o.goes.Load()
-		holds, held := e.held(ctx, goes, boxes)
+		by, held := e.held(ctx, goes, boxes)
 		if held == nil {
-			held = e.goesNow(ctx, goes, holds)
+			held = e.goesNow(ctx, goes, by)
 		}
 		if held == nil {
 			return
@@ -620,40 +642,51 @@ func (e *Engine) AwaitSpared(ctx context.Context) {
 	}
 }
 
-// held is nil where this node may go as goes says, and what holds it where it may not. holds is who
-// it was judged by among the nodes away, nil for a node that waits for none.
-func (e *Engine) held(ctx context.Context, goes *goesFor, boxes *boxWait) (holds awayHolds, err error) {
+// judgement is what a node was let go by.
+type judgement struct {
+	// holds is who holds it among the nodes away, nil for a node that waits for none.
+	holds awayHolds
+	// terms is on what it leaves the broker's other members.
+	terms brokerleave.Terms
+}
+
+// held is what holds this node where it may not go as goes says, and by what it may where nothing does.
+func (e *Engine) held(ctx context.Context, goes *goesFor, boxes *boxWait) (judgement, error) {
 	if goes.reason == coord.AwayStop {
 		// WHOLE, whatever the node is told meanwhile: a job half ended is nobody's.
 		if err := boxes.hold(ctx, goes.hurried); err != nil {
-			return nil, err
+			return judgement{}, err
 		}
 	}
+	by := judgement{terms: brokerleave.Unasked}
 	if goes.forced || goes.hurried {
-		return nil, nil
+		return by, nil
 	}
 	ctx, done := until(ctx, errNotToWait, goes.replaced)
 	defer done()
 	holding := e.holdsGoing(ctx, goes.reason)
-	holds = func(n coord.NodeAway, now fleettime.Clock) bool {
+	by.holds = func(n coord.NodeAway, now fleettime.Clock) bool {
 		return n.Reason != coord.AwayDrain && holding(n, now)
 	}
-	if _, err := e.spared(ctx, goes.reason, holds); err != nil || goes.reason != coord.AwayRestart {
-		return holds, err
+	fleet, err := e.spared(ctx, goes.reason, by.holds)
+	if by.terms = brokerleave.Spared; fleet.mends {
+		by.terms = brokerleave.Alone
 	}
-	return holds, e.startsAgain(ctx)
+	if err != nil || goes.reason != coord.AwayRestart {
+		return by, err
+	}
+	return by, e.startsAgain(ctx)
 }
 
 // leavesBroker has the other members of the broker's cluster count this node's as gone, where they
-// go on without it: LAST OF ALL THAT IS JUDGED, since two nodes that go at once each found the
-// other one up until then (internal/brokerleave). A forced one asks nobody. back is for a node
-// that doesn't go after all.
-func (e *Engine) leavesBroker(ctx context.Context, forced bool) (back func(), err error) {
+// let it go on terms: LAST OF ALL THAT IS JUDGED, since two nodes that go at once each found the
+// other one up until then (internal/brokerleave). back is for a node that doesn't go after all.
+func (e *Engine) leavesBroker(ctx context.Context, terms brokerleave.Terms) (back func(), err error) {
 	b, ok := e.backends.Queue.(brokerLeaver)
 	if !ok {
 		return func() {}, nil
 	}
-	return b.LeaveCluster(ctx, forced)
+	return b.LeaveCluster(ctx, terms)
 }
 
 // errToldOtherwise is a node that was told something else since it was judged whether it may go.
@@ -661,18 +694,18 @@ var errToldOtherwise = errors.New("engine: the node was told otherwise meanwhile
 
 // goesNow has this node go as goes says, from where nothing turns it. Any error is a node that
 // doesn't, which the broker's other members count on again: they keep it, it was told otherwise
-// since that was judged by holds, or another went past it as it waited.
+// since it was judged by by, or another went past it as it waited.
 //
-// NOT UNDER taking, for which an order waits: the others have seconds to answer. One that has the
-// node wait for nothing ends the question.
-func (e *Engine) goesNow(ctx context.Context, goes *goesFor, holds awayHolds) error {
+// THEY ARE ASKED BEFORE taking IS HELD, for which an order waits: they have seconds to answer. One
+// not to wait ends the question.
+func (e *Engine) goesNow(ctx context.Context, goes *goesFor, by judgement) error {
 	asking, asked := until(ctx, errNotToWait, goes.replaced)
-	back, err := e.leavesBroker(asking, goes.forced || goes.hurried)
+	back, err := e.leavesBroker(asking, by.terms)
 	asked()
 	if err != nil {
 		return err
 	}
-	if err = e.takesTurn(ctx, goes, holds); err != nil {
+	if err = e.takesTurn(ctx, goes, by.holds); err != nil {
 		back()
 	}
 	return err
@@ -708,8 +741,21 @@ func (e *Engine) saysItWaits(ctx context.Context, held error) {
 		return
 	}
 	e.away.at(coord.AwayWaiting, why)
-	log.WarnContext(ctx, "node_waits_to_go", "node", e.id, "detail", why,
-		"hint", "it goes once that is over, or at once when it is told not to wait")
+	log.WarnContext(ctx, "node_waits_to_go", "node", e.id, "detail", why, "hint", waitsHint(e.besideItsCopies(ctx, held)))
+}
+
+// waitsHint is what a node that waits says of not waiting, held as [Engine.besideItsCopies] has it.
+// THAT IS NO WAY OUT WHERE A COPY LACKS WHAT ITS OWN HOLD, though it is taken as a person's word.
+func waitsHint(held error) string {
+	more, is := errors.AsType[*HoldsMore](held)
+	switch {
+	case is && len(more.Lacking) > 0:
+		return "it goes once that is over. Until no copy lacks what its own hold, it is not to be told to go without " +
+			"waiting: messages that only its copies hold may be lost then"
+	case is:
+		return "it goes once that is over, or at once when it is told not to wait, " + MayLose
+	}
+	return "it goes once that is over, or at once when it is told not to wait"
 }
 
 // waitsFor is err, what holds a node, as the record says it.

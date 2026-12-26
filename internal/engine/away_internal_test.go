@@ -739,7 +739,7 @@ func TestAClaimedTurnIsNotOneThatWaits(t *testing.T) {
 		e.away.put(waits)
 		goes := &goesFor{reason: coord.AwayRestart, replaced: make(chan struct{})}
 		e.orders.goes.Store(goes)
-		if err := e.goesNow(t.Context(), goes, standsAway); err != nil {
+		if err := e.goesNow(t.Context(), goes, judgement{holds: standsAway}); err != nil {
 			t.Fatal(err)
 		}
 		if entry, on := standsAs(t, fleet, "node-a"); !on || entry.State != coord.AwayDrained || entry.Waits != "" {

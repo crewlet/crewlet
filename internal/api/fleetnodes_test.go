@@ -206,9 +206,10 @@ func TestEveryRefusalOfAnOrderIsAnsweredAndRecordedAsItIs(t *testing.T) {
 // stays as it is until somebody does something is said to be that: a node that was drained or stopped,
 // an engine that can't run, a copy that only a restart has written again, too few copies, a role that
 // nobody else has. WHICH NODE IS FORCED is said, which isn't the one to see to, and forcing isn't
-// offered where what this node holds may be all there is.
+// offered where what this node holds may be all there is, nor without a word where that couldn't be told.
 //
-// Mutation: answer every node that is needed alike, or every node that is away; or name no node.
+// Mutation: answer every node that is needed alike, or every node that is away; name no node; or offer
+// forcing alike whether the copies were compared or not.
 func TestAPersonIsToldToWaitOnlyForWhatPasses(t *testing.T) {
 	t.Parallel()
 	const waits, forced = "wait for it, or force node-b to go all the same", ", or force node-b to go all the same"
@@ -238,6 +239,14 @@ func TestAPersonIsToldToWaitOnlyForWhatPasses(t *testing.T) {
 			"have another node do that first, or force node-b to go, and do without it until it is started"},
 		{&engine.WouldNotStart{Node: "node-b", Reason: "no such key"}, "put that right and ask again" + forced},
 		{engine.ErrNodeUndecided, "ask again, or force node-b to go without knowing"},
+		{&engine.BrokerNeedsNode{Node: "node-b", Aside: []string{"node-c"}}, `restart "node-c" first` + forced},
+		{&engine.ListUnwritten{Node: "node-b"},
+			"restart it first, then stop it, or force node-b to go, and do without it until it is started"},
+		{&engine.HoldsMore{Refusal: away(restarts)}, waits + ", which may lose messages that only its copies hold"},
+		{&engine.HoldsMore{Refusal: engine.ErrNodeUndecided},
+			"ask again, or force node-b to go without knowing, which may lose messages that only its copies hold"},
+		{&engine.HoldsMore{Refusal: engine.ErrNodeUndecided, Lacking: []string{"node-c"}},
+			`ask again, and don't force node-b: copies on "node-c" lack messages that its own hold`},
 		{&engine.HoldsMore{Refusal: away(restarts), Lacking: []string{"node-c", "node-d"}},
 			`wait for it, and don't force node-b: copies on "node-c" and "node-d" lack messages that its own hold`},
 	} {

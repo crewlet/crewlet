@@ -160,11 +160,14 @@ func RenderNodeRefusal(node string, err error) (FleetRefusal, bool) {
 	// ([statelog.GateAction]): each surface offers it in its own way. The hint names the node that is
 	// forced, which may not be the one to see to. NEVER WHERE OTHER COPIES LACK WHAT THE NODE'S OWN
 	// HOLD, though it is taken: they may be the only ones.
-	more, only := errors.AsType[*engine.HoldsMore](err)
+	more, unsure := errors.AsType[*engine.HoldsMore](err)
 	forceable := func(status int, code httpjson.Code, detail, first, force string) (FleetRefusal, bool) {
-		if only {
+		switch {
+		case unsure && len(more.Lacking) > 0:
 			return refuse(status, code, detail, first+", and don't force "+node+": copies on "+words.And(more.Lacking)+
 				" lack messages that its own hold")
+		case unsure:
+			force += ", " + engine.MayLose
 		}
 		out, known := refuse(status, code, detail, first+", or force "+node+" "+force)
 		out.Fields["actions"] = []statelog.GateAction{statelog.GateWait, statelog.GateForce}
@@ -181,9 +184,13 @@ func RenderNodeRefusal(node string, err error) (FleetRefusal, bool) {
 	var needs *engine.BrokerNeedsNode
 	var roles *engine.RolesNeedNode
 	var fails *engine.WouldNotStart
+	var unwritten *engine.ListUnwritten
 	switch {
 	case err == nil:
 		return FleetRefusal{}, false
+	case errors.As(err, &unwritten):
+		return forceable(http.StatusConflict, httpjson.CodeNodeNeeded, unwritten.Why(),
+			"restart it first, then stop it", doWithout)
 	case errors.As(err, &away):
 		return forceable(http.StatusConflict, httpjson.CodeNodesAway, away.Why(), endsAway(away.Nodes), allTheSame)
 	case errors.As(err, &needs) && len(needs.Short) > 0:
@@ -195,6 +202,8 @@ func RenderNodeRefusal(node string, err error) (FleetRefusal, bool) {
 			"have the broker keep three copies on three members", doWithout)
 	case errors.As(err, &needs) && len(needs.Off)+len(needs.Stopped)+len(needs.Unlisted) > 0:
 		return forceable(http.StatusConflict, httpjson.CodeNodeNeeded, needs.Why(), "do that first", allTheSame)
+	case errors.As(err, &needs) && len(needs.Aside) > 0:
+		return forceable(http.StatusConflict, httpjson.CodeNodeNeeded, needs.Why(), "restart "+words.And(needs.Aside)+" first", allTheSame)
 	case errors.As(err, &needs):
 		return forceable(http.StatusConflict, httpjson.CodeNodeNeeded, needs.Why(), "wait for it", allTheSame)
 	case errors.As(err, &roles):

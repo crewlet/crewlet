@@ -250,6 +250,13 @@ func TestEveryRefusalCrossesAsItWasMade(t *testing.T) {
 	if !is || !slices.Equal(more.Lacking, []string{"node-c"}) || !heldFor(more, "node-b") {
 		t.Errorf("a refusal of a node that holds more crossed as %+v", more)
 	}
+	if more, is = errors.AsType[*HoldsMore](crossed(&HoldsMore{Refusal: ErrNodeUndecided})); !is || len(more.Lacking) > 0 || !errors.Is(more, ErrNodeUndecided) {
+		t.Errorf("a refusal of a node whose copies couldn't be compared crossed as %+v", more)
+	}
+	unwritten := &ListUnwritten{Node: "node-a"}
+	if got, is := errors.AsType[*ListUnwritten](crossed(unwritten)); !is || *got != *unwritten {
+		t.Errorf("a node whose list of streams stopped crossed as %+v", got)
+	}
 	if got, is := errors.AsType[*OthersAway](crossed(&OthersAway{Nodes: []coord.NodeAway{away}})); !is ||
 		got.Nodes[0].Node != "node-b" || got.Why() != "node-b is restarting" {
 		t.Errorf("the nodes away crossed as %v", got)
