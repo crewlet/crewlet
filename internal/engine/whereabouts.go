@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -269,6 +270,15 @@ func (r nodeRoster) Present(ctx context.Context, node string) (bool, error) {
 	at, err := r.e.whereIs(ctx, node)
 	_, runs := at.engine()
 	return runs, err
+}
+
+// Silent is how long node has run no engine ([Engine.silentFor]).
+func (r nodeRoster) Silent(ctx context.Context, node string) (time.Duration, error) {
+	at, err := r.e.whereIs(ctx, node)
+	if err != nil {
+		return 0, err
+	}
+	return r.e.silentFor(ctx, node, at)
 }
 
 // boxHost is node as the holder of a seat asks about it whose settled run left its box there

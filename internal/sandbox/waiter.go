@@ -88,8 +88,7 @@ type Publisher interface {
 //
 // ONE JUDGE, because a verdict announces each run it ends on the event topic,
 // once per job ([Waiter.publishCompletion]), which N judges would make N
-// copies; and an absence is counted only by the judge that watched it whole
-// ([Waiter.forgetAbsences]).
+// copies.
 type DutyFunc func(ctx context.Context) (bool, error)
 
 // NodeRoster answers whether a node of the fleet is present: whether its engine
@@ -97,6 +96,10 @@ type DutyFunc func(ctx context.Context) (bool, error)
 // An error is a roster that could not say, never an absent node.
 type NodeRoster interface {
 	Present(ctx context.Context, node string) (bool, error)
+
+	// Silent is how long node has run no engine, zero for one that runs: one count,
+	// whichever of what is given up with a node asks for it. An error decides nothing.
+	Silent(ctx context.Context, node string) (time.Duration, error)
 }
 
 // WaiterOptions configures a [Waiter].
@@ -119,8 +122,8 @@ type WaiterOptions struct {
 	// a node with no id — a test's — whose runs record none either.
 	Node string
 
-	// Roster tells the waiter which launch nodes are present, so that, while
-	// it holds the launch-node watch, it finds a node that left for good and
+	// Roster tells the waiter how long a launch node has run no engine, so that,
+	// while it holds the launch-node watch, it finds a node that left for good and
 	// ends its runs ([Waiter.goneAfter]). Given with ClaimDuty or not at
 	// all: neither is a deployment with no fleet, one node, whose runs are
 	// all its own.
@@ -357,11 +360,6 @@ type Waiter struct {
 	// following is every turn a nudge's schedule is polling now, one
 	// schedule per turn ([Waiter.follow]).
 	following map[string]bool
-	// absent is when this waiter first found each launch node of a run
-	// without its presence, for as long as it stays without it and this
-	// waiter holds the launch-node watch ([Waiter.goneAfter],
-	// [Waiter.forgetAbsences]).
-	absent map[string]time.Time
 	// sweeping is whether a sweep of this host's boxes is running: one at
 	// a time ([Waiter.sweep]).
 	sweeping bool
@@ -441,7 +439,6 @@ func NewWaiter(opts WaiterOptions) (*Waiter, error) {
 		closings:  map[string]closingSince{},
 		heard:     map[string]heardFrom{},
 		following: map[string]bool{},
-		absent:    map[string]time.Time{},
 		watched:   map[string]*capWatch{},
 		stopped:   make(chan struct{}),
 
@@ -1024,33 +1021,12 @@ func (w *Waiter) watches(ctx context.Context) bool {
 	}
 	holds, err := w.claimDuty(ctx)
 	if err != nil {
-		// FAIL CLOSED, and the absences it was timing are forgotten, as on
-		// a lost watch: a peer may hold it while this node cannot tell, and
-		// an absence this node did not watch is no absence it may count.
-		// Skipping one verdict costs an interval of a grace of minutes.
+		// FAIL CLOSED: a peer may hold it while this node cannot tell. Skipping one
+		// verdict costs an interval of a grace of minutes.
 		log.WarnContext(ctx, "sandbox_launch_node_watch_claim_failed", "error", err.Error())
-		w.forgetAbsences()
 		return false
 	}
-	if !holds {
-		w.forgetAbsences()
-	}
 	return holds
-}
-
-// forgetAbsences drops every launch node's absence this waiter was timing
-// ([Waiter.goneAfter]): its stint of the launch-node watch is over, or may be.
-//
-// A VERDICT NEEDS AN ABSENCE WATCHED WHOLE, within one stint of holding the
-// watch. Kept across stints, an absence this waiter first saw before it lost
-// the watch was still dated then when it got the watch back: a node that had
-// returned meanwhile — seen by the peer that held the watch, never by this one
-// — and happened to be away again on this waiter's first pass back was judged
-// gone at once, and its live runs ended as lost.
-func (w *Waiter) forgetAbsences() {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	clear(w.absent)
 }
 
 // connectStreak is one turn's run of consecutive failed reconnects.

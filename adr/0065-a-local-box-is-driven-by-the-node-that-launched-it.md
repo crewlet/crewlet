@@ -70,7 +70,11 @@ box's host.
 grace** (`providers.sandbox.host_grace_seconds`): how long a restarting node is
 waited for. A node that drains, or was drained and stays up, holds no presence
 lease and drives its boxes all the same, so the lease alone doesn't say
-([ADR-3395](3395-a-node-restarts-when-the-fleet-can-spare-it.md)). The fleet's
+([ADR-3395](3395-a-node-restarts-when-the-fleet-can-spare-it.md)). How long it has
+run none is one count for whatever is given up with it, taken from the last row it
+wrote on the positions register where it writes one and from this process's own looks,
+fifteen seconds apart, where it doesn't: a silence nobody heard whole is never counted
+whole. The fleet's
 `launch-node-watch` duty, which one `workers` node's waiter claims, records on a running job's row that it was lost with the node (`launch_node_gone`), and the seat's
 holder carries the job's round on in a box of its own; a parked run loses only
 its box, and waits for its answer. A node that comes back inside that time
