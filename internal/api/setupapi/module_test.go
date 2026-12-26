@@ -118,13 +118,13 @@ func TestAModuleIsConnectedASecondTime(t *testing.T) {
 		fmt.Fprint(w, `{"team": {"name": "Acme EU"}}`)
 	}))
 	defer vendor.Close()
-	s := installed(t, `"integrations": {"desk": {"settings": {"url": "https://desk.example.com"}}},`)
+	s := installed(t, `"integrations": {"desk": {"settings": {"url": "https://first.example.com"}}},`)
 
 	before := s.state(t, "desk_eu?module=desk")
 	of, _ := before["module"].(map[string]any)
 	said, _ := json.Marshal(before["requirements"])
 	if before["key"] != "desk_eu" || before["configured"] != false || of["name"] != "desk" ||
-		!strings.Contains(string(said), `"integrations.desk_eu.settings.key"`) || strings.Contains(string(said), "desk.example.com") {
+		!strings.Contains(string(said), `"integrations.desk_eu.settings.key"`) || strings.Contains(string(said), "first.example.com") {
 		t.Errorf("before it is made it is configured=%v of %v, and asks\n%s", before["configured"], of, said)
 	}
 
@@ -140,7 +140,7 @@ func TestAModuleIsConnectedASecondTime(t *testing.T) {
 		t.Fatalf("its save answered %d: %s", res.Code, res.Body)
 	}
 	for name, want := range map[string]string{
-		"desk":    `{"settings":{"url":"https://desk.example.com"}}`,
+		"desk":    `{"settings":{"url":"https://first.example.com"}}`,
 		"desk_eu": `{"module":"desk","settings":{"key":"${MODULE_DESK_EU__KEY}","url":"https://eu.example.com"}}`,
 	} {
 		if held, _ := json.Marshal(s.block(t, name)); string(held) != want {
@@ -205,7 +205,7 @@ func TestAModulesKeptSecretIsNamedAndNotShown(t *testing.T) {
 	said, _ := json.Marshal(of)
 	for _, want := range []string{
 		`{"label":"Signing secret","made":true,"present":true,"secret_name":"MODULE_DESK__SIGNING_SECRET"}`,
-		`{"label":"Team","present":true,"secret_name":"MODULE_DESK__TEAM","value":"Acme"}`,
+		`{"label":"Team","made":false,"present":true,"secret_name":"MODULE_DESK__TEAM","value":"Acme"}`,
 		`"announce":[{"done":false,"id":"webhook-1"`,
 	} {
 		if !strings.Contains(string(said), want) {
