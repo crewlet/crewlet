@@ -758,7 +758,12 @@ the new release refuses.
 
 A drain can take as long as a turn, so the node asks all of it again once it has
 drained, and waits, still serving, until it may go. Two that wait don't wait for each
-other: whichever finds nothing else in its way goes first.
+other: whichever finds nothing else in its way goes first. So a node you told to
+[stop](#stopping-a-node-and-starting-it-again) may go before one that waits to restart. That
+one then waits until somebody starts the stopped node, and in a fleet of three it takes no
+work until then. One pair does wait for each other: two nodes that no longer write the
+broker's list of streams, and whose brokers don't hear each other. Mend the network between
+them, or tell one of them again with `-now`.
 
 `-force` has the node you name go all the same. A refusal says what to do first, and
 offers forcing except where another member's copy lacks messages that this node's holds:

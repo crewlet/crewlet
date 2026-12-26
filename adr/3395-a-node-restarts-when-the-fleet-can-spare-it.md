@@ -16,6 +16,8 @@
   - `internal/engine.TestNoWalkTakesTheLastOfAnything`
   - `internal/engine.TestTwoThatWaitedForWhatIsOverGoOneAfterTheOther`
   - `internal/engine.TestOfTwoThatWaitOneClaimsItsTurn`
+  - `internal/engine.TestAStopGoesBeforeARestartThatWaits`
+  - `internal/shortcopy.TestAMemberStaysWhileACopyCantBeCompared`
   - `internal/engine.TestANodeAsksByWhatItGoesFor`
   - `internal/engine.TestANodeIsRestartedBeforeItIsStoppedWhereItsListStopped`
   - `internal/shortcopy.TestWhatTheOthersLackIsFoundAtOnce`
@@ -81,7 +83,10 @@ may be waiting for this one's.
 
 Of two that have drained and only wait, neither holds the other, to restart or to stay
 down. What each waited for may be over by then, and they would wait for each other alone.
-Each claims its turn in the one write that finds nobody else going.
+Each claims its turn in the one write that finds nobody else going. A stop may go before
+a restart that way, which then waits for the stopped node's start. One pair still holds
+each other: two that no longer write the list and don't hear each other's broker, since
+neither can tell whether the other runs on. A person ends it.
 
 The cluster's list of streams counts as a stream does. A node whose broker no longer
 writes it still writes its streams' copies, and may hold the only whole one of some.
@@ -112,9 +117,10 @@ all only whether another one goes too (`internal/brokerleave`): a majority of th
 waiting for just its start.
 
 All of this is for a restart, which mends what stopped. A stop mends nothing until
-somebody starts the node, so it goes past nobody. And a node whose own broker no longer
-writes the list isn't stopped at all until it was restarted: that broker refuses what a
-stop is judged by, for as long as it runs.
+somebody starts the node, so it goes past nobody but one that only waits, once it has
+waited itself. And a node whose own broker no longer writes the list isn't stopped at all
+until it was restarted: that broker refuses what a stop is judged by, for as long as it
+runs.
 
 Nor do the leases say who runs meanwhile. A claim can't be read back, so nodes that run
 lose their presence. Each member's own broker then says which process runs it, for the
