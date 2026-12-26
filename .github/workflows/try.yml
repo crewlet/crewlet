@@ -14,7 +14,14 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'hang ./internal/chatlet ^TestProbeANumberGivenTwice$ 3m'
+          - 'histp 9001941'
+          - 'histp 9002403'
+          - 'histp 9002034'
+          - 'histp 9002020'
+          - 'histp 9001298'
+          - 'histp 9002489'
+          - 'histp 9002432'
+          - 'histp 9002301'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -23,7 +30,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: c850aceb85f5c5c669cf0f73fc769da2c497e26e
+          ref: 5383a735154c600c1885d1b9dfd09b49be45e058
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
