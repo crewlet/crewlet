@@ -14,6 +14,8 @@ import (
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/raftpeer"
+	"github.com/crewlet/crewlet/internal/stoppedwrites"
 )
 
 const awayTTL = 45 * time.Second
@@ -746,6 +748,62 @@ func TestAClaimedTurnIsNotOneThatWaits(t *testing.T) {
 			t.Errorf("the record says %+v (standing: %t), want it drained and waiting for nothing", entry, on)
 		}
 	})
+}
+
+// OF TWO THAT WAIT AND CLAIM THEIR TURN AT ONCE, ONE GOES, whatever the other one waited for: neither holds the
+// other as it waits, so all that is left between them is the one write, and the second finds the first as
+// drained and going, though it was read as waiting before.
+//
+// Mutation: go once the others were judged, whatever became of the write; or claim the turn as one that waits.
+func TestOfTwoThatWaitOneClaimsItsTurn(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		reason coord.AwayReason
+		queue  *comparedQueue
+	}{
+		"to restart, and well":           {coord.AwayRestart, &comparedQueue{}},
+		"to stop, and well":              {coord.AwayStop, &comparedQueue{}},
+		"with a copy that stopped":       {coord.AwayRestart, &comparedQueue{stopped: []stoppedwrites.Stop{{Scope: stoppedwrites.Stream, Stream: "S"}}}},
+		"with a stopped list":            {coord.AwayRestart, &comparedQueue{stopped: []stoppedwrites.Stop{{Scope: stoppedwrites.Metadata}}}},
+		"with its streams off":           {coord.AwayRestart, &comparedQueue{stopped: []stoppedwrites.Stop{{Scope: stoppedwrites.Broker}}}},
+		"with a short copy to be filled": {coord.AwayRestart, &comparedQueue{unlisted: []string{"node-c"}, fuller: []string{"node-c"}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				fleet := coordmem.NewFleet()
+				waits := func(records coord.NodesAwayRecords, node string, reason coord.AwayReason) *Engine {
+					e := &Engine{id: node, orders: newNodeOrders(), away: awayOn(t, records, node, "1"), backends: &Backends{Queue: tc.queue}}
+					entry := ordered(node, "1", reason)
+					entry.State, entry.Waits = coord.AwayWaiting, "node-c is restarting"
+					e.away.put(entry)
+					return e
+				}
+				goes := func(e *Engine, reason coord.AwayReason) error {
+					goes := &goesFor{reason: reason, replaced: make(chan struct{})}
+					e.orders.goes.Store(goes)
+					return e.goesNow(t.Context(), goes, judgement{holds: e.holdsGoing(t.Context(), reason, true)})
+				}
+				tc.queue.heard = map[string]string{raftpeer.IDOf("node-a"): "node-a:1", raftpeer.IDOf("node-b"): "node-b:1"}
+				first, late := waits(fleet, "node-a", coord.AwayRestart), &readBefore{NodesAwayRecords: fleet}
+				late.reads.Store(1) // It reads what is there until it is given the old one.
+				second := waits(late, "node-b", tc.reason)
+				synctest.Wait()
+				old, err := fleet.NodesAway(t.Context())
+				if err != nil || len(old.Nodes) != 2 {
+					t.Fatalf("the record says %+v (%v), want both waiting", old.Nodes, err)
+				}
+				if err := goes(first, coord.AwayRestart); err != nil {
+					t.Fatalf("the first one = %v, want it to go past one that only waits", err)
+				}
+				late.old = old
+				late.reads.Store(0)
+				if err := goes(second, tc.reason); !heldFor(err, "node-a") {
+					t.Errorf("the second one = %v, want it held for the first, which goes", err)
+				}
+			})
+		})
+	}
 }
 
 // unreachableFor is a store whose record of the nodes away can't be read, nor so written,

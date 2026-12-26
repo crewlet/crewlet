@@ -64,8 +64,10 @@ type trioNode struct {
 	// messages.
 	list, aside   bool
 	copies, short map[string]bool
-	// goes is closed once the node, which was told to go down, may.
-	goes chan struct{}
+	// works is how long what the node has under way takes once it is told to go down, and goes is closed once
+	// it may.
+	works time.Duration
+	goes  chan struct{}
 	// left is its having been let go by an order, until its broker is up again.
 	left bool
 }
@@ -285,7 +287,7 @@ func (f *trio) runsFor(d time.Duration) {
 		time.Sleep(min(d, trioStep))
 		synctest.Wait()
 		for _, id := range trioIDs {
-			f.goesOn(f.nodes[id])
+			f.movesOn(f.nodes[id])
 		}
 		for _, id := range trioIDs {
 			if n := f.nodes[id]; f.stepsAside && n.broker != "" && n.list {
@@ -296,7 +298,10 @@ func (f *trio) runsFor(d time.Duration) {
 	}
 }
 
-func (f *trio) goesOn(n *trioNode) {
+// movesOn has n do what it does by itself since the last look: start again, take its orders, or carry one out.
+//
+//fixedwait:bubble
+func (f *trio) movesOn(n *trioNode) {
 	f.t.Helper()
 	var blocked bool
 	f.is(func() {
@@ -325,10 +330,14 @@ func (f *trio) goesOn(n *trioNode) {
 		n.begun = true
 	}
 	if _, told := f.goes(n.id); told && n.goes == nil {
-		e, goes := n.engine, make(chan struct{})
+		e, works, goes := n.engine, n.works, make(chan struct{})
 		n.goes = goes
 		go func() {
 			defer close(goes)
+			select {
+			case <-time.After(works):
+			case <-f.t.Context().Done():
+			}
 			e.Drain(f.t.Context())
 			e.AwaitSpared(f.t.Context())
 			if order := e.orders.goes.Load(); f.t.Context().Err() == nil && !order.forced && !order.hurried && !e.orders.stopped.is() {
@@ -884,6 +893,47 @@ func TestANodeThatWaitsNoMoreSaysSoBeforeItGoes(t *testing.T) {
 				}
 				if err := f.told(b, restart); !heldFor(err, a.id) {
 					t.Errorf("another is told to go meanwhile and answers %v, want it held for the one that goes", err)
+				}
+			})
+		})
+	}
+}
+
+// TWO THAT WAIT, AND ARE WELL BY THEN, GO ONE AFTER THE OTHER: node-b waited for node-c's stopped list and
+// node-a's short copy, node-a went past it for that copy and still drains, and meanwhile node-c crashes and is
+// started by its machine. Both are well from then on, and nothing but the other's word holds either.
+//
+// Mutation: hold one that waits for another that only waits.
+func TestTwoThatWaitedForWhatIsOverGoOneAfterTheOther(t *testing.T) {
+	t.Parallel()
+	for _, order := range []NodeOrder{restart, stop} {
+		t.Run(string(order.Op), func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				f := newTrio(t)
+				a, b, c := f.nodes["node-a"], f.nodes["node-b"], f.nodes["node-c"]
+				if err := f.told(b, order); err != nil {
+					t.Fatal(err)
+				}
+				f.is(func() { c.list, a.short["S"] = true, true })
+				f.runsFor(time.Minute)
+				a.works = 10 * time.Minute
+				if err := f.told(a, restart); err != nil {
+					t.Fatal(err)
+				}
+				f.runsFor(2 * time.Minute)
+				f.ends(c.id, false)
+				f.runsFor(time.Minute)
+				f.runs(c.id)
+				f.runsFor(time.Minute)
+				drains, _ := f.says(t, a.id)
+				waits, _ := f.says(t, b.id)
+				if drains.State != coord.AwayDraining || waits.State != coord.AwayWaiting || a.short["S"] || !c.begun {
+					t.Fatalf("node-a says %+v and node-b %+v, short %t, node-c back %t; want one draining, one waiting and all well", drains, waits, a.short["S"], c.begun)
+				}
+				f.isSeenTo(trioIDs)
+				if a.boots != 2 {
+					t.Errorf("node-a was started %d times, want it restarted", a.boots)
 				}
 			})
 		})

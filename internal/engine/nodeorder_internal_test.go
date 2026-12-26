@@ -845,7 +845,8 @@ func TestANodeWhoseListStoppedGoesAndComesBackAlone(t *testing.T) {
 // Mutation: go once the entry says it is gone, or has lapsed; take the process that goes for the next one,
 // or who couldn't be asked for heard; wait on once its broker is back; take one that is stopped for one
 // that comes back or runs; hold one whose copy only its own start fills for one that can't get up; have two
-// that somebody drained hold each other; or hold one with its streams off alike whatever another's list is.
+// that somebody drained, or that both wait, hold each other; or hold one with its streams off alike whatever
+// another's list is.
 func TestANodeWithAStoppedListWaitsForABrokerToComeBack(t *testing.T) {
 	t.Parallel()
 	const lapsed, over = -time.Second, -returnWithin - time.Second
@@ -861,6 +862,7 @@ func TestANodeWithAStoppedListWaitsForABrokerToComeBack(t *testing.T) {
 		told   coord.AwayReason // what this node was told before, empty for nothing
 		short  bool             // only this node's own start fills its copy, and its own list goes on
 		aside  string           // this node's streams are off, and this one's list stopped, or nobody's: "-"
+		waited bool             // this node has drained and waits itself
 		holds  bool
 	}{
 		"it drains":                                                  {state: coord.AwayDraining, hears: "node-b:1", holds: true},
@@ -902,6 +904,17 @@ func TestANodeWithAStoppedListWaitsForABrokerToComeBack(t *testing.T) {
 		"beside a list that goes on, it only waits":                  {state: coord.AwayWaiting, hears: "node-b:1", listed: true, holds: true},
 		"beside a list that goes on, it went, its last word refused": {state: coord.AwayDrained, left: lapsed, listed: true},
 		"beside a list that goes on, it is stopped":                  {reason: coord.AwayStop, state: coord.AwayStopped, listed: true},
+		// Of two that wait, neither waits for the other: what each waited for may be over by now.
+		"as this one waits too, it only waits":                           {state: coord.AwayWaiting, hears: "node-b:1", listed: true, waited: true},
+		"as this one waits too, it only waits to stay down":              {reason: coord.AwayStop, state: coord.AwayWaiting, hears: "node-b:1", listed: true, waited: true},
+		"as this one waits too, it only waits and isn't heard":           {state: coord.AwayWaiting, listed: true, waited: true},
+		"as this one waits too, to stay down, it only waits":             {state: coord.AwayWaiting, hears: "node-b:1", stays: true, waited: true},
+		"as this one waits too, it goes":                                 {state: coord.AwayDrained, hears: "node-b:1", listed: true, waited: true, holds: true},
+		"as this one waits too, to stay down, it goes":                   {state: coord.AwayDrained, hears: "node-b:1", stays: true, waited: true, holds: true},
+		"as this one waits too, to stay down, it starts":                 {state: coord.AwayStarting, hears: "node-b:1", stays: true, waited: true, holds: true},
+		"as this one waits too, its list stopped, it only waits":         {state: coord.AwayWaiting, hears: "node-b:1", waited: true},
+		"as this one waits too, its list stopped, that one isn't heard":  {state: coord.AwayWaiting, waited: true, holds: true},
+		"as this one waits too, its list stopped, that stop isn't heard": {reason: coord.AwayStop, state: coord.AwayWaiting, waited: true, holds: true},
 		// A stop ends nothing here, so it goes past nobody that a restart would go past.
 		"it only waits for one that is to stay down":  {state: coord.AwayWaiting, hears: "node-b:1", stays: true, holds: true},
 		"it starts, for one that is to stay down":     {state: coord.AwayStarting, hears: "node-b:1", stays: true, holds: true},
@@ -971,7 +984,7 @@ func TestANodeWithAStoppedListWaitsForABrokerToComeBack(t *testing.T) {
 			if tc.stays {
 				reason = coord.AwayStop
 			}
-			if holds := e.holdsGoing(t.Context(), reason)(entry, now); holds != tc.holds {
+			if holds := e.holdsGoing(t.Context(), reason, tc.waited)(entry, now); holds != tc.holds {
 				t.Errorf("it holds the node: %t, want %t", holds, tc.holds)
 			}
 		})

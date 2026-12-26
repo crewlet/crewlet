@@ -757,7 +757,8 @@ finds wrong: a line of the file half edited, a key that is gone from Vault, a se
 the new release refuses.
 
 A drain can take as long as a turn, so the node asks all of it again once it has
-drained, and waits, still serving, until it may go.
+drained, and waits, still serving, until it may go. Two that wait don't wait for each
+other: whichever finds nothing else in its way goes first.
 
 `-force` has the node you name go all the same. A refusal says what to do first, and
 offers forcing except where another member's copy lacks messages that this node's holds:

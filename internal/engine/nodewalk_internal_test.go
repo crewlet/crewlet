@@ -13,7 +13,7 @@ import (
 )
 
 // walks is how many a run takes, each its own by its number alone. Where nobody asks whether another's
-// copy lacks what this one's holds, nine of them go wrong, and 38 of the first 400, which take a minute.
+// copy lacks what this one's holds, 13 of them go wrong, and 70 of the first 400, which take a minute.
 const walks = 60
 
 // NO ORDER THAT NOBODY FORCES TAKES THE LAST OF ANYTHING, whatever befalls three nodes and whatever they are
@@ -21,8 +21,8 @@ const walks = 60
 // mended. TestNoTwoNodesWaitForEachOtherForGood has every pair of states, and this what comes of one after
 // the other.
 //
-// Mutation: ask no more whether another's copy lacks what this one's holds; or hold one whose copy only its
-// own start fills for what a third holds whole.
+// Mutation: ask no more whether another's copy lacks what this one's holds; hold one whose copy only its
+// own start fills for what a third holds whole; or hold one that waits for another that only waits.
 func TestNoWalkTakesTheLastOfAnything(t *testing.T) {
 	t.Parallel()
 	for walk := range walks {
@@ -31,13 +31,16 @@ func TestNoWalkTakesTheLastOfAnything(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				w := &trioWalk{trio: newTrio(t), draws: rand.New(rand.NewPCG(uint64(walk), 7))} //nolint:gosec // drawn alike each time
 				w.stepsAside = walk%2 == 1
+				if walk%3 == 2 {
+					w.beginsWithOneThatWaits()
+				}
 				for range 6 + w.draws.IntN(18) {
 					w.befalls()
 					w.runsFor([]time.Duration{time.Second, trioStep, time.Minute, 6 * time.Minute, 15 * time.Minute}[w.draws.IntN(5)])
 				}
 				for _, id := range trioIDs { // What a machine or its network does by itself, in the end.
 					n := w.nodes[id]
-					w.is(func() { n.unheard = false })
+					w.is(func() { n.unheard, n.works = false, 0 })
 					if n.crashed() {
 						w.runs(id)
 					}
@@ -63,6 +66,34 @@ type trioWalk struct {
 // crashed is whether the node went without a word, and nothing stands in for it.
 func (n *trioNode) crashed() bool { return n.engine == nil && n.stands == nil && !n.left }
 
+// beginsWithOneThatWaits has one node wait for another's stopped list and for the third one's short copy.
+//
+//fixedwait:bubble
+func (w *trioWalk) beginsWithOneThatWaits() {
+	drawn := w.draws.Perm(len(trioIDs))
+	waits, stops, short := w.nodes[trioIDs[drawn[0]]], w.nodes[trioIDs[drawn[1]]], w.nodes[trioIDs[drawn[2]]]
+	w.tells(waits, []NodeOrder{restart, stop}[w.draws.IntN(2)])
+	w.is(func() { stops.list, short.short["S"] = true, true })
+	w.notes(stops, "its list stops, and "+short.id+"'s copy of S loses messages")
+	w.runsFor(time.Minute)
+}
+
+// crashesAndStarts has a node that writes something no more crash, and its machine start it.
+//
+//fixedwait:bubble
+func (w *trioWalk) crashesAndStarts() {
+	for _, id := range trioIDs {
+		if n := w.nodes[id]; (n.list || n.aside || len(n.copies) > 0) && n.engine != nil && n.goes == nil {
+			w.ends(id, false)
+			w.notes(n, "crashes")
+			w.runsFor(trioStep)
+			w.runs(id)
+			w.notes(n, "is started by its machine")
+			return
+		}
+	}
+}
+
 // befalls has one thing happen, or none where what is drawn can't: at most one broker crashes, and two stop
 // writing something. No copy is made short that is the last whole one.
 //
@@ -82,7 +113,7 @@ func (w *trioWalk) befalls() {
 		}
 	}
 	runs := n.engine != nil && n.begun
-	switch p := w.draws.IntN(100); {
+	switch p := w.draws.IntN(110); {
 	case p < 10 && runs && !n.aside && stopped < 2:
 		w.is(func() { n.list = true })
 		w.notes(n, "its list stops")
@@ -122,11 +153,14 @@ func (w *trioWalk) befalls() {
 			}
 		}
 		both.Wait()
+	case p >= 100 && down == 0:
+		w.crashesAndStarts()
 	}
 }
 
-// tells has a person tell n order, and notes what comes of it.
+// tells has a person tell n order, and notes what comes of it. What it runs takes ten minutes yet, or nothing.
 func (w *trioWalk) tells(n *trioNode, order NodeOrder) {
+	n.works = []time.Duration{0, 0, 10 * time.Minute}[w.draws.IntN(3)]
 	w.notes(n, fmt.Sprintf("is told to %s: %v", order.Op, w.told(n, order)))
 }
 

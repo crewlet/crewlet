@@ -14,6 +14,8 @@
   - `internal/engine.TestANodeWhoseCopyStoppedGoesPastOneThatWaitsForIt`
   - `internal/engine.TestNoTwoNodesWaitForEachOtherForGood`
   - `internal/engine.TestNoWalkTakesTheLastOfAnything`
+  - `internal/engine.TestTwoThatWaitedForWhatIsOverGoOneAfterTheOther`
+  - `internal/engine.TestOfTwoThatWaitOneClaimsItsTurn`
   - `internal/engine.TestANodeAsksByWhatItGoesFor`
   - `internal/engine.TestANodeIsRestartedBeforeItIsStoppedWhereItsListStopped`
   - `internal/shortcopy.TestWhatTheOthersLackIsFoundAtOnce`
@@ -76,6 +78,10 @@ copy itself doesn't wait for another's, nor for a node that was told to restart 
 only waits, or the two would wait for each other. The one that waits still runs, so
 one goes at a time all the same. So does one that somebody drained, whose own restart
 may be waiting for this one's.
+
+Of two that have drained and only wait, neither holds the other, to restart or to stay
+down. What each waited for may be over by then, and they would wait for each other alone.
+Each claims its turn in the one write that finds nobody else going.
 
 The cluster's list of streams counts as a stream does. A node whose broker no longer
 writes it still writes its streams' copies, and may hold the only whole one of some.

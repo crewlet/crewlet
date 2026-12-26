@@ -413,7 +413,7 @@ func (e *Engine) DrainAtOnce(ctx context.Context, by iam.Actor) {
 // claimAway puts entry on the record where the fleet can spare this node and, for one that
 // restarts, where it would come back.
 func (e *Engine) claimAway(ctx context.Context, entry coord.NodeAway) error {
-	holds, starts := e.holdsGoing(ctx, entry.Reason), make(chan error, 1)
+	holds, starts := e.holdsGoing(ctx, entry.Reason, false), make(chan error, 1)
 	// AT THE SAME TIME, so that whoever asked waits for the slower alone.
 	go func() {
 		var err error
@@ -447,20 +447,22 @@ type awayHolds func(n coord.NodeAway, now fleettime.Clock) bool
 func standsAway(n coord.NodeAway, now fleettime.Clock) bool { return n.Underway(now) }
 
 // holdsGoing is who keeps this node from what it is told to do, for reason. ONE THAT ONLY WAITS RUNS
-// STILL, and may be waiting for just this node: where this one no longer writes a copy, or another's
-// stopped list leaves a short one to its own start alone ([shortcopy.Others.Fuller]), only its
-// restart ends that. Not the other way round, which would leave a stream one written copy. So it is
-// with one that somebody drained, whose restart may be refused for this one; of two such neither holds
-// the other. Still one goes at a time ([Engine.AwaitSpared]). A stop ends nothing, and goes past nobody.
+// STILL, and may be waiting for just this node, whose restart alone ends that: a copy it no longer writes,
+// or a short one that another's stopped list leaves to its own start ([shortcopy.Others.Fuller]). Nor does
+// one that somebody drained hold it then. A stop ends nothing, and goes past neither. BUT ONCE THIS NODE
+// HAS waited ITSELF, no other that only waits holds it, for a stop either: what each waited for may be over,
+// and they'd wait for each other. Still one goes at a time ([Engine.AwaitSpared]).
 //
 // WHAT IS HELD UP BY THIS NODE DOESN'T HOLD IT. No engine starts while a list of streams is stopped. So a
 // node with one waits for whoever goes on running, and for the broker of one that comes back
 // ([brokerBack]), so that never both are down; and so does one that switched its streams off, which the
 // one with the stopped list waits for. One whose short copy waits for its own start goes past one that
 // doesn't get up, once its broker does ([brokerUp]).
-func (e *Engine) holdsGoing(ctx context.Context, reason coord.AwayReason) awayHolds {
+func (e *Engine) holdsGoing(ctx context.Context, reason coord.AwayReason, waited bool) awayHolds {
 	if reason != coord.AwayRestart {
-		return standsAway
+		return func(n coord.NodeAway, now fleettime.Clock) bool {
+			return standsAway(n, now) && (!waited || n.State != coord.AwayWaiting)
+		}
 	}
 	own := e.unwritten()
 	says, told := e.away.current()
@@ -489,8 +491,11 @@ func (e *Engine) holdsGoing(ctx context.Context, reason coord.AwayReason) awayHo
 		case !n.Underway(now):
 			return false
 		case own.metadata && waits:
+			// NOTHING ELSE HOLDS IT FOR ONE UNHEARD, which the majority counts as up ([Engine.brokerNeeds]).
 			return broker(n) == ""
-		case waits || drained:
+		case waits && waited:
+			return false
+		case waits || drained: // Of two that somebody drained neither holds the other.
 			return (!drained || !drains) && !own.any() && !short()
 		case blocks():
 			return n.Runs() && n.State != coord.AwayJoining
@@ -664,7 +669,7 @@ func (e *Engine) held(ctx context.Context, goes *goesFor, boxes *boxWait) (judge
 	}
 	ctx, done := until(ctx, errNotToWait, goes.replaced)
 	defer done()
-	holding := e.holdsGoing(ctx, goes.reason)
+	holding := e.holdsGoing(ctx, goes.reason, true)
 	by.holds = func(n coord.NodeAway, now fleettime.Clock) bool {
 		return n.Reason != coord.AwayDrain && holding(n, now)
 	}
