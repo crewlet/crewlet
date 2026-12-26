@@ -14,10 +14,9 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'look ./internal/engine TestZZTakesItBack'
-          - 'say ./internal/engine ^TestANodeLeftBehindEvictsAPeerThatTrimmed$ 10'
-          - 'say ./internal/engine TestANodeLeftBehind|TestANodeWhose|TestAPeer|TestANodeThat 2'
-          - 'say ./internal/engine TestANodeLeftBehind|TestANodeWhose|TestAPeer|TestANodeThat 2'
+          - 'say ./internal/engine ^TestZv[123]$|^TestANodeLeftBehindEvictsAPeerThatTrimmed$ 3'
+          - 'stress ^TestZv0$ 8 6 no'
+          - 'stress ^TestANodeLeftBehindEvictsAPeerThatTrimmed$ 8 6 no'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -26,7 +25,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 9cfc92485a02806389315dc40baa7c39277c4bae
+          ref: 811825b48f1860e83aa24a78b3e177b51988cc15
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
