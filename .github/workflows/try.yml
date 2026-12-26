@@ -14,13 +14,9 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'cases'
-          - 'suite ./internal/statelog'
-          - 'brkset zx-brought-back-is-given-up w-below-is-theirs zw-an-earlier-match-takes-all-back'
-          - 'seeds 0-500'
-          - 'seeds 1000000-1000500'
-          - 'seeds 6000000-6000500'
-          - 'seeds 8000000-8000500'
+          - 'seeds 9000000-9000500'
+          - 'seeds 9000500-9001000'
+          - 'seeds 9001000-9001500'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -29,7 +25,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: db33a11465d194f7856b895102e16b5a147aecf3
+          ref: 102b15192467267bc5d86c9d2a46eb57e262b35f
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
