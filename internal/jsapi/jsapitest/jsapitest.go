@@ -40,7 +40,8 @@
 // listing of every subject's newest message means reading the stream's blocks.
 // And so are a consumer's REMOVAL ([ConsumerDelete]) and its PULLS
 // ([ConsumerNext]), which a cluster drops for a consumer just made as it drops
-// a leader read.
+// a leader read, and ends unserved where the message loads slower than the pull
+// stands ([SlowLoads]).
 //
 // It intercepts the ACCOUNT's own API (`$JS.API.>`) of a server with no
 // JetStream domain. A domain's API reaches JetStream through mappings of its
@@ -398,6 +399,47 @@ func DropFirst(t testing.TB, srv *server.Server, subject string, n int, signIn .
 		h.Release()
 	}()
 	return h
+}
+
+// SlowLoads has the broker load the message of every pull asked on subject, a
+// [ConsumerNext], for longer than the pull stands: it looks at a wait only once the
+// message is loaded, so each is passed on standing for a nanosecond. One that states no
+// wait has none to outlast, and passes as it was asked. signIn is [Hold]'s.
+func SlowLoads(t testing.TB, srv *server.Server, subject string, signIn ...nats.Option) *Held {
+	t.Helper()
+	var passing sync.WaitGroup
+	t.Cleanup(passing.Wait) // waited for once the interception has ended, as in OwnCopyFirst
+	h := Hold(t, srv, subject, signIn...)
+	passing.Go(func() {
+		for {
+			r, err := h.Next(h.done)
+			if err != nil {
+				return
+			}
+			// ONE HELD AS THE CASE ENDS goes nowhere: the connection may be closed.
+			if err := r.hurry(); err != nil && h.done.Err() == nil {
+				t.Errorf("jsapitest: pass a pull on %s on: %v", subject, err)
+			}
+		}
+	})
+	return h
+}
+
+// hurry is [Read.Pass] for a pull, whose wait is a nanosecond where it states one.
+func (r *Read) hurry() error {
+	var pull server.JSApiConsumerGetNextRequest
+	if err := json.Unmarshal(r.msg.Data, &pull); err != nil {
+		return fmt.Errorf("decode %q: %w", r.msg.Data, err)
+	}
+	if pull.Expires <= 0 {
+		return r.Pass()
+	}
+	pull.Expires = time.Nanosecond
+	body, err := json.Marshal(pull)
+	if err != nil {
+		return err
+	}
+	return r.h.nc.PublishMsg(&nats.Msg{Subject: r.past, Reply: r.msg.Reply, Header: r.msg.Header, Data: body})
 }
 
 // OwnCopyFirst has a member answer the next read asked on subject, a

@@ -208,6 +208,10 @@ func (s *Server) stop() {
 // that signs in puts its own into the URL it dials.
 func (s *Server) URL() string { return s.ns.ClientURL() }
 
+// NATS is the running server, for a case that stands between it and its clients
+// (jsapitest). A restart replaces it.
+func (s *Server) NATS() *server.Server { return s.ns }
+
 // HostPort is the server's host and port, for a case composing its own URL.
 func (s *Server) HostPort() string {
 	addr := s.ns.Addr().(*net.TCPAddr)
