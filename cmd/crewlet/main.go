@@ -327,6 +327,8 @@ Usage:
                               it is started (-now not to wait, -wait to follow it)
   crewlet fleet start <node>  Start the engine of a node that was stopped, or of one
                               that can't run it now, rather than at its next try
+  crewlet fleet settings <node>  What a node runs with, what gives each value, and
+                              whether something keeps its file from being changed
   crewlet fleet broker <cmd>  The fleet broker's members, as the nodes advertise them
                               and as its metadata group counts them: list, and
                               remove a member that is gone for good
