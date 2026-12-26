@@ -10,16 +10,17 @@ import (
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
-// SIGNING OUT THROUGH ANOTHER DATA NODE: the two identity writes this package
-// carries, for a data node whose own identity copy is out of service. Such a
-// node checks its callers against a peer's rows ([Callers]), so it serves
-// sessions its own copy can't end: one opened since the copy stopped, any at
-// all on an evicted node or a log built again.
+// SIGNING OUT THROUGH ANOTHER DATA NODE: two of the four identity writes this
+// package carries (opening.go has a sign-in's), for a data node whose own
+// identity copy is out of service. Such a node checks its callers against a
+// peer's rows ([Callers]), so it serves sessions its own copy can't end: one
+// opened since the copy stopped, any at all on an evicted node or a log built
+// again.
 //
-// ONLY THESE TWO. Each can only take access away, and the node that runs it
-// decides on its own rows whether the session is the named person's
-// ([iamdomain.Writer.EndSession]). What crosses is whom the record names as its
-// author, as the signed request's sender resolved them.
+// EACH CAN ONLY TAKE ACCESS AWAY, and the node that runs it decides on its own
+// rows whether the session is the named person's ([iamdomain.Writer.EndSession]).
+// What crosses is whom the record names as its author, as the signed request's
+// sender resolved them.
 
 // IdentityEnder is the identity log's two ending writes, as a data node with
 // sound rows makes them for another.
@@ -80,11 +81,11 @@ var opIdentityEndSessions = define("identity.end_sessions", opIdempotentWrite, i
 	}).refusedBeforeAsking(func(a endSessionsArgs) error { return authored(a.By) }).
 	byTheWayIn()
 
-// authored refuses an end that names nobody: a node of an older build reads an
+// authored refuses a way-in write that names nobody: a node of an older build reads an
 // author it was not sent as nobody at all.
 func authored(by iamdomain.Author) error {
 	if by.Name == "" || by.Kind == "" {
-		return errors.New("estate: ending a session through another node names who ended it")
+		return errors.New("estate: a sign-in or sign-out written through another node names whose it is")
 	}
 	return nil
 }

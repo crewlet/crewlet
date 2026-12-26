@@ -65,6 +65,10 @@ func (d oneSeatDirectory) PersonByLoginVouched(context.Context, string) (iamdoma
 	return iamdomain.Sighting{}, iamdomain.Vouch{}, errors.New("not asked here")
 }
 
+func (d oneSeatDirectory) SignIn(context.Context, string, string) (iamdomain.SignIn, error) {
+	return iamdomain.SignIn{}, errors.New("not asked here")
+}
+
 func (d oneSeatDirectory) Through() iamdomain.Through { return iamdomain.Through{} }
 
 func (d oneSeatDirectory) SessionStanding(context.Context, string, uint64) (iamdomain.HeldSession, error) {

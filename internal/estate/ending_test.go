@@ -89,13 +89,14 @@ func TestAnEndCrossesWithWhoMadeIt(t *testing.T) {
 	}
 }
 
-// A DATA NODE TAKES TWO WRITES ON THE IDENTITY LOG AND NO OTHER, both the way
-// in's: a third would let whoever holds the fleet's bus change who may sign in
-// through a node that never saw them. No other log's write is the way in's.
+// A DATA NODE TAKES FOUR WRITES ON THE IDENTITY LOG AND NO OTHER, every one the
+// way in's: a sign-in's two and a sign-out's two. Another would let whoever holds
+// the fleet's bus change who may sign in through a node that never saw them. No
+// other log's write is the way in's.
 //
-// Mutation: define another write on identityDomain, or drop byTheWayIn from
-// one of the two.
-func TestTheIdentityLogTakesOnlyEndsFromAnotherNode(t *testing.T) {
+// Mutation: define another write on identityDomain, or drop byTheWayIn from one
+// of the four.
+func TestTheIdentityLogTakesOnlyTheWayInsWritesFromAnotherNode(t *testing.T) {
 	t.Parallel()
 	var got, wayIn []string
 	for name, spec := range registry {
@@ -108,7 +109,8 @@ func TestTheIdentityLogTakesOnlyEndsFromAnotherNode(t *testing.T) {
 	}
 	slices.Sort(got)
 	slices.Sort(wayIn)
-	want := []string{"identity.end_session", "identity.end_sessions"}
+	want := []string{"identity.end_session", "identity.end_sessions", "identity.open_session",
+		"identity.spend_factor"}
 	if !slices.Equal(got, want) || !slices.Equal(wayIn, want) {
 		t.Errorf("the identity log's routed writes are %v and the way in's %v, want %v for both", got, wayIn, want)
 	}

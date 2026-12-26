@@ -37,6 +37,16 @@ type tokenDirectory struct {
 	// rows are current to.
 	standing iamdomain.HeldSession
 	through  iamdomain.Through
+
+	// signIn answers a sign-in's look-up, and nil answers nobody.
+	signIn func(ctx context.Context, login string) (iamdomain.SignIn, error)
+}
+
+func (d tokenDirectory) SignIn(ctx context.Context, login, _ string) (iamdomain.SignIn, error) {
+	if d.err != nil || d.signIn == nil {
+		return iamdomain.SignIn{Lag: d.vouch.Lag}, d.err
+	}
+	return d.signIn(ctx, login)
 }
 
 func (d tokenDirectory) Through() iamdomain.Through { return d.through }
@@ -90,9 +100,16 @@ func (d tokenDirectory) MachineToken(_ context.Context, id string) (credential.T
 // case hands it — none at all for the zero copy — and ending sessions through
 // ends, where the case hands it that.
 type directoryCopy struct {
-	mu   sync.Mutex
-	dir  estate.IdentityReader
-	ends estate.IdentityEnder
+	mu    sync.Mutex
+	dir   estate.IdentityReader
+	ends  estate.IdentityEnder
+	opens estate.IdentityOpener
+}
+
+func (c *directoryCopy) openBy(opens estate.IdentityOpener) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.opens = opens
 }
 
 func (c *directoryCopy) endBy(ends estate.IdentityEnder) {
@@ -110,7 +127,7 @@ func (c *directoryCopy) set(dir estate.IdentityReader) {
 func (c *directoryCopy) For(context.Context, string) (estate.Backend, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return estate.Backend{Identity: c.dir, Ends: c.ends}, true
+	return estate.Backend{Identity: c.dir, Ends: c.ends, Opens: c.opens}, true
 }
 
 // statelessWithDirectory is a node holding no data whose router asks one data

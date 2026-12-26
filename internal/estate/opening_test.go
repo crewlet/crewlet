@@ -1,0 +1,291 @@
+package estate
+
+import (
+	"context"
+	"encoding/json"
+	"reflect"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/iamdomain"
+	"github.com/crewlet/crewlet/internal/statelog"
+)
+
+// signInCredentials is what jane holds beside her password: an authenticator
+// app, recovery codes, and three a sign-in never reads.
+var signInCredentials = []iamdomain.Credential{
+	{ID: "c-app", Method: iamdomain.MethodTOTP, Verifier: "enc:v1:k2:c2VhbGVkLXNlZWQ=",
+		Extra: map[string]json.RawMessage{"last_step": json.RawMessage("7")}},
+	{ID: "c-codes", Method: iamdomain.MethodRecovery,
+		Extra: map[string]json.RawMessage{"verifiers": json.RawMessage(`["hash-of-a-code"]`)}},
+	{ID: "c-token", Method: iamdomain.MethodToken, Verifier: "hash-of-a-machine-token"},
+	{ID: "c-link", Method: iamdomain.MethodReset, Verifier: "hash-of-a-reset-link"},
+	{ID: "c-old", Method: iamdomain.MethodPassword, Verifier: "hash-of-an-old-password",
+		RevokedAt: time.Unix(5, 0).UTC()},
+}
+
+// opener is a data node's identity writer as a sign-in's writes reach it,
+// answering every one alike and recording each it ran.
+type opener struct {
+	mu     sync.Mutex
+	opened []openSessionArgs
+	spent  []spendFactorArgs
+	answer statelog.Result
+	err    error
+}
+
+func (o *opener) OpenSessionBy(_ context.Context, by iamdomain.Author, in iamdomain.SessionStart) (
+	iamdomain.SessionOpened, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.opened = append(o.opened, openSessionArgs{By: by, Start: in})
+	return iamdomain.SessionOpened{Result: o.answer, Epoch: 4, Generation: 2}, o.err
+}
+
+func (o *opener) SpendSecondFactorBy(_ context.Context, by iamdomain.Author, in iamdomain.FactorSpend) (
+	iamdomain.FactorSpent, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.spent = append(o.spent, spendFactorArgs{By: by, Spend: in})
+	return iamdomain.FactorSpent{Result: o.answer, Remaining: 6}, o.err
+}
+
+func (o *opener) ran() (opened []openSessionArgs, spent []spendFactorArgs) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return append(opened, o.opened...), append(spent, o.spent...)
+}
+
+var (
+	openedAt = statelog.Result{Outcome: statelog.OutcomeApplied, OpID: "op-1",
+		Position: statelog.Position{Stream: identityStream, Seq: 70}}
+	janeHerself = iamdomain.Author{Name: "jane.doe", Kind: iam.KindPerson,
+		OperatorID: iam.SessionName(sessionLineage)}
+	aSignIn = iamdomain.SessionStart{Lineage: sessionLineage, Person: "p-1", OpID: "op-1",
+		AbsoluteExpiresAt: fleettime.StoredDeadline(time.Unix(9000, 0).UTC()),
+		ProvedAt:          fleettime.New(func() time.Time { return time.Unix(1000, 0).UTC() }, nil).Proved(),
+		Proof:             iamdomain.SessionProof{Password: "c-1", Factor: "c-app"},
+		After:             statelog.Position{Stream: identityStream, Seq: 66},
+		EnrolmentOnly:     true, UserAgent: "a browser", Remote: "203.0.113.9", NoWait: true}
+	aCode = iamdomain.FactorSpend{PersonID: "p-1", Credential: "c-app", Step: 41, OpID: "op-2",
+		Reason: "spent a totp second factor", After: statelog.Position{Stream: identityStream, Seq: 66}}
+)
+
+// A SIGN-IN'S ROWS CROSS AS THEY ARE STORED AND NARROWED to what it is decided
+// on: a sealed password and seed, the recovery codes' hashes, the keys the
+// company's passwords are under, and where the rows stand. No grant, no machine
+// token's or link's hash, and nothing revoked.
+//
+// Mutation: answer the directory's row whole.
+func TestASignInsRowsCrossNarrowed(t *testing.T) {
+	t.Parallel()
+	f := newFleet(t, "data-a")
+	at := statelog.Position{Stream: identityStream, Seq: 66}
+	f.nodes["data-a"].set(func(n *fakeNode) {
+		n.directory = directory{signInAt: at, vouch: iamdomain.Vouch{Lag: 3 * time.Second}}
+	})
+	got, err := f.client.Callers(iamdomain.Through{}).SignIn(t.Context(), "jane.doe", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := iamdomain.SignIn{PasswordKeys: []string{"k1", "k2"}, At: at, Lag: 3 * time.Second,
+		Person: iamdomain.Sighting{ID: "p-1", Kind: iam.KindPerson, Stage: iam.StageActive,
+			Login: "jane.doe", Seat: "jane", Credentials: []iamdomain.Credential{
+				{ID: "c-1", Method: iamdomain.MethodPassword, Verifier: verifier},
+				signInCredentials[0], signInCredentials[1]}}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("the look-up answered\n%+v, want\n%+v", got, want)
+	}
+	wire, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range []string{"hash-of-a-machine-token", "hash-of-a-reset-link",
+		"hash-of-an-old-password", string(iam.GrantAdmin)} {
+		if strings.Contains(string(wire), secret) {
+			t.Errorf("the answer carries %q, which a sign-in never reads", secret)
+		}
+	}
+}
+
+// NOBODY ON THE WIRE LOOKS LIKE ANYBODY ELSE'S ABSENCE: a login nobody holds and
+// one whose row doesn't open are both answered by the first node asked, as nobody,
+// with the company's keys. An error for either would send the asker to a second
+// node, or be answered apart from every other login.
+//
+// Mutation: hand the unreadable row's error back.
+func TestANameThatLeadsToNobodyIsOneAnswer(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		login string
+	}{
+		"nobody's":         {login: "nobody.here"},
+		"a row unreadable": {login: "broken.row"},
+		"nothing is typed": {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFleet(t, "data-a", "data-b")
+			var asks atomic.Int64
+			for _, n := range f.nodes {
+				n.set(func(n *fakeNode) { n.directory = directory{signIns: &asks} })
+			}
+			got, err := f.client.Callers(iamdomain.Through{}).SignIn(t.Context(), tc.login, "")
+			if err != nil || got.Person.ID != "" || len(got.PasswordKeys) != 2 {
+				t.Errorf("the look-up answered %+v, %v, want nobody and the company's two keys", got, err)
+			}
+			if asks.Load() != 1 {
+				t.Errorf("%d nodes were asked, want one", asks.Load())
+			}
+		})
+	}
+}
+
+// ROWS OLDER THAN THE ASKER'S OWN SIGN NOBODY IN: a password replaced before the
+// asker's copy stopped would still open there. Mutation: look up with the zero
+// NotBefore.
+func TestASignInIsNeverLookedUpOnRowsOlderThanTheAskers(t *testing.T) {
+	t.Parallel()
+	f := newFleet(t, "data-a")
+	through := func(seq uint64) iamdomain.Through {
+		return iamdomain.Through{KeyedTo: time.Unix(1000, 0).UTC(),
+			At: statelog.Position{Stream: identityStream, Seq: seq}}
+	}
+	f.nodes["data-a"].set(func(n *fakeNode) { n.directory = directory{through: through(40)} })
+	for own, served := range map[uint64]bool{40: true, 41: false} {
+		got, err := f.client.Callers(through(own)).SignIn(t.Context(), "jane.doe", "")
+		if answered := err == nil && got.Person.ID == "p-1"; answered != served {
+			t.Errorf("rows through 40 answer an asker at %d = %v (%v), want %v", own, answered, err, served)
+		}
+	}
+}
+
+// A SIGN-IN'S WRITES CROSS WHOLE: whom they name, what was proved, where the rows
+// it was proved on stood, and the operation; and their answers raise the asker's
+// floor, so the next request is checked on rows that hold the session.
+//
+// Mutations: drop By, Proof or After on the way; drop Observe from either.
+func TestASignInsWritesCrossWhole(t *testing.T) {
+	t.Parallel()
+	f := newFleet(t, "data-a")
+	run := &opener{answer: openedAt}
+	f.nodes["data-a"].set(func(n *fakeNode) { n.opens = run })
+	spent, err := f.client.Opens().SecondFactor(t.Context(), janeHerself, aCode)
+	if err != nil || spent != (iamdomain.FactorSpent{Result: openedAt, Remaining: 6}) {
+		t.Fatalf("the spend = %+v, %v", spent, err)
+	}
+	if floors := f.client.floorsFor(opIdentitySession.spec); len(floors) != 1 || floors[0] != openedAt.Position {
+		t.Errorf("after the spend the floor is %v, want %v", floors, openedAt.Position)
+	}
+	run.answer.Position.Seq++
+	opened, err := f.client.Opens().Session(t.Context(), janeHerself, aSignIn)
+	if err != nil || opened != (iamdomain.SessionOpened{Result: run.answer, Epoch: 4, Generation: 2}) {
+		t.Fatalf("the session = %+v, %v", opened, err)
+	}
+	if floors := f.client.floorsFor(opIdentitySession.spec); len(floors) != 1 || floors[0] != run.answer.Position {
+		t.Errorf("after the open the floor is %v, want %v", floors, run.answer.Position)
+	}
+	gotOpened, gotSpent := run.ran()
+	if len(gotOpened) != 1 || gotOpened[0].By != janeHerself || !reflect.DeepEqual(gotOpened[0].Start, aSignIn) {
+		t.Errorf("the data node opened %+v, want %+v by %+v", gotOpened, aSignIn, janeHerself)
+	}
+	if len(gotSpent) != 1 || gotSpent[0] != (spendFactorArgs{By: janeHerself, Spend: aCode}) {
+		t.Errorf("the data node spent %+v, want %+v by %+v", gotSpent, aCode, janeHerself)
+	}
+}
+
+// A SIGN-IN'S WRITE NAMING NOBODY IS ASKED OF NOBODY. Mutation: drop
+// refusedBeforeAsking from either.
+func TestASignInsWriteNamesWhoMadeIt(t *testing.T) {
+	t.Parallel()
+	f := newFleet(t, "data-a")
+	run := &opener{answer: openedAt}
+	f.nodes["data-a"].set(func(n *fakeNode) { n.opens = run })
+	_, openErr := f.client.Opens().Session(t.Context(), iamdomain.Author{}, aSignIn)
+	_, spendErr := f.client.Opens().SecondFactor(t.Context(), iamdomain.Author{}, aCode)
+	opened, spent := run.ran()
+	if openErr == nil || spendErr == nil || len(opened)+len(spent) != 0 {
+		t.Errorf("writes naming nobody = %v and %v, and %d ran; want both refused here",
+			openErr, spendErr, len(opened)+len(spent))
+	}
+}
+
+// A NODE THAT CAN'T TAKE A SIGN-IN'S WRITE LEAVES IT TO THE NEXT: its rows don't
+// hold the person yet, or it holds a record it can't read, or publishes nothing.
+// What was decided about the sign-in is every node's answer, and one that may have
+// a record behind it is never made a second time elsewhere.
+//
+// Mutation: answer either write's error as it came.
+func TestASignInsWriteMovesOnFromANodeThatCannotMakeIt(t *testing.T) {
+	t.Parallel()
+	at := statelog.Position{Stream: identityStream, Seq: 9}
+	for name, tc := range map[string]struct {
+		err   error
+		none  bool
+		moves bool
+	}{
+		"rows without the person": {err: &statelog.Unavailable{Reason: statelog.ReasonBehind}, moves: true},
+		"a record it can't read":  {err: &statelog.Unavailable{Reason: statelog.ReasonDeferred}, moves: true},
+		"evicted":                 {err: &statelog.Unavailable{Reason: statelog.ReasonEvicted}, moves: true},
+		"publishes nothing":       {none: true, moves: true},
+		"the proof is over":       {err: iamdomain.ErrProofOver},
+		"the code was used":       {err: iamdomain.ErrFactorSpent},
+		"a copy of its own":       {err: iamdomain.ErrCollapsed},
+		"the person is removed":   {err: &statelog.Unavailable{Reason: statelog.ReasonDeleted}},
+		"a record in doubt":       {err: &statelog.Unavailable{Reason: statelog.ReasonEvicted, Position: at}},
+	} {
+		for what, ask := range map[string]func(*Router) error{
+			"open": func(r *Router) error {
+				_, err := r.Opens().Session(t.Context(), janeHerself, aSignIn)
+				return err
+			},
+			"spend": func(r *Router) error {
+				_, err := r.Opens().SecondFactor(t.Context(), janeHerself, aCode)
+				return err
+			},
+		} {
+			t.Run(what+", "+name, func(t *testing.T) {
+				t.Parallel()
+				f := newFleet(t, "data-a", "data-b")
+				_, first := f.first(t, f.client)
+				next := &opener{answer: openedAt}
+				first.set(func(n *fakeNode) {
+					if !tc.none {
+						n.opens = &opener{err: tc.err}
+					}
+				})
+				f.other(first).set(func(n *fakeNode) { n.opens = next })
+				err := ask(f.client)
+				opened, spent := next.ran()
+				if moved := len(opened)+len(spent) == 1; moved != tc.moves {
+					t.Fatalf("the next node was asked = %v, want %v (%v)", moved, tc.moves, err)
+				}
+				if tc.moves && err != nil {
+					t.Errorf("%v, want the next node's answer", err)
+				}
+				if !tc.moves && err == nil {
+					t.Error("answered as made, want the first node's own refusal")
+				}
+			})
+		}
+	}
+}
+
+// EVERY WRITE OF THE WAY IN HAS THE SAME SHORT WAIT, though the person's request
+// has a deadline of its own. Mutation: drop the attempt from byTheWayIn.
+func TestEveryWriteOfTheWayInWaitsAlike(t *testing.T) {
+	t.Parallel()
+	for name, spec := range registry {
+		if spec.origin != originWayIn {
+			continue
+		}
+		if spec.attempt == nil || spec.attempt(nil, Production()) != WayInAttempt {
+			t.Errorf("%s waits something else than %s on one node", name, WayInAttempt)
+		}
+	}
+}
