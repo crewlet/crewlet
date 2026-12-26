@@ -5,6 +5,7 @@ package executor_test
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -689,6 +690,38 @@ func TestClaudeCodeKeepsItsLogOnEveryReleaseThatTakesIt(t *testing.T) {
 		}
 		if marks, err := os.ReadFile(p.ClaudeMarks()); err != nil || strings.Contains(string(marks), executor.LostUnreadMark) { //nolint:gosec // the case's own file
 			t.Errorf("%q: a run with nothing to log left the marks %q (%v), want none of a log not read", version, marks, err)
+		}
+	}
+}
+
+// A LOG THAT CAN'T BE MADE ENDS NO RUN, AND IS SAID: the harness starts without the option,
+// and its run says that what it lost wasn't read, on a release that takes one alone.
+//
+// Mutations, each red: make the file in the script's own shell, or leave its failure unsaid.
+func TestAClaudeCodeLogThatCannotBeMadeEndsNoRunAndIsSaid(t *testing.T) {
+	t.Parallel()
+	for name, inTheWay := range map[string]func(executor.Paths) error{
+		"a file in its directory's place": func(p executor.Paths) error { return os.WriteFile(filepath.Dir(p.ClaudeDebugLog()), nil, 0o600) },
+		"a directory in its own place":    func(p executor.Paths) error { return os.MkdirAll(p.ClaudeDebugLog(), 0o700) },
+	} {
+		for _, sh := range boxShells(t) {
+			for version, said := range map[string]bool{"2.1.358 (Claude Code)": true, "2.1.142 (Claude Code)": false} {
+				t.Run(name+", "+sh.name+", "+version, func(t *testing.T) {
+					t.Parallel()
+					p := executor.Paths{Home: t.TempDir()}
+					if err := errors.Join(os.MkdirAll(p.WorkDir(), 0o700), inTheWay(p)); err != nil {
+						t.Fatal(err)
+					}
+					args, _ := scriptArgv(t, sh, scriptFor(claude(), sandbox.RunRequest{Brief: "x"}, p, ""), version)
+					if slices.Contains(args, "--debug-file") {
+						t.Errorf("the harness was handed a log that couldn't be made: %q", args)
+					}
+					marks, err := os.ReadFile(p.ClaudeMarks()) //nolint:gosec // the case's own file
+					if err != nil || strings.Contains(string(marks), executor.LostUnreadMark) != said {
+						t.Errorf("the marks are %q (%v), want a log not read said %t", marks, err, said)
+					}
+				})
+			}
 		}
 	}
 }

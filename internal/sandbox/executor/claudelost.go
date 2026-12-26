@@ -52,20 +52,25 @@ const (
 // claudeLogOn is the part of a run's script that starts its harness with the log on.
 // THE SCRIPT MAKES THE FILE ITSELF: Claude Code makes none where it has nothing to
 // write, so one gone at the end was taken away, by a run that cleared its temporary
-// files, and may have told of a loss. dl is set while the log is to be read.
+// files, and may have told of a loss. A FILE THAT CAN'T BE MADE ENDS NO RUN, so it is
+// tried in a shell of its own: a redirection `:` fails at ends the shell it stands in.
+// dl is 1 while the log is to be read, 0 where the release takes one and none could be
+// made, and empty where the release takes none.
 func claudeLogOn(p Paths) string {
-	q := shellword.Quote
-	return `if at ` + floorArgs(claudeLostFloor) + ` && mkdir -p ` + q(path.Dir(p.ClaudeDebugLog())) + ` && : > ` + q(p.ClaudeDebugLog()) +
-		`; then dl=1; set -- "$@" --debug-file ` + q(p.ClaudeDebugLog()) + "; export CLAUDE_CODE_DEBUG_LOG_LEVEL=warn; fi\n"
+	log := shellword.Quote(p.ClaudeDebugLog())
+	return `dl=; if at ` + floorArgs(claudeLostFloor) + `; then dl=0; if ( mkdir -p ` + shellword.Quote(path.Dir(p.ClaudeDebugLog())) +
+		` && : > ` + log + ` ) 2> /dev/null; then dl=1; set -- "$@" --debug-file ` + log + "; export CLAUDE_CODE_DEBUG_LOG_LEVEL=warn; fi; fi\n"
 }
 
 // claudeLostRead is the part of a run's script that says what its log holds of a
-// request lost, by marks alone, and nothing where the log was never on.
+// request lost, by marks alone: that it wasn't read where none could be made, and nothing
+// where the release takes none.
 func claudeLostRead(p Paths) string {
 	q, log := shellword.Quote, shellword.Quote(p.ClaudeDebugLog())
 	say := func(mark string) string { return `printf '\n%s\n' ` + q(mark) }
 	has := func(line string) string { return `LC_ALL=C grep -a -q -e ` + q(line) + ` ` + log }
-	return `if [ -n "${dl-}" ]; then
+	return `if [ "${dl-}" = 0 ]; then ` + say(lostUnreadMark) + `
+elif [ -n "${dl-}" ]; then
 [ -e ` + log + ` ] || [ -L ` + log + ` ] || ` + say(lostUnreadMark) + `
 ` + lostRequestRead(p.ClaudeDebugLog(), claudeLostLine, claudeLastAttempt) + `
 if crplain ` + log + `; then
