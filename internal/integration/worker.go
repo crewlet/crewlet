@@ -1,9 +1,11 @@
 package integration
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"math/rand/v2"
 	"net/http"
 	"slices"
@@ -263,6 +265,11 @@ type Registration struct {
 	// wired still reconciles, and a disconnect asked for there waits for
 	// a node that can rather than failing the tick.
 	Disconnector Disconnector
+
+	// Module names the installed module a connection is to, for a surface
+	// that comes from [Options.Connections]. Its row carries it, so the row is
+	// known for a connection's once the connection is gone ([State.Module]).
+	Module string
 }
 
 // DutyFunc claims the single-owner reconcile duty for one tick.
@@ -279,6 +286,15 @@ type Options struct {
 	// overwrite the other's state every tick, and the last writer would
 	// decide what an operator sees.
 	Registrations []Registration
+
+	// Connections are the company's connections to installed modules, and
+	// every one a recorded row is of although the document has it no longer:
+	// that one's pass answers [ErrNotConfigured], which forgets the row, or
+	// its disconnect finishes.
+	//
+	// ASKED ON EVERY TICK, unlike Registrations: which modules a company
+	// installed and connected changes under a running loop. Nil is none.
+	Connections func(recorded []State) []Registration
 
 	Store    Store
 	Schedule Schedule
@@ -371,8 +387,8 @@ type Options struct {
 // identities for one agent and the engine records whichever wrote last, which
 // is not a state any later pass can detect or repair.
 type Worker struct {
-	byKind       map[Kind]Registration
-	order        []Kind
+	surfaces     []Registration
+	connections  func(recorded []State) []Registration
 	store        Store
 	schedule     Schedule
 	claim        DutyFunc
@@ -503,9 +519,9 @@ func (w *Worker) takeRefresh(kind Kind) bool {
 
 // New builds the worker, refusing a registration set it could not run.
 func New(opts Options) (*Worker, error) {
-	byKind := make(map[Kind]Registration, len(opts.Registrations))
-	order := make([]Kind, 0, len(opts.Registrations))
-	for _, reg := range opts.Registrations {
+	seen := map[Kind]bool{}
+	surfaces := slices.Clone(opts.Registrations)
+	for _, reg := range surfaces {
 		// A REGISTRATION MUST DO ONE OF THE TWO THINGS. Most do both:
 		// converge a surface and, when asked, remove it. A surface this
 		// build has no pass for can only be removed: Slack's apps are
@@ -528,15 +544,14 @@ func New(opts Options) (*Worker, error) {
 				"integration: %q is not a surface this build converges; "+
 					"add it to integration.Kinds or drop the registration", kind)
 		}
-		if _, dup := byKind[kind]; dup {
+		if seen[kind] {
 			return nil, fmt.Errorf(
 				"integration: %s is registered twice; two reconcilers for one "+
 					"surface would each overwrite the other's status", kind)
 		}
-		byKind[kind] = reg
-		order = append(order, kind)
+		seen[kind] = true
 	}
-	if opts.Store == nil && len(byKind) > 0 {
+	if opts.Store == nil && (len(surfaces) > 0 || opts.Connections != nil) {
 		return nil, errors.New(
 			"integration: reconcilers are registered but there is nowhere to " +
 				"record what they find; give Options.Store a coordination store")
@@ -551,8 +566,8 @@ func New(opts Options) (*Worker, error) {
 	// Atlassian creates the account Jira and Confluence authenticate as, so
 	// visiting the products first asks about an account one pass away from
 	// existing — which the card drew as a 401 an operator had to act on.
-	slices.SortFunc(order, func(a, b Kind) int {
-		return slices.Index(ConvergeOrder, a) - slices.Index(ConvergeOrder, b)
+	slices.SortFunc(surfaces, func(a, b Registration) int {
+		return slices.Index(ConvergeOrder, a.kind()) - slices.Index(ConvergeOrder, b.kind())
 	})
 
 	interval := opts.Interval
@@ -572,7 +587,7 @@ func New(opts Options) (*Worker, error) {
 		spread = spreadWait
 	}
 	return &Worker{
-		byKind: byKind, order: order, store: opts.Store,
+		surfaces: surfaces, connections: opts.Connections, store: opts.Store,
 		schedule: opts.Schedule.WithDefaults(), claim: opts.ClaimDuty,
 		guard:        opts.Guard,
 		admits:       opts.Admits,
@@ -592,7 +607,7 @@ func (w *Worker) Start(ctx context.Context) {
 	if w.stop != nil {
 		return
 	}
-	if len(w.byKind) == 0 {
+	if len(w.surfaces) == 0 && w.connections == nil {
 		log.InfoContext(ctx, "integration_reconciler_idle",
 			"detail", "no integration in this company declares provisioning")
 		return
@@ -619,7 +634,7 @@ func (w *Worker) Stop() {
 func (w *Worker) run(ctx context.Context, done chan struct{}) {
 	defer close(done)
 	log.InfoContext(ctx, "integration_reconciler_started",
-		"interval", w.interval, "surfaces", len(w.byKind))
+		"interval", w.interval, "surfaces", len(w.surfaces))
 
 	// A pass immediately, so a restart picks up whatever came due while the
 	// process was down rather than waiting out a full tick. Its own failure
@@ -734,10 +749,11 @@ func (w *Worker) Tick(ctx context.Context) {
 		// longer the current one.
 		w.unconfigured.Clear()
 	}
-	for _, kind := range w.order {
+	for _, reg := range w.registered(states) {
 		if ctx.Err() != nil {
 			return
 		}
+		kind := reg.kind()
 		state, known := states[kind]
 		if !known {
 			// FIRST SIGHT IS DUE NOW. A surface that has never been
@@ -782,10 +798,32 @@ func (w *Worker) Tick(ctx context.Context) {
 		if !w.stillHoldsDuty(ctx) {
 			return
 		}
-		w.visit(ctx, kind, forced, now)
+		w.visit(ctx, reg, forced, now)
 	}
 
 	w.forgetDeparted(ctx, states)
+}
+
+// registered is every surface a tick looks at: this build's own, then the
+// company's connections as they are now.
+//
+// A CONNECTION NEVER TAKES A BUILT-IN'S PLACE. The document refuses one of
+// that name, and one that got here anyway would be a second reconciler over
+// one row, which [New] refuses for this build's own.
+func (w *Worker) registered(states map[Kind]State) []Registration {
+	if w.connections == nil {
+		return w.surfaces
+	}
+	recorded := slices.SortedFunc(maps.Values(states), func(a, b State) int {
+		return cmp.Compare(a.Kind, b.Kind)
+	})
+	out := slices.Clone(w.surfaces)
+	for _, reg := range w.connections(recorded) {
+		if !reg.kind().Valid() {
+			out = append(out, reg)
+		}
+	}
+	return out
 }
 
 // visit takes the surface's guard and does whatever the row then says.
@@ -797,7 +835,8 @@ func (w *Worker) Tick(ctx context.Context) {
 // load and guard a CONVERGE pass, which finds the block still present and
 // reports the surface healthy. The due check is repeated too: a dashboard
 // pass meanwhile has moved NextAttemptAt, sparing the app a repeated ask.
-func (w *Worker) visit(ctx context.Context, kind Kind, forced bool, now time.Time) {
+func (w *Worker) visit(ctx context.Context, reg Registration, forced bool, now time.Time) {
+	kind := reg.kind()
 	bounded, release, held, err := w.hold(ctx, kind)
 	switch {
 	case err != nil:
@@ -845,10 +884,10 @@ func (w *Worker) visit(ctx context.Context, kind Kind, forced bool, now time.Tim
 		return
 	}
 	if state.TearingDown() {
-		w.tearDown(ctx, bounded, kind, state, now)
+		w.tearDown(ctx, bounded, reg, state, now)
 		return
 	}
-	if w.byKind[kind].Reconciler == nil {
+	if reg.Reconciler == nil {
 		// TEARDOWN-ONLY. There is nothing to converge here, so a due
 		// surface with no disconnect in flight has nothing for this tick
 		// to do. Its row is not necessarily empty — the setup form stamps
@@ -856,7 +895,7 @@ func (w *Worker) visit(ctx context.Context, kind Kind, forced bool, now time.Tim
 		// [Worker.forgetDeparted] has anything to say about that.
 		return
 	}
-	w.reconcile(ctx, bounded, kind, state, now)
+	w.reconcile(ctx, bounded, reg, state, now)
 }
 
 // hold takes the surface's guard, or waves the tick through where there is
@@ -937,9 +976,9 @@ func (w *Worker) load(ctx context.Context) (map[Kind]State, error) {
 // reconcile folds through [Observe]: what a status row says must not depend
 // on which path produced it.
 func (w *Worker) tearDown(
-	ctx, bounded context.Context, kind Kind, state State, now time.Time,
+	ctx, bounded context.Context, reg Registration, state State, now time.Time,
 ) {
-	reg := w.byKind[kind]
+	kind := reg.kind()
 	if reg.Disconnector == nil {
 		// THIS NODE CANNOT, which is not a failure of the disconnect. A
 		// node whose roles leave the passes unwired still runs the loop,
@@ -1029,9 +1068,9 @@ func (w *Worker) currentRegistration(kind Kind) string {
 // compare-and-set, and the lease held across the read, the pass and the write
 // is the whole of why no second writer can lose an update here.
 func (w *Worker) reconcile(
-	ctx, bounded context.Context, kind Kind, state State, now time.Time,
+	ctx, bounded context.Context, reg Registration, state State, now time.Time,
 ) {
-	reg := w.byKind[kind]
+	kind := reg.kind()
 	// THE PASS ON THE BOUNDED CONTEXT, so it cannot outlive the lease
 	// protecting it; the record below on the tick's, so the margin the lease
 	// keeps behind that deadline is what the write actually gets to use.
@@ -1047,6 +1086,7 @@ func (w *Worker) reconcile(
 	// surface produced it. It carries the field stamped above through.
 	LogWhole(ctx, kind, findings, err)
 	state, forget := Observe(state, kind, findings, err, now)
+	state.Module = reg.Module
 	// THE ADDRESS THIS PASS RAN AGAINST, on every pass rather than only a
 	// successful one: what it answers is "where is this surface's
 	// registration pointing", and a pass that failed still registered
@@ -1166,10 +1206,11 @@ func (w *Worker) forgetDeparted(ctx context.Context, states map[Kind]State) {
 		// address.
 		return
 	}
-	for _, kind := range w.order {
+	for _, reg := range w.surfaces {
+		kind := reg.kind()
 		state, recorded := states[kind]
 		switch {
-		case !recorded, w.byKind[kind].Reconciler != nil,
+		case !recorded, reg.Reconciler != nil,
 			state.TearingDown(), w.configured(kind):
 			continue
 		}
