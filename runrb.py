@@ -13,7 +13,7 @@ MODEL='TestAFleetAgreesWhoIsEvicted'; ROWS='TestTheRowsAnswerForAGateTheySettled
 CORE='TestTheRowsAnswerForAGateTheySettled|TestAGateOnALogBuiltAgainCountsWhereItsWriterStood|Test.*(Reanchor|Recreated|Evict|Gate|Stand).*'
 B=lambda n,f,o,w,p=CH,t=CASES:(n,f,o,w,p,t)
 BREAKS=[
-B('w-model-never-excuses-a-copy','internal/chatlet/fleetcopies_test.go','\treturn back\n}','\treturn false\n}','./internal/chatlet ./internal/statelog','.'),
+B('w-model-never-excuses-a-copy','internal/chatlet/fleetcopies_test.go','\treturn back\n}','\treturn back && false\n}','./internal/chatlet ./internal/statelog','.'),
 B('zv-back-again-unsaid','internal/statelog/reanchorstanding.go','stays = after.keepOut(g, plan.GivenUp)','stays = after.keepOut(g, nil)','./internal/chatlet ./internal/statelog','.'),
 B('zv-named-below-the-log','internal/statelog/reanchor.go','!in.evictsNobody() || in.belowFloor() && !in.Trimmed','!in.evictsNobody() || !in.Trimmed','./internal/chatlet ./internal/statelog','.'),
 B('zt-reads-past-the-first','internal/statelog/replaced.go','if cp.At.Seq >= in.FirstSeq {','if true {','./internal/chatlet ./internal/statelog','.'),
