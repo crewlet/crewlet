@@ -294,7 +294,7 @@ type Kept struct {
 	Label string `json:"label"`
 
 	// Made says that the engine made it, for a person to paste at the vendor.
-	Made bool `json:"made,omitempty"`
+	Made bool `json:"made"`
 
 	// Value is empty for a secret, which SecretName is the name of.
 	Value string `json:"value,omitempty"`
