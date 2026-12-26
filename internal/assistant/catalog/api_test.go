@@ -805,6 +805,38 @@ func TestDescribeAPIListsWhatThePersonMayUse(t *testing.T) {
 	}
 }
 
+// A ROUTE WHOSE ROW ENDS BY POINTING AT A SECTION IS DOCUMENTED BY THAT TOO: the row says what the route is for, and the
+// section what it is sent. One that no answer holds is about far more than the route, and is left where it is.
+//
+// Mutations: answer with the row alone; follow it to a section of any length; take the section another row points at.
+func TestDescribeAPIFollowsARowToItsSection(t *testing.T) {
+	t.Parallel()
+	table, err := catalog.NewRouteTable([]catalog.Route{
+		{Pattern: "GET /fleet/settings/{node}", Action: authz.ActionFleetRead},
+		{Pattern: "PATCH /fleet/settings/{node}", Action: authz.ActionFleetOperate, DryRun: true},
+		{Pattern: "GET /worklet"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	docs := catalog.GenericTools(table, admin, nil)[0]
+	for _, tc := range []struct{ route, section, says string }{
+		{"PATCH /fleet/settings/{node}", "Changing a node's settings", `{"settings": {"node": {"max_concurrent": 4}`},
+		{"GET /fleet/settings/{node}", "A node's settings", "Every setting the node runs with"},
+		{"GET /worklet", "", "a filtered listing of work items"},
+	} {
+		got, err := docs.Docs(catalog.Args{"route": tc.route})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, section, _ := strings.Cut(got, "\n## ")
+		section, _, _ = strings.Cut(section, "\n")
+		if section != tc.section || !strings.Contains(got, tc.says) {
+			t.Errorf("%s is documented by %q, want the section %q and that it says %q", tc.route, got, tc.section, tc.says)
+		}
+	}
+}
+
 // A GENERIC READ IS HANDED TO THE MODEL WHOLE, REDACTED AND FENCED.
 //
 // The model is handed the answer itself, nested fields included, every string
