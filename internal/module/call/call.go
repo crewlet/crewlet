@@ -145,8 +145,6 @@ func (c *Caller) Send(ctx context.Context, r *module.Request, to For) (*Answer, 
 			return answer, nil
 		}
 		switch {
-		case ctx.Err() != nil:
-			return nil, failed
 		case failed.Outcome == module.Refused && len(p.fetched) > 0 && !renewed:
 			c.fetches.drop(p.fetched)
 			renewed = true
