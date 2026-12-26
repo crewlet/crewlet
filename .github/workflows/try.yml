@@ -15,7 +15,9 @@ jobs:
       matrix:
         what:
           - 'cases'
-          - 'suite ./internal/statelog/...'
+          - 'one TestAStoppedPeerIsPassedOnlyWhereNoEvictionCounts TestNobodyIsSentToEvictWhereTheFloorCantBeRead TestTwoRunningNodesThatBothStoppedAreToldOneWay'
+          - 'suite ./internal/statelog/... ./internal/worklet'
+          - 'hist 10060255 10060366'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -24,7 +26,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 01bfbb04ff5bc9f00ac8312c898ec075d2cddbb7
+          ref: db2cd6853504053f63311d547e2e1cde8ad689d3
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
