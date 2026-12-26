@@ -17,16 +17,16 @@ import (
 
 // THE BEARER'S WIRE FORMAT.
 //
-//	v4.<key tag>.<generation>.<lineage>~<person>.<epoch>.<start position>.<signed in>.<absolute expiry>.<issued>.<idle expiry>[.<scope>][.issuer].<mac>
+//	v4.<key tag>.<generation>.<lineage>~<person>.<epoch>.<start position>.<signed in>.<absolute expiry>.<issued>.<idle expiry>[.<scope>][.undated][.issuer].<mac>
 //
-// Eleven fields, the session's pair joined by `~`, plus a scope on a restricted
-// session and `issuer` on one an issuer proved (ADR-0185), each one a node must
-// answer with: the KEY TAG; the GENERATION (one write ends every session); the LINEAGE (the session's
-// identity) and PERSON; the EPOCH, which with the signature proves a sign-in on
-// a node that has NOT YET APPLIED its start record; the START POSITION (ended
-// versus not yet seen); the SIGN-IN and ABSOLUTE instants, which no re-issue
-// moves; the ISSUE and IDLE instants, which every re-issue moves with no store
-// write, so a node can enforce SHORTER limits ([Bearer.EndsUnder], ADR-0152).
+// Eleven fields, the session's pair joined by `~`, then its attributes
+// ([Bearer.EnrolmentOnly], [Bearer.Undated], [Bearer.Issuer]): the KEY TAG; the
+// GENERATION (one write ends every session); the LINEAGE (the session's identity)
+// and PERSON; the EPOCH, which with the signature proves a sign-in on a node that
+// has NOT YET APPLIED its start record; the START POSITION (ended versus not yet
+// seen); the SIGN-IN and ABSOLUTE instants, which no re-issue moves; the ISSUE and
+// IDLE instants, which every re-issue moves with no store write, so a node can
+// enforce SHORTER limits ([Bearer.EndsUnder], ADR-0152).
 
 // # Why the scope is in the bearer, and why it is optional
 //
@@ -94,6 +94,11 @@ type Bearer struct {
 	// [Validation.EnrolmentOnly] for the one reading of it.
 	EnrolmentOnly bool
 
+	// Undated marks a session whose SignedInAt its node stamped with no measure of
+	// the fleet's time, carried through every re-issue and replacement: that
+	// instant can't be ordered against anything another node dated.
+	Undated bool
+
 	// Issuer marks a session an issuer's sign-in proved (ADR-0185), carried
 	// through every re-issue and replacement: its step-up asks the engine's
 	// own factor alone, and it never enrols or replaces one. In the bearer
@@ -104,6 +109,10 @@ type Bearer struct {
 // scopeEnrolment is the scope a bearer of a session that may only enrol a
 // second factor carries — see [Bearer.EnrolmentOnly].
 const scopeEnrolment = "enrol"
+
+// startUndated is the attribute a bearer of a session whose sign-in no measure
+// dated carries ([Bearer.Undated]).
+const startUndated = "undated"
 
 // proofIssuer is the attribute a bearer of a session an issuer's sign-in
 // proved carries ([Bearer.Issuer]).
@@ -145,6 +154,9 @@ type Mint struct {
 	// carries it too.
 	EnrolmentOnly bool
 
+	// Undated marks a SignedInAt stamped on no measure ([Bearer.Undated]).
+	Undated bool
+
 	// Issuer marks a session an issuer's sign-in proved, or the replacement
 	// of one ([Bearer.Issuer]).
 	Issuer bool
@@ -179,6 +191,7 @@ func (s *Signer) Mint(m Mint) (string, error) {
 		SignedInAt:        m.SignedInAt,
 		AbsoluteExpiresAt: m.AbsoluteExpiresAt,
 		EnrolmentOnly:     m.EnrolmentOnly,
+		Undated:           m.Undated,
 		Issuer:            m.Issuer,
 	}, s.limits().Idle)
 }
@@ -222,6 +235,9 @@ func (b Bearer) payload() string {
 	if b.EnrolmentOnly {
 		parts = append(parts, scopeEnrolment)
 	}
+	if b.Undated {
+		parts = append(parts, startUndated)
+	}
 	if b.Issuer {
 		parts = append(parts, proofIssuer)
 	}
@@ -232,8 +248,9 @@ func (b Bearer) payload() string {
 // signature included; each attribute adds one — see the format's doc.
 const fields = 11
 
-// attributes is how many a bearer may carry: a scope and the issuer's proof.
-const attributes = 2
+// attributes is how many a bearer may carry: a scope, an undated start and the
+// issuer's proof.
+const attributes = 3
 
 // parse reads a cookie's structure and verifies its signature.
 //
@@ -329,24 +346,25 @@ func (b *Bearer) readInstants(raw []string) error {
 	return nil
 }
 
-// readAttributes reads what a bearer carries past its fixed fields: a scope
-// first and the issuer's proof last, each at most once: what [Bearer.payload]
-// writes, so a bearer this engine minted always reads.
+// readAttributes reads what a bearer carries past its fixed fields, each at most
+// once and in the order [Bearer.payload] writes them, so a bearer this engine
+// minted always reads.
 //
 // AN ATTRIBUTE THIS BUILD CANNOT NAME IS REFUSED, never served whole: it is a
 // newer build saying this session may do less, and reading it as nothing would
 // be reading it as everything.
 func (b *Bearer) readAttributes(attrs []string) error {
-	for i, attr := range attrs {
-		switch {
-		case attr == scopeEnrolment && i == 0:
-			b.EnrolmentOnly = true
-		case attr == proofIssuer && i == len(attrs)-1:
-			b.Issuer = true
-		default:
-			return fmt.Errorf("%w: attribute %q is not one this build knows "+
-				"in that place", ErrMalformed, attr)
+	for _, known := range []struct {
+		name string
+		held *bool
+	}{{scopeEnrolment, &b.EnrolmentOnly}, {startUndated, &b.Undated}, {proofIssuer, &b.Issuer}} {
+		if len(attrs) > 0 && attrs[0] == known.name {
+			*known.held, attrs = true, attrs[1:]
 		}
+	}
+	if len(attrs) > 0 {
+		return fmt.Errorf("%w: attribute %q is not one this build knows "+
+			"in that place", ErrMalformed, attrs[0])
 	}
 	return nil
 }

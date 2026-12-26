@@ -3,7 +3,6 @@ package executor
 import (
 	"cmp"
 	"encoding/json"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -201,17 +200,21 @@ func TestNoExpectedGapHidesOneThatRaises(t *testing.T) {
 	}
 }
 
-// CLAUDE CODE'S LOG IS READ ON EVERY RELEASE ITS RESUME IS, the one its runner
-// pins among them, since Claude Code's runner drives a series.
+// CLAUDE CODE'S LOG IS READ ONLY ON RELEASES WHOSE RESUME IS, and on the one its
+// runner pins: it is a set, since another release's log may hold a request's own
+// text, where the resume's model answers by a session's form.
 //
-// Mutation: drop the newest release from the set, and it goes red.
+// Mutation: name a release older than the resume's in the set, or drop the
+// pinned one, and it goes red.
 func TestClaudeCodesLostRequestsAreReadWhereItsResumeIs(t *testing.T) {
 	t.Parallel()
-	for patch := range 1000 {
-		release := fmt.Sprintf("2.1.%d", patch)
-		if claudeResumeRead(release) != slices.Contains(lostReleases[ClaudeCodeName], release) {
-			t.Errorf("%s: its resume is read %t, its lost requests %t", release, claudeResumeRead(release), slices.Contains(lostReleases[ClaudeCodeName], release))
+	for _, release := range lostReleases[ClaudeCodeName] {
+		if !claudeResumeRead(release) {
+			t.Errorf("%s: its lost requests are read, its resume is not", release)
 		}
+	}
+	if pinned := "2.1.330"; !slices.Contains(lostReleases[ClaudeCodeName], pinned) {
+		t.Errorf("%s: its lost requests are not read", pinned)
 	}
 }
 

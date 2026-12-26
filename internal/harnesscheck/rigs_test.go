@@ -57,6 +57,9 @@ type rig struct {
 	// receiptsByResume is a harness whose session shows a note only as this
 	// build knows its release to rebuild one ([takenSession.resumeRead]).
 	receiptsByResume bool
+	// resumesRecorded is a harness whose resume this build models, held to the
+	// recorded sessions (internal/harnesscheck/resumes).
+	resumesRecorded bool
 	// handsUnseen is a harness whose stream shows nothing of what it is handed at
 	// work, so a run's transcript has none of a message a colleague sent it there.
 	handsUnseen bool
@@ -114,6 +117,7 @@ var rigs = map[string]rig{
 		// Its tool search on, as Anthropic's own host has it and another's does not.
 		env:              map[string]string{"ANTHROPIC_BASE_URL": "{URL}", "ENABLE_TOOL_SEARCH": "true"},
 		receiptsByResume: true,
+		resumesRecorded:  true,
 		// It counted the brief and what it adds at 87 to 109 tokens, a few more or
 		// fewer from run to run (2.1.358), so a point read some 110 off goes red and
 		// one read nearer does not. The engine leaves 20,000 tokens for it

@@ -739,6 +739,18 @@ type Result struct {
 	// the copy's lineage.
 	LastRequest RequestMeasure
 
+	// FirstRequest is what the run's own first request carried, off the same
+	// account: what the session a continued run was handed came to, its message
+	// with it ([PendingRun.shortResume]). Zero where it was not measured, for
+	// every harness but Claude Code, and from a host of an older build.
+	FirstRequest int64 `json:"first_request,omitempty"`
+
+	// ShortResume is how many tokens fewer than the session had last carried that
+	// first request held, zero where it held as many or nothing says
+	// ([PendingRun.shortResume]). Set by the read of the job's box, never by a
+	// runner, and handed to the node that collects the run, which may be another.
+	ShortResume int64 `json:"short_resume,omitempty"`
+
 	// ReportedWindow is the context window the run's harness reported holding
 	// its model to: Claude Code's main thread's model's, any other's least. 0
 	// where it reported none: a run that printed no result, a release that

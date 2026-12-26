@@ -123,10 +123,17 @@ func TestAReadOfABoxCountsWhatItWithholdsToTheNodesMeter(t *testing.T) {
 
 // countedMeter is a meter a case hands a node, keeping what it is told.
 type countedMeter struct {
-	mu   sync.Mutex
-	got  []Withholding
-	gaps []types.SpendGap
-	subs []types.SubagentGap
+	mu    sync.Mutex
+	got   []Withholding
+	gaps  []types.SpendGap
+	subs  []types.SubagentGap
+	short []string
+}
+
+func (m *countedMeter) ShortResume(harness string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.short = append(m.short, harness)
 }
 
 func (m *countedMeter) SubagentGap(gap types.SubagentGap, _ string) {

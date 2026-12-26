@@ -181,20 +181,19 @@ func (s *crossingWrites) MarkLost(ctx context.Context, turnID, launch string, lo
 }
 
 // EVERY WRITE OF A RUN'S ROW UNDER A BUDGET OF ITS CALLER'S IS GIVEN THE ROW'S
-// CROSSING BESIDE ITS REASON, and each keeps its reason.
-//
-// A row is written whole, up to six megabytes, at a slow link's pace; the
-// store keeps a caller's deadline as it is, so every caller bounding a row
-// write for a reason of its own (a carry, a stamp, a teardown) adds the time a
-// row at its bound takes to cross (RowBudget). Each teardown write takes its
-// own bound, and a read's stamp is still held to the read's room. Exact, in a
-// bubble.
+// CROSSING BESIDE ITS REASON: a row is written whole, up to six megabytes, at a
+// slow link's pace, and the store keeps a caller's deadline as it is, so a caller
+// with a bound of its own (a carry, a stamp, a teardown) adds that time (RowBudget),
+// and the verdict that a job was lost, which reads what is kept of it first, a
+// read's as well (LossBudget). Each teardown write takes its own bound, and a
+// read's stamp is still held to the read's room. Exact, in a bubble.
 //
 // Mutation: hold a write to its reason alone, share one teardown bound across
-// the runs a stop ends, or give a stamp the crossing past the read's room.
+// the runs a stop ends, give a stamp the crossing past the read's room, or a
+// loss's verdict a row's alone.
 func TestEveryWriteOfARunsRowIsGivenTheRowsCrossingBesideItsReason(t *testing.T) {
 	t.Parallel()
-	const crossing = 7 * time.Minute
+	const crossing, readCrossing = 7 * time.Minute, 3 * time.Minute
 	stamp := SessionCapture{LaunchSeq: 1, CaptureSeq: 1, State: CaptureBegun}
 	for _, c := range []struct {
 		name string
@@ -287,6 +286,13 @@ func TestEveryWriteOfARunsRowIsGivenTheRowsCrossingBesideItsReason(t *testing.T)
 			},
 		},
 		{
+			name: "a job cut with its node", write: "MarkLost",
+			want: []time.Duration{sessionRecordBudget + crossing + readCrossing},
+			path: func(ctx context.Context, c *Coordinator, run PendingRun) {
+				c.cutHosted(ctx, run)
+			},
+		},
+		{
 			name: "every run a person's stop ends", write: "DecideEnding", runs: 2,
 			want: []time.Duration{discardGrace + crossing, discardGrace + crossing},
 			path: func(ctx context.Context, c *Coordinator, run PendingRun) {
@@ -299,7 +305,7 @@ func TestEveryWriteOfARunsRowIsGivenTheRowsCrossingBesideItsReason(t *testing.T)
 			synctest.Test(t, func(t *testing.T) {
 				var store *crossingWrites
 				rig := newCoordRigWith(t, func(o *CoordinatorOptions) {
-					store = &crossingWrites{PendingStore: o.Pending, crossing: crossing,
+					store = &crossingWrites{PendingStore: o.Pending, crossing: crossing, readCrossing: readCrossing,
 						decide: time.Minute, given: map[string][]handed{}}
 					o.Pending = store
 				})
@@ -626,41 +632,42 @@ func TestAStopHoldsARetryPartWayThroughALostRunsTakeToOneGrace(t *testing.T) {
 }
 
 // A WAITER'S WRITE OF A RUN'S ROW IS GIVEN THE ROW'S CROSSING PAST ITS TASK'S
-// BOUND.
-//
-// The reaper's flip of a parked run past its pause, and the launch-node
-// watch's verdicts on a run whose launch node is gone, each write the run's row
-// whole. A task is bounded by a box's poll or the claim's window, neither a
-// row's: held to that alone, a row of megabytes was cut mid-crossing and resent
-// from its first byte by the next pass, for ever. Each is a compare-and-set, so
-// one past the window beside a peer's changes nothing twice. Exact, in a bubble.
+// BOUND: the reaper's flip of a parked run past its pause, and the launch-node
+// watch's verdicts on a run whose launch node is gone. A task is bounded by a
+// box's poll or the claim's window, neither a row's: held to that alone, a row of
+// megabytes is cut mid-crossing and resent from its first byte by the next pass,
+// for ever. Each is a compare-and-set, so one past the window beside a peer's
+// changes nothing twice. The verdict that a job was lost reads what is kept of it
+// first, and is given a read's crossing as well. Exact, in a bubble.
 //
 // Mutation: hold the flip, or either verdict, to its task's bound alone, and
-// its row reads the crossing short.
+// its row reads the crossing short; or the lost job's to a row's crossing.
 func TestAWaitersWriteOfARunsRowIsGivenTheRowsCrossingPastItsTask(t *testing.T) {
 	t.Parallel()
-	const crossing = 7 * time.Minute
+	const crossing, readCrossing = 7 * time.Minute, 3 * time.Minute
 	for _, c := range []struct {
 		name, write string
 		// park says the run asks a question and parks, its box paused,
 		// before the case's task.
 		park bool
+		// past is what the write is given past its task's bound.
+		past time.Duration
 		task func(ctx context.Context, w *Waiter, rig *waiterRig, run PendingRun)
 	}{
 		{
-			name: "the reaper's flip of a pause past its TTL", write: "ExpirePause", park: true,
+			name: "the reaper's flip of a pause past its TTL", write: "ExpirePause", park: true, past: crossing,
 			task: func(ctx context.Context, w *Waiter, rig *waiterRig, run PendingRun) {
 				w.reapOne(ctx, rig.manager, withPaused(run, rig.now.Add(-DefaultPauseTTL-time.Second)))
 			},
 		},
 		{
-			name: "a gone node's parked run, its box released", write: "ExpirePause", park: true,
+			name: "a gone node's parked run, its box released", write: "ExpirePause", park: true, past: crossing,
 			task: func(ctx context.Context, w *Waiter, rig *waiterRig, run PendingRun) {
 				w.endGone(ctx, rig.getIn(ctx, run.TurnID), rig.now, rig.now.Add(-time.Hour), rig.now)
 			},
 		},
 		{
-			name: "a gone node's running job, lost", write: "MarkLost",
+			name: "a gone node's running job, lost", write: "MarkLost", past: crossing + readCrossing,
 			task: func(ctx context.Context, w *Waiter, rig *waiterRig, run PendingRun) {
 				w.endGone(ctx, run, rig.now, rig.now.Add(-time.Hour), rig.now)
 			},
@@ -674,7 +681,8 @@ func TestAWaitersWriteOfARunsRowIsGivenTheRowsCrossingPastItsTask(t *testing.T) 
 				if c.park {
 					rig.park("t1")
 				}
-				store := &crossingWrites{PendingStore: rig.pending, crossing: crossing, given: map[string][]handed{}}
+				store := &crossingWrites{PendingStore: rig.pending, crossing: crossing, readCrossing: readCrossing,
+					given: map[string][]handed{}}
 				w, err := NewWaiter(WaiterOptions{Fleet: fleetOf(func() time.Time { return rig.now }), Queue: rig.queue, Pending: store, Manager: rig.managers, Readings: nodeReadings(t, rig.managers),
 					Now: func() time.Time { return rig.now }})
 				if err != nil {
@@ -688,10 +696,9 @@ func TestAWaitersWriteOfARunsRowIsGivenTheRowsCrossingPastItsTask(t *testing.T) 
 				if len(made) != 1 {
 					t.Fatalf("%s was asked %d times, want once", c.write, len(made))
 				}
-				if !made[0].set || !made[0].deadline.Equal(bound.Add(crossing)) {
-					t.Errorf("%s was handed until %v past its task's start (set %t), want its task's bound and the "+
-						"crossing of a row at its bound, %v", c.write, made[0].deadline.Sub(made[0].at), made[0].set,
-						pollBound+crossing)
+				if !made[0].set || !made[0].deadline.Equal(bound.Add(c.past)) {
+					t.Errorf("%s was handed until %v past its task's start (set %t), want its task's bound and its "+
+						"crossing, %v", c.write, made[0].deadline.Sub(made[0].at), made[0].set, pollBound+c.past)
 				}
 			})
 		})

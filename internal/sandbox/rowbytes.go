@@ -537,6 +537,13 @@ func RowReadBudget(store PendingStore, reason time.Duration) time.Duration {
 	return reason + store.RowReadCrossing()
 }
 
+// LossBudget is [RowBudget] for the verdict that a job was lost
+// ([PendingStore.MarkLost]), which rests on a read of the result kept beside the
+// row as well.
+func LossBudget(store PendingStore, reason time.Duration) time.Duration {
+	return RowBudget(store, reason) + store.RowReadCrossing()
+}
+
 // ErrStateTooLarge is a parked turn's state past its share of the row
 // ([ExecuteStateBytes]), refused by [PendingStore.MarkSuspended] rather than by
 // the store: a row that big would refuse every write after it.
