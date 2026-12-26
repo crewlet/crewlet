@@ -135,6 +135,14 @@ func (c *directoryCopy) For(context.Context, string) (estate.Backend, bool) {
 // over a shared broker and under one keyring.
 func statelessWithDirectory(t *testing.T, served *directoryCopy) *Engine {
 	t.Helper()
+	return statelessWithDirectoryOver(t, served, func(q estate.Asker) estate.Asker { return q })
+}
+
+// statelessWithDirectoryOver is [statelessWithDirectory] whose router asks over
+// what through makes of its queue.
+func statelessWithDirectoryOver(t *testing.T, served *directoryCopy,
+	through func(estate.Asker) estate.Asker) *Engine {
+	t.Helper()
 	broker := memory.NewBroker()
 	started := func() *memory.Queue {
 		q := broker.Client()
@@ -153,7 +161,7 @@ func statelessWithDirectory(t *testing.T, served *directoryCopy) *Engine {
 	}
 	t.Cleanup(func() { _ = stop(context.WithoutCancel(t.Context())) })
 	router, err := estate.NewRouter(estate.RouterOptions{
-		Self: "git-1", Queue: started(), Placement: oneDataNode{}, Git: noGitletNodes{},
+		Self: "git-1", Queue: through(started()), Placement: oneDataNode{}, Git: noGitletNodes{},
 		Session: estate.NewSession(), Timing: estate.Production(), Envelopes: envelopes,
 	})
 	if err != nil {

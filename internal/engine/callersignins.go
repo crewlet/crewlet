@@ -6,14 +6,15 @@ import (
 	"fmt"
 
 	"github.com/crewlet/crewlet/internal/estate"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // SIGNING IN ON A NODE WHOSE IDENTITY COPY IS OUT OF SERVICE goes through a data
 // node ([callerRows] is the same for a request already signed in): its rows
-// answer who the login is, and it publishes what the sign-in writes. NEVER THIS
-// NODE'S OWN ROWS, which may hold a password replaced since they stopped.
+// answer who the login is, and it publishes what the sign-in writes. A password
+// sign-in is NEVER CHECKED ON THIS NODE'S OWN ROWS while the copy is out.
 
 const (
 	// maxSignInLookups is how many of this node's sign-ins ask another node who
@@ -37,17 +38,24 @@ var ErrNoSignInRows = errors.New("this server's copy of the accounts is out of s
 func (e *Engine) SignIn(ctx context.Context, login, emailBlind string) (iamdomain.SignIn, error) {
 	rows, ok := e.callerRows(ctx)
 	if !ok {
-		return iamdomain.SignIn{}, errNoDirectory
+		return iamdomain.SignIn{}, fmt.Errorf("%w: %w", ErrNoSignInRows, errNoDirectory)
 	}
 	return e.signInThrough(ctx, rows, login, emailBlind)
 }
 
 // signInThrough looks a sign-in up over rows. A REFUSAL HERE IS EVERY LOGIN'S:
 // each is about this node or the one that answered, none about who was typed.
+//
+// WHAT CAN'T BE A LOGIN IS ASKED ABOUT AS NOTHING TYPED: a password in the wrong
+// field stays here, and nobody holds it, so the answer is the one it would have
+// had, the keys the company's passwords are under included.
 func (e *Engine) signInThrough(ctx context.Context, rows callerRows, login, emailBlind string) (
 	iamdomain.SignIn, error) {
 	if rows.peers == nil {
 		return rows.own.SignIn(ctx, login, emailBlind)
+	}
+	if !iam.NamesLogin(login) {
+		login = ""
 	}
 	defer e.signInLookups.Add(-1)
 	if e.signInLookups.Add(1) > maxSignInLookups {

@@ -1793,20 +1793,22 @@ to. The first verdict that finds the copy sound again ends it.
 
 - **A password sign-in, and confirming who you are, go through another data node
   too.** It answers the person's row, and this node checks what was typed
-  against it: no password, code or address leaves the node it was typed on.
-  Passwords and authenticator secrets cross sealed, as they are stored. The code
-  is recorded as used and the session opened by a node that judges both on its
-  own rows, so one code opens one session wherever it is typed, and a password
-  replaced or a person suspended meanwhile opens none.
-- **This node's own rows sign nobody in while the copy is out**: they may hold a
-  password that has been replaced since. With no other node's rows to go by
-  (none answers, or only one that is behind this node's rows or more than 60
-  seconds behind the log), every sign-in is `503`, "This server can't sign
+  against it: no password, code or address leaves the node it was typed on. The
+  login does, unless what was typed can't be one. Passwords and authenticator
+  secrets cross sealed, as they are stored. The code is recorded as used and the
+  session opened by a node that judges both on its own rows, so one code opens
+  one session wherever it is typed, and a session opens only while what was
+  proved for it still holds.
+- **A password sign-in is not checked on this node's own rows while the copy is
+  out.** With no other node's rows to go by (none answers, or only one that is
+  behind this node's rows or more than 60 seconds behind the log), every password
+  sign-in is `503`, "This server can't sign
   anyone in right now", the same for every login and counted as no failed
   attempt.
 - **A sign-in through another node takes 15 seconds at most.** This node looks up
   sixteen at a time and answers the rest that same `503`, so tries at the
-  sign-in page leave room for the checks of everybody signed in.
+  sign-in page leave room for the checks of everybody signed in. Confirming who
+  you are counts among the sixteen.
 
 Single sign-on, invitations, password links and changing people still need this
 node's own copy.
