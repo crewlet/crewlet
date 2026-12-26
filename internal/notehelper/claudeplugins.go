@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -48,6 +49,7 @@ type ownMarket struct {
 	file, folder string
 	roots        []string
 	plugins      map[string]ownPlugin
+	remote       []string // those of its plugins that are on another machine
 }
 
 // refusedMarket is a marketplace the settings of file add that keeps a run out of the
@@ -96,7 +98,9 @@ func claudeFolder(top, name string, entry json.RawMessage) (market ownMarket, wh
 	if settingText(source["source"]) != "directory" || at == "" {
 		return market, "is not known to be a repository, an address or a folder of this checkout"
 	}
-	folder := at
+	// CLEANED AS TEXT, `x/..` GONE THOUGH x IS A LINK, as Claude Code reads a path (measured
+	// on 2.1.358): the kernel would go by the link, to another folder.
+	folder := filepath.Clean(at)
 	if !filepath.IsAbs(at) {
 		folder = filepath.Join(top, at)
 	}
@@ -112,8 +116,12 @@ func claudeFolder(top, name string, entry json.RawMessage) (market ownMarket, wh
 	if !found || list == nil {
 		return market, "has no " + marketList + " that reads as a JSON object"
 	}
+	if is := settingText(list["name"]); is != name {
+		return market, fmt.Sprintf("calls itself %q in its %s, the name Claude Code would know it by: give both one name", is, marketList)
+	}
 	var plugins []json.RawMessage
 	_ = json.Unmarshal(list["plugins"], &plugins)
+	var below []string
 	base := settingText(members(list["metadata"])["pluginRoot"])
 	market = ownMarket{folder: folder, roots: []string{rel}, plugins: map[string]ownPlugin{}}
 	if rel == "." {
@@ -128,6 +136,9 @@ func claudeFolder(top, name string, entry json.RawMessage) (market ownMarket, wh
 		plugin.runsMain(path.Join(rel, marketList), held["settings"])
 		if why != "" {
 			return market, is + ", " + why
+		}
+		if members(held["source"]) != nil {
+			market.remote = append(market.remote, plugin.name)
 		}
 		if dependsBeyond(held["dependencies"], name) {
 			return market, is + ", which depends on a plugin of another marketplace"
@@ -145,10 +156,28 @@ func claudeFolder(top, name string, entry json.RawMessage) (market ownMarket, wh
 			}
 		}
 		if market.plugins[plugin.name] = plugin; rel == "." {
-			market.roots = append(market.roots, places...)
+			below = append(below, places...)
 		}
 	}
+	market.roots = append(market.roots, fewRoots(market.roots, below)...)
 	return market, ""
+}
+
+// fewRoots is the folders of plugins places, or, where a trust names no such number of them
+// beside roots, the folders they lie in, one directly in the checkout by itself: that
+// covers more, and so never less than what loads.
+func fewRoots(roots, places []string) []string {
+	if _, err := repoconfig.AllRoots(repoconfig.ClaudeCode, slices.Concat(roots, places)...); !errors.Is(err, repoconfig.ErrTooLarge) {
+		return places
+	}
+	var in []string
+	for _, place := range places {
+		if dir := path.Dir(place); dir != "." {
+			place = dir
+		}
+		in = append(in, place)
+	}
+	return in
 }
 
 // folderIn is the directory at, links followed, by its path from top with forward
@@ -286,31 +315,54 @@ const claudeMarketTime = "2006-01-02T15:04:05.000Z"
 // and none at all in a home that is new, for a path relative to the checkout (measured on
 // 2.1.358). One that names the folder already stays as it is, and so do all others. A list
 // outside the home is another's, and is not written.
-func (rc *launchRepoConfig) listMarkets(own ownPlugins, getenv func(string) string) error {
-	if len(own.markets) == 0 {
-		return nil
+//
+// FOR THE RUN ALONE, as the folder's trust is: added is what it put in, on record at
+// rc.TrustAdded before it was, and gone again on an error. Left there, a run that nothing
+// judged would load the folder too, for a home that switches on a plugin of that name.
+// judged is what the look at the plugins the run starts with goes by ([judgedPlugins]).
+func (rc *launchRepoConfig) listMarkets(own ownPlugins, stale error, getenv func(string) string) (added claudeAdded, judged []byte, err error) {
+	if judged, err = json.Marshal(own.judged()); err != nil || len(own.markets) == 0 {
+		return added, judged, err
+	}
+	if stale != nil {
+		return added, nil, fmt.Errorf("what an earlier run put there is still in: %w", stale)
 	}
 	home, err := filepath.EvalSymlinks(getenv("HOME"))
+	for _, folder := range rc.markets.folders {
+		if err == nil {
+			err = rc.listIn(home, folder, own.markets, &added)
+		}
+	}
+	if err != nil {
+		return claudeAdded{}, nil, errors.Join(err, distrustStart(rc.TrustAdded, io.Discard))
+	}
+	return added, judged, nil
+}
+
+// listIn is [launchRepoConfig.listMarkets] for the list of one plugin folder of home's.
+func (rc *launchRepoConfig) listIn(home, folder string, markets map[string]ownMarket, added *claudeAdded) error {
+	dir, err := madeUnder(home, folder)
 	if err != nil {
 		return err
 	}
-	for _, folder := range rc.markets.folders {
-		dir, derr := madeUnder(home, folder)
-		if derr != nil {
-			return derr
-		}
-		file, ferr := linkEnd(filepath.Join(dir, "known_marketplaces.json"))
-		if ferr != nil {
-			return ferr
-		}
-		if !within(home, file) {
-			return fmt.Errorf("%s is outside the home", file)
-		}
-		if err = editState(file, func(raw []byte) ([]byte, error) { return marketsListed(raw, own.markets, time.Now()) }); err != nil {
-			return err
-		}
+	file, err := linkEnd(filepath.Join(dir, "known_marketplaces.json"))
+	if err != nil {
+		return err
 	}
-	return nil
+	if !within(home, file) {
+		return fmt.Errorf("%s is outside the home", file)
+	}
+	return editState(file, func(raw []byte) ([]byte, error) {
+		next, put, err := marketsListed(raw, markets, time.Now())
+		if err != nil || len(put) == 0 {
+			return nil, err
+		}
+		for _, m := range put {
+			m.List = file
+			added.Markets = append(added.Markets, m)
+		}
+		return next, added.write(rc.TrustAdded)
+	})
 }
 
 // madeUnder is the directory dir, links followed, made with those above it where there is
@@ -338,17 +390,14 @@ func madeUnder(home, dir string) (string, error) {
 	return real, nil
 }
 
-// marketsListed is the list raw with an entry for each of markets, nil where it has them
-// all. Every other entry keeps its bytes.
-func marketsListed(raw []byte, markets map[string]ownMarket, now time.Time) ([]byte, error) {
-	if raw = bomless(raw); len(strings.TrimSpace(string(raw))) == 0 {
-		raw = []byte("{}")
-	}
-	list, err := objectMembers(raw)
+// marketsListed is the list raw with an entry for each of markets, and those it put in,
+// none where it has them all. Every other entry keeps its value's bytes.
+func marketsListed(raw []byte, markets map[string]ownMarket, now time.Time) ([]byte, []addedMarket, error) {
+	list, err := marketMembers(raw)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	changed := false
+	var put []addedMarket
 	for _, name := range slices.Sorted(maps.Keys(markets)) {
 		folder, at := markets[name].folder, lastMember(list, name)
 		if at >= 0 && namesFolder(list[at].value, folder) {
@@ -357,16 +406,50 @@ func marketsListed(raw []byte, markets map[string]ownMarket, now time.Time) ([]b
 		where, _ := json.Marshal(folder) // text always marshals
 		when, _ := json.Marshal(now.UTC().Format(claudeMarketTime))
 		entry := jsonMember{key: name, value: fmt.Appendf(nil, claudeMarketEntry, where, when)}
-		if changed = true; at < 0 {
+		added := addedMarket{Name: name, Folder: folder}
+		if at < 0 {
 			list = append(list, entry)
 		} else {
-			list[at] = entry
+			added.Was, list[at] = list[at].value, entry
 		}
+		put = append(put, added)
 	}
-	if !changed {
+	return joinMembers(list), put, nil
+}
+
+// marketUnlisted is the list raw with the entry before m's back in its place, or without
+// m's where there was none; nil where that name's is no longer the one m put in, which is
+// then somebody else's word.
+func marketUnlisted(raw []byte, m addedMarket) ([]byte, error) {
+	list, err := marketMembers(raw)
+	if err != nil {
+		return nil, err
+	}
+	at := lastMember(list, m.Name)
+	if at < 0 || slices.ContainsFunc(entryFolders(list[at].value), func(in string) bool { return in != m.Folder }) {
 		return nil, nil
 	}
+	if m.Was == nil {
+		list = slices.Delete(list, at, at+1)
+	} else {
+		list[at].value = m.Was
+	}
 	return joinMembers(list), nil
+}
+
+// marketMembers is the entries of a list of marketplaces, none of one that is blank.
+func marketMembers(raw []byte) ([]jsonMember, error) {
+	if raw = bomless(raw); len(strings.TrimSpace(string(raw))) == 0 {
+		return nil, nil
+	}
+	return objectMembers(raw)
+}
+
+// entryFolders is where a marketplace's entry says it lies: where it was put, and what it
+// was added by, "" for one of no folder.
+func entryFolders(entry json.RawMessage) []string {
+	held := members(entry)
+	return []string{settingText(held["installLocation"]), settingText(members(held["source"])["path"])}
 }
 
 // namesFolder reports whether a marketplace's entry names folder, BY THE FOLDER ITSELF
@@ -377,15 +460,39 @@ func namesFolder(entry json.RawMessage, folder string) bool {
 	if err != nil {
 		return false
 	}
-	held := members(entry)
-	for _, at := range []json.RawMessage{held["installLocation"], members(held["source"])["path"]} {
-		named := settingText(at)
-		info, err := os.Stat(named)
-		if err != nil || !filepath.IsAbs(named) || !os.SameFile(is, info) {
+	for _, at := range entryFolders(entry) {
+		info, err := os.Stat(filepath.Clean(at)) // as Claude Code reads one ([claudeFolder])
+		if err != nil || !filepath.IsAbs(at) || !os.SameFile(is, info) {
 			return false
 		}
 	}
 	return true
+}
+
+// judgedPlugins is what a start judged of its checkout's plugins, which the look at those
+// the run started with goes by: THE CHECKOUT AS IT IS BY THEN is no measure, since a hook
+// of the start, or a switch of branches, may have changed its settings already.
+type judgedPlugins struct {
+	Top     string                  `json:"top"`
+	Roots   []string                `json:"roots,omitempty"`
+	On      []string                `json:"on,omitempty"`
+	Markets map[string]judgedMarket `json:"markets,omitempty"`
+}
+
+// judgedMarket is an [ownMarket] of them.
+type judgedMarket struct {
+	File   string   `json:"file"`
+	Folder string   `json:"folder"`
+	Remote []string `json:"remote,omitempty"`
+}
+
+// judged is own as a start keeps it.
+func (own ownPlugins) judged() judgedPlugins {
+	j := judgedPlugins{Top: own.top, Roots: own.roots, On: own.switchedOn(), Markets: map[string]judgedMarket{}}
+	for name, m := range own.markets {
+		j.Markets[name] = judgedMarket{File: m.file, Folder: m.folder, Remote: m.remote}
+	}
+	return j
 }
 
 // startedPlugin is one of the plugins a Claude Code run's init event lists.
@@ -402,41 +509,46 @@ type startedPlugin struct {
 // place of the one that was digested ends the run: a second run in the same home, or a
 // release that takes plugins from elsewhere. A plugin whose place is not stated as a path
 // is no verdict (`builtin`; or all, on a release that states none).
-func (rc *launchRepoConfig) strayPlugins(own ownPlugins, started []startedPlugin) (stray string, missing []string) {
-	roots, err := repoconfig.AllRoots(rc.Harness, own.roots...)
-	if err != nil || own.top == "" {
+func (rc *launchRepoConfig) strayPlugins(own judgedPlugins, started []startedPlugin) (stray string, missing []string) {
+	roots, err := repoconfig.AllRoots(rc.Harness, own.Roots...)
+	if err != nil || own.Top == "" {
 		return "the folders of plugins of the checkout it started in cannot be told any more", nil
 	}
-	on := own.switchedOn()
+	installed := func(at string) bool {
+		return slices.ContainsFunc(rc.markets.places(), func(dir string) bool { return within(dir, at) })
+	}
 	covered := func(p startedPlugin) bool {
 		at := p.Path
 		if end, eerr := filepath.EvalSymlinks(at); eerr == nil {
 			at = end
 		}
-		if within(own.top, at) {
-			rel, rerr := filepath.Rel(own.top, at)
+		if within(own.Top, at) {
+			rel, rerr := filepath.Rel(own.Top, at)
 			return rerr == nil && repoconfig.UnderRoots(roots, filepath.ToSlash(rel))
 		}
 		_, market, _ := strings.Cut(p.Source, "@")
-		if _, ours := own.markets[market]; ours {
-			return false
+		if m, ours := own.Markets[market]; ours {
+			return slices.Contains(m.Remote, p.Name) && installed(at)
 		}
-		return !slices.Contains(on, p.Source) || slices.Contains(claudeOwnSources, market) ||
-			slices.ContainsFunc(rc.markets.places(), func(dir string) bool { return within(dir, at) })
+		return !slices.Contains(own.On, p.Source) || slices.Contains(claudeOwnSources, market) || installed(at)
 	}
 	var seen []string
 	for _, p := range started {
 		seen = append(seen, p.Source)
 		if stray == "" && filepath.IsAbs(p.Path) && !covered(p) {
-			stray = "it loaded the plugin " + p.Source + " from " + p.Path + ", which is no folder the trusted config of the " +
-				"checkout it starts in covers"
+			stray = fmt.Sprintf("it loaded the plugin %q from %q, which is no folder the trusted config of the checkout it starts in covers",
+				p.Source, p.Path)
 		}
 	}
-	for _, plugin := range on {
-		_, market, _ := strings.Cut(plugin, "@")
-		if from, ours := own.markets[market]; ours && !slices.Contains(seen, plugin) {
-			missing = append(missing, "the plugin "+plugin+", which the repository's "+from.file+" switches on, is not among those "+
-				"Claude Code started with: it was expected from "+from.folder)
+	for _, plugin := range own.On {
+		name, market, _ := strings.Cut(plugin, "@")
+		if m, ours := own.Markets[market]; ours && !slices.Contains(seen, plugin) {
+			expected := fmt.Sprintf("it was expected from %q", m.Folder)
+			if slices.Contains(m.Remote, name) {
+				expected = "it is on another machine, and was not installed"
+			}
+			missing = append(missing, fmt.Sprintf("the plugin %q, which the repository's %s switches on, is not among those Claude Code "+
+				"started with: %s", plugin, m.File, expected))
 		}
 	}
 	return stray, missing
@@ -460,42 +572,64 @@ func (own ownPlugins) switchedOn() []string {
 	return slices.Sorted(maps.Keys(on))
 }
 
-// maxClaudeInit is the most bytes of an init event's line read here: it names every tool,
-// command, agent and plugin of the run, some tens of kilobytes at the most measured.
-const maxClaudeInit = 8 << 20
+// claudePluginsWait is how long the look at the plugins of a run's start takes at most:
+// longer than any measured by far, and the script waits for it.
+const claudePluginsWait = 20 * time.Second
 
-// runClaudePlugins judges, for a run that started in a checkout, the init event its input
-// holds ([launchRepoConfig.strayPlugins]): it prints why the run is to end, nothing for
-// one that goes on, and says each plugin that is missing. An event that is none or does not
-// read is no verdict, as for the script's other look at it (executor's claudeGuard).
-func runClaudePlugins(_ context.Context, f flags, stdin io.Reader, stdout, stderr io.Writer, getenv func(string) string) int {
-	raw, err := io.ReadAll(io.LimitReader(stdin, maxClaudeInit))
-	if err != nil {
-		fmt.Fprintf(stderr, "notehelper: the run's init event: %v\n", err)
-		return exitError
-	}
-	var event struct {
-		Subtype string          `json:"subtype"`
-		Plugins []startedPlugin `json:"plugins"`
-	}
-	if json.Unmarshal(raw, &event) != nil || event.Subtype != "init" || event.Plugins == nil {
-		return exitDone
-	}
-	c, dir, err := startedIn(f.config)
+// claudePluginsKept is what the look prints of plugins it found no fault with. ANYTHING
+// ELSE ENDS THE RUN, nothing at all among it: a look that failed has not seen them.
+const claudePluginsKept = "kept"
+
+// runClaudePlugins judges, for a run that started in a checkout, the init event of the
+// stream at -stream ([launchRepoConfig.strayPlugins]): it prints [claudePluginsKept], or
+// why the run is to end, and says each plugin that is missing, or that the event names none
+// at all, as one of a later release might.
+func runClaudePlugins(_ context.Context, f flags, _ io.Reader, stdout, stderr io.Writer, getenv func(string) string) int {
+	limit := time.AfterFunc(claudePluginsWait, func() { os.Exit(exitError) })
+	defer limit.Stop()
+	stray, err := startedPlugins(f, stderr, getenv)
 	if err != nil {
 		fmt.Fprintf(stderr, "notehelper: the plugins the run started with: %v\n", err)
 		return exitError
 	}
-	if dir == "" {
-		return exitDone
+	fmt.Fprintln(stdout, cmp.Or(stray, claudePluginsKept))
+	return exitDone
+}
+
+// startedPlugins is [runClaudePlugins], stray for why the run is to end.
+func startedPlugins(f flags, stderr io.Writer, getenv func(string) string) (stray string, err error) {
+	c, dir, err := startedIn(f.config)
+	if err != nil || dir == "" {
+		return "", err
+	}
+	raw, err := readBounded(filepath.Join(c.State, startPluginsFile), maxClaudeSettings)
+	if err != nil {
+		return "", err
+	}
+	var own judgedPlugins
+	if err = json.Unmarshal(raw, &own); err != nil {
+		return "", err
+	}
+	line, err := claudeInitEvent(f.stream)
+	if err != nil {
+		return "", err
+	}
+	var event struct {
+		Plugins []startedPlugin `json:"plugins"`
+	}
+	if line != nil {
+		if err = json.Unmarshal(line, &event); err != nil {
+			return "", err
+		}
+	}
+	if event.Plugins == nil {
+		fmt.Fprintln(stderr, "crewlet: the run could not tell which plugins Claude Code started with: its stream's init event names none")
+		return "", nil
 	}
 	c.RepoConfig.markets = c.RepoConfig.readHomeMarkets(getenv)
-	stray, missing := c.RepoConfig.strayPlugins(claudePlugins(dir), event.Plugins)
+	stray, missing := c.RepoConfig.strayPlugins(own, event.Plugins)
 	for _, line := range missing {
 		fmt.Fprintln(stderr, "crewlet: "+line)
 	}
-	if stray != "" {
-		fmt.Fprintln(stdout, stray)
-	}
-	return exitDone
+	return stray, nil
 }

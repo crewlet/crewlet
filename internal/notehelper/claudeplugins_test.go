@@ -3,12 +3,17 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"os"
+	"path"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/crewlet/crewlet/internal/repoconfig"
 )
 
 // teamMarket is settings that add the marketplace team by the folder at, and switch its
@@ -26,6 +31,19 @@ func teamList(source string) string {
 func teamFiles(dir string) map[string]string {
 	return map[string]string{dir + "/.claude-plugin/marketplace.json": teamList(`"./lint"`),
 		dir + "/lint/.claude-plugin/plugin.json": `{"name":"lint"}`, dir + "/lint/hooks/hooks.json": `{"hooks":{}}`}
+}
+
+// manyPlugins is a marketplace at a checkout's root of one plugin more than a trust names
+// folders, each in the folder in.
+func manyPlugins(in string) map[string]string {
+	files, listed := map[string]string{}, []string(nil)
+	for i := range repoconfig.MaxPluginRoots + 1 {
+		at := in + strings.Repeat("p", i+1)
+		listed = append(listed, `{"name":"`+path.Base(at)+`","source":"./`+at+`"}`)
+		files[at+"/hooks/hooks.json"] = `{}`
+	}
+	files[".claude-plugin/marketplace.json"] = `{"name":"team","plugins":[` + strings.Join(listed, ",") + `]}`
+	return files
 }
 
 // knownList is where the rig's home keeps Claude Code's list of marketplaces.
@@ -63,6 +81,11 @@ func TestAFolderOfPluginsIsPartOfWhatItsSeatTrusts(t *testing.T) {
 			covered: "tools/lint/hooks/hooks.json", other: "src/a.txt"},
 		"a folder through a link": {at: "./link", files: teamFiles("tools"), link: [2]string{"link", "tools"},
 			covered: "tools/lint/hooks/hooks.json", other: "src/a.txt"},
+		// Which the kernel would take for deep/tools.
+		"a folder by a path up past a link": {at: "HERE/link/../tools", files: map[string]string{"deep/dir/x": "",
+			"deep/tools/.claude-plugin/marketplace.json": teamList(`"./lint"`), "tools/.claude-plugin/marketplace.json": teamList(`"./lint"`),
+			"tools/lint/hooks/hooks.json": `{}`}, link: [2]string{"link", "deep/dir"}, covered: "tools/lint/hooks/hooks.json", other: "deep/tools/x"},
+		"more plugins than a trust names, in one folder": {at: ".", files: manyPlugins("plugins/"), covered: "plugins/p/hooks/hooks.json", other: "src/a.txt"},
 		"the checkout itself": {at: "./", files: map[string]string{".claude-plugin/marketplace.json": teamList(`"./plugins/lint"`),
 			"plugins/lint/hooks/hooks.json": `{}`}, covered: "plugins/lint/hooks/hooks.json", other: "plugins/README.md"},
 		"the checkout's own list": {at: ".", files: map[string]string{".claude-plugin/marketplace.json": teamList(`"./plugins/lint"`),
@@ -112,14 +135,6 @@ func TestAMarketplaceNoDigestCoversKeepsTheRunOut(t *testing.T) {
 		files[file] = body
 		return files
 	}
-	many := make([]string, 17)
-	manyFiles := map[string]string{}
-	for i := range many {
-		at := "plugins/" + strings.Repeat("p", i+1)
-		many[i] = `{"name":"x","source":"./` + at + `"}`
-		manyFiles[at+"/hooks/hooks.json"] = `{}`
-	}
-	manyFiles[".claude-plugin/marketplace.json"] = `{"name":"team","plugins":[` + strings.Join(many, ",") + `]}`
 	for name, tc := range map[string]struct {
 		at    string
 		files map[string]string
@@ -127,23 +142,26 @@ func TestAMarketplaceNoDigestCoversKeepsTheRunOut(t *testing.T) {
 		env   map[string]string
 		says  string
 	}{
-		"a folder that is not there":  {at: "./gone", says: "no folder of this checkout"},
-		"a folder beside it":          {at: "../web", says: "no folder of this checkout"},
-		"a folder of the home's":      {at: "HOME/tools", home: teamFiles("tools"), says: "no folder of this checkout"},
-		"a file":                      {at: "./tools", files: map[string]string{"tools": "x"}, says: "no folder of this checkout"},
-		"a folder with no list":       {at: "./tools", files: map[string]string{"tools/a": "x"}, says: "has no .claude-plugin/marketplace.json"},
-		"a list that does not read":   {at: "./tools", files: with(teamFiles("tools"), "tools/.claude-plugin/marketplace.json", `[`), says: "has no .claude-plugin/marketplace.json"},
-		"a plugin that is all of it":  {at: ".", files: root(teamList(`"./"`)), says: "whose folder is the checkout itself"},
-		"a plugin that is all, a dot": {at: ".", files: root(teamList(`"."`)), says: "whose folder is the checkout itself"},
-		"a plugin above the folder":   {at: "./tools", files: with(teamFiles("tools"), "tools/.claude-plugin/marketplace.json", teamList(`"../lint"`)), says: "no path below"},
-		"a plugin up and down":        {at: ".", files: root(teamList(`"./plugins/../plugins/lint"`)), says: "no path below"},
-		"a plugin by a full path":     {at: ".", files: root(teamList(`"/srv/lint"`)), says: "no path below"},
-		"a plugin with no dot":        {at: ".", files: root(teamList(`"plugins/lint"`)), says: "no path below"},
-		"a plugin of a git folder":    {at: ".", files: root(teamList(`{"source":"url","url":"file:///srv/lint"}`)), says: "not known to be a repository"},
-		"a package that is a folder":  {at: ".", files: root(teamList(`{"source":"npm","package":"file:../lint"}`)), says: "not known to be a repository"},
-		"a plugin of an unknown kind": {at: ".", files: root(teamList(`{"source":"directory","path":"/srv"}`)), says: "not known to be a repository"},
-		"more plugins than a trust names": {at: ".", files: manyFiles,
-			says: "keep them in one folder"},
+		"a folder that is not there":      {at: "./gone", says: "no folder of this checkout"},
+		"a folder beside it":              {at: "../web", says: "no folder of this checkout"},
+		"a folder of the home's":          {at: "HOME/tools", home: teamFiles("tools"), says: "no folder of this checkout"},
+		"a file":                          {at: "./tools", files: map[string]string{"tools": "x"}, says: "no folder of this checkout"},
+		"a folder with no list":           {at: "./tools", files: map[string]string{"tools/a": "x"}, says: "has no .claude-plugin/marketplace.json"},
+		"a list that does not read":       {at: "./tools", files: with(teamFiles("tools"), "tools/.claude-plugin/marketplace.json", `[`), says: "has no .claude-plugin/marketplace.json"},
+		"a plugin that is all of it":      {at: ".", files: root(teamList(`"./"`)), says: "whose folder is the checkout itself"},
+		"a plugin that is all, a dot":     {at: ".", files: root(teamList(`"."`)), says: "whose folder is the checkout itself"},
+		"a plugin above the folder":       {at: "./tools", files: with(teamFiles("tools"), "tools/.claude-plugin/marketplace.json", teamList(`"../lint"`)), says: "no path below"},
+		"a plugin up and down":            {at: ".", files: root(teamList(`"./plugins/../plugins/lint"`)), says: "no path below"},
+		"a plugin by a full path":         {at: ".", files: root(teamList(`"/srv/lint"`)), says: "no path below"},
+		"a plugin with no dot":            {at: ".", files: root(teamList(`"plugins/lint"`)), says: "no path below"},
+		"a plugin of a git folder":        {at: ".", files: root(teamList(`{"source":"url","url":"file:///srv/lint"}`)), says: "not known to be a repository"},
+		"a package that is a folder":      {at: ".", files: root(teamList(`{"source":"npm","package":"file:../lint"}`)), says: "not known to be a repository"},
+		"a plugin of an unknown kind":     {at: ".", files: root(teamList(`{"source":"directory","path":"/srv"}`)), says: "not known to be a repository"},
+		"more plugins than a trust names": {at: ".", files: manyPlugins(""), says: "keep them in one folder"},
+		"a list of another name": {at: "./tools", files: with(teamFiles("tools"), "tools/.claude-plugin/marketplace.json",
+			strings.Replace(teamList(`"./lint"`), "team", "tea", 1)), says: `calls itself "tea" in its .claude-plugin/marketplace.json`},
+		"a list of no name": {at: "./tools", files: with(teamFiles("tools"), "tools/.claude-plugin/marketplace.json",
+			`{"plugins":[{"name":"lint","source":"./lint"}]}`), says: `calls itself ""`},
 		"a plugin that needs another marketplace's": {at: "./tools", files: with(teamFiles("tools"), "tools/lint/.claude-plugin/plugin.json",
 			`{"name":"lint","dependencies":["fmt@other"]}`), says: "depends on a plugin of another marketplace"},
 		"a list's plugin that needs another marketplace's": {at: "./tools", files: with(teamFiles("tools"), "tools/.claude-plugin/marketplace.json",
@@ -177,6 +195,9 @@ func TestAMarketplaceNoDigestCoversKeepsTheRunOut(t *testing.T) {
 			if start != "" || !strings.Contains(listed(list, "api"), tc.says) {
 				t.Errorf("the run starts in %q, told %q, want %q in it", start, listed(list, "api"), tc.says)
 			}
+			if _, err := os.Lstat(filepath.Join(r.home, "..", "elsewhere")); err == nil {
+				t.Error("a folder was made outside the home")
+			}
 		})
 	}
 }
@@ -194,9 +215,12 @@ func TestAPluginMayNeedAnotherOfItsMarketplace(t *testing.T) {
 // A START PUTS THE CHECKOUT'S MARKETPLACE INTO CLAUDE CODE'S OWN LIST, in the place of one
 // of its name in another folder: left alone, that folder's hooks would run, and in a new
 // home the checkout's would not. Every other entry keeps its bytes, the file its mode, and
-// one that names the folder already, by whatever path, stays as it is.
+// one that names the folder already, by whatever path, stays as it is. FOR THE RUN ALONE: its
+// end, or the next start after one that was killed, has the list as it was, so that no run
+// nobody judged loads the folder.
 //
-// Mutation, red: judge the folder by its text; or put the entry in without looking.
+// Mutation, red: judge the folder by its text; put the entry in without looking; leave it
+// there; or take it out for good.
 func TestAStartListsTheCheckoutsFolderOfPlugins(t *testing.T) {
 	t.Parallel()
 	const other = `"other": {"source":{"source":"github","repo":"example/x"},"n":1.50}`
@@ -209,6 +233,7 @@ func TestAStartListsTheCheckoutsFolderOfPlugins(t *testing.T) {
 		"another folder":       {before: `{"team":{"source":{"source":"directory","path":"HOME"},"installLocation":"HOME","lastUpdated":"x"},` + other + `}`},
 		"a folder gone":        {before: `{` + other + `,"team":{"source":{"source":"directory","path":"/gone"},"installLocation":"/gone"}}`},
 		"a repository":         {before: `{"team":{"source":{"source":"github","repo":"example/t"},"installLocation":"HOME"},` + other + `}`},
+		"loaded from another":  {before: `{"team":{"source":{"source":"directory","path":"HERE"},"installLocation":"HOME"},` + other + `}`},
 		"half of another":      {before: `{"team":{"source":{"source":"directory","path":"HOME"},"installLocation":"HERE"},` + other + `}`},
 		"the folder":           {before: `{ "team": {"source":{"source":"directory","path":"HERE"},"installLocation":"HERE"}, ` + other + `}`, stays: true},
 		"the folder by a link": {before: `{"team":{"source":{"source":"directory","path":"LINK"},"installLocation":"HERE","new":1},` + other + `}`, stays: true},
@@ -257,10 +282,65 @@ func TestAStartListsTheCheckoutsFolderOfPlugins(t *testing.T) {
 			if _, kept, _ := strings.Cut(other, ": "); !strings.Contains(after, `"other":`+kept) {
 				t.Errorf("another entry's bytes changed:\n%s", after)
 			}
-			if info, err := os.Stat(r.knownList()); err != nil || info.Mode().Perm() != 0o640 {
+			info, err := os.Stat(r.knownList())
+			if err != nil || info.Mode().Perm() != 0o640 {
 				t.Errorf("the list's mode is %v, %v", info.Mode(), err)
 			}
+			for what, end := range map[string]func(){
+				"the run's end": func() {
+					if code := runClaudeDistrust(t.Context(), flags{config: r.record()}, nil, nil, io.Discard, r.getenv); code != exitDone {
+						t.Fatalf("claude-distrust exited %d", code)
+					}
+				},
+				"a start in the workspace, the run before it killed": func() {
+					trusted := r.trusted
+					if start, list, _ := r.launch(t); start != "api" {
+						t.Fatalf("the run starts in %q\n%s", start, list)
+					}
+					r.trusted = nil
+					r.launch(t)
+					r.trusted = trusted
+				},
+			} {
+				end()
+				if got := entriesOf(t, read(t, r.knownList())); !reflect.DeepEqual(got, entriesOf(t, before)) {
+					t.Errorf("%s leaves the list as %s\nwant %s", what, got, before)
+				}
+			}
 		})
+	}
+}
+
+// entriesOf is a list of marketplaces by name, each entry as its bytes stand.
+func entriesOf(t *testing.T, list string) map[string]string {
+	t.Helper()
+	var held map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(list), &held); err != nil {
+		t.Fatalf("%v in %s", err, list)
+	}
+	entries := map[string]string{}
+	for name, entry := range held {
+		entries[name] = string(entry)
+	}
+	return entries
+}
+
+// AN ENTRY SOMEBODY WROTE DURING THE RUN IS THEIRS: its end takes out its own alone.
+func TestAnEntryWrittenDuringTheRunStays(t *testing.T) {
+	t.Parallel()
+	r := newClaudeRig(t, "api")
+	r.team(t, teamMarket("./tools"), teamFiles("tools"))
+	r.trust(t, "api")
+	if start, list, _ := r.launch(t); start != "api" {
+		t.Fatalf("the run starts in %q\n%s", start, list)
+	}
+	const theirs = `{"team":{"source":{"source":"github","repo":"example/t"},"installLocation":"/x"}}`
+	writeTree(t, r.home, map[string]string{".claude/plugins/known_marketplaces.json": theirs})
+	if code := runClaudeDistrust(t.Context(), flags{config: r.record()}, nil, nil, io.Discard, r.getenv); code != exitDone {
+		t.Fatalf("claude-distrust exited %d", code)
+	}
+	if got := read(t, r.knownList()); got != theirs {
+		t.Errorf("the list is %s, want %s", got, theirs)
 	}
 }
 
@@ -338,23 +418,27 @@ func TestAPluginFromAFolderNobodyTrustedEndsTheRun(t *testing.T) {
 		ends, warns string
 		above       bool
 	}{
-		"its own":                     {event: `[` + lint + `]`},
-		"its own by a link":           {event: `[{"name":"lint","path":"HERE/link/lint","source":"lint@team"}]`},
-		"another folder's":            {event: `[{"name":"lint","path":"HOME/old/lint","source":"lint@team"}]`, ends: "lint@team from HOME/old/lint"},
-		"another of the checkout's":   {event: `[` + lint + `,{"name":"x","path":"HERE/src","source":"x@y"}]`, ends: "x@y from HERE/src"},
-		"the checkout itself":         {event: `[` + lint + `,{"name":"x","path":"HERE","source":"x@y"}]`, ends: "x@y from HERE,"},
-		"a skill's folder":            {event: `[` + lint + `,{"name":"s","path":"HERE/.claude/skills/api-held","source":"s@skills-dir"}]`},
-		"a skill's folder at home":    {event: `[` + lint + `,{"name":"s","path":"HOME/.claude/skills/s","source":"s@skills-dir"}]`},
-		"the run's own":               {event: `[` + lint + `,{"name":"crewlet","path":"HOME/.crewlet/p","source":"crewlet@inline"}]`},
-		"Claude Code's":               {event: `[` + lint + `,{"name":"b","path":"builtin","source":"b@builtin"}]`},
-		"the home's":                  {event: `[` + lint + `,{"name":"h","path":"/srv/h","source":"h@home"}]`},
+		"its own":                              {event: `[` + lint + `]`},
+		"its own by a link":                    {event: `[{"name":"lint","path":"HERE/link/lint","source":"lint@team"}]`},
+		"another folder's":                     {event: `[{"name":"lint","path":"HOME/old/lint","source":"lint@team"}]`, ends: `"lint@team" from "HOME/old/lint"`},
+		"another of the checkout's":            {event: `[` + lint + `,{"name":"x","path":"HERE/src","source":"x@y"}]`, ends: `"x@y" from "HERE/src"`},
+		"the checkout itself":                  {event: `[` + lint + `,{"name":"x","path":"HERE","source":"x@y"}]`, ends: `"x@y" from "HERE",`},
+		"a skill's folder":                     {event: `[` + lint + `,{"name":"s","path":"HERE/.claude/skills/api-held","source":"s@skills-dir"}]`},
+		"a skill's folder at home":             {event: `[` + lint + `,{"name":"s","path":"HOME/.claude/skills/s","source":"s@skills-dir"}]`},
+		"the run's own":                        {event: `[` + lint + `,{"name":"crewlet","path":"HOME/.crewlet/p","source":"crewlet@inline"}]`},
+		"Claude Code's":                        {event: `[` + lint + `,{"name":"b","path":"builtin","source":"b@builtin"}]`},
+		"the home's":                           {event: `[` + lint + `,{"name":"h","path":"/srv/h","source":"h@home"}]`},
+		"one of its list's on another machine": {event: `[` + lint + `,{"name":"away","path":"HOME/.claude/plugins/cache/team/away/1","source":"away@team"}]`},
+		"that one in another folder":           {event: `[` + lint + `,{"name":"away","path":"HOME/old/lint","source":"away@team"}]`, ends: `"away@team" from "HOME/old/lint"`},
+		"its own from where that one lies": {event: `[{"name":"lint","path":"HOME/.claude/plugins/cache/team/away/1","source":"lint@team"}]`,
+			ends: `"lint@team" from`},
 		"one of a repository's":       {event: `[` + lint + `,{"name":"far","path":"HOME/.claude/plugins/cache/far/far/1","source":"far@far"}]`},
-		"one that was a repository's": {event: `[` + lint + `,{"name":"far","path":"/srv/far","source":"far@far"}]`, ends: "far@far from /srv/far"},
-		"none of its own":             {event: `[]`, warns: "the plugin lint@team, which the repository's .claude/settings.json switches on"},
-		"no plugins stated":           {event: `{"type":"system","subtype":"init"}`},
+		"one that was a repository's": {event: `[` + lint + `,{"name":"far","path":"/srv/far","source":"far@far"}]`, ends: `"far@far" from "/srv/far"`},
+		"none of its own":             {event: `[]`, warns: `the plugin "lint@team", which the repository's .claude/settings.json switches on`},
+		"no plugins stated":           {event: `{"type":"system","subtype":"init"}`, warns: "could not tell which plugins"},
 		"no paths stated":             {event: `[{"name":"lint","source":"lint@team"}]`},
-		"another event":               {event: `{"type":"system","subtype":"status","plugins":[{"name":"lint","path":"/x","source":"lint@team"}]}`},
-		"no JSON":                     {event: `{"type"`},
+		"another event":               {event: `{"type":"system","subtype":"status","plugins":[{"name":"lint","path":"/x","source":"lint@team"}]}`, warns: "could not tell which plugins"},
+		"no JSON":                     {event: `{"type"`, warns: "could not tell which plugins"},
 		"a start in the workspace":    {event: `[{"name":"lint","path":"/x","source":"lint@team"}]`, above: true},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -362,8 +446,11 @@ func TestAPluginFromAFolderNobodyTrustedEndsTheRun(t *testing.T) {
 			r := newClaudeRig(t, "api")
 			settings := `{"extraKnownMarketplaces":{"team":{"source":{"source":"directory","path":"./tools"}},"far":{"source":{"source":"github","repo":"example/far"}}},` +
 				`"enabledPlugins":{"lint@team":true,"far@far":true,"off@team":false}}`
-			r.team(t, settings, teamFiles("tools"))
-			writeTree(t, r.home, map[string]string{"old/lint/a": "", ".claude/plugins/cache/far/far/1/a": ""})
+			files := teamFiles("tools")
+			files["tools/.claude-plugin/marketplace.json"] = `{"name":"team","plugins":[{"name":"lint","source":"./lint"},` +
+				`{"name":"away","source":{"source":"github","repo":"example/away"}}]}`
+			r.team(t, settings, files)
+			writeTree(t, r.home, map[string]string{"old/lint/a": "", ".claude/plugins/cache/far/far/1/a": "", ".claude/plugins/cache/team/away/1/a": ""})
 			if err := os.Symlink("tools", filepath.Join(r.work, "api", "link")); err != nil {
 				t.Fatal(err)
 			}
@@ -378,16 +465,43 @@ func TestAPluginFromAFolderNobodyTrustedEndsTheRun(t *testing.T) {
 			if strings.HasPrefix(event, "[") {
 				event = `{"type":"system","subtype":"init","cwd":"/x","plugins":` + event + `}`
 			}
+			// By what the start judged, whatever the checkout's settings say by now.
+			r.put(t, "api/.claude/settings.json", `{}`)
+			stream := filepath.Join(t.TempDir(), "stream")
+			if err := os.WriteFile(stream, []byte(event+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
 			var out, errs bytes.Buffer
-			if code := runClaudePlugins(t.Context(), flags{config: r.config}, strings.NewReader(event+"\n"), &out, &errs, r.getenv); code != exitDone {
+			if code := runClaudePlugins(t.Context(), flags{config: r.config, stream: stream}, nil, &out, &errs, r.getenv); code != exitDone {
 				t.Fatalf("claude-plugins exited %d: %s", code, errs.String())
 			}
-			for what, held := range map[string][2]string{"ends the run": {at(tc.ends), out.String()}, "says": {at(tc.warns), errs.String()}} {
+			ends := strings.TrimPrefix(out.String(), claudePluginsKept+"\n")
+			if out.Len() == 0 {
+				t.Error("it says neither that the run goes on nor why not")
+			}
+			for what, held := range map[string][2]string{"ends the run": {at(tc.ends), ends}, "says": {at(tc.warns), errs.String()}} {
 				if want, got := held[0], held[1]; want == "" && got != "" || !strings.Contains(got, want) {
 					t.Errorf("it %s with %q, want %q", what, got, want)
 				}
 			}
 		})
+	}
+}
+
+// A LOOK THAT FAILED IS NO YES: the script ends a run whose plugins nobody saw.
+func TestALookThatCannotReadWhatTheStartJudgedFails(t *testing.T) {
+	t.Parallel()
+	r := newClaudeRig(t, "api")
+	r.trust(t, "api")
+	if start, list, _ := r.launch(t); start != "api" {
+		t.Fatalf("the run starts in %q\n%s", start, list)
+	}
+	if err := os.Remove(filepath.Join(r.state, startPluginsFile)); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if code := runClaudePlugins(t.Context(), flags{config: r.config}, nil, &out, io.Discard, r.getenv); code == exitDone || out.Len() > 0 {
+		t.Errorf("claude-plugins exited %d, saying %q", code, out.String())
 	}
 }
 

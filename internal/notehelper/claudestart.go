@@ -30,6 +30,10 @@ const claudeStartAbove = "CREWLET_START_ABOVE"
 // harness starts in, by its path; none, or an empty one, for the workspace.
 const startFile = "start"
 
+// startPluginsFile is the one beside it that holds what that checkout has of plugins from
+// folders of its own, as the start judged it ([judgedPlugins]).
+const startPluginsFile = "start-plugins.json"
+
 // claudeSettingsFiles are a checkout's settings files, the later winning.
 var claudeSettingsFiles = []string{".claude/settings.json", ".claude/settings.local.json"}
 
@@ -55,10 +59,15 @@ func (rc *launchRepoConfig) startInside(state, work string, first []string, gete
 		loads[i], reasons[i] = rc.loads(name, filepath.Join(work, name), getenv(gitURLVar), stderr)
 	}
 	at, where := "", "the workspace"
+	var added claudeAdded
+	var judged []byte
 	if len(names) > 0 && loads[0] {
 		real, why := startDir(work, names[0], getenv(claudeStartAbove))
 		if why == "" {
-			if err := rc.listMarkets(claudePlugins(real), getenv); err != nil {
+			// THE RECORD OF AN EARLIER RUN'S STAYS while what that one put in is still there:
+			// written over, nothing would take it out.
+			own := claudePlugins(real)
+			if added, judged, err = rc.listMarkets(own, stale, getenv); err != nil {
 				why = "its folder of plugins could not be put into Claude Code's list of marketplaces: " + err.Error()
 			}
 		}
@@ -67,10 +76,8 @@ func (rc *launchRepoConfig) startInside(state, work string, first []string, gete
 		} else {
 			start = &checkoutStart{name: names[0], trusted: true}
 			at, where = filepath.Join(work, start.name), "`"+start.name+"`"
-			// THE RECORD OF AN EARLIER RUN'S STAYS while that one's folder is still in: written
-			// over, nothing would take it out.
 			if err = stale; err == nil {
-				err = trustStart(rc.TrustAdded, real, getenv)
+				err = trustStart(rc.TrustAdded, real, added, getenv)
 			}
 			if err != nil {
 				fmt.Fprintf(stderr, "notehelper: the folder %s could not be trusted in Claude Code's own state, so the "+
@@ -78,7 +85,10 @@ func (rc *launchRepoConfig) startInside(state, work string, first []string, gete
 			}
 		}
 	}
-	if err = os.WriteFile(filepath.Join(state, startFile), []byte(at), 0o600); err != nil {
+	if err = os.WriteFile(filepath.Join(state, startPluginsFile), judged, 0o600); err == nil {
+		err = os.WriteFile(filepath.Join(state, startFile), []byte(at), 0o600)
+	}
+	if err != nil {
 		return nil, "", err
 	}
 	var lines []string
@@ -151,6 +161,10 @@ func (rc *launchRepoConfig) claudeOwn(root string, plugins ownPlugins) (file, wh
 			}
 		}
 	}
+	// BEFORE THE PLUGINS ARE ASKED FOR, one of a marketplace refused here being none it adds.
+	if file, what = rc.claudeMarkets(plugins); what != "" {
+		return file, what
+	}
 	for _, file := range claudeSettingsFiles {
 		settings, err := claudeSettings(fsys, file)
 		if err != nil {
@@ -167,7 +181,7 @@ func (rc *launchRepoConfig) claudeOwn(root string, plugins ownPlugins) (file, wh
 			}
 		}
 	}
-	return rc.claudeMarkets(plugins)
+	return "", ""
 }
 
 // checkoutFile is the file name of fsys, whole within [repoconfig.MaxBytes], and
@@ -296,10 +310,10 @@ func (rc *launchRepoConfig) readHomeMarkets(getenv func(string) string) *homeMar
 			continue
 		}
 		raw, err := readWhole(filepath.Join(folder, "known_marketplaces.json"), maxClaudeSettings)
-		if errors.Is(err, fs.ErrNotExist) {
+		if errors.Is(err, fs.ErrNotExist) || err == nil && len(bytes.TrimSpace(bomless(raw))) == 0 {
 			continue
 		}
-		list := members(raw)
+		list := members(bomless(raw))
 		known.lists, known.unread = append(known.lists, list), known.unread || err != nil || list == nil
 	}
 	return known

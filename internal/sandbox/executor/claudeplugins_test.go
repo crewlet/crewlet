@@ -37,8 +37,8 @@ func TestAClaudeRunEndsOnAPluginItsSeatDidNotTrust(t *testing.T) {
 	}{
 		"the trusted folder's": {plugins: `[{"name":"lint","path":"HERE/tools/lint","source":"lint@team"}]`},
 		"another folder's": {plugins: `[{"name":"lint","path":"HOME/old/lint","source":"lint@team"}]`,
-			fails: "it loaded the plugin lint@team from HOME/old/lint"},
-		"none": {plugins: `[]`, say: "the plugin lint@team, which the repository's .claude/settings.json switches on"},
+			fails: `it loaded the plugin "lint@team" from "HOME/old/lint"`},
+		"none": {plugins: `[]`, say: `the plugin "lint@team", which the repository's .claude/settings.json switches on`},
 		"a run in the workspace": {plugins: `[{"name":"lint","path":"HOME/old/lint","source":"lint@team"}]`,
 			untrusted: true},
 	} {

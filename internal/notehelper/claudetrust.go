@@ -47,10 +47,40 @@ func claudeStatePath(getenv func(string) string) string {
 	return state
 }
 
+// claudeAdded is the record of what a start put into files of the home's for its run
+// alone: the folder it trusted, none where that is empty, and the marketplaces it listed
+// ([launchRepoConfig.listMarkets]).
+type claudeAdded struct {
+	addedTrust
+	Markets []addedMarket `json:"markets,omitempty"`
+}
+
+// addedMarket is an entry a start put into the list of marketplaces at List: its name, the
+// folder it names, and the entry it took the place of, none where there was none.
+type addedMarket struct {
+	List   string          `json:"list"`
+	Name   string          `json:"name"`
+	Folder string          `json:"folder"`
+	Was    json.RawMessage `json:"was,omitempty"`
+}
+
+// write puts added at record, BEFORE WHAT IT NAMES IS PUT IN, so a run that is killed
+// leaves what takes it out ([distrustStart]).
+func (added claudeAdded) write(record string) error {
+	raw, err := json.Marshal(added)
+	if err != nil {
+		return err
+	}
+	if err = os.WriteFile(record+".next", raw, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(record+".next", record)
+}
+
 // trustStart records dir as trusted in Claude Code's state, and at record that it did,
-// before it does, so a run that is killed leaves what takes it out ([distrustStart]).
-// One a person trusted already is theirs, and nothing is recorded.
-func trustStart(record, dir string, getenv func(string) string) error {
+// beside what added holds already. One a person trusted already is theirs, and nothing is
+// recorded.
+func trustStart(record, dir string, added claudeAdded, getenv func(string) string) error {
 	file, err := linkEnd(claudeStatePath(getenv))
 	if err != nil {
 		return err
@@ -60,7 +90,8 @@ func trustStart(record, dir string, getenv func(string) string) error {
 		if err != nil || !changed {
 			return nil, err
 		}
-		return next, recordAdded(record, addedTrust{File: file, Folder: dir})
+		added.addedTrust = addedTrust{File: file, Folder: dir}
+		return next, added.write(record)
 	})
 }
 
@@ -95,9 +126,10 @@ func linkEnd(file string) (string, error) {
 // maxStateLinks is how many links the kernel follows to a file.
 const maxStateLinks = 40
 
-// distrustStart takes out what [trustStart] put in, as the record at record names it,
-// and then the record; nothing where there is none. One that does not read names
-// nothing to take out, and is dropped, said.
+// distrustStart takes out what a start put in, as the record at record names it, each
+// marketplace's entry before it back in its place ([marketUnlisted]), and then the record;
+// nothing where there is none. One that does not read names nothing to take out, and is
+// dropped, said.
 func distrustStart(record string, stderr io.Writer) error {
 	raw, err := readBounded(record, maxConfig)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -106,9 +138,18 @@ func distrustStart(record string, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	var added addedTrust
+	var added claudeAdded
 	if err = json.Unmarshal(raw, &added); err != nil {
 		fmt.Fprintf(stderr, "notehelper: the record of the folder a run trusted, %s, does not read and is dropped: %v\n", record, err)
+		return os.Remove(record)
+	}
+	for _, m := range added.Markets {
+		err = editState(m.List, func(raw []byte) ([]byte, error) { return marketUnlisted(raw, m) })
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
+	if added.Folder == "" {
 		return os.Remove(record)
 	}
 	err = editState(added.File, func(raw []byte) ([]byte, error) {
