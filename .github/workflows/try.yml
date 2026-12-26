@@ -16,9 +16,10 @@ jobs:
         what:
           - 'cases'
           - 'suite ./internal/statelog/'
-          - 'seeds 10000000-10000500'
-          - 'seeds 9002000-9002500'
           - 'seeds 7000000-7000500'
+          - 'seeds 9002500-9003000'
+          - 'seeds 9001000-9001500'
+          - 'brkset zt-evicted-gave-up zu-later-unweighed zu-shorter-goes-on zu-peers-all-serve zh-asks-for-half'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -27,7 +28,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: d11c8fc3ac4caeda1a9f416b5ef9ed606bc2a50f
+          ref: 36d346bda1345f35227fb8e444d1f49a412ffafa
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
