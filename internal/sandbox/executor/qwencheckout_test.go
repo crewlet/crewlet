@@ -207,9 +207,9 @@ func heldLeft(t *testing.T, p executor.Paths) {
 
 // A KILLED QWEN CODE RUN'S MADE DIRECTORY GOES WITH THE NEXT RUN'S CLEAR: a
 // run killed while it held ~/.qwen/a/b/X.md, a file and directories it made,
-// left the held marks (.live naming the file, .none, .made naming ~/.qwen/a)
-// and the context files its helper resolved, X.md among them, which its gate
-// writes before .live; the next run in the box puts the home back before it
+// left the held marks (.live, .place and .target naming the file, .none, .token naming its entry
+// beside the file, .made naming ~/.qwen/a) and the context files its helper resolved, X.md among
+// them, which its gate writes before .live; the next run in the box puts the home back before it
 // starts, the file and the directories it made gone, the marks with them.
 // Where that list is gone (a run removed it), .live names no file Qwen Code
 // reads, so nothing is put back or removed by it: the clear says the home's
@@ -231,10 +231,15 @@ func TestAKilledQwenRunsMadeDirectoryGoesWithTheNextRunsClear(t *testing.T) {
 			}
 			live := filepath.Join(p.QwenDir(), "a/b/X.md")
 			planted := map[string]string{
-				".qwen/a/b/X.md": "for `repo` with root /gone\n\nSTALE\n",
-				held + ".live":   live + "\n",
-				held + ".none":   "",
-				held + ".made":   filepath.Join(p.QwenDir(), "a") + "\n",
+				".qwen/a/b/X.md":                     "for `repo` with root /gone\n\nSTALE\n",
+				held + ".live":                       live + "\n",
+				held + ".none":                       "",
+				held + ".made":                       filepath.Join(p.QwenDir(), "a") + "\n",
+				held + ".place":                      live + "\n\n" + live + "\n",
+				held + ".target":                     live,
+				held + ".token":                      "a-token",
+				".qwen/a/b/X.md.crewlet-shared.none": "",
+				".qwen/a/b/X.md.crewlet-shared.d/a-token": "a-host\n" + p.QwenHomeInstructions() + "\n" + box.ID() + "\n",
 			}
 			if listed {
 				homes, err := filepath.Rel(box.Home(), p.QwenContextHomes())

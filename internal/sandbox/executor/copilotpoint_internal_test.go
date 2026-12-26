@@ -330,6 +330,34 @@ func TestTheCopilotPointReadsThePersonsSettingsWhileAnotherRunHoldsThem(t *testi
 	}
 }
 
+// THE QUESTION FINDS THE PERSON'S OWN SETTINGS WHERE THEIR LINK ENDS, the file there gone as it
+// asks, whatever `readlink -f` names then ([homeTarget]).
+//
+// Mutation: ask `readlink -f` for an end that is missing.
+func TestTheCopilotPointFindsHeldSettingsWhereALinkLeadingNowhereEnds(t *testing.T) {
+	t.Parallel()
+	for by, named := range endsNamed {
+		t.Run("a link"+by, func(t *testing.T) {
+			t.Parallel()
+			const own = `{"contextTier":"default"}`
+			box := copilotPointBox(t, "1.0.129", map[string]string{"session": copilotPointSession("80000", `"modelId":"m"`,
+				`{"id":"m","capabilities":{"limits":{"max_prompt_tokens":100000}}}`)})
+			paths := PathsFor(box)
+			linkTo(t, "../dotfiles/tool.json", paths.CopilotSettings())
+			putAt(t, box.Home()+"/dotfiles/tool.json"+heldShared, own)
+			if named != "" {
+				WriteHostProgram(t, paths.BinDir()+"/readlink", "#!/bin/sh\nPATH=${PATH#*:}; "+named+"readlink \"$@\"\n")
+			}
+			if point, err := NewCopilot().ReadBoxPoint(t.Context(), box, sandbox.PointAsk{Model: "m", Writer: "1.0.129"}); err != nil {
+				t.Fatalf("the point reads %+v, %v", point, err)
+			}
+			if held, want := readAt(box.Home()+"/held"), "./settings.json "+own; !strings.HasSuffix(held, want) {
+				t.Errorf("the question's home held\n%s\nwant it to end in\n%s", held, want)
+			}
+		})
+	}
+}
+
 // WHAT A QUESTION READS IS THERE BEFORE ITS HARNESS STARTS. A harness's own shell
 // makes the file it answers in only once the fifo between them is open, just as
 // the question starts to read it, so a missing file's complaint could be the

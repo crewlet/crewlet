@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -112,6 +113,27 @@ func TestAModulesNameIsJudgedOnlyWhenItIsWritten(t *testing.T) {
 	}
 	if err := c.Validate(); !slices.Equal(moduleFaults(err), []string{"modules.datadog"}) {
 		t.Errorf("a written one says %v", err)
+	}
+}
+
+// A COMPANY NAMES AT MOST A HUNDRED MODULES, judged where they are written.
+func TestACompanyNamesAHundredModulesAtMost(t *testing.T) {
+	t.Parallel()
+	var modules strings.Builder
+	for i := range config.MaxModules {
+		fmt.Fprintf(&modules, "  m%d: {version: 1.0.0, digest: %s}\n", i, otherDigest)
+	}
+	from := packages{otherDigest: {Version: "1.0.0"}}
+	if err := withModules(t, modules.String()).JudgeModules(t.Context(), from, (*config.Company).Validate); err != nil {
+		t.Errorf("%d modules are refused: %v", config.MaxModules, err)
+	}
+	fmt.Fprintf(&modules, "  more: {version: 1.0.0, digest: %s}\n", otherDigest)
+	full := withModules(t, modules.String())
+	if err := full.JudgeModules(t.Context(), from, (*config.Company).Validate); !slices.Equal(moduleFaults(err), []string{"modules"}) {
+		t.Errorf("one more says %v", err)
+	}
+	if err := full.ValidateRunnable(); err != nil {
+		t.Errorf("a stored company with one more does not run: %v", err)
 	}
 }
 
