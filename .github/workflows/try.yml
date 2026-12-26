@@ -14,8 +14,7 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'say ./internal/engine ^(TestANodeWithASnapshotOfItsOwnNeedsNoReanchor|TestANodeWhoseDatabaseWasReplacedGoesOn)$ 2'
-          - 'brkset zo-own-snapshot-refused'
+          - 'cases'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -24,7 +23,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 5975d171b476873037b7d62c73a7ee6216174f01
+          ref: 43b6b8f6bf840619535f7b81ea6f8ad34decafbe
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:

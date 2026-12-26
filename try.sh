@@ -37,11 +37,14 @@ onmain | onpr)
 	grep -v 'store_opened' /tmp/m.log | grep -E 'ZZ|^#|_test.go:|FAIL' | sed 's/^ *zz_test.go:[0-9]*: ZZ//' | cut -c1-330 | head -120 ;;
 cases)
 	model
-	CREWLET_FLEET_SEEDS=0-1 run '^Test' 10m
-	echo "PASS $(grep -c '^--- PASS' /tmp/m.log)"; grep -oE '^\s*--- FAIL: [^ ]*' /tmp/m.log | awk '{print $3}' > /tmp/fails; cat /tmp/fails; tail -n 1 /tmp/m.log | cut -c1-200
+	CREWLET_FLEET_SEEDS=0-1 run '^Test' 10m; rc=$?
+	echo "rc $rc PASS $(grep -c '^--- PASS' /tmp/m.log)"; grep -oE '^\s*--- FAIL: [^ ]*' /tmp/m.log | awk '{print $3}' > /tmp/fails; cat /tmp/fails; tail -n 1 /tmp/m.log | cut -c1-200
 	awk '{a[NR]=$0} END{for(i=1;i<=NR;i++){k=1;for(j=1;j<=NR;j++)if(index(a[j],a[i]"/")==1)k=0;if(k)print a[i]}}' /tmp/fails | head -20 | while read -r t; do
 		CREWLET_FLEET_SEEDS=0-1 run "^$(echo "$t" | sed 's#/#$/^#g')\$" 1m; echo "=== $t"; clean | tail -n 11; done
-	test ! -s /tmp/fails ;;
+	# A BINARY THAT DIED names no failed case, so its status decides.
+	[ $rc = 0 ] && [ ! -s /tmp/fails ] && exit 0
+	CREWLET_FLEET_SEEDS=0-1 run '^Test' 10m; grep -aE -m1 -A45 '^(panic|fatal error|SIG|unexpected fault)|test timed out' /tmp/m.log | cut -c1-260
+	echo "== running then"; grep -aE '^=== (RUN|CONT)|^--- ' /tmp/m.log | tail -n 12; exit 1 ;;
 reach)
 	model
 	for s in "$@"; do
