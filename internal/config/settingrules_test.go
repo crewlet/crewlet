@@ -1,0 +1,138 @@
+package config
+
+import (
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// placesOf is every field of Tier A down to its settings, by path, and whether it is a setting: a value that
+// is no struct.
+func placesOf(t reflect.Type, above string) map[string]bool {
+	out := map[string]bool{}
+	for i := range t.NumField() {
+		f := t.Field(i)
+		name, _, _ := strings.Cut(f.Tag.Get("yaml"), ",")
+		if !f.IsExported() || name == "-" {
+			continue
+		}
+		path := strings.TrimPrefix(above+"."+name, ".")
+		into := indirect(f.Type)
+		out[path] = into.Kind() != reflect.Struct
+		if into.Kind() == reflect.Struct {
+			for under, setting := range placesOf(into, path) {
+				out[under] = setting
+			}
+		}
+	}
+	return out
+}
+
+// EVERY SETTING OF A NODE'S FILE HAS A RULE, and every rule is for a setting there is: a new one is held to a
+// person until somebody decides, and this says that nobody has.
+//
+// An open rule names no block, which would open whatever is added to it later.
+//
+// Mutations: take a setting out of a list; name one that isn't there; open a block; name one twice.
+func TestEverySettingHasARule(t *testing.T) {
+	t.Parallel()
+	places := placesOf(reflect.TypeFor[Bootstrap](), "")
+	if len(places) < 100 {
+		t.Fatalf("control: only %d places found in Tier A", len(places))
+	}
+	for path, setting := range places {
+		if !setting {
+			continue
+		}
+		ruled := false
+		for at := path; at != "" && !ruled; at = at[:max(0, strings.LastIndexByte(at, '.'))] {
+			_, ruled = settingRules[at]
+		}
+		if !ruled {
+			t.Errorf("%s has no rule: say in settingrules.go whether Ask Crewlet may ask to change it, only a "+
+				"person may, or it takes a procedure of its own", path)
+		}
+	}
+	for path, rule := range SettingRules() {
+		setting, there := places[path]
+		if path == dataRole {
+			setting, there = true, places["node.roles"]
+		}
+		if !there {
+			t.Errorf("the rule for %s is for nothing in Tier A", path)
+		}
+		if rule.Class == SettingOpen && !setting {
+			t.Errorf("%s is a block, so its open rule opens whatever is added to it", path)
+		}
+		if !rule.Class.Valid() || (rule.Class == SettingProcedure) != (rule.How != "") {
+			t.Errorf("%s has the rule %+v: a procedure says where its steps are, and nothing else does", path, rule)
+		}
+	}
+	named := slices.Concat(openSettings, personSettings)
+	for _, paths := range procedureSettings {
+		named = append(named, paths...)
+	}
+	slices.Sort(named)
+	for i := 1; i < len(named); i++ {
+		if named[i] == named[i-1] {
+			t.Errorf("%s has two rules", named[i])
+		}
+	}
+}
+
+// A SETTING IS HELD TO THE NEAREST RULE ABOVE IT, and a name this build doesn't know to a person.
+func TestASettingIsHeldToTheNearestRule(t *testing.T) {
+	t.Parallel()
+	for path, want := range map[string]SettingClass{
+		"node.max_concurrent":     SettingOpen,
+		"backup.offsite.s3":       SettingPerson,
+		"backup.offsite.s3.token": SettingPerson,
+		"api.auth.oidc.issuer":    SettingPerson,
+		"secrets.keys":            SettingProcedure,
+		"secrets.vault.address":   SettingProcedure,
+		"node.new_one":            SettingPerson,
+		"nothing":                 SettingPerson,
+	} {
+		if got := RuleOf(path); got.Class != want {
+			t.Errorf("%s is held to %+v, want %s", path, got, want)
+		}
+	}
+	if under, above := RuleOf("secrets.vault.address").How, RuleOf("secrets.keys").How; under == above {
+		t.Errorf("the vault's settings point to %s, the keyring's own page, and not to their own", under)
+	}
+}
+
+// AN ENTRY OF A LIST THAT HOLDS A CREDENTIAL HAS AN ID, or a list sent back with its credentials masked has
+// nothing to say which is which by.
+func TestEveryListedCredentialOfANodesFileHasAnID(t *testing.T) {
+	t.Parallel()
+	lists := 0
+	var walk func(t reflect.Type, path string)
+	walk = func(typ reflect.Type, path string) {
+		typ = indirect(typ)
+		switch typ.Kind() {
+		case reflect.Struct:
+			for i := range typ.NumField() {
+				if f := typ.Field(i); f.IsExported() {
+					walk(f.Type, path+"."+f.Name)
+				}
+			}
+		case reflect.Slice:
+			item := indirect(typ.Elem())
+			if item.Kind() == reflect.Struct && holdsCredential(item, map[reflect.Type]bool{}) {
+				lists++
+				if at, is := fieldAt(item, "id"); at == nil || is.Kind() != reflect.String {
+					t.Errorf("the entries of %s hold a credential and have no id", path)
+				}
+			}
+			walk(item, path+"[]")
+		case reflect.Map:
+			walk(typ.Elem(), path+"{}")
+		}
+	}
+	walk(reflect.TypeFor[Bootstrap](), "")
+	if lists < 2 {
+		t.Fatalf("control: %d lists hold a credential, want the tokens and the keyring at least", lists)
+	}
+}
