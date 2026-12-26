@@ -319,7 +319,7 @@ func TestAReadingIsOnlyForAResumerWhoseResumeTheModelWasReadFrom(t *testing.T) {
 		"a release of two numbers":             {"2.1", false},
 		"a release of no number":               {"2.1.x", false},
 		"a release whose number no int holds":  {"2.1.99999999999999999999", false},
-		"a modelled release spelled otherwise": {"02.1.310", false},
+		"a modelled release spelled otherwise": {"02.1.310", true}, // the same numbers
 		"a release as the box printed it":      {"2.1.310 (Claude Code)", false},
 	} {
 		t.Run(name, func(t *testing.T) {
