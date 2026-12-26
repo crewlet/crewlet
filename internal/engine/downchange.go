@@ -23,9 +23,6 @@ import (
 // IT DOESN'T JUDGE what only an engine knows: which roles the company needs, so each one counts, and what room the broker's
 // streams have reserved here, which the start says. Nobody is held up either: the node is down already.
 
-// whereWait bounds reading where the other nodes are, for a change that is judged beside a check of the node's next start.
-const whereWait = nodeJudgeWait - startsAgainWait
-
 // Change has this node change its settings file as c says, asked at its own address, and answers what comes of that.
 func (n *DownNode) Change(ctx context.Context, c SettingsChange) (SettingsChanged, error) {
 	ctx, cancel := context.WithTimeout(ctx, NodeOrderWait())
@@ -123,8 +120,6 @@ func (n *DownNode) whereAll(ctx context.Context) (fleetWhere, error) {
 		return fleetWhere{}, fmt.Errorf("engine: ask the fleet where its nodes are: %w",
 			cmp.Or(unreached, errors.New("it isn't reached yet")))
 	}
-	ctx, cancel := context.WithTimeout(ctx, whereWait)
-	defer cancel()
 	now, err := storeTime(ctx, fleet.records)
 	if err != nil {
 		return fleetWhere{}, fmt.Errorf("engine: read the clock of the nodes away: %w", err)

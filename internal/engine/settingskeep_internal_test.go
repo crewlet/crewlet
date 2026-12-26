@@ -394,6 +394,95 @@ func TestANodeGoesBackFromAChangeThatNobodyKeeps(t *testing.T) {
 	}
 }
 
+// A NODE THAT GOES BACK DOESN'T GO PAST A COPY THAT IS KNOWN TO LACK WHAT ITS OWN HOLD, however long another node stays away:
+// nobody was asked whether that may be lost. Where no look can tell, it goes once it has waited as long as it does since the
+// last one that could, and says what that may lose. NOT PARALLEL, for the process's log.
+//
+// Mutations: go past a copy that is found to lack messages as the time is up; wait for good for one that can't be compared;
+// count the time from before the last look that found one lacking; don't say whose copy holds the node; say nothing of what
+// may be lost, or say it where every copy was compared.
+func TestANodeThatGoesBackKeepsWhatItsCopiesAloneHold(t *testing.T) {
+	const never, pause, lacked = -time.Second, 5 * time.Second, 3 * time.Minute
+	lacks, untold := map[string][]string{"A": {"node-c"}}, map[string][]string{"A": {"node-c"}}
+	for name, tc := range map[string]struct {
+		queue comparedQueue
+		// then is what the copies are found as once after has passed, nil for what they were.
+		then  *comparedQueue
+		after time.Duration
+		// goes is when the node does, and loses whether that may lose anything.
+		goes  time.Duration
+		loses bool
+	}{
+		"every copy is whole":                       {goes: returnWithin},
+		"a copy lacks messages":                     {queue: comparedQueue{lacking: lacks}, goes: never},
+		"a copy can't be compared":                  {queue: comparedQueue{uncompared: untold}, goes: returnWithin, loses: true},
+		"no copy can be":                            {queue: comparedQueue{fail: errStoreDown}, goes: returnWithin, loses: true},
+		"one lacks messages, another isn't told of": {queue: comparedQueue{lacking: lacks, uncompared: untold}, goes: never},
+		"a copy lacked messages, and is whole":      {queue: comparedQueue{lacking: lacks}, then: &comparedQueue{}, after: lacked, goes: lacked + returnWithin},
+		"a copy lacked messages, and isn't told of any more": {queue: comparedQueue{lacking: lacks},
+			then: &comparedQueue{uncompared: untold}, after: lacked, goes: lacked + returnWithin, loses: true},
+		"a copy lacks messages first as the time is up": {then: &comparedQueue{lacking: lacks}, after: returnWithin - time.Second, goes: never},
+	} {
+		t.Run(name, func(t *testing.T) {
+			logs := captureLogs(t)
+			synctest.Test(t, func(t *testing.T) {
+				f := newToldFleet()
+				group := groupOf("node-a", "node-b", "node-c")
+				group.Peers[0].Self = true
+				e := f.started(t, "node-a", &fakeMember{group: group})
+				f.started(t, "node-b", nil).DrainAtOnce(t.Context(), ada)
+				f.started(t, "node-c", nil)
+				e.orders.pause = func() time.Duration { return pause }
+				onTrial(t, e, "api.port")
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				began, queue := time.Now(), tc.queue
+				queue.EventQueue, queue.heard = e.backends.Queue, heardFrom(group)
+				queue.during = func() {
+					if tc.then != nil && time.Since(began) >= tc.after {
+						queue.lacking, queue.uncompared = tc.then.lacking, tc.then.uncompared
+					}
+				}
+				e.backends.Queue = &queue
+				go e.GoBack(ctx)
+				at := func(after time.Duration) {
+					time.Sleep(time.Until(began.Add(after)))
+					synctest.Wait()
+				}
+				if tc.goes == never {
+					if at(3 * returnWithin); e.orders.down.is() {
+						t.Error("it goes")
+					}
+				} else {
+					if at(tc.goes - 2*pause); e.orders.down.is() {
+						t.Errorf("it goes before %v", tc.goes)
+					}
+					if at(tc.goes + 2*pause); !e.orders.down.is() {
+						t.Errorf("it still waits after %v", tc.goes)
+					}
+				}
+				var said []string
+				waitsForCopy := false
+				for _, line := range logs.records(t) {
+					detail, _ := line["detail"].(string)
+					switch line["msg"] {
+					case "settings_change_taken_back_unspared":
+						said = append(said, detail)
+					case "settings_change_not_taken_back":
+						waitsForCopy = waitsForCopy || strings.Contains(detail, `"node-c"`)
+					}
+				}
+				if short := len(tc.queue.lacking) > 0 || tc.then != nil && len(tc.then.lacking) > 0; waitsForCopy != short {
+					t.Errorf("it says that it waits for the copy on node-c: %v", waitsForCopy)
+				}
+				if len(said) > 1 || (len(said) == 1) != (tc.goes != never) || len(said) == 1 && strings.Contains(said[0], MayLose) != tc.loses {
+					t.Errorf("it says that it goes all the same with %q, want that it may lose messages: %v", said, tc.loses)
+				}
+			})
+		})
+	}
+}
+
 // WHAT SOMEBODY TOLD THE NODE STANDS as the change they didn't keep runs out: it goes back as it comes up again.
 //
 // Mutation: tell it to restart all the same.

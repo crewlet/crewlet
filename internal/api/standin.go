@@ -170,7 +170,7 @@ func (b *Boot) changeNodeSettings(w http.ResponseWriter, r *http.Request) {
 	asked.change.By, asked.change.Trusted = iam.ActorFor(caller), true
 	// WithoutCancel, as [App.serveNodeOrder] has it.
 	out, err := b.standIn.node.Change(context.WithoutCancel(r.Context()), asked.change)
-	answerSettingsChange(w, r, asked, out, err, renderChangeRefusal(err, asked.patch, authz.Decision{Allowed: true}))
+	answerSettingsChange(w, r, asked, out, err, renderChangeRefusal(asked.node, err, asked.patch, authz.Decision{Allowed: true}))
 }
 
 // engineFailure is an engine that can't run.
