@@ -17,7 +17,11 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'b-gone-for-good b-last-told-stands b-no-log-read b-out-never-dropped b-out-forgotten p-asked-at-the-furthest'
+          - 'c-anybodys c-password-asks-a-step-up c-codes-ask-none c-link-asks-none c-unjudged-in-the-record c-link-on-return'
+          - 'c-enrols-by-the-askers-word c-enrols-everything c-enrols-nothing c-password-not-held c-token-for-anybody c-token-here'
+          - 'c-password-here c-enrolment-here c-codes-here c-link-here c-link-without-when c-new-session-here c-new-session-on-old-rows c-refusal-as-a-failure c-cookie-kept c-newer-is-final'
+          - 'c-link-refused-unnamed c-password-try-again c-factor-try-again d-confirm-here d-confirm-on-old-rows d-confirm-on-the-factor d-first-here d-first-on-old-rows d-signed-out-opens d-first-signed-out-stays'
+          - 'd-no-continued d-without-a-factor d-without-counters n-refusal-replaces n-proof-asked-about n-row-unsaid d-logged-alike d-close-unarbitrated'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {path: rig, persist-credentials: false}
@@ -36,6 +40,6 @@ jobs:
           git apply ../rig/files/change.patch
           export CREWLET_GO=$(command -v go)
           # shellcheck disable=SC2086 # WHAT is a list
-          python3 ../rig/breaks/switch.py ../rig/breaks/runb.py $WHAT 2>&1 | grep -v downloading | tee ../out.txt
+          python3 ../rig/breaks/switch.py ../rig/breaks/runc.py $WHAT 2>&1 | grep -v downloading | tee ../out.txt
           if grep -E 'GREEN|NOT CLEAN|NOT BUILT|NO TESTS|: BUILD|NOT RUN|NOT APPLIED' ../out.txt; then exit 1; fi
           grep -q 'MUTANTS done, 0 not red' ../out.txt
