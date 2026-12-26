@@ -1,0 +1,377 @@
+package config_test
+
+import (
+	"encoding/json"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/module"
+)
+
+// stripeDefinition is a module with a secret and something that is none in both
+// halves of its form.
+func stripeDefinition() *module.Definition {
+	return &module.Definition{
+		Name: "stripe", Version: "2.1.0", Title: "Stripe",
+		Company: module.Party{Settings: []module.Setting{
+			{Name: "account", Kind: module.SettingText, Label: "Account"},
+			{Name: "secret_key", Kind: module.SettingSecret, Label: "Secret key"},
+			{Name: "live", Kind: module.SettingToggle, Label: "Live mode"},
+			{Name: "regions", Kind: module.SettingList, Label: "Regions", Optional: true},
+			{Name: "owner", Kind: module.SettingAgent, Label: "Who hears of a dispute", Optional: true},
+		}},
+		Agent: &module.Agent{Party: module.Party{Settings: []module.Setting{
+			{Name: "nickname", Kind: module.SettingText, Label: "Nickname"},
+			{Name: "token", Kind: module.SettingSecret, Label: "Restricted key"},
+		}}},
+	}
+}
+
+// connected is a company with Stripe installed, whose document says the rest,
+// and with the definition read where read says so.
+func connected(t *testing.T, rest string, read bool) *config.Company {
+	t.Helper()
+	c := withModules(t, stripe+rest)
+	if read {
+		if err := c.AttachModules(t.Context(), packages{stripeDigest: stripeDefinition()}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return c
+}
+
+const twoConnections = `integrations:
+  check_interval_seconds: 900
+  stripe:
+    settings: {account: acme, secret_key: "${STRIPE_KEY}", live: true, regions: [eu, us], owner: ada}
+  stripe_eu:
+    module: stripe
+    settings: {account: acme-eu, secret_key: literal-key}
+roles:
+  - name: Ada
+    integrations:
+      stripe: {enabled: true, settings: {nickname: ada-bot}}
+  - name: Bob
+    integrations:
+      stripe_eu: {enabled: false}
+`
+
+// A CONNECTION STANDS BESIDE THE ENGINE'S OWN INTEGRATIONS in both encodings,
+// and what one writes the other reads.
+func TestAConnectionReadsTheSameInBothEncodings(t *testing.T) {
+	t.Parallel()
+	c := connected(t, twoConnections, true)
+	if got := c.Connections(); !slices.Equal(got, []string{"stripe", "stripe_eu"}) {
+		t.Fatalf("the company is connected to %q", got)
+	}
+	for _, name := range c.Connections() {
+		if d, ok := c.Connected(name); !ok || d.Title != "Stripe" {
+			t.Errorf("%s is of %+v (%v)", name, d, ok)
+		}
+	}
+	if err := c.Validate(); err != nil {
+		t.Errorf("the company is refused: %v", err)
+	}
+	encoded, err := json.Marshal(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`"integrations":{"check_interval_seconds":900,"stripe":{"settings":{`,
+		`"stripe_eu":{"module":"stripe","settings":{"account":"acme-eu"`,
+		`"integrations":{"stripe":{"enabled":true,"settings":{"nickname":"ada-bot"}}}`,
+	} {
+		if !strings.Contains(string(encoded), want) {
+			t.Errorf("the stored document has no %s:\n%s", want, encoded)
+		}
+	}
+	stored, err := config.DecodeCompany(encoded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(stored.Integrations.Connections, c.Integrations.Connections) {
+		t.Errorf("the stored company is connected to\n%+v\nand the written one to\n%+v",
+			stored.Integrations.Connections, c.Integrations.Connections)
+	}
+	if again, _ := json.Marshal(stored); string(again) != string(encoded) {
+		t.Errorf("stored twice it is\n%s\nand not\n%s", again, encoded)
+	}
+}
+
+// EVERY WRONG ANSWER IS NAMED AT ITS PLACE, and a name that is neither an
+// integration of the engine's nor an installed module's.
+func TestAConnectionIsHeldToItsModulesForm(t *testing.T) {
+	t.Parallel()
+	c := connected(t, `integrations:
+  github_typo: {}
+  Stripe: {module: stripe}
+  gone: {module: linear}
+  stripe:
+    settings: {account: 12, regions: [eu, 7], owner: carol, acount: x}
+roles:
+  - name: Ada
+    integrations:
+      stripe: {enabled: true, settings: {token: sk_1, nick: x}}
+  - name: Bob
+    integrations:
+      gone: {}
+      nowhere: {enabled: true}
+      off: {enabled: false, settings: {left: over}}
+  - name: Carol
+    kind: human
+    integrations:
+      stripe: {enabled: true}
+`, true)
+	got := moduleFaults(c.Validate())
+	slices.Sort(got)
+	want := []string{
+		"integrations.Stripe",
+		"integrations.github_typo",
+		"integrations.gone.module",
+		"integrations.stripe.settings.account",
+		"integrations.stripe.settings.acount",
+		"integrations.stripe.settings.owner",
+		"integrations.stripe.settings.regions",
+		"roles[0].integrations.stripe.settings.nick",
+		"roles[0].integrations.stripe.settings.token",
+		"roles[1].integrations.gone.enabled",
+		"roles[1].integrations.nowhere.enabled",
+		"roles[2].integrations.stripe",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("found\n %q\nwant\n %q\nin %v", got, want, c.Validate())
+	}
+	// AN OLDER PEER RUNS WHAT A NEWER ONE ADMITTED: none of it stops a node.
+	if err := c.ValidateRunnable(); err != nil {
+		t.Errorf("a stored company does not run: %v", err)
+	}
+}
+
+// A NAME CREWLET DOESN'T HAVE IS TAKEN FOR A MODULE'S, so what is wrong with a
+// misspelt one is its name, and the key beneath it is only where that shows.
+func TestAMisspeltIntegrationIsToldByItsName(t *testing.T) {
+	t.Parallel()
+	for _, doc := range []string{
+		"name: Acme\nintegrations:\n  gihub: {token: x}\n",
+		"name: Acme\nroles:\n  - name: Ada\n    integrations: {expoo: {level: viewer}}\n",
+	} {
+		_, err := config.ParseCompany([]byte(doc))
+		if err == nil || !strings.Contains(err.Error(), "the spelling of the integration's name") {
+			t.Errorf("%q says %v", doc, err)
+		}
+	}
+}
+
+// AN ANSWER THAT IS ONLY MISSING LEAVES THE SETUP UNFINISHED, as it does for
+// the engine's own integrations, and the document says which.
+func TestAMissingAnswerIsToldAndNotRefused(t *testing.T) {
+	t.Parallel()
+	c := connected(t, `integrations:
+  stripe: {settings: {account: acme}}
+roles:
+  - {name: Ada, integrations: {stripe: {enabled: true}}}
+  - {name: Bob, integrations: {stripe: {enabled: false}}}
+`, true)
+	if err := c.Validate(); err != nil {
+		t.Errorf("an unfinished connection is refused: %v", err)
+	}
+	var told []string
+	for _, w := range c.AdvisoryWarnings() {
+		if strings.Contains(w.Path, "stripe") {
+			told = append(told, w.Path+": "+w.Message)
+		}
+	}
+	if len(told) != 2 || !strings.HasPrefix(told[0], "integrations.stripe.settings.secret_key: ") || !strings.Contains(told[0], "Secret key") ||
+		!strings.HasPrefix(told[1], "roles[0].integrations.stripe.settings.nickname: ") {
+		t.Errorf("what is missing is told as %q", told)
+	}
+}
+
+// AN UPDATE SAYS WHAT IT DOES TO THE ANSWERS THERE ARE: which the new version
+// doesn't take, at the company's half and at every agent's, and which it is the
+// first to need. What was missing before it is no news of the update.
+func TestAnUpdateSaysWhatBecomesOfTheAnswers(t *testing.T) {
+	t.Parallel()
+	next := stripeDefinition()
+	next.Company.Settings[0].Kind, next.Company.Settings[0].Options = module.SettingChoice, []module.Option{{Value: "acme"}}
+	next.Company.Settings = append(next.Company.Settings[:2], module.Setting{Name: "plan", Kind: module.SettingText, Label: "Plan"})
+	next.Agent.Settings = []module.Setting{{Name: "team", Kind: module.SettingText, Label: "Team"}, {Name: "key", Kind: module.SettingSecret, Label: "Key"}}
+	for _, read := range []bool{true, false} {
+		c := connected(t, twoConnections, read)
+		listed := func(all []config.Answer) (out []string) {
+			for _, a := range all {
+				out = append(out, a.Path.String()+" "+a.Connection+" "+a.Agent+" "+a.Label)
+			}
+			return out
+		}
+		stale, needed := c.Refit("stripe", next)
+		// The old names of the settings, where the old form can still be read.
+		label := map[bool]func(name, said string) string{true: func(_, said string) string { return said },
+			false: func(name, _ string) string { return name }}[read]
+		if got, want := listed(stale), []string{
+			"integrations.stripe.settings.live stripe  " + label("live", "Live mode"),
+			"integrations.stripe.settings.owner stripe  " + label("owner", "Who hears of a dispute"),
+			"integrations.stripe.settings.regions stripe  " + label("regions", "Regions"),
+			"integrations.stripe_eu.settings.account stripe_eu  Account",
+			"roles[0].integrations.stripe.settings.nickname stripe ada " + label("nickname", "Nickname"),
+		}; !slices.Equal(got, want) {
+			t.Errorf("read %v: these answers go:\n %q\nwant\n %q", read, got, want)
+		}
+		if got, want := listed(needed), []string{
+			"integrations.stripe.settings.plan stripe  Plan",
+			"integrations.stripe_eu.settings.plan stripe_eu  Plan",
+			"roles[0].integrations.stripe.settings.team stripe ada Team",
+		}; !slices.Equal(got, want) {
+			t.Errorf("read %v: it needs:\n %q\nwant\n %q", read, got, want)
+		}
+		if stale, needed = c.Refit("linear", next); len(stale)+len(needed) > 0 {
+			t.Errorf("another module's update changes %q and %q", stale, needed)
+		}
+	}
+	unfinished := connected(t, "integrations: {stripe: {settings: {account: acme}}}\n", true)
+	if _, needed := unfinished.Refit("stripe", stripeDefinition()); len(needed) > 0 {
+		t.Errorf("a version that asks the same is said to need %+v", needed)
+	}
+}
+
+// A MODULE'S SECRET IS MASKED, AND NOTHING ELSE OF ITS FORM, by its own
+// definition; with that unread nobody can say which answer is a key, so every
+// one is.
+func TestAModulesSecretIsMasked(t *testing.T) {
+	t.Parallel()
+	for _, read := range []bool{true, false} {
+		c := connected(t, twoConnections, read)
+		masked := c.Redact()
+		first, second := masked.Integrations.Connections["stripe"].Settings, masked.Integrations.Connections["stripe_eu"].Settings
+		if second["secret_key"] != config.Redacted {
+			t.Errorf("read %v: a key written out reads %v", read, second["secret_key"])
+		}
+		// A reference says where a value is kept, and is none itself.
+		if first["secret_key"] != "${STRIPE_KEY}" {
+			t.Errorf("read %v: a reference reads %v", read, first["secret_key"])
+		}
+		account, regions := any("acme"), any([]any{"eu", "us"})
+		if !read {
+			account, regions = config.Redacted, []any{config.Redacted, config.Redacted}
+		}
+		if first["account"] != account || !reflect.DeepEqual(first["regions"], regions) || first["live"] != true {
+			t.Errorf("read %v: the rest reads %v", read, first)
+		}
+		if part := masked.Roles[0].Integrations.Connections["stripe"]; part.Settings["nickname"] != "ada-bot" {
+			t.Errorf("read %v: the agent's part reads %+v", read, part)
+		}
+
+		// What was masked comes back, and the company never changed.
+		first["regions"].([]any)[0] = "asia"
+		if c.Integrations.Connections["stripe"].Settings["regions"].([]any)[0] != "eu" {
+			t.Error("the masked copy shares its lists with the company")
+		}
+		if read {
+			first["regions"].([]any)[0] = "eu"
+		} else {
+			first["regions"].([]any)[0] = config.Redacted
+		}
+		if at := masked.UnresolvedMasks(); len(at) == 0 {
+			t.Errorf("read %v: no mask is found in the masked company", read)
+		}
+		masked.RestoreRedacted(c)
+		if !reflect.DeepEqual(masked.Integrations.Connections, c.Integrations.Connections) {
+			t.Errorf("read %v: it comes back as\n%+v\nand was\n%+v", read, masked.Integrations.Connections, c.Integrations.Connections)
+		}
+	}
+}
+
+// WHOEVER MAY TURN AN INTEGRATION ON FOR AN AGENT may turn a module on, and
+// nobody else: a change of an answer gives it more, for all the engine knows.
+func TestAModuleTurnedOnForAnAgentIsARaise(t *testing.T) {
+	t.Parallel()
+	part := func(on bool, settings map[string]any) *config.Role {
+		return &config.Role{Integrations: config.RoleIntegrations{
+			Connections: map[string]config.RoleConnection{"stripe": {Enabled: &on, Settings: settings}}}}
+	}
+	ada, eve := map[string]any{"nickname": "ada"}, map[string]any{"nickname": "eve"}
+	for name, c := range map[string]struct {
+		was, is *config.Role
+		raises  bool
+	}{
+		"turned on":                      {nil, part(true, nil), true},
+		"turned on, off before":          {part(false, ada), part(true, ada), true},
+		"as it was":                      {part(true, ada), part(true, ada), false},
+		"an answer changed":              {part(true, ada), part(true, eve), true},
+		"an answer taken out":            {part(true, ada), part(true, nil), true},
+		"turned off":                     {part(true, ada), part(false, ada), false},
+		"turned off and an answer added": {part(true, nil), part(false, ada), true},
+		"off and emptied":                {part(false, ada), part(false, nil), false},
+		"taken out":                      {part(true, ada), &config.Role{}, false},
+	} {
+		if got := config.RaisesSeatAccess(c.was, c.is, "stripe"); got != c.raises {
+			t.Errorf("%s: it is a raise: %v, want %v", name, got, c.raises)
+		}
+	}
+}
+
+// A DISCONNECT TURNS ITS AGENTS OFF, as for the engine's own integrations, and
+// keeps what each answered.
+func TestADisconnectedModuleIsOffForEveryAgent(t *testing.T) {
+	t.Parallel()
+	before, after := connected(t, twoConnections, true), connected(t, twoConnections, true)
+	delete(after.Integrations.Connections, "stripe")
+	if off := after.TurnOffDisconnected(before); !slices.Equal(off, []string{"ada"}) {
+		t.Errorf("turned off %q", off)
+	}
+	part := after.Roles[0].Integrations.Connections["stripe"]
+	if after.Roles[0].SeatAccessEnabled("stripe") || part.Settings["nickname"] != "ada-bot" {
+		t.Errorf("the agent's part is %+v", part)
+	}
+	if err := after.Validate(); err != nil {
+		t.Errorf("the company is refused after a disconnect: %v", err)
+	}
+}
+
+// A LATER BUILD'S OWN INTEGRATION never stops an older node that shares the
+// company, and a write there keeps it: what is no connection is carried like
+// any other key.
+func TestALaterIntegrationIsRunWithoutAndKept(t *testing.T) {
+	t.Parallel()
+	const stored = `{"name": "Acme", "integrations": {"check_interval_seconds": 900, "later": {"settings": ["a"], "on": 1},
+		"flag": true, "stripe": {"settings": {"account": "acme"}, "future": 1}, "gone": {"settings": {"a": "b"}}}}`
+	c, err := config.DecodeCompany([]byte(stored))
+	if err != nil {
+		t.Fatalf("an older node can't read the company: %v", err)
+	}
+	if got := c.Connections(); !slices.Equal(got, []string{"gone", "stripe"}) {
+		t.Errorf("it reads %q as connections", got)
+	}
+	delete(c.Integrations.Connections, "gone")
+	written, err := json.Marshal(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	into := tree(t, string(written))
+	config.CarryUnknown(tree(t, stored), into)
+	want := map[string]any{"check_interval_seconds": 900.0, "later": map[string]any{"settings": []any{"a"}, "on": 1.0},
+		"flag": true, "stripe": map[string]any{"settings": map[string]any{"account": "acme"}, "future": 1.0}}
+	raw, _ := json.Marshal(into["integrations"])
+	var got map[string]any
+	if err := json.Unmarshal(raw, &got); err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("a write there leaves\n%v\nwant\n%v (%v)", got, want, err)
+	}
+}
+
+// A KEY'S NAME IS FOUND WHERE IT IS WRITTEN, so what signs a module's requests
+// is listed beside every other credential and counted as the company's.
+func TestAModulesReferencesAreFound(t *testing.T) {
+	t.Parallel()
+	c := connected(t, twoConnections, true)
+	if at := config.References(c); !slices.Contains(at, config.Reference{
+		Path: "integrations.stripe.settings.secret_key", Name: "STRIPE_KEY"}) {
+		t.Errorf("the key is not found where it stands: %+v", at)
+	}
+	counted, err := c.References()
+	if err != nil || counted.Integrations["STRIPE_KEY"] != 1 {
+		t.Errorf("the company's integrations name %v (%v)", counted.Integrations, err)
+	}
+}

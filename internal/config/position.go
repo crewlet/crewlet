@@ -146,6 +146,13 @@ func (idx *bufferIndex) typeFault(line string) *Fault {
 		if replacement, removed := removedKeys[removedKey(m[3], m[2])]; removed {
 			return &Fault{Kind: ErrUnknownField, pos: pos, Detail: replacement}
 		}
+		// UNDER A NAME THE ENGINE HAS NOT, which may be a misspelt name of
+		// one it has.
+		if slices.Contains([]string{"config.Connection", "config.RoleConnection"}, m[3]) {
+			return &Fault{Kind: ErrUnknownField, pos: pos, Detail: fmt.Sprintf(
+				"%q isn't a setting here. Check the spelling of the integration's name: one that Crewlet doesn't have "+
+					"itself is an installed module's, whose answers stand under settings", name)}
+		}
 		return &Fault{Kind: ErrUnknownField, pos: pos, Detail: fmt.Sprintf(
 			"%q isn't a setting. Check the spelling and the block it's under", name)}
 	}
