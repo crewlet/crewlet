@@ -131,9 +131,9 @@ func (p Paths) ClaudeCheckoutsPlugin() string { return p.WorkDir() + "/claude-ch
 // started in to its trusted config ([writeClaudeStart]).
 func (p Paths) ClaudeStartPlugin() string { return p.WorkDir() + "/claude-start" }
 
-// ClaudeTrustAdded records the folder a run's start trusted in Claude Code's own state,
-// for the script's end, or the clear after a run that was killed, to take out
-// ([claudeDistrust]).
+// ClaudeTrustAdded records what a run's start put into Claude Code's own files, the folder
+// it trusted and the marketplaces it listed, for the script's end, or the clear after a run
+// that was killed, to take out ([claudeDistrust]).
 func (p Paths) ClaudeTrustAdded() string { return p.WorkDir() + "/claude-trust-added.json" }
 
 // ClaudeSettingsGuarded is the guarded copy of a run's settings, handed to a

@@ -2,7 +2,6 @@ package runner_test
 
 import (
 	"context"
-	"encoding/json"
 	"strings"
 	"sync"
 	"testing"
@@ -265,104 +264,54 @@ func TestAResumedRunCountsTheCallsItMadeBeforeItParked(t *testing.T) {
 	}
 }
 
-// A COLLECTED RUN MAY CITE A DELIVERY A CLOSED ROUND MADE.
+// A RUN MAY CITE A DELIVERY ITS TURN MADE BEFORE IT, one a closed round made and one
+// a call made late did (ledger.Call.Late), an earlier run's of its round answered
+// once that run was over. The citation check reads the TURN's record ([turn.Record]),
+// the closed rounds and then every call the round's log holds; reading the run's own
+// calls alone would refuse a true citation, since the prior-work ledger told the run
+// not to make that delivery again.
 //
-// The citation check reads the TURN's record ([turn.Record]): the rounds closed
-// before the park, then the run's own calls. Reading only the run would refuse
-// this true citation, since the prior-work ledger told the run not to make that
-// delivery again.
-func TestAResumedRunMayCiteADeliveryAClosedRoundMade(t *testing.T) {
+// Mutations: read no closed round, or skip late calls, and that citation is refused.
+func TestARunMayCiteADeliveryItsTurnMadeBeforeIt(t *testing.T) {
 	t.Parallel()
-	tracker := func(t *testing.T, reg *tools.Registry) {
-		t.Helper()
-		if err := reg.RegisterWith(stubTool{name: "comment_on_work_item", out: "commented"},
-			tools.OriginBuiltin, tools.Annotations{}, tools.DeliversTo("work")); err != nil {
-			t.Fatalf("Register: %v", err)
-		}
-	}
-	const citation = `{"outcome":"delivered","summary":"collected the run",` +
-		`"deliveries":["comment_on_work_item"]}`
-	closed := []ledger.Iteration{{Iteration: 1, Calls: []ledger.Call{
-		{Name: "comment_on_work_item", Result: "commented"},
-	}}}
-	collect := func(t *testing.T, history []ledger.Iteration) turn.Work {
-		t.Helper()
-		var args map[string]any
-		if err := json.Unmarshal([]byte(citation), &args); err != nil {
-			t.Fatal(err)
-		}
-		r, _ := buildWith(t, []phase.Entry{{Key: "default", Provider: &scriptedProvider{}}},
-			buildOpts{reply: turn.ToolReply("work"), register: tracker,
-				resume: &runner.Resume{
-					State:   execstate.State{Version: execstate.Version, Round: 2},
-					Answer:  "done",
-					Bridged: []runner.BridgedCall{{Call: ledger.Call{Name: runner.SubmitWorkTool, Args: args}}},
-				}})
-		w, _, err := r.Resume(context.Background(), history)
-		if err != nil {
-			t.Fatalf("Resume: %v", err)
-		}
-		return w
-	}
-
-	if w := collect(t, closed); w.Rescued || w.Outcome != turn.OutcomeDelivered {
-		t.Errorf("outcome = %s (rescued %v), want the citation of the closed "+
-			"round's comment accepted", w.Outcome, w.Rescued)
-	}
-	// The counterfactual: with no closed round behind it the same citation
-	// names a comment nobody made, and is refused.
-	if w := collect(t, nil); !w.Rescued {
-		t.Errorf("outcome = %s, want a citation of a comment nobody made refused", w.Outcome)
-	}
-}
-
-// A COLLECTED RUN MAY CITE A DELIVERY A LATE CALL MADE. The citation check reads
-// the turn's record, a late call included (ledger.Call.Late): its delivery is
-// the turn's, as a closed round's is, and turn.Check counts it after the
-// review, so a check narrowed to the round's own calls would refuse here what
-// that one accepts. Only the reviewer's reading tells the late call apart.
-//
-// Mutation: skip late calls in citations, and the submission is refused.
-func TestAResumedRunMayCiteADeliveryALateCallMade(t *testing.T) {
-	t.Parallel()
-	tracker := func(t *testing.T, reg *tools.Registry) {
-		t.Helper()
-		if err := reg.RegisterWith(stubTool{name: "comment_on_work_item", out: "commented"},
-			tools.OriginBuiltin, tools.Annotations{}, tools.DeliversTo("work")); err != nil {
-			t.Fatalf("Register: %v", err)
-		}
-	}
-	var args map[string]any
-	if err := json.Unmarshal([]byte(`{"outcome":"delivered","summary":"collected the run",`+
-		`"deliveries":["comment_on_work_item"]}`), &args); err != nil {
-		t.Fatal(err)
-	}
-	submission := runner.BridgedCall{Call: ledger.Call{Name: runner.SubmitWorkTool, Args: args}, Seq: 2, Appended: 2}
-	collect := func(t *testing.T, bridged ...runner.BridgedCall) turn.Work {
-		t.Helper()
-		r, _ := buildWith(t, []phase.Entry{{Key: "default", Provider: &scriptedProvider{}}},
-			buildOpts{reply: turn.ToolReply("work"), register: tracker,
-				resume: &runner.Resume{
-					State:   execstate.State{Version: execstate.Version, Round: 2},
-					Answer:  "done",
-					Bridged: bridged,
-				}})
-		w, _, err := r.Resume(context.Background(), nil)
-		if err != nil {
-			t.Fatalf("Resume: %v", err)
-		}
-		return w
-	}
-
-	late := runner.BridgedCall{Call: ledger.Call{Name: "comment_on_work_item", Result: "commented", Late: true},
-		Seq: 1, Appended: 1}
-	if w := collect(t, late, submission); w.Rescued || w.Outcome != turn.OutcomeDelivered {
-		t.Errorf("outcome = %s (rescued %v), want the citation of the late call's comment accepted",
-			w.Outcome, w.Rescued)
-	}
-	// The counterfactual: with no late call the same citation names a comment
-	// nobody made, and is refused.
-	if w := collect(t, submission); !w.Rescued {
-		t.Errorf("outcome = %s, want a citation of a comment nobody made refused", w.Outcome)
+	comment := ledger.Call{Name: "comment_on_work_item", Result: "commented"}
+	late := comment
+	late.Late = true
+	for name, tc := range map[string]struct {
+		closed  []ledger.Iteration
+		round   []runner.BridgedCall
+		refused bool
+	}{
+		"a closed round's": {closed: []ledger.Iteration{{Iteration: 1, Calls: []ledger.Call{comment}}}},
+		"a late call's":    {round: []runner.BridgedCall{{Call: late, Seq: 1, Appended: 1}}},
+		// The counterfactual: the same citation names a comment nobody made.
+		"nobody's": {refused: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r, _ := buildWith(t, []phase.Entry{{Key: "default", Provider: &scriptedProvider{}}}, buildOpts{
+				reply: turn.ToolReply("work"),
+				register: func(t *testing.T, reg *tools.Registry) {
+					t.Helper()
+					if err := reg.RegisterWith(stubTool{name: "comment_on_work_item", out: "commented"},
+						tools.OriginBuiltin, tools.Annotations{}, tools.DeliversTo("work")); err != nil {
+						t.Fatalf("Register: %v", err)
+					}
+				},
+			})
+			reopened, err := r.ReopenAgentRun(t.Context(), execstate.State{Version: execstate.Version, Round: 2,
+				ActiveTools: []string{"comment_on_work_item"}, Iterations: tc.closed}, tc.round, nil, nil, false)
+			if err != nil {
+				t.Fatalf("ReopenAgentRun: %v", err)
+			}
+			res, err := reopened.Surface.Execute(t.Context(), call(t, runner.SubmitWorkTool,
+				`{"outcome":"delivered","summary":"answered on the item","deliveries":["comment_on_work_item"]}`))
+			if err != nil {
+				t.Fatalf("submit_work: %v", err)
+			}
+			if res.Failed != tc.refused {
+				t.Errorf("refused = %v (%s), want %v", res.Failed, res.Output, tc.refused)
+			}
+		})
 	}
 }
