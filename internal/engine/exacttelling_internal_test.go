@@ -2,10 +2,13 @@ package engine
 
 import (
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -15,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
+	"github.com/crewlet/crewlet/internal/statelog/metrics"
 )
 
 // heldByReading is what a reading counts of a call whose one live result in the
@@ -303,6 +307,66 @@ func TestTheReadLineSaysWhetherTheSessionCompacted(t *testing.T) {
 		if got, _ := read[0]["compacted"].(bool); got != compacted {
 			t.Errorf("the line says compacted=%v, want %t", read[0]["compacted"], compacted)
 		}
+	}
+}
+
+// refusedHoldings is a reading's refusal counted as outcome, for reason.
+type refusedHoldings struct {
+	outcome sandbox.HoldingsOutcome
+	reason  string
+}
+
+func (refusedHoldings) Error() string { return "the session could not be read" }
+
+func (r refusedHoldings) HoldingsOutcome() sandbox.HoldingsOutcome { return r.outcome }
+
+func (r refusedHoldings) HoldingsReason() string { return r.reason }
+
+// EACH READING IS COUNTED ONCE, BY WHY ITS CALLS ARE TOLD AGAIN: a session of a
+// form this build does not know apart from one its resume's model cannot place,
+// by its shape, and any other refusal, or an outcome no count holds, as unread.
+// Its log line says the same two words.
+//
+// NOT PARALLEL: it swaps the process-wide logger.
+//
+// Mutation: count no refusal, every one as unread, or none by its shape, and a
+// case goes red.
+func TestEachReadingIsCountedByItsOutcome(t *testing.T) {
+	k := newKeptLaunch(t, 40000, 0, 0)
+	rec, err := metrics.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	k.l.engine.metrics = rec
+	logs := captureLogs(t)
+	for _, refusal := range []error{refusedHoldings{sandbox.HoldingsUnknownForm, "form"},
+		refusedHoldings{sandbox.HoldingsCannotTell, "leaf_rule"}, refusedHoldings{"of no kind", "leaf_rule"},
+		errors.New("no archive")} {
+		k.jobs.Holdings = func(sandbox.SessionArchive, sandbox.HoldingsAsk) (sandbox.SessionHoldings, error) {
+			return sandbox.SessionHoldings{}, refusal
+		}
+		k.l.SessionHoldings(k.ctx, k.l.ProbeSession(k.ctx), readingAsk(sandbox.LoggedCall{ID: "1", Asked: true}))
+	}
+	k.jobs.Holdings = func(sandbox.SessionArchive, sandbox.HoldingsAsk) (sandbox.SessionHoldings, error) {
+		return sandbox.SessionHoldings{Read: true, Kind: sandbox.HoldingsByContent}, nil
+	}
+	k.l.SessionHoldings(k.ctx, k.l.ProbeSession(k.ctx), readingAsk(sandbox.LoggedCall{ID: "1", Asked: true}))
+	counted := map[string]uint64{}
+	for _, s := range rec.Read() {
+		if s.Name == metrics.ExecutorSessionHoldings {
+			counted[s.Attrs["outcome"]+" "+s.Attrs["reason"]] += s.Total
+		}
+	}
+	want := map[string]uint64{"unknown_form ": 1, "cannot_tell leaf_rule": 1, "unread ": 2, "part ": 1}
+	if !maps.Equal(counted, want) {
+		t.Errorf("the readings are counted %v, want %v", counted, want)
+	}
+	var said []string
+	for _, line := range readingLines(t, logs, 0, "executor_session_holdings_unread", k.l.turn.RunID) {
+		said = append(said, fmt.Sprint(line["counted"], " ", line["reason"]))
+	}
+	if want := []string{"unknown_form ", "cannot_tell leaf_rule", "unread ", "unread "}; !slices.Equal(said, want) {
+		t.Errorf("the lines say %q, want %q", said, want)
 	}
 }
 

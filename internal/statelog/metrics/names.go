@@ -248,6 +248,8 @@ const (
 	ExecutorReadingsCountsOverBudget = "crewlet.executor.readings.counts_over_budget"
 
 	ExecutorSessionNotContinued  = "crewlet.executor.session.not_continued"
+	ExecutorSessionHoldings      = "crewlet.executor.session.holdings"
+	ExecutorResumeShort          = "crewlet.executor.session.resume_short"
 	ExecutorSessionTrimmed       = "crewlet.executor.session.trimmed"
 	ExecutorSessionCarryFallback = "crewlet.executor.session.carry_fallback"
 	ExecutorCollectWithheld      = "crewlet.executor.collect.withheld"

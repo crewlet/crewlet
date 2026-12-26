@@ -6,11 +6,18 @@ import (
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
-// claudeSummaryReleases are the Claude Code releases this build pins its
-// summary reading to, those its summary shape was read on
-// (testdata/claude/<release>/holdings/s1): a set, as the resume's model is
-// ([claudeResumeRead]).
-var claudeSummaryReleases = []string{"2.1.310", "2.1.322"}
+// claudeSummaryWhy is why a box's summary is not read, "" where release, the
+// job's, is one whose summary's shape is read: 2.1.310, the oldest it was read
+// on (testdata/claude/<release>/holdings/s1), and every later one, as the
+// resume's model is ([claudeResumeRead]). A summary of another shape is said to
+// be one ([claudeSummaryReading]).
+func claudeSummaryWhy(release string) string {
+	if claudeResumeRead(release) {
+		return ""
+	}
+	return fmt.Sprintf("the job ran release %q, and this build reads the summary of release %s and later alone",
+		release, holdingsWriterFloor)
+}
 
 // claudeSummaryLineMaxBytes bounds the line a summary is read off: twice what
 // a read holds of a summary ([summaryReadMaxBytes]), so a summary near that

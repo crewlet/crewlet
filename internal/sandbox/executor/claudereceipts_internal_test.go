@@ -675,10 +675,10 @@ func TestANoteTakenAfterACompactionIsConfirmedPastFiveMebibytesByThePrune(t *tes
 // whose resume was not read, and a case goes red.
 func TestNoTakeIsHeldForAReleaseTheResumeWasNotReadIn(t *testing.T) {
 	t.Parallel()
-	for _, release := range []string{"2.1.300", "2.1.323", ""} {
+	for _, release := range []string{"2.1.300", "2.1.309", ""} {
 		got := rhRead(t, release, true, rhBase(), rhAskBatch, rhAskStop, rhAskUntaken)
 		rhWant(t, "release "+release, got, nil, []string{rhBatchTake}, nil)
-		if !strings.Contains(got.Why, "none whose resume was read") {
+		if !strings.Contains(got.Why, "the oldest whose resume was read") {
 			t.Errorf("release %q: why %q; want the release named", release, got.Why)
 		}
 	}
@@ -690,8 +690,8 @@ func TestNoTakeIsHeldForAReleaseTheResumeWasNotReadIn(t *testing.T) {
 // (testdata/claude/2.1.330/holdings/n1, measured), holds both takes once its
 // job's harness ended, so its notes are confirmed read.
 //
-// Mutation: leave 2.1.330 out of the releases whose resume was read, and both
-// takes read as restarted.
+// Mutation: raise the oldest release whose resume was read past 2.1.330, and
+// both takes read as restarted.
 func TestAPinnedReleaseRunConfirmsItsHookTakes(t *testing.T) {
 	t.Parallel()
 	const batch, stop = "00000000-0000-4000-8000-0000000000a1", "00000000-0000-4000-8000-0000000000b2"

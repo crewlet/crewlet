@@ -184,3 +184,67 @@ func TestAHeldCallsAdministratorsAreThePeoplePages(t *testing.T) {
 	served.listBy(administering{listed{node: "there", through: shown}})
 	asks(founderSeat)
 }
+
+// inPages is a data node's directory of one administrator a page, on rows it says hold
+// through.
+type inPages struct {
+	listed
+	pages peoplePages
+}
+
+func (d inPages) People(ctx context.Context, q iamdomain.PeopleQuery) (iamdomain.PeoplePage, error) {
+	return d.pages(ctx, q)
+}
+
+// A NODE WITHOUT `data` PUTS A HELD CALL TO THE ADMINISTRATORS A DATA NODE NAMES, and
+// goes on doing so where that node's rows are older than those it was shown, or on a
+// log made since. A list's pages never go back, and with no node answering the call
+// has its approvers.
+//
+// Mutations: name nobody on a node with no directory; hold the second reading to the
+// first one's rows; leave a page to any rows whatever the one before it held.
+func TestANodeWithoutDataPutsAHeldCallToTheAdministrators(t *testing.T) {
+	t.Parallel()
+	served := &directoryCopy{}
+	e := statelessWithDirectory(t, served)
+	if e.IAM() != nil {
+		t.Fatal("the node holds a directory, and this case is about one that doesn't")
+	}
+	at := func(through iamdomain.Through) inPages {
+		return inPages{listed{node: "there", through: through}, seatPages(nil, "ada", "grace")}
+	}
+	remade := peopleThrough(3)
+	remade.KeyedTo = remade.KeyedTo.Add(time.Hour)
+	for _, tc := range []struct {
+		name    string
+		through iamdomain.Through
+	}{{"the first it asks", peopleThrough(50)}, {"older rows", peopleThrough(40)}, {"another log", remade}} {
+		served.listBy(at(tc.through))
+		if got := e.adminSeats(); !slices.Equal(got, []string{"ada", "grace"}) {
+			t.Errorf("%s: a held call is put to %v, want both administrators", tc.name, got)
+		}
+	}
+
+	served.listBy(at(peopleThrough(50)))
+	pages := e.peopleElsewhere(iamdomain.Through{})
+	first, err := pages(t.Context(), iamdomain.PeopleQuery{})
+	if err != nil || first.Next != "ada" {
+		t.Fatalf("the first page is %+v, %v", first, err)
+	}
+	served.listBy(at(peopleThrough(49)))
+	if next, err := pages(t.Context(), iamdomain.PeopleQuery{After: first.Next}); err == nil {
+		t.Errorf("a page older than the one before it was answered: %+v", next)
+	}
+	served.listBy(at(peopleThrough(51)))
+	if next, err := pages(t.Context(), iamdomain.PeopleQuery{After: first.Next}); err != nil || len(next.People) != 1 {
+		t.Errorf("a page as new as the one before it is %+v, %v", next, err)
+	}
+
+	served.listBy(nil)
+	if got := e.adminSeats(); len(got) != 0 {
+		t.Errorf("with no node answering a held call is put to %v", got)
+	}
+	if got := (&Engine{}).adminSeats(); len(got) != 0 {
+		t.Errorf("with no node to ask a held call is put to %v", got)
+	}
+}

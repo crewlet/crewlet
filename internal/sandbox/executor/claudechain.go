@@ -12,23 +12,16 @@ import (
 )
 
 // claudeResumeRead reports whether release is one whose resume [threadChain]
-// models: 2.1.310, 2.1.322 and 2.1.330, the three whose shipped code it was
-// read from, 2.1.330 the release the runner pins. A SET, NEVER A RANGE: a
-// model read off three releases says nothing of a fourth.
-// release is a `--version` reading as sandbox.ValidRelease holds one, compared
-// whole. Exact telling asks it of the release that wrote the session, the note
-// check of the job's own and the relaunch box's. Where it answers false,
-// [threadChain]'s answer is no answer for that resume. TO ADD A RELEASE, read its binary as data, never run, against every
-// step of the model at the offsets each step's doc gives, restate each step it
-// does otherwise, and run the facility's census over archives it wrote and
-// resumed; only then add it here.
-func claudeResumeRead(release string) bool {
-	switch release {
-	case "2.1.310", "2.1.322", "2.1.330":
-		return true
-	}
-	return false
-}
+// answers for: 2.1.310, the oldest whose shipped code it was read from, and
+// every later one, a release no number is read of being none ([readsRelease]).
+//
+// BY A SESSION'S FORM, NEVER BY A LIST OF RELEASES, which the newest is never
+// on: the model answers a thread of the records and fields it knows alone
+// ([threadLine.UnknownForm]), and a shape known releases part on is cannot tell.
+// The daily check holds the newest release to it (internal/harnesscheck). Exact
+// telling asks it of the release that wrote the session, the note check of the
+// job's own and the relaunch box's.
+func claudeResumeRead(release string) bool { return readsRelease(release, holdingsWriterFloor) }
 
 // chainHandle is a record's place among the records a threadChain files, in
 // the thread's order, counted from 1. Its zero value, noChainRecord, names no
@@ -80,6 +73,9 @@ const (
 	// whyLeafTail is a record the tails hang under the leaf
 	// ([threadChain.tails]), as a Stop hook writes its records.
 	whyLeafTail chainWhy = "leaf_tail"
+	// whySent is a record the resumed session's first request sends
+	// ([threadChain.Sent]).
+	whySent chainWhy = "sent"
 )
 
 // Not handed: why the resume hands a record under no variant.
@@ -102,6 +98,35 @@ const (
 	whyNoRecord chainWhy = "no_record"
 )
 
+// Not sent: why the first request leaves out a record the load hands
+// ([threadChain.Sent]).
+const (
+	// whyCompacted is a record before the last compaction: only its summary may
+	// say what the record said.
+	whyCompacted chainWhy = "compacted"
+	// whyNoCall is a result whose call is not sent, or that answers one an
+	// earlier result answered.
+	whyNoCall chainWhy = "no_call"
+	// whyLateResult is a result written after a later reply: the request says
+	// in its place that the call failed inside the harness, so a run that is
+	// not told the result makes a call that worked again. Cannot tell where no
+	// reply between holds an answered call: measured, the result is sent.
+	whyLateResult chainWhy = "late_result"
+	whyVirtual    chainWhy = "virtual" // a virtual reply's call; cannot tell of any other virtual record
+)
+
+// Cannot tell whether a record handed is sent ([threadChain.Sent]).
+const (
+	// whyUnanswered is a call no record handed answers: the request leaves it out,
+	// or says itself that how it ended is not known.
+	whyUnanswered chainWhy = "unanswered"
+
+	whyOrder   chainWhy = "order"   // the orders the variants hand part on it
+	whyPart    chainWhy = "part"    // blocks of its record fare differently
+	whyBetween chainWhy = "between" // a record between a call and its result, or the result first
+	whySystem  chainWhy = "system"  // a system record, which a request renders by its subtype or not at all
+)
+
 // Cannot tell, one record: a variant the reading cannot see decides it.
 const (
 	whyLeafFlag chainWhy = "leaf_flag" // one leaf hands it, another not, where q1t moves the leaf ([chainVariants])
@@ -118,6 +143,9 @@ const (
 	// whyLineGap is a line handed out of turn: the chain is not reading the
 	// file the resume reads.
 	whyLineGap chainWhy = "line_gap"
+	// whyForm is a name of a record outside the form the model reads
+	// ([threadLine.UnknownForm]), which [threadChain.Form] says.
+	whyForm chainWhy = "form"
 	// whyProgress is a progress record (2.1.330's kPe @322056043, 2.1.322's
 	// L_e @293638221, 2.1.310's YBe @247033685), which re-parents every later
 	// record naming it.
@@ -200,7 +228,8 @@ var chainWhys = [...]chainWhy{"", whyChain, whyRecoveredReply, whyRecoveredResul
 	whyDuplicateUUID, whySidechain, whyFileSnapshot, whyForkBriefing, whyMarkedCheckpoint, whyCheckpointShape,
 	whyAdmission, whyReplyID, whyCallID, whyTimestamp, whyRetractionShape, whyPreservedShape, whyRelinkShape,
 	whyReplacementShape, whySpread, whyLargeFile, whyResultByCall, whyLeafRule, whyPutBack, whyLeafTime, whyTailTime,
-	whyForkContext, whyAgent, whyUndecided}
+	whyForkContext, whyAgent, whyUndecided, whySent, whyCompacted, whyUnanswered, whyNoCall, whyLateResult, whyVirtual,
+	whyOrder, whyPart, whyBetween, whySystem, whyForm}
 
 // Valid reports whether w is one of the reasons.
 func (w chainWhy) Valid() bool { return w != "" && slices.Contains(chainWhys[:], w) }
@@ -352,7 +381,7 @@ const chainPrefixBytes = 10
 // (newThreadChain("")) is `claude --resume <session>` through the retraction
 // filter and malformed-attachment drop it applies to the loader's output;
 // subagent mode a subagent's own load. Each rule restates, with offsets, the
-// shipped code of the releases [claudeResumeRead] names, on the code that runs
+// shipped code of 2.1.310, 2.1.322 and 2.1.330, on the code that runs
 // it: THE LOAD on file, THE LINES THAT ARE NO RECORD on Unread, THE LARGE FILE
 // on claudeResumeLargeFile, THE RELINK on relink, THE LEAF on pick, THE LEAF
 // SET on leafSet, THE WALK, THE RECOVERY, THE TAILS on walk, recover, tails, A
@@ -378,6 +407,8 @@ type threadChain struct {
 	// why is the thread's own cannot tell, the first shape met; "" while the
 	// thread is modelled.
 	why chainWhy
+	// form is the first name met outside the form the model reads ([threadChain.Form]).
+	form string
 	// past is whether a bound was passed: the chain files nothing more.
 	past bool
 	// handles is how many handles See gave out, past the bound none.
@@ -417,6 +448,7 @@ type threadChain struct {
 	// What End decided: each record's verdict (by handle - 1), the distinct
 	// orders, the leaf every variant walks from, a subagent's own leaves.
 	verdicts  []chainVerdict
+	sent      []chainVerdict // what the first request makes of each ([threadChain.Sent])
 	orders    []chainOrder
 	leaf      chainHandle
 	ownLeaves []chainHandle
@@ -464,6 +496,9 @@ const (
 	// kindAgent is, in a subagent's thread, a record of that subagent's
 	// agentId; with kindSideTrue, one of its own.
 	kindAgent
+	// kindVirtual is a user or assistant record marked virtual, or whose mark
+	// no reading decodes ([threadLine.IsVirtual]).
+	kindVirtual
 )
 
 // chainRecord is what the chain files of one record.
@@ -531,6 +566,17 @@ type chainVerdict struct {
 	why    uint8
 }
 
+// answer is v as a question of a record is answered.
+func (v chainVerdict) answer() (handedness, chainWhy) {
+	switch v.handed {
+	case verdictYes:
+		return handedYes, chainWhys[v.why]
+	case verdictNo:
+		return handedNo, chainWhys[v.why]
+	}
+	return handedUnknown, chainWhys[v.why]
+}
+
 // The handedness codes a chainVerdict stores.
 const (
 	verdictYes uint8 = iota + 1
@@ -590,6 +636,11 @@ func (c *threadChain) See(line threadLine) (chainHandle, threadMessage, error) {
 	c.filing("See")
 	c.inTurn(line.N)
 	c.bytes += int64(line.Size)
+	if c.form == "" {
+		if c.form = line.UnknownForm(); c.form != "" {
+			c.cannotTell(whyForm)
+		}
+	}
 	var (
 		m    threadMessage
 		mErr error
@@ -806,12 +857,15 @@ func (c *threadChain) file(line threadLine, m threadMessage, mErr error) chainHa
 	if len(calls) > 0 && head.Type == recordUser {
 		r.kind |= kindResult
 	}
+	if virtual, err := line.IsVirtual(); r.kind&(kindUser|kindAssistant) != 0 && (virtual || err != nil) {
+		r.kind |= kindVirtual
+	}
 	if len(calls) > 0 && head.Type == recordAssistant {
 		r.kind |= kindUse
 		// 2.1.330's prune reads a virtual reply that makes a call as a run's
 		// link, not a reply (jrn @322229157, its runLink test first), a
 		// reading the chain does not hold.
-		if virtual, err := line.IsVirtual(); virtual || err != nil {
+		if r.kind&kindVirtual != 0 {
 			c.smallOnly = true
 		}
 	}
@@ -1137,8 +1191,11 @@ func (c *threadChain) End(ctx context.Context) error {
 	err := c.decide(ctx)
 	c.index, c.written, c.sources, c.scratch, c.replies = nil, nil, nil, nil, nil
 	c.kept = chainKept{}
+	if err == nil && c.why == "" {
+		err = c.decideSent(ctx)
+	}
 	if err != nil {
-		c.verdicts, c.orders, c.leaf, c.ownLeaves = nil, nil, noChainRecord, nil
+		c.verdicts, c.sent, c.orders, c.leaf, c.ownLeaves = nil, nil, nil, noChainRecord, nil
 		return err
 	}
 	c.state = chainDecided
@@ -1158,6 +1215,19 @@ func (c *threadChain) Unknown() (chainWhy, bool) {
 		return whyUndecided, true
 	}
 	return "", false
+}
+
+// Form is the thread's first name outside the form the model reads, "" where
+// it met none: what whyForm is of.
+func (c *threadChain) Form() string { return c.form }
+
+// unplaced is why, the thread's own cannot tell, as a reason names it: with the
+// name that is no part of the form where that is why.
+func (c *threadChain) unplaced(why chainWhy) string {
+	if why == whyForm {
+		return string(why) + ": " + c.form
+	}
+	return string(why)
 }
 
 // Handed is what the resume makes of record h; Why says why. It answers in
@@ -1191,14 +1261,7 @@ func (c *threadChain) verdict(h chainHandle) (handedness, chainWhy) {
 	case c.why != "":
 		return handedUnknown, c.why
 	}
-	v := c.verdicts[h-1]
-	switch v.handed {
-	case verdictYes:
-		return handedYes, chainWhys[v.why]
-	case verdictNo:
-		return handedNo, chainWhys[v.why]
-	}
-	return handedUnknown, chainWhys[v.why]
+	return c.verdicts[h-1].answer()
 }
 
 // EachOrder hands each distinct order in which the variants hand the thread's
