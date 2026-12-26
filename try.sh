@@ -69,6 +69,19 @@ brkone)
 brkpkg)
 	python3 "$PWD/../rig/brk.py" "$PWD/../rig" "$1" || exit 4
 	echo "BREAK $1"; go test -vet=off -count=1 -timeout 10m -run "$3" "$2" > /tmp/m.log 2>&1; grep -E "^\s*--- FAIL|^(ok|FAIL)|\.go:[0-9]+:" /tmp/m.log | cut -c1-300 | head -20 ;;
+hang)
+	go test -vet=off -count=1 -v -timeout "$3" -run "$2" "$1" > /tmp/m.log 2>&1
+	grep -E '^\s+[a-z_]+\.go:[0-9]+:.*(RESULT|INPUTS)' /tmp/m.log | cut -c1-600 | head -40
+	python3 - <<'PY'
+import re
+s=open('/tmp/m.log',errors='replace').read(); i=s.find('panic: test timed out')
+print('timed out' if i>=0 else 'ended by itself'); n=0
+for g in s[max(i,0):].split('\n\n'):
+    if g.startswith('goroutine') and 'crewlet/' in g:
+        n+=1
+        if n<9: print('\n'.join(l[:200] for l in g.split('\n')[:44])); print()
+PY
+	;;
 say)
 	go test -vet=off -count="$3" -v -timeout 15m -run "$2" "$1" > /tmp/m.log 2>&1; rc=$?
 	echo "pass $(grep -cE "^--- PASS" /tmp/m.log) fail $(grep -cE "^--- FAIL" /tmp/m.log)"; grep -E "^\s*--- FAIL|^\s+[a-z_]+\.go:[0-9]+:|^(ok|FAIL|#)" /tmp/m.log | grep -v "a forced reanchor while" | cut -c1-7000 | head -40; exit $rc ;;
