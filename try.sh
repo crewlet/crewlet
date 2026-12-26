@@ -71,7 +71,7 @@ brkpkg)
 	echo "BREAK $1"; go test -vet=off -count=1 -timeout 10m -run "$3" "$2" > /tmp/m.log 2>&1; grep -E "^\s*--- FAIL|^(ok|FAIL)|\.go:[0-9]+:" /tmp/m.log | cut -c1-300 | head -20 ;;
 hang)
 	go test -vet=off -count=1 -v -timeout "$3" -run "$2" "$1" > /tmp/m.log 2>&1
-	grep -E '^\s+[a-z_]+\.go:[0-9]+:.*(RESULT|INPUTS)' /tmp/m.log | cut -c1-600 | head -40
+	grep -E '^\s+[a-z_]+\.go:[0-9]+:.*(RESULT|INPUTS)' /tmp/m.log | cut -c1-1100 | head -60
 	python3 - <<'PY'
 import re
 s=open('/tmp/m.log',errors='replace').read(); i=s.find('panic: test timed out')
