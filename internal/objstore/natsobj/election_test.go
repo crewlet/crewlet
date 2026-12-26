@@ -102,7 +102,10 @@ func TestAReadWaitsOutAMemberAnsweringFromItsOwnCopy(t *testing.T) {
 			return err
 		}},
 		{"the bucket's clock", whole, func(ctx context.Context, b *natsobj.Backend, _, _ string) error {
-			_, err := b.Clock(ctx)
+			at, err := b.Clock(ctx)
+			if err == nil && at.Equal(jsapitest.OwnClock) {
+				return errors.New("the bucket's clock is that member's own")
+			}
 			return err
 		}},
 		{"a listing's count of its names", page(metadata, false),

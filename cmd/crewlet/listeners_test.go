@@ -665,7 +665,7 @@ func TestTheShutdownFinishesGitBeforeTheListenerCloses(t *testing.T) {
 	case <-time.After(3 * apiShutdownGrace):
 		t.Fatal("the shutdown never ended once its git requests had")
 	}
-	if got := taken(); !slices.Equal(got, []string{"drain", "git", "spared", "stop"}) {
+	if got := taken(); !slices.Equal(got, []string{"drain", "git", "spared", "closing", "stop"}) {
 		t.Errorf("the shutdown ran %v, want the drain, the git requests, the fleet's leave and then the teardown", got)
 	}
 	if listening(t, admin.socket) {
@@ -721,6 +721,7 @@ type recordingEngine struct{ step func(string) }
 
 func (e *recordingEngine) Drain(context.Context)       { e.step("drain") }
 func (e *recordingEngine) AwaitSpared(context.Context) { e.step("spared") }
+func (e *recordingEngine) Closing(context.Context)     { e.step("closing") }
 func (e *recordingEngine) Stop(context.Context)        { e.step("stop") }
 
 func (e *recordingEngine) UntilHurried(ctx context.Context) (context.Context, context.CancelFunc) {

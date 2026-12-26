@@ -131,6 +131,9 @@
   - `internal/sandbox.TestAnOutageDeletesNoKeptBox`
   - `internal/sandbox.TestAShortDiskDoesNotWaitAnOutageOut`
   - `internal/sandbox.TestABudgetSomebodySetIsNotPassedInAnOutage`
+  - `internal/sandbox.TestABoxBeingNamedIsNeverBothTakenAndRestored`
+  - `internal/sandbox.TestABoxOpensAgainOnlyOnceItsNameCanNoLongerLand`
+  - `internal/executordomain.TestWhatCameOfABoxesNameIsReadOffItsOperation`
 - **Measured:** boxes at their turn's end sealed to delta archives of 184 MB with a checkout only, 293 MB for a Node project and 1,253 MB for a Go build, whose box held 4.08 GB on disk; a Go build's box (1,047 MiB sealed) sealed cold in 62-66 s and a synthetic box at the 1,280 MiB bound in 66-71 s (unpaced, one cold seal 168 s under a disk spike), five runs each on two cores uploading at 22 MB/s, the slowest store pace the seal's codec still outruns; the bound box restored in a median 45 s. A kubernetes home's node-local floor, on kind (Kubernetes v1.37.0, one node, the `local-path` provisioner, no attach) over five rounds with a home of 46,900 files and 3,484 MiB: a new claim bound 2.1-3.4 s after it and its first pod were made, that pod ready at 3.7-4.7 s; a new pod on the kept claim ready in 0.6-0.9 s, every file and byte there; a deleted claim's volume gone in 5.2-10.1 s. A cloud volume's attach, and a force-detach from a lost node, come on top
 - **Cost-when-tried:** a fresh box for every turn (#2213) left the continued session remembering tools, builds and uncommitted work its box no longer held
 - **Tag-status:** unreleased
@@ -212,6 +215,15 @@ authenticates to its end, and releases the row once its run is attached. One
 box seals to at most 1,280 MiB and a seat's sealed boxes to its
 `max_box_archive_bytes_per_seat`, the oldest released first. Only on `s3`, and
 only once every node applying the executor log reads the record.
+
+**A sealed box is deleted only once the log has said what came of its name.**
+Deleted at a name nobody answered, its work is lost where the name did not
+land; taken in place, it is two copies of one work where it did. So the box's
+own record holds the name before it is asked, closed to every take, and its
+node asks that name again under one operation until the log answers, from its
+operation ledger as much as from the row: a row that is gone says nothing of
+whether it ever was. It opens again only past the time its object may be named
+in, on a ledger that reaches back to the name and holds none.
 
 **A next turn on another node asks the keeper to seal the box**, over a
 fleet-signed channel on the keeper's own subject, naming the keeper's boot so

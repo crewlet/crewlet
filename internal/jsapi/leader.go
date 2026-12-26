@@ -542,25 +542,18 @@ func (l *Leader) AtWhere(ctx context.Context, seq uint64, held func(context.Cont
 // from a consumer, placed on a random replica, and learns here which server
 // holds the leader's copy.
 //
-// AN ANSWER THAT NAMES NO LEADER IS REFUSED ([ErrLeaderless]): while a group
+// AN ANSWER THAT NAMES NO LEADER IS NEVER TAKEN ([ErrLeaderless]): while a group
 // has none every member answers info from its own copy (nats-server v2.15.2,
 // jsStreamInfoRequest). An unclustered server names itself.
 func (l *Leader) Leading(ctx context.Context) (name string, replicas int, err error) {
-	var resp server.JSApiStreamInfoResponse
-	if _, _, err = page(ctx, l.conn, l.info, server.JSApiStreamInfoRequest{}, jsprovision.ReadTerm,
-		l.timeout, &resp); err != nil {
+	info, _, _, err := l.answerTo(ctx, server.JSApiStreamInfoRequest{}, jsprovision.ReadTerm)
+	if err == nil && info.Cluster == nil {
+		err = LeaderlessInfo()
+	}
+	if err != nil {
 		return "", 0, fmt.Errorf("jsapi: read who leads %s: %w", l.stream, err)
 	}
-	switch {
-	case resp.Error != nil:
-		return "", 0, fmt.Errorf("jsapi: read who leads %s: %w", l.stream, resp.Error)
-	case resp.StreamInfo == nil:
-		return "", 0, fmt.Errorf("jsapi: the leader of %s answered a read of who leads it with "+
-			"neither a stream nor an error", l.stream)
-	case resp.Cluster == nil || resp.Cluster.Leader == "":
-		return "", 0, fmt.Errorf("jsapi: read who leads %s: %w", l.stream, LeaderlessInfo())
-	}
-	return resp.Cluster.Leader, max(resp.Config.Replicas, 1), nil
+	return info.Cluster.Leader, max(info.Config.Replicas, 1), nil
 }
 
 // get asks the leader for one message — asked again while nobody answers, see

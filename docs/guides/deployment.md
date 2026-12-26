@@ -737,6 +737,15 @@ Every wait is cancellable: Ctrl-C ends it at once, unless the member is still re
 
 **One broker per `store_dir`.** An embedded member takes a lock file, `crewlet-broker.lock`, inside its `store_dir` before building its broker and releases it once the broker has stopped; a second broker on the directory is refused before it reads anything, naming the holder (`pid N on HOST since T`). nats-server takes no lock and **accepts** a second server on one directory, which corrupts it silently. Whatever starts the broker holds the lock: the engine, or a `crewlet` command that reaches the fleet's secrets itself while this node's engine is stopped ([Secret Store § Which store the CLI writes](../concepts/secret-store.md#which-store-the-cli-writes)). So a second engine is refused, so is an engine started while such a command holds the lock, and so is a command that meets an engine part way through starting (once the engine holds its database, a command goes through its API). Two engines on one host each name their own `store_dir`. The file is inside the directory because a volume-root `store_dir` has a parent a non-root engine on a read-only root filesystem cannot write. The kernel releases it when its holder exits however it exits, so there is no stale lock to clear.
 
+**A `store_dir` that can't be written ends the start.** Before its broker joins the others, a node writes and removes a small file (`crewlet-trial.tmp`) in each directory its broker keeps the list of streams in. On a volume that is full, mounted read-only or closed to the engine's user, the boot fails with `stream.store_dir … can't be written`, the cause, and who goes on meanwhile:
+
+- **A member of a fleet:** the others go on while most of the members are up. If its last clean stop noted streams that no other member held whole, the error names them. After a crash it can't tell, so keep the directory until [no member's copy is short](#a-member-whose-copy-is-short).
+- **A single node:** nothing runs until the volume is well, and the directory has the only copy.
+
+Look at the volume. Once it can be written, the node's next start goes through. A member that started on such a volume would answer most of the fleet's requests for a stream or a consumer with an error, whichever member they were meant for. So a member that stops writing its list while it is still getting ready ends its start too, with the same message.
+
+Only an error ends the start, never the time a write takes. On a disk that hangs, the write waits with it: the node stays in its boot, joins nothing, and `/health` answers 503 until the disk does.
+
 **Divide `store_max_bytes` when several engines share a filesystem.** Every stream ceiling on the embedded broker is a *reservation*: the broker refuses a stream whose ceiling it cannot back, comparing against this limit. Unset, it sizes itself from the free space on `store_dir` when JetStream comes up (three quarters, measured once), which is wrong with more than one tenant because free space bounds the *sum* of the engines on a disk: two over-commit the volume, three by half again. The failure is not disk-full: on a single node it is `insufficient storage resources available`; on a fleet, where the metadata leader applies the limit when placing the stream, it is `no suitable peers for placement, insufficient storage`. Either way it names whichever stream that node provisioned last, not the cause. On a host running N engines against one filesystem (a test runner, a multi-tenant box), give each its own share:
 
 ```yaml
@@ -940,7 +949,7 @@ connection, rather than that step's bare `nats: connection closed`. Either way t
 
 A pass alone cannot tell that it is complete: a key rewritten under it can land behind the marker that ends it, and every renew is such a rewrite. So a key the index names that the pass missed, or delivered only as a delete marker (on a replicated bucket a replica may have applied a key's delete and not yet its re-creation), is read by itself from the **stream leader** (`$JS.API.STREAM.MSG.GET`), never through the bucket's direct get, which any replica, a lagging one included, may answer: a member that had not yet applied an acknowledged write answered from before it (see [Coordination § Every read is the leader's](../concepts/coordination.md#every-read-is-the-leaders)). A single key is read with that same leader request. A quiet bucket's certification costs the index read plus one leader read per recent removal the pass meets, and under writes one more per key the pass lost. The maintenance duty keeps "recent" recent: it sweeps removal markers older than three hours out of every shared bucket with no age, each with a leader-side `$JS.API.STREAM.PURGE` bounded at the marker's own revision so a key written again since is untouched (see [Coordination](../concepts/coordination.md#removal-markers-are-swept)).
 
-While a bucket's stream is **electing a leader**, a listing answers unavailable rather than a short list, since every member answers the index from its own store until one leads: callers treat it as a store that did not answer, never as "no records". A read only a leader answers (a stream's info, one of its messages, a consumer's info, a page of a listing) is asked again while nobody answers, one more request every two seconds, or while a member answers that the stream has no leader, one every second, for as long as its caller waits (the caller's own deadline, or the client's five seconds where it set none) and never past thirty seconds (see [Coordination](../concepts/coordination.md#the-three-valued-answer)). An election on a fleet of three cost a read about two seconds and one more request. Past the broker's page size for the key index, **100,000 keys under one filter**, the index is read a page at a time, each page its own read and the pages overlapping, so a key removed while it is read cannot hide another; see [Coordination](../concepts/coordination.md#the-three-valued-answer).
+A read only a leader answers (a stream's info, one of its messages, a consumer's info, a page of a listing) is asked again while nobody answers, one more request every two seconds, or while a member answers that the stream has no leader, one every second, for as long as its caller waits (the caller's own deadline, or the client's five seconds where it set none) and never past thirty seconds (see [Coordination](../concepts/coordination.md#the-three-valued-answer)). An election on a fleet of three cost a read about two seconds and one more request. While a bucket's stream is **electing a leader**, every member answers the index from its own store and names no leader, which is asked again the same way: a listing whose election outlasts that wait answers unavailable rather than a short list, and callers treat it as a store that did not answer, never as "no records". Past the broker's page size for the key index, **100,000 keys under one filter**, the index is read a page at a time, each page its own read and the pages overlapping, so a key removed while it is read cannot hide another; see [Coordination](../concepts/coordination.md#the-three-valued-answer).
 
 The engine deliberately does **not** use the batched direct get that would avoid the consumer: any replica serves it, and this estate has reads whose answer is acted on with nothing to arbitrate them. So the account needs the consumer API, `$JS.API.STREAM.INFO`, `$JS.API.STREAM.MSG.GET` and `$JS.API.STREAM.PURGE` alongside the rest of `$JS.API`. If the broker's debug logging is on, that consumer churn produces a steady stream of `JetStream connection closed: Client Closed` lines; see `stream.debug`, off by default for exactly this reason.
 
@@ -1692,10 +1701,10 @@ drain takes about a second on a healthy fleet: letting its consumers' last fetch
 which an open sandbox bridge session spends whole), flushing the auxiliary
 spend, the reads of unit repositories and the day's usage, on a seats pod the sandbox coordinator's own end (a retry still running, whose teardowns are held to one grace from the stop, a session keep still
 uploading, and the stamp of each keep it cuts, thirty seconds each), and closing
-the store. With each step waiting out its own bound it takes up to about 136 s on a member that runs seats and has lost both its
-event stream and its coordination store, about 140 s on a node without
-`data`, and about 46 s on a member that runs none (see
-[Graceful shutdown](../concepts/agent-runtime.md#graceful-shutdown)); the extra 150 s covers that.
+the store. The engine holds all of that to 150 s at the shipped lease TTL and ends a stop
+that takes longer (see
+[Graceful shutdown](../concepts/agent-runtime.md#graceful-shutdown)), which the extra 150 s covers;
+on a pod that runs no seats its steps come to 55 s at most.
 It does not cover a snapshot or backup still copying a large database, which the stop waits for: one copy, about as long as `crewlet backup` takes to copy it. The stop waits for it last, so a pod killed then loses that copy alone.
 So even a deployment whose turns finish in seconds
 needs 150 s, not Kubernetes' 30 s default; 180 s where a pod runs
@@ -2870,7 +2879,7 @@ drops them:
 | What | Why it bypasses the handler |
 |---|---|
 | Everything before the Tier A document is read | The log file is named *by* that document, so it cannot be open yet |
-| The [seat watchdog's](../concepts/seat-ownership.md) exit notice | It writes to stderr directly and calls `os.Exit(75)`; a wedged process has not earned a configured handler. A broker that declared itself dead leaves by the same exit with code `69`, after an `embedded_broker_died` line that does go through the handler |
+| The [seat watchdog's](../concepts/seat-ownership.md) exit notice and every goroutine's stack after it, a stop's that [hangs](../concepts/agent-runtime.md#graceful-shutdown) too | It writes to stderr directly and calls `os.Exit(75)`; a wedged process has not earned a configured handler. A broker that declared itself dead leaves by the same exit with code `69`, after an `embedded_broker_died` line that does go through the handler |
 | "log file *X*: no space left on device" | A sink cannot report its own failure through itself |
 
 **A terminal about to go quiet says so.** Before the switch the engine writes
@@ -3009,7 +3018,7 @@ includes the credentials refusal that precedes a
 #### A broker that declares itself dead
 
 nats-server has a **fatal** severity for failures it cannot go on from:
-JetStream refusing its store directory, a listener that cannot bind, an
+JetStream refusing a directory of its store, a listener that cannot bind, an
 advertise address it cannot read. A standalone server exits the process; the
 embedded one does not (the engine owns the process), so the engine does the
 same thing:
@@ -3019,7 +3028,7 @@ same thing:
 
   ```
   engine: stream: start embedded nats: embedded nats server could not start:
-  nats-server: Can't start JetStream: storage directory is not a directory
+  nats-server: Can't start JetStream: could not create storage streams directory - …
   ```
 
   A clustered member is told its route port was taken only when a bind failed on

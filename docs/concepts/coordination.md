@@ -106,11 +106,12 @@ for the last message on the key's subject, which only the leader answers —
 never the bucket's own `Get`: on these buckets that is a direct get, served by
 any replica in the direct-get group, and a replica that has fallen behind stays
 in that group and answers "not found" for a key the leader's index just named,
-which silently undid the certification it was there to perform. An index read
-while the stream **has no leader** is refused rather than trusted: during an
+which silently undid the certification it was there to perform. An index
+answered while the stream **has no leader** is never trusted: during an
 election every member answers from its own store, and one that is behind names
-fewer keys than the quorum holds, so a listing during a bucket's leader
-election is **unavailable** — the third answer — rather than short.
+fewer keys than the quorum holds. It is asked for again, as every leader read
+is, so a listing waits an election out; where the election outlasts the read's
+bound, the listing is **unavailable** — the third answer — never short.
 
 A server that **can't open its files for a moment** (no file handles left, a
 disk or a mount that fails it) runs on and answers "no message" for a record it
@@ -163,13 +164,13 @@ answered later than two seconds costs it a second request. Measured by
 stepping down and by killing a three-member fleet's leader under a read loop
 on every member: the first read on each other member was never answered at
 all, and the one asked again two seconds later was answered by the new leader,
-at 2.0 to 2.2 seconds — the common case, rather than the bound. An election
-the broker *answers* — a group it already knows has no leader replies
-"temporarily unavailable" at once — is an answer, and the caller treats it as
-a store that did not answer, as it always has. "No responders" is not one:
-a node whose link to the broker is down hears it at once, and its read is
-asked again every second, so a link that comes back inside the read's bound
-is answered rather than failed.
+at 2.0 to 2.2 seconds — the common case, rather than the bound. Nor is an
+election the broker *answers* an answer: a member that knows its group has no
+leader replies "temporarily unavailable" at once, or gives a stream's info from
+its own store, naming no leader, and the read is asked again a second later.
+"No responders" is not one either: a node whose link to the broker is down
+hears it at once, and its read is asked again every second, so a link that
+comes back inside the read's bound is answered rather than failed.
 
 How long a read is asked is the **bound it had as one request**: its
 caller's own deadline, or, where the caller set none, the client's five
@@ -397,8 +398,9 @@ needed. So:
   names that the pass did not deliver live (never delivered, or delivered as a
   removal marker) is read again with that leader get, before any row is handed
   to the caller (see [the listing](#the-three-valued-answer) above). An index
-  read during an election, which a leaderless member answers from its own
-  store, names no leader and is refused: the third value, never a short list.
+  a leaderless member answers from its own store names no leader, and is asked
+  for again the same way: the third value once the election outlasts the bound,
+  never a short list.
 - **A create's step over a removal reads the marker from the leader.**
 
 No answer a caller gets is a replica's alone, even where a stale one looked

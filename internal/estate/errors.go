@@ -294,6 +294,7 @@ var sentinels = []sentinel{
 	// took and one named already each mean a different next step for the
 	// engine, so each crosses as itself.
 	{"executordomain.ErrBoxArchiveNamed", executordomain.ErrBoxArchiveNamed},
+	{"executordomain.ErrBoxArchivePassed", executordomain.ErrBoxArchivePassed},
 	{"executordomain.ErrBoxArchiveTaken", executordomain.ErrBoxArchiveTaken},
 	{"executordomain.ErrCarryGone", executordomain.ErrCarryGone},
 	{"executordomain.ErrConflict", executordomain.ErrConflict},

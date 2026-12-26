@@ -118,6 +118,10 @@ var (
 	// ErrBoxArchiveNamed is a turn whose sealed box is named already, beside
 	// [ErrInvalid]: a turn's box is sealed once.
 	ErrBoxArchiveNamed = errors.New("executordomain: the turn's sealed box is named already")
+
+	// ErrBoxArchivePassed is a name asked again whose first try landed, and whose
+	// row is gone since: the box was restored elsewhere, or released.
+	ErrBoxArchivePassed = errors.New("executordomain: the sealed box was named, and is gone since")
 )
 
 // PartOfSkillError is a delete of one file of a skill directory alone: the

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"sync"
 	"time"
 
@@ -45,8 +44,9 @@ const (
 // engine with nothing beside it as it ends ([DownNode.TellOnce]).
 type DownNode struct {
 	id, process string
-	// follows is the engine that failed as failed says, empty where that one was nothing to
-	// the fleet yet, and both where none did.
+	// follows is what answered for the node before this process, whose end its parent saw: the
+	// engine that failed as failed says, or what was there as the node was stopped. Empty where
+	// that one was nothing to the fleet yet.
 	follows string
 	failed  coord.NodeFailure
 	// ttl is how long a word stands unless it is said again, which each third of it is.
@@ -80,8 +80,8 @@ type fleetReached struct {
 		coord.NodesAwayRecords
 		coord.StoreClocks
 	}
-	// live is every node whose process holds its presence.
-	live func(context.Context) ([]string, error)
+	// live is every node that a process holds the presence of, with that process.
+	live func(context.Context) (map[string]string, error)
 	// orders is where the fleet passes this node its orders, wire what they are signed in,
 	// and withdraw ends their being taken, nil while none are.
 	orders   nodeOrderServer
@@ -106,7 +106,7 @@ func NewStoppedNode(b *config.Bootstrap, id string, by engineparent.Stopped) *Do
 
 // stoppedBy has it be a node that by had stopped, before anything else is said of it.
 func (n *DownNode) stoppedBy(by engineparent.Stopped) *DownNode {
-	n.told = stoppedEntry(n.id, n.process, by)
+	n.follows, n.told = by.Process, stoppedEntry(n.id, n.process, by)
 	n.saysNow(fleettime.New(nil, nil)) // Its own clock, until the fleet is told by the fleet's.
 	return n
 }
@@ -150,7 +150,7 @@ func reachFleet(ctx context.Context, b *config.Bootstrap) (*fleetReached, error)
 		guest.Close()
 		return nil, fmt.Errorf("engine: find the nodes away on %s: %w", guest.Where(), err)
 	}
-	live := func(ctx context.Context) ([]string, error) {
+	live := func(ctx context.Context) (map[string]string, error) {
 		return kv.LivePresences(ctx, guest.JetStream(), fleet.BucketPrefix, fleet.Clustered)
 	}
 	return &fleetReached{records: records, live: live, orders: guest, wire: wire, close: guest.Close}, nil
@@ -163,12 +163,21 @@ var errAnswered = errors.New("engine: another process answers for this node")
 //
 // NEVER WHERE ANOTHER PROCESS ANSWERS FOR THE NODE: one that holds its presence, or whose own
 // entry stands. A node that was moved to another machine runs there, and this one may not
-// know. The one before this process has ended, and said so, or its word lapses soon.
+// know. What the one before this process left is nobody's ([DownNode.another]).
 func (n *DownNode) say(ctx context.Context, word func(before coord.NodeAway, now fleettime.Clock) *coord.NodeAway) error {
 	if err := n.alone(ctx); err != nil {
 		return err
 	}
 	return n.write(ctx, word)
+}
+
+// another reports whether process, which one of the fleet's records says answers for this node, is
+// neither this one nor the one it follows. THAT ONE HAS ENDED, whatever it left there: one that was
+// killed, or ended itself, gave up neither its presence nor its entry, and each stands for a lease's
+// time yet. Were that waited for, a node that was stopped would go on draining on the record and then
+// be on none, with nobody to take its start.
+func (n *DownNode) another(process string) bool {
+	return process != "" && process != n.process && process != n.follows
 }
 
 // alone is errAnswered where another process holds this node's presence.
@@ -177,7 +186,7 @@ func (n *DownNode) alone(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("engine: read who holds this node's presence: %w", err)
 	}
-	if slices.Contains(live, n.id) {
+	if n.another(live[n.id]) {
 		return errAnswered
 	}
 	return nil
@@ -192,7 +201,7 @@ func (n *DownNode) write(ctx context.Context, word func(before coord.NodeAway, n
 	return writeAway(ctx, n.fleet.records, func() fleettime.Clock { return now },
 		func(away coord.NodesAway, now fleettime.Clock) (coord.NodesAway, error) {
 			before, _ := away.Of(n.id)
-			if before.Boot != "" && before.Boot != n.process && before.State != coord.AwayGone && before.Standing(now) {
+			if n.another(before.Boot) && before.State != coord.AwayGone && before.Standing(now) {
 				return away, errAnswered
 			}
 			if entry := word(before, now); entry != nil {

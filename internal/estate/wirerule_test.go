@@ -289,14 +289,16 @@ func TestARequestNoDataNodeCanReadWholeSaysWhatWouldServeIt(t *testing.T) {
 // walk.unserved and the caller is told nothing ran.
 func TestARefusalNeverHidesAWriteThatMayHaveLanded(t *testing.T) {
 	t.Parallel()
-	f := newFleet(t, "data-a", "data-b")
-	_, first := f.first(t, f.client)
-	first.set(func(n *fakeNode) { n.olderBuild = declaresLess("went_on", "Task") })
-	f.other(first).set(func(n *fakeNode) { n.silent = true })
-	_, err := f.client.WriterAs(swe).CreateTask(t.Context(), "op-1", worklet.Task{Project: "ENG"}, nil)
-	if !errors.Is(err, ErrOutcomeUnknown) || errors.As(err, new(*ErrUnknownKeys)) {
-		t.Fatalf("err = %v, want the outcome unknown: the silent node may have run it", err)
-	}
+	inBubble(t, func(t *testing.T) {
+		f := newFleet(t, "data-a", "data-b")
+		_, first := f.first(t, f.client)
+		first.set(func(n *fakeNode) { n.olderBuild = declaresLess("went_on", "Task") })
+		f.other(first).set(func(n *fakeNode) { n.silent = true })
+		_, err := f.client.WriterAs(swe).CreateTask(t.Context(), "op-1", worklet.Task{Project: "ENG"}, nil)
+		if !errors.Is(err, ErrOutcomeUnknown) || errors.As(err, new(*ErrUnknownKeys)) {
+			t.Fatalf("err = %v, want the outcome unknown: the silent node may have run it", err)
+		}
+	})
 }
 
 // A ONCE-WRITE A NODE REFUSED UNREAD IS ASKED OF THE NEXT: a page comment with

@@ -189,7 +189,7 @@ func (a *aside) left(storeDir string) bool {
 
 // onOldLog is whether the new copy was made on the raft log of the old one.
 func (a *aside) onOldLog(storeDir string) bool {
-	marked, err := a.marks(groupDir(storeDir, a.Group))
+	marked, err := a.marks(GroupDir(storeDir, a.Group))
 	return err == nil && marked
 }
 
@@ -216,8 +216,11 @@ func streamDir(storeDir, stream string) string {
 	return filepath.Join(storeDir, server.JetStreamStoreDir, server.DEFAULT_GLOBAL_ACCOUNT, "streams", stream)
 }
 
-// groupDir is where it keeps the log of a raft group.
-func groupDir(storeDir, group string) string {
+// ListGroup is nats-server's name for the raft group of the list of streams and consumers.
+const ListGroup = "_meta_"
+
+// GroupDir is where it keeps the log of a raft group.
+func GroupDir(storeDir, group string) string {
 	return filepath.Join(storeDir, server.JetStreamStoreDir, server.DEFAULT_SYSTEM_ACCOUNT, raftDir, group)
 }
 
@@ -251,7 +254,7 @@ func setAside(storeDir string, k known, now time.Time) (*aside, error) {
 	if err = part.fill(from, blocks, last); err == nil {
 		// Before the directory has its name: one in use without the mark would pass
 		// for the blocks of a copy that is gone.
-		for _, dir := range []string{groupDir(storeDir, k.Group), filepath.Dir(from)} {
+		for _, dir := range []string{GroupDir(storeDir, k.Group), filepath.Dir(from)} {
 			if err == nil {
 				err = a.mark(dir)
 			}
@@ -389,7 +392,7 @@ func (a *aside) discard(storeDir string) error {
 		return err
 	}
 	return errors.Join(os.RemoveAll(filepath.Join(streamDir(storeDir, a.Stream), markFile)),
-		os.RemoveAll(filepath.Join(groupDir(storeDir, a.Group), markFile)))
+		os.RemoveAll(filepath.Join(GroupDir(storeDir, a.Group), markFile)))
 }
 
 // remove deletes the blocks, and the stream's directory with the last of them.

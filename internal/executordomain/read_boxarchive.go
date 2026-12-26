@@ -123,6 +123,63 @@ func (r *Reader) BoxArchive(ctx context.Context, handle, turn string,
 	return out, nil
 }
 
+// BoxNaming answers what came of naming row's box, `linearizable`. THE OPERATION IS ASKED,
+// never the row alone: no row is also what a box restored and released since leaves, and
+// taking that for a name that never landed would open the box a second time. Ledger and
+// rows are read in one transaction, so any node may answer.
+func (r *Reader) BoxNaming(ctx context.Context, row executorkeep.BoxArchiveRow) (executorkeep.BoxNaming, error) {
+	if err := checkTurn(row.Handle, row.Turn, row.ConversationKey, ""); err != nil {
+		return "", err
+	}
+	if row.ConversationKey == "" || row.Object.Key.IsZero() {
+		return "", invalid("a sealed box's name is asked of by its conversation and its object")
+	}
+	op := BoxArchiveOpID(row.Handle, row.Turn, BoxArchiveName, row.Object.Key, "")
+	var out executorkeep.BoxNaming
+	fresh := statelog.Freshness{Level: statelog.ReadLinearizable}
+	answer, err := r.log.Read(ctx, fresh.Query(SeatScope(row.Handle), false), func(tx *sql.Tx) error {
+		named, found, err := readArchive(ctx, tx, row.Handle, row.Turn)
+		switch {
+		case err != nil:
+			return err
+		case found && named.Object.Key == row.Object.Key:
+			out = executorkeep.BoxNamingNamed
+			return nil
+		}
+		standing, err := statelog.OperationIn(ctx, tx, Domain{}, string(KindConversation), op)
+		switch {
+		case err != nil:
+			return err
+		case standing == statelog.OpApplied:
+			out = executorkeep.BoxNamingPassed
+			return nil
+		case found:
+			out = executorkeep.BoxNamingMoot
+			return nil
+		}
+		session, kept, err := readSession(ctx, tx, row.Handle, row.Turn)
+		switch {
+		case err != nil:
+			return err
+		case !kept || !session.hasObject || session.conversationKey != row.ConversationKey:
+			out = executorkeep.BoxNamingMoot
+		case standing == statelog.OpAbsent:
+			out = executorkeep.BoxNamingOpen
+		default:
+			out = executorkeep.BoxNamingUnknown
+		}
+		return nil
+	})
+	switch {
+	case err != nil:
+		return "", fmt.Errorf("executordomain: read what came of naming %s's box of turn %s: %w",
+			row.Handle, row.Turn, err)
+	case out != executorkeep.BoxNamingNamed && out != executorkeep.BoxNamingPassed && !answer.Complete:
+		return "", fmt.Errorf("%w: what came of naming %s's box of turn %s", ErrIncomplete, row.Handle, row.Turn)
+	}
+	return out, nil
+}
+
 // AgedBoxArchives is at most limit archives the log named strictly before
 // cutoff, an instant on the log's clock, the oldest first: the retention
 // duty's nomination, read stale as its others are.

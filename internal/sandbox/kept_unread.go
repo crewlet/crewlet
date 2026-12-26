@@ -76,7 +76,8 @@ func (c *Coordinator) lostAtLead(ctx context.Context, m *Manager, req LaunchRequ
 	}
 	keeper := keeperIn(m, req.Spec.Placement)
 	if want.HomeUnread.Sealed {
-		if c.kept.archives == nil || !c.takesLeft(keeper, opened) || opened.Base == nil || opened.Base.Session == nil {
+		if want.Unmoved != "" || c.kept.archives == nil || !c.takesLeft(keeper, opened) ||
+			opened.Base == nil || opened.Base.Session == nil {
 			return nil
 		}
 		if _, off, _ := c.kept.archives.Sealing(ctx); off != "" {
