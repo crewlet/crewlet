@@ -149,10 +149,15 @@ type holdingsError struct {
 	// outcome is what the refusal is counted as, "" for one that read nothing
 	// for a reason of its own ([sandbox.HoldingsUnread]).
 	outcome sandbox.HoldingsOutcome
+	// reason is the model's own word for the shape it cannot place.
+	reason chainWhy
 }
 
 // HoldingsOutcome is what the refusal is counted as ([sandbox.HoldingsRefusal]).
 func (e *holdingsError) HoldingsOutcome() sandbox.HoldingsOutcome { return e.outcome }
+
+// HoldingsReason is which shape the refusal is of ([sandbox.HoldingsRefusal]).
+func (e *holdingsError) HoldingsReason() string { return string(e.reason) }
 
 // Error is the reading's words, and its cause's first line, redacted and cut.
 func (e *holdingsError) Error() string {

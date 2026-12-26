@@ -1580,6 +1580,35 @@ func TestAMainThreadTheResumeModelCannotPlaceIsUnread(t *testing.T) {
 	})
 }
 
+// A REFUSED READING NAMES THE SHAPE IT COULD NOT PLACE by the model's own word,
+// so the commonest can be counted, and one refused for anything else names none.
+//
+// Mutation: drop the word, or count a name outside the form as a shape, and a
+// case goes red.
+func TestARefusedReadingNamesTheShapeItCouldNotPlace(t *testing.T) {
+	t.Parallel()
+	call := hsLogged(hsSubCall, hsSubOut)
+	with := func(line string) []byte {
+		return hsArchive(t, hsThread(append(hsCall(ctUUID(1), 2, hsSubCall, hsBlock(t, hsSubOut)), line)...))
+	}
+	for name, tc := range map[string]struct {
+		archive []byte
+		outcome sandbox.HoldingsOutcome
+		reason  chainWhy
+	}{
+		"a progress record": {with(hsProgress(ctUUID(3), ctUUID(4))), sandbox.HoldingsCannotTell, whyProgress},
+		"a record type of a later release": {with(`{"type":"new-thing","sessionId":"` + ctSession + `"}`),
+			sandbox.HoldingsUnknownForm, ""},
+		"no archive": {[]byte("no archive"), sandbox.HoldingsUnread, ""},
+	} {
+		got, err := hsRead(t, tc.archive, ctSession, hsAsk(call))
+		hsNoReading(t, got, err)
+		if outcome, reason := sandbox.HoldingsUnreadOf(err); outcome != tc.outcome || reason != string(tc.reason) {
+			t.Errorf("%s: %v is counted %q for %q, want %q for %q", name, err, outcome, reason, tc.outcome, tc.reason)
+		}
+	}
+}
+
 // A MAIN THREAD PAST THE MODEL'S BOUND IS NO READING: past the bound of the
 // model of Claude Code's resume ([threadChainMaxRecords]: here one whose
 // refusal's fallback names more uuids than it files) the model cannot tell

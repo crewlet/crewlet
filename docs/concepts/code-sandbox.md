@@ -848,7 +848,7 @@ A run that continues a session is told what the session does not show it, so the
 **The answer goes by what the session holds, never by a list of releases.** It is given from 2.1.310 on where the session holds only the kinds of records and fields the engine knows, and no shape on which known releases differ. For anything else the run is told every call and note again: more words, never fewer.
 
 - **The newest release is held to it every day.** Recorded sessions of every shape are resumed on it against a stand-in model, and a record it leaves out that the engine takes for sent, or that the last release recorded sent, opens an issue.
-- **How often everything is told again**, and why, is `crewlet.executor.session.holdings` ([Metrics](../reference/metrics.md)), whose `unknown_form` rises where a release writes something new; `executor_session_holdings_unread` names it. `crewlet.executor.session.resume_short` is an alarm beside it: a continued session that opened more than a quarter smaller than it was, which one large call left out can ring by itself.
+- **How often everything is told again**, and why, is `crewlet.executor.session.holdings` ([Metrics](../reference/metrics.md)), whose `unknown_form` rises where a release writes something new and whose `cannot_tell` counts each shape by its `reason`; `executor_session_holdings_unread` says both and the detail. `crewlet.executor.session.resume_short` is an alarm beside it: a continued session that opened more than a quarter smaller than it was, which one large call left out can ring by itself.
 
 ### OpenCode
 

@@ -64,20 +64,27 @@ var HoldingsOutcomes = []HoldingsOutcome{HoldingsHeld, HoldingsPart, HoldingsUnk
 func (o HoldingsOutcome) Valid() bool { return slices.Contains(HoldingsOutcomes, o) }
 
 // HoldingsUnreadOf is the outcome of a reading that answered err: the one err
-// says ([HoldingsRefusal]), else [HoldingsUnread].
-func HoldingsUnreadOf(err error) HoldingsOutcome {
+// says ([HoldingsRefusal]), else [HoldingsUnread]. reason is which shape a
+// [HoldingsCannotTell] is of, "" for any other outcome.
+func HoldingsUnreadOf(err error) (outcome HoldingsOutcome, reason string) {
 	if refusal, ok := errors.AsType[HoldingsRefusal](err); ok {
-		if outcome := refusal.HoldingsOutcome(); outcome.Valid() {
-			return outcome
+		switch says := refusal.HoldingsOutcome(); {
+		case says == HoldingsCannotTell:
+			return says, refusal.HoldingsReason()
+		case says.Valid():
+			return says, ""
 		}
 	}
-	return HoldingsUnread
+	return HoldingsUnread, ""
 }
 
-// HoldingsRefusal is an error of a reading that says which outcome it is.
+// HoldingsRefusal is an error of a reading that says which outcome it is, and
+// which shape of the session made it so: one word of a fixed list, since a
+// metric counts by it.
 type HoldingsRefusal interface {
 	error
 	HoldingsOutcome() HoldingsOutcome
+	HoldingsReason() string
 }
 
 // CutOffCalls is the tools of the harness's own whose calls were under way as

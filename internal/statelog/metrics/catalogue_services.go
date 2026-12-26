@@ -558,7 +558,7 @@ func serviceInstruments() []Instrument {
 		},
 		{
 			Name: ExecutorSessionHoldings, Kind: KindCounter, Unit: UnitCount,
-			Attributes: []string{"harness", "outcome"},
+			Attributes: []string{"harness", "outcome", "reason"},
 			Shows: "Readings of the session of a run cut off, made for the run that " +
 				"continues it: which of the calls past its last save point the " +
 				"session holds, so that only the others are told again. By the " +
@@ -566,7 +566,7 @@ func serviceInstruments() []Instrument {
 				"asked about; `part`, some or none; and, where every call is told " +
 				"again, `unknown_form`, a kind of record or a field this build does " +
 				"not know; `cannot_tell`, a shape its harness's resume is not known " +
-				"to send one way; `unread`, any other reason. Each logs " +
+				"to send one way, which `reason` names; `unread`, any other reason. Each logs " +
 				"`executor_session_holdings_read` or `executor_session_holdings_unread`, " +
 				"which names why. `unknown_form` rising for one harness is a release " +
 				"that writes something new.",

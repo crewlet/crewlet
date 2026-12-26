@@ -664,7 +664,7 @@ func unplaced(where string, chain *threadChain, why chainWhy) error {
 		outcome = sandbox.HoldingsUnknownForm
 	}
 	return &holdingsError{why: fmt.Sprintf("%s holds a shape the model of Claude Code's resume cannot place "+
-		"(%s), so what its resume hands its model is unknown", where, chain.unplaced(why)), outcome: outcome}
+		"(%s), so what its resume hands its model is unknown", where, chain.unplaced(why)), outcome: outcome, reason: why}
 }
 
 // idsFold files what line, a user or assistant record of the main thread whose

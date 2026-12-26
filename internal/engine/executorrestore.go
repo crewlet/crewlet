@@ -284,9 +284,10 @@ func (l *agentLauncher) SessionHoldings(ctx context.Context, basis runner.Sessio
 
 	holdings, err := l.sessionHoldings(ctx, basis, ask)
 	if err != nil {
-		l.holdingsRead(basis.Harness, sandbox.HoldingsUnreadOf(err))
+		unread, reason := sandbox.HoldingsUnreadOf(err)
+		l.holdingsRead(basis.Harness, unread, reason)
 		log.InfoContext(ctx, "executor_session_holdings_unread", "seat", l.seat.Handle(),
-			"turn_id", l.turn.RunID, "detail", err.Error(),
+			"turn_id", l.turn.RunID, "counted", string(unread), "reason", reason, "detail", err.Error(),
 			"outcome", "the relaunch is told every call after its save point")
 		return sandbox.SessionHoldings{}
 	}
@@ -309,7 +310,7 @@ func (l *agentLauncher) SessionHoldings(ctx context.Context, basis runner.Sessio
 	if held == asked {
 		outcome = sandbox.HoldingsHeld
 	}
-	l.holdingsRead(basis.Harness, outcome)
+	l.holdingsRead(basis.Harness, outcome, "")
 	log.InfoContext(ctx, "executor_session_holdings_read", "seat", l.seat.Handle(), "turn_id", l.turn.RunID,
 		"asked", asked, "held", held, "told", asked-held, "unreported", len(unreported), "writer", ask.Resumer,
 		"compacted", holdings.Compacted, "outcome", readOutcome(held, len(unreported)))
@@ -323,10 +324,13 @@ func (l *agentLauncher) SessionHoldings(ctx context.Context, basis runner.Sessio
 }
 
 // holdingsRead counts one reading of a session harness wrote, by what it
-// answered of the calls it was asked about.
-func (l *agentLauncher) holdingsRead(harness string, outcome sandbox.HoldingsOutcome) {
-	l.engine.metrics.Add(metrics.ExecutorSessionHoldings, 1,
-		metrics.Attrs{"harness": harness, "outcome": string(outcome)})
+// answered of the calls it was asked about, and by reason where it has one.
+func (l *agentLauncher) holdingsRead(harness string, outcome sandbox.HoldingsOutcome, reason string) {
+	counted := metrics.Attrs{"harness": harness, "outcome": string(outcome)}
+	if reason != "" {
+		counted["reason"] = reason
+	}
+	l.engine.metrics.Add(metrics.ExecutorSessionHoldings, 1, counted)
 }
 
 // readOutcome is what follows a reading that held held of the asked calls and
