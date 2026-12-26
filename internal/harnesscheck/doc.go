@@ -29,12 +29,12 @@
 // session, under every set of its flags, and its first request is held to what the
 // model answers and to what each older release sent (internal/harnesscheck/resumes);
 // a session of its own holds no name the model does not know.
-// What one harness alone does is its runner's suite's, but for what a run goes by of its
-// harness's own state: Claude Code's approval of imports from outside the run's directory.
-// What a runner reads of its
-// harness's own code is held by a run that says it went without nothing: each
-// says what it did without on its error stream, a name gone from that code among
-// it.
+// What one harness alone does is its runner's suite's, but for two things: what a run
+// goes by of its harness's own state, Claude Code's approval of imports from outside the
+// run's directory, and which values Hermes takes for a key, of which this build has a list
+// of its own. What a runner reads of its harness's own code is held by a run that says it
+// went without nothing: each says what it did without on its error stream, a name gone
+// from that code among it.
 //
 // A HARNESS IS SET UP AS ITS VENDOR'S OWN SERVICE HAS IT where a stand-in would
 // have it do less: its tool search on, a model of its own list named. What keeps

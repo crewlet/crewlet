@@ -71,7 +71,7 @@ func PullStatus(msg *nats.Msg) (string, error) {
 	case StatusHeartbeat, statusNoMsgs, statusTimeout:
 		return code, nil
 	case statusConflict:
-		if pastMaxBytes(msg) || batchCompleted(msg) {
+		if EndedPastBytes(msg) || batchCompleted(msg) {
 			return code, nil
 		}
 	}
@@ -101,11 +101,11 @@ func HeldNothing(msg *nats.Msg) bool {
 	return false
 }
 
-// pastMaxBytes reports a status that ended a pull because the next record
+// EndedPastBytes reports a status that ended a pull because the next record
 // would pass the pull's byte bound — the `409` whose text says so, which the
 // server sends in place of that record rather than deliver it (nats-server
 // v2.15.4, consumer.go's nextWaiting: "Message Size Exceeds MaxBytes").
-func pastMaxBytes(msg *nats.Msg) bool {
+func EndedPastBytes(msg *nats.Msg) bool {
 	return msg.Header.Get(statusHeader) == statusConflict &&
 		strings.Contains(strings.ToLower(msg.Header.Get(descriptionHeader)), "exceeds maxbytes")
 }
@@ -390,7 +390,7 @@ func (p *Pulls) read(msg *nats.Msg) (Event, error) {
 		ev.Kind, ev.Ended = Heartbeat, false
 	case NothingWaited(code):
 		ev.Kind = Expired
-	case pastMaxBytes(msg):
+	case EndedPastBytes(msg):
 		ev.Kind = PastMaxBytes
 	case batchCompleted(msg):
 		ev.Kind = BatchCompleted

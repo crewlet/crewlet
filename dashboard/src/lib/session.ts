@@ -270,8 +270,11 @@ function handOver(person: string, hash: string): void {
  * A session taken is also one this browser's notifications are stated under
  * (`lib/push.ts`): every way a tab comes by a new one passes here.
  */
-export function takeSession(session: Pick<SessionAnswer, "person" | "lineage">): boolean {
+export function takeSession(
+  session: Pick<SessionAnswer, "person" | "lineage" | "opened_by_issuer">,
+): boolean {
   const { person } = session;
+  byIssuer = session.opened_by_issuer;
   const reader = currentReader();
   if (person === "" || reader === null || reader === person) {
     adoptReader(person);
@@ -280,6 +283,17 @@ export function takeSession(session: Pick<SessionAnswer, "person" | "lineage">):
   }
   handOver(person, safeNext(location.hash));
   return false;
+}
+
+let byIssuer = false;
+
+/**
+ * Whether single sign-on opened the session this tab last took, which is
+ * confirmed with a code and never a password: what the step-up draws until its
+ * own read of the session answers, so its fields don't change under somebody.
+ */
+export function openedByIssuer(): boolean {
+  return byIssuer;
 }
 
 /** The read [sessionMoved] is waiting on, joined by every refusal that lands meanwhile. */

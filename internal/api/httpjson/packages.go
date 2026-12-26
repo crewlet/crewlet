@@ -48,7 +48,7 @@ var goPackages = sync.OnceValue(func() map[string]bool {
 		"livestate": true, "llm": true, "llmtest": true, "loggate": true, "logging": true, "machine": true, "maintenance": true,
 		"lint": true, "linktest": true, "manifest": true, "mcprelay": true, "mediatype": true,
 		"llmapi": true, "metaads": true, "mcp": true, "mcpapi": true, "mcpbridge": true, "mcpreview": true, "meet": true, "memobj": true, "nodememory": true, "nodebudget": true, "nodeshape": true, "modelcatalog": true, "modelnote": true,
-		"memory": true, "metaterm": true, "metrics": true, "migrate": true, "mirror": true,
+		"memory": true, "mergepatch": true, "metaterm": true, "metrics": true, "migrate": true, "mirror": true,
 		"named": true, "nativelib": true, "natsobj": true, "node": true, "nodestart": true, "notify": true, "notifytest": true,
 		"oauth": true, "objstore": true,
 		"objstoretest": true, "observe": true, "oidc": true, "oidctest": true, "operator": true,
@@ -76,5 +76,6 @@ var goPackages = sync.OnceValue(func() map[string]bool {
 		"ticket": true, "trashreap": true, "treegate": true,
 		"usage": true, "vendortext": true, "vaultkeyring": true, "vaultkeyringtest": true, "version": true, "watch": true, "webgate": true, "webhooks": true, "webpush": true, "webpushtest": true, "whsec": true, "wiregate": true,
 		"words": true, "wordsgate": true, "workapi": true, "workkey": true, "worklet": true,
+		"yamledit": true,
 	}
 })

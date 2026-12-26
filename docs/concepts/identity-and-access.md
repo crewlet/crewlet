@@ -1489,7 +1489,11 @@ An administrator removes a link with `DELETE /iam/people/{id}/issuer-link`, whic
 
 **An issuer's notice ends a sign-in still under way, too**, on whichever node it is: one at the issuer, one waiting for its code, an invitation being redeemed, and a step-up, password change or enrolment that would put a new session in the place of one the notice ends. A logout naming a `sid` ends what is under way under that session of the issuer's alone. One naming only the subject, and a disable, end what the person began before it; what they begin since goes through, though a sign-in begun right after the notice may be refused at first. A disable delivered again hours later doesn't end what the person began since. The person sees an ordinary refusal and signs in again. A server that can't learn whether a notice came opens nothing: the sign-in lands on `issuer_unavailable`, a password sign-in or a step-up of somebody linked to an issuer's account answers `503`, and the session they hold stays as it is. Only when that happens after the new session was already recorded is a step-up's old session closed as well, and the person signs in again. A session opened on a server that had no measure of the fleet's time says so (`undated`, [below](#the-session-cookie)): where a notice of the person's account is held, a step-up, password change or enrolment on it answers `403` telling them to sign in again, which works. Nobody without a link to an issuer's account is asked about.
 
-**Not served yet** (each follows in its own change, [tracked here](https://github.com/crewlet/crewlet/issues/2287)): the dashboard's screens for it (signing in through the issuer, joining an invitation through it, linking from the Account page, and the screens a return lands on), so these routes are reached directly for now; and password sign-in stays open to everybody who holds a password, so an issuer is an added way in, not yet the only one.
+**On the dashboard**, a company with an issuer has **Continue with single sign-on** under the sign-in's password form, and **Join with single sign-on** under an invitation's, which takes the login and name typed above it and no password. Nothing goes to the issuer without a press, so signing out stays signed out. Once signed in, the person is on the page they had opened. A return that didn't finish says why, in the dashboard's own words, and what to do next: on the sign-in, where a password still works, or on the invitation, which asks for the link to be opened again, since the way back carries the link's id and never its secret. A login or a seat somebody else took meanwhile is said by name, and where the engine can't say whether the person joined, the page claims neither: the link does. Where the company asks for the second factor after the issuer, the sign-in asks for the code alone. Confirming who you are on a session an issuer opened asks for a code and never a password (`GET /auth/session` says so in `opened_by_issuer`); somebody with no second factor is told there is nothing to confirm with, and to ask for a sign-in link. A company with no issuer sees none of this.
+
+**Linking and removing a link on the dashboard.** In a company with an issuer, **Account › Security** says whether single sign-on is linked and links it: the person confirms who they are, signs in at the issuer, and comes back to the page, which says whether it is linked or why not. On a session an issuer opened it offers neither a link nor a change to two-step verification, and says why. Nobody removes their own link there: an administrator removes one under **Settings › People** (**More › Remove single sign-on link**), told first that the person's sessions and tokens end and whether they hold a password to sign in with. That works, and is offered for everybody who holds a link, on a node with no issuer, too: a link stays until somebody removes it.
+
+**Not served yet** ([tracked here](https://github.com/crewlet/crewlet/issues/2287)): password sign-in stays open to everybody who holds a password, so an issuer is an added way in, not yet the only one.
 
 ### An invitation is handed to the issuer signed
 
@@ -1865,17 +1869,32 @@ to. The first verdict that finds the copy sound again ends it.
   change. Where its rows are newer than those you were let in on, the answer is
   `503` with the operation's id, and the same request sent again is decided on
   rows as new.
+- **Giving somebody access goes the same way**: inviting, adding a person,
+  reactivating somebody, changing what they may do, and resetting their two-step
+  verification. This node seals a name and an email address and derives the link
+  itself, so neither they nor what opens the link reach the other node. That node
+  decides whether you may give it, and whether the address, the login or the seat
+  is free.
+- **Asked again after a lost answer**, an invitation or a new person comes back
+  with the same link, as long as it still opens. Beside an answer nobody can
+  confirm there is no link.
+- **Somebody reactivated is served here again** from that change on. What they were
+  signed in with before stays ended.
+- **A permission taken away through another node holds on this server's own rows
+  too**, for sessions, tokens and what agents do for that person.
 - **This node never makes such a change on its own copy.** With no other node to
   make it, it is `503` and nothing is changed; one whose answer was lost is
   `503` with `outcome: unknown`, and is sent again under its operation's id.
-- **An edit that suspends somebody and changes anything else is refused whole**,
-  before its first record, and so are a reactivation, revoking an authenticator
-  app or recovery codes, and any change the Dashboard Assistant makes to people.
-  The answer says to sign in to another server or to try again later.
+- **What still needs this node's own copy** is a person's name, login and seat, a
+  stage other than suspended and active, a password link for somebody, a service
+  account and its tokens, revoking an authenticator app or recovery codes, and any
+  change the Dashboard Assistant makes to people. An edit with one of them in it is
+  refused whole, before its first record. The answer says to sign in to another
+  server or to try again later.
 
 Confirming who you are after single sign-on, linking your account to it, redeeming
-invitations and password links, and giving somebody access or changing what they
-may do still need this node's own copy.
+invitations and password links, and changing how you sign in yourself still need
+this node's own copy.
 
 ### The three credential shapes meet at one frame
 

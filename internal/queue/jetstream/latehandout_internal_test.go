@@ -24,7 +24,7 @@ const latePullWait = 3 * time.Second
 // lateHandoutWithin bounds the wait for the handler's first call. LIVENESS,
 // past the leaf run's ack window, so a handout lost to the link is seen as the
 // redelivery it comes back as, one delivery short, not as a timeout.
-const lateHandoutWithin = 3 * leafAckWait
+const lateHandoutWithin = 3 * conformanceAckWait
 
 // A HANDOUT THAT CROSSES BACK AFTER ITS FETCH STOPPED LISTENING REACHES THE
 // HANDLER, AT THE DELIVERY IT WAS HANDED OUT AT.
@@ -78,7 +78,7 @@ func lateHandout(t *testing.T,
 	ctx := t.Context()
 	topic := "late.handout"
 	link := linktest.Slow(t, "", 1<<30)
-	q := openLeafAcross(t, Config{MaxDeliver: 3, FetchWait: latePullWait, AckWait: leafAckWait}, link)
+	q := openLeafAcross(t, Config{MaxDeliver: 3, FetchWait: latePullWait, AckWait: conformanceAckWait}, link)
 	lefts := make(chan int, 4)
 	if err := subscribe(q, topic, func(hctx context.Context, ev *events.Event) {
 		left, ok := queue.DeliveriesLeftFor(hctx, ev.ID)
@@ -309,7 +309,7 @@ func TestALateAnswerPastOneTakeIsHandedBack(t *testing.T) {
 	})
 	// ONE TAKE OF ONE, which sizes the room, then two requests the client
 	// has given up on: each is answered, late, with an event.
-	if got, _, err := box.take(ctx, 1, 10*time.Millisecond); err != nil || len(got) != 0 {
+	if got, _, err := box.take(ctx, 1, 0, 10*time.Millisecond); err != nil || len(got) != 0 {
 		t.Fatalf("a take of an empty mailbox returned %d deliveries, %v", len(got), err)
 	}
 	p := box.(standingMailbox).p
@@ -387,7 +387,7 @@ func TestALateAnswerBehindAWaitingTakesRecordWaitsForTheNextTake(t *testing.T) {
 	p.mu.Unlock()
 	done := make(chan taken, 1)
 	go func() {
-		got, _, err := box.take(ctx, 1, time.Minute)
+		got, _, err := box.take(ctx, 1, 0, time.Minute)
 		done <- taken{got, err}
 	}()
 	waitUntil(t, "the take's request to stand", func() bool {
@@ -454,7 +454,7 @@ func TestAnIdlePullEndsAnAckWindowPastItsNewestRequest(t *testing.T) {
 		t.Fatalf("mailbox: %v", err)
 	}
 	box.lend(func(mail) {})
-	if _, _, err := box.take(ctx, 1, 10*time.Millisecond); err != nil {
+	if _, _, err := box.take(ctx, 1, 0, 10*time.Millisecond); err != nil {
 		t.Fatalf("take: %v", err)
 	}
 	box.release(func(mail) {})

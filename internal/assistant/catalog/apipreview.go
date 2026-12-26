@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/mergepatch"
 	"github.com/crewlet/crewlet/internal/redact"
 )
 
@@ -164,7 +165,7 @@ func (g generic) preview(ctx context.Context, read proposal.Read, _ time.Time,
 	switch req.Method {
 	case http.MethodDelete:
 	case http.MethodPatch:
-		after = mergePatch(clone(before), changed)
+		after = mergepatch.Apply(clone(before), changed)
 	default:
 		after = changed
 	}
@@ -429,28 +430,6 @@ func apiRevision(ctx context.Context, read proposal.Read, r proposal.Revision) (
 	record, _ := doc.(map[string]any)
 	return proposal.Revision{Kind: r.Kind, ID: r.ID,
 		Version: field + "=" + strings.TrimSpace(cards.Text(record[field]))}.String(), nil
-}
-
-// mergePatch is RFC 7396 over decoded JSON: what the API's own PATCH does
-// with a body (internal/api/configapi's merge), so the after the card shows is
-// the document the route will store.
-func mergePatch(target, patch any) any {
-	object, ok := patch.(map[string]any)
-	if !ok {
-		return patch
-	}
-	into, ok := target.(map[string]any)
-	if !ok {
-		into = map[string]any{}
-	}
-	for key, value := range object {
-		if value == nil {
-			delete(into, key)
-			continue
-		}
-		into[key] = mergePatch(into[key], value)
-	}
-	return into
 }
 
 // clone is a deep copy of decoded JSON, so a merge never rewrites the

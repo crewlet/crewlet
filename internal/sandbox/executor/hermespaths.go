@@ -123,6 +123,10 @@ func (p Paths) HermesPolicy(session string) string { return p.WorkDir() + "/herm
 // Hermes's own interpreter ([hermesCarryRun]), written at every launch.
 func (p Paths) HermesCarry() string { return p.WorkDir() + "/hermes-carry.py" }
 
+// HermesProviders is the script that asks Hermes whose the names in its settings are
+// ([Hermes.providerIDs]).
+func (p Paths) HermesProviders() string { return p.WorkDir() + "/hermes-providers.py" }
+
 // HermesRecordRead is where a confirm of the run's notes has the carry script
 // dump the session's record to read it back ([Hermes.notesHeld]).
 func (p Paths) HermesRecordRead() string { return p.WorkDir() + "/hermes-record-read.jsonl" }

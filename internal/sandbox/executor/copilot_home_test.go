@@ -268,7 +268,8 @@ func TestACopilotRunStartsInItsCheckoutTrustedOnlyWhileItsSeatTrustsIt(t *testin
 // THE BOX'S WORKSPACE AND GITLET ARE THE ENGINE'S TO NAME, whatever a login
 // profile exports over them: the guard's Copilot and the run's hold the values
 // of the launch, one of them of a home whose path holds a quote, and none of a
-// name the launch does not set.
+// name the launch does not set. So is each variable a launch names to be held
+// ([sandbox.RunRequest.Held]), and no other.
 //
 // Mutations, each red: leave them out of the wrapper; leave them out of the
 // guard; quote a value as a dotenv file does; leave a name it lacks as it is.
@@ -277,16 +278,20 @@ func TestALoginProfileDoesNotNameTheBoxsWorkspaceOrItsGitlet(t *testing.T) {
 	runner, box := standInBox(t, executor.NewCopilot(), map[string]string{"copilot": strings.Replace(copilotLoadsStandIn,
 		"#!/bin/sh\n", "#!/bin/sh\ncase \" $* \" in *\" config --list --json\"*) env > \"$HOME/guarded\";; esac\n", 1)})
 	names := map[string]string{sandbox.WorkspaceVar: "/srv/o'brien's $HOME/workspace",
-		sandbox.GitURLVar: "http://127.0.0.1:1/box/git", sandbox.GitAccessFileVar: "/srv/token"}
-	profile := ""
+		sandbox.GitURLVar: "http://127.0.0.1:1/box/git", sandbox.GitAccessFileVar: "/srv/token",
+		"MODEL_AT": "https://entry.example.com/v1?a='b'"}
+	profile := "export TOOL_AT=/srv/profile\n"
 	for name := range names {
 		profile += "export " + name + "=/srv/profile\n"
 	}
 	plantFile(t, box.Home()+"/.profile", profile)
 	for _, env := range []map[string]string{names, {sandbox.WorkspaceVar: names[sandbox.WorkspaceVar]}} {
-		runObserved(t, runner, box, sandbox.RunRequest{Brief: "go", Env: env})
+		runObserved(t, runner, box, sandbox.RunRequest{Brief: "go", Env: env, Held: map[string]string{"MODEL_AT": env["MODEL_AT"]}})
 		for _, file := range []string{"/guarded", "/seen/env"} {
 			held := "\n" + boxFile(t, box, box.Home()+file)
+			if !strings.Contains(held, "\nTOOL_AT=/srv/profile\n") {
+				t.Errorf("%s lacks what the profile sets of its own", file)
+			}
 			for name := range names {
 				if want, set := env[name]; set && !strings.Contains(held, "\n"+name+"="+want+"\n") {
 					t.Errorf("%s lacks the launch's %s=%s", file, name, want)

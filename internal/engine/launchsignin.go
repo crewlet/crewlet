@@ -14,9 +14,9 @@ import (
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
-// A RUN SIGNS IN ONLY AT THE ADDRESS THAT SIGN-IN WAS CONFIGURED WITH. An agent
-// may set where its harness's calls go, what signs them in, or both; its entry
-// (providers.llm) has its own of each. WHETHER THE AGENT SIGNS IN ITSELF IS
+// A SIGN-IN'S ADDRESS COMES FROM WHERE IT WAS CONFIGURED, not from a file of the
+// box. An agent may set where its harness's calls go, what signs them in, or
+// both; its entry (providers.llm) has its own of each. WHETHER THE AGENT SIGNS IN ITSELF IS
 // DECIDED BY WHAT IT DECLARES, never by what resolved, and where it does nothing
 // its entry signs in by reaches the box: no variable, header or login. Which
 // variable is an address and what signs in there is the harness's own table
@@ -187,8 +187,8 @@ func (s agentSignIn) replaces(name string) bool {
 }
 
 // replacesLogin reports whether the agent's own sign-in stands in place of the
-// login its entry keeps, which is then kept out of the box: a run signs in only at
-// the address that sign-in was configured with. For a harness of many providers
+// login its entry keeps, which is then kept out of the box: a sign-in's address
+// comes from where it was configured, not from a file of the box. For a harness of many providers
 // only where the agent sets that provider's address: elsewhere the login may be
 // the one its model needs.
 func (s agentSignIn) replacesLogin() bool {

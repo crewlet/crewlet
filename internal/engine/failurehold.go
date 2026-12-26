@@ -33,27 +33,25 @@ type failureKind string
 // The failures that will repeat, each the seat's own: its sandbox or its models.
 const (
 	failureSandboxSettings failureKind = "sandbox_configuration"
+	failureSignInAddress   failureKind = "sign_in_address"
 	failureModelsRefused   failureKind = "models_refused"
 )
 
-// failureRule is what a seat's pause for a kind says, and whether the failure
-// depends on the seat's models rather than its sandbox.
-type failureRule struct {
-	says   string
-	models bool
-}
-
-// failureRules is the closed table of failures that pause their seat.
-var failureRules = map[failureKind]failureRule{
-	failureSandboxSettings: {says: "its sandbox could not start as configured, twice in a row"},
-	failureModelsRefused: {says: "every model it can use refused its credential, twice in a row; " +
-		"resume it once the credential is fixed", models: true},
+// failureRules is the closed table of failures that pause their seat, each with
+// what the pause says.
+var failureRules = map[failureKind]string{
+	failureSandboxSettings: "its sandbox could not start as configured, twice in a row",
+	failureSignInAddress: "a settings file in its sandbox may name another address for its model's sign-in, " +
+		"twice in a row",
+	failureModelsRefused: "every model it can use refused its credential, twice in a row; " +
+		"resume it once the credential is fixed",
 }
 
 // whyFailures classifies every [sandbox.Why]: an empty kind is a failure that
 // waits on something outside the company, which a retry may outlast.
 var whyFailures = map[sandbox.Why]failureKind{
 	sandbox.WhyConfiguration:       failureSandboxSettings,
+	sandbox.WhySignInAddress:       failureSignInAddress,
 	sandbox.WhySetupUnavailable:    "",
 	sandbox.WhyProviderUnavailable: "",
 }
@@ -84,17 +82,11 @@ func modelsRefused(err error) bool {
 	return true
 }
 
-// boundToModels is whether kind's failure depends on the seat's models rather
-// than its sandbox; a context that does not fit, which holds only its
-// conversation and so is not in the table, always does, and work that does not
-// fit its box's memory never does.
-func boundToModels(kind failureKind) bool {
-	return kind == failureContextExhausted || failureRules[kind].models
-}
-
 // failureBasis fingerprints the settings kind's failure depends on for handle
-// in c: the seat's models and the company's, its sandbox and the company's, or
-// for a refused request the models and the company's tool servers.
+// in c: the seat's models and the company's, its sandbox and the company's, both
+// for a sign-in's address, or for a refused request the models and the company's
+// tool servers. False for a kind this build does not know, as one a newer node
+// recorded: what it waits on is that node's to say, so this one never lifts it.
 func failureBasis(c *Company, handle string, kind failureKind) (string, bool) {
 	if c == nil || c.Config == nil {
 		return "", false
@@ -103,14 +95,22 @@ func failureBasis(c *Company, handle string, kind failureKind) (string, bool) {
 		if role.Seat().Handle() != handle {
 			continue
 		}
-		settings := []any{role.Sandbox, c.Config.Providers.Sandbox}
-		switch {
-		case kind == failureRequestRefused:
+		var settings []any
+		switch kind {
+		case failureSandboxSettings, failureOutOfMemory:
+			settings = []any{role.Sandbox, c.Config.Providers.Sandbox}
+		case failureSignInAddress:
+			// EITHER CLEARS IT: the address set at the entry, or a setup step that
+			// puts another file there.
+			settings = []any{role.Sandbox, c.Config.Providers.Sandbox, role.LLM, c.Config.Providers.LLM}
+		case failureModelsRefused, failureContextExhausted:
+			settings = []any{role.LLM, c.Config.Providers.LLM}
+		case failureRequestRefused:
 			// WHAT A REQUEST IS BUILT FROM: the models it is sent to and the
 			// tool servers whose definitions it carries.
 			settings = []any{role.LLM, c.Config.Providers.LLM, c.Config.MCPServers}
-		case boundToModels(kind):
-			settings = []any{role.LLM, c.Config.Providers.LLM}
+		default:
+			return "", false
 		}
 		raw, err := json.Marshal(settings)
 		if err != nil {
@@ -195,7 +195,7 @@ func (e *Engine) pauseForFailure(ctx context.Context, seat uuid.UUID, handle str
 	// THE CAUSE ALONE, as a sentence: who paused the seat is the record's own
 	// `by` and `by_kind`, which every screen names beside the reason ("Paused
 	// by the engine"), so the reason must not say it again.
-	says := failureRules[failureKind(failure.Kind)].says
+	says := failureRules[failureKind(failure.Kind)]
 	reason := strings.ToUpper(says[:1]) + says[1:] + "."
 	answers := e.pauseAnswers()
 	p, created, err := e.backends.Fleet.CreateSeatPause(ctx, coord.SeatPause{

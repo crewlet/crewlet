@@ -319,8 +319,8 @@ type Options struct {
 	Now func() time.Time
 
 	// Elsewhere reports that this node's own copy of the directory is out of
-	// service, so [Authority]'s writer makes the changes that take access away
-	// through another node and refuses every other
+	// service, so [Authority]'s writer makes the changes that take access away or
+	// give it through another node and refuses every other
 	// ([iamdomain.ErrOwnCopyNeeded]). Nil never is.
 	Elsewhere func(context.Context) bool
 

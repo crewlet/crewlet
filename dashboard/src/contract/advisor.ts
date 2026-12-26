@@ -20,6 +20,7 @@ export const ACCESS_OPTION_PREFIX = "grant-";
 export const PAUSED_SEAT_CLASSES = [
   "models.credential_refused",
   "sandbox.image_unstartable",
+  "sandbox.sign_in_address",
 ] as const;
 
 /** Pages an `open_page` fix opens on its `target`: `backups` (Take a backup), `item`, `seat`.

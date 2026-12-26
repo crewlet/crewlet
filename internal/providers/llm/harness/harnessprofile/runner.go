@@ -7,6 +7,7 @@ import (
 	"maps"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -196,6 +197,31 @@ func Release(printed string) string {
 		return word
 	}
 	return ""
+}
+
+// ReleaseAtLeast reports whether version, as a harness printed it, is at or past floor,
+// MAJOR.MINOR.PATCH, each read by [Release]; one that names no release meets no floor.
+func ReleaseAtLeast(version, floor string) bool {
+	have, read := releaseParts(version)
+	want, known := releaseParts(floor)
+	return read && known && slices.Compare(have[:], want[:]) >= 0
+}
+
+// releaseParts is the three numbers of the bare release s names, false where it names none.
+func releaseParts(s string) ([3]int, bool) {
+	var out [3]int
+	release := Release(s)
+	if release == "" {
+		return out, false
+	}
+	for i, field := range strings.SplitN(release, ".", 3) {
+		n, err := strconv.Atoi(field)
+		if err != nil {
+			return out, false
+		}
+		out[i] = n
+	}
+	return out, true
 }
 
 // bareRelease reports whether word is exactly three non-empty runs of digits

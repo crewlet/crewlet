@@ -1,0 +1,95 @@
+# A Node's Settings
+
+A node reads its settings from a file when its engine starts, `crewlet.yaml` or what `-config`
+names, and holds to them until the next start. The [Configuration
+Reference](../getting-started/configuration.md#tier-a) lists every one. This page is for whoever
+changes one: how, and which take more than a restart.
+
+What the company is made of (its agents, models and integrations) isn't in this file. It is
+[the company's configuration](../concepts/configuration.md), and changing that restarts nothing.
+
+## Changing a setting
+
+1. **Edit the file on the node** and check it: `crewlet validate crewlet.yaml`.
+2. **Restart that node**, on its page in the dashboard or with
+   `crewlet fleet restart node-b -wait`. One that couldn't start with the file [doesn't go
+   down](fleet.md#restarting-or-draining-a-node).
+3. **See what changed.** The start puts it in the event log as `node_changed` events, a
+   credential masked.
+
+A setting the whole fleet should have alike is changed on one node after another.
+
+**A `${VAR}` in the file is read from the environment `crewlet run` was started in**, which a
+restart from the dashboard or by command keeps. After you add or change a variable, start
+`crewlet run` itself again.
+
+## Settings that take more than a restart
+
+Files have to move with them, every node has to change at once, or they were settled when a
+stream or a bucket was made. A node that finds one changed alone refuses to start, starts empty,
+or goes on as before.
+
+| Setting | How it is changed |
+|---|---|
+| `store.path`, `store.replicated_path`, `stream.store_dir` | [Moving a node's files](#moving-a-nodes-files) |
+| `node.id` | [Giving a node another id](#giving-a-node-another-id) |
+| `node.roles`, where it gives the node `data` or takes it; `store.scratch` | [Nodes that hold no data](fleet.md#nodes-that-hold-no-data) |
+| `store.objects.backend`, and the endpoint, bucket and prefix under `store.objects.s3` | [Moving the files to a bucket](../concepts/object-store.md#moving-the-files-to-a-bucket) |
+| `stream.event_retention_hours` | [How long events are kept](#how-long-events-are-kept) |
+| `stream.tracker_log_max_bytes` and every other `stream.*_log_max_bytes` | [Changing a log's ceiling](retention.md#changing-a-logs-ceiling) |
+| `stream.replicas` | [Replica count](deployment.md#replica-count) |
+| `stream.type`, `stream.url` | [An external NATS server](deployment.md#an-external-nats-server) |
+| `stream.cluster` | [Every node embeds a member of one cluster](deployment.md#every-node-embeds-a-member-of-one-cluster) |
+| `stream.leaf` | [The broker: members and leaves](fleet.md#the-broker-members-and-leaves) |
+| `coordination.type` | [What a fleet needs](fleet.md#what-a-fleet-needs) |
+| `coordination.lease_ttl_seconds`, except on a node with `coordination.type: local` | [The lease TTL](../concepts/coordination.md#the-lease-ttl-bounds-seats-and-presence-only) |
+| `secrets.keys`, `secrets.active_key_id` | [Rotating the keyring](../concepts/secret-store.md#rotating-the-keyring-with-nothing-in-flight-lost) |
+| `secrets.vault` | [Keeping the keyring in Vault](../concepts/secret-store.md#keeping-the-keyring-in-vault) |
+
+## Moving a node's files
+
+1. **End its `crewlet run`**, with SIGTERM or Ctrl+C, and wait until it is gone. `crewlet fleet
+   stop` isn't enough: what answers for a stopped node still holds the store.
+2. **Move the files**, all of them from this one stop:
+   - the store, `store.path`, with every file whose name begins with its name (`-wal`,
+     `.engine-id`, `.start` and others);
+   - on a data node the replicated store, likewise: `store.replicated_path`, or
+     `crewlet-replicated.db` beside the store;
+   - on a member of the broker, the whole directory `stream.store_dir`.
+
+   Snapshots, backups and caches lie in folders beside the store unless a setting places them,
+   so moving the whole folder brings those too.
+3. **Change the settings and start it.** Look first that every file is in its new place: a node
+   that finds no store there starts with an empty one.
+
+## Giving a node another id
+
+What it takes depends on the broker, whose copies are placed by their members' ids.
+
+- **A node that is a member of an embedded cluster** is another node under another id. [Take the
+  old one out for good](fleet.md#removing-a-data-node-for-good), then start it under the new id
+  with an empty store and an empty `stream.store_dir`: it copies what the others hold.
+- **Any other node** keeps its files. End its `crewlet run`, change `node.id` and start it. Then,
+  if it holds data, [evict](retention.md#eviction) the old id, which the logs would otherwise wait
+  for. A seat [pinned to the node](fleet.md#placement) by its old id has to name the new one.
+
+## How long events are kept
+
+Set `stream.event_retention_hours` before the first start: four streams take their age from it
+when they are made, and a node whose file gives another age than they have refuses to start,
+naming `max_age`. To change it later, change the streams first, then the nodes:
+
+1. With [the `nats` tool](deployment.md#reaching-an-embedded-fleets-broker-with-the-nats-tool),
+   on an external NATS server or an embedded cluster:
+
+   ```sh
+   for stream in CREWLET_EVENTS CREWLET_CUSTODY CREWLET_DLQ CREWLET_FAILED; do
+     nats stream update "$stream" --max-age=336h
+   done
+   ```
+2. On each node, one after another, `stream.event_retention_hours: 336` and a
+   [restart](fleet.md#restarting-or-draining-a-node). A node that is started in between with the
+   old age in its file doesn't start.
+
+A shorter age drops the older events at once. A node that is its own broker has no address the
+`nats` tool could reach, so it keeps the age it was first started with.

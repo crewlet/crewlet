@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 
 	"github.com/google/uuid"
@@ -238,10 +239,20 @@ func (s *Service) RedeemInvite(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if redeemed.Outcome != statelog.OutcomeApplied {
-		// DURABLE AND NOT HERE YET: the session would be judged on rows that
-		// don't hold its person, and the link is spent, so "try again" would
-		// find nothing to try.
+	// NO SESSION on a redemption not applied here yet: it would be judged on rows
+	// that don't hold its person.
+	var answer loginResponse
+	aside := newNavigation()
+	opened := redeemed.Outcome == statelog.OutcomeApplied
+	if opened {
+		// THE PASSWORD THIS REDEMPTION SET is what was proved.
+		password, _ := firstCredential(person.Credentials, iamdomain.MethodPassword)
+		answer, opened = s.openSignIn(aside, r, person, signIn{method: types.SignInInvite,
+			proof: iamdomain.SessionProof{Password: password.ID}})
+	}
+	if !opened {
+		// JOINED, WHATEVER KEPT THE SESSION FROM OPENING: the link is spent, so its
+		// refusal's "try again" would find nothing to try.
 		s.leaveHeld(w, r)
 		httpjson.Write(w, http.StatusAccepted, inviteRedeemed{
 			Status: "joined",
@@ -249,10 +260,8 @@ func (s *Service) RedeemInvite(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	// THE PASSWORD THIS REDEMPTION SET is what was proved.
-	password, _ := firstCredential(person.Credentials, iamdomain.MethodPassword)
-	s.completeSignIn(w, r, person, signIn{method: types.SignInInvite,
-		proof: iamdomain.SessionProof{Password: password.ID}})
+	maps.Copy(w.Header(), aside.Header())
+	httpjson.Write(w, http.StatusOK, answer)
 }
 
 // inviteRedeemed answers a redemption that is saved and opened no session here.
@@ -406,21 +415,20 @@ func refuseEnrolment(w http.ResponseWriter, r *http.Request, event, opID,
 	case errors.As(err, &taken):
 		log.InfoContext(r.Context(), event, "refused", "taken",
 			"invitation", invitation, "field", string(taken.Field))
-		detail := "That login is already taken. Choose another."
+		outcome, detail := outcomeLoginTaken, "That login is already taken. Choose another."
 		switch taken.Field {
 		case iamdomain.UniqueIssuer:
-			detail = "That single sign-on account already belongs to someone " +
+			outcome, detail = outcomeTaken, "That single sign-on account already belongs to someone "+
 				"here. Sign in with it instead."
 		case iamdomain.UniqueSeat:
 			// NAMING NEITHER THE SEAT'S HOLDER NOR THE SEAT'S OTHER
 			// NAMES, for the paragraph above's reason: what the caller
 			// can act on is that the seat is gone, and the remedy is
 			// whoever sent them.
-			detail = "Someone else already has this invitation's seat. Ask " +
-				"whoever sent it for a new one."
+			outcome, detail = outcomeSeatTaken, "Someone else already has this "+
+				"invitation's seat. Ask whoever sent it for a new one."
 		}
-		httpjson.FailWith(w, http.StatusConflict, httpjson.CodeBadParams,
-			map[string]string{"detail": detail})
+		failAs(w, outcome, http.StatusConflict, httpjson.CodeBadParams, detail)
 	default:
 		gestureFailed(w, r, event, opID, err, "invitation", invitation)
 	}

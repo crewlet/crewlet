@@ -68,18 +68,18 @@ func TestMailHeldBehindADeferralIsReleasedOnlyOnceNoHeadIsOwed(t *testing.T) {
 			readmitted: []uint64{2, 3}},
 		{name: "a drain holding the head takes nothing behind it",
 			steps: func(a *attachment) []delivery {
-				return a.behindUnlessHead([]delivery{d(1), d(3)}, 10)
+				return behindTaken(a, 10, d(1), d(3))
 			},
 			behind: []uint64{2}, owesHead: true},
 		{name: "a drain holding other mail takes what waited",
 			steps: func(a *attachment) []delivery {
-				return a.behindUnlessHead([]delivery{d(3)}, 10)
+				return behindTaken(a, 10, d(3))
 			},
 			tookReleased: true},
 		{name: "a drain takes what waited up to its cap, the rest readmitted",
 			steps: func(a *attachment) []delivery {
 				a.keepBehind([]delivery{d(4)})
-				return a.behindUnlessHead(nil, 1)
+				return behindTaken(a, 1)
 			},
 			readmitted: []uint64{4}, tookReleased: true},
 		{name: "a read met with nothing releases it",
@@ -120,4 +120,18 @@ func seqs(ds []delivery) []uint64 {
 		out = append(out, d.seq)
 	}
 	return out
+}
+
+// behindTaken is what a drain holding batch, with room for n more, takes of what a
+// holds behind the heads.
+func behindTaken(a *attachment, n int, batch ...delivery) []delivery {
+	var took []delivery
+	a.behindUnlessHead(batch, func(d delivery) bool {
+		if len(took) == n {
+			return false
+		}
+		took = append(took, d)
+		return true
+	})
+	return took
 }

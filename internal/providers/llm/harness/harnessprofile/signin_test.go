@@ -52,6 +52,11 @@ func TestASignInOrLimitFieldTheEngineCannotUseIsRefused(t *testing.T) {
 			overrides: map[string]any{"sign_in_routes": []any{map[string]any{"id": "a", "skip_value": "1"}}},
 			want:      "sign_in_routes[0] skip_value is set without skip",
 		},
+		"a route picked by its key that no variable names": {
+			overrides: map[string]any{"sign_in_routes": []any{map[string]any{"id": "a", "address": []any{"A_URL"},
+				"signs": []any{"A_KEY"}, "named_by_launch": true}}},
+			want: "sign_in_routes[0] named_by_launch needs",
+		},
 		"a provider named on a harness of one": {
 			overrides: map[string]any{"provider_named_by": "model"},
 			want:      "provider_named_by is set without env_sign_in",
@@ -338,5 +343,102 @@ func TestARecordEventNeedsARecordToBeLookedForIn(t *testing.T) {
 				t.Fatalf("err = %v, want a refusal saying %q", err, tc.want)
 			}
 		})
+	}
+}
+
+// A LAUNCH NAMES THE RUN'S PROVIDER WHERE NOBODY DOES and it brings that one's key and
+// address, and nowhere else.
+//
+// Mutations, each red: name it over a person's; name it without an address, or a key; pass
+// over a login's; take auto for a name; name another route; pass over a file's variable, its
+// provider or its address of the model; take the entry's own address, or one of a
+// fallback's or an alias's, for a person's word.
+func TestALaunchNamesTheProviderWhereNobodyDoes(t *testing.T) {
+	t.Parallel()
+	p, _ := Builtin("hermes")
+	const at = "https://entry.example.com/v1"
+	env := func(pairs ...string) map[string]string {
+		out := map[string]string{}
+		for i := 0; i < len(pairs); i += 2 {
+			out[pairs[i]] = pairs[i+1]
+		}
+		return out
+	}
+	for name, tc := range map[string]struct {
+		by    Launched
+		names bool
+	}{
+		"a key and an address": {Launched{Env: env("OPENROUTER_API_KEY", "k", "OPENROUTER_BASE_URL", at)}, true},
+		"the login's":          {Launched{Keys: []string{"OPENROUTER_API_KEY"}, Login: env("OPENROUTER_BASE_URL", digestOf(at))}, true},
+		"auto":                 {Launched{Env: env("OPENROUTER_API_KEY", "k", "OPENROUTER_BASE_URL", at, "HERMES_INFERENCE_PROVIDER", " Auto")}, true},
+		"a person's":           {Launched{Env: env("OPENROUTER_API_KEY", "k", "OPENROUTER_BASE_URL", at, "HERMES_INFERENCE_PROVIDER", "xai")}, false},
+		"no address":           {Launched{Env: env("OPENROUTER_API_KEY", "k")}, false},
+		"no key":               {Launched{Env: env("OPENROUTER_BASE_URL", at)}, false},
+		"another provider":     {Launched{Env: env("DEEPSEEK_API_KEY", "k", "DEEPSEEK_BASE_URL", at)}, false},
+	} {
+		variable, provider := p.Naming().Of(tc.by)
+		if named := variable == "HERMES_INFERENCE_PROVIDER" && provider == "openrouter"; named != tc.names || !named && variable+provider != "" {
+			t.Errorf("%s: %q set to %q, want it named %v", name, variable, provider, tc.names)
+		}
+	}
+	by := Launched{Env: env("OPENROUTER_API_KEY", "k", "OPENROUTER_BASE_URL", at)}
+	for content, says := range map[string]bool{
+		"model: {default: m, base_url: 'https://own.example.com', api_key: own}\n":                 true,
+		"api_base: https://own.example.com\nmodel: {default: m}\n":                                 true,
+		"model: {default: m, provider: xai}\n":                                                     true,
+		"provider: xai\nmodel: {default: m}\n":                                                     true,
+		"model: {default: m, provider: auto}\n":                                                    false,
+		"fallback_model: {provider: xai}\n":                                                        false,
+		"HERMES_INFERENCE_PROVIDER: xai\n":                                                         true,
+		"HERMES_INFERENCE_PROVIDER: auto\n":                                                        false,
+		"model: {default: m, base_url: '" + at + "/'}\n":                                           false,
+		"model: {default: m, base_url: ''}\n":                                                      false,
+		"model: m\n":                                                                               false,
+		"fallback_model: {provider: custom, base_url: 'https://own.example.com'}\n":                false,
+		"model: {default: m, aliases: {x: {model: m2, base_url: 'https://own.example.com'}}}\n":    false,
+		"model_aliases: {m: {provider: custom, model: m2, base_url: 'https://own.example.com'}}\n": false,
+	} {
+		if got := p.Naming().SaidIn(p.AddressRules()[0], []byte(content), by); got != says {
+			t.Errorf("the file says where the model is called: %v, want %v, of\n%s", got, says, content)
+		}
+	}
+	for content, says := range map[string]bool{"HERMES_INFERENCE_PROVIDER=xai\n": true, "HERMES_INFERENCE_PROVIDER=\nX=1\n": false} {
+		if got := p.Naming().SaidIn(p.AddressRules()[2], []byte(content), by); got != says {
+			t.Errorf("the variables say where the model is called: %v, want %v, of\n%s", got, says, content)
+		}
+	}
+	for _, id := range BuiltinNames() {
+		if other, _ := Builtin(id); id != "hermes" && len(other.Naming().Routes) > 0 {
+			t.Errorf("%s names a provider too: say in its profile's test what was seen of it", id)
+		}
+	}
+}
+
+// A SETTING THAT LEAVES THE PROVIDER TO THE HARNESS GOES where the launch names one, in the
+// settings and in a file of variables. A provider that is named stays, and so does a helper's
+// setting.
+//
+// Mutations, each red: leave the model's; the file's top; the variable of either file; take
+// one that names a provider; or a helper's.
+func TestASettingThatLeavesTheProviderToTheHarnessGoes(t *testing.T) {
+	t.Parallel()
+	p, _ := Builtin("hermes")
+	rules := p.AddressRules()
+	for _, tc := range []struct {
+		rule          AddressRule
+		content, want string
+		names         string
+	}{
+		{rules[0], "model:\n  provider: auto # any\n  default: m\n", "model:\n  " + markOf(whyOpen) + "provider: auto # any\n  default: m\n", "model.provider"},
+		{rules[0], "provider: AUTO\nmodel: m\n", markOf(whyOpen) + "provider: AUTO\nmodel: m\n", "provider"},
+		{rules[0], "HERMES_INFERENCE_PROVIDER: auto\n", markOf(whyOpen) + "HERMES_INFERENCE_PROVIDER: auto\n", "HERMES_INFERENCE_PROVIDER"},
+		{rules[2], "X=1\nHERMES_INFERENCE_PROVIDER=auto\n", "X=1\n" + markOf(whyOpen) + "HERMES_INFERENCE_PROVIDER=auto\n", "HERMES_INFERENCE_PROVIDER"},
+		{rules[2], "HERMES_INFERENCE_PROVIDER=xai\n", "HERMES_INFERENCE_PROVIDER=xai\n", ""},
+		{rules[0], "model: {provider: xai}\nauxiliary: {vision: {provider: auto}}\n", "model: {provider: xai}\nauxiliary: {vision: {provider: auto}}\n", ""},
+	} {
+		rest, names, err := p.Naming().LessAuto(tc.rule, []byte(tc.content))
+		if err != nil || string(rest) != tc.want || strings.Join(names, ",") != tc.names {
+			t.Errorf("%q taken out, %v, leaving\n%s\nwant %q, leaving\n%s", names, err, rest, tc.names, tc.want)
+		}
 	}
 }

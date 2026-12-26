@@ -784,15 +784,23 @@ func carriesCredential(raw string) bool {
 // A SCHEME IS ONLY WHAT RFC 3986 CALLS ONE, not whatever precedes the first `://`:
 // keeping that prefix of `ops:pa://ss@node-b:6222` would quote `ops:pa`.
 func withoutUserinfo(raw string) string {
+	scheme, _, rest := cutUserinfo(raw)
+	return scheme + rest
+}
+
+// cutUserinfo is a fleet URL in its three parts: the scheme with its `://`, what it signs in with, and the
+// rest, the `@` between those two gone.
+func cutUserinfo(raw string) (scheme, userinfo, rest string) {
 	entry := strings.TrimSpace(raw)
 	at := strings.LastIndex(entry, "@")
 	if at < 0 {
-		return entry
+		return "", "", entry
 	}
-	if scheme := strings.Index(entry, "://"); scheme > 0 && scheme < at && isURLScheme(entry[:scheme]) {
-		return entry[:scheme+len("://")] + entry[at+1:]
+	if end := strings.Index(entry, "://"); end > 0 && end < at && isURLScheme(entry[:end]) {
+		end += len("://")
+		return entry[:end], entry[end:at], entry[at+1:]
 	}
-	return entry[at+1:]
+	return "", entry[:at], entry[at+1:]
 }
 
 // isURLScheme reports whether s is a URL scheme as RFC 3986 §3.1 spells one:

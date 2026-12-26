@@ -17,8 +17,8 @@ import (
 // a paused, parked or handed-off seat holds its lane too. The mark rides the
 // event, never the call, so a requeue returns to its lane.
 
-// A drain fills from the topic's head up to [BatchOptions.EffectiveMaxBatch]
-// after the lane: a same-partition topic event in that window joins the
+// A drain fills from the topic's head after the lane, up to its count and its
+// bytes ([Filling]): a same-partition topic event in that window joins the
 // person's turn, one deeper is delivered later as its own partition (a chat
 // message already answered is dropped as worked by the completion ledger's
 // chat key). Reaching past the window would take mail outside the consumer's
@@ -27,11 +27,16 @@ import (
 // A DRAIN READS EACH MAILBOX AS THE BROKER ANSWERS, never on its own clock: an
 // event the lane counts ([Waiting]'s Priority) before a partition ends is in the
 // next partition or an earlier one, and what the topic counts when the drain
-// reads it, up to the cap, is in the drain. One stored and not yet counted
-// (Waiting may trail a Publish) is taken by the first read that counts it: no
-// reader can order its own Publish against another node's boundary. So a
-// person's message the lane had not counted when the first drain began may run
-// alone, the follow-up it would have joined already dispatched.
+// reads it is in the drain, as far as there is room.
+//
+// BUT FOR WANT OF ROOM: a lane event that does not fit its conversation's waiting
+// turn runs after it, and one behind lane mail that waits for room waits too
+// ([Dispatch.Join]).
+
+// AN EVENT STORED AND NOT YET COUNTED (Waiting may trail a Publish) is taken by the
+// first read that counts it: no reader can order its own Publish against another
+// node's boundary. So a person's message the lane had not counted when the first
+// drain began may run alone, the follow-up it would have joined already dispatched.
 
 // A READ THE BROKER DOES NOT ANSWER ENDS THE DRAIN with nothing more
 // dispatched: what it held waits for the next drain, which reads the lane

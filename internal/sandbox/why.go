@@ -30,6 +30,13 @@ const (
 	// build.
 	WhyConfiguration Why = "configuration"
 
+	// WhySignInAddress is a file of the harness's own settings in the box that names
+	// another address for a sign-in the launch brings, and that the engine may not or
+	// cannot put right: one linked in from outside the box's home, or one it cannot
+	// read as settings or write. No wait changes it: a person sets that address at the
+	// entry, or changes what puts the file there ([Coordinator.settleAddresses]).
+	WhySignInAddress Why = "sign_in_address"
+
 	// WhySetupUnavailable is a setup step a command of which exited 75
 	// (EX_TEMPFAIL): the company's recipe saying that a download it makes
 	// is failing on the far side, and still was once the command's own
@@ -47,7 +54,7 @@ const (
 
 // Whys is every class this build knows, in the order a reader's table lists
 // them.
-var Whys = []Why{WhyConfiguration, WhySetupUnavailable, WhyProviderUnavailable}
+var Whys = []Why{WhyConfiguration, WhySignInAddress, WhySetupUnavailable, WhyProviderUnavailable}
 
 // Valid reports whether w is a class this build knows.
 func (w Why) Valid() bool {

@@ -115,6 +115,12 @@ type sessionResponse struct {
 	// request whose credential was a header carries no session and is
 	// `signed_in`.
 	Status sessionStatus `json:"status"`
+
+	// OpenedByIssuer is whether an issuer's sign-in opened the session this
+	// request carried, so a client confirming who somebody is asks them for the
+	// second factor a step-up takes from one, and never for a password.
+	// False for a credential that is no session.
+	OpenedByIssuer bool `json:"opened_by_issuer"`
 }
 
 // Session answers who the caller is.
@@ -144,6 +150,7 @@ func (s *Service) Session(w http.ResponseWriter, r *http.Request) {
 	// session, and the zero bearer omits it.
 	var expires fleettime.Deadline
 	var lineage string
+	var openedByIssuer bool
 	status := statusSignedIn
 	if r.Header.Get("Authorization") == "" {
 		presented := s.presentedSession(r)
@@ -151,6 +158,7 @@ func (s *Service) Session(w http.ResponseWriter, r *http.Request) {
 		if presented.Bearer.Lineage != uuid.Nil {
 			lineage = presented.Bearer.Lineage.String()
 		}
+		openedByIssuer = presented.Bearer.Issuer
 		// THE BEARER'S MARK AND THE ROW'S TOGETHER, as the guard reads
 		// it: on a node that has not applied the session's start there
 		// is no row, and the session is still the restricted one.
@@ -170,6 +178,8 @@ func (s *Service) Session(w http.ResponseWriter, r *http.Request) {
 		ReauthAt:  principal.ReauthAt.Shown(),
 		StepUpDue: s.stepUpDue(principal),
 		Status:    status,
+
+		OpenedByIssuer: openedByIssuer,
 	})
 }
 

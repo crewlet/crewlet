@@ -62,7 +62,7 @@ const statements = () => engine.sent.filter((r) => r.method === "POST").length;
 // and a device nobody states under it is ended. Mutation: take the session and
 // state nothing.
 test("the browser is stated again under each session its tab comes to hold", async () => {
-  expect(takeSession({ person: "p-1", lineage: "push-1" })).toBe(true);
+  expect(takeSession({ person: "p-1", lineage: "push-1", opened_by_issuer: false })).toBe(true);
   await eventually(() => expect(statements()).toBe(1));
   lineage = "push-2";
   await sessionMoved();
