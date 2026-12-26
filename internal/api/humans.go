@@ -217,6 +217,9 @@ func signInSurface(boot *config.Bootstrap, e *engine.Engine) (
 	if devices == nil {
 		return nil, nil, errNoIdentityEstate
 	}
+	// WHAT THIS NODE'S CONFIGURATION SAYS OF ITS CALLERS, for a node that judges one
+	// in its place.
+	guard := auth.New(boot, e.FleetTime()).WithSignIn(policy)
 	surface, err := authapi.New(authapi.Options{
 		Bootstrap: boot,
 		SignIn:    policy,
@@ -246,6 +249,12 @@ func signInSurface(boot *config.Bootstrap, e *engine.Engine) (
 		// AND A SIGN-IN WRITES THROUGH ONE where its rows came from one.
 		Elsewhere: func(person iam.Principal) authapi.Opener {
 			return e.SignInElsewhere(writer.For(person).Author())
+		},
+		// AND THEIR OWN ACCOUNT IS CHANGED THROUGH ONE while this node's own copy
+		// is out of service.
+		OutOfService: e.PeopleChangedElsewhere,
+		AccountElsewhere: func(person iam.Principal) authapi.AccountWriter {
+			return e.OwnAccountElsewhere(writer, person, guard.LineageSettings)
 		},
 		Signer:   signer,
 		Hasher:   credential.NewHasher(credential.Default(), credential.VerifyCap()),

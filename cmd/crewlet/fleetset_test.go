@@ -2,11 +2,14 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -24,7 +27,8 @@ import (
 // makes of the change is printed: each setting that moves, only the warnings that the change brings, and what the node does.
 //
 // Mutations: send words for numbers, or the other way round; make a check a change; drop a flag; print a warning that was so
-// before; say of a check, or of no change, that the node restarts.
+// before; say of a check, or of no change, that the node restarts; or of a change that somebody has to have it keep that being
+// at work is enough.
 func TestASettingIsSentAsItWasTyped(t *testing.T) {
 	t.Parallel()
 	var answer, asked, sent, media string
@@ -43,6 +47,9 @@ func TestASettingIsSentAsItWasTyped(t *testing.T) {
 		"node.labels          its default  {\"zone\":\"eu\"}\n" +
 		"node.max_concurrent  2            4\n" +
 		"node.owner           ada          its default\n\n"
+	const shuts = " The change may keep everybody out, and no other node is known to take requests. So once it is at work with that " +
+		"it goes back to what it had, unless somebody who gets in has it keep the change within 10 minutes: " +
+		"crewlet fleet set node-b -keep\n"
 	for _, tc := range []struct {
 		args        []string
 		query, body string
@@ -62,6 +69,12 @@ func TestASettingIsSentAsItWasTyped(t *testing.T) {
 			`{"settings":{"api":{"external_url":"https://a.example/?b=c"},"logging":{"level":"debug"},"node":{"owner":"","roles":["data","seats"]}}}`,
 			`{"node": "node-b", "changed": false, "moves": [], "warnings": [], "away": null}`,
 			"node-b has that already, so nothing changes.\n"},
+		{[]string{conf, "node.max_concurrent=4", "-check"}, "&dry_run=true", `{"settings":{"node":{"max_concurrent":4}}}`,
+			`{"node": "node-b", ` + moves + `, "needs_keeping": true, "away": null}`,
+			"node-b would change that and restart." + shuts},
+		{[]string{"node.max_concurrent=4", conf}, "", `{"settings":{"node":{"max_concurrent":4}}}`,
+			`{"node": "node-b", ` + moves + `, "needs_keeping": true, "away": {"node": "node-b", "reason": "restart", "state": "waiting"}}`,
+			"node-b is restarting." + shuts},
 	} {
 		answer = tc.answer
 		out, stderr, err := cli(t, append([]string{"fleet", "set", "node-b"}, tc.args...)...)
@@ -104,6 +117,9 @@ func TestAChangeThatIsNoneReachesNoNode(t *testing.T) {
 		`"" names no setting`:              {"node-b", "=ada", conf},
 		`"node.labels." names no setting`:  {"node-b", "node.labels.=ada", conf},
 		"flag provided but not defined: -": {"node-b", "node.owner=ada", "-dry-run", conf},
+		"name the node: `crewlet fleet":    {"-keep", conf},
+		"give no setting beside it":        {"node-b", "node.owner=ada", conf, "-keep"},
+		"none of the other flags":          {"node-b", conf, "-keep", "-wait"},
 	} {
 		if _, stderr, err := cli(t, append([]string{"fleet", "set"}, args...)...); err == nil ||
 			!strings.Contains(err.Error()+stderr, says) {
@@ -159,53 +175,197 @@ func TestAChangeToMakeByHandIsHandedOver(t *testing.T) {
 	}
 }
 
+// follows has a command follow node-b, which the API at url is asked for, through a change that says is of, and is what it
+// prints.
+func follows(t *testing.T, url, says string) (string, error) {
+	t.Helper()
+	client, err := nodeClientFor(tokenEnviron(cliFixtureToken), []string{"-api", url}, "test", t.Output(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	change := settingsChangedView{Away: &awayNodeView{Node: "node-b", Reason: "restart", State: "draining"}}
+	if err = json.Unmarshal([]byte(says), &change); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), drainProbeBudget)
+	defer cancel()
+	var out strings.Builder
+	err = followChange(ctx, client, change, time.Millisecond, &out)
+	return out.String(), err
+}
+
 // -wait FOLLOWS THE NODE UNTIL IT KNOWS WHAT CAME OF THE CHANGE, which it doesn't as the node is back: only one that it keeps
-// is a success, and whatever else came of it is why the command fails.
+// is a success, and whatever else came of it is why the command fails. One that waits for somebody who gets in it has the
+// node keep, since it just did; one that shut it out it doesn't.
 //
 // Mutations: end as the node is back; take a change that was put back, or that somebody wrote over, for made; ask a node that
-// says nothing of it for good.
+// says nothing of it for good; have it keep one that waits for nobody, or leave one that does; end where the answer to that is
+// lost.
 func TestWaitingForAChangeEndsAsItIsKeptOrNot(t *testing.T) {
 	t.Parallel()
-	trying := `{"state": "trying"}`
+	const trying, waits, kept = `{"state": "trying"}`, `{"state": "trying", "keep_by": "2026-04-01T09:00:00Z"}`, `{"state": "kept"}`
+	const stays = "The node got to work with that, and keeps it.\n"
 	for name, tc := range map[string]struct {
-		says       []string
+		says []string
+		// keep is the status that the node answers with as it is told to keep the change, 0 where nobody is to ask, and
+		// negative where the answer is lost.
+		keep       int
 		out, fails string
 	}{
-		"kept":        {[]string{`{"state": "untried"}`, trying, "", trying, `{"state": "kept"}`}, "The node got to work with that.\n", ""},
-		"put back":    {[]string{trying, `{"state": "put_back", "why": "no such folder"}`}, "", "It says why: no such folder"},
-		"overwritten": {[]string{`{"state": "overwritten"}`}, "", "it is as they left it"},
-		"forgotten":   {[]string{trying, "null"}, "", "node-b says nothing of the change any more"},
+		"kept":                      {says: []string{`{"state": "untried"}`, trying, "", trying, kept}, out: stays},
+		"kept by the command":       {says: []string{trying, waits}, keep: http.StatusOK, out: stays},
+		"kept, and the answer lost": {says: []string{waits, kept}, keep: -1, out: stays},
+		"shut out":                  {says: []string{waits}, keep: http.StatusUnauthorized, fails: "didn't accept the token"},
+		"put back":                  {says: []string{trying, `{"state": "put_back", "why": "no such folder"}`}, fails: "It says why: no such folder"},
+		"overwritten":               {says: []string{`{"state": "overwritten"}`}, fails: "it is as they left it"},
+		"forgotten":                 {says: []string{trying, "null"}, fails: "node-b says nothing of the change any more"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			var answered atomic.Int32 // An answer that is cut off orders nothing between two of these.
+			var answered, told atomic.Int32 // An answer that is cut off orders nothing between two of these.
 			server := httptest.NewServer(asEngine(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path == "/fleet" {
+				switch r.Method + " " + r.URL.RequestURI() {
+				case "GET /fleet":
 					_, _ = w.Write([]byte(`{"nodes": [{"id": "node-b"}], "away": []}`))
-					return
+				case "GET /fleet/settings/node-b?defaults=false":
+					now := tc.says[min(int(answered.Add(1)), len(tc.says))-1]
+					if now == "" {
+						panic(http.ErrAbortHandler) // As a node leaves it that goes down.
+					}
+					_, _ = w.Write([]byte(`{"node": "node-b", "effective": [], "change": ` + now + `}`))
+				case "POST /fleet/settings/node-b/keep":
+					switch told.Add(1); {
+					case tc.keep < 0:
+						panic(http.ErrAbortHandler)
+					case tc.keep != http.StatusOK:
+						httpjson.Fail(w, tc.keep, httpjson.CodeUnauthorized)
+					default:
+						_, _ = w.Write([]byte(`{"node": "node-b", "change": ` + kept + `}`))
+					}
+				default:
+					t.Errorf("it asks %s %s", r.Method, r.URL)
 				}
-				now := tc.says[min(int(answered.Add(1)), len(tc.says))-1]
-				if now == "" {
-					panic(http.ErrAbortHandler) // As a node leaves it that goes down.
-				}
-				_, _ = w.Write([]byte(`{"node": "node-b", "effective": [], "change": ` + now + `}`))
 			})))
 			defer server.Close()
-			client, err := nodeClientFor(tokenEnviron(cliFixtureToken), []string{"-api", server.URL}, "test", t.Output(), nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			ctx, cancel := context.WithTimeout(t.Context(), drainProbeBudget)
-			defer cancel()
-			var out strings.Builder
-			err = followChange(ctx, client, awayNodeView{Node: "node-b", Reason: "restart", State: "draining"}, time.Millisecond, &out)
+			out, err := follows(t, server.URL, `{}`)
 			if (err != nil) != (tc.fails != "") || err != nil && !strings.Contains(err.Error(), tc.fails) {
 				t.Errorf("it ends with %v, want %q", err, tc.fails)
 			}
-			if out.String() != "node-b is back.\n"+tc.out {
-				t.Errorf("it says %q", out.String())
+			if out != "node-b is back.\n"+tc.out {
+				t.Errorf("it says %q", out)
+			}
+			if (told.Load() > 0) != (tc.keep != 0) {
+				t.Errorf("it told the node %d times to keep the change", told.Load())
 			}
 		})
+	}
+}
+
+// WHERE A CHANGE HAS THE NODE LISTEN ON ANOTHER PORT, a command that waits for the node goes on there, and says so. One that
+// asks through something in front of the node goes on where it is, and so does one that is answered there. A command that
+// goes by the node's own file goes where that says by then, which is how a node is followed that went back. THE CREDENTIAL
+// GOES TO NO OTHER PROGRAM that has the port.
+//
+// Mutations: go on at the old one for good; go to the new one whoever answers there, or with the credential; take an address
+// without the old port for the node's own, or a port that is taken away for a new one; read the file once.
+func TestACommandFollowsANodeToItsNewPort(t *testing.T) {
+	t.Parallel()
+	port := func(base string) string { return base[strings.LastIndexByte(base, ':')+1:] }
+	var strayed atomic.Int32
+	// answers is a node that is at work with a change and is told to keep it, or says that it is another.
+	answers := func(node string) string {
+		t.Helper()
+		var kept atomic.Bool
+		server := httptest.NewServer(asEngine(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("Authorization") != "" && (r.URL.Path == "/health" || node != "node-b") {
+				strayed.Add(1)
+			}
+			change := `{"state": "trying", "keep_by": "2026-04-01T09:00:00Z"}`
+			if r.Method == http.MethodPost {
+				kept.Store(true)
+			}
+			if kept.Load() {
+				change = `{"state": "kept"}`
+			}
+			_, _ = w.Write([]byte(`{"node": "` + node + `", "nodes": [{"id": "node-b"}], "away": [], "change": ` + change + `}`))
+		})))
+		t.Cleanup(server.Close)
+		return server.URL
+	}
+	const moved = `{"moves": [{"path": "node.owner", "before": 1, "after": 2}, {"path": "api.port", "before": %s, "after": %s}]}`
+
+	gone, now := "http://"+lastingAddr(t), answers("node-b")
+	out, err := follows(t, gone, fmt.Sprintf(moved, port(gone), port(now)))
+	const kept = "node-b is back.\nThe node got to work with that, and keeps it.\n"
+	if want := kept + "It answers at " + now + " now.\n"; err != nil || out != want {
+		t.Errorf("following a node to another port ends with %v and says\n%s\nwant\n%s", err, out, want)
+	}
+	stays := answers("node-b")
+	if out, err = follows(t, stays, fmt.Sprintf(moved, port(stays), port(now))); err != nil || out != kept {
+		t.Errorf("following a node that answers where it did ends with %v and says\n%s", err, out)
+	}
+	conf, another := bootstrapForURL(t, gone), answers("node-c")
+	client, err := nodeClientFor(tokenEnviron(cliFixtureToken), []string{conf}, "test", t.Output(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, at := range []struct{ says, want string }{{gone, gone}, {another, gone}, {now, now}, {gone, now}} {
+		text, err := os.ReadFile(bootstrapForURL(t, at.says))
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, filepath.Dir(conf), filepath.Base(conf), string(text))
+		on := client.movesOn(t.Context(), "node-b", client.get(t.Context(), "/fleet", nil))
+		if client.base != at.want || on != (at.says == now) {
+			t.Errorf("a command that goes by a file that names %s by now goes on at %s (%t), want %s", at.says, client.base, on, at.want)
+		}
+	}
+	if strayed.Load() != 0 {
+		t.Errorf("the credential went %d times to whoever has that port", strayed.Load())
+	}
+
+	for _, tc := range []struct{ base, after, want string }{
+		{"http://127.0.0.1:8000", "8001", "http://127.0.0.1:8001"},
+		{"http://[::1]:8000", "8001", "http://[::1]:8001"},
+		{"https://crewlet.example.com", "8001", ""},
+		{"http://127.0.0.1:9000", "8001", ""},
+		{"http://127.0.0.1:8000", "null", ""},
+	} {
+		var says settingsChangedView
+		if err := json.Unmarshal(fmt.Appendf(nil, moved, "8000", tc.after), &says); err != nil {
+			t.Fatal(err)
+		}
+		if got := says.movesTo(tc.base); got != tc.want {
+			t.Errorf("a node reached at %s that gets the port %s is looked for at %q, want %q", tc.base, tc.after, got, tc.want)
+		}
+	}
+}
+
+// A NODE KEEPS A CHANGE FOR WHOEVER SAYS SO FROM THE TERMINAL, which says which one that is.
+//
+// Mutations: ask another node, or for something else; say nothing of an answer that is lost.
+func TestAChangeIsKeptAtTheTerminal(t *testing.T) {
+	t.Parallel()
+	var lost atomic.Bool
+	server := httptest.NewServer(asEngine(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if body, _ := io.ReadAll(r.Body); r.Method+" "+r.URL.RequestURI() != "POST /fleet/settings/node%20b/keep" || len(body) > 0 {
+			t.Errorf("it asks %s %s with %q", r.Method, r.URL.RequestURI(), body)
+		}
+		if lost.Load() {
+			panic(http.ErrAbortHandler)
+		}
+		_, _ = w.Write([]byte(`{"node": "node b", "change": {"state": "kept", "settings": ["api.auth.oidc", "api.port"]}}`))
+	})))
+	defer server.Close()
+	conf := bootstrapForURL(t, server.URL)
+	out, stderr, err := cli(t, "fleet", "set", "node b", "-keep", conf)
+	if want := "node b keeps its change of api.auth.oidc and api.port.\n"; err != nil || out != want {
+		t.Errorf("it ends with %v and says %q, want %q\n%s", err, out, want, stderr)
+	}
+	lost.Store(true)
+	if out, stderr, err = cli(t, "fleet", "set", "node b", "-keep", conf); err == nil || out != "" ||
+		!strings.Contains(stderr, "whether node b keeps it is unknown") {
+		t.Errorf("where the answer is lost it ends with %v and says %q\n%s", err, out, stderr)
 	}
 }
 
@@ -250,7 +410,7 @@ func TestANodeIsChangedAtTheTerminal(t *testing.T) {
 	}
 
 	said, err := set("node.labels.disk=fast", "-wait")
-	if err != nil || !strings.HasSuffix(said, "cli-test is back.\nThe node got to work with that.\n") {
+	if err != nil || !strings.HasSuffix(said, "cli-test is back.\nThe node got to work with that, and keeps it.\n") {
 		t.Fatalf("a change = %v, said %q", err, said)
 	}
 	kept := holds()
@@ -282,4 +442,45 @@ func TestANodeIsChangedAtTheTerminal(t *testing.T) {
 		t.Errorf("%d of its starts were asked to run in maintenance, want the three since somebody asked for it", asked)
 	}
 	node.ends("was changed at the terminal")
+}
+
+// WHAT MAY SHUT EVERYBODY OUT OF THE ONLY NODE STAYS ONCE SOMEBODY WHO GOT IN HAS IT KEPT, and a restart before that goes back:
+// at the port that it was moved to it is at work, and waits. A command that waits for it follows it to either port.
+//
+// Mutations: keep the change once the node is at work; go back from one that was kept; follow it to one of the two alone.
+func TestANodeThatIsMovedWaitsForSomebodyWhoGetsIn(t *testing.T) {
+	node := runsNode(t)
+	was, _ := itsFile(t, node.cfg)
+	there := "http://" + lastingAddr(t)
+	moves := "api.port=" + there[strings.LastIndexByte(there, ':')+1:]
+
+	if said, err := node.told("set", moves); err != nil || !strings.HasSuffix(said, "crewlet fleet set cli-test -keep\n") {
+		t.Fatalf("a change of where it is reached = %v, said %q", err, said)
+	}
+	eventually(t, "the node to be at work at its new port", node.alive, func() bool {
+		said, err := node.told("settings")
+		return err == nil && strings.Contains(said, "unless somebody has it keep that")
+	})
+	if said, err := node.told("restart", "-wait"); err != nil || !strings.HasSuffix(said, "cli-test is back.\n") {
+		t.Fatalf("a restart before anybody had it keep that = %v, said %q", err, said)
+	}
+	if is, now := theChange(t, node.cfg); is.State != settingsfile.ChangePutBack ||
+		!strings.Contains(is.Why, "before anybody had it keep that") || now != string(was.Text()) {
+		t.Errorf("the change is %+v, and the file holds\n%s", is, now)
+	}
+
+	said, err := node.told("set", moves, "-wait")
+	if err != nil || !strings.HasSuffix(said, "The node got to work with that, and keeps it.\nIt answers at "+there+" now.\n") {
+		t.Fatalf("the change with a command that waits for it = %v, said %q", err, said)
+	}
+	if said, err = node.told("restart", "-wait"); err != nil {
+		t.Errorf("a restart of the node that was moved = %v, said %q", err, said)
+	}
+	if status, body := asks(t, there+"/health", ""); status != http.StatusOK {
+		t.Errorf("after it %s/health answers %d %v", there, status, body)
+	}
+	if is, _ := theChange(t, node.cfg); is.State != settingsfile.ChangeKept {
+		t.Errorf("the change that was kept is %+v", is)
+	}
+	node.ends("was moved to another port")
 }

@@ -22,7 +22,7 @@ type keptStore struct {
 	// cleared once wiped.
 	ever  bool
 	began time.Time
-	// failKeep, where set, answers the next keep it is asked of: whether the
+	// failKeep, where set, answers the next keep or return it is asked of: whether the
 	// record landed, and the keep's error.
 	failKeep func() (landed bool, err error)
 	listErr  error
@@ -32,6 +32,8 @@ type keptStore struct {
 	takeErr error
 	// forgetErr, where set, fails each forget, which removes nothing.
 	forgetErr error
+	// listed, where set, runs once, after the next list is read and before its asker has it.
+	listed func()
 	// onHand, where set, answers each write of what a taken box is handed before it lands.
 	onHand func(sealed string) error
 }
@@ -120,13 +122,28 @@ func (s *keptStore) Return(ctx context.Context, read, back KeptBox) error {
 	if r, ok := s.boxes[read.Box]; !ok || !r.asRead(read) {
 		return errNotTaken
 	}
+	if s.failKeep != nil {
+		if landed, err := s.failKeep(); err != nil {
+			if landed {
+				s.boxes[read.Box] = back
+			}
+			return err
+		}
+	}
 	s.boxes[read.Box] = back
 	return nil
 }
 
 func (s *keptStore) List(context.Context) ([]KeptBox, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer func() {
+		then := s.listed
+		s.listed = nil
+		s.mu.Unlock()
+		if then != nil {
+			then()
+		}
+	}()
 	if s.listErr != nil {
 		return nil, s.listErr
 	}
@@ -1151,6 +1168,64 @@ func TestANextTurnWhoseSetupChangedStartsInANewBox(t *testing.T) {
 		}
 		if got := meter.said(); !slices.Equal(got, []string{"fresh/not_kept", "fresh/mismatch"}) {
 			t.Errorf("the next turns' boxes were counted %v", got)
+		}
+	})
+}
+
+// A BOX THAT DOESN'T FIT ONE TURN MAY FIT ANOTHER OF THE SAME BASE, which takes it between the first
+// one's look and its drop: it runs on in the box, and the first one is told its own reason and starts
+// in a new box.
+//
+// Mutation: drop the box off the look alone, and the other turn's job dies with it.
+func TestATurnABoxDoesNotFitLeavesItToOneThatTookIt(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		rig, logbook, provider, store, _, m := keepingNode(t, 32<<30)
+		rig.withCap(2)
+		launchBase(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"), nil)
+		run := settled(rig, "t2")
+		if !keeps(t, rig.coordinator, run) {
+			t.Fatal("the box was not kept")
+		}
+		finish(t, rig, "t2")
+		rig.coordinator.syncSeat(t.Context(), "swe")
+		base := logbook.endedTurn(t, "t2", "s-t2", "t2's")
+		var decided []LaunchDecision
+		req := continuingBase("t4", frozenReadOf(logbook, base))
+		req.Session = runnerWrote(t, rig, req.Base, req.Turn.TurnID, nil)
+		req.Decided = func(d LaunchDecision) { decided = append(decided, d) }
+		fits := provider.key
+		provider.key = "setup-2"
+		next := func(then func()) {
+			store.mu.Lock()
+			defer store.mu.Unlock()
+			store.listed = then
+		}
+		// THE SECOND LISTING IS THE TAKE'S OWN, after the one that holds the budget.
+		next(func() {
+			next(func() {
+				provider.key = fits
+				// ANOTHER CONVERSATION'S, which goes on from t2 as well.
+				other := continuingBase("t3", frozenReadOf(logbook, base))
+				other.Turn.ConversationKey = "C2"
+				other.Session = runnerWrote(t, rig, other.Base, other.Turn.TurnID, nil)
+				if _, err := rig.coordinator.Launch(t.Context(), m, other); err != nil {
+					t.Errorf("launching t3: %v", err)
+				}
+			})
+		})
+		if _, err := rig.coordinator.Launch(t.Context(), m, req); err != nil {
+			t.Fatalf("launching t4: %v", err)
+		}
+		if got := rig.get("t3").SandboxID; got != run.SandboxID {
+			t.Fatalf("the premise: t3 runs in %s, want the kept box %s", got, run.SandboxID)
+		}
+		if len(decided) != 1 || decided[0].Moved != executorkeep.BoxMismatch || rig.get("t4").SandboxID == run.SandboxID {
+			t.Errorf("t4 was told %+v and runs in %s; want a new box, for its setup", decided, rig.get("t4").SandboxID)
+		}
+		if r, ok := store.record(run.SandboxID); !ok || r.TakenBy != "t3" || r.Gone != "" ||
+			slices.Contains(provider.KilledIDs(), run.SandboxID) {
+			t.Errorf("t3's box has the record %+v (%v) and the deleted are %v; want it t3's still", r, ok, provider.KilledIDs())
 		}
 	})
 }

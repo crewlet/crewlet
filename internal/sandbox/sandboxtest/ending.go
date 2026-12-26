@@ -416,7 +416,7 @@ func testABoxDoneWithIsRecordedOnceAsAStepOfItsEnding(t *testing.T, s sandbox.Pe
 	ctx := t.Context()
 	mark := func(turn, ending string) bool {
 		t.Helper()
-		marked, err := s.MarkBoxDone(ctx, turn, ending)
+		marked, err := s.MarkBoxDone(ctx, turn, ending, "node-a")
 		if err != nil {
 			t.Fatalf("MarkBoxDone(%s) = %v", turn, err)
 		}
@@ -430,8 +430,8 @@ func testABoxDoneWithIsRecordedOnceAsAStepOfItsEnding(t *testing.T, s sandbox.Pe
 	if mark("t1", "another-ending") || mustGet(t, s, "t1").BoxDone {
 		t.Error("another ending's mark was recorded")
 	}
-	if !mark("t1", ending) || !mustGet(t, s, "t1").BoxDone {
-		t.Fatal("the ending's mark was not recorded")
+	if !mark("t1", ending) || !mustGet(t, s, "t1").BoxDone || mustGet(t, s, "t1").BoxKeptOn != "node-a" {
+		t.Fatal("the ending's mark was not recorded with the node that keeps the box")
 	}
 	if mark("t1", ending) {
 		t.Error("the mark was recorded twice")
@@ -448,6 +448,60 @@ func testABoxDoneWithIsRecordedOnceAsAStepOfItsEnding(t *testing.T, s sandbox.Pe
 	}
 	if mark("t-gone", ending) {
 		t.Error("a run that is gone was recorded")
+	}
+}
+
+// WHO KEEPS A RUN'S BOX IS ITS HOST'S TO SAY, for the ending decided and until the box is done with:
+// each time as of then on the store's clock, and by the process that says so now.
+func testABoxsKeeperIsItsHostsProcess(t *testing.T, s sandbox.PendingStore) {
+	ctx := t.Context()
+	says := func(turn, ending, node, boot string) bool {
+		t.Helper()
+		marked, err := s.MarkBoxKeeper(ctx, turn, ending, node, boot)
+		if err != nil {
+			t.Fatalf("MarkBoxKeeper(%s) = %v", turn, err)
+		}
+		return marked
+	}
+	launched := run("t1")
+	launched.LaunchNode = "node-a"
+	mustLaunched(t, s, launched)
+	if says("t1", "", "node-a", "node-a:1") {
+		t.Error("a live run's box was given a keeper, with no ending to keep it")
+	}
+	ending := decide(t, s, "t1", everyJob(sandbox.Fence{}, sandbox.Active)).Ending.ID
+	if says("t1", "another-ending", "node-a", "node-a:1") {
+		t.Error("another ending's keeper was recorded")
+	}
+	if says("t1", ending, "node-b", "node-b:1") {
+		t.Error("a node the box is not on was recorded as its keeper")
+	}
+	if !says("t1", ending, "node-a", "node-a:1") {
+		t.Fatal("the host's process was not recorded")
+	}
+	first := mustGet(t, s, "t1").BoxKeeper
+	if first == nil || first.Boot != "node-a:1" || first.At.IsZero() {
+		t.Fatalf("the row's keeper is %+v, want node-a:1 as of a time", first)
+	}
+	says("t1", ending, "node-a", "node-a:2")
+	if next := mustGet(t, s, "t1").BoxKeeper; next.Boot != "node-a:2" || next.At.Before(first.At) {
+		t.Errorf("said again, the row's keeper is %+v after %+v, want node-a:2 as of no earlier", next, first)
+	}
+	held := mustGet(t, s, "t1").BoxKeeper.At
+	if _, ok, err := s.OweEnd(ctx, "t1", json.RawMessage(`{"outcome":"done"}`), sandbox.EndFacts{}); err != nil || !ok {
+		t.Fatalf("OweEnd = %v, %v", ok, err)
+	}
+	if now := mustGet(t, s, "t1").BoxKeeper.At; !now.Shown().Equal(held.Shown()) {
+		t.Errorf("another write of the row dated its keeper %v, want %v", now, held)
+	}
+	if marked, err := s.MarkBoxDone(ctx, "t1", ending, ""); err != nil || !marked {
+		t.Fatalf("MarkBoxDone = %v, %v", marked, err)
+	}
+	if says("t1", ending, "node-a", "node-a:3") || mustGet(t, s, "t1").BoxKeeper.Boot != "node-a:2" {
+		t.Error("a box done with was given a keeper")
+	}
+	if says("t-gone", ending, "node-a", "node-a:1") {
+		t.Error("a run that is gone was given a keeper")
 	}
 }
 

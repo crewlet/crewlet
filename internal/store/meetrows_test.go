@@ -13,9 +13,9 @@ import (
 // A MEET'S ROW IS FOUND BY THE MEET AND BY EVERY SEAT IT NAMES, by its handle or
 // by one of its runs' keys, and a listed one names its meet, since a log narrowed
 // to one meet keeps a row by it. Only a meet's row lends its seats' fields
-// (`sender`, `seat`, `caller`, `to`, `seats`, `closed_by`) that meaning: on a row of
-// no meet (a fleet move's `to`, a code read's `seat`) they name nobody. The meet's
-// id is the row's `meet_id` column, off the tag the writer's rule lifts.
+// (`sender`, `seat`, `caller`, `to`, `seats`, `closed_by`, `without`) that meaning: on
+// a row of no meet (a fleet move's `to`, a code read's `seat`) they name nobody. The
+// meet's id is the row's `meet_id` column, off the tag the writer's rule lifts.
 //
 // Mutation: drop the meet's seats from the parties; read them on every row, and ops
 // is a party to the row of no meet; take a run's key for a handle, and what lead's
@@ -37,7 +37,7 @@ func TestAMeetsRowIsFoundByTheMeetAndEverySeatItNames(t *testing.T) {
 		{"joined", "meet_joined", `{"meet_id":"m-1","seat":"eng","how":"run","turn_id":"t-2"}`},
 		{"said", "meet_message_sent", `{"meet_id":"m-1","seq":2,"sender":"lead","to":["eng","qa"],"content":"[redacted]","turn_id":"t-3"}`},
 		{"told", "meet_message_sent", `{"meet_id":"m-1","seq":3,"sender":"eng/t-4","to":["lead/t-5"],"content":"[redacted]","turn_id":"t-4"}`},
-		{"closed", "meet_closed", `{"meet_id":"m-1","closed_by":"lead/t-5","close_reason":"outcome","turn_id":"t-5"}`},
+		{"closed", "meet_closed", `{"meet_id":"m-1","closed_by":"lead/t-5","without":["qa","ops/t-6"],"close_reason":"outcome","turn_id":"t-5"}`},
 		{"elsewhere", "llm_fleet_moved", `{"from":"lead","to":"ops","seat":"ops","sender":"ops","seats":["ops"]}`},
 	} {
 		raw := []byte(row.payload)
@@ -51,10 +51,10 @@ func TestAMeetsRowIsFoundByTheMeetAndEverySeatItNames(t *testing.T) {
 
 	for seat, want := range map[string][]string{
 		"id-pm":   {"called"},
-		"id-ops":  {"called"},
+		"id-ops":  {"called", "closed"},
 		"id-eng":  {"joined", "said", "told"},
 		"id-lead": {"closed", "said", "told"},
-		"id-qa":   {"said"},
+		"id-qa":   {"closed", "said"},
 	} {
 		rows, err := log.List(t.Context(), store.ListQuery{FloorAt: time.Now(), At: time.Now(), RelatedAgent: seat, Limit: 10})
 		if err != nil {

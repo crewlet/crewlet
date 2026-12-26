@@ -7,7 +7,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/activityline"
 	"github.com/crewlet/crewlet/internal/config"
-	"github.com/crewlet/crewlet/internal/meet"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/toolname"
 )
@@ -37,8 +37,8 @@ var meetTools = []meetTool{
 	{name: toolname.SpeakInMeet, says: "text", hears: true},
 	{name: toolname.WaitInMeet, hears: true},
 	{name: toolname.CloseMeet, says: "meet_outcome", hears: true},
-	{name: toolname.LeaveMeet, says: "why"},
-	{name: toolname.AnswerMeetOutcome, says: "reason"},
+	{name: toolname.LeaveMeet, says: "why", hears: true},
+	{name: toolname.AnswerMeetOutcome, says: "missing", hears: true},
 }
 
 // meetToolOf is which of [meetTools] tool is, as a harness names it, the zero one for
@@ -85,23 +85,29 @@ func saidInMeet(tool string, input []byte) string {
 
 // meetHeard is the part of such a call's answer a transcript shows
 // (internal/agent/builtin's meetAnswer): the messages heard, from "" being Crewlet's
-// own word, and each seat's answer to the outcome the run closed the meet with. Every
-// text is one whole fence.
+// own word. Every text is one whole fence.
 type meetHeard struct {
 	meet     string
 	messages []meetSaid
-	answers  []meetAnswered
 }
 
 type meetSaid struct {
-	From string `json:"from"`
-	Text string `json:"text"`
+	From string                `json:"from"`
+	Kind types.MeetMessageKind `json:"kind"`
+	Text string                `json:"text"`
 }
 
-type meetAnswered struct {
-	Seat    string       `json:"seat"`
-	Verdict meet.Verdict `json:"verdict"`
-	Reason  string       `json:"reason"`
+// words is what m says, with what it says of the meet's outcome before it: a reader of
+// the transcript sees who put one, and who was not done with it.
+func (m meetSaid) words() string {
+	said := unfenced(m.Text)
+	switch m.Kind {
+	case types.MeetKindOutcome:
+		return "put this outcome: " + said
+	case types.MeetKindMissing:
+		return "is not done with the outcome: " + said
+	}
+	return said
 }
 
 // meetHeardCut stands where a harness showed only the start of such an answer.
@@ -121,15 +127,7 @@ func (t *transcriptLines) answeredInMeet(answer string) {
 		return
 	}
 	for _, m := range said.messages {
-		t.heard(m.From, unfenced(m.Text))
-	}
-	for _, a := range said.answers {
-		switch a.Verdict {
-		case meet.VerdictConfirm:
-			t.heard(a.Seat, "confirmed the outcome")
-		case meet.VerdictObject:
-			t.heard(a.Seat, "objected to the outcome: "+unfenced(a.Reason))
-		}
+		t.heard(m.From, m.words())
 	}
 	if !whole {
 		t.add(activityline.Words(activityline.TagNote, meetHeardCut))
@@ -150,9 +148,7 @@ func (h *meetHeard) read(text string) (whole bool) {
 			err = d.Decode(&h.meet)
 		case "messages":
 			h.messages, err = eachWhole[meetSaid](d)
-		case "answers":
-			h.answers, err = eachWhole[meetAnswered](d)
-		case "not_answered", "next":
+		case "next":
 			return true
 		default:
 			if err == nil {

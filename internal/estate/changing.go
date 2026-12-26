@@ -68,8 +68,8 @@ type GrantsChange struct {
 	OpID   string
 }
 
-// PeopleChanger makes the people pages' changes on a data node, each judged on
-// that node's rows as [ChangeAuthor]'s.
+// PeopleChanger makes the people pages' changes on a data node, and those somebody
+// makes to their own account, each judged on that node's rows as [ChangeAuthor]'s.
 type PeopleChanger interface {
 	EndSessions(ctx context.Context, by ChangeAuthor, c PeopleChange) (iamdomain.Ended, error)
 	EndEveryone(ctx context.Context, by ChangeAuthor, c PeopleChange) (iamdomain.Ended, error)
@@ -84,6 +84,8 @@ type PeopleChanger interface {
 	ResetSecondFactor(ctx context.Context, by ChangeAuthor, c PeopleChange) (iamdomain.Ended, error)
 	Invite(ctx context.Context, by ChangeAuthor, c iamdomain.SealedInvitation) (iamdomain.InvitedSealed, error)
 	CreatePerson(ctx context.Context, by ChangeAuthor, c iamdomain.SealedCreation) (iamdomain.CreatedSealed, error)
+
+	OwnChanger
 }
 
 type changeArgs[C any] struct {

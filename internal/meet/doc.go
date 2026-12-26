@@ -7,18 +7,17 @@
 //
 // A [Meet] says who was called, who is in it and in which run, who could not
 // be or left and why, how far its messages have counted against the budget,
-// and how it closed. It is what the node holding each seat reads to decide
-// whether a message reaches that seat's run, and what a person reads
-// afterwards to see who took part.
+// which message is its outcome and who is done with it, and how it closed. It is
+// what the node holding each seat reads to decide whether a message reaches that
+// seat's run, and what a person reads afterwards to see who took part.
 //
 // It holds NO WORDS but its title ([Meet.Summary], at most [MaxSummaryRunes],
 // redacted before it is written), which every list of meets needs and which a
-// title is short enough to carry. Every message, the outcome and an
-// objection's reason travel on the events (internal/events/types' meet.go):
-// as written on the wake that hands them to a seat, redacted on the audit row
-// people read. A record holding the words would be a second transcript, read
-// by every node that decides a delivery, kept for the retention, and one more
-// place a secret said in a meet survives.
+// title is short enough to carry. Every message, the outcome among them, travels
+// on the events (internal/events/types' meet.go): as written on the wake that
+// hands it to a seat, redacted on the audit row people read. A record holding the
+// words would be a second transcript, read by every node that decides a delivery,
+// kept for the retention, and one more place a secret said in a meet survives.
 //
 // # Nothing is queued for a seat that cannot join
 //
@@ -48,7 +47,7 @@
 // Each change is a pure function of the record that returns the changed
 // record and the one audit row to publish: [Open], which makes the record
 // with every named seat called, then [Meet.Join], [Meet.Decline],
-// [Meet.Leave], [Meet.Close], [Meet.Answer] and [Meet.PostOutcome].
+// [Meet.Leave], [Meet.SayDone], [Meet.Close] and [Meet.PostOutcome].
 // [Meet.Send] returns the new seq, and the caller builds the message's row
 // with [MessageSent], which carries the words the record never holds. So a
 // writer cannot change the record without the row that says so, nor publish a
@@ -66,20 +65,51 @@
 // caller publishes nothing. That is what makes the hold guard, the router's
 // stale-delivery rules and an idle close safe to race one another.
 //
+// # A meet ends together
+//
+// NOBODY IN A MEET CAN SEE WHAT ANOTHER IS STILL AT, so none of them is asked to
+// judge that it is over. One that thinks it is puts the outcome, a message to
+// everyone ([types.MeetKindOutcome]) that says it is done itself, and each of the
+// rest says whether it is too ([Meet.DoneSaid]) or what is missing
+// ([types.MeetKindMissing]), which leaves the meet going on. The record closes in the
+// write that leaves everybody still in it done ([Meet.Settled]), whichever it is: the
+// last one's word, a message that answers what it was asked, or the leaving of the one
+// it waited for. A member whose run ended holds up nobody.
+//
+//   - DONE IS WITH ONE OUTCOME: another one asks everybody again. It is also with all
+//     that asked it anything, so what is said to the outcome's writer has it say again
+//     that the outcome stands, put another, or answer ([Meet.IsDone]).
+//   - ONE OUTCOME STANDS AT A TIME, and only its writer puts another while it is in the
+//     meet ([ErrOutcomeStands]): two in turn would each ask everybody again. The
+//     first is not counted against the budget, so a meet always has room for one.
+//   - NOBODY IS HELD BY A MEMBER THAT DOES NOT ANSWER: any of them closes it on the
+//     outcome that stands ([Meet.CloseNow]), and the record names who was not done
+//     with it ([Meet.NotDone]). It takes an outcome, so that they were asked.
+//   - NOBODY ENDS IT OVER WORDS IT WAS NOT HANDED: an outcome, a done and a close over
+//     something said to their sender since are held once ([Meet.HoldUnread]).
+//   - THE MEET NEVER WAITS FOR ONE THAT DOES NOT KNOW: whoever is done has nothing left
+//     to say, so of the members who are not, the last to wait is refused ([ErrAwaited]),
+//     and where all of them wait already they are told so ([WordAwaited]). That is why
+//     one that was done leaves a meet that goes on unsaid ([Meet.LeaveSaid]).
+//
+// Who posts the outcome where the work lives is read off the record too
+// ([Meet.Poster]): its writer, or, once that one has left, the first still in it.
+//
 // # A word is owed until it is sent
 //
 // A change the rest of the meet must hear (somebody out, a run in a fresh session,
-// the close) owes them the engine's word of it in the same write: [Meet.LeaveSaid],
-// [Meet.DeclineSaid], [Meet.FreshSessionSaid] and [Meet.CloseSaid] number the word
+// whom it waits for, the close) owes them the engine's word of it in the same write:
+// [Meet.SendSaid], [Meet.DoneSaid], [Meet.LeaveSaid], [Meet.DeclineSaid],
+// [Meet.FreshSessionSaid] and [Meet.CloseSaid] number the word
 // and put it on [Meet.Unsent], with whom it is for and whether its rows are out, and
 // [Meet.Told] takes it off, by its number, as it is sent. So a word outlives the
 // process that wrote the change, and a write whose answer was lost: any node sends
 // what the record owes, a copy being the same delivery and the same row
-// (internal/engine). A full list lets go a word about a fresh session, then an older
-// word that a participant is out where a newer one says so: never anybody's only one,
-// nor the close. The words themselves are read off the record, which holds
-// none. A build older than [Meet.Unsent] drops what is owed when it writes the
-// record, and a word is then lost as it was before.
+// (internal/engine). A full list lets go a word about a fresh session, then one a
+// newer word says again: never anybody's only word that they are out, nor the close.
+// The words themselves are read off the record, which holds none. A build older than
+// [Meet.Unsent] drops what is owed when it writes the record, and a word is then lost
+// as it was before.
 //
 // # A run of the caller's seat is a participant too
 //
@@ -88,9 +118,9 @@
 // meet as seats do. Every participant is named by its key
 // ([Participant.Key]): a seat's handle, or `<seat>/<turn id>` for a run, which
 // no handle can be, since a handle holds no "/". A run joins in its own run,
-// is never started and never claimed, and the outcome is not asked of it: the
-// outcome is its seat's word, given once ([ErrRunAnswers]). Its turn id, not a
-// launch's, keys it, because a run resumed in its own session is relaunched.
+// is never started and never claimed, and says whether it is done as any other. Its
+// turn id, not a launch's, keys it, because a run resumed in its own session is
+// relaunched.
 //
 // # Waiting
 //
@@ -101,18 +131,17 @@
 // ENDS A WAIT AS IT IS SENT, not as its call returns: the record keeps the number of
 // the last message said to each until its run is known to have been handed it
 // ([Participant.Unread]), so the wait of whoever spoke is decided by what the others
-// are about to hear. The same number keeps a close from passing over words its closer
-// has not been handed ([Meet.HoldClose]). Below two seats in it ([Meet.Seated]) nobody
-// is left to answer anybody, and the engine closes it.
+// are about to hear. Below two seats in it ([Meet.Seated]) nobody is left to answer
+// anybody, and the engine closes it.
 //
 // # The numbers
 //
 //   - [MessageBudget], sixteen messages from the participants (the engine's
-//     own word, the close, the outcome and the confirmations are not counted).
-//     A back-and-forth needing more is a discussion, which belongs on the work,
-//     where people see it. The send that reaches it is delivered; the engine
-//     then closes the meet (reason budget) and tells the caller to write the
-//     outcome where the work lives.
+//     own words and the first outcome are not counted, and saying one is done is
+//     no message). A back-and-forth needing more is a discussion, which belongs on
+//     the work, where people see it. The send that reaches it is delivered; the
+//     engine then closes the meet (reason budget) and tells [Meet.Poster] to write
+//     the outcome where the work lives.
 //   - [MaxColleagues], seven seats and runs beside the caller: every message is a
 //     prompt in each recipient's session, eight seats is a seat's own most
 //     runs around it (sandbox.MaxRunsAround), and at seven each speaking once

@@ -215,10 +215,10 @@ func TestATurnIsInTheMeetsThatStartedIt(t *testing.T) {
 	t.Parallel()
 	a, b := uuid.New(), uuid.New()
 	m := meet.Meet{ID: a}
-	start := events.New(m.Start(uuid.New(), "swe", m.Message(1, "lead", "t", nil, "hi", false, false)),
+	start := events.New(m.Start(uuid.New(), "swe", m.Message(1, "lead", "t", nil, "hi", false, "")),
 		tracing.TraceOf(t.Context()))
-	again := events.New(m.Message(2, "lead", "t", nil, "and?", false, false), tracing.TraceOf(t.Context()))
-	other := events.New(meet.Meet{ID: b}.Message(4, "qa", "t", nil, "hm", false, false),
+	again := events.New(m.Message(2, "lead", "t", nil, "and?", false, ""), tracing.TraceOf(t.Context()))
+	other := events.New(meet.Meet{ID: b}.Message(4, "qa", "t", nil, "hm", false, ""),
 		tracing.TraceOf(t.Context()))
 	got := meetsIn([]*events.Event{start, again, other})
 	if len(got) != 2 || got[0] != a || got[1] != b {

@@ -20,7 +20,6 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/caveat"
 	"github.com/crewlet/crewlet/internal/coord"
-	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/org"
@@ -485,9 +484,8 @@ func (t *atlasWrite) write(ctx context.Context, actor Actor, plan atlasPlan, ver
 		default:
 			res, err = t.deps.Log.PurgeDigest(ctx, call, step.digest)
 		}
-		var unserved *estate.ErrUnserved
 		switch {
-		case errors.Is(err, estate.ErrOutcomeUnknown) || errors.As(err, &unserved) && unserved.Silent(),
+		case mayHaveLanded(err),
 			err == nil && res.Outcome == statelog.OutcomeUnknown:
 			return unknownWrite(actor, t.Name(), "the atlas was changed", opID, res.Unvouched,
 				unknownNext(res.Unvouched, sameCall(actor, t.Name()), "Read the entry in the atlas again",

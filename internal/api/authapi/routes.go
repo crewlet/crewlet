@@ -309,13 +309,6 @@ func (s *Service) StepUp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if found.Elsewhere {
-		if auth.IssuerProved(r.Context()) {
-			// ITS SIGN-IN GOES THROUGH ANOTHER NODE AND ITS CONFIRMING DOESN'T:
-			// what that states continues a session, and no node opens one for
-			// another on that (internal/estate's ProvedElsewhere).
-			auth.UnavailableIdentity(w, nil)
-			return
-		}
 		r = r.WithContext(bounded)
 	}
 	attempt := authevents.Failure{Source: source, Method: types.FailPassword}
@@ -422,7 +415,8 @@ func (s *Service) stepUpWithFactor(w http.ResponseWriter, r *http.Request,
 	}
 	s.completeSignIn(w, r, held, signIn{
 		adm: adm, method: types.SignInIssuer, factor: factor.factor, issuer: true,
-		proof: continues(replaced, factor.credential), stepUp: true,
+		proof:     continues(replaced, factor.credential),
+		elsewhere: found.Elsewhere, after: provedOn(found), stepUp: true,
 	}.replacing(replaced))
 }
 

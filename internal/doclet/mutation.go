@@ -237,6 +237,9 @@ type Generation struct {
 
 	// Gates is what it says of the node gates on its log ([statelog.Decided]).
 	Gates statelog.DecidedGates `json:"gates,omitzero"`
+
+	// Rows is every reanchor those rows stand after, this one first ([statelog.Decided]).
+	Rows []statelog.ReanchoredRows `json:"rows,omitempty"`
 }
 
 // DecodeMutation reads the typed payload for one record.

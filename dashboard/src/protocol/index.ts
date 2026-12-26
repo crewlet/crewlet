@@ -48,13 +48,13 @@ export type {
   MeetCaller,
   MeetCloseReason,
   MeetMessage,
-  MeetObjection,
+  MeetMessageKind,
+  MeetOutcome,
   MeetParticipant,
   MeetParticipantState,
   MeetReason,
   MeetRow,
   MeetsAnswer,
-  MeetVerdict,
 } from "./meet.ts";
 export type {
   BrokerFinding,

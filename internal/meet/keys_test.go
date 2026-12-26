@@ -4,7 +4,6 @@ import (
 	"errors"
 	"slices"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 
@@ -171,7 +170,7 @@ func TestARunJoinsInItsOwnRunAloneAndItsRowsNameIt(t *testing.T) {
 func TestAMessageNamesItsWriterAndAddresseesByKey(t *testing.T) {
 	t.Parallel()
 	m := withRuns(t)
-	m, _, err := m.Send("lead/turn-2", []string{"lead/turn-3"}, true, false, opened)
+	m, _, err := m.Send("lead/turn-2", []string{"lead/turn-3"}, true, "", opened)
 	if err != nil {
 		t.Fatalf("Send: %v", err)
 	}
@@ -181,29 +180,29 @@ func TestAMessageNamesItsWriterAndAddresseesByKey(t *testing.T) {
 	if spoke.Spoke != 1 || asked.Asked != 1 || seat.Spoke != 0 || seat.Asked != 0 {
 		t.Errorf("after turn-2 asked turn-3: turn-2 %+v, turn-3 %+v, lead %+v", spoke, asked, seat)
 	}
-	if owed := m.Owed("lead"); !slices.Equal(owed, []string{"lead/turn-3"}) {
-		t.Errorf("owed an answer: %v, want [lead/turn-3]", owed)
+	if owes := owing(m); !slices.Equal(owes, []string{"lead/turn-3"}) {
+		t.Errorf("an answer is owed by %v, want [lead/turn-3]", owes)
 	}
-	if _, _, err := m.Send("lead/turn-9", nil, false, false, opened); !errors.Is(err, meet.ErrNotParticipant) {
+	if _, _, err := m.Send("lead/turn-9", nil, false, "", opened); !errors.Is(err, meet.ErrNotParticipant) {
 		t.Errorf("a run the meet never called spoke: %v", err)
 	}
 }
 
-// THE OUTCOME IS NOT ASKED OF A RUN: it is its seat's word, given once by the
-// seat's own participant, so a run's answer is refused and the seat's taken.
+// EACH RUN OF THE CALLER'S SEAT SAYS FOR ITSELF THAT IT IS DONE, by its key, and its
+// row says which run did: it does its own part of the work, so the seat's word, or
+// another run's, is not its own.
 //
-// Mutation: drop Answer's run check, and a run answers for its seat.
-func TestTheOutcomeIsNotAskedOfARun(t *testing.T) {
+// Mutation: take a run's word as its seat's, or leave the run off the row, and this
+// goes red.
+func TestEachRunSaysForItselfThatItIsDone(t *testing.T) {
 	t.Parallel()
-	m, _, err := withRuns(t).Close("eng", meet.CloseOutcome, opened.Add(time.Minute))
-	if err != nil {
-		t.Fatalf("Close: %v", err)
+	m := outcome(t, withRuns(t), "lead")
+	m, row, err := m.SayDone("lead/turn-2", opened)
+	if err != nil || row.Seat != "lead" || row.Run != "turn-2" || row.OutcomeSeq != m.Outcome.Seq {
+		t.Fatalf("the run's word = %+v, %v; want run turn-2 of lead done with message %d", row, err, m.Outcome.Seq)
 	}
-	if _, _, err := m.Answer("lead/turn-2", meet.VerdictConfirm, opened); !errors.Is(err, meet.ErrRunAnswers) {
-		t.Errorf("a run answered the outcome: %v", err)
-	}
-	if _, row, err := m.Answer("lead", meet.VerdictConfirm, opened); err != nil || row.Seat != "lead" {
-		t.Errorf("the seat's answer = %+v, %v", row, err)
+	if left := m.NotDone(); !slices.Equal(left, []string{"eng", "lead/turn-3"}) {
+		t.Errorf("not done: %v, want eng and lead's other run", left)
 	}
 }
 

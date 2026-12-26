@@ -134,6 +134,12 @@ func tryBuild(t *testing.T, b config.Bootstrap,
 		// by mistake is a panic rather than a write nobody counts.
 		opts.Elsewhere = func(iam.Principal) authapi.Opener { return nil }
 	}
+	if opts.OutOfService == nil {
+		opts.OutOfService = func(context.Context) bool { return false }
+	}
+	if opts.AccountElsewhere == nil {
+		opts.AccountElsewhere = func(iam.Principal) authapi.AccountWriter { return nil }
+	}
 	svc, err := authapi.New(opts)
 	if err != nil {
 		return nil, err
@@ -274,8 +280,8 @@ func (stubWriter) ReplaceRecoveryCodes(context.Context, iamdomain.RecoveryCodes)
 	return applied(statelog.Position{}), nil
 }
 
-func (stubWriter) ChangeOwnPassword(context.Context, iamdomain.OwnPassword) (statelog.Result, error) {
-	return applied(statelog.Position{}), nil
+func (stubWriter) ChangeOwnPassword(context.Context, iamdomain.OwnPassword) (iamdomain.Ended, error) {
+	return iamdomain.Ended{Result: applied(statelog.Position{})}, nil
 }
 
 func (stubWriter) SetIssuerLink(context.Context, iamdomain.IssuerLinkEdit) (statelog.Result, error) {

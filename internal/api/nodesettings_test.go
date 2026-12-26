@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"reflect"
 	"strings"
@@ -27,7 +28,7 @@ import (
 // the last one is said where there was one.
 //
 // Mutations: answer for the node that was asked; leave the refusal out where there is none; leave out what a flag
-// gave, or nothing; leave out the change.
+// gave, or nothing; leave out the change, or by when somebody has to have it kept.
 func TestANodesSettingsAreAnsweredAsItSaysThem(t *testing.T) {
 	t.Parallel()
 	roles := config.SettingInForce{Path: "node.roles", Value: []any{"data"}, From: config.FromFlag, By: "-roles"}
@@ -36,14 +37,19 @@ func TestANodesSettingsAreAnsweredAsItSaysThem(t *testing.T) {
 	changed := &settingsfile.Change{Asked: settingsfile.Asked{By: "ada", ByKind: iam.ActorHuman, OperatorID: "op-1",
 		At: at, Settings: []string{"api.port"}}, State: settingsfile.ChangePutBack, Why: "address already in use",
 		SettledAt: at.Add(time.Minute)}
+	waits := &settingsfile.Change{Asked: settingsfile.Asked{By: "ada", ByKind: iam.ActorHuman, OperatorID: "op-1", At: at,
+		Settings: []string{"api.port"}, NeedsKeeping: true}, State: settingsfile.ChangeTrying, KeepBy: at.Add(12 * time.Minute)}
 	b := closedPosture()
 	a := newApp(t, api.Options{Bootstrap: &b, FleetNodes: &fakeFleetNodes{
 		settings: func(node string) (engine.NodeSettings, error) {
 			says := engine.NodeSettings{Node: node, File: "/srv/" + node + ".yaml", Tag: "abc123",
 				Settings:  map[string]any{"node": map[string]any{"id": node}},
 				Effective: []config.SettingInForce{port, roles}}
-			if node == "node-c" {
+			switch node {
+			case "node-c":
 				says.Change = changed
+			case "node-d":
+				says.Change = waits
 			}
 			return says, nil
 		}}})
@@ -61,11 +67,16 @@ func TestANodesSettingsAreAnsweredAsItSaysThem(t *testing.T) {
 			t.Errorf("GET %s answered %d %v, want 200 %v", path, status, body, want)
 		}
 	}
-	_, body := getAs(t, a, "/fleet/settings/node-c")
-	if want := map[string]any{"by": "ada", "by_kind": "human", "operator_id": "op-1", "at": "2026-04-01T09:00:00Z",
-		"settings": []any{"api.port"}, "state": "put_back", "why": "address already in use",
-		"settled_at": "2026-04-01T09:01:00Z"}; !reflect.DeepEqual(body["change"], want) {
-		t.Errorf("a node whose file was changed answers %v of that, want %v", body["change"], want)
+	for node, more := range map[string]map[string]any{
+		"node-c": {"state": "put_back", "why": "address already in use", "settled_at": "2026-04-01T09:01:00Z", "needs_keeping": false},
+		"node-d": {"state": "trying", "keep_by": "2026-04-01T09:12:00Z", "needs_keeping": true},
+	} {
+		want := map[string]any{"by": "ada", "by_kind": "human", "operator_id": "op-1", "at": "2026-04-01T09:00:00Z",
+			"settings": []any{"api.port"}}
+		maps.Copy(want, more)
+		if _, body := getAs(t, a, "/fleet/settings/"+node); !reflect.DeepEqual(body["change"], want) {
+			t.Errorf("%s, whose file was changed, answers %v of that, want %v", node, body["change"], want)
+		}
 	}
 }
 
@@ -97,6 +108,9 @@ func TestWhyNothingInANodesFileIsChangedIsARefusalOfItsOwn(t *testing.T) {
 			`"node-c" reads the same file, and would go by what is changed here as well.`, "Give each node a file of its own"},
 		{engine.SettingsRefusal{Code: engine.SettingsChanging}, "node_settings_changing",
 			"The file was changed, and the node hasn't got to work with that yet.", "Wait until the node is at work"},
+		{engine.SettingsRefusal{Code: engine.SettingsChanging, AtWork: true}, "node_settings_changing",
+			"The node is at work with its last change, and goes back to what it had unless somebody has it keep that.",
+			"Have the node keep that first"},
 		{engine.SettingsRefusal{Code: engine.SettingsEdited}, "node_settings_edited",
 			"The file was edited since the node started, so what it says now was never tried.", "Restart the node"},
 		{engine.SettingsRefusal{Code: engine.SettingsUndecided, Detail: "no such device"}, "node_settings_undecided",
