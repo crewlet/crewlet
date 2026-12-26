@@ -63,6 +63,7 @@ import {
 } from "~/lib/nodeSettingChange.ts";
 import {
   fileGives,
+  NODE_SETTING_SEARCH,
   OTHER_SETTINGS,
   SETTING_GROUPS,
   settingCard,
@@ -184,7 +185,7 @@ function Settings({
   onTold: (by?: AwayNode) => void;
 }) {
   const nav = useNavigator();
-  const [q, setQ] = useParam("q", "");
+  const [q, setQ] = useParam(NODE_SETTING_SEARCH, "");
   const [show] = useParam("show", "here" satisfies Shown);
   const [staged, setStaged] = useDraftState<Staged>({});
   const [reviewing, setReviewing] = useState(false);
