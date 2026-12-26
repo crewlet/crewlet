@@ -36,19 +36,19 @@ func importedInstructions(work, root string, slots []instructionSlot, outside bo
 	var handed []string
 	add := func(path string, info os.FileInfo) {
 		file, real, why := inCheckout(path, realRoot, info)
-		text := ""
+		block := ""
 		if why == "" {
 			defer func() { _ = file.Close() }()
 			if apart {
-				text, why = linkedText(file, strings.TrimPrefix(real, realRoot+string(filepath.Separator)))
+				block, why = linkedText(file, strings.TrimPrefix(real, realRoot+string(filepath.Separator)))
 			} else {
-				text, why = instructionImport(real)
+				block, why = instructionImport(real)
 			}
 		}
 		if why != "" {
 			said.say("the instructions %s are left out: %s", path, why)
-		} else if text != "" {
-			handed = append(handed, text)
+		} else if block != "" {
+			handed = append(handed, block)
 		}
 	}
 	for _, slot := range slots {
