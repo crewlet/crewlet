@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/objstore/collect"
 	"github.com/crewlet/crewlet/internal/objstore/references"
@@ -657,16 +658,24 @@ func (e *Engine) objectsReading(now time.Time, out *statelog.Reading) {
 	}
 }
 
-// backgroundBarriers is the barrier records a day the object store's collector
-// puts on the domain's log, whatever the company's seats do:
-// [collect.PinsPerDay] on the log of a domain a declared table names
-// ([references.All]) and on no other. ONE collector runs in the fleet, so it is
-// the count, never a count per node.
+// backgroundBarriers is the barrier records a day the engine puts on the domain's
+// log of its own accord, whatever the company's seats do:
+//
+//   - the object store's collector, [collect.PinsPerDay] on the log of a domain a
+//     declared table names ([references.All]). ONE collector runs in the fleet, so
+//     it is the count, never a count per node;
+//   - on the identity log, the checks of ONE data node behind it all day
+//     ([statelog.EndChecksPerDay], [estate.Backend.Beyond]). Several behind at once
+//     all day are what the alarm is for.
 func (e *Engine) backgroundBarriers(domain string) int {
-	if e.objects == nil || !pinnedDomains()[domain] {
-		return 0
+	n := 0
+	if e.objects != nil && pinnedDomains()[domain] {
+		n += collect.PinsPerDay
 	}
-	return collect.PinsPerDay
+	if domain == (iamdomain.Domain{}).Name() {
+		n += statelog.EndChecksPerDay
+	}
+	return n
 }
 
 // pinnedDomains is every domain a declared table names — the domains whose

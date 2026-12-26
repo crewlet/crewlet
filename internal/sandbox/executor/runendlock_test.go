@@ -15,7 +15,7 @@ import (
 
 // holdsNothing is each harness whose run in its [creditBoxes] box holds no file
 // of the home's beside the file itself.
-var holdsNothing = map[string]bool{executor.AntigravityCLIName: true, executor.HermesName: true, executor.OpenCodeName: true}
+var holdsNothing = map[string]bool{executor.AntigravityCLIName: true, executor.ClaudeCodeName: true, executor.HermesName: true, executor.OpenCodeName: true}
 
 // heldBeside is what of the shared holds of home's files stands in home.
 func heldBeside(t *testing.T, home string) []string {

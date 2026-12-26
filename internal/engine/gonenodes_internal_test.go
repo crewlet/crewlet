@@ -34,9 +34,12 @@ func TestAGoneNodeIsToldWithTheLogsThatStillCountIt(t *testing.T) {
 	for _, id := range []string{away, moved} {
 		row := coord.NodePositions{NodeID: id, At: time.Now().UTC().Add(-48 * time.Hour),
 			Domains: map[string]coord.DomainPosition{}}
-		for _, name := range registeredNames() {
-			row.Domains[name] = coord.DomainPosition{Generation: 1, Seq: 1,
-				StreamCreatedAt: e.core.Load().log.Domain(name).runner.KeyedTo()}
+		// AT THIS NODE'S OWN GENERATION: one ahead of it reads as a peer that re-anchored
+		// the log, over which this node stops applying it.
+		for _, running := range e.core.Load().log.running() {
+			at := running.runner.Committed()
+			row.Domains[running.domain.Name()] = coord.DomainPosition{Generation: at.Generation, Seq: at.Seq,
+				AppliedThrough: at.Seq, StreamCreatedAt: running.runner.KeyedTo()}
 		}
 		if err := e.backends.Fleet.PutPositions(t.Context(), row); err != nil {
 			t.Fatalf("publish %s's row: %v", id, err)

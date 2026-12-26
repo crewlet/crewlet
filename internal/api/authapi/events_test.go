@@ -81,6 +81,10 @@ type estate struct {
 	// it is judged: what somebody else's write did since the proof was read.
 	sinceProved func()
 
+	// recording, where a case sets it, runs as a session is about to be
+	// recorded, free to call the surface again.
+	recording func()
+
 	// starts are the sessions this estate was asked to open, in order.
 	starts []iamdomain.SessionStart
 
@@ -159,7 +163,14 @@ type estate struct {
 	// links are the issuer links this estate holds, by blind, to a person
 	// id; linkEdits every link change asked of it, and redemptions every
 	// redemption.
-	links       map[string]string
+	links map[string]string
+	// linksUnseen is a node behind from before anybody was linked.
+	linksUnseen bool
+	// issuerFrom is what each look-up by an issuer's account was asked to be no
+	// older than.
+	issuerFrom []iamdomain.Through
+	// holderEnds is the log's end each question of who holds a link was asked at.
+	holderEnds  []uint64
 	linkEdits   []iamdomain.IssuerLinkEdit
 	redemptions []iamdomain.Redemption
 }
@@ -260,6 +271,9 @@ func (e *estate) SignIn(ctx context.Context, login, _ string) (iamdomain.SignIn,
 }
 
 func (e *estate) OpenSession(_ context.Context, in iamdomain.SessionStart) (iamdomain.SessionOpened, error) {
+	if e.recording != nil {
+		e.recording()
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.sinceProved != nil {
@@ -277,6 +291,7 @@ func (e *estate) OpenSession(_ context.Context, in iamdomain.SessionStart) (iamd
 		return iamdomain.SessionOpened{}, err
 	}
 	opened := e.counters
+	opened.IssuerLink = e.person.IssuerLink
 	opened.Result = e.outcome("OpenSession", in.OpID, 9)
 	if opened.Result.Collapsed {
 		// THE DOMAIN'S OWN ANSWER to a collapsed start: the counters are
@@ -290,6 +305,33 @@ func (e *estate) SetCredentials(ctx context.Context, in iamdomain.CredentialSet)
 	statelog.Result, error) {
 
 	return e.rewriteCredentials(ctx, "SetCredentials", in.OpID, in.Apply)
+}
+
+// EnrolAuthenticator, ReplaceRecoveryCodes and ChangeOwnPassword are the domain's
+// own forms over this estate's two writes, by the requests' own rules.
+func (e *estate) EnrolAuthenticator(ctx context.Context,
+	in iamdomain.AuthenticatorEnrolment) (statelog.Result, error) {
+
+	return e.SetCredentials(ctx, iamdomain.CredentialSet{
+		PersonID: in.PersonID, OpID: in.OpID, Reason: in.Reason, Apply: in.Of})
+}
+
+func (e *estate) ReplaceRecoveryCodes(ctx context.Context, in iamdomain.RecoveryCodes) (
+	statelog.Result, error) {
+
+	return e.SetCredentials(ctx, iamdomain.CredentialSet{
+		PersonID: in.PersonID, OpID: in.OpID, Reason: in.Reason, Apply: in.Of})
+}
+
+func (e *estate) ChangeOwnPassword(ctx context.Context, in iamdomain.OwnPassword) (
+	statelog.Result, error) {
+
+	return e.SetPassword(ctx, iamdomain.PasswordSet{
+		PersonID: in.PersonID, CredentialID: in.CredentialID, Verifier: in.Verifier,
+		Check: func(p iamdomain.Person, _ iamdomain.Counters) error {
+			return in.Check(p.Credentials)
+		},
+		OpID: in.OpID, Reason: in.Reason})
 }
 
 // SpendSecondFactor records a use as the domain does, by its own verdict on the

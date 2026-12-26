@@ -74,7 +74,7 @@ roles:
 	if err != nil {
 		t.Fatalf("CreateProvisioned: %v", err)
 	}
-	facts, err := cell.KeepBox(t.Context(), box.ID(), nil)
+	facts, err := cell.KeepBox(t.Context(), box.ID(), nil, nil)
 	if err != nil {
 		t.Fatalf("KeepBox: %v", err)
 	}

@@ -487,7 +487,8 @@ func TestTheKeySetPublishesAKeyPerKeyringEntryAndTheActiveOneSigns(t *testing.T)
 	b.Secrets = ring("k1", "k1", "k2", "k3", "k4", "k5")
 	b.API.Auth.OIDC = config.APIOIDC{Issuer: issuer.URL, ClientID: issuerClient}
 	rp, err := oidc.New(oidc.Settings{Issuer: issuer.URL, ClientID: issuerClient,
-		RedirectURL: "https://crewlet.example.com" + config.OIDCCallbackPath, Client: issuer.Client()})
+		RedirectURL: "https://crewlet.example.com" + config.OIDCCallbackPath, Client: issuer.Client(),
+		Fleet: fleettime.New(nil, nil)})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -87,7 +87,7 @@ func (n *KeptHomesNode) KeepUnanswered(t *testing.T, r KeptBox) error {
 	n.unanswered = true
 	defer func() { n.unanswered = false }()
 	_, store := keeperAndRecordsIn(n.manager, Kubernetes)
-	return n.rig.coordinator.recordKept(t.Context(), n.manager, store, r)
+	return recordKept(t.Context(), store, r)
 }
 
 // EndUnread is the ending of r's turn run again after an attempt cut between its

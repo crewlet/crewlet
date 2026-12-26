@@ -65,6 +65,33 @@ func redemptionOf(issued iamdomain.InviteIssued, address, secret, seat string) i
 	}
 }
 
+// WHOEVER JOINS IS STORED SEALED: the name and the address they joined with open under
+// their own row, and neither is in it as typed. Mutation: publish either as typed.
+func TestAJoinersNameAndAddressAreStoredSealed(t *testing.T) {
+	t.Parallel()
+	rig := newWriteRig(t)
+	issued, err := inviteFor(t, rig, "priya@example.com", rig.vacantSeat("platform-lead"))
+	if err != nil {
+		t.Fatalf("invite: %v", err)
+	}
+	in := redemptionOf(issued, "priya@example.com", issued.Secret, "platform-lead")
+	if err := rig.draining(func() error {
+		_, err := nodeWriter(rig).Redeem(t.Context(), in)
+		return err
+	}); err != nil {
+		t.Fatalf("redeem: %v", err)
+	}
+	rig.drain()
+	held, sealer := rig.heldBy(in.PersonID), newSealer(t)
+	for field, c := range map[iamdomain.Field]struct{ stored, typed string }{
+		iamdomain.FieldName: {held.NameSealed, in.Name}, iamdomain.FieldEmail: {held.EmailSealed, in.Email},
+	} {
+		if opened, err := sealer.Open(in.PersonID, field, c.stored); err != nil || opened != c.typed || c.stored == c.typed {
+			t.Errorf("the %s is stored as %q, which opens to %q (%v); want %q, sealed", field, c.stored, opened, err, c.typed)
+		}
+	}
+}
+
 // AN INVITATION KEEPS ITS LINK'S SECRET ONLY AS A VERIFIER.
 //
 // The id is in the issuing record, every snapshot and backup and every

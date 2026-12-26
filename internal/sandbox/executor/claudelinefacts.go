@@ -32,6 +32,9 @@ type lineFacts struct {
 	// putBack is whether the record carries `rowsAheadOfPutBack`, whatever it
 	// holds.
 	putBack bool
+	// unknown is the record's first key outside the form the resume's model
+	// reads, "" where it has none ([threadLine.UnknownForm]).
+	unknown string
 	// estimating is whether the line's reader asked for its estimate
 	// ([threadReader.Estimating]), which the estimate's accessors answer
 	// [errNotEstimated] without.
@@ -76,6 +79,9 @@ type messageFacts struct {
 	// record.
 	content    threadMessage
 	contentErr error
+	// unknown is the message's first key, or its first block's type, outside
+	// that form ([lineFacts.unknown]).
+	unknown string
 	// charge is its content's charge, and emptyText whether that content is
 	// the empty string, as the line's pass read them. estimate is what Claude
 	// Code estimates the record at, and estimateErr why its estimate does not

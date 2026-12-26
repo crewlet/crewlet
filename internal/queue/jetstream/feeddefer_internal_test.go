@@ -183,7 +183,7 @@ func TestAListingMovesNoFrameAndLeavesNoConsumer(t *testing.T) {
 		t.Fatalf("read %s: %v", streamDeadLetter, err)
 	}
 	// ASKED UNTIL IT IS GONE, since no listing waits for the broker's word that
-	// it is ([Queue.discarding]).
+	// it is ([Queue.throwaway]).
 	waitUntil(t, "the listing's consumer to be removed", func() bool {
 		info, err := st.Info(t.Context())
 		if err != nil {

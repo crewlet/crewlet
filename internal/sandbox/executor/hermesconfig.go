@@ -67,8 +67,9 @@ const hermesBrowserToolset = "browser"
 const hermesSystemMaxBytes = 128<<10 - len("HERMES_EPHEMERAL_SYSTEM_PROMPT=") - 1
 
 // hermesOverlay is a Hermes run's overlay ([Paths.HermesManaged]): its MCP
-// servers, every value as written, and on each of Crewlet's own
-// ([crewletServers]) the leaves [hermesOwnLeaves] states; the toolsets it
+// servers, every value as written, and apart from them, under
+// [hermesOwnLeavesKey], the leaves each of Crewlet's own ([crewletServers])
+// takes back from the box's entry of its name ([hermesOwnLeaves]); the toolsets it
 // disables, which the box adds its own to ([hermesInstallOverlay]):
 // [hermesWebToolsets] on a web-denied run, else [hermesBrowserToolset] on a
 // run handed no seat's browser; and where a server is always loaded, Hermes's
@@ -80,7 +81,7 @@ const hermesSystemMaxBytes = 128<<10 - len("HERMES_EPHEMERAL_SYSTEM_PROMPT=") - 
 func hermesOverlay(servers map[string]sandbox.MCPServer, webDenied bool) ([]byte, error) {
 	overlay := map[string]any{}
 	if len(servers) > 0 {
-		out := map[string]map[string]any{}
+		out, leaves := map[string]map[string]any{}, map[string]map[string]any{}
 		for _, name := range slices.Sorted(maps.Keys(servers)) {
 			s := servers[name]
 			entry := map[string]any{}
@@ -96,9 +97,9 @@ func hermesOverlay(servers map[string]sandbox.MCPServer, webDenied bool) ([]byte
 				put("url", s.URL, s.URL != "")
 				put("headers", s.Headers, len(s.Headers) > 0)
 				if s.AlwaysLoaded {
-					maps.Copy(entry, hermesOwnLeaves())
+					leaves[name] = hermesOwnLeaves()
 					if len(s.Headers) == 0 {
-						entry["headers"] = []string{}
+						leaves[name]["headers"] = []string{}
 					}
 				}
 			} else {
@@ -109,6 +110,9 @@ func hermesOverlay(servers map[string]sandbox.MCPServer, webDenied bool) ([]byte
 			out[name] = entry
 		}
 		overlay["mcp_servers"] = out
+		if len(leaves) > 0 {
+			overlay[hermesOwnLeavesKey] = leaves
+		}
 	}
 	_, seatBrowser := servers[browser.ServerName]
 	switch {
@@ -133,17 +137,20 @@ func hermesOverlay(servers map[string]sandbox.MCPServer, webDenied bool) ([]byte
 	return raw, nil
 }
 
+// hermesOwnLeavesKey is the staged overlay's key for [hermesOwnLeaves], by
+// server. The carry script takes it out: no Hermes reads it.
+const hermesOwnLeavesKey = "crewlet_own_leaves"
+
 // hermesOwnLeaves are the leaves a Hermes run states on each of Crewlet's own
-// servers, so the box's entry of that name cannot cut it off: Hermes 0.23.3
-// merges the overlay per leaf, a null clearing a scalar or a list
-// (_deep_merge). A box's `transport: sse`, `auth`, a `command` with `args`
-// (skipped as suspicious), a malformed `tool_costs`, `spend_limit` or
-// `cost_unit` scalar, an `ssl_verify` CA path or a `client_cert` or
-// `client_key` (each left the bridge unreached) give way (measured). Its own
-// `enabled: false`, `disabled` or `tools` lists the overlay never states back
-// but the guard refuses, as it does an `env` or a `tool_costs` table, which a
-// null cannot clear ([hermesGuard]); `headers` is replaced whole by an empty list where the run
-// sends none, which every reader of 0.23.3 takes as no headers (`or {}`).
+// servers WHERE THE BOX'S ENTRY OF THAT NAME HOLDS THEM (the carry script's
+// `stated`), each measured on 0.23.3 to leave the bridge unreached there. Never
+// on every run: 1.1.0 warns that `connect_timeout` goes away, and every release
+// of a `command` beside the `url`, by the key being there. Hermes merges the
+// overlay per leaf, a null clearing a scalar or a list; what a null cannot
+// clear (an `env`, a `tool_costs` table) and the entry's own switches
+// (`enabled`, `disabled`, `tools`), which the run never states back, the guard
+// refuses ([hermesGuard]). Where the run sends no headers, an empty list is a
+// leaf too: it replaces the box's `headers` whole, and Hermes reads it as none.
 func hermesOwnLeaves() map[string]any {
 	return map[string]any{"transport": nil, "auth": nil, "connect_timeout": hermesConnectSeconds, "command": nil, "args": nil,
 		"tool_costs": nil, "spend_limit": nil, "cost_unit": nil, "ssl_verify": true, "client_cert": nil, "client_key": nil}
@@ -151,8 +158,8 @@ func hermesOwnLeaves() map[string]any {
 
 // hermesConnectSeconds is the run's servers' `connect_timeout`: Hermes
 // 0.23.3's own default (tools/mcp_tool.py's _DEFAULT_CONNECT_TIMEOUT), under
-// which every run whose box names none was measured to connect; stated so a
-// box's smaller value cannot cut the bridge's first connection short.
+// which every run whose box names none connects; stated over a box's own, so a
+// smaller value cannot cut the bridge's first connection short.
 const hermesConnectSeconds = 60
 
 // hermesPluginSettings is the plugin's settings for req's run

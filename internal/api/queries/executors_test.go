@@ -171,7 +171,7 @@ func TestTheBoardIsToldWhetherABoxExistsAndWhetherItIsHeld(t *testing.T) {
 	}, sandbox.Fence{}); err != nil {
 		t.Fatalf("AttachSandbox: %v", err)
 	}
-	if err := store.MarkBoxPaused(t.Context(), "t1", runBase); err != nil {
+	if err := store.MarkBoxPaused(t.Context(), "t1", sandboxtest.JobOf(t, store, "t1"), runBase); err != nil {
 		t.Fatalf("MarkBoxPaused: %v", err)
 	}
 	rows = askRuns(t, store)
@@ -236,7 +236,7 @@ func TestARunWhoseEndingIsDecidedSaysSoAndItsBoxIsNotItsAnyMore(t *testing.T) {
 	}, sandbox.Fence{}); err != nil {
 		t.Fatalf("AttachSandbox: %v", err)
 	}
-	if err := store.MarkBoxPaused(t.Context(), "t1", runBase); err != nil {
+	if err := store.MarkBoxPaused(t.Context(), "t1", sandboxtest.JobOf(t, store, "t1"), runBase); err != nil {
 		t.Fatalf("MarkBoxPaused: %v", err)
 	}
 	rows := askRuns(t, store)
@@ -904,5 +904,36 @@ func TestAHeldRunsPutQuestionWaitsOnAPerson(t *testing.T) {
 	if got := byTurn["t2"]; got["question_waits"] == true || got["waiting_since"] != "" {
 		t.Errorf("a run asking nothing reads %v, waiting since %v; want it waiting on nobody",
 			got["question_waits"], got["waiting_since"])
+	}
+}
+
+// A BOARD SAYS WHY THE NEXT MESSAGE WAITS while an ended turn's box is still being kept, and
+// no longer once its ending decided on the box.
+//
+// Mutation: read it off the ending alone, and every ended run says it.
+func TestAnEndedRunSaysItsBoxIsStillBeingKept(t *testing.T) {
+	t.Parallel()
+	store := seedRuns(t, sandbox.PendingRun{TurnID: "t1", AgentHandle: "swe", Status: sandbox.StatusRunning,
+		ConversationKey: "chat:C1", CreatedAt: runBase})
+	if err := store.AttachSandbox(t.Context(), "t1", sandbox.BoxRef{SandboxID: "box-1"}, sandbox.Fence{}); err != nil {
+		t.Fatalf("AttachSandbox: %v", err)
+	}
+	keeping := func() any {
+		ending, _ := askRuns(t, store)[0]["ending"].(map[string]any)
+		return ending["keeping_box"]
+	}
+	decided, ok, err := store.DecideEnding(t.Context(), "t1", sandbox.Decision{
+		License: sandbox.License{WhileIn: sandbox.Active, Launch: sandbox.EveryLaunch}, Reclaim: true})
+	if err != nil || !ok {
+		t.Fatalf("DecideEnding = %v, %v", ok, err)
+	}
+	if got := keeping(); got != true {
+		t.Errorf("an ended run whose box is not decided on says keeping_box %v, want true", got)
+	}
+	if marked, err := store.MarkBoxDone(t.Context(), "t1", decided.Ending.ID); err != nil || !marked {
+		t.Fatalf("MarkBoxDone = %v, %v", marked, err)
+	}
+	if got := keeping(); got != false {
+		t.Errorf("a run whose box is kept says keeping_box %v, want false", got)
 	}
 }

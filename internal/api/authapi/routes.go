@@ -310,8 +310,9 @@ func (s *Service) StepUp(w http.ResponseWriter, r *http.Request) {
 	}
 	if found.Elsewhere {
 		if auth.IssuerProved(r.Context()) {
-			// NO PASSWORD IS CHECKED HERE: single sign-on, its confirming
-			// included, is made on this node's own copy or not at all.
+			// ITS SIGN-IN GOES THROUGH ANOTHER NODE AND ITS CONFIRMING DOESN'T:
+			// what that states continues a session, and no node opens one for
+			// another on that (internal/estate's ProvedElsewhere).
 			auth.UnavailableIdentity(w, nil)
 			return
 		}
@@ -385,11 +386,8 @@ func (s *Service) StepUp(w http.ResponseWriter, r *http.Request) {
 		adm: adm, method: types.SignInPassword, factor: factor.factor,
 		proof:     iamdomain.SessionProof{Password: verifier.ID, Factor: factor.credential},
 		elsewhere: found.Elsewhere, after: provedOn(found),
-		stepUp:   true,
-		replaces: replaced.Bearer.Lineage.String(),
-		signedIn: replaced.Bearer.SignedInAt,
-		absolute: replaced.Bearer.AbsoluteExpiresAt,
-	})
+		stepUp: true,
+	}.replacing(replaced))
 }
 
 // stepUpWithFactor confirms a session an issuer's sign-in proved with the
@@ -424,13 +422,8 @@ func (s *Service) stepUpWithFactor(w http.ResponseWriter, r *http.Request,
 	}
 	s.completeSignIn(w, r, held, signIn{
 		adm: adm, method: types.SignInIssuer, factor: factor.factor, issuer: true,
-		proof:         continues(replaced, factor.credential),
-		issuerSession: replaced.Session.IssuerSession,
-		stepUp:        true,
-		replaces:      replaced.Bearer.Lineage.String(),
-		signedIn:      replaced.Bearer.SignedInAt,
-		absolute:      replaced.Bearer.AbsoluteExpiresAt,
-	})
+		proof: continues(replaced, factor.credential), stepUp: true,
+	}.replacing(replaced))
 }
 
 // continues is the proof of a session that keeps replaced's sign-in and adds the

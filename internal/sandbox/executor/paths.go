@@ -140,14 +140,14 @@
 // launch floor's figure ([contextReading]).
 //
 // What Claude Code's resume hands its model of such a thread, which of its
-// records and in what order, is modelled once, by [threadChain]
-// (claudechain.go), for every reader that judges a resumed session by it:
-// from the shipped code of the releases it was read from, a set and never a
-// range ([claudeResumeRead]), per variant of the release and the flags a
-// reading cannot see, with three answers, handed, not handed and cannot tell,
-// and the reason for each. Its type doc is the model, each rule beside the
-// offsets of the code it restates, and a thread holding a shape no model holds
-// is cannot tell whole.
+// records and in what order, is modelled once, by [threadChain], for every
+// reader that judges a resumed session by it:
+// from the shipped code it was read from, for a session of the form it knows on
+// every later release ([claudeResumeRead]), per variant of the release and the
+// flags a reading cannot see: handed, not handed or cannot tell, and why; and
+// which its first request sends ([threadChain.Sent]). Its type doc is the model,
+// each rule beside the offsets of the code it restates; a shape no model holds is
+// cannot tell.
 //
 // The reading that tells a relaunch which of its round's calls a kept session
 // holds (claudeholdings.go) reads a kept archive's main thread, and each
@@ -408,23 +408,23 @@
 // content names the take's token ([threadLine.HookTakes]), then the
 // `hook_additional_context` of the same firing at E after it. A firing is keyed
 // by the digest of its `toolUseID` and E, never the string, so what the reading
-// keeps is fixed in size whatever the thread wrote: per asked take (at most
-// [maxAskedTakes]) the firing's digest, its event as one of two constants, the
-// two records' handles, the system message's line, the firing of the first
-// success whose stdout names the take, and at most [takeFollowMax] records under
-// the pair. A context before its system message pairs nothing. The success's
-// stdout is the hook's whole answer, so never a confirmation.
+// keeps is fixed in size: per asked take (at most [maxAskedTakes]) the firing's
+// digest, its event, its records' handles and uuids, the system message's line,
+// the firing of the first success whose stdout names the take, and at most
+// [takeFollowMax] records under the pair. A context before its system message
+// pairs nothing. The stdout is the hook's whole answer, so never a confirmation.
 //
 // READ IS WHAT A REPLY PROVES, HELD WHAT A RESUME HANDS (#3500). A main reply
 // of the model's own that hangs under the pair says its request carried the
 // note ([hookReading.answer]): FOLLOWED FORWARDS, each record by its parent, so
 // nothing the session held before bears on it, nor the chain's bounds, nor the
-// release. Not where a restart ([threadRestarts.See]) lies between, nor, for a
-// BATCH pair, where the reply says its request cleared tool results or says it
+// release. Not where a restart ([threadRestarts.See]) lies between, but a
+// compaction that names the pair kept ([hookReading.keep]), nor, for a BATCH
+// pair, where the reply says its request cleared tool results or says it
 // unreadably ([threadLine.ToolResultsCleared]): a batch's note rides its last
 // tool result and is cleared with it, where a Stop's is a turn of its own.
 //
-// HELD where the pair's two records are handed ([threadChain.Handed]) and read
+// HELD where the pair's two records are sent ([threadChain.Sent]) and read
 // alike by every size path of the resume ([threadChain.Alike]: the archive's may
 // take another path than the box's copy), the release is one whose resume was
 // read ([claudeResumeRead]), and no restart or clearing follows. RESTARTED where
@@ -432,8 +432,8 @@
 // pair is neither, and is evidence its take arrived.
 //
 // PAST ITS LAST COMPACTION every size path hands the same records (#1532,
-// measured on the three releases: c1 resumed small, by the dispatch and by the
-// prune), so a pair there is held as above; one before it never is.
+// measured: c1 resumed small, by the dispatch and by the prune), so a pair
+// there is held as above; one before it never is.
 //
 // More takes than one hook record's masks name ([maxAskedTakes],
 // [unreadTakes]) are each undecided, with no walk.

@@ -145,7 +145,7 @@ func TestALaunchGoesOnWithoutABoxThatIsStuck(t *testing.T) {
 			kept, base := keptFor(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-b1", "b1's"))
 			req, stuck := nextTurn(t, rig, logbook, "t4", base), make(chan struct{})
 			defer close(stuck)
-			provider.onKeep = func() error { <-stuck; return errors.New("too late") }
+			provider.onKeep = func(context.Context) error { <-stuck; return errors.New("too late") }
 			rig.runner.StartErr = errJobNotStarted
 			if _, err := rig.coordinator.Launch(t.Context(), m, nextTurn(t, rig, logbook, "t3", base)); err == nil {
 				t.Fatal("the launch did not fail")
@@ -212,7 +212,7 @@ func TestABoxGivenUpOnIsNeverTheConversationsAgain(t *testing.T) {
 		rig, logbook, provider, store, meter, m := keepingNode(t, 32<<30)
 		kept, base := keptFor(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-b1", "b1's"))
 		req, stuck := nextTurn(t, rig, logbook, "t4", base), make(chan struct{})
-		provider.onKeep = func() error { <-stuck; return errors.New("too late") }
+		provider.onKeep = func(context.Context) error { <-stuck; return errors.New("too late") }
 		rig.runner.StartErr = errJobNotStarted
 		if _, err := rig.coordinator.Launch(t.Context(), m, nextTurn(t, rig, logbook, "t3", base)); err == nil {
 			t.Fatal("the launch did not fail")
@@ -223,7 +223,7 @@ func TestABoxGivenUpOnIsNeverTheConversationsAgain(t *testing.T) {
 		synctest.Wait()
 		provider.onKeep = nil
 		run := settled(rig, "t4")
-		if !rig.coordinator.keepBox(t.Context(), run) {
+		if !keeps(t, rig.coordinator, run) {
 			t.Fatal("the new box was not kept")
 		}
 		finish(t, rig, "t4")

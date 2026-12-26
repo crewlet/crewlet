@@ -292,6 +292,13 @@ func TestALeaderReadWithNoDeadlineEndsAtItsClientsDefault(t *testing.T) {
 			}
 			return m.StreamNames(ctx, func(string) error { return nil })
 		}},
+		{"a consumer names page", jsapitest.ConsumerNames("LOG"), func(ctx context.Context, js jetstream.JetStream) error {
+			m, err := jsapi.NewMeta(js)
+			if err != nil {
+				return err
+			}
+			return m.ConsumerNames(ctx, "LOG", func(string) error { return nil })
+		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()

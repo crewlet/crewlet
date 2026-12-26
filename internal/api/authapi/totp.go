@@ -105,7 +105,7 @@ func (s *Service) EnrolTOTP(w http.ResponseWriter, r *http.Request) {
 	person := principal.ID.String()
 	// WHICH SESSION IS ENROLLING, decided before anything is offered or
 	// written: an enrolment-only one is held to a rule a whole one is not
-	// (see [errFactorHeld]), and is the session the enrolment replaces.
+	// (see [iamdomain.ErrFactorHeld]), and is the session the enrolment replaces.
 	replaced, restricted, ok := s.enrolmentSession(w, r, person)
 	if !ok {
 		return
@@ -114,6 +114,12 @@ func (s *Service) EnrolTOTP(w http.ResponseWriter, r *http.Request) {
 	if in.Secret == "" || in.Code == "" {
 		s.offerTOTPSeed(w, r, principal.Login)
 		return
+	}
+	if restricted {
+		// BEFORE THE FACTOR IS STORED, for a password change's reason.
+		if who, how := enrolled(principal, replaced); !s.sparedByNotices(w, r, who, how) {
+			return
+		}
 	}
 
 	step, valid := credential.VerifyTOTP(in.Secret, in.Code, s.now(), 0)
@@ -160,22 +166,12 @@ func (s *Service) EnrolTOTP(w http.ResponseWriter, r *http.Request) {
 	// again is a new enrolment of the same seed. It was `totp:<person>:<id>`,
 	// which carries no instant and read as minted at the epoch.
 	opID := statelog.NewOpID(s.now(), "totp-enrol")
-	stored, err := s.behalf(principal).SetCredentials(r.Context(), iamdomain.CredentialSet{
-		PersonID: person,
-		Apply: func(held []iamdomain.Credential) ([]iamdomain.Credential, error) {
-			// IN THE SNAPSHOT THE FACTOR LANDS ON, never from a read
-			// made first: a factor enrolled between that read and this
-			// write is exactly the one this refusal is about.
-			if restricted && holdsFactor(held) {
-				return nil, errFactorHeld
-			}
-			return append(without(held, iamdomain.MethodTOTP),
-				iamdomain.TOTPCredential(id, sealed, step)), nil
-		},
-		OpID:   opID,
-		Reason: reason,
-	})
-	if errors.Is(err, errFactorHeld) {
+	stored, err := s.behalf(principal).EnrolAuthenticator(r.Context(),
+		iamdomain.AuthenticatorEnrolment{
+			PersonID: person, CredentialID: id, SealedSeed: sealed, Step: step,
+			FirstFactor: restricted, OpID: opID, Reason: reason,
+		})
+	if errors.Is(err, iamdomain.ErrFactorHeld) {
 		log.WarnContext(r.Context(), "api_totp_enrol_refused_factor_held",
 			"person", person, "lineage", replaced.Bearer.Lineage.String())
 		httpjson.FailWith(w, http.StatusForbidden, httpjson.CodeSecondFactorRequired,
@@ -202,7 +198,7 @@ func (s *Service) EnrolTOTP(w http.ResponseWriter, r *http.Request) {
 		// presenting it again with a fresh code enrols it — the same
 		// factor whichever attempt lands. Through a session that may only
 		// enrol, a retry that finds the first attempt landed after all is
-		// refused as [errFactorHeld]: the factor it holds is the seed in
+		// refused as [iamdomain.ErrFactorHeld]: the factor it holds is the seed in
 		// hand, so signing in with it is the way on.
 		unresolved(w, r, "api_totp_enrol_unresolved", stored)
 		return
@@ -227,20 +223,6 @@ func (s *Service) EnrolTOTP(w http.ResponseWriter, r *http.Request) {
 	}
 	httpjson.Write(w, http.StatusOK, totpEnrolled{Status: "enrolled"})
 }
-
-// errFactorHeld refuses an enrolment-only session's enrolment over a second
-// factor its person has come to hold since the session opened.
-//
-// # A password must never override a factor
-//
-// An enrolment-only session is proved by a password alone and fresh for the
-// step-up window, so it passes what an enrolment asks. Without this refusal,
-// someone who knew the password of a person with no factor could enrol THEIR
-// authenticator over the owner's once the owner enrolled one, lock the owner
-// out and be handed a whole session. Sign-in and step-up already demand the
-// code once a factor is held. A whole session may still replace its own.
-var errFactorHeld = errors.New("authapi: an enrolment-only session cannot " +
-	"enrol over a second factor its person already holds")
 
 // holdsFactor reports whether a credential set holds any live second factor —
 // a revoked one is not held, which is [firstCredential]'s rule.
@@ -315,28 +297,31 @@ func (s *Service) enrolmentSession(w http.ResponseWriter, r *http.Request,
 func (s *Service) completeEnrolment(w http.ResponseWriter, r *http.Request,
 	principal iam.Principal, replaced session.Validation, factor string) {
 
+	who, how := enrolled(principal, replaced)
+	how.proof = continues(replaced, factor)
+	answer, ok := s.openSignIn(w, r, who, how)
+	if !ok {
+		return
+	}
+	httpjson.Write(w, http.StatusOK, totpEnrolled{Status: "enrolled", Session: &answer})
+}
+
+// enrolled is who an enrolment made through the enrolment-only session replaced
+// signs in, and how, but for the factor it is proved by.
+func enrolled(principal iam.Principal, replaced session.Validation) (iamdomain.Sighting, signIn) {
 	proved := replaced.Session.ProvedAt
 	method := types.SignInPassword
 	if replaced.Bearer.Issuer {
 		method = types.SignInIssuer
 	}
-	answer, ok := s.openSignIn(w, r, iamdomain.Sighting{
+	return iamdomain.Sighting{
 		ID: principal.ID.String(), Kind: principal.Kind, Stage: principal.Stage,
-		Login: principal.Login, Seat: principal.Seat,
+		Login: principal.Login, Seat: principal.Seat, IssuerLink: replaced.Person.IssuerLink,
 	}, signIn{
 		method: method, factor: types.FactorTOTP, issuer: replaced.Bearer.Issuer,
-		proof:         continues(replaced, factor),
-		issuerSession: replaced.Session.IssuerSession,
-		stepUp:        true, replaces: replaced.Bearer.Lineage.String(),
-		signedIn: replaced.Bearer.SignedInAt,
-		absolute: replaced.Bearer.AbsoluteExpiresAt,
-		provedAt: &proved,
-		because:  "replaced after setting up two-step verification",
-	})
-	if !ok {
-		return
-	}
-	httpjson.Write(w, http.StatusOK, totpEnrolled{Status: "enrolled", Session: &answer})
+		stepUp: true, provedAt: &proved,
+		because: "replaced after setting up two-step verification",
+	}.replacing(replaced)
 }
 
 // RegenerateRecovery issues a fresh set of single-use codes, retiring the old.
@@ -345,7 +330,7 @@ func (s *Service) completeEnrolment(w http.ResponseWriter, r *http.Request,
 // move after a set is lost or printed somewhere it should not have been: a set
 // that merely grew would leave whatever leaked still working.
 //
-// ONLY BESIDE AN AUTHENTICATOR ([errNoAuthenticator]): recovery codes stand in
+// ONLY BESIDE AN AUTHENTICATOR ([iamdomain.ErrNoAuthenticator]): recovery codes stand in
 // for one, and held alone they are a second factor every sign-in then asks for
 // with ten single-use answers and no way to make more.
 func (s *Service) RegenerateRecovery(w http.ResponseWriter, r *http.Request) {
@@ -365,22 +350,12 @@ func (s *Service) RegenerateRecovery(w http.ResponseWriter, r *http.Request) {
 	// A FRESH OPERATION PER SET, for the enrolment's reason: a retry mints
 	// a fresh set, which is a new operation replacing whichever landed.
 	opID := statelog.NewOpID(s.now(), "recovery-codes")
-	stored, err := s.behalf(principal).SetCredentials(r.Context(), iamdomain.CredentialSet{
-		PersonID: person,
-		Apply: func(held []iamdomain.Credential) ([]iamdomain.Credential, error) {
-			// IN THE SNAPSHOT THE CODES LAND ON, for the enrolment's
-			// reason: an authenticator revoked a moment ago is exactly the
-			// one this refusal is about.
-			if _, ok := firstCredential(held, iamdomain.MethodTOTP); !ok {
-				return nil, errNoAuthenticator
-			}
-			return append(without(held, iamdomain.MethodRecovery),
-				iamdomain.RecoveryCredential(id, verifiers)), nil
-		},
-		OpID:   opID,
-		Reason: reason,
-	})
-	if errors.Is(err, errNoAuthenticator) {
+	stored, err := s.behalf(principal).ReplaceRecoveryCodes(r.Context(),
+		iamdomain.RecoveryCodes{
+			PersonID: person, CredentialID: id, Verifiers: verifiers,
+			OpID: opID, Reason: reason,
+		})
+	if errors.Is(err, iamdomain.ErrNoAuthenticator) {
 		httpjson.FailWith(w, http.StatusConflict, httpjson.CodeInvalid,
 			map[string]string{"detail": "Set up an authenticator app first. " +
 				"You'll get recovery codes with it."})
@@ -415,19 +390,6 @@ func (s *Service) RegenerateRecovery(w http.ResponseWriter, r *http.Request) {
 	// bypasses.
 	httpjson.Write(w, http.StatusOK, totpRecoveryResponse{Codes: codes})
 }
-
-// errNoAuthenticator refuses recovery codes to a person who holds no
-// authenticator app, in the snapshot the codes would land on.
-//
-// A RECOVERY CREDENTIAL IS A SECOND FACTOR ON ITS OWN ([holdsFactor]), so a set
-// issued to somebody with a password alone turned every later sign-in into a
-// demand for a code that only those ten single-use codes could answer — a
-// person who opened "new recovery codes" to look locked themselves into
-// spending them, and an administrator's reset was the way back. Codes are
-// issued with the first authenticator (the dashboard's enrolment
-// asks for them at once) and replaced beside one.
-var errNoAuthenticator = errors.New("authapi: recovery codes need an " +
-	"authenticator they stand in for")
 
 // proofOfRemoved answers a change to somebody's proof whose person was removed
 // between the session this was asked through and its record ([removed]): the
@@ -496,15 +458,4 @@ func (s *Service) issuerLabel() string {
 		return "Crewlet"
 	}
 	return parsed.Host
-}
-
-// without is a credential set with one method removed.
-func without(held []iamdomain.Credential, method iamdomain.CredentialMethod) []iamdomain.Credential {
-	out := make([]iamdomain.Credential, 0, len(held))
-	for _, c := range held {
-		if c.Method != method {
-			out = append(out, c)
-		}
-	}
-	return out
 }

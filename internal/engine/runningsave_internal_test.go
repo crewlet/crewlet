@@ -16,14 +16,10 @@ import (
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
-// THE NODE'S WAITER OFFERS THE BOXES IT FINDS RUNNING FOR A SAVE: every box is
-// polled by its launching node's (ADR-0065), so a waiter built without the
-// hook leaves every box unsaved until its job ends.
-//
-// Mutation: leave Save off the options, or hand it anything but the
-// coordinator's SaveRunning, and this goes red.
-func TestTheWaiterTheEngineBuildsOffersItsBoxesForASave(t *testing.T) {
-	t.Parallel()
+// waiterOfTheEngine is an engine of node-a with a code sandbox of a fake backend, its
+// sandbox runtime, and what it builds its waiter from.
+func waiterOfTheEngine(t *testing.T) (*Engine, *sandboxRuntime, sandbox.WaiterOptions) {
+	t.Helper()
 	e := &Engine{backends: &Backends{Queue: queuememory.New()}, id: "node-a", answers: testAnswers()}
 	manager, err := sandbox.NewManager(sandbox.ManagerOptions{
 		Providers:        map[sandbox.Placement]sandbox.Provider{sandbox.Direct: sandbox.NewFakeProvider()},
@@ -38,11 +34,38 @@ func TestTheWaiterTheEngineBuildsOffersItsBoxesForASave(t *testing.T) {
 		t.Fatalf("sandboxRuntimeOn: %v", err)
 	}
 	t.Cleanup(rt.coordinator.Stop)
+	return e, rt, e.sandboxWaiterOptions(rt, time.Minute)
+}
+
+// THE NODE'S WAITER OFFERS THE BOXES IT FINDS RUNNING FOR A SAVE: every box is
+// polled by its launching node's (ADR-0065), so a waiter built without the
+// hook leaves every box unsaved until its job ends.
+//
+// Mutation: leave Save off the options, or hand it anything but the
+// coordinator's SaveRunning, and this goes red.
+func TestTheWaiterTheEngineBuildsOffersItsBoxesForASave(t *testing.T) {
+	t.Parallel()
+	_, rt, opts := waiterOfTheEngine(t)
 	want := reflect.ValueOf(rt.coordinator.SaveRunning).Pointer()
-	opts := e.sandboxWaiterOptions(rt, time.Minute)
 	if opts.Save == nil || reflect.ValueOf(opts.Save).Pointer() != want {
 		t.Errorf("the waiter's Save is set %v, and is not the coordinator's SaveRunning: the boxes "+
 			"it polls are offered for no save", opts.Save != nil)
+	}
+}
+
+// THE NODE'S WAITER HAS THE COORDINATOR KEEP EVERY FINISHED JOB NOBODY COMES FOR: a
+// waiter built without the hook leaves what such a job came to in its box alone, and
+// a node told to stop waits for the job's claim, which may be hours away.
+//
+// Mutation: leave Keep off the options, or hand it anything but the coordinator's
+// KeepUnclaimed, and this goes red.
+func TestTheWaiterTheEngineBuildsKeepsJobsNobodyComesFor(t *testing.T) {
+	t.Parallel()
+	_, rt, opts := waiterOfTheEngine(t)
+	want := reflect.ValueOf(rt.coordinator.KeepUnclaimed).Pointer()
+	if opts.Keep == nil || reflect.ValueOf(opts.Keep).Pointer() != want {
+		t.Errorf("the waiter's Keep is set %v, and is not the coordinator's KeepUnclaimed: what a finished "+
+			"job came to stays in its box until its turn goes on", opts.Keep != nil)
 	}
 }
 
@@ -53,21 +76,7 @@ func TestTheWaiterTheEngineBuildsOffersItsBoxesForASave(t *testing.T) {
 // Mutation: leave HoldCheck off the options, or read it once, and this goes red.
 func TestTheWaiterTheEngineBuildsKnowsWhenAHoldIsDue(t *testing.T) {
 	t.Parallel()
-	e := &Engine{backends: &Backends{Queue: queuememory.New()}, id: "node-a", answers: testAnswers()}
-	manager, err := sandbox.NewManager(sandbox.ManagerOptions{
-		Providers:        map[sandbox.Placement]sandbox.Provider{sandbox.Direct: sandbox.NewFakeProvider()},
-		DefaultPlacement: sandbox.Direct,
-		Runners:          map[string]sandbox.Runner{"claude-code": sandbox.NewFakeRunner("claude-code")},
-	})
-	if err != nil {
-		t.Fatalf("NewManager: %v", err)
-	}
-	rt, err := e.sandboxRuntimeOn(sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet), manager)
-	if err != nil {
-		t.Fatalf("sandboxRuntimeOn: %v", err)
-	}
-	t.Cleanup(rt.coordinator.Stop)
-	opts := e.sandboxWaiterOptions(rt, time.Minute)
+	e, _, opts := waiterOfTheEngine(t)
 	if opts.HoldCheck == nil {
 		t.Fatal("the waiter is told no check interval")
 	}

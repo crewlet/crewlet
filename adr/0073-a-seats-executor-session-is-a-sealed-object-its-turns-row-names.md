@@ -214,6 +214,7 @@
   - `internal/sandbox.TestARelaunchIsToldOfABaseItRanOutInWhileItsRowHoldsIt`
   - `internal/sandbox.TestACaptureWhoseTakersLeaseLapsedIsSettledFromTheTurnsRow`
   - `internal/sandbox.TestAnEndDoesNotWaitOutACaptureWhoseTakersLeaseLapsed`
+  - `internal/sandbox.TestASessionItsTakersStopRefusedIsTakenAgain`
   - `internal/sandbox.TestADrainingTakersCaptureIsNotSettledUnderIt`
   - `internal/sandbox.TestATakerLeaseHeldAtAnotherEpochIsGone`
   - `internal/sandbox.TestAStoreThatCannotAnswerNeverReadsATakerAsGone`
@@ -687,7 +688,7 @@
   - `internal/sandbox/executor.TestACallWhoseUseCarriesNoReplyIDIsTold`
   - `internal/sandbox/executor.TestACallWhoseRecordARetractionNamesIsTold`
   - `internal/sandbox/executor.TestANoticeBeforeTheLastRestartAnswersNoLeg`
-  - `internal/sandbox/executor.TestTheChainModelsTheResumeOfTheReleasesItWasReadFromAlone`
+  - `internal/sandbox/executor.TestTheChainAnswersForEveryReleaseFromTheOldestItWasReadFrom`
   - `internal/sandbox/executor.TestTheLeafSetIsCjtsOnTheRelinkedParents`
   - `internal/sandbox/executor.TestARelinkHandsTheKeptRecordsUnderItsAnchor`
   - `internal/sandbox/executor.TestARetractionTakesBackWhatTheRecordsItHandsName`
@@ -2090,6 +2091,14 @@ record the log had taken as one never answered, and starting a session of its
 own beside it. The `launch_node_gone` verdict comes fifteen minutes or more
 after a loss, long after a lapse, and is no second definition.
 
+**A refusal for its taker's stop is not the session's.** It says that a process
+stopped, whether a settle stamps it or the stopping taker itself on a keep it
+cut, and the job's box holds the session as it did. So the stamp names that
+reason in a field (`SessionCapture.TakerStopped`), and the next read of the ended
+job takes the session again, at the next place, where any other final capture that
+has settled is passed over (`keptWhole`). A build that doesn't know the field
+passes over it as over the others.
+
 **The fence is mandatory.** A keep checks its own lease before its upload and
 again before every attempt at its record, from its own renewals rather than a
 store read: held at the token its stamp names, and inside the exclusive window
@@ -2855,7 +2864,7 @@ path shared with packs a later read takes for the script's. So was refusing a
 take whose two passes read different archives, which is what happened, and
 lost the session; and so was moving a read's archive over the capture once
 the read was done, which no later read needs: a job taken once it had ended
-is not taken again once that take has settled.
+is not taken again once that take has settled, unless its taker's stop refused it.
 
 **And every save is its own archive.** The amendment that made a save its
 taker's own moved every save of one taker over that taker's one path, and a
@@ -2910,8 +2919,9 @@ gone. The read holding the place stamps its outcome from what it holds, which
 never knew of the standby, so the row's rule carries the standby across every
 later stamp of the same take (`stampOnto`). One standby per place: a third read
 of the same job at once stands down, as every read once did. A read of a job
-whose final capture has settled still takes nothing (internal/sandbox's
-`takeCapture`, held by `TestAJobTakenOnceItHadEndedIsNotTakenAgain`).
+whose final capture has settled still takes nothing, unless its taker's stop
+refused it (internal/sandbox's `takeCapture`, held by
+`TestAJobTakenOnceItHadEndedIsNotTakenAgain`).
 
 **Every read that finds its place taken stands by.** A loss's read passed the
 box over wherever the job's final capture was on the row, one still being
@@ -4402,11 +4412,14 @@ precompact switch (CLAUDE_CODE_DISABLE_PRECOMPACT_SKIP) moves which large-file
 reader loads a thread past 5,242,880 bytes; the model reads both, so it costs
 only a reading of a thread the two may load otherwise, which is no reading. A
 switch of such a file that no read of the releases found is left with them,
-as is a harness that answers `--version` as a release the model was read from
-and resumes otherwise. A release before, between or after 2.1.310, 2.1.322 and
-2.1.330 is not left: the gate refuses it, and adding one is reading its resume against
-every step of the model and running the model's census over sessions it wrote
-and resumed (`claudeResumeRead`'s doc).
+as is a harness that answers `--version` as a release it is not. A release newer
+than those the model was read from is answered by what the session holds: only
+kinds of records and fields the model knows, and no shape on which known releases
+part. Anything else is cannot tell, and told again. That a newer release resumes
+such a session as the model says is held every day, on the newest one, over
+recorded sessions of every shape the model decides by (`internal/harnesscheck`),
+which goes red with the session, the record and the release named; its model is
+then read again the same day. A release older than 2.1.310 is refused.
 
 A path behind a flag Anthropic's servers set that no read has found: probe T
 ran with every such flag off, so each flag the model reads was read in both

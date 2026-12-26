@@ -149,6 +149,7 @@ func startCopilotProbe(t *testing.T, settings copilotExtensionSettings, env ...s
 		filepath.Join(dir, "ext", "extension.mjs"):    source,
 		filepath.Join(dir, "ext", "copilot_hold.mjs"): string(copilotHoldScript),
 		filepath.Join(dir, "ext", holdClientFile):     string(holdClient),
+		filepath.Join(dir, "ext", copilotServersFile): string(copilotServersScript),
 	} {
 		if err := os.MkdirAll(filepath.Dir(name), 0o700); err != nil {
 			t.Fatal(err)
@@ -339,7 +340,7 @@ func copilotNote(seq int, inbox, words string) string {
 func TestTheCopilotExtensionSendsANoteWhileTheMainAgentWorks(t *testing.T) {
 	route := newCopilotRoute(t)
 	p := startCopilotProbe(t, copilotExtensionSettings{URL: route.url})
-	if joined := p.expect("joined"); strings.Join(joined.Hooks, ",") != "onAgentStop,onPostToolUse,onPostToolUseFailure,onPreToolUse,onSessionStart,onUserPromptSubmitted" {
+	if joined := p.expect("joined"); strings.Join(joined.Hooks, ",") != "onAgentStop,onPostToolUse,onPostToolUseFailure,onPreToolUse,onSessionEnd,onSessionStart,onUserPromptSubmitted" {
 		t.Fatalf("hooks = %v", joined.Hooks)
 	}
 	p.expectArmed()

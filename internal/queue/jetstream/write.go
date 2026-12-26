@@ -77,7 +77,7 @@ func (q *Queue) writing(msg *nats.Msg) *jsapi.Sends {
 // [Queue.writing]'s budget, and answers the stream's acknowledgement (a keep
 // reads whether it was a duplicate's, [Queue.KeepDeadLetter]).
 func (q *Queue) write(ctx context.Context, msg *nats.Msg) (*jetstream.PubAck, error) {
-	return sendWithin(ctx, q.writing(msg), q.js, msg)
+	return sendWithin(ctx, q.writing(msg), q.DataWrites(q.js), msg)
 }
 
 // sendWithin makes the sends of one acknowledged write of msg, each in the

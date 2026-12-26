@@ -191,7 +191,7 @@
 // (every log is opened by a data node, internal/engine's startCore). Its LastSeq
 // and At's lookup read headers alone ([copyRead.last], [copyRead.at]); At then
 // takes the leader's read where the leaf's server carries that reply
-// ([DomainLog.replyArrival]), and otherwise reads raw ([copyRead.message]).
+// ([jsapi.Leader.Timed]), and otherwise reads raw ([copyRead.message]).
 //
 // FROM THE LEADER'S OWN COPY. A replica behind the leader can read an entry that
 // exists as gone and one a peer dropped as held. So a copy read keeps a consumer
@@ -687,8 +687,8 @@ const consumerNameMax = 180
 //
 // So the readable part is for operators and the HASH is the identity: over the
 // raw pair joined by NUL, which neither half can contain. Forty-eight bits put
-// a collision below one in ten million at ten thousand subscriptions, against
-// a real ceiling in the hundreds.
+// a collision at one in five million for ten thousand subscriptions, a company
+// of five thousand agents.
 func consumerName(topic, group string) string {
 	sum := sha256.Sum256([]byte(group + "\x00" + topic))
 	id := hex.EncodeToString(sum[:consumerDigestBytes])

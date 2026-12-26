@@ -71,6 +71,9 @@ type flight struct {
 	// Began is when the flight began, on the fleet's time: the node the
 	// issuer returns the browser to ages it, never early.
 	Began fleettime.Started `json:"began"`
+	// Stamped is the same beginning for the issuer's notices to be ordered
+	// against ([Service.begins]), and the SIGN-IN'S: a factor flight keeps it.
+	Stamped fleettime.Happened `json:"stamped,omitzero"`
 
 	// Invitation, Secret, Login and Name are a redemption's: the link and
 	// what its form chose, held for the return.
@@ -84,14 +87,17 @@ type flight struct {
 	Person  string `json:"person,omitempty"`
 	Lineage string `json:"lineage,omitempty"`
 
-	// Link, Under and Vouched are a factor's: the issuer link the issuer vouched for,
-	// and the blind of the issuer's session the sign-in opens under
+	// Link, Under, Vouched and Rows are a factor's: the issuer link the issuer
+	// vouched for, and the blind of the issuer's session the sign-in opens under
 	// ([iamdomain.Session.IssuerSession]).
 	Link  string `json:"link,omitempty"`
 	Under string `json:"under,omitempty"`
 	// Vouched is where the person's counters stood when the issuer vouched
 	// for the link ([iamdomain.SessionProof.VouchedAt]).
 	Vouched *iamdomain.Counters `json:"vouched,omitempty"`
+	// Rows is what the rows that found the person were current through, and on
+	// which log: the code may reach another node, whose answer is never older.
+	Rows iamdomain.Through `json:"rows,omitzero"`
 
 	// Request is whether the flight went as a signed request object.
 	Request bool `json:"request"`
@@ -107,7 +113,8 @@ func (f flight) provesFactor() bool {
 func (f flight) protocol() oidc.Flight {
 	// Shown: oidc holds the issuer's `iat` to it, and the issuer's clock is
 	// not the fleet's, so only oidc.Skew stands between them.
-	return oidc.Flight{State: f.State, Nonce: f.Nonce, Verifier: f.Verifier, Began: f.Began.Shown()}
+	return oidc.Flight{State: f.State, Nonce: f.Nonce, Verifier: f.Verifier, Began: f.Began.Shown(),
+		Undated: f.Stamped.IsZero()}
 }
 
 // flights seals and opens flight cookies under the fleet keyring.

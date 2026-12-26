@@ -62,6 +62,9 @@ var genericReadQuery = map[string]url.Values{
 	// points it is read in: thirty of them fit one step, a server's two volumes
 	// included, where the route's own default does not.
 	"GET /fleet/history/{node}": {"points": {"30"}},
+	// WHAT A NODE RUNS WITH is over a hundred settings, most of them defaults, which the reference
+	// gives and a question about one node is seldom about.
+	"GET /fleet/settings/{node}": {"defaults": {"false"}},
 	// A ROOM ANSWERS WHOLE, so fifteen of the largest fit one step where
 	// [GenericPage] of them do not.
 	"GET /chatlet/channels": {"limit": {"15"}},

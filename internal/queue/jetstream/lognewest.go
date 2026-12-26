@@ -7,8 +7,8 @@ import (
 	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
-	"github.com/nats-io/nuid"
 
+	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 )
 
@@ -34,19 +34,20 @@ func (l *DomainLog) Newest(ctx context.Context) (map[string]uint64, error) {
 	if last < first || last == 0 {
 		return newest, nil
 	}
-	discard := l.q.discarding(l.name)
-	cons, err := jsprovision.MakeOwn(ctx, l.q.provisioning(), func(ctx context.Context) (jetstream.Consumer, error) {
+	cons, err := jsprovision.MakeOwn(ctx, l.q.provisioning(), func(ctx context.Context, id string) (jetstream.Consumer, error) {
 		l.q.noteConsumerProposal()
 		return l.js.OrderedConsumer(ctx, l.name, jetstream.OrderedConsumerConfig{
 			DeliverPolicy: jetstream.DeliverAllPolicy,
 			HeadersOnly:   true,
-			NamePrefix:    "newest_" + nuid.Next(),
+			NamePrefix:    l.q.ownConsumer("newest", id),
 		})
-	}, discard)
+	}, func(id string, _ jetstream.Consumer) {
+		l.q.discard(l.name, jsapi.OrderedConsumer(l.q.ownConsumer("newest", id)))
+	})
 	if err != nil {
 		return nil, fmt.Errorf("jetstream: read the subjects of %q: %w", l.name, err)
 	}
-	defer discard(cons)
+	defer l.q.API().Discard(l.q.nc, l.name, cons)
 	records, err := cons.Messages()
 	if err != nil {
 		return nil, fmt.Errorf("jetstream: read the subjects of %q: %w", l.name, err)

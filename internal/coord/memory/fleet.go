@@ -44,6 +44,7 @@ type Fleet struct {
 	windows map[windowKey]int
 	claims  map[string]claimEntry[coord.InClaims]
 	spends  map[string]claimEntry[coord.InSpends]
+	notices map[string]noticeMark
 	worked  map[string]workedEntry
 	applies map[string]coord.NodeApply
 	budgets map[string]coord.Tally
@@ -331,6 +332,7 @@ func NewFleet() *Fleet {
 		windows:           map[windowKey]int{},
 		claims:            map[string]claimEntry[coord.InClaims]{},
 		spends:            map[string]claimEntry[coord.InSpends]{},
+		notices:           map[string]noticeMark{},
 		worked:            map[string]workedEntry{},
 		applies:           map[string]coord.NodeApply{},
 		budgets:           map[string]coord.Tally{},

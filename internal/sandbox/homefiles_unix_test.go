@@ -87,7 +87,7 @@ func TestAKilledHomeWriteIsClearedByTheNextLaunchOverItsKeptHome(t *testing.T) {
 		t.Fatalf("WriteFile: %v", err)
 	}
 	stage := sandboxtest.KilledHomeWrite(t, box, target, "new")
-	facts, err := homes.KeepBox(t.Context(), box.ID(), nil)
+	facts, err := homes.KeepBox(t.Context(), box.ID(), nil, nil)
 	if err != nil {
 		t.Fatalf("KeepBox: %v", err)
 	}

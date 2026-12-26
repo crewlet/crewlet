@@ -47,6 +47,23 @@
 // its subject ([Service.IssuerLogout]), read at the identity log's end; each `jti` is claimed fleet-wide once,
 // failing closed, and a notice that fails to verify climbs its source's curve.
 //
+// # What a notice names
+//
+// A sign-in still under way has no session a notice could end, so a notice also
+// leaves a mark in the coordination store ([NoticeMarks]):
+//
+//	notice                    marks                   ends, of what is under way
+//	logout with a `sid`       that issuer session     everything under it
+//	logout of a `sub` alone   the subject's blind     what did not surely begin since
+//	account disabled          the subject's blind,    what did not surely begin since
+//	                          at the latest its `iat`
+//	                          may mean, or now
+//
+// THE MARK COMES FIRST, before the log's end is read and before the epoch moves, and
+// a sign-in reads it last, once its session is recorded ([Service.openSignIn]): one
+// of the two sees the other. A person is reached by the link their row holds, so one
+// key covers whoever holds the subject, or nobody yet.
+//
 // # The rule that shapes every refusal on this surface
 //
 // A SIGN-IN SURFACE MUST NOT BE A ROSTER. Every failed sign-in answers one
@@ -344,10 +361,15 @@ type Directory interface {
 	// are sealed under whoever it names ([iamdomain.Reader.SignIn]).
 	SignIn(ctx context.Context, login, emailBlind string) (iamdomain.SignIn, error)
 
-	// PersonByIssuer resolves an issuer link's blind, on the same three
-	// answers, with where the person's counters stood
-	// ([iamdomain.Reader.PersonByIssuer]).
-	PersonByIssuer(ctx context.Context, blind string) (iamdomain.Sighting, iamdomain.Counters, error)
+	// SignInByIssuer resolves an issuer link's blind, on the same three answers,
+	// with where the person's counters stood ([iamdomain.Reader.SignInByIssuer]),
+	// on rows that hold everything from does, zero for whatever they hold.
+	SignInByIssuer(ctx context.Context, blind string, from iamdomain.Through) (iamdomain.IssuerSignIn, error)
+
+	// IssuerHolder is who holds an issuer link's blind for a notice about it,
+	// empty for nobody, and whether this node vouches for that at end, the
+	// identity log's end read before ([iamdomain.Reader.IssuerHolder]).
+	IssuerHolder(ctx context.Context, blind string, end uint64) (person string, vouched bool, err error)
 
 	// SessionsToSignOut is the live sessions the issuer's back-channel
 	// logout ends, and whether this node vouches for the list at end, the
@@ -445,14 +467,24 @@ type Writer interface {
 	// expectation.
 	SetCredentials(ctx context.Context, in iamdomain.CredentialSet) (statelog.Result, error)
 
+	// EnrolAuthenticator gives a person an authenticator app, and
+	// ReplaceRecoveryCodes a new set of recovery codes, each in place of what
+	// they held and refused by its own rule over it in the snapshot.
+	EnrolAuthenticator(ctx context.Context, in iamdomain.AuthenticatorEnrolment) (statelog.Result, error)
+	ReplaceRecoveryCodes(ctx context.Context, in iamdomain.RecoveryCodes) (statelog.Result, error)
+
 	// SpendSecondFactor records a second factor as used, judged in the
 	// record's own snapshot.
 	SpendSecondFactor(ctx context.Context, in iamdomain.FactorSpend) (iamdomain.FactorSpent, error)
 
 	// SetPassword replaces a person's password and moves their revocation
 	// epoch in ONE record, judged by the caller's own proof in its snapshot
-	// — a person's change, or a reset link's spend.
+	// — a reset link's spend.
 	SetPassword(ctx context.Context, in iamdomain.PasswordSet) (statelog.Result, error)
+
+	// ChangeOwnPassword is SetPassword for somebody who proved the password
+	// they hold, refused where that is no longer the one held.
+	ChangeOwnPassword(ctx context.Context, in iamdomain.OwnPassword) (statelog.Result, error)
 
 	// SetIssuerLink links a person's own account at the issuer, the one
 	// link this surface makes: for the person who asked, through the
@@ -460,8 +492,8 @@ type Writer interface {
 	SetIssuerLink(ctx context.Context, in iamdomain.IssuerLinkEdit) (statelog.Result, error)
 }
 
-// Opener is what a password sign-in writes through where its rows came from
-// another node ([iamdomain.SignIn.Elsewhere], internal/engine's SignInElsewhere):
+// Opener is what a sign-in writes through where its rows came from another node
+// ([iamdomain.SignIn.Elsewhere], internal/engine's SignInElsewhere):
 // the same writes [Writer] makes here, judged on that node's rows. CloseSession is
 // the end of the session a step-up replaces, and leaves the time to open the new.
 type Opener interface {
@@ -811,6 +843,11 @@ type Options struct {
 	// once ([NoticeClaims]). REQUIRED with an Issuer.
 	Claims NoticeClaims
 
+	// Marks is where a notice from the issuer is left for the sign-ins still
+	// under way ([NoticeMarks]). REQUIRED, with an Issuer or not: the
+	// notice may come to a node that has one.
+	Marks NoticeMarks
+
 	// Devices is the browsers people are told on. REQUIRED.
 	Devices Devices
 
@@ -846,6 +883,7 @@ type Service struct {
 	flights  *flights
 	requests *requestKeys
 	claims   NoticeClaims
+	marks    NoticeMarks
 	devices  Devices
 
 	// rehashes are the password rewrites this surface runs after a
@@ -901,6 +939,7 @@ func New(opts Options) (*Service, error) {
 		{"Audit", opts.Audit == nil},
 		{"Devices", opts.Devices == nil},
 		{"Claims", opts.Issuer != nil && opts.Claims == nil},
+		{"Marks", opts.Marks == nil},
 	} {
 		if field.absent {
 			missing = append(missing, "Options."+field.name)
@@ -922,7 +961,8 @@ func New(opts Options) (*Service, error) {
 		sessions: auth.SessionSubjects(opts.Bootstrap, opts.Sessions),
 		sealer:   opts.Sealer,
 		clients:  opts.Clients, audit: opts.Audit, now: opts.Now,
-		seats: opts.Seats, issuer: opts.Issuer, claims: opts.Claims, devices: opts.Devices,
+		seats: opts.Seats, issuer: opts.Issuer, claims: opts.Claims, marks: opts.Marks,
+		devices: opts.Devices,
 	}
 	s.logouts.limit = maxLogoutFollowUps
 	if s.now == nil {

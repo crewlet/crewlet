@@ -411,6 +411,22 @@ var coordinatorEntries = map[string][]entryDrive{
 			}
 		},
 	}},
+	"KeepUnclaimed": {{
+		// IT ENDS NOTHING: it keeps what the job came to beside the run's row and puts its box
+		// to sleep, and leaves the run as running and unclaimed as it was, its completion's to claim.
+		name: "a finished job nobody comes for, kept by the node its box is on",
+		arrange: func(t *testing.T, rig *coordRig) {
+			jobFinished(t, rig)
+			// THE NODE THAT HOLDS THE SEAT, which alone may read a job whose record doesn't
+			// say that its harness connected its bridge ([Coordinator.unclaimed]).
+			rig.coordinator.node = nodeOf(rigLease.Owner)
+		},
+		call: func(t *testing.T, rig *coordRig) {
+			run, _, _ := rig.pending.Get(t.Context(), "t1")
+			rig.coordinator.KeepUnclaimed(run)
+			rig.coordinator.inflight.Wait()
+		},
+	}},
 	"RecordHanded": {{
 		// IT ENDS NOTHING: it records a token the poll's refresh is about to
 		// write into the run's box in the sealed set beside the job's row,
@@ -1404,9 +1420,9 @@ func (s *refusingStore) WithdrawLaunch(ctx context.Context, turnID string, w Wit
 	return s.inner.WithdrawLaunch(ctx, turnID, w)
 }
 
-func (s *refusingStore) KeepOutcome(ctx context.Context, run PendingRun, kept KeptOutcome) error {
+func (s *refusingStore) KeepOutcome(ctx context.Context, run PendingRun, kept KeptOutcome) (bool, error) {
 	if s.called("KeepOutcome") {
-		return errRefusedCall
+		return false, errRefusedCall
 	}
 	return s.inner.KeepOutcome(ctx, run, kept)
 }
@@ -1535,11 +1551,11 @@ func (s *refusingStore) AttachSandbox(ctx context.Context, turnID string, box Bo
 	return s.inner.AttachSandbox(ctx, turnID, box, fence)
 }
 
-func (s *refusingStore) MarkBoxPaused(ctx context.Context, turnID string, at time.Time) error {
+func (s *refusingStore) MarkBoxPaused(ctx context.Context, turnID, launch string, at time.Time) error {
 	if s.called("MarkBoxPaused") {
 		return errRefusedCall
 	}
-	return s.inner.MarkBoxPaused(ctx, turnID, at)
+	return s.inner.MarkBoxPaused(ctx, turnID, launch, at)
 }
 
 func (s *refusingStore) MarkRoomWait(ctx context.Context, turnID string, at time.Time) error {

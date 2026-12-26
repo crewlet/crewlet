@@ -336,6 +336,11 @@ type Resume struct {
 	// round's ([Runner.calledAfter]).
 	HarnessEnd sandbox.HarnessEnd
 
+	// OwnCalls is the tools of the harness's own whose calls were under way as
+	// it was cut off (sandbox.PendingRun.CutOffCalls), told to a session
+	// continued in its box ([prompts.CutOffIn]). Nil where no capture says.
+	OwnCalls []string
+
 	// Owed is the reads of the round the job's brief counted without listing them,
 	// its read cap spent, by place in the round's log
 	// (sandbox.LaunchRecord.OmittedCalls). The box's session copy holds them only

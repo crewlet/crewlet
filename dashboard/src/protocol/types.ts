@@ -1253,13 +1253,16 @@ export interface ElidedCall {
 /**
  * A run's decided ending, as the `executors` board carries it: when it was
  * decided, the reason it announces (empty for a run whose turn came back,
- * which announces nothing) and who stopped it, for a person's stop (empty
- * otherwise).
+ * which announces nothing), who stopped it, for a person's stop (empty
+ * otherwise), and whether the engine is still keeping its box's files for the
+ * conversation's next turn, minutes for a large home: absent on a row from an
+ * engine that does not say.
  */
 export interface ExecutorEnding {
   at: string;
   reason: string;
   stopped_by: string;
+  keeping_box?: boolean;
 }
 
 /**
@@ -7646,14 +7649,9 @@ export interface SessionAnswer {
    *  sessions names it by — absent exactly where `expires_at` is. */
   lineage?: string;
   status: SessionStatus;
-}
-
-/** What a client reads before anybody signs in (`GET /auth/config`). */
-export interface AuthConfig {
-  /** The floor every password is held to, in characters. */
-  min_password_length: number;
-  /** Whether a person signing in with a password must hold a second factor. */
-  second_factor: "required" | "optional";
+  /** Whether single sign-on opened the session, which is confirmed with a
+   *  second factor alone, never a password. */
+  opened_by_issuer: boolean;
 }
 
 /**

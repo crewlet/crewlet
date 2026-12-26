@@ -261,6 +261,7 @@ type IdentityReader interface {
 	Resolve(ctx context.Context, lineage, person string) (session.Identity, error)
 	SessionStanding(ctx context.Context, lineage string, end uint64) (iamdomain.HeldSession, error)
 	SignIn(ctx context.Context, login, emailBlind string) (iamdomain.SignIn, error)
+	SignInByIssuer(ctx context.Context, blind string, end uint64) (iamdomain.IssuerSignIn, error)
 	Through() iamdomain.Through
 }
 
@@ -404,6 +405,10 @@ type Backend struct {
 	// not run.
 	Identity IdentityReader
 
+	// People is the directory as the people pages read it ([PeopleHalf]), its
+	// reader nil where Identity is.
+	People PeopleHalf
+
 	// Ends is the identity log's two ending writes ([IdentityEnder]), nil until
 	// the core runtime is up and where the node publishes nothing.
 	Ends IdentityEnder
@@ -411,6 +416,9 @@ type Backend struct {
 	// Opens is the identity log's two writes a sign-in makes ([IdentityOpener]),
 	// nil where Ends is.
 	Opens IdentityOpener
+
+	// Changes is the people pages' changes ([PeopleChanger]), nil where Ends is.
+	Changes PeopleChanger
 
 	// Artifacts is the artifacts estate, run from boot by every data node
 	// ([ArtifactsHalf]): each side nil until the core runtime is up, and the
@@ -445,6 +453,12 @@ type Backend struct {
 	// answers with the position its rows are current through), and a
 	// barrier's own commit is nothing the request reads.
 	Reached func(ctx context.Context, at statelog.Position) error
+
+	// Beyond reports whether at, a position on a log this node follows that
+	// somebody held before asked, lies past that log's end, and where the end is
+	// ([statelog.ReadIndex.Beyond]); an error is a node that can't say. Nil says
+	// it can't.
+	Beyond func(ctx context.Context, at statelog.Position, asked time.Time) (end statelog.Position, beyond bool, err error)
 
 	// Answers is whether this copy OF THE OPERATION'S DOMAIN may answer a
 	// request now ([statelog.Health.Answers]): serving (drained since its

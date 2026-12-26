@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"slices"
@@ -269,6 +270,7 @@ func (s *Service) beginFlight(w http.ResponseWriter, r *http.Request, f flight,
 		return
 	}
 	f.State, f.Nonce, f.Verifier, f.Began = minted.State, minted.Nonce, minted.Verifier, began
+	f.Stamped = s.begins(r.Context())
 	var where string
 	if handed != nil {
 		where, err = s.issuer.InvitationURL(r.Context(), minted, *handed, s.requests.active)
@@ -305,17 +307,34 @@ func noIssuer(w http.ResponseWriter) {
 		map[string]string{"detail": "This deployment doesn't offer single sign-on."})
 }
 
-// issuerUnavailable answers an issuer this node could not read, or whose
-// discovery document it will not sign in with (the operator's to fix, so
-// logged at ERROR): a 503 a person may retry once the issuer is back.
+// issuerUnavailable answers an [oidc.ErrUnreachable]: a 503 a person may retry
+// once what it says is wrong is over.
 func issuerUnavailable(w http.ResponseWriter, r *http.Request, err error) {
-	if errors.Is(err, oidc.ErrUnusable) {
-		log.ErrorContext(r.Context(), "api_issuer_unusable", "error", err)
-	} else {
-		log.WarnContext(r.Context(), "api_issuer_unreachable", "error", err)
-	}
+	logUnavailable(r.Context(), err)
 	httpjson.UnavailableWith(w, httpjson.CodeUnavailable, httpjson.RetrySeconds(oidc.RetryFloor),
 		httpjson.Detail{"detail": "Single sign-on isn't answering. Try again in a moment."})
+}
+
+// logUnavailable logs an [oidc.ErrUnreachable] under the event of what is wrong.
+func logUnavailable(ctx context.Context, err error) {
+	level, event := unavailableEvent(err)
+	log.Log(ctx, level, event, "error", err)
+}
+
+// unavailableEvent is what an [oidc.ErrUnreachable] is logged as. "UNREACHABLE" IS
+// SAID OF THE ISSUER ALONE: a node with no measure of the fleet's time, or with no
+// room for another exchange, is where to look for those, and a discovery document
+// this engine won't sign in with is the operator's to fix, so an ERROR.
+func unavailableEvent(err error) (slog.Level, string) {
+	switch {
+	case errors.Is(err, oidc.ErrUnusable):
+		return slog.LevelError, "api_issuer_unusable"
+	case errors.Is(err, oidc.ErrUndated):
+		return slog.LevelWarn, "api_issuer_token_undated"
+	case errors.Is(err, oidc.ErrBusy):
+		return slog.LevelWarn, "api_issuer_exchanges_full"
+	}
+	return slog.LevelWarn, "api_issuer_unreachable"
 }
 
 // The outcomes a callback names where it lands a browser that did not finish,
@@ -345,6 +364,12 @@ const (
 	outcomeAddressMismatch = "issuer_address_mismatch"
 	// outcomeTaken: the subject is already linked to somebody else here.
 	outcomeTaken = "issuer_taken"
+	// outcomeLoginTaken: somebody took the login chosen for a redemption while
+	// the person was at the issuer. The link stands, for another login.
+	outcomeLoginTaken = "issuer_login_taken"
+	// outcomeSeatTaken: somebody was bound to the invitation's seat since, which
+	// only a new invitation mends.
+	outcomeSeatTaken = "issuer_seat_taken"
 	// outcomeFactor: the company asks this person's own second factor after
 	// the issuer's sign-in; the screen asks for the code
 	// ([Service.IssuerFactor]).
@@ -352,9 +377,13 @@ const (
 	// outcomeFactorMissing: the company asks a second factor of this person,
 	// who holds none here; an administrator's sign-in link sets one up.
 	outcomeFactorMissing = "issuer_second_factor_missing"
-	// outcomeJoined: the invitation is redeemed and this node has not applied
-	// it yet, so it opened no session. Sign in with single sign-on.
+	// outcomeJoined: the invitation is redeemed and no session was opened, this
+	// node not having applied it yet or its sign-in refused. Sign in with single
+	// sign-on.
 	outcomeJoined = "issuer_joined"
+	// outcomeUnfinished: this node could not finish it, or can't say whether it
+	// did, so the screen claims neither ([landsAs]).
+	outcomeUnfinished = "issuer_unfinished"
 )
 
 // The dashboard screens a callback lands a browser on: the screens around the
@@ -416,11 +445,7 @@ func (s *Service) IssuerCallback(w http.ResponseWriter, r *http.Request) {
 		s.refuseReturn(w, r, landing, outcomeRefused, string(refused.Reason)+" "+refused.IssuerError)
 		return
 	case err != nil:
-		if errors.Is(err, oidc.ErrUnusable) {
-			log.ErrorContext(r.Context(), "api_issuer_unusable", "error", err)
-		} else {
-			log.WarnContext(r.Context(), "api_issuer_unreachable", "error", err)
-		}
+		logUnavailable(r.Context(), err)
 		land(w, r, landing, outcomeUnavailable)
 		return
 	}
@@ -434,10 +459,21 @@ func (s *Service) IssuerCallback(w http.ResponseWriter, r *http.Request) {
 		land(w, r, landing, outcomeUnavailable)
 		return
 	}
+	// A NOTICE THAT CAME WHILE THE BROWSER WAS AWAY ends every purpose alike: an
+	// account the issuer ended signs nobody in, joins nobody and is linked to nobody.
+	switch over, err := s.noticedOver(r.Context(), f.nameable(blind, under)); {
+	case err != nil:
+		log.WarnContext(r.Context(), "api_issuer_marks_unread", "error", err)
+		land(w, r, landing, outcomeUnavailable)
+		return
+	case over:
+		s.refuseReturn(w, r, landing, string(httpjson.CodeSignInRefused), errNoticed.Error())
+		return
+	}
 	nav := newNavigation()
 	switch f.Purpose {
 	case purposeSignIn:
-		s.signInThroughIssuer(nav, r, blind, under)
+		s.signInThroughIssuer(nav, r, f, blind, under)
 		nav.arrive(w, r, s.at(landSignedIn), landing)
 	case purposeInvite:
 		s.redeemThroughIssuer(nav, r, f, identity, blind, under)
@@ -539,9 +575,16 @@ func (s *Service) issuerSessionBlind(ctx context.Context, sid string) (string, e
 // THE SESSION CARRIES NO DATABLE PROOF: the issuer said who is at the
 // keyboard, which is no step-up, so every gesture asking one goes through the
 // engine's own factor ([Service.stepUpWithFactor]).
-func (s *Service) signInThroughIssuer(nav *navigation, r *http.Request, blind, under string) {
+func (s *Service) signInThroughIssuer(nav *navigation, r *http.Request, f flight,
+	blind, under string) {
 
-	held, vouched, err := s.directory.PersonByIssuer(r.Context(), blind)
+	bounded, cancel := context.WithTimeout(r.Context(), signInBudget)
+	defer cancel()
+	found, err := s.directory.SignInByIssuer(r.Context(), blind, iamdomain.Through{})
+	if found.Elsewhere {
+		r = r.WithContext(bounded)
+	}
+	held := found.Person
 	switch {
 	case err != nil:
 		log.WarnContext(r.Context(), "api_issuer_lookup_failed", "error", err)
@@ -557,13 +600,14 @@ func (s *Service) signInThroughIssuer(nav *navigation, r *http.Request, blind, u
 		log.InfoContext(r.Context(), "api_issuer_sign_in_refused", "reason", "stage "+string(held.Stage))
 		nav.refuse(string(httpjson.CodeSignInRefused))
 		return
-	case s.policy().IssuerSecondFactor.Asks(slices.Contains(held.Grants, iam.GrantAdmin)):
-		s.askIssuerFactor(nav, r, held, vouched, blind, under)
+	case s.policy().IssuerSecondFactor.Asks(found.Admin):
+		s.askIssuerFactor(nav, r, f, found, blind, under)
 		return
 	}
 	if _, ok := s.openSignIn(nav, r, held, signIn{method: types.SignInIssuer, issuer: true,
-		proof:         iamdomain.SessionProof{Issuer: blind, VouchedAt: &vouched},
-		issuerSession: under, provedAt: &fleettime.Proved{}}); ok {
+		proof:     iamdomain.SessionProof{Issuer: blind, VouchedAt: &found.Counters},
+		elsewhere: found.Elsewhere, after: provedOn(found.SignIn()),
+		issuerSession: under, provedAt: &fleettime.Proved{}, began: f.Stamped}); ok {
 		nav.WriteHeader(http.StatusOK)
 	}
 }
@@ -572,9 +616,10 @@ func (s *Service) signInThroughIssuer(nav *navigation, r *http.Request, blind, u
 // engine's own second factor of (ADR-0185) in a factor flight, and lands the
 // browser where it asks for the code. A person holding no factor is refused
 // and told why: nothing here can enrol one from the issuer's word.
-func (s *Service) askIssuerFactor(nav *navigation, r *http.Request, held iamdomain.Sighting,
-	vouched iamdomain.Counters, blind, under string) {
+func (s *Service) askIssuerFactor(nav *navigation, r *http.Request, f flight, found iamdomain.IssuerSignIn,
+	blind, under string) {
 
+	held := found.Person
 	if !holdsSecondFactor(held) {
 		s.issuerRefused(r)
 		log.InfoContext(r.Context(), "api_issuer_sign_in_refused", "reason", "no second factor to ask")
@@ -582,7 +627,7 @@ func (s *Service) askIssuerFactor(nav *navigation, r *http.Request, held iamdoma
 		return
 	}
 	sealed, err := s.flights.seal(flight{Purpose: purposeFactor, Person: held.ID, Link: blind, Under: under,
-		Vouched: &vouched, Began: s.flightClock().Started()})
+		Vouched: &found.Counters, Rows: found.Through, Began: s.flightClock().Started(), Stamped: f.Stamped})
 	if err != nil {
 		log.ErrorContext(r.Context(), "api_issuer_flight_seal_failed", "error", err)
 		nav.refuse(outcomeUnavailable)
@@ -627,9 +672,14 @@ func (s *Service) IssuerFactor(w http.ResponseWriter, r *http.Request) {
 			map[string]string{"detail": "That sign-in has expired. Sign in with single sign-on again."})
 		return
 	}
-	person, ok := s.factorPerson(w, r, f)
+	bounded, cancel := context.WithTimeout(r.Context(), signInBudget)
+	defer cancel()
+	found, ok := s.factorPerson(w, r, f)
 	if !ok {
 		return
+	}
+	if found.Elsewhere {
+		r = r.WithContext(bounded)
 	}
 	if in.Code == "" {
 		httpjson.Fail(w, http.StatusUnauthorized, httpjson.CodeSecondFactorRequired)
@@ -637,34 +687,38 @@ func (s *Service) IssuerFactor(w http.ResponseWriter, r *http.Request) {
 	}
 	adm := s.uncounted(r)
 	attempt := authevents.Failure{Source: adm.source, Method: types.FailSecondFactor}
-	factor, factored := s.proveSecondFactor(w, r, adm, attempt, iamdomain.SignIn{Person: person}, in.Code)
+	factor, factored := s.proveSecondFactor(w, r, adm, attempt, found, in.Code)
 	if !factored {
 		return
 	}
 	http.SetCookie(w, flightCookie(""))
-	s.completeSignIn(w, r, person, signIn{method: types.SignInIssuer, factor: factor.factor,
-		proof:  iamdomain.SessionProof{Issuer: f.Link, VouchedAt: f.Vouched, Factor: factor.credential},
-		issuer: true, issuerSession: f.Under})
+	s.completeSignIn(w, r, found.Person, signIn{method: types.SignInIssuer, factor: factor.factor,
+		proof:     iamdomain.SessionProof{Issuer: f.Link, VouchedAt: f.Vouched, Factor: factor.credential},
+		elsewhere: found.Elsewhere, after: provedOn(found),
+		issuer: true, issuerSession: f.Under, began: f.Stamped})
 }
 
 // factorPerson is the person a factor flight names, read again BEFORE A CODE IS
 // SPENT: one the issuer's word no longer signs in (unlinked, signed out everywhere,
-// suspended, or holding no factor since) is refused as a sign-in is. The session's
-// own record still judges the word.
+// suspended, holding no factor since, or ended by its notice) is refused as a
+// sign-in is. The session's own record still judges the word. ON ROWS NO OLDER than
+// the ones that found them, which another node may have answered.
 func (s *Service) factorPerson(w http.ResponseWriter, r *http.Request, f flight) (
-	iamdomain.Sighting, bool) {
+	iamdomain.SignIn, bool) {
 
-	held, now, err := s.directory.PersonByIssuer(r.Context(), f.Link)
+	found, err := s.directory.SignInByIssuer(r.Context(), f.Link, f.Rows)
+	held := found.Person
 	switch {
 	case err != nil:
 		auth.UnavailableIdentity(w, err)
-		return iamdomain.Sighting{}, false
-	case held.ID != f.Person || now.MovedPast(*f.Vouched) || !stageAdmits(held.Stage) || !holdsSecondFactor(held):
+		return iamdomain.SignIn{}, false
+	case held.ID != f.Person || found.Counters.MovedPast(*f.Vouched) || !stageAdmits(held.Stage) || !holdsSecondFactor(held):
 		s.issuerRefused(r)
 		httpjson.Fail(w, http.StatusUnauthorized, httpjson.CodeSignInRefused)
-		return iamdomain.Sighting{}, false
+		return iamdomain.SignIn{}, false
 	}
-	return held, true
+	over, err := s.noticedOver(r.Context(), f.nameable(f.Link, f.Under))
+	return found.SignIn(), s.answerNoticed(w, r, signIn{issuer: true}, over, err)
 }
 
 // redeemThroughIssuer redeems the flight's invitation for the subject the
@@ -694,11 +748,17 @@ func (s *Service) redeemThroughIssuer(nav *navigation, r *http.Request, f flight
 	}
 	// A SUBJECT SOMEBODY HOLDS signs them in, never a second person; asked
 	// first for its own outcome, and decided again by the record.
-	switch holder, _, err := s.directory.PersonByIssuer(r.Context(), blind); {
+	switch holder, err := s.directory.SignInByIssuer(r.Context(), blind, iamdomain.Through{}); {
 	case err != nil:
+		log.WarnContext(r.Context(), "api_issuer_redemption_unavailable", "invitation", held.ID, "error", err)
 		nav.refuse(outcomeUnavailable)
 		return
-	case holder.ID != "":
+	case holder.Elsewhere:
+		// A REDEMPTION IS MADE ON THIS NODE'S OWN COPY OR NOT AT ALL, and that is out.
+		log.WarnContext(r.Context(), "api_issuer_redemption_unavailable", "invitation", held.ID)
+		nav.refuse(outcomeUnavailable)
+		return
+	case holder.Person.ID != "":
 		log.InfoContext(r.Context(), "api_issuer_redemption_refused",
 			"reason", "the subject is linked to somebody", "invitation", held.ID)
 		nav.refuse(outcomeTaken)
@@ -706,21 +766,23 @@ func (s *Service) redeemThroughIssuer(nav *navigation, r *http.Request, f flight
 	}
 	person, redeemed, ok := s.enrolInvited(nav, r, held, invitedAs{secret: f.Secret, login: f.Login,
 		name: f.Name, email: email, issuer: blind})
-	switch {
-	case !ok:
+	if !ok {
 		return
-	case redeemed.Outcome != statelog.OutcomeApplied:
-		// SAVED AND NOT HERE YET, as [Service.RedeemInvite] answers it: on
-		// the sign-in, since the link is spent.
+	}
+	opened := redeemed.Outcome == statelog.OutcomeApplied
+	if opened {
+		_, opened = s.openSignIn(nav, r, person, signIn{method: types.SignInIssuer,
+			proof:  iamdomain.SessionProof{Issuer: blind, VouchedAt: &redeemed.At},
+			issuer: true, issuerSession: under, enrol: true, began: f.Stamped})
+	}
+	if !opened {
+		// JOINED, WHATEVER KEPT THE SESSION FROM OPENING, as [Service.RedeemInvite]
+		// answers it: on the sign-in, since the link is spent.
 		s.leaveHeld(nav, r)
 		nav.refuseOn(s.at(landSignIn), outcomeJoined)
 		return
 	}
-	if _, ok := s.openSignIn(nav, r, person, signIn{method: types.SignInIssuer,
-		proof:  iamdomain.SessionProof{Issuer: blind, VouchedAt: &redeemed.At},
-		issuer: true, issuerSession: under, enrol: true}); ok {
-		nav.WriteHeader(http.StatusOK)
-	}
+	nav.WriteHeader(http.StatusOK)
 }
 
 // linkThroughIssuer links the subject to the person who began the flight,
@@ -801,6 +863,16 @@ func (n *navigation) refuseOn(screen, outcome string) {
 	n.screen = screen
 }
 
+// failAs answers a refusal in code and detail, or, for a callback's browser, which is
+// handed no sentence, lands it on outcome.
+func failAs(w http.ResponseWriter, outcome string, status int, code httpjson.Code, detail string) {
+	if nav, ok := w.(*navigation); ok {
+		nav.refuse(outcome)
+		return
+	}
+	httpjson.FailWith(w, status, code, map[string]string{"detail": detail})
+}
+
 func newNavigation() *navigation { return &navigation{header: http.Header{}} }
 
 func (n *navigation) Header() http.Header { return n.header }
@@ -835,10 +907,22 @@ func (n *navigation) arrive(w http.ResponseWriter, r *http.Request, done, failed
 	}
 	// THE ENVELOPE'S OWN CODE ([httpjson.Fail]): every refusal names it.
 	var refusal struct {
-		Code string `json:"error"`
+		Code httpjson.Code `json:"error"`
 	}
-	if json.Unmarshal(n.body.Bytes(), &refusal) != nil || refusal.Code == "" {
-		refusal.Code = outcomeUnavailable
+	_ = json.Unmarshal(n.body.Bytes(), &refusal)
+	land(w, r, failed, landsAs(refusal.Code))
+}
+
+// landsAs is the outcome a gesture's own refusal lands a browser on. A CLOSED SET,
+// since a landing carries no sentence and the screen says each in its own words: the
+// two a person can act on by their own code, a read this node could not make, and for
+// every other code that it did not finish, which claims nothing about what was saved.
+func landsAs(code httpjson.Code) string {
+	switch code {
+	case httpjson.CodeSignInRefused, httpjson.CodeInviteSpent:
+		return string(code)
+	case httpjson.CodeIdentityUnavailable:
+		return outcomeUnavailable
 	}
-	land(w, r, failed, refusal.Code)
+	return outcomeUnfinished
 }

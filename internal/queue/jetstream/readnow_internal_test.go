@@ -69,10 +69,10 @@ func TestAReadOfWhatAConsumerHoldsNowEndsOnTheBrokersAnswer(t *testing.T) {
 
 			reply := <-sent
 			p.deliver(&nats.Msg{Subject: reply, Data: []byte("{}")})
-			got, answered, err := p.ask(t.Context(), 1, 0, bound)
-			if len(got) != 1 || !answered || err != nil {
+			got, end, err := p.ask(t.Context(), 1, 0, 0, bound)
+			if len(got) != 1 || !end.answered() || err != nil {
 				t.Fatalf("the next read returned %d record(s), answered %v, %v; want the 1 the "+
-					"broker answered the failed read with", len(got), answered, err)
+					"broker answered the failed read with", len(got), end.answered(), err)
 			}
 			if len(sent) != 0 {
 				t.Errorf("the next read asked the broker again for the record it held")
@@ -108,8 +108,8 @@ type readResult struct {
 func readingNow(ctx context.Context, p *puller, n int, unanswered time.Duration) <-chan readResult {
 	done := make(chan readResult, 1)
 	go func() {
-		got, answered, err := p.ask(ctx, n, 0, unanswered)
-		done <- readResult{got, answered, err}
+		got, end, err := p.ask(ctx, n, 0, 0, unanswered)
+		done <- readResult{got, end.answered(), err}
 	}()
 	return done
 }

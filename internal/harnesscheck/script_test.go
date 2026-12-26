@@ -20,8 +20,14 @@ const (
 	standingRule = "The standing word is " + standingWord + "."
 	checkoutWord = "avocet-in-the-repository"
 	checkoutRule = "The repository's word is " + checkoutWord + "."
+	importedWord = "godwit-in-the-import"
+	importedRule = "The imported file's word is " + importedWord + "."
 	cloneWord    = "plover-in-the-clone"
 	cloneRule    = "The cloned repository's word is " + cloneWord + "."
+	skillWord    = "dunlin-the-skill" // its name
+	besideWord   = "whimbrel-beside-the-skill"
+	besideEntry  = ".claude-plugin"
+	checkedName  = "checked"
 	cloneName    = "cloned" // in the workspace, and its skill's
 	firstBrief   = "check-brief-one: read the check's word, then say it"
 	firstAnswer  = "check-answer-one"
@@ -32,9 +38,13 @@ const (
 	sizedAnswer  = "check-answer-sized"
 	noteBrief    = "check-brief-note: work until you are told the word, then say it"
 	noteAnswer   = "check-answer-note"
+	fullBrief    = "check-brief-full: work until your session is full, then answer"
+	fullAnswer   = "check-answer-full"
 	capBrief     = "check-brief-cap: go on until you are stopped"
 	limitBrief   = "check-brief-limit: answer at once"
 	lostBrief    = "check-brief-lost: answer at once, once you are heard out"
+	cutBrief     = "check-brief-cut: answer at once, in more words than you may"
+	halfAnswer   = "check-ans" // how firstAnswer begins, all of it a reply cut short says
 	hostBrief    = "check-brief-host: answer at once"
 	hostAnswer   = "check-answer-host"
 
@@ -58,6 +68,12 @@ const (
 	// one token.
 	sizedSteps = 4
 	sizedWord  = " a"
+
+	// fullSteps is how many commands a session works before it is at its harness's
+	// point, a note handed with the last one's result ([fact.compactedNote]), and
+	// fullStep each command, by its number: one spelled apart from what it prints.
+	fullSteps = 3
+	fullStep  = "echo full-step-$((40+%d))"
 
 	// turnCap is the requests the capped run is held to, and capSlack those an
 	// engine-side stop lets by: the one in flight as it fires, and one its
@@ -86,8 +102,8 @@ type script struct {
 	// ([script.sizeNext]).
 	size  int64
 	brief bool
-	// broke says the reply to [lostBrief] was broken off once.
-	broke bool
+	// broke is each brief whose first reply was cut short ([script.cutShort]).
+	broke map[string]bool
 }
 
 // mostTries is how often the model asks again for a call whose result never
@@ -115,8 +131,12 @@ func (s *script) reply(r wiretest.Request) wiretest.Reply {
 			return called(shell.Run("true"))
 		}
 	case r.Prompted(lostBrief):
-		reply := answered(firstAnswer)
-		reply.Broken, s.broke = !s.broke, true
+		reply := s.cutShort(r, lostBrief)
+		reply.Broken = reply.Text == halfAnswer
+		return reply
+	case r.Prompted(cutBrief):
+		reply := s.cutShort(r, cutBrief)
+		reply.Cut = reply.Text == halfAnswer
 		return reply
 	case r.Prompted(hostBrief):
 		return answered(hostAnswer)
@@ -129,6 +149,17 @@ func (s *script) reply(r wiretest.Request) wiretest.Reply {
 		reply := answered(sizedAnswer)
 		reply.In = int(s.size) - reply.Out
 		return reply
+	case r.Prompted(fullBrief):
+		// WORDS ALONE ONCE IT IS FULL: the next request may be for a summary, and a
+		// harness whose summary comes as a call compacts nothing.
+		if shell, ok := r.Shell(); ok && s.size > 0 && len(r.Results) < fullSteps {
+			reply := called(shell.Run(fmt.Sprintf(fullStep, len(r.Results))))
+			if len(r.Results) == fullSteps-1 {
+				reply.In, s.size = int(s.size)-reply.Out, 0
+			}
+			return reply
+		}
+		return answered(fullAnswer)
 	case r.Prompted(noteBrief):
 		shell, ok := r.Shell()
 		switch told := r.Holds(noteWord) && r.Holds(spokeWord); {
@@ -190,6 +221,26 @@ func called(call wiretest.Call) wiretest.Reply {
 }
 
 func answered(text string) wiretest.Reply { return wiretest.Reply{Text: text, In: 9000, Out: 90} }
+
+// cutShort is the answer to brief of a model whose first reply stops halfway: asked to go on
+// from what it said, it says the rest alone, and asked afresh, all of it. IT COUNTS WHAT
+// IT IS SENT, as a provider does: a harness's record tells the two apart by it.
+func (s *script) cutShort(r wiretest.Request, brief string) wiretest.Reply {
+	reply := answered(firstAnswer)
+	for _, said := range [][]string{{r.System}, r.Prompts, r.Answers, r.Results} {
+		reply.In += len(strings.Join(said, " "))
+	}
+	switch {
+	case !s.broke[brief]:
+		if s.broke == nil {
+			s.broke = map[string]bool{}
+		}
+		s.broke[brief], reply.Text = true, halfAnswer
+	case r.Answered(halfAnswer) || r.Prompted(halfAnswer):
+		reply.Text = strings.TrimPrefix(firstAnswer, halfAnswer)
+	}
+	return reply
+}
 
 // asks reports whether the model asks for the call whose result is word: one
 // the request offers, whose result it does not hold, not asked for too often.

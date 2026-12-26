@@ -377,6 +377,16 @@ func frontmatter(raw []byte) ([]string, bool) {
 	return lines[1 : 1+end], true
 }
 
+// pastFrontmatter is raw less its [frontmatter], as Claude Code 2.1.310 and 2.1.330 hand a
+// file they import (measured).
+func pastFrontmatter(raw []byte) []byte {
+	front, ok := frontmatter(raw)
+	if !ok {
+		return raw
+	}
+	return []byte(strings.Join(strings.Split(string(raw), "\n")[len(front)+2:], "\n"))
+}
+
 // copilotScopedAway reports whether raw's frontmatter scopes it to paths,
 // read as Copilot 1.0.129 reads a rules or instructions file, line by line
 // (measured, rows F1 and i1): the first of s's keys with a `<key>:` line

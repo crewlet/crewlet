@@ -242,7 +242,7 @@ const MaxFailureBytes = MaxRunTextBytes - failureReserve
 // fitResult holds a collected run's account to its record: the report and the
 // failure to [MaxRunTextBytes] by whole lines, plus the transcript and the
 // refs (the run's own and its push record's, one budget, [boundPushed]).
-// Applied ONCE, where every collected result enters the coordinator, before
+// Applied where every collected result enters the coordinator, before
 // anything is published or resumed, so the record, its retries and the
 // reviewer's [runReport] carry the same text; here rather than in a runner
 // because the coordinator trusts no runner ([collectedRecord]) and an
@@ -254,16 +254,18 @@ func fitResult(result Result) Result { return fitText(boundBox(result)) }
 
 // boundBox is the half of [fitResult] that reads no model: the
 // transcript, the delivered refs and the steps held to their bounds, what was
-// left out counted. Applied ONCE, where the box is read: a second pass counts nothing.
-// The transcript's counts are ADDED to a runner's, which counted what it left
-// out as it read the transcript: that one is within the bound, so this keeps
-// it whole and adds nothing. A count below zero is no count.
+// left out counted. Applied where the box is read, and again on what is kept of
+// the job ([outcomeOf]), where it changes nothing: each count is ADDED to the
+// one it finds. So is it to a runner's, which counted what it left out as it read
+// the transcript: that one is within the bound, and this keeps it whole. A count
+// below zero is no count.
 func boundBox(result Result) Result {
 	text, lines, bytes := boundTranscript(result.Transcript)
 	result.Transcript = text
 	result.TranscriptElidedLines = max(result.TranscriptElidedLines, 0) + lines
 	result.TranscriptElidedBytes = max(result.TranscriptElidedBytes, 0) + bytes
-	result.DeliveredRefs, result.DeliveredRefsElided = boundRefs(result.DeliveredRefs)
+	refs, elided := boundRefs(result.DeliveredRefs)
+	result.DeliveredRefs, result.DeliveredRefsElided = refs, max(result.DeliveredRefsElided, 0)+elided
 	result.Steps, result.StepsDropped = runstep.Bound(result.Steps, result.StepsDropped)
 	if len(result.Event) > MaxRunEventBytes {
 		// DROPPED WHOLE, never cut: a cut event is no JSON, and the one
@@ -359,6 +361,36 @@ func fitText(result Result) Result {
 	// AND WHAT BECAME OF THE CHANGES IT ASKED TO OPEN, each sentence as
 	// that one is ([fitOpened]).
 	result.Opened = fitOpened(result.Opened)
+	return result
+}
+
+// asRecorded is result with what its box said beside those texts as the launch's
+// record ([collectedRecord]) and what is kept of the job ([outcomeOf]) carry it,
+// whatever the runner or the host made of it: a file in the box is one the run's
+// agent can write as long as the engine reads whole. The session and the release
+// are held to a harness's shapes, and one of any other shape is none, never cut
+// (a shortened id names another). A REASON is redacted, then cut to its bound:
+// why the run began a session anew, why another session was not deleted, why its
+// passes could not be read, and why its session was not kept, which quotes the
+// take's refusal and through it the box's archive.
+func asRecorded(result Result) Result {
+	if !ValidSessionID(result.SessionID) {
+		result.SessionID = ""
+	}
+	if !ValidRelease(result.HarnessVersion) {
+		result.HarnessVersion = ""
+	}
+	result.FellBack, result.SearchUnremoved = BoundFellBack(result.FellBack), unkeptReason(result.SearchUnremoved)
+	if result.Passes != nil {
+		passes := *result.Passes
+		passes.Unread = boundReason(passes.Unread, PassWhyMax)
+		result.Passes = &passes
+	}
+	if result.Kept != nil {
+		kept := *result.Kept
+		kept.NotKept = unkeptReason(kept.NotKept)
+		result.Kept = &kept
+	}
 	return result
 }
 
@@ -493,8 +525,12 @@ func fitPart(part RunPart, text string, budget int) string {
 // content ([github.com/crewlet/crewlet/internal/textcut]); a single line past
 // the whole budget leaves nothing, and the note says so.
 func wholeLines(part RunPart, text string, budget int) string {
-	return keepLines(part, text, budget, fmt.Sprintf(
-		"past the %d KiB a run's record carries for it", budget>>10))
+	return keepLines(part, text, budget, pastRecord(budget))
+}
+
+// pastRecord is why a piece was held to budget, in the words of its note.
+func pastRecord(budget int) string {
+	return fmt.Sprintf("past the %d KiB a run's record carries for it", budget>>10)
 }
 
 // keepLines is [wholeLines] with the note's reason given: why the lines it

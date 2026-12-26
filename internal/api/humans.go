@@ -183,12 +183,7 @@ func signInSurface(boot *config.Bootstrap, e *engine.Engine) (
 	}
 	// THE COMPANY'S SIGN-IN POLICY within this node's limits, read per
 	// request by the signer and the sign-in alike.
-	policy := signInPolicyOf(boot, func() *config.Company {
-		if c := e.Company(); c != nil {
-			return c.Config
-		}
-		return nil
-	})
+	policy := signInPolicyOf(boot, engineCompany(e))
 	material, err := boot.Secrets.TokenMaterial()
 	if err != nil {
 		return nil, nil, fmt.Errorf("api: the session signer: %w", err)
@@ -212,7 +207,7 @@ func signInSurface(boot *config.Bootstrap, e *engine.Engine) (
 		return nil, nil, errors.New("api: sign-in needs a keyring. Set " +
 			"`secrets.keys` in this node's config file")
 	}
-	issuer, err := issuerOf(boot)
+	issuer, err := issuerOf(boot, e.FleetTime())
 	if err != nil {
 		return nil, nil, err
 	}
@@ -248,7 +243,7 @@ func signInSurface(boot *config.Bootstrap, e *engine.Engine) (
 		// node's own identity copy is out of service.
 		Ends:    e.SessionEnds(writer),
 		EndsFor: func(person iam.Principal) authapi.Ender { return e.SessionEnds(writer.For(person)) },
-		// AND A PASSWORD SIGN-IN WRITES THROUGH ONE where its rows came from one.
+		// AND A SIGN-IN WRITES THROUGH ONE where its rows came from one.
 		Elsewhere: func(person iam.Principal) authapi.Opener {
 			return e.SignInElsewhere(writer.For(person).Author())
 		},
@@ -273,6 +268,8 @@ func signInSurface(boot *config.Bootstrap, e *engine.Engine) (
 		Issuer: issuer,
 		// THE FLEET'S CLAIMS, where a notice from the issuer is taken once.
 		Claims: e.Backends().Fleet,
+		// AND ITS MARKS, which a sign-in still under way is judged by.
+		Marks: e.Backends().Fleet,
 		// THE BROWSERS PEOPLE ARE TOLD ON, the ones the sweep judges and
 		// messages go to.
 		Devices: devices,
@@ -309,7 +306,7 @@ func signInSurface(boot *config.Bootstrap, e *engine.Engine) (
 // one: the issuer and the endpoints it publishes are the operator's chosen root
 // of trust, which a deployment may reach over a private path; internal/oidc
 // bounds each request and follows no redirect.
-func issuerOf(boot *config.Bootstrap) (authapi.RelyingParty, error) {
+func issuerOf(boot *config.Bootstrap, fleet fleettime.Clock) (authapi.RelyingParty, error) {
 	configured := boot.API.Auth.OIDC
 	if !configured.Configured() {
 		return nil, nil
@@ -318,6 +315,7 @@ func issuerOf(boot *config.Bootstrap) (authapi.RelyingParty, error) {
 		Issuer: configured.Issuer, ClientID: configured.ClientID,
 		RedirectURL: boot.API.ExternalBase() + config.OIDCCallbackPath,
 		Client:      httpx.Client(0),
+		Fleet:       fleet,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("api: the issuer `api.auth.oidc` names: %w", err)
@@ -356,6 +354,14 @@ func (d signInDirectory) SignIn(ctx context.Context, login, emailBlind string) (
 		err = fmt.Errorf("%w: %w", authapi.ErrNoRows, err)
 	}
 	return found, err
+}
+
+// SignInByIssuer is [signInDirectory.SignIn] for the issuer's account under blind
+// ([engine.Engine.SignInByIssuer]).
+func (d signInDirectory) SignInByIssuer(ctx context.Context, blind string, from iamdomain.Through) (
+	iamdomain.IssuerSignIn, error) {
+
+	return d.engine.SignInByIssuer(ctx, blind, from)
 }
 
 func (d signInDirectory) SessionsToSignOut(ctx context.Context, person, under string,
@@ -400,8 +406,12 @@ func directorySurface(boot *config.Bootstrap, e *engine.Engine) (guardedMounter,
 		return nil, errors.New("api: the people directory needs a keyring. " +
 			"Set `secrets.keys` in this node's config file")
 	}
+	// WHAT THIS NODE'S CONFIGURATION SAYS OF ITS CALLERS, from the same Tier A and
+	// the same company the request guard reads.
+	guard := auth.New(boot, e.FleetTime()).WithSignIn(signInPolicyOf(boot, engineCompany(e)))
 	surface, err := iamapi.New(iamapi.Options{
-		Directory: reader, Fleet: e.FleetTime(),
+		// THIS NODE'S ROWS OR ANOTHER'S, by whether its own copy is in service.
+		Directory: e.PeopleRows(), Fleet: e.FleetTime(),
 		// What whatever runs the engine withholds: the identity trail is
 		// the audit log's (ADR-0209).
 		Withheld: engine.WithheldFeatures(e),
@@ -411,9 +421,13 @@ func directorySurface(boot *config.Bootstrap, e *engine.Engine) (guardedMounter,
 		// is not an audit trail. The party is the caller's principal,
 		// whole — its name, the credential beside it, its grants and its
 		// id, which a person's own mint is decided on.
+		//
+		// THROUGH ANOTHER NODE while this one's copy is out of service, for
+		// what takes access away, and nothing else then.
 		Authority: func(principal iam.Principal) iamapi.Writer {
-			return writer.As(principal)
+			return e.PeopleWriter(writer, principal, guard.LineageSettings)
 		},
+		Elsewhere:    e.PeopleChangedElsewhere,
 		Opener:       sealer,
 		ExternalBase: boot.API.ExternalBase(),
 		// THIS NODE'S OWN ADMIN POSTURE, which the report reads to say
@@ -437,7 +451,7 @@ func directorySurface(boot *config.Bootstrap, e *engine.Engine) (guardedMounter,
 		// A the request guard is: which bearer authenticates is a pure
 		// function of that document, and this surface is built before the
 		// API's own guard exists.
-		TokenIDs: auth.New(boot, e.FleetTime()).TokenIDs,
+		TokenIDs: guard.TokenIDs,
 		// AND WHICH OF THEM ALONE MAY CHANGE A MANAGED COMPANY DOCUMENT
 		// (ADR-0030), from the same Tier A the config surface enforces it
 		// from.

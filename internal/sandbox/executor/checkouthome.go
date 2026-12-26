@@ -38,9 +38,11 @@ type checkoutHome struct {
 	// run makes; homeText keeps the text that file opens with.
 	fallback, homeText string
 	// listFrom is the shell writing agentsFrom, run by the script before the
-	// gate and by the launch's check ([checkoutHome.homeFile]); holdsFrom the
-	// oldest release whose script holds the home file, "" for every one.
-	listFrom, holdsFrom string
+	// gate and by the launch's check ([checkoutHome.homeFile]).
+	listFrom string
+	// linked is where an importing spec's linked checkouts have their text, each in a
+	// directory of its own (internal/notehelper's handDirectories), "" for none.
+	linked string
 	// own is the run's own instructions, written ahead of the home's
 	// (Copilot's share its one file), "" for none.
 	own string
@@ -66,8 +68,7 @@ func (h checkoutHome) holdsHome() bool { return len(h.agents) > 0 || h.agentsFro
 // file ([checkoutHome.holdHome]) no run could, before it starts, nothing of it
 // held ([sandbox.HomeFiles.Holdable]). One closed to writes is no reason: a run
 // that adds nothing to it leaves it as it is ([heldBack]), and one that would
-// says so itself ([checkoutHome.compose]). Nothing is refused where the box's
-// release holds no home file.
+// says so itself ([checkoutHome.compose]).
 func (r *Runner) homeHoldable(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest, paths Paths) error {
 	c, ok := r.harness.(checkoutHolder)
 	if !ok {
@@ -81,12 +82,6 @@ func (r *Runner) homeHoldable(ctx context.Context, box sandbox.Sandbox, req sand
 	refused := sandbox.HomeHoldable(ctx, box, live)
 	if refused == nil {
 		return nil
-	}
-	if carries, ok := r.harness.(carrier); ok && h.holdsFrom != "" {
-		release, silent, err := r.boxRelease(ctx, box, carries)
-		if err == nil && silent == "" && !releaseAtLeast(release, h.holdsFrom) {
-			return nil
-		}
 	}
 	return fmt.Errorf("executor: the box home's %s cannot be held and put back: %w", live, refused)
 }
@@ -432,6 +427,9 @@ func (h checkoutHome) launchConfig(paths Paths, spec checkoutSpec, repos []strin
 		config["share"] = map[string]string{"held": h.copied, "box": h.box, "lock": copyLockShell(),
 			"gone": copyGoneShell()}
 	}
+	if h.linked != "" {
+		config["linked"] = h.linked
+	}
 	if spec.ListedAs != "" {
 		config["listedAs"] = spec.ListedAs
 	}
@@ -641,6 +639,10 @@ func (h checkoutHome) saySkipped() string {
 	return h.sayWaits + fmt.Sprintf(`if [ -f %[1]s ] && [ ! -L %[1]s ] && [ -s %[1]s ]; then cat %[1]s >&2; rm -f %[1]s; fi`,
 		shellword.Quote(h.skipped()))
 }
+
+// addDirs is where checkout-launch lists, a path a line, the directories an importing
+// spec's harness is handed (internal/notehelper's addDirsFile).
+func (h checkoutHome) addDirs() string { return h.state + "/add-dirs" }
 
 // skipped is the run's skip log (internal/notehelper's skippedLog), which
 // [checkoutHome.saySkipped] prints once the harness has stopped.

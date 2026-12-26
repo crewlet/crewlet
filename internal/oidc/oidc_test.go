@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
 	"github.com/crewlet/crewlet/internal/oidc"
 	"github.com/crewlet/crewlet/internal/oidc/oidctest"
@@ -44,10 +45,28 @@ func (c *clock) advance(d time.Duration) {
 	c.at = c.at.Add(d)
 }
 
+// fleet is the fleet's time as a node whose own clock is now measures it: skew ahead
+// of the fleet's, within the error stated.
+func fleet(now func() time.Time, skew, within time.Duration) fleettime.Clock {
+	return fleettime.New(now, func() (time.Duration, time.Duration, bool) { return skew, within, true })
+}
+
 type rig struct {
 	issuer *oidctest.Issuer
 	rp     *oidc.RelyingParty
 	clock  *clock
+}
+
+// on is r with its relying party on a node of its own clock and measure.
+func (r rig) on(t *testing.T, now func() time.Time, measured fleettime.Clock) rig {
+	t.Helper()
+	rp, err := oidc.New(oidc.Settings{Issuer: r.issuer.URL, ClientID: clientID, RedirectURL: redirect,
+		Client: r.issuer.Client(), Now: now, Fleet: measured})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.rp = rp
+	return r
 }
 
 func newRig(t *testing.T, opts ...oidctest.Option) rig {
@@ -56,7 +75,7 @@ func newRig(t *testing.T, opts ...oidctest.Option) rig {
 	issuer := oidctest.New(t, append([]oidctest.Option{oidctest.WithClock(clk.now)}, opts...)...)
 	rp, err := oidc.New(oidc.Settings{
 		Issuer: issuer.URL, ClientID: clientID, RedirectURL: redirect,
-		Client: issuer.Client(), Now: clk.now,
+		Client: issuer.Client(), Now: clk.now, Fleet: fleet(clk.now, 0, 0),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -329,7 +348,8 @@ func TestSeveralAudiencesAreAdmittedWhenAzpNamesThisClient(t *testing.T) {
 func TestOnePersonIsADifferentSubjectToEachClient(t *testing.T) {
 	r := newRig(t)
 	other, err := oidc.New(oidc.Settings{Issuer: r.issuer.URL, ClientID: "globex-company",
-		RedirectURL: "https://globex.example.com/auth/oidc/callback", Client: r.issuer.Client(), Now: r.clock.now})
+		RedirectURL: "https://globex.example.com/auth/oidc/callback", Client: r.issuer.Client(), Now: r.clock.now,
+		Fleet: fleet(r.clock.now, 0, 0)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -664,7 +684,7 @@ func TestFlightsAreUnguessable(t *testing.T) {
 func TestAnUnreachableIssuerIsAFaultAndARefusalIsNot(t *testing.T) {
 	t.Run("nothing answers", func(t *testing.T) {
 		rp, err := oidc.New(oidc.Settings{Issuer: "https://" + httpxtest.Refusing(t), ClientID: clientID,
-			RedirectURL: redirect, Client: httpxtest.Pool(t)})
+			RedirectURL: redirect, Client: httpxtest.Pool(t), Fleet: fleettime.New(nil, nil)})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -739,7 +759,7 @@ func TestAnAnswerPastItsBoundIsAFault(t *testing.T) {
 func TestNewRefusesSettingsItCouldNeverSignInWith(t *testing.T) {
 	client := httpxtest.Pool(t)
 	good := oidc.Settings{Issuer: "https://issuer.example.com", ClientID: clientID, RedirectURL: redirect,
-		Client: client}
+		Client: client, Fleet: fleettime.New(nil, nil)}
 	if _, err := oidc.New(good); err != nil {
 		t.Fatalf("New(%+v): %v", good, err)
 	}
@@ -758,6 +778,7 @@ func TestNewRefusesSettingsItCouldNeverSignInWith(t *testing.T) {
 		{"no client id", func(s *oidc.Settings) { s.ClientID = "" }},
 		{"an http redirect", func(s *oidc.Settings) { s.RedirectURL = "http://acme.example.com/auth/oidc/callback" }},
 		{"no client", func(s *oidc.Settings) { s.Client = nil }},
+		{"no fleet clock", func(s *oidc.Settings) { s.Fleet = fleettime.Clock{} }},
 	} {
 		s := good
 		c.edit(&s)
@@ -868,5 +889,23 @@ func TestExchangesStartAtABoundedRate(t *testing.T) {
 	}
 	if _, err := r.rp.Redeem(context.Background(), f, "not-a-code"); !errors.Is(err, oidc.ErrBusy) {
 		t.Errorf("an exchange past the second's rate answered %v, want ErrBusy", err)
+	}
+}
+
+// A FAULT THAT IS NOT THE ISSUER'S SAYS WHOSE IT IS: each is answered as an issuer that
+// can't be reached is, and none says it is one. Mutation: word one as ErrUnreachable's.
+func TestAFaultElsewhereDoesNotBlameTheIssuersConnection(t *testing.T) {
+	t.Parallel()
+	for err, says := range map[error]string{
+		oidc.ErrUndated:  "this node has no measure of the fleet's time",
+		oidc.ErrBusy:     "this node is exchanging as many codes",
+		oidc.ErrUnusable: "discovery document",
+	} {
+		if !errors.Is(err, oidc.ErrUnreachable) {
+			t.Errorf("%q is not answered as an ErrUnreachable", err)
+		}
+		if got := err.Error(); !strings.Contains(got, says) || strings.Contains(got, "reached") {
+			t.Errorf("it says %q, want %q and nothing of reaching the issuer", got, says)
+		}
 	}
 }

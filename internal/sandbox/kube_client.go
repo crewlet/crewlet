@@ -196,12 +196,20 @@ func kubeStreamExec(cfg *rest.Config, core kubernetes.Interface, opening time.Du
 }
 
 // notUpgraded is err, an exec's, naming what to look at where the exec was refused its
-// WebSocket. One answered with a Kubernetes status says itself what is wrong (a right the
-// engine lacks, a pod that is gone); an API server older than 1.30 answers a bare 403.
+// WebSocket. One answered with a Kubernetes status says itself what is wrong (a pod that is
+// gone), but for a right the engine lacks: it names the one verb it asked for first, where a
+// WebSocket exec is a GET, authorised as `get` on every version and as `create` too from
+// 1.35. An API server older than 1.30 answers a bare 403.
 func notUpgraded(err error) error {
 	var refused *httpstream.UpgradeFailureError
 	var status apierrors.APIStatus
-	if !errors.As(err, &refused) || errors.As(refused.Cause, &status) {
+	switch {
+	case !errors.As(err, &refused):
+		return err
+	case apierrors.IsForbidden(refused.Cause):
+		return fmt.Errorf("the exec was refused, so its command did not run: the engine's account needs both get and "+
+			"create on pods/exec in the boxes' namespace: %w", err)
+	case errors.As(refused.Cause, &status):
 		return err
 	}
 	return fmt.Errorf("the exec was refused its WebSocket, so its command did not run: look at the API server's "+

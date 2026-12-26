@@ -172,8 +172,6 @@ func TestARecordARunLeftLostNeverFailsTheClear(t *testing.T) {
 				t.Errorf("Codex's config is %q, want the held copy", got)
 			}
 		}},
-		{name: "claude held instructions", plant: func(t *testing.T, p Paths) { leftDir(t, claude(p).held) },
-			want: []sandbox.HomeLeft{{Harness: ClaudeCodeName, What: sandbox.HomeLeftInstructions}}},
 		{name: "claude copied skills' records", plant: func(t *testing.T, p Paths) {
 			for _, record := range copyRecords {
 				leftDir(t, claude(p).copied+record)

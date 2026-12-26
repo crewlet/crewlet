@@ -49,7 +49,7 @@ func (b *Broker) setAsideLocked(sub *subscription, m *consumer, evs []*events.Ev
 	}
 	var back []asideEntry
 	for _, ev := range evs {
-		entry := asideEntry{ev: ev, key: key, arrival: sub.arrived[ev]}
+		entry := asideEntry{ev: ev, key: key, arrival: sub.arrived[ev].nth}
 		if m.readmits.Back(key, ev.ID) {
 			back = append(back, entry)
 			continue
@@ -117,7 +117,7 @@ func (b *Broker) handBackAsideLocked(sub *subscription, m *consumer, reason stri
 			return false
 		}
 		delete(sub.keptBy, ev)
-		held = append(held, asideEntry{ev: ev, arrival: sub.arrived[ev]})
+		held = append(held, asideEntry{ev: ev, arrival: sub.arrived[ev].nth})
 		return true
 	})
 	m.aside, m.readmits = nil, nil

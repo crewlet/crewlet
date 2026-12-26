@@ -64,39 +64,43 @@ func endThrough(ctx context.Context, r *Router) (iamdomain.Ended, error) {
 // refusedBeforeAsking.
 func TestAnEndCrossesWithWhoMadeIt(t *testing.T) {
 	t.Parallel()
-	f := newFleet(t, "data-a")
-	run := &ender{answer: endedAt}
-	f.nodes["data-a"].set(func(n *fakeNode) { n.ends = run })
-	got, err := endThrough(t.Context(), f.client)
-	if err != nil || got != endedAt {
-		t.Fatalf("the end = %+v, %v, want %+v", got, err, endedAt)
-	}
-	if ran := run.calls(); len(ran) != 1 || ran[0] != signedOut {
-		t.Errorf("the data node ran %+v, want %+v", ran, signedOut)
-	}
-	floors := f.client.floorsFor(opIdentitySession.spec)
-	if len(floors) != 1 || floors[0] != endedAt.Result.Position {
-		t.Errorf("the next caller is checked at %v, want %v", floors, endedAt.Result.Position)
-	}
-	if got, err := f.client.Ends().Sessions(t.Context(), signedOut.By, signedOut.Person,
-		signedOut.Reason, signedOut.OpID); err != nil || got.Epoch != endedAt.Epoch {
-		t.Errorf("everything ended = %+v, %v, want epoch %d", got, err, endedAt.Epoch)
-	}
-	before := len(run.calls())
-	if _, err := f.client.Ends().Session(t.Context(), iamdomain.Author{}, sessionLineage, sessionPerson,
-		"signed out", "op-2"); err == nil || len(run.calls()) != before {
-		t.Errorf("an end naming nobody = %v and ran %d times, want it refused here", err, len(run.calls())-before)
-	}
+	inBubble(t, func(t *testing.T) {
+		f := newFleet(t, "data-a")
+		run := &ender{answer: endedAt}
+		f.nodes["data-a"].set(func(n *fakeNode) { n.ends = run })
+		got, err := endThrough(t.Context(), f.client)
+		if err != nil || got != endedAt {
+			t.Fatalf("the end = %+v, %v, want %+v", got, err, endedAt)
+		}
+		if ran := run.calls(); len(ran) != 1 || ran[0] != signedOut {
+			t.Errorf("the data node ran %+v, want %+v", ran, signedOut)
+		}
+		floors := f.client.floorsFor(opIdentitySession.spec)
+		if len(floors) != 1 || floors[0] != endedAt.Result.Position {
+			t.Errorf("the next caller is checked at %v, want %v", floors, endedAt.Result.Position)
+		}
+		if got, err := f.client.Ends().Sessions(t.Context(), signedOut.By, signedOut.Person,
+			signedOut.Reason, signedOut.OpID); err != nil || got.Epoch != endedAt.Epoch {
+			t.Errorf("everything ended = %+v, %v, want epoch %d", got, err, endedAt.Epoch)
+		}
+		before := len(run.calls())
+		if _, err := f.client.Ends().Session(t.Context(), iamdomain.Author{}, sessionLineage, sessionPerson,
+			"signed out", "op-2"); err == nil || len(run.calls()) != before {
+			t.Errorf("an end naming nobody = %v and ran %d times, want it refused here", err, len(run.calls())-before)
+		}
+	})
 }
 
-// A DATA NODE TAKES FOUR WRITES ON THE IDENTITY LOG AND NO OTHER, every one the
-// way in's: a sign-in's two and a sign-out's two. Another would let whoever holds
-// the fleet's bus change who may sign in through a node that never saw them. No
-// other log's write is the way in's.
+// A DATA NODE TAKES SIXTEEN WRITES ON THE IDENTITY LOG AND NO OTHER: a sign-in's
+// two, a sign-out's two, and the people pages' twelve, seven that take somebody's
+// access away and five that give it, each judged there again ([PeopleChanger]).
+// Whoever holds the fleet's bus alone can ask for none: a request is signed under
+// the keyring every record of the log is signed under too, so who can ask could
+// write the record itself. No other log's write waits as these do.
 //
 // Mutation: define another write on identityDomain, or drop byTheWayIn from one
-// of the four.
-func TestTheIdentityLogTakesOnlyTheWayInsWritesFromAnotherNode(t *testing.T) {
+// of them.
+func TestTheIdentityLogTakesOnlyTheseWritesFromAnotherNode(t *testing.T) {
 	t.Parallel()
 	var got, wayIn []string
 	for name, spec := range registry {
@@ -109,8 +113,11 @@ func TestTheIdentityLogTakesOnlyTheWayInsWritesFromAnotherNode(t *testing.T) {
 	}
 	slices.Sort(got)
 	slices.Sort(wayIn)
-	want := []string{"identity.end_session", "identity.end_sessions", "identity.open_session",
-		"identity.spend_factor"}
+	want := []string{"identity.cancel_invitation", "identity.create_person", "identity.end_session",
+		"identity.end_sessions", "identity.invite", "identity.open_session", "identity.reactivate",
+		"identity.remove", "identity.remove_issuer_link", "identity.reset_second_factor",
+		"identity.revoke_credential", "identity.set_grants", "identity.sign_out_everyone",
+		"identity.sign_out_person", "identity.spend_factor", "identity.suspend"}
 	if !slices.Equal(got, want) || !slices.Equal(wayIn, want) {
 		t.Errorf("the identity log's routed writes are %v and the way in's %v, want %v for both", got, wayIn, want)
 	}
@@ -149,25 +156,27 @@ func TestAnEndMovesOnFromANodeThatCannotMakeIt(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			f := newFleet(t, "data-a", "data-b")
-			_, first := f.first(t, f.client)
-			next := &ender{answer: endedAt}
-			first.set(func(n *fakeNode) {
-				if tc.first != nil {
-					n.ends = tc.first
+			inBubble(t, func(t *testing.T) {
+				f := newFleet(t, "data-a", "data-b")
+				_, first := f.first(t, f.client)
+				next := &ender{answer: endedAt}
+				first.set(func(n *fakeNode) {
+					if tc.first != nil {
+						n.ends = tc.first
+					}
+				})
+				f.other(first).set(func(n *fakeNode) { n.ends = next })
+				got, err := endThrough(t.Context(), f.client)
+				if moved := len(next.calls()) == 1; moved != tc.moves {
+					t.Fatalf("the next node was asked = %v, want %v (answer %+v, %v)", moved, tc.moves, got, err)
+				}
+				if tc.moves && (err != nil || got != endedAt) {
+					t.Errorf("the end = %+v, %v, want the next node's", got, err)
+				}
+				if !tc.moves && !tc.want(err) {
+					t.Errorf("the end = %v, want the first node's own answer", err)
 				}
 			})
-			f.other(first).set(func(n *fakeNode) { n.ends = next })
-			got, err := endThrough(t.Context(), f.client)
-			if moved := len(next.calls()) == 1; moved != tc.moves {
-				t.Fatalf("the next node was asked = %v, want %v (answer %+v, %v)", moved, tc.moves, got, err)
-			}
-			if tc.moves && (err != nil || got != endedAt) {
-				t.Errorf("the end = %+v, %v, want the next node's", got, err)
-			}
-			if !tc.moves && !tc.want(err) {
-				t.Errorf("the end = %v, want the first node's own answer", err)
-			}
 		})
 	}
 }

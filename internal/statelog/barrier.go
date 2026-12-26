@@ -64,6 +64,10 @@ type ReadIndex struct {
 	mu sync.Mutex
 	// inflight is the append running, if any; Read says who may join it.
 	inflight *barrierRun
+	// last is the newest append that committed, and reached when one last showed
+	// a position asked about to be on the log ([ReadIndex.Beyond]).
+	last    *barrierRun
+	reached time.Time
 }
 
 // barrierRun is one in-flight barrier append and everybody waiting on it.
@@ -191,7 +195,11 @@ func (r *ReadIndex) unconfirmed(ranOut bool) ReadRefusal {
 // arrival is taken once, never on waking: retaken, every waiter but the first
 // went round again (TestReadersThatArriveDuringOneBarrierAreServedByTheNext).
 func (r *ReadIndex) Read(ctx context.Context) (Position, error) {
-	arrived := time.Now()
+	return r.since(ctx, time.Now())
+}
+
+// since is [ReadIndex.Read] for a caller that arrived at arrived.
+func (r *ReadIndex) since(ctx context.Context, arrived time.Time) (Position, error) {
 	for {
 		run, mine := r.claim()
 		if mine {
@@ -214,6 +222,52 @@ func (r *ReadIndex) Read(ctx context.Context) (Position, error) {
 		// The run started before we arrived, so it bounds nothing for this
 		// reader; the next starts after this one ended.
 	}
+}
+
+// EndCheckInterval is how long [ReadIndex.Beyond] appends nothing after it found
+// a position on the log: a node that only lags is behind the next question's
+// position too, and each append would add to what it owes. A MINUTE: a node
+// lagging all day appends [EndChecksPerDay], some 400 KiB of a log whose ceiling
+// is never below 64 MiB, and a log that loses its end just after is found then.
+const EndCheckInterval = time.Minute
+
+// EndChecksPerDay is the most barriers one lagging node's checks put on a log in
+// a day, which the log's census counts ([Census.Background]).
+const EndChecksPerDay = int(24 * time.Hour / EndCheckInterval)
+
+// Beyond reports whether at, a position somebody held on this log before asked,
+// lies past the log's end, and where that end is: a log restored from an older
+// copy lost it, and no node will reach it until the log has grown there again.
+//
+// A BARRIER DECIDES, never the broker's word on its last sequence, which a former
+// leader answers from its own memory: one committed at or below at took that
+// place, so nothing was there. False is a position on the log, or one nobody can
+// say that of now; an error is an append that proved nothing.
+//
+// ONE APPEND ANSWERS EVERYBODY who asked before it started, those who come once it
+// has committed included, and none follows within [EndCheckInterval] of one that
+// found a position on the log.
+func (r *ReadIndex) Beyond(ctx context.Context, at Position, asked time.Time) (end Position, beyond bool, err error) {
+	r.mu.Lock()
+	last, quiet := r.last, !r.reached.IsZero() && time.Since(r.reached) < EndCheckInterval
+	r.mu.Unlock()
+	switch {
+	case last != nil && !last.started.Before(asked):
+		end = Position{Stream: r.stream, Generation: last.gen, Seq: last.seq}
+	case quiet:
+		return Position{}, false, nil
+	default:
+		if end, err = r.since(ctx, asked); err != nil {
+			return Position{}, false, err
+		}
+	}
+	if end.Generation == at.Generation && end.Seq <= at.Seq {
+		return end, true, nil
+	}
+	r.mu.Lock()
+	r.reached = time.Now()
+	r.mu.Unlock()
+	return Position{}, false, nil
 }
 
 // claim joins the in-flight run or becomes it.
@@ -244,6 +298,9 @@ func (r *ReadIndex) run(ctx context.Context, run *barrierRun) {
 		defer func() {
 			r.mu.Lock()
 			r.inflight = nil
+			if run.err == nil {
+				r.last = run
+			}
 			r.mu.Unlock()
 			close(run.done)
 		}()

@@ -71,7 +71,7 @@ func PullStatus(msg *nats.Msg) (string, error) {
 	case StatusHeartbeat, statusNoMsgs, statusTimeout:
 		return code, nil
 	case statusConflict:
-		if pastMaxBytes(msg) || batchCompleted(msg) {
+		if EndedPastBytes(msg) || batchCompleted(msg) {
 			return code, nil
 		}
 	}
@@ -85,27 +85,29 @@ func PullStatus(msg *nats.Msg) (string, error) {
 func NothingWaited(status string) bool { return status == statusTimeout || status == statusNoMsgs }
 
 // HeldNothing reports a status in which the consumer's leader says it had nothing due
-// for the pull: its wait ran out, or a no-wait one found none. NARROWER THAN
+// for the pull: its wait ran out ([RanOut]), or a no-wait one found none. NARROWER THAN
 // [NothingWaited]: a `408` also refuses a pull that others stand ahead of ("Requests
 // Pending"), which says nothing of the mail. A consumer at its bound of unacknowledged
 // messages says it truthfully: what is due again goes out ahead of that bound
 // (nats-server v2.15.4, consumer.go's getNextMsg).
 func HeldNothing(msg *nats.Msg) bool {
-	description := msg.Header.Get(descriptionHeader)
-	switch msg.Header.Get(statusHeader) {
-	case statusNoMsgs:
-		return description == "No Messages"
-	case statusTimeout:
-		return description == "Request Timeout"
-	}
-	return false
+	return RanOut(msg) || msg.Header.Get(statusHeader) == statusNoMsgs &&
+		msg.Header.Get(descriptionHeader) == "No Messages"
 }
 
-// pastMaxBytes reports a status that ended a pull because the next record
+// RanOut reports a status that ended a pull because its wait ran out. NO PROOF THAT
+// NOTHING WAITED: the server loads a message before it looks at the wait, and says the
+// same where the load outlasted it (nats-server v2.15.4, consumer.go's nextWaiting).
+func RanOut(msg *nats.Msg) bool {
+	return msg.Header.Get(statusHeader) == statusTimeout &&
+		msg.Header.Get(descriptionHeader) == "Request Timeout"
+}
+
+// EndedPastBytes reports a status that ended a pull because the next record
 // would pass the pull's byte bound — the `409` whose text says so, which the
 // server sends in place of that record rather than deliver it (nats-server
 // v2.15.4, consumer.go's nextWaiting: "Message Size Exceeds MaxBytes").
-func pastMaxBytes(msg *nats.Msg) bool {
+func EndedPastBytes(msg *nats.Msg) bool {
 	return msg.Header.Get(statusHeader) == statusConflict &&
 		strings.Contains(strings.ToLower(msg.Header.Get(descriptionHeader)), "exceeds maxbytes")
 }
@@ -390,7 +392,7 @@ func (p *Pulls) read(msg *nats.Msg) (Event, error) {
 		ev.Kind, ev.Ended = Heartbeat, false
 	case NothingWaited(code):
 		ev.Kind = Expired
-	case pastMaxBytes(msg):
+	case EndedPastBytes(msg):
 		ev.Kind = PastMaxBytes
 	case batchCompleted(msg):
 		ev.Kind = BatchCompleted
@@ -486,11 +488,11 @@ func (s QuietSays) Valid() bool {
 // waited on, on the same inbox.
 //
 // arrival is how long the answer may take behind what the consumer delivered
-// ahead of it, beyond the read term and ceiling ([jsprovision.Timing.Arriving]):
+// ahead of it, beyond the lookup ceiling ([jsprovision.Timing.Trailing]):
 // it crosses the same link and a message arrives whole only once its last byte
 // is in, so a smaller allowance failed a read whose message was on its way.
 func (p *Pulls) Quiet(ctx context.Context, arrival time.Duration) (QuietSays, *jetstream.ConsumerInfo, error) {
-	info, err := jsprovision.ReadWith(ctx, p.timing.Arriving(arrival),
+	info, err := jsprovision.ReadWith(ctx, p.timing.Trailing(arrival),
 		func(ctx context.Context) (*jetstream.ConsumerInfo, error) { return p.cons.Info(ctx) }, nil)
 	switch {
 	case err != nil:

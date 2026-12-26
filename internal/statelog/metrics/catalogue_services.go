@@ -557,6 +557,36 @@ func serviceInstruments() []Instrument {
 				"`executor_session_not_kept` lines, which name it.",
 		},
 		{
+			Name: ExecutorSessionHoldings, Kind: KindCounter, Unit: UnitCount,
+			Attributes: []string{"harness", "outcome", "reason"},
+			Shows: "Readings of the session of a run cut off, made for the run that " +
+				"continues it: which of the calls past its last save point the " +
+				"session holds, so that only the others are told again. By the " +
+				"`harness` that wrote it and `outcome`: `held`, every call it was " +
+				"asked about; `part`, some or none; and, where every call is told " +
+				"again, `unknown_form`, a kind of record or a field this build does " +
+				"not know; `cannot_tell`, a shape its harness's resume is not known " +
+				"to send one way, which `reason` names; `unread`, any other reason. Each logs " +
+				"`executor_session_holdings_read` or `executor_session_holdings_unread`, " +
+				"which names why. `unknown_form` rising for one harness is a release " +
+				"that writes something new.",
+		},
+		{
+			Name: ExecutorResumeShort, Kind: KindCounter, Unit: UnitCount,
+			Attributes: []string{"harness"},
+			Shows: "Runs that continued a session and whose first request held under " +
+				"three quarters of the tokens the session's last request had " +
+				"carried, with no compaction between, for Claude Code alone. An " +
+				"alarm, never a proof: it sees only a loss of more than a quarter " +
+				"of a session, so a note, a message or a tool's answer left out " +
+				"never shows here unless it alone is that much, as one large call " +
+				"with no result can be, and a model that drops its earlier " +
+				"thinking, or counts the same words otherwise, can raise it with " +
+				"nothing lost. " +
+				"Rising with a new release is a resume to look at: each logs " +
+				"`sandbox_resume_short` with the release and both sizes.",
+		},
+		{
 			Name: ExecutorSpendGaps, Kind: KindCounter, Unit: UnitCount,
 			Attributes: []string{"kind", "harness"},
 			Shows: "Launches whose spend this node published short of what they spent, by `kind` " +

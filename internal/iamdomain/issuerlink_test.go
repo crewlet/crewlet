@@ -1,6 +1,7 @@
 package iamdomain_test
 
 import (
+	"database/sql"
 	"errors"
 	"testing"
 	"time"
@@ -29,6 +30,82 @@ func issuerBlind(t *testing.T, subject string) string {
 		t.Fatalf("blind: %v", err)
 	}
 	return blind
+}
+
+// bySubject looks a sign-in up by an issuer link's blind, nobody proved at the
+// log's end.
+func bySubject(t *testing.T, rig *writeRig, blind string) (iamdomain.IssuerSignIn, error) {
+	t.Helper()
+	end, err := rig.end(t.Context())
+	if err != nil {
+		t.Fatalf("read the log's end: %v", err)
+	}
+	return rig.reader(t).SignInByIssuer(t.Context(), blind, end)
+}
+
+// A SUBJECT'S ANSWER CLAIMS NO ROW IT DIDN'T READ: a link made as the look-up begins is
+// found, or the answer says its rows end before it, never "nobody" on rows said to
+// hold it. Mutation: read Through after the rows.
+func TestASubjectIsSaidOnRowsNoNewerThanWereRead(t *testing.T) {
+	t.Parallel()
+	rig := newWriteRig(t)
+	person := enrolForSessions(t, rig)
+	blind := issuerBlind(t, "subject-jane")
+	end, err := rig.end(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var linked statelog.Position
+	reader, err := iamdomain.NewReader(iamdomain.ReaderOptions{DB: rig.db.Reader(),
+		Reached: func() statelog.Position {
+			if linked == (statelog.Position{}) {
+				rig.does(func() error {
+					made, err := rig.writer.SetIssuerLink(t.Context(), iamdomain.IssuerLinkEdit{
+						PersonID: person, Issuer: blind, OpID: "op-link", Reason: "linked"})
+					linked = made.Position
+					return err
+				})
+			}
+			return linked
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found, err := reader.SignInByIssuer(t.Context(), blind, end)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if found.Person.ID != person && found.Through.At.Packed() >= linked.Packed() {
+		t.Errorf("answered %q on rows said to hold %s, where they were linked", found.Person.ID, linked)
+	}
+}
+
+// SOMEBODY A RECORD NOBODY COULD READ IS ABOUT IS NOT VOUCHED FOR, so no node answers
+// a sign-in for them on these rows. Mutation: leave Deferred at its zero.
+func TestASubjectsHolderIsVouchedForOnlyWhereNothingRetainedCoversThem(t *testing.T) {
+	t.Parallel()
+	rig := newWriteRig(t)
+	person := enrolForSessions(t, rig)
+	blind := issuerBlind(t, "subject-jane")
+	rig.does(func() error {
+		_, err := rig.writer.SetIssuerLink(t.Context(), iamdomain.IssuerLinkEdit{
+			PersonID: person, Issuer: blind, OpID: "op-link", Reason: "linked"})
+		return err
+	})
+	for _, unread := range []bool{false, true} {
+		if unread {
+			if err := rig.db.Tx(t.Context(), func(tx *sql.Tx) error {
+				return retainUnread(t.Context(), tx, person)
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		found, err := bySubject(t, rig, blind)
+		if err != nil || found.Person.ID != person || found.Vouch.Deferred != unread {
+			t.Errorf("found %q, covered by a record unread = %v (%v), want %v", found.Person.ID,
+				found.Vouch.Deferred, err, unread)
+		}
+	}
 }
 
 // redeemLinked redeems an invitation as a redemption through the issuer does:
@@ -77,15 +154,16 @@ func TestARedemptionThroughTheIssuerHoldsItsLink(t *testing.T) {
 		t.Fatalf("redeem through the issuer: %v", err)
 	}
 	rig.drain()
-	held, _, err := rig.reader(t).PersonByIssuer(t.Context(), blind)
+	found, err := bySubject(t, rig, blind)
+	held := found.Person
 	if err != nil || held.ID != priya {
 		t.Fatalf("the subject resolves to %+v (%v), want the redeemer", held, err)
 	}
 	if len(held.Credentials) != 0 {
 		t.Errorf("the redeemer holds %v, want no credential: no password was chosen", held.Credentials)
 	}
-	if other, _, err := rig.reader(t).PersonByIssuer(t.Context(), issuerBlind(t, "subject-other")); err != nil ||
-		other.ID != "" {
+	if other, err := bySubject(t, rig, issuerBlind(t, "subject-other")); err != nil ||
+		other.Person.ID != "" {
 		t.Errorf("another subject resolves to %+v (%v), want nobody", other, err)
 	}
 
@@ -138,9 +216,13 @@ func TestALinkIsADirectoryValueWithOneHolder(t *testing.T) {
 	resolves := func(want string) {
 		t.Helper()
 		rig.drain()
-		held, _, err := rig.reader(t).PersonByIssuer(t.Context(), blind)
+		found, err := bySubject(t, rig.writeRig, blind)
+		held := found.Person
 		if err != nil || held.ID != want {
 			t.Errorf("the subject resolves to %q (%v), want %q", held.ID, err, want)
+		}
+		if want != "" && held.IssuerLink != blind {
+			t.Errorf("%s is read as linked to %q, want %q", want, held.IssuerLink, blind)
 		}
 	}
 
@@ -279,8 +361,8 @@ func TestTheFoundersInvitationIsRefusedThroughTheIssuerOnceSomebodyJoined(t *tes
 		t.Fatalf("the founder's invitation through the issuer answered %v, want refused", err)
 	}
 	rig.drain()
-	if held, _, err := rig.reader(t).PersonByIssuer(t.Context(), issuerBlind(t, "subject-founder")); err != nil ||
-		held.ID != "" {
+	if held, err := bySubject(t, rig, issuerBlind(t, "subject-founder")); err != nil ||
+		held.Person.ID != "" {
 		t.Errorf("the refused founder's subject resolves to %+v (%v), want nobody", held, err)
 	}
 }
@@ -319,7 +401,38 @@ func TestAnIssuersWordIsReadWithThePersonsCounters(t *testing.T) {
 		_, err := rig.writer.Revoke(t.Context(), in.PersonID, operationKey(), "signed out everywhere")
 		return err
 	})
-	held, at, err := rig.reader(t).PersonByIssuer(t.Context(), blind)
+	// THE SESSION'S RECORD SAYS WHOSE ACCOUNT IT IS, from the snapshot it is judged in.
+	var opened iamdomain.SessionOpened
+	lineage := uuid.Must(uuid.NewV7()).String()
+	rig.does(func() (err error) {
+		opened, err = rig.writer.OpenSession(t.Context(), iamdomain.SessionStart{Lineage: lineage,
+			Person: in.PersonID, OpID: statelog.StepOpID(lineage, "session"), AbsoluteExpiresAt: fleettime.StoredDeadline(brokerAt.Add(time.Hour)),
+			Proof: iamdomain.SessionProof{Issuer: blind, VouchedAt: &iamdomain.Counters{Epoch: 1, Generation: 1}}})
+		return err
+	})
+	if opened.IssuerLink != blind {
+		t.Errorf("the session was recorded of the account %q, want %q", opened.IssuerLink, blind)
+	}
+	// AND WHO HOLDS IT IS VOUCHED FOR AT THE LOG'S END, nobody as somebody.
+	end, err := rig.end(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		blind, want string
+		end         uint64
+	}{
+		{blind, in.PersonID, end}, {blind, in.PersonID, end + 1},
+		{issuerBlind(t, "subject-nobody"), "", end}, {issuerBlind(t, "subject-nobody"), "", end + 1},
+	} {
+		holder, vouched, err := rig.reader(t).IssuerHolder(t.Context(), c.blind, c.end)
+		if err != nil || holder != c.want || vouched != (c.end == end) {
+			t.Errorf("at %d of a log that ends at %d %q holds it, vouched %v (%v); want %q", c.end, end,
+				holder, vouched, err, c.want)
+		}
+	}
+	found, err := bySubject(t, rig, blind)
+	held, at := found.Person, found.Counters
 	if err != nil || held.ID != in.PersonID {
 		t.Fatalf("the subject resolves to %+v (%v), want the redeemer", held, err)
 	}
@@ -328,5 +441,91 @@ func TestAnIssuersWordIsReadWithThePersonsCounters(t *testing.T) {
 	}
 	if err := rig.opens(in.PersonID, iamdomain.SessionProof{Issuer: blind, VouchedAt: &at}); err != nil {
 		t.Errorf("a sign-in vouched for since was refused: %v", err)
+	}
+	// THE LINK IS READ BY LOGIN AND BESIDE A SESSION TOO: an issuer's notice names
+	// whoever signs in with a password, or carries a session on, by it alone.
+	byLogin, err := rig.reader(t).PersonByLogin(t.Context(), held.Login)
+	if err != nil || byLogin.IssuerLink != blind {
+		t.Errorf("read by login as linked to %q (%v), want %q", byLogin.IssuerLink, err, blind)
+	}
+	seen, err := rig.reader(t).Resolve(t.Context(), "", in.PersonID)
+	if err != nil || seen.Person.IssuerLink != blind {
+		t.Errorf("read beside a session as linked to %q (%v), want %q", seen.Person.IssuerLink, err, blind)
+	}
+}
+
+// A SUBJECT IS NOBODY'S ONLY ON ROWS THAT HOLD THE WHOLE LOG. Somebody they hold is
+// answered however far behind they are, with where the rows stood, whether they are
+// an administrator, and what the rows can't vouch for; and what crosses to another
+// node of them is their second factors alone.
+//
+// Mutations: answer nobody without the proof; read the checkpoint alone; leave Admin, Through or Vouch out of
+// the answer; narrow to a sign-in's methods.
+func TestASubjectNobodyHoldsIsSaidByRowsThatHoldTheLog(t *testing.T) {
+	t.Parallel()
+	rig := newWriteRig(t)
+	person := enrolForSessions(t, rig)
+	blind := issuerBlind(t, "subject-jane")
+	rig.does(func() error {
+		_, err := rig.writer.SetIssuerLink(t.Context(), iamdomain.IssuerLinkEdit{
+			PersonID: person, Issuer: blind, OpID: "op-link", Reason: "linked"})
+		return err
+	})
+	rig.does(func() error {
+		_, err := rig.writer.EditPerson(t.Context(), iamdomain.PersonEdit{PersonID: person,
+			Grants: iamdomain.GrantsEdit{Add: []iam.Grant{iam.GrantAdmin}}, OpID: operationKey(), Reason: "promoted"})
+		return err
+	})
+	end, err := rig.end(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := statelog.Position{Stream: iamdomain.Domain{}.Stream().Name, Generation: 1, Seq: 41}
+	reader, err := iamdomain.NewReader(iamdomain.ReaderOptions{DB: rig.db.Reader(),
+		Reached: func() statelog.Position { return at },
+		Lag:     func() time.Duration { return 7 * time.Second }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stranger := issuerBlind(t, "subject-nobody")
+	if found, err := reader.SignInByIssuer(t.Context(), stranger, end); err != nil || found.Person.ID != "" {
+		t.Errorf("a subject nobody holds, on the whole log = %+v, %v; want nobody", found, err)
+	}
+	if found, err := reader.SignInByIssuer(t.Context(), stranger, end+1); !errors.Is(err, statelog.ErrUnavailable) ||
+		found.Person.ID != "" {
+		t.Errorf("a subject these rows don't hold, a record short of the log = %+v, %v; want no answer", found, err)
+	}
+	if _, err := reader.SignInByIssuer(t.Context(), "", end); err == nil {
+		t.Error("an empty blind was looked up")
+	}
+	// A BARRIER AT THE LOG'S END WRITES NO ROW, so rows current through it hold the
+	// log before their checkpoint says so; on a log nobody can name they hold nothing.
+	current, err := iamdomain.NewReader(iamdomain.ReaderOptions{DB: rig.db.Reader(),
+		ReachedOn: func() (statelog.Position, time.Time) { return at, brokerAt }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if found, err := current.SignInByIssuer(t.Context(), stranger, at.Seq); err != nil || found.Person.ID != "" {
+		t.Errorf("a subject nobody holds, a barrier at the end = %+v, %v; want nobody", found, err)
+	}
+	if found, err := current.SignInByIssuer(t.Context(), stranger, at.Seq+1); !errors.Is(err, iamdomain.ErrNotCurrent) {
+		t.Errorf("a subject these rows don't hold, a record past the barrier = %+v, %v; want no answer", found, err)
+	}
+	found, err := reader.SignInByIssuer(t.Context(), blind, end+1)
+	if err != nil || found.Person.ID != person || !found.Admin || found.Through.At != at ||
+		found.Vouch != (iamdomain.Vouch{Lag: 7 * time.Second}) {
+		t.Errorf("somebody these rows hold = %+v, %v; want %s, an administrator, at %v, 7s behind", found, err, person, at)
+	}
+	if as := found.SignIn(); as.Person.ID != person || as.At != at || as.Lag != 7*time.Second || as.Elsewhere {
+		t.Errorf("as a sign-in it is %+v", as)
+	}
+	found.Person.Credentials = []iamdomain.Credential{{ID: "pw", Method: iamdomain.MethodPassword},
+		{ID: "app", Method: iamdomain.MethodTOTP}, {ID: "codes", Method: iamdomain.MethodRecovery},
+		{ID: "token", Method: iamdomain.MethodToken}, {ID: "old", Method: iamdomain.MethodTOTP, RevokedAt: brokerAt}}
+	crossing := found.Narrowed()
+	if got := crossing.Person.Credentials; len(got) != 2 || got[0].ID != "app" || got[1].ID != "codes" ||
+		crossing.Person.Grants != nil || !crossing.Admin {
+		t.Errorf("what crosses of them is %+v, admin %v; want the two live second factors and no grant",
+			crossing.Person, crossing.Admin)
 	}
 }

@@ -73,24 +73,31 @@ func askedEventOf(boundary types.SteerBoundary) hookEvent {
 
 // hookTake is what one walk keeps of one asked take: its pair's firing, by the
 // digest of its toolUseID and its event, the two records' handles, the system
-// message's line, the context's uuid and the last restart's line as the pair
-// closed; the reply the pair closed after (before), how many records are
-// followed under it, and whether a reply of the model under it proves the model
-// had it (answered, by that reply's record) or no later one can (lost); and the
-// firing of the first success whose stdout names it. Fixed in size, whatever the
-// thread holds (the package doc's "A hook's note, confirmed off its job's main
-// thread").
+// message's line, the uuids of the context and of the tool result a batch's
+// rides (result), and the line of the last restart as the pair closed, or of the
+// compactions since that kept it ([hookReading.keep]); the reply the pair closed
+// after (before), how many records are followed under it, and whether a reply of
+// the model under it proves the model had it (answered, by that reply's record)
+// or no later one can (lost); and the firing of the first success whose stdout
+// names it. Fixed in size, whatever the thread holds (the package doc's "A hook's
+// note, confirmed off its job's main thread").
 type hookTake struct {
-	firing, stdout          [32]byte
-	event, stdoutEvent      hookEvent
-	system, context         chainHandle
-	systemLine, closedAfter int
-	before                  [32]byte
-	followed                int
-	answer, contextID       [16]byte
-	opened, closed          bool
-	answered, lost          bool
-	named, namedElsewhere   bool
+	firing, stdout     [32]byte
+	event, stdoutEvent hookEvent
+	system, context    chainHandle
+	systemLine         int
+	// closedAfter holds beside the walk by parent, which alone would prove too
+	// much: after a `/compact` that kept only a later record, the thread goes on
+	// under that record, so the next reply hangs under this pair too, and its
+	// request does not carry the words (measured on 2.1.330 and 2.1.358).
+	closedAfter           int
+	before                [32]byte
+	followed              int
+	answer                [16]byte
+	contextID, result     [16]byte
+	opened, closed        bool
+	answered, lost        bool
+	named, namedElsewhere bool
 }
 
 // takeFollowMax is how many records under one take's pair a reading follows
@@ -112,8 +119,10 @@ type hookReading struct {
 	// context, then each later record whose parent is in it, so neither what
 	// lies before a pair nor the chain's bounds bear on it.
 	under map[[16]byte]takeSet
-	// reply is the id of the last main reply, by digest.
-	reply [32]byte
+	// reply is the id of the last main reply, by digest, and result the uuid
+	// of the last main user record, a batch's last tool result as its hook fires.
+	reply  [32]byte
+	result [16]byte
 
 	restarts                 threadRestarts
 	lastRestart, lastCleared int
@@ -154,6 +163,7 @@ func newHookReading(chain *chainReading, takes []sandbox.AskedTake) *hookReading
 func (r *hookReading) ask(reader *threadReader) { r.askErr = reader.Asking(r.tokens) }
 
 func (r *hookReading) line(l threadLine) {
+	before := r.lastRestart
 	if r.restarts.See(l.Head) {
 		r.lastRestart = l.N
 	}
@@ -166,7 +176,10 @@ func (r *hookReading) line(l threadLine) {
 	case recordSystem:
 		if l.Head.Subtype == subtypeCompactBoundary {
 			r.lastBoundary, r.boundary = l.N, r.chain.last
+			r.keep(l, id, before)
 		}
+	case recordUser:
+		r.result = id
 	case recordAssistant:
 		// A REPLY WHOSE REQUEST CLEARED TOOL RESULTS may have cleared a batch's
 		// note with its result, so every batch pair before it is read as
@@ -219,6 +232,30 @@ func (r *hookReading) file(id [16]byte, takes takeSet) {
 	if !filed.none() {
 		r.under[id] = filed
 	}
+}
+
+// keep carries over l, a compaction's boundary of uuid id, every pair whose
+// words its `preservedMessages` names: the requests after it carry them whole
+// (#3526, measured), so a reply under l proves the message read. THE ONE RESTART
+// THAT LOSES NOT EVERY PAIR, and it brings back none that a restart before it,
+// the last on line before, lost. A Stop's pair is named by its context's uuid, a
+// batch's by its tool result's too, which it rides: a list of half of it, one
+// that does not read or lists what is no record, or a segment names none.
+func (r *hookReading) keep(l threadLine, id [16]byte, before int) {
+	kept, err := l.Preserved()
+	if err != nil || kept.Nowhere || id == ([16]byte{}) {
+		return
+	}
+	names := func(u [16]byte) bool { return u != [16]byte{} && slices.Contains(kept.UUIDs, u) }
+	var carried takeSet
+	for i := range r.takes {
+		t := &r.takes[i]
+		if t.closed && t.closedAfter == before && names(t.contextID) && (t.event != hookEventBatch || names(t.result)) {
+			t.closedAfter = l.N
+			carried.add(i)
+		}
+	}
+	r.file(id, carried)
 }
 
 // withdraw takes back the proof of every take whose answer l's retraction list
@@ -302,6 +339,7 @@ func (r *hookReading) close(firing [32]byte, event hookEvent, id [16]byte, h cha
 		t := &r.takes[i]
 		if t.opened && !t.closed && t.firing == firing && t.event == event {
 			t.closed, t.context, t.contextID, t.closedAfter, t.before = true, h, id, r.lastRestart, r.reply
+			t.result = r.result
 			closed.add(i)
 		}
 	}
@@ -312,11 +350,12 @@ func (r *hookReading) close(firing [32]byte, event hookEvent, id [16]byte, h cha
 
 // answer is a main reply on line l, of uuid id, under the pairs of under;
 // cleared is whether its request cleared tool results or says so unreadably. It
-// ANSWERS every pair it hangs under that no restart came after, the proof its
-// request carried the note, but a batch's where it cleared, which loses it for
-// every later reply too, one before it withdrawn or not. A reply its harness or
-// a mod wrote ([threadLine.ModOutput]) proves nothing, nor does a later piece of
-// the reply the pair closed after, whose request went before.
+// ANSWERS every pair it hangs under that no restart came after but compactions
+// that kept it, the proof its request carried the note, but a batch's where it
+// cleared, which loses it for every later reply too, one before it withdrawn or
+// not. A reply its harness or a mod wrote ([threadLine.ModOutput]) proves
+// nothing, nor does a later piece of the reply the pair closed after, whose
+// request went before.
 func (r *hookReading) answer(l threadLine, id [16]byte, under takeSet, cleared bool) {
 	failed, failedErr := l.APIError()
 	model, modelErr := l.Model()
@@ -378,7 +417,8 @@ func (r *hookReading) receipts(ctx context.Context, ask sandbox.MainThreadAsk) s
 	if err := chain.End(ctx); err != nil {
 		unheld = fmt.Sprintf("the resume's model of the thread was not decided: %v", err)
 	} else if !claudeResumeRead(ask.Release) {
-		unheld = fmt.Sprintf("the release that ran the job, %q, is none whose resume was read", ask.Release)
+		unheld = fmt.Sprintf("the release that ran the job, %q, is older than %s, the oldest whose resume was read",
+			ask.Release, holdingsWriterFloor)
 	}
 	var out sandbox.TakeReceipts
 	why := func(take, reason string) {
@@ -403,7 +443,7 @@ func (r *hookReading) receipts(ctx context.Context, ask sandbox.MainThreadAsk) s
 		}
 		compacted := t.systemLine < r.lastBoundary
 		alike := unheld == "" && !compacted && chain.Alike(t.system) && chain.Alike(t.context)
-		handed := alike && chain.Handed(t.system) == handedYes && chain.Handed(t.context) == handedYes
+		handed := alike && chain.Sent(t.system) == handedYes && chain.Sent(t.context) == handedYes
 		restarted := r.lastRestart > t.systemLine || (event == hookEventBatch && r.lastCleared > t.systemLine)
 		switch {
 		case handed && !restarted:
@@ -420,13 +460,13 @@ func (r *hookReading) receipts(ctx context.Context, ask sandbox.MainThreadAsk) s
 		case unheld != "":
 			why(take.Take, unheld+", and no reply of the model proves it read")
 		case compacted:
-			why(take.Take, "its pair lies before the last compaction, and no reply of the model followed it there")
+			why(take.Take, "its pair lies before the last compaction, and no reply of the model proves it read")
 		case !alike:
 			why(take.Take, "the thread is not one every size path of the resume reads alike where its pair lies, "+
 				"and no reply of the model proves it read")
 		default:
-			why(take.Take, "the resume does not hand its pair: "+string(chain.Why(t.system))+", "+
-				string(chain.Why(t.context)))
+			why(take.Take, "the resumed session's request does not hold its pair: "+string(chain.SentWhy(t.system))+", "+
+				string(chain.SentWhy(t.context)))
 		}
 	}
 	unproven := ""
@@ -444,7 +484,7 @@ func (r *hookReading) receipts(ctx context.Context, ask sandbox.MainThreadAsk) s
 	case stray:
 		unproven = "an asked take is named outside its own pair"
 	case unknown:
-		unproven = "the resume's model cannot place the thread: " + string(unplaced)
+		unproven = "the resume's model cannot place the thread: " + chain.unplaced(unplaced)
 	}
 	for i, take := range ask.Takes {
 		t, event := r.takes[i], askedEventOf(take.Boundary)
