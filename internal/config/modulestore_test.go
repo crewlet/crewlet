@@ -1,9 +1,6 @@
 package config
 
-import (
-	"slices"
-	"testing"
-)
+import "testing"
 
 func TestTheModuleStoreIsAnAddressOrNone(t *testing.T) {
 	t.Parallel()
@@ -15,7 +12,8 @@ func TestTheModuleStoreIsAnAddressOrNone(t *testing.T) {
 		}
 	}
 	for _, bad := range []string{"https://ghcr.io/crewlet/store", "store", "None"} {
-		if err := (NodeModules{Store: bad}).validate(field("modules")); !slices.Equal(moduleFaults(err), []string{"modules.store"}) {
+		err := (NodeModules{Store: bad}).validate(field("modules"))
+		if found := Problems(err); len(found) != 1 || found[0].Path != "modules.store" {
 			t.Errorf("%q is taken: %v", bad, err)
 		}
 	}
