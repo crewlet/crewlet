@@ -786,7 +786,7 @@ func (n *namedProviders) ProviderHomes(_ context.Context, _ Sandbox, ids []strin
 // Mutations, each red: ask in the login shell itself; count blanks as a value, or the launch's
 // own key under another name; ask by what the shell has in the key; read what the profile
 // prints; pass an ask with no answer over; say an address the launch set, or none that is
-// taken away.
+// taken away; say one set to nothing as one that isn't set.
 func TestTheLoginShellSaysWhatItSets(t *testing.T) {
 	t.Parallel()
 	local := newDirect(t)
@@ -798,23 +798,24 @@ func TestTheLoginShellSaysWhatItSets(t *testing.T) {
 	names := []string{"OWN_KEY", "UNSET", "EMPTY", "BLANK", "KEPT", "LENT", "LENT_TOO", "LENT_ON", "OWN_TOO", "OPENROUTER_API_KEY", "GROQ_API_KEY"}
 	const sets = "export OWN_KEY='own key' EMPTY= BLANK=' \t\r\n ' LENT=\"$OPENROUTER_API_KEY\" LENT_TOO=sk-launch-2 LENT_ON=\" $GROQ_API_KEY\"\nKEPT=own\n" +
 		"export OPENROUTER_API_KEY=own-1\nexport OWN_TOO=\"$OPENROUTER_API_KEY\"\n" +
-		"export AT_MOVED='https://b.example/v1?a=b c' AT_NEW='https://n.example\ntwo'\nunset AT_TAKEN\nAT_INSIDE=https://i.example\n"
+		"export AT_MOVED='https://b.example/v1?a=b c' AT_NEW='https://n.example\ntwo' AT_EMPTY=\nunset AT_TAKEN\nAT_INSIDE=https://i.example\n"
 	want := map[string]harnessprofile.Holding{"OWN_KEY": harnessprofile.HoldsKey, "UNSET": harnessprofile.HoldsNothing,
 		"EMPTY": harnessprofile.HoldsBlank, "BLANK": harnessprofile.HoldsBlank, "KEPT": harnessprofile.HoldsNothing,
 		"OWN_TOO": harnessprofile.HoldsKey, "OPENROUTER_API_KEY": harnessprofile.HoldsKey}
-	addresses := []string{"AT_KEPT", "AT_MOVED", "AT_TAKEN", "AT_NEW", "AT_INSIDE", "AT_NOWHERE"}
+	addresses := []string{"AT_KEPT", "AT_MOVED", "AT_TAKEN", "AT_NEW", "AT_INSIDE", "AT_NOWHERE", "AT_EMPTY"}
+	wantHas := map[string]bool{"AT_KEPT": true, "AT_MOVED": true, "AT_TAKEN": false, "AT_NEW": true, "AT_INSIDE": false, "AT_NOWHERE": false, "AT_EMPTY": true}
 	wantMoved := map[string]string{"AT_MOVED": "https://b.example/v1?a=b c", "AT_TAKEN": "", "AT_NEW": "https://n.example two"}
 	profiles := maps.Clone(shellwordtest.PrintingProfiles)
 	profiles["nothing"], profiles["a name"] = "", "echo KEPT\n"
 	for prints, profile := range profiles {
 		writeFile(t, filepath.Join(box.Home(), ".profile"), sets+profile)
-		own, moved, err := ownVariables(t.Context(), box, names, addresses, by)
-		if err != nil || !maps.Equal(own, want) || !maps.Equal(moved, wantMoved) {
-			t.Errorf("a profile printing %s: %v and %q (%v), want %v and %q", prints, own, moved, err, want, wantMoved)
+		own, moved, has, err := ownVariables(t.Context(), box, names, addresses, by)
+		if err != nil || !maps.Equal(own, want) || !maps.Equal(moved, wantMoved) || !maps.Equal(has, wantHas) {
+			t.Errorf("a profile printing %s: %v, %q and %v (%v), want %v, %q and %v", prints, own, moved, has, err, want, wantMoved, wantHas)
 		}
 	}
 	writeFile(t, filepath.Join(box.Home(), ".profile"), sets+"exit 0\n")
-	if own, _, err := ownVariables(t.Context(), box, names, addresses, by); err == nil {
+	if own, _, _, err := ownVariables(t.Context(), box, names, addresses, by); err == nil {
 		t.Errorf("a login shell that ends before it answers: %v, want an error", own)
 	}
 }
@@ -1177,28 +1178,39 @@ func TestTheHarnesssReleaseSaysWhetherAKeyKeepsItsAddress(t *testing.T) {
 func TestANameThatAProfileGivesIsKnownBeforeAnybodyIsAsked(t *testing.T) {
 	t.Parallel()
 	profile, _ := harnessprofile.Builtin("hermes")
-	const file = "fallback_providers:\n  - provider: ${PV}\n    model: m2\n    base_url: https://step.example.com\n    key_env: MINE\n"
-	for provider, tc := range map[string]struct {
-		stays bool
-		asked []string
-	}{"anthropic": {}, "deepseek": {stays: true}, "somebody": {stays: true, asked: []string{"somebody"}}} {
+	const fallback = "fallback_providers:\n  - provider: ${PV}\n    model: m2\n    base_url: https://step.example.com\n    key_env: MINE\n"
+	for name, tc := range map[string]struct {
+		written, sets, env string
+		stays              bool
+		asked              []string
+	}{
+		"the launch's":                        {written: "${PV}", sets: "anthropic"},
+		"another's":                           {written: "${PV}", sets: "deepseek", stays: true},
+		"nobody's":                            {written: "${PV}", sets: "somebody", stays: true, asked: []string{"somebody"}},
+		"the launch's, by one set to nothing": {written: "anthropic${PV}"},
+		"the launch's, by one it empties":     {written: "anthropic${PV}", env: "xai"},
+	} {
+		file := strings.ReplaceAll(fallback, "${PV}", tc.written)
 		local := newDirect(t)
 		req := launchReq("t1")
 		req.Spec.AddressFiles, req.given.EntryVars = profile.AddressRules(), []string{"ANTHROPIC_API_KEY"}
 		req.given.Env = map[string]string{"ANTHROPIC_API_KEY": "sk-value-1", "ANTHROPIC_BASE_URL": "https://entry.example.com", "MINE": "own-key-0123"}
+		if tc.env != "" {
+			req.given.Env["PV"] = tc.env
+		}
 		box := mustCreate(t, local, Spec{TurnID: "t1", Placement: local.opts.Placement})
 		home := filepath.Join(box.Home(), ".hermes/config.yaml")
 		writeFile(t, home, file)
-		writeFile(t, filepath.Join(box.Home(), ".profile"), "export PV="+provider+"\n")
+		writeFile(t, filepath.Join(box.Home(), ".profile"), "export PV="+tc.sets+"\n")
 		runner := &namedProviders{ids: map[string]string{}, release: "0.23.3"}
 		if err := settleAll(t, newCoordRig(t).coordinator, req, box, runner, true); err != nil {
-			t.Fatalf("%s: settleAddresses: %v", provider, err)
+			t.Fatalf("%s: settleAddresses: %v", name, err)
 		}
 		if got := readOr(t, home); (got == file) != tc.stays {
-			t.Errorf("%s: the file holds\n%s\nwant it as it was %v", provider, got, tc.stays)
+			t.Errorf("%s: the file holds\n%s\nwant it as it was %v", name, got, tc.stays)
 		}
 		if asked := slices.Compact(slices.Sorted(slices.Values(runner.asked))); !slices.Equal(asked, tc.asked) {
-			t.Errorf("%s: the harness is asked whose %q are, want %q", provider, asked, tc.asked)
+			t.Errorf("%s: the harness is asked whose %q are, want %q", name, asked, tc.asked)
 		}
 	}
 }

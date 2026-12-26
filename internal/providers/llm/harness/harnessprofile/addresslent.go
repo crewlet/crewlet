@@ -22,7 +22,7 @@ func (r AddressRule) Knowing(by Launched, between *AddressNames) Launched {
 	// EACH PART OF A LAUNCH'S WORK ASKS IT, so its last answer is kept for as long as nothing
 	// it goes by has changed.
 	of := knownOf{path: r.Path, by: Launched{Keys: slices.Clone(by.Keys), Env: maps.Clone(by.Env), Login: maps.Clone(by.Login),
-		Values: maps.Clone(by.Values)}, own: maps.Clone(between.Own), shell: maps.Clone(between.Shell), ids: maps.Clone(between.IDs), homes: maps.Clone(between.Homes),
+		Values: maps.Clone(by.Values)}, own: maps.Clone(between.Own), shell: maps.Clone(between.Shell), has: maps.Clone(between.Has), ids: maps.Clone(between.IDs), homes: maps.Clone(between.Homes),
 		files: len(between.files) + len(between.dotenvs)}
 	if raw := by.also == nil && by.past == nil && by.astray == nil && by.others == nil; !raw {
 		between.last = nil
@@ -40,6 +40,7 @@ type knownOf struct {
 	by         Launched
 	own        map[string]Holding
 	shell      map[string]string
+	has        map[string]bool
 	ids, homes map[string]string
 	files      int // They are only ever added to.
 }
@@ -51,7 +52,7 @@ type lastKnown struct {
 
 func (k knownOf) same(as knownOf) bool {
 	return k.path == as.path && k.files == as.files && reflect.DeepEqual(k.by, as.by) && maps.Equal(k.own, as.own) &&
-		maps.Equal(k.shell, as.shell) && maps.Equal(k.ids, as.ids) && maps.Equal(k.homes, as.homes)
+		maps.Equal(k.shell, as.shell) && maps.Equal(k.has, as.has) && maps.Equal(k.ids, as.ids) && maps.Equal(k.homes, as.homes)
 }
 
 func (r AddressRule) knowing(by Launched, between *AddressNames) Launched {

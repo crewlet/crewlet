@@ -55,7 +55,7 @@ func (r AddressRule) calledOne(text string, by Launched, between *AddressNames) 
 
 // valuesOf is each value variable may have as the harness reads its settings: what the login's
 // file leaves it at, and where that isn't sure, what the box's login shell or the environment
-// has, or with none there a line of another file. Nil where nothing sets it.
+// has, or with nothing there a line of another file. Nil where nothing sets it.
 func (n *AddressNames) valuesOf(variable string, by Launched) []string {
 	if variableName().MatchString(variable) && !n.over[variable].sure {
 		if n.referred == nil {
@@ -73,9 +73,13 @@ func (n *AddressNames) valuesOf(variable string, by Launched) []string {
 		if has, differs := n.Shell[variable]; differs {
 			value, set = has, has != ""
 		}
+		if has, asked := n.Has[variable]; asked {
+			set = has
+		}
 		if set {
 			values = append(values, value)
-		} else {
+		}
+		if value == "" {
 			values = append(values, n.sets[variable]...)
 		}
 	}

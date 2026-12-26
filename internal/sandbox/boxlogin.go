@@ -391,7 +391,7 @@ func (c *Coordinator) settleFiles(ctx context.Context, req LaunchRequest, box Sa
 	if anew {
 		return true, nil
 	}
-	stands := &harnessprofile.AddressNames{IDs: between.IDs, Homes: between.Homes, Release: between.Release, Own: between.Own, Shell: between.Shell}
+	stands := &harnessprofile.AddressNames{IDs: between.IDs, Homes: between.Homes, Release: between.Release, Own: between.Own, Shell: between.Shell, Has: between.Has}
 	contents := make([][]byte, len(rules))
 	for i, rule := range rules {
 		contents[i] = left[rule.Path]
@@ -690,7 +690,7 @@ func ownBetween(ctx context.Context, box Sandbox, rule harnessprofile.AddressRul
 	slices.Sort(names)
 	names = slices.Compact(names)
 	var err error
-	if between.Own, between.Shell, err = ownVariables(ctx, box, names, addresses, by); err != nil {
+	if between.Own, between.Shell, between.Has, err = ownVariables(ctx, box, names, addresses, by); err != nil {
 		if len(names) == 0 {
 			names = by.Keys
 		}
@@ -711,12 +711,12 @@ const ownAnswered = "crewlet-variables-asked"
 // ownVariables is each of names, a key's variable, that a program box's login shell starts
 // finds holding NONE OF THE KEYS BY BRINGS, and what the harness has in it there
 // ([harnessprofile.Holding]); and each of addresses it finds holding another value than by
-// gives it, with that value. A KEY IS ANSWERED BY ITS NAME ALONE, never a value. Asked in a
-// shell of its own, which has what the profile exports and no more, and against the launch's
+// gives it, with that value, and has whether each of those is set there, to nothing too. A KEY
+// IS ANSWERED BY ITS NAME ALONE, never a value. Asked in a shell of its own, which has what the profile exports and no more, and against the launch's
 // keys as the launch has them, by names of the question's own: the profile may have set the
 // key's.
 func ownVariables(ctx context.Context, box Sandbox, names, addresses []string, by harnessprofile.Launched) (
-	own map[string]harnessprofile.Holding, moved map[string]string, err error) {
+	own map[string]harnessprofile.Holding, moved map[string]string, has map[string]bool, err error) {
 	env := maps.Clone(by.Env)
 	if env == nil {
 		env = map[string]string{}
@@ -738,32 +738,33 @@ func ownVariables(ctx context.Context, box Sandbox, names, addresses []string, b
 		}
 		ask.WriteString("*) " + harnessprofile.AskHolding(name) + ";; esac\n")
 	}
-	if len(addresses) > 0 { // On one line each, a line's end within one no address's.
-		ask.WriteString("for n in " + strings.Join(addresses, " ") + `; do eval "v=\${$n-}"; ` +
-			`printf '%s=%s\n' "$n" "$(printf %s "$v" | tr '\n' ' ')"; done` + "\n")
+	if len(addresses) > 0 { // On one line each, a line's end within one no address's; an unset one's name alone.
+		ask.WriteString("for n in " + strings.Join(addresses, " ") + `; do eval "v=\${$n+=\${$n}}"; ` +
+			`printf '%s%s\n' "$n" "$(printf %s "$v" | tr '\n' ' ')"; done` + "\n")
 	}
 	res, err := box.Exec(ctx, BoundedInBox(shellword.Login("sh -c "+shellword.Quote(ask.String()+"echo "+ownAnswered)+" < /dev/null"),
 		ControlTimeout), ExecOptions{Env: env, TimeoutSec: ControlTimeout.Seconds()})
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	said, _ := shellword.LoginSaid(res.Stdout)
 	said, _, answered := strings.Cut(said, ownAnswered+"\n")
 	if !answered {
-		return nil, nil, fmt.Errorf("it gave no answer (exit %d)", res.ExitCode)
+		return nil, nil, nil, fmt.Errorf("it gave no answer (exit %d)", res.ExitCode)
 	}
-	own, moved = map[string]harnessprofile.Holding{}, map[string]string{}
+	own, moved, has = map[string]harnessprofile.Holding{}, map[string]string{}, map[string]bool{}
 	for line := range strings.Lines(said) {
 		line = strings.TrimSpace(line)
-		if name, value, is := strings.Cut(line, "="); is && slices.Contains(addresses, name) {
+		if name, value, set := strings.Cut(line, "="); slices.Contains(addresses, name) {
+			has[name] = set
 			if value = strings.TrimSpace(value); value != strings.TrimSpace(strings.ReplaceAll(by.Env[name], "\n", " ")) {
 				moved[name] = value
 			}
-		} else if name, has, two := strings.Cut(line, " "); two && slices.Contains(names, name) {
-			own[name] = harnessprofile.HoldingSaid(has)
+		} else if name, held, two := strings.Cut(line, " "); two && slices.Contains(names, name) {
+			own[name] = harnessprofile.HoldingSaid(held)
 		}
 	}
-	return own, moved, nil
+	return own, moved, has, nil
 }
 
 // homesBetween asks the box's harness where it calls each provider the launch signs in and

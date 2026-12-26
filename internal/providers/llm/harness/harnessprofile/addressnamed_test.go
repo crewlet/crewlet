@@ -86,6 +86,56 @@ func TestANameByReferenceIsJudgedAsTheNameItComesTo(t *testing.T) {
 	}
 }
 
+// A VARIABLE THAT A SHELL PROFILE SETS TO NOTHING is in no name, whatever the launch's
+// environment has in it, and one it doesn't set stays the text it is.
+//
+// Mutations, each red: take one set to nothing for one that isn't set, or the other way
+// round; go by the environment's value where the profile empties it.
+func TestAVariableSetToNothingIsInNoName(t *testing.T) {
+	t.Parallel()
+	p, _ := Builtin("hermes")
+	r := p.AddressRules()[0]
+	settle := func(file string, env, shell map[string]string, has map[string]bool) string {
+		t.Helper()
+		by := Launched{Keys: []string{"ANTHROPIC_API_KEY", "OPENAI_API_KEY"}, Env: map[string]string{"ANTHROPIC_API_KEY": "sk-launch-1",
+			"ANTHROPIC_BASE_URL": "https://entry.example.com", "OPENAI_API_KEY": "sk-launch-2", "OPENAI_BASE_URL": "https://entry.example.com/v1", "MINE": "own-key-0123"}}
+		maps.Copy(by.Env, env)
+		between := &AddressNames{Release: "0.23.3", IDs: map[string]string{}, Shell: shell, Has: has}
+		between.Gather([]AddressRule{r}, [][]byte{[]byte(file)}, by)
+		settled, err := r.Settle([]byte(file), by, between)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Join(settled.TakenOut.Settings(), ",")
+	}
+	const step = "https://step.example.com"
+	for kind, tc := range map[string]struct{ name, file string }{
+		"a fallback's":                {"anthropic", "fallback_model:\n  provider: \"NAMED\"\n  model: m2\n  key_env: MINE\n  base_url: " + step + "\n"},
+		"the model's":                 {"anthropic", "model:\n  provider: \"NAMED\"\n  default: m\n  base_url: " + step + "\n"},
+		"an endpoint's own":           {"anthropic", "custom_providers:\n  - name: \"NAMED\"\n    base_url: " + step + "\n"},
+		"a vendor's entry's endpoint": {"mine", "image_gen:\n  openai:\n    provider: \"NAMED\"\nproviders:\n  mine:\n    base_url: " + step + "\n"},
+	} {
+		as := func(name string) string { return strings.ReplaceAll(tc.file, "NAMED", name) }
+		none, written, empty := map[string]bool{"PV": true}, settle(as(tc.name), nil, nil, nil), settle(as(""), nil, nil, nil)
+		if written == "" {
+			t.Errorf("%s: written out it stays, so the case says nothing", kind)
+		}
+		env, emptied := map[string]string{"PV": "xai"}, map[string]string{"PV": ""}
+		for name, got := range map[string][2]string{
+			"beside a name":             {settle(as(tc.name+"${PV}"), nil, nil, none), written},
+			"beside a name, over a set": {settle(as(tc.name+"${PV}"), env, emptied, none), written},
+			"alone":                     {settle(as("${PV}"), nil, nil, none), empty},
+			"alone, over a set":         {settle(as("${PV}"), env, emptied, none), empty},
+			"not set":                   {settle(as(tc.name+"${PV}"), nil, nil, map[string]bool{"PV": false}), settle(as(tc.name+"${PV}"), nil, nil, nil)},
+			"taken away":                {settle(as(tc.name+"${PV}"), env, emptied, map[string]bool{"PV": false}), settle(as(tc.name+"${PV}"), nil, nil, nil)},
+		} {
+			if got[0] != got[1] {
+				t.Errorf("%s, %s: %q taken out, want %q", kind, name, got[0], got[1])
+			}
+		}
+	}
+}
+
 // ONE OF SEVERAL READINGS IS HELD TO EACH: a line that releases read differently may name
 // either, and a name of more readings than are followed may be any provider's.
 //

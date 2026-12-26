@@ -183,6 +183,10 @@ type AddressNames struct {
 	// has another value of than the launch gives it, and that value, "" for one it takes away.
 	Shell map[string]string
 
+	// Has is, for each variable that shell was asked for, whether it is set there: one set to
+	// nothing is in no name, and one that isn't set leaves its reference in it.
+	Has map[string]bool
+
 	declared map[string][]*addressPlace // by its name, each endpoint so named
 	naming   map[string][]*addressPlace // and each mapping that is it or names it
 
