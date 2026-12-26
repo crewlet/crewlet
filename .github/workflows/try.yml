@@ -15,9 +15,11 @@ jobs:
       matrix:
         what:
           - 'cases'
-          - 'one TestTheJudgeGoesBackWithTheRowsAndTheLog'
-          - 'seeds 9001500-9002000'
-          - 'seeds 7000000-7000500'
+          - 'suite ./internal/statelog/... ./internal/worklet ./cmd/crewlet'
+          - 'suite ./internal/engine'
+          - 'seeds 9001500-9002000 9000000-9000500 7000000-7000500'
+          - 'seeds 7030000-7030500 8000000-8000500 10000000-10000500'
+          - 'seeds 2000000-2000500 5000000-5000500 0-500'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -26,7 +28,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 00f78b9368675a4f03b767585abd64e97e621344
+          ref: 6018b8d447a8ed4ce1f114c75dd8de990c677cd2
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
