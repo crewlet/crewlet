@@ -15,9 +15,6 @@ jobs:
       matrix:
         what:
           - 'say ./internal/chatlet TestTheRowsAGenerationWasOpenedOver 1'
-          - 'one TestTheRowsAGenerationWasOpenedOverAreOffALogTrimmedPastItsRecord'
-          - 'suite ./internal/statelog'
-          - 'brkset x-trim-left-nothing-to-compare b-opener-gone-of-evicted'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -26,7 +23,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 44c2a8e0541b43d2e0b9c5989d3f892743406169
+          ref: cd564743ea2490d9c1bca6402d10bbd8d5a6c7a7
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
