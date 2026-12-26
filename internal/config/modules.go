@@ -64,11 +64,11 @@ const maxModuleName = 40
 // it was added as a file, which only the company's own nodes hold.
 func ModuleUnchecked(name string) Warning {
 	path := entry(field("modules"), name)
-	return moduleUnchecked.raise(path, fmt.Sprintf("%s: the module was added as a file, which only this company's "+
+	return moduleUnchecked.a.raise(path, fmt.Sprintf("%s: the module was added as a file, which only this company's "+
 		"nodes hold, so nothing it is set to was checked here", path))
 }
 
-var moduleUnchecked = says("Modules nobody checked here",
+var moduleUnchecked = saysElsewhere("Modules nobody checked here",
 	"This module was added as a file, and only your company's own servers hold it, so its settings were not checked. "+
 		"They are checked when you save.")
 
@@ -123,12 +123,21 @@ func (c *Company) JudgeModules(ctx context.Context, from ModuleReader, rules fun
 	if unread == nil {
 		return rules(c)
 	}
-	return errors.Join(unread, WithoutFaultsAt(rules(c), c.UnreadModules()))
+	return errors.Join(unread, c.WithoutUnread(rules(c)))
+}
+
+// WithoutUnread is the rules' answer for a caller that can do without a module
+// nobody read, or says itself why. Every other fault stands, one about the same
+// module's name too.
+func (c *Company) WithoutUnread(err error) error {
+	unread := c.UnreadModules()
+	return withoutFaults(err, func(at Path, kind string) bool {
+		return kind == kindName(ErrModuleUnavailable) && holdsPath(unread, at)
+	})
 }
 
 // UnreadModules is the place of every module whose definition this process has
-// not read: what a caller that can do without it leaves out of the rules'
-// answer ([WithoutFaultsAt]).
+// not read.
 func (c *Company) UnreadModules() []Path {
 	var out []Path
 	for _, name := range slices.Sorted(maps.Keys(c.Modules)) {
