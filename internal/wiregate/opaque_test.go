@@ -80,6 +80,8 @@ var opaqueFields = func() map[string]carried {
 		"internal/api.nodeSettings.refusal":                    {reason: "a refusal's envelope as httpjson.Envelope writes every one: its code, sentence and detail, each a scalar or a list of them"},
 		"internal/engine.NodeSettings.settings":                {reason: "a node's settings file as its writer wrote it, read into JSON in the file's own shape, its credentials masked"},
 		"internal/config.SettingInForce.value":                 {reason: "a setting's value read into JSON, its credentials masked: a scalar, or a list or a map in the file's own shape"},
+		"internal/config.SettingMove.before":                   {reason: "what a setting held, read into JSON, its credentials masked: a scalar, or a list or a map in the file's own shape"},
+		"internal/config.SettingMove.after":                    {reason: "what a setting comes to hold, as `before` is written"},
 		"internal/assistant/wire.PlanChange.args":              {reason: "a change step's write as its own tool's call takes it, held to that tool's schema when the step is bound and again when it is prepared; no client reads inside it"},
 		"internal/assistant/wire.PlanStep.check_spec":          {reason: "a check as internal/check's Spec spells it: a kind, a route and its path values, a field, an integration, a requirement, a probe and its target, a public address and a condition, each a string or a map of strings"},
 		"internal/api/queries.SettingRow.default":              {reason: "a setting's default: a string, a list of them or a bool"},

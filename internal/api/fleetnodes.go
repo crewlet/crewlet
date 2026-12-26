@@ -37,15 +37,17 @@ import (
 type FleetNodeControl interface {
 	Order(ctx context.Context, node string, order engine.NodeOrder) (engine.AwayNode, error)
 	Away(ctx context.Context) ([]engine.AwayNode, error)
-	// Settings is what node says of its own settings file.
+	// Settings is what node says of its own settings file, and Change has it change that and restart with it.
 	Settings(ctx context.Context, node string) (engine.NodeSettings, error)
+	Change(ctx context.Context, node string, c engine.SettingsChange) (engine.SettingsChanged, error)
 }
 
-// mountFleetNodes registers the orders, and the read of a node's settings, through the mount
+// mountFleetNodes registers the orders, and a node's settings, through the mount
 // [App.mountDeployment] hands it, which decides the grant. ONE POST A VERB: a drain is taken back by
 // a restart, a stop by a start, and a restart by the start that follows it.
 func (a *App) mountFleetNodes(mount func(string, authz.Effect, http.HandlerFunc)) {
 	mount("GET "+nodeSettingsPath, "", a.serveNodeSettings)
+	mount("PATCH "+nodeSettingsPath, "", a.changeNodeSettings)
 	for _, op := range engine.NodeOps {
 		mount("POST "+fleetNodePath(op)+"{node}", authz.EffectRewrites,
 			func(w http.ResponseWriter, r *http.Request) { a.serveNodeOrder(w, r, op) })
@@ -55,11 +57,13 @@ func (a *App) mountFleetNodes(mount func(string, authz.Effect, http.HandlerFunc)
 // fleetNodePath is what precedes the node id in the route of op.
 func fleetNodePath(op engine.NodeOp) string { return "/fleet/" + string(op) + "/" }
 
-// ordersANode reports whether path is one of the orders', which the drain gate serves.
+// ordersANode reports whether path is one of the orders' or of a node's settings, a change of
+// which restarts it as an order does: the drain gate serves them.
 func ordersANode(path string) bool {
-	return slices.ContainsFunc(engine.NodeOps, func(op engine.NodeOp) bool {
-		return strings.HasPrefix(path, fleetNodePath(op))
-	})
+	return strings.HasPrefix(path, strings.TrimSuffix(nodeSettingsPath, "{node}")) ||
+		slices.ContainsFunc(engine.NodeOps, func(op engine.NodeOp) bool {
+			return strings.HasPrefix(path, fleetNodePath(op))
+		})
 }
 
 // serveNodeOrder answers each of their routes.
@@ -77,28 +81,40 @@ func (a *App) serveNodeOrder(w http.ResponseWriter, r *http.Request, op engine.N
 	// ([engine.NodeOrderWait]).
 	says, err := a.fleetNodes.Order(context.WithoutCancel(r.Context()), node, order)
 	refusal, _ := RenderNodeRefusal(err)
-	a.auditNodeOrder(r, node, order, err, refusal)
+	a.auditNodeOrder(r, order.By, types.NodeOrdered{Ordered: node, Action: string(order.Op), Mode: string(order.Mode),
+		Now: order.Now, Force: order.Force}, err, refusal)
 	answerNodeOrder(w, r, node, order, says, err)
 }
 
 // nodeOrdered is what r orders of which node, less who asks. False is a request that orders
 // nothing, and is answered.
 func nodeOrdered(w http.ResponseWriter, r *http.Request, op engine.NodeOp) (string, engine.NodeOrder, bool) {
-	node, asked := r.PathValue("node"), r.URL.Query()
+	node, ok := nodeConfirmed(w, r)
+	if !ok {
+		return "", engine.NodeOrder{}, false
+	}
+	asked := r.URL.Query()
+	return node, engine.NodeOrder{Op: op, Mode: statelog.MaintenanceMode(asked.Get("mode")),
+		Now: asked.Get("now") == "true", Force: asked.Get("force") == "true"}, true
+}
+
+// nodeConfirmed is the node that r names, twice. False is a request that names none so, and is
+// answered.
+func nodeConfirmed(w http.ResponseWriter, r *http.Request) (string, bool) {
+	node := r.PathValue("node")
 	if !config.ValidNodeID(node) {
 		httpjson.FailWithFields(w, http.StatusBadRequest, httpjson.CodeNodeOrderInvalid, httpjson.Detail{
 			"detail": node + " is not a node id",
 			"hint":   "name the node by the id GET /fleet lists it under"})
-		return "", engine.NodeOrder{}, false
+		return "", false
 	}
-	if asked.Get("confirm") != node {
+	if r.URL.Query().Get("confirm") != node {
 		httpjson.FailWithFields(w, http.StatusBadRequest, httpjson.CodeConfirmRequired, httpjson.Detail{
 			"detail": "the node id was not repeated, so nothing says that this is the node you mean",
 			"hint":   "repeat the node id in ?confirm="})
-		return "", engine.NodeOrder{}, false
+		return "", false
 	}
-	return node, engine.NodeOrder{Op: op, Mode: statelog.MaintenanceMode(asked.Get("mode")),
-		Now: asked.Get("now") == "true", Force: asked.Get("force") == "true"}, true
+	return node, true
 }
 
 // answerNodeOrder answers r with what came of order: what node says of itself, or err.
@@ -122,18 +138,17 @@ func answerNodeOrder(w http.ResponseWriter, r *http.Request, node string, order 
 	refusal.Write(w)
 }
 
-// auditNodeOrder publishes the runtime audit record of one order, by what came of it: a
-// node that gave no answer may be doing it.
-func (a *App) auditNodeOrder(r *http.Request, node string, order engine.NodeOrder, err error, refusal FleetRefusal) {
-	record := types.NodeOrdered{ActorName: order.By.Name, ActorKind: string(order.By.Kind),
-		OperatorID: order.By.OperatorID, Ordered: node, Action: string(order.Op), Mode: string(order.Mode),
-		Now: order.Now, Force: order.Force, Remote: a.guard.Client(r)}
+// auditNodeOrder publishes record, the runtime audit's of what by told a node to do, by what
+// came of it: a node that gave no answer may be doing it.
+func (a *App) auditNodeOrder(r *http.Request, by iam.Actor, record types.NodeOrdered, err error, refusal FleetRefusal) {
+	record.ActorName, record.ActorKind, record.OperatorID = by.Name, string(by.Kind), by.OperatorID
+	record.Remote = a.guard.Client(r)
 	switch {
 	case err == nil:
 		record.Outcome = types.AuditApplied
 	case errors.Is(err, engine.ErrNodeUnanswered):
 		record.Outcome = types.AuditUnknown
-	case refusal.Code != "":
+	case refusal.Code != "" && refusal.Status != http.StatusInternalServerError: // Which is a failure, however it is worded.
 		record.Outcome, record.Refusal = types.AuditRefused, string(refusal.Code)
 	default:
 		record.Outcome = types.AuditFailed
