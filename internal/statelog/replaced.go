@@ -766,13 +766,56 @@ func (f *Followed) unknown(at uint32) []ReanchoredRows {
 	return slices.DeleteFunc(slices.Clone(f.Rows), func(r ReanchoredRows) bool { return r.Opened <= at })
 }
 
+// wentThrough is the reanchors of rows, the newest first, that those at generation gen went through. BY THE ROWS EACH
+// WAS OPENED OVER, never by its number: the next generation can be opened over a newer one from an older one's
+// backup ([ReanchorPlan.Opens]), and then its rows hold nothing that only the newer one's did.
+func wentThrough(rows []ReanchoredRows, gen uint32, live time.Time) []uint32 {
+	var out []uint32
+	for _, r := range rows {
+		if r.Opened > gen {
+			continue
+		}
+		out = append(out, r.Opened)
+		switch gen = r.From; {
+		case r.Held.StreamCreatedAt.IsZero():
+		case !SameRecord(r.Held.StreamCreatedAt, live):
+			return out // from a deleted log's rows, which went through none of this one's
+		default:
+			gen = min(gen, r.Held.Generation)
+		}
+	}
+	return out
+}
+
+// apart is the reanchors that f's rows went through and rows that had read up to mine, which stand after own at
+// generation at, did not: only there can those hold what these don't. WHERE NOBODY WAS SEEN IN f, those of the
+// generation it was opened over too, where they are newer than these rows: what its operator accepted then may never
+// have been carried out. What an older one held was accepted with these rows as they are, and that stands.
+func (f *Followed) apart(own reanchorRows, at uint32, mine HeldRecord, live time.Time) []ReanchoredRows {
+	theirs := wentThrough(f.Rows, f.Generation, live)
+	if f.Unseen && !f.Rows[0].Held.is(mine) {
+		for _, gen := range wentThrough(f.Rows, f.Rows[0].From, live) {
+			if gen > at {
+				theirs = append(theirs, gen)
+			}
+		}
+	}
+	stood := make([]ReanchoredRows, len(own))
+	for i, r := range own {
+		stood[i] = r.said()
+	}
+	ours := wentThrough(stood, at, live)
+	return slices.DeleteFunc(slices.Clone(f.Rows), func(r ReanchoredRows) bool {
+		return !slices.Contains(theirs, r.Opened) || slices.Contains(ours, r.Opened)
+	})
+}
+
 // loses fills in Lost, More and what they went on without, for rows that had read up to mine. EVERY REANCHOR IS
 // ASKED, not the newest alone: rows that lost a log's tail and were re-anchored went on along it, so the record they
-// had read by the next one is on it, and what they kept before is not. BUT NOT ONE THAT A LATER WAS OPENED WITHOUT
-// ([ReanchorPlan.Opens]): what its rows held was given up there, so nobody in this generation has it, and rows that
-// stand after it hold more. One nobody was seen in gave nothing up: what its operator accepted then was never carried
-// out. WHAT THESE NEVER READ OF THEIR OWN LINE is lost as well, whether they hold the record the others stood at or
-// the log does. holds is whether these rows have read a record, whichever log it is of.
+// had read by the next one is on it, and what they kept before is not. BUT ONLY WHERE THE TWO WENT APART
+// ([Followed.apart]): what a later one was opened without was given up there, so nobody in this generation has it, and
+// rows that stand after it hold more. WHAT THESE NEVER READ OF THEIR OWN LINE is lost as well, whether they hold the
+// record the others stood at or the log does. holds is whether these rows have read a record, whichever log it is of.
 func (f *Followed) loses(ctx context.Context, log StandingLog, mine HeldRecord, own reanchorRows, in ReanchorInputs,
 	at uint32, holds func(HeldRecord) (bool, error)) error {
 
@@ -785,31 +828,15 @@ func (f *Followed) loses(ctx context.Context, log StandingLog, mine HeldRecord, 
 			f.Lost = append(f.Lost, r) // nobody can say that it is the very one these stand in
 		}
 	}
-	line, lower := uint32(math.MaxUint32), false // the generation that the rows of the reanchor before stood at
-	back := at                                   // the one that f's own rows did, where nobody was seen in f
-	for _, r := range f.unknown(at) {
-		if r.Opened > line {
-			continue
-		}
+	lower := false // whether one so far was opened over older rows than those of the generation before it
+	for _, r := range f.apart(own, at, mine, in.StreamCreatedAt) {
 		if r.Held.is(mine) {
-			if back <= at || back >= r.Opened {
-				guess = guess && lower
-				return nil // the very rows it was opened over, and f too if nothing between went on from others
-			}
-			// F WENT ON FROM BETTER ROWS, a backup's, which held what was given up here. So what these lack
-			// of them is lost anew, as far as they stood.
-			line = back
-			continue
+			guess = guess && lower
+			continue // the very rows it was opened over, and f too if nothing between went on from others
 		}
 		live := SameRecord(r.Held.StreamCreatedAt, in.StreamCreatedAt)
 		if live && r.Held.Generation < r.From {
-			lower = true
-			shown = shown || r.Held.Generation < at
-			if !f.Unseen || r.Opened < f.Generation {
-				line = r.Held.Generation
-			} else {
-				back = r.Held.Generation
-			}
+			lower, shown = true, shown || r.Held.Generation < at
 		}
 		if live {
 			lack := own.without(at, r.Held, in.StreamCreatedAt, in.FirstSeq)

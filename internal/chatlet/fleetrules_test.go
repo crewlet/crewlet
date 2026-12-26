@@ -468,6 +468,91 @@ func TestWhatABackupBroughtBackIsAskedAboutAgain(t *testing.T) {
 	}
 }
 
+// THE SAME WHICHEVER ROWS COME NEXT. Generation 1's rows alone hold room-5, 2 was opened without it, and 3 over a backup
+// of 1. So 3 went through 1 and not through 2, and rows of 2 never went through 1, though their number is the higher.
+//
+// Mutations: take a reanchor with a lower number for one that these rows went through; take one that a generation
+// passed over for one that its rows went through; ask only as far back as the generation it was opened over.
+func TestWhatABackupBroughtBackIsAskedAboutOverAnyRows(t *testing.T) {
+	t.Parallel()
+	for _, writes := range []bool{false, true} {
+		for _, next := range []string{"an empty database", "an older copy", "a deleted log's copy", "the copy without it"} {
+			t.Run(fmt.Sprintf("%s, written in since %v", next, writes), func(t *testing.T) {
+				t.Parallel()
+				w := newFleetWorld(t, "a")
+				a, copies := w.nodes[0], map[string]*fleetNode{}
+				a.opensRoom(1)
+				a.sync()
+				copies["a deleted log's copy"] = a.copied()
+				w.deleted()
+				a.replaced(nil)
+				a.opensRoom(4)
+				a.sync()
+				copies["an older copy"] = a.copied()
+				a.opensRoom(5)
+				a.sync()
+				w.again(1)
+				a.goesOn(false)
+				with := a.copied()
+				a.replaced(nil)
+				a.goesOn(true)
+				copies["the copy without it"] = a.copied()
+				a.replaced(with)
+				a.goesOnUnasked()
+				a.hasRooms("room-4", "room-5")
+				if writes {
+					a.opensRoom(6)
+					a.sync()
+				}
+				a.replaced(copies[next])
+				a.staysOutUnasked("force flag", "up to record 2 of generation 0")
+				a.goesOn(true)
+				a.opensRoom(7)
+				a.sync()
+				a.replaced(copies[next])
+				a.goesOnUnasked() // it was given up, and a wrote on
+				a.hasRooms("room-4", "room-7")
+			})
+		}
+	}
+}
+
+// THE SAME WHERE A PEER OPENED BOTH: b adopted a's rows in generation 1, with room-5. Both lost their databases, b
+// adopted a's in 2, without it, and is alone since. Its copy of 1 brings the room back, and over its copy of 2 it is
+// asked about.
+//
+// Mutation: as above.
+func TestWhatAPeersBackupBroughtBackIsAskedAbout(t *testing.T) {
+	t.Parallel()
+	w := newFleetWorld(t, "a", "b")
+	a, b := w.nodes[0], w.nodes[1]
+	a.opensRoom(4)
+	a.sync()
+	a.opensRoom(5)
+	a.sync()
+	w.again(1)
+	a.goesOn(false)
+	b.adoptsFrom("a")
+	with := b.copied()
+	a.replaced(nil)
+	b.replaced(nil)
+	b.publish()
+	a.goesOn(true)
+	b.adoptsFrom("a")
+	without := b.copied()
+	b.leftAlone("a", b)
+	b.sync()
+	b.replaced(with)
+	b.goesOnUnasked()
+	b.hasRooms("room-4", "room-5")
+	b.opensRoom(6)
+	b.sync()
+	b.replaced(without)
+	b.staysOutUnasked("force flag", "up to record 2 of generation 0")
+	b.goesOn(true)
+	b.hasRooms("room-4", "room-6")
+}
+
 // WHAT A BACKUP BROUGHT BACK IS NAMED THOUGH THE TRIM TOOK IT, and though these rows stand past that: they began on a
 // log that had lost its first records, an older backup which held those was gone on with since, and nothing else
 // says that they lack them. The answer names them. ROWS THAT LACK THE SAME are told nothing of it.
