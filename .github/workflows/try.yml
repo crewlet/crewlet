@@ -15,6 +15,9 @@ jobs:
       matrix:
         what:
           - 'say ./internal/engine ^TestANodeWhoseDatabaseWasReplacedGoesOn$ 1'
+          - 'say ./internal/engine ^TestANodeWhoseDatabaseWasReplacedGoesOn$ 1'
+          - 'say ./internal/engine ^TestANodeWhoseDatabaseWasReplacedGoesOn$ 1'
+          - 'say ./internal/engine ^TestANodeWhoseDatabaseWasReplacedGoesOn$ 1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -23,7 +26,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 73676498152fa2dbed2c6b5795156cebf09afa3a
+          ref: 21213ba0d83707a0b282c69b9959881c0ff7cd73
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
