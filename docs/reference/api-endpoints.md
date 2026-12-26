@@ -945,7 +945,7 @@ exemption list and nothing ever will be.
 | `GET /iam/people` | `admin` |
 | `POST /iam/people` | `admin` |
 | `GET /iam/people/{id}` | the person themselves, or `admin` |
-| `PATCH /iam/people/{id}` | `admin` |
+| `PATCH /iam/people/{id}` | `admin`; on a node whose [identity copy is out of service](../concepts/identity-and-access.md#a-node-whose-identity-copy-is-out-of-service-asks-another), a suspension alone, every other edit `503` |
 | `DELETE /iam/people/{id}` | `admin` |
 | `POST /iam/invitations` | `admin` |
 | `GET /iam/invitations[?all=true]` | `admin` |

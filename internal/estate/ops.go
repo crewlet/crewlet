@@ -416,6 +416,9 @@ type Backend struct {
 	// nil where Ends is.
 	Opens IdentityOpener
 
+	// Changes is the people pages' changes ([PeopleChanger]), nil where Ends is.
+	Changes PeopleChanger
+
 	// Artifacts is the artifacts estate, run from boot by every data node
 	// ([ArtifactsHalf]): each side nil until the core runtime is up, and the
 	// writer nil where the node publishes nothing.

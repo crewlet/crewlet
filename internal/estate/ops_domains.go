@@ -2,6 +2,7 @@ package estate
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -588,8 +589,9 @@ var opLinkedFrom = define("knowledge.linked_from", opRead, pagesDomain, false,
 // and grants; the asking node decides nothing on either (a credential is
 // verified only where it is presented), and a verifier on the broker is of use
 // only to an observer. This type makes the narrowing a property of the wire,
-// not of every caller's restraint. Only [opRequester]'s answer carries grants,
-// since the asker decides a turn's ceiling on them, and never a verifier.
+// not of every caller's restraint. Only [opRequester]'s answer carries grants
+// and [opServiceAccount]'s the apps of them, since the asker decides a turn's
+// ceiling on them, and never a verifier.
 type Binding struct {
 	ID    string
 	Kind  iam.Kind
@@ -667,9 +669,26 @@ var opSeatHolders = define("identity.seat_holders", opRead, identityDomain, fals
 		return b.Identity.SeatHoldersHeld(ctx)
 	}).rowsTo(statelog.AnswerBytes)
 
-// seatArgs names the one seat a holder question is about.
+// seatArgs names the one seat a requester question is about, on rows that hold
+// everything NotBefore names ([callerDirectory]).
 type seatArgs struct {
-	Seat string
+	Seat      string
+	NotBefore iamdomain.Through
+}
+
+// cannotVouch is why a node that can't vouch for what it read runs nothing, or
+// nil where it can. For what a turn is held to: apps taken away since, or a
+// person or an account not enrolled there yet, would each read as an answer.
+func cannotVouch(vouch iamdomain.Vouch) error {
+	switch {
+	case vouch.Lag > statelog.StallGrace:
+		return declined{cause: fmt.Errorf("it is %s behind on identity changes (limit %s)",
+			vouch.Lag, statelog.StallGrace)}
+	case vouch.Deferred:
+		return declined{cause: errors.New("it holds an identity change it can't read that may " +
+			"be about who was asked about")}
+	}
+	return nil
 }
 
 // heldRequester is who holds one seat, with the holder's grants, and whether
@@ -683,26 +702,59 @@ type heldRequester struct {
 // WHO HOLDS ONE HUMAN SEAT, AND WITH WHAT GRANTS: [opSeatHolders]' answer for
 // one seat, plus grants, in two seeks and one decode
 // ([iamdomain.Reader.Requester]). A turn composes the person it acts for from
-// it, up to once per call of a tool that decides for somebody (the requester
-// ceiling), so its cost must not grow with the company's people. An error is
-// UNKNOWN and crosses as one, never "nobody holds it", which a turn would read
-// as a seat the chart alone speaks for.
+// it, up to once per call of a tool that decides for somebody, so its cost must
+// not grow with the company's people. An error is UNKNOWN and crosses as one,
+// never "nobody holds it", which a turn would read as a seat the chart alone
+// speaks for. A node that can't vouch for its rows runs nothing ([cannotVouch]).
 //
 // A NEW NAME, NEVER A RESHAPED ANSWER: a node that does not know it leaves it
-// unserved and the asker moves on, so an answer without grants is never read
-// as a person holding none or every app; a change to its meaning takes
-// another name.
+// unserved and the asker moves on, so an answer without grants is never read as
+// a person holding none; a change to its meaning takes another name.
 var opRequester = define("identity.requester", opRead, identityDomain, false,
 	func(ctx context.Context, b Backend, _ *Actor, a seatArgs) (heldRequester, error) {
-		if b.Identity == nil {
-			return heldRequester{}, errNoHalf
+		directory, err := callerDirectory(b, a.NotBefore)
+		if err != nil {
+			return heldRequester{}, err
 		}
-		requester, held, err := b.Identity.Requester(ctx, a.Seat)
+		requester, held, err := directory.Requester(ctx, a.Seat)
+		if err == nil {
+			err = cannotVouch(requester.Vouch)
+		}
 		if err != nil {
 			return heldRequester{}, err
 		}
 		return heldRequester{Requester: requester, Held: held}, nil
-	}).oneAnswer()
+	}).oneAnswer().checksACaller()
+
+// heldAccount is a service account question's answer, read in one snapshot with
+// how far the serving node could vouch for it.
+type heldAccount struct {
+	Account iamdomain.ServiceAccount
+	Vouch   iamdomain.Vouch
+}
+
+// WHICH SERVICE ACCOUNT A LOGIN NAMES, AND THE APPS IT USES
+// ([iamdomain.ServiceAccount]): what a turn woken by one is held to, asked on
+// every call that decides for it. A person's login, like one nobody holds, is
+// the zero account.
+//
+// A NODE THAT CAN'T VOUCH FOR ITS ROWS RUNS NOTHING, whatever they hold, and the
+// next is asked ([cannotVouch]). A NAME OF ITS OWN, for [opRequester]'s reason.
+var opServiceAccount = define("identity.service_account", opRead, identityDomain, false,
+	func(ctx context.Context, b Backend, _ *Actor, a bindingArgs) (heldAccount, error) {
+		directory, err := callerDirectory(b, a.NotBefore)
+		if err != nil {
+			return heldAccount{}, err
+		}
+		seen, vouch, err := directory.PersonByLoginVouched(ctx, a.Login)
+		if err == nil {
+			err = cannotVouch(vouch)
+		}
+		if err != nil {
+			return heldAccount{}, err
+		}
+		return heldAccount{Account: iamdomain.ServiceAccountOf(seen), Vouch: vouch}, nil
+	}).oneAnswer().checksACaller()
 
 // WHAT A PRESENTED MACHINE TOKEN IS CHECKED AGAINST, read in one snapshot (the
 // credential, its owner, how far this node vouches for both) and answered

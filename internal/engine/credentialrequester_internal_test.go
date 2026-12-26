@@ -1,9 +1,11 @@
 package engine
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/turn"
@@ -15,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
@@ -105,6 +108,145 @@ func TestACredentialIsPlacedByItsLoginsNamespaceAlone(t *testing.T) {
 	if _, placed, err := credentialOf(t.Context(), unread, tokens, "deploy-bot"); err == nil || placed {
 		t.Errorf("an unreadable directory answered placed=%v, err=%v; want unknown", placed, err)
 	}
+}
+
+// releaseBot is a directory holding one service account at stage, on seat, with
+// Doclet's permission, its rows current through at.
+func releaseBot(at uint64, stage iam.Stage, seat string) tokenDirectory {
+	return rowsAt(at, tokenDirectory{bound: iamdomain.Sighting{ID: "018f3a9c-0000-7000-8000-0000000000d1",
+		Kind: iam.KindMachine, Stage: stage, Login: "ci:release", Seat: seat,
+		Grants: []iam.Grant{iam.GrantDoclet}}})
+}
+
+// A TURN IS WORKED FOR A SERVICE ACCOUNT WITH ITS APPS ON EVERY NODE: one holding
+// no data, and a data node whose own copy is out of service, read them through
+// another, as a data node reads its own. There as here a suspended account and a
+// bound one are strangers, and so is a person. What this node's copy had reached
+// holds: a node behind it is passed over, and the copy's own rows answer. An
+// account that copy lacks is unknown, never a stranger.
+//
+// Mutations: place the account by the binding, and it uses no app off a data
+// node's answer; ask with no position, and the suspended account acts again;
+// answer the absent row, and an account not applied here is a stranger.
+func TestAServiceAccountsAppsAreReadThroughAnotherNode(t *testing.T) {
+	t.Parallel()
+	shut := func(at uint64) *tokenDirectory {
+		d := rowsAt(at, tokenDirectory{err: errors.New("shut")})
+		return &d
+	}
+	held := func(d tokenDirectory) *tokenDirectory { return &d }
+	person := releaseBot(50, iam.StageActive, "")
+	person.bound.Kind = iam.KindPerson
+	lagging := releaseBot(50, iam.StageActive, "")
+	lagging.vouch.Lag = statelog.StallGrace + time.Second
+	for name, tc := range map[string]struct {
+		own, peer *tokenDirectory
+		placed    bool
+		unknown   bool
+	}{
+		"no data here":                        {peer: held(releaseBot(50, iam.StageActive, "")), placed: true},
+		"no data here, suspended":             {peer: held(releaseBot(50, iam.StageSuspended, ""))},
+		"no data here, bound to a seat":       {peer: held(releaseBot(50, iam.StageActive, "platform-lead"))},
+		"no data here, a person's login":      {peer: &person},
+		"no data here, nobody's":              {peer: held(rowsAt(50, tokenDirectory{}))},
+		"no data here, a node can't vouch":    {peer: &lagging, unknown: true},
+		"no data here, nobody answers":        {unknown: true},
+		"the copy is out":                     {own: shut(40), peer: held(releaseBot(50, iam.StageActive, "")), placed: true},
+		"out, suspended since":                {own: held(releaseBot(40, iam.StageActive, "")), peer: held(releaseBot(50, iam.StageSuspended, ""))},
+		"out, suspended here, a node behind":  {own: held(releaseBot(40, iam.StageSuspended, "")), peer: held(releaseBot(39, iam.StageActive, ""))},
+		"out and shut, a node behind":         {own: shut(40), peer: held(releaseBot(39, iam.StageActive, "")), unknown: true},
+		"out, nobody answers, held here":      {own: held(releaseBot(40, iam.StageActive, "")), placed: true},
+		"out, nobody answers, too far behind": {own: &lagging, unknown: true},
+		"out, nobody answers, not held here":  {own: held(rowsAt(40, tokenDirectory{})), unknown: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				served := &directoryCopy{}
+				if tc.peer != nil {
+					served.set(*tc.peer)
+				}
+				rows := callerRows{peers: statelessWithDirectory(t, served).router}
+				if tc.own != nil {
+					rows.own = &ownRows{tokenDirectory: *tc.own}
+				}
+				p, placed, err := credentialOf(t.Context(), rows, nil, "ci:release")
+				if placed != tc.placed || (err != nil) != tc.unknown {
+					t.Fatalf("placed = %v (%v), want %v, unknown = %v", placed, err, tc.placed, tc.unknown)
+				}
+				if placed && (p.Kind != iam.KindMachine || !slices.Equal(p.Grants, []iam.Grant{iam.GrantDoclet})) {
+					t.Errorf("placed as %+v, want a machine using Doclet", p)
+				}
+			})
+		})
+	}
+}
+
+// AN ACCOUNT TAKEN AWAY THROUGH ANOTHER NODE IS A STRANGER HERE AT ONCE, whatever
+// this node's own rows go on saying. Mutation: leave the ends held here out of
+// callerRows.serviceAccount.
+func TestAServiceAccountTakenAwayElsewhereActsForNobodyHere(t *testing.T) {
+	t.Parallel()
+	own := releaseBot(40, iam.StageActive, "")
+	rows := callerRows{own: &ownRows{tokenDirectory: own}, over: &endedThrough{}}
+	if _, placed, err := credentialOf(t.Context(), rows, nil, "ci:release"); err != nil || !placed {
+		t.Fatalf("the account is placed = %v (%v), want it placed while it stands", placed, err)
+	}
+	at := own.through.At
+	at.Seq = 41
+	rows.over.gone(own.bound.ID, 3, at)
+	if p, placed, err := credentialOf(t.Context(), rows, nil, "ci:release"); err != nil || placed {
+		t.Errorf("the account is placed = %v as %+v (%v), want a stranger", placed, p, err)
+	}
+}
+
+// engineWhoseCopyIsOut is a data node whose identity copy is judged out of service,
+// its file never opened and its rows known to reach at, and whose router asks one
+// data node serving served.
+func engineWhoseCopyIsOut(t *testing.T, served *directoryCopy, at uint64) *Engine {
+	t.Helper()
+	e := &Engine{router: statelessWithDirectory(t, served).router}
+	reader, err := iamdomain.NewReader(iamdomain.ReaderOptions{DB: new(store.DB).Replicated().Reader(),
+		ReachedOn: func() (statelog.Position, time.Time) {
+			reached := rowsAt(at, tokenDirectory{}).through
+			return reached.At, reached.KeyedTo
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	withCore(e).iamReader = reader
+	e.local = localWith(e, time.Now, func(context.Context, *core) copyVerdict { return copyVerdict{shut: true} })
+	e.callerRows(t.Context())
+	landed(e.local)
+	return e
+}
+
+// THE CREDENTIAL A TURN IS WORKED FOR IS PLACED FROM THE ROWS A REQUEST'S CALLER
+// IS: on a data node whose own copy is out of service, another's, for a service
+// account and for whether a Tier A token is a person's alike.
+//
+// Mutation: read this node's own rows in turnRequesters.Credential, and neither
+// can be placed for as long as the copy is out.
+func TestATurnsCredentialIsPlacedWhileTheOwnCopyIsOut(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		served := &directoryCopy{}
+		e := engineWhoseCopyIsOut(t, served, 40)
+		e.tierATokens = map[string][]iam.Grant{"ops": {iam.GrantWorklet}}
+		r := turnRequesters{engine: e}
+
+		served.set(releaseBot(50, iam.StageActive, ""))
+		for login, app := range map[string]iam.Grant{"ci:release": iam.GrantDoclet, "token:ops": iam.GrantWorklet} {
+			p, placed, err := r.Credential(t.Context(), login)
+			if err != nil || !placed || !slices.Equal(p.Grants, []iam.Grant{app}) {
+				t.Errorf("%s = (%+v, %v, %v), want it placed using %s", login, p, placed, err, app)
+			}
+		}
+		served.set(rowsAt(50, tokenDirectory{bound: boundMachine()}))
+		if p, placed, err := r.Credential(t.Context(), "token:ops"); err != nil || placed {
+			t.Errorf("a token bound to a seat = (%+v, %v, %v), want it a person's", p, placed, err)
+		}
+	})
 }
 
 // A CREDENTIAL'S TURN USES ONLY WHAT EVERY ONE OF ITS WRITES CARRIED.

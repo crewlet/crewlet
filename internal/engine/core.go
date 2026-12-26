@@ -411,7 +411,7 @@ var errNoCoreRuntime = errors.New("engine: this engine runs no core runtime, " +
 
 // IAM is this node's identity read side, or nil on an engine with no core
 // runtime — a node without `data`, which reaches the directory through a data
-// node ([Engine.identityDirectory]), or one built by hand.
+// node ([Engine.callerRows]), or one built by hand.
 func (e *Engine) IAM() *iamdomain.Reader {
 	c := e.core.Load()
 	if c == nil {
@@ -736,49 +736,12 @@ func (e *Engine) stateLogOf() (*stateLog, error) {
 	return c.log, nil
 }
 
-// identityDirectory is the identity directory as THIS node reads a login's
-// binding: its own rows on a data node, a data node's through the estate's
-// router on one without `data` ([routedIdentity]); false on an engine with
-// neither, one built by hand. For a turn's requester ([turnRequesters]); a
-// request's caller is checked through [Engine.callerRows].
-func (e *Engine) identityDirectory() (bindingDirectory, bool) {
-	if c := e.core.Load(); c != nil && c.iamReader != nil {
-		return c.iamReader, true
-	}
-	if e.router != nil && e.local == nil {
-		return routedIdentity{identity: e.router.Identity()}, true
-	}
-	return nil, false
-}
-
-// routedIdentity is the identity directory on a node without `data`: the row
-// a login binds and who holds each seat, asked of a data node through the
-// estate's router, floored on the identity log (internal/estate). FACTS, never
-// verdicts, cross: the row narrowed to the binding and its vouch; the verdict
-// is formed here, through this node's chart and Tier A tokens, by the
-// functions a data node uses on its own rows ([holderRecordOf], [boundRowOf],
-// [notify.Standing]).
+// routedIdentity is the party registry's directory on a node without `data`: who
+// holds each seat, asked of a data node through the estate's router, floored on
+// the identity log (internal/estate). FACTS, never verdicts, cross: the verdict
+// is formed here, by the function a data node uses on its own rows
+// ([notify.Standing]). What one login names is [callerRows]'s.
 type routedIdentity struct{ identity estate.Identity }
-
-// PersonByLoginVouched is the row a login binds, as the serving data node
-// holds it, and its vouch. A login nobody holds is the zero row and no error,
-// as the directory answers it.
-func (r routedIdentity) PersonByLoginVouched(ctx context.Context, login string) (
-	iamdomain.Sighting, iamdomain.Vouch, error) {
-
-	bound, vouch, err := r.identity.BindingByLogin(ctx, login)
-	if err != nil {
-		return iamdomain.Sighting{}, iamdomain.Vouch{}, err
-	}
-	return sightingOf(bound), vouch, nil
-}
-
-// sightingOf is a binding as the directory's own row states it, with the
-// credentials and grants a binding does not carry left empty.
-func sightingOf(bound estate.Binding) iamdomain.Sighting {
-	return iamdomain.Sighting{ID: bound.ID, Kind: bound.Kind, Stage: bound.Stage,
-		Login: bound.Login, Seat: bound.Seat}
-}
 
 // SeatHolders is every seat binding the directory holds, in notify's
 // vocabulary, read in one snapshot on the data node that answered. An error is

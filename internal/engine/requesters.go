@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -41,24 +42,27 @@ type turnRequesters struct{ engine *Engine }
 // machine. An error, a directory unread or unvouched, is UNKNOWN: neither a
 // stranger (perhaps active) nor a credential (perhaps removed).
 func (r turnRequesters) Credential(ctx context.Context, login string) (iam.Principal, bool, error) {
-	dir, ok := r.engine.identityDirectory()
+	// THE ROWS A REQUEST'S CALLER IS CHECKED AGAINST: another data node's where
+	// this node holds none or its own copy is out of service.
+	rows, ok := r.engine.callerRows(ctx)
 	if !ok {
 		return iam.Principal{}, false, errNoDirectory
 	}
-	if _, routed := dir.(routedIdentity); !routed {
-		// ONE KEYED READ OF THIS NODE'S OWN STORE, bounded as a request's
-		// is ([requestReadBudget]); a routed one is bounded by the router.
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, requestReadBudget)
-		defer cancel()
-	}
-	return credentialOf(ctx, dir, r.engine.tierATokens, login)
+	return credentialOf(ctx, rows, r.engine.tierATokens, login)
+}
+
+// credentialDirectory is the part of the identity directory a credential's
+// login is placed by.
+type credentialDirectory interface {
+	bindingDirectory
+	serviceAccount(ctx context.Context, login string) (iamdomain.ServiceAccount,
+		iamdomain.Vouch, error)
 }
 
 // credentialOf is [turnRequesters.Credential] over its two seams: the identity
 // directory this node reads, and this node's Tier A tokens with the grants each
 // declares.
-func credentialOf(ctx context.Context, dir bindingDirectory, tokens map[string][]iam.Grant,
+func credentialOf(ctx context.Context, dir credentialDirectory, tokens map[string][]iam.Grant,
 	login string) (iam.Principal, bool, error) {
 
 	if id, isToken := strings.CutPrefix(login, iam.TokenLoginPrefix); isToken {
@@ -76,27 +80,40 @@ func credentialOf(ctx context.Context, dir bindingDirectory, tokens map[string][
 		return iam.Principal{Kind: iam.KindMachine, Login: login, Stage: iam.StageActive,
 			Grants: iam.AppsOf(grants)}, true, nil
 	}
-	seen, vouch, err := dir.PersonByLoginVouched(ctx, login)
-	switch {
-	case err != nil:
+	account, vouch, err := dir.serviceAccount(ctx, login)
+	// UNVOUCHED IS UNKNOWN WHATEVER THE ROW SAYS, as a data node asked for it
+	// answers nothing then: an account these rows lack may be one not applied yet.
+	if err != nil {
 		return iam.Principal{}, false, fmt.Errorf("engine: read the directory's row "+
 			"for %s: %w", login, err)
-	case seen.ID == "" || seen.Kind != iam.KindMachine || seen.Seat != "" || !seen.Stage.MayAct():
-		return iam.Principal{}, false, nil
-	case vouch.Lag > statelog.StallGrace:
-		return iam.Principal{}, false, fmt.Errorf("engine: can't confirm what %s may "+
-			"use: this node is %s behind on identity changes (limit %s)",
-			login, vouch.Lag, statelog.StallGrace)
-	case vouch.Deferred:
-		return iam.Principal{}, false, fmt.Errorf("engine: can't confirm what %s may "+
-			"use: this node holds an identity change it can't read", login)
 	}
-	p := iam.Principal{Kind: iam.KindMachine, Login: seen.Login, Stage: seen.Stage,
-		Grants: iam.AppsOf(seen.Grants)}
-	if id, err := uuid.Parse(seen.ID); err == nil {
+	if err = vouchedFor(vouch, login); err != nil {
+		return iam.Principal{}, false, err
+	}
+	if account.ID == "" || account.Seat != "" || !account.Stage.MayAct() {
+		return iam.Principal{}, false, nil
+	}
+	// THE APPS THIS BUILD KNOWS, whichever build answered.
+	p := iam.Principal{Kind: iam.KindMachine, Login: account.Login, Stage: account.Stage,
+		Grants: iam.AppsOf(account.Apps)}
+	if id, err := uuid.Parse(account.ID); err == nil {
 		p.ID = id
 	}
 	return p, true, nil
+}
+
+// vouchedFor is why the rows whom's permissions were read from can't be gone by,
+// or nil where they can.
+func vouchedFor(vouch iamdomain.Vouch, whom string) error {
+	switch {
+	case vouch.Lag > statelog.StallGrace:
+		return fmt.Errorf("engine: can't confirm what %s may use: this node is %s "+
+			"behind on identity changes (limit %s)", whom, vouch.Lag, statelog.StallGrace)
+	case vouch.Deferred:
+		return fmt.Errorf("engine: can't confirm what %s may use: this node holds an "+
+			"identity change it can't read", whom)
+	}
+	return nil
 }
 
 // errNoSuchSeat is a requester's handle the organisation holds no seat for:
@@ -125,7 +142,11 @@ func (r turnRequesters) Requester(ctx context.Context, handle string) (iam.Princ
 	// ONE SEAT'S REQUESTER, never the whole directory: this runs on a call
 	// of any tool that decides for somebody, so it is the routed point read,
 	// whose cost does not grow with everyone the company ever hired or removed.
-	h, held, err := r.engine.router.Identity().Requester(ctx, seat.Handle)
+	rows, ok := r.engine.callerRows(ctx)
+	if !ok {
+		return iam.Principal{}, errNoDirectory
+	}
+	h, held, err := rows.requester(ctx, r.engine.router, seat.Handle)
 	switch {
 	case err != nil:
 		return iam.Principal{}, err

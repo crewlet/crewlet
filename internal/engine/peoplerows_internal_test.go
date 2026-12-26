@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"reflect"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/fleettime"
@@ -177,26 +178,28 @@ func TestACopyOutOfServiceNeverShowsItsOwnPeople(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			served := &directoryCopy{}
-			served.listBy(listed{node: "peer", through: tc.peer})
-			router := statelessWithDirectory(t, served).router
-			ctx := t.Context()
-			if tc.admitted.Known() {
-				ctx = iam.WithPrincipal(ctx, iam.Principal{Kind: iam.KindPerson,
-					AsOf: iam.RowsAt{Position: uint64(tc.admitted.At.Packed()), Log: tc.admitted.KeyedTo}})
-			}
-			for read, ask := range peopleReads {
-				rows := PeopleRows{own: listed{node: "own", through: tc.own}, peers: router,
-					written: func() iamdomain.Through { return tc.own },
-					out:     func(context.Context) bool { return tc.out }, shown: &peopleShown{at: tc.shown}}
-				if tc.noPeers {
-					rows.peers = nil
+			synctest.Test(t, func(t *testing.T) {
+				served := &directoryCopy{}
+				served.listBy(listed{node: "peer", through: tc.peer})
+				router := statelessWithDirectory(t, served).router
+				ctx := t.Context()
+				if tc.admitted.Known() {
+					ctx = iam.WithPrincipal(ctx, iam.Principal{Kind: iam.KindPerson,
+						AsOf: iam.RowsAt{Position: uint64(tc.admitted.At.Packed()), Log: tc.admitted.KeyedTo}})
 				}
-				got, err := ask(ctx, rows)
-				if got != tc.want || (tc.want == "") != (err != nil) || (tc.why != nil && !errors.Is(err, tc.why)) {
-					t.Errorf("%s was answered by %q, %v, want %q", read, got, err, tc.want)
+				for read, ask := range peopleReads {
+					rows := PeopleRows{own: listed{node: "own", through: tc.own}, peers: router,
+						written: func() iamdomain.Through { return tc.own },
+						out:     func(context.Context) bool { return tc.out }, shown: &peopleShown{at: tc.shown}}
+					if tc.noPeers {
+						rows.peers = nil
+					}
+					got, err := ask(ctx, rows)
+					if got != tc.want || (tc.want == "") != (err != nil) || (tc.why != nil && !errors.Is(err, tc.why)) {
+						t.Errorf("%s was answered by %q, %v, want %q", read, got, err, tc.want)
+					}
 				}
-			}
+			})
 		})
 	}
 }
@@ -212,65 +215,69 @@ func TestACopyOutOfServiceNeverShowsItsOwnPeople(t *testing.T) {
 // current through and the barriers are waited for.
 func TestNoPeoplePageIsOlderThanTheOneBefore(t *testing.T) {
 	t.Parallel()
-	served := &directoryCopy{}
-	out := true
-	own, wrote := listed{node: "own", through: peopleThrough(40)}, peopleThrough(40)
-	rows := PeopleRows{own: own, written: func() iamdomain.Through { return wrote }, out: func(context.Context) bool { return out },
-		peers: statelessWithDirectory(t, served).router, shown: &peopleShown{}}
-	for _, step := range []struct {
-		peer uint64
-		out  bool
-		own  uint64
-		// barriers is how much of own is barriers past the last record written.
-		barriers uint64
-		want     string
-	}{
-		{peer: 60, out: true, own: 40, want: "peer"},
-		{peer: 58, out: true, own: 40},
-		{peer: 61, out: true, own: 40, want: "peer"},
-		{peer: 60, out: true, own: 40},
-		{peer: 60, own: 60},
-		{peer: 62, own: 60, want: "peer"},
-		{peer: 62, own: 62, want: "own"},
-		{peer: 62, own: 100, want: "own"},
-		{peer: 90, own: 40},
-		{peer: 101, own: 40, want: "peer"},
-		{peer: 62, own: 110, barriers: 5, want: "own"},
-		{peer: 62, own: 105, want: "own"},
-	} {
-		out = step.out
-		rows.own = listed{node: "own", through: peopleThrough(step.own)}
-		wrote = peopleThrough(step.own - step.barriers)
-		served.listBy(listed{node: "peer", through: peopleThrough(step.peer)})
-		got, err := peopleReads["People"](t.Context(), rows)
-		if got != step.want || (step.want == "") != (err != nil) {
-			t.Fatalf("with the peer at %d and this node at %d (out %v) the page is %q's, %v, want %q",
-				step.peer, step.own, step.out, got, err, step.want)
+	synctest.Test(t, func(t *testing.T) {
+		served := &directoryCopy{}
+		out := true
+		own, wrote := listed{node: "own", through: peopleThrough(40)}, peopleThrough(40)
+		rows := PeopleRows{own: own, written: func() iamdomain.Through { return wrote }, out: func(context.Context) bool { return out },
+			peers: statelessWithDirectory(t, served).router, shown: &peopleShown{}}
+		for _, step := range []struct {
+			peer uint64
+			out  bool
+			own  uint64
+			// barriers is how much of own is barriers past the last record written.
+			barriers uint64
+			want     string
+		}{
+			{peer: 60, out: true, own: 40, want: "peer"},
+			{peer: 58, out: true, own: 40},
+			{peer: 61, out: true, own: 40, want: "peer"},
+			{peer: 60, out: true, own: 40},
+			{peer: 60, own: 60},
+			{peer: 62, own: 60, want: "peer"},
+			{peer: 62, own: 62, want: "own"},
+			{peer: 62, own: 100, want: "own"},
+			{peer: 90, own: 40},
+			{peer: 101, own: 40, want: "peer"},
+			{peer: 62, own: 110, barriers: 5, want: "own"},
+			{peer: 62, own: 105, want: "own"},
+		} {
+			out = step.out
+			rows.own = listed{node: "own", through: peopleThrough(step.own)}
+			wrote = peopleThrough(step.own - step.barriers)
+			served.listBy(listed{node: "peer", through: peopleThrough(step.peer)})
+			got, err := peopleReads["People"](t.Context(), rows)
+			if got != step.want || (step.want == "") != (err != nil) {
+				t.Fatalf("with the peer at %d and this node at %d (out %v) the page is %q's, %v, want %q",
+					step.peer, step.own, step.out, got, err, step.want)
+			}
 		}
-	}
+	})
 }
 
 // OF TWO PAGES READ AT ONCE THE OLDER LOWERS NOTHING, though it is shown last: it was
 // asked for before the newer one was seen. Mutation: record whatever came last.
 func TestAPageReadBesideANewerOneLowersNothing(t *testing.T) {
 	t.Parallel()
-	served := &directoryCopy{}
-	rows := PeopleRows{own: listed{node: "own", through: peopleThrough(40)},
-		out:   func(context.Context) bool { return true },
-		peers: statelessWithDirectory(t, served).router, shown: &peopleShown{}}
-	asked, err := rows.through(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	served.listBy(listed{node: "peer", through: peopleThrough(60)})
-	if _, err := rows.People(t.Context(), iamdomain.PeopleQuery{}); err != nil {
-		t.Fatal(err)
-	}
-	served.listBy(listed{node: "peer", through: peopleThrough(50)})
-	if _, err := asked.People(t.Context(), iamdomain.PeopleQuery{}); err != nil {
-		t.Fatal(err)
-	}
-	if got := rows.shown.through(); got != peopleThrough(60) {
-		t.Errorf("the next page is asked for at %s, want the newer one's %s", got.At, peopleThrough(60).At)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		served := &directoryCopy{}
+		rows := PeopleRows{own: listed{node: "own", through: peopleThrough(40)},
+			out:   func(context.Context) bool { return true },
+			peers: statelessWithDirectory(t, served).router, shown: &peopleShown{}}
+		asked, err := rows.through(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		served.listBy(listed{node: "peer", through: peopleThrough(60)})
+		if _, err := rows.People(t.Context(), iamdomain.PeopleQuery{}); err != nil {
+			t.Fatal(err)
+		}
+		served.listBy(listed{node: "peer", through: peopleThrough(50)})
+		if _, err := asked.People(t.Context(), iamdomain.PeopleQuery{}); err != nil {
+			t.Fatal(err)
+		}
+		if got := rows.shown.through(); got != peopleThrough(60) {
+			t.Errorf("the next page is asked for at %s, want the newer one's %s", got.At, peopleThrough(60).At)
+		}
+	})
 }

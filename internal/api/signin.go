@@ -2,6 +2,7 @@ package api
 
 import (
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/org"
 )
@@ -25,6 +26,16 @@ func companyOf(source func() (*config.Company, *org.Organization)) func() *confi
 		}
 		c, _ := source()
 		return c
+	}
+}
+
+// engineCompany is the company the engine runs, nil while there is none.
+func engineCompany(e *engine.Engine) func() *config.Company {
+	return func() *config.Company {
+		if c := e.Company(); c != nil {
+			return c.Config
+		}
+		return nil
 	}
 }
 

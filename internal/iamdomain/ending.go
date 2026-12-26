@@ -40,6 +40,10 @@ func (w *Writer) by(a Author) *Writer {
 type Ended struct {
 	Result statelog.Result
 	Epoch  uint64
+
+	// Generation is the session generation an end of everybody's moved the
+	// company to, zero for any other.
+	Generation uint64
 }
 
 // EndSession is [Writer.CloseSession] by another node's author, for a session
@@ -60,6 +64,11 @@ func (w *Writer) EndSessions(ctx context.Context, by Author, person, reason,
 	opID string) (Ended, error) {
 	return w.by(by).revoke(ctx, person, opID, reason)
 }
+
+// ErrOwnCopyNeeded refuses a change to people on a node whose own identity copy
+// is out of service, for one no other node makes in its place.
+var ErrOwnCopyNeeded = errors.New("this change needs this server's own copy of the accounts, " +
+	"which is out of service")
 
 // EndRefused reports that err says a session's or a person's end was DECIDED
 // against, or needs no deciding: it has already ended, its person is removed,

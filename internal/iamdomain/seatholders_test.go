@@ -229,6 +229,56 @@ func TestTheRequesterIsTheSeatHolderWithTheirGrants(t *testing.T) {
 	}
 }
 
+// A SEAT'S HOLDER IS VOUCHED FOR AS A LOGIN'S ROW IS: not where this node holds a
+// record it could not decode about them, and nobody else's holder is touched. A
+// seat no current holder speaks for, empty or left by somebody removed, is
+// covered by any such record, since it may be the one that binds the seat.
+//
+// Mutations: probe nobody's bucket for a holder, and the bystander is covered;
+// probe the leaver's for the seat they left, and it isn't.
+func TestASeatsHolderIsVouchedForOnlyWhereNothingRetainedCoversThem(t *testing.T) {
+	t.Parallel()
+	rig := newWriteRig(t)
+	reader := rig.reader(t)
+	// EACH IN A BUCKET OF THEIR OWN, which is all a retained record names.
+	var ids []string
+	for len(ids) < 3 {
+		id := uuid.Must(uuid.NewV7()).String()
+		if !slices.ContainsFunc(ids, func(held string) bool {
+			return iamdomain.BucketOf(held) == iamdomain.BucketOf(id)
+		}) {
+			ids = append(ids, id)
+		}
+	}
+	about, leaver, bystander := ids[0], ids[1], ids[2]
+	bindAs(t, rig, about, "sarah.chen", "sarah-chen", nil)
+	bindAs(t, rig, leaver, "omar.haddad", "ops-lead", nil)
+	bindAs(t, rig, bystander, "priya.shah", "platform-lead", nil)
+	if _, err := rig.writer.Remove(t.Context(), leaver, operationKey(), "left the company"); err != nil {
+		t.Fatalf("remove: %v", err)
+	}
+	rig.drain()
+	assertUnread := func(step string, want map[string]bool) {
+		t.Helper()
+		for seat, unread := range want {
+			got, _, err := reader.Requester(t.Context(), seat)
+			if err != nil || got.Vouch.Deferred != unread {
+				t.Errorf("%s: seat %s is covered by a record unread = %v (%v), want %v", step, seat,
+					got.Vouch.Deferred, err, unread)
+			}
+		}
+	}
+	assertUnread("nothing retained", map[string]bool{
+		"sarah-chen": false, "platform-lead": false, "ops-lead": false, "unheld": false})
+	if err := rig.db.Tx(t.Context(), func(tx *sql.Tx) error {
+		return retainUnread(t.Context(), tx, about)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	assertUnread("a record about one holder retained", map[string]bool{
+		"sarah-chen": true, "platform-lead": false, "ops-lead": true, "unheld": true})
+}
+
 // holdersBySeatAll is the directory's whole answer grouped by seat, in the
 // order it lists them.
 func holdersBySeatAll(t *testing.T, reader *iamdomain.Reader) map[string][]iamdomain.SeatHolder {
@@ -406,6 +456,13 @@ func bindNew(t *testing.T, rig *writeRig, login, seat string) string {
 func bindNewWith(t *testing.T, rig *writeRig, login, seat string, grants []iam.Grant) string {
 	t.Helper()
 	id := uuid.Must(uuid.NewV7()).String()
+	bindAs(t, rig, id, login, seat, grants)
+	return id
+}
+
+// bindAs is bindNewWith for a person whose id the case picks.
+func bindAs(t *testing.T, rig *writeRig, id, login, seat string, grants []iam.Grant) {
+	t.Helper()
 	if err := rig.enrol(iamdomain.Creation{
 		PersonID: id, Kind: iam.KindPerson, Stage: iam.StageActive,
 		Name: login, Email: login + "@example.com", Login: login,
@@ -415,7 +472,6 @@ func bindNewWith(t *testing.T, rig *writeRig, login, seat string, grants []iam.G
 		t.Fatalf("enrol %s onto %s: %v", login, seat, err)
 	}
 	rig.drain()
-	return id
 }
 
 // seatRef is a seat an identity edit names, "" for none.

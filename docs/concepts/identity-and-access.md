@@ -1769,6 +1769,14 @@ to. The first verdict that finds the copy sound again ends it.
   refuse what they cannot vouch for, so one record a node cannot read does not
   sign everybody out of a company with one data node. A row missing from that
   copy is `503`, never "not signed in".
+- **A turn is held to the apps of whoever it is worked for the same way**, a
+  person, a token or a service account. Where neither another node nor this copy
+  can answer for them, the agent is told to try again: they are never read as
+  using no app.
+  A seat nobody holds is no exception: while the only data node holds a change to
+  somebody it can't read, that change may be the one that gives the seat its
+  holder, so a turn worked for such a seat is told to try again too, until the
+  node can read it.
 - **It costs one round trip to that node on each request**, and nothing while
   the copy is in service. A node that has gone silent costs the request three
   seconds and is asked last for the next thirty; after six with no answer from
@@ -1835,8 +1843,28 @@ to. The first verdict that finds the copy sound again ends it.
   without `data` holds no copy and reads them from a data node, also from one
   whose rows are older when no other answers.
 
-Single sign-on, confirming who you are after it included, invitations, password
-links and changing people still need this node's own copy.
+- **Taking somebody's access away is written by another data node too**: signing
+  out one person or everybody, suspending or removing a person, revoking a
+  machine token or a password, removing a single sign-on link, withdrawing an
+  invitation. That node decides on its own rows whether you may, in the
+  transaction it writes the record from, by the permission and the recent
+  confirmation the change always needs. What it ended closes on this node at once
+  and stays ended here.
+- **A refusal is that node's, with its reason**, once no other node makes the
+  change. Where its rows are newer than those you were let in on, the answer is
+  `503` with the operation's id, and the same request sent again is decided on
+  rows as new.
+- **This node never makes such a change on its own copy.** With no other node to
+  make it, it is `503` and nothing is changed; one whose answer was lost is
+  `503` with `outcome: unknown`, and is sent again under its operation's id.
+- **An edit that suspends somebody and changes anything else is refused whole**,
+  before its first record, and so are a reactivation, revoking an authenticator
+  app or recovery codes, and any change the Dashboard Assistant makes to people.
+  The answer says to sign in to another server or to try again later.
+
+Single sign-on, confirming who you are after it included, redeeming invitations
+and password links, and giving somebody access or changing what they may do still
+need this node's own copy.
 
 ### The three credential shapes meet at one frame
 
@@ -2600,9 +2628,10 @@ from its own rows while they are in service, which is why the `ingress` role req
 without data holds no copy and runs no applier, but still routes inbound
 deliveries by who holds each human seat. So it asks a data node, through the
 [estate router](scaling.md#how-a-request-reaches-the-estate), for a login's
-binding row and for who holds each seat, floored on the identity log so an answer
-is never older than a reading it already had. The request and reply are signed
-under the fleet keyring in a key domain of their own
+binding row, for the apps a service account uses and for who holds each seat,
+floored on the identity log so an answer is never from before a change it made
+itself. The request and reply are signed under the fleet keyring in a key domain
+of their own
 ([ADR-0031](../../adr/0031-every-state-log-record-is-signed.md)); the chart and
 that node's own Tier A tokens are applied on the asking side. Its party registry
 rereads the directory every thirty seconds, and until its first read it

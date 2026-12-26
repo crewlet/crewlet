@@ -782,7 +782,13 @@ type held struct {
 // A peer's refusal is logged as it becomes the answer ([peerRefused]), here
 // rather than where it was kept, since a refusal another answer replaced was
 // never anybody's answer.
+//
+// A REFUSAL IS NOT THE ANSWER once another node was sent the write and gave
+// none: that one may have made it ([walk.unserved]).
 func (w *walk) heldAnswer(ctx context.Context, spec *opSpec) (any, error) {
+	if len(w.unanswered) > 0 && refusedOnRows(w.fallback.err) {
+		return nil, w.unserved(spec)
+	}
 	if w.fallback.node != "" && w.fallback.err != nil {
 		peerRefused(ctx, spec, w.fallback.node, w.fallback.err)
 	}
@@ -1864,14 +1870,15 @@ func (r *Router) markAnswered(node, copies, op string) {
 // ([statelog.Result.Unvouched]) on any step the answer reports
 // ([worklet.PlaceResult], [doclet.Written]), or a walking gesture stopped at
 // such a step ([worklet.ErrStepUnvouched]). Another node's ledger may hold the
-// row, so the router asks it under the same operation id first. Never true for
+// row, so the router asks it under the same operation id first. So may another's
+// rows admit a change these refuse ([refusedOnRows]). Never true for
 // another class: a read has no ledger, and a once-write is never repeated.
 func unvouched(spec *opSpec, value any, err error) bool {
 	if spec.class != opIdempotentWrite {
 		return false
 	}
 	if err != nil {
-		return errors.Is(err, worklet.ErrStepUnvouched)
+		return errors.Is(err, worklet.ErrStepUnvouched) || refusedOnRows(err)
 	}
 	for _, res := range resultsIn(value) {
 		if res.Outcome == statelog.OutcomeUnknown && res.Unvouched {
