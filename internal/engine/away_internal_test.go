@@ -693,9 +693,10 @@ func (r *writeUnheard) SetNodesAway(ctx context.Context, away coord.NodesAway) (
 }
 
 // A CLAIM WHOSE ANSWER IS LOST IS READ BACK, once: the node goes on it, and one whose second
-// answer is lost too doesn't.
+// answer is lost too doesn't, and takes what the store wrote all the same off the record: it goes on
+// working, and nobody is to wait for it.
 //
-// Mutation: give the claim up at the first lost answer, or never.
+// Mutation: give the claim up at the first lost answer, or never; or leave the entry to lapse.
 func TestAClaimWhoseAnswerIsLostIsReadBack(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
@@ -712,8 +713,12 @@ func TestAClaimWhoseAnswerIsLostIsReadBack(t *testing.T) {
 				if (err == nil) != c.goes || err != nil && !errors.Is(err, coord.ErrUnavailable) {
 					t.Fatalf("the claim = %v, want it to stand: %t", err, c.goes)
 				}
-				if entry, away := standsAs(t, fleet, "node-a"); c.goes && (!away || entry.Boot != "node-a:1") {
+				if entry, away := standsAs(t, fleet, "node-a"); !away || entry.Boot != "node-a:1" {
 					t.Errorf("the record says %+v (standing: %t), want node-a on it", entry, away)
+				}
+				time.Sleep(awayTTL/3 + time.Second)
+				if entry, away := standsAs(t, fleet, "node-a"); away != c.goes {
+					t.Errorf("a beat later the record says %+v (standing: %t), want it on it: %t", entry, away, c.goes)
 				}
 			})
 		})

@@ -274,10 +274,12 @@ func (a *awayKept) holding(away coord.NodesAway, now fleettime.Clock, holds away
 
 // claim puts entry on the record as one step with finding nobody else away who holds this
 // node, and is refused with an [*OthersAway] where somebody is. Nothing is claimed where the
-// record can't be read or written.
+// record can't be read or written. A write whose answer was lost may be on it all the same, so
+// what the node doesn't say of itself is taken off at the next beat.
 func (a *awayKept) claim(ctx context.Context, entry coord.NodeAway, holds awayHolds) error {
 	a.writing.Lock()
 	defer a.writing.Unlock()
+	written := false
 	err := a.write(ctx, func(away coord.NodesAway, now fleettime.Clock) (coord.NodesAway, error) {
 		if others := a.holding(away, now, holds); len(others) > 0 {
 			return away, &OthersAway{Nodes: others}
@@ -288,10 +290,17 @@ func (a *awayKept) claim(ctx context.Context, entry coord.NodeAway, holds awayHo
 				return away, err
 			}
 		}
-		return away.With(a.renewed(entry, now), now)
+		away, err := away.With(a.renewed(entry, now), now)
+		written = err == nil
+		return away, err
 	})
-	if err == nil {
+	switch {
+	case err == nil:
 		a.put(entry)
+	case written:
+		a.mu.Lock()
+		a.left = true
+		a.mu.Unlock()
 	}
 	return err
 }
