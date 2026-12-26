@@ -115,6 +115,11 @@ func renderNodeSettings(w io.Writer, v nodeSettingsView, all bool) error {
 	return nil
 }
 
+// settled reports whether nothing more comes of the change.
+func (c *nodeSettingsChange) settled() bool {
+	return c.State != settingsfile.ChangeUntried && c.State != settingsfile.ChangeTrying
+}
+
 // became is what became of the change, or is to.
 func (c *nodeSettingsChange) became() string {
 	switch c.State {

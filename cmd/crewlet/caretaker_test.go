@@ -55,6 +55,8 @@ func asks(t *testing.T, url, bearer string) (int, map[string]any) {
 type wholeNode struct {
 	t                 *testing.T
 	cfg, company, url string
+	// flags are its command line's, beside those of every node here.
+	flags []string
 	// out is what it logs since it was run last, exited is closed once it has ended, and ended is how.
 	out     *lockedBuffer
 	process *os.Process
@@ -62,13 +64,13 @@ type wholeNode struct {
 	ended   error
 }
 
-// runsNode is a node whose engine runs, called cli-test. Its case is not parallel, as none that boots
-// a whole node here is.
-func runsNode(t *testing.T) *wholeNode {
+// runsNode is a node whose engine runs, called cli-test, with flags beside its own. Its case is not
+// parallel, as none that boots a whole node here is.
+func runsNode(t *testing.T, flags ...string) *wholeNode {
 	t.Helper()
 	url := "http://" + lastingAddr(t)
 	cfg := bootstrapForURL(t, url)
-	n := &wholeNode{t: t, cfg: cfg, url: url, company: companyFile(t, filepath.Dir(cfg), "company.yaml", nil)}
+	n := &wholeNode{t: t, cfg: cfg, url: url, flags: flags, company: companyFile(t, filepath.Dir(cfg), "company.yaml", nil)}
 	n.run()
 	return n
 }
@@ -77,7 +79,8 @@ func runsNode(t *testing.T) *wholeNode {
 func (n *wholeNode) run() {
 	n.t.Helper()
 	n.out, n.exited = &lockedBuffer{}, make(chan struct{})
-	cmd := runProgram(n.t, n.out, "run", n.cfg, "-company", n.company, "-log-format", "json", "-roles", "data,ingress,workers")
+	cmd := runProgram(n.t, n.out, append([]string{"run", n.cfg, "-company", n.company, "-log-format", "json",
+		"-roles", "data,ingress,workers"}, n.flags...)...)
 	if err := cmd.Start(); err != nil {
 		n.t.Fatal(err)
 	}

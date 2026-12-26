@@ -39,7 +39,7 @@ func TestANodesSettingsAreAnsweredAsItSaysThem(t *testing.T) {
 	b := closedPosture()
 	a := newApp(t, api.Options{Bootstrap: &b, FleetNodes: &fakeFleetNodes{
 		settings: func(node string) (engine.NodeSettings, error) {
-			says := engine.NodeSettings{Node: node, File: "/srv/" + node + ".yaml",
+			says := engine.NodeSettings{Node: node, File: "/srv/" + node + ".yaml", Tag: "abc123",
 				Settings:  map[string]any{"node": map[string]any{"id": node}},
 				Effective: []config.SettingInForce{port, roles}}
 			if node == "node-c" {
@@ -55,7 +55,7 @@ func TestANodesSettingsAreAnsweredAsItSaysThem(t *testing.T) {
 		"/fleet/settings/node-b?defaults=false": {saidRoles},
 	} {
 		status, body := getAs(t, a, path)
-		if want := map[string]any{"node": "node-b", "file": "/srv/node-b.yaml", "refusal": nil,
+		if want := map[string]any{"node": "node-b", "file": "/srv/node-b.yaml", "tag": "abc123", "refusal": nil,
 			"settings":  map[string]any{"node": map[string]any{"id": "node-b"}},
 			"effective": effective}; status != http.StatusOK || !reflect.DeepEqual(body, want) {
 			t.Errorf("GET %s answered %d %v, want 200 %v", path, status, body, want)
