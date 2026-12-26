@@ -102,7 +102,7 @@ func (d directory) SignInByIssuer(ctx context.Context, blind string, end uint64)
 	case d.err != nil:
 		return iamdomain.IssuerSignIn{}, d.err
 	case blind != "blind-of-the-issuers-account" && d.through.At.Seq < end:
-		return iamdomain.IssuerSignIn{}, fmt.Errorf("%w: these rows end short", statelog.ErrUnavailable)
+		return iamdomain.IssuerSignIn{}, fmt.Errorf("%w: %w: these rows end short", statelog.ErrUnavailable, iamdomain.ErrNotCurrent)
 	case blind != "blind-of-the-issuers-account":
 		return out, nil
 	}

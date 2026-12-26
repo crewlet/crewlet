@@ -117,6 +117,18 @@ func (e *Engine) issuerSignInThrough(ctx context.Context, rows callerRows, blind
 		if err := holdsFrom(ctx, rows.own, from); err != nil {
 			return iamdomain.IssuerSignIn{}, fmt.Errorf("%w: %w", ErrNoSignInRows, err)
 		}
+		found, err := rows.own.SignInByIssuer(ctx, blind, end)
+		if !errors.Is(err, iamdomain.ErrNotCurrent) {
+			return found, err
+		}
+		// NOBODY, SAID BY ROWS SHORT OF THE LOG'S END, is asked again once they
+		// hold it: a copy in service is a few records behind as a matter of course.
+		// Somebody found waits for nothing.
+		through := rows.own.Through()
+		through.At.Seq = end
+		if short := holdsFrom(ctx, rows.own, through); short != nil {
+			return iamdomain.IssuerSignIn{}, fmt.Errorf("%w: %w", ErrNoSignInRows, short)
+		}
 		return rows.own.SignInByIssuer(ctx, blind, end)
 	}
 	leave, err := e.lookUpASignIn()
@@ -147,7 +159,7 @@ func holdsFrom(ctx context.Context, own ownCallerRows, from iamdomain.Through) e
 	bounded, cancel := context.WithTimeout(ctx, requestReadBudget)
 	defer cancel()
 	if err := own.AwaitApplied(bounded, uint64(from.At.Packed())); err != nil {
-		return fmt.Errorf("wait for the rows this sign-in began on: %w", err)
+		return fmt.Errorf("wait for the rows this sign-in is decided on: %w", err)
 	}
 	return nil
 }

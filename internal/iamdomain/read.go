@@ -631,6 +631,11 @@ func (r *Reader) SignInByIssuer(ctx context.Context, blind string, end uint64) (
 			return err
 		}
 		if out.Person.ID == "" {
+			// ROWS CURRENT THROUGH END before this snapshot hold it, though a
+			// barrier there may not have moved their checkpoint yet.
+			if out.Through.Known() && out.Through.At.Seq >= end {
+				end = 0
+			}
 			return provedAbsent(ctx, tx, end, "the link to that account")
 		}
 		if out.Counters, err = countersOf(ctx, tx, out.Person.ID); err != nil {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"sync"
 	"testing"
@@ -95,11 +96,90 @@ func knownToTheIssuer(person string, seq uint64) tokenDirectory {
 		case blind == "jane's":
 			found.Person.ID = person
 		case end > seq:
-			return iamdomain.IssuerSignIn{}, statelog.ErrUnavailable
+			return iamdomain.IssuerSignIn{}, fmt.Errorf("%w: %w", statelog.ErrUnavailable, iamdomain.ErrNotCurrent)
 		}
 		return found, nil
 	}
 	return dir
+}
+
+// catchingUp is an own copy whose rows go from short to whole once applied is closed.
+type catchingUp struct {
+	ownRows
+	whole   tokenDirectory
+	applied <-chan struct{}
+}
+
+func (c *catchingUp) rows() tokenDirectory {
+	select {
+	case <-c.applied:
+		return c.whole
+	default:
+		return c.tokenDirectory
+	}
+}
+
+func (c *catchingUp) Through() iamdomain.Through { return c.rows().through }
+
+func (c *catchingUp) SignInByIssuer(ctx context.Context, blind string, end uint64) (iamdomain.IssuerSignIn, error) {
+	return c.rows().SignInByIssuer(ctx, blind, end)
+}
+
+func (c *catchingUp) AwaitApplied(ctx context.Context, position uint64) error {
+	c.awaited = append(c.awaited, position)
+	select {
+	case <-c.applied:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// NOBODY IS SAID ONCE THIS NODE'S ROWS HOLD THE LOG'S END, which a node in service
+// is a few records short of as a matter of course: whoever comes back from the
+// issuer in that moment is nobody's then, to a sign-in, to an invitation (which asks
+// the same) and to a second half begun on earlier rows. A node that needs longer
+// than a request waits says it can't tell, and somebody its rows hold is found at
+// once, however far behind they are.
+//
+// Mutations: say what the first look found; wait before it.
+func TestAnAccountIsNobodysOnceTheRowsHoldTheLogsEnd(t *testing.T) {
+	t.Parallel()
+	const short = 250 * time.Millisecond
+	for name, tc := range map[string]struct {
+		blind   string
+		from    iamdomain.Through
+		catches time.Duration
+		person  string
+		took    time.Duration
+		fails   bool
+	}{
+		"nobody's": {blind: "nobody's", catches: short, took: short},
+		"nobody's, in a second half": {blind: "nobody's", from: rowsAt(41, tokenDirectory{}).through,
+			catches: short, took: short},
+		"nobody's, longer than a request waits": {blind: "nobody's", catches: requestReadBudget + short,
+			took: requestReadBudget, fails: true},
+		"somebody's":             {blind: "jane's", catches: short, person: "here"},
+		"somebody's, far behind": {blind: "jane's", catches: time.Hour, person: "here"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				applying, stop := context.WithTimeout(t.Context(), tc.catches)
+				defer stop()
+				own := &catchingUp{ownRows: ownRows{tokenDirectory: knownToTheIssuer("here", 41)},
+					whole: knownToTheIssuer("here", 45), applied: applying.Done()}
+				begun := time.Now()
+				got, err := (&Engine{}).issuerSignInThrough(t.Context(), callerRows{own: own}, tc.blind, 45, tc.from)
+				if errors.Is(err, ErrNoSignInRows) != tc.fails || !tc.fails && err != nil {
+					t.Fatalf("the look-up failed with %v, want this server's own refusal = %v", err, tc.fails)
+				}
+				if took := time.Since(begun); got.Person.ID != tc.person || took != tc.took {
+					t.Errorf("found %q after %s, want %q after %s", got.Person.ID, took, tc.person, tc.took)
+				}
+			})
+		})
+	}
 }
 
 // AN ISSUER'S ACCOUNT IS LOOKED UP WHERE A LOGIN IS: on this node's own rows while its

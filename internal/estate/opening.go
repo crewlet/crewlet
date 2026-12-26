@@ -78,6 +78,15 @@ var opIdentitySignInByIssuer = define("identity.sign_in_by_issuer", opRead, iden
 			return iamdomain.IssuerSignIn{}, err
 		}
 		found, err := directory.SignInByIssuer(ctx, a.Blind, a.End)
+		if errors.Is(err, iamdomain.ErrNotCurrent) && b.Reached != nil {
+			// A FEW RECORDS BEHIND IS ORDINARY: nobody is asked again once these rows
+			// hold the end, inside what the asker left.
+			end := directory.Through().At
+			end.Seq = a.End
+			if _, behind := waitFloor(ctx, b, end, false); behind == nil {
+				found, err = directory.SignInByIssuer(ctx, a.Blind, a.End)
+			}
+		}
 		switch {
 		case errors.Is(err, statelog.ErrUnavailable):
 			return iamdomain.IssuerSignIn{}, declined{cause: err}

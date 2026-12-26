@@ -223,6 +223,44 @@ func TestANodeThatCannotSayWhoAnIssuersAccountIsLeavesItToTheNext(t *testing.T) 
 	}
 }
 
+// A NODE A FEW RECORDS BEHIND SAYS NOBODY ONCE IT HOLDS THEM, as it is a moment
+// later; one that doesn't catch up inside the ask gives no answer, and somebody its
+// rows hold is said at once. Mutation: say what the first look found.
+func TestANodeAFewRecordsBehindCatchesUpBeforeItSaysNobody(t *testing.T) {
+	t.Parallel()
+	const short, long = 250 * time.Millisecond, time.Minute
+	for name, tc := range map[string]struct {
+		blind    string
+		catches  time.Duration
+		answered bool
+		took     time.Duration
+	}{
+		"nobody's":             {"blind-of-nobody", short, true, short},
+		"nobody's, far behind": {"blind-of-nobody", long, false, 0},
+		"jane's":               {"blind-of-the-issuers-account", short, true, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				f := newFleet(t, "data-a")
+				node := applierAt(rowsAt(identityLog, 1, 40), 44)
+				f.nodes["data-a"].set(func(n *fakeNode) { n.applier = node })
+				held := time.AfterFunc(tc.catches, func() { node.move(rowsAt(identityLog, 1, 44)) })
+				defer held.Stop()
+				begun := time.Now()
+				got, err := f.client.Callers(iamdomain.Through{}).SignInByIssuer(t.Context(), tc.blind, 44)
+				took := time.Since(begun)
+				if (err == nil) != tc.answered || !tc.answered && !unservedBy(err) {
+					t.Fatalf("the look-up = %+v, %v, want it answered = %v", got, err, tc.answered)
+				}
+				if found := got.Person.ID != ""; tc.answered && (found != (tc.took == 0) || took != tc.took) {
+					t.Errorf("found %q after %s, want an answer after %s", got.Person.ID, took, tc.took)
+				}
+			})
+		})
+	}
+}
+
 // ROWS OLDER THAN THE ASKER'S OWN SIGN NOBODY IN. Mutation: look up with the zero
 // NotBefore.
 func TestASignInIsNeverLookedUpOnRowsOlderThanTheAskers(t *testing.T) {

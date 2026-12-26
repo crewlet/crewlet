@@ -51,6 +51,12 @@ func (a *applier) Through() iamdomain.Through {
 	return a.at
 }
 
+func (a *applier) SignInByIssuer(ctx context.Context, blind string, end uint64) (iamdomain.IssuerSignIn, error) {
+	now := a.directory
+	now.through = a.Through()
+	return now.SignInByIssuer(ctx, blind, end)
+}
+
 func (a *applier) move(to iamdomain.Through) {
 	a.mu.Lock()
 	defer a.mu.Unlock()

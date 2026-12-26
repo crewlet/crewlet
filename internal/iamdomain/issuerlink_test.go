@@ -393,7 +393,7 @@ func TestAnIssuersWordIsReadWithThePersonsCounters(t *testing.T) {
 // an administrator, and what the rows can't vouch for; and what crosses to another
 // node of them is their second factors alone.
 //
-// Mutations: answer nobody without the proof; leave Admin, Through or Vouch out of
+// Mutations: answer nobody without the proof; read the checkpoint alone; leave Admin, Through or Vouch out of
 // the answer; narrow to a sign-in's methods.
 func TestASubjectNobodyHoldsIsSaidByRowsThatHoldTheLog(t *testing.T) {
 	t.Parallel()
@@ -431,6 +431,19 @@ func TestASubjectNobodyHoldsIsSaidByRowsThatHoldTheLog(t *testing.T) {
 	}
 	if _, err := reader.SignInByIssuer(t.Context(), "", end); err == nil {
 		t.Error("an empty blind was looked up")
+	}
+	// A BARRIER AT THE LOG'S END WRITES NO ROW, so rows current through it hold the
+	// log before their checkpoint says so; on a log nobody can name they hold nothing.
+	current, err := iamdomain.NewReader(iamdomain.ReaderOptions{DB: rig.db.Reader(),
+		ReachedOn: func() (statelog.Position, time.Time) { return at, brokerAt }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if found, err := current.SignInByIssuer(t.Context(), stranger, at.Seq); err != nil || found.Person.ID != "" {
+		t.Errorf("a subject nobody holds, a barrier at the end = %+v, %v; want nobody", found, err)
+	}
+	if found, err := current.SignInByIssuer(t.Context(), stranger, at.Seq+1); !errors.Is(err, iamdomain.ErrNotCurrent) {
+		t.Errorf("a subject these rows don't hold, a record past the barrier = %+v, %v; want no answer", found, err)
 	}
 	found, err := reader.SignInByIssuer(t.Context(), blind, end+1)
 	if err != nil || found.Person.ID != person || !found.Admin || found.Through.At != at ||
