@@ -14,8 +14,11 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'one TestTheRowsOfTheLaterGenerationGoOnWhereBothStopped'
-          - 'histp 7000280'
+          - 'cases'
+          - 'suite ./internal/statelog/'
+          - 'seeds 10000000-10000500'
+          - 'seeds 9002000-9002500'
+          - 'seeds 7000000-7000500'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -24,7 +27,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 08caa5102358b79dcde365ecba7bb15bbaacc926
+          ref: d11c8fc3ac4caeda1a9f416b5ef9ed606bc2a50f
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
