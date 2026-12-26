@@ -180,8 +180,8 @@ func (f *toldFleet) needed(t *testing.T) *fakeMember {
 }
 
 // wouldFail is a next start that fails at why ([Options.CheckStart]).
-func wouldFail(why string) func(context.Context) error {
-	return func(context.Context) error {
+func wouldFail(why string) func(context.Context, string) error {
+	return func(context.Context, string) error {
 		return &engineparent.WouldFail{Reason: why, Version: version.String()}
 	}
 }
@@ -642,7 +642,7 @@ func TestAnOrderNobodyCouldJudgeIsUndecided(t *testing.T) {
 			e.backends.streams = &listedStreams{fail: errStoreDown}
 		}, restart},
 		"whether it would start again": {func(_ *toldFleet, e *Engine) {
-			e.checkStart = func(context.Context) error { return errStoreDown }
+			e.checkStart = func(context.Context, string) error { return errStoreDown }
 		}, restart},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -721,7 +721,7 @@ func TestADrainedNodeWaitsWhileNobodyCouldJudge(t *testing.T) {
 			e.backends.streams = unlistedFor{e.backends.streams, down}
 		},
 		"whether it would start again": func(_ *toldFleet, e *Engine, down func() bool) {
-			e.checkStart = func(context.Context) error {
+			e.checkStart = func(context.Context, string) error {
 				if down() {
 					return errStoreDown
 				}
@@ -843,7 +843,7 @@ func TestADrainedNodeGoesOnceTheFleetCanSpareIt(t *testing.T) {
 		"its file is broken and put right": {
 			meanwhile: func(_ *testing.T, _ *toldFleet, e *Engine) {
 				fails := wouldFail("no such key")
-				e.checkStart = func(ctx context.Context) error {
+				e.checkStart = func(ctx context.Context, _ string) error {
 					if right.Load() {
 						return nil
 					}
@@ -899,7 +899,7 @@ func TestADrainedNodeGoesOnceTheFleetCanSpareIt(t *testing.T) {
 		"to come back, and told to stay down as it goes": {
 			meanwhile: func(t *testing.T, f *toldFleet, e *Engine) {
 				f.started(t, "node-b", nil)
-				e.checkStart = func(ctx context.Context) error {
+				e.checkStart = func(ctx context.Context, _ string) error {
 					e.checkStart = nil
 					if _, err := e.orderSelf(ctx, stop, "node-a"); err != nil {
 						t.Error(err)

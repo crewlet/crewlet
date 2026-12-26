@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/engineparent"
@@ -47,15 +48,31 @@ func (w *WouldNotStart) Why() string {
 // startsAgain is nil where this node's next start would be one, as far as that can be told
 // beside it, and a [*WouldNotStart] where it wouldn't; any other error is one that couldn't
 // be asked.
-func (e *Engine) startsAgain(ctx context.Context) error {
+func (e *Engine) startsAgain(ctx context.Context) error { return e.startsBy(ctx, "") }
+
+// startsWith is [Engine.startsAgain] once the node's settings file holds text.
+func (e *Engine) startsWith(ctx context.Context, text []byte) error {
+	if e.checkStart == nil {
+		return nil
+	}
+	return e.settingsFile.File.Staged(e.id, text, func(path string) error { return e.startsBy(ctx, path) })
+}
+
+// startsBy is [Engine.startsAgain] by the settings file at staged, "" for the node's own. What the check says of a staged
+// one, it says of the node's.
+func (e *Engine) startsBy(ctx context.Context, staged string) error {
 	if e.checkStart == nil {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, startsAgainWait)
 	defer cancel()
-	err := e.checkStart(ctx)
+	err := e.checkStart(ctx, staged)
 	if fails, ok := errors.AsType[*engineparent.WouldFail](err); ok {
-		would := &WouldNotStart{Node: e.id, Reason: textcut.Within(fails.Reason, nodeDetailMax)}
+		reason := fails.Reason
+		if staged != "" {
+			reason = strings.ReplaceAll(reason, staged, e.settingsFile.File.Path())
+		}
+		would := &WouldNotStart{Node: e.id, Reason: textcut.Within(reason, nodeDetailMax)}
 		if fails.Version != version.String() {
 			would.Installed = fails.Version
 		}

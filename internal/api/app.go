@@ -1625,7 +1625,7 @@ func (a *App) deploymentRoutes(mount func(string, authz.Effect, http.HandlerFunc
 	// The removal of a member the fleet broker's metadata group still counts,
 	// a change to the quorum every election runs on. See fleetbroker.go.
 	a.mountFleetBroker(mount)
-	// A node told to restart, to drain or to start, and asked for its settings. See fleetnodes.go.
+	// A node told to restart, to drain or to start, and its settings. See fleetnodes.go.
 	a.mountFleetNodes(mount)
 	// The wake feeds' dead letters: the listing, and an operator's discard
 	// of an entry whose wake they have decided to lose. See
@@ -1642,8 +1642,11 @@ func (a *App) deploymentRoutes(mount func(string, authz.Effect, http.HandlerFunc
 // is [authz.ActionFleetRead] and everything else [authz.ActionFleetOperate].
 // See [App.mountDeployment] for why the method is what picks it.
 func deploymentPolicy(pattern string) authz.Policy {
-	if strings.HasPrefix(pattern, http.MethodGet+" ") {
+	switch method, _, _ := strings.Cut(pattern, " "); method {
+	case http.MethodGet:
 		return authz.Policy{Action: authz.ActionFleetRead}
+	case http.MethodPatch: // Each answers `dry_run=true` as a check.
+		return authz.Policy{Action: authz.ActionFleetOperate}.Checked()
 	}
 	return authz.Policy{Action: authz.ActionFleetOperate}
 }

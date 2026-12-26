@@ -1,0 +1,258 @@
+package api
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strings"
+
+	"github.com/crewlet/crewlet/internal/api/auth"
+	"github.com/crewlet/crewlet/internal/api/httpjson"
+	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/engine"
+	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/words"
+)
+
+// A CHANGE OF A NODE'S SETTINGS, through whichever node takes the request: PATCH /fleet/settings/{node}?confirm={node}
+// with `{"settings": {…}}`, a JSON merge patch (RFC 7396) of the `settings` that GET answers. The node judges it, puts
+// the changed file in the place of the one it goes by and restarts with it ([engine.SettingsChange]); `crewlet fleet set`
+// is a client. `dry_run=true` judges it and makes nothing of it, `now` and `force` are a restart's, and If-Match names
+// the answer that the change was made from.
+
+// settingsChangeMax is the most that is read of one, many times a whole settings file, which is a few KiB.
+const settingsChangeMax = 256 << 10
+
+// opSettingsChange is what the log and the audit call it, beside the orders' own names ([engine.NodeOps]).
+const opSettingsChange = "change"
+
+// nodeSettingsChanged is the answer to a change that the node makes, or would make.
+type nodeSettingsChanged struct {
+	Node string `json:"node"`
+	// Changed is whether a setting comes to hold something else. Without one the file is left as it is, and the node
+	// goes on.
+	Changed bool                 `json:"changed"`
+	Moves   []config.SettingMove `json:"moves"`
+	// Warnings are about the whole changed file, each saying whether the change introduces it.
+	Warnings []config.CheckedWarning `json:"warnings"`
+	// Away is the node's entry of GET /fleet's `away`, null where it restarts for nothing.
+	Away *engine.AwayNode `json:"away"`
+}
+
+// settingsAsked is a change as a request asks for it.
+type settingsAsked struct {
+	node   string
+	change engine.SettingsChange
+	// patch is [engine.SettingsChange.Patch] read.
+	patch map[string]any
+}
+
+func (a *App) changeNodeSettings(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	asked, ok := settingsAskedOf(w, r)
+	if !ok {
+		return
+	}
+	caller, ok := auth.Caller(w, r)
+	if !ok {
+		return
+	}
+	change := asked.change
+	change.By = iam.ActorFor(caller)
+	// WHAT ONLY A PERSON CHANGES the node with the file alone can say, so whoever asks is judged for it beforehand and
+	// the node is told what came of that.
+	trusted := authz.Decide(r.Context(), caller, authz.ActionFleetTrust, authz.Object{Kind: authz.KindCompany},
+		authz.NoChart{}, a.fleet)
+	change.Trusted = trusted.Allowed
+	// WithoutCancel, as [App.serveNodeOrder] has it.
+	out, err := a.fleetNodes.Change(context.WithoutCancel(r.Context()), asked.node, change)
+	refusal := renderChangeRefusal(err, asked.patch, trusted)
+	settings := config.SettingsNamed(asked.patch)
+	said := []any{"by", change.By.Name, "operator", change.By.OperatorID, "node", asked.node, "op", opSettingsChange,
+		"settings", settings, "now", change.Now, "force", change.Force}
+	if err != nil {
+		log.WarnContext(r.Context(), "api_node_order_refused", append(said, "check", change.Check, "code", refusal.Code,
+			"error", err)...)
+	} else if out.Away != nil {
+		log.WarnContext(r.Context(), "api_node_ordered", said...)
+	}
+	if !change.Check && (err != nil || out.Away != nil) {
+		a.auditNodeOrder(r, change.By, types.NodeOrdered{Ordered: asked.node, Action: opSettingsChange,
+			Settings: settings, Now: change.Now, Force: change.Force}, err, refusal)
+	}
+	if err != nil {
+		refusal.Write(w)
+		return
+	}
+	status := http.StatusOK
+	if out.Away != nil {
+		status = http.StatusAccepted
+	}
+	writeJSON(w, status, nodeSettingsChanged{Node: out.Node, Changed: len(out.Moves) > 0, Moves: out.Moves,
+		Warnings: out.Warnings, Away: out.Away})
+}
+
+// settingsAskedOf is what r asks to change in the settings of which node, less who asks. False is a request that asks
+// for nothing, and is answered.
+func settingsAskedOf(w http.ResponseWriter, r *http.Request) (settingsAsked, bool) {
+	var out settingsAsked
+	// THE CHECK BEFORE ANYTHING ELSE: one misread for a change restarts a node.
+	for _, flag := range []struct {
+		name, hint string
+		into       *bool
+	}{
+		{authz.DryRunQuery, "dry_run=true judges the change and makes nothing of it; leave it out to make the change",
+			&out.change.Check},
+		{"now", "now=true has the node restart without waiting for its work; leave it out to wait", &out.change.Now},
+		{"force", "force=true has it restart although another node is away or the fleet needs it; leave it out to be " +
+			"told of that", &out.change.Force},
+	} {
+		set, ok := httpjson.Flag(w, r, flag.name, flag.hint)
+		if !ok {
+			return out, false
+		}
+		*flag.into = set
+	}
+	var ok bool
+	if out.node, ok = nodeConfirmed(w, r); !ok {
+		return out, false
+	}
+	if out.change.Base, ok = settingsBase(w, r); !ok {
+		return out, false
+	}
+	if !httpjson.SendsMergePatch(w, r, "send {\"settings\": {…}}, in it a JSON Merge Patch (RFC 7396): an object shaped "+
+		"like the `settings` that GET answers, with what is to change and null for what is to go") {
+		return out, false
+	}
+	body, err := httpjson.ReadBody(w, r, settingsChangeMax)
+	if err != nil {
+		httpjson.Refuse(w, err)
+		return out, false
+	}
+	var sent struct {
+		Settings json.RawMessage `json:"settings"`
+	}
+	err = httpjson.DecodeStrict(body, &sent)
+	if err == nil {
+		numbers := json.NewDecoder(bytes.NewReader(sent.Settings))
+		numbers.UseNumber()
+		if err = numbers.Decode(&out.patch); err != nil || out.patch == nil {
+			err = errors.New("`settings` is an object of the settings to change")
+		}
+	}
+	if err != nil {
+		httpjson.FailWithFields(w, http.StatusBadRequest, httpjson.CodeInvalidBody, httpjson.Detail{
+			"detail": err.Error(),
+			"hint": "send {\"settings\": {…}}, an object shaped like the `settings` that GET answers, with what is to " +
+				"change and null for what is to go"})
+		return out, false
+	}
+	out.change.Patch = sent.Settings
+	return out, true
+}
+
+// settingsBase is the entity tag that If-Match names, as [engine.NodeSettings.Tag] has it, and "" where any will do.
+// False is a header that names none, and is answered.
+func settingsBase(w http.ResponseWriter, r *http.Request) (string, bool) {
+	header := strings.TrimSpace(r.Header.Get("If-Match"))
+	if header == "" || header == "*" {
+		return "", true
+	}
+	tag := strings.TrimSuffix(strings.TrimPrefix(header, `"`), `"`)
+	if tag == "" || strings.ContainsAny(tag, "\", \t") {
+		httpjson.FailWithFields(w, http.StatusBadRequest, httpjson.CodeBadIfMatch, httpjson.Detail{
+			"detail": "If-Match takes the one ETag that GET answered the settings with",
+			"hint":   "read the settings again and send the ETag of that, or leave the header out"})
+		return "", false
+	}
+	return tag, true
+}
+
+// renderChangeRefusal renders err, for which a node's settings weren't changed. patch is the change as it was sent, for
+// whoever has to make it by hand, and trusted what was decided of whoever asks about what only a person changes.
+func renderChangeRefusal(err error, patch map[string]any, trusted authz.Decision) FleetRefusal {
+	conflict := func(code httpjson.Code, fields httpjson.Detail) FleetRefusal {
+		return FleetRefusal{Status: http.StatusConflict, Code: code, Fields: fields}
+	}
+	var invalid *engine.SettingsInvalid
+	var steps *config.ProcedureError
+	var persons *engine.PersonOnly
+	var kept *engine.SettingsRefusal
+	var fails *engine.WouldNotStart
+	switch {
+	case err == nil:
+		return FleetRefusal{}
+	case errors.As(err, &invalid):
+		return FleetRefusal{Status: http.StatusBadRequest, Code: httpjson.CodeValidationError, Fields: httpjson.Detail{
+			"detail": invalid.Why(), "problems": invalid.Problems,
+			"hint": "the file is as it was. Put that right in the change and send it again"}}
+	case errors.As(err, &steps):
+		return conflict(httpjson.CodeNodeSettingsProcedure, httpjson.Detail{"detail": steps.Error(),
+			"settings": settingPaths(steps.Moves),
+			"hint":     "leave that out of the change, and follow the steps on the page that the detail names"})
+	case errors.As(err, &persons):
+		return renderPersonOnly(persons, trusted)
+	case errors.Is(err, engine.ErrSettingsMoved):
+		return FleetRefusal{Status: http.StatusPreconditionFailed, Code: httpjson.CodeVersionMoved, Fields: httpjson.Detail{
+			"detail": "the node's settings aren't what If-Match names any more",
+			"hint":   "read them again, and send the change if it still holds"}}
+	case errors.As(err, &kept):
+		code, fields, byHand := renderSettingsRefusal(kept)
+		if byHand {
+			if theirs, unwritten := config.NewHandChange(patch); unwritten == nil {
+				fields["change"] = theirs
+			}
+		}
+		out := conflict(code, fields)
+		if code == httpjson.CodeNodeSettingsUndecided {
+			out.Status, out.RetryAfter = http.StatusServiceUnavailable, authz.RetryUndecidedSeconds
+		}
+		return out
+	case errors.As(err, &fails):
+		// NOTHING FORCES A NODE TO START WITH A FILE IT CAN'T START WITH, so nobody is offered to.
+		return conflict(httpjson.CodeNodeWouldNotStart, httpjson.Detail{"detail": fails.Why(),
+			"hint": "the file is as it was. Put that right and send the change again"})
+	}
+	if refusal, known := RenderNodeRefusal(err); known {
+		return refusal
+	}
+	return FleetRefusal{Status: http.StatusInternalServerError, Code: httpjson.CodeNodeSettingsFailed,
+		Fields: httpjson.Detail{"detail": err.Error(), "hint": "look at that node's log"}}
+}
+
+// renderPersonOnly is the authority table's own refusal for the settings in a change that only a person changes, naming
+// them, with what Ask Crewlet's model tells its person where the request was its.
+func renderPersonOnly(persons *engine.PersonOnly, d authz.Decision) FleetRefusal {
+	if d.Unknown() {
+		return FleetRefusal{Status: http.StatusServiceUnavailable, Code: httpjson.CodeUnavailable,
+			RetryAfter: authz.RetryUndecidedSeconds}
+	}
+	status, code, fields := authz.RefusalFields(d)
+	if fields == nil {
+		fields = httpjson.Detail{}
+	}
+	paths := settingPaths(persons.Moves)
+	fields["settings"] = paths
+	if d.Reason == authz.ReasonAssistRefused {
+		fields["detail"] = authz.AssistNeverSentence(authz.ActionFleetTrust)
+	}
+	said := make([]words.Said, len(paths))
+	for i, path := range paths {
+		said[i] = words.Said(path)
+	}
+	fields["hint"] = "who gets in to a node and what it trusts an administrator changes signed in as themselves, and this " +
+		"would change " + words.And(said) + "; confirm who you are and send it again, or leave that out"
+	return FleetRefusal{Status: status, Code: code, Fields: fields}
+}
+
+func settingPaths(moves []config.SettingMove) []string {
+	out := make([]string, len(moves))
+	for i, move := range moves {
+		out[i] = move.Path
+	}
+	return out
+}
