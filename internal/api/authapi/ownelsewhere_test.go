@@ -281,7 +281,7 @@ func TestAnOwnChangeThatLandedIsNotToTryAgain(t *testing.T) {
 			if tc.restricted {
 				passwordOnly(r.estate)
 			}
-			there.closeErr = errors.New("no data node took it")
+			there.openErr = errors.New("no data node took it")
 			rec := r.post(t, tc.path, tc.body(t), r.issuerSession(t, false, tc.restricted, clock))
 			if rec.Code != http.StatusAccepted || !strings.Contains(rec.Body.String(), tc.says) ||
 				!strings.Contains(rec.Body.String(), "ign in again with") {

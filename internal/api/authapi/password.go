@@ -47,14 +47,8 @@ type passwordChanged struct {
 }
 
 // ownPasswordChanged is why a change ended this person's sessions: the
-// reason its epoch move writes on every session it ends, and the reason the
-// close of the session THIS browser held records too.
-//
-// ONE SENTENCE FOR BOTH, because the move has already ended that session by
-// the time the close is written — a row keeps the first reason that ended it —
-// so the person's own session list read the move's reason while the trail's
-// close row read another ("replaced by a password change") about the same
-// session.
+// reason its epoch move writes on every session it ends, the one THIS browser
+// held among them.
 const ownPasswordChanged = "changed their own password"
 
 // ChangePassword is `POST /auth/password`.
@@ -186,7 +180,7 @@ func (s *Service) ChangePassword(w http.ResponseWriter, r *http.Request) {
 	}
 	how := signIn{
 		adm: adm, method: types.SignInPassword, factor: factor.factor, stepUp: true,
-		because: ownPasswordChanged, elsewhere: who.Elsewhere,
+		elsewhere: who.Elsewhere,
 	}.replacing(replaced)
 	// BEFORE THE PASSWORD IS STORED: whoever is told to try again still has the one
 	// they typed, and the session they typed it in.
@@ -246,6 +240,8 @@ func (s *Service) ChangePassword(w http.ResponseWriter, r *http.Request) {
 	// own doc.
 	// THE NEW PASSWORD, which this record put in the proved one's place.
 	how.proof = iamdomain.SessionProof{Password: fresh.ID, Factor: factor.credential}
+	// THAT RECORD ENDED THE SESSION IT WAS ASKED THROUGH, with every other.
+	how.ended = true
 	if who.Elsewhere {
 		how.after = changed.Position
 	}

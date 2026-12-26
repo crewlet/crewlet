@@ -111,6 +111,8 @@ type writtenElsewhere struct {
 
 	// closeErr and openErr are what a close and an open are refused with.
 	closeErr, openErr error
+	// unsure is a close nobody can say landed.
+	unsure bool
 }
 
 func (w *writtenElsewhere) asPerson(p iam.Principal) authapi.Opener {
@@ -158,6 +160,9 @@ func (w *writtenElsewhere) CloseSession(ctx context.Context, lineage, person, re
 	w.note(ctx)
 	if w.closeErr != nil {
 		return statelog.Result{}, w.closeErr
+	}
+	if w.unsure {
+		return statelog.Result{Outcome: statelog.OutcomeUnknown, OpID: opID}, nil
 	}
 	w.closes = append(w.closes, lineage)
 	if w.log != nil {
@@ -251,15 +256,17 @@ func TestASignInLookedUpElsewhereIsWrittenThere(t *testing.T) {
 
 // A STEP-UP NO OTHER NODE CAN FINISH IS THIS SERVER'S TROUBLE: a 503, no cookie,
 // nothing written here and no try counted. Refused at the end of the session it
-// replaces, it opens none; refused at the open, that session is over, and the
-// person signs in again.
+// replaces, or that end being one nobody can confirm, it opens none; refused at the
+// open, that session is over, and the person signs in again.
 //
-// Mutation: end the replaced session through what may end it on this node.
+// Mutations: end the replaced session through what may end it on this node; open
+// beside an end nobody can confirm.
 func TestAStepUpNoOtherNodeFinishesOpensNothing(t *testing.T) {
 	t.Parallel()
 	none := errors.New("no data node took it")
 	for name, there := range map[string]*writtenElsewhere{
 		"no node ends the old session":             {closeErr: none},
+		"nobody can say the old session ended":     {unsure: true},
 		"a node ends it, and none opens a new one": {openErr: none},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -274,7 +281,7 @@ func TestAStepUpNoOtherNodeFinishesOpensNothing(t *testing.T) {
 			if rec.Code != http.StatusServiceUnavailable || len(rec.Result().Cookies()) != 0 {
 				t.Errorf("answered %d %s with cookies %v, want 503 and none", rec.Code, rec.Body, rec.Result().Cookies())
 			}
-			if len(there.starts) != 0 || len(there.closes) != 0 != (there.closeErr == nil) {
+			if len(there.starts) != 0 || len(there.closes) != 0 != (there.openErr != nil) {
 				t.Errorf("elsewhere it opened %v and closed %v", there.starts, there.closes)
 			}
 			if len(r.estate.starts)+r.estate.closeCalls != 0 {
