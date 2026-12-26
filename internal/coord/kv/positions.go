@@ -606,8 +606,8 @@ func (f *FleetStore) PutCaptureStamp(ctx context.Context, r coord.CaptureStampRe
 	return nil
 }
 
-// NodeRecords reads every node's position row, capture stamp record and
-// retirement in ONE pass over the three classes, filtered at the broker.
+// NodeRecords reads every node's position row, clock row, capture stamp record and
+// retirement in ONE pass over the four classes, filtered at the broker.
 //
 // A DECODE FAILURE IS RAISED, for each class's own reason ([positionRow],
 // [FleetStore.NodeRetirements]); a capture stamp record skipped here is a node
