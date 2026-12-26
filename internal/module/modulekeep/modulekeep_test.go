@@ -239,7 +239,8 @@ func TestAPackageThatCannotBeKeptIsNotSaidToBe(t *testing.T) {
 	n := c.node()
 	reads(t, n, s)
 	c.storeAway = errors.New("no route to it")
-	if err := n.Keep(t.Context(), map[string]config.Module{"tracker": s}); !errors.Is(err, c.storeAway) || len(c.rows) != 0 {
+	if err := n.Keep(t.Context(), map[string]config.Module{"tracker": s}); !errors.Is(err, config.ErrModuleUnavailable) ||
+		!strings.Contains(err.Error(), "no route to it") || len(c.rows) != 0 {
 		t.Errorf("says %v, with %d rows", err, len(c.rows))
 	}
 }
