@@ -85,10 +85,12 @@ const (
 	// nextSuffix is a text on its way to the file, and stagedSuffix a record on its way to its own.
 	nextSuffix   = ".next"
 	stagedSuffix = ".change-next"
+	// checkSuffix is a text that is only looked at ([File.Staged]).
+	checkSuffix = ".check"
 )
 
 // passing is every name but the record's, which stays.
-var passing = []string{nextSuffix, beforeSuffix, triedSuffix}
+var passing = []string{nextSuffix, beforeSuffix, triedSuffix, checkSuffix}
 
 var (
 	// ErrTrying is a change that an engine keeps from being made that is trying the one before it.
@@ -238,6 +240,27 @@ func (f *File) Make(node string, base, text []byte, asked Asked) error {
 		err = errors.Join(err, f.drop(node, anew), f.note(node, lies.change))
 	}
 	return fmt.Errorf("settingsfile: change %s: %w", f.path, err)
+}
+
+// Staged has look see text in a file as the settings file is, at the path it is handed, and takes that away again: a program
+// that is asked what it would make of a text has to read it somewhere. BESIDE THE SETTINGS FILE, where who may read it was
+// settled, and where the node's next process finds it if this one is killed meanwhile.
+func (f *File) Staged(node string, text []byte, look func(path string) error) error {
+	if f.unheld != nil {
+		return f.unheld
+	}
+	f.looking.Lock()
+	defer f.looking.Unlock()
+	path, only := f.beside(node, checkSuffix), []string{checkSuffix}
+	err := f.drop(node, only)
+	if err == nil {
+		err = f.stage(path, text)
+	}
+	if err != nil {
+		return fmt.Errorf("settingsfile: put a changed copy beside %s: %w", f.path, err)
+	}
+	defer func() { _ = f.drop(node, only) }()
+	return look(path)
 }
 
 // replace has the file hold text and not base, once all that it takes to undo that lies beside it.
