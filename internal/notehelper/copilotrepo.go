@@ -42,7 +42,6 @@ const (
 	copilotDirsFile    = "dirs"
 	copilotKeptFile    = "kept"
 	copilotSetsFile    = "sets"
-	copilotStartFile   = "start"
 	copilotTrustedFile = "trusted"
 )
 
@@ -212,7 +211,7 @@ func copilotStart(state string, handed []launched, kept map[string]bool) (bool, 
 			return false, err
 		}
 	}
-	return dir != "", os.WriteFile(filepath.Join(state, copilotStartFile), []byte(dir), 0o600)
+	return dir != "", os.WriteFile(filepath.Join(state, startFile), []byte(dir), 0o600)
 }
 
 // unclaim takes name off state's handed checkouts, before the harness starts

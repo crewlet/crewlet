@@ -154,7 +154,7 @@ var repoConfigTrustCases = []fleetCase{{
 				len(web.Repo), len(web.Branch), len(web.Reason))
 		}
 		bad := map[string]func(*coord.RepoConfigTrust){
-			"an unknown harness":      func(t *coord.RepoConfigTrust) { t.Harness = "claude-code" },
+			"an unknown harness":      func(t *coord.RepoConfigTrust) { t.Harness = "codex" },
 			"a root it does not read": func(t *coord.RepoConfigTrust) { t.Roots[0].Path = ".claude" },
 			"a root twice":            func(t *coord.RepoConfigTrust) { t.Roots = append(t.Roots, t.Roots[0]) },
 			"no root":                 func(t *coord.RepoConfigTrust) { t.Roots = nil },

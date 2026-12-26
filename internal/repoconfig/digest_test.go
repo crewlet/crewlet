@@ -127,7 +127,7 @@ func TestDigestRefusesAManifestItCannotStandFor(t *testing.T) {
 		"uppercase sha256":      {repoconfig.AntigravityCLI, with(func(f *repoconfig.File) { f.SHA256 = strings.Repeat("A", 64) }), repoconfig.ErrManifest},
 		"short sha256":          {repoconfig.AntigravityCLI, with(func(f *repoconfig.File) { f.SHA256 = "abc" }), repoconfig.ErrManifest},
 		"negative bytes":        {repoconfig.AntigravityCLI, with(func(f *repoconfig.File) { f.Bytes = -1 }), repoconfig.ErrManifest},
-		"unknown harness":       {"claude-code", []repoconfig.File{entry(".claude/settings.json")}, repoconfig.ErrUnknownHarness},
+		"unknown harness":       {"codex", []repoconfig.File{entry(".claude/settings.json")}, repoconfig.ErrUnknownHarness},
 		"past MaxFiles":         {repoconfig.AntigravityCLI, many, repoconfig.ErrTooLarge},
 		"past MaxBytes in all":  {repoconfig.AntigravityCLI, []repoconfig.File{half(".agents/a"), half(".agents/b")}, repoconfig.ErrTooLarge},
 		"past MaxBytes in one":  {repoconfig.AntigravityCLI, with(func(f *repoconfig.File) { f.Bytes = repoconfig.MaxBytes + 1 }), repoconfig.ErrManifest},

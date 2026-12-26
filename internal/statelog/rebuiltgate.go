@@ -84,6 +84,10 @@ func (p *Publisher) gateRebuilt(ctx context.Context, req Request, rebuilt error)
 	return p.settleRebuilt(ctx, req, seq, duplicate, f, detail)
 }
 
+// onAnother is how a gate is done that this node's own standing keeps it from.
+const onAnother = "Run the same gesture on a node that isn't evicted there. If there's none, start a data node " +
+	"under another id with an empty database and run it there"
+
 // standsOnRebuilt refuses a gate this node may not write on the live log: it is evicted
 // there, so every node on it would drop the record, or nobody can say. Force changes
 // neither.
@@ -91,9 +95,8 @@ func (p *Publisher) standsOnRebuilt(req Request, gates foldedGates, rebuilt erro
 	if self := gates.standing[p.gateReader().subject(p.nodeID)]; self.evicts {
 		return &Unavailable{
 			Reason: ReasonEvicted,
-			Detail: fmt.Sprintf("%s was built again, and %s, so no node on it applies what this one writes. Run the "+
-				"same gesture on a node that isn't evicted there. If there's none, start a data node under "+
-				"another id with an empty database and run it there", p.stream, self.saidOf(p.stream)),
+			Detail: fmt.Sprintf("%s was built again, and %s, so no node on it applies what this one writes. "+
+				onAnother, p.stream, self.saidOf(p.stream)),
 			OpID: req.OpID, Cause: rebuilt,
 		}
 	}
@@ -134,7 +137,7 @@ func (p *Publisher) settleRebuilt(ctx context.Context, req Request, seq uint64, 
 	case held && !word.carried && (seq > 0 && word.seq > seq || f == faultRejected && word.opID != req.OpID):
 		return Result{}, p.supersededBy(req, word)
 	case seq > 0:
-		return p.droppedAsEvicted(ctx, req, seq)
+		return p.droppedAsEvicted(ctx, req, seq, gates.gateView, gates.gateView)
 	case f == faultRejected:
 		return Result{}, fmt.Errorf("%w: %s changed under this write", ErrConflict, req.Subject)
 	}
@@ -217,18 +220,27 @@ func (p *Publisher) supersededBy(req Request, word standingRecord) error {
 
 // droppedAsEvicted refuses an operation whose record at seq applies nowhere, its writer
 // being evicted: this node, evicted as it wrote, or another whose copy the broker collapsed
-// this one onto ([Unavailable.CopyWriter]).
-func (p *Publisher) droppedAsEvicted(ctx context.Context, req Request, seq uint64) (Result, error) {
+// this one onto ([Unavailable.CopyWriter]). view is who counts from here, and log who does by the
+// whole log: the nodes further on may apply what lets this one past nobody.
+func (p *Publisher) droppedAsEvicted(ctx context.Context, req Request, seq uint64, log, view gateView) (Result, error) {
 	rec, _, found, err := p.gateReader().at(ctx, seq)
 	if err != nil || !found {
 		//nolint:nilerr // The record is on the log whatever this read says: `unknown`, never a failure.
 		return Result{Outcome: OutcomeUnknown, OpID: req.OpID}, nil
 	}
+	which := "which is evicted there, so it applies nowhere"
+	if self := p.gateReader().subject(p.nodeID); rec.writer == p.nodeID && view.standing[self].evicts {
+		how := onAnother
+		if !log.standing[self].evicts {
+			which = "which counts only among the nodes further on, so from here it applies nowhere"
+			how = "Re-run the reanchor here, which says how to go on and what that gives up"
+		}
+		which += fmt.Sprintf(": %s. %s", view.standing[self].saidOf(p.stream), how)
+	}
 	refusal := &Unavailable{
 		Reason: ReasonEvicted,
-		Detail: fmt.Sprintf("the record at sequence %d of %s is %s's, which is evicted there, so it applies "+
-			"nowhere. The broker holds the operation id for %s from when it landed", seq, p.stream, rec.writer,
-			p.duplicates),
+		Detail: fmt.Sprintf("the record at sequence %d of %s is %s's, %s. The broker holds the operation id for %s "+
+			"from when it landed", seq, p.stream, rec.writer, which, p.duplicates),
 		Position: Position{Stream: p.stream, Generation: rec.gen, Seq: seq},
 		OpID:     req.OpID,
 		Dropped:  true,
@@ -262,7 +274,7 @@ func (p *Publisher) gateStands(ctx context.Context, req Request, res Result) (Re
 	}
 	view := gates.left(p.generation(), res.Position.Seq)
 	if view.standing[p.gateReader().subject(p.nodeID)].evicts {
-		return p.droppedAsEvicted(ctx, req, res.Position.Seq)
+		return p.droppedAsEvicted(ctx, req, res.Position.Seq, gates.gateView, view)
 	}
 	if _, untold := view.unplaced[p.nodeID]; untold {
 		return unknown, nil

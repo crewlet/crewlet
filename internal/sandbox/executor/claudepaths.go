@@ -127,6 +127,15 @@ func (p Paths) ClaudeCheckoutLaunch() string { return p.WorkDir() + "/claude-che
 // `--plugin-dir` where the run's script starts it ([claudeCheckoutsGate]).
 func (p Paths) ClaudeCheckoutsPlugin() string { return p.WorkDir() + "/claude-checkouts" }
 
+// ClaudeStartPlugin is the DIRECTORY of the plugin that holds the checkout a run
+// started in to its trusted config ([writeClaudeStart]).
+func (p Paths) ClaudeStartPlugin() string { return p.WorkDir() + "/claude-start" }
+
+// ClaudeTrustAdded records the folder a run's start trusted in Claude Code's own state,
+// for the script's end, or the clear after a run that was killed, to take out
+// ([claudeDistrust]).
+func (p Paths) ClaudeTrustAdded() string { return p.WorkDir() + "/claude-trust-added.json" }
+
 // ClaudeSettingsGuarded is the guarded copy of a run's settings, handed to a
 // run with a bridge in place of every run's and
 // the skills' pinned copies ([claudePinGate]): the pin, hooks on, and the

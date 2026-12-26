@@ -121,7 +121,7 @@ type Work struct {
 	Suspended bool
 
 	// Rescued marks an outcome the ENGINE synthesised because the executor
-	// never submitted one. See [OutcomeIncomplete].
+	// submitted none it could read. See [OutcomeIncomplete].
 	Rescued bool
 
 	// Answer is the engine's own reading of how the turn has left the item

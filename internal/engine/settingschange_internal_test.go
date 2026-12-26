@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -21,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/settingsfile"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/stoppedwrites"
 )
 
 // changes is a change of a node's settings by ada, who may make any, to what patch gives.
@@ -394,6 +396,130 @@ func TestNothingForcesAFileThatTheNodeWouldNotStartWith(t *testing.T) {
 			})
 		})
 	}
+}
+
+// A CHANGE IS JUDGED AS A RESTART IS, and so is one that is only checked: refused for the same, in the same words, beside
+// what this node's copies hold that others lack; and past whom a restart goes past, as the change is claimed too. One that is
+// forced is held by a start that would fail though nobody can say who else runs.
+//
+// Mutations: claim a change past nobody; leave out what the copies hold, as the fleet is asked or as the roles are; wait
+// for who the other nodes are for as long as the change may take, as they are named or as a role is given up.
+func TestAChangeIsJudgedAsARestartIs(t *testing.T) {
+	t.Parallel()
+	lack := map[string][]string{"A": {"node-c"}}
+	away := func(state coord.AwayState) *coord.NodeAway {
+		says := ordered("node-b", "1", coord.AwayRestart)
+		says.State = state
+		return &says
+	}
+	alone := []stoppedwrites.Stop{{Scope: stoppedwrites.Metadata}}
+	for name, tc := range map[string]struct {
+		queue comparedQueue
+		// says is what node-b says of itself, nil for nothing.
+		says *coord.NodeAway
+		// unread is that no lease is read before whoever asks gives up.
+		unread bool
+		// why is what a restart is refused for, "" for one that goes, and lacking whose copies it names besides.
+		why     string
+		lacking []string
+	}{
+		"another's copy lacks messages": {queue: comparedQueue{lacking: lack}, why: `on "node-c" lack`, lacking: []string{"node-c"}},
+		"another is to be restarted first": {queue: comparedQueue{unlisted: []string{"node-b"}},
+			why: "no longer writes its list of streams and has to be restarted first"},
+		"the copies can't be compared": {queue: comparedQueue{fail: errStoreDown}, why: errStoreDown.Error()},
+		"another goes, and a copy lacks messages": {queue: comparedQueue{lacking: lack}, says: away(coord.AwayDraining),
+			why: "node-b is restarting", lacking: []string{"node-c"}},
+		"another only waits":                         {says: away(coord.AwayWaiting), why: "node-b is restarting"},
+		"another waits, and this one's list stopped": {queue: comparedQueue{stopped: alone}, says: away(coord.AwayWaiting)},
+		"no lease is read":                           {unread: true, why: errStoreDown.Error()},
+		"no lease is read, and its list stopped":     {queue: comparedQueue{stopped: alone}, unread: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				// of is what a fleet as it is says to ask, and whose copies it names.
+				of := func(ask func(context.Context, *Engine) error) (said string, lacking []string) {
+					f := newToldFleet()
+					group := groupOf("node-a", "node-b", "node-c")
+					group.Peers[0].Self = true
+					e, other := f.started(t, "node-a", &fakeMember{group: group}), f.started(t, "node-b", nil)
+					f.started(t, "node-c", nil)
+					e.settingsFile = reachable(t, "") // Whose change of who gets in asks who else takes requests.
+					queue := tc.queue
+					queue.EventQueue, queue.heard = e.backends.Queue, heardFrom(group)
+					e.backends.Queue = &queue
+					if tc.says != nil {
+						other.away.put(*tc.says)
+						synctest.Wait()
+					}
+					if tc.unread {
+						e.backends.Coord = slowLeases{e.backends.Coord}
+					}
+					ctx, done := context.WithTimeout(t.Context(), nodeJudgeWait)
+					defer done()
+					err := ask(ctx, e)
+					more, is := errors.AsType[*HoldsMore](err)
+					if is {
+						lacking = more.Lacking
+					}
+					return fmt.Sprintf("%v (its copies may be the only ones: %t)", err, is), lacking
+				}
+				restarts, lacking := of(func(ctx context.Context, e *Engine) error {
+					_, err := e.orderSelf(ctx, restart, "node-a")
+					return err
+				})
+				if goes := strings.HasPrefix(restarts, "<nil>"); goes != (tc.why == "") || !strings.Contains(restarts, tc.why) ||
+					!slices.Equal(lacking, tc.lacking) {
+					t.Fatalf("a restart says %s, beside the copies of %v; want %q beside those of %v", restarts, lacking, tc.why, tc.lacking)
+				}
+				for _, check := range []bool{true, false} {
+					c := changes(`{"api": {"external_url": "https://crewlet.example.com"}}`) // Which every node has alike.
+					c.Check = check
+					said, beside := of(func(ctx context.Context, e *Engine) error {
+						_, err := e.changeSettings(ctx, c, "node-a")
+						return err
+					})
+					if said != restarts || !slices.Equal(beside, lacking) {
+						t.Errorf("a change (a check: %t) says %s, beside the copies of %v; a restart says %s, beside those of %v",
+							check, said, beside, restarts, lacking)
+					}
+				}
+			})
+		})
+	}
+	synctest.Test(t, func(t *testing.T) {
+		f := newToldFleet()
+		group := groupOf("node-a", "node-b", "node-c")
+		group.Peers[0].Self = true
+		e := f.started(t, "node-a", &fakeMember{group: group})
+		goesBy(t, e, "node: {roles: [data, seats, workers]}\n")
+		e.backends.Queue = &comparedQueue{EventQueue: e.backends.Queue, lacking: lack, heard: heardFrom(group)}
+		_, err := e.changeSettings(t.Context(), changes(`{"node": {"roles": ["data"]}}`), "node-a")
+		more, is := errors.AsType[*HoldsMore](err)
+		if whyNot(err) != "needed seats" || !is || !slices.Equal(more.Lacking, []string{"node-c"}) {
+			t.Errorf("a role that no other node has is refused with %v (%+v), want it beside the copy on node-c", err, more)
+		}
+	})
+	synctest.Test(t, func(t *testing.T) {
+		f := newToldFleet()
+		e := f.started(t, "node-a", nil)
+		e.settingsFile = reachable(t, "")
+		e.backends.Coord = slowLeases{e.backends.Coord}
+		e.checkStart = func(ctx context.Context, file string) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			return wouldFail("no such key")(ctx, file)
+		}
+		c := changes(`{"api": {"port": 8001}}`)
+		c.Force = true
+		ctx, done := context.WithTimeout(t.Context(), nodeJudgeWait)
+		defer done()
+		_, err := e.changeSettings(ctx, c, "node-a")
+		if _, fails := errors.AsType[*WouldNotStart](err); !fails {
+			t.Errorf("a forced change that the node wouldn't start with is refused with %v, want for that", err)
+		}
+	})
 }
 
 // A NODE ON ITS WAY DOWN FOR A CHANGE TAKES ANOTHER AND GOES ON, in the mode it was told last and with nobody asked a second

@@ -77,6 +77,13 @@ type rig struct {
 	// person approved imports from outside {WORK}, the run's directory: what a run reads to
 	// know whether one loads. None for a harness whose run reads no such thing.
 	outsideImports map[string]string
+	// startHook is files of the first run's home, by path, that have a hook of the person's
+	// own run as a session starts, saying nothing: what the harness writes of it comes
+	// before what it says it started with, which the runner's check looks for.
+	startHook map[string]string
+	// startsTrusted is a harness a run starts in a checkout only where its seat trusts that
+	// one's config, by settings of the checkout it reads as Claude Code's.
+	startsTrusted bool
 	// installsItself is a harness that fetches parts of itself as it first runs
 	// in a home, so it is never given a stand-in for the internet.
 	installsItself bool
@@ -133,6 +140,8 @@ var rigs = map[string]rig{
 		// one read nearer does not. The engine leaves 20,000 tokens for it
 		// (claudeBoxBytes) before it takes a session for whole.
 		edge:           &edge{slack: 200, counts: claudeCounts},
+		startsTrusted:  true,
+		startHook:      map[string]string{".claude/settings.json": `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"true"}]}]}}`},
 		delegates:      "Agent",
 		outsideImports: map[string]string{".claude.json": `{"projects":{"{WORK}":{"hasClaudeMdExternalIncludesApproved":true}}}`},
 	},

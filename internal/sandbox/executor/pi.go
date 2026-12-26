@@ -64,6 +64,13 @@ func (Pi) Name() string { return PiName }
 // whole (measured on 1.6.0).
 func (Pi) MCPCallCeiling() time.Duration { return 0 }
 
+// NamesTool is `mcp__<server>__<tool>`, the server's name [underscored] (measured on
+// 1.6.0), cut past 64 characters; whether a tool's is was not measured, so both are read.
+func (Pi) NamesTool(name, server, tool string) bool {
+	shown := underscored(server)
+	return name == mcpToolName(shown, tool) || name == mcpToolName(shown, underscored(tool))
+}
+
 // ResidentPeak is measured on 1.6.0 (residentpeak.go): MiB at
 // one turn, then resuming 16, 64, 128 and 256 MiB of session.
 func (Pi) ResidentPeak() ResidentPeak { return measuredPeak("1.6.0", 121, 231, 507, 909, 1511) }
