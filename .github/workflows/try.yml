@@ -14,11 +14,10 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'cases'
-          - 'seeds 6000000-6000500'
-          - 'suite ./internal/statelog'
-          - 'brkset zw-an-earlier-match-takes-all-back f-more-off-unsaid f-more-than-the-line-unsaid'
-          - 'brkset w-below-is-theirs z-opened-over-nothing r-plan-counts-no-evicted'
+          - 'one TestTheAnswerCountsWhatAnEvictedPeerWrote'
+          - 'brkone r-plan-counts-no-evicted TestTheAnswerCountsWhatAnEvictedPeerWrote'
+          - 'one TestTheBetterRowsOpenTheNextOverEveryWorseGeneration'
+          - 'one TestTheRowsOfAnEarlierGenerationOpenTheNext'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -27,7 +26,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 7270a330ec5249d9d61fd80c2dc289c335339f03
+          ref: 4d551b941104284884e96001621e9c34d956e99a
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
