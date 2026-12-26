@@ -100,7 +100,7 @@ func (p *addressPlace) sinceOf(between *AddressNames) []string {
 	for _, name := range p.providers {
 		if id, known := between.id(name); known {
 			name = id
-		} else if len(p.since) > 0 && between.IDs == nil && between.asks[name] {
+		} else if len(p.since) > 0 && between.unsettled(name) {
 			since = append(since, "")
 			continue
 		}
@@ -162,8 +162,9 @@ type endpointRef struct {
 // namespace for the endpoints of all its settings, so a mapping that names an endpoint
 // and the endpoint itself share the key and the address either names.
 type AddressNames struct {
-	// IDs is the installed harness's answer for each of Asks it knows: the provider's
-	// id, in small letters. Nil where it was not asked, or could not be.
+	// IDs is the installed harness's answer ([AddressNames.Answered]) for each of Asks it
+	// knows: the provider's id, in small letters, "" for a name it wasn't asked about. Nil
+	// where it was asked nothing, or could not be.
 	IDs map[string]string
 
 	// Homes is where the installed harness calls each provider of [AddressRule.AsksHomes]
@@ -675,9 +676,26 @@ func (n *AddressNames) Asks() []string {
 	return names[:min(len(names), askedNamesMax)]
 }
 
+// Answered takes ids as the harness's answer for the names of [AddressNames.Asks]. ONE PAST
+// THEIR BOUND IS AS ONE IT COULD NOT SAY, never as one it doesn't know.
+func (n *AddressNames) Answered(ids map[string]string) {
+	if n.IDs = maps.Clone(ids); n.IDs == nil {
+		return
+	}
+	for _, name := range slices.Sorted(maps.Keys(n.asks))[len(n.Asks()):] {
+		n.IDs[name] = ""
+	}
+}
+
 func (n *AddressNames) id(name string) (string, bool) {
-	id, known := n.IDs[name]
-	return id, known
+	id := n.IDs[name]
+	return id, id != ""
+}
+
+// unsettled reports whether name is neither the profile's nor one the harness has said of.
+func (n *AddressNames) unsettled(name string) bool {
+	id, said := n.IDs[name]
+	return n.asks[name] && (n.IDs == nil || said && id == "")
 }
 
 func (n *AddressNames) declares(provider string) bool {

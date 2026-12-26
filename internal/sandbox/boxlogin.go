@@ -649,11 +649,13 @@ func namesBetween(ctx context.Context, box Sandbox, runner Runner, rules []harne
 	}
 	namer, names := runner.(ProviderNamer)
 	if asks := between.Asks(); names && len(asks) > 0 {
-		if between.IDs, err = namer.ProviderIDs(ctx, box, asks); err != nil {
+		var ids map[string]string
+		if ids, err = namer.ProviderIDs(ctx, box, asks); err != nil {
 			log.InfoContext(ctx, "sandbox_provider_names_unknown", "sandbox_id", box.ID(), "error", err.Error(),
 				"detail", "the harness in the box could not say which provider a name in its settings is, so an "+
 					"address beside one stays only where the entry names it")
 		}
+		between.Answered(ids)
 	}
 	if names && between.AsksRelease() {
 		if between.Release, err = namer.HarnessRelease(ctx, box); err != nil {

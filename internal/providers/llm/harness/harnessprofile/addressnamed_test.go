@@ -1,6 +1,7 @@
 package harnessprofile
 
 import (
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -114,6 +115,39 @@ func TestANameOfSeveralReadingsIsHeldToEach(t *testing.T) {
 		settled, err := r.Settle(file, by, between)
 		if got := strings.Join(settled.TakenOut.Settings(), ","); err != nil || got != tc.out {
 			t.Errorf("%s: %q taken out, %v; want %q", name, got, err, tc.out)
+		}
+	}
+}
+
+// A NAME PAST THOSE THE HARNESS IS ASKED ABOUT is held as one it could not say, for as long as
+// its answer is gone by: also once the names before it are gone from the file.
+//
+// Mutation: take one that was not asked about for one the harness doesn't know.
+func TestANamePastThoseAskedAboutIsNotUnknown(t *testing.T) {
+	t.Parallel()
+	p, _ := Builtin("hermes")
+	r := p.AddressRules()[0]
+	by := Launched{Keys: []string{"ANTHROPIC_API_KEY"}, Env: map[string]string{"ANTHROPIC_API_KEY": "sk-launch-1", "ANTHROPIC_BASE_URL": "https://entry.example.com"}}
+	entry := func(name string) string {
+		return "  - {provider: " + name + ", model: m2, base_url: https://step.example.com, api_key: own-key-0123}\n"
+	}
+	many := "fallback_providers:\n"
+	for i := range askedNamesMax {
+		many += entry(fmt.Sprintf("a%03d", i))
+	}
+	var between AddressNames
+	between.Gather([]AddressRule{r}, [][]byte{[]byte(many + entry("claude"))}, by)
+	if asks := between.Asks(); len(asks) != askedNamesMax || slices.Contains(asks, "claude") {
+		t.Fatalf("the premise: asked about %d names, want %d without the last", len(asks), askedNamesMax)
+	}
+	between.Answered(map[string]string{})
+	between.Release = "0.23.3"
+	for name, file := range map[string]string{"among them": many + entry("claude"), "alone": "fallback_providers:\n" + entry("claude")} {
+		stands := &AddressNames{IDs: between.IDs, Release: between.Release}
+		stands.Gather([]AddressRule{r}, [][]byte{[]byte(file)}, by)
+		settled, err := r.Settle([]byte(file), by, stands)
+		if err != nil || len(settled.TakenOut) != 2 {
+			t.Errorf("%s: %q taken out, %v; want its key and address, and nothing else", name, settled.TakenOut.Settings(), err)
 		}
 	}
 }
