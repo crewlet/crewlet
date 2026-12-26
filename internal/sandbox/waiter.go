@@ -91,14 +91,11 @@ type Publisher interface {
 // copies.
 type DutyFunc func(ctx context.Context) (bool, error)
 
-// NodeRoster answers whether a node of the fleet is present: whether its engine
-// runs, and so drives the boxes it launched, with work to take or drained of it.
-// An error is a roster that could not say, never an absent node.
+// NodeRoster answers how long a node of the fleet has run no engine, and so has
+// driven none of the boxes it launched: zero for one that runs, with work to take
+// or drained of it. One count, whichever of what is given up with a node asks for
+// it. An error is a roster that could not say, never a silent node.
 type NodeRoster interface {
-	Present(ctx context.Context, node string) (bool, error)
-
-	// Silent is how long node has run no engine, zero for one that runs: one count,
-	// whichever of what is given up with a node asks for it. An error decides nothing.
 	Silent(ctx context.Context, node string) (time.Duration, error)
 }
 

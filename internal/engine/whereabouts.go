@@ -263,16 +263,9 @@ func (e *Engine) presenceOf(ctx context.Context, node string) (*coord.Lease, err
 // nodeRoster is the fleet's roster as the sandbox's waiter and box meter ask it.
 type nodeRoster struct{ e *Engine }
 
-// Present reports whether node's engine runs, so that it drives the boxes it launched: one
-// that drains or was drained takes no work and does. One that is down, starts or can't run
-// its engine drives none, and is waited for as an absent one is.
-func (r nodeRoster) Present(ctx context.Context, node string) (bool, error) {
-	at, err := r.e.whereIs(ctx, node)
-	_, runs := at.engine()
-	return runs, err
-}
-
-// Silent is how long node has run no engine ([Engine.silentFor]).
+// Silent is how long node has run no engine ([Engine.silentFor]): nothing for one that drains or
+// was drained, which takes no work and drives the boxes it launched. One that is down, starts or
+// can't run its engine drives none, and is silent as an absent one is.
 func (r nodeRoster) Silent(ctx context.Context, node string) (time.Duration, error) {
 	at, err := r.e.whereIs(ctx, node)
 	if err != nil {

@@ -256,13 +256,6 @@ func (r *roster) Silent(_ context.Context, node string) (time.Duration, error) {
 	return r.now().Sub(r.missed[node]), nil //fixedwait:stated the rig's own clock
 }
 
-func (r *roster) Present(_ context.Context, node string) (bool, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.asked++
-	return r.present[node], r.err
-}
-
 func (r *roster) questions() int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -618,8 +611,6 @@ func (r *heldRoster) Silent(ctx context.Context, _ string) (time.Duration, error
 	r.ended <- heldEnd{at: time.Now(), err: ctx.Err()}
 	return 0, ctx.Err()
 }
-
-func (r *heldRoster) Present(context.Context, string) (bool, error) { return false, nil }
 
 // A RUN PARKED ON A QUESTION ON A GONE NODE WAITS WITHOUT ITS BOX: its answer
 // can still come, and its resume starts from the pushed branch — so the box

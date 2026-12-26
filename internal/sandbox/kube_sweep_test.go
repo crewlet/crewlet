@@ -21,16 +21,6 @@ type roster struct {
 	asked   []string
 }
 
-func (r *roster) Present(_ context.Context, node string) (bool, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.asked = append(r.asked, node)
-	if r.fail {
-		return false, coord.ErrUnavailable
-	}
-	return r.present[node], nil
-}
-
 // Silent is how long node has been gone by the clock r is given, from the first question that
 // finds it so.
 func (r *roster) Silent(_ context.Context, node string) (time.Duration, error) {
@@ -67,15 +57,13 @@ func (r *roster) pass(t *testing.T, boxes *sandbox.KubeBoxes) []string {
 }
 
 // A BOX WHOSE NODE LEFT THE FLEET IS ENDED BY THE METER once the node has been
-// gone for the host grace and four polls, by the API server's clock, and
-// deleted by its UID. A node back in the meantime starts its
-// absence over; a node the roster cannot answer for is not judged; a box of
+// silent for the host grace and four polls, and deleted by its UID. A node back
+// in the meantime keeps its box; one the roster cannot answer for is not judged; a box of
 // another fleet (whose node may share a name) and this node's own are never
 // judged; and each node is asked about once a pass however many boxes it has.
 //
 // Mutation: sweep at the host grace alone, judge an unanswered node absent,
-// keep the absence across a return, or judge another fleet's box, and this
-// fails.
+// or judge another fleet's box, and this fails.
 func TestABoxWhoseNodeLeftTheFleetIsEndedByTheMeter(t *testing.T) {
 	t.Parallel()
 	f := newMeter(t)

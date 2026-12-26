@@ -119,9 +119,6 @@ func TestWhatRunsANodeIsWhatItsLeaseOrTheRecordNames(t *testing.T) {
 					t.Errorf("%s, its engine is run by %q (%v, %v, %v), want %q", asked, process, runs, err, allErr, tc.runs)
 				}
 			}
-			if present, err := (nodeRoster{e}).Present(t.Context(), "node-a"); err != nil || present != (tc.runs != "") {
-				t.Errorf("the sandbox is told %v (%v) of a node whose engine is run by %q", present, err, tc.runs)
-			}
 		})
 	}
 }
@@ -437,7 +434,7 @@ func TestAnUnreachableStoreNeverSaysThatANodeIsGone(t *testing.T) {
 		"the record can't be read again": func() *Backends { return unread(2) },
 	} {
 		for question, ask := range map[string]func(e *Engine) (any, error){
-			"who drives its boxes": func(e *Engine) (any, error) { return nodeRoster{e}.Present(t.Context(), "node-a") },
+			"who drives its boxes": func(e *Engine) (any, error) { return nodeRoster{e}.Silent(t.Context(), "node-a") },
 			"where they all are":   func(e *Engine) (any, error) { return e.whereAll(t.Context()) },
 			"may it be evicted":    func(e *Engine) (any, error) { return e.nodeSeen(t.Context(), "node-a") },
 			"may it keep a box":    func(e *Engine) (any, error) { return e.boxHost(t.Context(), "node-a") },
