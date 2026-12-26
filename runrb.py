@@ -347,5 +347,8 @@ B('zo-stops-at-any','internal/statelog/reanchornamed.go','		end = last\n','		ret
 B('zo-writer-unsaid','internal/statelog/reanchornamed.go','	if in.Unheld == nil || in.Writing == nil {','	if true {','./internal/chatlet','TestWhatARunningPeerWrites'),
 B('zo-end-uncompared','internal/queue/jetstream/domainlog.go','	msg.Header.Set(jetstream.ExpectedLastSeqHeader, strconv.FormatUint(end, 10))\n','','./internal/queue/jetstream','TestAnAppendAfterTheEnd'),
 B('zo-floor-of-before','internal/statelog/replaced.go','	for _, g := range facts.Stamped {\n','	for _, g := range append(slices.Clone(facts.Stamped), trim.Generation) {\n','./internal/chatlet','TestAFloorOfAGenerationARestoreTook'),
+B('zh-parted-unsaid','internal/statelog/replaced.go','	return err == nil && !held && lacked <= last, err\n','	return false && !held && lacked <= last, err\n','./internal/chatlet','TestABackupThatParted'),
+B('zh-asks-for-half','internal/statelog/reanchor.go','	if in.Discarding() == nil || guard.Discard {\n','	if true || in.Discarding() == nil || guard.Discard {\n','./internal/chatlet ./internal/statelog','.'),
+B('zq-lost-with-it-unsaid','internal/statelog/reanchor.go','			if in.Followed.Gone != nil {\n				missing +=','			if false {\n				missing +=','./internal/chatlet','TestAPeerThatDiedUnevicted'),
 B('zo-unread-unsaid-standing','internal/statelog/reanchor.go','			err = in.unlooked(err) // it can','			_ = in.unlooked(err) // it can','./internal/chatlet ./internal/statelog','TestAnUnreadPresence|TestAReanchorNeverGoes'),
 ]
