@@ -1773,6 +1773,10 @@ to. The first verdict that finds the copy sound again ends it.
   person, a token or a service account. Where neither another node nor this copy
   can answer for them, the agent is told to try again: they are never read as
   using no app.
+  A seat nobody holds is no exception: while the only data node holds a change to
+  somebody it can't read, that change may be the one that gives the seat its
+  holder, so a turn worked for such a seat is told to try again too, until the
+  node can read it.
 - **It costs one round trip to that node on each request**, and nothing while
   the copy is in service. A node that has gone silent costs the request three
   seconds and is asked last for the next thirty; after six with no answer from
