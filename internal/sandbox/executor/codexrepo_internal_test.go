@@ -785,14 +785,8 @@ func TestAHomeFileIsHeldWholeOrNotAtAll(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			bin := t.TempDir()
-			for _, tool := range []string{"rm", "mkdir", "chmod", "cat", "mv", "head"} {
-				real := prereqtest.OnPath(t, tool, "the case runs the box's script", "install "+tool)
-				if err := os.Symlink(real, filepath.Join(bin, tool)); err != nil {
-					t.Fatal(err)
-				}
-			}
-			cut := "#!" + sh + "\nhead -c 5 \"$1\" > \"$2\"\nkill -KILL $PPID\n"
+			bin, cuts := t.TempDir(), filepath.Join(t.TempDir(), "cuts")
+			cut := "#!" + sh + "\nhead -c 5 \"$1\" > \"$2\"\necho \"$1\" >> " + shellword.Quote(cuts) + "\nkill -KILL $PPID\n"
 			writeHostProgram(t, filepath.Join(bin, "cp"), []byte(cut), 0o700)
 			launch := Codex{}.checkoutHome(p).launchConfig(p, codexCheckouts(codexProjectDocMaxBytes), nil)
 			if err := os.MkdirAll(filepath.Dir(p.CodexCheckoutLaunch()), 0o700); err != nil {
@@ -801,14 +795,15 @@ func TestAHomeFileIsHeldWholeOrNotAtAll(t *testing.T) {
 			if err := os.WriteFile(p.CodexCheckoutLaunch(), launch, 0o600); err != nil {
 				t.Fatal(err)
 			}
-			env := append(slices.DeleteFunc(os.Environ(), func(e string) bool { return strings.HasPrefix(e, "PATH=") }),
-				"PATH="+bin)
-			for _, hold := range []string{holdHomeShell(p.CodexLiveConfig(), p.CodexHomeConfig(), p.Box),
+			env := append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+			for i, hold := range []string{holdHomeShell(p.CodexLiveConfig(), p.CodexHomeConfig(), p.Box),
 				"cd " + shellword.Quote(work) + " || exit 1\n" + Codex{}.checkoutHome(p).gate()} {
 				cmd := exec.Command(sh, "-c", hold)
 				cmd.Env = env
 				if out, err := cmd.CombinedOutput(); err == nil {
 					t.Fatalf("the hold ran whole past a cp that kills it:\n%s", out)
+				} else if cut, _ := os.ReadFile(cuts); strings.Count(string(cut), "\n") != i+1 {
+					t.Fatalf("the hold ended before its cp, after %q (%v):\n%s", cut, err, out)
 				}
 			}
 			end := Codex{}.homeRestore(p)

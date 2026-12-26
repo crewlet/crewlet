@@ -286,13 +286,13 @@ func TestAPutBackThatFailsOtherwiseFailsTheClear(t *testing.T) {
 	}
 }
 
-// A HOME FILE THE CLEAR CANNOT PUT BACK FAILS IT: Kimi Code's mcp.json under
-// a closed directory is neither absent nor written, so the clear fails, its
-// held copy kept for the next try, rather than drop it as if the home had none.
+// A HOME FILE THE CLEAR CANNOT LOOK AT FAILS ITS OWN HARNESS'S LAUNCH ALONE: Kimi Code's
+// mcp.json in a closed directory is neither absent nor another's, so its held copy is kept
+// for the next try, and the clear, which every harness's launch makes, goes on.
 //
-// Mutation: remove the held copy where the put-back could not write, and this
-// goes red.
-func TestAHomeFileTheClearCannotPutBackFailsIt(t *testing.T) {
+// Mutations, each red: remove the held copy where the put-back could not look; hold the file
+// of a closed directory all the same.
+func TestAHomeFileTheClearCannotLookAtFailsItsOwnHarnessAlone(t *testing.T) {
 	t.Parallel()
 	r, box, _ := memoryBox(t)
 	p := PathsFor(box)
@@ -302,9 +302,11 @@ func TestAHomeFileTheClearCannotPutBackFailsIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(p.KimiHome(), 0o700) })
-	if _, err := r.ClearArtifacts(t.Context(), box); err == nil || !strings.Contains(err.Error(), "kimi-code") {
-		t.Errorf("the clear answered %v with the home's Kimi Code mcp.json out of its reach, want it failed "+
-			"naming the harness", err)
+	if _, err := r.ClearArtifacts(t.Context(), box); err != nil {
+		t.Errorf("the clear answered %v with the home's Kimi Code mcp.json out of its reach, want it to go on", err)
+	}
+	if _, err := holdHomeBytes(t.Context(), box, p.KimiMCPConfig(), p.KimiHomeMCPConfig()); err == nil {
+		t.Error("Kimi Code's launch held a mcp.json it cannot reach")
 	}
 	if got := readAt(p.KimiHomeMCPConfig()); got == "" {
 		t.Error("the held copy is gone after a clear that could not put the home's file back")

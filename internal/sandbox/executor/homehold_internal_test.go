@@ -808,7 +808,8 @@ func TestAHolderWhoseEntryLapsedWritesNothingBack(t *testing.T) {
 		{name: "another holder still holds it"},
 		{name: "the one that dropped it has died", droppedDied: true},
 		{name: "the one that dropped it has died, at the clear", droppedDied: true, clear: true},
-		{name: "the shared hold is gone", sharedGone: true},
+		{name: "the shared hold is gone, the file older than the run", sharedGone: true},
+		{name: "the shared hold is gone, the file newer than the run", sharedGone: true, clear: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -845,14 +846,27 @@ func TestAHolderWhoseEntryLapsedWritesNothingBack(t *testing.T) {
 			putAt(t, target, run)
 			cmd := putBackHome(paths[0].CopilotSettings(), paths[0].CopilotHeldSettings(), paths[0].Box, sandbox.HomeLeftSettings)
 			if tc.clear {
-				cmd = "chl=1; " + cmd
+				cmd = "che=1 chl=1; " + cmd
+				then := time.Now().Add(5 * time.Second)
+				if err := os.Chtimes(target, then, then); err != nil {
+					t.Fatal(err)
+				}
 			}
 			res, err := boxes[0].Exec(t.Context(), cmd, sandbox.ExecOptions{})
 			if err != nil || res.ExitCode != 0 {
 				t.Fatalf("the put-back: %v, exit %d: %s", err, res.ExitCode, res.Stderr)
 			}
-			if got := readAt(target); got != run {
-				t.Errorf("the lapsed holder's put-back wrote %q over the file, want it left %q", got, run)
+			// WITH NO HOLD LEFT the file goes by the run's last sign of life: what it wrote is
+			// set aside for the person's own, and what came later stays, theirs set aside.
+			stands, aside := run, ""
+			switch {
+			case tc.sharedGone && tc.clear:
+				aside = person
+			case tc.sharedGone:
+				stands, aside = person, run
+			}
+			if got, kept := readAt(target), readAt(target+heldAside); got != stands || kept != aside {
+				t.Errorf("after the lapsed holder's put-back the file holds %q and %q is set aside, want %q and %q", got, kept, stands, aside)
 			}
 			if !strings.Contains(res.Stderr, "no longer held by the run") {
 				t.Errorf("the put-back said nothing of its lapsed hold: %q", res.Stderr)
