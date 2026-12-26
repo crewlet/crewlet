@@ -1979,8 +1979,8 @@ Every `/secrets/*` and `/setup/*` route takes `admin`, reads included: the listi
 
 | Method | Path | Description |
 |--------|------|-------------|
-| `GET` | `/setup/integrations` | What every integration this build can set up still needs, plus the address third-party apps reach this deployment on. `external_url` carries a single `value`, the `config_path` it was read from (`api.public.external_url` when the node has a [public listener](#which-listener-serves-what), `api.external_url` otherwise; never the person's address where they differ, since every webhook, manifest and redirect is built on it), and `loopback`, true when the address names a loopback host (`localhost`, `127.0.0.0/8` or `::1`), which no third-party app can deliver to. Both are Tier A, required on a node serving this listing and resolved before that file is decoded, so the `present`/`resolved`/`reference` triple of the Tier B pointer cannot occur |
-| `GET` | `/setup/integrations/{kind}` | One integration's requirement list and state. SSH's also carries `ssh`: the authority's public line (`ca_public_key`, and `next_ca_public_key` during a rotation), the lines rotations retired (`retired_ca_public_keys`, newest last; each server drops them when its setup runs again), the `setup_version` this engine renders, the closed set of commands run on a server that lets the atlas read it (`inventory_commands`: `{"command", "containers"}`, `containers` marking the one run only where a server's container reads are on), and each server with its key fingerprints, users, whether the atlas reads it (`inventory`), the agents naming it and its latest Test connection with the current authority, as the server is now (a test from before its fields changed is not shown) |
+| `GET` | `/setup/integrations` | What every integration this build can set up still needs, and every connection to a [module](../getting-started/configuration.md#connecting-an-installed-module) the company installed, plus the address third-party apps reach this deployment on. `external_url` carries a single `value`, the `config_path` it was read from (`api.public.external_url` when the node has a [public listener](#which-listener-serves-what), `api.external_url` otherwise; never the person's address where they differ, since every webhook, manifest and redirect is built on it), and `loopback`, true when the address names a loopback host (`localhost`, `127.0.0.0/8` or `::1`), which no third-party app can deliver to. Both are Tier A, required on a node serving this listing and resolved before that file is decoded, so the `present`/`resolved`/`reference` triple of the Tier B pointer cannot occur |
+| `GET` | `/setup/integrations/{kind}` | One integration's requirement list and state. For a [module](#an-installed-modules-connection) `{kind}` is the connection's name. SSH's also carries `ssh`: the authority's public line (`ca_public_key`, and `next_ca_public_key` during a rotation), the lines rotations retired (`retired_ca_public_keys`, newest last; each server drops them when its setup runs again), the `setup_version` this engine renders, the closed set of commands run on a server that lets the atlas read it (`inventory_commands`: `{"command", "containers"}`, `containers` marking the one run only where a server's container reads are on), and each server with its key fingerprints, users, whether the atlas reads it (`inventory`), the agents naming it and its latest Test connection with the current authority, as the server is now (a test from before its fields changed is not shown) |
 | `GET` | `/setup/integrations/{kind}/places` | The integration's pages at its vendor, built for this company: `{"kind", "values", "places"}`. `values` are the company's own values each place takes (a Google Play developer account, a Cloudflare zone), read from its settings with a `${VAR}` resolved and never a credential; each place is `{"place", "label", "which"}`, `label` the page in the vendor's words and `which` the value it takes where the company holds several. The vendor's home comes first. No address is answered: Ask Crewlet builds each one, https on the vendor's own hosts, into a card (`open_outside`, [ADR-0061](../../adr/0061-a-read-is-named-in-the-answer-never-drawn-as-a-card.md)). `404 unknown_kind` for an integration with no vendor pages |
 | `POST` | `/setup/integrations/{kind}/inputs` | Supply or generate those values: credentials are sealed, the rest is patched into the company |
 | `POST` | `/setup/integrations/{kind}/settings` | Write the company's settings that are not credentials: `{"if_match", "summary", "values"}`, the `inputs` write held to fields that are no credential, minted value, step at the vendor, printed value or sign-in client field. `400 invalid_input` naming any other field. Sent under the revision it was prepared at (`if_match`, the `ETag` `GET /setup/integrations/{kind}` answers), a later revision refuses it `409 revision_advanced`. Answers as `inputs` does. Ask Crewlet proposes it only as a setup plan's step (`do_setup_step`), never as a generic change |
@@ -2829,7 +2829,35 @@ A `secret`'s **credential** is never echoed. Its `value` carries the field's `${
 
 `checkable` means the value, a credential or a connection a block printed, can be [checked at its vendor](#checking-a-credential-before-it-is-stored) before it is stored, so a form offers a Test control: **Test connection** under a field that is not a `secret`, **Test key** or **Test keys** under one. A `secret` that cannot be checked ahead carries `check_note` instead: when the vendor proves it, which a form says after `more`. A webhook signing secret is the usual case: the vendor never presents it, only signs deliveries with it.
 
+`asked_when` gates a field on another's answer: `{"field", "in"}`, asked only while that field holds one of the values in `in` (or its `default` is one, where it holds nothing), and never behind a field that isn't asked for itself. A form hides it until then and nothing waits for it. `example` is a value as the vendor writes one, which an empty box shows. A choice may carry `with`, what else choosing it settles by name: `{field.name}` in the form's words reads that for the choice the field holds.
+
 `check_with`, on a `checkable` field only, names the other fields of the same list that one check is made with, for a vendor that accepts or refuses several values together. A form offers one Test control after that field, enabled once it and every named field holds a value (a minted key once it is held), and sends them in one request. A credential named there is not `checkable` on its own, and its `check_note` says where it is tested. Datadog's `app_key` carries `"check_with": ["site", "api_key"]`, Google Cloud's `provider` `["provisioner", "federation_key"]`. Absent, a field is checked on its own.
+
+#### An installed module's connection
+
+A connection to a [module](../getting-started/configuration.md#modules) the company installed answers like every other, under its own name, and a module nobody connected yet under the module's. Its form is the module's own. It also carries `module`:
+
+```json
+"module": {
+  "name": "stripe",
+  "version": "2.1.0",
+  "title": "Stripe",
+  "category": "payments",
+  "announce": [
+    {"text": [{"text": "In "}, {"ui": ["Developers", "Webhooks"]}, {"text": " add an endpoint with this address."}]}
+  ],
+  "kept": [
+    {"label": "Signing secret", "made": true, "secret_name": "MODULE_STRIPE__SIGNING_SECRET", "present": true}
+  ]
+}
+```
+
+- **`name`** is the module's under `modules`. A second connection to one module has a name of its own and the same `module.name`.
+- **`announce`** is what a person does at the app once the connection is made, as steps like `prepare`'s: a module's webhook is always typed in there, at the address in `public_url`.
+- **`kept`** are the values the engine keeps for the connection that nobody typed: a secret it made (`made`), which a person may have to paste at the app, and what the app answered with. `secret_name` is the name each is sealed under, and `value` is what it holds where that is no secret. A secret is read like any other, never here.
+- **Its form always has the hidden field `connection.module`**, the module it is to. Sending that alone makes the connection, with every answer still to come: some apps show their key only once they have the address and the secret above.
+
+A module whose package this node hasn't read yet is `503 unavailable`, naming it. A name that is neither an integration's nor a module's is `404 unknown_kind`.
 
 ### Supplying them
 
@@ -10882,7 +10910,7 @@ Every count is over **one window**, from `traffic_since` (inclusive) to the inst
 }
 ```
 
-`tools` is **one roll-up per tool** this build serves (`slack`, `atlassian` for the organization, Confluence, Jira and the Forge relay, `github`, `gitlab`, `datadog`, `cloudflare`, `expo`, `digitalocean`, `scaleway`, `aws`, `google_cloud`, `ssh`), configured or not. `state` is `attention` (a person has to act), `not_connected` (configured and not working yet with nobody owing anything, or this node could not read the status), `connected` or `not_in_use` (no block, or every block switched off; `label` says which). `label` is the state in a reader's words, `reason` one sentence on why, `surface` the surface it was taken from. The rules are [One state per tool](../concepts/integration-reconcile.md#one-state-per-tool).
+`tools` is **one roll-up per tool** this build serves (`slack`, `atlassian` for the organization, Confluence, Jira and the Forge relay, `github`, `gitlab`, `datadog`, `cloudflare`, `expo`, `digitalocean`, `scaleway`, `aws`, `google_cloud`, `ssh`), configured or not, then one per [module](../getting-started/configuration.md#modules) the company installed and per connection to one, by its name. `state` is `attention` (a person has to act), `not_connected` (configured and not working yet with nobody owing anything, or this node could not read the status), `connected` or `not_in_use` (no block, or every block switched off; `label` says which). `label` is the state in a reader's words, `reason` one sentence on why, `surface` the surface it was taken from. The rules are [One state per tool](../concepts/integration-reconcile.md#one-state-per-tool).
 
 Every reconcile finding carries `label`, the finding in a few words: its `title` where it has one, else its kind's own words about its `subject` ("An agent identity could not be created for sre"). A finding of kind `credential_expiring` carries `expires_at`, the instant the credential stops working, and one whose `subjects` list its record cut carries `subjects_omitted`, how many more it is about. Each `reconcile` carries `findings_omitted` (findings its record dropped from the end of `findings` to fit), `seat_findings_omitted` (an agent's own it kept without their words, which the agent's row draws), `words_omitted` (any other it kept without its title, detail, remedy and link), each finding counted once, and `findings_unread` (true where the findings could not be read beside the status, `findings` then empty until the next read); see [What a surface's records keep](../concepts/integration-reconcile.md#what-a-surfaces-records-keep).
 
@@ -10913,6 +10941,8 @@ It is `null` for a surface nothing ever arrives from, which differs from `false`
 **A surface is asked about the source its deliveries are published as**, which is not always its own name. The **Forge relay** republishes a Cloud event as the product it belongs to (`jira` or `confluence`), parsed by that product's parser, so nothing is registered under `forge`. Its `routes` is `true` when either product's parser is registered; the finer answer is on those two rows.
 
 Health failures such as a revoked bot token or a mis-pasted webhook secret are invisible here: rejected deliveries are never written to the event store (verification runs before the row is logged), so a signature mismatch leaves no trace except the provider's own delivery UI.
+
+**A connection to an installed module has a row of its own**, under the connection's name, with the module's `module` (its name under `modules`), `title` and `version`. Its `inbound_path` and `routes` follow the module's webhook, `null` for a module without one, and `{handle}` stands in the path where each agent has an address of its own. A node that hasn't read the module's package yet answers the row without `title` and `version`.
 
 **Health is deliberately not inferred.** An idle Slack and a 401-ing Slack are indistinguishable in the event store, so silence is reported as "no traffic seen", never healthy, never down. `traffic_known` is `false` when this node could not read the event log at all, so the zeros are absence of measurement rather than measurement of absence.
 

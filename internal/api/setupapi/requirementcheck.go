@@ -81,9 +81,7 @@ func (s *Service) requirementCheck(w http.ResponseWriter, r *http.Request) {
 	}
 	state, ok := s.stateFor(r.Context(), fc.company, fc.roster, kind)
 	if !ok {
-		httpjson.FailWith(w, http.StatusNotFound, httpjson.CodeUnknownKind, map[string]string{
-			"hint": "one of " + words.Or(integration.Kinds),
-		})
+		refuseKind(w, fc.company, kind)
 		return
 	}
 	at := slices.IndexFunc(state.Requirements, func(q setup.Requirement) bool { return q.Field == field })
