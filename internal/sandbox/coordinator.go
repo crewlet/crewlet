@@ -1099,8 +1099,12 @@ type Coordinator struct {
 	retries map[string]*answerRetry
 	// scanned are the boxes kept but for their record, by turn id ([keptScan]). Under mu.
 	scanned map[string]keptScan
-	// hostWaits are the keeps waited for on another node, by turn id (boxkeeper.go). Under mu.
+	// hostWaits, hosted and unsaid are the keeps waited for on another node, those made here for
+	// other nodes' seats, and the boxes of those whose end is still to be read, by turn id
+	// (boxkeeper.go). Under mu.
 	hostWaits map[string]hostWait
+	hosted    map[string]*hostedKeep
+	unsaid    map[string]unsaidKeep
 	// releases are the claim hand-backs this node is making or owes, by turn id,
 	// recorded before each is sent, each with its write in its run's entry
 	// ([Coordinator.writing]); claiming counts the claims of a job's completion
@@ -1385,6 +1389,8 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 		retries:      map[string]*answerRetry{},
 		scanned:      map[string]keptScan{},
 		hostWaits:    map[string]hostWait{},
+		hosted:       map[string]*hostedKeep{},
+		unsaid:       map[string]unsaidKeep{},
 		releases:     map[string]*claimRelease{},
 		claiming:     map[string]int{},
 		writing:      map[string]*runWrites{},
@@ -5362,20 +5368,20 @@ func (c *Coordinator) finishOnce(ctx context.Context, run PendingRun, fence Fenc
 		c.mu.Unlock()
 		return false, nil
 	}
-	if c.finishing == nil {
-		c.finishing = map[string]bool{}
-	}
 	c.finishing[run.TurnID] = true
 	c.mu.Unlock()
-	defer func() {
-		c.mu.Lock()
-		defer c.mu.Unlock()
-		delete(c.finishing, run.TurnID)
-		if r := c.retries[run.TurnID]; r != nil && r.ending != nil && r.stop != nil {
-			c.scheduleOwedLocked(run.TurnID, 0)
-		}
-	}()
+	defer c.endFinishing(run.TurnID)
 	return true, c.finishEnding(ctx, run, fence, mayAsk, counted)
+}
+
+// endFinishing gives a turn's ending back, to this node's own retry of it at once.
+func (c *Coordinator) endFinishing(turnID string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.finishing, turnID)
+	if r := c.retries[turnID]; r != nil && r.ending != nil && r.stop != nil {
+		c.scheduleOwedLocked(turnID, 0)
+	}
 }
 
 // frameBegins and frameEnds bracket a resumed turn's frame on this node

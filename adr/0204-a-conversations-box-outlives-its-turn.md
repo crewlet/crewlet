@@ -134,6 +134,11 @@
   - `internal/sandbox.TestABoxBeingNamedIsNeverBothTakenAndRestored`
   - `internal/sandbox.TestABoxOpensAgainOnlyOnceItsNameCanNoLongerLand`
   - `internal/executordomain.TestWhatCameOfABoxesNameIsReadOffItsOperation`
+  - `internal/sandbox.TestABoxIsKeptByItsHostWhenItsSeatHasMoved`
+  - `internal/sandbox.TestAHolderWaitsForABoxsHostAsLongAsItMayKeepIt`
+  - `internal/sandbox.TestAHostAsksWhoseABoxIsBeforeItDropsIt`
+  - `internal/sandbox.TestAHostSaysThatItIsAtTheKeep`
+  - `internal/sandbox.TestAHostThatKeepsNoBoxSaysSoAtOnce`
 - **Measured:** boxes at their turn's end sealed to delta archives of 184 MB with a checkout only, 293 MB for a Node project and 1,253 MB for a Go build, whose box held 4.08 GB on disk; a Go build's box (1,047 MiB sealed) sealed cold in 62-66 s and a synthetic box at the 1,280 MiB bound in 66-71 s (unpaced, one cold seal 168 s under a disk spike), five runs each on two cores uploading at 22 MB/s, the slowest store pace the seal's codec still outruns; the bound box restored in a median 45 s. A kubernetes home's node-local floor, on kind (Kubernetes v1.37.0, one node, the `local-path` provisioner, no attach) over five rounds with a home of 46,900 files and 3,484 MiB: a new claim bound 2.1-3.4 s after it and its first pod were made, that pod ready at 3.7-4.7 s; a new pod on the kept claim ready in 0.6-0.9 s, every file and byte there; a deleted claim's volume gone in 5.2-10.1 s. A cloud volume's attach, and a force-detach from a lost node, come on top
 - **Cost-when-tried:** a fresh box for every turn (#2213) left the continued session remembering tools, builds and uncommitted work its box no longer held
 - **Tag-status:** unreleased
@@ -358,6 +363,17 @@ the disk has no room for a new box. A budget an operator set is never passed: it
 is a promise to what the engine cannot see, such as a volume whose own limit
 evicts the whole pod, every box in it. Which boxes hold uncommitted work is not
 asked: a look at a home's checkouts would miss what lies outside them.
+
+**The keep is the box's host's, whoever holds the seat.** Only the host reaches
+the box, and a large home takes minutes to read, in which a seat may move. Left
+to the seat's holder, every such move deleted the work the turn had not pushed.
+So the host decides on the box and says on the run's row where it is kept, a
+write held to the ending rather than to the seat's lease. Every other step of
+the ending stays the holder's, which waits for that write with the run's slot
+and conversation alone. The host names its process on the row while it is at it,
+so that the holder tells a long keep from one nobody makes. Neither side takes
+silence for an answer. A host whose write is refused reads who decided, off the
+row or the turn's end, before it deletes a box it kept.
 
 **The record lies beside the boxes, never in the node's database.** Only the
 host whose disk holds a box has to agree that it is kept, and the record must

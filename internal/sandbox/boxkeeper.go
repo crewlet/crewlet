@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
@@ -30,7 +32,9 @@ const (
 	// boxKeeperWait is how long a holder waits for a living host that says nothing of the keep:
 	// twelve of the host's passes ([DefaultPollInterval]), each of which starts one it finds.
 	boxKeeperWait = 3 * time.Minute
-	// boxKeeperSilent is the age at which what a host said of its keep counts for nothing.
+	// boxKeeperSays is how often a host at work says so again, and boxKeeperSilent the age at which
+	// what it said counts for nothing: three renewals missed, and the time a slow pass takes.
+	boxKeeperSays   = 5 * time.Minute
 	boxKeeperSilent = 20 * time.Minute
 	// boxHostLook is how often a holder looks: a few small reads, and at most this much added to
 	// what the conversation's next message waits.
@@ -54,6 +58,17 @@ type BoxHost struct {
 type hostWait struct {
 	handle, process string
 	since           time.Time
+}
+
+// hostedKeep is a keep this node makes for a seat it doesn't hold. unlooked is when its cell first
+// gave no answer, as [answerRetry] has it for a seat held here.
+type hostedKeep struct{ unlooked time.Time }
+
+// unsaidKeep is a box kept here that the run's row hasn't been seen to name: whose it is, the turn's
+// end says once the row is gone ([Coordinator.settleUnsaid]).
+type unsaidKeep struct {
+	handle, turn, box string
+	placement         Placement
 }
 
 // waitsForHost reports whether run's box is another node's to keep, so that its ending waits here
@@ -133,13 +148,131 @@ func (c *Coordinator) forgetHostWait(turnID string) {
 	delete(c.hostWaits, turnID)
 }
 
+// KeepHosted makes the keeps this node owes as a box's host, for seats other nodes hold, and says
+// of each at work that it is ([PendingStore.MarkBoxKeeper]). runs is the waiter's listing of every
+// run, or with whole false the one a nudge names. Each keep runs on the coordinator's own lifetime,
+// one per turn beside whatever else finishes that turn's ending here ([Coordinator.finishOnce]).
+func (c *Coordinator) KeepHosted(ctx context.Context, runs []PendingRun, whole bool) {
+	if whole {
+		c.pruneHosted(runs)
+		c.settleUnsaid(ctx)
+	}
+	for _, run := range runs {
+		if ctx.Err() != nil {
+			return
+		}
+		if !run.KeepingBox() || c.mgr() == nil || !c.hosts(run) {
+			continue
+		}
+		if _, held := c.leaseOf(run.AgentHandle); held {
+			continue // ITS OWN ENDING KEEPS IT, by this node's retry
+		}
+		begun := c.beginHosted(run.TurnID)
+		if !begun && !c.saysAgain(ctx, run) {
+			continue
+		}
+		// BEFORE ANYTHING IS WAITED FOR: a holder lets the box of a host that says nothing go.
+		marked, err := c.pending.MarkBoxKeeper(ctx, run.TurnID, run.Ending.ID, c.node, c.incarnation)
+		if err != nil {
+			log.WarnContext(ctx, "sandbox_box_keeper_unrecorded", "turn_id", run.TurnID,
+				"sandbox_id", run.SandboxID, "error", err.Error(), "detail", "the next pass says it again")
+		}
+		switch {
+		case !begun:
+		case err != nil || !marked:
+			c.endFinishing(run.TurnID)
+			c.inflight.Done()
+		default:
+			go func() {
+				defer c.inflight.Done()
+				defer c.endFinishing(run.TurnID)
+				c.keepForHolder(c.life, run)
+			}()
+		}
+	}
+}
+
+// beginHosted takes run's ending for a hosted keep, false where an attempt here has it or the
+// coordinator stops. Taken, it is one of the calls [Coordinator.Stop] waits for.
+func (c *Coordinator) beginHosted(turnID string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed || c.finishing[turnID] {
+		return false
+	}
+	c.finishing[turnID] = true
+	if _, on := c.hosted[turnID]; !on {
+		c.hosted[turnID] = &hostedKeep{}
+	}
+	c.inflight.Add(1)
+	return true
+}
+
+// saysAgain reports whether a keep at work here is due to say so: another process is named, or none,
+// or this one was long enough ago.
+func (c *Coordinator) saysAgain(ctx context.Context, run PendingRun) bool {
+	c.mu.Lock()
+	working := c.finishing[run.TurnID] && !c.closed
+	c.mu.Unlock()
+	switch {
+	case !working:
+		return false
+	case run.BoxKeeper == nil || run.BoxKeeper.Boot != c.incarnation:
+		return true
+	}
+	now, err := c.pending.RunsNow(ctx)
+	return err == nil && run.BoxKeeper.At.StoodFor(now, boxKeeperSays)
+}
+
+// keepForHolder decides on the box of run, whose seat another node holds, and says on its row what
+// became of it. What fails is made again by a later pass, off the row as it then stands.
+func (c *Coordinator) keepForHolder(ctx context.Context, run PendingRun) {
+	readCtx, done := c.endingRead(ctx)
+	current, found, err := c.pending.Get(readCtx, run.TurnID)
+	done()
+	if err != nil || !found || current.Ending == nil || current.Ending.ID != run.Ending.ID || !current.KeepingBox() {
+		return
+	}
+	kept, err := c.keepBox(ctx, current)
+	if err != nil {
+		if errors.Is(err, errKeepUnlooked) {
+			c.mu.Lock()
+			if h := c.hosted[run.TurnID]; h != nil && h.unlooked.IsZero() {
+				h.unlooked = c.now()
+			}
+			c.mu.Unlock()
+		}
+		return // SAID by the keep itself ([Coordinator.notKept])
+	}
+	settled, err := c.sayBoxDone(ctx, current, kept)
+	if err != nil {
+		log.WarnContext(ctx, "sandbox_box_done_unrecorded", "turn_id", run.TurnID, "sandbox_id", run.SandboxID,
+			"kept", kept, "error", err.Error(), "detail", "the next pass says it again")
+		return
+	}
+	c.mu.Lock()
+	delete(c.hosted, run.TurnID)
+	c.mu.Unlock()
+	if !kept && settled.BoxKeptOn == "" {
+		killCtx, cancel := detached(ctx)
+		defer cancel()
+		_ = c.reclaimBox(ctx, killCtx, current) // one refused is the sweep's to try again
+	}
+}
+
 // sayBoxDone records on run's row that its box is kept here, or let go, and answers run as the row
-// has it then. A REFUSED MARK ISN'T YET ANOTHER'S: this call's own first try may have landed with its
-// answer lost, so the row says who decided.
+// has it then. A BOX KEPT HERE THAT ANOTHER NODE LET GO MEANWHILE GOES, since no turn is told of it.
+//
+// A REFUSED MARK ISN'T YET THAT: this call's own first try may have landed with its answer lost. So
+// the row says who decided, and where it is gone too, or took no mark before it went, the turn's end
+// ([Coordinator.settleUnsaid]).
 func (c *Coordinator) sayBoxDone(ctx context.Context, run PendingRun, kept bool) (PendingRun, error) {
 	on := ""
 	if kept {
 		on = c.node
+		c.mu.Lock()
+		c.unsaid[run.TurnID] = unsaidOf(run)
+		c.mu.Unlock()
 	}
 	markCtx, markDone := c.endingCall(ctx)
 	marked, err := c.pending.MarkBoxDone(markCtx, run.TurnID, run.Ending.ID, on)
@@ -148,6 +281,7 @@ func (c *Coordinator) sayBoxDone(ctx context.Context, run PendingRun, kept bool)
 		return run, err
 	}
 	if marked {
+		c.forgetUnsaid(run.TurnID)
 		run.BoxDone, run.BoxKeptOn = true, on
 		return run, nil
 	}
@@ -160,9 +294,79 @@ func (c *Coordinator) sayBoxDone(ctx context.Context, run PendingRun, kept bool)
 	case found && row.Ending != nil && row.Ending.ID == run.Ending.ID && !row.BoxDone:
 		return run, errors.New("the row took no mark, and says of none")
 	case found && row.Ending != nil && row.Ending.ID == run.Ending.ID:
+		c.forgetUnsaid(run.TurnID)
 		run.BoxDone, run.BoxKeptOn = true, row.BoxKeptOn
+		if kept && row.BoxKeptOn != c.node {
+			c.dropUnclaimed(ctx, unsaidOf(run))
+		}
 		return run, nil
 	}
 	run.BoxDone, run.BoxKeptOn = true, on
 	return run, nil
+}
+
+func (c *Coordinator) forgetUnsaid(turnID string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.unsaid, turnID)
+}
+
+func unsaidOf(run PendingRun) unsaidKeep {
+	return unsaidKeep{handle: run.AgentHandle, turn: run.TurnID, box: run.SandboxID,
+		placement: Placement(run.Placement)}
+}
+
+// settleUnsaid asks the executor log whose each unsaid box is, and drops one the turn's end leaves to
+// nobody. An end not read, or not there yet, decides nothing: the box stays and is asked for again,
+// up to its age, which its record is held to anyway. So does one of a cell that records its boxes
+// itself, which no end names, and any while a reader of the log reads no such name.
+func (c *Coordinator) settleUnsaid(ctx context.Context) {
+	c.mu.Lock()
+	asked := slices.Collect(maps.Values(c.unsaid))
+	c.mu.Unlock()
+	if len(asked) == 0 || c.restore == nil || !c.keptOnRead(ctx) {
+		return
+	}
+	for _, box := range asked {
+		if _, own := c.keeperOf(box.placement).(SelfRecording); !own {
+			row, err := c.restore.Session(ctx, box.handle, box.turn)
+			if err != nil || row.EndedAt.IsZero() {
+				continue
+			}
+			if row.KeptOn != c.node {
+				c.dropUnclaimed(ctx, box)
+			}
+		}
+		c.forgetUnsaid(box.turn)
+	}
+}
+
+// dropUnclaimed deletes a box this node kept that no turn's end names, its record with it. One
+// another turn took since is that turn's.
+func (c *Coordinator) dropUnclaimed(ctx context.Context, box unsaidKeep) {
+	m := c.mgr()
+	_, store := keeperAndRecordsIn(m, box.placement)
+	if store == nil {
+		return
+	}
+	r, found, err := recordOf(ctx, store, box.turn)
+	if err != nil || !found || r.Box != box.box || !r.waiting() {
+		return
+	}
+	log.InfoContext(ctx, "sandbox_kept_unclaimed", "turn_id", box.turn, "sandbox_id", box.box,
+		"detail", "the seat's holder had let the box go before this node had kept it")
+	c.dropKept(ctx, m, r, "")
+}
+
+// pruneHosted forgets what this node held for keeps of runs that are gone.
+func (c *Coordinator) pruneHosted(runs []PendingRun) {
+	live := make(map[string]bool, len(runs))
+	for _, run := range runs {
+		live[run.TurnID] = true
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	gone := func(turnID string) bool { return !live[turnID] && !c.finishing[turnID] }
+	maps.DeleteFunc(c.hosted, func(turnID string, _ *hostedKeep) bool { return gone(turnID) })
+	maps.DeleteFunc(c.scanned, func(turnID string, _ keptScan) bool { return gone(turnID) })
 }

@@ -3,7 +3,9 @@ package sandbox
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -59,8 +61,62 @@ func (s *movedSeat) look(d time.Duration) {
 	s.fireRetries()
 }
 
+// pass is one pass of the host's waiter over the runs, its keeps run to their end.
+func (s *movedSeat) pass(t *testing.T) {
+	t.Helper()
+	runs, err := s.pending.ListActive(t.Context())
+	if err != nil {
+		t.Fatalf("ListActive: %v", err)
+	}
+	s.host.KeepHosted(t.Context(), runs, true)
+	synctest.Wait()
+}
+
 // waits reports whether the holder still waits for the box: its row stands, not done with.
 func (s *movedSeat) waits() bool { return !s.gone("t2") && !s.get("t2").BoxDone }
+
+func (s *movedSeat) killed() bool { return slices.Contains(s.provider.KilledIDs(), s.run.SandboxID) }
+
+func (s *movedSeat) recorded() bool {
+	_, kept := s.records.record(s.run.SandboxID)
+	return kept
+}
+
+// THE BOX STEP IS THE HOST'S, WHOEVER HOLDS THE SEAT: a seat that moves before its box is kept
+// costs the conversation no work, and the turn's end, which the new holder writes, names the node
+// that kept it. Only the run's slot and conversation wait meanwhile.
+//
+// Mutations: let the holder finish without it, or the host pass by a box of a seat it doesn't hold,
+// and the box goes; leave the row's node off the end, and the next turn isn't told where it is.
+func TestABoxIsKeptByItsHostWhenItsSeatHasMoved(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		s := newMovedSeat(t)
+		s.look(0)
+		if !s.waits() {
+			t.Fatal("the new holder didn't wait for the box's host")
+		}
+		s.holder.mu.Lock()
+		held := s.holder.wantsHoldLocked("swe")
+		s.holder.mu.Unlock()
+		if held {
+			t.Error("the whole seat waits for the box, want its conversation alone")
+		}
+		s.pass(t)
+		if row := s.get("t2"); !row.BoxDone || row.BoxKeptOn != "node-a" || !s.recorded() {
+			t.Fatalf("after its pass the row says done %v, kept on %q, and the box is recorded %v; want it kept on node-a",
+				row.BoxDone, row.BoxKeptOn, s.recorded())
+		}
+		s.look(boxHostLook)
+		if !s.gone("t2") || s.killed() {
+			t.Fatalf("the ending finished %v, the box was deleted %v; want it finished and the box there",
+				s.gone("t2"), s.killed())
+		}
+		if on := s.logbook.endingOf("t2").KeptOn; on != "node-a" {
+			t.Errorf("the turn's end names %q as its box's node, want node-a", on)
+		}
+	})
+}
 
 // A HOLDER WAITS FOR AS LONG AS SOMEBODY MAY KEEP THE BOX, AND NO LONGER. Each case is a series of
 // its looks.
@@ -134,6 +190,248 @@ func TestAHolderWaitsForABoxsHostAsLongAsItMayKeepIt(t *testing.T) {
 				if !s.gone("t2") || s.logbook.endingOf("t2").KeptOn != "" {
 					t.Errorf("the ending finished %v and names %q; want it finished, naming nobody", s.gone("t2"),
 						s.logbook.endingOf("t2").KeptOn)
+				}
+			})
+		})
+	}
+}
+
+// lostMark is a store whose first mark of a box done with lands and answers err, or with none that
+// the row is marked already, as a write sent twice does.
+type lostMark struct {
+	PendingStore
+	err  error
+	lost bool
+}
+
+func (s *lostMark) MarkBoxDone(ctx context.Context, turn, ending, keptOn string) (bool, error) {
+	marked, err := s.PendingStore.MarkBoxDone(ctx, turn, ending, keptOn)
+	if err == nil && marked && !s.lost {
+		s.lost = true
+		return false, s.err
+	}
+	return marked, err
+}
+
+// A REFUSED MARK ISN'T YET A BOX SOMEBODY LET GO: the host's own first try may have landed with its
+// answer lost, and the holder finished on it. The row says who decided, and where it is gone the
+// turn's end does; what isn't read, or isn't there yet, decides nothing.
+//
+// Mutations: drop the box on a refused mark, and the one the turn's end names is deleted; or on an
+// end not read; never ask, or not after a mark that failed, and a box nobody is told of lies on the
+// node until its age.
+func TestAHostAsksWhoseABoxIsBeforeItDropsIt(t *testing.T) {
+	t.Parallel()
+	for name, answer := range map[string]error{"answered with an error": errRefusedCall, "answered as marked": nil} {
+		t.Run("its own mark, landed and "+name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				s := newMovedSeat(t)
+				s.host.pending = &lostMark{PendingStore: s.pending, err: answer}
+				s.pass(t)
+				s.pass(t)
+				if row := s.get("t2"); row.BoxKeptOn != "node-a" || !s.recorded() || s.killed() {
+					t.Errorf("the row names %q, the box is recorded %v and deleted %v; want it kept", row.BoxKeptOn,
+						s.recorded(), s.killed())
+				}
+			})
+		})
+	}
+	t.Run("its mark failed, let go by the holder since", func(t *testing.T) {
+		t.Parallel()
+		inBubble(t, func(t *testing.T) {
+			s := newMovedSeat(t)
+			s.host.pending = &refusingStore{inner: s.pending, refuse: []string{"MarkBoxDone"}}
+			s.pass(t)
+			if !s.recorded() || !s.waits() {
+				t.Fatalf("the premise: the box is recorded %v and waited for %v, want it kept and not said",
+					s.recorded(), s.waits())
+			}
+			s.at = BoxHost{}
+			s.look(boxHostLook)
+			if !s.gone("t2") {
+				t.Fatal("the premise: the holder didn't finish without the box")
+			}
+			s.host.pending = s.pending
+			s.pass(t)
+			if s.recorded() || !s.killed() {
+				t.Errorf("the box is recorded %v and deleted %v; want it gone, its turn's end naming nobody",
+					s.recorded(), s.killed())
+			}
+		})
+	})
+	t.Run("let go by the holder meanwhile", func(t *testing.T) {
+		t.Parallel()
+		inBubble(t, func(t *testing.T) {
+			s := newMovedSeat(t)
+			s.provider.onKeep = func(ctx context.Context) error {
+				_, err := s.pending.MarkBoxDone(ctx, "t2", s.run.Ending.ID, "")
+				return err
+			}
+			s.pass(t)
+			if s.recorded() || !s.killed() {
+				t.Errorf("the box is recorded %v and deleted %v; want it gone, its row naming nobody", s.recorded(),
+					s.killed())
+			}
+		})
+	})
+	for name, tc := range map[string]struct {
+		keptOn string
+		stays  bool
+	}{
+		"its row gone, its end naming this node": {keptOn: "node-a", stays: true},
+		"its row gone, its end naming nobody":    {},
+		"its row gone, its end naming another":   {keptOn: "node-c"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				s := newMovedSeat(t)
+				owed := s.get("t2").OwedEnd
+				s.provider.onKeep = func(ctx context.Context) error {
+					if _, err := s.pending.ClearEnd(ctx, "t2", owed); err != nil {
+						return err
+					}
+					_, _, err := s.pending.Finish(ctx, "t2", s.run.Ending.ID)
+					return err
+				}
+				s.pass(t)
+				if !s.gone("t2") || !s.recorded() || s.killed() {
+					t.Fatal("with the turn's end not there yet, the box went; want it to stay")
+				}
+				s.logbook.mu.Lock()
+				row := s.logbook.rows["t2"]
+				row.EndedAt, row.KeptOn = s.now, tc.keptOn
+				s.logbook.rows["t2"], s.logbook.unread = row, true
+				s.logbook.mu.Unlock()
+				s.pass(t)
+				if !s.recorded() || s.killed() {
+					t.Fatal("with the turn's end unread, the box went; want it to stay")
+				}
+				s.logbook.mu.Lock()
+				s.logbook.unread = false
+				s.logbook.mu.Unlock()
+				s.pass(t)
+				if s.recorded() != tc.stays || s.killed() == tc.stays {
+					t.Errorf("the box is recorded %v and deleted %v; want it to stay %v", s.recorded(), s.killed(), tc.stays)
+				}
+			})
+		})
+	}
+}
+
+// A HOST SAYS IT IS AT THE KEEP BEFORE ANYTHING ELSE, AND AGAIN WHILE IT IS, once: a holder lets the
+// box of a silent host go. A seat that comes back meets the keep at work and makes no second one.
+//
+// Mutations: say so after the keep, or never again, and a large home's box is let go under it; start
+// one each pass, and two read one home.
+func TestAHostSaysThatItIsAtTheKeep(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		s := newMovedSeat(t)
+		let, keeps := make(chan struct{}), 0
+		s.provider.onKeep = func(ctx context.Context) error {
+			keeps++
+			row, _, err := s.pending.Get(ctx, "t2")
+			if k := row.BoxKeeper; err != nil || k == nil || k.Node != "node-a" || k.Boot != hostBoot {
+				t.Errorf("as the home is read the row names the keeper %+v (%v), want this process", k, err)
+			}
+			<-let
+			return nil
+		}
+		s.pass(t)
+		if s.get("t2").BoxKeeper == nil {
+			t.Fatal("the host named no keeper")
+		}
+		first := s.get("t2").BoxKeeper.At
+		s.now = s.now.Add(boxKeeperSays - time.Second)
+		s.pass(t)
+		if at := s.get("t2").BoxKeeper.At; !at.Shown().Equal(first.Shown()) {
+			t.Errorf("it said so again after %s, want every %s", boxKeeperSays-time.Second, boxKeeperSays)
+		}
+		s.now = s.now.Add(time.Second)
+		s.pass(t)
+		if at := s.get("t2").BoxKeeper.At; at.Shown().Equal(first.Shown()) {
+			t.Errorf("it didn't say so again after %s", boxKeeperSays)
+		}
+		s.host.lease = leased(Fence{Owner: hostBoot, Epoch: rigLease.Epoch + 2})
+		if err := s.host.RecoverSeat(t.Context(), "swe", hostBoot, rigLease.Epoch+2, rigInbox, nil); err != nil {
+			t.Fatalf("RecoverSeat: %v", err)
+		}
+		s.fireRetries()
+		close(let)
+		synctest.Wait()
+		if keeps != 1 || !s.recorded() {
+			t.Errorf("the home was read %d times and the box recorded %v; want one keep", keeps, s.recorded())
+		}
+	})
+}
+
+// A HOST THAT KEEPS NO SUCH BOX SAYS SO AT ONCE, and deletes it: the conversation waits for nothing
+// more. One whose cell doesn't answer tries for as long as for a seat of its own.
+//
+// Mutations: leave the refusal to the holder's count, and the next message waits minutes; count no
+// silence of a hosted keep, and its conversation waits for the box's age.
+func TestAHostThatKeepsNoBoxSaysSoAtOnce(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		refuse func(*movedSeat)
+		after  time.Duration
+	}{
+		"a later turn ended": {refuse: func(s *movedSeat) { s.host.kept.heads = headsSpy{later: true} }},
+		"its records silent": {after: keepUnlookedFor,
+			refuse: func(s *movedSeat) { s.records.listErr = errors.New("no answer") }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				s := newMovedSeat(t)
+				tc.refuse(s)
+				s.pass(t)
+				if tc.after > 0 {
+					if !s.waits() || s.killed() {
+						t.Fatal("the box went on the first silence of its cell, want it tried again")
+					}
+					s.now = s.now.Add(tc.after)
+					s.pass(t)
+				}
+				if row := s.get("t2"); !row.BoxDone || row.BoxKeptOn != "" || !s.killed() {
+					t.Errorf("the row says done %v, kept on %q, and the box is deleted %v; want it let go",
+						row.BoxDone, row.BoxKeptOn, s.killed())
+				}
+			})
+		})
+	}
+}
+
+// THE HOST'S WAITER MAKES THE KEEPS IT OWES, at each pass and as the holder nudges it, whichever
+// comes first: nothing else on that node looks at a run whose seat it doesn't hold.
+//
+// Mutations: leave either out, and the holder gives the box up, or waits for the next pass.
+func TestAHostsWaiterStartsTheKeepsItOwes(t *testing.T) {
+	t.Parallel()
+	for name, look := range map[string]func(*movedSeat, *Waiter){
+		"at its pass": func(s *movedSeat, w *Waiter) {
+			if _, err := w.Tick(s.t.Context()); err != nil {
+				s.t.Fatalf("Tick: %v", err)
+			}
+		},
+		"at the holder's nudge": func(s *movedSeat, w *Waiter) {
+			w.life = s.t.Context()
+			w.Nudge(Nudge{TurnID: "t2", LaunchID: s.run.LaunchID, Why: NudgeReleased})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				s := newMovedSeat(t)
+				s.current.Store(s.host.mgr())
+				s.waiter.node, s.waiter.kept = "node-a", s.host
+				look(s, s.waiter)
+				synctest.Wait()
+				if row := s.get("t2"); row.BoxKeptOn != "node-a" || !s.recorded() || s.killed() {
+					t.Errorf("the row names %q, the box is recorded %v and deleted %v; want it kept", row.BoxKeptOn,
+						s.recorded(), s.killed())
 				}
 			})
 		})

@@ -728,6 +728,16 @@ var coordinatorEntries = map[string][]entryDrive{
 				HostBox{SandboxID: run.SandboxID, TurnID: run.TurnID}, run)
 		},
 	}},
+	// IT KEEPS A SETTLED RUN'S BOX AND ENDS NO RUN: every step of the ending but that is the holder's.
+	"KeepHosted": {{
+		name:    "a host's pass over the runs of seats other nodes hold",
+		arrange: func(_ *testing.T, rig *coordRig) { rig.coordinator.lease = notLeased },
+		call: func(t *testing.T, rig *coordRig) {
+			if runs, err := rig.pending.ListActive(t.Context()); err == nil {
+				rig.coordinator.KeepHosted(t.Context(), runs, true)
+			}
+		},
+	}},
 	"KeptBoxOf": {{
 		name: "a next turn's launch reading the box its last turn left",
 		call: func(t *testing.T, rig *coordRig) {
