@@ -48,7 +48,7 @@ func testAParkedRunRecordsWhoItsAudienceIs(t *testing.T, s sandbox.PendingStore)
 	// waiting on me". A new job opened on the row takes both away with the
 	// question, because a question that is gone waits on nobody.
 	mustBeginLaunch(t, s, run("t1"))
-	if ok, err := s.MarkSuspended(t.Context(), "t1", suspension()); err != nil || !ok {
+	if ok, err := s.MarkSuspended(t.Context(), "t1", suspension(t, s, "t1")); err != nil || !ok {
 		t.Fatalf("suspend: %v %v", ok, err)
 	}
 	Ask(t, s, "t1", Question("which base branch?", sandbox.AskToManager))
@@ -83,7 +83,7 @@ func testARequesterSurvivesTheLaunchThatRecordsIt(t *testing.T, s sandbox.Pendin
 	r := run("t1")
 	r.Requester = "ada"
 	mustBeginLaunch(t, s, r)
-	if ok, err := s.MarkSuspended(t.Context(), "t1", suspension()); err != nil || !ok {
+	if ok, err := s.MarkSuspended(t.Context(), "t1", suspension(t, s, "t1")); err != nil || !ok {
 		t.Fatalf("suspend: %v %v", ok, err)
 	}
 	claimed := mustClaim(t, s, "t1")
@@ -116,7 +116,7 @@ func testAudienceFieldsSurviveAStatusFlipByABuildThatDoesNotKnowThem(
 	r.WorkItem = &item
 	r.AudienceHandles = []string{"ada", "grace"}
 	r.AudienceFallback = true
-	r.Status = sandbox.StatusLaunching
+	r.Status, r.LaunchID = sandbox.StatusLaunching, "the-newer-builds-job"
 	body, err := json.Marshal(r)
 	if err != nil {
 		t.Fatal(err)
@@ -156,7 +156,7 @@ func testAudienceFieldsSurviveAStatusFlipByABuildThatDoesNotKnowThem(
 		}
 	}
 
-	if ok, err := s.MarkSuspended(t.Context(), "t1", suspension()); err != nil || !ok {
+	if ok, err := s.MarkSuspended(t.Context(), "t1", suspension(t, s, "t1")); err != nil || !ok {
 		t.Fatalf("suspend: %v %v", ok, err)
 	}
 	check("the suspension")

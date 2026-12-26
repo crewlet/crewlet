@@ -16,7 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/jsprovision"
 )
 
-// Of names which of the engine's two APIs js was built on.
+// Of names which of the engine's two APIs js was built on, and for whom ([API.For]).
 //
 // A caller that reaches past a client it was HANDED — rather than one it
 // built — has to address its raw request where the client's own requests go,
@@ -26,6 +26,9 @@ import (
 // address a second time. Every client the engine builds comes from
 // [API.Client], so any other shape is a wiring mistake and is named.
 func Of(js jetstream.JetStream) (API, error) {
+	if c, ok := js.(client); ok {
+		return c.api, nil
+	}
 	switch o := js.Options(); {
 	case o.APIPrefix != "":
 		return API{}, fmt.Errorf("jsapi: the JetStream client addresses the "+

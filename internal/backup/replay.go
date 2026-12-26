@@ -11,7 +11,6 @@ import (
 
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
-	"github.com/nats-io/nuid"
 
 	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/jsprovision"
@@ -465,18 +464,19 @@ func (p *objectPass) readLog(ctx context.Context, js jetstream.JetStream, api js
 func readRange(ctx context.Context, js jetstream.JetStream, api jsapi.API, t jsprovision.Timing, stream string,
 	from, through uint64, each func(seq uint64, payload []byte) error) (int, error) {
 
-	discard := func(cons jetstream.Consumer) { api.Discard(js.Conn(), stream, cons) }
-	cons, err := jsprovision.MakeOwn(ctx, t, func(ctx context.Context) (jetstream.Consumer, error) {
+	cons, err := jsprovision.MakeOwn(ctx, t, func(ctx context.Context, id string) (jetstream.Consumer, error) {
 		return js.OrderedConsumer(ctx, stream, jetstream.OrderedConsumerConfig{
 			DeliverPolicy: jetstream.DeliverByStartSequencePolicy,
 			OptStartSeq:   from + 1,
-			NamePrefix:    "backup_" + nuid.Next(),
+			NamePrefix:    api.OwnConsumer("backup", id),
 		})
-	}, discard)
+	}, func(id string, _ jetstream.Consumer) {
+		api.DiscardNamed(js.Conn(), stream, jsapi.OrderedConsumer(api.OwnConsumer("backup", id)))
+	})
 	if err != nil {
 		return 0, fmt.Errorf("backup: read %s past the copy: %w", stream, err)
 	}
-	defer discard(cons)
+	defer api.Discard(js.Conn(), stream, cons)
 	iter, err := cons.Messages(jetstream.PullMaxBytes(windowBufferBytes))
 	if err != nil {
 		return 0, fmt.Errorf("backup: read %s past the copy: %w", stream, err)

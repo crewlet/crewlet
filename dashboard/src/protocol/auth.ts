@@ -28,6 +28,7 @@ import type {
   PasswordChanged,
   PasswordSet,
   RecoveryCodes,
+  InvitationRedeemed,
   SecondFactorEnrolled,
   SecondFactorSeed,
   SessionAnswer,
@@ -85,11 +86,12 @@ export const auth = {
       })
     ).body as InvitationView,
 
-  /** Redeem an invitation, which creates the person and signs them in. */
+  /** Redeem an invitation, which creates the person and signs them in, or says how they do. */
   redeemInvite: async (
     id: string,
     body: { secret: string; login: string; name: string; password: string },
-  ): Promise<SignedIn> => (await rest.post(`/auth/invite/${pathSegment(id)}`, body)) as SignedIn,
+  ): Promise<InvitationRedeemed> =>
+    (await rest.post(`/auth/invite/${pathSegment(id)}`, body)) as InvitationRedeemed,
 
   /** Say whose password a reset link sets, without spending it; `signal` ends the read. */
   viewReset: async (id: string, secret: string, signal?: AbortSignal): Promise<ResetView> =>

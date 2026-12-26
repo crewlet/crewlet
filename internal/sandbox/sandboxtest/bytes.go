@@ -430,18 +430,26 @@ func testANewRoundFoldsTheDroppedCallsIntoTheTurnsEarlierCalls(t *testing.T, s s
 // would be refused by the store on that write and every write after it. A
 // state at its share is written.
 //
-// Mutation: write the state whatever its size, and the run is parked on a row
-// past its budget.
+// So is one that is no JSON, which no row can hold.
+//
+// Mutations: write the state whatever its size, and the run is parked on a row
+// past its budget; hand back the encoder's error alone, and the caller cannot tell
+// it from a store that did not answer.
 func testAParkedStatePastItsShareIsRefused(t *testing.T, s sandbox.PendingStore) {
 	ctx := t.Context()
-	state := func(n int) sandbox.Suspension {
-		return sandbox.Suspension{State: json.RawMessage(`"` + strings.Repeat("a", n-2) + `"`), Iteration: 1}
-	}
 	r := run("t-bytes-state")
-	mustBeginLaunch(t, s, r)
+	job := mustBeginLaunch(t, s, r)
+	state := func(n int) sandbox.Suspension {
+		return sandbox.Suspension{Launch: job, State: json.RawMessage(`"` + strings.Repeat("a", n-2) + `"`), Iteration: 1}
+	}
 	ok, err := s.MarkSuspended(ctx, r.TurnID, state(sandbox.ExecuteStateBytes+1))
 	if !errors.Is(err, sandbox.ErrStateTooLarge) || ok {
 		t.Fatalf("a state past its share = %v, %v; want ErrStateTooLarge", ok, err)
+	}
+	ok, err = s.MarkSuspended(ctx, r.TurnID,
+		sandbox.Suspension{Launch: job, State: json.RawMessage(`{"version":`), Iteration: 1})
+	if !errors.Is(err, sandbox.ErrRunUnencodable) || ok {
+		t.Fatalf("a state that is no JSON = %v, %v; want ErrRunUnencodable", ok, err)
 	}
 	if got := mustGet(t, s, r.TurnID); got.Status != sandbox.StatusLaunching || len(got.ExecuteState) != 0 {
 		t.Errorf("the refused park left the run %s holding %d bytes of state; want it launching, holding none",

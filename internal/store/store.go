@@ -499,6 +499,10 @@ type DB struct {
 	// back — see copies.go.
 	copies copies
 
+	// copying counts the copies being taken of this file and, on a node's own
+	// handle, of the estate it holds ([DB.Copying]).
+	copying atomic.Int32
+
 	// slot is the replicated estate this node holds open, on a node's own
 	// handle, and nil on every other. The node handle owns its lifetime:
 	// its Close takes it down, because a process holding the replicated

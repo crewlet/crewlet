@@ -57,7 +57,7 @@ func (clusterHomes) GiveBack(context.Context, sandbox.KeptBox, sandbox.KeptBox, 
 	return errors.New("no case here gives a home back")
 }
 
-func (clusterHomes) KeepBox(context.Context, string, []string) (sandbox.KeptFacts, error) {
+func (clusterHomes) KeepBox(context.Context, string, []string, sandbox.Handing) (sandbox.KeptFacts, error) {
 	return sandbox.KeptFacts{}, errors.New("no case here keeps a home")
 }
 

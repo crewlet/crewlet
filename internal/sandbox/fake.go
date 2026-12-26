@@ -986,7 +986,7 @@ type FakeLogin struct {
 }
 
 // TellLogins implements [loginHolder]: a fake box is written no login.
-func (s *FakeSandbox) TellLogins(func(context.Context, []string, error) error) {}
+func (s *FakeSandbox) TellLogins(Handing) {}
 
 // DropLogin implements [loginHolder]: see [FakeSandbox.Login]. The job's Gitlet
 // credential goes with the login, as in a real box ([dropLogin]).

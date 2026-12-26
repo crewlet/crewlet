@@ -790,7 +790,9 @@ the directory refuses (a taken login) writes nothing and the person chooses
 another. The link stays single-use: a redeemed or expired invitation is refused
 before anything is written, the record that creates the person spends it, and an
 address somebody is already enrolled under is refused in that record's own
-snapshot.
+snapshot. Of two submissions of one link at once, one is signed in and the other
+is told the link is spent. A redemption that is saved but not applied on this node
+yet opens no session: the person is told they have joined and signs in.
 
 Absent, redeemed, expired and wrong-secret are **one refusal**: the remedy is
 the same, and telling them apart would send somebody whose link merely aged out
@@ -1268,7 +1270,8 @@ the snapshot that checked them:
 
 Two sign-ins presenting the same code at once are arbitrated like any write to
 the same person: one lands, the other finds it spent and gets the same generic
-error as a wrong code. A sign-in whose spend cannot be recorded (the identity log
+error as a wrong code. So does one whose app or codes were replaced, or whose
+person was suspended, since the code was checked. A sign-in whose spend cannot be recorded (the identity log
 is unreachable) or whose outcome nobody can establish (the broker took the append
 and never answered) is answered 503 rather than opening a session on a code that
 would still work. Presenting the code again decides afresh: a spend that landed
@@ -1279,6 +1282,27 @@ The same holds for every write the sign-in surface and the directory make: an
 can confirm mints no cookie, an invitation no link, a machine token no value, and
 a logout, revocation, removal or reset says nothing on the audit feed until its
 record is durable.
+
+### A session opens only while what was proved for it still holds
+
+Opening a session states what was proved for it, and the write that records the
+session judges that on the rows it is decided from:
+
+| The session opens on | Recorded only while |
+|---|---|
+| a password, or an invitation that set one | it is still that person's password, and they hold no second factor that was not checked |
+| a second factor beside it | that authenticator app or set of recovery codes still stands |
+| the company's identity provider | the account it vouched for is still linked to them, and they have not been signed out everywhere, nor every session invalidated, since it did |
+| a session already open (a step-up on single sign-on, a required enrolment) | they have not been signed out everywhere, nor every session invalidated, since it opened |
+
+In every case the person must be one who may act. Otherwise nothing is recorded:
+a sign-in gets the generic refusal, and a step-up, a password change or an
+enrolment `401 session_revoked`. Either counts as a failed sign-in. A password
+rewritten [at a higher cost](#raising-the-cost-re-hashes-on-the-next-sign-in) is
+still the same password. Where this node cannot write a session's record yet, the
+answer is 503, never a refusal. A Tier A token's session is its config entry's, so
+there is nothing here to judge.
+
 ### A sign-in endpoint is not a roster
 
 The failure to close is an attacker learning **who works here**, in unlimited requests, from which requests were throttled or how long each took. Two mechanisms:
@@ -1444,7 +1468,7 @@ api:
 
 Register the client at the issuer as a **public client with no secret**, whose one redirect URI is `api.external_url` followed by `/auth/oidc/callback`, matched exactly, and whose `jwks_uri` is `api.external_url` followed by `/auth/oidc/jwks` (see [An invitation is handed to the issuer signed](#an-invitation-is-handed-to-the-issuer-signed)). The issuer is written exactly as its ID tokens name it, in printable ASCII: an internationalized host is refused unless written in its ASCII form. The external address must be https, because the session and sign-in cookies carry the `__Host-` prefix, and with an issuer `api.auth.limits.max_session_lifetime` defaults to, and may not exceed, 7 days, so no issuer sign-in outlives a week without the person returning to the issuer.
 
-**The flow** is the authorization code flow with PKCE (S256, never `plain`). `POST /auth/oidc/start` seals a state, a nonce and the PKCE verifier in a short-lived `__Host-` cookie and answers where to send the browser; the issuer returns it to `/auth/oidc/callback`, which compares the state first (a return that is not the flight's leaves the flight in place, and counts for nothing: any page can send one), exchanges the code and refuses the ID token unless its signature verifies under an asymmetric key the issuer publishes (never `none` or an HMAC), its `iss` is the configured issuer exactly, its `aud` names this client (and its `azp`, where present or where there are several audiences), its `nonce` is the flight's, it is unexpired, it was issued during this sign-in (60 seconds of clock skew either way) and its `email_verified` is true. A node runs at most 16 code exchanges at once and starts at most 10 a second (30 at once), node-wide, so nobody can make it flood the issuer; past either, the person is asked to try again. The discovery document and keys are read on first use, never at start, so a node whose issuer is down still starts and serves every other way in. See [API Endpoints](../reference/api-endpoints.md#routes) for each route's answers.
+**The flow** is the authorization code flow with PKCE (S256, never `plain`). `POST /auth/oidc/start` seals a state, a nonce and the PKCE verifier in a short-lived `__Host-` cookie and answers where to send the browser; the issuer returns it to `/auth/oidc/callback`, which compares the state first (a return that is not the flight's leaves the flight in place, and counts for nothing: any page can send one), exchanges the code and refuses the ID token unless its signature verifies under an asymmetric key the issuer publishes (never `none` or an HMAC), its `iss` is the configured issuer exactly, its `aud` names this client (and its `azp`, where present or where there are several audiences), its `nonce` is the flight's, it is unexpired, it was issued during this sign-in (60 seconds of clock skew either way) and its `email_verified` is true. The issuer's instants, a notice's too, are judged on the time the fleet agrees on, not this node's own clock. A node that has no measure of that time yet refuses none for its time alone: the sign-in lands on `issuer_unavailable`, to be tried again, and a notice is answered `503`, so the issuer sends it again. A node runs at most 16 code exchanges at once and starts at most 10 a second (30 at once), node-wide, so nobody can make it flood the issuer; past either, the person is asked to try again. The discovery document and keys are read on first use, never at start, so a node whose issuer is down still starts and serves every other way in. See [API Endpoints](../reference/api-endpoints.md#routes) for each route's answers.
 
 **A subject is linked to a person, never found by an address.** The engine keys a link on the pair (`iss`, `sub`), stores only a keyed blind of it, and expects the issuer to give each company its own subject for one person (pairwise subjects), so two companies cannot join their directories on it. A subject no person holds is told it is not a member and nothing is created: there is no sign-up through the issuer. A link is made only by a credential the engine minted:
 
@@ -1459,9 +1483,11 @@ An administrator removes a link with `DELETE /iam/people/{id}/issuer-link`, whic
 
 **The company decides who also gives their own second factor after the issuer's sign-in**, `sign_in.issuer_second_factor`: `none` (the default), `admins` (every person holding `admin`) or `everyone`, never below the node's `api.auth.limits.issuer_second_factor`. The factor asked is the engine's own (an authenticator code, or one of the person's recovery codes), never the issuer's word about its factors. A person it asks lands on the sign-in screen with `?issuer_error=issuer_second_factor` and a short-lived sealed cookie holding the issuer's sign-in; `POST /auth/oidc/factor` with their code opens the session, as fresh a proof as a step-up. A person it asks who holds no factor here is refused with `issuer_second_factor_missing`, and an administrator's [one-time link](#a-forgotten-password-is-a-one-time-link-from-an-administrator) sets one up. Lowering the setting warns, as weakening any sign-in value does.
 
-**Disabling an account at the issuer ends everything its person holds here at once.** Register `api.external_url` (or `api.public.external_url`, on a node with a public listener) followed by `/auth/oidc/events` as the issuer's push endpoint for OpenID RISC events. An `account-disabled` event, verified as an ID token is and taken once fleet-wide, moves the revocation epoch of the person who holds the subject: every session and machine token they hold ends together and their live sockets close, as an administrator's suspension ends them. Re-enabling the account at the issuer revives none of them; the person signs in again and mints new tokens. See [API Endpoints](../reference/api-endpoints.md#routes) for what the route answers.
+**Disabling an account at the issuer ends everything its person holds here at once.** Register `api.external_url` (or `api.public.external_url`, on a node with a public listener) followed by `/auth/oidc/events` as the issuer's push endpoint for OpenID RISC events. An `account-disabled` event, verified as an ID token is and taken once fleet-wide, moves the revocation epoch of the person who holds the subject: every session and machine token they hold ends together and their live sockets close, as an administrator's suspension ends them. Re-enabling the account at the issuer revives none of them; the person signs in again and mints new tokens. A node that hasn't applied the identity log to its end ends what the person it finds there holds, and answers `503` so the issuer sends the event again, in case the account is linked to somebody else since. See [API Endpoints](../reference/api-endpoints.md#routes) for what the route answers.
 
-**Signing out at the issuer signs the person out here.** Register `api.external_url` (or `api.public.external_url`) followed by `/auth/oidc/logout` as the client's back-channel logout URI, with the session required. A session an issuer's sign-in opens remembers the issuer's session (`sid`) it was opened under, as a keyed blind, and a step-up's or enrolment's replacement keeps it. A logout token naming that `sid` ends those sessions; one naming only the subject ends every session its person holds here. Live sockets close with them; machine tokens are not sessions and keep working. Each token is taken once fleet-wide, and a node that has not applied every sign-in the identity log holds asks the issuer to deliver again rather than miss one.
+**Signing out at the issuer signs the person out here.** Register `api.external_url` (or `api.public.external_url`) followed by `/auth/oidc/logout` as the client's back-channel logout URI, with the session required. A session an issuer's sign-in opens remembers the issuer's session (`sid`) it was opened under, as a keyed blind, and a step-up's, a password change's or an enrolment's replacement keeps it. A logout token naming that `sid` ends those sessions; one naming only the subject ends every session its person holds here. Live sockets close with them; machine tokens are not sessions and keep working. Each token is taken once fleet-wide, and a node that has not applied every sign-in the identity log holds finishes the logout once it has, for up to an hour.
+
+**An issuer's notice ends a sign-in still under way, too**, on whichever node it is: one at the issuer, one waiting for its code, an invitation being redeemed, and a step-up, password change or enrolment that would put a new session in the place of one the notice ends. A logout naming a `sid` ends what is under way under that session of the issuer's alone. One naming only the subject, and a disable, end what the person began before it; what they begin since goes through, though a sign-in begun right after the notice may be refused at first. A disable delivered again hours later doesn't end what the person began since. The person sees an ordinary refusal and signs in again. A server that can't learn whether a notice came opens nothing: the sign-in lands on `issuer_unavailable`, a password sign-in or a step-up of somebody linked to an issuer's account answers `503`, and the session they hold stays as it is. Only when that happens after the new session was already recorded is a step-up's old session closed as well, and the person signs in again. Nobody without a link to an issuer's account is asked about.
 
 **Not served yet** (each follows in its own change, [tracked here](https://github.com/crewlet/crewlet/issues/2287)): the dashboard's screens for it (signing in through the issuer, joining an invitation through it, linking from the Account page, and the screens a return lands on), so these routes are reached directly for now; and password sign-in stays open to everybody who holds a password, so an issuer is an added way in, not yet the only one.
 
@@ -1475,7 +1501,7 @@ Every other invitation goes with plain parameters, and the engine compares the a
 
 **The request is signed under the keyring.** Each keyring entry derives its own P-256 key, never stored, so every node with the same keyring signs and publishes the same keys; the active entry's key signs, and every entry's is published at `GET /auth/oidc/jwks`, each named by its thumbprint. [Rotating the keyring](secret-store.md#rotating-the-keyring-with-nothing-in-flight-lost) rotates it: the new key is published from the first restart, signs from the flip, and is withdrawn when the old entry is dropped, long after the five minutes a request lives. The engine publishes at most four keys, so a node with an issuer holds at most **four keyring entries** (`crewlet validate` refuses a fifth in `secrets.keys`, and the node refuses one a Vault keyring unwraps at start).
 
-**What the issuer answers** lands an invitation back on its screen, `/dashboard#/invite/<id>` (the link's id, never its secret), and a sign-in on the sign-in, naming why ([API Endpoints](../reference/api-endpoints.md#routes) lists each): the person cancelled or the company is full (`issuer_cancelled`), the issuer refused the signed request (`issuer_invitation_refused`, only for a flight that sent one: this node's clock or the request's claims, for the operator to look into), the issuer is down (`issuer_unavailable`), or it refused the request (`issuer_refused`).
+**What the issuer answers** lands an invitation back on its screen, `/dashboard#/invite/<id>` (the link's id, never its secret), and a sign-in on the sign-in, naming why ([API Endpoints](../reference/api-endpoints.md#routes) lists each): the person cancelled or the company is full (`issuer_cancelled`), the issuer refused the signed request (`issuer_invitation_refused`, only for a flight that sent one: this node's clock or the request's claims, for the operator to look into), the issuer is down (`issuer_unavailable`), or it refused the request (`issuer_refused`). An invitation redeemed on a node that has not applied it yet lands on the sign-in instead (`issuer_joined`): the person signs in through the issuer.
 
 ## The session cookie
 
@@ -1767,7 +1793,46 @@ to. The first verdict that finds the copy sound again ends it.
 - **A sign-out takes 15 seconds at most**, the other nodes and this one's own
   attempt together, after the check every request gets.
 
-Signing in and changing people still need this node's own copy.
+- **A password sign-in, and confirming who you are, go through another data node
+  too.** It answers the person's row, and this node checks what was typed
+  against it: no password, code or address leaves the node it was typed on. The
+  login does, unless what was typed can't be one. Passwords and authenticator
+  secrets cross sealed, as they are stored. The code is recorded as used and the
+  session opened by a node that judges both on its own rows, so one code opens
+  one session wherever it is typed, and a session opens only while what was
+  proved for it still holds.
+- **A password sign-in is not checked on this node's own rows while the copy is
+  out.** With no other node's rows to go by (none answers, or only one that is
+  behind this node's rows or more than 60 seconds behind the log), every password
+  sign-in is `503`, "This server can't sign
+  anyone in right now", the same for every login and counted as no failed
+  attempt.
+- **A sign-in through another node takes 15 seconds at most.** This node looks up
+  sixteen at a time and answers the rest that same `503`, so tries at the
+  sign-in page leave room for the checks of everybody signed in. Confirming who
+  you are counts among the sixteen.
+- **Confirming who you are ends the session it replaces through the same nodes**,
+  so with none to open the new session the old one stays. A node that ends it and
+  then can't open the new one leaves you to sign in again.
+
+- **The people pages are read through another data node too**: the people, what
+  each holds and is signed in with, the invitations, who holds which seat, the
+  checks and the audit trail, with `crewlet iam`'s reads and `/operate/v1/members`.
+  Names and email addresses cross sealed, as they are stored; a session's row
+  carries its browser and the network address it was opened from, which are stored
+  in the clear. Nothing a password, a token or a link is checked against crosses.
+- **A node whose copy is out never shows its own people**, not even one part of a
+  page: a list is read for what it lacks too, and that copy may lack somebody
+  without knowing it. With no other node's rows to go by, the page is `503`.
+- **No page is older than the one before it on this node**, nor than the rows
+  you were let in on, so nobody you removed comes back on the next page. This
+  node's own copy answers again once it holds as much.
+- **A call held for a person's approval is put to the administrators those pages
+  show.** Where they can't be read it is put to the ones on this node's own copy,
+  and the log says so: who may answer is decided again on the answer.
+
+Single sign-on, confirming who you are after it included, invitations, password
+links and changing people still need this node's own copy.
 
 ### The three credential shapes meet at one frame
 

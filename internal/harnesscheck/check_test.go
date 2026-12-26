@@ -192,6 +192,24 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 		}
 	})
 
+	// A RUN HANDS A CHECKOUT FROM OUTSIDE ITS DIRECTORY BY WHAT ITS HARNESS KEEPS of a
+	// person's approval: an import where there is one, else the text. A field renamed
+	// would have an approved import load nothing.
+	if c.rig.outsideImports != nil {
+		c.fact(t, "outside-imports", func(f *fact) {
+			for _, approved := range []bool{false, true} {
+				linked := c.linkedRun(t, approved)
+				f.ended(linked, hostAnswer)
+				if !linked.held(checkoutWord) {
+					f.broke("outside imports approved %t: no request held the instructions of a repository linked into the workspace", approved)
+				}
+				if linked.held(importedWord) != approved {
+					f.broke("outside imports approved %t: what those instructions import was loaded %t", approved, !approved)
+				}
+			}
+		})
+	}
+
 	// WHAT A HARNESS SAYS OF A REQUEST IT LOST IS READ BY ITS WORDS OR ITS FORM, and one
 	// that says it anew would leave a run's spend looking whole.
 	c.fact(t, "lost", func(f *fact) {
@@ -397,6 +415,31 @@ git -c user.name=check -c user.email=check@example.com -c commit.gpgsign=false c
 	if err != nil || made.ExitCode != 0 {
 		t.Fatalf("a repository for the run: %v (%d, %s)", err, made.ExitCode, made.Stderr)
 	}
+}
+
+// linkedRun is a run over a repository its workspace only links to, whose instructions
+// import a file beside them, with imports from outside the workspace approved or not.
+func (c *check) linkedRun(t *testing.T, approved bool) ran {
+	t.Helper()
+	box, at := c.box(t), filepath.Join(t.TempDir(), "elsewhere")
+	repository(t, box, at, map[string]string{"CLAUDE.md": checkoutRule + "\n\n@imported.md", "imported.md": importedRule})
+	work := sandbox.Workspace(box.Home())
+	err := os.MkdirAll(work, 0o700)
+	if err == nil {
+		err = os.Symlink(at, filepath.Join(work, "linked"))
+	}
+	if err == nil {
+		work, err = filepath.EvalSymlinks(work)
+	}
+	if err != nil {
+		t.Fatalf("a repository linked into the workspace: %v", err)
+	}
+	if approved {
+		for path, state := range c.rig.outsideImports {
+			writeFile(t, filepath.Join(box.Home(), path), strings.ReplaceAll(state, "{WORK}", work))
+		}
+	}
+	return c.run(t, box, fmt.Sprintf("linked, approved %t", approved), sandbox.RunRequest{Brief: hostBrief})
 }
 
 // clonable is a repository outside the box, for the run to clone. Its word is in

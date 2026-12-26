@@ -51,7 +51,9 @@ neither stream nor coordination bucket, and nothing says so. Either:
   `stream.cluster.peers`; or
 - point all at an external cluster with `stream.type: nats` and `stream.url`.
   Its servers must all set `max_payload: 8MB` (events and node answers may be
-  that large; company files cross in 128 KiB messages). Refused at connect, by name: a server at nats-server's 1 MiB
+  that large; company files cross in 128 KiB messages) and lift
+  [the consumer limit](deployment.md#the-consumer-limit-every-server-must-lift).
+  Refused at connect, by name: a server at nats-server's 1 MiB
   default, one whose `jetstream { limits { duplicate_window } }` is below the
   events' and dead letters' 15 minutes, and one that authenticates nobody (every node must
   present a credential it checks;
@@ -755,6 +757,9 @@ up ([ADR-3395](https://github.com/crewlet/crewlet/blob/main/adr/3395-a-node-rest
 where they are, and whichever node takes each seat runs its turn again, so what a
 turn had done outside Crewlet may be done twice. Asked again with `-now`, a node that
 waits for anything stops waiting.
+
+**A node never hangs halfway down.** Once nothing is left to wait for, one that isn't
+down within [150 s](../concepts/agent-runtime.md#graceful-shutdown) ends itself.
 
 **How far a node has got** is on [`GET /fleet`](../reference/api-endpoints.md#get-fleet)
 (`away`) for as long as it takes no work, whoever sent it away or started it. One that

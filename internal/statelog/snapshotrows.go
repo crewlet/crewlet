@@ -194,6 +194,48 @@ func (r *SnapshotRows) LostBefore(ctx context.Context, kind string) (time.Time, 
 	return before, ok, err
 }
 
+// OpStanding is what the rows one transaction reads say of an operation.
+type OpStanding string
+
+const (
+	// OpApplied is an operation whose record is applied in these rows, or in rows they once were.
+	OpApplied OpStanding = "applied"
+	// OpAbsent is one applied nowhere below where these rows are.
+	OpAbsent OpStanding = "absent"
+	// OpUnvouched is one whose row the ledger may have lost, or never held.
+	OpUnvouched OpStanding = "unvouched"
+)
+
+// OperationIn answers for the operation opID, on a subject of kind, off domain d's
+// ledger in tx. For a caller that asks what came of a write ALREADY SENT, and which no
+// row the write made can tell: a later record may have taken that row off again. It says
+// nothing of a record above the rows, so a caller that takes [OpAbsent] for "not on the
+// log" reads at [ReadLinearizable].
+func OperationIn(ctx context.Context, tx *sql.Tx, d Domain, kind, opID string) (OpStanding, error) {
+	t, err := domainTables(d)
+	if err != nil {
+		return "", err
+	}
+	if t.ops == "" {
+		return OpUnvouched, nil
+	}
+	_, held, err := t.op(ctx, tx, opID)
+	switch {
+	case err != nil:
+		return "", err
+	case held:
+		return OpApplied, nil
+	}
+	bound, lost, err := t.lostBefore(ctx, tx, kind)
+	switch {
+	case err != nil:
+		return "", err
+	case lost && mintedAt(opID).Before(bound):
+		return OpUnvouched, nil
+	}
+	return OpAbsent, nil
+}
+
 // CheckTables reports whether a domain's declared tables accept the
 // framework's own statements.
 //

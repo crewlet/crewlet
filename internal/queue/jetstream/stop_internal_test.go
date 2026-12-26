@@ -329,7 +329,7 @@ func TestAStopWaitsForEachThingTheOneBeforeLeft(t *testing.T) {
 	if err := q.Stop(ctx); err != nil {
 		t.Fatalf("Stop: %v", err)
 	}
-	want := []stopWait{waitForLoops, waitForKeeps, waitForLoops, waitForPulls, waitForKeeps, waitForAnswers}
+	want := []stopWait{waitForLoops, waitForKeeps, waitForLoops, waitForPulls, waitForKeeps, waitForFeeds, waitForAnswers}
 	if !slices.Equal(waits, want) {
 		t.Errorf("the stop waited for %q, want %q", waits, want)
 	}

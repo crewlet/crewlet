@@ -47,6 +47,23 @@
 // its subject ([Service.IssuerLogout]), read at the identity log's end; each `jti` is claimed fleet-wide once,
 // failing closed, and a notice that fails to verify climbs its source's curve.
 //
+// # What a notice names
+//
+// A sign-in still under way has no session a notice could end, so a notice also
+// leaves a mark in the coordination store ([NoticeMarks]):
+//
+//	notice                    marks                   ends, of what is under way
+//	logout with a `sid`       that issuer session     everything under it
+//	logout of a `sub` alone   the subject's blind     what did not surely begin since
+//	account disabled          the subject's blind,    what did not surely begin since
+//	                          at the latest its `iat`
+//	                          may mean, or now
+//
+// THE MARK COMES FIRST, before the log's end is read and before the epoch moves, and
+// a sign-in reads it last, once its session is recorded ([Service.openSignIn]): one
+// of the two sees the other. A person is reached by the link their row holds, so one
+// key covers whoever holds the subject, or nobody yet.
+//
 // # The rule that shapes every refusal on this surface
 //
 // A SIGN-IN SURFACE MUST NOT BE A ROSTER. Every failed sign-in answers one
@@ -345,8 +362,14 @@ type Directory interface {
 	SignIn(ctx context.Context, login, emailBlind string) (iamdomain.SignIn, error)
 
 	// PersonByIssuer resolves an issuer link's blind, on the same three
-	// answers ([iamdomain.Reader.PersonByIssuer]).
-	PersonByIssuer(ctx context.Context, blind string) (iamdomain.Sighting, error)
+	// answers, with where the person's counters stood
+	// ([iamdomain.Reader.PersonByIssuer]).
+	PersonByIssuer(ctx context.Context, blind string) (iamdomain.Sighting, iamdomain.Counters, error)
+
+	// IssuerHolder is who holds an issuer link's blind for a notice about it,
+	// empty for nobody, and whether this node vouches for that at end, the
+	// identity log's end read before ([iamdomain.Reader.IssuerHolder]).
+	IssuerHolder(ctx context.Context, blind string, end uint64) (person string, vouched bool, err error)
 
 	// SessionsToSignOut is the live sessions the issuer's back-channel
 	// logout ends, and whether this node vouches for the list at end, the
@@ -436,13 +459,17 @@ type Writer interface {
 	// is `/iam`'s ([iamdomain.Writer.Create]), and the company's first
 	// person arrives either way onto a human seat, like everybody after
 	// them: invited or created by an administrator or a Tier A token.
-	Redeem(ctx context.Context, in iamdomain.Redemption) (statelog.Result, error)
+	Redeem(ctx context.Context, in iamdomain.Redemption) (iamdomain.Redeemed, error)
 
 	// SetCredentials replaces a person's credential set, forming the new
 	// whole from their own row INSIDE the snapshot — which is what keeps
 	// a two-request enrolment from pairing an old decision with a new
 	// expectation.
 	SetCredentials(ctx context.Context, in iamdomain.CredentialSet) (statelog.Result, error)
+
+	// SpendSecondFactor records a second factor as used, judged in the
+	// record's own snapshot.
+	SpendSecondFactor(ctx context.Context, in iamdomain.FactorSpend) (iamdomain.FactorSpent, error)
 
 	// SetPassword replaces a person's password and moves their revocation
 	// epoch in ONE record, judged by the caller's own proof in its snapshot
@@ -455,11 +482,23 @@ type Writer interface {
 	SetIssuerLink(ctx context.Context, in iamdomain.IssuerLinkEdit) (statelog.Result, error)
 }
 
-// Ender is what a SIGN-OUT writes through, apart from [Writer] because it
+// Opener is what a password sign-in writes through where its rows came from
+// another node ([iamdomain.SignIn.Elsewhere], internal/engine's SignInElsewhere):
+// the same writes [Writer] makes here, judged on that node's rows. CloseSession is
+// the end of the session a step-up replaces, and leaves the time to open the new.
+type Opener interface {
+	OpenSession(ctx context.Context, in iamdomain.SessionStart) (iamdomain.SessionOpened, error)
+	SpendSecondFactor(ctx context.Context, in iamdomain.FactorSpend) (iamdomain.FactorSpent, error)
+	CloseSession(ctx context.Context, lineage, person, reason, opID string) (statelog.Result, error)
+}
+
+// ErrNoRows is a sign-in's look-up no rows answered, this node's own being out of
+// service: it says nothing about the login, and is answered alike for every one.
+var ErrNoRows = errors.New("authapi: no node's rows can say who may sign in")
+
+// Ender is what ending a session writes through, apart from [Writer] because it
 // reaches further: on a node whose own identity copy is out of service it ends
-// a session through another data node (internal/engine's SessionEnds). A step-up and a
-// sign-in close the session they replace through [Writer] all the same, since
-// the one they would open in its place can only be opened here.
+// one through another data node (internal/engine's SessionEnds).
 type Ender interface {
 	CloseSession(ctx context.Context, lineage, person, reason,
 		opID string) (statelog.Result, error)
@@ -718,6 +757,10 @@ type Options struct {
 	Ends    Ender
 	EndsFor func(person iam.Principal) Ender
 
+	// Elsewhere is what a person's sign-in writes through where another node
+	// answered its look-up ([Opener]). REQUIRED.
+	Elsewhere func(person iam.Principal) Opener
+
 	// Seats is the organisation this node runs, which an invitation's view
 	// names its seat from. Optional: with none, the view names the seat by
 	// the handle the invitation holds and nothing more.
@@ -790,6 +833,11 @@ type Options struct {
 	// once ([NoticeClaims]). REQUIRED with an Issuer.
 	Claims NoticeClaims
 
+	// Marks is where a notice from the issuer is left for the sign-ins still
+	// under way ([NoticeMarks]). REQUIRED, with an Issuer or not: the
+	// notice may come to a node that has one.
+	Marks NoticeMarks
+
 	// Devices is the browsers people are told on. REQUIRED.
 	Devices Devices
 
@@ -806,6 +854,7 @@ type Service struct {
 	behalf    func(person iam.Principal) Writer
 	ends      Ender
 	endsFor   func(person iam.Principal) Ender
+	elsewhere func(person iam.Principal) Opener
 	seats     session.Chart
 	signer    *session.Signer
 	hasher    *credential.Hasher
@@ -824,6 +873,7 @@ type Service struct {
 	flights  *flights
 	requests *requestKeys
 	claims   NoticeClaims
+	marks    NoticeMarks
 	devices  Devices
 
 	// rehashes are the password rewrites this surface runs after a
@@ -868,6 +918,7 @@ func New(opts Options) (*Service, error) {
 		{"Behalf", opts.Behalf == nil},
 		{"Ends", opts.Ends == nil},
 		{"EndsFor", opts.EndsFor == nil},
+		{"Elsewhere", opts.Elsewhere == nil},
 		{"Signer", opts.Signer == nil},
 		{"Hasher", opts.Hasher == nil},
 		{"Throttle", opts.Throttle == nil},
@@ -878,6 +929,7 @@ func New(opts Options) (*Service, error) {
 		{"Audit", opts.Audit == nil},
 		{"Devices", opts.Devices == nil},
 		{"Claims", opts.Issuer != nil && opts.Claims == nil},
+		{"Marks", opts.Marks == nil},
 	} {
 		if field.absent {
 			missing = append(missing, "Options."+field.name)
@@ -890,7 +942,7 @@ func New(opts Options) (*Service, error) {
 	}
 	s := &Service{
 		boot: opts.Bootstrap, policy: opts.SignIn, directory: opts.Directory, writer: opts.Writer,
-		behalf: opts.Behalf, ends: opts.Ends, endsFor: opts.EndsFor,
+		behalf: opts.Behalf, ends: opts.Ends, endsFor: opts.EndsFor, elsewhere: opts.Elsewhere,
 		signer: opts.Signer, hasher: opts.Hasher, throttle: opts.Throttle,
 		blinder: opts.Blinder,
 		// THE GUARD'S READING OF A BEARER'S SUBJECT, built from the same
@@ -899,7 +951,8 @@ func New(opts Options) (*Service, error) {
 		sessions: auth.SessionSubjects(opts.Bootstrap, opts.Sessions),
 		sealer:   opts.Sealer,
 		clients:  opts.Clients, audit: opts.Audit, now: opts.Now,
-		seats: opts.Seats, issuer: opts.Issuer, claims: opts.Claims, devices: opts.Devices,
+		seats: opts.Seats, issuer: opts.Issuer, claims: opts.Claims, marks: opts.Marks,
+		devices: opts.Devices,
 	}
 	s.logouts.limit = maxLogoutFollowUps
 	if s.now == nil {
@@ -957,6 +1010,12 @@ func (s *Service) refuseSignIn(w http.ResponseWriter, r *http.Request,
 func (s *Service) refuseSignInWith(w http.ResponseWriter, r *http.Request,
 	in admission, attempt authevents.Failure, why string, detail map[string]string) {
 
+	s.countRefused(r, in, attempt, why)
+	httpjson.FailWith(w, http.StatusUnauthorized, httpjson.CodeSignInRefused, detail)
+}
+
+// countRefused is a refused sign-in on its curve, the audit trail and the log.
+func (s *Service) countRefused(r *http.Request, in admission, attempt authevents.Failure, why string) {
 	in.ticket.Fail()
 	s.audit.Failed(r.Context(), attempt)
 	log.WarnContext(r.Context(), "api_sign_in_refused",
@@ -966,7 +1025,6 @@ func (s *Service) refuseSignInWith(w http.ResponseWriter, r *http.Request,
 		// operator's screen renders.
 		"reason", why, "method", string(attempt.Method), "route", r.URL.Path,
 		logging.Remote(auth.ClientOf(r)))
-	httpjson.FailWith(w, http.StatusUnauthorized, httpjson.CodeSignInRefused, detail)
 }
 
 // refuseUnchecked is a failed attempt on a node that cannot check every password

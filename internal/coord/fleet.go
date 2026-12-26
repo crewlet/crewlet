@@ -1702,6 +1702,7 @@ type Fleet interface {
 	Counter
 	Claims
 	SpendClaims
+	NoticeMarks
 	Ledger
 	SeenMarks
 	Budgets

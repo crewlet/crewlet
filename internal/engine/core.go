@@ -454,16 +454,15 @@ func (e *Engine) PushDevices() *pushdevice.Devices {
 	return c.devices
 }
 
-// People pages this node's identity directory ([iamdomain.Reader.People]), or
+// People pages the identity directory as the people pages do ([PeopleRows]), or
 // answers [store.ErrNoEstate] on a node that holds none: a node without `data`
 // reaches the directory's bindings through a data node, never its pages.
 func (e *Engine) People(ctx context.Context, q iamdomain.PeopleQuery) (iamdomain.PeoplePage, error) {
-	reader := e.IAM()
-	if reader == nil {
+	if e.IAM() == nil {
 		return iamdomain.PeoplePage{}, fmt.Errorf("engine: this node holds no identity "+
 			"directory; ask a node with the data role: %w", store.ErrNoEstate)
 	}
-	return reader.People(ctx, q)
+	return e.PeopleRows().People(ctx, q)
 }
 
 // PeopleCount is how many people the company has ([iamdomain.Reader.PeopleCount]),

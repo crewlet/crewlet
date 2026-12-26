@@ -1343,6 +1343,35 @@ test("an executor whose ending is decided is drawn as ending", async () => {
   expect(screen.queryByText("Resuming after an answer.")).toBeNull();
 });
 
+// A LARGE HOME TAKES MINUTES TO KEEP, and its conversation's next message waits for that:
+// the page says so in place of the ending's usual words.
+//
+// Mutation: ignore `keeping_box`, and the page says the engine is recording the turn's end.
+test("an executor whose files are being kept says the next message waits for them", async () => {
+  mountPage({
+    executors: {
+      runs: [
+        run({
+          status: "resumed",
+          launch_id: "job-2",
+          box_exists: false,
+          ending: {
+            at: "2026-06-15T12:06:00Z",
+            reason: "",
+            stopped_by: "",
+            keeping_box: true,
+          },
+        }),
+      ],
+    },
+    turn: { turn_id: "turn-1", events: [] },
+  });
+  await settle();
+  expect(
+    screen.getByText(/keeping this run's files for its conversation's next message/),
+  ).toBeTruthy();
+});
+
 // A STOPPED EXECUTOR'S JOB IS OVER, though its status still reads `running`
 // until its ending is finished: the page names who stopped it and asks for no
 // live output of a job its ending is reclaiming.

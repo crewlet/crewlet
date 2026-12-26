@@ -118,6 +118,10 @@ var log = logging.Get("api.iam")
 type Directory interface {
 	People(ctx context.Context, q iamdomain.PeopleQuery) (iamdomain.PeoplePage, error)
 	Person(ctx context.Context, id string) (iamdomain.PersonRow, error)
+
+	// Holdings is a page of the directory with what each active person proves
+	// themselves with, in one snapshot, which `GET /iam/check` walks.
+	Holdings(ctx context.Context, after string) (iamdomain.HoldingPage, error)
 	Credentials(ctx context.Context, personID string) ([]iamdomain.CredentialRow, error)
 	Sessions(ctx context.Context, personID string) ([]iamdomain.SessionRecord, error)
 	History(ctx context.Context, q iamdomain.HistoryQuery) (iamdomain.HistoryPage, error)
@@ -158,10 +162,13 @@ type Writer interface {
 	// derived under the company's key, which this surface does not hold, so
 	// the domain is the only party that can hand it back.
 	Create(ctx context.Context, in iamdomain.Creation) (iamdomain.Created, error)
-	UpdatePerson(ctx context.Context, in iamdomain.PersonUpdate) (statelog.Result, error)
+	EditPerson(ctx context.Context, in iamdomain.PersonEdit) (statelog.Result, error)
 	SetStage(ctx context.Context, personID string, stage iam.Stage,
 		opID, reason string) (statelog.Result, error)
-	SetCredentials(ctx context.Context, in iamdomain.CredentialSet) (statelog.Result, error)
+	RevokeCredential(ctx context.Context, in iamdomain.CredentialRevocation) (
+		iamdomain.CredentialRevoked, error)
+	ResetSecondFactor(ctx context.Context, in iamdomain.SecondFactorReset) (statelog.Result, error)
+	IssuePasswordLink(ctx context.Context, in iamdomain.PasswordLinkIssue) (statelog.Result, error)
 	MintToken(ctx context.Context, in iamdomain.TokenMint) (iamdomain.TokenMinted, error)
 
 	// SetIdentity changes a person's login, their seat binding, or both,

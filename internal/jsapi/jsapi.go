@@ -102,6 +102,15 @@
 // its queue's connection and shared first come first served by the object
 // store's puts and its downloads' and walks' pulls; one window each way held such a request 7.75 seconds at the floor
 // (ADR-0161).
+//
+// # The consumers a node makes for itself
+//
+// A consumer that its maker alone reads, a listing's or a watch's, says in its
+// name what it is for, and which process of which node made it
+// ([API.OwnConsumer]), as [API.For] told the client it was made through. So a
+// node's next process can have the broker remove what one that was killed
+// left behind ([ClearLeft]), which the broker may never do by itself
+// (ADR-3656).
 package jsapi
 
 import (
@@ -140,6 +149,8 @@ var ErrUnnamed = errors.New("jsapi: no JetStream API was named — a connection 
 type API struct {
 	domain string
 	named  bool
+	// owner is whose consumers a client of it names its own ([API.For]).
+	owner owner
 }
 
 // Embedded is the API of the engine's own embedded fleet: its domain.
@@ -207,10 +218,24 @@ func (a API) Client(nc *nats.Conn) (jetstream.JetStream, error) {
 		return nil, ErrUnnamed
 	case nc == nil:
 		return nil, errors.New("jsapi: a NATS connection is required")
-	case a.domain == "":
-		return jetstream.New(nc, jetstream.WithDefaultTimeout(RequestTerm))
 	}
-	return jetstream.NewWithDomain(nc, a.domain, jetstream.WithDefaultTimeout(RequestTerm))
+	var js jetstream.JetStream
+	var err error
+	if term := jetstream.WithDefaultTimeout(RequestTerm); a.domain == "" {
+		js, err = jetstream.New(nc, term)
+	} else {
+		js, err = jetstream.NewWithDomain(nc, a.domain, term)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return client{JetStream: js, api: a}, nil
+}
+
+// client is a client as [API.Client] builds it, which says which API it speaks and for whom ([Of]).
+type client struct {
+	jetstream.JetStream
+	api API
 }
 
 // Push is the client's legacy JetStream context over nc in this API, the one

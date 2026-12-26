@@ -443,6 +443,7 @@ func openNATS(ctx context.Context, b *config.Bootstrap, rec *metrics.Recorder, o
 	if err = attachCoordination(ctx, b, out, js, leases); err != nil {
 		return nil, out.abandon(ctx, err)
 	}
+	clearLeftConsumers(ctx, out.Coord, js, nodeID)
 	if err = openObjects(ctx, b, out, js, rec); err != nil {
 		return nil, out.abandon(ctx, err)
 	}

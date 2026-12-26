@@ -112,7 +112,7 @@ func TestACellsOwnRecordIsDroppedForASetupChangeOnlyByALaterRevision(t *testing.
 		})
 		launchBase(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"), nil)
 		run := settled(rig, "t2")
-		if !rig.coordinator.keepBox(t.Context(), run) {
+		if !keeps(t, rig.coordinator, run) {
 			t.Fatal("the box was not kept")
 		}
 		logbook.endedTurn(t, "t2", "s-t2", "t2's")

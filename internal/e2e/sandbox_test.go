@@ -1235,7 +1235,7 @@ func TestAKeptContainerOutlivesItsEngine(t *testing.T) {
 		sandbox.ExecOptions{}); err != nil || res.ExitCode != 0 {
 		t.Fatalf("Exec = %+v, %v", res, err)
 	}
-	facts, err := local.KeepBox(t.Context(), box.ID(), nil)
+	facts, err := local.KeepBox(t.Context(), box.ID(), nil, nil)
 	if err != nil {
 		t.Fatalf("KeepBox: %v", err)
 	}

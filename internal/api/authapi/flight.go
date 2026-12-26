@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/oidc"
 	"github.com/crewlet/crewlet/internal/runtoken"
 )
@@ -70,6 +71,9 @@ type flight struct {
 	// Began is when the flight began, on the fleet's time: the node the
 	// issuer returns the browser to ages it, never early.
 	Began fleettime.Started `json:"began"`
+	// Stamped is the same beginning for the issuer's notices to be ordered
+	// against ([Service.begins]), and the SIGN-IN'S: a factor flight keeps it.
+	Stamped fleettime.Happened `json:"stamped,omitzero"`
 
 	// Invitation, Secret, Login and Name are a redemption's: the link and
 	// what its form chose, held for the return.
@@ -83,19 +87,31 @@ type flight struct {
 	Person  string `json:"person,omitempty"`
 	Lineage string `json:"lineage,omitempty"`
 
-	// Under is a factor's: the blind of the issuer's session the sign-in
-	// opens under ([iamdomain.Session.IssuerSession]).
+	// Link, Under and Vouched are a factor's: the issuer link the issuer vouched for,
+	// and the blind of the issuer's session the sign-in opens under
+	// ([iamdomain.Session.IssuerSession]).
+	Link  string `json:"link,omitempty"`
 	Under string `json:"under,omitempty"`
+	// Vouched is where the person's counters stood when the issuer vouched
+	// for the link ([iamdomain.SessionProof.VouchedAt]).
+	Vouched *iamdomain.Counters `json:"vouched,omitempty"`
 
 	// Request is whether the flight went as a signed request object.
 	Request bool `json:"request"`
+}
+
+// provesFactor reports whether f is an issuer's sign-in held for the engine's
+// own factor, with everything the session it opens states it was proved by.
+func (f flight) provesFactor() bool {
+	return f.Purpose == purposeFactor && f.Person != "" && f.Link != "" && f.Vouched != nil
 }
 
 // protocol is the flight as internal/oidc reads it.
 func (f flight) protocol() oidc.Flight {
 	// Shown: oidc holds the issuer's `iat` to it, and the issuer's clock is
 	// not the fleet's, so only oidc.Skew stands between them.
-	return oidc.Flight{State: f.State, Nonce: f.Nonce, Verifier: f.Verifier, Began: f.Began.Shown()}
+	return oidc.Flight{State: f.State, Nonce: f.Nonce, Verifier: f.Verifier, Began: f.Began.Shown(),
+		Undated: f.Stamped.IsZero()}
 }
 
 // flights seals and opens flight cookies under the fleet keyring.

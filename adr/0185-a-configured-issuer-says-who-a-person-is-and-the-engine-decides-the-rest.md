@@ -136,6 +136,14 @@ returning to the issuer.
   one a password sign-in sends under `admins` rather than build its own. Until
   then the disable is in the audit trail as a session ending with the issuer's
   reason.
+- **Either ends a sign-in still under way**, which has no session to close yet.
+  Before it reads the log's end or moves the epoch, a notice records in the
+  coordination store when it came, under the issuer's session it names, or else
+  under the subject. A sign-in reads that when the issuer's answer returns,
+  before a code is used up and once its session is recorded, before the browser
+  has its cookie: under a session the issuer ended it is over, and under the
+  subject it is over unless it surely began since. A session that replaces
+  another is as old as the one it replaces. What can't be read opens nothing.
 - **The hourly re-check** is the net under both: each issuer session's refresh
   token, sealed in the estate and renewed by one holder as an MCP server's grant
   is (ADR-0075), is exchanged at least once an hour. `invalid_grant` ends the
@@ -212,6 +220,8 @@ network, no third-party account):
 - an issuer session cannot enrol or replace a second factor;
 - a back-channel logout ends every session of its subject and closes their
   sockets, and is refused when replayed, mis-addressed or unsigned;
+- a notice ends a sign-in still under way, wherever it has got to, and not one
+  begun since;
 - a disable ends sessions and machine tokens together, and a delivery of it
   hours late is taken once (notifying the administrators is a follow-up);
 - an unreachable issuer ends issuer sessions only after the grace, and machine

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,7 +13,10 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
+
+	"github.com/ebitengine/purego"
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/panics"
@@ -56,6 +60,14 @@ func crashChild(mode, path string) {
 		os.Exit(recursesForever(0))
 	case "sync":
 		unlocksAnUnlockedMutex()
+	case "native abort":
+		callsNatively("abort")
+	case "native fault":
+		callsNatively("strlen", 8)
+	case "waits":
+		// The byte says that the crash output is set, and the child then waits for a signal.
+		_, _ = os.Stdout.Write([]byte{'.'})
+		_, _ = io.Copy(io.Discard, os.Stdin)
 	}
 	os.Exit(4)
 }
@@ -88,25 +100,54 @@ func unlocksAnUnlockedMutex() {
 	mu.Unlock()
 }
 
-// crashed runs the child and reads what the runtime wrote.
-func crashed(t *testing.T, mode string) (crash, string) {
+// callsNatively calls a function of the C library, as the store's driver calls
+// its engine.
+//
+//go:noinline
+func callsNatively(name string, args ...uintptr) {
+	fn, err := purego.Dlsym(purego.RTLD_DEFAULT, name)
+	if err != nil {
+		os.Exit(3)
+	}
+	purego.SyscallN(fn, args...)
+}
+
+// ended runs the child until it has ended, and is what the runtime wrote. Once a
+// child that waits says so, it is sent sig.
+func ended(t *testing.T, mode string, sig os.Signal) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "crash")
 	cmd := exec.Command(os.Args[0], "-test.run=^$")
 	cmd.Env = append(os.Environ(), crashChildEnv+"="+mode, crashFileEnv+"="+path)
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = stdin.Close() }()
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if sig != nil {
+		if _, err := io.ReadFull(stdout, make([]byte, 1)); err != nil {
+			t.Errorf("the child never waited: %v", err)
+		}
+		if err := cmd.Process.Signal(sig); err != nil {
+			t.Errorf("send the child %s: %v", sig, err)
+		}
+	}
 	var exit *exec.ExitError
-	if err := cmd.Run(); !errors.As(err, &exit) {
+	if err := cmd.Wait(); !errors.As(err, &exit) {
 		t.Fatalf("the child did not crash: %v", err)
 	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	read, ok := parseCrash(string(raw))
-	if !ok {
-		t.Fatalf("the crash was not read:\n%s", raw)
-	}
-	return read, string(raw)
+	return string(raw)
 }
 
 // THE CRASH THIS TOOLCHAIN WRITES IS READ, kind and place, from the runtime's
@@ -124,10 +165,16 @@ func TestTheCrashThisToolchainWritesIsRead(t *testing.T) {
 		{"concurrent", "internal/issuereport.writesOneMapFromMany.func1", FatalConcurrentMap, ""},
 		{"overflow", "internal/issuereport.recursesForever", FatalStackOverflow, ""},
 		{"sync", "internal/issuereport.unlocksAnUnlockedMutex", FatalSyncMisuse, ""},
+		{"native abort", "internal/issuereport.callsNatively", FatalNativeFault, ""},
+		{"native fault", "internal/issuereport.callsNatively", FatalNativeFault, ""},
 	} {
 		t.Run(c.mode, func(t *testing.T) {
 			t.Parallel()
-			read, raw := crashed(t, c.mode)
+			raw := ended(t, c.mode, nil)
+			read, ok := parseCrash(raw)
+			if !ok {
+				t.Fatalf("the crash was not read:\n%s", raw)
+			}
 			if read.kind != c.kind || read.panicKind != c.panicKind {
 				t.Errorf("read %s/%s, want %s/%s:\n%s", read.kind, read.panicKind, c.kind, c.panicKind, raw)
 			}
@@ -147,6 +194,64 @@ func TestTheCrashThisToolchainWritesIsRead(t *testing.T) {
 			}
 			if strings.Contains(string(body), "Acme") || strings.Contains(read.frames[0].File, "Acme") {
 				t.Errorf("a value reached the record: %s", body)
+			}
+		})
+	}
+}
+
+// A SIGNAL ANOTHER PROCESS SENT IS NO CRASH, though the runtime writes its output
+// like one: whoever sends SIGQUIT asks for the stacks, and a supervisor whose
+// watchdog ran out sends SIGABRT.
+func TestASignalAnotherProcessSentIsNoCrash(t *testing.T) {
+	t.Parallel()
+	for _, sig := range []syscall.Signal{syscall.SIGQUIT, syscall.SIGABRT} {
+		t.Run(sig.String(), func(t *testing.T) {
+			t.Parallel()
+			raw := ended(t, "waits", sig)
+			if !strings.Contains(raw, "goroutine ") {
+				t.Fatalf("the runtime left no stacks:\n%s", raw)
+			}
+			if read, ok := parseCrash(raw); ok {
+				t.Errorf("read as a crash, %s at %+v:\n%s", read.kind, read.frames, raw)
+			}
+		})
+	}
+}
+
+// WHO SENT A SIGNAL IS READ FROM ITS CODE, but for a SIGQUIT, which a terminal
+// sends with another. On macOS a native library's own abort has the code of a
+// signal from outside, so there the thread it reached decides.
+func TestWhoSentASignalIsReadFromItsCode(t *testing.T) {
+	t.Parallel()
+	const native = "signal arrived during cgo execution"
+	for name, c := range map[string]struct {
+		goos string
+		over []string
+		sent bool
+	}{
+		"the stacks, asked for at a terminal": {"linux",
+			[]string{"SIGQUIT: quit", "PC=0x1 m=0 sigcode=128", ""}, true},
+		"a watchdog's, with the thread in native code": {"linux",
+			[]string{"SIGABRT: abort", "PC=0x1 m=0 sigcode=0", native}, true},
+		"a native library's own abort": {"linux",
+			[]string{"SIGABRT: abort", "PC=0x1 m=0 sigcode=18446744073709551610", native}, false},
+		"somebody's on macOS": {"darwin",
+			[]string{"SIGABRT: abort", "PC=0x1 m=0 sigcode=0", ""}, true},
+		"a native library's own abort on macOS": {"darwin",
+			[]string{"SIGABRT: abort", "PC=0x1 m=0 sigcode=0", native}, false},
+		"somebody's, with an address after its code": {"linux",
+			[]string{"SIGSEGV: segmentation violation", "PC=0x1 m=0 sigcode=0 addr=0x3e800000539", ""}, true},
+		"a segmentation fault": {"linux",
+			[]string{"SIGSEGV: segmentation violation", "PC=0x1 m=0 sigcode=1 addr=0x0", native}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s, ok := signalOver(c.over)
+			if !ok {
+				t.Fatalf("no signal read over the stacks: %q", c.over)
+			}
+			if got := s.sent(c.goos); got != c.sent {
+				t.Errorf("sent by another process = %v, want %v: %+v", got, c.sent, s)
 			}
 		})
 	}
@@ -188,6 +293,10 @@ func TestACrashIsReadByItsShape(t *testing.T) {
 		{"no thread to be had", "\nruntime stack:\nruntime.throw({0x1, 0x2})\n\t/go/src/runtime/panic.go:1 +0x1\n" +
 			"runtime.newosproc(0x1)\n\t/go/src/runtime/os_linux.go:2 +0x1\n", "", false, 0},
 		{"another fatal error", moduleTrace("", "runtime.throw", modulePrefix+"internal/x.f"), FatalOther, true, 1},
+		{"a fault in the runtime itself", "SIGSEGV: segmentation violation\nPC=0x1 m=5 sigcode=1 addr=0x8\n\n" +
+			"goroutine 0 gp=0x1 m=5 mp=0x2 [idle]:\nruntime.scanobject(0x1)\n\t/go/src/runtime/mgcmark.go:2 +0x1\n\n" +
+			"goroutine 1 gp=0x3 m=nil [chan receive]:\n" + modulePrefix + "internal/x.wait()\n\t/srv/x.go:3 +0x1\n",
+			FatalOther, true, 0},
 		{"nothing written", "\n\n", "", false, 0},
 	}
 	for _, c := range cases {
@@ -327,6 +436,25 @@ func TestTheLastCrashIsHandedOverOnce(t *testing.T) {
 		if again, err := n.Left(); err != nil || again != nil {
 			t.Errorf("%s: handed over again: %+v, %v", name, again, err)
 		}
+	}
+}
+
+// THE STACKS SOMEBODY ASKED FOR ARE NOT HANDED OVER, and don't wait for the start after
+// the next either. Not parallel: crash output is the process's.
+func TestTheStacksSomebodyAskedForAreNotHandedOver(t *testing.T) {
+	disarmed(t)
+	dir := t.TempDir()
+	kept := leaves(t, dir, map[string]string{crashFile: "SIGQUIT: quit\nPC=0x1 m=0 sigcode=0\n\n" +
+		"goroutine 0 gp=0x1 m=0 mp=0x2 [idle]:\nruntime.futex(0x1)\n\t/go/src/runtime/sys_linux_amd64.s:2 +0x1\n"})
+	n, err := OpenNextStart(dir, releaseOrigin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if left, err := n.Left(); err != nil || len(left) != 0 {
+		t.Errorf("handed over %+v, %v; want nothing", left, err)
+	}
+	if exists(filepath.Join(kept, leftCrashFile)) {
+		t.Error("the stacks are still there")
 	}
 }
 

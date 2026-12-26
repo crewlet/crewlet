@@ -10,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/authapi"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
@@ -101,6 +102,7 @@ func tryBuild(t *testing.T, b config.Bootstrap,
 		Clients:   auth.NewClients(&b),
 		Audit:     &recordingAudit{},
 		Devices:   noDevices{},
+		Marks:     memory.NewFleet(),
 		Now:       func() time.Time { return clock },
 	}
 	if replace != nil {
@@ -127,6 +129,11 @@ func tryBuild(t *testing.T, b config.Bootstrap,
 		behalf := opts.Behalf
 		opts.EndsFor = func(p iam.Principal) authapi.Ender { return behalf(p) }
 	}
+	if opts.Elsewhere == nil {
+		// NO CASE HERE LOOKS UP ELSEWHERE unless it says so, and one that did
+		// by mistake is a panic rather than a write nobody counts.
+		opts.Elsewhere = func(iam.Principal) authapi.Opener { return nil }
+	}
 	svc, err := authapi.New(opts)
 	if err != nil {
 		return nil, err
@@ -152,12 +159,18 @@ func fixtureSigner(t *testing.T) *session.Signer {
 // signerOn is [fixtureSigner] on a clock the case moves.
 func signerOn(t *testing.T, now func() time.Time) *session.Signer {
 	t.Helper()
+	return signerWith(t, fleettime.New(now, nil))
+}
+
+// signerWith is [signerOn] on a fleet clock of the case's own.
+func signerWith(t *testing.T, fleet fleettime.Clock) *session.Signer {
+	t.Helper()
 	signer, err := session.New(session.Options{
 		Material: runtoken.Material{
 			ActiveID: "k1",
 			Keys:     []runtoken.KeyMaterial{{ID: "k1", Material: "a-fixture-signing-key"}},
 		},
-		Clock: fleettime.New(now, nil),
+		Clock: fleet,
 	})
 	if err != nil {
 		t.Fatalf("session.New: %v", err)
@@ -182,8 +195,14 @@ func (stubDirectory) SignIn(context.Context, string, string) (iamdomain.SignIn, 
 	return iamdomain.SignIn{}, nil
 }
 
-func (stubDirectory) PersonByIssuer(context.Context, string) (iamdomain.Sighting, error) {
-	return iamdomain.Sighting{}, nil
+func (stubDirectory) IssuerHolder(context.Context, string, uint64) (string, bool, error) {
+	return "", true, nil
+}
+
+func (stubDirectory) PersonByIssuer(context.Context, string) (iamdomain.Sighting,
+	iamdomain.Counters, error) {
+
+	return iamdomain.Sighting{}, iamdomain.Counters{}, nil
 }
 
 // InvitationByID answers nobody issued it, on rows that vouch for that — as a
@@ -233,8 +252,12 @@ func (stubWriter) Revoke(context.Context, string, string, string) (statelog.Resu
 	return applied(statelog.Position{}), nil
 }
 
-func (stubWriter) Redeem(context.Context, iamdomain.Redemption) (statelog.Result, error) {
-	return applied(statelog.Position{}), nil
+func (stubWriter) Redeem(context.Context, iamdomain.Redemption) (iamdomain.Redeemed, error) {
+	return iamdomain.Redeemed{Result: applied(statelog.Position{})}, nil
+}
+
+func (stubWriter) SpendSecondFactor(context.Context, iamdomain.FactorSpend) (iamdomain.FactorSpent, error) {
+	return iamdomain.FactorSpent{Result: applied(statelog.Position{})}, nil
 }
 
 func (stubWriter) SetCredentials(context.Context, iamdomain.CredentialSet) (statelog.Result, error) {

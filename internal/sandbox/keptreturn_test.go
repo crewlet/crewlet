@@ -140,7 +140,7 @@ func TestABoxNotClearedWaitsWithWhatItWasHanded(t *testing.T) {
 		ctx, cut := context.WithCancel(t.Context())
 		defer cut()
 		rig.runner.Prepare = func(ctx context.Context) error { cut(); return ctx.Err() }
-		provider.onKeep = func() error { return errors.New("a file would not open") }
+		provider.onKeep = func(context.Context) error { return errors.New("a file would not open") }
 		if _, err := rig.coordinator.Launch(ctx, m, nextTurn(t, rig, logbook, "t3", base)); err == nil {
 			t.Fatal("the launch did not fail")
 		}
@@ -205,7 +205,7 @@ func TestAMarkedBoxIsDeletedNotGivenBack(t *testing.T) {
 		rig, logbook, provider, store, meter, m := keepingNode(t, 32<<30)
 		kept, base := keptFor(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-b1", "b1's"))
 		req := nextTurn(t, rig, logbook, "t4", base)
-		provider.onKeep = func() error { return fmt.Errorf("%w: box %s", errMarkedBox, kept.Box) }
+		provider.onKeep = func(context.Context) error { return fmt.Errorf("%w: box %s", errMarkedBox, kept.Box) }
 		rig.runner.StartErr = errJobNotStarted
 		if _, err := rig.coordinator.Launch(t.Context(), m, nextTurn(t, rig, logbook, "t3", base)); err == nil {
 			t.Fatal("the launch did not fail")
@@ -280,7 +280,7 @@ func TestATurnsOpeningWaitsForABoxBeingGivenBack(t *testing.T) {
 		rig, logbook, provider, _, _, m := keepingNode(t, 32<<30)
 		_, base := keptFor(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-b1", "b1's"))
 		clearing := make(chan struct{})
-		provider.onKeep = func() error { <-clearing; return nil }
+		provider.onKeep = func(context.Context) error { <-clearing; return nil }
 		rig.runner.StartErr = errJobNotStarted
 		if _, err := rig.coordinator.Launch(t.Context(), m, nextTurn(t, rig, logbook, "t3", base)); err == nil {
 			t.Fatal("the launch did not fail")
@@ -404,7 +404,7 @@ func TestWhatAScrubAtATakeRemovedIsToldToTheNextTurn(t *testing.T) {
 				}
 				if tc.fails {
 					returned(t, provider, store, kept)
-				} else if !rig.coordinator.keepBox(t.Context(), settled(rig, "t3")) {
+				} else if !keeps(t, rig.coordinator, settled(rig, "t3")) {
 					t.Fatal("the box was not kept")
 				}
 				if r := recordedNow(t, store, kept.Box); !slices.Equal(r.Removed, tc.want) {
@@ -484,7 +484,7 @@ func TestALaunchWaitsForItsBoxToBeGivenBack(t *testing.T) {
 		kept, base := keptFor(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-b1", "b1's"))
 		next := nextTurn(t, rig, logbook, "t4", base)
 		clearing := make(chan struct{})
-		provider.onKeep = func() error { <-clearing; return nil }
+		provider.onKeep = func(context.Context) error { <-clearing; return nil }
 		rig.runner.StartErr = errJobNotStarted
 		if _, err := rig.coordinator.Launch(t.Context(), m, nextTurn(t, rig, logbook, "t3", base)); err == nil {
 			t.Fatal("the launch did not fail")
@@ -743,7 +743,7 @@ func TestANextTurnHasABoxGivenBackOnlyFromADeadLaunch(t *testing.T) {
 	}{
 		"dead": {taker: func(*testing.T, *coordRig, *keepingProvider) {}, back: true},
 		"dead, its box not cleared": {taker: func(_ *testing.T, _ *coordRig, provider *keepingProvider) {
-			provider.onKeep = func() error { return errors.New("a file would not open") }
+			provider.onKeep = func(context.Context) error { return errors.New("a file would not open") }
 		}, back: true, sealed: true},
 		"launching on another node": {taker: func(t *testing.T, rig *coordRig, _ *keepingProvider) {
 			if _, err := rig.pending.BeginLaunch(t.Context(), PendingRun{TurnID: "t3", AgentHandle: "swe", AgentID: sweID,

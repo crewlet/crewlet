@@ -295,6 +295,11 @@ func directoryCensuses() map[string]directoryPlanned {
 	// until a page of them matches.
 	statement, args = peoplePageStatement(PeopleQuery{After: "p0", Q: "jane"}, DefaultPageSize)
 	out["a page of a search"] = directoryPlanned{statement, args}
+
+	// ONE PERSON'S SESSIONS AND CREDENTIALS, sought by the person and sorted:
+	// a set one person bounds, never the table.
+	out["a part of one person's sessions"] = directoryPlanned{personSessionsStatement, []any{"p1", 10, "s1"}}
+	out["one person's credentials"] = directoryPlanned{personCredentialsStatement, []any{"p1"}}
 	return out
 }
 

@@ -203,8 +203,8 @@ type refusingWriter struct {
 	err error
 }
 
-func (w refusingWriter) Redeem(context.Context, iamdomain.Redemption) (statelog.Result, error) {
-	return statelog.Result{}, w.err
+func (w refusingWriter) Redeem(context.Context, iamdomain.Redemption) (iamdomain.Redeemed, error) {
+	return iamdomain.Redeemed{}, w.err
 }
 
 // A REFUSED REDEMPTION SAYS WHOSE PROBLEM IT IS.
@@ -337,20 +337,22 @@ type recordingWriter struct {
 }
 
 func (w *recordingWriter) Redeem(_ context.Context, in iamdomain.Redemption) (
-	statelog.Result, error) {
+	redeemed iamdomain.Redeemed, err error) {
 
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.enrolled = append(w.enrolled, in)
 	if len(w.refusals) == 0 {
 		if w.unresolved {
-			return statelog.Result{Outcome: statelog.OutcomeUnknown, OpID: in.OpID}, nil
+			redeemed.Result = statelog.Result{Outcome: statelog.OutcomeUnknown, OpID: in.OpID}
+			return redeemed, nil
 		}
-		return applied(statelog.Position{}), nil
+		redeemed.Result = applied(statelog.Position{})
+		return redeemed, nil
 	}
-	err := w.refusals[0]
+	err = w.refusals[0]
 	w.refusals = w.refusals[1:]
-	return statelog.Result{}, err
+	return redeemed, err
 }
 
 func (w *recordingWriter) OpenSession(ctx context.Context,

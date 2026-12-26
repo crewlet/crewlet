@@ -752,11 +752,18 @@ func TestAParkCarriesWhatTheTurnWrote(t *testing.T) {
 	t.Parallel()
 	e, _ := starting(t, refusingModels(t))
 	rig := rigRuns(t, e, nil)
+	// THE ROW THE LAUNCH WOULD HAVE OPENED, which the stub opens none of.
+	opened, err := e.sandbox.Load().pending.BeginLaunch(t.Context(), sandbox.PendingRun{
+		TurnID: "run-code", AgentHandle: "swe", Role: "SWE",
+	}, sandbox.Fence{})
+	if err != nil {
+		t.Fatalf("BeginLaunch: %v", err)
+	}
 	company := e.Company()
 	seat := company.Org.AgentSeatByHandle("swe")
 	turnContext := &turnctx.Turn{RunID: "run-code", Seat: seat, Org: company.Org}
 	r, err := company.RunnerFor(t.Context(), "swe", nil, RunnerInput{Fleet: fleettime.New(nil, nil),
-		Reply: turn.NoReply(), Launcher: launcherStub{}, Sessions: e.sessions,
+		Reply: turn.NoReply(), Launcher: launcherStub{job: opened.LaunchID}, Sessions: e.sessions,
 		Turn: runner.Turn{RunID: "run-code", Context: turnContext},
 	})
 	if err != nil {
@@ -766,12 +773,6 @@ func TestAParkCarriesWhatTheTurnWrote(t *testing.T) {
 		turn.Input{RunID: "run-code", Reply: turn.NoReply()})
 	if err != nil || !res.Suspended {
 		t.Fatalf("turn.Run = %+v, %v; the turn did not park", res, err)
-	}
-	// THE ROW THE LAUNCH WOULD HAVE OPENED, which the stub opened none of.
-	if _, err := e.sandbox.Load().pending.BeginLaunch(t.Context(), sandbox.PendingRun{
-		TurnID: "run-code", AgentHandle: "swe", Role: "SWE",
-	}, sandbox.Fence{}); err != nil {
-		t.Fatalf("BeginLaunch: %v", err)
 	}
 	written := &turnctx.Written{}
 	written.Add(workletTask)

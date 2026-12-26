@@ -147,14 +147,15 @@ func asStopped(n *coord.NodeAway) *coord.NodeAway {
 }
 
 // stoppedEntry is what node says of itself while process stands in for its engine, which by had
-// stopped, and whoStopped that by again.
+// stopped, and whoStopped that by again, with the process that says so.
 func stoppedEntry(node, process string, by engineparent.Stopped) coord.NodeAway {
 	return coord.NodeAway{Node: node, Boot: process, Reason: coord.AwayStop, State: coord.AwayStopped,
 		By: by.By, ByKind: by.ByKind, OperatorID: by.OperatorID, Since: by.Since.UTC()}
 }
 
 func whoStopped(entry coord.NodeAway) *engineparent.Stopped {
-	return &engineparent.Stopped{By: entry.By, ByKind: entry.ByKind, OperatorID: entry.OperatorID, Since: entry.Since}
+	return &engineparent.Stopped{By: entry.By, ByKind: entry.ByKind, OperatorID: entry.OperatorID, Since: entry.Since,
+		Process: entry.Boot}
 }
 
 // isDown is entry, a node's that somebody stopped, once its engine has ended: nobody answers for

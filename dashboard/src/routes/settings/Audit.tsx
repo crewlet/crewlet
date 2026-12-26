@@ -1088,11 +1088,9 @@ function AuditTrail() {
     // so a full one whose oldest row is still after the window's start is a
     // busy week reaching further back than a page — the same test.
     oldest(list(workData?.records), PAGE.work, "worklet");
-    oldest(
-      list(identity.page?.events).map((entry) => ({ at: entry.at ?? "" })),
-      PAGE.identity,
-      "identity",
-    );
+    // THE IDENTITY TRAIL SAYS SO ITSELF: its page ends at a size in bytes as
+    // well as at its row count, and `next` is set wherever more follow.
+    if (identity.page?.next) short.push("identity");
     oldest(
       list(runtimeData?.events).map((event) => ({ at: event.timestamp })),
       PAGE.runtime,

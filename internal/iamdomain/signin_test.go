@@ -11,7 +11,6 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/secrets"
-	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // A SIGN-IN IS TOLD WHICH KEYS PASSWORDS ARE UNDER, WHOEVER IT NAMES.
@@ -199,7 +198,7 @@ func TestAPasswordIsRefusedUnlessItsDigestIsSealed(t *testing.T) {
 			return err
 		})
 	}
-	redeem := func() (statelog.Result, error) {
+	redeem := func() (iamdomain.Redeemed, error) {
 		person := uuid.Must(uuid.NewV7()).String()
 		password := aPassword(person)
 		password.Verifier = "argon"

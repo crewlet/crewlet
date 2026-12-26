@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"maps"
 	"net/http"
 	"slices"
 	"sync"
@@ -12,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
@@ -116,10 +116,10 @@ const (
 // Every failure (unknown login, wrong password, suspended or removed person,
 // bad second factor) answers [httpjson.CodeSignInRefused] with a 401 after one
 // derivation, distinguishable only in this node's log; the package doc says why
-// both halves are needed. Where a password can't be checked here, every one but
-// the second factor's is [Service.refuseUnchecked]'s 503 instead.
+// both halves are needed. Where a password can't be checked here, every one short
+// of a right password is [Service.refuseUnchecked]'s 503 instead.
 func (s *Service) Login(w http.ResponseWriter, r *http.Request) {
-	source := s.sourceOf(r)
+	source, began := s.sourceOf(r), s.begins(r.Context())
 
 	body, err := httpjson.ReadBody(w, r, MaxLoginBodyBytes)
 	if err != nil {
@@ -140,7 +140,18 @@ func (s *Service) Login(w http.ResponseWriter, r *http.Request) {
 	}
 	defer adm.ticket.Release()
 
-	found, method := s.resolve(r.Context(), in.Login)
+	bounded, cancel := context.WithTimeout(r.Context(), signInBudget)
+	defer cancel()
+	found, method, err := s.resolve(r.Context(), in.Login)
+	if err != nil {
+		if s.decoy(w, r, in.Password) {
+			noRows(w)
+		}
+		return
+	}
+	if found.Elsewhere {
+		r = r.WithContext(bounded)
+	}
 	held := found.Person
 	adm.ticket.About(held.ID)
 	// THE ATTEMPT AS THE AUDIT TRAIL COUNTS IT: where it came from and
@@ -222,7 +233,7 @@ func (s *Service) Login(w http.ResponseWriter, r *http.Request) {
 		}
 		attempt.Method = types.FailSecondFactor
 		var factored bool
-		if factor, factored = s.proveSecondFactor(w, r, adm, attempt, held,
+		if factor, factored = s.proveSecondFactor(w, r, adm, attempt, found,
 			in.Code); !factored {
 			return
 		}
@@ -230,15 +241,50 @@ func (s *Service) Login(w http.ResponseWriter, r *http.Request) {
 	// THE SIGN-IN HAS SUCCEEDED, so this is the one instant a verifier
 	// written under an older cost can be rewritten: the plaintext is in hand.
 	// DEFERRED, so it starts once this has answered — see
-	// [Service.rehashPassword].
-	if stale {
+	// [Service.rehashPassword]. LEFT AS IT IS on a sign-in looked up elsewhere:
+	// the rewrite is this node's own write, and the next sign-in makes it.
+	if stale && !found.Elsewhere {
 		defer s.rehashPassword(r, held.ID, password, in.Password)
 	}
 
-	adm.ticket.Succeed()
 	s.completeSignIn(w, r, held, signIn{
-		method: types.SignInPassword, factor: factor.factor,
+		adm: adm, method: types.SignInPassword, factor: factor.factor,
+		proof:     iamdomain.SessionProof{Password: password.ID, Factor: factor.credential},
+		elsewhere: found.Elsewhere, after: provedOn(found), began: began,
 	})
+}
+
+// signInBudget bounds a sign-in looked up on another node, its look-up included:
+// FIFTEEN SECONDS, one node gone silent under the look-up (three) and under each
+// of a step-up's three writes (four each): the code, the end of the session it
+// replaces and the new one's start. Past it a person is better told to try again.
+// A sign-in on this node's own rows has none.
+const signInBudget = 15 * time.Second
+
+// noRows is a sign-in no node's rows could answer ([ErrNoRows]), once it has spent
+// the derivation every other spends: about this server and the same for every
+// login, so it is no roster. Nothing was checked, so nothing is counted.
+func noRows(w http.ResponseWriter) {
+	httpjson.UnavailableWith(w, httpjson.CodeUnavailable, auth.RetryIdentity(nil),
+		httpjson.Detail{"detail": "This server can't sign anyone in right now. Try again in a moment."})
+}
+
+// provedOn is what the rows a sign-in was checked on were current through, for the
+// node that writes it to wait for: nothing where that is this one.
+func provedOn(found iamdomain.SignIn) statelog.Position {
+	if !found.Elsewhere {
+		return statelog.Position{}
+	}
+	return found.At
+}
+
+// opener is what a sign-in of person's writes through: another node where one's
+// rows answered its look-up, and this node's own writer otherwise.
+func (s *Service) opener(elsewhere bool, person iam.Principal) Opener {
+	if elsewhere {
+		return s.elsewhere(person)
+	}
+	return s.behalf(person)
 }
 
 // rehashPassword rewrites a password verifier written under a weaker cost at
@@ -441,7 +487,9 @@ func (h *rehashes) stop(ctx context.Context) {
 // IT REPORTS WHICH SPELLING IT TRIED, for the log line alone: an operator
 // diagnosing a failed sign-in needs to know whether the value was read as a
 // login or as an address, and the caller is told neither.
-func (s *Service) resolve(ctx context.Context, typed string) (iamdomain.SignIn, string) {
+//
+// THE ONE ERROR IS [ErrNoRows], which every login typed here would meet.
+func (s *Service) resolve(ctx context.Context, typed string) (iamdomain.SignIn, string, error) {
 	login, blind, method := typed, "", "login"
 	if looksLikeAddress(typed) {
 		login, method = "", "address"
@@ -454,8 +502,11 @@ func (s *Service) resolve(ctx context.Context, typed string) (iamdomain.SignIn, 
 		// else, which is correct here for once: telling somebody the
 		// store is down is telling them this login might be real.
 		log.WarnContext(ctx, "api_sign_in_lookup_failed", "error", err)
+		if errors.Is(err, ErrNoRows) {
+			return iamdomain.SignIn{}, method, err
+		}
 	}
-	return found, method
+	return found, method, nil
 }
 
 // addressBlind is an address as the directory holds it, or empty, logged, where
@@ -540,7 +591,7 @@ type factorUse struct {
 	verifier string
 
 	// remaining is how many recovery codes are left once this one is
-	// spent, as the spend itself established.
+	// spent, as the spend itself established ([iamdomain.FactorSpent]).
 	remaining int
 }
 
@@ -576,16 +627,16 @@ func (s *Service) checkSecondFactor(ctx context.Context, held iamdomain.Sighting
 			// and it is read from the credential rather than kept in
 			// memory: the node that accepts the next code is rarely
 			// the node that accepted the last.
-			step, matched := credential.VerifyTOTP(seed, code, s.now(), lastStep(c))
+			step, matched := credential.VerifyTOTP(seed, code, s.now(), c.LastStep())
 			app = factorUse{factor: types.FactorTOTP, credential: c.ID, step: step}
 			appOK = matched
 		}
 	}
 	if c, ok := firstCredential(held.Credentials, iamdomain.MethodRecovery); ok {
-		verifiers := recoveryVerifiers(c)
+		verifiers := c.RecoveryVerifiers()
 		if i := credential.SpendRecoveryCode(verifiers, code); i >= 0 {
 			recovery = factorUse{factor: types.FactorRecovery, credential: c.ID,
-				verifier: verifiers[i], remaining: len(verifiers) - 1}
+				verifier: verifiers[i]}
 			recoveryOK = true
 		}
 	}
@@ -598,96 +649,28 @@ func (s *Service) checkSecondFactor(ctx context.Context, held iamdomain.Sighting
 	return factorUse{}, false
 }
 
-// errFactorSpent reports a second factor that checked out and had been spent
-// by the time the spend was recorded: a code used twice, the second time
-// concurrently.
-var errFactorSpent = errors.New("authapi: this second factor was already spent")
-
 // spendSecondFactor records a second factor as used, so it can never prove
-// anybody again.
-//
-// Single-use exists only if the use is WRITTEN (TOTP step onto the credential,
-// recovery verifier off it). If the DECIDE's snapshot already records this
-// step or lacks this code, it was spent between check and write: the answer is
-// [errFactorSpent], REFUSED so nothing is published; the verdict is the LAST
-// run's. A FRESH OPERATION ID PER USE ([statelog.NewOpID]), or two uses
-// collapse in the ledger. Only a spend that LANDED AS THIS CALL'S OWN counts
-// ([built]).
-func (s *Service) spendSecondFactor(ctx context.Context, person iamdomain.Sighting,
+// anybody again ([iamdomain.Writer.SpendSecondFactor]). Only a spend that LANDED
+// AS THIS CALL'S OWN counts ([built]), which its caller reads.
+func (s *Service) spendSecondFactor(ctx context.Context, found iamdomain.SignIn,
 	use factorUse) (factorUse, statelog.Result, error) {
 
-	remaining := use.remaining
 	opID := statelog.NewOpID(s.now(), "second-factor")
 	// AUTHORED AS THE PERSON WHOSE CODE IT IS, through no session yet.
-	result, err := s.behalf(madeBy(person, "")).SetCredentials(ctx, iamdomain.CredentialSet{
-		PersonID: person.ID,
-		Apply: func(held []iamdomain.Credential) ([]iamdomain.Credential, error) {
-			spent := true
-			out := make([]iamdomain.Credential, 0, len(held))
-			for _, c := range held {
-				if c.ID != use.credential || !c.RevokedAt.IsZero() {
-					out = append(out, c)
-					continue
-				}
-				switch use.factor {
-				case types.FactorTOTP:
-					if lastStep(c) < use.step {
-						spent = false
-						c = withExtra(c, "last_step", use.step)
-					}
-				case types.FactorRecovery:
-					verifiers := recoveryVerifiers(c)
-					if i := slices.Index(verifiers, use.verifier); i >= 0 {
-						spent = false
-						left := slices.Delete(slices.Clone(verifiers), i, i+1)
-						remaining = len(left)
-						c = withExtra(c, "verifiers", left)
-					}
-				}
-				out = append(out, c)
-			}
-			if spent {
-				// SPENT BY SOMEBODY ELSE between this node's check and
-				// this snapshot: refused here, so nothing is published
-				// — a record of a set that changed nothing, under an
-				// operation that was then answered as though the code
-				// were this sign-in's.
-				return nil, errFactorSpent
-			}
-			return out, nil
-		},
+	spent, err := s.opener(found.Elsewhere, madeBy(found.Person, "")).SpendSecondFactor(ctx, iamdomain.FactorSpend{
+		PersonID: found.Person.ID, Credential: use.credential,
+		Step: use.step, Verifier: use.verifier,
 		OpID:   opID,
 		Reason: "spent a " + string(use.factor) + " second factor",
+		After:  provedOn(found),
 	})
-	if result.OpID == "" {
+	if spent.Result.OpID == "" {
 		// A REFUSAL CARRIES NO RESULT, and the answer still names the
 		// operation, which is how the trail finds it.
-		result.OpID = opID
+		spent.Result.OpID = opID
 	}
-	if err != nil {
-		return factorUse{}, result, err
-	}
-	// WHETHER A SESSION MAY BE OPENED ON THIS SPEND is the result's to say,
-	// and the caller reads it ([built]): an unknown one, or one that landed
-	// as a copy this call cannot prove is its own, has a verdict that may be
-	// another round's — and a session opened on it could be one opened on a
-	// code somebody else spent.
-	use.remaining = remaining
-	return use, result, nil
-}
-
-// withExtra is a credential with one carried field replaced, on a copy of its
-// map so the row the decide read is never written through.
-func withExtra(c iamdomain.Credential, key string, value any) iamdomain.Credential {
-	raw, err := json.Marshal(value)
-	if err != nil {
-		return c
-	}
-	extra := make(map[string]json.RawMessage, len(c.Extra)+1)
-	maps.Copy(extra, c.Extra)
-	extra[key] = raw
-	c.Extra = extra
-	return c
+	use.remaining = spent.Remaining
+	return use, spent.Result, err
 }
 
 // proveSecondFactor checks a presented code and spends it, answering false
@@ -703,9 +686,10 @@ func withExtra(c iamdomain.Credential, key string, value any) iamdomain.Credenti
 // so it leaks no roster. The wrong code reaching the ceiling is announced
 // ([types.IAMSecondFactorThrottled]), once per climb.
 func (s *Service) proveSecondFactor(w http.ResponseWriter, r *http.Request,
-	adm admission, attempt authevents.Failure, held iamdomain.Sighting,
+	adm admission, attempt authevents.Failure, found iamdomain.SignIn,
 	code string) (factorUse, bool) {
 
+	held := found.Person
 	curve, err := s.throttle.AdmitSecondFactor(r.Context(), held.ID)
 	switch {
 	case errors.Is(err, credential.ErrThrottled):
@@ -728,20 +712,17 @@ func (s *Service) proveSecondFactor(w http.ResponseWriter, r *http.Request,
 		s.refuseSecondFactor(w, r, adm, attempt, held, curve, "second factor mismatch")
 		return factorUse{}, false
 	}
-	use, spend, err := s.spendSecondFactor(r.Context(), held, use)
+	use, spend, err := s.spendSecondFactor(r.Context(), found, use)
 	switch {
-	case errors.Is(err, errFactorSpent):
+	case errors.Is(err, iamdomain.ErrFactorSpent):
 		s.refuseSecondFactor(w, r, adm, attempt, held, curve,
 			"second factor already spent")
 		return factorUse{}, false
-	case removed(err):
-		// THE PERSON WAS REMOVED between the read this was decided on and
-		// the spend: nobody is left to sign in as, which is a failed
-		// sign-in like every other — THE ONE refusal, counted on the
-		// attempt's curve and in the trail's count — and not the person's
-		// own curve, since no code was wrong. Rendered by hand it was the
-		// one arm a failure count never saw.
-		s.refuseSignIn(w, r, adm, attempt, "person removed")
+	case proofOver(err):
+		// THE PERSON WAS REMOVED OR SUSPENDED since the read this was
+		// decided on: a failed sign-in like every other, counted on the
+		// attempt's curve, and not the person's own, since no code was wrong.
+		s.refuseSignIn(w, r, adm, attempt, "person removed or suspended")
 		return factorUse{}, false
 	case err != nil:
 		// NOT A REFUSAL: the code was right, and this node could not
@@ -787,8 +768,22 @@ func (s *Service) refuseSecondFactor(w http.ResponseWriter, r *http.Request,
 
 // signIn is how a completed sign-in was proved, for the event it announces.
 type signIn struct {
+	// adm is the attempt, SETTLED BY WHAT ITS SESSION CAME TO
+	// ([Service.openSignIn]): opened, a success; its proof over, a counted
+	// failure; an outage, neither, released by whoever admitted it. Zero for a
+	// way in that is on no curve.
+	adm admission
+
 	method types.SignInMethod
 	factor types.SecondFactor
+
+	// proof is what was proved, which the session's record is judged on, and after
+	// what the rows it was checked on were current through, where another node
+	// answered ([iamdomain.SessionStart.After]): elsewhere, so another writes the
+	// session too ([Opener]).
+	proof     iamdomain.SessionProof
+	after     statelog.Position
+	elsewhere bool
 
 	// stepUp marks a signed-in person confirming who they are again, which
 	// announces itself as a step-up rather than as a fresh sign-in; replaces
@@ -824,6 +819,13 @@ type signIn struct {
 	// opens this under, or the replaced session was opened under, which its
 	// back-channel logout ends it by ([iamdomain.Session.IssuerSession]).
 	issuerSession string
+
+	// began is when the sign-in began, for the issuer's notices to be ordered
+	// against ([signIn.nameable]): at the issuer for one through it, and as the
+	// request came for a password's. Zero can't be told from one before a notice
+	// ([errUndated]). A replacement states none, being as old as the session it
+	// replaces.
+	began fleettime.Happened
 
 	// enrol opens a session that may only enrol a second factor whatever the
 	// policy: an invitation redeemed through the issuer, whose person enrols
@@ -886,23 +888,30 @@ func sessionOpID(lineage uuid.UUID) string {
 	return statelog.StepOpID(lineage.String(), "session")
 }
 
-// personRemoved answers a sign-in whose person was removed from the directory
-// between the read it was decided on and its record ([removed]) — which
-// nothing will ever write again, so it is not a 503 anybody retries.
+// proofOver reports a session refused because what was proved for it no longer
+// holds where it would be recorded: a credential replaced, a second factor set
+// up or a person suspended ([iamdomain.ErrProofOver]) or removed ([removed])
+// since. No retry of the same request changes it, so it is never a 503.
+func proofOver(err error) bool { return errors.Is(err, iamdomain.ErrProofOver) || removed(err) }
+
+// refuseProofOver answers one ([proofOver]) with THE REFUSAL THE WAY IN ALREADY
+// HAS: a session being replaced is one that has ended, and a fresh sign-in is
+// the generic refusal every failed one answers.
 //
-// THE REFUSAL THE WAY IN ALREADY HAS: a session being replaced is one that
-// has ended, and a fresh sign-in is the generic refusal every failed one
-// answers, because a removed person cannot sign in and the caller holds
-// nothing that says otherwise.
-func (s *Service) personRemoved(w http.ResponseWriter, r *http.Request, how signIn) {
-	log.InfoContext(r.Context(), "api_sign_in_person_removed",
-		"replaces", how.replaces)
-	if how.replaces != "" {
-		s.clearSession(w)
-		httpjson.Fail(w, http.StatusUnauthorized, httpjson.CodeSessionRevoked)
+// COUNTED EITHER WAY, as every failed sign-in is ([Service.countRefused]): by
+// how the person proved who they are, since no code was wrong.
+func (s *Service) refuseProofOver(w http.ResponseWriter, r *http.Request, how signIn, why error) {
+	attempt := authevents.Failure{Source: s.sourceOf(r), Method: types.FailPassword}
+	if how.issuer {
+		attempt.Method = types.FailIssuer
+	}
+	if how.replaces == "" {
+		s.refuseSignIn(w, r, how.adm, attempt, why.Error())
 		return
 	}
-	httpjson.Fail(w, http.StatusUnauthorized, httpjson.CodeSignInRefused)
+	s.countRefused(r, how.adm, attempt, why.Error())
+	s.clearSession(w)
+	httpjson.Fail(w, http.StatusUnauthorized, httpjson.CodeSessionRevoked)
 }
 
 // completeSignIn opens the session, sets the cookie and answers.
@@ -938,6 +947,9 @@ func (s *Service) openSignIn(w http.ResponseWriter, r *http.Request,
 	if !how.absolute.IsZero() {
 		signedIn, expires = how.signedIn, how.absolute
 	}
+	if !s.sparedByNotices(w, r, held, how) {
+		return loginResponse{}, false
+	}
 	if how.replaces != "" {
 		// THE SESSION BEING REPLACED ENDS FIRST, and a failure to end it
 		// fails the gesture. In the other order a close that did not land
@@ -963,7 +975,11 @@ func (s *Service) openSignIn(w http.ResponseWriter, r *http.Request,
 		// a step-up to be the same close: a step-up asked again is a new
 		// gesture.
 		closeOp := statelog.StepOpID(lineage.String(), "close-replaced")
-		closed, closeErr := s.behalf(madeBy(held, how.replaces)).CloseSession(
+		//
+		// THROUGH WHAT WILL OPEN THE NEW ONE, never what can only end: with no
+		// other node to open one, the old session stays. A node that closes and
+		// then can't open leaves the person to sign in again.
+		closed, closeErr := s.opener(how.elsewhere, madeBy(held, how.replaces)).CloseSession(
 			r.Context(), how.replaces, held.ID, because, closeOp)
 		if errors.Is(closeErr, iamdomain.ErrSessionEnded) {
 			// ENDED SINCE IT WAS PRESENTED (signed out, revoked): a
@@ -975,8 +991,8 @@ func (s *Service) openSignIn(w http.ResponseWriter, r *http.Request,
 			return loginResponse{}, false
 		}
 		if closeErr != nil {
-			if removed(closeErr) {
-				s.personRemoved(w, r, how)
+			if proofOver(closeErr) {
+				s.refuseProofOver(w, r, how, closeErr)
 				return loginResponse{}, false
 			}
 			gestureFailed(w, r, "api_step_up_close_failed", closeOp, closeErr)
@@ -989,23 +1005,15 @@ func (s *Service) openSignIn(w http.ResponseWriter, r *http.Request,
 			unresolved(w, r, "api_step_up_close_unresolved", closed)
 			return loginResponse{}, false
 		}
-	} else {
-		// A FRESH SIGN-IN ENDS WHATEVER SESSION THIS BROWSER HELD, as a
-		// sign-out does: the cookie set below replaces it, so the session
-		// it named is held by no browser — and was left live on every node
-		// until its absolute deadline, listed as "signed in" on its
-		// person's Account. An invitation redeemed in a browser signed in
-		// as somebody else did exactly that to them. Best effort, as a
-		// sign-out is: the sign-in asked for is not refused over a close
-		// of somebody's other session.
-		s.endEveryHeld(r, s.replacing)
 	}
 	restricted := s.enrolmentOnly(how)
 	// THE PERSON SIGNING IN IS THE AUTHOR, through the session it opens;
 	// the replaced one's close above came through that session.
-	opened, err := s.behalf(madeBy(held, lineage.String())).OpenSession(r.Context(), iamdomain.SessionStart{
+	opened, err := s.opener(how.elsewhere, madeBy(held, lineage.String())).OpenSession(r.Context(), iamdomain.SessionStart{
 		Lineage: lineage.String(), Person: held.ID,
 		AbsoluteExpiresAt: expires,
+		Proof:             how.proof,
+		After:             how.after,
 		// EVERY PATH HERE IS A PROOF — a password and its second factor,
 		// an invitation, a step-up — so the session
 		// is fresh from the instant it was proved, and a step-up surface
@@ -1034,8 +1042,14 @@ func (s *Service) openSignIn(w http.ResponseWriter, r *http.Request,
 		NoWait: how.replaces == "",
 	})
 	if err != nil {
-		if removed(err) {
-			s.personRemoved(w, r, how)
+		if proofOver(err) {
+			s.refuseProofOver(w, r, how, err)
+			return loginResponse{}, false
+		}
+		if errors.Is(err, iamdomain.ErrProofUnstated) {
+			// THIS SURFACE'S OWN MISTAKE: no retry changes what it states.
+			log.ErrorContext(r.Context(), "api_sign_in_proof_unstated", "error", err)
+			httpjson.Fail(w, http.StatusInternalServerError, httpjson.CodeInternalError)
 			return loginResponse{}, false
 		}
 		// A COLLAPSED START ([iamdomain.ErrCollapsed]) arrives here too:
@@ -1051,6 +1065,12 @@ func (s *Service) openSignIn(w http.ResponseWriter, r *http.Request,
 		// session that ended — a cookie that signs its holder out on
 		// their first request, beside an event saying they signed in.
 		unresolved(w, r, "api_sign_in_session_unresolved", opened.Result)
+		return loginResponse{}, false
+	}
+	// THE ACCOUNT LINKED WHEN THE SESSION WAS RECORDED, not when its person was
+	// looked up: a link and its notice may both have landed in between.
+	held.IssuerLink = opened.IssuerLink
+	if !s.recordedBeforeNotices(w, r, held, how, lineage) {
 		return loginResponse{}, false
 	}
 	at := opened.Result.Position
@@ -1076,6 +1096,14 @@ func (s *Service) openSignIn(w http.ResponseWriter, r *http.Request,
 		log.ErrorContext(r.Context(), "api_sign_in_mint_failed", "error", err)
 		httpjson.Fail(w, http.StatusInternalServerError, httpjson.CodeInternalError)
 		return loginResponse{}, false
+	}
+	how.adm.ticket.Succeed()
+	if how.replaces == "" {
+		// A FRESH SIGN-IN ENDS WHATEVER SESSION THIS BROWSER HELD, as a
+		// sign-out does, or it stays live and listed until its deadline with no
+		// browser holding it. ONLY NOW THE NEW ONE IS OPEN: a sign-in that is
+		// refused leaves the browser what it had. Best effort, as a sign-out is.
+		s.endEveryHeld(r)
 	}
 	session.Issue(w, s.boot.API.ExternalBase(), bearer, expires)
 	log.InfoContext(r.Context(), "api_sign_in",
@@ -1128,34 +1156,3 @@ func (s *Service) passwordFloor() int { return s.policy().MinPasswordLength }
 // that person's own sign-in; keyed on a header anybody may send, the stranger
 // would pick their own curve. See internal/api/auth/client.go.
 func (s *Service) sourceOf(r *http.Request) string { return s.clients.Of(r) }
-
-// lastStep reads the last accepted TOTP step off a credential's carried
-// fields, or zero.
-//
-// ZERO MEANS "NOTHING ACCEPTED YET", which is the honest reading of an absent
-// field and the right one: a code cannot have been replayed if none has been
-// spent.
-func lastStep(c iamdomain.Credential) int64 {
-	raw, ok := c.Extra["last_step"]
-	if !ok {
-		return 0
-	}
-	var step int64
-	if err := json.Unmarshal(raw, &step); err != nil {
-		return 0
-	}
-	return step
-}
-
-// recoveryVerifiers reads the hashed recovery codes off a credential.
-func recoveryVerifiers(c iamdomain.Credential) []string {
-	raw, ok := c.Extra["verifiers"]
-	if !ok {
-		return nil
-	}
-	var out []string
-	if err := json.Unmarshal(raw, &out); err != nil {
-		return nil
-	}
-	return out
-}

@@ -175,7 +175,8 @@ func (w *spentWorld) parked(t *testing.T, h *spentHolder) sandbox.PendingRun {
 	}); err != nil {
 		t.Fatalf("Launch: %v", err)
 	}
-	if _, err := w.store.MarkSuspended(ctx, "t1", sandbox.Suspension{State: []byte(`{"messages":[]}`)}); err != nil {
+	if _, err := w.store.MarkSuspended(ctx, "t1", sandbox.Suspension{Launch: sandboxtest.JobOf(t, w.store, "t1"),
+		State: []byte(`{"messages":[]}`)}); err != nil {
 		t.Fatalf("MarkSuspended: %v", err)
 	}
 	sandboxtest.Ask(t, w.store, "t1", sandboxtest.Question("which branch?", sandbox.AskToRequester))
@@ -477,7 +478,8 @@ func TestACompletionRefusedForTheSeatSurvivesToItsHolder(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("Launch: %v", err)
 	}
-	if _, err := w.store.MarkSuspended(t.Context(), "t1", sandbox.Suspension{State: []byte(`{"messages":[]}`)}); err != nil {
+	if _, err := w.store.MarkSuspended(t.Context(), "t1", sandbox.Suspension{Launch: sandboxtest.JobOf(t, w.store, "t1"),
+		State: []byte(`{"messages":[]}`)}); err != nil {
 		t.Fatalf("MarkSuspended: %v", err)
 	}
 	first.coordinator.Stop()
