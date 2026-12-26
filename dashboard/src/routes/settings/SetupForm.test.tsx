@@ -1137,7 +1137,7 @@ test("an untouched credential is not written", async () => {
   expect("api_key" in body.values).toBe(false);
 });
 
-// A PAUSED APP OPENS PAUSED, and an unconfigured one opens on.
+// A PAUSED APP OPENS PAUSED, and an unconfigured one as the engine declares.
 //
 // The toggle was seeded "true" unconditionally, so opening the settings of a
 // deliberately paused integration and saving anything else switched it back
@@ -1145,13 +1145,17 @@ test("an untouched credential is not written", async () => {
 // and something configured is a state to show.
 test("the toggle opens on what the app is set to", () => {
   const enabled = req({ field: "enabled", label: "Accept deliveries", kind: "toggle" });
-  const open = (configured: boolean, value: string) => {
+  const open = (configured: boolean, value: string, declared = "true") => {
     const view = render(
       <SetupForm
         sections={[
           {
             name: "Datadog",
-            tool: { ...tool, configured, requirements: [{ ...enabled, value, present: false }] },
+            tool: {
+              ...tool,
+              configured,
+              requirements: [{ ...enabled, value, present: false, default: declared }],
+            },
           },
         ]}
         title="Datadog"
@@ -1163,11 +1167,13 @@ test("the toggle opens on what the app is set to", () => {
     view.unmount();
     return got;
   };
-  // Nothing configured: on, whatever an unset block reports.
+  // Nothing configured: what the engine declares, whatever an unset block
+  // reports.
   expect(open(false, "false")).toBe("On");
+  expect(open(false, "false", "false")).toBe("Off");
   // Configured and paused: paused.
   expect(open(true, "false")).toBe("Off");
-  expect(open(true, "true")).toBe("On");
+  expect(open(true, "true", "false")).toBe("On");
 });
 
 // NOTHING TO JUDGE IS NOT "UNCONFIGURED".

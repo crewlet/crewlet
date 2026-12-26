@@ -850,12 +850,12 @@ export function SetupForm({
     {
       const key = valueKey(section, r);
       if (r.kind === "toggle") {
-        // ON FOR AN APP NOBODY HAS CONFIGURED, because connecting something
-        // and leaving it switched off is not what anybody means by
-        // connecting it. A configured one opens on ITS OWN STATE, so a
-        // paused integration no longer opens showing On and re-enables
-        // itself on the next Save.
-        initial[key] = configured && r.value === "false" ? "false" : "true";
+        // A configured app opens on ITS OWN STATE, so a paused integration
+        // no longer opens showing On and re-enables itself on the next Save.
+        // ONE NOBODY HAS CONFIGURED opens on what the engine declares: on
+        // for the app itself, since nobody connects one to leave it off, and
+        // off for what a person has to choose (agents reading AWS's IAM).
+        initial[key] = (configured ? r.value : r.default) === "false" ? "false" : "true";
         return;
       }
       // WHAT THIS COMPANY ALREADY ANSWERED, so the form is an edit of a
