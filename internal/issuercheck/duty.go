@@ -167,7 +167,7 @@ type Duty struct {
 	// run is when this NODE's run without a good answer began, zero for none, and
 	// handed whether another node could have had the lease in it. LOSING THE LEASE KEEPS
 	// THEM, or where no node reaches the issuer nothing would ever end; a good answer by
-	// any node ends the run ([Duty.good]).
+	// any node ends the run ([latest]).
 	run    fleettime.Proved
 	handed bool
 
@@ -274,7 +274,7 @@ func (d *Duty) forget() {
 	d.publish(Standing{})
 }
 
-// good ends the run without a good answer.
+// good ends the run without a good answer, and this holding's stretch of it.
 func (d *Duty) good() {
 	d.since, d.run, d.handed = time.Time{}, fleettime.Proved{}, false
 }
@@ -354,7 +354,9 @@ func (d *Duty) pass(ctx context.Context, taken bool) error {
 	}
 	d.tellShort(ctx, all)
 	if !d.run.IsZero() && latest(all).After(d.run) {
-		d.good() // another node's
+		// ANOTHER NODE'S, so nobody has ended for this one's trouble. Its own stretch
+		// without an answer goes on: it is the one to hand on.
+		d.run, d.handed = fleettime.Proved{}, false
 	}
 	refusal := ""
 	if taken {
@@ -395,11 +397,13 @@ func (d *Duty) pass(ctx context.Context, taken bool) error {
 	return failed
 }
 
-// latest is the last good answer about anybody, by any node.
+// latest is the last good answer any node had to an ask, about anybody. A RECORD AS THE
+// SIGN-IN FILED IT IS NONE: its instant is the sign-in's own, which says nothing of what a
+// node hears that asks, and new ones would keep a holder that hears nothing for ever.
 func latest(all []*signIn) fleettime.Proved {
 	var last fleettime.Proved
 	for _, s := range all {
-		if s.filed && s.record.Answered.After(last) {
+		if s.filed && s.record.Answered.After(s.since) && s.record.Answered.After(last) {
 			last = s.record.Answered
 		}
 	}

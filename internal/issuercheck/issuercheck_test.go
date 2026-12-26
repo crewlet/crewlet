@@ -496,6 +496,114 @@ func TestALongStopAndOneNodeCutOffEndNobody(t *testing.T) {
 	}
 }
 
+// PEOPLE SIGNING IN SAY NOTHING OF WHAT A HOLDER HEARS THAT ASKS, however often: one cut
+// off hands on beside a sound node, which ends a closed account's session within the
+// hour, and alone it ends what is past its time. So too where the sign-in is a step-up's,
+// in the place of the same person's last. Mutation: take a record as it was filed for
+// another node's good answer.
+func TestNewSignInsKeepNoHolderThatHearsNothing(t *testing.T) {
+	t.Parallel()
+	for _, every := range []time.Duration{2 * time.Minute, 5 * time.Minute, 10 * time.Minute, 12 * time.Minute} {
+		for name, c := range map[string]struct{ sound, again bool }{
+			"beside a sound node": {true, false}, "beside a sound node, the same people again": {true, true},
+			"alone": {false, false}, "alone, the same people again": {false, true},
+		} {
+			t.Run(fmt.Sprint(every, " ", name), func(t *testing.T) {
+				t.Parallel()
+				synctest.Test(t, func(t *testing.T) {
+					r := newRig(t)
+					r.signInAll(6)
+					r.issuer.give("p0", "gone") // the account is closed there
+					nodes := []*Duty{withoutAWayOut["no way to the issuer"](r)}
+					if c.sound {
+						nodes = append(nodes, r.duty)
+					}
+					stepFor := func(long time.Duration) {
+						for n := range long / every {
+							who := fmt.Sprint("new", n)
+							if c.again {
+								who = "p5"
+							}
+							r.signIn(who, "rt")
+							r.stepAll(every, nodes...)
+						}
+					}
+					stepFor(2 * time.Hour)
+					if c.sound {
+						if r.holder != r.duty || len(r.ended) != 1 || r.ended["p0"] != WhyOver {
+							t.Fatalf("the sound node holds the lease: %t, ended %v", r.holder == r.duty, r.ended)
+						}
+						return
+					}
+					stepFor(3*time.Hour + 30*time.Minute)
+					for _, who := range []string{"p0", "p1", "p2", "p3", "p4"} {
+						if r.ended[who] != WhySilent {
+							t.Fatalf("past the grace: %v", r.ended)
+						}
+					}
+				})
+			})
+		}
+	}
+}
+
+// A HOLDER THAT HEARS NOTHING HANDS ON THOUGH ANOTHER NODE'S ANSWERS KEEP COMING, which
+// only end nobody for it. Mutation: let such an answer begin its ten minutes again.
+func TestAnotherNodesAnswersKeepNoHolderThatHearsNothing(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		r := newRig(t)
+		r.signInAll(6)
+		id := r.signIn("omar", "rt")
+		time.Sleep(12 * time.Hour)
+		cut := withoutAWayOut["no way to the issuer"](r)
+		for range handsOnAfter / Tick {
+			r.stepFor(cut, Tick)
+			omar, _, err := r.fleet.IssuerCheck(t.Context(), id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			omar.Answered = cut.o.Fleet.Proved()
+			if _, won, err := r.fleet.UpdateIssuerCheck(t.Context(), omar); err != nil || !won {
+				t.Fatalf("the other node's answer isn't written: %t, %v", won, err)
+			}
+		}
+		r.stepFor(cut, Tick)
+		if r.holder != nil || len(r.ended) != 0 {
+			t.Errorf("after %v it still holds the lease: %t, ended %v", handsOnAfter+Tick, r.holder != nil, r.ended)
+		}
+	})
+}
+
+// A NODE'S OWN ANSWERS OF BEFORE IT WAS CUT OFF ARE NOBODY ELSE'S: it hands on, and alone
+// ends what is past its time. Mutation: take any answer there ever was for another's.
+func TestAHolderCutOffLaterDoesntGoByItsOldAnswers(t *testing.T) {
+	t.Parallel()
+	for name, sound := range map[string]bool{"alone": false, "beside a sound node": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				r := newRig(t)
+				r.signInAll(40)
+				from := &issuer{good: r.issuer.good, dies: r.issuer.dies}
+				nodes := []*Duty{r.node(from, binding{})}
+				if sound {
+					nodes = append(nodes, r.duty)
+				}
+				r.stepAll(3*time.Hour, nodes...)
+				if r.holder != nodes[0] {
+					t.Fatal("the node to be cut off doesn't hold the lease")
+				}
+				from.answer = silent
+				r.stepAll(5*time.Hour+handsOnAfter+stayOff+2*Tick, nodes...)
+				if sound && (r.holder != r.duty || len(r.ended) != 0) || !sound && len(r.ended) != 40 {
+					t.Errorf("%d of 40 are signed out, the sound node holds the lease: %t", len(r.ended), r.holder == r.duty)
+				}
+			})
+		})
+	}
+}
+
 // WITH NO GRACE NOBODY ENDS FOR ONE NODE'S TROUBLE in ordinary running either, though
 // their time is over ten minutes after the first ask, nor for refusals that stop by then.
 func TestWithNoGraceAMinutesTroubleEndsNobody(t *testing.T) {
