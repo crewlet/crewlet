@@ -14,13 +14,12 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'one TestTwoRunningNodesThatBothStopped'
           - 'cases'
-          - 'suite ./internal/statelog/ ./cmd/crewlet/'
-          - 'suite ./internal/engine/'
-          - 'seeds 8000000-8000500'
-          - 'seeds 10000000-10000250'
-          - 'brkset zu-apart-unsaid zu-peers-all-serve zu-shorter-goes-on zu-evicts-anywhere zr-past-a-running zr-trimmed-unweighed'
+          - 'suite ./internal/statelog/ ./internal/engine/'
+          - 'histp 10000048 10000155 9002403'
+          - 'seeds 10000000-10000500'
+          - 'seeds 9002000-9002500'
+          - 'brkset zh-asks-for-half r-reopens-uncounted'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -29,7 +28,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 0d091186fbf8c76f73086b64123cbaba5a7b2fcc
+          ref: 7f264cb1661cc443cf3ba92dafbf681c92466cd6
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
