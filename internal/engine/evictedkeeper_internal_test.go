@@ -130,7 +130,7 @@ func TestADataNodeThatHangsLeavesTimeForTheNextOne(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		broker, envelopes := memory.NewBroker(), routerEnvelopes(t)
 		hang := make(chan struct{})
-		t.Cleanup(func() { close(hang) })
+		defer close(hang) // Before the nodes stop, which wait for what they serve.
 		var asked atomic.Int32
 		answers := func(context.Context) ([]string, error) {
 			if asked.Add(1) == 1 {
