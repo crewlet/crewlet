@@ -3,6 +3,7 @@ package jsprovision
 import (
 	"context"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -13,6 +14,28 @@ import (
 type countedConn struct{ atomic.Uint64 }
 
 func (c *countedConn) Renewals() uint64 { return c.Load() }
+
+// askedAt is when each request of a read went out. A read asks each on a goroutine of
+// its own, and a bubble's clock moving between two of them orders neither before the
+// other for the race detector: only the lock does.
+type askedAt struct {
+	mu sync.Mutex
+	at []time.Duration
+}
+
+// add notes a request and answers how many there are with it.
+func (a *askedAt) add(at time.Duration) int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.at = append(a.at, at)
+	return len(a.at)
+}
+
+func (a *askedAt) all() []time.Duration {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return slices.Clone(a.at)
+}
 
 // A REQUEST LOST WITH ITS CONNECTION IS ASKED AGAIN ONCE THERE IS A NEW ONE.
 //
@@ -245,9 +268,9 @@ func TestAnEasedReadAsksSeldomOnceAnElectionIsOver(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				start := time.Now()
-				var at []time.Duration
+				var asked askedAt
 				_, err := ReadWith(t.Context(), c.timing, func(ctx context.Context) (int, error) {
-					at = append(at, time.Since(start)) // one at a time: seconds apart
+					asked.add(time.Since(start))
 					<-ctx.Done()
 					return 0, ctx.Err()
 				}, nil)
@@ -257,7 +280,7 @@ func TestAnEasedReadAsksSeldomOnceAnElectionIsOver(t *testing.T) {
 				if took := time.Since(start); took != c.ends {
 					t.Errorf("the read ended after %v, want its ceiling, %v", took, c.ends)
 				}
-				if !slices.Equal(at, c.asked) {
+				if at := asked.all(); !slices.Equal(at, c.asked) {
 					t.Errorf("the read asked at %v, want %v", at, c.asked)
 				}
 			})

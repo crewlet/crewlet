@@ -63,11 +63,10 @@ func TestARequestTheLeaderNeverAnsweredIsAskedAgain(t *testing.T) {
 				}
 				behind := question(func(ctx context.Context) error { return after(ctx, c.told, c.answer) })
 				start := time.Now()
-				var at []time.Duration
+				var asked askedAt
 				v, err := ReadWith(ctx, Clustered(true).Timing().Crossing(handling, crossing, behind),
 					func(ctx context.Context) (int, error) {
-						at = append(at, time.Since(start)) // one at a time: seconds apart
-						if len(at) > 1 {
+						if asked.add(time.Since(start)) > 1 {
 							return 7, nil
 						}
 						return 7, after(ctx, c.arrives, nil)
@@ -75,7 +74,7 @@ func TestARequestTheLeaderNeverAnsweredIsAskedAgain(t *testing.T) {
 				if err != nil || v != 7 {
 					t.Errorf("the read answered (%d, %v), want its reply", v, err)
 				}
-				if !slices.Equal(at, c.asked) {
+				if at := asked.all(); !slices.Equal(at, c.asked) {
 					t.Errorf("the read asked at %v, want %v", at, c.asked)
 				}
 			})
