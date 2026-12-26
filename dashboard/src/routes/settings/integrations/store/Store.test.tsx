@@ -90,7 +90,14 @@ const SHELF: StoreAnswer = {
   modules: [LISTED],
 };
 
-const FRESH: ModuleOffer = { module: STRIPE, installed: null, new: ASKS, reworded: [], stale: [], needed: [] };
+const FRESH: ModuleOffer = {
+  module: STRIPE,
+  installed: null,
+  new: ASKS,
+  reworded: [],
+  stale: [],
+  needed: [],
+};
 
 /** `stripe` as it is installed before an update. */
 const OLD: ModuleRow = { ...STRIPE, version: "2.0.0", digest: digest("b") };

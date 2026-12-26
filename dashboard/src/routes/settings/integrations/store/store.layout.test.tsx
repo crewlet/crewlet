@@ -31,7 +31,12 @@ const ASKS: ModuleAsks = {
   servers: ["payments-docs"],
 };
 
-const listed = (name: string, title: string, category: ModuleCategory, summary: string): StoreModule => ({
+const listed = (
+  name: string,
+  title: string,
+  category: ModuleCategory,
+  summary: string,
+): StoreModule => ({
   name,
   title,
   summary,
@@ -67,7 +72,10 @@ function open(hash: string) {
     const m = SHELF[0]!;
     if (path === "/modules/look") {
       const offered = { ...m, ...m.newest!, connections: [] };
-      return engineAnswer({ module: offered, installed: null, new: ASKS, reworded: [], stale: [], needed: [] }, 200);
+      return engineAnswer(
+        { module: offered, installed: null, new: ASKS, reworded: [], stale: [], needed: [] },
+        200,
+      );
     }
     if (path === "/modules") return engineAnswer({ modules: [] }, 200);
     if (path === "/modules/store") {
