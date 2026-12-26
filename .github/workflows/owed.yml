@@ -1,0 +1,50 @@
+name: owed
+# TEMPORARY, this branch only.
+on:
+  push:
+    branches: [tmp/own-account]
+permissions:
+  contents: read
+concurrency:
+  group: tmp/own-account
+  cancel-in-progress: true
+jobs:
+  run:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: 'iamdomain', pkg: './internal/iamdomain/', run: '.', extra: ''}
+          - {name: 'estate', pkg: './internal/estate/', run: '.', extra: '-race'}
+          - {name: 'authapi', pkg: './internal/api/authapi/', run: '.', extra: '-race'}
+          - {name: 'auth', pkg: './internal/api/auth/', run: '.', extra: ''}
+          - {name: 'iamapi', pkg: './internal/api/iamapi/', run: '.', extra: ''}
+          - {name: 'engine-own', pkg: './internal/engine/', run: 'Own|Change|Session|SignIn|Token|Password|Elsewhere|Link|Access|Account|Refus|Caller', extra: '-race'}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {path: rig, persist-credentials: false}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {path: tree, ref: 1cbbc364c25aef43ed663c77dd0a22a689d1d87f, persist-credentials: false}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: {go-version-file: tree/go.mod, cache: false}
+      - name: run
+        working-directory: tree
+        env:
+          NAME: ${{ matrix.name }}
+          PKG: ${{ matrix.pkg }}
+          RUN: ${{ matrix.run }}
+          EXTRA: ${{ matrix.extra }}
+        run: |
+          set -o pipefail
+          git apply ../rig/files/change.patch; cp -r ../rig/files/extra/. . 2>/dev/null || true
+          if [ -f "../rig/files/breaks/$NAME.sh" ]; then sh "../rig/files/breaks/$NAME.sh"; git diff --stat | tail -n 1; fi
+          export CREWLET_GO=$(command -v go)
+          go vet $PKG > /tmp/vet 2>&1 || { grep -v downloading /tmp/vet | tail -n 40; exit 1; }
+          rc=0; go test -count=1 -timeout 14m $EXTRA -run "$RUN" $PKG > /tmp/out 2>&1 || rc=$?
+          { grep -a '^--- FAIL' /tmp/out | cut -c1-120 | head -n 40; } || true; grep -av 'downloading' /tmp/out | grep -av 'logsink_test' | grep -aE '^ *--- FAIL|_test.go:[0-9]+:|RemoveAll|panic|^ok|^FAIL' | cut -c1-900 | tail -n 30
+          case " $EXTRA " in *" -v "*) grep -aE '^--- (PASS|FAIL): ' /tmp/out | sed -E 's/.*: (.*) \(([0-9.]+)s\)/\2 \1/' | sort -rn | head -n 25 | sed 's/^/SLOW /'; grep -a -A 12 '^running tests:' /tmp/out | sed 's/^/RUNNING /' || true;; esac
+          if [ -f cpu.out ]; then go tool pprof -top -cum usage.test cpu.out 2>/dev/null | head -n 70; fi
+          exit $rc
