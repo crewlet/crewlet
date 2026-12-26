@@ -14,10 +14,9 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'one TestANodeThatWroteNothingInItsGenerationStoodThere'
-          - 'say ./internal/statelog TestRowsThatFollowARecordStop|TestANodeStoodOnlyIn 1'
-          - 'brkset z-record-rows-never-end y-stood-by-number y-stood-other-log'
-          - 'brkset y-stood-where-passed z-stood-is-unfinished z-stood-is-unseen'
+          - 'seeds 3000300-3000500'
+          - 'seeds 5000300-5000500'
+          - 'seeds 7000300-7000500'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -26,7 +25,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 132396db8efa3a6f27859449caf0a1ca66baf054
+          ref: 4924f39d73e7aef9a686979f1f93039aa0eb9f96
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
