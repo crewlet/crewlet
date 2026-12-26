@@ -296,6 +296,15 @@ The agent seat that owns an [atlas](atlas.md) entry is woken when the entry drif
 - **One conversation per entry, and nobody sent it.** Two entries are two turns. The wake names no sender and no actor, its writer the engine, and carries no body: the entry's id, its kind and the change classes are all it says.
 - **Not held, skipped.** Unlike other mail, a wake for a seat that is paused, unplaced or parked on its budget or its models is not published at all, so it is not waiting, out of date, when the seat resumes.
 
+### A module's event wakes agents
+
+A [module](https://github.com/crewlet/crewlet/issues/3722) is an integration that is not part of the engine. Its `module.yaml` says which deliveries are events, whom each one wakes and what those agents are told, and one parser reads the deliveries of every module by it.
+
+- **What an agent reads** comes from the file: what happened, why it reached this agent, what to do and which of the module's tools answers. What somebody wrote stands in a fence with its writer's name.
+- **Who is in a conversation** is remembered for a module that asks for it, in the records Slack's threads use and as long: 90 days from the last event that named the agent or that it caused. An agent somebody waited for still owes an answer to what follows. One that only spoke hears it and owes nothing, or agents in one conversation would answer each other for ever.
+- **An event that names nobody who acted is capped.** It may be the agent's own doing, and nothing can tell: an agent that edits a page, is woken by the edit and edits again would never stop. Such events wake one agent at most 20 times a day about one thing, and 200 times a day for one connection. What is past that is recorded as skipped, with the reason `woken often enough today by events that name nobody`. A day is the counter's, from midnight UTC.
+- **A coordination store that does not answer** costs different things. The cap lets the event through. Who is in the conversation counts as nobody, while the agents the event names are still woken. A setting that can't be read, such as the agent who gets what nobody owns, sends the delivery back for another node to route (`inbound_deferred`, `reason=unread_setting`).
+
 ### A meet's message reaches a run
 
 A `meet_message` is one wake per member joined in the meet when the message is numbered (a member still to join is told by its `meet_start` [how far the meet had got](meets.md#inside-a-meet)), on its seat's inbox, naming the member it is for (`for`) by its key: the seat's handle for the seat's own place, or `<seat>/<turn id>` for a run of the caller's seat called by its turn id ([Meets](meets.md#calling-a-meet)). Its id is derived from the meet, the number and the key, so a message sent again is the same delivery, and its partition its own, so it is decided alone, copies read together as one. A delivery whose `for` is missing, no key, another seat's or no member's is logged and settled unrun. The node holding the seat decides it the moment it reads it, on the inbox as it flows or on the inbox a seat at its cap holds, first match:
