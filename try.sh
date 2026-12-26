@@ -11,7 +11,7 @@ stress) # REGEX COUNT TOGETHER [no: main's test] [how long an eviction waits]: t
 	[ -n "${5:-}" ] && sed -i "s/^const DefaultResolveBudget = 5 \* time.Second/const DefaultResolveBudget = $5 * time.Millisecond/" internal/statelog/publish.go
 	go test -vet=off -c -o /tmp/e.test ./internal/engine || exit 4; git diff --stat | cat
 	(cd internal/engine && GOMAXPROCS=1 /tmp/e.test -test.count="$2" -test.parallel "$3" -test.timeout 20m -test.run "$1") > /tmp/m.log 2>&1; rc=$?
-	echo "== STRESS rc $rc pass $(grep -c '^--- PASS\|^PASS' /tmp/m.log)"; grep -oE '^--- FAIL.*|[A-Z_]+@[0-9]+:[0-9]+ on the log and this node has not applied it within [0-9]+s|^panic.*' /tmp/m.log | sort | uniq -c | head -20 ;;
+	echo "== STRESS rc $rc pass $(grep -c '^--- PASS\|^PASS' /tmp/m.log)"; grep -oE '^--- FAIL.*|[A-Z_]+@[0-9]+:[0-9]+ on the log and this node has not applied it within [0-9]+s|^panic.*' /tmp/m.log | sort | uniq -c | head -20; grep -E '_test\.go:[0-9]+:' /tmp/m.log | cut -c1-400 | head -20; exit 0 ;;
 brkset)
 	bad=0
 	for n in "$@"; do
