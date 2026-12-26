@@ -403,6 +403,40 @@ func TestABoxBeingNamedGoesAtItsAge(t *testing.T) {
 	})
 }
 
+// A BOX BEING NAMED GOES WHERE THE COMPANY SEALS NONE any more and its bytes are needed: its record is
+// closed already, which is no reason to leave it as one somebody took.
+//
+// Mutation: drop only a box whose record says it is there.
+func TestABoxBeingNamedGoesOnceTheCompanySealsNone(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		r := newNamingRig(t, false)
+		c := r.coordinator
+		r.sealed.set(func(l *sealedLog) { l.off = "the company seals no box" })
+		named, _ := r.store.record(r.kept.Box)
+		if left, gone := c.evictKept(t.Context(), r.m, c.diskKeeperOf(Direct), named, false); !left || !gone ||
+			!slices.Contains(r.provider.KilledIDs(), r.kept.Box) {
+			now, _ := r.store.record(r.kept.Box)
+			t.Errorf("the box left the budget %v and the disk %v, its record %+v; want it deleted", left, gone, now)
+		}
+	})
+}
+
+// A BOX CLOSED TO BE NAMED SINCE IT WAS READ IS LEFT TO ITS SEAL by whatever was to drop it: the log
+// may name its archive yet, and a box dropped for another reason would leave nobody to ask.
+//
+// Mutation: hold the record to its turn and taker alone.
+func TestABoxClosedForItsNameSinceItWasReadIsLeft(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		r := newNamingRig(t, true)
+		if closed, gone := r.coordinator.dropAsRead(t.Context(), r.m, r.kept, executorkeep.BoxMismatch); closed || gone {
+			t.Errorf("the drop closed its record %v and deleted it %v, want neither", closed, gone)
+		}
+		r.standing(t, "after a drop off the record it had before")
+	})
+}
+
 // A BOX BEING NAMED IS NEVER BOTH TAKEN AND RESTORED, NOR NEITHER, whatever the log did with its
 // name and whoever asks next: its next turn on the node or on another, before the log answers
 // or after. While it is silent the turn waits; then the work is in one place, and there.

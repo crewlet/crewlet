@@ -744,6 +744,16 @@ var coordinatorEntries = map[string][]entryDrive{
 				HostBox{SandboxID: run.SandboxID, TurnID: run.TurnID}, run)
 		},
 	}},
+	// IT KEEPS A SETTLED RUN'S BOX AND ENDS NO RUN: every step of the ending but that is the holder's.
+	"KeepHosted": {{
+		name:    "a host's pass over the runs of seats other nodes hold",
+		arrange: func(_ *testing.T, rig *coordRig) { rig.coordinator.lease = notLeased },
+		call: func(t *testing.T, rig *coordRig) {
+			if runs, err := rig.pending.ListActive(t.Context()); err == nil {
+				rig.coordinator.KeepHosted(t.Context(), runs, true)
+			}
+		},
+	}},
 	"KeptBoxOf": {{
 		name: "a next turn's launch reading the box its last turn left",
 		call: func(t *testing.T, rig *coordRig) {
@@ -2169,11 +2179,18 @@ func (s *refusingStore) OweEnd(ctx context.Context, turnID string, ending json.R
 	return s.inner.OweEnd(ctx, turnID, ending, facts)
 }
 
-func (s *refusingStore) MarkBoxDone(ctx context.Context, turnID, ending string) (bool, error) {
+func (s *refusingStore) MarkBoxDone(ctx context.Context, turnID, ending, keptOn string) (bool, error) {
 	if s.called("MarkBoxDone") {
 		return false, errRefusedCall
 	}
-	return s.inner.MarkBoxDone(ctx, turnID, ending)
+	return s.inner.MarkBoxDone(ctx, turnID, ending, keptOn)
+}
+
+func (s *refusingStore) MarkBoxKeeper(ctx context.Context, turnID, ending, node, boot string) (bool, error) {
+	if s.called("MarkBoxKeeper") {
+		return false, errRefusedCall
+	}
+	return s.inner.MarkBoxKeeper(ctx, turnID, ending, node, boot)
 }
 
 func (s *refusingStore) MarkFinishing(ctx context.Context, turnID, launch string, passes []HarnessPass,

@@ -3196,6 +3196,8 @@ func (e *Engine) coordinatorOptions(pending sandbox.PendingStore, manager *sandb
 		// seat under, so the seat's next holder can fence this node off
 		// the run. See [sandbox.CoordinatorOptions.Lease].
 		Lease: e.launchFence,
+		// AND WHERE A BOX'S HOST IS, which a seat's new holder waits for to keep the box.
+		BoxHost: e.boxHost,
 		// AND WITH THIS NODE, whose host a direct or container box is on:
 		// only this node touches such a box, a peer holding its seat asks
 		// this one to read it, and this node tells the box's host when it
