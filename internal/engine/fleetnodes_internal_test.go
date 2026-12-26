@@ -179,7 +179,7 @@ func TestEveryRefusalCrossesAsItWasMade(t *testing.T) {
 	}
 	for _, refusal := range []error{ErrInvalidNodeOrder, ErrNodeStarting, ErrNodeRestarting, ErrNodeRunning,
 		ErrNodeDrained, ErrNodeStopping, ErrNodeStopped, ErrNodeKeptRunning, ErrNodeUndecided, ErrNodeRestarted,
-		ErrNodeNotAsked} {
+		ErrNodeNotAsked, ErrSettingsMoved, ErrNothingToKeep} {
 		if got := crossed(fmt.Errorf("%w: and why", refusal)); !errors.Is(got, refusal) {
 			t.Errorf("%v crossed as %v", refusal, got)
 		}

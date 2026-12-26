@@ -159,6 +159,17 @@ func FleetWide(path string) bool {
 	return is
 }
 
+// entrances are the settings and blocks that say who gets in to a node, and where. A change of one can leave the node at work
+// and everybody outside, which the node can't tell.
+var entrances = map[string]bool{"api.auth": true, "api.external_url": true, "api.host": true, "api.port": true,
+	"api.trusted_proxies": true}
+
+// Entrance reports whether the setting at path says who gets in to its node, or where.
+func Entrance(path string) bool {
+	is, _ := nearest(entrances, path)
+	return is
+}
+
 // SettingRules is every rule with the setting or the block it is for, in no order.
 func SettingRules() iter.Seq2[string, SettingRule] { return maps.All(settingRules) }
 
