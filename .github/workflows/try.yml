@@ -14,14 +14,11 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'cases'
-          - 'suite ./internal/statelog/'
-          - 'seeds 0-500'
-          - 'seeds 7000000-7000500'
-          - 'seeds 8000000-8000500'
-          - 'seeds 9000000-9000500'
-          - 'seeds 10000000-10000500'
-          - 'brkset zt-evicted-gave-up zo-void-meanwhile-uncounted nobody-looked-for-before-the-record nobody-looked-for-behind-the-record'
+          - 'suite ./internal/engine/'
+          - 'suite ./cmd/crewlet/ ./internal/worklet/ ./internal/queue/jetstream/'
+          - 'seeds 500-1000'
+          - 'seeds 9000500-9001000'
+          - 'seeds 10000500-10001000'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -30,7 +27,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 5a9f5f8c433eb7b430ea149f67b5c23e626d447f
+          ref: 54214176c1249a9d057cacf4740dd3001695eccf
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
