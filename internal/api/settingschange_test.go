@@ -239,6 +239,8 @@ func TestEveryRefusalOfAChangeIsAnsweredAsItIs(t *testing.T) {
 		// And as an order is refused.
 		{&engine.OthersAway{Nodes: []coord.NodeAway{{Node: "node-c", Reason: coord.AwayRestart}}}, http.StatusConflict, "nodes_away",
 			"node-c is restarting", map[string]any{"actions": []any{"wait", "force"}}},
+		{&engine.HoldsMore{Refusal: &engine.OthersAway{Nodes: []coord.NodeAway{{Node: "node-c", Reason: coord.AwayRestart}}},
+			Lacking: []string{"node-d"}}, http.StatusConflict, "nodes_away", "node-c is restarting", nil},
 		{&engine.RolesNeedNode{Node: "node-b", Roles: []placement.NodeRole{placement.RoleWorkers}}, http.StatusConflict, "node_needed",
 			`"workers"`, map[string]any{"actions": []any{"wait", "force"}}},
 		{fmt.Errorf("%w (node-b: it isn't at work)", engine.ErrNodeNotRunning), http.StatusNotFound, "node_not_running", "it isn't at work", nil},
@@ -261,6 +263,9 @@ func TestEveryRefusalOfAChangeIsAnsweredAsItIs(t *testing.T) {
 				if !reflect.DeepEqual(body[name], tc.more[name]) {
 					t.Errorf("%v is answered with the %s %v, want %v", tc.err, name, body[name], tc.more[name])
 				}
+			}
+			if _, force := tc.more["actions"]; force && !strings.Contains(hint, "force node-b") {
+				t.Errorf("%v is answered with the hint %q, want it to name the node that is forced", tc.err, hint)
 			}
 			if other, said := hints[hint]; said && other != tc.code && tc.code != "node_settings_by_hand" {
 				t.Errorf("%s and %s have a person do the same: %q", other, tc.code, hint)
