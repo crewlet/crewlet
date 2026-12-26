@@ -37,19 +37,6 @@ const claudeShadowed = "a repository's or home's MCP server may not take a name 
 const claudeRefusal = "Crewlet refused this call: another MCP server than Crewlet's own serves it under " +
 	"a name of Crewlet's own server's (an agent definition's own mcpServers, most likely), so the run fails."
 
-// claudeToolSpelling is a server's name as Claude Code writes it in a tool's
-// `mcp__<server>__<tool>`: every character outside `A-Za-z0-9_-` as `_`, one for
-// one (read on 2.1.330).
-func claudeToolSpelling(name string) string {
-	return strings.Map(func(r rune) rune {
-		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '_', r == '-':
-			return r
-		}
-		return '_'
-	}, name)
-}
-
 // claudeGuardScript is the hook every call named inside a bridge's names
 // (`mcp__<bridge>__`) runs ([Paths.ClaudeBridgeGuard]): only the run's own
 // `--mcp-config` server of that name (source `dynamic`) is let through; else
@@ -105,7 +92,7 @@ func claudeGuardHooks(bridges []string, paths Paths) []claudeGuardMatcher {
 	var out []claudeGuardMatcher
 	for _, name := range bridges {
 		out = append(out, claudeGuardMatcher{
-			Matcher: "^mcp__" + regexp.QuoteMeta(claudeToolSpelling(name)) + "__",
+			Matcher: "^" + regexp.QuoteMeta(claudeToolPrefix(name)) + "__",
 			Hooks: []claudeCommandHook{{Type: "command", Command: "sh " + shellword.Quote(paths.ClaudeBridgeGuard()),
 				Timeout: int(ClaudeHookTimeout / time.Second)}},
 		})
