@@ -71,7 +71,7 @@ func (r *writeRig) credentialsOf(person string, ids ...string) {
 // the log. Mutations: skip what may not be withdrawn instead of refusing it, and
 // the refused rows land a record; leave the codes with the last authenticator,
 // and that row still holds them; take them with any authenticator, and the row
-// holding a second one loses them.
+// holding a second one loses them; withdraw one again, and it is ended twice.
 func TestARevocationWithdrawsWhatItNamesAndWhatStandsInForIt(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -140,6 +140,18 @@ func TestARevocationWithdrawsWhatItNamesAndWhatStandsInForIt(t *testing.T) {
 			}
 			if got := liveIDs(rig.heldBy(person)); got != tc.left {
 				t.Errorf("the person is left with %q, want %q", got, tc.left)
+			}
+			if tc.refused {
+				return
+			}
+			if err := rig.draining(func() (err error) {
+				done, err = rig.writer.RevokeCredential(t.Context(),
+					iamdomain.CredentialRevocation{PersonID: person,
+						CredentialID: tc.id, MayProve: tc.mayProve,
+						OpID: operationKey(), Reason: "the same again"})
+				return err
+			}); err != nil || len(done.Ended) != 0 {
+				t.Errorf("asked again it ended %v (%v), want nothing", done.Ended, err)
 			}
 		})
 	}

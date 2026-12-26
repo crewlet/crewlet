@@ -370,9 +370,12 @@ type fakeWriter struct {
 	calls   []string
 	created iamdomain.Creation
 	invited iamdomain.InviteMint
-	updated struct{ OpID string }
-	minted  iamdomain.TokenMint
-	err     error
+	updated struct {
+		OpID string
+		Name *string
+	}
+	minted iamdomain.TokenMint
+	err    error
 
 	// identity is every identity change the surface asked for.
 	identity []iamdomain.IdentityEdit
@@ -513,6 +516,7 @@ func (w *fakeWriter) EditPerson(_ context.Context, in iamdomain.PersonEdit) (
 	statelog.Result, error) {
 
 	w.reason("update", in.Reason)
+	w.updated.Name = in.Name
 	return w.update(in.OpID, func(p iamdomain.Person) (iamdomain.Person, error) {
 		p.Grants, _ = in.Grants.On(p.Grants)
 		return p, nil
@@ -2343,6 +2347,26 @@ func TestALoginAndASeatMoveInOneRecord(t *testing.T) {
 			!strings.Contains(detail, "not cleared") {
 			t.Errorf("%s answered %q, want it told a login is never cleared",
 				name, detail)
+		}
+	}
+}
+
+// A NEW NAME REACHES THE RECORD, and an edit of the grants alone sends none: a
+// nil name leaves the one the person has. Mutation: leave the name out of the
+// edit.
+func TestANewNameReachesTheRecord(t *testing.T) {
+	t.Parallel()
+	for body, want := range map[string]string{"name": "Robert", "add_grants": ""} {
+		r := newRig(t)
+		sent := map[string]any{body: "Robert"}
+		if want == "" {
+			sent = map[string]any{body: []string{"doclet"}}
+		}
+		if got := r.as(administrator(), http.MethodPatch, "/iam/people/"+bob.String(), sent); got.status != http.StatusOK {
+			t.Fatalf("a change of %s answered %d (%v)", body, got.status, got.body)
+		}
+		if name := r.writer.updated.Name; (name != nil) != (want != "") || name != nil && *name != want {
+			t.Errorf("a change of %s sent the name %v, want %q", body, name, want)
 		}
 	}
 }
