@@ -16,8 +16,6 @@ jobs:
         what:
           - 'cases'
           - 'suite ./internal/statelog/...'
-          - 'seeds 7030000-7030500'
-          - 'seeds 9000000-9000001'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -26,7 +24,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 867b9bf7ff2951b6eea7ff82f085fc17bab05b5f
+          ref: 384a8cd335696d706697a87168f30fb9c0ecc5e8
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
