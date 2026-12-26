@@ -797,6 +797,10 @@ type Engine struct {
 	// out of service (callerends.go).
 	endedThrough endedThrough
 
+	// signInLookups is how many sign-ins are being looked up on another node
+	// now, held to [maxSignInLookups].
+	signInLookups atomic.Int64
+
 	// executorLog is the executor log's writes the sandbox runtime records
 	// every capture of a launch's session and every turn's end through: the
 	// router's (estate.ExecutorWrites), set in [New]; nil records neither. A
