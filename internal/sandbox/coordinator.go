@@ -4997,19 +4997,19 @@ func (c *Coordinator) reportStopped(ctx context.Context, run PendingRun) {
 	c.stopped(ctx, run.AgentHandle, run.TurnID)
 }
 
-// FailRun settles a run the turn that launched it cannot suspend into. The engine
-// calls it when the conversation a resume would re-enter never reached the record:
-// the job already executes in its box, and marking the record alone would leave it
-// running for nobody, since no recovery pass reads an inactive record. So it is
-// settled like any lost turn while this node owns the seat. ONLY A RUN STILL
-// LAUNCHING is settled, the one state the failed suspension proves nothing else will
-// act on: a gone record was ended by somebody else, a running run carries a
-// conversation after all (a write reported failed can have landed) and the poll
-// resumes it, any other state belongs to a party that moved it on. A RECORD THE
-// STORE DID NOT READ OUT IS ENDED ALL THE SAME, licensed for a launching run alone
-// and kept until the store answers ([Coordinator.oweEnding]): nothing else on this
-// node looks at one. Where the seat is no longer this node's, [ErrSeatNotHeld].
-func (c *Coordinator) FailRun(ctx context.Context, handle, turnID, reason, detail string) error {
+// FailRun settles a run the turn that launched it cannot suspend into: its job runs
+// in a box, and no recovery pass or poll reads a run left launching. ONLY THE FRAME'S
+// OWN JOB, STILL LAUNCHING, on the row as read and as the ending is decided: a park
+// reported failed can have landed, which the poll resumes, a row gone was ended by
+// somebody else, and one the turn launched again is that launch's. launch is that
+// job, empty where the turn recorded no conversation and so names none: then it is
+// whichever job the row launches, since nothing else says that it is over. A RECORD
+// THE STORE DID NOT READ OUT is ended all the same, on that license, kept until the
+// store answers ([Coordinator.oweEnding]): nothing else on this node looks at one.
+// Where the seat is no longer this node's, [ErrSeatNotHeld].
+func (c *Coordinator) FailRun(ctx context.Context, handle, turnID, launch, reason, detail string) error {
+	e := ending{whileIn: []string{StatusLaunching}, launch: cmp.Or(launch, EveryLaunch), reclaim: true,
+		note: &failureNote{reason: reason, detail: detail}, counted: true}
 	run, found, err := c.pending.Get(ctx, turnID)
 	if err != nil {
 		fence, held := c.leaseOf(handle)
@@ -5018,16 +5018,17 @@ func (c *Coordinator) FailRun(ctx context.Context, handle, turnID, reason, detai
 		}
 		log.WarnContext(ctx, "sandbox_finish_kept", "turn_id", turnID, "error", err.Error(),
 			"detail", "the run's record could not be read to end it; this node ends it once the store answers")
-		c.oweEndingAfter(ctx, PendingRun{TurnID: turnID, AgentHandle: handle}, ending{
-			fence: fence, whileIn: []string{StatusLaunching}, launch: EveryLaunch, reclaim: true,
-			note: &failureNote{reason: reason, detail: detail}, counted: true,
-		}, answerRetrySeed)
+		e.fence = fence
+		c.oweEndingAfter(ctx, PendingRun{TurnID: turnID, AgentHandle: handle}, e, answerRetrySeed)
 		return nil
 	}
-	if !found || run.Status != StatusLaunching {
+	if !found || run.Status != StatusLaunching || (launch != "" && run.LaunchID != launch) {
 		return nil
 	}
-	c.settleFailed(ctx, run, reason, detail)
+	e.fence, e.launch = fenceOf(run), run.LaunchID
+	if _, ours := c.finishLicensed(ctx, run, e); !ours {
+		c.syncSeat(ctx, run.AgentHandle)
+	}
 	return nil
 }
 
@@ -5834,6 +5835,12 @@ func handBackIDs(owed []HandedBack) []string {
 // sweep reclaims a box no run names. LICENSED FOR EVERY LIVE STATUS AND JOB; the FENCE guards kill and
 // delete, and an untaken reply still goes back first ([ErrAnswerOwed]).
 func (c *Coordinator) finish(ctx context.Context, run PendingRun, e ending) (*RecordedEnding, bool) {
+	e.whileIn, e.launch, e.reclaim = Active, EveryLaunch, true
+	return c.finishLicensed(ctx, run, e)
+}
+
+// finishLicensed is [Coordinator.finish] on the license e carries.
+func (c *Coordinator) finishLicensed(ctx context.Context, run PendingRun, e ending) (*RecordedEnding, bool) {
 	if outranked(run, e.fence) {
 		// A newer lease owns the run, as the snapshot says; the store would refuse
 		// the decision too.
@@ -5841,7 +5848,6 @@ func (c *Coordinator) finish(ctx context.Context, run PendingRun, e ending) (*Re
 			"owner_epoch", run.OwnerEpoch, "epoch", e.fence.Epoch)
 		return nil, false
 	}
-	e.whileIn, e.launch, e.reclaim = Active, EveryLaunch, true
 	endCtx, done := detachedEnding(ctx)
 	defer done()
 	decided, err := c.endRecord(endCtx, run, e)

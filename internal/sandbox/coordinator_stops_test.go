@@ -332,7 +332,7 @@ var coordinatorEntries = map[string][]entryDrive{
 	"FailRun": {{
 		name: "a suspension that never reached the row",
 		call: func(t *testing.T, rig *coordRig) {
-			if err := rig.coordinator.FailRun(t.Context(), "swe", "t1",
+			if err := rig.coordinator.FailRun(t.Context(), "swe", "t1", rig.get("t1").LaunchID,
 				types.ExecutorFailureSuspensionUnrecorded,
 				"the suspended conversation could not be written"); err != nil {
 				t.Logf("FailRun: %v", err)

@@ -788,7 +788,7 @@ func TestASettledRunTakesItsIndicatorDown(t *testing.T) {
 
 	// The run is settled rather than resumed: its record is deleted, its box
 	// reclaimed, and the turn suspended into it is over.
-	if err := rt.coordinator.FailRun(t.Context(), "swe", "run-code",
+	if err := rt.coordinator.FailRun(t.Context(), "swe", "run-code", "",
 		types.ExecutorFailureSuspensionUnrecorded,
 		"the suspended conversation could not be written"); err != nil {
 		t.Fatalf("FailRun: %v", err)

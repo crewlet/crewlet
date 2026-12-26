@@ -261,36 +261,50 @@ func TestAParkIsOwedForSilenceAlone(t *testing.T) {
 }
 
 // A RUN THAT NEVER PARKED IS ENDED THOUGH ITS RECORD COULD NOT BE READ: the
-// ending is kept until the store answers, for a launching run alone.
+// ending is kept until the store answers, for the frame's own job alone, still
+// launching.
 //
 // Mutations: give up on the refused read, and the run stays launching for good;
-// license the ending for every status, and it ends the run whose park had landed.
+// license the ending for every status, and it ends the run whose park had landed;
+// license it for every job, and it ends the launch the turn made since; for none
+// where the frame names none, and that run stays launching.
 func TestARunThatNeverParkedIsEndedOnceTheStoreAnswers(t *testing.T) {
 	t.Parallel()
-	for name, parked := range map[string]bool{"still launching": false, "parked after all": true} {
+	for name, c := range map[string]struct {
+		noJob bool // the turn recorded no conversation, and so no job
+		since func(*coordRig)
+		left  string
+	}{
+		"still launching":                          {},
+		"still launching, its frame naming no job": {noJob: true},
+		"parked after all":                         {since: func(r *coordRig) { r.suspend("t1") }, left: StatusRunning},
+		"launched again":                           {since: (*coordRig).launchedAgain, left: StatusLaunching},
+	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			rig := newCoordRig(t)
 			run := rig.launching("t1")
 			rig.coordinator.countRun("swe", StatusLaunching)
-			if parked {
-				rig.suspend("t1")
-			}
 			store := &refusingStore{inner: rig.pending, refuse: []string{"Get", "DecideEnding"}}
 			rig.coordinator.pending = store
-			if err := rig.coordinator.FailRun(t.Context(), "swe", "t1",
+			job := run.LaunchID
+			if c.noJob {
+				job = ""
+			}
+			if err := rig.coordinator.FailRun(t.Context(), "swe", "t1", job,
 				types.ExecutorFailureSuspensionUnrecorded, "the state could not be written"); err != nil {
 				t.Fatalf("FailRun: %v", err)
 			}
 			rig.fireRetries()
+			if c.since != nil {
+				c.since(rig)
+			}
 			store.refuse = nil
 			for range 4 {
 				rig.fireRetries()
 			}
-			if parked {
-				if got := rig.get("t1").Status; got != StatusRunning || len(rig.failures()) != 0 {
-					t.Errorf("a run whose park had landed is %s, lost %v; want it running", got, rig.failures())
-				}
+			if c.left != "" {
+				rig.leftAlone(rig.get("t1"), c.left)
 				return
 			}
 			rig.finished("t1")
@@ -301,5 +315,79 @@ func TestARunThatNeverParkedIsEndedOnceTheStoreAnswers(t *testing.T) {
 				t.Errorf("killed %v, want the run's box %s", killed, run.SandboxID)
 			}
 		})
+	}
+}
+
+// A FAILED PARK ENDS NO OTHER JOB, though its record is read at once: the turn
+// launched again before the frame came to end its own, or between the read and
+// the decision.
+//
+// Mutations: settle whatever job the row launches, and the first case's is ended;
+// license the decision for every job, and the second's is.
+func TestAFailedParkEndsNoLaunchButItsOwn(t *testing.T) {
+	t.Parallel()
+	for name, between := range map[string]bool{"before the read": false, "between the read and the decision": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			rig := newCoordRig(t)
+			run := rig.launching("t1")
+			if between {
+				rig.coordinator.pending = &readThen{PendingStore: rig.pending, then: rig.launchedAgain}
+			} else {
+				rig.launchedAgain()
+			}
+			if err := rig.coordinator.FailRun(t.Context(), "swe", "t1", run.LaunchID,
+				types.ExecutorFailureSuspensionUnrecorded, "the state could not be written"); err != nil {
+				t.Fatalf("FailRun: %v", err)
+			}
+			got := rig.get("t1")
+			if got.LaunchID == run.LaunchID {
+				t.Fatal("the turn did not launch again, so this case asserts nothing")
+			}
+			rig.leftAlone(got, StatusLaunching)
+		})
+	}
+}
+
+// readThen is a run store on which something happens right after the first read.
+type readThen struct {
+	PendingStore
+	then func()
+}
+
+func (s *readThen) Get(ctx context.Context, turnID string) (PendingRun, bool, error) {
+	run, found, err := s.PendingStore.Get(ctx, turnID)
+	if then := s.then; then != nil {
+		s.then = nil
+		then()
+	}
+	return run, found, err
+}
+
+// launchedAgain ends t1's launch, as somebody else would, and opens another.
+func (r *coordRig) launchedAgain() {
+	r.t.Helper()
+	ctx := r.t.Context()
+	decided, ok, err := r.pending.DecideEnding(ctx, "t1", Decision{
+		License: License{Fence: rigLease, WhileIn: Active, Launch: EveryLaunch}, Reason: "over"})
+	if err != nil || !ok {
+		r.t.Fatalf("DecideEnding = %v, %v", ok, err)
+	}
+	if _, ok, err := r.pending.Finish(ctx, "t1", decided.Ending.ID); err != nil || !ok {
+		r.t.Fatalf("Finish = %v, %v", ok, err)
+	}
+	r.launching("t1")
+}
+
+// leftAlone fails the case unless got, t1's run, is in status, its box kept and
+// nothing said of it.
+func (r *coordRig) leftAlone(got PendingRun, status string) {
+	r.t.Helper()
+	if got.Status != status || got.Ending != nil || len(r.failures()) != 0 {
+		r.t.Errorf("the run is %s (ending %+v), lost %v; want it %s and nothing announced",
+			got.Status, got.Ending, r.failures(), status)
+	}
+	if killed := r.provider.KilledIDs(); slices.Contains(killed, got.SandboxID) {
+		r.t.Errorf("killed %v, the box of a run that works on", killed)
 	}
 }
