@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -21,12 +22,14 @@ import (
 )
 
 // fakeFleetNodes is the seam a node is told through: the orders it was given, the
-// refusal it answers them with, and what a node asked for its settings says.
+// refusal it answers them with, what a node asked for its settings says, and what comes of a
+// change of those.
 type fakeFleetNodes struct {
 	orders   []toldNode
 	refuse   error
 	away     []engine.AwayNode
 	settings func(node string) (engine.NodeSettings, error)
+	change   func(node string, c engine.SettingsChange) (engine.SettingsChanged, error)
 }
 
 type toldNode struct {
@@ -50,6 +53,13 @@ func (f *fakeFleetNodes) Settings(_ context.Context, node string) (engine.NodeSe
 		return engine.NodeSettings{Node: node}, nil
 	}
 	return f.settings(node)
+}
+
+func (f *fakeFleetNodes) Change(_ context.Context, node string, c engine.SettingsChange) (engine.SettingsChanged, error) {
+	if f.change == nil {
+		return engine.SettingsChanged{Node: node}, nil
+	}
+	return f.change(node, c)
 }
 
 // AN ORDER REACHES THE ENGINE AS IT WAS ASKED, for the node the path names and by whoever
@@ -201,7 +211,7 @@ func TestEveryRefusalOfAnOrderIsAnsweredAndRecordedAsItIs(t *testing.T) {
 		want := types.NewNodeOrdered(types.NodeOrdered{ActorName: "token:founder", ActorKind: string(iam.ActorOperator),
 			OperatorID: "token:founder", Ordered: "node-b", Action: "restart", Mode: "seal", Now: true, Force: true,
 			Remote: "192.0.2.1", Outcome: tc.outcome, Refusal: tc.refusal})
-		if got, ok := audit.records[0].(*types.NodeOrdered); !ok || *got != want {
+		if got, ok := audit.records[0].(*types.NodeOrdered); !ok || !reflect.DeepEqual(*got, want) {
 			t.Errorf("%v is recorded as %+v, want %+v", tc.err, audit.records[0], want)
 		}
 	}

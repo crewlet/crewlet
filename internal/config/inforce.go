@@ -47,6 +47,19 @@ func (f FlagSettings) Flag(path string) string {
 	return flag
 }
 
+// Overrides is a fault for each of moves that the command line gives, nil for none: the node never reads what its file says
+// of those.
+func (f FlagSettings) Overrides(moves []SettingMove) error {
+	var p problems
+	for _, move := range moves {
+		if flag := f.Flag(move.Path); flag != "" {
+			p.add(field(move.Path), ErrConflict, "%s on this node's command line gives it, and wins over the file. "+
+				"Change it where the node is started from", flag)
+		}
+	}
+	return p.err()
+}
+
 // InForce is every setting that a node started with text as its file runs with, by path. ONE THAT IS EMPTY AND
 // THAT NOBODY GIVES ISN'T THERE: what the engine makes of that is its own to say. r answers for the node's
 // environment, nil for this process's; over puts what the command line gives over what is read of the file,

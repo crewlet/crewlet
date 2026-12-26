@@ -230,7 +230,12 @@ const importCompanyFlag = "import-company"
 // the company it was told to import, once it has. The flag says NOW: given again by a
 // restart, weeks later, it would put that company back over all the company has become.
 func (f *nodeFlags) startedAgain(imported bool) []string {
-	args := []string{"-config=" + *f.cfg.bootstrap}
+	return f.startedBy(*f.cfg.bootstrap, imported)
+}
+
+// startedBy is startedAgain with the settings file at path in the place of the node's own.
+func (f *nodeFlags) startedBy(path string, imported bool) []string {
+	args := []string{"-config=" + path}
 	f.set.Visit(func(given *flag.Flag) {
 		if given.Name == "config" || imported && given.Name == importCompanyFlag {
 			return

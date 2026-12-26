@@ -103,6 +103,42 @@ func TestASettingIsHeldToTheNearestRule(t *testing.T) {
 	}
 }
 
+// WHAT THE WHOLE FLEET IS TO HAVE ALIKE IS IN THE GUIDE, name by name, and is in the file. What a procedure is for isn't
+// among it: its steps say what else of the fleet changes.
+//
+// Mutations: add a setting that isn't there, one that a procedure is for, or one that the guide doesn't name; take one out
+// that it does.
+func TestTheGuideNamesWhatTheFleetHasAlike(t *testing.T) {
+	t.Parallel()
+	_, says, found := strings.Cut(string(readRepoFile(t, "docs", "guides", "node-settings.md")),
+		"**The whole fleet should have some settings alike**")
+	says, _, _ = strings.Cut(says, "\n\n")
+	var named []string
+	for i, said := range strings.Split(says, "`") {
+		if i%2 == 1 {
+			named = append(named, said)
+		}
+	}
+	if !found || len(named) == 0 {
+		t.Fatal("control: the guide names no setting that the whole fleet should have alike")
+	}
+	places := placesOf(reflect.TypeFor[Bootstrap](), "")
+	for path := range fleetWide {
+		if _, there := places[path]; !there || !slices.Contains(named, path) {
+			t.Errorf("%s: a setting or a block of Tier A (%t), named in the guide (%t)", path, there,
+				slices.Contains(named, path))
+		}
+		if rule := RuleOf(path); rule.Class == SettingProcedure {
+			t.Errorf("%s has a procedure of its own, %s", path, rule.How)
+		}
+	}
+	for _, path := range named {
+		if !fleetWide[path] {
+			t.Errorf("the guide says that the whole fleet should have %s alike, and nobody who changes it is told so", path)
+		}
+	}
+}
+
 // AN ENTRY OF A LIST THAT HOLDS A CREDENTIAL HAS AN ID, or a list sent back with its credentials masked has
 // nothing to say which is which by.
 func TestEveryListedCredentialOfANodesFileHasAnID(t *testing.T) {

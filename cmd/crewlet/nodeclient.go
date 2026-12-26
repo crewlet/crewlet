@@ -432,6 +432,9 @@ type nodeRefusal struct {
 	// Node is the node that answers, where its engine is down.
 	Node string
 
+	// Change is a change of a node's settings that only a person can make, for them to make.
+	Change *config.HandChange
+
 	// RetryAfter is the node's Retry-After, zero where it sent none: the
 	// node's word that waiting clears this refusal, and for how long — what a
 	// command that retries a refusal (a code verify a busy node refused)
@@ -478,20 +481,22 @@ func (e *nodeRefusal) asJudgement() *nodeRefusal {
 func nodeError(status int, body []byte, sentToken bool) error {
 	var payload struct {
 		refusalWords
-		Error     string   `json:"error"`
-		Reason    string   `json:"reason"`
-		Node      string   `json:"node"`
-		Actions   []string `json:"actions"`
-		OpID      string   `json:"op_id"`
-		Outcome   string   `json:"outcome"`
-		Unvouched bool     `json:"unvouched"`
+		Error     string             `json:"error"`
+		Reason    string             `json:"reason"`
+		Node      string             `json:"node"`
+		Change    *config.HandChange `json:"change"`
+		Actions   []string           `json:"actions"`
+		OpID      string             `json:"op_id"`
+		Outcome   string             `json:"outcome"`
+		Unvouched bool               `json:"unvouched"`
 	}
 	_ = json.Unmarshal(body, &payload)
 	if msg, ok := credentialRefusal(status, body, sentToken); ok {
 		return errors.New(msg)
 	}
 	refusal := &nodeRefusal{Status: status, Code: payload.Error, Reason: payload.Reason,
-		Node: payload.Node, Actions: payload.Actions, OpID: payload.OpID, Unvouched: payload.Unvouched,
+		Node: payload.Node, Change: payload.Change, Actions: payload.Actions, OpID: payload.OpID,
+		Unvouched: payload.Unvouched,
 		Unsettled: payload.Outcome == string(statelog.OutcomeUnknown),
 		words:     payload.refusalWords}
 	switch {

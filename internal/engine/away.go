@@ -168,6 +168,25 @@ func (a *awayKept) put(entry coord.NodeAway) {
 	a.set(func(*coord.NodeAway) *coord.NodeAway { return &entry })
 }
 
+// takeBack has the record say before again, nil for nothing, where it says entry still, which an order put
+// there that wasn't taken after all. HOW FAR THE NODE HAS GOT SINCE stays as it is, and so does what took
+// that entry's place: it may be stopping by now.
+func (a *awayKept) takeBack(entry coord.NodeAway, before *coord.NodeAway) {
+	a.set(func(says *coord.NodeAway) *coord.NodeAway {
+		if says == nil || says.Reason != entry.Reason || !says.Since.Equal(entry.Since) {
+			return says
+		}
+		if before == nil {
+			return nil
+		}
+		back := *before
+		if says.State != entry.State {
+			back.State, back.InFlight, back.Waits = says.State, says.InFlight, says.Waits
+		}
+		return &back
+	})
+}
+
 // at has the record say how far this node has got on its way down, and what it waits
 // for. One that never started isn't on its way down: what it owes is its return.
 func (a *awayKept) at(state coord.AwayState, waits string) {

@@ -2,6 +2,9 @@ package engine
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -27,6 +30,10 @@ type SettingsFile struct {
 // NodeSettings is a node's settings, as its own process says them.
 type NodeSettings struct {
 	Node string `json:"node"`
+	// Tag tells all that is said here from whatever the node says once any of it is another, and is what a change
+	// made from it names ([SettingsChange.Base]). It is made of what a reader is shown, and so tells nothing more:
+	// that a credential in the file is another one now, under the same mask, it doesn't say.
+	Tag string `json:"tag"`
 	// File is where they are, on the node's machine.
 	File string `json:"file"`
 	// Settings is what the file gives now, in its own shape: a ${VAR} by its name, a credential masked. nil
@@ -61,6 +68,9 @@ const (
 	SettingsEdited SettingsRefusalCode = "edited"
 	// SettingsUndecided is a file of which that couldn't be told.
 	SettingsUndecided SettingsRefusalCode = "undecided"
+	// SettingsByHand is a file written so that only a person can make this one change in it. Another change of the
+	// same file may well be made, so reading the settings never answers it.
+	SettingsByHand SettingsRefusalCode = "by_hand"
 )
 
 // SettingsRefusal is why the engine changes nothing in a node's settings file.
@@ -95,6 +105,8 @@ func (r *SettingsRefusal) Why() string {
 		return "the file was edited since the node started, so what it says now was never tried"
 	case SettingsUndecided:
 		return "whether the file can be changed couldn't be told: " + r.Detail
+	case SettingsByHand:
+		return "the way the file is written, only a person can make this change in it: " + r.Detail
 	}
 	return "the node, which runs another release, gives a reason that this one has no words for: " + string(r.Code)
 }
@@ -102,11 +114,19 @@ func (r *SettingsRefusal) Why() string {
 // errNoSettingsFile is an engine that was given no file, as a test's is.
 var errNoSettingsFile = errors.New("engine: this node was started with no settings file")
 
-// says is what the process of node that goes by the file says of it. runs is whether that is the node's engine,
+// settingsRead is a node's settings file as its process reads it now.
+type settingsRead struct {
+	says NodeSettings
+	// text is what the file holds, and file what that says, nil where it can't be read.
+	text []byte
+	file *config.NodeFile
+}
+
+// read is the file as the process of node that goes by it reads it now. runs is whether that is the node's engine,
 // which runs with what the file held as it started, and not what stands in for one that is down.
-func (s *SettingsFile) says(node string, runs bool) (NodeSettings, error) {
+func (s *SettingsFile) read(node string, runs bool) (settingsRead, error) {
 	if s == nil {
-		return NodeSettings{}, errNoSettingsFile
+		return settingsRead{}, errNoSettingsFile
 	}
 	out := NodeSettings{Node: node, File: s.File.Path(), Effective: []config.SettingInForce{}}
 	file, unread := s.File.Now()
@@ -124,7 +144,7 @@ func (s *SettingsFile) says(node string, runs bool) (NodeSettings, error) {
 	if goes != nil {
 		held, err := config.InForce(goes.Text(), nil, s.Flags, s.Over)
 		if err != nil && runs {
-			return NodeSettings{}, fmt.Errorf("engine: say what %s runs with: %w", node, err)
+			return settingsRead{}, fmt.Errorf("engine: say what %s runs with: %w", node, err)
 		}
 		out.Effective = append(out.Effective, held...)
 	}
@@ -133,7 +153,32 @@ func (s *SettingsFile) says(node string, runs bool) (NodeSettings, error) {
 	if out.Refusal = s.refuses(node, now, unread); out.Refusal == nil {
 		out.Refusal = passes(change, unknown, runs && !file.Same(s.File))
 	}
-	return out, nil
+	tag, err := out.tagged()
+	if err != nil {
+		return settingsRead{}, fmt.Errorf("engine: say what %s runs with: %w", node, err)
+	}
+	lies := settingsRead{says: tag, file: now}
+	if now != nil {
+		lies.text = file.Text()
+	}
+	return lies, nil
+}
+
+// tagged is s, which has no tag yet, with its own.
+func (s NodeSettings) tagged() (NodeSettings, error) {
+	whole, err := json.Marshal(s)
+	if err != nil {
+		return s, err
+	}
+	sum := sha256.Sum256(whole)
+	s.Tag = hex.EncodeToString(sum[:])
+	return s, nil
+}
+
+// says is what the process of node says of the file it goes by, as [SettingsFile.read] has it.
+func (s *SettingsFile) says(node string, runs bool) (NodeSettings, error) {
+	lies, err := s.read(node, runs)
+	return lies.says, err
 }
 
 // passes is what keeps the file from being changed until the node is at work, or has started with it: its last change,
@@ -196,17 +241,7 @@ func (f *FleetNodes) Settings(ctx context.Context, node string) (NodeSettings, e
 	if node == f.e.id {
 		return f.e.ownSettings()
 	}
-	ctx, cancel := context.WithTimeout(ctx, NodeOrderWait())
-	defer cancel()
-	at, err := f.e.whereIs(ctx, node)
-	if err != nil {
-		return NodeSettings{}, fmt.Errorf("%w: %w", ErrNodeNotAsked, err)
-	}
-	process, err := at.answering(node, f.e.FleetTime())
-	if err != nil {
-		return NodeSettings{}, err
-	}
-	reply, err := f.ask(ctx, node, process, nodeRequest{Op: nodeSaysSettings})
+	reply, err := f.passOn(ctx, node, nodeRequest{Op: nodeSaysSettings})
 	switch {
 	case err != nil:
 		return NodeSettings{}, err

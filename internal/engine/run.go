@@ -870,11 +870,12 @@ type Engine struct {
 	// hasParent is [Options.HasParent], checkStart [Options.CheckStart], goesDown
 	// [Options.GoesDown], and closes [Options.Closes].
 	hasParent  bool
-	checkStart func(context.Context) error
+	checkStart func(ctx context.Context, file string) error
 	goesDown   func(stays *engineparent.Stopped)
 	closes     func(watched func() bool)
-	// settingsFile is [Options.SettingsFile].
+	// settingsFile is [Options.SettingsFile], and askedMode [Options.AskedMode].
 	settingsFile *SettingsFile
+	askedMode    statelog.MaintenanceMode
 
 	// stopEstate withdraws this data node as an estate server, nil where it
 	// serves none ([Engine.serveEstate]).
@@ -1447,6 +1448,10 @@ type Options struct {
 	// after an unrelated restart still refusing to publish. Empty is normal.
 	Mode statelog.MaintenanceMode
 
+	// AskedMode is Mode where a restart asked for it ([nodestart.Files.AskMode]), and empty where the command line
+	// gives it. A mode is for one start alone, so whatever restarts the node for a reason of its own asks for it again.
+	AskedMode statelog.MaintenanceMode
+
 	// HasParent is whether a parent process stays beside this engine, as under
 	// `crewlet run` (internal/engineparent): what it holds is the node's memory
 	// too.
@@ -1459,8 +1464,10 @@ type Options struct {
 	// CheckStart says whether the node would start again, as the program its next start is
 	// from finds without starting it: nil where it would, an [*engineparent.WouldFail]
 	// where it wouldn't, and any other error where that couldn't be asked. A restart is
-	// judged by it. Nil is a node nothing starts again, and holds no order up.
-	CheckStart func(context.Context) error
+	// judged by it, and a change of the node's settings with the changed file at the path
+	// given, which is "" for the node's own. Nil is a node nothing starts again, and holds
+	// no order up.
+	CheckStart func(ctx context.Context, file string) error
 
 	// GoesDown is told what is to become of the node each time it takes an order to go down:
 	// nil where it is to be started again, and who stopped it where it is to stay down until
@@ -2051,7 +2058,8 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		directoryNudge: make(chan struct{}, 1),
 	}
 	e.nextStart, e.hasParent, e.checkStart = opts.NextStart, opts.HasParent, opts.CheckStart
-	e.goesDown, e.closes, e.settingsFile = opts.GoesDown, opts.Closes, opts.SettingsFile
+	e.goesDown, e.closes = opts.GoesDown, opts.Closes
+	e.settingsFile, e.askedMode = opts.SettingsFile, opts.AskedMode
 	// On the engine's clock, which a test may pin after New.
 	e.ledger = fleet.NewLedger(e.now)
 	e.ledger.OnRunning(e.statusRowsMoved)

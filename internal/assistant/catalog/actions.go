@@ -193,6 +193,13 @@ var resources = []resource{
 			"does undone until it is started."),
 		Note: "What agents keep in boxes there, such as uncommitted changes, can't be reached while it " +
 			"is stopped. A node whose engine can't run is tried no more."},
+	{Path: "/fleet/settings/{node}", Noun: "the settings of",
+		Says: nodeOrderSays("the turns it runs", "then restarts with the changed file.",
+			"It goes although another node is away, the fleet's broker needs this one or no other node "+
+				"does what it gives up, which can leave the company unable to write until enough nodes are "+
+				"back, lose for good the messages that only this node's copy holds, or leave undone what "+
+				"only this node did."),
+		Note: "A node that isn't at work with it within 10 minutes goes back to the file it had."},
 	{Path: "/fleet/start/{node}", Says: func(subject) wire.Phrase {
 		return wire.Plain("If somebody stopped it, or its engine can't run, the next one is started now. " +
 			"An engine that runs is left as it is.")
