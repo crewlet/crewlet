@@ -393,8 +393,8 @@ const (
 	// for nothing any more, and that run's own review judges the work.
 	OutcomeHandedOver Outcome = "handed_over"
 
-	// OutcomeIncomplete is ENGINE-SYNTHESISED when the executor never
-	// submitted anything at all.
+	// OutcomeIncomplete is ENGINE-SYNTHESISED when the executor submitted
+	// nothing the engine could read.
 	//
 	// Its own value rather than a defaulted `delivered`, because the two
 	// must stay distinguishable: an engine-written word carries none of
@@ -776,8 +776,8 @@ func Check(w Work, earlier []ledger.Iteration, reply Reply, s Surface) Verdict {
 			// The one class the engine can prove: somebody asked. A turn
 			// that answers silence to a direct request looks to the
 			// requester exactly like a message that was lost.
-			return Verdict{Correction: "You reported no_action, but somebody asked for this and is " +
-				"waiting. To decline, say so where you were asked: a brief reply is a delivery."}
+			return Verdict{Correction: "You reported no_action, but somebody asked and is waiting for an " +
+				"answer. To decline, say so where they asked: a brief reply is a delivery."}
 		case acted:
 			// Something already reached the outside world, or may have
 			// through a call the engine cannot tell from a write. Ending the
@@ -819,7 +819,7 @@ func Check(w Work, earlier []ledger.Iteration, reply Reply, s Surface) Verdict {
 			// searched through a tool that no hint marks as a read or as a
 			// write, is false too.
 			return Verdict{Correction: "You reported the work as delivered, and you did act, but " +
-				"nothing was delivered on `" + on + "`, where this was asked. " + Remedy(s, reply) + orBlocked}
+				"nothing was delivered on `" + on + "`, where an answer is still owed. " + Remedy(s, reply) + orBlocked}
 		case acted:
 			// ACTED, AND DELIVERED NOTHING THE ENGINE KNOWS OF: an ask, a
 			// reaction, a publish, or a call it only presumes wrote,
@@ -829,7 +829,7 @@ func Check(w Work, earlier []ledger.Iteration, reply Reply, s Surface) Verdict {
 			// is told what it called, which is true of both.
 			where := ""
 			if named {
-				where = " on `" + on + "`, where this was asked"
+				where = " on `" + on + "`, where an answer is still owed"
 			}
 			return Verdict{Correction: "You reported the work as delivered, and you called " +
 				ActedWith(record, s) + ", but none of it delivered anything to the person waiting" +
@@ -877,20 +877,20 @@ func OverrideDone(w Work, earlier []ledger.Iteration, reply Reply, s Surface,
 		// model looking at its own successful write, and it would submit
 		// the same citation again.
 		return true, "This turn reached somebody, but not the person waiting: nothing was delivered on `" + on +
-			"`, where this was asked. " + Remedy(s, reply)
+			"`, where an answer is still owed. " + Remedy(s, reply)
 	case named && acted != "":
 		// NAMED WHAT IT DID CALL: an ask, a reaction or a publish reached
 		// somebody, just nobody waiting there — or a call the engine only
 		// presumes wrote did, if it wrote at all, which is why this says
 		// only that the turn called it.
 		return true, "Nothing in this turn reached the person waiting: it called " + acted +
-			", but nothing was delivered on `" + on + "`, where this was asked. " + Remedy(s, reply)
+			", but nothing was delivered on `" + on + "`, where an answer is still owed. " + Remedy(s, reply)
 	case named:
 		// AND ONLY THEN. Saying "this turn reached somebody" to a turn that
 		// reached nobody is the same false statement pointed the other way,
 		// and a model told it has written somewhere goes looking for where.
 		return true, "Nothing in this turn reached the person waiting: nothing was delivered on `" + on +
-			"`, where this was asked. " + Remedy(s, reply)
+			"`, where an answer is still owed. " + Remedy(s, reply)
 	case acted != "":
 		return true, "The requester will never see this turn's answer: it is text, and nothing the turn called (" +
 			acted + ") delivers one. " + Remedy(s, reply)

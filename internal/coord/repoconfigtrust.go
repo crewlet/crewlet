@@ -142,9 +142,10 @@ func RepoConfigTrustFilter(seat uuid.UUID) string {
 }
 
 // RepoConfigRoot is one config root a trusted config was read with, and how
-// many files and bytes it held.
+// many files and bytes it held. A folder of plugins is named by the repository's
+// writers.
 type RepoConfigRoot struct {
-	Path  string `json:"path"`
+	Path  string `json:"path" untrusted:"name"`
 	Files int    `json:"files"`
 	Bytes int64  `json:"bytes"`
 }
@@ -223,7 +224,8 @@ func (t RepoConfigTrust) Validate() error {
 }
 
 // CheckRepoConfigRoots reports why roots are not what a trust of h's config
-// holds: each one of h's [repoconfig.Roots], named once, with a file at least,
+// holds: each one of h's [repoconfig.Roots], or a folder of plugins where h loads
+// one from a checkout ([repoconfig.AllRoots]), named once, with a file at least,
 // and all within [repoconfig.MaxFiles] and [repoconfig.MaxBytes]. The tool a
 // seat trusts through holds its call to it, so a call the store would refuse
 // is refused naming the field.
@@ -232,10 +234,11 @@ func CheckRepoConfigRoots(h repoconfig.Harness, roots []RepoConfigRoot) error {
 		return errors.New("coord: a repository config trust names no config root its files lie under")
 	}
 	known := repoconfig.Roots(h)
+	var folders []string
 	var files, bytes int64
 	for i, r := range roots {
 		switch {
-		case !slices.Contains(known, r.Path):
+		case !slices.Contains(known, r.Path) && !h.PluginRoots():
 			return fmt.Errorf("coord: %q is not one of %s's config directories", r.Path, h)
 		case slices.ContainsFunc(roots[:i], func(o RepoConfigRoot) bool { return o.Path == r.Path }):
 			return fmt.Errorf("coord: the root %q is named twice", r.Path)
@@ -243,6 +246,12 @@ func CheckRepoConfigRoots(h repoconfig.Harness, roots []RepoConfigRoot) error {
 			return fmt.Errorf("coord: the root %q counts %d files and %d bytes", r.Path, r.Files, r.Bytes)
 		}
 		files, bytes = files+int64(r.Files), bytes+r.Bytes
+		if !slices.Contains(known, r.Path) {
+			folders = append(folders, r.Path)
+		}
+	}
+	if _, err := repoconfig.AllRoots(h, folders...); err != nil {
+		return fmt.Errorf("coord: %s", strings.TrimPrefix(err.Error(), "repoconfig: "))
 	}
 	if files > repoconfig.MaxFiles || bytes > repoconfig.MaxBytes {
 		return fmt.Errorf("coord: the roots count %d files and %d bytes, past the %d and %d a trusted "+
