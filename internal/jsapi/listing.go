@@ -85,19 +85,15 @@ func requesterOf(js jetstream.JetStream) requester {
 	return js.Conn()
 }
 
-// ask puts one request on subject whose reply takes arrival to reach its
-// reader whole once the leader takes it ([Arrival]) — presumed lost after the
-// read term and that arrival, and asked again with every earlier request
-// still outstanding, held where its caller set no deadline to bound (the
-// client's own DefaultTimeout, and the arrival a carrying reader adds to it),
-// and never past the lookup ceiling and that arrival
-// ([jsprovision.Timing.Arriving], [jsprovision.ReadBoundedWith]) — and answers
-// the first reply.
+// ask puts one request on subject at timing's term — its reply's arrival with it
+// ([Leader.timed]) — asked again with every earlier request still outstanding,
+// held where its caller set no deadline to bound (the client's own
+// DefaultTimeout, and the arrival a carrying reader adds to it), and never past
+// timing's ceiling ([jsprovision.ReadBoundedWith]), and answers the first reply.
 func ask(ctx context.Context, conn requester, subject string, req []byte,
-	arrival, bound time.Duration) (*nats.Msg, error) {
+	timing jsprovision.Timing, bound time.Duration) (*nats.Msg, error) {
 
-	a, err := askWith(ctx, conn, subject, req, jsprovision.Clustered(false).Timing().Arriving(arrival),
-		bound, whole)
+	a, err := askWith(ctx, conn, subject, req, timing, bound, whole)
 	return a.v, err
 }
 
@@ -133,6 +129,9 @@ func askTimed[T any](ctx context.Context, conn requester, subject string, req []
 func askWith[T any](ctx context.Context, conn requester, subject string, req []byte,
 	timing jsprovision.Timing, bound time.Duration, read func(*nats.Msg) (T, error)) (answer[T], error) {
 
+	if nc, ok := conn.(*nats.Conn); ok {
+		timing = timing.On(Renewing(nc))
+	}
 	return jsprovision.ReadBoundedWith(ctx, timing, bound, func(ctx context.Context) (answer[T], error) {
 		start := time.Now()
 		reply, err := conn.RequestWithContext(ctx, subject, req)
@@ -389,17 +388,21 @@ func (l *Leader) answerTo(ctx context.Context, req server.JSApiStreamInfoRequest
 	}
 	start := time.Now()
 	a, err := askTimed(ctx, l.conn, l.info, body, term, l.timeout,
-		func(reply *nats.Msg) (*server.JSApiStreamInfoResponse, error) {
-			resp := new(server.JSApiStreamInfoResponse)
-			if decodeErr := json.Unmarshal(reply.Data, resp); decodeErr != nil {
-				return nil, fmt.Errorf("decode the answer: %w", decodeErr)
-			}
-			return resp, refused(resp)
-		})
+		stated)
 	if !a.heard {
 		return nil, time.Since(start), false, err
 	}
 	return a.v, a.took, true, err
+}
+
+// stated reads a reply to a request for the stream's info, an error where it states
+// no leader's reading of it ([refused]).
+func stated(reply *nats.Msg) (*server.JSApiStreamInfoResponse, error) {
+	resp := new(server.JSApiStreamInfoResponse)
+	if err := json.Unmarshal(reply.Data, resp); err != nil {
+		return nil, fmt.Errorf("decode the answer: %w", err)
+	}
+	return resp, refused(resp)
 }
 
 // refused is why an answer to a request for the stream's info states no leader's
@@ -417,18 +420,22 @@ func refused(resp *server.JSApiStreamInfoResponse) error {
 }
 
 // Removed is the stream's state as its leader states it, with the sequences it lacks from
-// between its ends (Deleted), in one answer given arrival to be heard whole.
+// between its ends (Deleted), in one answer of about listBytes, given the time those
+// take to arrive at pace ([Delivering]).
 //
 // THE CALLER BOUNDS THE LIST FIRST, by the count a plain reading of the stream gives: the
 // leader names every one in this one answer, and one past the transport's limit closes a
 // leaf's whole link ([ReplyBytes]).
-func (l *Leader) Removed(ctx context.Context, arrival time.Duration) (server.StreamState, error) {
+func (l *Leader) Removed(ctx context.Context, listBytes int, pace time.Duration) (server.StreamState, error) {
 	body, err := json.Marshal(server.JSApiStreamInfoRequest{DeletedDetails: true})
 	if err != nil {
 		return server.StreamState{}, fmt.Errorf("jsapi: encode the request for what %s lacks: %w", l.stream, err)
 	}
+	handling := Delivering(listBytes, 0)
+	crossing := Delivering(listBytes, pace) - handling
+	timing := l.timed(jsprovision.Clustered(false).Timing(), handling, crossing)
 	state, err := jsprovision.ThroughElection(ctx, l.stream, func(ctx context.Context) (server.StreamState, error) {
-		reply, askErr := ask(ctx, l.conn, l.info, body, arrival, l.timeout+arrival)
+		reply, askErr := ask(ctx, l.conn, l.info, body, timing, l.timeout+handling+crossing)
 		if askErr != nil {
 			return server.StreamState{}, askErr
 		}

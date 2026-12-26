@@ -210,6 +210,27 @@ func Across(t jsprovision.Timing) jsprovision.Timing {
 	return t
 }
 
+// Renewing is nc as a read's timing watches it ([jsprovision.Timing.On]): by how
+// often the client made it anew after a drop, and, where the server it dials in
+// process counts one, the link behind that server too (a leaf's, which drops with
+// nc still up). Nil for no connection, whose reads hear of none.
+func Renewing(nc *nats.Conn) jsprovision.Renewals {
+	if nc == nil {
+		return nil
+	}
+	return renewing{nc}
+}
+
+type renewing struct{ nc *nats.Conn }
+
+func (r renewing) Renewals() uint64 {
+	n := r.nc.Stats().Reconnects
+	if behind, ok := r.nc.Opts.InProcessServer.(jsprovision.Renewals); ok {
+		n += behind.Renewals()
+	}
+	return n
+}
+
 // Client is a JetStream client over nc that speaks this API, its every
 // request held to [RequestTerm] where its caller set no deadline.
 func (a API) Client(nc *nats.Conn) (jetstream.JetStream, error) {
