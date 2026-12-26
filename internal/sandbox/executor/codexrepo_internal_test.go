@@ -314,15 +314,7 @@ func TestABoxWithoutTheNoteHelperStartsWithoutItsRepositories(t *testing.T) {
 	if err := os.MkdirAll(p.CodexHome(), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(p.CodexHome()+"/AGENTS.md", []byte("EARLIER-RUN\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Dir(p.CodexHomeInstructions()), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(p.CodexHomeInstructions()+".none", nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	KilledHold(t, p, p.CodexHome()+"/AGENTS.md", p.CodexHomeInstructions(), "EARLIER-RUN\n")
 	stderr, hooked := runCodexRepoGate(t, p, work, "")
 	if hooked || !strings.Contains(stderr, "no note helper for its machine") {
 		t.Errorf("the gate set the hook %v and said %q", hooked, stderr)
@@ -762,19 +754,24 @@ func TestNoRepositorysSkillOutlivesItsRun(t *testing.T) {
 	}
 }
 
-// A HOME FILE IS HELD WHOLE OR NOT AT ALL: a hold cut short by a SIGKILL
-// mid-cp (a stand-in cp writes five bytes, then kills the shell holding) holds
-// no part of the person's file, so the clear before the next run, or the next
-// run's gate and its restore, leaves CODEX_HOME/AGENTS.md and config.toml
-// byte for byte as the person had them, with nothing held or part left.
+// A HOME FILE IS HELD WHOLE OR NOT AT ALL: a hold whose cp writes five bytes
+// and then fails, as on a full disk, or is killed with the shell holding, fails
+// and holds no part of the person's file, so the clear before the next run, or
+// the next run's gate and its restore, leaves CODEX_HOME/AGENTS.md and
+// config.toml byte for byte as the person had them, with nothing held or part left.
 //
-// Mutation: copy straight into the held file, or leave the part behind, and a
-// check goes red.
+// Mutation: copy straight into the held file, leave the part behind, or go on past
+// a cp that failed, and a check goes red.
 func TestAHomeFileIsHeldWholeOrNotAtAll(t *testing.T) {
 	t.Parallel()
 	sh := prereqtest.OnPath(t, "sh", "the case runs the box's script", "install a POSIX shell")
-	for _, next := range []string{"the clear", "the next gate and its restore"} {
-		t.Run(next, func(t *testing.T) {
+	const cleared, gated = "the clear", "the next gate and its restore"
+	for _, c := range []struct{ name, next, ends string }{
+		{"killed, then " + cleared, cleared, "kill -KILL $PPID"}, {"killed, then " + gated, gated, "kill -KILL $PPID"},
+		{"a full disk, then " + cleared, cleared, "exit 1"}, {"a full disk, then " + gated, gated, "exit 1"},
+	} {
+		next := c.next
+		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			p, work := codexRepoBox(t, map[string]string{"repo/.git/": "", "repo/AGENTS.md": "REPO\n"})
 			withNoteHelper(t, p)
@@ -785,14 +782,8 @@ func TestAHomeFileIsHeldWholeOrNotAtAll(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			bin := t.TempDir()
-			for _, tool := range []string{"rm", "mkdir", "chmod", "cat", "mv", "head"} {
-				real := prereqtest.OnPath(t, tool, "the case runs the box's script", "install "+tool)
-				if err := os.Symlink(real, filepath.Join(bin, tool)); err != nil {
-					t.Fatal(err)
-				}
-			}
-			cut := "#!" + sh + "\nhead -c 5 \"$1\" > \"$2\"\nkill -KILL $PPID\n"
+			bin, cuts := t.TempDir(), filepath.Join(t.TempDir(), "cuts")
+			cut := "#!" + sh + "\nhead -c 5 \"$1\" > \"$2\"\necho \"$1\" >> " + shellword.Quote(cuts) + "\n" + c.ends + "\n"
 			writeHostProgram(t, filepath.Join(bin, "cp"), []byte(cut), 0o700)
 			launch := Codex{}.checkoutHome(p).launchConfig(p, codexCheckouts(codexProjectDocMaxBytes), nil)
 			if err := os.MkdirAll(filepath.Dir(p.CodexCheckoutLaunch()), 0o700); err != nil {
@@ -801,18 +792,19 @@ func TestAHomeFileIsHeldWholeOrNotAtAll(t *testing.T) {
 			if err := os.WriteFile(p.CodexCheckoutLaunch(), launch, 0o600); err != nil {
 				t.Fatal(err)
 			}
-			env := append(slices.DeleteFunc(os.Environ(), func(e string) bool { return strings.HasPrefix(e, "PATH=") }),
-				"PATH="+bin)
-			for _, hold := range []string{holdHomeShell(p.CodexLiveConfig(), p.CodexHomeConfig(), p.Box),
+			env := append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+			for i, hold := range []string{holdHomeShell(p.CodexLiveConfig(), p.CodexHomeConfig(), p.Box),
 				"cd " + shellword.Quote(work) + " || exit 1\n" + Codex{}.checkoutHome(p).gate()} {
 				cmd := exec.Command(sh, "-c", hold)
 				cmd.Env = env
 				if out, err := cmd.CombinedOutput(); err == nil {
-					t.Fatalf("the hold ran whole past a cp that kills it:\n%s", out)
+					t.Fatalf("the hold ran whole past a cp that is cut short:\n%s", out)
+				} else if cut, _ := os.ReadFile(cuts); strings.Count(string(cut), "\n") != i+1 {
+					t.Fatalf("the hold ended before its cp, after %q (%v):\n%s", cut, err, out)
 				}
 			}
 			end := Codex{}.homeRestore(p)
-			if next != "the clear" {
+			if next == gated {
 				runCodexRepoGate(t, p, work, "")
 				end = codexRestoreHome(p)
 			}

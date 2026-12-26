@@ -447,7 +447,7 @@ func TestAKimiRunIsStartedOnlyOnItsFloor(t *testing.T) {
 		}
 	}
 	sh := prereqtest.OnPath(t, "sh", "the case parses the box's script", "install a POSIX shell")
-	if out, err := exec.Command(sh, "-n", "-c", script).CombinedOutput(); err != nil {
+	if out, err := exec.Command(sh, "-n", scriptFile(t, script)).CombinedOutput(); err != nil {
 		t.Fatalf("the script does not parse: %v\n%s", err, out)
 	}
 	for _, tc := range []struct {
