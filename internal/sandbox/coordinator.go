@@ -5461,7 +5461,7 @@ func (c *Coordinator) finishEnding(ctx context.Context, run PendingRun, fence Fe
 	readDone()
 	switch {
 	case err != nil && c.keepAhead(run):
-		c.forgetHostWait(run.TurnID)
+		c.forgetHostCount(run.TurnID)
 		// THE ONE STEP NOT HARMLESS REPEATED: the box may be its next turn's by
 		// now, which only the row says ([PendingRun.BoxDone]).
 		return fmt.Errorf("sandbox: ending run %s, whose row could not be read for whether its box "+

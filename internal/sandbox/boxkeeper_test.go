@@ -210,6 +210,29 @@ func TestAHolderWaitsForABoxsHostAsLongAsItMayKeepIt(t *testing.T) {
 	}
 }
 
+// A WAIT FOR A BOX'S HOST IS SAID ONCE, with the node: an operator finds what a conversation waits for,
+// whatever the wait goes through.
+//
+// Mutations: say none, or one a look; have a count that starts over say it again.
+func TestAWaitForABoxsHostIsSaidOnce(t *testing.T) {
+	logs := captureLogs(t)
+	inBubble(t, func(t *testing.T) {
+		s := newMovedSeat(t)
+		for _, at := range []BoxHost{{Boot: hostBoot}, {Returns: true}, {Returns: true}, {Boot: "node-a:2"}} {
+			s.at = at
+			if s.look(boxHostLook); !s.waits() {
+				t.Fatalf("the holder let the box go with its host %+v", at)
+			}
+		}
+	})
+	said := slices.DeleteFunc(strings.Split(logs.String(), "\n"), func(line string) bool {
+		return !strings.Contains(line, "sandbox_box_host_awaited")
+	})
+	if len(said) != 1 || !strings.Contains(said[0], "node=node-a") || !strings.Contains(said[0], "turn_id=t2") {
+		t.Errorf("the wait was said as %q, want one line naming the run and its node", said)
+	}
+}
+
 // lostMark is a store whose first mark of a box done with lands and answers err, or with none that
 // the row is marked already, as a write sent twice does.
 type lostMark struct {

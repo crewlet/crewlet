@@ -2612,9 +2612,11 @@ The head's session is restored into a box of the next turn's own, and that box i
 
 **A box is kept by the node that launched it, whoever holds the seat.** Where a run's seat moves before its box is kept, the seat's new holder waits for that node, with the run's slot and conversation alone, and then records the turn's end, which names the node. That node says on the run's record that it is at the keep before it reads the home, and again every five minutes. The holder lets the box go, and the conversation's next turn starts in a new one without what was left uncommitted, once the node:
 
-- is gone: stopped, evicted, or known to nobody. One that is starting again is waited for, however many of its starts fail;
+- is gone: stopped, evicted, or known to nobody. One that is starting again is waited for, however many of its starts fail, up to the age a box is continued in;
 - runs, and has not begun the keep within three minutes;
 - has said nothing of a keep it began for 20 minutes.
+
+**To end a wait for a node that isn't coming back**, [evict it](../guides/retention.md#eviction): its box is let go, and the conversation goes on. A node that is starting again counts as one that comes back, so evicting it takes `-force`. `sandbox_box_host_awaited` (a log line, at info, on the seat's node, once a wait) says which run waits for which node.
 
 A coordination store that does not answer decides none of these. `sandbox_box_not_kept` names the node and says which it was. That line also names a box that no node keeps because its turn's session was not kept. A node that finishes a keep after its box was let go deletes the box (`sandbox_kept_unclaimed`). A keep never runs beside a read of the job in the same box: it is made once that has ended (`sandbox_box_keep_waits`), and a read that comes during a keep waits for it.
 

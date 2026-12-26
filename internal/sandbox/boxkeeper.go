@@ -53,11 +53,12 @@ type BoxHost struct {
 	Returns bool
 }
 
-// hostWait is a holder's count of a living host that names no keeper, from the first answered look
-// that found that process without one.
+// hostWait is a holder's wait for a box's host: whether it was said, and the count of a living process
+// that names no keeper, from the first answered look that found it without one.
 type hostWait struct {
 	handle, process string
 	since           time.Time
+	said            bool
 }
 
 // hostedKeep is a keep this node makes for a seat it doesn't hold. unlooked is when its cell first
@@ -89,13 +90,13 @@ func (c *Coordinator) awaitHost(ctx context.Context, run PendingRun) error {
 	defer done()
 	now, err := c.pending.RunsNow(readCtx)
 	if err != nil {
-		c.forgetHostWait(run.TurnID)
-		return fmt.Errorf("%w: the runs bucket's clock: %w", errHostKeeps, err)
+		c.forgetHostCount(run.TurnID)
+		return c.hostStill(ctx, run, fmt.Errorf("the runs bucket's clock: %w", err))
 	}
 	host, err := c.boxHost(readCtx, run.LaunchNode)
 	if err != nil {
-		c.forgetHostWait(run.TurnID)
-		return fmt.Errorf("%w: where node %s is: %w", errHostKeeps, run.LaunchNode, err)
+		c.forgetHostCount(run.TurnID)
+		return c.hostStill(ctx, run, fmt.Errorf("where node %s is: %w", run.LaunchNode, err))
 	}
 	var why string
 	keeper := run.BoxKeeper
@@ -103,13 +104,13 @@ func (c *Coordinator) awaitHost(ctx context.Context, run PendingRun) error {
 	case run.BoxSince.StoodFor(now, KeptBoxMaxAge):
 		why = "the box is past the age a box is continued in"
 	case host.Boot == "" && host.Returns:
-		c.forgetHostWait(run.TurnID)
-		return fmt.Errorf("%w: node %s is starting again", errHostKeeps, run.LaunchNode)
+		c.forgetHostCount(run.TurnID)
+		return c.hostStill(ctx, run, fmt.Errorf("node %s is starting again", run.LaunchNode))
 	case host.Boot == "":
-		why = "its node is gone, and the box with it"
+		why = "its node, which alone keeps it, is gone"
 	case keeper != nil && keeper.Boot == host.Boot && !keeper.At.StoodFor(now, boxKeeperSilent):
-		c.forgetHostWait(run.TurnID)
-		return fmt.Errorf("%w: node %s is at it", errHostKeeps, run.LaunchNode)
+		c.forgetHostCount(run.TurnID)
+		return c.hostStill(ctx, run, fmt.Errorf("node %s is at it", run.LaunchNode))
 	case keeper != nil && keeper.Boot == host.Boot:
 		why = fmt.Sprintf("its node has said nothing of the keep for %s", boxKeeperSilent)
 	default:
@@ -118,7 +119,7 @@ func (c *Coordinator) awaitHost(ctx context.Context, run PendingRun) error {
 			c.tellHost(ctx, run) // AT ONCE, not at its next pass
 		}
 		if waited < boxKeeperWait {
-			return fmt.Errorf("%w: node %s has yet to begin", errHostKeeps, run.LaunchNode)
+			return c.hostStill(ctx, run, fmt.Errorf("node %s has yet to begin", run.LaunchNode))
 		}
 		why = fmt.Sprintf("its node runs and did not begin to keep it within %s", boxKeeperWait)
 	}
@@ -134,12 +135,41 @@ func (c *Coordinator) awaitHost(ctx context.Context, run PendingRun) error {
 func (c *Coordinator) hostWaited(run PendingRun, process string) (waited time.Duration, first bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	w, on := c.hostWaits[run.TurnID]
-	if !on || w.process != process {
-		c.hostWaits[run.TurnID] = hostWait{handle: run.AgentHandle, process: process, since: c.now()}
+	w := c.hostWaits[run.TurnID]
+	if w.process != process {
+		w.handle, w.process, w.since = run.AgentHandle, process, c.now()
+		c.hostWaits[run.TurnID] = w
 		return 0, true
 	}
 	return c.now().Sub(w.since), false
+}
+
+// hostStill is a look that waits on, for why. A WAIT IS SAID ONCE, with its node and its way out: one for
+// a node that never starts lasts until the box's age, the conversation's next message waiting.
+func (c *Coordinator) hostStill(ctx context.Context, run PendingRun, why error) error {
+	c.mu.Lock()
+	w := c.hostWaits[run.TurnID]
+	said := w.said
+	w.handle, w.said = run.AgentHandle, true
+	c.hostWaits[run.TurnID] = w
+	c.mu.Unlock()
+	if !said {
+		log.InfoContext(ctx, "sandbox_box_host_awaited", "turn_id", run.TurnID, "sandbox_id", run.SandboxID,
+			"agent", run.AgentHandle, "node", run.LaunchNode, "why", why.Error(), "detail", "the box is its node's to "+
+				"keep, and its conversation's next message waits until it has; evicting a node that isn't coming "+
+				"back ends the wait and lets the box go, with what the turn left uncommitted")
+	}
+	return fmt.Errorf("%w: %w", errHostKeeps, why)
+}
+
+// forgetHostCount starts the count of a wait over, and leaves the wait said.
+func (c *Coordinator) forgetHostCount(turnID string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if w, on := c.hostWaits[turnID]; on {
+		w.process, w.since = "", time.Time{}
+		c.hostWaits[turnID] = w
+	}
 }
 
 func (c *Coordinator) forgetHostWait(turnID string) {
