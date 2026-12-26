@@ -1106,29 +1106,41 @@ func everyProcessReportsOn(t *testing.T, git string) {
 	})
 }
 
-// A CRASH IS A SIGNAL THE POOL DID NOT SEND. A reverse index whose every
-// position is past its pack's objects (L) kills a clone's pack-objects with
-// SIGSEGV on every git; upload-pack reports it (`%s died of signal %d`; 2.56
-// also `pack-objects died of signal %d`) and exits with an error, so the
-// CHILD's crash is known only from the tree's reports. A leader raising
-// SIGSEGV is one too. Never one: a run the pool ended (as at its deadline), a
-// run whose caller's output failed, whatever it died of after, and a leader
-// dead of SIGPIPE (its consumer hung up), which git never reports.
+// A CRASH IS A SIGNAL THE POOL DID NOT SEND. A blob indexed at its pack's
+// trailer (LT) kills a clone's pack-objects with SIGABRT on every git and every
+// system, at a bounds check of git's own; upload-pack reports it (`%s died of
+// signal %d`; 2.56 also `pack-objects died of signal %d`) and exits with an
+// error, so the CHILD's crash is known only from the tree's reports, and the
+// check's own report names no damage. A leader raising SIGSEGV is one too.
+// Never one: a run the pool ended (as at its deadline), a run whose caller's
+// output failed, whatever it died of after, and a leader dead of SIGPIPE (its
+// consumer hung up), which git never reports.
 func TestACrashIsASignalThePoolDidNotSend(t *testing.T) {
 	t.Parallel()
-	t.Run("a clone whose pack-objects dies of a damaged reverse index", func(t *testing.T) {
+	t.Run("a clone whose pack-objects dies of an entry indexed at its pack's trailer", func(t *testing.T) {
 		t.Parallel()
 		onNodeGits(t, func(t *testing.T, git string) {
 			f := gittest.NewFixture(t)
 			s := gittest.Bare(t, f)
-			gittest.Damage(t, s.Dir, gittest.RevOverwritten, f.Tip())
+			blob := strings.TrimSpace(f.Client.Run(t, f.Work, "rev-parse", f.Tip()+":big.txt"))
+			gittest.Damage(t, s.Dir, gittest.EntryAtTrailer, blob)
 			res, err := poolOn(t, git, gitproc.Options{}).Run(t.Context(), fetchV2(s.Dir, f.Tip()))
 			if err == nil || res.Exit < 0 {
 				t.Fatalf("the clone: exit %d, %v; want upload-pack to fail by itself", res.Exit, err)
 			}
+			if aborted := fmt.Sprintf("died of signal %d", syscall.SIGABRT); !strings.Contains(res.Stderr, aborted) ||
+				!res.Trace.Reported("pack_pos_to_offset: out-of-bounds object at %u") {
+				t.Fatalf("this git no longer aborts at its bounds check over an entry indexed at its pack's trailer "+
+					"(formats %q, stderr %q): the case needs another damage that ends in a signal on every system",
+					res.Trace.Formats, res.Stderr)
+			}
 			if !res.Crashed || res.Trace.Crashes == 0 {
 				t.Errorf("Crashed %v with %d crash reports (formats %q), want its pack-objects' crash",
 					res.Crashed, res.Trace.Crashes, res.Trace.Formats)
+			}
+			if res.Damage != nil || res.Trace.Kinds != 0 {
+				t.Errorf("the crash reads as damage %v (kinds %v): git's bug report says nothing of what it read",
+					res.Damage, res.Trace.Kinds)
 			}
 		})
 	})
