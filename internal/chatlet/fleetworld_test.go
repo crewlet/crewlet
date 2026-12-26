@@ -988,6 +988,9 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 		}
 	}
 	in.FloorUnread = w.floorUnread
+	if w.floorBy != "" && !w.floorUnread && sameLog(w.floor.created, created) && w.floor.seq+1 >= first {
+		in.Trim = statelog.TrimmedAt{Known: true, Generation: w.floor.gen, Own: w.floorBy == n.id}
+	}
 	floorPast := w.floorBy != "" && !w.floorUnread && past.passed(w.floor)
 	if floorPast && w.floorBy != n.id {
 		candidates = append(candidates, w.floorBy)
@@ -1026,7 +1029,7 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 	// WHERE internal/engine reads them, which spares a healthy log the walk ([stateLog.stampsPast]).
 	stamps := statelog.Stamps{}
 	short := in.Diverged || max(in.Position, in.Opener) > last
-	if past.rebuilt || short || len(openers) > 0 || errors.Is(n.runner.StreamIdentity(), statelog.ErrGenerationPassed) {
+	if past.rebuilt || short || len(openers) > 0 || !statelog.Replayable(in.Position, first) || errors.Is(n.runner.StreamIdentity(), statelog.ErrGenerationPassed) {
 		after := max(first, 1) - 1
 		if !past.rebuilt && !short {
 			after = max(after, in.Position)
@@ -1053,7 +1056,8 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 		openers[gen] = stamps[gen][live]
 	}
 	if in.Followed, err = statelog.FollowOf(ctx, d, spec, enc, w.standing(), db, in, statelog.FollowFacts{OnLog: onLog,
-		Wrote: func(gen uint32) bool { return stamps.Of(gen, n.id) },
+		Wrote:   func(gen uint32) bool { return stamps.Of(gen, n.id) },
+		Stamped: slices.Collect(maps.Keys(stamps)),
 		In: func(gen uint32) []string {
 			seen := slices.Clone(stamps[gen])
 			for id, at := range w.register {
@@ -1194,6 +1198,9 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 		return in, err
 	}
 	in.Unheld, err = statelog.UnheldTail(ctx, d, spec, db, w.standing(), in.Generation, in.FirstSeq, bound)
+	if err == nil && in.Unheld != nil && in.FirstSeq > 1 {
+		in.HoldsNone, err = statelog.HoldsNone(ctx, d, spec, db, w.standing(), in.Generation, in.FirstSeq, bound)
+	}
 	return in, err
 }
 

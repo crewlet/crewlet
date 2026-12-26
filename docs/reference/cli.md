@@ -2714,7 +2714,11 @@ The five cases are where the log is followed **from**:
   you pass `-discard`. It does the same for what the reanchor that opened it
   drops, where no node was ever seen in that generation: it may have stopped before
   anybody accepted that. And for what that generation's rows had read below where these
-  rows go on, where these reach past a restored log and never read it;
+  rows go on, where these reach past a restored log and never read it. A
+  generation whose own record a trim removed is gone on over too, with `-force`,
+  where the log still holds a record that this node wrote in it. It
+  [asks for `-discard` as well](../guides/retention.md#after-this-nodes-database-was-replaced)
+  where nothing says whether that generation still counted;
 - **repeated**: it is the same stream, restored from a copy older than this
   node's own last reanchor of it, before its rows had read that one's record.
   It is followed from this node's own checkpoint again, as that reanchor had it.

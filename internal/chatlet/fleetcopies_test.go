@@ -111,10 +111,12 @@ type fleetCopies struct {
 	found   []string
 }
 
-// fleetSpot is a record of the log created then.
+// fleetSpot is a record of the log created then, and who wrote it in which generation.
 type fleetSpot struct {
 	created, at time.Time
 	seq         uint64
+	by          string
+	gen         uint32
 }
 
 type fleetOpenedOver struct {
@@ -157,7 +159,7 @@ func (p *fleetCopies) writes(n *fleetNode) {
 		return
 	}
 	if n.sync(); p.holds(n)[name] {
-		p.told[name] = fleetSpot{log.created, log.recs[before].at, uint64(before + 1)}
+		p.told[name] = fleetSpot{log.created, log.recs[before].at, uint64(before + 1), n.id, n.stands().gen}
 	}
 }
 
@@ -191,9 +193,26 @@ const (
 	trimmedOff = "a trim took from it"
 )
 
-// judges holds n to the rules once it goes on. asked is whether its operator gave a flag, and named
-// whether the answer says that something of this kind is given up.
-func (p *fleetCopies) judges(n *fleetNode, asked bool, named map[string]bool) {
+// forNothing is whether n, whose rows held had before it went on, gave up the room at spot though the log
+// could have given it back: n wrote in that generation itself, so it stood there, and had held nothing that
+// the log doesn't. FLAGS DON'T EXCUSE THAT: they accept a loss, and here is none to accept.
+func (p *fleetCopies) forNothing(n *fleetNode, had map[string]bool, spot fleetSpot) bool {
+	for name := range had {
+		if was, told := p.told[name]; !told || !p.on(was) {
+			return false
+		}
+	}
+	for _, own := range p.told {
+		if own.by == n.id && own.gen == spot.gen && p.on(own) && own.seq >= p.w.log.first {
+			return true
+		}
+	}
+	return false
+}
+
+// judges holds n to the rules once it goes on, from rows that held had. asked is whether its operator gave
+// a flag, and named whether the answer says that something of this kind is given up.
+func (p *fleetCopies) judges(n *fleetNode, had map[string]bool, asked bool, named map[string]bool) {
 	if !n.up() {
 		return
 	}
@@ -205,6 +224,8 @@ func (p *fleetCopies) judges(n *fleetNode, asked bool, named map[string]bool) {
 		p.given[name] = true
 		if !asked {
 			p.finds("LOST: %s goes on without %s, which %s, with nobody asked", n.id, name, why)
+		} else if why == onTheLog && p.forNothing(n, had, p.told[name]) {
+			p.finds("FOR NOTHING: %s goes on without %s, which %s, where its rows held nothing else", n.id, name, why)
 		} else if (why == onTheLog || why == trimmedOff) && !named[why] {
 			p.finds("UNNAMED: %s goes on without %s, which %s, and its answer doesn't say so", n.id, name, why)
 		}
@@ -268,7 +289,7 @@ func (p *fleetCopies) verb(n *fleetNode, force, discard bool) (statelog.Reanchor
 func (p *fleetCopies) opened(landed int, rooms map[string]bool) {
 	for i, rec := range p.w.log.recs[min(landed, len(p.w.log.recs)):] {
 		if strings.HasPrefix(rec.subject, openerSubject) {
-			p.openers = append(p.openers, fleetOpenedOver{fleetSpot{p.w.log.created, rec.at, uint64(landed + i + 1)}, rooms})
+			p.openers = append(p.openers, fleetOpenedOver{fleetSpot{created: p.w.log.created, at: rec.at, seq: uint64(landed + i + 1)}, rooms})
 		}
 	}
 }
@@ -278,8 +299,9 @@ func (p *fleetCopies) goesOn(n *fleetNode) {
 	if n.up() {
 		return
 	}
+	had := p.holds(n)
 	if _, err := p.verb(n, false, false); err == nil {
-		p.judges(n, false, nil)
+		p.judges(n, had, false, nil)
 		p.repeats(n)
 		return
 	}
@@ -288,7 +310,7 @@ func (p *fleetCopies) goesOn(n *fleetNode) {
 	}
 	for _, flags := range [][2]bool{{true, false}, {false, true}, {true, true}} {
 		if plan, err := p.verb(n, flags[0], flags[1]); err == nil {
-			p.judges(n, true, map[string]bool{onTheLog: plan.Discarded != nil || plan.VoidOfEvicted > 0,
+			p.judges(n, had, true, map[string]bool{onTheLog: plan.Discarded != nil || plan.VoidOfEvicted > 0,
 				trimmedOff: plan.Gone != nil || len(plan.Lost) > 0 || plan.OpenerGone > 0})
 			p.repeats(n)
 			return
@@ -327,9 +349,10 @@ func (p *fleetCopies) takes(m *fleetNode) {
 }
 
 // leaves is one node gone for good and evicted by the other, which gives up what only its rows held.
-func (p *fleetCopies) leaves() {
+func (p *fleetCopies) leaves() { p.leavesAt(p.r.Intn(len(p.w.nodes))) }
+
+func (p *fleetCopies) leavesAt(i int) {
 	w := p.w
-	i := p.r.Intn(len(w.nodes))
 	gone := w.nodes[i]
 	w.say("  %s IS GONE FOR GOOD", gone.id)
 	w.nodes = slices.Delete(slices.Clone(w.nodes), i, i+1)
@@ -350,7 +373,7 @@ func (p *fleetCopies) replaces(n *fleetNode) {
 	} else {
 		n.replaced(nil)
 	}
-	p.judges(n, false, nil)
+	p.judges(n, nil, false, nil)
 }
 
 func (p *fleetCopies) keeps(n *fleetNode) {
@@ -379,7 +402,7 @@ func (p *fleetCopies) restores() {
 	for _, m := range w.nodes {
 		m.build()
 		m.sync()
-		p.judges(m, false, nil)
+		p.judges(m, nil, false, nil)
 	}
 }
 
@@ -405,6 +428,61 @@ func (p *fleetCopies) trims() {
 	w.trimmedTo(first)
 }
 
+// alone is a generation that n opens or stands in and writes on in, whose record a trim takes, and then n's
+// database replaced: by an older copy, by an empty one or, seldom, by one of that generation.
+func (p *fleetCopies) alone() {
+	w, r := p.w, p.r
+	n := w.nodes[len(w.nodes)-1]
+	some := func(least, most int) {
+		for range least + r.Intn(most) {
+			p.writes(w.nodes[r.Intn(len(w.nodes))])
+		}
+		for _, m := range w.nodes {
+			m.sync()
+		}
+	}
+	some(1, 3)
+	p.keeps(n)
+	some(1, 3)
+	for range 1 + r.Intn(2) {
+		if r.Intn(3) > 0 {
+			p.restores()
+		} else {
+			w.deleted()
+			clear(p.begins)
+			for _, m := range w.nodes {
+				m.sync()
+			}
+		}
+		opens := w.nodes[r.Intn(len(w.nodes))]
+		for range 4 {
+			p.goesOn(opens)
+		}
+		for _, m := range w.nodes {
+			p.takes(m)
+		}
+		some(1, 4)
+	}
+	if r.Intn(4) == 0 {
+		p.keeps(n)
+	}
+	if n.up() {
+		last := uint64(0)
+		for i, rec := range w.log.recs {
+			if strings.HasPrefix(rec.subject, openerSubject) {
+				last = uint64(i + 1)
+			}
+		}
+		if at := n.stands().seq; last > 0 && at > last && last >= w.log.first {
+			w.trimmedTo(last + 1 + uint64(r.Intn(int(at-last))))
+		}
+	}
+	for len(w.nodes) > 1 && r.Intn(4) > 0 {
+		p.leavesAt(0)
+	}
+	p.replaces(n)
+}
+
 func newFleetCopies(t *testing.T, seed int64, names ...string) *fleetCopies {
 	p := &fleetCopies{t: t, w: newFleetWorld(t, names...), r: rand.New(rand.NewSource(seed)), next: 100,
 		told: map[string]fleetSpot{}, given: map[string]bool{}, begins: map[int]uint64{}}
@@ -415,8 +493,9 @@ func newFleetCopies(t *testing.T, seed int64, names ...string) *fleetCopies {
 	return p
 }
 
-// fleetCopiesLive is one such history, of two nodes from pair on.
-func fleetCopiesLive(t *testing.T, seed int64, pair bool) {
+// fleetCopiesLive is one such history, of two nodes from pair on. In one that is alone, one of them soon loses
+// its database once a trim took the record that opened its generation.
+func fleetCopiesLive(t *testing.T, seed int64, pair, alone bool) {
 	names := []string{"a"}
 	if pair {
 		names = append(names, "b")
@@ -424,6 +503,9 @@ func fleetCopiesLive(t *testing.T, seed int64, pair bool) {
 	p := newFleetCopies(t, seed, names...)
 	w, r := p.w, p.r
 	deletes := r.Intn(2) == 0
+	if alone {
+		p.alone()
+	}
 	for range 10 + r.Intn(16) {
 		n := w.nodes[r.Intn(len(w.nodes))]
 		switch k := r.Intn(100); {
@@ -510,17 +592,17 @@ func TestTheJudgeSeesTheSameRowsLostAgain(t *testing.T) {
 	w.trimmedTo(2)
 	b.replaced(nil)
 	b.goesOnAsTold()
-	p.judges(b, true, map[string]bool{trimmedOff: true})
-	p.judges(b, false, nil)
+	p.judges(b, nil, true, map[string]bool{trimmedOff: true})
+	p.judges(b, nil, false, nil)
 	b.replaced(kept)
 	b.goesOnAsTold()
-	p.judges(b, false, nil)
+	p.judges(b, nil, false, nil)
 	if len(p.found) > 0 {
 		w.fails("the judge finds %q, want a loss that was accepted counted once", p.found)
 	}
 	b.replaced(nil)
 	b.goesOnAsTold()
-	if p.judges(b, false, nil); len(p.found) != 1 {
+	if p.judges(b, nil, false, nil); len(p.found) != 1 {
 		w.fails("the judge finds %q, want the one room lost again", p.found)
 	}
 }

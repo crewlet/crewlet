@@ -23,7 +23,8 @@ import (
 // re-anchored has evicted, and the third goes on. From 6000000 up a re-anchor is stopped after its
 // record, over a room that landed below it, or a node is given a copy of a deleted log's rows,
 // or one is left alone that an evicted peer evicted. From
-// 7000000 up one node's copies are put back at will, and from 8000000 up two nodes' ([fleetCopies]).
+// 7000000 up one node's copies are put back at will, and from 8000000 up two nodes' ([fleetCopies]). From
+// 10000000 up a node of either loses its database once a trim took the record that opened its generation.
 func fleetSeeds(t *testing.T) (seeds []int) {
 	more := os.Getenv("CREWLET_FLEET_SEEDS")
 	if more == "" {
@@ -145,7 +146,8 @@ func (n *fleetNode) stuck() bool { return n.stands().stopped || n.pastEnd() }
 // fleetLives is one history.
 func fleetLives(t *testing.T, seed int64) *fleetWorld {
 	if seed >= 7_000_000 {
-		fleetCopiesLive(t, seed, seed >= 8_000_000)
+		alone := seed >= 10_000_000
+		fleetCopiesLive(t, seed, seed >= 8_000_000 && (!alone || seed%2 == 0), alone)
 		return nil
 	}
 	r := rand.New(rand.NewSource(seed))

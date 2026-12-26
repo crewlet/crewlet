@@ -87,9 +87,16 @@ type ReanchoredRows struct {
 	// up to its generation record is void for everybody, a node gate excepted.
 	Lacked uint64 `json:"lacked,omitempty"`
 
-	// Seq and StoredAt name its generation record, zero in that record itself.
+	// Seq and StoredAt name its generation record, zero in that record itself. StoredAt alone is zero for one
+	// that a trim took, which then lay at Seq or below ([ReanchoredRows.trimmed]).
 	Seq      uint64    `json:"seq,omitempty"`
 	StoredAt time.Time `json:"stored_at,omitzero"`
+}
+
+// trimmed is whether s is one whose record a trim took before anybody could name it ([trimmedOpener]), and
+// that a record at seq can be: Seq is then where the log began, less one.
+func (s ReanchoredRows) trimmed(seq uint64) bool {
+	return s.StoredAt.IsZero() && s.Seq > 0 && seq <= s.Seq
 }
 
 // rowsField is the name of each domain's row for them.
@@ -140,11 +147,28 @@ func saysRows(cp Checkpoint, before reanchorRows, in ReanchorInputs, plan Reanch
 func lackedFrom(ctx context.Context, d Domain, spec StreamSpec, db ReadEstate, log VerifiedReader, gen uint32,
 	first, last uint64) (uint64, error) {
 
+	lacked, _, err := lackedTo(ctx, d, spec, db, log, gen, first, last)
+	return lacked, err
+}
+
+// HoldsNone is whether rows at generation gen hold no record of a log from first to last that writes rows. On a
+// trimmed one what they lack then begins somewhere below first, and nothing says where.
+func HoldsNone(ctx context.Context, d Domain, spec StreamSpec, db ReadEstate, log VerifiedReader, gen uint32,
+	first, last uint64) (bool, error) {
+
+	lacked, held, err := lackedTo(ctx, d, spec, db, log, gen, first, last)
+	return err == nil && !held && lacked <= last, err
+}
+
+// lackedTo is [lackedFrom], and whether a record they hold ended the walk.
+func lackedTo(ctx context.Context, d Domain, spec StreamSpec, db ReadEstate, log VerifiedReader, gen uint32,
+	first, last uint64) (lacked uint64, holds bool, err error) {
+
 	t, err := newTables(d, spec)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
-	lacked := last + 1
+	lacked = last + 1
 	walked := walkBack(ctx, log, last, max(first, 1)-1, func(seq uint64, read loggedRecord) (bool, error) {
 		env, err := read.envelope(d, spec, seq, "whether it writes rows")
 		if err != nil || frameworkRecord(env.Subject.Kind) || d.NodeGate(env) {
@@ -155,12 +179,13 @@ func lackedFrom(ctx context.Context, d Domain, spec StreamSpec, db ReadEstate, l
 			held, err = t.hasConsumed(ctx, db, gen, seq, read.storedAt)
 		}
 		if err != nil || held || !lostBefore.IsZero() {
+			holds = true
 			return true, err
 		}
 		lacked = seq
 		return false, nil
 	})
-	return lacked, walked
+	return lacked, holds, walked
 }
 
 // hasConsumed is [tables.consumedRecord] in a transaction of its own.
@@ -225,6 +250,11 @@ type Followed struct {
 	// LOG'S COPY NEED NOT BE A PREFIX OF THEIR HISTORY: that generation's rows may have read it from the
 	// start, after these had gone another way. [SkippedBy] counts what lies from there on.
 	Lacks uint64
+
+	// Trimmed is that a trim took its record ([trimmedOpener]), and Unsure what isn't known of it for that,
+	// empty where nothing is in doubt: going on over it then takes [ReanchorGuard.Discard] too.
+	Trimmed bool
+	Unsure  string
 }
 
 // EvictedThere is one node an eviction keeps out of the generation this one goes on in, which its
@@ -274,7 +304,22 @@ type FollowFacts struct {
 	// Gone is whether this node's eviction of a writer lets it go past that one, BY THE LOG AS IT
 	// STANDS ([Register.Passing] unset): going on in a generation makes nothing in it void.
 	Gone func(ctx context.Context, node string) (bool, error)
+
+	// Stamped is every generation past these rows that a record of the log was written in.
+	Stamped []uint32
 }
+
+// TrimmedAt is the generation the trim's floor was published at, and whether by this node, which then
+// stood in it. Known is false where the floor can't be read or says nothing of the log's first record.
+type TrimmedAt struct {
+	Known      bool
+	Generation uint32
+	Own        bool
+}
+
+// took is whether the trim can have taken the record that opened gen, which is on the log no more: whoever
+// removes that stands in gen or past it. Otherwise a restore did.
+func (t TrimmedAt) took(gen uint32) bool { return !t.Known || t.Generation >= gen }
 
 // belongs is whether this node had a part in generation gen, of a log whose gates are given, so
 // that its older rows are ones that were replaced. READMITTED THERE COUNTS as having written: it
@@ -302,7 +347,7 @@ func FollowOf(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEnco
 		at, place, own = 0, 0, nil // its number is of another log
 	}
 	records, err := openersOn(ctx, d, spec, enc, log, 0)
-	if err != nil || len(records) == 0 {
+	if err != nil {
 		return nil, err
 	}
 	var gates foldedGates
@@ -347,6 +392,18 @@ func FollowOf(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEnco
 			part = newest
 		}
 	}
+	if part.rec.gen == 0 {
+		// NONE THAT THE LOG STILL HOLDS THE RECORD OF.
+		if f, goErr := trimmedOpener(ctx, in, facts, records, at, place, anew, own); f != nil || goErr != nil {
+			if f != nil {
+				f.weigh(gates, at)
+			}
+			return f, goErr
+		}
+	}
+	if len(records) == 0 {
+		return nil, nil
+	}
 	t, err := newTables(d, spec)
 	if err != nil {
 		return nil, err
@@ -382,6 +439,63 @@ func FollowOf(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEnco
 		f.weigh(gates, at)
 	}
 	return f, err
+}
+
+// trimmedOpener is the generation past rows at place of generation at whose record a trim took and in which
+// this node stood, by what it wrote there or by the floor it published there; nil where there is none, or
+// another node that counts was seen in it, whose rows these take.
+//
+// THE NEXT IS OPENED OVER IT, never it gone on in: nothing says over which rows it was opened, nor who was
+// evicted by what the trim took. What the log still holds of it is kept, and what is stamped with an older
+// one is void after its record, as for every node that read that ([ReanchoredRows.Restored]). NOT FOR ROWS
+// OF ANOTHER HISTORY, which hold what this log doesn't.
+func trimmedOpener(ctx context.Context, in ReanchorInputs, facts FollowFacts, records []openedGeneration, at uint32,
+	place uint64, anew bool, own reanchorRows) (*Followed, error) {
+
+	trim := in.Trim
+	if in.FirstSeq <= 1 || !anew && (Replayable(place, in.FirstSeq) || !facts.OnLog) {
+		return nil, nil
+	}
+	gen := uint32(0)
+	stood := slices.Clone(facts.Stamped)
+	if trim.Known && trim.Own {
+		stood = append(stood, trim.Generation)
+	}
+	for _, g := range stood {
+		opened := slices.ContainsFunc(records, func(r openedGeneration) bool { return r.gen == g })
+		if g > max(at, gen) && !opened && trim.took(g) && (facts.Wrote(g) || trim.Own && trim.Generation == g) {
+			gen = g
+		}
+	}
+	if gen == 0 {
+		return nil, nil
+	}
+	seen := slices.DeleteFunc(slices.Compact(slices.Sorted(slices.Values(facts.In(gen)))), func(node string) bool {
+		return node == in.Node || node == ""
+	})
+	for _, node := range seen {
+		if gone, err := facts.Gone(ctx, node); err != nil || !gone {
+			return nil, err
+		}
+	}
+	last := in.FirstSeq - 1 // its record lies there or below
+	f := &Followed{Opener: Opener{Generation: gen, Seq: last, From: gen - 1, Restored: true}, Writer: in.Node, Anew: anew,
+		Cursor: last, Gone: &GoneRecords{From: place + 1, To: last}, Holders: seen, Trimmed: true,
+		Rows: []ReanchoredRows{{Opened: gen, From: gen - 1, Restored: true, Seq: last}}}
+	for _, r := range own {
+		if r.opened < gen {
+			f.Rows = append(f.Rows, r.said())
+		}
+	}
+	switch {
+	case !trim.Known:
+		f.Unsure = "The floor that the trim published doesn't say which generation stood when it took that record, so a " +
+			"later one may have been opened there too"
+	case trim.Generation > gen && !slices.ContainsFunc(records, func(r openedGeneration) bool { return r.gen == trim.Generation }):
+		f.Unsure = fmt.Sprintf("The trim's floor says that generation %d stood by then, and no record of this node stands in "+
+			"it, so it may have been opened by a node that was evicted", trim.Generation)
+	}
+	return f, nil
 }
 
 // followable is a generation record that rows may go on over, and what it says.
@@ -458,8 +572,9 @@ func (f *Followed) PassesFrom() uint32 {
 }
 
 // undecided is whether something f drops was never decided about: what landed after the record of
-// one that another node opened, and all that one nobody was seen in drops.
-func (f *Followed) undecided() bool { return f != nil && (f.Another || f.Unseen) }
+// one that another node opened, all that one nobody was seen in drops, and what is stamped with an older
+// generation after a record that a trim took, which alone said whether it counted.
+func (f *Followed) undecided() bool { return f != nil && (f.Another || f.Unseen || f.Trimmed) }
 
 // dropsFrom is the record after which [Followed.drops] counts: f's own, or for one nobody was seen in
 // the one these rows go on at. In either what these lack below where they go on. WHAT THEY HOLD THERE and
@@ -494,7 +609,7 @@ func (f *Followed) drops(ctx context.Context, d Domain, spec StreamSpec, enc Gen
 			if opener, keeps := enc.GenerationSubject(env.Gen); keeps && read.subject == wireSubject(spec.SubjectPrefix, opener) {
 				return nil, false, nil
 			}
-			if f.Unseen && !f.Another && env.Gen > f.Generation {
+			if (f.Unseen || f.Trimmed) && !f.Another && env.Gen > f.Generation {
 				return nil, false, nil // [ReanchorInputs.skips]
 			}
 			_, void := rows.voids(env.Gen, seq, d.NodeGate(env))
@@ -514,7 +629,8 @@ func (f *Followed) drops(ctx context.Context, d Domain, spec StreamSpec, enc Gen
 				}
 				subject := gates.reader.subject(env.Writer)
 				_, unplaced := view.unplaced[env.Writer]
-				void = void || view.standing[subject].evicts || unplaced
+				// WHOEVER STOOD EVICTED WHERE THIS NODE STOOD was dropped by the rows it had then.
+				void = void || !f.Trimmed && (view.standing[subject].evicts || unplaced)
 				gaveUp = f.stood.left.standing[subject].evicts
 			}
 			switch {
@@ -531,6 +647,17 @@ func (f *Followed) drops(ctx context.Context, d Domain, spec StreamSpec, enc Gen
 
 // dropping refuses to go on in f over lost, which landed there and no node of it applies.
 func (f *Followed) dropping(stream string, lost SkippedRecords) error {
+	if f.Trimmed {
+		unsure := ""
+		if f.Unsure != "" {
+			unsure = " " + f.Unsure + "."
+		}
+		return refuseReanchor("%s holds %s by %s in other generations than %d, the one this node goes on over. Whether "+
+			"they count beside it was said by the records that opened those generations, and a trim removed one. A reanchor "+
+			"here drops them.%s The newest is %s, stored at %s. %s. Otherwise re-run with the discard flag, which gives them "+
+			"up for good", stream, lost.count(), words.And(lost.Writers), f.Generation, unsure, *lost.Newest,
+			lost.Newest.StoredAt.UTC().Format(time.RFC3339Nano), putBack)
+	}
 	if f.Off && lost.Newest.Seq <= f.Cursor && lost.Newest.Seq >= f.Lacks && !f.Unseen {
 		return refuseReanchor("%s holds %s by %s that the rows in generation %d had read and this node's don't. This "+
 			"node's rows reach past what a restore left of the log, so they go on from record %d and never read those. "+
@@ -568,7 +695,7 @@ func (f *Followed) knows(own reanchorRows, at uint32) bool {
 	}
 	for _, r := range own {
 		if !slices.ContainsFunc(f.Rows, func(s ReanchoredRows) bool {
-			return s.Opened == r.opened && s.Seq == r.openerSeq && SameRecord(s.StoredAt, r.openerAt)
+			return s.Opened == r.opened && (s.trimmed(r.openerSeq) || s.Seq == r.openerSeq && SameRecord(s.StoredAt, r.openerAt))
 		}) {
 			return false
 		}
@@ -643,6 +770,11 @@ func (f *Followed) loses(ctx context.Context, log StandingLog, mine HeldRecord, 
 
 	// OFF THE LOG only the very record says that both hold the same.
 	f.More = f.Off || f.Anew && !mine.nothing()
+	for _, r := range f.Rows {
+		if r.Opened == at && r.StoredAt.IsZero() {
+			f.Lost = append(f.Lost, r) // nobody can say that it is the very one these stand in
+		}
+	}
 	line, lower := uint32(math.MaxUint32), false // the generation that the rows of the reanchor before stood at
 	for _, r := range f.unknown(at) {
 		if r.Opened > line {
@@ -688,6 +820,11 @@ func (f *Followed) loses(ctx context.Context, log StandingLog, mine HeldRecord, 
 	return nil
 }
 
+// putBack comes first wherever a node whose database was replaced is asked for a flag. BY A BACKUP TOO: rows
+// that stood in the generation the log goes on in read on in it, with nothing to answer.
+const putBack = "If you still have the replaced database, stop this node, put that one back and start it again, which " +
+	"loses nothing. If you don't, do the same with this node's newest backup, which can hold more than the rows it has now"
+
 // asks is the refusal of a reanchor that follows f over rows that had read up to mine, unless
 // the operator accepts what is lost for good; nil where the log holds all of it.
 func (f *Followed) asks(in ReanchorInputs) error {
@@ -699,8 +836,7 @@ func (f *Followed) asks(in ReanchorInputs) error {
 		also = fmt.Sprintf(" The same goes for %s, which that database held too: decide about all of them before you "+
 			"pass that flag for one.", words.And(f.Also))
 	}
-	return refuseReanchor("this node's database was replaced since generation %d of %s was opened. If you still have "+
-		"the replaced database, stop this node, put that one back and start it again, which loses nothing. The rows it "+
+	return refuseReanchor("this node's database was replaced since generation %d of %s was opened. "+putBack+". The rows it "+
 		"has now go up to %d in generation %d.%s %s Otherwise nothing brings it back: re-run with the force flag, which "+
 		"opens the next generation from what the log holds. THAT MAKES THE LOSS FINAL: a node that comes back "+
 		"afterwards takes this one's rows.%s", f.Generation, in.Stream, in.Position, in.Generation, f.missing(in),
@@ -725,6 +861,11 @@ func (f *Followed) held() string {
 // missing says what the log lacks of the rows f was opened over.
 func (f *Followed) missing(in ReanchorInputs) string {
 	missing := ""
+	if f.Trimmed {
+		return fmt.Sprintf(" A trim removed records %d to %d, which these rows don't hold, and with them the one that opened "+
+			"generation %d. So nothing says which rows it was opened with. What they held is lost, and so is any eviction "+
+			"among the removed records.", f.Gone.From, f.Gone.To, f.Generation)
+	}
 	if len(f.Lost) > 0 {
 		missing = fmt.Sprintf(" The rows it was opened over had read up to %s, which this log doesn't hold.", f.lost())
 	}
@@ -801,7 +942,10 @@ func (d ReanchorDeps) opensOver(ctx context.Context, t tables, spec StreamSpec, 
 func (d ReanchorDeps) goOnIn(ctx context.Context, t tables, spec StreamSpec, in ReanchorInputs, plan ReanchorPlan,
 	f *Followed, back bool) error {
 
-	onIt, err := HoldsRecord(ctx, d.Stream, in.Followed.Seq, in.Followed.StoredAt)
+	onIt, err := in.Followed.Trimmed, error(nil)
+	if !onIt {
+		onIt, err = HoldsRecord(ctx, d.Stream, in.Followed.Seq, in.Followed.StoredAt)
+	}
 	if err == nil && !onIt {
 		err = errors.New("the log holds another record there, or none")
 	}

@@ -201,6 +201,9 @@ type RepeatVoids struct {
 	Gone  PeerGone
 	Over  uint32
 	Below uint64
+
+	// Trimmed is whether a trim can have taken the record that opened a generation, nil where none ran.
+	Trimmed func(gen uint32) bool
 }
 
 // VoidedTail walks a log back over v and answers the newest record a reanchor done again
@@ -278,6 +281,27 @@ type voidWalk struct {
 	v       RepeatVoids
 	evicted map[string]bool
 	newest  uint32
+
+	// unsaid is, by generation, whether a trim took the record that opened it off log, and unstood the newest
+	// such one that an evicted node wrote in.
+	log     GenerationLog
+	unsaid  map[uint32]bool
+	unstood uint32
+}
+
+// trimmedOff is whether a trim took the record that opened gen, so that nothing says who did, nor whether
+// this node stood in it.
+func (w *voidWalk) trimmedOff(ctx context.Context, gen uint32) (bool, error) {
+	unsaid, asked := w.unsaid[gen]
+	if asked || w.v.Trimmed == nil || !w.v.Trimmed(gen) {
+		return unsaid, nil
+	}
+	opener, err := generationAt(ctx, w.d, w.spec, w.enc, w.log, gen)
+	if err != nil {
+		return false, err
+	}
+	w.unsaid[gen] = opener.payload == nil
+	return w.unsaid[gen], nil
 }
 
 // at is the record read at seq where the reanchor makes it void, nil where it doesn't, and
@@ -301,6 +325,16 @@ func (w *voidWalk) at(ctx context.Context, seq uint64, read loggedRecord) (rec *
 				env.Writer, w.spec.Name, seq, err)
 		}
 		w.evicted[env.Writer] = gone
+	}
+	if gone {
+		// EVICTING ITS WRITER GAVE UP what only that one had, and this node may have read it too.
+		unsaid, openErr := w.trimmedOff(ctx, env.Gen)
+		if openErr != nil {
+			return nil, false, openErr
+		}
+		if gone = !unsaid; unsaid {
+			w.unstood = max(w.unstood, env.Gen)
+		}
 	}
 	if !gone {
 		w.newest = max(w.newest, env.Gen)
@@ -336,6 +370,10 @@ type SkippedRecords struct {
 	// opened it, 0 for none. NOTHING SAYS WHICH ROWS IT WAS OPENED WITH then: what those had and a reanchor's
 	// don't is lost with the records, and can't be named.
 	OpenerGone uint32
+
+	// Unstood is the newest generation counted there whose own record a trim took and in which evicted nodes
+	// wrote and this one didn't, 0 for none: it may have stood there, and lost that with its database.
+	Unstood uint32
 }
 
 // count is how many records Records says, as a sentence does.
@@ -355,7 +393,7 @@ func (s SkippedRecords) with(other SkippedRecords) SkippedRecords {
 	s.Records, s.Evicted = s.Records+other.Records, s.Evicted+other.Evicted
 	s.Writers = slices.Compact(slices.Sorted(slices.Values(slices.Concat(s.Writers, other.Writers))))
 	s.AtLeast, s.Through = s.AtLeast || other.AtLeast, max(s.Through, other.Through)
-	s.OpenerGone = max(s.OpenerGone, other.OpenerGone)
+	s.OpenerGone, s.Unstood = max(s.OpenerGone, other.OpenerGone), max(s.Unstood, other.Unstood)
 	return s
 }
 
@@ -412,7 +450,7 @@ func skippedPast(ctx context.Context, d Domain, spec StreamSpec, enc GenerationE
 func countVoid(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncoder, log GenerationLog, v RepeatVoids) (
 	SkippedRecords, error) {
 
-	walk := voidWalk{d: d, spec: spec, enc: enc, v: v, evicted: map[string]bool{}}
+	walk := voidWalk{d: d, spec: spec, enc: enc, v: v, evicted: map[string]bool{}, log: log, unsaid: map[uint32]bool{}}
 	out, err := countSkipped(ctx, log, v.Last, v.After, walk.at)
 	if err != nil || out.Newest == nil {
 		return out, err
@@ -420,6 +458,9 @@ func countVoid(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEnc
 	opener, err := generationAt(ctx, d, spec, enc, log, walk.newest)
 	if err == nil && opener.payload == nil {
 		out.OpenerGone = walk.newest
+	}
+	if !slices.Contains(out.Writers, v.Node) {
+		out.Unstood = walk.unstood
 	}
 	return out, err
 }
@@ -430,7 +471,7 @@ func SkippedMeanwhile(ctx context.Context, d Domain, spec StreamSpec, enc Genera
 	in ReanchorInputs, gen uint32, opened uint64, gone PeerGone) (SkippedRecords, error) {
 
 	dropped := SkippedRecords{}
-	if f := in.Followed; f != nil && f.Unseen {
+	if f := in.Followed; f != nil && (f.Unseen || f.Trimmed) {
 		after := f.dropsFrom(in)
 		if in.Skipped.Through < opened {
 			after = max(after, in.Skipped.Through)
@@ -470,6 +511,9 @@ func (in ReanchorInputs) skips(opens uint32) (RepeatVoids, bool) {
 	}
 	if in.FirstSeq > 0 {
 		v.After = max(v.After, in.FirstSeq-1) // what a trim took, a snapshot holds
+	}
+	if in.FirstSeq > 1 {
+		v.Trimmed = in.Trim.took
 	}
 	return v, v.Opens > v.From+1
 }

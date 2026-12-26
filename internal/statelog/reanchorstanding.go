@@ -296,6 +296,9 @@ func (in ReanchorInputs) lostBeginning(node string, evicts bool) error {
 			"whether who wrote it was evicted itself. If a node that counts there is left, start it: readmit this one "+
 			"there (`crewlet retention readmit %s -confirm %s`), and this one takes its snapshot", lost, node, node)
 	}
+	if in.KeyedTo.IsZero() || in.Followed != nil {
+		holds += ". " + putBack // an empty database, or an older copy
+	}
 	return refuseReanchor("%s %s. `crewlet retention status` says who counts there: every node it lists on that log "+
 		"with anything but `left gen`. If none is left, stop every other node and re-run with the force flag, which "+
 		"gives up what only their rows hold, and what they were told is applied%s", in.Stream, holds, wrote)

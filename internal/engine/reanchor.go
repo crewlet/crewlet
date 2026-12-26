@@ -367,6 +367,10 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 	// leaves open whether the next number is free.
 	floor, published, floorErr := readFloorsOf(ctx, c.log.fleet, []string{domain}).row(domain)
 	in.FloorUnread = floorErr != nil
+	if floorErr == nil && published && sameStream(floor.RemovedFrom, in.StreamCreatedAt) &&
+		max(floor.Floor, floor.Removed) >= in.FirstSeq {
+		in.Trim = statelog.TrimmedAt{Known: true, Generation: floor.Generation, Own: floor.By == self}
+	}
 	past := pastOf(in.Generation, in.KeyedTo, in.StreamCreatedAt)
 	var candidates []string
 	if readErr == nil {
@@ -455,7 +459,8 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 	}
 	in.Followed, err = statelog.FollowOf(ctx, running.domain, running.spec, enc, running.standing(),
 		c.log.estate().Reader(), in, statelog.FollowFacts{OnLog: onLog,
-			Wrote: func(gen uint32) bool { return stamps.Of(gen, self) },
+			Wrote:   func(gen uint32) bool { return stamps.Of(gen, self) },
+			Stamped: slices.Collect(maps.Keys(stamps)),
 			In: func(gen uint32) []string {
 				seen := slices.Clone(stamps[gen])
 				for _, row := range rows {
@@ -598,14 +603,14 @@ func (s *stateLog) weighEvictions(ctx context.Context, running *runningLog, in *
 
 // stampsPast is who wrote in the generations of running's log past these rows
 // ([statelog.StampsPast]). READ ONLY WHERE THE LOG MAY HAVE GONE ON WITHOUT THEM, since each record
-// is a read of the broker: another log than the rows', one that lacks what they had read, one that
-// holds a later generation's record, or one the applier stopped at.
+// is a read of the broker: another log than the rows', one that lacks what they had read or what they'd
+// read next, one that holds a later generation's record, or one the applier stopped at.
 func (s *stateLog) stampsPast(ctx context.Context, running *runningLog, enc statelog.GenerationEncoder,
 	in statelog.ReanchorInputs, past pastRows, opened bool) (statelog.Stamps, error) {
 
 	short := in.Diverged || max(in.Position, in.Opener) > in.LastSeq
 	stopped := errors.Is(running.runner.StreamIdentity(), statelog.ErrGenerationPassed)
-	if !past.rebuilt && !short && !opened && !stopped {
+	if !past.rebuilt && !short && !opened && !stopped && statelog.Replayable(in.Position, in.FirstSeq) {
 		return nil, nil
 	}
 	var after uint64
@@ -751,6 +756,14 @@ func (e *Engine) restoredTail(ctx context.Context, running *runningLog, in *stat
 		return reanchorUnread(err, "couldn't read whether %s holds records written "+
 			"after the restore that this node's rows lack, and a restored reanchor "+
 			"would apply them on no node", stream)
+	}
+	if in.Unheld == nil || in.FirstSeq <= 1 {
+		return nil
+	}
+	if in.HoldsNone, err = statelog.HoldsNone(ctx, running.domain, running.spec, c.log.estate().Reader(),
+		running.standing(), in.Generation, in.FirstSeq, bound); err != nil {
+		return reanchorUnread(err, "how much of what %s holds this node's rows lack couldn't be read, and what a trim "+
+			"took of that is lost too", stream)
 	}
 	return nil
 }

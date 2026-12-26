@@ -1223,7 +1223,12 @@ func TestATrimUnderAReplacedDatabaseIsAskedAbout(t *testing.T) {
 	a.sync()
 	w.trimmedTo(uint64(len(w.log.recs)))
 	a.replaced(nil)
-	a.staysOutUnasked("holds 1 record", "This node wrote there")
+	// ITS RECORD GONE AS WELL, a goes on over it by what it wrote there.
+	a.staysOutUnasked("with them the one that opened generation 3", "force flag")
+	a.goesOn(true)
+	if !slices.Equal(a.rooms(), []string{"room-3"}) {
+		w.fails("a holds %q, want the room the log still holds", a.rooms())
+	}
 }
 
 // ROWS PAST THE LOG'S END GO ON BESIDE A PEER THEY CAN'T EVICT, where they're all its generation
