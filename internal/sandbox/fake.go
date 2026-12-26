@@ -1290,6 +1290,11 @@ type FakeRunner struct {
 	// such ceiling. Set it before the launch that should read it.
 	Ceiling time.Duration
 
+	// Names is what [FakeRunner.NamesTool] answers: how the harness this fake
+	// stands in for shows its model a tool, nil for no name of its own. Set it
+	// before the launch that should read it.
+	Names func(name, server, tool string) bool
+
 	// PassCeiling is what [FakeRunner.PassBound] answers. finishes is what
 	// [FakeRunner.PassMark] answers ([FakeRunner.Finishes]), nil for no marker.
 	PassCeiling time.Duration
@@ -1650,7 +1655,16 @@ var (
 // ([CallCeilinged]).
 func (r *FakeRunner) MCPCallCeiling() time.Duration { return r.Ceiling }
 
-var _ CallCeilinged = (*FakeRunner)(nil)
+// NamesTool answers [FakeRunner.Names], and no name where it is unset
+// ([ToolNamer]).
+func (r *FakeRunner) NamesTool(name, server, tool string) bool {
+	return r.Names != nil && r.Names(name, server, tool)
+}
+
+var (
+	_ CallCeilinged = (*FakeRunner)(nil)
+	_ ToolNamer     = (*FakeRunner)(nil)
+)
 
 // Install records that the agent was provisioned into the box.
 func (r *FakeRunner) Install(ctx context.Context, box Sandbox) error {

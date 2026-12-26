@@ -126,7 +126,7 @@ type handedForm struct {
 	// one, so its run starts there only where the seat trusts it ([startInside]),
 	// and own, why a checkout may not load, in place of the names above.
 	inside bool
-	own    func(rc *launchRepoConfig, fsys fs.FS) (file, what string)
+	own    func(rc *launchRepoConfig, root string, plugins ownPlugins) (file, what string)
 }
 
 // handedForms is each harness whose repository config a launch gates.
@@ -301,13 +301,14 @@ func (rc *launchRepoConfig) loads(name, root, gitlet string, stderr io.Writer) (
 	if rc.Unread {
 		return false, ""
 	}
-	files, err := repoconfig.Walk(checkoutFiles(root), h)
+	plugins := pluginsOf(root, h)
+	files, err := repoconfig.Walk(checkoutFiles(root), h, plugins.roots...)
 	if err == nil && len(files) == 0 {
 		return false, ""
 	}
 	var digest string
 	if err == nil {
-		digest, err = repoconfig.Digest(h, files)
+		digest, err = repoconfig.Digest(h, files, plugins.roots...)
 	}
 	if err != nil {
 		return false, fmt.Sprintf("no trust can cover its %s config: %s", h,
@@ -325,7 +326,7 @@ func (rc *launchRepoConfig) loads(name, root, gitlet string, stderr io.Writer) (
 	}
 	var why string
 	if trusted {
-		if file, what := rc.ownNames(root); file != "" {
+		if file, what := rc.ownNames(root, plugins); file != "" {
 			why = "its " + file + " " + what
 			fmt.Fprintf(stderr, "notehelper: its %q %s, so the checkout %q loads none of its config at this start\n",
 				file, what, name)
@@ -343,6 +344,15 @@ func (rc *launchRepoConfig) loads(name, root, gitlet string, stderr io.Writer) (
 	return false, fmt.Sprintf("its %s config, at digest %s, is not trusted", h, digest)
 }
 
+// pluginsOf is what the checkout at root brings h of plugins from folders of its own,
+// none for a harness that loads none so ([repoconfig.Harness.PluginRoots]).
+func pluginsOf(root string, h repoconfig.Harness) ownPlugins {
+	if !h.PluginRoots() {
+		return ownPlugins{}
+	}
+	return claudePlugins(root)
+}
+
 // ownNames is why the checkout at root may not load: file, a file in which
 // the harness finds its servers, hooks or agents ([handedForm]), and what it
 // does, declaring one of Servers among its `mcpServers` or one of Hooks among
@@ -350,9 +360,9 @@ func (rc *launchRepoConfig) loads(name, root, gitlet string, stderr io.Writer) (
 // off, or defining Agent ([definesAgent]), or holding none this can read; ""
 // for none. Only those keys count, never the name written anywhere else, as
 // in a command or an environment.
-func (rc *launchRepoConfig) ownNames(root string) (file, what string) {
+func (rc *launchRepoConfig) ownNames(root string, plugins ownPlugins) (file, what string) {
 	if own := handedForms[rc.Harness].own; own != nil {
-		return own(rc, checkoutFiles(root))
+		return own(rc, root, plugins)
 	}
 	return rc.ownNamesIn(checkoutFiles(root), repoconfig.Roots(rc.Harness), nil, nil, rc.Servers)
 }

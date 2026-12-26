@@ -145,7 +145,8 @@ func claudeRepoConfig(req sandbox.RunRequest, paths Paths) *checkoutRepoConfig {
 func claudeRepoConfigInstruction(paths Paths) string {
 	return repoConfigInstruction(repoconfig.ClaudeCode, paths.ClaudeNoteHelper(), "hooks, `.mcp.json` servers, settings, "+
 		"skills, commands, agents, output styles and workflows",
-		"it loads of the checkout you start in alone. You start in the first one where its config is trusted, and in `"+
+		"it loads of the checkout you start in alone. A folder of the checkout's that its settings add as a marketplace "+
+			"of plugins counts too, with every plugin in it. You start in the first one where its config is trusted, and in `"+
 			sandbox.Workspace(paths.Home)+"` otherwise, so look where you are before you use a relative path. Until then its "+
 			"instructions load, and its skills under its name. Your repositories' instructions end with a list of each "+
 			"checkout whose config did not load at this start, and why")
@@ -256,13 +257,33 @@ func claudeStartAgain(paths Paths) string {
 `
 }
 
-// claudeDistrust is the shell taking the folder a run's start trusted out of Claude
-// Code's own state again, by its record ([Paths.ClaudeTrustAdded]), at the run's end and
-// by the clear after one that was killed. One that cannot goes on, the record kept: the
-// next start in this box takes it out first.
+// claudePluginsGuard is the part of a run's script that defines `claudeplugins`, which
+// [launchWatched] runs once the harness has started: in a run that started in a checkout it
+// has the note helper judge the plugins of the init event (internal/notehelper's
+// strayPlugins), and ends the harness where one came from a folder the trusted digest does
+// not cover, or where the helper could not look. A STREAM WITHOUT THE EVENT IS NO VERDICT
+// and is said, as [claudeGuard] says it: ended for that, no run would outlive a release that
+// writes none.
+func claudePluginsGuard(paths Paths) string {
+	q := shellword.Quote
+	return `claudeplugins() {
+[ -n "${cst-}" ] && [ -z "${gw-}" ] || return 0
+if claudeinit; then gw=$(` + q(paths.ClaudeNoteHelper()) + ` -adapter claude-plugins -config ` + q(paths.ClaudeCheckoutLaunch()) + ` -stream ` + q(paths.Stream()) + ` < /dev/null)
+case "$gw" in kept) gw=; return 0 ;; '') gb=1 gr='the look at them failed (above)' ;; esac
+elif [ -z "$gb" ]; then [ -n "$endhalted" ] || echo "crewlet: the run could not tell which plugins Claude Code started with: $gr" >&2; return 0; fi
+[ -z "$gb" ] || gw="the plugins Claude Code started with could not be held to the trusted config of the checkout it starts in: $gr"
+printf 'crewlet: the run was ended as it started: %s\n' "$gw" >&2; end "$harness"
+}
+`
+}
+
+// claudeDistrust is the shell taking what a run's start put into Claude Code's own files out
+// again, the folder it trusted and the marketplaces it listed, by its record
+// ([Paths.ClaudeTrustAdded]), at the run's end and by the clear after one that was killed.
+// One that cannot goes on, the record kept: the next start in this box takes it out first.
 func claudeDistrust(p Paths) string {
 	record, helper := shellword.Quote(p.ClaudeTrustAdded()), shellword.Quote(p.ClaudeNoteHelper())
 	return fmt.Sprintf(`if %[1]s; then %[2]s; elif [ -f %[3]s ] && [ -f %[4]s ]; then { chmod 700 %[4]s && %[4]s -adapter claude-distrust -config %[3]s < /dev/null; } || `+
-		`{ [ -n "${chl-}" ] && echo "crewlet: Claude Code still trusts the folder a run added: the next Claude Code run in this box takes it out" >&2; }; fi`,
+		`{ [ -n "${chl-}" ] && echo "crewlet: a folder that a run had Claude Code trust, or list as a marketplace, is still in its files: the next Claude Code run in this box takes it out" >&2; }; fi`,
 		lostFile(record), homeLost(record, sandbox.HomeLeftSettings, shellword.Quote(p.ClaudeState())), record, helper)
 }
