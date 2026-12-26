@@ -712,6 +712,25 @@ func TestADisableEndsASignInOnAFleetAheadOfTheIssuer(t *testing.T) {
 	})
 }
 
+// A SESSION THE ISSUER ENDED OPENS NOTHING, however long after its logout a sign-in
+// under it begins: the issuer never brings one back. Mutation: judge a session's mark
+// by when the sign-in began.
+func TestASessionTheIssuerEndedOpensNothing(t *testing.T) {
+	t.Parallel()
+	r, _ := marked(t, nil)
+	r.link(t, dana)
+	const next = "sid-1" // the first session the test issuer opens
+	r.deliver(t, auth.PathAuthOIDCLogout, r.logoutFor(t, dana, next, nil), http.StatusOK)
+	r.advance(sinceNotice)
+	a := r.goAway(t, dana)
+	if a.sid != next {
+		t.Fatalf("the issuer opened %q, want the %q that was signed out", a.sid, next)
+	}
+	if rec := r.comeBack(t, a); held(rec) || r.startCount() != 0 {
+		t.Errorf("a sign-in under an ended session of the issuer's recorded %d sessions", r.startCount())
+	}
+}
+
 // NOBODY HOLDS THE ACCOUNT ONLY WHERE THE ROWS SAY SO AT THE LOG'S END: a node from
 // before the person was linked finishes the logout once it has caught up, and gives a
 // disable back to be sent again. Mutation: take either for nobody's on rows behind.

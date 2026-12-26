@@ -18,7 +18,7 @@ import (
 // somebody gave a shorter age refuses a mark it would drop early, and the notice is
 // delivered or followed up again rather than taken as done. Mutations: open it at
 // another age; write the mark whatever the age in force; answer a failed read as no
-// mark.
+// mark; leave a mark that holds a later instant unwritten.
 func TestTheNoticesBucketIsKeptAsLongAsAMarkStands(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -48,6 +48,26 @@ func TestTheNoticesBucketIsKeptAsLongAsAMarkStands(t *testing.T) {
 	}
 	if err := store.MarkNotice(ctx, "subject", at); err != nil {
 		t.Errorf("a mark on the bucket the boot made: %v", err)
+	}
+	// AN EARLIER NOTICE WRITES TOO, so the mark's age counts from it.
+	written := func() uint64 {
+		info, err := stream.Info(ctx)
+		if err != nil {
+			t.Fatalf("read the notices bucket's stream: %v", err)
+		}
+		return info.State.LastSeq
+	}
+	before := written()
+	earlier, err := fleettime.New(nil, nil).HappenedBy(ctx, time.Now().Add(-time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.MarkNotice(ctx, "subject", earlier); err != nil {
+		t.Errorf("an earlier notice's mark: %v", err)
+	}
+	if held, ok, err := store.NoticeMark(ctx, "subject"); written() == before || err != nil || !ok || !held.Equal(at) {
+		t.Errorf("after an earlier notice the mark reads %v, %v (%v), written again: %v; want %v, written", held, ok,
+			err, written() != before, at)
 	}
 	// A READ NOBODY ANSWERED IS AN ERROR, which a sign-in opens nothing on, and
 	// never the absence of a mark.
