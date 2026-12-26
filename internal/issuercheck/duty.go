@@ -50,16 +50,12 @@ const (
 	// a request a minute for each person signed in.
 	refusedRest = 10 * time.Minute
 
-	// endsAfter is how long a holder has to have had no good answer before it ends a
-	// sign-in past its time that it hasn't seen refused twice: past a node's first
-	// minutes, whose network may not be up, and a hiccup of the issuer's.
-	endsAfter = 10 * Tick
-
-	// handsOnAfter is how long until such a holder gives its lease back, since another
-	// node may reach the issuer, or open the tokens. PAST [endsAfter], so that an
-	// issuer no node reaches still ends what is past its time; stayOff is how long it
-	// then leaves the lease alone, three times what a peer needs to claim it.
-	handsOnAfter = 15 * Tick
+	// handsOnAfter is how long a holder goes without a good answer before it gives its
+	// lease back, since another node may reach the issuer, or open the tokens: past a
+	// node's first minutes, whose network may not be up, and a hiccup of the issuer's.
+	// stayOff is how long it then leaves the lease alone, three times what a peer needs
+	// to claim it.
+	handsOnAfter = 10 * Tick
 	stayOff      = 3 * Tick
 
 	// asksOfOne is how many times a silent issuer is asked about the same sign-in
@@ -164,9 +160,16 @@ type Duty struct {
 	// its sign-in has, until the store takes them or shows another node's in their place.
 	unkept []coord.IssuerCheck
 
-	// since is when this holder's run without a good answer began, zero for none, and
-	// off until when it leaves the lease to another node.
+	// since is when this holding's stretch without a good answer began, zero for none,
+	// and off until when it leaves the lease to another node.
 	since, off time.Time
+
+	// run is when this NODE's run without a good answer began, zero for none, and
+	// handed whether another node could have had the lease in it. LOSING THE LEASE KEEPS
+	// THEM, or where no node reaches the issuer nothing would ever end; a good answer by
+	// any node ends the run ([Duty.good]).
+	run    fleettime.Proved
+	handed bool
 
 	// told is whether the log has said that the issuer's tokens live too short.
 	told bool
@@ -178,11 +181,14 @@ type Duty struct {
 	standing Standing
 }
 
-// try is the last ask about one sign-in: when, and how many times in a row it was
-// refused, or couldn't be made because this node can't open the token.
+// try is the last ask about one sign-in: when, and whether it was refused or couldn't
+// be made, since this node can't open the token. refusals is how many times in a row the
+// ISSUER refused it, and first when it began to.
 type try struct {
-	at      time.Time
-	refused int
+	at       time.Time
+	refused  bool
+	refusals int
+	first    fleettime.Proved
 }
 
 var (
@@ -203,7 +209,7 @@ func New(o Options) (*Duty, error) {
 	if o.Now == nil {
 		o.Now = time.Now
 	}
-	d := &Duty{o: o, client: clientAt(o.Issuer.Issuer(), o.Issuer.ClientID())}
+	d := &Duty{o: o, client: clientAt(o.Issuer.Issuer(), o.Issuer.ClientID()), tried: map[uuid.UUID]try{}}
 	d.forget()
 	return d, nil
 }
@@ -229,36 +235,54 @@ var errLost = errors.New("the lease on asking the issuer again is no longer this
 
 // Step is one tick: claim the lease and, while it is held, one pass.
 func (d *Duty) Step(ctx context.Context) error {
+	// WITHOUT THE LEASE TOO, since the holder asks with a spent token until then. The
+	// version it is written at keeps it from replacing what another node wrote.
+	taken := d.keepLeft(ctx)
 	if d.o.Now().Before(d.off) {
 		_, err := d.renew(ctx, false)
 		return err
 	}
 	held, err := d.renew(ctx, true)
 	if !held {
+		d.handed = d.handed || err == nil && !d.run.IsZero()
 		d.forget()
 		return err
 	}
-	if passed := d.pass(ctx); passed != nil {
+	if passed := d.pass(ctx, taken); passed != nil {
 		if errors.Is(passed, errLost) {
 			d.forget()
 		}
 		err = errors.Join(err, passed)
 	}
-	if d.without() >= handsOnAfter && len(d.unkept) == 0 {
+	switch {
+	case d.without() < handsOnAfter:
+	case len(d.unkept) > 0:
 		// WITH AN ANSWER AT HAND IT STAYS: the next holder would ask with a spent token.
+		d.handed = true
+	default:
 		err = errors.Join(err, d.handOn(ctx))
 	}
 	return err
 }
 
-// forget drops what this holder knows, which another holder makes old.
+// forget drops what holds for one holding of the lease. What was refused stays known,
+// and is asked about again at once.
 func (d *Duty) forget() {
-	d.tried, d.orphans = map[uuid.UUID]try{}, map[uuid.UUID]time.Time{}
+	for id, t := range d.tried {
+		t.at, t.refused = time.Time{}, false
+		d.tried[id] = t
+	}
+	d.orphans = map[uuid.UUID]time.Time{}
 	d.alone, d.told, d.probe, d.probed, d.since = true, false, uuid.Nil, 0, time.Time{}
 	d.publish(Standing{})
 }
 
-// without is how long this holder has had no good answer, from the first ask that
+// good ends the run without a good answer.
+func (d *Duty) good() {
+	d.since, d.run, d.handed = time.Time{}, fleettime.Proved{}, false
+}
+
+// without is how long this holding has had no good answer, from the first ask that
 // brought none.
 func (d *Duty) without() time.Duration {
 	if d.since.IsZero() {
@@ -274,6 +298,7 @@ func (d *Duty) handOn(ctx context.Context) error {
 	found := d.Standing()
 	d.forget()
 	d.publish(found)
+	d.handed = true
 	d.off = d.o.Now().Add(stayOff)
 	_, err := d.renew(ctx, false)
 	return err
@@ -321,14 +346,17 @@ func (s *signIn) answered() fleettime.Proved {
 	return s.since
 }
 
-// pass asks about every sign-in that is due, then ends those whose time is over.
-func (d *Duty) pass(ctx context.Context) error {
-	taken := d.keepLeft(ctx)
+// pass asks about every sign-in that is due, then ends those whose time is over. Where
+// the store hasn't taken every answer at hand, nobody is asked.
+func (d *Duty) pass(ctx context.Context, taken bool) error {
 	all, err := d.load(ctx)
 	if err != nil {
 		return err
 	}
 	d.tellShort(ctx, all)
+	if !d.run.IsZero() && latest(all).After(d.run) {
+		d.good() // another node's
+	}
 	refusal := ""
 	if taken {
 		// ELSE NOBODY IS ASKED: each answer is a spent token, whose successor only this
@@ -339,25 +367,23 @@ func (d *Duty) pass(ctx context.Context) error {
 	}
 	var failed error
 	left := d.o.Grace() + coord.IssuerCheckEvery
-	standing := Standing{Held: true, Refusal: refusal}
+	standing, last := Standing{Held: true, Refusal: refusal}, latest(all)
 	for _, s := range all {
 		if s.sessions == nil {
 			continue
 		}
 		standing.count(s, d)
-		if s.answered().Fresh(d.o.Fleet, left) || !d.given(s) {
+		if s.answered().Fresh(d.o.Fleet, left) || !d.given(s, last) {
 			continue
 		}
-		if !s.filed {
-			// ASKED OF THE LEADER, since a list may come from a replica that has not
-			// heard of a record yet.
-			switch _, found, err := d.o.Records.IssuerCheck(ctx, s.id); {
-			case err != nil:
-				failed = errors.Join(failed, fmt.Errorf("read what sign-in %s is asked with: %w", s.id, err))
-				continue
-			case found:
-				continue
-			}
+		// ASKED OF THE LEADER, since a list may come from a replica that has not heard of
+		// a record yet, or of another node's answer. One that can't be read ends nobody.
+		switch now, found, err := d.o.Records.IssuerCheck(ctx, s.id); {
+		case err != nil:
+			failed = errors.Join(failed, fmt.Errorf("read what sign-in %s is asked with: %w", s.id, err))
+			continue
+		case found != s.filed || now.Version != s.record.Version:
+			continue
 		}
 		why := WhySilent
 		if s.mute() {
@@ -369,13 +395,30 @@ func (d *Duty) pass(ctx context.Context) error {
 	return failed
 }
 
-// given is whether a sign-in past its time had its chance with this holder: there is
-// nothing to ask with, it was refused twice, [refusedRest] apart, or no ask brought a
-// good answer for [endsAfter]. ONE BAD ANSWER ENDS NOBODY, or after a long stop, with
-// everybody past their time, the first would sign out the company.
-func (d *Duty) given(s *signIn) bool {
-	refused := d.tried[s.id].refused
-	return s.mute() || refused > 1 || refused == 0 && d.without() >= endsAfter
+// latest is the last good answer about anybody, by any node.
+func latest(all []*signIn) fleettime.Proved {
+	var last fleettime.Proved
+	for _, s := range all {
+		if s.filed && s.record.Answered.After(last) {
+			last = s.record.Answered
+		}
+	}
+	return last
+}
+
+// given is whether a sign-in past its time had its chance, last being the last good
+// answer about anybody. ONE BAD ANSWER ENDS NOBODY, or after a long stop, with everybody
+// past their time, the first would sign out the company. It takes one of these:
+//   - there is nothing to ask with;
+//   - no node has had a good answer since this one's run without began, [handsOnAfter]
+//     ago at least, though another could have had the lease, and this holding has asked
+//     again;
+//   - the issuer refused this one twice, [refusedRest] apart, and has given a good answer
+//     about somebody since the first time.
+func (d *Duty) given(s *signIn, last fleettime.Proved) bool {
+	t := d.tried[s.id]
+	return s.mute() || t.refusals > 1 && last.After(t.first) ||
+		d.handed && !d.since.IsZero() && !d.run.Fresh(d.o.Fleet, handsOnAfter)
 }
 
 // load reads the live sessions and the records, by sign-in, and removes the records
@@ -416,6 +459,10 @@ func (d *Duty) load(ctx context.Context) ([]*signIn, error) {
 				}
 			}
 			s.record, s.filed = r, true
+			if t := d.tried[r.ID]; t.refusals > 0 && r.Answered.After(t.first) {
+				t.refusals = 0 // another node had a good answer about it
+				d.tried[r.ID] = t
+			}
 			// ONE THAT DOESN'T OPEN HERE is asked about, and refused there.
 			had, err := unseal(d.o.Cipher, r)
 			s.barred = err == nil && !d.mayAsk(had)
@@ -488,7 +535,7 @@ func (d *Duty) due(all []*signIn) []*signIn {
 	for _, s := range all {
 		last := d.tried[s.id]
 		if s.mute() || s.record.Answered.Fresh(d.o.Fleet, nextAfter(s.record)) ||
-			last.refused > 0 && now.Sub(last.at) < refusedRest {
+			last.refused && now.Sub(last.at) < refusedRest {
 			continue
 		}
 		out = append(out, s)
@@ -563,7 +610,14 @@ func (d *Duty) ask(ctx context.Context, due []*signIn) (string, error) {
 			case errors.Is(became[i], errLost):
 				return refusal, became[i]
 			case said == wordRefused:
-				t.refused = d.tried[s.id].refused + 1
+				t = d.tried[s.id]
+				t.at, t.refused = d.o.Now(), true
+				if errors.Is(became[i], errSealed) {
+					break // this node's own trouble, which says nothing of the person
+				}
+				if t.refusals++; t.refusals == 1 {
+					t.first = d.o.Fleet.Proved()
+				}
 			case said == wordLost:
 				d.unkept = append(d.unkept, s.record)
 			case said == wordSilent && !heard[wordSilent]:
@@ -619,9 +673,14 @@ func (d *Duty) count(heard map[word]bool) {
 	}
 	switch {
 	case heard[wordGood] || heard[wordOver]:
-		d.since = time.Time{}
-	case (d.alone || heard[wordRefused]) && d.since.IsZero():
-		d.since = d.o.Now()
+		d.good()
+	case d.alone || heard[wordRefused]:
+		if d.since.IsZero() {
+			d.since = d.o.Now()
+		}
+		if d.run.IsZero() {
+			d.run = d.o.Fleet.Proved()
+		}
 	}
 }
 

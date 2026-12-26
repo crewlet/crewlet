@@ -32,10 +32,9 @@
 //     is silent, refuses this client, or gave nothing to ask with. The time counts
 //     from its last good answer, or from the sign-in.
 //
-// A STORE THAT CAN'T BE READ ENDS NOTHING, nor does one bad answer: a holder ends a
-// sign-in past its time after [endsAfter] without a good answer of any, or once it saw
-// that one refused twice. So after every node was down past the grace, the issuer has
-// its chance before anybody is signed out.
+// A STORE THAT CAN'T BE READ ENDS NOTHING, nor does one bad answer ([Duty.given]). So
+// after every node was down past the grace, the issuer has its chance before anybody is
+// signed out.
 //
 // # A silent issuer, and one that refuses
 //
@@ -45,8 +44,11 @@
 // next: answers may be all that is lost, each with a spent token. A refusal is an
 // answer, so the pass goes on, and what was refused rests for [refusedRest].
 //
-// After [handsOnAfter] with no good answer it gives its lease back: another node may
-// reach the issuer, or hold the key to the tokens.
+// After [handsOnAfter] with no good answer it gives its lease back, HAVING ENDED NOBODY
+// FOR THAT: another node may reach the issuer, or hold the key to the tokens. It ends
+// what is past its time once it has the lease again, still gets no answer, and no record
+// shows that another node had one meanwhile. A lone node does so a quarter of an hour
+// after its first ask, and of several, none with a way out, the first to come round.
 //
 // # A token that is spent by its use
 //
@@ -54,6 +56,7 @@
 // ends the sign-in. So a token is asked with by one node at a time, inside its lease,
 // its successor is written at the version read, and a stopping node waits [stopsWithin]
 // for an answer under way. While the store takes no successor nobody is asked, and those
-// at hand are written first. An answer lost all the same makes that person sign in once
+// at hand are written first, by a node that has lost the lease too, at the version they
+// were asked at: a later write of another node's stands. An answer lost all the same makes that person sign in once
 // more.
 package issuercheck

@@ -218,14 +218,22 @@ func (r *rig) signInAll(n int) {
 }
 
 // stepFor steps d every tick for that long.
+func (r *rig) stepFor(d *Duty, long time.Duration) {
+	r.t.Helper()
+	r.stepAll(long, d)
+}
+
+// stepAll steps each every tick for that long, in this order.
 //
 //fixedwait:bubble
-func (r *rig) stepFor(d *Duty, long time.Duration) {
+func (r *rig) stepAll(long time.Duration, all ...*Duty) {
 	r.t.Helper()
 	for range long / Tick {
 		time.Sleep(Tick)
-		if err := d.Step(r.t.Context()); err != nil {
-			r.t.Fatalf("Step: %v", err)
+		for _, d := range all {
+			if err := d.Step(r.t.Context()); err != nil {
+				r.t.Fatalf("Step: %v", err)
+			}
 		}
 	}
 }
@@ -374,24 +382,162 @@ func TestALongStopAndOneBadAnswerEndNobody(t *testing.T) {
 	}
 }
 
-// AN ISSUER THAT STAYS AWAY STILL ENDS WHAT IS PAST ITS TIME, within a quarter of an hour
-// of the first node's asking. Mutation: hand the lease on before anything ends.
+// AN ISSUER THAT STAYS AWAY STILL ENDS WHAT IS PAST ITS TIME, but only once another node
+// could have had the lease and this one has asked again: a lone node a quarter of an hour
+// after its first ask, and of two without a way out the first to come round. Mutations:
+// end before handing on; forget the run with the lease.
 func TestALongStopAndASilentIssuerEndEverybody(t *testing.T) {
+	t.Parallel()
+	for nodes, long := range map[int]time.Duration{1: handsOnAfter + stayOff, 2: 2*handsOnAfter + Tick} {
+		t.Run(fmt.Sprint(nodes), func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				r := newRig(t)
+				r.signInAll(40)
+				time.Sleep(12 * time.Hour)
+				r.issuer.answer = silent
+				all := []*Duty{r.duty, r.node(r.issuer, binding{})}[:nodes]
+				r.stepAll(long, all...)
+				if len(r.ended) != 0 {
+					t.Fatalf("%d are signed out after %v", len(r.ended), long)
+				}
+				r.stepAll(2*Tick, all...)
+				if len(r.ended) != 40 {
+					t.Errorf("%d of 40 are signed out after %v", len(r.ended), long+2*Tick)
+				}
+			})
+		})
+	}
+}
+
+// A LEASE GONE FOR A MOMENT SHORTENS NOBODY'S CHANCE: the ten minutes count from the first
+// ask that brought no answer, whoever held the lease in them.
+func TestALeaseLostForAMomentEndsNobodySooner(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		r := newRig(t)
 		r.signInAll(40)
 		time.Sleep(12 * time.Hour)
 		r.issuer.answer = silent
-		r.stepFor(r.duty, endsAfter)
+		r.stepFor(r.duty, 2*Tick)
+		r.holder = r.node(r.issuer, binding{})
+		r.stepFor(r.duty, Tick)
+		r.holder = nil
+		r.stepFor(r.duty, handsOnAfter-3*Tick)
 		if len(r.ended) != 0 {
-			t.Fatalf("%d are signed out after %v", len(r.ended), endsAfter)
+			t.Fatalf("%d are signed out within %v", len(r.ended), handsOnAfter)
 		}
-		r.stepFor(r.duty, handsOnAfter-endsAfter)
+		r.stepFor(r.duty, 2*Tick)
 		if len(r.ended) != 40 {
-			t.Errorf("%d of 40 are signed out after %v", len(r.ended), handsOnAfter)
+			t.Errorf("%d of 40 are signed out, though another node had the lease meanwhile", len(r.ended))
 		}
 	})
+}
+
+// A NODE WITHOUT A WAY OUT ENDS NOBODY WHILE ANOTHER HAS ONE, after a long stop with
+// everybody past their time too, nor when the lease comes back to it. Mutation: go on
+// with the old run though the records show the other node's answers.
+func TestALongStopAndOneNodeCutOffEndNobody(t *testing.T) {
+	t.Parallel()
+	for name, node := range withoutAWayOut {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				r := newRig(t)
+				r.signInAll(40)
+				time.Sleep(12 * time.Hour)
+				cut := node(r)
+				r.issuer.answer = func(_ int, subject string) error {
+					if subject == "p7" {
+						return down() // so it stays past its time
+					}
+					return nil
+				}
+				r.stepAll(handsOnAfter+stayOff+Tick, cut, r.duty)
+				if r.holder != r.duty || len(r.issuer.all()) == 0 {
+					t.Fatal("the node with a way out hasn't asked")
+				}
+				r.holder = nil
+				r.stepFor(cut, Tick)
+				if r.holder != cut {
+					t.Fatal("the lease didn't come back")
+				}
+				if len(r.ended) != 0 {
+					t.Errorf("%d of 40 are signed out: %v", len(r.ended), r.ended)
+				}
+			})
+		})
+	}
+}
+
+// WHETHER ANOTHER NODE HAD AN ANSWER IS READ FROM THE STORE, and what can't be read isn't
+// known, which ends nobody; nor does a list that is behind. Mutations: go by the list
+// alone; take a failed read for no answer.
+func TestAnotherNodesAnswerThatCantBeReadEndsNobody(t *testing.T) {
+	t.Parallel()
+	for name, broken := range map[string]*behind{
+		"the list fails":           {listErr: errors.New("no list")},
+		"the list is behind":       {},
+		"the record can't be read": {readErr: errors.New("no read")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				r := newRig(t)
+				id := r.signIn("jane", "rt")
+				r.signIn("omar", "rt")
+				time.Sleep(12 * time.Hour)
+				r.issuer.answer = silent
+				r.stepFor(r.duty, handsOnAfter+stayOff)
+				if len(r.ended) != 0 {
+					t.Fatalf("ended %v before the lease came back", r.ended)
+				}
+
+				old, err := r.fleet.ListIssuerChecks(t.Context())
+				if err != nil {
+					t.Fatal(err)
+				}
+				broken.IssuerChecks, broken.id, broken.old = r.fleet, id, old
+				r.duty.o.Records = broken
+				jane, _, err := r.fleet.IssuerCheck(t.Context(), id)
+				if err != nil {
+					t.Fatal(err)
+				}
+				jane.Answered = r.duty.o.Fleet.Proved()
+				if _, won, err := r.fleet.UpdateIssuerCheck(t.Context(), jane); err != nil || !won {
+					t.Fatalf("the other node's answer isn't written: %t, %v", won, err)
+				}
+				for range 3 {
+					time.Sleep(Tick)
+					if err := r.duty.Step(t.Context()); (err == nil) != (name == "the list is behind") {
+						t.Errorf("Step: %v", err)
+					}
+				}
+				if _, gone := r.ended["jane"]; gone {
+					t.Error("jane is signed out, whom another node had an answer about")
+				}
+			})
+		})
+	}
+}
+
+// behind is a store whose list is old, or fails, and whose record id may not be read.
+type behind struct {
+	coord.IssuerChecks
+	id               uuid.UUID
+	old              []coord.IssuerCheck
+	listErr, readErr error
+}
+
+func (b *behind) ListIssuerChecks(context.Context) ([]coord.IssuerCheck, error) {
+	return b.old, b.listErr
+}
+
+func (b *behind) IssuerCheck(ctx context.Context, id uuid.UUID) (coord.IssuerCheck, bool, error) {
+	if id == b.id && b.readErr != nil {
+		return coord.IssuerCheck{}, false, b.readErr
+	}
+	return b.IssuerChecks.IssuerCheck(ctx, id)
 }
 
 // THE ISSUER'S WORD ENDS THE SIGN-IN'S SESSIONS AT ONCE, all of them, and nobody
@@ -527,14 +673,14 @@ func TestASilentIssuerIsAskedAboutOneAtATime(t *testing.T) {
 		if len(asked) != asksOfOne || len(slices.Compact(slices.Clone(asked))) != 1 {
 			t.Fatalf("%d ticks asked about %v, want one person each time", asksOfOne, asked)
 		}
-		r.stepFor(r.duty, 2*Tick)
-		if next := r.issuer.all(); len(next) != 2 || next[0] == asked[0] || next[0] != next[1] {
+		r.stepFor(r.duty, Tick)
+		if next := r.issuer.all(); len(next) != 1 || next[0] == asked[0] {
 			t.Errorf("then about %v, want one other person", next)
 		}
 		r.issuer.answer = nil
-		r.stepFor(r.duty, 2*Tick)
+		r.stepFor(r.duty, stayOff+Tick) // it handed on meanwhile
 		if again := r.issuer.all(); len(again) != 6 {
-			t.Errorf("once it answers, two ticks ask about %v, want all six", again)
+			t.Errorf("once it answers, %v were asked about, want all six", again)
 		}
 	})
 }
@@ -599,12 +745,7 @@ func TestARefusedSignInHoldsUpNobody(t *testing.T) {
 // keep the lease, and everybody goes after the grace though a peer could have asked.
 func TestAHolderWithoutAnAnswerHandsOn(t *testing.T) {
 	t.Parallel()
-	for name, node := range map[string]func(r *rig) *Duty{
-		"no way to the issuer": func(r *rig) *Duty {
-			return r.node(&issuer{answer: silent, good: r.issuer.good, used: r.issuer.used}, binding{})
-		},
-		"no key to the tokens": func(r *rig) *Duty { return r.node(r.issuer, keyless{}) },
-	} {
+	for name, node := range withoutAWayOut {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
@@ -619,14 +760,7 @@ func TestAHolderWithoutAnAnswerHandsOn(t *testing.T) {
 				if r.holder != cut {
 					t.Fatal("a lone node didn't take the lease again")
 				}
-				for range 12 * time.Hour / Tick {
-					time.Sleep(Tick)
-					for _, d := range []*Duty{cut, r.duty} {
-						if err := d.Step(t.Context()); err != nil {
-							t.Fatal(err)
-						}
-					}
-				}
+				r.stepAll(12*time.Hour, cut, r.duty)
 				if len(r.ended) != 0 || r.holder != r.duty {
 					t.Errorf("ended %v; the node that can ask holds the lease: %v", r.ended, r.holder == r.duty)
 				}
@@ -636,6 +770,14 @@ func TestAHolderWithoutAnAnswerHandsOn(t *testing.T) {
 			})
 		})
 	}
+}
+
+// withoutAWayOut are the nodes that get no answer while others may.
+var withoutAWayOut = map[string]func(r *rig) *Duty{
+	"no way to the issuer": func(r *rig) *Duty {
+		return r.node(&issuer{answer: silent, good: r.issuer.good, used: r.issuer.used}, binding{})
+	},
+	"no key to the tokens": func(r *rig) *Duty { return r.node(r.issuer, keyless{}) },
 }
 
 // keyless opens nothing, as a node whose keyring lacks the key.
@@ -670,34 +812,57 @@ func TestAStoreThatTakesNoAnswerCostsNobody(t *testing.T) {
 	}
 }
 
-// AN ANSWER THE STORE HASN'T TAKEN OUTLIVES THE LEASE, and gives way to another node's.
+// AN ANSWER THE STORE HASN'T TAKEN IS WRITTEN AS SOON AS IT DOES, by a node that has lost
+// the lease too, or the next holder asks with a spent token. IT COMES LATE FOR ONE THAT
+// WAS WRITTEN SINCE, and brings nobody back who has signed out. Mutations: write it with
+// the lease alone; write it whatever the store holds.
 func TestAnUnwrittenAnswerOutlivesTheLease(t *testing.T) {
 	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		r := newRig(t)
-		id := r.signIn("jane", "rt")
-		r.noWritesUntil = time.Now().Add(askAfter + 2*Tick + Tick/2)
-		r.stepFor(r.duty, askAfter)
-		if asked := r.issuer.all(); len(asked) != 1 || len(r.duty.unkept) != 1 {
-			t.Fatalf("asked %v, %d answers at hand", asked, len(r.duty.unkept))
-		}
-		peer := r.node(r.issuer, binding{})
-		r.holder = peer
-		r.stepFor(r.duty, 2*Tick)
-		r.holder = nil
-		r.stepFor(r.duty, Tick)
-		c, _, err := r.fleet.IssuerCheck(t.Context(), id)
-		if err != nil || !strings.HasSuffix(c.Sealed, "rt+") || len(r.duty.unkept) != 0 {
-			t.Fatalf("the store holds %q, %v; %d answers at hand", c.Sealed, err, len(r.duty.unkept))
-		}
-		stale := c
-		stale.Version, stale.Sealed = c.Version-1, "older"
-		r.duty.unkept = []coord.IssuerCheck{stale}
-		r.stepFor(r.duty, 2*time.Hour)
-		if len(r.ended) != 0 || len(r.duty.unkept) != 0 {
-			t.Errorf("ended %v, %d answers at hand", r.ended, len(r.duty.unkept))
-		}
-	})
+	for name, c := range map[string]struct {
+		meanwhile func(r *rig, held coord.IssuerCheck)
+		want      string // what the record's token ends in, empty for no record
+	}{
+		"nobody wrote": {func(*rig, coord.IssuerCheck) {}, "rt+"},
+		"the new holder wrote first": {func(r *rig, held coord.IssuerCheck) {
+			held.Sealed = "the new holder's"
+			if _, won, err := r.fleet.UpdateIssuerCheck(r.t.Context(), held); err != nil || !won {
+				r.t.Fatalf("the new holder's write: %t, %v", won, err)
+			}
+		}, "the new holder's"},
+		"signed out": {func(r *rig, held coord.IssuerCheck) {
+			delete(r.sessions, "jane")
+			if gone, err := r.fleet.DeleteIssuerCheck(r.t.Context(), held.ID, held.Version); err != nil || !gone {
+				r.t.Fatalf("the record's removal: %t, %v", gone, err)
+			}
+		}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				r := newRig(t)
+				id := r.signIn("jane", "rt")
+				r.noWritesUntil = time.Now().Add(askAfter + 2*Tick + Tick/2)
+				r.stepFor(r.duty, askAfter)
+				if asked := r.issuer.all(); len(asked) != 1 || len(r.duty.unkept) != 1 {
+					t.Fatalf("asked %v, %d answers at hand", asked, len(r.duty.unkept))
+				}
+				r.holder = r.node(r.issuer, binding{})
+				held, _, err := r.fleet.IssuerCheck(t.Context(), id)
+				if err != nil {
+					t.Fatal(err)
+				}
+				c.meanwhile(r, held)
+				r.stepFor(r.duty, 3*Tick)
+				now, found, err := r.fleet.IssuerCheck(t.Context(), id)
+				if err != nil || found != (c.want != "") || !strings.HasSuffix(now.Sealed, c.want) || len(r.duty.unkept) != 0 {
+					t.Errorf("the store holds %q, %t, %v; %d answers at hand", now.Sealed, found, err, len(r.duty.unkept))
+				}
+				if _, back := r.sessions["jane"]; back != (name != "signed out") || len(r.ended) != 0 {
+					t.Errorf("jane is signed in: %t, ended %v", back, r.ended)
+				}
+			})
+		})
+	}
 }
 
 // A TOKEN IS SENT ONLY TO THE ISSUER AND CLIENT THAT GAVE IT: after a move, a sign-in
