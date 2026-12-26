@@ -227,7 +227,7 @@ func (c *Coordinator) evictKept(ctx context.Context, m *Manager, keeper boxKeepe
 		if r.naming() {
 			c.stopSealing(r.Box)
 		}
-		return c.dropKept(ctx, m, r, executorkeep.BoxEvicted)
+		return c.dropAsRead(ctx, m, r, executorkeep.BoxEvicted)
 	}
 	c.kept.mu.Lock()
 	job, queued := c.kept.sealing[r.Box]

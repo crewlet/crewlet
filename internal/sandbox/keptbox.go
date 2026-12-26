@@ -263,9 +263,12 @@ func (k KeptBox) WaitsFor(turn string) bool {
 
 // asRead reports whether k is still the record read was, taken by the same launch or waiting
 // as it did ([KeptBoxes.Return]), and of a build this one may write over.
-func (k KeptBox) asRead(read KeptBox) bool {
-	return !k.newer() && k.Gone == "" && k.Turn == read.Turn && k.TakenBy == read.TakenBy &&
-		k.Handed == read.Handed && k.Cut == read.Cut
+func (k KeptBox) asRead(read KeptBox) bool { return !k.newer() && k.stands(read) }
+
+// stands is asRead of a record of any build.
+func (k KeptBox) stands(read KeptBox) bool {
+	return k.Gone == "" && k.Turn == read.Turn && k.TakenBy == read.TakenBy && k.Handed == read.Handed &&
+		k.Cut == read.Cut
 }
 
 // changedFrom is k, a record as it stands, as change leaves read, or why it may not be
@@ -1362,6 +1365,28 @@ func (c *Coordinator) dropKept(ctx context.Context, m *Manager, r KeptBox, reaso
 	return true, true
 }
 
+// dropAsRead is [Coordinator.dropKept] of a box nobody took since r was read: a look and the drop it
+// decides are two steps, and a launch between them has the box, and its home, for its own turn. A box
+// something of this node writes in, or whose record stands otherwise, is left as it is.
+func (c *Coordinator) dropAsRead(ctx context.Context, m *Manager, r KeptBox, reason executorkeep.BoxLoss) (closed, gone bool) {
+	release, free := c.boxClaims.try(r.Box, "")
+	if !free {
+		return false, false
+	}
+	defer release()
+	_, store := keeperAndRecordsIn(m, r.Placement)
+	if store == nil {
+		return false, false
+	}
+	now, found, err := recordOf(ctx, store, r.Turn)
+	if err != nil || !found || now.Box != r.Box || !now.stands(r) {
+		log.InfoContext(ctx, "sandbox_kept_left", "sandbox_id", r.Box, "turn_id", r.Turn, "error", errText(err),
+			"detail", "the box is not as it was read when it was to go, so it is left alone")
+		return false, false
+	}
+	return c.dropKept(ctx, m, r, reason)
+}
+
 // closeKept closes r's record in store: a tombstone saying reason, none for "".
 // A FULL DISK takes no tombstone and still lets a file go, and deleting kept
 // boxes is what makes room on it: there the record goes, and the next turn is
@@ -2264,14 +2289,14 @@ func (c *Coordinator) watchKept(ctx context.Context, m *Manager, r KeptBox, now 
 				c.returnLater(ctx, m, r, r.Box, true, release)
 			}
 		default:
-			c.dropKept(ctx, m, r, "")
+			c.dropAsRead(ctx, m, r, "")
 		}
 		return
 	}
 	if r.naming() {
 		if !now.IsZero() && r.BoxSince.StoodFor(now, KeptBoxMaxAge) {
 			c.stopSealing(r.Box) // ELSE its job could open the record again
-			c.dropKept(ctx, m, r, executorkeep.BoxAged)
+			c.dropAsRead(ctx, m, r, executorkeep.BoxAged)
 		} else {
 			c.queueName(m, r)
 		}
@@ -2286,11 +2311,11 @@ func (c *Coordinator) watchKept(ctx context.Context, m *Manager, r KeptBox, now 
 	if r.Gone == "" && disk != nil && !disk.HoldsBox(r.Box) {
 		// ITS HOME GONE (a volume replaced or wiped, a removal by hand): its
 		// next turn is told so.
-		c.dropKept(ctx, m, r, executorkeep.BoxGone)
+		c.dropAsRead(ctx, m, r, executorkeep.BoxGone)
 		return
 	}
 	if r.Gone == "" && !now.IsZero() && r.BoxSince.StoodFor(now, KeptBoxMaxAge) {
-		c.dropKept(ctx, m, r, executorkeep.BoxAged)
+		c.dropAsRead(ctx, m, r, executorkeep.BoxAged)
 		return
 	}
 	c.kept.mu.Lock()
@@ -2299,7 +2324,7 @@ func (c *Coordinator) watchKept(ctx context.Context, m *Manager, r KeptBox, now 
 	if r.Gone == "" && known && key.key != r.SetupKey && (!own || key.supersedes(r)) {
 		// A CELL'S OWN RECORD only to a key made under a LATER revision than
 		// its own: the node watching may run an older one than its keeper.
-		c.dropKept(ctx, m, r, executorkeep.BoxMismatch)
+		c.dropAsRead(ctx, m, r, executorkeep.BoxMismatch)
 		return
 	}
 	switch {
@@ -2307,7 +2332,7 @@ func (c *Coordinator) watchKept(ctx context.Context, m *Manager, r KeptBox, now 
 	case r.Gone != "":
 		c.forgetKept(ctx, m, r)
 	default:
-		c.dropKept(ctx, m, r, "")
+		c.dropAsRead(ctx, m, r, "")
 	}
 }
 

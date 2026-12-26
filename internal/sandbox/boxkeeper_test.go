@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 )
 
 // movedSeat is a settled run whose box is on node-a and whose seat node-b holds by now: host is the
@@ -366,6 +367,23 @@ func TestAHostAsksWhoseABoxIsBeforeItDropsIt(t *testing.T) {
 			})
 		})
 	}
+	t.Run("its own mark, landed and lost, and the holder's end naming it", func(t *testing.T) {
+		t.Parallel()
+		inBubble(t, func(t *testing.T) {
+			s := newMovedSeat(t)
+			s.host.pending = &lostMark{PendingStore: s.pending, err: errRefusedCall}
+			s.pass(t)
+			s.look(boxHostLook)
+			if row, _ := s.logbook.row("t2"); !s.gone("t2") || row.KeptOn != "node-a" {
+				t.Fatalf("the premise: the holder's end names %q, want node-a", row.KeptOn)
+			}
+			s.pass(t)
+			if !s.recorded() || s.killed() || len(s.host.unsaid) != 0 {
+				t.Errorf("the box is recorded %v and deleted %v, and %d are still asked for; want it kept and none",
+					s.recorded(), s.killed(), len(s.host.unsaid))
+			}
+		})
+	})
 	t.Run("its mark failed, let go by the holder since", func(t *testing.T) {
 		t.Parallel()
 		inBubble(t, func(t *testing.T) {
@@ -443,6 +461,199 @@ func TestAHostAsksWhoseABoxIsBeforeItDropsIt(t *testing.T) {
 				s.pass(t)
 				if s.recorded() != tc.stays || s.killed() == tc.stays {
 					t.Errorf("the box is recorded %v and deleted %v; want it to stay %v", s.recorded(), s.killed(), tc.stays)
+				}
+			})
+		})
+	}
+}
+
+// letGoUnsaid is a moved seat whose host kept the box and couldn't say so, and whose row is gone.
+//
+//fixedwait:bubble
+func letGoUnsaid(t *testing.T) *movedSeat {
+	t.Helper()
+	s := newMovedSeat(t)
+	s.host.pending = &refusingStore{inner: s.pending, refuse: []string{"MarkBoxDone"}}
+	s.pass(t)
+	owed := s.get("t2").OwedEnd
+	if _, err := s.pending.ClearEnd(t.Context(), "t2", owed); err != nil {
+		t.Fatalf("ClearEnd: %v", err)
+	}
+	if _, _, err := s.pending.Finish(t.Context(), "t2", s.run.Ending.ID); err != nil {
+		t.Fatalf("Finish: %v", err)
+	}
+	s.host.pending = s.pending
+	if !s.gone("t2") || !s.recorded() || len(s.host.unsaid) != 1 {
+		t.Fatalf("the premise: the row is gone %v, the box recorded %v and %d asked for, want one", s.gone("t2"),
+			s.recorded(), len(s.host.unsaid))
+	}
+	return s
+}
+
+// AN UNSAID BOX IS ASKED FOR ONLY WHILE AN ANSWER MAY COME, and the log itself, which each ask writes
+// a record, only before the box goes: a turn it holds no row of is named by nobody.
+//
+// Mutations: take a turn the log doesn't hold for one not read, and it is asked for ever; ask the log
+// before its copy, and every pass writes it a record; keep an entry whose record is gone.
+func TestAnUnsaidBoxIsAskedForNoLongerThanAnAnswerMayCome(t *testing.T) {
+	t.Parallel()
+	const passes = 20
+	for name, tc := range map[string]struct {
+		since   func(*movedSeat)
+		asks    int
+		waits   bool
+		dropped bool
+	}{
+		"the turn's end not there yet": {since: func(*movedSeat) {}, waits: true},
+		"no row of the turn on the log": {since: func(s *movedSeat) {
+			s.logbook.mu.Lock()
+			defer s.logbook.mu.Unlock()
+			delete(s.logbook.rows, "t2")
+		}, asks: 1, dropped: true},
+		"its record gone": {since: func(s *movedSeat) { s.records.wipe() }},
+		"taken by its conversation's next turn": {since: func(s *movedSeat) {
+			r, _ := s.records.record(s.run.SandboxID)
+			_, _ = s.records.Take(context.Background(), r, "t3", "")
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				s := letGoUnsaid(t)
+				tc.since(s)
+				before := s.logbook.asks
+				for range passes {
+					s.pass(t)
+				}
+				if got := s.logbook.asks - before; got != tc.asks || (len(s.host.unsaid) == 1) != tc.waits {
+					t.Errorf("%d passes asked the log %d times and %d boxes are still asked for; want %d, still asked %v",
+						passes, got, len(s.host.unsaid), tc.asks, tc.waits)
+				}
+				if s.killed() != tc.dropped {
+					t.Errorf("the box is deleted %v, want %v", s.killed(), tc.dropped)
+				}
+			})
+		})
+	}
+	t.Run("its row still to say so", func(t *testing.T) {
+		t.Parallel()
+		inBubble(t, func(t *testing.T) {
+			s := newMovedSeat(t)
+			s.host.pending = &refusingStore{inner: s.pending, refuse: []string{"MarkBoxDone"}}
+			s.logbook.mu.Lock()
+			delete(s.logbook.rows, "t2")
+			s.logbook.mu.Unlock()
+			s.pass(t)
+			s.pass(t)
+			if !s.recorded() || s.killed() {
+				t.Errorf("the box is recorded %v and deleted %v; want it kept, its row not marked yet", s.recorded(), s.killed())
+			}
+		})
+	})
+}
+
+// slowLog is the host's executor log, which says as it is first asked whether the row named a keeper.
+type slowLog struct {
+	SessionRestore
+	asked func()
+}
+
+func (l slowLog) CopiedSession(ctx context.Context, handle, turn string) (executorkeep.TurnRow, error) {
+	l.asked()
+	return l.SessionRestore.CopiedSession(ctx, handle, turn)
+}
+
+// A HOST SAYS IT IS AT A KEEP BEFORE IT ASKS THE LOG OF ANOTHER BOX: a slow log would hold up the word
+// a holder goes by.
+//
+// Mutation: settle the unsaid boxes first.
+func TestAHostSaysItIsAtTheKeepBeforeItAsksTheLog(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		s := newMovedSeat(t)
+		if err := s.records.Keep(t.Context(), KeptBox{Box: "box-other", Turn: "t-other", Handle: "swe",
+			Placement: Placement(s.run.Placement)}); err != nil {
+			t.Fatalf("Keep: %v", err)
+		}
+		s.host.unsaid["t-other"] = unsaidKeep{handle: "swe", turn: "t-other", box: "box-other",
+			placement: Placement(s.run.Placement)}
+		asked := false
+		s.host.restore = slowLog{SessionRestore: s.host.restore, asked: func() {
+			if asked = true; s.get("t2").BoxKeeper == nil {
+				t.Error("the log was asked before the host said that it is at the keep")
+			}
+		}}
+		s.pass(t)
+		if !asked {
+			t.Fatal("the premise: the log was never asked")
+		}
+	})
+}
+
+// A BOX IS DROPPED ONLY AS IT WAS READ: between a look that found it waiting and the drop, a launch may
+// have it for its own turn. One a launch or a poll writes in is left for the next pass.
+//
+// Mutations: drop it off the look alone, or beside what holds it.
+func TestABoxIsDroppedOnlyAsItWasRead(t *testing.T) {
+	t.Parallel()
+	for name, drop := range map[string]struct {
+		kept func(*testing.T) *movedSeat
+		pass func(*testing.T, *movedSeat)
+	}{
+		"no turn's end names it": {
+			kept: func(t *testing.T) *movedSeat {
+				s := letGoUnsaid(t)
+				s.logbook.mu.Lock()
+				defer s.logbook.mu.Unlock()
+				delete(s.logbook.rows, "t2")
+				return s
+			},
+			pass: func(t *testing.T, s *movedSeat) { s.pass(t) }},
+		"past its age": {
+			kept: func(t *testing.T) *movedSeat {
+				s := newMovedSeat(t)
+				s.pass(t)
+				s.now = s.now.Add(KeptBoxMaxAge)
+				return s
+			},
+			pass: func(t *testing.T, s *movedSeat) { s.host.WatchKept(t.Context()) }},
+		"for room": {
+			kept: func(t *testing.T) *movedSeat {
+				s := newMovedSeat(t)
+				s.pass(t)
+				return s
+			},
+			pass: func(t *testing.T, s *movedSeat) {
+				m := s.host.mgr()
+				_, _ = s.host.roomFor(t.Context(), m, diskKeeperIn(m, Placement(s.run.Placement)), 32<<30)
+			}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				s := drop.kept(t)
+				s.records.listed = func() {
+					r, _ := s.records.record(s.run.SandboxID)
+					if lost, err := s.records.Take(t.Context(), r, "t3", ""); err != nil || lost != "" {
+						t.Errorf("Take: %q, %v", lost, err)
+					}
+				}
+				drop.pass(t, s)
+				if r, found := s.records.record(s.run.SandboxID); !found || r.TakenBy != "t3" || r.Gone != "" || s.killed() {
+					t.Errorf("a box taken since the look has the record %+v and is deleted %v; want it the taker's", r, s.killed())
+				}
+			})
+			inBubble(t, func(t *testing.T) {
+				s := drop.kept(t)
+				release, _ := s.host.boxClaims.try(s.run.SandboxID, "a launch")
+				drop.pass(t, s)
+				if r, found := s.records.record(s.run.SandboxID); !found || r.Gone != "" || s.killed() {
+					t.Fatalf("a box written in was dropped: its record %+v, deleted %v", r, s.killed())
+				}
+				release()
+				drop.pass(t, s)
+				if !s.killed() {
+					t.Error("the box stayed once nothing wrote in it, want the next pass to drop it")
 				}
 			})
 		})

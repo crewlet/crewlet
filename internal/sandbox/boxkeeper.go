@@ -5,10 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"slices"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 )
 
 // # A box kept by its host while another node holds the seat
@@ -187,7 +187,8 @@ func (c *Coordinator) forgetHostWait(turnID string) {
 func (c *Coordinator) KeepHosted(ctx context.Context, runs []PendingRun, whole bool) {
 	if whole {
 		c.pruneHosted(runs)
-		c.settleUnsaid(ctx)
+		// LAST: a log slow to answer delays no word of a keep at work.
+		defer c.settleUnsaid(ctx, runs)
 	}
 	for _, run := range runs {
 		if ctx.Err() != nil {
@@ -326,11 +327,10 @@ func (c *Coordinator) sayBoxDone(ctx context.Context, run PendingRun, kept bool)
 	case found && row.Ending != nil && row.Ending.ID == run.Ending.ID && !row.BoxDone:
 		return run, errors.New("the row took no mark, and says of none")
 	case found && row.Ending != nil && row.Ending.ID == run.Ending.ID:
-		c.forgetUnsaid(run.TurnID)
-		run.BoxDone, run.BoxKeptOn = true, row.BoxKeptOn
-		if kept && row.BoxKeptOn != c.node {
-			c.dropUnclaimed(ctx, unsaidOf(run))
+		if !kept || row.BoxKeptOn == c.node || c.dropUnclaimed(ctx, unsaidOf(run)) {
+			c.forgetUnsaid(run.TurnID)
 		}
+		run.BoxDone, run.BoxKeptOn = true, row.BoxKeptOn
 		return run, nil
 	}
 	run.BoxDone, run.BoxKeptOn = true, on
@@ -348,46 +348,85 @@ func unsaidOf(run PendingRun) unsaidKeep {
 		placement: Placement(run.Placement)}
 }
 
-// settleUnsaid asks the executor log whose each unsaid box is, and drops one the turn's end leaves to
-// nobody. An end not read, or not there yet, decides nothing: the box stays and is asked for again,
-// up to its age, which its record is held to anyway. So does one of a cell that records its boxes
-// itself, which no end names, and any while a reader of the log reads no such name.
-func (c *Coordinator) settleUnsaid(ctx context.Context) {
+// settleUnsaid drops each unsaid box the turn's end leaves to nobody, and forgets those that are
+// settled or gone. Not one whose row, among runs, still has its keep to be said: the next try says it.
+// X
+func (c *Coordinator) settleUnsaid(ctx context.Context, runs []PendingRun) {
 	c.mu.Lock()
-	asked := slices.Collect(maps.Values(c.unsaid))
+	asked := maps.Clone(c.unsaid)
 	c.mu.Unlock()
+	for _, run := range runs {
+		if run.KeepingBox() {
+			delete(asked, run.TurnID)
+		}
+	}
 	if len(asked) == 0 || c.restore == nil || !c.keptOnRead(ctx) {
 		return
 	}
 	for _, box := range asked {
-		if _, own := c.keeperOf(box.placement).(SelfRecording); !own {
-			row, err := c.restore.Session(ctx, box.handle, box.turn)
-			if err != nil || row.EndedAt.IsZero() {
+		if _, own := c.keeperOf(box.placement).(SelfRecording); own {
+			c.forgetUnsaid(box.turn)
+			continue
+		}
+		_, waits, err := c.unsaidRecord(ctx, box)
+		if err != nil {
+			continue
+		}
+		if waits {
+			ours, said := c.endNames(ctx, box)
+			if !said || !ours && !c.dropUnclaimed(ctx, box) {
 				continue
-			}
-			if row.KeptOn != c.node {
-				c.dropUnclaimed(ctx, box)
 			}
 		}
 		c.forgetUnsaid(box.turn)
 	}
 }
 
-// dropUnclaimed deletes a box this node kept that no turn's end names, its record with it. One
-// another turn took since is that turn's.
-func (c *Coordinator) dropUnclaimed(ctx context.Context, box unsaidKeep) {
-	m := c.mgr()
-	_, store := keeperAndRecordsIn(m, box.placement)
+// endNames reports whether box's turn ended naming this node, and whether that is known: an end not
+// read, or not there yet, decides nothing, and a turn the log holds no row of is named by nobody. THE
+// COPY FIRST, since each read of the log itself writes it a record; the log before a box goes, as for
+// a session's ([Coordinator.sessionReleased]).
+func (c *Coordinator) endNames(ctx context.Context, box unsaidKeep) (ours, said bool) {
+	for _, read := range []func(context.Context, string, string) (executorkeep.TurnRow, error){
+		c.restore.CopiedSession, c.restore.Session} {
+		readCtx, done := c.endingRead(ctx)
+		row, err := read(readCtx, box.handle, box.turn)
+		done()
+		switch {
+		case errors.Is(err, ErrTurnRowNotFound):
+		case err != nil || row.EndedAt.IsZero():
+			return false, false
+		case row.KeptOn == c.node:
+			return true, true
+		}
+	}
+	return false, true
+}
+
+// unsaidRecord is box's record as this node kept it, false where it is gone or another turn has it.
+func (c *Coordinator) unsaidRecord(ctx context.Context, box unsaidKeep) (r KeptBox, waits bool, err error) {
+	_, store := keeperAndRecordsIn(c.mgr(), box.placement)
 	if store == nil {
-		return
+		return KeptBox{}, false, nil
 	}
 	r, found, err := recordOf(ctx, store, box.turn)
-	if err != nil || !found || r.Box != box.box || !r.waiting() {
-		return
+	return r, found && r.Box == box.box && r.waiting(), err
+}
+
+// dropUnclaimed deletes a box this node kept that no turn's end names, its record with it, and
+// reports whether that is settled: not where the record can't be read or written, or something of this
+// node writes in the box. One another turn took since is that turn's.
+func (c *Coordinator) dropUnclaimed(ctx context.Context, box unsaidKeep) bool {
+	r, waits, err := c.unsaidRecord(ctx, box)
+	if err != nil || !waits {
+		return err == nil
 	}
-	log.InfoContext(ctx, "sandbox_kept_unclaimed", "turn_id", box.turn, "sandbox_id", box.box,
-		"detail", "the seat's holder had let the box go before this node had kept it")
-	c.dropKept(ctx, m, r, "")
+	closed, _ := c.dropAsRead(ctx, c.mgr(), r, "")
+	if closed {
+		log.InfoContext(ctx, "sandbox_kept_unclaimed", "turn_id", box.turn, "sandbox_id", box.box,
+			"detail", "the seat's holder had let the box go before this node had kept it")
+	}
+	return closed
 }
 
 // pruneHosted forgets what this node held for keeps of runs that are gone.

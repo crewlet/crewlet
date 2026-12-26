@@ -32,6 +32,8 @@ type keptStore struct {
 	takeErr error
 	// forgetErr, where set, fails each forget, which removes nothing.
 	forgetErr error
+	// listed, where set, runs once, after the next list is read and before its asker has it.
+	listed func()
 	// onHand, where set, answers each write of what a taken box is handed before it lands.
 	onHand func(sealed string) error
 }
@@ -126,7 +128,14 @@ func (s *keptStore) Return(ctx context.Context, read, back KeptBox) error {
 
 func (s *keptStore) List(context.Context) ([]KeptBox, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer func() {
+		then := s.listed
+		s.listed = nil
+		s.mu.Unlock()
+		if then != nil {
+			then()
+		}
+	}()
 	if s.listErr != nil {
 		return nil, s.listErr
 	}
