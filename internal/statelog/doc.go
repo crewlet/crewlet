@@ -239,7 +239,7 @@
 //
 // # A reanchor's generation record skips the publisher
 //
-// It goes straight to the broker ([appendGeneration]): every fence of the write authority is about
+// It goes straight to the broker ([opensNamed]): every fence of the write authority is about
 // the stream the rows are keyed to, which this write leaves. Identity is the operator's
 // confirmation of the LIVE creation instant, checked before the append and after; eviction is
 // asked by [Reanchor]; neither the floor theorem nor [Reservation.Bytes] applies (a gate record).

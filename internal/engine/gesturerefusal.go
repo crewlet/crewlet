@@ -31,7 +31,7 @@ func stopped(fault error, format string, args ...any) error {
 // ([statelog.WalkRemedy]), standing on [statelog.ErrReanchorRefused] and on
 // the fault.
 func reanchorUnread(fault error, format string, args ...any) error {
-	return &statelog.Telling{Say: fmt.Sprintf(format, args...) + ". " + statelog.WalkRemedy(fault, false),
+	return &statelog.Telling{Say: fmt.Sprintf(format, args...) + ". " + statelog.WalkRemedy(fault),
 		Err: fmt.Errorf("%w: %w", statelog.ErrReanchorRefused, fault)}
 }
 

@@ -74,7 +74,7 @@ func TestALostDatabaseKeepsAGenerationWithoutItsOpener(t *testing.T) {
 				gone.From = 3
 			}
 			a.replaced(kept)
-			a.staysOutUnasked("put that one back", "newest backup", "gone", "force flag")
+			a.staysOutUnasked("put that one back", "newest backup", "with them the one that opened", "force flag")
 			plan, err := a.reanchorsAs(true, false, false)
 			if a.sync(); err != nil || !a.up() {
 				w.fails("with the force flag a goes on: %v (%v)", a.up(), err)
@@ -154,24 +154,29 @@ func TestAGenerationNothingSpeaksForIsAskedAbout(t *testing.T) {
 			a.hasRooms("room-10", "room-11", "room-12")
 		})
 	}
-	t.Run("only an evicted node wrote there", func(t *testing.T) {
+	t.Run("this node only read there", func(t *testing.T) {
 		t.Parallel()
-		w := newFleetWorld(t, "a", "b")
+		w := newFleetWorld(t, "a", "b", "c")
 		a, b := w.nodes[0], w.nodes[1]
 		a.opensRoom(1)
 		a.opensRoom(2)
 		a.sync()
 		w.again(1)
 		a.goesOn(false)
+		c := w.nodes[2]
 		b.adoptsFrom("a")
+		c.adoptsFrom("a")
 		a.opensRoom(4)
 		a.sync()
-		b.sync()
+		c.sync()
 		w.trimmedTo(3)
-		w.nodes = []*fleetNode{b}
-		if _, err := b.gates("a", false, w.op()); err != nil {
+		w.floorBy = "a"
+		if _, err := c.gates("a", false, w.op()); err != nil {
 			t.Fatal(err)
 		}
+		b.sync()
+		w.say("  a AND c ARE GONE FOR GOOD")
+		w.nodes = []*fleetNode{b}
 		b.replaced(nil)
 		_, err := b.reanchorsAs(true, false, false)
 		if err == nil {
@@ -179,4 +184,111 @@ func TestAGenerationNothingSpeaksForIsAskedAbout(t *testing.T) {
 		}
 		b.says(err.Error(), "No record of this node stands in generation 1", "newest backup", "discard flag")
 	})
+}
+
+// A PEER RETIRED LONG AGO KEEPS NOTHING FROM THE LAST NODE: a trim took its eviction with the record that opened
+// the generation both stood in, so the log says no more that it is gone. The force flag goes past it, over that
+// generation, and the answer names it. What a wrote there itself is no question of the discard flag's.
+//
+// Mutation: give the generation up where the log doesn't say that each node seen in it is gone.
+func TestAPeerRetiredBeforeTheTrimCostsNothing(t *testing.T) {
+	t.Parallel()
+	w := newFleetWorld(t, "a", "b")
+	a, b := w.nodes[0], w.nodes[1]
+	a.opensRoom(1)
+	a.opensRoom(2)
+	a.sync()
+	b.sync()
+	w.again(1)
+	a.goesOn(false)
+	b.adoptsFrom("a")
+	a.opensRoom(4)
+	a.sync()
+	b.sync()
+	w.nodes = []*fleetNode{a}
+	if _, err := a.gates("b", false, w.op()); err != nil {
+		t.Fatal(err)
+	}
+	for z := range 3 {
+		a.opensRoom(10 + z)
+	}
+	a.sync()
+	w.trimmedTo(uint64(len(w.log.recs)) - 2)
+	a.replaced(nil)
+	a.staysOutUnasked("b", "force flag")
+	plan, err := a.reanchorsAs(true, false, false)
+	if a.sync(); err != nil || !a.up() || plan.OpenerGone != 1 ||
+		!slices.ContainsFunc(plan.GivenUp, func(g statelog.GivenUp) bool { return g.Node == "b" }) {
+		w.fails("with the force flag a goes on: %v (%v), %+v, want generation 1 kept and b named", a.up(), err, plan)
+	}
+	a.hasRooms("room-10", "room-11", "room-12")
+}
+
+// A GENERATION OF WHICH THE LOG HOLDS NO RECORD GIVES NOTHING TO KEEP, so it isn't gone on over, whatever the
+// trim's floor says: a restore took it, and the floor is of before that. What the log holds is of the one
+// below, and is kept.
+//
+// Mutation: go on over the generation this node published the floor in.
+func TestAFloorOfAGenerationARestoreTookIsNoGeneration(t *testing.T) {
+	t.Parallel()
+	w := newFleetWorld(t, "a")
+	a := w.nodes[0]
+	for z := range 6 {
+		a.opensRoom(z)
+	}
+	a.sync()
+	w.trimmedTo(3)
+	w.again(5)
+	a.goesOn(false)
+	a.opensRoom(10)
+	a.opensRoom(11)
+	a.sync()
+	w.trimmedTo(7)
+	w.log.first, w.floorStays = 3, true
+	w.restored(5)
+	a.replaced(nil)
+	if _, err := a.reanchorsAs(true, false, false); err != nil {
+		w.fails("with the force flag a is refused: %v", err)
+	}
+	a.sync()
+	a.hasRooms("room-2", "room-3", "room-4")
+}
+
+// A RECORD OF AN OLDER GENERATION THAT LANDED AFTER THE OPENER counts for nobody, and once a trim took that
+// opener nothing says so. It is asked about by name and left out, and what counted is kept.
+//
+// Mutation: go on in the older generation, which brings that record back and drops the ones that counted.
+func TestARecordFromBeforeATrimmedOpenerIsAskedAbout(t *testing.T) {
+	t.Parallel()
+	w := newFleetWorld(t, "a", "b")
+	a, b := w.nodes[0], w.nodes[1]
+	a.opensRoom(1)
+	a.sync()
+	b.sync()
+	b.opensRoom(2)
+	b.sync()
+	a.sync()
+	w.again(1)
+	b.writesUnread(3)
+	a.goesOn(true)
+	opened := uint64(len(w.log.recs))
+	late := b.writesUnread(7)
+	a.opensRoom(4)
+	a.opensRoom(5)
+	a.sync()
+	w.nodes = []*fleetNode{a}
+	w.trimmedTo(opened + 1)
+	a.replaced(nil)
+	_, err := a.reanchorsAs(true, false, false)
+	if err == nil {
+		w.fails("a goes on with the force flag alone, and nobody was asked about b's record")
+	}
+	a.says(err.Error(), "b", "in other generations than 1", "discard flag")
+	if _, err = a.reanchorsAs(true, false, true); err != nil {
+		w.fails("with both flags a is refused: %v", err)
+	}
+	a.sync()
+	if a.hasRooms("room-4", "room-5"); a.holdsOp(late) {
+		w.fails("a holds b's record, which counted for nobody")
+	}
 }

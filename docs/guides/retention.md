@@ -1301,7 +1301,7 @@ A reanchor gives up what only another node's rows hold: that node takes this one
 
 If nobody can tell which nodes run, because coordination can't be read, the question says so, and `-force` goes on all the same. Then make sure yourself that the nodes it names are stopped.
 
-Records written to a restored log since are another matter. Where this node's rows hold what the restore took and another's hold those, no way keeps both, and `-discard` gives the named records up beside a node that runs.
+Records written to a restored log since are another matter. Where this node's rows hold what the restore took and a running node's hold those, no way keeps both, and `-discard` gives up the records that the verb has named. It never gives up more: if that node writes another one before the reanchor's own record lands, the verb commits nothing and names the new one. So stop that node first, as the question says, or each record it writes stops the verb again.
 
 #### After this node's database was replaced
 
@@ -1324,8 +1324,8 @@ Run the verb. It names the `replaced` case and, where nothing is lost, **goes on
 **A trim can have taken the record that opened that generation.** Where this node wrote there and the log still holds one of those records, it stood in that generation, so it goes on over it the same way: `-force` opens the next one, with every record of it that is left. The answer names the generation as `opener_gone`, and what the trim took as `gone`. Nothing says any more which rows that generation was opened with, so what they held is lost too, and so is any eviction among the removed records: look at `crewlet retention status` afterwards. The verb asks for `-discard` as well where it can't tell whether that generation still counted. It then says which of these it is:
 
 - The trim's floor can't be read, or names a later generation in which this node left no record: that one may have made this one's records void. With `-discard` the node goes on over this one all the same and applies them.
-- The log holds records stamped with an older generation, by a node that isn't evicted. The missing record said whether they count, and they are dropped.
-- Only evicted nodes wrote in it. One of them may have opened it, or this node stood there too and lost that with its database. `-discard` gives those records up.
+- The log holds records stamped with another generation, by a node that isn't evicted. The missing record said whether they count, and they are dropped.
+- The log holds no record of this node in it. A node that was evicted may have opened it, or this node stood there too, only read, and lost that with its database. `-discard` gives up what the others wrote there.
 
 **The answer can name a second step.** Where only an evicted node went on into a later generation, this node stops again at that one's record, and the answer says so. Run the verb once more then: it names the [`abandoned`](#a-node-a-peer-re-anchored-past) case.
 
@@ -1338,10 +1338,7 @@ What it can't follow, it refuses:
 
 A reanchor that skips records another way, on rows that weren't replaced, asks too: where this node or one that isn't evicted wrote in a generation it skips, the verb refuses, says how many records there are and who wrote them, and names the newest. Where a trim removed the record that opened that generation, nothing on the log says which rows it was opened with, and the refusal says so: what those rows held and this node's don't can't be named, and is lost too. `-discard` gives all of that up for good. What an **evicted** node wrote there is void without a question, since the eviction gave it up, and the answer says how many such records there were. Only where a trim took that generation's record does the verb ask about those too, since this node may have read them before its database was replaced.
 
-A record can also land while the verb runs, from a node that hadn't read of the reanchor yet. The verb counts again once its own record is on the log. With `-discard`, it goes on: its answer names the newest one, and the audit row says that whatever landed below the record was given up too. Without it, if it finds one, it commits nothing else and names it. **From then on no node serves that log**: the others stop at the verb's record too, the one that wrote the late record among them. So decide at once:
-
-- To give the late records up, re-run with `-discard`.
-- To keep them, evict this node on a node that holds them, and re-anchor the log there. Then stop this node, move its replicated database and the `-wal` beside it aside, start it so that it adopts from that one, and readmit it.
+A record can also land while the verb runs, from a node that hadn't read of the reanchor yet. The verb's own record lands only as the next one after what the verb has read. If a record that it would give up landed first, it commits nothing and names that one, with `-discard` too, and the node that wrote it goes on. Stop that node, then re-run the verb without the flag: it names all that it would give up. Or keep those records by giving this node a snapshot of that node's rows.
 
 If one of those records can't be read, the verb refuses with `-discard` as well: it doesn't give up what it can't name. For a record signed under a key this node doesn't hold, it names the record and the key: add that key to the node's `secrets.keys`, restart it and re-run.
 

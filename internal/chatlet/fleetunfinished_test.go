@@ -9,36 +9,35 @@ import (
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
-// failsWithARoomBelow is n's re-anchor that puts its record on the log and is then refused: a room of
-// by's lands below that record, and by is told that it's applied. silent is whether the broker answers
-// nothing after the record, so that n's operator never hears of the room.
+// failsWithARoomBelow is n's re-anchor that is asked about a room of by's, told that it may go, and then puts its
+// record on the log and is stopped. silent is whether the broker answers nothing after the record, instead of
+// n's process ending there.
 func (n *fleetNode) failsWithARoomBelow(by *fleetNode, force, silent bool) (room string) {
 	w := n.w
 	w.t.Helper()
+	room = by.opensRoom(9)
+	by.sync()
+	n.staysOutUnasked("written by "+by.id, "discard flag")
 	opened := len(w.opened)
-	w.log.before = func() {
-		room = by.opensRoom(9)
-		by.sync()
-		if silent {
-			w.log.after = func() { w.log.answers = 1 }
-		}
+	if silent {
+		w.log.after = func() { w.log.answers = 1 }
 	}
-	_, err := n.reanchorsAs(force, false, false)
-	if w.log.before, w.log.after = nil, nil; err == nil || len(w.opened) != opened+1 || !by.holdsOp(room) {
+	_, err := n.reanchorsAs(force, !silent, true)
+	if w.log.after = nil; err == nil || len(w.opened) != opened+1 || !by.holdsOp(room) {
 		w.fails("%s re-anchors (%v) into %d generations, and %s holds its room: %v; want it stopped after its record", n.id,
 			err, len(w.opened), by.id, by.holdsOp(room))
 	}
 	return room
 }
 
-// WHAT A REANCHOR DROPS IS ACCEPTED ONLY ONCE IT IS DONE: a's was stopped after its record, since c's
-// room had landed below that. b's rows are the very ones a opened the generation over, but nobody
+// WHAT A REANCHOR DROPS IS ACCEPTED ONLY ONCE IT IS DONE: a's was stopped after its record, which c's room
+// lies below. b's rows are the very ones a opened the generation over, but nobody
 // was seen in it, so b is asked about the room.
 //
 // Mutation: take an evicted peer's generation for one that somebody stood in.
 func TestAReanchorThatWasStoppedDropsNothingForAPeer(t *testing.T) {
 	t.Parallel()
-	for name, silent := range map[string]bool{"its operator is asked about the room": false, "the broker goes silent": true} {
+	for name, silent := range map[string]bool{"its process ends": false, "the broker goes silent": true} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			w, a, b, c := fleetOf(t)
@@ -80,7 +79,7 @@ func TestAReanchorThatWasStoppedDropsNothingForAPeer(t *testing.T) {
 // generation; leave out what the walk counted there once the next generation is opened.
 func TestAReplacedNodeIsAskedWhatItsStoppedReanchorDrops(t *testing.T) {
 	t.Parallel()
-	for name, silent := range map[string]bool{"its operator is asked about the room": false, "the broker goes silent": true} {
+	for name, silent := range map[string]bool{"its process ends": false, "the broker goes silent": true} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			w := newFleetWorld(t, "a", "c")
@@ -141,7 +140,7 @@ func TestARoomThatLandsWhileANodeGoesPastItsStoppedReanchorIsAskedAbout(t *testi
 	if w.log.before = nil; !errors.Is(err, statelog.ErrReanchorRefused) {
 		w.fails("a goes on (%v), and c's room %s is dropped with nobody asked", err, late)
 	}
-	a.says(err.Error(), "landed below it after the log was read", "written by c", "discard flag")
+	a.says(err.Error(), "c wrote to", "nothing was committed", "discard flag")
 	if plan, err := a.reanchorsAs(true, false, true); err != nil || plan.Discarded == nil || plan.Discarded.OpID != late {
 		w.fails("on the word a gives up %v (%v), want c's room", plan.Discarded, err)
 	}

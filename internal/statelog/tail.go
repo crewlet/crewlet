@@ -66,11 +66,11 @@ func (m *MissingRecord) Error() string {
 }
 
 // WalkRemedy is what to do about a reanchor whose walk over the log ended on fault
-// ([UnheldTail], [VoidedTail]), opened saying that its generation is on the log already.
+// ([UnheldTail], [VoidedTail]), with nothing committed.
 //
 // A RECORD THE BROKER LOST IS NOT READ BY ASKING AGAIN, nor by the discard flag, which
 // accepts what the walk names and not what nobody can: so that one names what does help.
-func WalkRemedy(fault error, opened bool) string {
+func WalkRemedy(fault error) string {
 	var unopened *UnopenedRecord
 	switch {
 	case errors.As(fault, &unopened) && errors.Is(fault, ErrRecordUnverified):
@@ -85,14 +85,10 @@ func WalkRemedy(fault error, opened bool) string {
 	if !errors.As(fault, &missing) {
 		return "Check the broker and re-run"
 	}
-	evict := ""
-	if opened {
-		evict = ", and evict this node (crewlet retention evict), which abandons the generation it opened"
-	}
 	return fmt.Sprintf("%s holds no record at %d. Re-run once in case a trim just removed it. If the broker "+
 		"lost it, a re-run refuses every time, with the discard flag too: let a stream member that still holds "+
 		"it lead and re-run, or replace this node's rows with another node's (stop it, "+MoveAside+
-		" and start it again), which gives up what only this node's rows hold%s", missing.Stream, missing.Seq, evict)
+		" and start it again), which gives up what only this node's rows hold", missing.Stream, missing.Seq)
 }
 
 // UnheldTail walks a log back from last to first and answers its newest record
@@ -465,19 +461,15 @@ func countVoid(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEnc
 	return out, err
 }
 
-// SkippedMeanwhile is [SkippedBy] for what landed after that count and below this node's record at
-// opened, which opened gen: a node that counts writes on in its generation until it reads that one.
+// SkippedMeanwhile is [SkippedBy] for what landed after that count and below opened, where this node's
+// record is to open gen: a node that counts writes on in its generation until it reads that one.
 func SkippedMeanwhile(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncoder, log GenerationLog,
 	in ReanchorInputs, gen uint32, opened uint64, gone PeerGone) (SkippedRecords, error) {
 
 	dropped := SkippedRecords{}
 	if f := in.Followed; f != nil && (f.Unseen || f.Trimmed) {
-		after := f.dropsFrom(in)
-		if in.Skipped.Through < opened {
-			after = max(after, in.Skipped.Through)
-		}
 		var err error
-		if dropped, err = f.drops(ctx, d, spec, enc, log, opened-1, after); err != nil {
+		if dropped, err = f.drops(ctx, d, spec, enc, log, opened-1, max(f.dropsFrom(in), in.Skipped.Through)); err != nil {
 			return dropped, err
 		}
 	}
@@ -486,10 +478,7 @@ func SkippedMeanwhile(ctx context.Context, d Domain, spec StreamSpec, enc Genera
 		return dropped, nil
 	}
 	v.Last, v.Below, v.Gone = opened-1, opened, gone
-	// WHOLE AGAIN where the log came back shorter since.
-	if in.Skipped.Through <= v.Last {
-		v.After = max(v.After, in.Skipped.Through)
-	}
+	v.After = max(v.After, in.Skipped.Through)
 	skipped, err := countVoid(ctx, d, spec, enc, log, v)
 	return dropped.with(skipped), err
 }

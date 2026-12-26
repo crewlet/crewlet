@@ -621,8 +621,7 @@ func TestARepeatedReanchorStopsAtARecordTheBrokerLost(t *testing.T) {
 // the append is asked about too.
 //
 // Mutations: put the checkpoint below its own record; void lower generations past it, as a
-// restored one does; skip the second walk; finish without the word; walk on from where a
-// log since cut short no longer reaches; forget what the first walk named.
+// restored one does; take what landed since for named; forget what the first walk named.
 func TestARepeatedReanchorsTransitionKeepsTheCheckpoint(t *testing.T) {
 	t.Parallel()
 	stage := func(t *testing.T) (*reanchorFixture, statelog.ReanchorInputs) {
@@ -647,8 +646,7 @@ func TestARepeatedReanchorsTransitionKeepsTheCheckpoint(t *testing.T) {
 		}
 	})
 
-	// THE BROKER LOST IT since: the generation is open, and only leaving it gives the
-	// rows up.
+	// THE BROKER LOST IT since, so nobody can name it.
 	t.Run("over a record lost since", func(t *testing.T) {
 		t.Parallel()
 		f, in := stage(t)
@@ -656,7 +654,7 @@ func TestARepeatedReanchorsTransitionKeepsTheCheckpoint(t *testing.T) {
 		guard := confirmed()
 		guard.Discard = true
 		_, err := statelog.Reanchor(t.Context(), f.deps(probeDomain{}), in, guard)
-		if said, _ := statelog.Tell(err); !strings.Contains(said, "holds no record at 3") || !strings.Contains(said, "retention evict") {
+		if said, _ := statelog.Tell(err); !strings.Contains(said, "holds no record at 3") || !strings.Contains(said, "Nothing was committed") {
 			t.Fatalf("over a record lost since the reading = %v, want what works for it said", err)
 		}
 	})
@@ -668,9 +666,9 @@ func TestARepeatedReanchorsTransitionKeepsTheCheckpoint(t *testing.T) {
 		f, in := stage(t)
 		in.LastSeq = 9
 		in.Opener = 12
-		if _, err := statelog.Reanchor(t.Context(), f.deps(probeDomain{}), in, confirmed()); !errors.Is(err, statelog.ErrReanchorRefused) ||
-			!strings.Contains(err.Error(), "at sequence 3") {
-			t.Fatalf("over a log cut short since the reading = %v, want the record at 3 named", err)
+		if _, err := statelog.Reanchor(t.Context(), f.deps(probeDomain{}), in, confirmed()); err == nil ||
+			!strings.Contains(err.Error(), "ends at 4 now, and ended at 9") || f.log.seq != 4 {
+			t.Fatalf("over a log cut short since the reading = %v with the log at %d, want that said and nothing landed", err, f.log.seq)
 		}
 	})
 
@@ -693,6 +691,8 @@ func TestARepeatedReanchorsTransitionKeepsTheCheckpoint(t *testing.T) {
 	t.Run("on the operator's word", func(t *testing.T) {
 		t.Parallel()
 		f, in := stage(t)
+		in.LastSeq = 4
+		in.Unheld = &statelog.TailRecord{Seq: 3, Kind: "edit", Subject: "object.c", Writer: "node-c", OpID: "op-lost"}
 		guard := confirmed()
 		guard.Discard = true
 		plan, err := statelog.Reanchor(t.Context(), f.deps(probeDomain{}), in, guard)

@@ -107,6 +107,23 @@ func (l *fleetLog) Append(_ context.Context, subject, id string, expect *uint64,
 	return seq, dup, err
 }
 
+// AppendAfter lands as the next record after end or not at all, compared with the log's end first as a
+// broker does.
+func (l *fleetLog) AppendAfter(_ context.Context, subject, id string, end uint64, body []byte) (uint64, bool, error) {
+	l.once(&l.before)
+	l.mu.Lock()
+	moved := uint64(len(l.recs)) != end
+	l.mu.Unlock()
+	if moved {
+		return 0, false, &natsjs.APIError{ErrorCode: natsjs.JSErrCodeStreamWrongLastSequence, Code: 400,
+			Description: "wrong last sequence"}
+	}
+	first := uint64(0)
+	seq, dup, err := l.put(subject, id, &first, body)
+	l.once(&l.after)
+	return seq, dup, err
+}
+
 func (l *fleetLog) once(hook *func()) {
 	l.mu.Lock()
 	run := *hook
@@ -890,8 +907,8 @@ type fleetStream struct {
 	signer *recordseal.Signer
 }
 
-func (r fleetStream) Append(ctx context.Context, subject, id string, expect *uint64, body []byte) (uint64, bool, error) {
-	return r.l.Append(ctx, subject, id, expect, r.signer.Seal(body))
+func (r fleetStream) AppendAfter(ctx context.Context, subject, id string, end uint64, body []byte) (uint64, bool, error) {
+	return r.l.AppendAfter(ctx, subject, id, end, r.signer.Seal(body))
 }
 func (r fleetStream) LastSeq(ctx context.Context, s string) (uint64, bool, error) {
 	return r.l.LastSeq(ctx, s)
@@ -992,7 +1009,8 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 	}
 	in.FloorUnread = w.floorUnread
 	if w.floorBy != "" && !w.floorUnread && sameLog(w.floor.created, created) && w.floor.seq+1 >= first {
-		in.Trim = statelog.TrimmedAt{Known: true, Generation: w.floor.gen, Own: w.floorBy == n.id}
+		in.Trim = statelog.TrimmedAt{Known: true, Generation: w.floor.gen, Own: w.floorBy == n.id,
+			Before: w.floor.seq > last}
 	}
 	floorPast := w.floorBy != "" && !w.floorUnread && past.passed(w.floor)
 	if floorPast && w.floorBy != n.id {
@@ -1223,7 +1241,7 @@ type fleetDry struct {
 	opens *fleetRecord
 }
 
-func (d fleetDry) Append(_ context.Context, subject, id string, _ *uint64, body []byte) (uint64, bool, error) {
+func (d fleetDry) AppendAfter(_ context.Context, subject, id string, _ uint64, body []byte) (uint64, bool, error) {
 	*d.opens = fleetRecord{subject: subject, id: id, frame: d.signer.Seal(body), at: d.l.last.Add(time.Millisecond)}
 	return 0, false, errDry
 }
@@ -1267,6 +1285,9 @@ func (w *fleetWorld) sees(in *statelog.ReanchorInputs) {
 		if w.runs[id] {
 			in.Running = append(in.Running, statelog.SeenPeer{Node: id, NodeSeen: statelog.NodeSeen{Live: true}})
 		}
+	}
+	if u := in.Unheld; u != nil && u.Writer != in.Node && w.runs[u.Writer] {
+		in.Writing = &statelog.SeenPeer{Node: u.Writer, NodeSeen: statelog.NodeSeen{Live: true}}
 	}
 }
 

@@ -310,7 +310,7 @@ func (p *fleetCopies) goesOn(n *fleetNode) {
 	}
 	had, beside := p.holds(n), p.running(n)
 	if _, err := p.verb(n, false, false); err == nil {
-		p.passes(n, beside, false)
+		p.passes(n, had, beside, 0)
 		p.judges(n, had, false, nil)
 		p.repeats(n)
 		return
@@ -319,6 +319,7 @@ func (p *fleetCopies) goesOn(n *fleetNode) {
 		return
 	}
 	for _, flags := range [][2]bool{{true, false}, {false, true}, {true, true}} {
+		ends := uint64(len(p.w.log.recs))
 		plan, err := p.verb(n, flags[0], flags[1])
 		if err != nil && strings.Contains(err.Error(), "is running") && p.r.Intn(3) == 0 {
 			// STOPPED FIRST, as the refusal says to, and started again afterwards.
@@ -326,14 +327,17 @@ func (p *fleetCopies) goesOn(n *fleetNode) {
 				p.w.runs[m.id] = false
 				p.w.say("  %s is stopped", m.id)
 			}
-			beside = nil
+			beside, ends = nil, uint64(len(p.w.log.recs))
 			plan, err = p.verb(n, flags[0], flags[1])
 		}
 		if err == nil {
 			for _, m := range p.w.nodes {
 				p.w.runs[m.id] = true
 			}
-			p.passes(n, beside, plan.Discarded != nil && plan.Case == statelog.ReanchorRestored)
+			if plan.Discarded == nil {
+				ends = 0
+			}
+			p.passes(n, had, beside, ends)
 			p.judges(n, had, true, map[string]bool{onTheLog: plan.Discarded != nil || plan.VoidOfEvicted > 0,
 				trimmedOff: plan.Gone != nil || len(plan.Lost) > 0 || plan.OpenerGone > 0})
 			p.repeats(n)
@@ -356,14 +360,22 @@ func (p *fleetCopies) running(n *fleetNode) map[*fleetNode]map[string]bool {
 	return out
 }
 
-// passes holds n's re-anchor to the peers that ran beside it, whose rows held what beside says: none loses
-// any by it, WHATEVER THE FLAGS. named is whether the operator accepted what was written to a restored log
-// since, which was named and which no way keeps together with these rows.
-func (p *fleetCopies) passes(n *fleetNode, beside map[*fleetNode]map[string]bool, named bool) {
+// passes holds n's re-anchor, from rows that held had, to the peers that ran beside it, whose rows held what
+// beside says: WHATEVER THE FLAGS, such a peer loses a row by it only where no way keeps both, since n held what
+// neither that one nor the log does, and only a record that the run had named before it wrote: named is how far
+// the log went as it read it, 0 where it named none.
+func (p *fleetCopies) passes(n *fleetNode, had map[string]bool, beside map[*fleetNode]map[string]bool, named uint64) {
 	has := p.holds(n)
 	for m, held := range beside {
+		both := true // whether a way keeps what both hold
+		for name := range had {
+			if spot, told := p.told[name]; told && !p.on(spot) && !held[name] {
+				both = false
+			}
+		}
 		for _, name := range slices.Sorted(maps.Keys(held)) {
-			if spot, told := p.told[name]; told && !has[name] && !p.given[name] && (!named || !p.on(spot)) {
+			spot, told := p.told[name]
+			if told && !has[name] && !p.given[name] && (both || !p.on(spot) || spot.seq > named) {
 				p.finds("PASSED: %s re-anchored past %s, which runs and holds %s", n.id, m.id, name)
 			}
 		}
@@ -481,11 +493,19 @@ func (p *fleetCopies) trims() {
 	w.trimmedTo(first)
 }
 
-// alone is a generation that n opens or stands in and writes on in, whose record a trim takes, and then n's
-// database replaced: by an older copy, by an empty one or, seldom, by one of that generation.
+// alone is a generation that n opens or stands in and writes on in, whose record a trim takes, before or after
+// its peer is gone and evicted and with that eviction or without, and then n's database replaced: by an older
+// copy, by an empty one or, seldom, by one of that generation. Now and then a restore takes that generation
+// first, and in half of them the trim's floor stays as it was.
 func (p *fleetCopies) alone() {
 	w, r := p.w, p.r
 	n := w.nodes[len(w.nodes)-1]
+	w.floorStays = r.Intn(2) == 0
+	leave := func() {
+		for len(w.nodes) > 1 && r.Intn(4) > 0 {
+			p.leavesAt(0)
+		}
+	}
 	some := func(least, most int) {
 		for range least + r.Intn(most) {
 			p.writes(w.nodes[r.Intn(len(w.nodes))])
@@ -519,6 +539,10 @@ func (p *fleetCopies) alone() {
 	if r.Intn(4) == 0 {
 		p.keeps(n)
 	}
+	if r.Intn(2) == 0 {
+		leave()
+		some(1, 4)
+	}
 	if n.up() {
 		last := uint64(0)
 		for i, rec := range w.log.recs {
@@ -530,8 +554,9 @@ func (p *fleetCopies) alone() {
 			w.trimmedTo(last + 1 + uint64(r.Intn(int(at-last))))
 		}
 	}
-	for len(w.nodes) > 1 && r.Intn(4) > 0 {
-		p.leavesAt(0)
+	leave()
+	if r.Intn(4) == 0 {
+		p.restores()
 	}
 	p.replaces(n)
 }
@@ -627,6 +652,8 @@ func TestCopiesPutBackKeepTheRules(t *testing.T) {
 		"one node, a deletion":                            7000001,
 		"two nodes, one leaves":                           8000001,
 		"two nodes, the broker stops answering meanwhile": 8000003,
+		"a flag for what the log could have given back":   7000116,
+		"the same beside another node":                    8000020,
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

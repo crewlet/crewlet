@@ -267,8 +267,8 @@ type fleetBehind struct {
 	behind func()
 }
 
-func (f fleetBehind) Append(ctx context.Context, subject, id string, expect *uint64, body []byte) (uint64, bool, error) {
-	seq, dup, err := f.fleetStream.Append(ctx, subject, id, expect, body)
+func (f fleetBehind) AppendAfter(ctx context.Context, subject, id string, end uint64, body []byte) (uint64, bool, error) {
+	seq, dup, err := f.fleetStream.AppendAfter(ctx, subject, id, end, body)
 	f.behind()
 	return seq, dup, err
 }
@@ -1377,7 +1377,6 @@ func TestAReanchorMeanwhileStopsOneUnderTheForceFlag(t *testing.T) {
 			}
 			in, err := d.inputs(t.Context())
 			w.must(err)
-			opened := uint32(4)
 			if tc.behind {
 				w.log.before = meanwhile
 			} else {
@@ -1388,13 +1387,11 @@ func TestAReanchorMeanwhileStopsOneUnderTheForceFlag(t *testing.T) {
 			if !errors.Is(err, statelog.ErrReanchorRefused) {
 				w.fails("d re-anchors past %s, which came meanwhile: %v", other.id, err)
 			}
-			if tc.behind {
-				d.says(err.Error(), "generation 4 is open at sequence")
-			} else {
-				d.says(err.Error(), "Nothing was committed")
-				if len(w.log.recs) != landed {
-					w.fails("d's record is on the log though what came before it was known")
-				}
+			d.says(err.Error(), "Nothing was committed")
+			if slices.ContainsFunc(w.log.recs[min(landed, len(w.log.recs)):], func(rec fleetRecord) bool {
+				return rec.subject == openerSubject+"4"
+			}) {
+				w.fails("d's record is on the log though what came before it was known")
 			}
 			named := `"` + other.id + `"`
 			if tc.named {
@@ -1402,11 +1399,8 @@ func TestAReanchorMeanwhileStopsOneUnderTheForceFlag(t *testing.T) {
 			}
 			d.says(err.Error(), named+" opened generation", "stop "+named+" and re-run with the force flag")
 			d.goesOn(true)
-			if tc.behind {
-				opened++ // its record can be of a database that read what the trim took
-			}
-			if at := d.stands(); at.gen != opened {
-				w.fails("d stands at %d, want %d", at.gen, opened)
+			if at := d.stands(); at.gen != 4 {
+				w.fails("d stands at %d, want 4", at.gen)
 			}
 			d.takes("z2", false)
 			for _, n := range []*fleetNode{a, b, c} {
@@ -1791,7 +1785,7 @@ func TestAPeerThatWritesWhileANodeGoesPastItStopsThat(t *testing.T) {
 	if !errors.Is(err, statelog.ErrReanchorRefused) {
 		w.fails("a re-anchors (%v) past what b wrote meanwhile", err)
 	}
-	a.says(err.Error(), "b came back to", "evict b -confirm b")
+	a.says(err.Error(), "b came back to", "Nothing was committed", "stop it, evict it again")
 	a.takes("b", false)
 	a.goesOn(false)
 	w.agrees()

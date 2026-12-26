@@ -167,8 +167,9 @@ func (e *Engine) Reanchor(ctx context.Context, req ReanchorRequest) (statelog.Re
 	return plan, nil
 }
 
-// runningPast fills in which of the peers in would go past still run or come back, as an eviction of
-// each is judged ([Engine.nodeSeen]), within its budget: the applier is halted meanwhile.
+// runningPast fills in which of the peers in would go past still run or come back, and whether who wrote what
+// a restored log holds beyond these rows does, as an eviction of each is judged ([Engine.nodeSeen]), within
+// its budget: the applier is halted meanwhile.
 func (e *Engine) runningPast(ctx context.Context, in *statelog.ReanchorInputs) {
 	if e.backends == nil {
 		return
@@ -183,6 +184,12 @@ func (e *Engine) runningPast(ctx context.Context, in *statelog.ReanchorInputs) {
 		}
 		if seen.There() {
 			in.Running = append(in.Running, statelog.SeenPeer{Node: node, NodeSeen: seen})
+		}
+	}
+	if in.Unheld != nil && in.Unheld.Writer != in.Node {
+		// ONLY FOR THE QUESTION'S WORDS: unread, it says nothing of it.
+		if seen, err := e.nodeSeen(judge, in.Unheld.Writer); err == nil && seen.Live {
+			in.Writing = &statelog.SeenPeer{Node: in.Unheld.Writer, NodeSeen: seen}
 		}
 	}
 }
@@ -229,9 +236,8 @@ func reanchorStreamOf(running *runningLog) reanchorStream {
 	}
 }
 
-func (r reanchorStream) Append(ctx context.Context, subject, msgID string,
-	expect *uint64, body []byte) (uint64, bool, error) {
-	return r.log.Append(ctx, subject, msgID, expect, r.signer.Seal(body))
+func (r reanchorStream) AppendAfter(ctx context.Context, subject, msgID string, end uint64, body []byte) (uint64, bool, error) {
+	return r.log.AppendAfter(ctx, subject, msgID, end, r.signer.Seal(body))
 }
 
 func (r reanchorStream) LastSeq(ctx context.Context, subject string) (uint64, bool, error) {
@@ -396,7 +402,9 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 	in.FloorUnread = floorErr != nil
 	if floorErr == nil && published && sameStream(floor.RemovedFrom, in.StreamCreatedAt) &&
 		max(floor.Floor, floor.Removed) >= in.FirstSeq {
-		in.Trim = statelog.TrimmedAt{Known: true, Generation: floor.Generation, Own: floor.By == self}
+		in.Trim = statelog.TrimmedAt{Known: true, Generation: floor.Generation, Own: floor.By == self,
+			// AS [nextRemoved] TELLS IT.
+			Before: max(floor.Floor, floor.Removed) > in.LastSeq+1}
 	}
 	past := pastOf(in.Generation, in.KeyedTo, in.StreamCreatedAt)
 	var candidates []string
@@ -459,7 +467,7 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 	}
 	if err != nil {
 		return statelog.ReanchorInputs{}, reanchorUnread(err, "in which generations of %s its records were written "+
-			"couldn't be read, and each such number is used. %s", stream, statelog.WalkRemedy(err, false))
+			"couldn't be read, and each such number is used. %s", stream, statelog.WalkRemedy(err))
 	}
 	unopened := stamps.Unopened(openers)
 	for _, gen := range unopened {

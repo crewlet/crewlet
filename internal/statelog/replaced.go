@@ -315,6 +315,10 @@ type TrimmedAt struct {
 	Known      bool
 	Generation uint32
 	Own        bool
+
+	// Before is that a restore came after it: the floor lies past the log's end, so the log may never have
+	// held the record of Generation.
+	Before bool
 }
 
 // took is whether the trim can have taken the record that opened gen, which is on the log no more: whoever
@@ -394,11 +398,9 @@ func FollowOf(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEnco
 	}
 	if part.rec.gen == 0 {
 		// NONE THAT THE LOG STILL HOLDS THE RECORD OF.
-		if f, goErr := trimmedOpener(ctx, in, facts, records, at, place, anew, own); f != nil || goErr != nil {
-			if f != nil {
-				f.weigh(gates, at)
-			}
-			return f, goErr
+		if f := trimmedOpener(in, facts, records, at, place, anew, own); f != nil {
+			f.weigh(gates, at)
+			return f, nil
 		}
 	}
 	if len(records) == 0 {
@@ -443,41 +445,34 @@ func FollowOf(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEnco
 
 // trimmedOpener is the generation past rows at place of generation at whose record a trim took and in which
 // this node stood, by what it wrote there or by the floor it published there; nil where there is none, or
-// another node that counts was seen in it, whose rows these take.
+// the log holds no record of it, so that nothing of it is there to keep. A PEER THAT COUNTS and was seen in it
+// is gone past with the force flag, as any other ([ReanchorInputs.Splitting]): the trim may have taken its
+// eviction too, so that no log says it is gone. One that runs stops it ([ReanchorInputs.pastRunning]).
 //
 // THE NEXT IS OPENED OVER IT, never it gone on in: nothing says over which rows it was opened, nor who was
 // evicted by what the trim took. What the log still holds of it is kept, and what is stamped with an older
 // one is void after its record, as for every node that read that ([ReanchoredRows.Restored]). NOT FOR ROWS
 // OF ANOTHER HISTORY, which hold what this log doesn't.
-func trimmedOpener(ctx context.Context, in ReanchorInputs, facts FollowFacts, records []openedGeneration, at uint32,
-	place uint64, anew bool, own reanchorRows) (*Followed, error) {
+func trimmedOpener(in ReanchorInputs, facts FollowFacts, records []openedGeneration, at uint32, place uint64, anew bool,
+	own reanchorRows) *Followed {
 
 	trim := in.Trim
 	if in.FirstSeq <= 1 || !anew && (Replayable(place, in.FirstSeq) || !facts.OnLog) {
-		return nil, nil
+		return nil
 	}
 	gen := uint32(0)
-	stood := slices.Clone(facts.Stamped)
-	if trim.Known && trim.Own {
-		stood = append(stood, trim.Generation)
-	}
-	for _, g := range stood {
+	for _, g := range facts.Stamped {
 		opened := slices.ContainsFunc(records, func(r openedGeneration) bool { return r.gen == g })
 		if g > max(at, gen) && !opened && trim.took(g) && (facts.Wrote(g) || trim.Own && trim.Generation == g) {
 			gen = g
 		}
 	}
 	if gen == 0 {
-		return nil, nil
+		return nil
 	}
 	seen := slices.DeleteFunc(slices.Compact(slices.Sorted(slices.Values(facts.In(gen)))), func(node string) bool {
 		return node == in.Node || node == ""
 	})
-	for _, node := range seen {
-		if gone, err := facts.Gone(ctx, node); err != nil || !gone {
-			return nil, err
-		}
-	}
 	last := in.FirstSeq - 1 // its record lies there or below
 	f := &Followed{Opener: Opener{Generation: gen, Seq: last, From: gen - 1, Restored: true}, Writer: in.Node, Anew: anew,
 		Cursor: last, Gone: &GoneRecords{From: place + 1, To: last}, Holders: seen, Trimmed: true,
@@ -488,14 +483,14 @@ func trimmedOpener(ctx context.Context, in ReanchorInputs, facts FollowFacts, re
 		}
 	}
 	switch {
-	case !trim.Known:
+	case !trim.Known || trim.Before && trim.Generation > gen:
 		f.Unsure = "The floor that the trim published doesn't say which generation stood when it took that record, so a " +
 			"later one may have been opened there too"
 	case trim.Generation > gen && !slices.ContainsFunc(records, func(r openedGeneration) bool { return r.gen == trim.Generation }):
 		f.Unsure = fmt.Sprintf("The trim's floor says that generation %d stood by then, and no record of this node stands in "+
 			"it, so it may have been opened by a node that was evicted", trim.Generation)
 	}
-	return f, nil
+	return f
 }
 
 // followable is a generation record that rows may go on over, and what it says.

@@ -77,10 +77,64 @@ func TestAnUnreadPresenceIsSaidBeforeTheForceFlag(t *testing.T) {
 	w, _, b := besideAnother(t, false)
 	w.seenUnread = true
 	if _, err := b.reanchorsAs(false, false, false); err == nil || !strings.Contains(err.Error(), "WHICH NODES RUN COULDN'T BE READ") ||
-		!strings.Contains(err.Error(), "that a is stopped") {
+		!strings.Contains(err.Error(), `that "a" is stopped`) {
 		w.fails("b asks while nobody can tell whether a runs: %v, want that said", err)
 	}
 	if _, err := b.reanchorsAs(true, false, true); err != nil {
 		w.fails("the force flag decides it, got %v", err)
+	}
+}
+
+// A RUNNING PEER'S RECORDS ARE GIVEN UP ONLY WHERE NO WAY KEEPS BOTH, AND ONLY THOSE THE RUN HAD NAMED. a's rows
+// hold what a restore took, and b, whose rows were as old as the copy, wrote on since. The question says that b
+// runs and writes on. What b writes in the gap between that and a's record stops a with nothing on the log, so
+// b's word still stands. With b stopped a goes on, and b is told of nothing applied from then on.
+//
+// Mutations: append the record wherever the log ends; leave out that b runs; take what lands meanwhile for
+// what the flag accepted.
+func TestWhatARunningPeerWritesMeanwhileIsNeverGivenUpUnnamed(t *testing.T) {
+	t.Parallel()
+	w := newFleetWorld(t, "a", "b")
+	a, b := w.nodes[0], w.nodes[1]
+	a.opensRoom(1)
+	a.sync()
+	b.sync()
+	a.opensRoom(2)
+	a.opensRoom(3)
+	a.sync()
+	w.runs = map[string]bool{"a": true, "b": true}
+	w.again(1)
+	b.opensRoom(4)
+	b.sync()
+	b.hasRooms("room-1", "room-4")
+
+	_, err := a.reanchorsAs(false, false, false)
+	if err == nil {
+		w.fails("a goes on over b's record, and nobody was asked")
+	}
+	a.says(err.Error(), "b, WHICH WROTE THEM, IS RUNNING AND WRITES ON", "discard flag")
+
+	landed := len(w.log.recs)
+	w.log.before = func() { b.opensRoom(5) }
+	if _, err = a.reanchorsAs(false, false, true); err == nil {
+		w.fails("a goes on over what b wrote meanwhile")
+	}
+	a.says(err.Error(), "b wrote to", "nothing was committed", "stop it first")
+	b.sync()
+	if len(w.log.recs) != landed+1 || !b.up() {
+		w.fails("the log holds %d records, want b's alone past %d, and b up: %v", len(w.log.recs), landed, b.up())
+	}
+	b.hasRooms("room-1", "room-4", "room-5")
+
+	w.runs["b"] = false
+	if _, err = a.reanchorsAs(false, false, true); err != nil {
+		w.fails("a is refused with b stopped: %v", err)
+	}
+	a.sync()
+	a.hasRooms("room-1", "room-2", "room-3")
+	b.writesUnread(6)
+	b.sync()
+	if last := w.rooms[len(w.rooms)-1]; last.name != "room-6" || last.applied {
+		w.fails("b was told that %s is applied: %v, after the record that gave its generation up", last.name, last.applied)
 	}
 }

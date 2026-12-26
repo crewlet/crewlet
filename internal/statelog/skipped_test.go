@@ -144,11 +144,9 @@ func TestAReanchorDoesNotGuessWhatItSkips(t *testing.T) {
 }
 
 // WHAT LANDED SINCE THE COUNT IS COUNTED BY ITSELF, up to the record that opens the generation:
-// what was asked about before isn't asked again. A log that came back shorter meanwhile holds
-// others below that record, so all of it is.
+// what was asked about before isn't asked again.
 //
-// Mutations: count everything again; leave out the one right after the first count; skip a log
-// that got shorter.
+// Mutations: count everything again; leave out the one right after the first count.
 func TestAReanchorCountsWhatLandedSince(t *testing.T) {
 	t.Parallel()
 	f := newReanchorFixture(t)
@@ -164,7 +162,7 @@ func TestAReanchorCountsWhatLandedSince(t *testing.T) {
 	writtenIn(t, f, 2, "node-c")
 	writtenIn(t, f, 2, "node-x")
 	openedBy(t, f, 3, "node-a")
-	for opened, want := range map[uint64][3]uint64{6: {4, 1, 1}, 4: {0, 0, 0}, 3: {2, 2, 0}} {
+	for opened, want := range map[uint64][3]uint64{6: {4, 1, 1}, 4: {0, 0, 0}} {
 		got, err := statelog.SkippedMeanwhile(t.Context(), probeDomain{}, specOf(probeDomain{}), probeGeneration{keeps: true},
 			f.log, in, 3, opened, nodeXIsGone)
 		newest := uint64(0)
@@ -178,28 +176,51 @@ func TestAReanchorCountsWhatLandedSince(t *testing.T) {
 	}
 }
 
-// THE ANSWER SAYS IT OF WHAT LANDS MEANWHILE TOO: node-c writes on in the generation this reanchor skips, whose
-// opening record is trimmed, after the log was read. The operator's word was given before.
+// WHAT LANDS MEANWHILE IS NAMED BEFORE IT IS GIVEN UP, also under the operator's word, which was given before it:
+// the reanchor commits nothing, and the next one's question holds it. What this one gives up none of only moves
+// its record on, past an evicted node's say.
 //
-// Mutation: leave it at what was counted before.
-func TestWhatLandsMeanwhileInAGenerationWithoutItsOpenerIsSaid(t *testing.T) {
+// Mutations: take the word for what landed since; stop at whatever landed; try at the old end again.
+func TestWhatLandsMeanwhileIsNamedBeforeItIsGivenUp(t *testing.T) {
 	t.Parallel()
-	f := newReanchorFixture(t)
-	seedCursor(t, f.estate, probeStream, statelog.Position{Stream: probeStream, Generation: 1, Seq: 4}, keyedCreated)
-	for range 4 {
-		writtenIn(t, f, 1, "node-b")
-	}
-	in := reanchorInputs()
-	in.Position, in.Highest, in.Abandoned, in.Through = 4, 4, 2, []uint32{0}
-	in.LastSeq, in.Skipped.Through = 4, 4
-	deps := f.deps(evictingProbe{})
-	deps.Evictions = func(context.Context) ([]statelog.EvictionRow, error) { return nil, nil }
-	deps.Stream = landsBefore{landsAfter{f.log, func() {}}, func() { writtenIn(t, f, 2, "node-c") }}
-	guard := confirmed()
-	guard.Discard = true
-	plan, err := statelog.Reanchor(t.Context(), deps, in, guard)
-	if err != nil || plan.Generation != 3 || plan.Discarded == nil || plan.Discarded.Writer != "node-c" || plan.OpenerGone != 2 {
-		t.Fatalf("Reanchor = %+v (%v), want node-c's record given up, and generation 2 named", plan, err)
+	for name, tc := range map[string]struct {
+		writer string
+		stops  bool
+	}{"a peer that counts": {"node-c", true}, "one that is evicted": {"node-x", false}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newReanchorFixture(t)
+			seedCursor(t, f.estate, probeStream, statelog.Position{Stream: probeStream, Generation: 1, Seq: 4}, keyedCreated)
+			for range 4 {
+				writtenIn(t, f, 1, "node-b")
+			}
+			in := reanchorInputs()
+			in.Position, in.Highest, in.Abandoned, in.Through = 4, 4, 2, []uint32{0}
+			in.LastSeq, in.Skipped.Through = 4, 4
+			deps, landed := f.deps(evictingProbe{}), 0
+			deps.Evictions = func(context.Context) ([]statelog.EvictionRow, error) { return nil, nil }
+			deps.PeerGone = nodeXIsGone
+			deps.Stream = landsBefore{landsAfter{f.log, func() {}}, func() {
+				if landed++; landed <= 2 {
+					writtenIn(t, f, 2, tc.writer)
+				}
+			}}
+			guard := confirmed()
+			guard.Discard = true
+			plan, err := statelog.Reanchor(t.Context(), deps, in, guard)
+			if tc.stops {
+				if !errors.Is(err, statelog.ErrReanchorRefused) || !strings.Contains(err.Error(), "node-c wrote to") ||
+					!strings.Contains(err.Error(), "nothing was committed") || f.log.seq != 5 {
+					t.Fatalf("Reanchor = %+v (%v) on a log that ends at %d, want node-c's record named and nothing past it",
+						plan, err, f.log.seq)
+				}
+				return
+			}
+			if err != nil || plan.Generation != 3 || plan.Discarded != nil || plan.VoidOfEvicted != 2 || f.log.seq != 7 {
+				t.Fatalf("Reanchor = %+v (%v) on a log that ends at %d, want it open at 7 over two records of node-x's",
+					plan, err, f.log.seq)
+			}
+		})
 	}
 }
 

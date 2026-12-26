@@ -339,7 +339,7 @@ func TestARecordWrittenWhileANodeReanchorsIsAskedAbout(t *testing.T) {
 		late = c.opensRoom(9)
 		c.sync()
 	}
-	a.staysOutUnasked("landed below it after the log was read", "written by c", "discard flag")
+	a.staysOutUnasked("c wrote to", "nothing was committed", "discard flag")
 	if !c.holdsOp(late) {
 		w.fails("c wasn't told that its room is applied")
 	}
@@ -354,10 +354,10 @@ func TestARecordWrittenWhileANodeReanchorsIsAskedAbout(t *testing.T) {
 	a.runs()
 }
 
-// THE RECORD THAT ASKS HAS STOPPED WHOEVER WROTE THOSE RECORDS, so nobody serves the log until
-// an operator decides, and the way to keep them ends with both nodes up and every room on both.
+// WHAT STOPS IT STOPS NOBODY ELSE: a commits nothing over c's late room, so c serves on, and the operator can
+// still keep that room by a's taking c's rows.
 //
-// Mutation: leave out the other node's reanchor.
+// Mutation: put a's record on the log and ask afterwards.
 func TestWhatLandedWhileANodeReanchorsIsKeptFromTheOtherNode(t *testing.T) {
 	t.Parallel()
 	w, a, b, c := fleetOf(t)
@@ -376,19 +376,12 @@ func TestWhatLandedWhileANodeReanchorsIsKeptFromTheOtherNode(t *testing.T) {
 		late = c.opensRoom(9)
 		c.sync()
 	}
-	a.staysOutUnasked("NO NODE SERVES THIS LOG", "evict a -confirm a", "re-anchor the log there", "readmit it")
+	a.staysOutUnasked("c wrote to", "nothing was committed", "stop it first")
 	c.sync()
-	if a.up() || c.up() {
-		w.fails("a serves %v and c serves %v, want neither", a.up(), c.up())
+	if a.up() || !c.up() {
+		w.fails("a serves %v and c serves %v, want c alone", a.up(), c.up())
 	}
-	c.takes("a", false)
-	c.sync()
-	if c.up() {
-		w.fails("c serves again before its reanchor, which the refusal asks for")
-	}
-	c.goesOnUnasked()
 	a.adoptsFrom("c")
-	c.takes("a", true)
 	for _, n := range []*fleetNode{a, c} {
 		n.sync()
 		n.runs()

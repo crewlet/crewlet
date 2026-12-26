@@ -26,17 +26,8 @@ type GenerationRecord struct{}
 // CASE: `tracker_log_generations.reason` is the one place a later reader learns
 // what happened to the log, and the cases have different consequences. A
 // restored log also names what the operator accepted discarding, so the row
-// says it was decided rather than lost, and so is what lands before the record does.
+// says it was decided rather than lost.
 func generationReason(f statelog.GenerationFacts) string {
-	reason := reasonOf(f)
-	if f.Discards {
-		reason += "; the operator gave up as well whatever else had landed below this record that it makes void"
-	}
-	return reason
-}
-
-// reasonOf is [generationReason] as far as the log had been read.
-func reasonOf(f statelog.GenerationFacts) string {
 	switch f.Case {
 	case statelog.ReanchorRestored:
 		reason := "the broker was restored from an older copy — the log ended " +

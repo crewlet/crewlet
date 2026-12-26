@@ -214,7 +214,19 @@ func (q *Queue) openProvisioned(ctx context.Context, stream string) (jetstream.S
 // id inside the duplicate window is answered without a quorum round trip, so
 // its acknowledgement proves nothing about the log's end.
 func (l *DomainLog) Append(ctx context.Context, subject, msgID string, expect *uint64, body []byte) (uint64, bool, error) {
-	msg := appendMsg(subject, msgID, expect, body)
+	return l.append(ctx, subject, len(body), appendMsg(subject, msgID, expect, body))
+}
+
+// AppendAfter publishes the first record of subject, and only as the log's next after end: where any other
+// landed since, nothing does, and the refusal is a rejection as one of [DomainLog.Append]'s expectation is.
+func (l *DomainLog) AppendAfter(ctx context.Context, subject, msgID string, end uint64, body []byte) (uint64, bool, error) {
+	first := uint64(0)
+	msg := appendMsg(subject, msgID, &first, body)
+	msg.Header.Set(jetstream.ExpectedLastSeqHeader, strconv.FormatUint(end, 10))
+	return l.append(ctx, subject, len(body), msg)
+}
+
+func (l *DomainLog) append(ctx context.Context, subject string, size int, msg *nats.Msg) (uint64, bool, error) {
 	// DECIDED BEFORE IT IS ANSWERED: an append the leader refuses because
 	// another write to the subject (maybe this node's own) is in flight was
 	// compared with nothing, and handed up as a rejection it sent the
@@ -241,7 +253,7 @@ func (l *DomainLog) Append(ctx context.Context, subject, msgID string, expect *u
 		// log still classifies it by the sentinel.
 		if errors.Is(err, nats.ErrMaxPayload) {
 			return 0, false, fmt.Errorf("%s: %w",
-				tooLarge(l.js.Conn(), "append to", subject, len(body)), err)
+				tooLarge(l.js.Conn(), "append to", subject, size), err)
 		}
 		return 0, false, err
 	}

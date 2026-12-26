@@ -843,6 +843,22 @@ func (l *reanchorLog) Append(_ context.Context, subject, msgID string, expect *u
 	return seq, false, nil
 }
 
+// AppendAfter is Append at zero where the log ends at end, and lands nothing elsewhere.
+func (l *reanchorLog) AppendAfter(ctx context.Context, subject, msgID string, end uint64, body []byte) (uint64, bool, error) {
+	l.mu.Lock()
+	moved := l.refuse == nil && !l.lose && l.seq != end
+	l.mu.Unlock()
+	if moved {
+		l.mu.Lock()
+		l.appends++
+		l.mu.Unlock()
+		return 0, false, &natsjs.APIError{ErrorCode: natsjs.JSErrCodeStreamWrongLastSequence, Code: 400,
+			Description: "wrong last sequence"}
+	}
+	first := uint64(0)
+	return l.Append(ctx, subject, msgID, &first, body)
+}
+
 // landLocked stores one record. The caller holds mu.
 func (l *reanchorLog) landLocked(subject, msgID string, body []byte) uint64 {
 	l.seq++
@@ -1167,7 +1183,9 @@ func TestAReanchorAccountsForTheNewestRecordRemoved(t *testing.T) {
 	in.FirstSeq, in.Lacks, in.RemovedAt = 42, true, reanchorCreated.Add(time.Hour)
 	guard := confirmed()
 	guard.Force = true
-	if _, err := statelog.Reanchor(t.Context(), f.deps(anonymousProbe{}), in, guard); err != nil {
+	deps := f.deps(anonymousProbe{})
+	deps.Record = probeGeneration{} // such a log keeps no record of its generations
+	if _, err := statelog.Reanchor(t.Context(), deps, in, guard); err != nil {
 		t.Fatalf("Reanchor: %v", err)
 	}
 	cp, _, err := statelog.CheckpointOf(t.Context(), f.estate, probeStream)
@@ -2337,20 +2355,19 @@ func TestAStopOverAGenerationTheLogNoLongerHoldsIsLifted(t *testing.T) {
 }
 
 // ANOTHER NODE OPENS A LOWER NUMBER MEANWHILE. On a log built again both start from their
-// own rows' number, so neither's record refuses the other's: the one whose record stands
-// second says so and commits nothing, and an evicted node's, or one that landed after its
-// own, holds nobody back. One that is there before the append leaves none of its own.
+// own rows' number, so neither's record refuses the other's: the later one says so and
+// leaves none of its own, and an evicted node's, or one that landed after its own, holds
+// nobody back.
 //
-// Mutations: look only before the append, or only after it; at higher numbers alone; at a
-// record above its own; count an evicted node's.
-func TestAReanchorOfARebuiltLogLooksAgainOnceItsRecordStands(t *testing.T) {
+// Mutations: look only before the append; at higher numbers alone; count an evicted node's.
+func TestAReanchorOfARebuiltLogLooksAgainWhereTheLogMoved(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
 		before, with, after string
 		refused             string
 	}{
 		"a peer's before its own":         {before: "node-b", refused: "Nothing was committed"},
-		"a peer's with its own":           {with: "node-b", refused: "nothing else is committed"},
+		"a peer's with its own":           {with: "node-b", refused: "Nothing was committed"},
 		"a peer's after its own":          {after: "node-b"},
 		"an evicted node's before":        {before: "node-x"},
 		"this node's own, from a restore": {before: "node-a"},
@@ -2370,7 +2387,7 @@ func TestAReanchorOfARebuiltLogLooksAgainOnceItsRecordStands(t *testing.T) {
 				deps.Stream = landsAfter{f.log, func() { openedBy(t, f, 1, tc.after) }}
 			}
 			if tc.with != "" {
-				deps.Stream = landsWith{f.log, func() { openedBy(t, f, 1, tc.with) }}
+				deps.Stream = landsWith{f.log, sync.OnceFunc(func() { openedBy(t, f, 1, tc.with) })}
 			}
 			plan, err := statelog.Reanchor(t.Context(), deps, in, confirmed())
 			if tc.refused != "" {
@@ -2378,7 +2395,7 @@ func TestAReanchorOfARebuiltLogLooksAgainOnceItsRecordStands(t *testing.T) {
 					!strings.Contains(err.Error(), tc.refused) || !strings.Contains(err.Error(), "retention evict node-b") {
 					t.Fatalf("over a peer's record landed since = %v, want a refusal naming it", err)
 				}
-				if own := f.log.records() - 1; own != 0 && tc.with == "" || own != 1 && tc.with != "" {
+				if own := f.log.records() - 1; own != 0 {
 					t.Fatalf("%d records of this node's are on the log", own)
 				}
 				if at, _ := cursorOf(t, f.estate, probeStream); at.Generation != 1 || len(f.consumer.after) != 0 {
@@ -2399,9 +2416,9 @@ type landsWith struct {
 	with func()
 }
 
-func (l landsWith) Append(ctx context.Context, subject, msgID string, expect *uint64, body []byte) (uint64, bool, error) {
+func (l landsWith) AppendAfter(ctx context.Context, subject, msgID string, end uint64, body []byte) (uint64, bool, error) {
 	l.with()
-	return l.reanchorLog.Append(ctx, subject, msgID, expect, body)
+	return l.reanchorLog.AppendAfter(ctx, subject, msgID, end, body)
 }
 
 // A PEER'S OWN WORD THAT IT IS GONE LETS NOBODY PAST IT where it wrote that in the generation it
@@ -2479,6 +2496,12 @@ func TestAReanchorGoesPastAGenerationThatOpenedNothing(t *testing.T) {
 		return standingsOn(t, evictingProbe{}, f.log, f.estate.Reader()).Gone(ctx, node,
 			statelog.Register{Stands: noPeers, Passing: true, Over: over}, below)
 	}
+	// RUN AGAIN with its own record on the log, which makes void the eviction that dropped node-c's.
+	f.consumer.fail = errors.New("the metadata group did not answer")
+	if _, err := statelog.Reanchor(t.Context(), deps, in, confirmed()); err == nil || !strings.Contains(err.Error(), "re-running") {
+		t.Fatalf("Reanchor = %v, want it stopped with its record on the log", err)
+	}
+	f.consumer.fail = nil
 	plan, err := statelog.Reanchor(t.Context(), deps, in, confirmed())
 	if err != nil || plan.Generation != 3 {
 		t.Fatalf("Reanchor = %+v (%v), want it done, into 3", plan, err)
@@ -2503,7 +2526,7 @@ func TestAReanchorWhoseRecordWasDroppedIsRunAgain(t *testing.T) {
 				[]byte(fmt.Sprintf(`{"writer":"node-c","evicts":%t}`, evicts)))
 		}
 	}
-	deps.Stream = landsBefore{landsAfter{f.log, gate(false)}, gate(true)}
+	deps.Stream = landsBefore{landsAfter{f.log, gate(false)}, sync.OnceFunc(gate(true))}
 	_, err := statelog.Reanchor(t.Context(), deps, in, confirmed())
 	if !errors.Is(err, statelog.ErrReanchorRefused) || !strings.Contains(err.Error(), "readmitted since") {
 		t.Fatalf("over a record every node dropped = %v, want it run again", err)
@@ -2519,9 +2542,9 @@ type landsBefore struct {
 	first func()
 }
 
-func (l landsBefore) Append(ctx context.Context, subject, msgID string, expect *uint64, body []byte) (uint64, bool, error) {
+func (l landsBefore) AppendAfter(ctx context.Context, subject, msgID string, end uint64, body []byte) (uint64, bool, error) {
 	l.first()
-	return l.landsAfter.Append(ctx, subject, msgID, expect, body)
+	return l.landsAfter.AppendAfter(ctx, subject, msgID, end, body)
 }
 
 // AN EVICTION PAST THE ROWS IS SEEN BEFORE THE CHECKPOINT MOVES PAST A PEER: this node would
@@ -2707,9 +2730,11 @@ type landsAfter struct {
 	then func()
 }
 
-func (l landsAfter) Append(ctx context.Context, subject, msgID string, expect *uint64, body []byte) (uint64, bool, error) {
-	seq, duplicate, err := l.reanchorLog.Append(ctx, subject, msgID, expect, body)
-	l.then()
+func (l landsAfter) AppendAfter(ctx context.Context, subject, msgID string, end uint64, body []byte) (uint64, bool, error) {
+	seq, duplicate, err := l.reanchorLog.AppendAfter(ctx, subject, msgID, end, body)
+	if err == nil {
+		l.then()
+	}
 	return seq, duplicate, err
 }
 
@@ -3075,7 +3100,7 @@ func TestAnAbandonedGenerationsRecordsAreVoidWhereItsReanchorIsFollowed(t *testi
 	in := reanchorInputs()
 	in.KeyedTo = reanchorCreated.Truncate(time.Microsecond)
 	in.Position, in.FirstSeq, in.LastSeq, in.Highest = 10, 1, 20, 10
-	in.Abandoned = 2
+	in.Abandoned, in.Skipped.Through, f.log.seq = 2, 20, 20
 	plan, err := statelog.Reanchor(t.Context(), f.deps(probeDomain{}), in, confirmed())
 	if err != nil {
 		t.Fatalf("Reanchor: %v", err)
@@ -3374,12 +3399,9 @@ func holdRecord(t *testing.T, db store.ReplicatedHandle, seq uint64, opID string
 //
 // A copy-age node whose fence is not yet established can write between the
 // reading of the end and the append. At the end as read, the checkpoint would
-// put that record at the new generation on top of these rows; one below the
-// generation record, it is below the checkpoint, and the walk for what the
-// transition discards is taken again up to there. So the record is named:
-// without the operator's word the transition refuses, having opened the
-// generation and committed nothing else; with it, it finishes naming what it
-// discarded.
+// put that record at the new generation on top of these rows. So nothing lands
+// before it is named, whatever the operator's word: that was given before it.
+// Once it is, the checkpoint goes one below the generation record.
 func TestARestoredReanchorFollowsFromOneBelowItsOwnRecord(t *testing.T) {
 	t.Parallel()
 	stage := func(t *testing.T) (*reanchorFixture, statelog.ReanchorInputs) {
@@ -3407,6 +3429,9 @@ func TestARestoredReanchorFollowsFromOneBelowItsOwnRecord(t *testing.T) {
 			t.Fatalf("Reanchor over a record landed before its own = %v, want a "+
 				"refusal naming it", err)
 		}
+		if f.log.seq != 7_001 {
+			t.Fatalf("a refused reanchor left the log at %d, want none of its records on it", f.log.seq)
+		}
 		if at, _ := cursorOf(t, f.estate, probeStream); at.Generation != 1 {
 			t.Fatalf("a refused reanchor moved the checkpoint to %s", at)
 		}
@@ -3423,7 +3448,7 @@ func TestARestoredReanchorFollowsFromOneBelowItsOwnRecord(t *testing.T) {
 		guard := confirmed()
 		guard.Discard = true
 		_, err := statelog.Reanchor(t.Context(), f.deps(probeDomain{}), in, guard)
-		if said, _ := statelog.Tell(err); !strings.Contains(said, "holds no record at 7001") || !strings.Contains(said, "retention evict") {
+		if said, _ := statelog.Tell(err); !strings.Contains(said, "holds no record at 7001") || !strings.Contains(said, "Nothing was committed") {
 			t.Fatalf("Reanchor over a record lost before its own = %v, want what works for it said", err)
 		}
 		if at, _ := cursorOf(t, f.estate, probeStream); at.Generation != 1 || len(f.consumer.after) != 0 {
@@ -3436,6 +3461,11 @@ func TestARestoredReanchorFollowsFromOneBelowItsOwnRecord(t *testing.T) {
 		f, in := stage(t)
 		guard := confirmed()
 		guard.Discard = true
+		if _, err := statelog.Reanchor(t.Context(), f.deps(probeDomain{}), in, guard); !errors.Is(err, statelog.ErrReanchorRefused) ||
+			!strings.Contains(err.Error(), "op-late") || f.log.seq != 7_001 {
+			t.Fatalf("on a word from before the record = %v with the log at %d, want it named and nothing landed", err, f.log.seq)
+		}
+		in.LastSeq, in.Unheld = 7_001, &statelog.TailRecord{Seq: 7_001, Kind: "edit", Subject: "object.late", OpID: "op-late"}
 		plan, err := statelog.Reanchor(t.Context(), f.deps(probeDomain{}), in, guard)
 		if err != nil {
 			t.Fatalf("Reanchor with the discard flag: %v", err)
