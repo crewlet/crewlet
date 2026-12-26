@@ -103,15 +103,20 @@ func (r PendingRun) CutOffCalls() []string {
 // shortResume is how many tokens fewer the run's first request held than the
 // session it continued had last carried, zero where it held three quarters of
 // them or more, or where nothing says: a session of its own, one that restarted
-// at a compaction since its launch read it, or a request not measured.
+// at a compaction since its launch read it, or a request not measured. Where the
+// record measures the job itself, what the read that put it there found.
 //
 // A QUARTER, a judgement: a continued session's first request holds all of it and
 // a message more, so any fewer is words left out, but thinking a model drops at a
 // new message and another model's count of the same words both fall below that.
 func (r PendingRun) shortResume(result Result) int64 {
 	carried := r.Launch.Context
-	if r.Launch.SessionStart != SessionStartContinued || carried.ContextTokens() == 0 ||
-		carried.Source == MeasureRequest && carried.Launch == r.LaunchID || result.FirstRequest <= 0 {
+	switch {
+	case r.Launch.SessionStart != SessionStartContinued, carried.ContextTokens() == 0:
+		return 0
+	case carried.Source == MeasureRequest && carried.Launch == r.LaunchID:
+		return r.Launch.ShortResume
+	case result.FirstRequest <= 0:
 		return 0
 	}
 	if RestartedSince(r.Launch.RestartBasis(), result.ResumedCount) || result.FirstRequest*4 >= carried.Tokens*3 {

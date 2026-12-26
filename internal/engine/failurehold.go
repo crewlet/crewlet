@@ -296,9 +296,9 @@ func (e *Engine) announceSeatPause(ctx context.Context, ev *events.Event) {
 //
 // A review is a turn of the seat and would meet the same failure: admitted,
 // every re-announcement of the job by its box's waiter would start and fail a
-// review for as long as the pause stood. Held, the job waits collected on its
-// row until the lift. A PERSON'S PAUSE ON TOP makes the pause theirs
-// (ADR-0117) and lets the review run.
+// review for as long as the pause stood. Held, the job waits for the lift with
+// its result kept ([sandbox.WaiterOptions.Keep]). A PERSON'S PAUSE ON TOP makes
+// the pause theirs (ADR-0117) and lets the review run.
 func (e *Engine) failurePauseRefusal(handle string) (sandbox.Refusal, bool) {
 	seat, err := e.seatID(handle)
 	if err != nil {

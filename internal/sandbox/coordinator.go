@@ -1468,7 +1468,8 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 // ([discardGrace]): later calls end by then, each on a context keeping the stop's
 // one deadline ([detach]) (per-call graces held the stop ninety seconds where a
 // pod's share is thirty). A KEEP UNDER WAY gets [sessionKeepDrain], then is ended
-// and stamped refused. THE TAKER LEASE IS RELEASED ONLY AFTER THE LAST KEEP ENDS,
+// and stamped refused for the stop ([SessionCapture.TakerStopped]), which the next
+// read of the job makes good. THE TAKER LEASE IS RELEASED ONLY AFTER THE LAST KEEP ENDS,
 // else a peer reads a capture whose lease is gone as never-recording and settles it
 // refused, tombstoning the turn early; released, not lapsed, so waits settle at once
 // ([takerLease.release]).
@@ -1517,6 +1518,13 @@ func (c *Coordinator) Stop() {
 	if c.taker != nil {
 		c.taker.stop()
 	}
+}
+
+// stopping reports whether this coordinator is stopping, or has stopped ([Coordinator.Stop]).
+func (c *Coordinator) stopping() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.closed
 }
 
 // leaseOf is the lease this node writes on a seat's behalf under —
@@ -1938,7 +1946,8 @@ func (c *Coordinator) OnCompleted(ctx context.Context, ev types.ExecutorFinished
 	}
 	// ADMITTED BEFORE THE CLAIM, held through the resume ([TurnGate]). A refusal
 	// leaves the run unclaimed and running, and the waiter announces again
-	// (reannounce.go); its condition decides what the caller does with this
+	// (reannounce.go), its box's node keeping what the job came to meanwhile
+	// ([Coordinator.KeepUnclaimed]); its condition decides what the caller does with this
 	// delivery, unless no waiter can announce the job (the clock on its box's
 	// host running), when it is handed back whatever the condition (renew.go).
 	// An acknowledged one is first written on the job's record
@@ -2762,14 +2771,14 @@ func (c *Coordinator) readBoxFor(ctx context.Context, run PendingRun, read BoxRe
 		return result, ended, nil
 	}
 	// AGAINST WHAT THE SESSION CARRIED BEFORE THIS JOB, which the write below
-	// replaces on the record with the job's own newest request.
+	// replaces on the record with the job's own newest request, and this with it.
 	result.ShortResume = run.shortResume(result)
 	// AND the copy's newest request size, the harness's count with its provider
 	// and release, its next-request estimate and why its box fell back, in the
 	// same write.
 	c.markHarnessEnd(ctx, run, EndRead{End: result.HarnessEnd, Request: result.LastRequest,
 		Count: result.ResumedCount, CountAnchor: result.CountAnchor, CountRelease: result.HarnessVersion,
-		Next: result.NextRequest, FellBackRefusal: result.FellBackRefusal})
+		Next: result.NextRequest, FellBackRefusal: result.FellBackRefusal, ShortResume: result.ShortResume})
 	if read == BoxReadPasses {
 		// NOTHING PAUSED: the ending keeps or reclaims the box, or the turn's
 		// next launch continues in it.
@@ -2934,7 +2943,7 @@ func warnCancelUnheard(ctx context.Context, run PendingRun, absent []string) {
 func (c *Coordinator) markBoxPaused(ctx context.Context, run PendingRun) error {
 	row, cancel := c.rowContext(ctx, discardGrace)
 	defer cancel()
-	return c.pending.MarkBoxPaused(row, run.TurnID, c.now())
+	return c.pending.MarkBoxPaused(row, run.TurnID, run.LaunchID, c.now())
 }
 
 // markEndedAtDeadline records on run's job's record that its collection saw it

@@ -279,6 +279,35 @@ func testAHarnessEndWritesTheNextRequest(t *testing.T, s sandbox.PendingStore) {
 	}
 }
 
+// WHAT THE FIRST READ FOUND SHORT STANDS. The read that puts a job's own request
+// on its record is the last that can hold it against what the session carried
+// before, so what it found is recorded in the same write, and kept by a read that
+// finds nothing. The next launch's record starts with none.
+//
+// Mutation: take each read's word for it, and the second read's nothing stands.
+func testAShortResumeStands(t *testing.T, s sandbox.PendingStore) {
+	const turn = "t-short"
+	launch := mustLaunched(t, s, run(turn))
+	mustClaim(t, s, turn)
+	for _, read := range []struct {
+		short   int64
+		written bool
+	}{{40_000, true}, {0, false}} {
+		if ok, err := s.MarkHarnessEnd(t.Context(), turn, launch, sandbox.EndRead{End: sandbox.HarnessEndOwnRun,
+			Request:     sandbox.RequestMeasure{Tokens: 90_000, Own: true},
+			ShortResume: read.short}); err != nil || ok != read.written {
+			t.Fatalf("a read that found it short by %d = %v, %v, want written %v", read.short, ok, err, read.written)
+		}
+		if got := mustGet(t, s, turn).Launch.ShortResume; got != 40_000 {
+			t.Errorf("after a read that found it short by %d the job's record says %d, want 40000", read.short, got)
+		}
+	}
+	mustBeginLaunch(t, s, run(turn))
+	if got := mustGet(t, s, turn).Launch.ShortResume; got != 0 {
+		t.Errorf("the next launch's record says it was short by %d, want nothing of the job before", got)
+	}
+}
+
 // A HARNESS END WRITES THE COUNT'S ANCHOR AND WRITER: a read that brings a
 // count whose figure is already on the job's record, resting on another anchor
 // or read off a copy another release wrote, is a change to record beside the

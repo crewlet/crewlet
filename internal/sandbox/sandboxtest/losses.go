@@ -95,9 +95,9 @@ func testALossIsRecordedOnlyOnTheJobItWasJudgedOn(t *testing.T, s sandbox.Pendin
 	}
 }
 
-// keepUnderClaim has a collection claim turnID's job, keep a result as job's, and give its claim back,
-// under the context it is given: a write staged under another holds that one's ([overtake]).
-func keepUnderClaim(ctx context.Context, t *testing.T, s sandbox.PendingStore, turnID, job string) {
+// keepUnderClaim has a collection claim turnID's job, keep its result, and give its claim back, under
+// the context it is given: a write staged under another holds that one's ([overtake]).
+func keepUnderClaim(ctx context.Context, t *testing.T, s sandbox.PendingStore, turnID string) {
 	t.Helper()
 	row := mustGetIn(ctx, t, s, turnID)
 	claimed, won, err := s.ClaimForResume(ctx, turnID, sandbox.CompletionTail(row.LaunchID),
@@ -105,8 +105,9 @@ func keepUnderClaim(ctx context.Context, t *testing.T, s sandbox.PendingStore, t
 	if err != nil || !won {
 		t.Fatalf("claim %s: won=%v err=%v", turnID, won, err)
 	}
-	if err = s.KeepOutcome(ctx, claimed, sandbox.KeptOutcome{Launch: job}); err != nil {
-		t.Fatalf("KeepOutcome: %v", err)
+	kept, err := s.KeepOutcome(ctx, claimed, sandbox.KeptOutcome{Launch: claimed.LaunchID})
+	if err != nil || !kept {
+		t.Fatalf("KeepOutcome %s = %v, %v", turnID, kept, err)
 	}
 	released, err := s.ReleaseClaim(ctx, turnID, releaseOf(claimed))
 	if err != nil || !released {
@@ -116,8 +117,8 @@ func keepUnderClaim(ctx context.Context, t *testing.T, s sandbox.PendingStore, t
 
 // A JOB WHOSE RESULT IS KEPT IS NOT LOST, whatever became of its box or its node: its turn waits, and
 // goes on with the result. The verdict is refused by a name of its own, so whoever reached it can say
-// that the job is over all the same. Another job's result says nothing of this one, and a job that was
-// lost before it was read is lost still, with its node now.
+// that the job is over all the same. An earlier job's result says nothing of this one, and a job that
+// was lost before it was read is lost still, with its node now.
 func testAJobWhoseResultIsKeptIsNotLost(t *testing.T, s sandbox.PendingStore) {
 	ctx := t.Context()
 	gone := sandbox.JobLoss{Cause: sandbox.LossLaunchNodeGone, Node: "node-a", At: base.Add(time.Hour)}
@@ -129,7 +130,7 @@ func testAJobWhoseResultIsKeptIsNotLost(t *testing.T, s sandbox.PendingStore) {
 	}
 
 	launch := launched("t-read")
-	keepUnderClaim(ctx, t, s, "t-read", launch)
+	keepUnderClaim(ctx, t, s, "t-read")
 	if marked, err := s.MarkLost(ctx, "t-read", launch, gone); marked || !errors.Is(err, sandbox.ErrOutcomeKept) {
 		t.Errorf("a verdict on a job whose result is kept: marked=%v err=%v; want it refused as kept", marked, err)
 	}
@@ -137,10 +138,11 @@ func testAJobWhoseResultIsKeptIsNotLost(t *testing.T, s sandbox.PendingStore) {
 		t.Errorf("the refused verdict left the run %q, lost %+v", got.Status, got.Lost)
 	}
 
+	launched("t-unread")
+	keepUnderClaim(ctx, t, s, "t-unread")
 	launch = launched("t-unread")
-	keepUnderClaim(ctx, t, s, "t-unread", "not-"+launch)
 	if marked, err := s.MarkLost(ctx, "t-unread", launch, gone); err != nil || !marked {
-		t.Errorf("a verdict on a job beside another's result: marked=%v err=%v; want it recorded", marked, err)
+		t.Errorf("a verdict on a job beside an earlier one's result: marked=%v err=%v; want it recorded", marked, err)
 	}
 
 	launch = launched("t-cut")
@@ -148,7 +150,7 @@ func testAJobWhoseResultIsKeptIsNotLost(t *testing.T, s sandbox.PendingStore) {
 	if marked, err := s.MarkLost(ctx, "t-cut", launch, cut); err != nil || !marked {
 		t.Fatalf("the first verdict: marked=%v err=%v", marked, err)
 	}
-	keepUnderClaim(ctx, t, s, "t-cut", launch)
+	keepUnderClaim(ctx, t, s, "t-cut")
 	if marked, err := s.MarkLost(ctx, "t-cut", launch, gone); err != nil || !marked {
 		t.Errorf("the node of a job cut before it was read, gone: marked=%v err=%v; want it recorded", marked, err)
 	}
@@ -176,7 +178,7 @@ func testAResultKeptUnderAVerdictStands(t *testing.T, runs *overtakingRuns, s sa
 	job.LaunchNode = "node-a"
 	launch := mustLaunched(t, s, job)
 	runs.arm(func(ctx context.Context, turnID string) error {
-		keepUnderClaim(ctx, t, s, turnID, launch)
+		keepUnderClaim(ctx, t, s, turnID)
 		return nil
 	})
 	marked, err := s.MarkLost(t.Context(), "t-overtaken", launch,

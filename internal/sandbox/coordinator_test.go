@@ -2933,7 +2933,9 @@ type onlyTheClaim struct{ PendingStore }
 
 var errUnanswered = errors.New("the coordination store did not answer")
 
-func (onlyTheClaim) MarkBoxPaused(context.Context, string, time.Time) error { return errUnanswered }
+func (onlyTheClaim) MarkBoxPaused(context.Context, string, string, time.Time) error {
+	return errUnanswered
+}
 func (onlyTheClaim) MarkAwaiting(context.Context, string, Clarification) error {
 	return errUnanswered
 }
@@ -4537,7 +4539,7 @@ func TestRetiringASeatEndsEveryRunItHeld(t *testing.T) {
 	if err := rig.pending.MarkAwaiting(t.Context(), "parked", Clarification{AskedAt: rig.now}); err != nil {
 		t.Fatalf("MarkAwaiting: %v", err)
 	}
-	if err := rig.pending.MarkBoxPaused(t.Context(), "parked", rig.now); err != nil {
+	if err := rig.pending.MarkBoxPaused(t.Context(), "parked", parked.LaunchID, rig.now); err != nil {
 		t.Fatalf("MarkBoxPaused: %v", err)
 	}
 	claimed := rig.launch("claimed")

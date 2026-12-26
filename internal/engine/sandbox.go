@@ -3356,6 +3356,10 @@ func (e *Engine) sandboxWaiterOptions(rt *sandboxRuntime, interval time.Duration
 		// session as it works: decided from the coordinator's memory and taken
 		// on its lifetime, never the poll's ([sandbox.WaiterOptions.Save]).
 		Save: rt.coordinator.SaveRunning,
+		// AND EVERY JOB IT FOUND OVER THAT NOBODY COMES FOR has what it came to
+		// saved, whose agent may start no turn yet: the coordinator's work too
+		// ([sandbox.WaiterOptions.Keep]).
+		Keep: rt.coordinator.KeepUnclaimed,
 		// AND A HELD RUN NONE OF WHOSE REPORTS LANDS is over after its seat's
 		// check interval, read at each judgement as its answers' is (runhold.go).
 		HoldCheck: func(handle string) time.Duration { return holdCheckOf(e.Company(), handle) },
@@ -3690,8 +3694,8 @@ func (e *Engine) besideFloor(c *Company, handle, turn string) int {
 // on this node ([Engine.collectedRefusal]); refused before the claim, its spend
 // landed in the next window. An ANSWER'S first call is the relaunch
 // ([Engine.budgetHold], [executorRunners]). THE PARK AND THE FAILURE PAUSE
-// ([Engine.failurePauseRefusal]) REFUSE A COMPLETION BEFORE THE CLAIM, its job
-// being already collected; a refused one is acknowledged ([controlOutcome]).
+// ([Engine.failurePauseRefusal]) REFUSE A COMPLETION BEFORE THE CLAIM, its result
+// kept meanwhile ([sandbox.WaiterOptions.Keep]); it is acknowledged ([controlOutcome]).
 func (e *Engine) seatCannotRun(ctx context.Context, handle string, route sandbox.ResumeRoute) (sandbox.Refusal, bool) {
 	// A COMPLETION ON A SEAT A PERSON STOPPED is refused nothing here: the
 	// turn it re-enters is closed as stopped at its first round by the seat's

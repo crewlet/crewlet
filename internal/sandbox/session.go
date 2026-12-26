@@ -462,9 +462,14 @@ type SessionCapture struct {
 	// Final says the job had ENDED when the capture was taken — it exited,
 	// was ended by a stop, a loss or its turn's cap, or died with its host —
 	// so nothing after it changes the session in its box, and a later read of
-	// the same job takes nothing new. A job still working when it was taken
-	// (one a box would not end) is not final.
+	// the same job takes nothing new ([keptWhole]). A job still working when it
+	// was taken (one a box would not end) is not final.
 	Final bool `json:"final,omitempty"`
+
+	// TakerStopped says a refused capture's taker was stopping, or gone, when it
+	// was refused. The stop may be all that refused it, so it is no verdict on the
+	// session, and a later read of the ended job takes it again.
+	TakerStopped bool `json:"taker_stopped,omitempty"`
 
 	// Through is the session's SAVE POINT: how many calls the round's log had
 	// taken ([BridgeLog.Appends]) at the one read that placed the capture. A job
@@ -1953,23 +1958,21 @@ func (c *Coordinator) takeCapture(ctx context.Context, run PendingRun, box Sandb
 		// longer names, and its box is that job's.
 		return nil, nil
 	}
-	standing := false
-	if last := current.Capture; last != nil && last.LaunchSeq == current.LaunchSeq &&
-		last.Launch == run.LaunchID && last.Final {
-		if last.State != CaptureBegun {
-			// THE JOB WAS TAKEN ONCE IT HAD ENDED — its collection retried
-			// after a resume that failed, or a stop's read made again — and
-			// nothing has changed its session since, whatever that take came
-			// to: taken again, it would be another upload of the same bytes,
-			// holding the store's room for a day, or the same refusal.
-			return nil, last.kept()
-		}
-		// BEING TAKEN BY ANOTHER READ NOW, or kept after it — a stop's beside
-		// a collection's — whose capture has yet to come to anything: this
-		// read takes the session too, and stands by for that capture at its
-		// place rather than walk away from it.
-		standing = true
+	last := current.Capture
+	if keptWhole(current) {
+		// THE JOB WAS TAKEN ONCE IT HAD ENDED — its collection retried
+		// after a resume that failed, or a stop's read made again — and
+		// nothing has changed its session since, whatever that take came
+		// to: taken again, it would be another upload of the same bytes,
+		// holding the store's room for a day, or the same refusal.
+		return nil, last.kept()
 	}
+	// BEING TAKEN BY ANOTHER READ NOW, or kept after it — a stop's beside
+	// a collection's — whose capture has yet to come to anything: this
+	// read takes the session too, and stands by for that capture at its
+	// place rather than walk away from it.
+	standing := last != nil && last.LaunchSeq == current.LaunchSeq && last.Launch == run.LaunchID &&
+		last.Final && last.State == CaptureBegun
 	// THE FLEET'S WORD ON KEEPING, read before the take's budget begins
 	// ([Coordinator.placingPolicy]).
 	policy, policyErr := c.placingPolicy(ctx, by)
@@ -3433,10 +3436,12 @@ func (c *Coordinator) capturing() bool { return c.keepsSessions() && c.keep.Keep
 // kept, which a read of the job stands by for rather than passes over
 // ([Coordinator.takeCapture]): passed over, the loss's read reclaimed the box
 // unread beside a keep that could still fail, and nothing kept the session.
+// And one its taker's stop refused ([SessionCapture.TakerStopped]) is taken
+// again: a server that restarts under a read costs a second pack, no session.
 func keptWhole(run PendingRun) bool {
 	last := run.Capture
 	return last != nil && last.Launch == run.LaunchID && last.LaunchSeq == run.LaunchSeq && last.Final &&
-		last.State != CaptureBegun
+		last.State != CaptureBegun && !last.TakerStopped
 }
 
 // nextCaptureSeq is the next capture's place among the current launch's, from
@@ -3570,7 +3575,8 @@ func (c *Coordinator) refuseUnplaced(ctx context.Context, by time.Time, run, cur
 
 	stamp := SessionCapture{LaunchSeq: current.LaunchSeq, CaptureSeq: nextCaptureSeq(current),
 		Launch: run.LaunchID, State: CaptureRefused, Reason: stampReason(why), Loss: loss, Final: at.final,
-		Interrupted: at.cutOff, NoteCursor: notesHeld(current, at.cutOff), At: c.now().UTC(), Summary: summary}
+		TakerStopped: c.stopping(), Interrupted: at.cutOff, NoteCursor: notesHeld(current, at.cutOff),
+		At: c.now().UTC(), Summary: summary}
 	if calls != nil {
 		stamp.placeAt(*calls, current.Launch)
 	}
@@ -3591,6 +3597,7 @@ func (c *Coordinator) finishCapture(ctx context.Context, by time.Time, run Pendi
 	state CaptureState, loss executorkeep.Loss, why string) *SessionKept {
 
 	stamp.State, stamp.Reason, stamp.Loss = state, stampReason(why), loss
+	stamp.TakerStopped = state == CaptureRefused && c.stopping()
 	if state == CaptureLanded {
 		stamp.Loss = ""
 	}
@@ -3652,7 +3659,7 @@ func (c *Coordinator) abandonPlace(ctx context.Context, by time.Time, run Pendin
 	at capturePoint, cause error) (*SessionKept, bool) {
 
 	refused := stamp
-	refused.State, refused.Loss = CaptureRefused, executorkeep.LossKeepFailed
+	refused.State, refused.Loss, refused.TakerStopped = CaptureRefused, executorkeep.LossKeepFailed, c.stopping()
 	refused.Reason = stampReason(fmt.Sprintf("the take's time ran out before the store answered the "+
 		"reservation of its place on the run's row, so nothing was taken under it: %v", cause))
 	took, _, err := c.askStamp(ctx, by, run.TurnID, refused, c.pending.StampCapture)
@@ -4216,7 +4223,7 @@ func (c *Coordinator) settleGone(ctx context.Context, run PendingRun, admits fun
 			}
 		case s.gone:
 			settled.State, settled.Reason = CaptureRefused, stampReason(takerStoppedWhy(s.begun.Taker))
-			settled.Loss = executorkeep.LossKeepFailed
+			settled.Loss, settled.TakerStopped = executorkeep.LossKeepFailed, true
 		default:
 			// A LIVE TAKER'S KEEP THE LOG HAS NOT TAKEN: it may still send
 			// its record, so it is waited for as before.

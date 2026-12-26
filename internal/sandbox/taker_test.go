@@ -300,10 +300,10 @@ func TestACaptureWhoseTakersLeaseLapsedIsSettledFromTheTurnsRow(t *testing.T) {
 						settled.Capture)
 				}
 				if !c.landed {
-					if got.Capture.State != CaptureRefused ||
+					if got.Capture.State != CaptureRefused || !got.Capture.TakerStopped ||
 						!strings.Contains(got.Capture.Reason, "its taker node-a stopped before it was kept") {
-						t.Errorf("the capture stands %s (%q), want it refused for its stopped taker",
-							got.Capture.State, got.Capture.Reason)
+						t.Errorf("the capture stands %s (%q, its taker stopped %v), want it refused for its stopped "+
+							"taker", got.Capture.State, got.Capture.Reason, got.Capture.TakerStopped)
 					}
 					if got.Kept == nil || !got.Kept.samePlace(kept) {
 						t.Errorf("the row keeps %+v, want the turn's kept capture left as it was", got.Kept)
