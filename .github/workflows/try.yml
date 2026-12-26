@@ -14,8 +14,11 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'suite ./internal/chatlet'
-          - 'suite ./internal/statelog/... ./cmd/crewlet'
+          - 'seeds 10000000-10000250'
+          - 'seeds 10000250-10000500'
+          - 'seeds 7000000-7000500'
+          - 'seeds 8000000-8000500'
+          - 'cases'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -24,7 +27,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: c26c9fc713602876f026f6a5cdb1a2c5a62e7fb8
+          ref: 66d4daeb30f34be786ff85542afe35c2f9220f24
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
