@@ -212,7 +212,7 @@ func signInSurface(boot *config.Bootstrap, e *engine.Engine) (
 		return nil, nil, errors.New("api: sign-in needs a keyring. Set " +
 			"`secrets.keys` in this node's config file")
 	}
-	issuer, err := issuerOf(boot)
+	issuer, err := issuerOf(boot, e.FleetTime())
 	if err != nil {
 		return nil, nil, err
 	}
@@ -311,7 +311,7 @@ func signInSurface(boot *config.Bootstrap, e *engine.Engine) (
 // one: the issuer and the endpoints it publishes are the operator's chosen root
 // of trust, which a deployment may reach over a private path; internal/oidc
 // bounds each request and follows no redirect.
-func issuerOf(boot *config.Bootstrap) (authapi.RelyingParty, error) {
+func issuerOf(boot *config.Bootstrap, fleet fleettime.Clock) (authapi.RelyingParty, error) {
 	configured := boot.API.Auth.OIDC
 	if !configured.Configured() {
 		return nil, nil
@@ -320,6 +320,7 @@ func issuerOf(boot *config.Bootstrap) (authapi.RelyingParty, error) {
 		Issuer: configured.Issuer, ClientID: configured.ClientID,
 		RedirectURL: boot.API.ExternalBase() + config.OIDCCallbackPath,
 		Client:      httpx.Client(0),
+		Fleet:       fleet,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("api: the issuer `api.auth.oidc` names: %w", err)

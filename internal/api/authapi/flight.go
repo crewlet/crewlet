@@ -110,7 +110,8 @@ func (f flight) provesFactor() bool {
 func (f flight) protocol() oidc.Flight {
 	// Shown: oidc holds the issuer's `iat` to it, and the issuer's clock is
 	// not the fleet's, so only oidc.Skew stands between them.
-	return oidc.Flight{State: f.State, Nonce: f.Nonce, Verifier: f.Verifier, Began: f.Began.Shown()}
+	return oidc.Flight{State: f.State, Nonce: f.Nonce, Verifier: f.Verifier, Began: f.Began.Shown(),
+		Undated: f.Stamped.IsZero()}
 }
 
 // flights seals and opens flight cookies under the fleet keyring.

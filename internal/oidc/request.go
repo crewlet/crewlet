@@ -198,7 +198,8 @@ func (rp *RelyingParty) InvitationURL(ctx context.Context, f Flight, inv Invitat
 	if _, err = rand.Read(jti); err != nil {
 		return "", fmt.Errorf("oidc: minting a request object's id: %w", err)
 	}
-	signed := rp.now().UTC().Truncate(time.Second)
+	// AT THE EARLIEST THE FLEET'S TIME CAN BE, so no issuer reads it as still to come.
+	signed := rp.fleet.Proved().Shown().Truncate(time.Second)
 	object, err := es256.Sign(key.Key, key.ID, RequestType, requestObject{
 		Iss: rp.clientID, Aud: rp.issuer,
 		Iat: signed.Unix(), Exp: signed.Add(RequestLifetime).Unix(),

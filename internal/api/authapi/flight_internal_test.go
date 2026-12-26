@@ -2,6 +2,8 @@ package authapi
 
 import (
 	"errors"
+	"fmt"
+	"log/slog"
 	"testing"
 	"time"
 
@@ -65,6 +67,23 @@ func TestAFlightAnotherNodeBeganIsNeverLostEarly(t *testing.T) {
 	}
 }
 
+// A FLIGHT SAYS WHERE ITS START IS ITS NODE'S OWN CLOCK'S, which nothing the issuer
+// dated may be refused against. Mutation: leave Undated out of what oidc is handed.
+func TestAFlightSaysWhetherItsStartIsDated(t *testing.T) {
+	t.Parallel()
+	node := fleettime.New(nil, nil)
+	dated, err := node.Happened(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if (flight{Began: node.Started(), Stamped: dated}).protocol().Undated {
+		t.Error("a start on a measure reads as undated")
+	}
+	if !(flight{Began: node.Started()}).protocol().Undated {
+		t.Error("a start on no measure reads as dated")
+	}
+}
+
 // A NOTICE'S MARK IS KEPT FOR THE LONGEST SIGN-IN: two flights, each honoured as
 // late as the clocks of the nodes it starts and ends on allow, twice the error at
 // each end. Mutation: lengthen a flight and leave the mark's time as it was.
@@ -96,6 +115,23 @@ func TestAFactorFlightNamesEverythingItsSessionIsProvedBy(t *testing.T) {
 		without(&f)
 		if f.provesFactor() {
 			t.Errorf("a flight with %s was taken", name)
+		}
+	}
+}
+
+// THE LOG'S EVENT NAMES WHAT IS WRONG, wrapped or not: this node's clock or its room for
+// exchanges is not an issuer nobody can reach. Mutation: leave one to the last event.
+func TestAnUnavailableIssuerIsLoggedAsWhatIsWrong(t *testing.T) {
+	t.Parallel()
+	for err, want := range map[error]string{
+		oidc.ErrUndated:     "api_issuer_token_undated",
+		oidc.ErrBusy:        "api_issuer_exchanges_full",
+		oidc.ErrUnusable:    "api_issuer_unusable",
+		oidc.ErrUnreachable: "api_issuer_unreachable",
+	} {
+		level, event := unavailableEvent(fmt.Errorf("a read: %w", err))
+		if event != want || (level == slog.LevelError) != errors.Is(err, oidc.ErrUnusable) {
+			t.Errorf("%v is logged as %s at %s, want %s", err, event, level, want)
 		}
 	}
 }

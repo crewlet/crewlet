@@ -432,9 +432,12 @@ func (s *Service) claimNotice(w http.ResponseWriter, r *http.Request, ticket *cr
 // decides to end what the person holds, on the issuer's word that it disabled
 // them.
 //
-// ONCE PER NOTICE, under an operation derived from it ([noticeOp]): a
+// ONCE PER NOTICE AND PERSON, under an operation derived from both ([noticeOp]): a
 // delivery of it after its claim lapsed collapses onto the first's record in
 // the identity log's ledger, so it never ends what the person opened since.
+//
+// GIVEN BACK WHERE THE ROWS DON'T VOUCH for who holds the subject: whoever they name
+// is ended at once, and the next delivery finds the person a link moved to.
 func (s *Service) revokeForIssuer(w http.ResponseWriter, r *http.Request, disable oidc.Disable,
 	key string) bool {
 
@@ -467,21 +470,18 @@ func (s *Service) revokeForIssuer(w http.ResponseWriter, r *http.Request, disabl
 		s.releaseNotice(r.Context(), key)
 		abandoned(w, r, err)
 		return false
-	case person == "" && !vouched:
-		log.InfoContext(r.Context(), "api_issuer_disable_behind")
-		s.releaseNotice(r.Context(), key)
-		noticeAgain(w)
-		return false
 	case person == "":
-		log.InfoContext(r.Context(), "api_issuer_disable_nobody")
-		return true
+		if vouched {
+			log.InfoContext(r.Context(), "api_issuer_disable_nobody")
+		}
+		return s.vouchedDisable(w, r, key, vouched)
 	}
-	opID := s.noticeOp(disable.IssuedAt, "issuer-disable", disable.ID)
+	opID := s.noticeOp(disable.IssuedAt, "issuer-disable", disable.ID, person)
 	result, err := s.writer.Revoke(r.Context(), person, opID, "the issuer disabled their account")
 	switch {
 	case removed(err):
 		log.InfoContext(r.Context(), "api_issuer_disable_person_removed", "person", person)
-		return true
+		return s.vouchedDisable(w, r, key, vouched)
 	case err != nil:
 		s.releaseNotice(r.Context(), key)
 		writeFailed(w, r, "api_issuer_disable_failed", opID, err)
@@ -494,11 +494,23 @@ func (s *Service) revokeForIssuer(w http.ResponseWriter, r *http.Request, disabl
 	if !built(result) {
 		// A LATE DELIVERY, collapsed onto the first's record: announced once.
 		log.InfoContext(r.Context(), "api_issuer_disable_taken_before", "person", person)
-		return true
+		return s.vouchedDisable(w, r, key, vouched)
 	}
 	s.audit.Emit(r.Context(), types.IAMSessionEnded{Person: person, Reason: types.EndIssuerDisabled})
 	log.InfoContext(r.Context(), "api_issuer_disabled", "person", person)
-	return true
+	return s.vouchedDisable(w, r, key, vouched)
+}
+
+// vouchedDisable reports a disable as taken once this node's rows vouched for whose
+// it is, or gives it back, answering that itself.
+func (s *Service) vouchedDisable(w http.ResponseWriter, r *http.Request, key string, vouched bool) bool {
+	if vouched {
+		return true
+	}
+	log.InfoContext(r.Context(), "api_issuer_disable_behind")
+	s.releaseNotice(r.Context(), key)
+	noticeAgain(w)
+	return false
 }
 
 // noticeAgain answers a notice this node can't take now, so the issuer sends it
@@ -509,10 +521,11 @@ func noticeAgain(w http.ResponseWriter) {
 }
 
 // noticeOp is the operation a notice's effect is written under, the same on
-// every delivery of it: named by verb, at the notice's `iat` less [oidc.Skew]
-// (an `iat` may run that far ahead of this node), over the issuer and `jti`.
-func (s *Service) noticeOp(issuedAt time.Time, verb, id string) string {
-	return statelog.DeriveOpID(issuedAt.Add(-oidc.Skew), verb, s.issuer.Issuer(), id)
+// every delivery of it: named by verb, at the notice's `iat` less [oidc.Ahead]
+// (an `iat` may run that far ahead of the fleet), over the issuer, the `jti` and
+// about, whom or what the effect is on: one notice may have an effect on each.
+func (s *Service) noticeOp(issuedAt time.Time, verb, id, about string) string {
+	return statelog.DeriveOpID(issuedAt.Add(-oidc.Ahead), verb, s.issuer.Issuer(), id, about)
 }
 
 // releaseNotice drops a notice's claim once taking it failed, so the issuer's

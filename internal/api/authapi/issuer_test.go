@@ -151,6 +151,8 @@ func newIssuerRigFor(t *testing.T, issuer *oidctest.Issuer, client string,
 		Issuer: issuer.URL, ClientID: client,
 		RedirectURL: "https://crewlet.example.com" + config.OIDCCallbackPath,
 		Client:      issuer.Client(), Now: r.clock,
+		// MEASURED, so a token out of its time is refused and not asked for again.
+		Fleet: fleettime.New(r.clock, func() (time.Duration, time.Duration, bool) { return 0, 0, true }),
 	})
 	if err != nil {
 		t.Fatalf("oidc.New: %v", err)
