@@ -38,7 +38,7 @@ BREAKS=[
 ('split-minted-verifier-unread',D,'(in.Minted && stored.Verifier != in.Verifier)','false',I,'TestAMintedLink.*'),
 ('split-minted-unsaid',D,'		Minted: in.Link != nil, Seat: seat,','		Seat: seat,',I,'TestAMintedLink.*'),
 ('split-unclaimed-unsaid',D,'		Unclaimed: in.Unclaimed, OpID: in.OpID','		OpID: in.OpID',I,'TestAMintedLink.*|TestAFirstPersonInvitation.*'),
-('split-redeemed-name-unsealed',D,'nameSealed: sealedName, emailSealed: sealedEmail, blind: blind','nameSealed: sealedName[:0] + in.Login, emailSealed: sealedEmail, blind: blind',I,'Test.*Seal.*|Test.*Name.*|Test.*PeopleLimit.*|TestThePeople.*|TestASealed.*'),
+('split-redeemed-name-unsealed',D,'nameSealed: sealedName, emailSealed: sealedEmail, blind: blind','nameSealed: sealedName[:0] + in.Login, emailSealed: sealedEmail, blind: blind',I,'TestAJoinersNameAndAddressAreStoredSealed'),
 ]
 def run(names):
     bad=0
