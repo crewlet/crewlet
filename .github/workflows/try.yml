@@ -14,8 +14,7 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'brkone zx-fewer-rows-held-it ^(TestWhatABackupBroughtBackIsAskedAboutAgain|TestALossAcceptedOnceIsNotAskedAboutAfterFewerRows)$'
-          - 'brkset zx-fewer-rows-held-it'
+          - 'step 1853102ba847c258a424e5cbdaa3a2e94cb73a36'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -24,7 +23,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: f61cfb8d2b7c61f17984b0bf8ab0d905aaf48217
+          ref: ff80139b1d942dbcc604905e696f8189f4d7a190
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
