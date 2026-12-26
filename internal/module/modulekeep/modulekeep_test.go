@@ -223,6 +223,28 @@ func TestAKeptPackageIsReadWithTheRegistryGone(t *testing.T) {
 	}
 }
 
+// WHAT A PERSON IS SHOWN IS THE PACKAGE'S OWN, of the very version the settings
+// name, and it is there as long as the definition is.
+func TestAModulesPageIsReadFromItsPackage(t *testing.T) {
+	c := newCompany(t)
+	s, _ := c.publish("2.1.0")
+	n := c.node()
+	keeps(t, n, s)
+	c.registryAway, c.storeAway = errors.New("gone"), errors.New("gone")
+	for _, p := range []*modulekeep.Packages{n, c.restarted(n)} {
+		page, err := p.Page(t.Context(), s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := (modulekeep.Page{Logo: "<svg/>", Readme: "# Tracker\n", Licence: "MIT"}); page != want {
+			t.Errorf("read %+v, want %+v", page, want)
+		}
+	}
+	if page, err := c.node().Page(t.Context(), s); err == nil {
+		t.Errorf("a node that reaches no copy shows %+v", page)
+	}
+}
+
 // A NODE STARTS WITH ITS OWN COPY while neither the log nor the object store is
 // up, and one that never had it says which of them it could not reach.
 func TestANodeStartsFromItsOwnCopy(t *testing.T) {
