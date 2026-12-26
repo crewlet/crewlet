@@ -216,7 +216,7 @@ const reviewAgentPrefix = "managed-skill-"
 // its end is Qwen Code's own record beside the project's notes, extractRecord, which
 // holds, by session, when the last extraction that ended well began: written whether
 // it saved a note or none, and by the agent's too (measured on 0.28.4 and 0.32.0).
-// One that failed writes nothing; extractFailed says when it is taken for that.
+// One that failed writes nothing; extracted says when it is taken for that.
 const extractorPrefix = "managed-auto-memory-extractor"
 const extractRecord = "extract-cursor.json"
 
@@ -1036,7 +1036,8 @@ class Host {
   // waiting to send it again. Notes still to be rewritten are waited for beside
   // them, as a pass of memory's (rewriting), and so is the turn's extraction, up to
   // extractBound, its marker written at once since nothing announces it
-  // (extractRecord), and none where it is over already. How each pass ended is recorded once the wait is over.
+  // (extractRecord), and none where it is over already. How each pass ended is
+  // recorded once the wait is over.
   async memorySettle(code) {
     this.memoryWaiting = true
     const bound = this.memoryBound
