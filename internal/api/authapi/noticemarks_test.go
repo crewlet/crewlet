@@ -653,6 +653,51 @@ func TestALateDisableSparesASignInBegunSince(t *testing.T) {
 	}
 }
 
+// A SESSION STAYS UNDER THE ISSUER'S THROUGH EVERY GESTURE THAT REPLACES IT, one after
+// the other: the issuer's logout naming its session ends the last of them. Mutation:
+// open the step-up's or the enrolment's replacement without it.
+func TestAReplacedSessionStaysUnderTheIssuers(t *testing.T) {
+	t.Parallel()
+	t.Run("a password change, then a step-up by password", func(t *testing.T) {
+		t.Parallel()
+		r, _ := marked(t, nil)
+		r.link(t, dana)
+		a := r.goAway(t, dana)
+		cookie := cookieOf(r.comeBack(t, a), session.HostCookieName)
+		for _, gesture := range []struct{ path, body string }{
+			{"/auth/password", codedChange(password, newPassword, appCode(t, clock))},
+			{"/auth/step-up", `{"password":"` + newPassword + `","code":"` + appCode(t, clock.Add(time.Minute)) + `"}`},
+		} {
+			rec := r.post(t, gesture.path, gesture.body, cookie.Value)
+			if rec.Code != http.StatusOK || !held(rec) {
+				t.Fatalf("%s answered %d %s", gesture.path, rec.Code, rec.Body)
+			}
+			cookie = cookieOf(rec, session.HostCookieName)
+			r.advance(time.Minute)
+		}
+		r.deliver(t, auth.PathAuthOIDCLogout, r.logoutFor(t, dana, a.sid, nil), http.StatusOK)
+		if open := r.stillOpen(); r.startCount() != 3 || len(open) != 0 {
+			t.Errorf("of %d sessions left %v open", r.startCount(), open)
+		}
+	})
+	t.Run("an enrolment", func(t *testing.T) {
+		t.Parallel()
+		r, _ := marked(t, nil)
+		r.link(t, dana)
+		passwordOnly(r.estate)
+		rec := r.post(t, "/auth/totp", enrolmentBody(t), r.issuerSession(t, true, true, clock))
+		if rec.Code != http.StatusOK || !held(rec) {
+			t.Fatalf("the enrolment answered %d %s", rec.Code, rec.Body)
+		}
+		r.estate.mu.Lock()
+		first, last := r.estate.starts[0], r.estate.starts[len(r.estate.starts)-1]
+		r.estate.mu.Unlock()
+		if last.Lineage == first.Lineage || last.IssuerSession != first.IssuerSession {
+			t.Errorf("the replacement %s is under %q, want %q", last.Lineage, last.IssuerSession, first.IssuerSession)
+		}
+	})
+}
+
 // beside is another node of r's company: the same estate, marks and issuer, on a clock
 // ahead of the fleet's, which it has measured or not.
 func (r *issuerRig) beside(t *testing.T, fleet *memory.Fleet, ahead time.Duration, measured bool) *issuerRig {
