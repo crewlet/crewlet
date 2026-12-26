@@ -14,9 +14,16 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'histp 9000609'
-          - 'seeds 9000500-9001000'
-          - 'seeds 10000000-10000500'
+          - 'brkset own-opener-unread-not-seen a-restored-logs-record-not-asked a-peer-with-no-row-not-named a-readmitted-one-writes-nothing r-asks-in-the-restored-case-too f-lacked-unsaid w-trim-below-unasked b-opener-gone-unsaid'
+          - 'brkset a-second-reanchor-forgets-what-the-first-carried nothing-is-lost the-fold-reads-no-back below-the-oldest-name-by-the-clock r-force-goes-past-it f-holders-unnamed w-furthest-unasked b-opener-gone-of-evicted'
+          - 'brkset its-own-records-verdict-not-asked gates-since-a-restore-read-again set-forgets-that-one-is-back an-openers-name-is-swept r-plan-names-nothing-given-up f-more-than-the-line-unsaid w-off-lacks-unasked zt-later-floor-is-fine'
+          - 'brkset an-evicted-node-writes evicted-while-it-reanchors-goes-on gone-though-it-wrote left-behind-by-another-log r-command-says-restored f-any-node-whatever-is-lost x-holder-only-where-unseen zt-backup-unasked'
+          - 'brkset a-peer-judged-by-the-whole-log an-eviction-asks-for-the-discard-flag gone-never-by-one-the-rows-read r-meanwhile-everything-again r-gate-asks-the-floor v-old-generation-stays x-trim-left-nothing-to-compare zr-trimmed-unweighed'
+          - 'brkset every-pending-gate-finishes-by-itself left-behind-expects-its-rows-word a-walk-goes-on-over-a-restored-log r-walk-skips-one-a-window r-floor-ahead-before-the-log v-names-known z-ends-at-the-nearest zu-later-unweighed'
+          - 'brkset a-dropped-gate-not-taken no-generation-is-void a-repeat-answers-for-one-that-went-on r-key-not-named r-blames-a-replaced-database v-more-unsaid z-repeat-at-the-end zu-evicts-anywhere'
+          - 'brkset a-later-generations-gate-taken-for-its-own force-weighs-nobody a-newcomer-asks-the-last-gate-alone r-status-key-is-a-blip f-same-number n-trim-meanwhile z-out-rebuilt-left zo-lands-anywhere'
+          - 'brkset a-gate-nobody-can-place-is-pending nobody-looked-for-behind-the-record no-way-on-past-a-restored-log r-readmission-blames-a-read f-asks-always x-engine-own-of-other-rows-again z-floor-unread-is-none zo-writer-unsaid'
+          - 'brkset only-generation-0-cant-be-placed a-row-judged-by-its-number-alone a-lost-eviction-of-it-not-said r-engine-asks-nothing f-knows-not-asked w-own-unfinished-is-done z-out-gate-applies-nowhere zh-asks-for-half'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -25,7 +32,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: c9856148f6ed64654994ca1eff19a89e1f07e7e2
+          ref: 5db685e9480f2f602a2a88caff6ab43d1a247c7f
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
