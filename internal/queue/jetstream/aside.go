@@ -163,23 +163,33 @@ func (q *Queue) Readmit(_ context.Context, topic, group, key string, except ...u
 	return n, nil
 }
 
-// takeReadmitted takes up to n readmitted deliveries, oldest first.
-func (a *attachment) takeReadmitted(n int) []delivery {
+// takeReadmitted offers take the readmitted deliveries of the lane, or every one,
+// oldest first, until it refuses one: that and what is behind it stay.
+func (a *attachment) takeReadmitted(laneOnly bool, take func(delivery) bool) {
 	a.asideMu.Lock()
 	defer a.asideMu.Unlock()
-	n = min(n, len(a.readmitted))
-	if n <= 0 {
-		return nil
-	}
-	out := slices.Clone(a.readmitted[:n])
-	a.readmitted = slices.Clone(a.readmitted[n:])
-	return out
+	refused := false
+	a.readmitted = slices.DeleteFunc(slices.Clone(a.readmitted), func(d delivery) bool {
+		if refused || laneOnly && !queue.Prioritized(d.ev) {
+			return false
+		}
+		refused = !take(d)
+		return !refused
+	})
 }
 
 // readmittedOne hands the oldest readmitted delivery's message, if any, to
 // take on the calling goroutine, as a fetch hands what it takes.
 func (a *attachment) readmittedOne(take func(mail)) {
-	for _, d := range a.takeReadmitted(1) {
+	var one []delivery
+	a.takeReadmitted(false, func(d delivery) bool {
+		if len(one) > 0 {
+			return false
+		}
+		one = append(one, d)
+		return true
+	})
+	for _, d := range one {
 		take(d.msg)
 	}
 }

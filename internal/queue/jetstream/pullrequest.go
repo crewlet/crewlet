@@ -156,6 +156,9 @@ type standingRequest struct {
 	// request carried one.
 	bytesLeft int
 	bounded   bool
+	// pastBytes is the server having ended it because its next record would pass
+	// what was left of the bound.
+	pastBytes bool
 	until     time.Time
 	sent      time.Time
 }
@@ -439,6 +442,7 @@ func (p *puller) deliver(delivered *nats.Msg) {
 				if jsapi.HeldNothing(delivered) {
 					p.empty = r.sent
 				}
+				r.pastBytes = jsapi.EndedPastBytes(delivered)
 				p.requests = append(p.requests[:i:i], p.requests[i+1:]...)
 				break
 			}
@@ -544,18 +548,33 @@ func (p *puller) fetch(ctx context.Context, maxMessages, maxBytes int,
 // hold what the read was for, never an empty answer.
 var errUnanswered = errors.New("jetstream: the broker did not answer a read of what the consumer holds")
 
-// ask is an attachment's fetch: up to n records, the buffer's first, then one
-// request standing up to wait, returned once it ends or is presumed gone so none
-// stands while a handler runs. answered is the broker having answered it: false
-// for one refused, never sent or presumed gone, which a stalled member had not
-// yet served, so mail waiting for it was not yet in hand (#2480).
+// pullEnd is how an attachment's fetch ended.
+type pullEnd int
+
+const (
+	// pullUnanswered is one refused, never sent or presumed gone, which a stalled
+	// member had not yet served, so mail waiting for it was not yet in hand (#2480).
+	pullUnanswered pullEnd = iota
+	// pullAnswered is one the broker answered: filled, or nothing more due.
+	pullAnswered
+	// pullFull is one answered as its next record would pass the byte bound: the
+	// consumer holds more, whatever came.
+	pullFull
+)
+
+// answered reports whether the broker answered the fetch.
+func (e pullEnd) answered() bool { return e != pullUnanswered }
+
+// ask is an attachment's fetch: up to n records and maxBytes of them (zero: no byte
+// bound), the buffer's first, whatever their size, then one request standing up to
+// wait, returned once it ends or is presumed gone so none stands while a handler runs.
 //
 // A WAIT OF ZERO IS A READ OF WHAT THE CONSUMER HOLDS NOW, ended by the broker's
 // answer alone: presumed gone, it read as empty a consumer a stalled broker had not
 // answered for, and a drain decided on that. unanswered bounds it, failing with
 // [errUnanswered], whatever is sent meanwhile in the place of a pull the broker LOST
 // ([Queue.pullLoss]), whose late answer waits in the buffer as any other.
-func (p *puller) ask(ctx context.Context, n int, wait, unanswered time.Duration) ([]*record, bool, error) {
+func (p *puller) ask(ctx context.Context, n, maxBytes int, wait, unanswered time.Duration) ([]*record, pullEnd, error) {
 	p.fetching.Lock()
 	defer p.fetching.Unlock()
 	p.mu.Lock()
@@ -563,10 +582,18 @@ func (p *puller) ask(ctx context.Context, n int, wait, unanswered time.Duration)
 	p.room = max(p.room, n)
 	got := p.take(n, 0)
 	if len(got) >= n {
-		return got, true, nil
+		return got, pullAnswered, nil
+	}
+	if maxBytes > 0 {
+		for _, msg := range got {
+			maxBytes -= msg.Size()
+		}
+		if maxBytes <= 0 {
+			return got, pullFull, nil
+		}
 	}
 	if err := ctx.Err(); err != nil {
-		return got, false, err
+		return got, pullUnanswered, err
 	}
 	readNow := wait <= 0
 	judge := func() lossOf { return nil }
@@ -577,9 +604,9 @@ func (p *puller) ask(ctx context.Context, n int, wait, unanswered time.Duration)
 	// against it, and this read stand on with its mail in hand.
 	p.requests = nil
 	lost := judge()
-	r, err := p.request(n-len(got), 0, wait)
+	r, err := p.request(n-len(got), maxBytes, wait)
 	if err != nil {
-		return got, false, err
+		return got, pullUnanswered, err
 	}
 	if readNow {
 		r.until = p.lastSent.Add(unanswered)
@@ -593,7 +620,7 @@ func (p *puller) ask(ctx context.Context, n int, wait, unanswered time.Duration)
 	for {
 		if failure := p.failure; failure != nil {
 			p.failure = nil
-			return append(got, p.take(n-len(got), 0)...), false, failure
+			return append(got, p.take(n-len(got), 0)...), pullUnanswered, failure
 		}
 		if ended := !slices.Contains(p.requests, r); ended || !time.Now().Before(r.until) {
 			p.requests = slices.DeleteFunc(p.requests, func(s *standingRequest) bool {
@@ -604,19 +631,29 @@ func (p *puller) ask(ctx context.Context, n int, wait, unanswered time.Duration)
 				p.tally.doubted()
 			}
 			if readNow && !ended {
-				return got, false, fmt.Errorf("%w (consumer %s, %s)", errUnanswered,
+				return got, pullUnanswered, fmt.Errorf("%w (consumer %s, %s)", errUnanswered,
 					p.key.consumer, unanswered)
 			}
-			return got, ended, nil
+			switch {
+			case !ended:
+				return got, pullUnanswered, nil
+			case r.pastBytes:
+				return got, pullFull, nil
+			}
+			return got, pullAnswered, nil
 		}
 		if why != "" {
 			before := p.lastSent
 			p.tally.doubted()
 			lost = judge()
 			p.requests = slices.DeleteFunc(p.requests, func(s *standingRequest) bool { return s == r })
-			again, err := p.request(r.batch, 0, wait)
+			left := 0
+			if r.bounded {
+				left = r.bytesLeft
+			}
+			again, err := p.request(r.batch, left, wait)
 			if err != nil {
-				return append(got, p.take(n-len(got), 0)...), false, err
+				return append(got, p.take(n-len(got), 0)...), pullUnanswered, err
 			}
 			p.log.InfoContext(ctx, "pull_sent_again", "stream", p.key.stream, "consumer", p.key.consumer,
 				"after", p.lastSent.Sub(before).String(), "detail", "the broker lost a read of what the "+
@@ -636,7 +673,7 @@ func (p *puller) ask(ctx context.Context, n int, wait, unanswered time.Duration)
 			}
 		case <-ctx.Done():
 			p.mu.Lock()
-			return got, false, ctx.Err()
+			return got, pullUnanswered, ctx.Err()
 		}
 		if p.woken != nil {
 			p.woken()

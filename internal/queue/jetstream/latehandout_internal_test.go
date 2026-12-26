@@ -309,7 +309,7 @@ func TestALateAnswerPastOneTakeIsHandedBack(t *testing.T) {
 	})
 	// ONE TAKE OF ONE, which sizes the room, then two requests the client
 	// has given up on: each is answered, late, with an event.
-	if got, _, err := box.take(ctx, 1, 10*time.Millisecond); err != nil || len(got) != 0 {
+	if got, _, err := box.take(ctx, 1, 0, 10*time.Millisecond); err != nil || len(got) != 0 {
 		t.Fatalf("a take of an empty mailbox returned %d deliveries, %v", len(got), err)
 	}
 	p := box.(standingMailbox).p
@@ -387,7 +387,7 @@ func TestALateAnswerBehindAWaitingTakesRecordWaitsForTheNextTake(t *testing.T) {
 	p.mu.Unlock()
 	done := make(chan taken, 1)
 	go func() {
-		got, _, err := box.take(ctx, 1, time.Minute)
+		got, _, err := box.take(ctx, 1, 0, time.Minute)
 		done <- taken{got, err}
 	}()
 	waitUntil(t, "the take's request to stand", func() bool {
@@ -454,7 +454,7 @@ func TestAnIdlePullEndsAnAckWindowPastItsNewestRequest(t *testing.T) {
 		t.Fatalf("mailbox: %v", err)
 	}
 	box.lend(func(mail) {})
-	if _, _, err := box.take(ctx, 1, 10*time.Millisecond); err != nil {
+	if _, _, err := box.take(ctx, 1, 0, 10*time.Millisecond); err != nil {
 		t.Fatalf("take: %v", err)
 	}
 	box.release(func(mail) {})

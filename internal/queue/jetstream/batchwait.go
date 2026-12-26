@@ -112,7 +112,7 @@ func (a *attachment) waitOf(key string, n uint64, draw func(uint64) time.Duratio
 	return w
 }
 
-// gather reads on while held, what a drain has in hand, holds a message of a failed
+// gather reads on while g, what a drain has in hand, holds a message of a failed
 // batch this node handed back and another of the same wait has not come yet: the broker
 // may hand them out further apart than any fixed wait, 64 ms past due on two busy cores
 // (#3577). UNTIL [returnLate] PAST THE WAIT'S END, whenever the drain began and whatever
@@ -123,47 +123,80 @@ func (a *attachment) waitOf(key string, n uint64, draw func(uint64) time.Duratio
 //
 // EACH READ STANDS FOR gatherReturns AT MOST, then the gate is read again: ended early it
 // would stay at the broker and take mail for nobody.
-func (a *attachment) gather(ctx context.Context, held func() []delivery, maxBatch int, collect func(mail)) error {
+func (a *attachment) gather(ctx context.Context, g *drained) error {
 	if a.lane == nil {
 		return nil
 	}
 	boxes := []mailbox{a.cons, a.lane}
 	shut := func() bool { return ctx.Err() != nil || a.blocked() }
+	// ONE MESSAGE A READ, though the drain is full by its bytes: a batch's room is kept
+	// ([queue.Filling.Returns]), and what else comes is put off, until that is a drain's
+	// worth too ([drained.overrun]).
+	missing := func(box mailbox) (n, late int, left time.Duration) {
+		if len(g.batch) >= g.maxBatch || g.overrun() {
+			return 0, 0, 0
+		}
+		return a.missing(g.batch, box.consumer(), time.Now())
+	}
 	for reading := true; reading; {
 		reading = false
 		for _, box := range boxes {
 			if shut() {
 				return nil
 			}
-			batch := held()
-			n, _, left := a.missing(batch, box.consumer(), time.Now())
-			if n = min(n, maxBatch-len(batch)); n <= 0 {
+			n, _, left := missing(box)
+			if n <= 0 {
 				continue
 			}
 			reading = true
 			wait := min(left, gatherReturns)
 			//nolint:contextcheck // a fetch runs on the attachment's fetch scope, never the loop's: see [attachment.fetching]
-			if _, err := a.readFrom(box, n, wait, collect); err != nil {
+			if _, err := a.readFrom(box, 1, 0, wait, g.collect); err != nil {
 				_ = sleep(ctx, wait) // ended early or not, the gate is read next
 			}
 		}
 	}
 	// AND WHAT IS THERE BY NOW, where one is still missing: a process that stalled in a
-	// read wakes past the bound with the message long out. The room there is, not the
-	// number missing, which newer mail ahead of it would use up.
+	// read wakes past the bound with the message long out. Until the broker has no more,
+	// not for the number missing, which newer mail ahead of it would use up.
 	for _, box := range boxes {
-		if shut() {
-			return nil
-		}
-		batch := held()
-		_, late, _ := a.missing(batch, box.consumer(), time.Now())
-		if room := maxBatch - len(batch); late > 0 && room > 0 {
-			if err := a.readNow(readLate, box, room, collect); errors.Is(err, errUnanswered) {
+		for came := true; came; {
+			if shut() {
+				return nil
+			}
+			if _, late, _ := missing(box); late == 0 {
+				break
+			}
+			came = false
+			if _, err := a.readNow(readLate, box, 1, 0, func(msg mail) {
+				came = true
+				g.collect(msg)
+			}); errors.Is(err, errUnanswered) {
 				return err
 			}
 		}
 	}
 	return nil
+}
+
+// owed is what the messages handed back with one of batch, or with d, and not come yet
+// encode to: the room a drain keeps for them ([queue.Filling.Takes]). NOT D'S OWN where d
+// was put off already: a batch too large for what a drain's first mail leaves would be
+// put off for ever.
+func (a *attachment) owed(batch []delivery, d delivery) int {
+	a.spacedMu.Lock()
+	defer a.spacedMu.Unlock()
+	total := 0
+	for _, r := range a.returned {
+		if r.wait == (sharedWait{}) {
+			continue
+		}
+		if !d.readmitted && r.wait == d.wait ||
+			slices.ContainsFunc(batch, func(held delivery) bool { return held.wait == r.wait }) {
+			total += len(r.msg.Data())
+		}
+	}
+	return total
 }
 
 // missing is how many messages handed back on a wait one of batch was on have not come

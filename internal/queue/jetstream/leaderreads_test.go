@@ -58,17 +58,21 @@ func accountQueue(t *testing.T, spec DomainStream) (*server.Server, *Queue) {
 }
 
 // accountBroker is [accountQueue]'s broker: JetStream with no domain, holding
-// a message to the transport, and requiring leaderReadsToken.
-func accountBroker(t *testing.T) *server.Server {
+// a message to the transport, and requiring leaderReadsToken, as change has it.
+func accountBroker(t *testing.T, change ...func(*server.Options)) *server.Server {
 	t.Helper()
-	ns, err := server.NewServer(&server.Options{
+	opts := &server.Options{
 		Host: "127.0.0.1", Port: -1, NoLog: true, NoSigs: true,
 		JetStream: true, StoreDir: brokertest.TempDir(t),
 		JetStreamMaxStore: brokertest.StoreMaxBytes,
 		MaxPayload:        int32(queue.MaxPayloadBytes),
 		// An external server authenticates somebody, or the dial refuses it.
 		Authorization: leaderReadsToken,
-	})
+	}
+	for _, set := range change {
+		set(opts)
+	}
+	ns, err := server.NewServer(opts)
 	if err != nil {
 		t.Fatalf("configure the broker: %v", err)
 	}

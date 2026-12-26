@@ -188,16 +188,20 @@ type Dispatch[T any] struct {
 	key     BatchKeyFunc
 	eventOf func(T) *events.Event
 	attempt func(T) Attempt
+	size    func(T) int
 	tried   *TriedAlone
 	parts   []Partition[T]
+	// waiting is lane mail that did not fit what the drain still holds, in order
+	// ([Dispatch.Join]).
+	waiting []T
 }
 
-// NewDispatch is a drain's items, partitioned by key and ordered. tried is the
-// consumer's own, kept from drain to drain.
+// NewDispatch is a drain's items, partitioned by key and ordered. size is what one
+// encodes to; tried is the consumer's own, kept from drain to drain.
 func NewDispatch[T any](items []T, key BatchKeyFunc, eventOf func(T) *events.Event,
-	attempt func(T) Attempt, tried *TriedAlone) *Dispatch[T] {
+	attempt func(T) Attempt, size func(T) int, tried *TriedAlone) *Dispatch[T] {
 
-	d := &Dispatch[T]{key: key, eventOf: eventOf, attempt: attempt, tried: tried}
+	d := &Dispatch[T]{key: key, eventOf: eventOf, attempt: attempt, size: size, tried: tried}
 	d.plan(items)
 	return d
 }
@@ -212,8 +216,11 @@ func (d *Dispatch[T]) Next() (Partition[T], bool) {
 	return part, true
 }
 
-// Rest is every item not dispatched yet, in dispatch order.
-func (d *Dispatch[T]) Rest() []T {
+// Rest is every item not dispatched yet: in dispatch order, then the lane mail
+// that waits to join.
+func (d *Dispatch[T]) Rest() []T { return append(d.planned(), d.waiting...) }
+
+func (d *Dispatch[T]) planned() []T {
 	var out []T
 	for _, p := range d.parts {
 		out = append(out, p.Items...)
@@ -221,13 +228,67 @@ func (d *Dispatch[T]) Rest() []T {
 	return out
 }
 
+// LaneRoom is what a lane read before the next partition may take: what the drain
+// still holds leaves, but the first event whatever its size, and nothing while
+// earlier lane mail waits to join, which it must not overtake.
+func (d *Dispatch[T]) LaneRoom(maxBatch int) *Filling {
+	f := NewFilling(maxBatch)
+	f.bytes = d.held()
+	if len(d.waiting) > 0 {
+		f.Close()
+	}
+	return f
+}
+
 // Join adds lane mail that landed mid-drain: partitioned and ordered again, so
 // the lane's partitions run next and an item the drain held under the same key
-// joins their turn.
+// joins their turn. What would take the drain past [MaxDrainBytes] waits for a
+// partition to leave it, and what came after it too; but one whose key the drain
+// holds nothing of runs next all the same, a turn of its own.
 func (d *Dispatch[T]) Join(lane []T) {
-	if len(lane) > 0 {
-		d.plan(append(d.Rest(), lane...))
+	d.waiting = append(d.waiting, lane...)
+	d.admit()
+}
+
+// admit plans what of the waiting lane mail fits now, as mail joins and as a turn
+// has run: never in [Dispatch.Next], which a backend may call under the lock an
+// attempt is read with. An empty drain leaves none waiting: it holds nothing of any
+// key.
+func (d *Dispatch[T]) admit() {
+	if len(d.waiting) == 0 {
+		return
 	}
+	items, held := d.planned(), d.held()
+	keys := map[string]struct{}{}
+	for _, p := range d.parts {
+		keys[p.Key] = struct{}{}
+	}
+	n := 0
+	for _, item := range d.waiting {
+		size, key := d.size(item), safeKey(d.eventOf(item), d.key)
+		_, known := keys[key]
+		if held+size > MaxDrainBytes && (known || held > MaxDrainBytes) {
+			break
+		}
+		keys[key] = struct{}{}
+		held += size
+		n++
+	}
+	if n == 0 {
+		return
+	}
+	items = append(items, d.waiting[:n]...)
+	d.waiting = slices.Clone(d.waiting[n:])
+	d.plan(items)
+}
+
+// held is what the drain's planned items encode to.
+func (d *Dispatch[T]) held() int {
+	total := 0
+	for _, item := range d.planned() {
+		total += d.size(item)
+	}
+	return total
 }
 
 // Replace puts with in the place of the first item not dispatched yet that is
@@ -239,14 +300,25 @@ func (d *Dispatch[T]) Replace(same func(T) bool, with T) bool {
 			return true
 		}
 	}
+	if i := slices.IndexFunc(d.waiting, same); i >= 0 {
+		d.waiting[i] = with
+		return true
+	}
 	return false
 }
 
 // Ran is told part's outcome and answers the items that outcome settles now:
 // part's own, but for two failures. One that opens a trial settles nothing: its
 // items are next, each alone, their deliveries unspent. One that ends a trial
-// settles the messages it leaves untried too.
+// settles the messages it leaves untried too. The lane mail that waited for part to
+// leave joins what is left.
 func (d *Dispatch[T]) Ran(part Partition[T], outcome Outcome) []T {
+	settled := d.settles(part, outcome)
+	d.admit()
+	return settled
+}
+
+func (d *Dispatch[T]) settles(part Partition[T], outcome Outcome) []T {
 	switch outcome {
 	case OutcomeAck:
 		d.tried.succeeded(part.Key)
@@ -291,7 +363,7 @@ func (d *Dispatch[T]) failed(part Partition[T]) []T {
 	log.Info("batch_tried_alone", "batch_key", part.Key, "event_count", len(ids),
 		"detail", "the batch keeps failing, so its messages are tried one at a time to tell "+
 			"one that fails from the others; while none succeeds the rest go back untried")
-	d.plan(append(slices.Clone(part.Items), d.Rest()...))
+	d.plan(append(slices.Clone(part.Items), d.planned()...))
 	return nil
 }
 
