@@ -24,7 +24,7 @@ const latePullWait = 3 * time.Second
 // lateHandoutWithin bounds the wait for the handler's first call. LIVENESS,
 // past the leaf run's ack window, so a handout lost to the link is seen as the
 // redelivery it comes back as, one delivery short, not as a timeout.
-const lateHandoutWithin = 3 * leafAckWait
+const lateHandoutWithin = 3 * conformanceAckWait
 
 // A HANDOUT THAT CROSSES BACK AFTER ITS FETCH STOPPED LISTENING REACHES THE
 // HANDLER, AT THE DELIVERY IT WAS HANDED OUT AT.
@@ -78,7 +78,7 @@ func lateHandout(t *testing.T,
 	ctx := t.Context()
 	topic := "late.handout"
 	link := linktest.Slow(t, "", 1<<30)
-	q := openLeafAcross(t, Config{MaxDeliver: 3, FetchWait: latePullWait, AckWait: leafAckWait}, link)
+	q := openLeafAcross(t, Config{MaxDeliver: 3, FetchWait: latePullWait, AckWait: conformanceAckWait}, link)
 	lefts := make(chan int, 4)
 	if err := subscribe(q, topic, func(hctx context.Context, ev *events.Event) {
 		left, ok := queue.DeliveriesLeftFor(hctx, ev.ID)

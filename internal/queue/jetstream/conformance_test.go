@@ -58,7 +58,24 @@ func TestInspectionClientsEndWithTheirTest(t *testing.T) {
 // carrying another subtest's streams could satisfy accidentally.
 func newConformanceQueue(t *testing.T, opts ...queue.Option) queue.EventQueue {
 	t.Helper()
-	return openForTest(t, Config{}, opts...)
+	return openForConformance(t, Config{}, opts...)
+}
+
+// conformanceAckWait is the ack window queuetest's cases run under, in place of
+// testTimings' two seconds. Under -race two are outlasted by a stalled member (2.7 to
+// 6.2 s in CI), so that mail the client holds, renewed every third of the window, was
+// redelivered, and by 4 MiB on their way to the client (2.6 s), which nothing renews
+// yet. A lapse now takes a pause of two thirds of it, 13 s, twice queuetest's worst
+// measured (6.59 s).
+const conformanceAckWait = 20 * time.Second
+
+// openForConformance is openForTest under [conformanceAckWait].
+func openForConformance(t *testing.T, cfg Config, opts ...queue.Option) *Queue {
+	t.Helper()
+	if cfg.AckWait == 0 {
+		cfg.AckWait = conformanceAckWait
+	}
+	return openForTest(t, cfg, opts...)
 }
 
 // openForTest starts a broker owned by the TEST, not by the queue, and
@@ -419,7 +436,7 @@ func TestSettleWaitsOutARedeliveryTheBrokerStillOwes(t *testing.T) {
 }
 
 func capabilities() queuetest.Capabilities {
-	return capabilitiesFor(func(t *testing.T, cfg Config) *Queue { return openForTest(t, cfg) })
+	return capabilitiesFor(func(t *testing.T, cfg Config) *Queue { return openForConformance(t, cfg) })
 }
 
 // capabilitiesFor is the suite's capabilities over queues open builds, so a
