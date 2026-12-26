@@ -14,6 +14,9 @@ In the dashboard, open the node under **Settings › Nodes** and press **Setting
 together there and press **Review changes**: the node says what they come to, and nothing is changed
 before you confirm.
 
+Or ask [Ask Crewlet](../concepts/assistant.md) for it in your own words. It prepares the change, and
+its card shows what the node says that comes to before you approve it.
+
 Or by command, from any machine that reaches one of the nodes:
 
 ```sh

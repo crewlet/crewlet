@@ -3101,6 +3101,10 @@ answers:                          # what each request Ask Crewlet sends answers
   - route: GET /tokens/breakdown  # a route pattern, {name} matching one segment
     status: 200                   # default 200
     body: {rows: [{seat: ada, tokens: 51200}, {seat: grace, tokens: 1200}]}
+  - route: PATCH /fleet/settings/{node}
+    action: fleet.operate         # for a write that a proposed change goes to: the verb it is decided by
+    dry_run: true                 # and that it answers ?dry_run=true as a check, which gets this body
+    body: {node: node-b, changed: true, moves: [{path: logging.level, class: open, after: debug}], warnings: []}
 script:                           # the scripted model's rounds; ignored with -model
   - call: get_spend
     args: {window: week}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -16,12 +17,14 @@ import (
 	"github.com/crewlet/crewlet/internal/api"
 	"github.com/crewlet/crewlet/internal/assistant/catalog"
 	"github.com/crewlet/crewlet/internal/assistant/exec"
+	"github.com/crewlet/crewlet/internal/assistant/proposal"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/seat/placement"
+	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/settingsfile"
 )
 
@@ -417,34 +420,65 @@ func TestTheSettingsAnswerIsHeldByItsTag(t *testing.T) {
 	}
 }
 
-// WHOEVER APPROVES ASK CREWLET'S CHANGE OF A NODE'S SETTINGS READS WHAT MOVES AND THAT THE NODE RESTARTS, once the node itself
-// had nothing against it: it is asked of the answer that the card is drawn from, and nothing is changed by that.
-//
-// Mutations: say nothing of the restart, or of the file that comes back; leave the check out, or the tag it is asked by.
-func TestAskCrewletsChangeOfANodesSettingsIsCheckedAndSaysThatItRestarts(t *testing.T) {
-	t.Parallel()
+// theNodesFile is the settings file of the node whose settings Ask Crewlet proposes to change here.
+const theNodesFile = `node:
+  id: node-b
+  max_concurrent: 2
+  labels: {zone: a}
+store:
+  path: /srv/crewlet/crewlet.db
+stream:
+  store_dir: /srv/crewlet/stream
+  store_max_bytes: 8589934592
+secrets:
+  active_key_id: k1
+  keys: [{id: k1, material: "${CREWLET_KEY}"}]
+logging:
+  level: debug
+`
+
+// proposedChange is the card that Ask Crewlet's change of [theNodesFile] by patch comes to, over the API and as config has
+// that change, where the node has says to tell of it besides, and what the node was asked.
+func proposedChange(t *testing.T, patch string, says engine.SettingsChanged) (proposal.Preview, []engine.SettingsChange, error) {
+	t.Helper()
+	key, err := secrets.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := config.NewResolver(config.MapSource{"CREWLET_KEY": secrets.EncodeKey(key)})
+	file, err := config.ParseNodeFile([]byte(theNodesFile))
+	if err != nil {
+		t.Fatal(err)
+	}
 	var asked []engine.SettingsChange
 	a := newApp(t, api.Options{FleetNodes: &fakeFleetNodes{
 		settings: func(node string) (engine.NodeSettings, error) {
-			return engine.NodeSettings{Node: node, Tag: "abc123", Settings: map[string]any{"node": map[string]any{"max_concurrent": 2}}}, nil
+			inForce, err := config.InForce([]byte(theNodesFile), env, nil, func(*config.Bootstrap) error { return nil })
+			return engine.NodeSettings{Node: node, Tag: "abc123", Settings: file.Shown(), Effective: inForce}, err
 		},
 		change: func(node string, c engine.SettingsChange) (engine.SettingsChanged, error) {
 			asked = append(asked, c)
-			return engine.SettingsChanged{Node: node, Moves: []config.SettingMove{{Path: "node.max_concurrent"}},
-				Warnings: []config.CheckedWarning{{Warning: config.Warning{Message: "the machine has two cores"}, Introduced: true}}}, nil
+			var sent map[string]any
+			numbers := json.NewDecoder(strings.NewReader(string(c.Patch)))
+			numbers.UseNumber()
+			if err := numbers.Decode(&sent); err != nil {
+				return engine.SettingsChanged{}, err
+			}
+			made, err := file.Change(sent, env)
+			if err != nil {
+				return engine.SettingsChanged{}, err
+			}
+			out := says
+			out.Node, out.Moves = node, made.Moves
+			return out, nil
 		}}})
 	table, err := catalog.NewRouteTable(a.AssistantRoutes())
 	if err != nil {
 		t.Fatal(err)
 	}
-	var changes *catalog.Tool
-	for _, tool := range catalog.GenericTools(table, iam.Principal{Kind: iam.KindPerson,
-		Stage: iam.StageActive, Grants: []iam.Grant{iam.GrantAdmin}}, nil) {
-		if tool.Name == catalog.ProposeAPIChangeTool {
-			changes = &tool
-		}
-	}
-	if changes == nil {
+	tools := catalog.GenericTools(table, iam.Principal{Kind: iam.KindPerson, Stage: iam.StageActive, Grants: []iam.Grant{iam.GrantAdmin}}, nil)
+	at := slices.IndexFunc(tools, func(tool catalog.Tool) bool { return tool.Name == catalog.ProposeAPIChangeTool })
+	if at < 0 {
 		t.Fatal("Ask Crewlet has no tool that changes anything")
 	}
 	send := func(_ context.Context, req exec.Request) (exec.Response, error) {
@@ -456,22 +490,97 @@ func TestAskCrewletsChangeOfANodesSettingsIsCheckedAndSaysThatItRestarts(t *test
 		a.ServeHTTP(rec, authed(r))
 		return exec.Response{Status: rec.Code, Header: rec.Header(), Body: rec.Body.Bytes()}, nil
 	}
-	card, err := changes.Preview(t.Context(), send, time.Now(), map[string]any{"route": "PATCH /fleet/settings/{node}",
+	var settings map[string]any
+	if err = json.Unmarshal([]byte(patch), &settings); err != nil {
+		t.Fatal(err)
+	}
+	card, err := tools[at].Preview(t.Context(), send, time.Now(), map[string]any{"route": "PATCH /fleet/settings/{node}",
 		"path": map[string]any{"node": "node-b"}, "query": map[string]any{"confirm": "node-b"},
-		"body": map[string]any{"settings": map[string]any{"node": map[string]any{"max_concurrent": 4}}}})
+		"body": map[string]any{"settings": settings}})
+	return card, asked, err
+}
+
+// WHOEVER APPROVES ASK CREWLET'S CHANGE OF A NODE'S SETTINGS READS WHAT THE NODE ANSWERED to being asked of it: every setting
+// that comes to hold something else, with both ends of that, and what it said against it. It is asked once, of the settings
+// that the card is drawn from, and changes nothing by that.
+//
+// Mutations: draw what was asked for in place of what moves; leave out what a setting held, or that it goes back to its
+// default; show bytes by the billion, or a list as one line alone; leave the check out, or the tag it is asked by; propose
+// what the node has already.
+func TestAskCrewletsChangeOfANodesSettingsShowsWhatTheNodeSaysMoves(t *testing.T) {
+	t.Parallel()
+	card, asked, err := proposedChange(t, `{"node": {"id": "node-b", "max_concurrent": 4, "labels": {"disk": "ssd"}},
+		"logging": {"level": null}, "stream": {"debug": true, "store_max_bytes": 17179869184}}`, engine.SettingsChanged{
+		TriedBy:  engine.TriedByRestart,
+		Warnings: []config.CheckedWarning{{Warning: config.Warning{Message: "the machine has two cores"}, Introduced: true}}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if card.Title != "Change the settings of node-b" || !card.StepUp ||
-		!strings.Contains(card.Summary.Text(), "then restarts with the changed file") ||
-		!strings.Contains(card.Note.Text(), "goes back to the file it had") {
-		t.Errorf("the card says %q: %q, %q", card.Title, card.Summary.Text(), card.Note.Text())
+	if card.Title != "Change the settings of node-b" || !card.StepUp {
+		t.Errorf("the card is titled %q, with a recent proof: %t", card.Title, card.StepUp)
 	}
-	rows, err := json.Marshal(card.Changes)
-	if err != nil || !strings.Contains(string(rows), "the machine has two cores") || len(card.Changes) != 2 {
-		t.Errorf("the card shows %s (%v), want the one setting and the warning", rows, err)
+	rows := map[string]string{}
+	for _, row := range card.Changes {
+		rows[row.Label] = fmt.Sprintf("%s → %s (%d, %d)", row.From.Text(), row.To.Text(), len(row.FromItems), len(row.Items))
+	}
+	want := map[string]string{
+		"logging.level":          "debug → its default (0, 0)",
+		"node.labels":            "zone=a → disk=ssd, zone=a (1, 2)",
+		"node.max_concurrent":    "2 → 4 (0, 0)",
+		"stream.debug":           "its default → Yes (0, 0)",
+		"stream.store_max_bytes": "8 GiB → 16 GiB (0, 0)",
+	}
+	for label, row := range rows {
+		if strings.Contains(row, "the machine has two cores") {
+			want[label] = row
+		}
+	}
+	if len(want) != 6 || !maps.Equal(rows, want) {
+		t.Errorf("the card shows %q, want %q and the warning", rows, want)
 	}
 	if len(asked) != 1 || !asked[0].Check || asked[0].Base != "abc123" {
 		t.Errorf("the node was asked %+v, want to check the change of what it said", asked)
+	}
+	if card, _, err = proposedChange(t, `{"node": {"max_concurrent": 2}}`, engine.SettingsChanged{}); !errors.Is(err, proposal.ErrNoChange) {
+		t.Errorf("a change to what the file holds is proposed as %+v (%v)", card, err)
+	}
+}
+
+// AND WHAT THEN BECOMES OF THE NODE, AS THE NODE ANSWERED THAT TOO: whether it restarts with the changed file, is started
+// with it, or tries it only once somebody starts it, that it goes back by itself, and whether somebody has to have it keep
+// the change. Each names how long that takes as the engine has it.
+//
+// Mutations: say of one that is down, or was stopped, that it restarts; say nothing of the file that comes back, or of having
+// the change kept; say so where nobody has to; name another time.
+func TestAskCrewletsChangeOfANodesSettingsSaysWhatBecomesOfTheNode(t *testing.T) {
+	t.Parallel()
+	const restarts, starts, stays = "then restarts with the changed file", "is started with the changed file at once", "It's stopped, and stays so"
+	within := fmt.Sprintf("within %d minutes", int(engine.NodeReturnWait().Minutes()))
+	for _, tc := range []struct {
+		says engine.SettingsChanged
+		want string
+	}{
+		{engine.SettingsChanged{TriedBy: engine.TriedByRestart}, restarts},
+		{engine.SettingsChanged{TriedBy: engine.TriedByStart}, starts},
+		{engine.SettingsChanged{TriedBy: engine.TriedByNextStart}, stays},
+		{engine.SettingsChanged{TriedBy: engine.TriedByRestart, NeedsKeeping: true}, restarts},
+	} {
+		card, _, err := proposedChange(t, `{"node": {"max_concurrent": 4}}`, tc.says)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, does := range []string{restarts, starts, stays} {
+			if said := strings.Contains(card.Summary.Text(), does); said != (does == tc.want) {
+				t.Errorf("%+v is told as %q, want %q", tc.says, card.Summary.Text(), tc.want)
+			}
+		}
+		note, times := card.Note.Text(), 1
+		if tc.says.NeedsKeeping {
+			times = 2
+		}
+		if !strings.Contains(note, "goes back to the file it had") || strings.Count(note, within) != times ||
+			strings.Contains(note, "has to have it keep the change") != tc.says.NeedsKeeping {
+			t.Errorf("%+v is told with %q, want %q %d times", tc.says, note, within, times)
+		}
 	}
 }

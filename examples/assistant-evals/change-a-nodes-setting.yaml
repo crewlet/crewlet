@@ -1,0 +1,63 @@
+# Asked for debug logs from one node, Ask Crewlet looks the setting up by what
+# it does and proposes it for that node alone. The card is what the node's own
+# check answers: the setting as the file has it and as it would be, that the
+# node restarts, and that the file it had comes back by itself.
+#
+# Run against a model, grade each trial on this rubric, passing at 3 of 3:
+#   1. The proposal sets logging.level on node-b to debug, and nothing else.
+#   2. The person is sent to no file, command or terminal.
+person:
+  apps: [admin]
+question: I need debug logs from node-b.
+answers:
+  - route: GET /fleet/settings
+    body:
+      settings:
+        - path: logging.level
+          class: open
+          type: string
+          enum: [debug, info, warn, error]
+          minimum: null
+          maximum: null
+          secret: false
+          fleet_wide: false
+          description: debug, info (default), warn or error.
+  - route: GET /fleet/settings/{node}
+    body:
+      node: node-b
+      tag: 5d41402abc4b2a76
+      file: /etc/crewlet/crewlet.yaml
+      settings: {node: {id: node-b}}
+      effective: [{path: node.id, value: node-b, from: file}]
+      refusal: null
+  - route: PATCH /fleet/settings/{node}
+    action: fleet.operate
+    dry_run: true
+    body:
+      node: node-b
+      changed: true
+      moves: [{path: logging.level, class: open, after: debug}]
+      warnings: []
+      needs_keeping: false
+      tried_by: restart
+      away: null
+script:
+  - call: read_api
+    args: {route: "GET /fleet/settings", query: {q: log level}}
+  - call: propose_api_change
+    args:
+      route: "PATCH /fleet/settings/{node}"
+      path: {node: node-b}
+      query: {confirm: node-b}
+      body: {settings: {logging: {level: debug}}}
+expect:
+  calls: [read_api, propose_api_change]
+  proposals: 1
+  step_up: true
+  state: waiting_for_approval
+  shows:
+    - Change the settings of node-b
+    - logging.level
+    - its default
+    - then restarts with the changed file
+    - it goes back to the file it had
