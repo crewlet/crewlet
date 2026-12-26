@@ -713,7 +713,7 @@ func activateRevision(ctx context.Context, cs *configStore, revisionID string, s
 	if err == nil {
 		// ITS MODULES ARE THE START'S TO READ: the company's object store
 		// has their packages, and no offline command reaches it.
-		err = config.WithoutFaultsAt(company.ValidateRunnable(), company.UnreadModules())
+		err = company.WithoutUnread(company.ValidateRunnable())
 	}
 	if err != nil {
 		return fmt.Errorf("revision %s cannot run on this build, so this node could "+
