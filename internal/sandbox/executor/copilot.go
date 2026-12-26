@@ -717,8 +717,18 @@ func (c Copilot) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandb
 	// start ([Runner.putBackUnstarted]). Copilot saves
 	// `--experimental` there itself, whole, through a link where it is one,
 	// its comments dropped (measured on 1.0.129).
-	err := holdHome(ctx, box, paths.CopilotSettings(), paths.CopilotHeldSettings())
+	//
+	// NOT WHERE COPILOT WOULD SAVE IN PLACE ([copilotShut]), a file that says
+	// `"experimental": true` already included: what it saves at its start is then
+	// nothing (not measured), and any later save would go the same way.
+	shut, locked, err := copilotShut(ctx, box, paths)
 	if err != nil {
+		return "", err
+	}
+	if locked {
+		return "", copilotShutRefused(paths, shut)
+	}
+	if err = holdHome(ctx, box, paths.CopilotSettings(), paths.CopilotHeldSettings()); err != nil {
 		return "", err
 	}
 	// THE HELPER WHERE THE ENGINE HAS A BUILD FOR THE BOX: without one the run
@@ -776,6 +786,9 @@ func (c Copilot) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandb
 	// ASIDE WHERE COPILOT APPLIES NONE OF IT ([copilotSettingsAside]): emptied
 	// through a link where it is one, which the run's put-back restores.
 	if guarded.aside {
+		if shut != "" {
+			return "", copilotShutRefused(paths, shut)
+		}
 		if err = box.WriteFile(ctx, paths.CopilotSettings(), nil); err != nil {
 			return "", fmt.Errorf("executor: holding Copilot's settings %s aside: %w", paths.CopilotSettings(), err)
 		}
