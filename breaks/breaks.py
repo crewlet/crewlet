@@ -1,7 +1,7 @@
 import subprocess,sys
 H='internal/sandbox/executor/qwen_helper.mjs'; W='internal/providers/llm/wiretest/wiretest.go'
 X='./internal/sandbox/executor'; WT='./internal/providers/llm/wiretest'
-T='^TestAQwenRunWaitsForItsMemorysExtraction$|^TestAQwenRunWaitsForTheExtractionOf|^TestAStoppedQwenRunInItsPasses'
+T='^TestAQwenRunWaitsForItsMemorysExtraction$|^TestAQwenRunWaitsForTheExtractionOf|^TestAStoppedQwenRunInItsPasses|^TestAfterQwensOwn429'
 B=[
 ('agent start alone',H,'this.extracting = this.extractBound > 0 &&','this.extracting = false &&'),
 ('any record',H,'return Date.parse(one?.updatedAt) >= this.learnt','return Number.isFinite(Date.parse(one?.updatedAt))'),
@@ -32,6 +32,10 @@ B=[
 ('the brief alone',H,'if (learns) this.learnt = this.asked','if (learns && this.learnt === 0) this.learnt = this.asked'),
 ('local memory unread',H,'env.QWEN_CODE_MEMORY_LOCAL === "1"','false'),
 ('stop exit',H,"if (this.stopping) code = stoppedExit\n    if (briefed","if (this.stopping) code = stoppedExit\n    if (briefed"),
+('record looked for once',H,'const until = Date.now() + this.config.limitRecordMs','const until = Date.now()'),
+('record without a bound',H,' || Date.now() >= until\n','\n'),
+('record past a stop',H,'=== "" || this.stopping || this.outputClosed || Date','=== "" || Date'),
+('record of any request',H,'ev.execution_id === this.failedRequest && ',''),
 ('lock over the wait',W,'	s.asked = append(s.asked, Asked{Request: r, Reply: reply})\n	s.mu.Unlock()\n	if reply.Late == 0 {\n','	s.asked = append(s.asked, Asked{Request: r, Reply: reply})\n	if reply.Late == 0 {\n		s.mu.Unlock()\n'),
 ('gone unsaid',W,'s.asked[n].Gone = true','_ = n'),
 ]
@@ -50,5 +54,5 @@ if __name__=='__main__':
         s=open(p).read()
         if s.count(a)!=1: print('BAD',name,s.count(a),flush=True); continue
         open(p,'w').write(s.replace(a,b)); c,o=run(p); open(p,'w').write(s)
-        f=[l.strip()[:130] for l in o.split('\n') if '--- FAIL' in l and ('/' in l or 'Late' in l) or 'panic: test timed' in l or '.go:' in l and '_test' not in l and 'level=' not in l][:8]
+        f=[l.strip()[:130] for l in o.split('\n') if '--- FAIL' in l and ('/' in l or 'Limit' in l or 'Late' in l) or 'panic: test timed' in l or '.go:' in l and '_test' not in l and 'level=' not in l][:8]
         print('GREEN!!' if c==0 else 'red' if '--- FAIL' in o or 'timed out' in o else 'BUILD',name,f,flush=True)

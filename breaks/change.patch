@@ -386,7 +386,7 @@ index b7653ef3bf..848628d763 100644
  // a release asking for something new would go unseen.
  func TestARequestItHasNoAnswerForIsNamed(t *testing.T) {
 diff --git a/internal/sandbox/executor/qwen.go b/internal/sandbox/executor/qwen.go
-index 91d72d076c..9fe13c5827 100644
+index 91d72d076c..4a7ae2e78e 100644
 --- a/internal/sandbox/executor/qwen.go
 +++ b/internal/sandbox/executor/qwen.go
 @@ -582,6 +582,9 @@ type qwenHelperConfig struct {
@@ -399,7 +399,17 @@ index 91d72d076c..9fe13c5827 100644
  	// Rewriting is the notes structured recall is to rewrite ([qwenNotesWaiting]),
  	// which the helper waits for as the turn ends, NoteRewriteMs past the last one
  	// done ([qwenNoteRewrite]).
-@@ -620,6 +623,15 @@ const qwenMCPWait = 60 * time.Second
+@@ -599,6 +602,9 @@ type qwenHelperConfig struct {
+ 	PassExitMs  int64  `json:"passExitMs"`
+ 	Finishing   string `json:"finishing"`
+ 	PassesEnded string `json:"passesEnded"`
++	// LimitRecordMs is how long the helper waits for the record of the request a
++	// 429 failed the turn on ([qwenLimitRecord]).
++	LimitRecordMs int64 `json:"limitRecordMs"`
+ }
+ 
+ // qwenMCPWait bounds the wait for the run's MCP servers to connect before its
+@@ -620,6 +626,21 @@ const qwenMCPWait = 60 * time.Second
  // [qwenPassBound] for 0, Qwen Code's none (qwen_helper.mjs, memoryBoundMs).
  const qwenMemoryChain = 7 * time.Minute
  
@@ -412,10 +422,16 @@ index 91d72d076c..9fe13c5827 100644
 +// tells: its answer is out by then, and a message that waits ends it after 30 s.
 +const qwenMemoryExtract = 2 * time.Minute
 +
++// qwenLimitRecord is how long a turn that failed on a 429 waits for Qwen Code's
++// record of that request, which alone tells a spent account from a passing rate
++// limit. It came 2 to 10 ms after the answer where it came late (measured on
++// 0.31.1): a hundred times that, on a run that is over and failed anyway.
++const qwenLimitRecord = time.Second
++
  // qwenPassIdle is how long after its last request was answered an agent of Qwen
  // Code's memory is taken as done, its end being told nowhere. What lies between
  // two is a local tool, 0.36 s at most (measured over 38 runs on 0.28.4 and
-@@ -669,26 +681,27 @@ const qwenNoteRewrite = 2 * qwenMemoryAnswer
+@@ -669,26 +690,28 @@ const qwenNoteRewrite = 2 * qwenMemoryAnswer
  // qwenHelperConfigOf is req's [qwenHelperConfig].
  func qwenHelperConfigOf(req sandbox.RunRequest, paths Paths) qwenHelperConfig {
  	c := qwenHelperConfig{
@@ -458,16 +474,27 @@ index 91d72d076c..9fe13c5827 100644
 +		PassRetryMs:     qwenPassRetry.Milliseconds(),
 +		PassBoundMs:     qwenPassBound.Milliseconds(),
 +		PassExitMs:      qwenPassExit.Milliseconds(),
++		LimitRecordMs:   qwenLimitRecord.Milliseconds(),
 +		Finishing:       paths.Finishing(),
 +		PassesEnded:     paths.PassesEnded(),
  	}
  	if bridge, ok := req.MCPServers[config.ToolServerName]; ok {
  		c.Bridge, c.BridgeURL = config.ToolServerName, bridge.URL
 diff --git a/internal/sandbox/executor/qwen_acp_standin.mjs b/internal/sandbox/executor/qwen_acp_standin.mjs
-index 3fc8582d55..6b4f2541f9 100644
+index 3fc8582d55..bc32cccc33 100644
 --- a/internal/sandbox/executor/qwen_acp_standin.mjs
 +++ b/internal/sandbox/executor/qwen_acp_standin.mjs
-@@ -107,6 +107,8 @@
+@@ -30,6 +30,9 @@
+ //                     prompt is answered
+ //   QWEN_FAKE_TELEMETRY_SEED the file beside it that 0.31.0 records requests
+ //                     in, laid likewise
++//   QWEN_FAKE_SEED_LATE lays both that many milliseconds after context_usage is
++//                     answered, which the helper asks last before a turn's end, or,
++//                     for "stop", never, and stops the helper then
+ //   QWEN_FAKE_TURN_MARK a file written as a turn after the brief's opens to
+ //                     drain a note (drain), which a test's bridge holds the
+ //                     note back for
+@@ -107,6 +110,8 @@
  //                     heldStop, how a prompt's turn after the brief's ends
  //                     (end_turn where unset; max_turn_requests, as 0.28.4
  //                     ends the turn that reaches the run's cap, qwen.go);
@@ -476,7 +503,7 @@ index 3fc8582d55..6b4f2541f9 100644
  //                     cancelQuiet, a task's cancel told of in no turn, the
  //                     session beaten at rest at once ("together", in the
  //                     answer's own write, so the helper reads both at once)
-@@ -119,8 +121,16 @@
+@@ -119,8 +124,16 @@
  //                     logged as {memory, phase} when sent; a step naming a file
  //                     under the memory's directory writes content there
  //                     instead, as a rewrite of a note does, which Qwen Code
@@ -495,7 +522,7 @@ index 3fc8582d55..6b4f2541f9 100644
  //                     main agent's, "late" once the last one started and before
  //                     its start is sent, as a helper behind in its reading finds
  //                     it, "turn" between that one's end and the prompt's answer,
-@@ -315,6 +325,7 @@ function dated(m) {
+@@ -315,6 +328,7 @@ function dated(m) {
    if (life?.kind !== "request") return m
    if (life.phase === "started") begun.set(life.executionId, Date.now())
    const startedAt = begun.get(life.executionId)
@@ -503,10 +530,38 @@ index 3fc8582d55..6b4f2541f9 100644
    const told = { ...life, startedAt, ...(life.phase === "ended" ? { endedAt: startedAt + life.durationMs } : {}) }
    const { update } = m.params
    return { ...m, params: { ...m.params, update: { ...update, _meta: { ...update._meta, executionLifecycle: told } } } }
-@@ -443,9 +454,16 @@ async function replay(promptID) {
+@@ -422,14 +436,7 @@ async function replay(promptID) {
+       log({ holding: true })
+       await cancelArrived
+     } else if (m.dir === "in-resp" && m.id === promptCaptured) {
+-      if (env.QWEN_FAKE_CHAT_SEED) {
+-        fs.mkdirSync(path.dirname(chatFile()), { recursive: true })
+-        fs.appendFileSync(chatFile(), replace(fs.readFileSync(env.QWEN_FAKE_CHAT_SEED, "utf8"), from))
+-      }
+-      if (env.QWEN_FAKE_TELEMETRY_SEED) {
+-        fs.mkdirSync(path.dirname(chatFile()), { recursive: true })
+-        fs.writeFileSync(chatFile().replace(/\.jsonl$/, ".telemetry.json"), replace(fs.readFileSync(env.QWEN_FAKE_TELEMETRY_SEED, "utf8"), from))
+-      }
++      if (!env.QWEN_FAKE_SEED_LATE) seed(from)
+       if (background?.fold?.brief) await foldTurn(background.fold)
+       if (owedReply) reply()
+       owedReply = false
+@@ -443,9 +450,28 @@ async function replay(promptID) {
    }
  }
  
++// seed lays the files of QWEN_FAKE_CHAT_SEED and QWEN_FAKE_TELEMETRY_SEED, of the
++// session from.
++function seed(from) {
++  fs.mkdirSync(path.dirname(chatFile()), { recursive: true })
++  if (env.QWEN_FAKE_CHAT_SEED) {
++    fs.appendFileSync(chatFile(), replace(fs.readFileSync(env.QWEN_FAKE_CHAT_SEED, "utf8"), from))
++  }
++  if (env.QWEN_FAKE_TELEMETRY_SEED) {
++    fs.writeFileSync(chatFile().replace(/\.jsonl$/, ".telemetry.json"), replace(fs.readFileSync(env.QWEN_FAKE_TELEMETRY_SEED, "utf8"), from))
++  }
++}
++
 +// lastAsked is when the main agent's newest request began, and counted what
 +// session/stats says of the session's; briefAsked is lastAsked as the brief's turn ended.
 +let lastAsked = 0
@@ -520,7 +575,7 @@ index 3fc8582d55..6b4f2541f9 100644
    for (const step of memorySteps()) {
      await new Promise((resolve) => setTimeout(resolve, step.ms))
      memoryStep(step)
-@@ -466,8 +484,30 @@ function memorySteps(when) {
+@@ -466,8 +492,30 @@ function memorySteps(when) {
    return JSON.parse(env.QWEN_FAKE_MEMORY ?? "[]").filter((step) => step.when === when)
  }
  
@@ -551,7 +606,7 @@ index 3fc8582d55..6b4f2541f9 100644
    if (step.file) {
      const file = path.join(env.QWEN_CODE_MEMORY_BASE_DIR, step.file)
      if (step.content === undefined) fs.rmSync(file)
-@@ -565,6 +605,7 @@ async function held(id, text) {
+@@ -565,6 +613,7 @@ async function held(id, text) {
      beat()
      return
    }
@@ -559,8 +614,13 @@ index 3fc8582d55..6b4f2541f9 100644
    update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "NOTE-HEARD" } })
    request(`${session}########${n}`, "ended")
    usage()
-@@ -741,6 +782,9 @@ process.stdin.on("data", (chunk) => {
+@@ -739,8 +788,14 @@ process.stdin.on("data", (chunk) => {
+           "acp-note.jsonl")), m.method)[0], sessionOf(turn))
+         if (background?.usageSlowMs) setTimeout(window, background.usageSlowMs)
          else window()
++        const late = env.QWEN_FAKE_SEED_LATE
++        if (late === "stop") setTimeout(() => process.kill(process.ppid, "SIGTERM"), 200)
++        else if (late) setTimeout(() => seed(sessionOf(turn)), Number(late))
          break
        }
 +      case "qwen/status/session/stats":
@@ -570,10 +630,21 @@ index 3fc8582d55..6b4f2541f9 100644
          tasks(m.id)
          break
 diff --git a/internal/sandbox/executor/qwen_helper.mjs b/internal/sandbox/executor/qwen_helper.mjs
-index 02d187b5fc..079934c22f 100644
+index 02d187b5fc..661182b879 100644
 --- a/internal/sandbox/executor/qwen_helper.mjs
 +++ b/internal/sandbox/executor/qwen_helper.mjs
-@@ -194,9 +194,10 @@ const gapFresh = "What follows first is the brief written for a run that starts
+@@ -96,6 +96,10 @@ const framing = "\n[User message received during tool execution]: "
+ // a limit only off a run that exited so (qwen.go, limitExit).
+ const limitExit = 429 % 256
+ 
++// limitPollMs is the pause between two looks for the record of a request Qwen Code
++// failed the turn on (limitSaid).
++const limitPollMs = 50
++
+ // stoppedExit is what the helper exits with once a signal stopped the turn,
+ // as a process SIGTERM ended would.
+ const stoppedExit = 143
+@@ -194,9 +198,10 @@ const gapFresh = "What follows first is the brief written for a run that starts
    "what you still have. Where it says that the run does not continue the session, that does not hold: you have the part that was read.\n\n"
  const gapOwn = "## What this run is asked\n\nThis is the brief of this run, and the one to act on.\n\n"
  
@@ -587,7 +658,7 @@ index 02d187b5fc..079934c22f 100644
  // 0.28.4 and 0.30.9, testdata/qwen/<release>/dream/measured.json). Nothing of
  // ACP's lists them, but each request of theirs is a session/update whose
  // lifecycle names the agent `managed-...`, so the run waits until none is out
-@@ -206,6 +207,19 @@ const gapOwn = "## What this run is asked\n\nThis is the brief of this run, and
+@@ -206,6 +211,19 @@ const gapOwn = "## What this run is asked\n\nThis is the brief of this run, and
  const memoryAgentPrefix = "managed-"
  const reviewAgentPrefix = "managed-skill-"
  
@@ -607,7 +678,7 @@ index 02d187b5fc..079934c22f 100644
  // memoryStartMs is how long past the turn a run that has seen no memory request
  // waits for one, holding its answer: the first starts within 0.1 s of the
  // answer (measured, 38 runs on 0.28.4 and 0.30.9), and two seconds is room on a
-@@ -303,6 +317,24 @@ class Host {
+@@ -303,6 +321,24 @@ class Host {
      this.memoryAgents = new Map()
      this.marked = 0
      this.memoryWaiting = false
@@ -632,7 +703,7 @@ index 02d187b5fc..079934c22f 100644
      // notes is the notes structured recall is to rewrite, the project's and the
      // user's, while they still wait (rewriting), and notesAt when the last was
      // done; remembering is set where the turn ended with any, and notesCut where
-@@ -356,6 +388,8 @@ class Host {
+@@ -356,6 +392,8 @@ class Host {
      // and it exits.
      const env = defaultsEnv(this.config)
      this.memoryBound = memoryBoundMs(this.config, env)
@@ -641,7 +712,7 @@ index 02d187b5fc..079934c22f 100644
      this.notes = notesWaiting(this.config, env)
      this.child = spawn("qwen", args, { stdio: ["pipe", "pipe", "inherit"], detached: true, env })
      this.exited = new Promise((resolve) => {
-@@ -410,7 +444,7 @@ class Host {
+@@ -410,7 +448,7 @@ class Host {
        this.inbox.start(this.chatFile(session))
        this.prompting = true
        this.promptID = this.nextID + 1
@@ -650,7 +721,16 @@ index 02d187b5fc..079934c22f 100644
      } catch (err) {
        ended = { error: { message: String(err?.message ?? err) } }
      }
-@@ -841,7 +875,7 @@ class Host {
+@@ -449,7 +487,7 @@ class Host {
+       code = 1
+       if (error.code === 429) {
+         code = limitExit
+-        const said = this.limitRecord(session)
++        const said = await this.limitSaid(session)
+         if (said !== "") this.out({ type: "crewlet_qwen_limit", status_code: 429, error_message: said })
+       }
+       this.out({ type: "crewlet_qwen_end", error })
+@@ -841,7 +879,7 @@ class Host {
      }
      mine.written = mine.taken = true
      this.out({ type: "crewlet_qwen_said", number: mine.number, message: text })
@@ -659,7 +739,7 @@ index 02d187b5fc..079934c22f 100644
      mine.taken = false
      this.hookOver()
      this.unrequested(mine)
-@@ -875,7 +909,7 @@ class Host {
+@@ -875,7 +913,7 @@ class Host {
      const note = off() ? undefined : this.inbox.take()
      if (note !== undefined) {
        mine.written = mine.taken = true
@@ -668,7 +748,7 @@ index 02d187b5fc..079934c22f 100644
        mine.taken = false
        this.hookOver()
        this.unrequested(mine)
-@@ -996,41 +1030,51 @@ class Host {
+@@ -996,41 +1034,51 @@ class Host {
    // there is none, and the run ends as one with no passes does. An agent whose
    // request ended before the wait counts while its quiet time runs: it may be
    // waiting to send it again. Notes still to be rewritten are waited for beside
@@ -732,7 +812,7 @@ index 02d187b5fc..079934c22f 100644
        process.stderr.write("crewlet: the run ended with notes Qwen Code's structured recall had still to rewrite, " +
          `none done for ${Math.round((Date.now() - this.notesAt) / 1000)}s: ` +
          this.notes.flatMap((scope) => scope.files.map((one) => one.file)).join(", ") + "\n")
-@@ -1038,6 +1082,100 @@ class Host {
+@@ -1038,6 +1086,100 @@ class Host {
      this.recordPasses()
    }
  
@@ -833,7 +913,7 @@ index 02d187b5fc..079934c22f 100644
    // notesTurn is where structured recall's count for a turn begins: at the start of
    // a prompt's last request, so taken at each (clientRequest). Qwen Code rewrites
    // from that request's end on, before it answers the prompt and before the wait
-@@ -1093,7 +1231,7 @@ class Host {
+@@ -1093,7 +1235,7 @@ class Host {
    }
  
    // memoryPasses is each pass memory's agents made, once, the rewriting of notes
@@ -842,7 +922,7 @@ index 02d187b5fc..079934c22f 100644
    memoryPasses() {
      return [...new Set([...(this.remembering ? ["memory"] : []), ...[...this.memoryAgents.values()].map((one) => one.pass)])]
    }
-@@ -1111,11 +1249,11 @@ class Host {
+@@ -1111,11 +1253,11 @@ class Host {
    // recordPasses writes how each marked pass ended (passes.go, passesEnded):
    // done where each of its agents is (memoryLeft), else crashed where Qwen Code
    // went, else cut, by the bound or a signal, whose reason the engine that sent
@@ -856,7 +936,37 @@ index 02d187b5fc..079934c22f 100644
      writeMarker(this.config.passesEnded, { v: 1, passes: this.memoryPasses().map((pass) => ({ pass,
        outcome: over(pass) ? "done" : this.outputClosed ? "crashed" : "cut" })) })
    }
-@@ -1346,7 +1484,12 @@ class Host {
+@@ -1255,6 +1397,21 @@ class Host {
+     return gapTold + (fresh.trim() === "" ? "" : gapFresh + fresh.trimEnd() + "\n\n" + gapOwn) + brief
+   }
+ 
++  // limitSaid is limitRecord once the record is there: QWEN CODE WRITES IT BESIDE ITS
++  // ANSWER, some 2 to 10 ms after it now and then (measured on 0.31.1), and a run that
++  // did not wait read a spent account as a failure of its own. One that has not come
++  // within config.limitRecordMs is taken as none, and a run told to stop, or a Qwen
++  // Code that is gone, waits for nothing more.
++  async limitSaid(session) {
++    const until = Date.now() + this.config.limitRecordMs
++    for (;;) {
++      const last = this.failedRequest === "" || this.stopping || this.outputClosed || Date.now() >= until
++      const said = this.limitRecord(session)
++      if (said !== "" || last) return said
++      await sleep(limitPollMs)
++    }
++  }
++
+   // limitRecord is the provider's own words for the 429 Qwen Code failed the
+   // turn on: the error record of the request that failed last, in the telemetry
+   // file beside its chat file (0.31.0) or in the chat file (0.28.4), "" where
+@@ -1272,6 +1429,7 @@ class Host {
+         continue
+       }
+       for (const line of text.split("\n")) {
++        if (!line.includes(this.failedRequest)) continue
+         let record
+         try {
+           record = JSON.parse(line)
+@@ -1346,7 +1504,12 @@ class Host {
        this.hooked(update)
        this.told(update)
        this.memory(life)
@@ -870,7 +980,7 @@ index 02d187b5fc..079934c22f 100644
        const fired = this.schedule.update(update)
        process.stdout.write(line + "\n")
        this.updated(update, fired)
-@@ -2311,28 +2454,82 @@ function defaultsEnv(config) {
+@@ -2311,28 +2474,82 @@ function defaultsEnv(config) {
    return { ...process.env, QWEN_CODE_SYSTEM_DEFAULTS_PATH: config.defaults }
  }
  
@@ -968,7 +1078,7 @@ index 02d187b5fc..079934c22f 100644
  }
  
  // notesWaiting is the notes config.rewriting names, each at its file in this box
-@@ -2342,20 +2539,13 @@ function memoryBoundMs(config, env) {
+@@ -2342,20 +2559,13 @@ function memoryBoundMs(config, env) {
  // project's by names of their own (harnessmemory.go, memoryKeyToken): the box names
  // the first in its environment, and the second is the one directory there.
  function notesWaiting(config, env) {
@@ -993,10 +1103,83 @@ index 02d187b5fc..079934c22f 100644
    return [config.rewriting?.project, config.rewriting?.user].map((notes) => ({
      files: (notes ?? []).flatMap(files).filter((file) => noteText(file) !== null).map((file) => {
 diff --git a/internal/sandbox/executor/qwen_helper_test.go b/internal/sandbox/executor/qwen_helper_test.go
-index 607a91bf4f..1b0e031ee5 100644
+index 607a91bf4f..f0b1148a65 100644
 --- a/internal/sandbox/executor/qwen_helper_test.go
 +++ b/internal/sandbox/executor/qwen_helper_test.go
-@@ -1311,6 +1311,13 @@ type qwenMemoryStep struct {
+@@ -227,7 +227,7 @@ func startQwenHelperAmong(t *testing.T, mode string, held []byte, files map[stri
+ 	full := map[string]any{"authType": "openai", "qwenHome": run.home, "servers": []string{"probe"},
+ 		"bridge": "probe", "mcpWaitMs": 60000, "notes": notes, "namespace": "crewlet", "memoryChainMs": 60000,
+ 		"memoryAnswerMs": 0, "noteRewriteMs": 500, "passIdleMs": 500, "passRetryMs": 500, "passBoundMs": 60000, "passExitMs": 1000,
+-		"finishing": run.finishing(), "passesEnded": run.passesEnded()}
++		"limitRecordMs": 60000, "finishing": run.finishing(), "passesEnded": run.passesEnded()}
+ 	for k, v := range config {
+ 		full[k] = v
+ 	}
+@@ -716,18 +716,16 @@ func TestAQwenRunStopsWithCancelNeverASignal(t *testing.T) {
+ 	}
+ }
+ 
+-// AFTER QWEN CODE'S OWN 429 FAILURE THE HELPER QUOTES ONLY THE FAILING
+-// REQUEST'S RECORD, AND NEVER OTHERWISE. Replayed from 0.28.4's turns that
+-// failed on a spent quota and on a rate limit, each after seven attempts,
+-// with their own chat files: the helper exits 173 and quotes the provider's
+-// words of the request that failed last, the first record naming it, so a
+-// record a process of the box appended later under the same request is never
+-// read; a turn that finished never reads the chat file, whatever it holds. The
+-// records may be in the file beside it, as 0.31.0 keeps them.
++// AFTER QWEN CODE'S OWN 429 FAILURE THE HELPER QUOTES ONLY THE FAILING REQUEST'S
++// RECORD, AND NEVER OTHERWISE. Replayed from 0.28.4's turns that failed on a spent
++// quota and on a rate limit with their chat files: the first record naming the
++// request is quoted, never one appended later under it, from the chat file or, as
++// 0.31.0 keeps it, the file beside it. One written after the answer is waited for,
++// to the bound or a stop.
+ //
+-// Mutations, each red: quote the last api_error record of the file; quote
+-// the last record naming the failed request; read the record on a turn that
+-// did not fail; exit 1 on the 429; read either file alone.
++// Mutations, each red: quote the last api_error record, or the last naming the
++// request; read it on a turn that did not fail; exit 1 on the 429; read either file
++// alone; look once; wait without a bound, or past a stop.
+ func TestAfterQwensOwn429TheHelperQuotesOnlyTheFailingRequestsRecord(t *testing.T) {
+ 	t.Parallel()
+ 	captures := filepath.Join("testdata", "qwen", "0.28.4")
+@@ -764,7 +762,9 @@ func TestAfterQwensOwn429TheHelperQuotesOnlyTheFailingRequestsRecord(t *testing.
+ 	}
+ 	for name, tc := range map[string]struct {
+ 		turn, seed string
+-		beside     bool // the records are in the file beside the chat file
++		beside     bool   // the records are in the file beside the chat file
++		late       string // when the records are written past the answer (QWEN_FAKE_SEED_LATE)
++		config     map[string]any
+ 		code       int
+ 		said       string // the limit line's words, "" for none
+ 	}{
+@@ -772,6 +772,15 @@ func TestAfterQwensOwn429TheHelperQuotesOnlyTheFailingRequestsRecord(t *testing.
+ 			said: "429 You exceeded your current quota"},
+ 		"a spent quota recorded beside the chat file": {turn: "acp-quota.jsonl", seed: filepath.Join(captures, "chat-quota.jsonl"),
+ 			beside: true, code: 173, said: "429 You exceeded your current quota"},
++		"a spent quota recorded after the answer": {turn: "acp-quota.jsonl", seed: filepath.Join(captures, "chat-quota.jsonl"),
++			late: "200", code: 173, said: "429 You exceeded your current quota"},
++		"a spent quota recorded beside the chat file after the answer": {turn: "acp-quota.jsonl",
++			seed: filepath.Join(captures, "chat-quota.jsonl"), beside: true, late: "200", code: 173,
++			said: "429 You exceeded your current quota"},
++		"a spent quota whose record never comes": {turn: "acp-quota.jsonl", seed: filepath.Join(captures, "chat-rate.jsonl"),
++			config: map[string]any{"limitRecordMs": 300}, code: 173},
++		"a stop while its record is waited for": {turn: "acp-quota.jsonl", seed: filepath.Join(captures, "chat-quota.jsonl"),
++			late: "stop", config: map[string]any{"limitRecordMs": 3_600_000}, code: 143},
+ 		"a rate limit with a quota record appended": {turn: "acp-rate.jsonl", seed: forged, code: 173,
+ 			said: "429 Rate limit reached"},
+ 		"a finished turn with quota records": {turn: "acp-note.jsonl",
+@@ -787,7 +796,7 @@ func TestAfterQwensOwn429TheHelperQuotesOnlyTheFailingRequestsRecord(t *testing.
+ 			if tc.beside {
+ 				into = "QWEN_FAKE_TELEMETRY_SEED="
+ 			}
+-			run := startQwenHelper(t, newQwenBridge(t).steer(), tc.turn, nil, into+seed)
++			run := startQwenHelper(t, newQwenBridge(t).steer(), tc.turn, tc.config, into+seed, "QWEN_FAKE_SEED_LATE="+tc.late)
+ 			lines, code := run.finish(t)
+ 			if code != tc.code {
+ 				t.Errorf("the helper exited %d, want %d", code, tc.code)
+@@ -1311,6 +1320,13 @@ type qwenMemoryStep struct {
  	File    string `json:"file,omitempty"`
  	Content string `json:"content,omitempty"`
  
@@ -1010,7 +1193,7 @@ index 607a91bf4f..1b0e031ee5 100644
  	// When is "agent" for a step between two of the main agent's requests, "late" for
  	// one past the start of its last and before the helper can read of it, "turn" for
  	// one between that request and the prompt's answer, "usage" for one past the
-@@ -1546,26 +1553,223 @@ func TestAQwenRunWaitsForTheNotesItsRecallRewrites(t *testing.T) {
+@@ -1546,26 +1562,223 @@ func TestAQwenRunWaitsForTheNotesItsRecallRewrites(t *testing.T) {
  			if said := strings.Contains(run.stderr.String(), "had still to rewrite"); said != (tc.ended == "cut") {
  				t.Errorf("that notes were left is said %v, want %v", said, tc.ended == "cut")
  			}
@@ -1018,12 +1201,12 @@ index 607a91bf4f..1b0e031ee5 100644
 -				return string(mustJSON(t, line)) == executor.UnansweredMark
 -			}); marked != (tc.ended == "cut") {
 +			if marked := run.unanswered(t); marked != (tc.ended == "cut") {
-+				t.Errorf("the run is marked short of a request %v, want %v", marked, tc.ended == "cut")
-+			}
-+		})
-+	}
-+}
-+
+ 				t.Errorf("the run is marked short of a request %v, want %v", marked, tc.ended == "cut")
+ 			}
+ 		})
+ 	}
+ }
+ 
 +// A QWEN RUN WAITS FOR ITS MEMORY'S EXTRACTION, which 0.32.0 announces nothing of: until
 +// its record says that this session's, begun no earlier than the turn's last request,
 +// ended well, or it goes over to an agent, waited for as any is. A FAILURE IS TAKEN FOR
@@ -1150,12 +1333,12 @@ index 607a91bf4f..1b0e031ee5 100644
 +				t.Errorf("the passes ended %v, want %v", ended["passes"], want)
 +			}
 +			if marked := run.unanswered(t); marked != (tc.ended == "cut") {
- 				t.Errorf("the run is marked short of a request %v, want %v", marked, tc.ended == "cut")
- 			}
- 		})
- 	}
- }
- 
++				t.Errorf("the run is marked short of a request %v, want %v", marked, tc.ended == "cut")
++			}
++		})
++	}
++}
++
 +// THE EXTRACTION A QWEN RUN WAITS FOR IS OF THE NEWEST TURN QWEN CODE EXTRACTS FROM: a
 +// turn after the brief's that ended end_turn, or the brief's where that one wrote to its
 +// memory itself or ended at the run's cap, whose own is none.
@@ -1243,7 +1426,7 @@ index 607a91bf4f..1b0e031ee5 100644
  	scanner := bufio.NewScanner(run.stdout)
  	scanner.Buffer(nil, 1<<20)
  	for scanner.Scan() {
-@@ -1609,8 +1813,15 @@ func qwenMemoryRun(t *testing.T, steps []qwenMemoryStep, files map[string]string
+@@ -1609,8 +1822,15 @@ func qwenMemoryRun(t *testing.T, steps []qwenMemoryStep, files map[string]string
  	if end := typed(lines, "crewlet_qwen_end"); code != 0 || len(end) != 1 || end[0]["stop_reason"] != "end_turn" {
  		t.Fatalf("the helper exited %d, its turn ending %v; want 0 at end_turn", code, end)
  	}
@@ -1260,7 +1443,7 @@ index 607a91bf4f..1b0e031ee5 100644
  		switch {
  		case e["memory"] != nil && closed:
  			t.Errorf("the stand-in sent %v after its stdin closed", e)
-@@ -1623,7 +1834,7 @@ func qwenMemoryRun(t *testing.T, steps []qwenMemoryStep, files map[string]string
+@@ -1623,7 +1843,7 @@ func qwenMemoryRun(t *testing.T, steps []qwenMemoryStep, files map[string]string
  	if !closed {
  		t.Errorf("Qwen Code's stdin never closed")
  	}
@@ -1270,16 +1453,19 @@ index 607a91bf4f..1b0e031ee5 100644
  
  // A QWEN RUN HANDS QWEN CODE CREWLET'S DEFAULTS UNDER THE BOX'S OWN. 0.28.4
 diff --git a/internal/sandbox/executor/qwen_test.go b/internal/sandbox/executor/qwen_test.go
-index e4ef7021d9..50582b8d63 100644
+index e4ef7021d9..b9543149c0 100644
 --- a/internal/sandbox/executor/qwen_test.go
 +++ b/internal/sandbox/executor/qwen_test.go
-@@ -97,7 +97,8 @@ func TestAQwenRunsSettingsAreTheMeasuredShapesAndFollowItsWiring(t *testing.T) {
+@@ -97,8 +97,10 @@ func TestAQwenRunsSettingsAreTheMeasuredShapesAndFollowItsWiring(t *testing.T) {
  		"bridge": "crewlet", "mcpWaitMs": float64(60000), "notes": qwenWired().Steer.URL,
  		"skills": qwenWired().SkillLoads.URL, "namespace": "crewlet", "kept": p.QwenRunStart(),
  		"defaults": p.QwenSystemDefaults(), "memoryChainMs": float64(420000), "memoryAnswerMs": float64(30000),
 -		"noteRewriteMs": float64(60000), "passIdleMs": float64(5000), "passRetryMs": float64(90000), "passBoundMs": float64(3600000), "passExitMs": float64(30000),
+-		"finishing": p.Finishing(), "passesEnded": p.PassesEnded()}
 +		"memoryExtractMs": float64(120000),
 +		"noteRewriteMs":   float64(60000), "passIdleMs": float64(5000), "passRetryMs": float64(90000), "passBoundMs": float64(3600000), "passExitMs": float64(30000),
- 		"finishing": p.Finishing(), "passesEnded": p.PassesEnded()}
++		"limitRecordMs": float64(1000),
++		"finishing":     p.Finishing(), "passesEnded": p.PassesEnded()}
  	for key, value := range want {
  		got, _ := json.Marshal(helper[key])
+ 		if exp, _ := json.Marshal(value); string(got) != string(exp) {
