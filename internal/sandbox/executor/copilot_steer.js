@@ -3,13 +3,16 @@
 // person's notes between its steps, holds it to its seat's turn cap, keeps every
 // other MCP server off the bridge's names, and holds it open while the engine
 // is asked what becomes of work still running (copilot_hold.mjs, beside it).
+// The servers of the checkout the run started in it holds to the config its
+// seat trusts (copilot_servers.mjs, beside it too).
 //
 // The engine embeds this file (copilotsteer.go) and writes it with the run's
 // own settings in place of the `config` placeholder below: the notes route, the
 // cap, and its state file and run (copilot.go, Copilot.WriteConfig). It imports
 // only the SDK the Copilot binary serves its extensions
-// (`@microsoft/copilot-sdk/extension`, as 1.0.129 serves it), Node's fs and that
-// file, runs under the Node the binary embeds, and writes its state file alone.
+// (`@microsoft/copilot-sdk/extension`, as 1.0.129 serves it), Node's fs and those
+// files, runs under the Node the binary embeds, and itself writes its state file
+// alone.
 //
 // HOW A NOTE ARRIVES. Each note the route answers is sent to the session with
 // `mode: "immediate"` under a clientTurnId made of its inbox id (turnPrefix):
@@ -135,6 +138,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { joinSession } from "@microsoft/copilot-sdk/extension"
 
 import { holding } from "./copilot_hold.mjs"
+import { holdingServers } from "./copilot_servers.mjs"
 
 // config is the run's: {url, cap, state, run}, written over the placeholder by
 // the runner. null in the file as embedded, where the extension does nothing.
@@ -270,6 +274,7 @@ async function arm({
   record,
   unheld,
   hold: holdConfig,
+  servers: serversConfig,
 }) {
   // kept is what an earlier process of this launch left (A RESTART RESUMES THE
   // RUN, above): the requests counted, the cursor, and the inbox ids sent; or
@@ -453,11 +458,14 @@ async function arm({
     if (mainAgent(input) !== false && spent()) await capNow()
   }
 
-  // handNested hands the checkouts cloned since the last of the main agent's
-  // tools (A CHECKOUT CLONED DURING THE RUN, above) as input's tool result
-  // with their listing appended; nothing where there is none.
+  // servers holds the start checkout's servers to what its seat trusts, null
+  // for a start that was not trusted; made once the session is joined.
+  let servers = null
+
+  // handNested is the listing of the checkouts cloned since the last of the main
+  // agent's tools (A CHECKOUT CLONED DURING THE RUN, above), "" for none.
   const handNested = (input) => {
-    if (!handing || mainAgent(input) === false || aborting) return undefined
+    if (!handing || mainAgent(input) === false || aborting) return ""
     let listing
     try {
       listing = execFileSync(helper, ["-adapter", "copilot-nested", "-config", nested], {
@@ -468,11 +476,18 @@ async function arm({
       })
     } catch (error) {
       quietly(session.log(nestedFailedMessage + String(error?.message ?? error).split("\n")[0], { level: "warning" }))
-      return undefined
+      return ""
     }
-    if (listing === "") return undefined
+    return listing
+  }
+
+  // withTold is input's tool result with each of told appended, undefined where
+  // there is nothing to tell.
+  const withTold = (input, told) => {
+    const text = told.filter((t) => t !== "").join("\n\n")
+    if (text === "") return undefined
     const result = input?.toolResult ?? {}
-    return { modifiedResult: { ...result, textResultForLlm: (result.textResultForLlm ?? "") + "\n\n" + listing } }
+    return { modifiedResult: { ...result, textResultForLlm: (result.textResultForLlm ?? "") + "\n\n" + text } }
   }
 
   // source is how Copilot started the session (sessionStart's), and answered
@@ -638,9 +653,18 @@ async function arm({
       },
       onPostToolUse: async (input) => {
         await capAfterTool(input)
-        return handNested(input)
+        await servers?.settled()
+        const held = mainAgent(input) === false || aborting ? "" : (servers?.line() ?? "")
+        return withTold(input, [handNested(input), held])
       },
-      onPostToolUseFailure: async (input) => capAfterTool(input),
+      onPostToolUseFailure: async (input) => {
+        await capAfterTool(input)
+        await servers?.settled()
+      },
+      // AWAITED BEFORE THE MAIN AGENT RESTS (measured on 1.0.129: 0.6 s held it).
+      onSessionEnd: async (input) => {
+        if (mainAgent(input) !== false) await servers?.rest()
+      },
       onAgentStop: async (input) => {
         if (mainAgent(input) === false) return
         if (polling && !life.signal.aborted && !spent()) await ask(life.signal, stopAskMs)
@@ -667,6 +691,7 @@ async function arm({
       quietly(unbridged(event.agentId, event.data.serverName))
       return
     }
+    if (event.type === "session.mcp_server_removed") servers?.stopped()
     if (event.type === "system.notification") hold?.notified(event.data?.kind)
     if (mainAgent(event) === false) return
     switch (event.type) {
@@ -678,6 +703,7 @@ async function arm({
         if (hold?.held()) quietly(hold.leave())
         return
       case "assistant.turn_start":
+        servers?.wake()
         hold?.turn()
         turns++
         if (!save()) unkept = capped
@@ -717,6 +743,14 @@ async function arm({
     setTimeout(exit, Number.isSafeInteger(grace) && grace > 0 ? grace : 0).unref()
   }
   process.on("SIGTERM", ending)
+  if (serversConfig !== null && typeof serversConfig === "object") {
+    servers = holdingServers({
+      ...serversConfig,
+      helper,
+      session,
+      warn: (line) => quietly(session.log(line, { level: "warning" })),
+    })
+  }
   quietly(session.log(armedMessage, { level: "info" }))
   if (unkept) quietly(capNow())
 }

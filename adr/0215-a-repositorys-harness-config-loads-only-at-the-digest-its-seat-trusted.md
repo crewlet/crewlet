@@ -13,6 +13,8 @@
   - `internal/notehelper.TestACopilotRunStartsInItsFirstCheckoutTrustedAsItsSeatSaysNow`
   - `internal/notehelper.TestACopilotStartLeavesALinkedFilesFoldersToTheirOwners`
   - `internal/notehelper.TestACopilotRunIsRefusedAWorkspaceItsFileTrustsWithConfigOfItsOwn`
+  - `internal/notehelper.TestTheCheckoutARunStartedInIsJudgedAgainDuringIt`
+  - `internal/sandbox/executor.TestACopilotRunsServersLoseTheirTrustAsTheirFileChanges`
   - `internal/copilottrust.TestAStartKeepsOnlyTheEntriesItsSeatTrustsNow`
   - `internal/copilottrust.TestAStartEditsOnlyItsWorkspacesEntriesOfAFileNotItsOwn`
   - `internal/sandbox/executor.TestACopilotRunTakesOutTheFolderItAddedToALinkedConfig`
@@ -79,6 +81,13 @@ is the person's, the entries outside the workspace and the start's own folder
 stay beside it, and one above the workspace is honoured. Boxes that share a
 mounted Copilot directory share the folders it trusts. No other checkout's
 config loads.
+
+**A Copilot run's servers are held to that digest until it ends**, since Copilot
+reads a changed server file again during a run. The run's extension takes the
+checkout's entry out at the first sign of a change and puts it back only on the
+helper's clean yes to the digest as it then stands, by the trusts the run was
+launched with. What the agent itself has Copilot reload (`extensions_reload`)
+after switching a branch loads as that branch has it.
 
 **The run is told whose config did not load, and why.** An untrusted
 checkout's instructions and skills are text, and still reach the run: handed

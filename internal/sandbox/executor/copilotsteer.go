@@ -31,6 +31,14 @@ var copilotNotesExtension string
 //go:embed copilot_hold.mjs
 var copilotHoldScript []byte
 
+// copilotServersScript is what the extension imports, under copilotServersFile, to
+// hold the servers of the checkout a run starts in to the config its seat trusts.
+//
+//go:embed copilot_servers.mjs
+var copilotServersScript []byte
+
+const copilotServersFile = "copilot_servers.mjs"
+
 // copilotShellsEvent is the type of the line a held run's script adds to its
 // stream for the shells that ended with it ([Paths.CopilotStopped]).
 const copilotShellsEvent = "crewlet.copilot_shells"
@@ -179,9 +187,22 @@ type copilotExtensionSettings struct {
 	// Hold is how the run asks the engine what becomes of the work its agent
 	// leaves running, nil for one that does not.
 	Hold *copilotHold `json:"hold,omitempty"`
+	// Servers is how the extension holds the servers of the checkout the run
+	// starts in to the config its seat trusts, nil for a run no trust was read for.
+	Servers *copilotServersHeld `json:"servers,omitempty"`
 	// Name is the extension's own, which it does its work under alone
 	// ([copilotExtensionVar]).
 	Name string `json:"name,omitempty"`
+}
+
+// copilotServersHeld is what copilot_servers.mjs holds the start checkout's MCP
+// servers by: File, Copilot's config.json; Mark, the file a trusted start leaves
+// naming the checkout and its entries there; and Launch, the launch config the
+// note helper takes the digest again by (copilot-held).
+type copilotServersHeld struct {
+	File   string `json:"file"`
+	Mark   string `json:"mark"`
+	Launch string `json:"launch"`
 }
 
 // copilotMapWatch is how the extension tells that a release leaked the

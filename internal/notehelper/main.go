@@ -194,11 +194,11 @@
 // Muse's, checkoutmuse.go) bounds the sections with what loads beside them;
 // `skipped` lines go to the skip log; `repoConfig` gates roots
 // (checkoutrepoconfig.go), or sets the folders a harness that starts in a
-// checkout trusts (copilotstart.go; checkout-start prints it where its config
-// loads, and copilot-untrust, at the run's end, takes out the folder its start
-// added to a file that is not the box's own). It
-// keeps what it handed in state/launched.json, for copilot-launch
-// (copilotrepo.go). It writes state/nested.json, the -config of
+// checkout trusts (copilotstart.go; checkout-start prints it if its config
+// loads, copilot-held judges it mid-run, copilot-untrust takes out at the end
+// the folder a start added to a file not the box's). It keeps what it handed
+// in state/launched.json, for copilot-launch (copilotrepo.go). It writes
+// state/nested.json, the -config of
 // the harness's nested adapter, which the run's post-tool hook runs after each
 // of the main loop's tool calls: it claims each checkout that appeared since,
 // once, under state's lock, copies its skills, and writes in its harness's
