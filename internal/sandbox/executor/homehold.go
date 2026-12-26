@@ -175,7 +175,8 @@ const homeTaken = `hours() { [ -z "${hln-}" ] || [ "$(cat "$k.lock" 2> /dev/null
 	`hmode "$1"; [ -z "$hmo" ] || chmod "$hmo" "$2" 2> /dev/null || :; touch -c -r "$1" "$2" 2> /dev/null || :; return 0; }; ` +
 	`hname() { ! hhas "$hqk" || echo "crewlet: what stood at $1 is $hqk" >&2; [ -z "$haw" ] || rm -f "$haw"; }; ` +
 	`hgive() { if ! hhas "$1"; then if [ -f "$hqk" ] && [ ! -L "$hqk" ]; then ! hlink "$hqk" "$1" || rm -f "$hqk"; else mv -f "$hqk" "$1"; fi; fi; hname "$1"; }; ` +
-	`haway() { hours || return 1; hkept "$1"; [ -L "$1" ] || [ ! -d "$1" ] || rm -f "$hqk"; [ -z "$haw" ] || printf '%s\n%s\n' "$1" "$hqk" > "$haw" || return 1; ` +
+	`haway() { hours || return 1; hkept "$1"; [ -L "$1" ] || [ ! -d "$1" ] || rm -f "$hqk"; [ -z "$haw" ] || { printf '%s\n%s\n' "$1" "$hqk" > "$haw"; } 2> /dev/null || ` +
+	`{ rm -f "$haw"; [ -s "$hqk" ] || rm -f "$hqk"; echo "crewlet: $1 is left as it stands: $haw could not be written" >&2; return 1; }; ` +
 	`[ -z "${2-}" ] || echo "crewlet: $2. What stood there is $hqk, and it is $3" >&2; ` +
 	`if mv -f "$1" "$hqk" 2> /dev/null; then if hours; then [ -z "${2-}" ] || [ -z "$haw" ] || rm -f "$haw"; return 0; fi; hgive "$1"; ` +
 	`else [ -s "$hqk" ] || rm -f "$hqk"; [ -z "$haw" ] || rm -f "$haw"; fi; [ -z "${2-}" ] || hhas "$hqk" || echo "crewlet: $1 is left as it stands" >&2; return 1; }; ` +
@@ -275,8 +276,11 @@ func homePut() string {
 			`[ -n "$hqt" ] || for hqf in "$hwtSHARED.d"/*; do [ -f "$hqf" ] && [ ! -L "$hqf" ] || continue; hqe=; ` +
 			`{ IFS= read -r hqe; IFS= read -r hqe; IFS= read -r hqe; IFS= read -r hqe; IFS= read -r hqe; } < "$hqf" || hqe=; [ "$hqe" != "$hwa" ] || { ` +
 			`echo "crewlet: $crl $hlm yet: another run still uses it, and makes it the link as it ends" >&2; exit 0; }; done; ` +
-			`hqk=; if [ -L "$hwa" ]; then hled "$hwa"; else for hqf in "$k.d"/*; do [ ! -e "$hqf" ] || { ` +
-			`echo "crewlet: $crl $hlm: another run holds it as a file. Your own is $hwt" >&2; exit 0; }; done; fi; ` +
+			`hqk=; if [ -L "$hwa" ]; then hled "$hwa"; else for hqf in "$k.d"/*; do [ -e "$hqf" ] || continue; ` +
+			`if [ ! -f "$k` + heldNone + `" ] || [ -L "$k` + heldNone + `" ]; then echo "crewlet: $crl $hlm: another run holds it as a file. Your own is $hwt" >&2; exit 0; fi; ` +
+			// Its mark of none then says the link, for the last of them to make ([heldBack]).
+			`{ printf '%s' "$hwk" > "$k.lockn.$hln" && hours && mv -f "$k.lockn.$hln" "$k` + heldNone + `"; } 2> /dev/null || { echo "crewlet: $crl $hlm" >&2; exit 1; }; ` +
+			`echo "crewlet: $crl $hlm yet: another run holds it, and makes it the link as it ends" >&2; exit 0; done; fi; ` +
 			`set --; if [ -e "$hwa" ] && [ ! -L "$hwa" ] && [ -n "${che-}" ] && ! hsame "$hwa" "$hwt"; then ` +
 			`set -- "$crl was no link any more once the run that held it was gone" "the link to $hwk again"; fi; ` +
 			`hno() { echo "crewlet: $crl $hlm" >&2; exit "$1"; }; ` +
@@ -527,15 +531,15 @@ const heldEdited = `hafter() { [ -n "${che-}" ] || { [ -n "${r-}" ] && [ -z "${m
 	`If you edited it since, that edit is gone: make it again" >&2; }; `
 
 // heldBack is the shell function `hback FILE COPY NONE NAMED` giving FILE back
-// as the person had it: COPY's bytes and mode, or no file where NONE stands.
+// as the person had it: COPY's bytes and mode, or, where NONE stands, no file, or
+// the link NONE says.
 // WHERE THE RUN CHANGED NOTHING, NOTHING IS WRITTEN: a file closed to writes (a
 // /nix/store one) is as it was, and a write would fail every later clear. FILE
 // is read ONCE, through its links, and that reading decides. One the run did
 // change that is read-only now is left so, the person having closed it: said,
 // naming NAMED, and answered [heldKeeps], COPY staying held, so the next run
-// starts from the person's own and never takes the run's for it; COPY is opened
-// as the words ask FILE to be, so giving it back closes nothing again. Any
-// other failure is said and fails.
+// starts from the person's own and never takes the run's for it; COPY is opened as the
+// words ask FILE to be. Any other failure is said and fails.
 // A directory goes only at the home's own path, "$hwa", set aside once the run is gone
 // (`hafter`): elsewhere it is somebody's, left and said. A file is given back with its time.
 func heldBack() string {
@@ -544,7 +548,8 @@ func heldBack() string {
 		`Move that away for the next launch to put your own back" >&2; return ` + heldKeeps + `; fi; ` +
 		`if [ -e "$1" ] && [ ! -f "$1" ] && hafter; then haway "$1" "$4 was no file any more once the run that held it was gone" "as it was before the run" || return 1; fi; ` +
 		`if { [ ! -e "$1" ] || [ -f "$1" ] || { [ ! -e "$2" ] && [ ! -e "$3" ]; } || { haway "$1" && hdrop "$1"; }; }; then if [ -e "$3" ]; then ` +
-		`hqk=; { ! hhas "$1" || haway "$1"; } && { hedited "$4" "removed, as there was none before that run"; [ -z "$hqk" ] || hdrop "$1"; return 0; }; elif [ ! -e "$2" ]; then return 0; else ` +
+		`hqk=; { ! hhas "$1" || haway "$1"; } && { hedited "$4" "removed, as there was none before that run"; [ -z "$hqk" ] || hdrop "$1"; ` +
+		`! { [ ! -s "$3" ] || ln -s -- "$(cat "$3")" "$1"; } || return 0; }; elif [ ! -e "$2" ]; then return 0; else ` +
 		`hbs= hbt=$1; if [ ! -e "$1" ]; then hbt=${hln:-${hrd-}}; [ -n "$hbt" ] && hbt=$1` + heldShared + `.lockn.$hbt && hcopy "$2" "$hbt"; elif hsame "$2" "$1"; then hbs=1; else ` +
 		// WRITTEN WHERE IT STANDS, never moved aside first: it stays the person's own file, so that a
 		// hard link to it, or a mount of the file alone, goes on leading to it. That leaves one
@@ -654,7 +659,8 @@ func holdHomeWith(live, held string, terms holdTerms) string {
 			`if [ -n "$hwd" ]; then OURS; mv -f "$l" "$hLINK" && { hours || { hhas "$l" || mv -f "$hLINK" "$l"; false; }; }; ` + aside + `; fi; ` +
 			`printf '%s' "$t" > "$hTARGETREC" && printf '%s' "$o" > "$hTOKEN" && hmerge "$hMADE" "$kDIRS" "$k.lockn.$o" || exit 1; REAP; JUDGE` +
 			`if [ -z "$b" ]; then OURS; if [ -n "$r" ] && ! { KLOST; } && { [ -e "$k" ] || [ -e "$kNONE" ]; }; then RESTORE; ` +
-			`else KGONE; fi; fi; break; done; ` +
+			// The path the link again that it was ([homePut]): what it leads to is held instead.
+			`if [ -L "$t" ]; then ` + heldDeadGone() + `; KGONE; rmdir "$k.d" 2> /dev/null; hlfree; continue; fi; else KGONE; fi; fi; break; done; ` +
 			`! { KLOST; } || { echo "crewlet: $l was not held: what stands at $k or $kNONE, where another run holds it, is no file. Remove that once no run uses $t" >&2; exit 1; }; ` +
 			`{ [ -e "$k" ] || [ -e "$kNONE" ] || { OURS; if [ -e "$t" ]; then hcopy "$t" "$k.lockn.$o" && ` +
 			`{ OURS; ln "$k.lockn.$o" "$k" 2> /dev/null || { OURS; [ -e "$k" ] || mv -f "$k.lockn.$o" "$k"; }; }; ` +

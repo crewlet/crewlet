@@ -2560,3 +2560,116 @@ func TestACopyIsOpenedBeforeTheHomeFileItIsWrittenTo(t *testing.T) {
 		}
 	}
 }
+
+// A PUT-BACK WHOSE RECORD OF WHAT GOES ASIDE CANNOT BE WRITTEN, on a full disk, says so and leaves
+// what stands there, and no name it took: however often it is tried, and once there is room it is
+// finished.
+//
+// Mutations, each red: leave the name taken; say nothing.
+func TestAPutBackWithNoRoomForItsRecordLeavesNoEmptyFile(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct{ layout, change string }{
+		"a link saved over":    {"a link", "replaced by a file, as sed -i does"},
+		"a file that was none": {"no file", "nothing done"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			underEveryShell(t, func(t *testing.T, argv []string) {
+				h := newPlacedHome(t, argv, c.layout)
+				placedChanges[c.change].does(h)
+				h.aged()
+				stands := readAt(h.live)
+				for try := range 3 {
+					_ = os.Remove(h.held + heldMoved)
+					h.do(os.Symlink("/dev/full", h.held+heldMoved))
+					code, said := h.runs(h.putBack(false))
+					if code == 0 || !strings.Contains(said, h.held+heldMoved+" could not be written") || readAt(h.live) != stands {
+						t.Errorf("try %d exited %d saying %q, %s reading %q; want it left as it stands, said", try, code, said, h.live, readAt(h.live))
+					}
+					if left := h.kept(); len(left) != 0 {
+						t.Errorf("try %d left %q", try, left)
+					}
+				}
+				_ = os.Remove(h.held + heldMoved)
+				h.ends()
+				h.backAsItWas()
+			})
+		})
+	}
+}
+
+// A LINK COMES BACK THOUGH ANOTHER RUN CAME WHILE IT WAS AWAY: a put-back cut short with the path
+// empty leaves it to a run that finds no file there, and that hold carries the link from the box's
+// next clear on, whoever ends last, or drops it for dead.
+//
+// Mutations, each red: end the clear with the link not noted; remove the file and make no link;
+// hold the path once it is the link again.
+func TestALinkComesBackThoughARunFoundNoFileThere(t *testing.T) {
+	t.Parallel()
+	ends := func(h *placedHome, name string) {
+		h.t.Helper()
+		if code, said := h.runs(putBackHome(h.live, h.root+"/"+name+"/.crewlet/held.json", name, sandbox.HomeLeftSettings)); code != 0 {
+			h.t.Fatalf("the end of %s exited %d saying %q", name, code, said)
+		}
+	}
+	holds := func(h *placedHome, name string) {
+		h.t.Helper()
+		if code, said := h.runs(holdHomeShell(h.live, h.root+"/"+name+"/.crewlet/held.json", name)); code != 0 {
+			h.t.Fatalf("the hold of %s exited %d saying %q", name, code, said)
+		}
+	}
+	for name, last := range map[string]func(h *placedHome){
+		"the run ends": func(h *placedHome) { ends(h, "two") },
+		"the box runs again and ends last": func(h *placedHome) {
+			holds(h, "again")
+			ends(h, "two")
+			putAt(h.t, h.live, placedRuns)
+			ends(h, "again")
+		},
+		"the run dies": func(h *placedHome) {
+			signs, _ := filepath.Glob(h.live + heldShared + ".d/*")
+			for _, at := range signs {
+				h.do(os.Chtimes(at, time.Time{}, time.Now().Add(-2*heldLapseSeconds*time.Second)))
+			}
+			h.do(os.RemoveAll(h.root + "/two"))
+			holds(h, "three")
+			if got := readAt(h.root + "/three/.crewlet/held.json"); got != h.own {
+				h.t.Errorf("the next run holds %q, want the person's own", got)
+			}
+			putAt(h.t, h.live, placedRuns)
+			ends(h, "three")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			underEveryShell(t, func(t *testing.T, argv []string) {
+				h := newPlacedHome(t, argv, "a link")
+				placedChanges["replaced by a file, as sed -i does"].does(h)
+				h.aged()
+				met, noted := 0, 0
+				for _, step := range h.steps(h.putBack(false)) {
+					h.do(os.RemoveAll(h.root))
+					h.do(os.Rename(step.tree, h.root))
+					if _, err := os.Lstat(h.live); err == nil {
+						continue // the path is not empty there
+					}
+					met++
+					holds(h, "two")
+					putAt(t, h.live, placedRuns)
+					if said := h.over(true); strings.Contains(said, "makes it the link as it ends") {
+						noted++
+					}
+					last(h)
+					to, _ := os.Readlink(h.live)
+					beside, _ := filepath.Glob(h.live + heldShared + "*")
+					if to != h.link || readAt(h.target) != h.own || len(beside) != 0 {
+						t.Fatalf("cut short as it started %s: the path leads to %q, want %q; the file holds %q; still held: %q", step.program, to, h.link, readAt(h.target), beside)
+					}
+				}
+				if met == 0 || noted == 0 {
+					t.Errorf("the path was empty at %d steps, the link noted at %d: want both", met, noted)
+				}
+			})
+		})
+	}
+}
