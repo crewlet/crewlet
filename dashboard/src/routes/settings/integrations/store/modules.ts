@@ -118,7 +118,7 @@ function withoutAnswers(document: CompanyDocument, stale: readonly ModuleAnswer[
       const parts = agents.get(a.agent)?.integrations as
         Record<string, { settings?: Settings }> | undefined;
       const settings = parts?.[a.connection]?.settings;
-      if (!settings || !(a.setting in settings)) continue;
+      if (!settings) continue;
       delete settings[a.setting];
       patch[list] = copy[list];
     }
