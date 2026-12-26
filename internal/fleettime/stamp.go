@@ -213,6 +213,13 @@ func (s Started) Ahead(c Clock, slack time.Duration) bool {
 // Two nodes' stamps order within their measures' error.
 func (s Started) After(other Started) bool { return s.started.After(other.started) }
 
+// SurelyAfter reports whether s began after h happened, as
+// [Happened.SurelyAfter] judges two events: a start is stamped at the latest edge
+// too. A START'S MINT WAITS FOR NO MEASURE, so this holds for one stamped on a
+// measure within [WindowClockErr], or on a clock no further off. A zero either
+// side is never after.
+func (s Started) SurelyAfter(h Happened) bool { return Happened{at: s.started}.SurelyAfter(h) }
+
 // Before reports whether s is earlier than d, by the two stamps alone and no
 // clock: a lifetime that ends after it starts.
 func (s Started) Before(d Deadline) bool { return s.started.Before(d.deadline) }
@@ -308,6 +315,16 @@ type Happened struct{ at time.Time }
 // is never after, nor before.
 func (h Happened) SurelyAfter(o Happened) bool {
 	return !h.at.IsZero() && !o.at.IsZero() && h.at.Add(-2*WindowClockErr).After(o.at)
+}
+
+// Later is whichever of h and other is stamped later, by the two stamps alone and
+// no clock: the one bound that covers both, for a record that keeps the last of
+// several. The zero Happened gives way to any other.
+func (h Happened) Later(other Happened) Happened {
+	if other.at.After(h.at) {
+		return other
+	}
+	return h
 }
 
 // IsZero reports the zero Happened, as its time's IsZero does.

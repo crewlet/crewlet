@@ -89,13 +89,14 @@ func TestAnEndCrossesWithWhoMadeIt(t *testing.T) {
 	}
 }
 
-// A DATA NODE TAKES TWO WRITES ON THE IDENTITY LOG AND NO OTHER, both the way
-// in's: a third would let whoever holds the fleet's bus change who may sign in
-// through a node that never saw them. No other log's write is the way in's.
+// A DATA NODE TAKES FOUR WRITES ON THE IDENTITY LOG AND NO OTHER, every one the
+// way in's: a sign-in's two and a sign-out's two. Another would let whoever holds
+// the fleet's bus change who may sign in through a node that never saw them. No
+// other log's write is the way in's.
 //
-// Mutation: define another write on identityDomain, or drop byTheWayIn from
-// one of the two.
-func TestTheIdentityLogTakesOnlyEndsFromAnotherNode(t *testing.T) {
+// Mutation: define another write on identityDomain, or drop byTheWayIn from one
+// of the four.
+func TestTheIdentityLogTakesOnlyTheWayInsWritesFromAnotherNode(t *testing.T) {
 	t.Parallel()
 	var got, wayIn []string
 	for name, spec := range registry {
@@ -108,7 +109,8 @@ func TestTheIdentityLogTakesOnlyEndsFromAnotherNode(t *testing.T) {
 	}
 	slices.Sort(got)
 	slices.Sort(wayIn)
-	want := []string{"identity.end_session", "identity.end_sessions"}
+	want := []string{"identity.end_session", "identity.end_sessions", "identity.open_session",
+		"identity.spend_factor"}
 	if !slices.Equal(got, want) || !slices.Equal(wayIn, want) {
 		t.Errorf("the identity log's routed writes are %v and the way in's %v, want %v for both", got, wayIn, want)
 	}
@@ -119,7 +121,7 @@ func TestTheIdentityLogTakesOnlyEndsFromAnotherNode(t *testing.T) {
 // nothing. A refusal every node would answer is the answer, and so is one with
 // a record that may stand behind it.
 //
-// Mutation: hand every refusal back from endedHere, and the first two stop at
+// Mutation: hand every refusal back from wayInHere, and the first two stop at
 // the node that refused.
 func TestAnEndMovesOnFromANodeThatCannotMakeIt(t *testing.T) {
 	t.Parallel()
@@ -174,7 +176,7 @@ func TestAnEndMovesOnFromANodeThatCannotMakeIt(t *testing.T) {
 // deadline of its own, and the next node is asked under the same operation. With
 // every node silent the end is UNKNOWN, never "nobody ran it".
 //
-// Mutation: drop endsWhatACallerHolds, and the first node takes the whole
+// Mutation: drop the attempt from byTheWayIn, and the first node takes the whole
 // deadline.
 func TestASilentNodeCostsASignOutOneShortWait(t *testing.T) {
 	t.Parallel()
@@ -188,21 +190,21 @@ func TestASilentNodeCostsASignOutOneShortWait(t *testing.T) {
 		first.set(func(n *fakeNode) { n.hang = hang })
 		f.other(first).set(func(n *fakeNode) { n.ends = next })
 		took := func() (time.Duration, error) {
-			ctx, cancel := context.WithTimeout(t.Context(), 3*EndAttempt)
+			ctx, cancel := context.WithTimeout(t.Context(), 3*WayInAttempt)
 			defer cancel()
 			begun := time.Now()
 			_, err := endThrough(ctx, r)
 			return time.Since(begun), err
 		}
-		if waited, err := took(); err != nil || waited != EndAttempt {
-			t.Errorf("past a silent node: %v after %v, want an end after %v", err, waited, EndAttempt)
+		if waited, err := took(); err != nil || waited != WayInAttempt {
+			t.Errorf("past a silent node: %v after %v, want an end after %v", err, waited, WayInAttempt)
 		}
 		if ran := next.calls(); len(ran) != 1 || ran[0].OpID != signedOut.OpID {
 			t.Errorf("the next node ran %+v, want the same operation once", ran)
 		}
 		f.other(first).set(func(n *fakeNode) { n.hang = hang })
-		if waited, err := took(); !errors.Is(err, ErrOutcomeUnknown) || waited != 2*EndAttempt {
-			t.Errorf("with both silent: %v after %v, want unknown after %v", err, waited, 2*EndAttempt)
+		if waited, err := took(); !errors.Is(err, ErrOutcomeUnknown) || waited != 2*WayInAttempt {
+			t.Errorf("with both silent: %v after %v, want unknown after %v", err, waited, 2*WayInAttempt)
 		}
 	})
 }

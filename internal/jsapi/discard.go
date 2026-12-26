@@ -16,12 +16,17 @@ import (
 // server/jetstream_cluster.go:8045). Best effort: one nobody heard leaves the
 // consumer to its InactiveThreshold.
 func (a API) Discard(nc *nats.Conn, stream string, cons jetstream.Consumer) {
-	info := cons.CachedInfo()
-	if info == nil {
-		return
+	if info := cons.CachedInfo(); info != nil {
+		a.DiscardNamed(nc, stream, info.Name)
 	}
+}
+
+// DiscardNamed is [API.Discard] of the consumer called name, for one its maker
+// never heard was made, or a maker that is gone left. One the broker does not
+// hold costs the request alone.
+func (a API) DiscardNamed(nc *nats.Conn, stream, name string) {
 	//metaterm:bound nobody waits for it: it has no reply subject
-	subject, err := a.Subject(fmt.Sprintf(server.JSApiConsumerDeleteT, stream, info.Name))
+	subject, err := a.Subject(fmt.Sprintf(server.JSApiConsumerDeleteT, stream, name))
 	if err == nil {
 		_ = nc.Publish(subject, nil)
 	}

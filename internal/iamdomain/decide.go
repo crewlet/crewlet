@@ -1305,10 +1305,11 @@ func (w *Writer) OpenSession(ctx context.Context, in SessionStart) (
 		if err != nil {
 			return err
 		}
-		if err = in.Proof.judge(ctx, tx, in.Person, now); err != nil {
+		link, err := in.Proof.judge(ctx, tx, in.Person, now)
+		if err != nil {
 			return err
 		}
-		opened = SessionOpened{Epoch: now.Epoch, Generation: now.Generation}
+		opened = SessionOpened{Epoch: now.Epoch, Generation: now.Generation, IssuerLink: link}
 		rec.Mutation, err = EncodeSession(Session{
 			V: DocumentVersion, Person: in.Person, Epoch: now.Epoch,
 			AbsoluteExpiresAt: in.AbsoluteExpiresAt,
@@ -1323,7 +1324,7 @@ func (w *Writer) OpenSession(ctx context.Context, in SessionStart) (
 	req := w.request(ctx, &rec, in.OpID, statelog.PatternCreate, decide)
 	// The one write here that does not wait for its own row: see
 	// [SessionStart.NoWait].
-	req.NoWait = in.NoWait
+	req.NoWait, req.Session = in.NoWait, in.After
 	result, err := w.publish(ctx, req)
 	if err == nil && result.Collapsed {
 		// A collapsed answer is a copy this call cannot prove its own, so the
@@ -1368,6 +1369,11 @@ type SessionOpened struct {
 	// anything below either is over.
 	Epoch      uint64
 	Generation uint64
+
+	// IssuerLink is the blind of the issuer's account linked to the person in that
+	// snapshot, empty for none: not the bearer's, but what a notice from the issuer
+	// may name the session by.
+	IssuerLink string
 }
 
 // epochOf is one person's revocation epoch, read inside a decide. No row is
@@ -1426,6 +1432,11 @@ type SessionStart struct {
 
 	// Proof is what the holder proved, judged where the session is recorded.
 	Proof SessionProof
+
+	// After is what the rows the proof was checked on were current through, where
+	// they were another node's: the judging snapshot holds everything through it.
+	// Zero for a proof checked on this node's own.
+	After statelog.Position
 
 	// ProvedAt is when the holder proved who they are, or zero for a session
 	// opened on no proof ([Session.ProvedAt]). Stamped by the WRITER, like
@@ -1677,14 +1688,15 @@ func (w *Writer) SetCredentials(ctx context.Context, in CredentialSet) (
 			"a caller holding the current set read it in another transaction, " +
 			"which is the pairing the write authority forbids")
 	}
-	return w.rewriteCredentials(ctx, in.PersonID, in.OpID, in.Reason,
+	return w.rewriteCredentials(ctx, in.PersonID, in.OpID, in.Reason, statelog.Position{},
 		func(person Person) ([]Credential, error) { return in.Apply(person.Credentials) })
 }
 
 // rewriteCredentials publishes the credentials form makes of a person as the
-// record's own snapshot holds them, a refusal of form's unwrapped.
+// record's own snapshot holds them, a refusal of form's unwrapped. That snapshot
+// holds everything through after.
 func (w *Writer) rewriteCredentials(ctx context.Context, personID, opID, reason string,
-	form func(Person) ([]Credential, error)) (statelog.Result, error) {
+	after statelog.Position, form func(Person) ([]Credential, error)) (statelog.Result, error) {
 
 	var mutation []byte
 	decide := func(tx *sql.Tx) error {
@@ -1718,6 +1730,7 @@ func (w *Writer) rewriteCredentials(ctx context.Context, personID, opID, reason 
 		rec.Mutation = mutation
 		return nil
 	})
+	req.Session = after
 	return w.publish(ctx, req)
 }
 

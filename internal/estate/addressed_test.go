@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/doclet"
+	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/signedask"
 	"github.com/crewlet/crewlet/internal/signedask/signedasktest"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -115,6 +116,8 @@ func TestARestartReplyIsFollowedOnceAndOnlyToTheNodeAsked(t *testing.T) {
 		"the boot already asked":   {boot: bootOf("data-a"), want: []string{bootOf("data-a")}},
 		"restarted again":          {fresh: true, want: []string{bootOf("data-a"), "data-a:boot-2"}},
 		"the follow not sent": {boot: "data-a:boot-2", failFollow: errors.New("the queue is not live"),
+			want: []string{bootOf("data-a"), "data-a:boot-2"}},
+		"the follow handed to nobody": {boot: "data-a:boot-2", failFollow: queue.ErrNobodyServes,
 			want: []string{bootOf("data-a"), "data-a:boot-2"}},
 	} {
 		for _, write := range []string{"once", "repeatable"} {

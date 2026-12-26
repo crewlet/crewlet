@@ -88,29 +88,30 @@ func (p SessionProof) validate(person string) error {
 }
 
 // judge refuses p where it does not hold of person in tx's snapshot, whose
-// counters are now.
+// counters are now, and answers the blind of the issuer's account linked to them
+// there, empty for none.
 //
 // ROWS THAT DO NOT HOLD THE PERSON ARE BEHIND, never a verdict: one who was
 // removed is refused before this ([removedPersonIn]).
-func (p SessionProof) judge(ctx context.Context, tx *sql.Tx, person string, now Counters) error {
+func (p SessionProof) judge(ctx context.Context, tx *sql.Tx, person string, now Counters) (string, error) {
 	if p.Token {
-		return nil
+		return "", nil
 	}
 	held, err := heldPerson(ctx, tx, person)
 	if errors.Is(err, ErrNotFound) {
-		return notHeldYet(person)
+		return "", notHeldYet(person)
 	}
 	if err != nil {
-		return err
+		return "", err
 	}
 	_, names, err := identityOf(ctx, tx, person)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if !p.holds(held, names.Issuer, now) {
-		return ErrProofOver
+		return "", ErrProofOver
 	}
-	return nil
+	return names.Issuer, nil
 }
 
 // holds is [SessionProof.judge]'s verdict on the rows it read.

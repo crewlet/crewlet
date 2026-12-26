@@ -1147,6 +1147,22 @@ test("a windowed source whose page filled says so", async () => {
   expect(note.closest(".crewlet-card")).toBeNull();
 });
 
+// THE IDENTITY TRAIL'S PAGE SAYS WHETHER MORE FOLLOWS, short of its limit or
+// not: it ends at a size in bytes too. The CONTROL is the same page with nothing
+// after it. Mutation: judge it by how many rows arrived and nothing is said.
+test.each([
+  [40, 1],
+  [0, 0],
+])("a short identity page whose next is %i is reported %i times", async (next, notices) => {
+  restAnswers.identity = () => json({ events: [identityEntry()], next, position: "" });
+  serving({});
+  mount();
+  await waitFor(() => expect(screen.getByText("invited sam.okafor")).toBeTruthy());
+  expect(screen.queryAllByText("Only the newest rows of Identity are shown.")).toHaveLength(
+    notices,
+  );
+});
+
 // EVERY SOURCE THAT FILLED IS NAMED, in one notice. The two smallest pages
 // (the wiki's 100 and the configuration's 50) keep the grid this case draws
 // small.

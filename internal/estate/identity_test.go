@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -37,6 +38,11 @@ type directory struct {
 	// nothing of it.
 	through iamdomain.Through
 
+	// signIns, where set, counts the look-ups of a sign-in, and signInAt is what
+	// each says its rows are current through.
+	signIns  *atomic.Int64
+	signInAt statelog.Position
+
 	// tokenReads, where set, counts the machine-token rows read.
 	tokenReads *atomic.Int64
 }
@@ -58,6 +64,28 @@ func (d directory) PersonByLoginVouched(_ context.Context, login string) (iamdom
 			Verifier: verifier}},
 		Grants: []iam.Grant{iam.GrantAdmin},
 	}, d.vouch, nil
+}
+
+// SignIn is jane's row as it is stored, somebody whose row doesn't open under
+// "broken.row", and nobody under any other login, with the company's keys and the
+// rows' own position whichever it is.
+func (d directory) SignIn(ctx context.Context, login, _ string) (iamdomain.SignIn, error) {
+	if d.signIns != nil {
+		d.signIns.Add(1)
+	}
+	found := iamdomain.SignIn{PasswordKeys: []string{"k1", "k2"}, At: d.signInAt, Lag: d.vouch.Lag}
+	if d.err != nil {
+		return iamdomain.SignIn{}, d.err
+	}
+	if login == "broken.row" {
+		return found, fmt.Errorf("open person p-9: %w", iamdomain.ErrRowUnreadable)
+	}
+	var err error
+	if found.Person, _, err = d.PersonByLoginVouched(ctx, login); found.Person.ID != "" {
+		found.Person.Credentials = append(found.Person.Credentials, signInCredentials...)
+		found.Person.IssuerLink = "blind-of-the-issuers-account"
+	}
+	return found, err
 }
 
 func (d directory) SeatHoldersHeld(ctx context.Context) ([]iamdomain.SeatHolder, error) {

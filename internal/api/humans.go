@@ -212,7 +212,7 @@ func signInSurface(boot *config.Bootstrap, e *engine.Engine) (
 		return nil, nil, errors.New("api: sign-in needs a keyring. Set " +
 			"`secrets.keys` in this node's config file")
 	}
-	issuer, err := issuerOf(boot)
+	issuer, err := issuerOf(boot, e.FleetTime())
 	if err != nil {
 		return nil, nil, err
 	}
@@ -246,8 +246,12 @@ func signInSurface(boot *config.Bootstrap, e *engine.Engine) (
 		Behalf: func(person iam.Principal) authapi.Writer { return writer.For(person) },
 		// A SIGN-OUT ENDS SESSIONS THROUGH ANOTHER DATA NODE while this
 		// node's own identity copy is out of service.
-		Ends:     e.SessionEnds(writer),
-		EndsFor:  func(person iam.Principal) authapi.Ender { return e.SessionEnds(writer.For(person)) },
+		Ends:    e.SessionEnds(writer),
+		EndsFor: func(person iam.Principal) authapi.Ender { return e.SessionEnds(writer.For(person)) },
+		// AND A PASSWORD SIGN-IN WRITES THROUGH ONE where its rows came from one.
+		Elsewhere: func(person iam.Principal) authapi.Opener {
+			return e.SignInElsewhere(writer.For(person).Author())
+		},
 		Signer:   signer,
 		Hasher:   credential.NewHasher(credential.Default(), credential.VerifyCap()),
 		Throttle: throttle,
@@ -269,6 +273,8 @@ func signInSurface(boot *config.Bootstrap, e *engine.Engine) (
 		Issuer: issuer,
 		// THE FLEET'S CLAIMS, where a notice from the issuer is taken once.
 		Claims: e.Backends().Fleet,
+		// AND ITS MARKS, which a sign-in still under way is judged by.
+		Marks: e.Backends().Fleet,
 		// THE BROWSERS PEOPLE ARE TOLD ON, the ones the sweep judges and
 		// messages go to.
 		Devices: devices,
@@ -305,7 +311,7 @@ func signInSurface(boot *config.Bootstrap, e *engine.Engine) (
 // one: the issuer and the endpoints it publishes are the operator's chosen root
 // of trust, which a deployment may reach over a private path; internal/oidc
 // bounds each request and follows no redirect.
-func issuerOf(boot *config.Bootstrap) (authapi.RelyingParty, error) {
+func issuerOf(boot *config.Bootstrap, fleet fleettime.Clock) (authapi.RelyingParty, error) {
 	configured := boot.API.Auth.OIDC
 	if !configured.Configured() {
 		return nil, nil
@@ -314,6 +320,7 @@ func issuerOf(boot *config.Bootstrap) (authapi.RelyingParty, error) {
 		Issuer: configured.Issuer, ClientID: configured.ClientID,
 		RedirectURL: boot.API.ExternalBase() + config.OIDCCallbackPath,
 		Client:      httpx.Client(0),
+		Fleet:       fleet,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("api: the issuer `api.auth.oidc` names: %w", err)
@@ -342,6 +349,16 @@ func (d signInDirectory) SessionStanding(ctx context.Context, lineage string,
 
 	held, err := d.engine.SessionStanding(ctx, lineage)
 	return held.Owner, held.Live(fleet), err
+}
+
+// SignIn reads this node's rows, or a data node's while its own copy is out of
+// service ([engine.Engine.SignIn]).
+func (d signInDirectory) SignIn(ctx context.Context, login, emailBlind string) (iamdomain.SignIn, error) {
+	found, err := d.engine.SignIn(ctx, login, emailBlind)
+	if errors.Is(err, engine.ErrNoSignInRows) {
+		err = fmt.Errorf("%w: %w", authapi.ErrNoRows, err)
+	}
+	return found, err
 }
 
 func (d signInDirectory) SessionsToSignOut(ctx context.Context, person, under string,
@@ -387,7 +404,8 @@ func directorySurface(boot *config.Bootstrap, e *engine.Engine) (guardedMounter,
 			"Set `secrets.keys` in this node's config file")
 	}
 	surface, err := iamapi.New(iamapi.Options{
-		Directory: reader, Fleet: e.FleetTime(),
+		// THIS NODE'S ROWS OR ANOTHER'S, by whether its own copy is in service.
+		Directory: e.PeopleRows(), Fleet: e.FleetTime(),
 		// What whatever runs the engine withholds: the identity trail is
 		// the audit log's (ADR-0209).
 		Withheld: engine.WithheldFeatures(e),

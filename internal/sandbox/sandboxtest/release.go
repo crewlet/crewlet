@@ -71,7 +71,7 @@ func testAReleaseOfAnotherLaunchIsRefused(t *testing.T, s sandbox.PendingStore) 
 	}
 	// Nor once the new job is claimed in its turn: the status is the same,
 	// and only the launch tells the two claims apart.
-	if suspended, err := s.MarkSuspended(t.Context(), "t1", suspension()); err != nil || !suspended {
+	if suspended, err := s.MarkSuspended(t.Context(), "t1", suspension(t, s, "t1")); err != nil || !suspended {
 		t.Fatalf("mark suspended: suspended=%v err=%v", suspended, err)
 	}
 	next := mustClaim(t, s, "t1")

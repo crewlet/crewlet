@@ -829,6 +829,9 @@ var zeroByMethod = map[string]string{
 	"fleettime.Deadline": "the zero instant, as time.Time's: its IsZero is its time's, so a value " +
 		"field's absence decodes as the zero Deadline, which every reader asks IsZero of before it " +
 		"judges one (an advisor move's effect check, which its writer requires on an applied move)",
+	"fleettime.Proved": "the zero instant, as time.Time's: its IsZero is its time's, so a value " +
+		"field's absence decodes as the zero Proved, a session opened on no proof, which is never " +
+		"fresh and which the session's record states as nothing",
 	"statelog.Position": "a position that names nothing (statelog's own definition): its absence " +
 		"decodes as Go's zero, which names nothing too",
 	"statelog.Position.Stream": "a zero position names nothing, so no reader judges its stream: " +
@@ -1081,6 +1084,8 @@ var decodesItself = map[string]string{
 	"fleettime.Started": "time.Time's RFC 3339 string, decoded by time.Time's own method and " +
 		"made UTC: it holds no member to drop",
 	"fleettime.Deadline": "time.Time's RFC 3339 string, decoded by time.Time's own method and " +
+		"made UTC: it holds no member to drop",
+	"fleettime.Proved": "time.Time's RFC 3339 string, decoded by time.Time's own method and " +
 		"made UTC: it holds no member to drop",
 	"jsontext.Value": "json.RawMessage: the bytes as their writer wrote them — a datastore " +
 		"document, a canonical snapshot — which are data, and which nothing on the wire decodes",

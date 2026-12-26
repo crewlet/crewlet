@@ -123,6 +123,31 @@ func (c Clock) AskedAt() (floor, ceiling time.Time) {
 // a [CalendarDeadline].
 func (c Clock) CalendarAt() time.Time { return c.latest() }
 
+// Outside is ONE reading of c to judge what somebody outside the engine dates on a
+// clock of their own, as a token's issuer does: neither stamped nor handed on, only
+// taken or refused here (package doc, "Converting at receipt").
+type Outside struct {
+	earliest, latest time.Time
+	measured         bool
+}
+
+// Outside reads it.
+func (c Clock) Outside() Outside {
+	t, within, measured := c.read()
+	return Outside{earliest: t.Add(-within), latest: t.Add(within), measured: measured}
+}
+
+// Past reports whether t has surely gone by, on the earliest it can be now.
+func (o Outside) Past(t time.Time) bool { return o.earliest.After(t) }
+
+// ToCome reports whether t is surely still to come, on the latest it can be now.
+func (o Outside) ToCome(t time.Time) bool { return t.After(o.latest) }
+
+// Measured reports whether a measure within c's cap bounded the reading. Without
+// one both answers are this node's own clock's, so a refusal by either may be that
+// clock's fault: it is "ask again", never "no".
+func (o Outside) Measured() bool { return o.measured }
+
 // Pinned is c fixed at ONE reading: this node's clock and its measure, read
 // once, here, so every later stamp and judgement of the result is made at that
 // one instant, on the edges it gave. For one decision asked several times, as
@@ -158,9 +183,24 @@ var errNoMeasure = errors.New("fleettime: a Happened was minted on a measured cl
 // its own clock at once; a pinned one answers [ErrUnmeasured] rather than
 // wait.
 func (c Clock) Happened(ctx context.Context) (Happened, error) {
+	return c.HappenedBy(ctx, time.Time{})
+}
+
+// HappenedBy is [Clock.Happened] for an event from outside the engine that had
+// happened by the instant by, on the fleet's time (package doc, "Converting at
+// receipt"): stamped then, or now where that is still to come. A zero by bounds
+// nothing. It takes the INSTANT and never its age, which a caller has only this
+// node's own clock to work out on, and which is off by all that clock is.
+func (c Clock) HappenedBy(ctx context.Context, by time.Time) (Happened, error) {
 	c.mustBeMade()
+	stamped := func(latest time.Time) Happened {
+		if !by.IsZero() && by.Before(latest) {
+			latest = by.UTC()
+		}
+		return Happened{at: latest}
+	}
 	if c.offset == nil {
-		return Happened{at: c.now().UTC()}, nil
+		return stamped(c.now().UTC()), nil
 	}
 	most := WindowClockErr
 	if c.most > 0 {
@@ -177,9 +217,9 @@ func (c Clock) Happened(ctx context.Context) (Happened, error) {
 			next = c.next()
 		}
 		now := c.now().UTC()
-		d, within, ok := c.offset()
+		off, within, ok := c.offset()
 		if ok && within >= 0 && within <= most {
-			return Happened{at: now.Add(-d).Add(within)}, nil
+			return stamped(now.Add(-off).Add(within)), nil
 		}
 		if c.pinned {
 			return Happened{}, ErrUnmeasured

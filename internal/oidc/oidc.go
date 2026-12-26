@@ -54,8 +54,12 @@
 // no proof of it; `sub` is 1 to 255 printable ASCII characters (Core 1.0 2);
 // `email_verified` is the JSON literal true and `email` is present, as text
 // with no control character (an internationalized address included), because
-// an invitation is redeemed only by the address it was issued to. Every instant is
-// held to [Skew] and nothing wider.
+// an invitation is redeemed only by the address it was issued to.
+//
+// EVERY INSTANT IS JUDGED ON THE FLEET'S TIME ([Settings.Fleet]), held to [Skew] and
+// nothing wider: too old by the earliest it can be, still to come by the latest. A
+// node with no measure of it judges on its own clock, and what it would refuse for
+// its time alone it answers as [ErrUndated], after every other rule had its say.
 //
 // # An issuer's notice
 //
@@ -111,6 +115,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/crewlet/crewlet/internal/fleettime"
 )
 
 // Scope is what a sign-in asks the issuer for: the subject, and a verified
@@ -120,10 +126,15 @@ const Scope = "openid email"
 // MethodS256 is the one PKCE challenge method this package sends.
 const MethodS256 = "S256"
 
-// Skew is how far the issuer's clock may stand from this node's on any instant
+// Skew is how far the issuer's clock may stand from the fleet's time on any instant
 // a token carries: the 60 seconds internal/ssh's certificates already give an
 // outside party's clock. Both run NTP; a token further off is refused.
 const Skew = 60 * time.Second
+
+// Ahead is how far past the fleet's time an accepted token's `iat` may stand:
+// [Skew], judged on the latest that time can be, which a node's measure may put
+// twice [fleettime.WindowClockErr] past it.
+const Ahead = Skew + 2*fleettime.WindowClockErr
 
 const (
 	// requestBudget bounds one request to the issuer, its answer included: an
@@ -173,14 +184,29 @@ const flightBytes = 32
 // answered 5xx or 429, or answered what this engine cannot read.
 var ErrUnreachable = errors.New("oidc: the issuer could not be reached")
 
-// ErrUnusable is a discovery document this engine will not sign in with. It
-// wraps [ErrUnreachable], so it is answered as one; it is the operator's to fix.
-var ErrUnusable = fmt.Errorf("%w: its discovery document is not one this engine signs in with",
-	ErrUnreachable)
+// waits is a fault answered as an [ErrUnreachable] is, though the issuer was reached
+// or never asked: it says what is wrong in words of its own, or whoever reads the log
+// looks at the issuer or the network for it.
+type waits string
+
+func (w waits) Error() string { return string(w) }
+
+// Unwrap makes it an [ErrUnreachable] to errors.Is.
+func (w waits) Unwrap() error { return ErrUnreachable }
+
+// ErrUnusable is a discovery document this engine will not sign in with: answered
+// as an [ErrUnreachable], and the operator's to fix.
+var ErrUnusable error = waits("oidc: the issuer's discovery document is not one this engine signs in with")
+
+// ErrUndated is a token refused for its time alone by a node with no measure of the
+// fleet's: its own clock may be what is off, so it is no [Refusal]. A measure comes
+// with the node's next beat or two, so it is answered as an [ErrUnreachable].
+var ErrUndated error = waits("oidc: this node has no measure of the fleet's time, and on its own " +
+	"clock the token is too old or still to come")
 
 // ErrBusy is a code exchange past the node's bounds ([ExchangeConcurrency],
-// [ExchangeRate]): a fault waiting clears, so it wraps [ErrUnreachable].
-var ErrBusy = fmt.Errorf("%w: this node is exchanging as many codes as it allows", ErrUnreachable)
+// [ExchangeRate]): a fault waiting clears, so it is answered as an [ErrUnreachable].
+var ErrBusy error = waits("oidc: this node is exchanging as many codes as it allows")
 
 // The bounds on the code exchanges one node makes, node-wide and never per
 // caller: a caller can mint flights at will, and each matched return is an
@@ -211,7 +237,11 @@ type Settings struct {
 	RedirectURL string
 	// Client sends every request; the engine's is internal/httpx's.
 	Client *http.Client
-	// Now is the clock; nil is time.Now.
+	// Fleet is the time every instant the issuer states is judged on, and a
+	// request object is dated by. REQUIRED.
+	Fleet fleettime.Clock
+	// Now is this node's own clock, for the ages of what was read of the issuer
+	// and the pace of the exchanges; nil is time.Now.
 	Now func() time.Time
 }
 
@@ -219,6 +249,7 @@ type Settings struct {
 type RelyingParty struct {
 	issuer, clientID, redirect string
 	client                     *http.Client
+	fleet                      fleettime.Clock
 	now                        func() time.Time
 
 	// reading admits one read of the issuer at a time.
@@ -260,6 +291,9 @@ func New(s Settings) (*RelyingParty, error) {
 	if s.Client == nil {
 		return nil, errors.New("oidc: a relying party needs an HTTP client")
 	}
+	if s.Fleet.IsZero() {
+		return nil, errors.New("oidc: a relying party needs the fleet's clock to judge the issuer's tokens on")
+	}
 	client := *s.Client
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	now := s.Now
@@ -268,7 +302,7 @@ func New(s Settings) (*RelyingParty, error) {
 	}
 	return &RelyingParty{
 		issuer: s.Issuer, clientID: s.ClientID, redirect: s.RedirectURL,
-		client: &client, now: now, reading: make(chan struct{}, 1),
+		client: &client, fleet: s.Fleet.WithinAtMost(fleettime.WindowClockErr), now: now, reading: make(chan struct{}, 1),
 		exchanging: make(chan struct{}, ExchangeConcurrency),
 	}, nil
 }
@@ -324,6 +358,9 @@ type Flight struct {
 	// Began is when the flight was minted; an ID token issued before it is
 	// refused.
 	Began time.Time
+	// Undated is a flight whose node had no measure of the fleet's time to date
+	// Began by, so an ID token that seems issued before it is [ErrUndated].
+	Undated bool
 }
 
 // NewFlight mints a flight beginning at now.

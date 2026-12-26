@@ -44,12 +44,12 @@ func externalLeaseNode(t *testing.T) (*Backends, *kv.Store) {
 
 // leaseNodeOf opens b's backends with the KV's leases, closed with the case,
 // and is its lease store as the engine wired it.
-func leaseNodeOf(t *testing.T, b config.Bootstrap) (*Backends, *kv.Store) {
+func leaseNodeOf(t *testing.T, b config.Bootstrap, opts ...queue.Option) (*Backends, *kv.Store) {
 	t.Helper()
 	b.Store.Path = filepath.Join(t.TempDir(), "crewlet.db")
 	b.Coordination.Type = config.CoordinationEmbeddedKV
 	SeedStore(t, &b)
-	back, err := OpenBackends(t.Context(), &b, nil)
+	back, err := OpenBackends(t.Context(), &b, nil, opts...)
 	if err != nil {
 		t.Fatalf("OpenBackends: %v", err)
 	}

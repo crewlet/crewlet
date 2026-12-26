@@ -136,9 +136,11 @@ var ErrNotFound = errors.New("no such person")
 func (r *Reader) Resolve(ctx context.Context, lineage, person string) (
 	session.Identity, error) {
 
+	through := r.Through()
 	out := session.Identity{
-		Applied: uint64(r.reached().Packed()),
-		Lag:     r.lag(),
+		Applied:   uint64(through.At.Packed()),
+		AppliedOn: through.KeyedTo,
+		Lag:       r.lag(),
 	}
 	err := r.withTx(ctx, func(tx *sql.Tx) error {
 		// THE DEFERRAL IS READ IN THE ROWS' OWN SNAPSHOT: a record this node
@@ -271,11 +273,11 @@ func readSessionRow(ctx context.Context, tx *sql.Tx, lineage string,
 	return nil
 }
 
-// personStandingStatement is one person's stage, login, seat and document, by
-// their row's key: what a session's person ([readPersonRow]) and a token's
+// personStandingStatement is one person's stage, login, seat, issuer link and
+// document, by their row's key: what a session's person ([readPersonRow]) and a token's
 // owner ([readTokenOwner]) are read as.
 const personStandingStatement = `
-	SELECT stage, login, seat_id, document
+	SELECT stage, login, seat_id, issuer_blind, document
 	  FROM iam_people WHERE id = ?`
 
 // readPersonRow fills one person's facts, opening the document for the two
@@ -287,11 +289,11 @@ func readPersonRow(ctx context.Context, tx *sql.Tx, person string,
 		return nil
 	}
 	var (
-		stage, login, seat string
-		document           []byte
+		stage, login, seat, issuer string
+		document                   []byte
 	)
 	err := tx.QueryRowContext(ctx, personStandingStatement, person).
-		Scan(&stage, &login, &seat, &document)
+		Scan(&stage, &login, &seat, &issuer, &document)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return nil
@@ -312,6 +314,7 @@ func readPersonRow(ctx context.Context, tx *sql.Tx, person string,
 	out.Login = login
 	out.Grants = doc.Grants
 	out.Seat = seat
+	out.IssuerLink = issuer
 	return nil
 }
 
@@ -353,7 +356,9 @@ func readEpoch(ctx context.Context, tx *sql.Tx, subject string, out *uint64) err
 // ALWAYS THE UNKNOWN ARM: answering a newer peer's row "no such token" would
 // break a pipeline's credential for the length of an upgrade.
 func (r *Reader) MachineToken(ctx context.Context, id string) (credential.TokenRow, error) {
-	out := credential.TokenRow{Applied: uint64(r.reached().Packed()), Lag: r.lag()}
+	through := r.Through()
+	out := credential.TokenRow{Applied: uint64(through.At.Packed()), AppliedOn: through.KeyedTo,
+		Lag: r.lag()}
 	var owner string
 	err := r.withTx(ctx, func(tx *sql.Tx) error {
 		var (
@@ -408,11 +413,11 @@ func readTokenOwner(ctx context.Context, tx *sql.Tx, id string,
 	out *credential.TokenOwner) error {
 
 	var (
-		stage, login, seat string
-		document           []byte
+		stage, login, seat, issuer string // issuer is no part of a token's owner
+		document                   []byte
 	)
 	err := tx.QueryRowContext(ctx, personStandingStatement, id).
-		Scan(&stage, &login, &seat, &document)
+		Scan(&stage, &login, &seat, &issuer, &document)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return nil
@@ -466,6 +471,10 @@ type Sighting struct {
 	Credentials []Credential
 	Grants      []iam.Grant
 	Seat        string
+
+	// IssuerLink is the blind of the issuer's account linked to the person
+	// (ADR-0185), empty for none: what an issuer's notice names them by.
+	IssuerLink string
 }
 
 // PersonByLogin resolves a login to the person who holds it.
@@ -489,7 +498,28 @@ type SignIn struct {
 	// could sign in with one are sealed under, in order. About the COMPANY,
 	// never this person, so an answer that depends on it is every login's.
 	PasswordKeys []string
+
+	// At is what these rows were current through before they were read, and Lag
+	// how far behind the log they were.
+	At  statelog.Position
+	Lag time.Duration
+
+	// Elsewhere is set by an asker that had another node answer (internal/engine):
+	// what this sign-in writes is written through another node too. No node
+	// states it of its own answer.
+	Elsewhere bool
 }
+
+// ErrRowUnreadable is a name this node's rows can't resolve for a reason about
+// THAT NAME'S ROW alone: two people hold it, or its document doesn't open. It
+// says nothing about any other name, so a sign-in answers it as nobody.
+var ErrRowUnreadable = errors.New("iamdomain: the person this name leads to can't be read here")
+
+// rowFault is a failure [ErrRowUnreadable] is asked of, in its own words.
+type rowFault struct{ error }
+
+func (f rowFault) Unwrap() error        { return f.error }
+func (f rowFault) Is(target error) bool { return target == ErrRowUnreadable }
 
 // SignIn resolves a login or, where that is empty, an address's blind to the
 // person who holds it, with the keys passwords are sealed under in the same
@@ -502,8 +532,9 @@ type SignIn struct {
 // address would reach a seat and a different person.
 func (r *Reader) SignIn(ctx context.Context, login, emailBlind string) (SignIn, error) {
 	var out SignIn
+	at, lag := r.reached(), r.lag()
 	err := r.withTx(ctx, func(tx *sql.Tx) error {
-		out = SignIn{}
+		out = SignIn{At: at, Lag: lag}
 		var err error
 		if out.PasswordKeys, err = r.passwordKeysIn(ctx, tx); err != nil {
 			return fmt.Errorf("iamdomain: read which keys passwords are sealed under: %w", err)
@@ -578,6 +609,29 @@ func (r *Reader) PersonByIssuer(ctx context.Context, blind string) (Sighting, Co
 	return held, at, nil
 }
 
+// IssuerHolder is who holds an issuer link's blind for a notice about it, or empty
+// for nobody, and whether these rows vouch for that at end, the identity log's end
+// the caller read before: a link this node has not applied is a person the notice is
+// about, never nobody.
+func (r *Reader) IssuerHolder(ctx context.Context, blind string, end uint64) (
+	person string, vouched bool, err error) {
+
+	if blind == "" {
+		return "", false, errors.New("iamdomain: an issuer link is read by its blind")
+	}
+	var held Sighting
+	err = r.withTx(ctx, func(tx *sql.Tx) (err error) {
+		if vouched, err = vouches(ctx, tx, end); err != nil {
+			return err
+		}
+		return sightingIn(ctx, tx, sightingByIssuer, blind, &held)
+	})
+	if err != nil {
+		return "", false, err
+	}
+	return held.ID, vouched, nil
+}
+
 // sightingQuery is one of the three sightings: the holders of one value (LIMIT
 // 2, because two rows are the unknown arm, [sightingIn]) and what that value
 // is called in a refusal a person reads.
@@ -588,13 +642,13 @@ type sightingQuery struct {
 // The three sightings, each a seek of its value's own plain index.
 var (
 	sightingByLogin = sightingQuery{value: "login", statement: `
-		SELECT id, stage, login, seat_id, document
+		SELECT id, stage, login, seat_id, issuer_blind, document
 		  FROM iam_people WHERE login = ? LIMIT 2`}
 	sightingByBlind = sightingQuery{value: "address", statement: `
-		SELECT id, stage, login, seat_id, document
+		SELECT id, stage, login, seat_id, issuer_blind, document
 		  FROM iam_people WHERE email_blind = ? LIMIT 2`}
 	sightingByIssuer = sightingQuery{value: "issuer account", statement: `
-		SELECT id, stage, login, seat_id, document
+		SELECT id, stage, login, seat_id, issuer_blind, document
 		  FROM iam_people WHERE issuer_blind = ? LIMIT 2`}
 )
 
@@ -634,18 +688,18 @@ func sightingIn(ctx context.Context, tx *sql.Tx, by sightingQuery, token string,
 	}
 	defer func() { _ = rows.Close() }()
 	var (
-		found                  int
-		id, stage, login, seat string
-		document               []byte
+		found                          int
+		id, stage, login, seat, issuer string
+		document                       []byte
 	)
 	for rows.Next() {
 		found++
 		if found > 1 {
-			return fmt.Errorf("%w: this node has two people with the same "+
+			return rowFault{fmt.Errorf("%w: this node has two people with the same "+
 				"%s. Try again on another node",
-				statelog.ErrUnavailable, by.value)
+				statelog.ErrUnavailable, by.value)}
 		}
-		if err = rows.Scan(&id, &stage, &login, &seat, &document); err != nil {
+		if err = rows.Scan(&id, &stage, &login, &seat, &issuer, &document); err != nil {
 			return fmt.Errorf("iamdomain: resolve a person: %w", err)
 		}
 	}
@@ -660,7 +714,7 @@ func sightingIn(ctx context.Context, tx *sql.Tx, by sightingQuery, token string,
 	out.ID = id
 	doc, err := DecodePerson(document)
 	if err != nil {
-		return fmt.Errorf("iamdomain: open person %q: %w", out.ID, err)
+		return rowFault{fmt.Errorf("iamdomain: open person %q: %w", out.ID, err)}
 	}
 	out.Kind = doc.Kind
 	// THE COLUMN, for [readPersonRow]'s reason: else a suspended person
@@ -670,6 +724,7 @@ func sightingIn(ctx context.Context, tx *sql.Tx, by sightingQuery, token string,
 	out.Credentials = doc.Credentials
 	out.Grants = doc.Grants
 	out.Seat = seat
+	out.IssuerLink = issuer
 	return nil
 }
 
@@ -1451,10 +1506,6 @@ func (r *Reader) SeatHoldersHeld(ctx context.Context) ([]SeatHolder, error) {
 	return r.seatHolders(ctx, statelog.RowsOf(ctx))
 }
 
-// errHoldersPastAnswer refuses a registry past the bytes one read answers.
-var errHoldersPastAnswer = fmt.Errorf("iamdomain: the seat bindings pass the %d bytes one read answers",
-	statelog.AnswerBytes)
-
 // seatHolders reads the registry, held to held's bytes (whole for nil).
 func (r *Reader) seatHolders(ctx context.Context, held *statelog.RowBytes) ([]SeatHolder, error) {
 	var out []SeatHolder
@@ -1474,7 +1525,7 @@ func (r *Reader) seatHolders(ctx context.Context, held *statelog.RowBytes) ([]Se
 			holder.Stage = iam.Stage(stage)
 			if held != nil && !held.TakeEncoded(holder) {
 				_ = rows.Close()
-				return errHoldersPastAnswer
+				return errPastAnswer
 			}
 			out = append(out, holder)
 		}
@@ -1500,7 +1551,7 @@ func (r *Reader) seatHolders(ctx context.Context, held *statelog.RowBytes) ([]Se
 			}
 			if held != nil && !held.TakeEncoded(holder) {
 				_ = removed.Close()
-				return errHoldersPastAnswer
+				return errPastAnswer
 			}
 			out = append(out, holder)
 		}

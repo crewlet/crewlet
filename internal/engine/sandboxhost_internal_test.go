@@ -197,7 +197,7 @@ func runOnHost(t *testing.T, store sandbox.PendingStore, host *hostNode, turnID 
 		t.Fatalf("AttachSandbox: %v", err)
 	}
 	if ok, err := store.MarkSuspended(ctx, turnID, sandbox.Suspension{
-		State: json.RawMessage(`{"version":4,"iteration":1}`)}); err != nil || !ok {
+		Launch: sandboxtest.JobOf(t, store, turnID), State: json.RawMessage(`{"version":4,"iteration":1}`)}); err != nil || !ok {
 		t.Fatalf("MarkSuspended = %v, %v", ok, err)
 	}
 	run, _, err := store.Get(ctx, turnID)

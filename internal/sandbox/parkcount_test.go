@@ -7,6 +7,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 )
 
 // A PARK IS COUNTED FROM WHEN ITS TURN PARKED, OR FROM WHEN ANOTHER HOLDER TOOK
@@ -24,7 +25,8 @@ func TestAParkIsCountedFromItsParkOrItsTakeOver(t *testing.T) {
 		t.Fatal(err)
 	}
 	parked := time.Date(2026, 9, 23, 9, 0, 0, 0, time.UTC)
-	if ok, err := store.MarkSuspended(ctx, "t1", sandbox.Suspension{State: []byte(`{}`), At: parked}); err != nil || !ok {
+	if ok, err := store.MarkSuspended(ctx, "t1", sandbox.Suspension{Launch: sandboxtest.JobOf(t, store, "t1"),
+		State: []byte(`{}`), At: parked}); err != nil || !ok {
 		t.Fatalf("park: %v %v", ok, err)
 	}
 	run, _, err := store.Get(ctx, "t1")

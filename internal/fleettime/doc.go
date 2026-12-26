@@ -24,7 +24,8 @@
 // applies, an end an agent picks) enters on ONE node, which measures what is
 // left of it on one reading of its own clock, d = t − now, and mints
 // [Clock.DeadlineIn](d) on that same reading, held to [WindowClockErr] (an
-// act it dates in the past, d = now − t, mints [Clock.ProvedAgo](d)). It
+// act it dates in the past, d = now − t, mints [Clock.ProvedAgo](d); one other
+// nodes order theirs against mints [Clock.HappenedBy](t), which takes no d). It
 // travels as that Deadline wherever the record carrying it has no store stamp
 // of the write being judged (ADR-0203; one with such a stamp carries d and is
 // judged on the store's clock, ADR-0210). So it is never early relative to the
@@ -137,6 +138,10 @@
 //   - Clock.AskedAt: one reading's two edges for a read pinned across nodes,
 //     its horizon counted back from the earliest and its newest rows capped
 //     at the latest, so neither end hides a row early.
+//   - Clock.Outside: one reading to take or refuse an instant somebody outside
+//     dates on their own clock, a token's issuer say, which is judged once and
+//     never handed on: gone by at the earliest edge, still to come at the latest,
+//     and whether a measure bounded either.
 //
 // # What is deliberately absent
 //
@@ -144,7 +149,8 @@
 // or between two proofs: two stamps compare only through a method naming both types
 // ([Deadline.Sooner], [Deadline.Later], [Lapse.Sooner], [Lapse.After],
 // [Started.Deadline], [Proved.Lapse], [Started.After], [Started.Before],
-// [Proved.After], [Happened.SurelyAfter]), which reads no clock, and a stamp
+// [Started.SurelyAfter], [Proved.After], [Happened.SurelyAfter],
+// [Happened.Later]), which reads no clock, and a stamp
 // judges only against a [Clock]. A raw time.Time edge is not exported either,
 // but the calendar's cut behind its marker: a caller that needs one is a judge
 // this package does not yet name, and gets a method here rather than an escape.

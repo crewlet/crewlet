@@ -161,9 +161,9 @@ type Callback struct {
 
 // grant is one code the issuer minted, and what redeeming it is held to.
 type grant struct {
-	clientID, redirect, challenge, method, nonce string
-	person                                       Person
-	used                                         bool
+	clientID, redirect, challenge, method, nonce, sid string
+	person                                            Person
+	used                                              bool
 }
 
 // Issuer is the issuer a test serves.
@@ -377,8 +377,10 @@ func (i *Issuer) grantCode(clientID, redirect, challenge, method, nonce, state s
 	code := random()
 	i.mu.Lock()
 	defer i.mu.Unlock()
+	i.sessions++
+	i.lastSID = fmt.Sprintf("sid-%d", i.sessions)
 	i.codes[code] = &grant{clientID: clientID, redirect: redirect, challenge: challenge,
-		method: method, nonce: nonce, person: p}
+		method: method, nonce: nonce, sid: i.lastSID, person: p}
 	return Callback{Code: code, State: state, RedirectURI: redirect}
 }
 
@@ -499,13 +501,11 @@ func (i *Issuer) serveToken(w http.ResponseWriter, r *http.Request) {
 // Called with i.mu held.
 func (i *Issuer) mint(g *grant) (string, error) {
 	now := i.now().UTC()
-	i.sessions++
-	i.lastSID = fmt.Sprintf("sid-%d", i.sessions)
 	subject := i.subjectLocked(g.clientID, g.person.Key)
 	t := &Token{Header: map[string]any{"typ": "JWT"}, Claims: map[string]any{
 		"iss": i.URL, "sub": subject, "aud": g.clientID, "nonce": g.nonce,
 		"iat": now.Unix(), "exp": now.Add(5 * time.Minute).Unix(),
-		"email": g.person.Email, "email_verified": true, "sid": i.lastSID,
+		"email": g.person.Email, "email_verified": true, "sid": g.sid,
 		// What an engine must never read: a proof of age, a method and a level.
 		"auth_time": now.Unix(), "amr": []string{"pwd", "mfa"}, "acr": "urn:example:loa:high",
 	}}
@@ -640,8 +640,9 @@ func (i *Issuer) Sign(tb testing.TB, t *Token) string {
 	return signed
 }
 
-// LastSessionID is the `sid` of the last ID token the issuer minted: the
-// issuer's session a sign-in opened, which a logout token names.
+// LastSessionID is the `sid` of the session the issuer opened last, as it answered
+// an authorization request: what that sign-in's ID token carries once its code is
+// exchanged, and what a logout token names.
 func (i *Issuer) LastSessionID() string {
 	i.mu.Lock()
 	defer i.mu.Unlock()

@@ -620,7 +620,7 @@ func (l *agentLauncher) launch(ctx context.Context, req runner.AgentRunRequest) 
 	if l.notes != nil {
 		e.runSteers.briefedWakes(ctx, l.notes.run, result.LaunchID, req.Round, req.Wakes)
 	}
-	return runner.Launched{LaunchID: result.LaunchID, BridgeFrom: bridgeFrom}, nil
+	return runner.Launched{LaunchID: result.LaunchID, Fence: result.Fence, BridgeFrom: bridgeFrom}, nil
 }
 
 // floorUnusedOutcome is what a launch whose floor drops the briefs told by a

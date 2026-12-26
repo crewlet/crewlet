@@ -72,6 +72,10 @@ type dataPathTiming struct {
 	// probe asks the fleet's JetStream once: an AccountInfo on the queue's
 	// own client.
 	probe func(context.Context) error
+	// after runs once a probe is answered with success, one at a time and BESIDE THE NEXT PROBES,
+	// which may not wait for it: the data path's reads what its writes are judged by
+	// ([Queue.learnCopies]). Nil runs nothing.
+	after func(context.Context)
 }
 
 // dataPath is a queue's proof that the fleet's JetStream answers on the path
@@ -156,11 +160,11 @@ func (d *dataPath) run(ctx context.Context) {
 	defer close(d.done)
 	tick := time.NewTicker(d.timing.every)
 	defer tick.Stop()
-	answered := make(chan struct{}, 1)
+	answered, after := make(chan bool, 1), make(chan struct{}, 1)
 	var cancel context.CancelFunc
 	var sent time.Time
 	var gen uint64
-	out := false
+	out, reads := false, false
 	abandon := func() {
 		if out {
 			cancel()
@@ -179,8 +183,9 @@ func (d *dataPath) run(ctx context.Context) {
 		var probeCtx context.Context
 		probeCtx, cancel = context.WithTimeout(ctx, d.timing.cap)
 		go func(asked uint64) {
-			d.answer(asked, d.timing.probe(probeCtx))
-			answered <- struct{}{}
+			err := d.timing.probe(probeCtx)
+			d.answer(asked, err)
+			answered <- err == nil
 		}(gen)
 	}
 	// moved moves a link the verdict refuses, reporting whether it did: no
@@ -200,10 +205,22 @@ func (d *dataPath) run(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			abandon()
+			if reads {
+				<-after
+			}
 			return
-		case <-answered:
+		case <-after:
+			reads = false
+		case well := <-answered:
 			cancel()
 			out = false
+			if well && !reads && d.timing.after != nil {
+				reads = true
+				go func() {
+					d.timing.after(ctx)
+					after <- struct{}{}
+				}()
+			}
 			moved()
 		case <-tick.C:
 			if !moved() && d.hop(time.Now()) == nil {
@@ -429,6 +446,7 @@ func (q *Queue) dataPathTiming() dataPathTiming {
 			return err
 		}
 	}
+	t.after = q.learnCopies
 	return t
 }
 

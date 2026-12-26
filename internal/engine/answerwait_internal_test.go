@@ -694,7 +694,7 @@ func answeredRun(t *testing.T, seal *sandbox.AnswerSeal, store sandbox.PendingSt
 		t.Fatalf("BeginLaunch: %v", err)
 	}
 	if _, err := store.MarkSuspended(ctx, turnID, sandbox.Suspension{
-		State: json.RawMessage(`{"messages":[]}`)}); err != nil {
+		Launch: sandboxtest.JobOf(t, store, turnID), State: json.RawMessage(`{"messages":[]}`)}); err != nil {
 		t.Fatalf("MarkSuspended: %v", err)
 	}
 	asked := time.Now().UTC()
