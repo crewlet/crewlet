@@ -2961,20 +2961,20 @@ func TestAGatedFieldFollowsTheAnswerThatRevealsIt(t *testing.T) {
 				at[req.Field] = i
 			}
 			for i, req := range tc.reqs {
-				if req.RequiredWhen == nil {
+				if req.AskedWhen == nil {
 					continue
 				}
-				gate, declared := at[req.RequiredWhen.Field]
+				gate, declared := at[req.AskedWhen.Field]
 				if !declared {
 					t.Errorf("%s.%s is gated on %q, which this app declares "+
 						"nowhere — so the gate is shut for ever and the field "+
-						"can never appear", tc.kind, req.Field, req.RequiredWhen.Field)
+						"can never appear", tc.kind, req.Field, req.AskedWhen.Field)
 					continue
 				}
 				if gate > i {
 					t.Errorf("%s.%s is gated on %q and is declared above it, "+
 						"so it appears where the reader has already been",
-						tc.kind, req.Field, req.RequiredWhen.Field)
+						tc.kind, req.Field, req.AskedWhen.Field)
 				}
 			}
 		})
