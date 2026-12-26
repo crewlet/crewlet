@@ -218,11 +218,13 @@ func newBench(t *testing.T) *bench {
 // tool sends one of the definition's tools as an agent.
 func (b *bench) tool(t *testing.T, name, agent string, args map[string]any) (*Answer, error) {
 	t.Helper()
-	i := slices.IndexFunc(b.def.Tools, func(t module.Tool) bool { return t.Name == name })
-	if i < 0 {
-		t.Fatalf("the desk has no tool %s", name)
-	}
-	return b.Send(t.Context(), &b.def.Tools[i].Request, For{Agent: agent, Args: args})
+	return b.Send(t.Context(), b.request(name), For{Agent: agent, Args: args})
+}
+
+// request is what a tool of the definition sends.
+func (b *bench) request(tool string) *module.Request {
+	i := slices.IndexFunc(b.def.Tools, func(t module.Tool) bool { return t.Name == tool })
+	return &b.def.Tools[i].Request
 }
 
 // failure is err as the package's own, which every request without a yes is.
@@ -491,8 +493,8 @@ func TestAWriteThatLeftMayHaveBeenDone(t *testing.T) {
 	if failed := failure(t, err); !failed.Unsure || failed.Outcome != module.Down || failed.Status != 0 {
 		t.Errorf("a write whose answer never came said %+v", failed)
 	}
-	if strings.Contains(err.Error(), "key-of") {
-		t.Errorf("it holds the key: %v", err)
+	if _, err := b.tool(t, "bare", "ada", nil); err == nil || strings.Contains(err.Error(), "key-of") {
+		t.Errorf("a read with the key in its address, which got no answer, said %v", err)
 	}
 
 	b = newBench(t)
@@ -501,15 +503,10 @@ func TestAWriteThatLeftMayHaveBeenDone(t *testing.T) {
 	if _, err := b.tool(t, "own", "ada", nil); failure(t, err).Outcome != module.Down || !strings.Contains(err.Error(), "no answer") {
 		t.Errorf("a server that is not there said %v", err)
 	}
-	put := module.Request{Method: "PUT", URL: b.tools("own").URL, As: "company", Writes: true}
+	put := module.Request{Method: "PUT", URL: b.request("own").URL, As: "company", Writes: true}
 	if _, err := b.Send(t.Context(), &put, For{}); failure(t, err).Unsure {
 		t.Errorf("a write that never went out said %v", err)
 	}
-}
-
-func (b *bench) tools(name string) *module.Request {
-	i := slices.IndexFunc(b.def.Tools, func(t module.Tool) bool { return t.Name == name })
-	return &b.def.Tools[i].Request
 }
 
 // TestAVendorThatAsksToWaitIsWaitedFor holds that a short wait is taken inside
@@ -567,7 +564,34 @@ func TestAVendorThatAsksToWaitIsWaitedFor(t *testing.T) {
 
 	b = newBench(t)
 	b.vendor.answer = func(w http.ResponseWriter, _ seen, _ int) { w.WriteHeader(http.StatusTooManyRequests) }
-	if failed := failure(t, func() error { _, err := b.tool(t, "bare", "ada", nil); return err }()); failed.Outcome != module.Busy || len(b.vendor.requests()) != 1+b.limit.Retries {
+	_, err := b.tool(t, "bare", "ada", nil)
+	if failed := failure(t, err); failed.Outcome != module.Busy || failed.Wait != httpx.DefaultRetryAfter || len(b.vendor.requests()) != 1+b.limit.Retries {
 		t.Errorf("a vendor that is busy for good said %+v after %d tries", failed, len(b.vendor.requests()))
+	}
+	if want := "GET https://api.desk.example/v1/tickets: 429, the vendor asks to wait for " + httpx.DefaultRetryAfter.String(); err.Error() != want {
+		t.Errorf("it reads\n%v\nwant\n%s", err, want)
+	}
+}
+
+// TestACallerThatLeavesEndsTheTries holds that nothing is sent for a caller
+// that is gone, whatever the vendor's answer would have earned.
+func TestACallerThatLeavesEndsTheTries(t *testing.T) {
+	for _, status := range []int{http.StatusBadGateway, http.StatusTooManyRequests, http.StatusUnauthorized} {
+		b := newBench(t)
+		ctx, leave := context.WithCancel(t.Context())
+		b.vendor.answer = func(w http.ResponseWriter, r seen, _ int) {
+			if strings.HasSuffix(r.url, "/oauth/token") {
+				fmt.Fprint(w, `{"access_token": "access"}`)
+				return
+			}
+			leave()
+			w.WriteHeader(status)
+		}
+		if _, err := b.Send(ctx, b.request("read"), For{Agent: "ada", Args: map[string]any{"id": "1"}}); err == nil {
+			t.Errorf("a %d was no failure", status)
+		}
+		if n := len(b.vendor.requests()); n != 2 {
+			t.Errorf("after a %d to a caller that left, the vendor had %d requests, want the fetch and the read", status, n)
+		}
 	}
 }
