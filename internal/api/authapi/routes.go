@@ -309,6 +309,12 @@ func (s *Service) StepUp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if found.Elsewhere {
+		if auth.IssuerProved(r.Context()) {
+			// NO PASSWORD IS CHECKED HERE: single sign-on, its confirming
+			// included, is made on this node's own copy or not at all.
+			auth.UnavailableIdentity(w, nil)
+			return
+		}
 		r = r.WithContext(bounded)
 	}
 	attempt := authevents.Failure{Source: source, Method: types.FailPassword}
@@ -419,8 +425,6 @@ func (s *Service) stepUpWithFactor(w http.ResponseWriter, r *http.Request,
 	s.completeSignIn(w, r, held, signIn{
 		adm: adm, method: types.SignInIssuer, factor: factor.factor, issuer: true,
 		proof:         continues(replaced, factor.credential),
-		elsewhere:     found.Elsewhere,
-		after:         provedOn(found),
 		issuerSession: replaced.Session.IssuerSession,
 		stepUp:        true,
 		replaces:      replaced.Bearer.Lineage.String(),

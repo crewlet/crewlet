@@ -228,6 +228,39 @@ func TestAStepUpNoOtherNodeFinishesOpensNothing(t *testing.T) {
 	}
 }
 
+// CONFIRMING AFTER SINGLE SIGN-ON NEEDS THIS NODE'S OWN COPY: no password is
+// checked there, so nothing of it goes through another node, and it is answered as
+// any request this node can't check. The CONTROL is the same person's session
+// begun with a password, which another node confirms.
+//
+// Mutation: let an issuer's session past the look-up.
+func TestConfirmingAnIssuersSessionIsNeverMadeElsewhere(t *testing.T) {
+	t.Parallel()
+	there := &writtenElsewhere{}
+	r := newIssuerRig(t, func(o *authapi.Options) {
+		o.Directory = answeredElsewhere{estate: o.Directory.(*estate), t: t}
+		o.Elsewhere = there.asPerson
+	})
+	code := appCode(t, clock)
+	issuers := r.issuerSession(t, true, false, clock.Add(-2*time.Hour))
+	before := len(r.estate.starts)
+	rec := r.post(t, "/auth/step-up", `{"code":"`+code+`"}`, issuers)
+	if rec.Code != http.StatusServiceUnavailable || codeOf(t, rec) != string(httpjson.CodeIdentityUnavailable) {
+		t.Errorf("answered %d %s, want 503 %s", rec.Code, rec.Body, httpjson.CodeIdentityUnavailable)
+	}
+	if len(there.spends)+len(there.closes)+len(there.starts) != 0 || len(r.estate.starts) != before || r.estate.closeCalls != 0 {
+		t.Errorf("elsewhere it spent %d, closed %d and opened %d; here it opened %d and closed %d; want nothing",
+			len(there.spends), len(there.closes), len(there.starts), len(r.estate.starts)-before, r.estate.closeCalls)
+	}
+	own := r.issuerSession(t, false, false, clock.Add(-2*time.Hour))
+	if rec := r.post(t, "/auth/step-up", `{"password":"`+password+`","code":"`+code+`"}`, own); rec.Code != http.StatusOK {
+		t.Errorf("a password's session answered %d %s, want it confirmed", rec.Code, rec.Body)
+	}
+	if len(there.spends) != 1 || len(there.closes) != 1 || len(there.starts) != 1 {
+		t.Errorf("elsewhere it spent %d, closed %d and opened %d, want one each", len(there.spends), len(there.closes), len(there.starts))
+	}
+}
+
 // WITH NO ROWS TO SIGN ANYBODY IN ON, EVERY LOGIN IS ANSWERED ALIKE: the right
 // password, a wrong one, a login nobody holds and an address, one status, one body
 // and one set of headers, saying it is this server. Nothing was checked, so

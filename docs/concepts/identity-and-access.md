@@ -1813,8 +1813,8 @@ to. The first verdict that finds the copy sound again ends it.
   so with none to open the new session the old one stays. A node that ends it and
   then can't open the new one leaves you to sign in again.
 
-Single sign-on, invitations, password links and changing people still need this
-node's own copy.
+Single sign-on, confirming who you are after it included, invitations, password
+links and changing people still need this node's own copy.
 
 ### The three credential shapes meet at one frame
 
