@@ -41,7 +41,7 @@ func TestARunThatCannotBeGivenItsInstructionsSaysSo(t *testing.T) {
 			return "mkdir -p " + q(p.QwenInstructions()+"/closed/x") + "; chmod a-w " + q(p.QwenInstructions()+"/closed")
 		}, "the run's own directory of instructions could not be made"},
 		"copilot, its directory": {copilot, "copilot", copilotRelease, func(p executor.Paths) string {
-			return ": > " + q(p.CopilotInstructionsDir())
+			return "rm -rf " + q(p.CopilotInstructionsDir()) + "; : > " + q(p.CopilotInstructionsDir())
 		}, "the run's own directory of instructions could not be made"},
 		"copilot, its attempt": {copilot, "copilot", copilotRelease, func(p executor.Paths) string {
 			return "mkdir -p " + q(p.CopilotAttempt())
