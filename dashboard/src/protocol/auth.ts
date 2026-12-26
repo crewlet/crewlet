@@ -107,6 +107,14 @@ export const auth = {
   }): Promise<IssuerStarted> =>
     (await rest.post("/auth/oidc/start", invitation ? { invitation } : {})) as IssuerStarted,
 
+  /**
+   * Begin linking your own account at the issuer: a step-up is asked first, and
+   * the issuer has you sign in again, so the account linked is the one you prove
+   * now.
+   */
+  linkIssuer: async (): Promise<IssuerStarted> =>
+    (await rest.post("/auth/oidc/link", {})) as IssuerStarted,
+
   /** Complete a sign-in through the issuer the company asks a second factor of. */
   issuerFactor: async (code: string): Promise<SignedIn> =>
     (await rest.post("/auth/oidc/factor", { code })) as SignedIn,

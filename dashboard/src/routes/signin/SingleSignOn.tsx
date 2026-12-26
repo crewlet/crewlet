@@ -45,16 +45,26 @@ export function useIssuerSignIn(): boolean {
  * copied does not tell an old story.
  */
 export function useIssuerError(): string | null {
+  return useOnceInAddress("issuer_error");
+}
+
+/** Whether the browser came back having linked the account: `issuer=linked`, read once too. */
+export function useIssuerLinked(): boolean {
+  return useOnceInAddress("issuer") === "linked";
+}
+
+/** What the address said of `name` as the page opened, taken off it. */
+function useOnceInAddress(name: string): string | null {
   const route = useRoute();
   const nav = useNavigator();
-  const [code] = useState(() => route.query.get("issuer_error"));
+  const [said] = useState(() => route.query.get(name));
   useEffect(() => {
-    if (!route.query.has("issuer_error")) return;
+    if (!route.query.has(name)) return;
     const query = new URLSearchParams(route.query);
-    query.delete("issuer_error");
+    query.delete(name);
     nav.replace(route.path, query);
-  }, [route, nav]);
-  return code;
+  }, [route, nav, name]);
+  return said;
 }
 
 /** The wait a refused start or code names, or null: a throttle's or an outage's. */
@@ -63,21 +73,25 @@ function waitOf(err: unknown): number | null {
   return engineWaitMs(err);
 }
 
-export function SingleSignOn({
-  label,
+/** One press that leaves for the issuer: whether it is out, and why it did not go. */
+export interface IssuerStart {
+  busy: boolean;
+  /** The whole seconds another press is held for, 0 when it is not. */
+  left: number;
+  refusal: string | null;
+  /** Ask the engine where to go, null where the form is not ready to, and go. */
+  go: (start: () => Promise<IssuerStarted> | null) => Promise<void>;
+}
+
+export function useIssuerStart({
   next,
-  start,
   onRefused,
 }: {
-  /** What pressing it does: "Continue with…", "Join with…". */
-  label: string;
-  /** The page to go on to once signed in, or null for the front page. */
+  /** The page to go on to once signed in, or null for where the issuer returns to. */
   next: string | null;
-  /** Ask the engine where to go, or null where the form is not ready to. */
-  start: () => Promise<IssuerStarted> | null;
   /** A refusal the page draws itself: true once it has. */
   onRefused?: (err: unknown) => boolean;
-}) {
+}): IssuerStart {
   const [busy, setBusy] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
   const [left, hold] = useWait();
@@ -96,7 +110,7 @@ export function SingleSignOn({
     return () => window.removeEventListener("pageshow", shown);
   }, []);
 
-  async function go() {
+  async function go(start: () => Promise<IssuerStarted> | null) {
     if (busy || waiting) return;
     const started = start();
     if (started === null) return;
@@ -109,16 +123,38 @@ export function SingleSignOn({
     } catch (err) {
       setBusy(false);
       if (onRefused?.(err)) return;
+      // A CONFIRMATION THEY CANCELLED is their own no: nothing to say of it.
+      if (err instanceof RestError && err.code === "step_up_required") return;
       const held = waitOf(err);
       if (held !== null) hold(held);
       setRefusal(refusalText(err, held === null ? undefined : held / 1000));
     }
   }
 
+  return { busy, left, refusal, go };
+}
+
+export function SingleSignOn({
+  label,
+  next,
+  start,
+  onRefused,
+}: {
+  /** What pressing it does: "Continue with…", "Join with…". */
+  label: string;
+  /** The page to go on to once signed in, or null for the front page. */
+  next: string | null;
+  /** Ask the engine where to go, or null where the form is not ready to. */
+  start: () => Promise<IssuerStarted> | null;
+  /** A refusal the page draws itself: true once it has. */
+  onRefused?: (err: unknown) => boolean;
+}) {
+  const { busy, left, refusal, go } = useIssuerStart({ next, onRefused });
+  const waiting = left > 0;
   return (
     <div className="signin-form">
       <Divider label="or" align="center" />
-      <Button variant="secondary" disabled={busy || waiting} onClick={() => void go()}>
+      <Button variant="secondary" disabled={busy || waiting} onClick={() => void go(start)}>
         {busy ? "Opening single sign-on" : waiting ? `Try again ${fmtWait(left)}` : label}
       </Button>
       {refusal && (

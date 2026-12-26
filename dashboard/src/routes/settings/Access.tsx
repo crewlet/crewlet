@@ -208,6 +208,8 @@ export interface DirectoryRow {
   sealed?: boolean;
   /** The seat the row is bound to, by its handle. */
   seat?: string;
+  /** Whether they can sign in with single sign-on. */
+  issuer_linked?: boolean;
   grants?: string[] | null;
   created_at?: string;
 }
@@ -1801,6 +1803,7 @@ type PersonGesture =
   | "suspend"
   | "reactivate"
   | "mfa"
+  | "unlink"
   | "reset"
   | "sessions"
   | "remove"
@@ -2078,6 +2081,17 @@ function Principal({
                             },
                           ]
                         : []),
+                      // WHATEVER THIS NODE'S OWN SIGN-IN IS: a link outlives
+                      // the issuer it was made for, until somebody removes it.
+                      ...(row.issuer_linked
+                        ? [
+                            {
+                              key: "unlink",
+                              label: "Remove single sign-on link",
+                              onSelect: () => setGesture("unlink"),
+                            },
+                          ]
+                        : []),
                       {
                         key: "sessions",
                         label: "Sign out everywhere",
@@ -2161,6 +2175,24 @@ function Principal({
       )}
       {gesture === "mfa" && (
         <ResetSecondFactor row={row} who={who} onClose={close} onDone={changed} />
+      )}
+      {gesture === "unlink" && (
+        <PersonWrite
+          title={`Remove ${who}’s single sign-on link?`}
+          confirm="Remove link"
+          danger
+          request={{ method: "DELETE", path: `/iam/people/${pathSegment(row.id)}/issuer-link` }}
+          onClose={close}
+          onDone={changed}
+        >
+          {/* THE WAY BACK IN, where taking the link takes the only one: read
+              off their credentials, and unsaid while those are unread. */}
+          {credentials.data === null
+            ? "Their sessions, tokens and reset link stop working."
+            : live.some((c) => c.method === "password")
+              ? "Their sessions, tokens and reset link stop working. They can still sign in with their password."
+              : "Their sessions, tokens and reset link stop working. They have no password, so send them a reset link after."}
+        </PersonWrite>
       )}
       {gesture === "sessions" && (
         <PersonWrite

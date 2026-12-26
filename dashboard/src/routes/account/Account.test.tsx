@@ -33,6 +33,7 @@ import { toastText } from "~/testing.tsx";
 import { Account, passwordState } from "./Account.tsx";
 import { fmtDate, fmtDateTime } from "~/lib/format.ts";
 import { Router } from "~/app/router.tsx";
+import { away } from "~/lib/issuerReturn.ts";
 import { page } from "~/lib/session.ts";
 import { ClientContext } from "~/lib/store-hooks.ts";
 import { SessionReading } from "~/lib/frameSession.ts";
@@ -161,12 +162,15 @@ function engine({
   row = ROW,
   credentials = [PASSWORD, APP, TOKEN],
   writes = {},
+  config = {},
 }: {
   session?: SessionAnswer;
   /** The caller's own directory row. */
   row?: Record<string, unknown>;
   credentials?: unknown[];
   writes?: Record<string, () => Response>;
+  /** What `/auth/config` says beside the password's rules. */
+  config?: Record<string, unknown>;
 } = {}) {
   const state: { session: SessionAnswer | null; sessions: typeof SESSIONS } = {
     session,
@@ -194,7 +198,7 @@ function engine({
             ? json(200, state.session)
             : json(401, { error: "unauthenticated", message: "Sign in." });
         case "/auth/config":
-          return json(200, { min_password_length: 12, second_factor: "optional" });
+          return json(200, { min_password_length: 12, second_factor: "optional", ...config });
         case "/iam/people/p-1":
           return json(200, row);
         case "/iam/people/p-1/sessions":
@@ -644,6 +648,148 @@ describe("the second factor", () => {
   });
 });
 
+// SINGLE SIGN-ON ON YOUR OWN ACCOUNT: linked by the person it is for, through a
+// session that may change how they prove who they are, and said once back.
+describe("single sign-on", () => {
+  const ISSUER = { issuer_sign_in: true };
+  const line = () => screen.findByRole("region", { name: "Single sign-on" });
+
+  // A COMPANY WITHOUT ONE says nothing of it, and neither does a node that has
+  // not answered whether it has. The CONTROL is a company that does. Mutation:
+  // draw the line whatever the config says.
+  test("is on the card only where the company has it", async () => {
+    engine({ row: { ...ROW, issuer_linked: false } });
+    mount();
+    await screen.findByRole("button", { name: "Replace app…" });
+    expect(screen.queryByRole("region", { name: "Single sign-on" })).toBeNull();
+    cleanup();
+    engine({ row: { ...ROW, issuer_linked: false }, config: ISSUER });
+    mount();
+    expect((await line()).textContent).toContain("Not linked.");
+  });
+
+  // LINKING IS A PRESS that asks the engine where to go and leaves for it.
+  // Mutation: post to the sign-in's start and the account linked is whoever the
+  // issuer still remembers.
+  test("is linked by a press, and offered to nobody who is linked", async () => {
+    const went: string[] = [];
+    vi.spyOn(away, "go").mockImplementation((url) => void went.push(url));
+    const eng = engine({
+      row: { ...ROW, issuer_linked: false },
+      config: ISSUER,
+      writes: {
+        "POST /auth/oidc/link": () =>
+          json(200, { authorization_url: "https://id.example.com/authorize?state=s" }),
+      },
+    });
+    mount();
+    expect(eng.writes()).toHaveLength(0);
+    fireEvent.click(await screen.findByRole("button", { name: "Link…" }));
+    await waitFor(() => expect(went).toEqual(["https://id.example.com/authorize?state=s"]));
+    expect(eng.writes().map((s) => s.path)).toEqual(["/auth/oidc/link"]);
+    cleanup();
+    engine({ row: { ...ROW, issuer_linked: true }, config: ISSUER });
+    mount();
+    await waitFor(async () => expect((await line()).textContent).toContain("Linked."));
+    expect(screen.queryByRole("button", { name: "Link…" })).toBeNull();
+  });
+
+  // A CONFIRMATION THEY CANCELLED leaves the line as it was, with nothing to
+  // read; any other refusal is said. Mutation: say the cancelled one too.
+  test.each([
+    ["step_up_required", 403, false],
+    ["issuer_unavailable", 503, true],
+  ])("a start refused %s stays on the page", async (error, status, said) => {
+    const go = vi.spyOn(away, "go").mockImplementation(() => {});
+    const eng = engine({
+      row: { ...ROW, issuer_linked: false },
+      config: ISSUER,
+      writes: {
+        "POST /auth/oidc/link": () => json(status, { error, message: "Not now." }),
+      },
+    });
+    mount();
+    fireEvent.click(await screen.findByRole("button", { name: "Link…" }));
+    await waitFor(() => expect(eng.writes()).toHaveLength(1));
+    await waitFor(async () =>
+      expect(within(await line()).getByRole("button").textContent).not.toBe("Opening…"),
+    );
+    expect(screen.queryAllByText("Not now.", { exact: false })).toHaveLength(said ? 1 : 0);
+    expect(go).not.toHaveBeenCalled();
+  });
+
+  // BACK WITH THE LINK, OR WITHOUT IT, is said once: the address forgets it, so
+  // a reload tells no old story, and a code of the address's own is never drawn.
+  // Mutation: leave the address as it is, or draw the code.
+  test.each([
+    ["issuer=linked", "Single sign-on is linked."],
+    ["issuer_error=issuer_taken", "That account is already linked to someone else here."],
+    ["issuer_error=issuer_flight_lost", "It took too long, or you signed out on the way."],
+    ["issuer_error=issuer_cancelled", "It was cancelled."],
+    ["issuer_error=issuer_refused", "Your company’s sign-in service refused it."],
+    ["issuer_error=issuer_unavailable", "It isn’t answering right now."],
+    ["issuer_error=sign_in_refused", "That account can’t be used right now."],
+    ["issuer_error=issuer_unfinished", "Something went wrong on the way. If it isn’t linked below"],
+    ["issuer_error=who_knows", "Something went wrong on the way."],
+  ])("a return saying %s is said once, in our words", async (said, words) => {
+    location.hash = `#/account?${said}`;
+    engine({ row: { ...ROW, issuer_linked: false }, config: ISSUER });
+    mount();
+    expect(await screen.findByText(words, { exact: false })).toBeDefined();
+    expect(document.body.textContent).not.toContain("who_knows");
+    await waitFor(() => expect(location.hash).toBe("#/account"));
+    expect(screen.getByText(words, { exact: false })).toBeDefined();
+  });
+
+  // A SESSION IT OPENED CHANGES NO PROOF (ADR-0185), so nothing the engine
+  // refuses is offered, and the card says why once. The password's change is
+  // proved by the password itself and stays. The CONTROL is a password's session.
+  // Mutation: offer any of them whatever opened the session.
+  test("a session it opened is offered no change of proof, and told why", async () => {
+    const offered = ["Replace app…", "Create new codes…", "Link…"];
+    const why = /Two-step verification can’t be changed after single sign-on/;
+    const row = { ...ROW, issuer_linked: false };
+    const credentials = [PASSWORD, APP, CODES];
+    engine({ row, credentials, config: ISSUER });
+    mount();
+    for (const name of offered) expect(await screen.findByRole("button", { name })).toBeDefined();
+    expect(screen.queryByText(why)).toBeNull();
+    cleanup();
+    engine({ session: { ...PERSON, opened_by_issuer: true }, row, credentials, config: ISSUER });
+    mount();
+    expect(await screen.findByText(why)).toBeDefined();
+    await line();
+    for (const name of offered) expect(screen.queryByRole("button", { name })).toBeNull();
+    expect(screen.getByRole("button", { name: "Change password…" })).toBeDefined();
+  });
+
+  // THE WAY ON IS ONE THE READER HAS: a password's sign-in only for somebody
+  // who holds one. Mutation: say one sentence to both.
+  test.each([
+    ["holding a password", [PASSWORD], true],
+    ["without one", [], false],
+  ])("a session it opened, %s, is told the way on they have", async (_, credentials, password) => {
+    engine({ session: { ...PERSON, opened_by_issuer: true }, credentials, config: ISSUER });
+    mount();
+    await screen.findByText(password ? /^Last set|^Set\.$/ : /^Not set\./);
+    const why = screen.getByText(/can’t be changed after single sign-on/).textContent;
+    expect(why).toContain("sk an admin for a sign-in link.");
+    expect(why?.includes("Sign in with your password")).toBe(password);
+  });
+
+  // NOBODY CHANGES A PASSWORD THEY DO NOT HOLD: somebody who joined through
+  // single sign-on is told who sets their first. Mutation: offer it anyway and
+  // the dialog asks for a current password there is none of.
+  test("somebody with no password is told who can set one", async () => {
+    engine({ credentials: [APP], config: ISSUER });
+    mount();
+    expect(
+      await screen.findByText("Not set. An admin can send you a link to set one."),
+    ).toBeDefined();
+    expect(screen.queryByRole("button", { name: "Change password…" })).toBeNull();
+  });
+});
+
 describe("a first authenticator", () => {
   // A FIRST AUTHENTICATOR ISSUES A FIRST SET OF RECOVERY CODES, as a required
   // enrolment does; it said "your recovery codes are unchanged" to somebody who
@@ -865,7 +1011,7 @@ describe("what a person comes for is where they look", () => {
   });
 
   test("a password the list does not hold is said, and an unread list says nothing", () => {
-    expect(passwordState([APP as never])).toBe("Not set.");
+    expect(passwordState([APP as never])).toBe("Not set. An admin can send you a link to set one.");
     expect(passwordState(null)).toBe("");
     expect(passwordState([{ ...PASSWORD, created_at: undefined } as never])).toBe("Set.");
   });

@@ -1,6 +1,7 @@
 /**
  * What a person is told when they come back from single sign-on without a
- * session: why, and what to do next, on the sign-in and on an invitation.
+ * session, or without the link they went for: why, and what to do next, on the
+ * sign-in, on an invitation and on their own Account.
  *
  * THE ADDRESS CARRIES A CODE AND THE WORDS ARE OURS, unlike a refusal of a
  * request, whose words are the engine's: anybody can write an address, so
@@ -9,7 +10,7 @@
  *
  * NULL IS A CODE THAT PLACE IS NEVER SENT, OR ONE THAT TELLS IT NOTHING, and is
  * said as one it does not know: each table names every outcome, so one the
- * engine grew does not compile until both places have decided what to say of it.
+ * engine grew does not compile until every place has decided what to say of it.
  */
 
 import { ISSUER_RETURNS } from "~/contract/identity.ts";
@@ -17,7 +18,7 @@ import { ISSUER_RETURNS } from "~/contract/identity.ts";
 export type IssuerReturn = (typeof ISSUER_RETURNS)[number];
 
 /** Where the browser landed. */
-export type IssuerPlace = "sign-in" | "invitation";
+export type IssuerPlace = "sign-in" | "invitation" | "account";
 
 const WORDS: Record<IssuerPlace, Record<IssuerReturn, string | null>> = {
   "sign-in": {
@@ -65,6 +66,25 @@ const WORDS: Record<IssuerPlace, Record<IssuerReturn, string | null>> = {
     // DRAWN AS THE INVITATION'S OWN "can't be used" page (`Invite.tsx`).
     invite_spent: null,
   },
+  account: {
+    issuer_flight_lost: "It took too long, or you signed out on the way. Try again.",
+    issuer_cancelled: "It was cancelled. Try again.",
+    issuer_refused: "Your company’s sign-in service refused it. Try again, or ask an admin.",
+    issuer_invitation_refused: null,
+    issuer_unavailable: "It isn’t answering right now. Try again soon.",
+    issuer_not_member: null,
+    issuer_address_mismatch: null,
+    issuer_taken: "That account is already linked to someone else here. Use your own.",
+    issuer_login_taken: null,
+    issuer_seat_taken: null,
+    issuer_second_factor: null,
+    issuer_joined: null,
+    issuer_second_factor_missing: null,
+    // IT MAY BE SAVED ALL THE SAME, and the line below says whether it is.
+    issuer_unfinished: "Something went wrong on the way. If it isn’t linked below, try again.",
+    sign_in_refused: "That account can’t be used right now. Try again, or ask an admin.",
+    invite_spent: null,
+  },
 };
 
 /** What is said of anything else, true whatever happened. */
@@ -76,7 +96,7 @@ export function issuerSays(place: IssuerPlace, code: string): string | null {
   return known ? WORDS[place][known] : null;
 }
 
-/** Why `code` stopped a sign-in, or a redemption, as `place` says it. */
+/** Why `code` stopped a sign-in, a redemption or a link, as `place` says it. */
 export function issuerWords(place: IssuerPlace, code: string): string {
   return issuerSays(place, code) ?? UNFINISHED;
 }
