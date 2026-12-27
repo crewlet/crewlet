@@ -633,6 +633,9 @@ func (e *Engine) nodeMCPListings(node string, epoch int64, now time.Time) map[st
 
 	out := map[string]nodeListing{}
 	for _, in := range instances {
+		if _, ofModule := connectionServed(in.server); ofModule {
+			continue // nobody sets a level on its tools, or accepts a change to them
+		}
 		listed := in.bridge.ServerTools(in.instance)
 		if listed == nil {
 			// NEVER LISTED: a start the bridge is still retrying.

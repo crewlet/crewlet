@@ -939,3 +939,16 @@ func TestAModelRowsWorkInFlightTravelsAsFarAsItsRowHolds(t *testing.T) {
 		t.Errorf("decoded running = %+v, want engineer's pinned review alone", read)
 	}
 }
+
+// A CONNECTION'S SERVER IS TOLD FROM THE COMPANY'S OWN by its name alone, in every
+// row a node writes, since who reads one says different things of the two.
+func TestAConnectionsServerIsToldFromTheCompanysOwn(t *testing.T) {
+	t.Parallel()
+	for server, want := range map[string]string{
+		coord.ConnectionServer("desk_eu", "search"): "desk_eu", "desk_eu": "", "desk-search": "", "desk.search": "",
+	} {
+		if name, of := (coord.MCPServerStatus{Server: server}).Connection(); of != (want != "") || of && name != want {
+			t.Errorf("%q is a server of %q (%t), want %q", server, name, of, want)
+		}
+	}
+}

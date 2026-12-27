@@ -34,6 +34,12 @@
 // got no answer, or only a gateway's, is an [Error] with Unsure, and whoever
 // asked for it has to look before asking again.
 //
+// # The vendor's own MCP servers
+//
+// An agent's session with one is an MCP client's, not this package's, which signs
+// what that client sends and hands back what it is answered ([Caller.Server]). So
+// a message is sent once: the client knows whether it may ask again.
+//
 // # Credentials fetched while an agent works
 //
 // A kept value with a request of its own (`issued`) is fetched when a request

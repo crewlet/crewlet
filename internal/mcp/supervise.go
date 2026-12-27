@@ -668,7 +668,7 @@ func (s *server) refusal(t *Tool, dead *client, duringCall bool) Result {
 	}
 	s.mu.RUnlock()
 
-	name := fmt.Sprintf("%s/%s", s.spec().Name, t.raw)
+	name := t.shown()
 	server := t.Server()
 	const gone = "a configuration change replaced or removed it, or the seat it ran for was let go"
 	if reason == "" && dead != nil {

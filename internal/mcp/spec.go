@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -106,6 +107,21 @@ type Spec struct {
 	// sent to the configured origin, with a credential that never leaves the
 	// engine; nil for every other server. COMPARED BY IDENTITY, as Bearer is.
 	Signer RequestSigner
+
+	// Through, for an HTTP server an installed app names, sends every request
+	// in place of the engine's own transport: it signs each as the agent, and
+	// keeps to the addresses the app declared. Nil for every other server.
+	// COMPARED WITH ==, so it is a comparable value that differs once what it
+	// signs with does.
+	Through http.RoundTripper
+	// Connection, for such a server, is the connection its tools are filed under
+	// and named by wherever a model or a person reads of them: the app's own
+	// name for the server is nobody's to know. No level was decided on its
+	// tools one by one, so none waits for a review ([Tool.Unreviewed]).
+	Connection string
+	// Place is where the server stands among those of its connection: the
+	// lowest keeps a tool name that two of them serve.
+	Place int
 }
 
 // RequestSigner signs each request to a server that authenticates a request by
@@ -178,11 +194,12 @@ func (s Spec) requestTimeout() time.Duration {
 // comparison would read the token it holds now, which renews on its own and
 // is not what the server was started from, while a new grant is a new source.
 func (s Spec) equal(other Spec) bool {
-	if s.Bearer != other.Bearer || s.Signer != other.Signer {
+	if s.Bearer != other.Bearer || s.Signer != other.Signer || s.Through != other.Through {
 		return false
 	}
 	s.Bearer, other.Bearer = nil, nil
 	s.Signer, other.Signer = nil, nil
+	s.Through, other.Through = nil, nil
 	return reflect.DeepEqual(s, other)
 }
 
@@ -205,9 +222,9 @@ func (s Spec) validate() error {
 	return nil
 }
 
-// Server is the bare server name this instance serves, with any per-role
-// suffix stripped.
-func (s Spec) Server() string { return ServerName(s.Name) }
+// Server is the name this instance's tools are filed under: its connection's,
+// or the bare server name, any per-role suffix stripped.
+func (s Spec) Server() string { return cmp.Or(s.Connection, ServerName(s.Name)) }
 
 // sameProcess reports whether two specs run the same process: equal in every
 // field but the filing ones (ToolPrefix, Levels, AnnotationOverrides), which
