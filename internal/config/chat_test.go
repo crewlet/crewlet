@@ -14,7 +14,7 @@ import (
 
 // slackBlock is the org-level Slack integration, which is how a company
 // declares the vendor chat surface with no seat carrying an app.
-const slackBlock = "integrations:\n  slack: {typing_status: addressed}\n"
+const slackBlock = "integrations:\n  slack: {app_config_token: \"${SLACK_APP_CONFIG_TOKEN}\"}\n"
 
 // THE THIRD AXIS DERIVES FROM THE VENDOR IT WOULD DUPLICATE, as the tracker
 // and the knowledge base do.
@@ -55,9 +55,8 @@ func TestTheChatBackendDerivesFromTheVendorPresent(t *testing.T) {
 		"a slack block with nothing in it is a vendor surface": {
 			"name: Acme\nintegrations:\n  slack: {}\n", ChatVendor, "integrations.slack",
 		},
-		// SLACK IS THE ONE THAT HIDES. Every credential is per seat, and the
-		// org-level block holds working-indicator settings a company may
-		// never write — so a company with seven working Slack apps and no
+		// SLACK IS THE ONE THAT HIDES. Every agent's credentials are on its
+		// seat, so a company with seven Slack apps and no
 		// `integrations.slack` is a vendor company, and asking the block
 		// alone would derive Chatlet for it.
 		"a seat's own slack app is a vendor surface with no org block at all": {
@@ -228,12 +227,12 @@ func TestTheChatAxisRefusesWhatItCannotResolve(t *testing.T) {
 	t.Run("a Chatlet block on a company that named nothing is accepted", func(t *testing.T) {
 		t.Parallel()
 		cfg := mustCompany(t, "name: Acme\nchat:\n  chatlet:\n"+
-			"    typing_status: addressed\n")
+			"    default_channel_private: true\n")
 		if got := cfg.ChatBackendFor(); got != ChatChatlet {
 			t.Errorf("chat = %q, want chatlet", got)
 		}
-		if got := cfg.Chat.Chatlet.Status(); got != StatusAddressed {
-			t.Errorf("typing status = %q, want addressed", got)
+		if !cfg.Chat.Chatlet.DefaultPrivate() {
+			t.Error("the block's own setting was not read")
 		}
 	})
 }
@@ -348,7 +347,7 @@ func TestTheMessageHorizonTellsAbsentFromZeroFromANumber(t *testing.T) {
 		// absent horizon: the field is three-valued on its own, not on
 		// whether the block around it exists.
 		"a Chatlet block that names other settings takes the default": {
-			"name: Acme\nchat:\n  chatlet: {typing_status: addressed}\n", year, true, false,
+			"name: Acme\nchat:\n  chatlet: {default_channel_private: true}\n", year, true, false,
 		},
 		"zero is for ever": {
 			"name: Acme\nchat:\n  chatlet: {message_retention_days: 0}\n", 0, false, true,
@@ -449,29 +448,69 @@ func TestTheMessageHorizonAdmitsZeroAndNothingElseBelowAMonth(t *testing.T) {
 	}
 }
 
-// THE TYPING STATUS IS THE VENDOR BLOCKS' OWN ENUM, and this is what says so:
-// a value one of them accepts is a value this one accepts, and a misspelling
-// is refused here exactly as it is there rather than degrading silently to
-// the default.
-func TestChatletReadsTheSameWorkingStatusAsTheVendors(t *testing.T) {
+// WHAT AN AGENT SHOWS WHILE IT WORKS IS THE COMPANY'S, on whichever chat it is:
+// one setting read for the engine's own chat and a vendor's alike, and kept
+// while the company has no chat at all, so a chat that is switched off or
+// disconnected never makes the document it leaves behind refused.
+//
+// Mutation: refuse the settings where `chat.backend` is none, and the last
+// company is refused.
+func TestTheWorkingIndicatorIsTheCompanysOnWhicheverChatItIs(t *testing.T) {
 	t.Parallel()
-	for _, status := range WorkingStatuses {
-		cfg := mustCompany(t, "name: Acme\nchat:\n  chatlet: {typing_status: "+
-			string(status)+"}\n")
-		if got := cfg.Chat.Chatlet.Status(); got != status {
-			t.Errorf("typing status = %q, want %q", got, status)
+	for name, on := range map[string]string{
+		"the engine's own chat": "  backend: chatlet\n",
+		"a vendor's":            "  backend: vendor\n",
+		"none":                  "  backend: none\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			for _, status := range WorkingStatuses {
+				doc := "name: Acme\nchat:\n" + on + "  typing_status: " + string(status) +
+					"\n  status_phrases: {review: [\"is reading it over...\"]}\n"
+				if strings.Contains(on, "vendor") {
+					doc += slackBlock
+				}
+				cfg := mustCompany(t, doc)
+				if got := cfg.Chat.Status(); got != status {
+					t.Errorf("typing status = %q, want %q", got, status)
+				}
+				if got := cfg.Chat.StatusPhrases.Review; !reflect.DeepEqual(got, []string{"is reading it over..."}) {
+					t.Errorf("review phrases = %q", got)
+				}
+			}
+		})
+	}
+}
+
+// AN AGENT SHOWS THAT IT IS WORKING UNLESS TOLD OTHERWISE. A turn takes
+// minutes, and a reader who sees nothing cannot tell an agent working from one
+// that is dead.
+func TestAnAgentShowsThatItIsWorkingByDefault(t *testing.T) {
+	t.Parallel()
+	for _, doc := range []string{"name: Acme\n", "name: Acme\nchat: {backend: chatlet}\n", "name: Acme\n" + slackBlock} {
+		if got := mustCompany(t, doc).Chat.Status(); got != StatusAlways {
+			t.Errorf("unset typing status = %q, want always:\n%s", got, doc)
 		}
 	}
-	// AND AN UNSET ONE IS `always`, the default every surface shares: a
-	// reader who sees nothing cannot tell an agent working from one that is
-	// dead.
-	if got := mustCompany(t, "name: Acme\n").Chat.Chatlet.Status(); got != StatusAlways {
-		t.Errorf("unset typing status = %q, want always", got)
-	}
-	err := rejects(t, "name: Acme\nchat:\n  chatlet: {typing_status: alwyas}\n",
-		"chat.chatlet.typing_status")
-	if !errors.Is(err, ErrUnknownValue) {
-		t.Fatalf("want ErrUnknownValue, got %v", err)
+}
+
+// A TYPING STATUS OUTSIDE THE SET IS REFUSED, and the refusal names what is
+// left. A misspelt one would otherwise degrade to the default, and the operator
+// concludes the indicator is flaky. And `off` is not in the set: agents that
+// think in silence for minutes are what the indicator exists to remove, so who
+// finds it noisy is offered `addressed`.
+func TestATypingStatusOutsideTheSetIsRefused(t *testing.T) {
+	t.Parallel()
+	for _, wrong := range []string{"alwyas", "off"} {
+		err := rejects(t, "name: Acme\nchat: {typing_status: "+wrong+"}\n", "chat.typing_status")
+		if !errors.Is(err, ErrUnknownValue) {
+			t.Errorf("%s: want ErrUnknownValue, got %v", wrong, err)
+		}
+		for _, status := range WorkingStatuses {
+			if !strings.Contains(err.Error(), string(status)) {
+				t.Errorf("%s: the refusal does not offer %q: %v", wrong, status, err)
+			}
+		}
 	}
 }
 

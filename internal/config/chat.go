@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/module"
@@ -27,6 +28,16 @@ type Chat struct {
 	// company already on Slack keeps the surface it had without reading
 	// this note.
 	Backend ChatBackend `yaml:"backend,omitempty" json:"backend,omitempty" js:"enum=chatlet|vendor|none" desc:"Which chat surface: chatlet, vendor, or none. Empty derives from integrations.slack and the seats' Slack apps."`
+
+	// TypingStatus is when an agent shows that it is working on a message, and
+	// StatusPhrases what it says meanwhile.
+	//
+	// THE COMPANY'S, whichever chat it is on: whether somebody waits for this
+	// agent is a property of the message and not of the product carrying it. A
+	// company that moves to another chat, or has none for a while, keeps what
+	// it decided.
+	TypingStatus  WorkingStatus `yaml:"typing_status,omitempty" json:"typing_status,omitempty" js:"enum=always|addressed" desc:"When an agent shows that it is working on a message, on whichever chat the company runs (default always)."`
+	StatusPhrases StatusPhrases `yaml:"status_phrases,omitempty" json:"status_phrases,omitzero" desc:"What the working indicator says in each phase, in place of the built-in lines."`
 
 	// Chatlet is Chatlet's policy — the settings that exist
 	// because the company owns the messages rather than renting a place to
@@ -66,6 +77,81 @@ const (
 // ChatBackends is the closed set, read by both the validator and the schema
 // generator so an editor's enum cannot drift from what the engine accepts.
 var ChatBackends = []ChatBackend{ChatChatlet, ChatVendor, ChatNone}
+
+// WorkingStatus is when a seat raises the "is thinking…" indicator while it
+// reasons about a chat message.
+type WorkingStatus string
+
+const (
+	// StatusAddressed shows it only when a human is plausibly waiting on
+	// this seat, which is whatever the chat surface's own address rule says
+	// (notify.AddressRule): a direct message, a personal mention, or a
+	// thread the seat is in for a reason that owes an answer — never one it
+	// reached through a room-wide address or only by having spoken there
+	// once, which every seat in the room shares and most stay silent on.
+	StatusAddressed WorkingStatus = "addressed"
+	// StatusAlways shows it on every chat-triggered turn, including
+	// passive channel messages and broadcasts. It is the DEFAULT: a turn
+	// takes minutes, and a reader who sees nothing cannot tell an agent
+	// working from an agent that is dead.
+	StatusAlways WorkingStatus = "always"
+)
+
+// WorkingStatuses is the closed set.
+//
+// THERE IS NO "off". It was here, and what it bought was a company whose
+// agents think in silence for minutes at a time, which is the state this
+// whole feature exists to remove. An operator who finds the indicator noisy
+// wants `addressed`, which is the same judgement made per message rather
+// than once for the deployment.
+var WorkingStatuses = []WorkingStatus{StatusAlways, StatusAddressed}
+
+// validate refuses a status outside the set, at the path it was written.
+//
+// Without it `typing_status: alwyas` validates clean and then degrades
+// silently to the default: the indicator appears on some turns and
+// not others, and the operator concludes the feature is flaky rather than
+// that they typed it wrong. Empty is valid — it is how a block takes the
+// default.
+func (w WorkingStatus) validate(path Path) error {
+	if w == "" || slices.Contains(WorkingStatuses, w) {
+		return nil
+	}
+	var p problems
+	p.add(path, ErrUnknownValue, "%q (want %s)", w, words.Or(WorkingStatuses))
+	return p.err()
+}
+
+// Status is when an agent shows that it is working, the default applied.
+func (c *Chat) Status() WorkingStatus {
+	if c.TypingStatus == "" {
+		return StatusAlways
+	}
+	return c.TypingStatus
+}
+
+// StatusPhrases overrides the per-phase working-status lines.
+//
+// Each line is suffixed to the seat's name, so every phrase must complete
+// that sentence: "is thinking very hard..." reads as "Agent SWE is thinking
+// very hard…". A phase draws from its whole list — one line is picked per
+// phase and held for its duration — so a list of one is a fixed label and a
+// longer list gives the indicator variety across turns.
+//
+// Keep every phrase GENERIC TO THE PHASE. The pick is arbitrary and never
+// inspects what the agent is doing, so a line naming real work ("is
+// checking Jira...") is a claim that is false most of the time it shows.
+type StatusPhrases struct {
+	Execute []string `yaml:"execute,omitempty" json:"execute,omitempty" desc:"Lines shown while the agent works."`
+	Review  []string `yaml:"review,omitempty" json:"review,omitempty" desc:"Lines shown while the reviewer judges the work."`
+	// Default covers any phase added later that has no pool of its own.
+	Default []string `yaml:"default,omitempty" json:"default,omitempty" desc:"Lines for any phase with no pool of its own."`
+}
+
+// IsZero lets an unset block drop out of a round trip.
+func (s StatusPhrases) IsZero() bool {
+	return len(s.Execute) == 0 && len(s.Review) == 0 && len(s.Default) == 0
+}
 
 // chatVendor is one integration surface a [ChatVendor] company can talk to
 // people on.
@@ -108,11 +194,9 @@ type chatSurface struct {
 var chatVendors = []chatVendor{
 	{
 		name: "slack",
-		// THE BLOCK, OR THE FIRST SEAT CARRYING AN APP. The org-level
-		// `integrations.slack` block is optional — it holds
-		// working-indicator settings and nothing else — so a company with
-		// seven working Slack apps may never have written one, and a refusal
-		// naming the block would send its author to a line that is not
+		// THE BLOCK, OR THE FIRST SEAT CARRYING AN APP. A company with seven
+		// Slack apps on its seats may never have written the org-level block,
+		// and a refusal naming it would send its author to a line that is not
 		// there. Only the first seat: the refusal asks an author to choose a
 		// chat surface, not to read a list of every seat that has an app.
 		declaredAt: func(c *Company) string {
@@ -186,8 +270,7 @@ func (b ChatBackend) Valid() bool {
 // Everything else a chat surface could be told is a fact about the OPERATOR
 // (log size, replay window: Tier A, under `stream.`) or a decision the engine
 // makes once for everybody. What is left is a company's own: how long it keeps
-// what people said, whether a room is public by default, and when a seat
-// raises its working indicator.
+// what people said, and whether a room is public by default.
 //
 // How much of a thread a woken seat is shown is deliberately NOT configuration:
 // the turn-start prefetch bounds it at one byte ceiling for every chat surface
@@ -215,16 +298,6 @@ type ChatletConfig struct {
 	// company that put its conversations in one place wanted. There is no
 	// third state to carry, so there is nothing for a pointer to hold.
 	DefaultChannelPrivate bool `yaml:"default_channel_private,omitempty" json:"default_channel_private,omitempty" desc:"Create channels private when the caller names no visibility. Default false: a company's rooms are readable by its seats."`
-
-	// TypingStatus is when a seat raises its working indicator in a
-	// channel.
-	//
-	// THE VENDOR BLOCKS' OWN TYPE, verbatim, rather than a second enum
-	// spelling the same two words: the question ("is somebody plausibly
-	// waiting on this seat") is a property of the MESSAGE and not of the
-	// product carrying it, and two closed sets that agree today are two
-	// that drift on the next value. See [WorkingStatus].
-	TypingStatus WorkingStatus `yaml:"typing_status,omitempty" json:"typing_status,omitempty" js:"enum=always|addressed" desc:"When to show the working indicator (default always)."`
 }
 
 // The message horizon's default and bounds.
@@ -266,15 +339,6 @@ func (n *ChatletConfig) MessageRetention() (time.Duration, bool) {
 	return time.Duration(days) * 24 * time.Hour, true
 }
 
-// Status is the working-indicator mode, applying the always default — the
-// same accessor, with the same default, that [Slack.Status] answers with.
-func (n *ChatletConfig) Status() WorkingStatus {
-	if n == nil || n.TypingStatus == "" {
-		return StatusAlways
-	}
-	return n.TypingStatus
-}
-
 // DefaultPrivate is whether a room created without a stated visibility is
 // private, with the nil block answering the documented default.
 //
@@ -294,7 +358,6 @@ func (n *ChatletConfig) validate(path Path) error {
 	if n == nil {
 		return nil
 	}
-	p.wrap(n.TypingStatus.validate(at(path, "typing_status")))
 	// THE DECLARED RANGE, hole and all (settingRanges): 0 is for ever, and
 	// 1 to 29 days is refused, so the screen that changes it reads one rule.
 	if d := n.MessageRetentionDays; d != nil {
@@ -415,6 +478,7 @@ func (c *Company) validateChat() error {
 		p.add(field("chat.backend"), ErrShape,
 			"chat.backend must be one of %s", words.Or(ChatBackends))
 	}
+	p.wrap(c.Chat.TypingStatus.validate(field("chat.typing_status")))
 
 	vendors := c.chatVendorPaths()
 

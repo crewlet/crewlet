@@ -26,8 +26,7 @@ providers:
     zulu:
       model: claude-sonnet-5
 chat:
-  chatlet:
-    typing_status: always
+  typing_status: always
 roles:
   - {name: SWE, handle: swe, llm: zulu}
   - {name: QA, handle: qa, llm: zulu}

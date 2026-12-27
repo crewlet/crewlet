@@ -407,7 +407,9 @@ own policy lives in `chat.chatlet` — and `message_retention_days` is
 three-valued: leave it out for a year, write `0` to keep messages **for
 ever**, or 30..3650 for a horizon. (`inbox.retention_days`
 reads `0` the other way, as "take the default"; do not carry one across
-to the other.)
+to the other.) What an agent shows while it works is the chat's own
+setting on every backend: `chat.typing_status` (`always`, the default, or
+`addressed`) and `chat.status_phrases`.
 
 **A unit's `channel` is an address, and it has a grammar.** Lowercase
 letters, digits, `-` and `_`, up to 64 characters — `backend`, never

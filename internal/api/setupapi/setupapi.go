@@ -1128,7 +1128,7 @@ func (s *Service) stateOf(company *config.Company, roster *org.Organization, kin
 		// nothing; every agent has its own Slack app.
 		block := company.Integrations.Slack
 		guide = slack.Guide()
-		reqs = slack.CompanyRequirements(block, s.resolve)
+		reqs = append(slack.CompanyRequirements(block, s.resolve), workingStatus(company.Chat))
 		seats = slackSeats(roster, s.resolve, s.apps(), s.webhookBase, s.webhookBaseKey)
 		managePath = slack.ManagePath()
 		// Configured when any seat is: the block is optional settings.

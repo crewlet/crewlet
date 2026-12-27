@@ -210,7 +210,7 @@ units:
 The name is an **address**, not a rendering of one: write `engineering`, never
 `#engineering` and never a vendor's opaque id. The engine opens that room with every seat in the unit's subtree as a member and hands the name to the agents to type into their tools.
 
-The founder's policy (how long messages are kept, whether new channels are private, when a working seat shows it (`typing_status`)) is the optional `chat.chatlet` block in
+The founder's policy (how long messages are kept, whether new channels are private) is the optional `chat.chatlet` block in
 [Configuration § Chat](configuration.md#chat). The default keeps messages for a year; `0` keeps them for ever, and chat is the highest-volume thing the engine stores, so read
 [Retention](../guides/retention.md) first. How much of a thread a woken seat is shown is not in it: the engine decides that once for every chat surface (see
 [the thread a turn was woken in](../concepts/agent-runtime.md#the-thread-a-turn-was-woken-in)).

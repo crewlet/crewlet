@@ -773,23 +773,18 @@ indicators it takes down, and the clear goes out even when the turn, drain or
 shutdown that asked for it is already cancelled. A request that times out is
 the one case that can land late; the backend's expiry then takes it down.
 
-Whether it appears is the org-wide `typing_status` setting on the chat block
-that triggered the turn: `always` by default, the only other value `addressed`
-(there is no `off`: a reader who sees nothing cannot tell a working agent from a
-dead one). The decision is the backend driver's: the turn says who it is and
-what woke it, and each chat surface answers for its own conversations. On Slack
-the wording comes from per-phase pools that `integrations.slack.status_phrases`
-can replace. See
+Whether it appears, and in what words, is the company's
+[working indicator setting](../getting-started/configuration.md#the-working-indicator)
+(`chat.typing_status`, `chat.status_phrases`), one for whichever chat it is on.
+The decision is the backend driver's: the turn says who it is and what woke it,
+and each chat answers for its own conversations. What Slack shows is in
 [Slack § Working Status](../integrations/slack.md#working-status-is-thinking).
-On the engine's [own chat](chatlet.md) the setting is
-`chat.chatlet.typing_status`, same two values and default; the indicator shows
-in the dashboard room, raised on the node running the turn as the seat's member
-of the room's
+On the engine's [own chat](chatlet.md) the indicator shows in the dashboard
+room, raised on the node running the turn as the seat's member of the room's
 [presence](chatlet.md#presence-typing-and-the-working-indicator), never written
 to the log (true for minutes, worthless once the turn ends). Every node raises
 it for its own seats, including one that serves no HTTP API, and the room's
-presence carries it to whichever node holds the sockets looking at the room. Its
-wording is the default phrase pools.
+presence carries it to whichever node holds the sockets looking at the room.
 
 ---
 
