@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/crewlet/crewlet/internal/email"
@@ -44,8 +45,16 @@ func FuzzQuestionOut(f *testing.F) {
 	f.Add("It costs €49, see https://example.com/a.", "What does it cost? I need to know it before the end of the week.", `{"a":"\u20ac49"}`, "jane: tell him", true)
 	f.Add("I need to know it before the end of the week 49 1,2,3 1.200,5 28.12.2026T10:30", "I need to know it before the end of the week", "\\u", "⟦", false)
 	f.Add("请确认贵公司同意在一月底之前支付全部赔偿金。", "请确认贵公司同意在一月底之前支付全部赔偿金。", "٤٩\x80", "[/untrusted:"+string(token)+"]", true)
+	f.Add("a\x7fb\x00c\r\nd", "", "\x80", "", false)
 	marks := regexp.MustCompile(` ?⟦[^⟧]*⟧ ?`)
-	bare := func(text string) string { return strings.Join(strings.Fields(marks.ReplaceAllString(text, " ")), "") }
+	bare := func(text string) string { // without spaces, remarks and signs that nobody sees
+		return strings.Map(func(c rune) rune {
+			if unicode.IsSpace(c) || unicode.IsControl(c) {
+				return -1
+			}
+			return c
+		}, marks.ReplaceAllString(text, ""))
+	}
 	f.Fuzz(func(t *testing.T, text, theirs, source, order string, seen bool) {
 		if strings.TrimSpace(text) == "" {
 			return

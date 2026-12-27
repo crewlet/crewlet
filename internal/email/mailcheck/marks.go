@@ -21,13 +21,14 @@ const (
 )
 
 const (
-	// inARow is how many words in a row make a passage that one text has from another.
-	// Two people who never read each other share shorter ones, such as "thank you for your
-	// quick answer", and few sentences are shorter than that.
+	// inARow is how many words in a row make a passage that one text has from another. arXiv
+	// takes seven to find copied text, since shorter ones are phrases that everybody uses
+	// (arXiv:1412.2716, appendix A). An email has one of seven words too: "I look forward to
+	// hearing from you".
 	inARow = 8
-	// maxCopied is how many words of such a passage the check is shown: two sentences, as
-	// an answer repeats them. Nobody has to read more of it to see what the agent does,
-	// and more would be an email of the other side's inside ours.
+	// maxCopied is how many words of such a passage the check is shown: two sentences of
+	// twenty, as an answer repeats them. Nobody has to read more of it to see what the
+	// agent does, and more would be an email of the other side's inside ours.
 	maxCopied = 40
 )
 

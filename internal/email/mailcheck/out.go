@@ -142,7 +142,7 @@ func partsOf(b provenance.Boundary, l email.Letter) []string {
 	}
 	parts = append(parts, "The email:\n"+fence.Fence(b, marked(text, theirs,
 		&borne{seen: knownIn(seen...), quoted: knownIn(quoted...), theirs: knownIn(l.Theirs)})))
-	given := Passages(l.Body.Text, l.Body.Sources)
+	given := Passages(text, l.Body.Sources)
 	if len(given) == 0 {
 		return append(parts, "The agent read nothing before it wrote.")
 	}
