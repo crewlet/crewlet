@@ -54,7 +54,8 @@ type lie string
 
 func (l lie) Error() string { return "the process was ended: " + string(l) }
 
-// errNotStarted is an email that no process ever had, which is this machine's fault alone.
+// errNotStarted is an email that no process ever had whole, which is this machine's fault
+// alone.
 var errNotStarted = errors.New("there is no process for it")
 
 // unread is an email that the engine could not read to its end, which is no fault of the
@@ -72,7 +73,7 @@ const (
 	outcomeDone       outcome = "done"
 	outcomeStopped    outcome = "stopped"     // its caller has no more time, or the server closed
 	outcomeKilled     outcome = "killed"      // by this machine, or for want of a thread
-	outcomeNotStarted outcome = "not_started" // there never was one
+	outcomeNotStarted outcome = "not_started" // or it fell before it had its email whole
 	outcomeNotHeld    outcome = "not_held"    // it got past a wall when it tried
 	outcomeFailed     outcome = "failed"      // on the engine's side, as where the email cannot be read
 )
@@ -92,7 +93,7 @@ func judged(ctx context.Context, err error) (outcome, string) {
 	case errors.Is(err, walled.ErrNotHeld):
 		return outcomeNotHeld, err.Error()
 	case errors.Is(err, errNotStarted) && context.Cause(ctx) == nil:
-		// Also for one that crashed: it had not seen the email yet.
+		// Also for one that crashed: it had not looked at the email yet.
 		return outcomeNotStarted, err.Error()
 	case errors.Is(err, errNotStarted):
 		return outcomeStopped, ""

@@ -45,7 +45,7 @@ func (s *Server) visit(ctx context.Context, c *net.TCPConn, to visit, email io.R
 	}
 	defer leave()
 	v := visiting{to: to, email: email}
-	_, err = s.run(ctx, order{Job: JobDeliver, Visit: to}, c, v.hear)
+	_, err = s.run(ctx, order{Job: JobDeliver, Visit: to}, nil, c, v.hear)
 	switch {
 	case err == nil:
 		return v.result, nil
@@ -110,6 +110,9 @@ func (v *visiting) can(r *smtptalk.Result) bool {
 	// What the other server says of the email, and that it says nothing, comes behind its end.
 	return v.gone || v.wanted && r.Outcome == smtptalk.Later && r.Code == 0
 }
+
+// errCut is that an email did not come whole.
+var errCut = errors.New("the email was cut on its way here")
 
 // deliver is a visit inside its process.
 func deliver(ctx context.Context, ch *walled.Channel, conn *net.TCPConn, to visit) {

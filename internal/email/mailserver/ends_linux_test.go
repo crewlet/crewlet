@@ -141,6 +141,17 @@ func TestWhatThisMachineDoesIsNoWordAboutTheEmail(t *testing.T) {
 			t.Errorf("the log says %q", line)
 		}
 	})
+	t.Run("one falls before it has the email", func(t *testing.T) {
+		said, r := logged(t), recorder(t)
+		s := played(t, Options{Names: dns(nil), Metrics: r})
+		e := envelope()
+		e.Helo = early
+		_, err := s.Prove(t.Context(), e, fileOf(t, long))
+		later(t, err, r, outcomeNotStarted)
+		if line := said.String(); !strings.Contains(line, "level=ERROR msg=email_worker_not_started") || !strings.Contains(line, "a Go panic") {
+			t.Errorf("the log says %q", line)
+		}
+	})
 	t.Run("it kills one", func(t *testing.T) {
 		said, r, h := logged(t), recorder(t), held()
 		s := played(t, Options{Names: h, Metrics: r})
@@ -177,6 +188,9 @@ func TestWhatThisMachineDoesIsNoWordAboutTheEmail(t *testing.T) {
 		}
 	})
 }
+
+// long is an email that cannot all wait to be taken, so it is not handed over before it is.
+var long = strings.Repeat("Hello\r\n", 600_000)
 
 var errHasGone = errors.New("the sender has gone")
 

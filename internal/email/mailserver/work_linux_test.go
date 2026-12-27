@@ -266,12 +266,16 @@ func TestADeliveryThatBreaksOff(t *testing.T) {
 	// a reader that is at its end.
 	for _, no := range []error{errNoMore, fmt.Errorf("asking whether it may go: %w", io.EOF), io.ErrUnexpectedEOF, io.ErrClosedPipe, context.Canceled} {
 		t.Run("its reader says no: "+no.Error(), func(t *testing.T) {
+			said := logged(t)
 			there, end := begin(t, t.Context(), nil, ending{strings.NewReader(letter), no})
 			if got, err := end(); !errors.Is(err, no) || got != (smtptalk.Result{}) {
 				t.Errorf("it comes to %+v, %v", got, err)
 			}
 			if heard := there.hears(); strings.Contains(heard, "\r\n.\r\n") {
 				t.Errorf("the server heard an end: %q", heard)
+			}
+			if lines := said.String(); lines != "" {
+				t.Errorf("the log has it for a fault of the process: %q", lines)
 			}
 		})
 	}

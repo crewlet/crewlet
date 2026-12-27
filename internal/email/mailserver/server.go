@@ -114,11 +114,10 @@ func (s *Server) enter(ctx context.Context) (_ context.Context, leave func(), er
 	}, nil
 }
 
-// talk is the engine's side of a job, from when its process has begun with it.
+// talk is the engine's side of a job, from when its process has what the job is about.
 type talk func(ctx context.Context, ch *walled.Channel) error
 
-// open has a new process do a job on one email, once there is a place for it. hear is the
-// engine's side from when the process has the whole of it.
+// open has a new process do a job on one email, once there is a place for it.
 func (s *Server) open(ctx context.Context, do order, email *os.File, hear talk) error {
 	is, err := email.Stat()
 	if err != nil {
@@ -136,24 +135,19 @@ func (s *Server) open(ctx context.Context, do order, email *os.File, hear talk) 
 	case <-ctx.Done():
 		return context.Cause(ctx)
 	}
-	how, err := s.run(ctx, do, nil, func(ctx context.Context, ch *walled.Channel) (err error) {
-		// By its places, since the file may be read somewhere else as well.
-		if err = give(ctx, ch, io.NewSectionReader(email, 0, do.Size)); err == nil {
-			err = hear(ctx, ch)
-		}
-		return err
-	})
+	// By its places, since the file may be read somewhere else as well.
+	how, err := s.run(ctx, do, io.NewSectionReader(email, 0, do.Size), nil, hear)
 	if why := Why(how); why.Valid() {
 		return &Broken{Job: do.Job, Why: why}
 	}
 	return err
 }
 
-// run has a new process do a job, with a connection where it needs one, and says how that
-// one ended, which it has when run returns.
-func (s *Server) run(ctx context.Context, do order, conn *net.TCPConn, hear talk) (outcome, error) {
+// run has a new process do a job, and says how that one ended, which it has when run returns.
+// The process first has the email whole where there is one to open, or the connection.
+func (s *Server) run(ctx context.Context, do order, email io.Reader, conn *net.TCPConn, hear talk) (outcome, error) {
 	began := time.Now()
-	err := s.start(ctx, do, conn, hear)
+	err := s.start(ctx, do, email, conn, hear)
 	how, why := judged(ctx, err)
 	s.metrics.Add(metrics.EmailWorkerRuns, 1, metrics.Attrs{"job": string(do.Job), "outcome": string(how)})
 	switch how {
@@ -167,7 +161,7 @@ func (s *Server) run(ctx context.Context, do order, conn *net.TCPConn, hear talk
 	return how, fmt.Errorf("mailserver: %s: %w", do.Job, err)
 }
 
-func (s *Server) start(ctx context.Context, do order, conn *net.TCPConn, hear talk) error {
+func (s *Server) start(ctx context.Context, do order, email io.Reader, conn *net.TCPConn, hear talk) error {
 	may := s.limits[do.Job]
 	p, err := walled.Start(ctx, walled.Command{Name: s.command, Memory: may.memory, CPU: may.cpu})
 	if err != nil {
@@ -178,11 +172,19 @@ func (s *Server) start(ctx context.Context, do order, conn *net.TCPConn, hear ta
 	if err != nil {
 		return fmt.Errorf("%w: %w", errNotStarted, err)
 	}
-	if err = ch.Send(ctx, do); err == nil {
-		err = hear(ctx, ch)
+	if err = ch.Send(ctx, do); err == nil && email != nil {
+		err = give(ctx, ch, email)
 	}
+	if err != nil {
+		// NOBODY LOOKS AT AN EMAIL BEFORE IT IS THERE WHOLE, so it did not end this process.
+		return fmt.Errorf("%w: %w", errNotStarted, heard(ctx, ch, err))
+	}
+	return heard(ctx, ch, hear(ctx, ch))
+}
+
+// heard is err, or how the process ended where err is only that it takes nothing in any more.
+func heard(ctx context.Context, ch *walled.Channel, err error) error {
 	if isGone(err) {
-		// How it ended is there to be heard.
 		if err = ch.Receive(ctx, new(struct{})); err == nil {
 			err = lie("it spoke before it was asked")
 		}
@@ -201,10 +203,8 @@ func give(ctx context.Context, ch *walled.Channel, email io.Reader) error {
 	return err
 }
 
-// source is an email as the engine reads it. ONLY [io.EOF] ITSELF IS ITS END. One inside of
-// another error is that something else ended, as the connection to whoever may forbid a
-// delivery, and the stream would take it for the end of the email all the same. So failed
-// keeps what went wrong, and the stream is only told that it is cut.
+// source is an email as the engine reads it. It keeps what went wrong there, since that can be
+// the very error that a process which has gone brings about.
 type source struct {
 	io.Reader
 	failed error
@@ -212,14 +212,11 @@ type source struct {
 
 func (s *source) Read(p []byte) (int, error) {
 	n, err := s.Reader.Read(p)
-	if err != nil && err != io.EOF { //nolint:errorlint // which is the point
+	if err != nil && err != io.EOF { //nolint:errorlint // inside another error it is that something else ended
 		s.failed = err
-		err = errCut
 	}
 	return n, err
 }
-
-var errCut = errors.New("the email was not read to its end")
 
 // isGone is whether err is that a process takes nothing in any more.
 func isGone(err error) bool {

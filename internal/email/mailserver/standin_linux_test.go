@@ -38,6 +38,9 @@ func init() {
 // theirs is a word of a stranger's, which a line of the log or an error may never hold.
 const theirs = "a-stranger-wrote-this"
 
+// early is the name of a server whose email has the process of its proof fall before it is there.
+const early = "early.example.com"
+
 // plays is a process behind the same walls that does what a script says, a step on each line,
 // where the package's own would do its job. The script is the email, or the name to say hello
 // with where there is none to open.
@@ -45,6 +48,9 @@ func plays(ctx context.Context, ch *walled.Channel, conn *net.TCPConn) {
 	var do order
 	if ch.Receive(ctx, &do) != nil {
 		return
+	}
+	if do.Envelope.Helo == early {
+		panic(theirs)
 	}
 	script := do.Visit.Name
 	if do.Job != JobDeliver {
@@ -158,26 +164,53 @@ func opened(t testing.TB, o Options) *Server {
 	return s
 }
 
-// processes are the ones of this package that this process started and that still are.
-func processes() (pids []int) {
+// children are the processes that this one started and has not heard the end of.
+func children() (pids []int) {
 	of, err := filepath.Glob("/proc/self/task/*/children")
 	if err != nil {
 		panic(err)
 	}
 	for _, path := range of {
-		children, _ := os.ReadFile(path) // its thread may be gone
-		for _, child := range strings.Fields(string(children)) {
-			is, _ := os.ReadFile("/proc/" + child + "/cmdline")
-			if args := strings.Split(string(is), "\x00"); len(args) > 1 && slices.Contains([]string{WorkerCommand, standInCommand}, args[1]) {
-				pid, err := strconv.Atoi(child)
-				if err != nil {
-					panic(err)
-				}
-				pids = append(pids, pid)
+		all, _ := os.ReadFile(path) // its thread may be gone
+		for _, child := range strings.Fields(string(all)) {
+			pid, err := strconv.Atoi(child)
+			if err != nil {
+				panic(err)
 			}
+			pids = append(pids, pid)
 		}
 	}
 	return pids
+}
+
+// processes are the ones of this package among them that still are.
+func processes() []int {
+	return slices.DeleteFunc(children(), func(pid int) bool {
+		is, _ := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/cmdline")
+		args := strings.Split(string(is), "\x00")
+		return len(args) < 2 || !slices.Contains([]string{WorkerCommand, standInCommand}, args[1])
+	})
+}
+
+// ended waits until each of the children has ended, by the kernel's own word. One that is about
+// to has no name any more, and may still have its descriptors.
+func ended(t *testing.T) {
+	t.Helper()
+	for _, pid := range children() {
+		fd, err := unix.PidfdOpen(pid, 0)
+		if errors.Is(err, unix.ESRCH) {
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		for err = unix.EINTR; errors.Is(err, unix.EINTR); {
+			_, err = unix.Poll([]unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}, -1)
+		}
+		if _ = unix.Close(fd); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 // connected is a TCP connection's two ends.
@@ -292,10 +325,5 @@ func (f *far) hears() string {
 	defer f.mu.Unlock()
 	return f.heard.String()
 }
-
-// noMore is a reader that fails.
-type noMore struct{ why error }
-
-func (n noMore) Read([]byte) (int, error) { return 0, n.why }
 
 var errNoMore = errors.New("somebody else has it by now")

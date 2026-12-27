@@ -146,7 +146,6 @@ func TestALieAboutADelivery(t *testing.T) {
 	}
 	t.Run("an answer to an email that is not there yet", func(t *testing.T) {
 		s := played(t, Options{})
-		long := strings.Repeat("Hello\r\n", 600_000) // so that it cannot all wait to be taken
 		for result, can := range map[string]bool{`{"Outcome":"refused","Step":"message","Code":550}`: false, `{"Outcome":"later","Step":"message","Code":451}`: false,
 			`{"Outcome":"unsure","Step":"message"}`: false, `{"Outcome":"later","Step":"message"}`: true} {
 			its, _ := connected(t)
