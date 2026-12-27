@@ -1022,8 +1022,9 @@ test.each([
 );
 
 // WHAT RUNS INSTEAD, IN THE ENGINE'S WORD, with the way to it, and nothing
-// asked of a service the company does not run. Mutation: ask the counts
-// whatever runs, and the list names `work_projects`.
+// asked of a service the company does not run. Mutations: ask the counts
+// whatever runs, and the list names `work_projects`; say the connection is
+// missing whether or not it is, and Atlassian's is denied.
 test("a service run elsewhere says what replaces it and asks nothing of it", async () => {
   const { asked } = mount(ADMIN, "worklet", {
     tracker: "jira",
@@ -1035,7 +1036,29 @@ test("a service run elsewhere says what replaces it and asks nothing of it", asy
   expect(screen.getByRole("link", { name: "Open Jira" }).getAttribute("href")).toBe(
     "#/company/integrations/jira",
   );
+  // The connections are known once the directory says how one of them is.
+  expect((await line(/GitLab/)).textContent).toContain("Needs attention");
+  expect(screen.queryByText(/is not connected\.$/)).toBeNull();
   expect(asked).not.toContain("work_projects");
+});
+
+// THE CONNECTION AN APP RIDES, named where it is missing: Jira is connected by
+// the one Atlassian integration. Mutation: look for a connection of Jira's own,
+// and nothing says that the company's tracker is not connected.
+test("an app that replaces a service names the connection it is missing", async () => {
+  mount(ADMIN, "worklet", { ...BUILT_IN, tracker: "jira" }, undefined, undefined, {
+    integrations: {
+      ...answer,
+      integrations: answer.integrations.filter((row) => row.key !== "confluence"),
+      tools: answer.tools.map((tool) =>
+        tool.key === "atlassian"
+          ? { ...tool, state: "not_in_use" as const, label: "Not in use" }
+          : tool,
+      ),
+    },
+  });
+  expect(await screen.findByText("Jira does this for your company")).toBeTruthy();
+  expect(await screen.findByText("Atlassian is not connected.")).toBeTruthy();
 });
 
 // THE INBOX HORIZON IS THE COMPANY'S, read where its document keeps it — at the
@@ -1307,7 +1330,10 @@ test("a reader without Chatlet is told what opens it, and offered no way in", as
 // Chatlet, with the way to its line. Mutation: drop chat's `replacedBy` and the
 // page says nothing does this for your company.
 test("a company talking on a vendor's chat is told which, with the way to it", async () => {
-  mount({ ...ADMIN, chat_vendors: ["slack"] }, "chat", { ...BUILT_IN, chat: "vendor" });
+  mount({ ...ADMIN, chat_vendor: { name: "slack", title: "Slack" } }, "chat", {
+    ...BUILT_IN,
+    chat: "vendor",
+  });
   expect(await screen.findByText("Slack does this for your company")).toBeTruthy();
   expect(screen.getByRole("link", { name: "Open Slack" }).getAttribute("href")).toBe(
     "#/company/integrations/slack",

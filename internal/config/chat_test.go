@@ -90,7 +90,7 @@ func TestTheChatBackendDerivesFromTheVendorPresent(t *testing.T) {
 
 // THE VENDOR CHAT SURFACES ARE ONE STATEMENT, and every reader of them agrees.
 //
-// Which backend a company derives, whether it declares a surface, the list a
+// Which backend a company derives, whether it declares a surface, the name a
 // client is told and the path a refusal names all read [chatVendors]. They
 // were a list of names beside a function that tested the same blocks by hand,
 // and a vendor added to one would have had the viewer answer `vendor` naming
@@ -124,9 +124,9 @@ func TestEveryVendorChatSurfaceIsReadFromOneStatement(t *testing.T) {
 			if !cfg.DeclaresIntegration(vendor.name) {
 				t.Errorf("a company declaring only %s does not declare it", vendor.name)
 			}
-			if got := cfg.ChatVendors(); !reflect.DeepEqual(got, []string{vendor.name}) {
-				t.Errorf("a company declaring only %s names its chat vendors %v",
-					vendor.name, got)
+			if got, on := cfg.VendorChat(); !on || got != (VendorChat{Name: vendor.name, Title: vendor.title}) {
+				t.Errorf("a company declaring only %s names its chat %+v, %v",
+					vendor.name, got, on)
 			}
 			// AND CHATLET BESIDE IT IS REFUSED BY THE PATH IT WAS
 			// DECLARED AT, which is what an author has to delete.
@@ -141,10 +141,12 @@ func TestEveryVendorChatSurfaceIsReadFromOneStatement(t *testing.T) {
 			}
 		})
 	}
-	// A COMPANY DECLARING NONE names none, as an empty list rather than nil,
-	// so a client is handed `[]` rather than `null`.
-	if got := mustCompany(t, "name: Acme\n").ChatVendors(); got == nil || len(got) != 0 {
-		t.Errorf("a company declaring no chat vendor names %#v", got)
+	// A COMPANY ON ITS OWN CHAT, OR ON NONE, names no vendor's, whatever it
+	// declares: what is asked is where the company talks.
+	for _, doc := range []string{"name: Acme\n", "name: Acme\nchat: {backend: none}\n" + slackBlock} {
+		if got, on := mustCompany(t, doc).VendorChat(); on || got != (VendorChat{}) {
+			t.Errorf("a company on no vendor's chat names %+v, %v:\n%s", got, on, doc)
+		}
 	}
 }
 

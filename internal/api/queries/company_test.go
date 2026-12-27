@@ -2310,8 +2310,7 @@ providers:
     zulu:
       model: claude-sonnet-5
 integrations:
-  slack:
-    typing_status: addressed
+  slack: {}
 units:
   - name: Engineering
     roles:

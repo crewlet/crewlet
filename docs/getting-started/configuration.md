@@ -2169,7 +2169,7 @@ Which **chat surface** this company talks on, the third axis, same shape as the 
 
 The value is `vendor` rather than a product name: it names a posture, a vendor's chat, which is Slack.
 
-The resolved backend is published to every signed-in reader beside the other two, as `chat` in [`services` on the org answer](../reference/api-endpoints.md#get-org): no Chatlet in the dashboard unless the company runs it. Which vendors it talks on is told only to a reader holding Chatlet.
+The resolved backend is published to every signed-in reader beside the other two, as `chat` in [`services` on the org answer](../reference/api-endpoints.md#get-org): no Chatlet in the dashboard unless the company runs it. Which vendor's it is on is told only to a reader holding Chatlet.
 
 See [Chatlet](../concepts/chatlet.md) for what Chatlet is, who a message wakes, and what it deliberately does not do.
 

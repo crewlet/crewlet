@@ -7502,16 +7502,23 @@ export interface Viewer {
    *  client reads as off (`assistantUnavailable`). */
   assistant?: AssistantViewerAssistant;
   /** On a company whose chat is a vendor's (`services.chat` is `vendor` on
-   *  the org projection), the vendor surfaces it declares (`slack`): told to
-   *  a caller holding the Chatlet app, and empty for anybody else and
-   *  everywhere else. */
-  chat_vendors: string[];
+   *  the org projection), that chat: told to a caller holding the Chatlet
+   *  app, and null for anybody else and everywhere else. */
+  chat_vendor: ChatVendor | null;
   /** Whether this deployment names an artifact origin, so a framed kind's page
    *  can be opened at all (Tier A's `api.artifacts.external_url`). */
   artifact_pages?: boolean;
   /** Whether a composer's microphone can dictate through this node's own
    *  recognizer, and why not (`speech.Availability`). */
   dictation?: ViewerDictation;
+}
+
+/** A vendor's chat, as the viewer's `chat_vendor` names it. */
+export interface ChatVendor {
+  /** Its line on Company › Integrations (`slack`). */
+  name: string;
+  /** What a person calls it (Slack). */
+  title: string;
 }
 
 /** The viewer's `dictation`: `reason` only while it is unavailable. */

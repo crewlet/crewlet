@@ -65,8 +65,7 @@ const (
 	// from `tracker.backend: jira` and `knowledge.backend: confluence`.
 	// Today the one vendor surface is Slack, but what the engine decides
 	// on is "people are reached on a vendor's chat", which [chatVendors]
-	// answers: a company may declare several such surfaces at once, and a
-	// list of products is not a backend.
+	// answers and [Company.VendorChat] names.
 	ChatVendor ChatBackend = "vendor"
 
 	// ChatNone is a company whose seats do not talk to people in chat at
@@ -157,7 +156,7 @@ func (s StatusPhrases) IsZero() bool {
 // people on.
 type chatVendor struct {
 	// name is the surface's own name, as [Company.DeclaresIntegration] takes
-	// it and as a client is told it ([Company.ChatVendors]).
+	// it and as a client is told it ([Company.VendorChat]).
 	name string
 	// declaredAt is the path a company declares this surface at, or "" for a
 	// company that does not.
@@ -185,8 +184,8 @@ type chatSurface struct {
 // STATED ONCE, and read by everything that asks the question: which backend a
 // company derives ([Company.ChatBackendFor]), the refusals that name what to
 // delete ([Company.validateChat]), whether a company declares the surface at
-// all ([Company.DeclaresIntegration]), the list a client is told
-// ([Company.ChatVendors]) and the advisory naming a person nobody can
+// all ([Company.DeclaresIntegration]), the name a client is told
+// ([Company.VendorChat]) and the advisory naming a person nobody can
 // mention there ([Company.unreachableWarnings]). A list of names beside a
 // function testing the blocks by hand would tie nothing: a vendor added to
 // one would have the viewer answer `vendor` naming none, or name one the
@@ -243,17 +242,25 @@ func chatVendorNamed(name string) (chatVendor, bool) {
 	return chatVendor{}, false
 }
 
-// ChatVendors is the name of every vendor chat surface this company declares,
-// in the order a screen names them — empty, never nil, for a company that
-// declares none.
-func (c *Company) ChatVendors() []string {
-	out := []string{}
+// VendorChat is somebody else's chat that a company is on.
+type VendorChat struct {
+	// Name is the chat's own, which its wakes and what its tools deliver are
+	// filed under, and Title how a sentence names it to a person.
+	Name, Title string
+}
+
+// VendorChat is the vendor's chat this company is on, and false where it talks
+// on the engine's own or on none.
+func (c *Company) VendorChat() (VendorChat, bool) {
+	if c.ChatBackendFor() != ChatVendor {
+		return VendorChat{}, false
+	}
 	for _, vendor := range chatVendors {
 		if vendor.declaredAt(c) != "" {
-			out = append(out, vendor.name)
+			return VendorChat{Name: vendor.name, Title: vendor.title}, true
 		}
 	}
-	return out
+	return VendorChat{}, false
 }
 
 // Valid reports whether b is a chat surface this build serves.
