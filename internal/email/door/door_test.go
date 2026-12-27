@@ -1064,15 +1064,17 @@ func TestWhoTurnsEmailOffHearsNoMoreYes(t *testing.T) {
 // one that was kept before its end was there, or that nobody is to get.
 func TestAMessageThatIsNotWholeIsNobodys(t *testing.T) {
 	t.Parallel()
-	w := newWorld(t)
-	v := letterTo("maya")
-	v.text = io.MultiReader(strings.NewReader("half a"), readerFunc(func([]byte) (int, error) { return 0, io.ErrUnexpectedEOF }))
-	w.hears(brings(w.door(), v), Unfinished)
-	if w.last() != "keep" {
-		t.Errorf("%v was asked about half a text", w.asked)
+	for _, broke := range []error{io.ErrUnexpectedEOF, fmt.Errorf("the other process has gone: %w", io.EOF)} {
+		w := newWorld(t)
+		v := letterTo("maya")
+		v.text = io.MultiReader(strings.NewReader("half a"), readerFunc(func([]byte) (int, error) { return 0, broke }))
+		w.hears(brings(w.door(), v), Unfinished)
+		if w.last() != "keep" {
+			t.Errorf("%v was asked about half a text", w.asked)
+		}
 	}
 
-	w = newWorld(t)
+	w := newWorld(t)
 	talk := w.door().Talk()
 	defer talk.End()
 	bringNothing(t, talk, letterTo("maya"))
