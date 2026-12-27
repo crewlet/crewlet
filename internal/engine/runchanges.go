@@ -329,7 +329,8 @@ const unopenedUnserved = "no Gitlet node could take it, so nothing of the open r
 // (sandbox.PendingRun.CodeCeiling), which every push of the run is already held
 // to (gitlet.Grant.Under); NOBODY for a turn a credential acting as no seat
 // woke, which pushes nowhere itself, so its open is the seat's own work or
-// nothing (ADR-0110); nil for a turn nobody, the seat itself or a person woke.
+// nothing (ADR-0110); nil for a turn nobody, the seat itself or a person woke, and
+// for one that works for an outsider who wrote an email.
 //
 // The open is the turn's own write made late, carrying its code_open_change's
 // ceiling (builtin's codeCaller), judged on the committer's chart when it
