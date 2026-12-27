@@ -92,7 +92,8 @@ export type WakeKind =
   | "alarm"
   | "delegated_request"
   | "followup"
-  | "meet";
+  | "meet"
+  | "email";
 
 /**
  * The most bands one series answer names (`tokens.MaxSeriesGroups`): past it

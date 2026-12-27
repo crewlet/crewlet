@@ -7407,9 +7407,10 @@ export interface TurnRow {
  *  `web!42`, `reason` the code notice's), `alarm` (`id` the alarm instance as the alarms page names it,
  *  `reason` its transition: `fired` or `cleared`), `delegated_request`
  *  (`id` the request a delegate decides, `reason` its act), `followup`
- *  (`id` the follow-up the seat scheduled for itself) or `meet` (`id` the
- *  meet whose call or message started it). OPEN, for a kind a newer engine
- *  adds. */
+ *  (`id` the follow-up the seat scheduled for itself), `meet` (`id` the
+ *  meet whose call or message started it) or `email` (`id` the email that came
+ *  for the seat or that it wrote, `reason` who wrote it or what became of it).
+ *  OPEN, for a kind a newer engine adds. */
 export interface TurnOrigin {
   kind:
     | "chat_message"
@@ -7420,6 +7421,7 @@ export interface TurnOrigin {
     | "delegated_request"
     | "followup"
     | "meet"
+    | "email"
     | (string & {});
   id: string;
   reason?: string;

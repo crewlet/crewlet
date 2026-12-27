@@ -24,6 +24,11 @@ test("a wake reason is said with who can act on it", () => {
     "delegated-decisions",
   ]);
   expect(wakeWords("followup", "swe").path).toEqual(["company", "org", "seats", "swe"]);
+  expect(wakeWords("email:outsider", "support")).toEqual({
+    label: "Emails (outsider)",
+    who: "Whoever writes to its address",
+    path: [],
+  });
   expect(wakeWords("task_assigned", "swe")).toEqual({
     label: "task assigned",
     who: "Not described in this version",
