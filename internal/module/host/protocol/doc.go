@@ -30,7 +30,8 @@
 //	{"call":3,"read":"cursor"}                     read the module's small state, null
 //	                                               where the key holds nothing
 //	{"call":4,"write":{"key":"cursor","value":7}}  write it, null to clear a key
-//	{"close":1}                                    no more of call 1 is wanted
+//	{"close":1}                                    no more of call 1 is wanted, which
+//	                                               is nothing where it is over already
 //	{"log":"words","level":"warn"}                 a line for the node's log
 //
 // A program numbers its own calls and gets one `result` for each, IN WHATEVER ORDER
