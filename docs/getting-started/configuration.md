@@ -355,9 +355,9 @@ is for, and what turning email on asks for.
 | Field | Default | Meaning |
 |---|---|---|
 | `enabled` | `false` | The one switch. |
-| `domain` | none | What stands behind the @ of every agent's address, `handle@domain`. At most 189 characters, in ASCII (other letters in their `xn--` form), and no ending that many owners share, such as `co.uk`. |
-| `server_name` | none | The mail server's own name: the domain's MX entry names it, it greets other mail servers with it, and its certificate is for it. Never the domain itself. |
-| `contact` | none | Where somebody turns when an email went wrong: an https address, or an email address at neither `domain` nor `server_name`. At most 254 characters. |
+| `domain` | none | What stands behind the @ of every agent's address, `handle@domain`. At most 189 characters, in ASCII (other letters in their `xn--` form), and no ending that many owners share, such as `co.uk`, or that is set aside for private networks and tests, such as `.internal`. |
+| `server_name` | none | The mail server's own name: the domain's MX entry names it, it greets other mail servers with it, and its certificate is for it. A name as `domain` is one, and never the domain itself. |
+| `contact` | none | Where somebody turns when an email went wrong, on the public internet: an https address, or an email address at neither `domain` nor `server_name`. At most 254 characters. |
 | `postmaster` | none | The agent, by handle, who reads what is written to `postmaster` and `abuse`. |
 | `checks.model` | none | The model that reads every email, in and out: a `providers.llm` key or `fleet:<key>`, held to the rule of [Ask Crewlet's model](#ask-crewlet). |
 | `checks.second_model` | none | The model that has to agree before an email is refused, held to the same rule. It shares no entry with `checks.model`, and two models of one maker bring a warning. |

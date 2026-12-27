@@ -118,6 +118,12 @@ func mailName(p *problems, path Path, name string) string {
 				"company's own: write a domain below it", name)
 		return ""
 	}
+	if privateSuffix(parsed) {
+		p.add(path, ErrUnknownValue,
+			"no other mail server can look %q up, since its ending is set aside for private "+
+				"networks and tests: write a name on the public internet", name)
+		return ""
+	}
 	return parsed
 }
 
@@ -133,14 +139,22 @@ func (e Email) validateContact(path Path) error {
 	// PLAIN CHARACTERS ONLY, since it goes into a line of the mail server's as it stands.
 	plain := !strings.ContainsFunc(e.Contact, func(r rune) bool { return r <= ' ' || r > '~' })
 	address, notAddress := mailtext.ParseAddress(e.Contact)
+	host := address.Domain()
+	if notAddress != nil {
+		host = webHost(e.Contact)
+	}
 	switch {
 	case plain && len(e.Contact) > maxContact:
 		p.add(path, ErrOutOfRange, "has %d characters, and at most %d fit into the one line a "+
 			"mail server refuses with", len(e.Contact), maxContact)
-	case !plain || notAddress != nil && !webPage(e.Contact):
+	case !plain || host == "":
 		p.add(path, ErrShape, "%q is neither an https address anybody can open, such as "+
 			"https://example.com/contact, nor an email address, such as help@example.com", e.Contact)
-	case notAddress == nil && (strings.EqualFold(address.Domain(), e.Domain) || strings.EqualFold(address.Domain(), e.ServerName)):
+	case privateSuffix(host):
+		p.add(path, ErrUnknownValue, "nobody outside your network can reach %q, since the ending of "+
+			"%s is set aside for private networks and tests: name a contact on the public "+
+			"internet", e.Contact, host)
+	case notAddress == nil && (strings.EqualFold(host, e.Domain) || strings.EqualFold(host, e.ServerName)):
 		p.add(path, ErrConflict, "%q is an address at the agents' own mail server, which is what "+
 			"doesn't work when somebody needs the contact: name an address somewhere else, or "+
 			"an https one", e.Contact)
@@ -148,14 +162,18 @@ func (e Email) validateContact(path Path) error {
 	return p.err()
 }
 
-// webPage is whether text is an https address anybody can open.
-func webPage(text string) bool {
+// webHost is the name of the server behind text where text is an https address, with a
+// port there is and without a password, and "" where it is none.
+func webHost(text string) string {
 	u, err := url.Parse(text)
-	if err != nil || u.Scheme != "https" || u.User != nil {
-		return false
+	if err != nil || u.Scheme != "https" || u.User != nil || checkPort(nil, text, u.Port()) != nil {
+		return ""
 	}
-	_, err = mailtext.ParseDomain(u.Hostname())
-	return err == nil
+	host, err := mailtext.ParseDomain(u.Hostname())
+	if err != nil {
+		return ""
+	}
+	return host
 }
 
 // validatePostmaster holds `email.postmaster` to naming an agent.

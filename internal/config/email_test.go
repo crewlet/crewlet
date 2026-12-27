@@ -72,8 +72,8 @@ func oneProblem(t *testing.T, problems []config.Problem, path, kind, says string
 }
 
 // EACH SETTING OF AGENTS' EMAIL IS HELD TO WHAT IT NAMES, at its own field and whether or
-// not email is on: names other mail servers can look up, a contact that is not the thing
-// it stands in for, and an agent who reads for postmaster.
+// not email is on: names other mail servers can look up, a contact that a stranger can use
+// and that is not the thing it stands in for, and an agent who reads for postmaster.
 //
 // Mutation: drop any one arm of config's validateNames, validateContact or
 // validatePostmaster, and its case is admitted.
@@ -92,6 +92,10 @@ func TestAnEmailSettingIsRefusedAtItsOwnField(t *testing.T) {
 		"a host's shared domain":     {"{domain: GitHub.io}", "domain", "unknown_value", "many owners' domains share"},
 		"a domain too long":          {"{domain: " + domainOf(email.MaxDomain+1) + "}", "domain", "out_of_range", "an agent whose handle has 64 letters would have no address"},
 		"a server name of one name":  {"{server_name: mx}", "server_name", "shape", "is not a name on the internet"},
+		"a domain for tests":         {"{domain: agents.test}", "domain", "unknown_value", "no other mail server can look"},
+		"a domain that never is":     {"{domain: agents.invalid}", "domain", "unknown_value", "no other mail server can look"},
+		"a domain of one's network":  {"{domain: agents.internal}", "domain", "unknown_value", "no other mail server can look"},
+		"a server of one's network":  {"{server_name: mx.agents.local}", "server_name", "unknown_value", "no other mail server can look"},
 		"a server name nobody owns":  {"{server_name: co.uk}", "server_name", "unknown_value", "many owners' domains share"},
 		"the server called the same": {"{domain: agents.example.com, server_name: Agents.Example.com}", "server_name", "conflict", "is the domain itself"},
 		"a contact not encrypted":    {"{contact: 'http://example.com/contact'}", "contact", "shape", "is neither an https address"},
@@ -100,6 +104,11 @@ func TestAnEmailSettingIsRefusedAtItsOwnField(t *testing.T) {
 		"a contact without a scheme": {"{contact: example.com/contact}", "contact", "shape", "is neither an https address"},
 		"a telephone number":         {"{contact: '+49 30 1234567'}", "contact", "shape", "is neither an https address"},
 		"a contact of two lines":     {`{contact: "https://example.com/contact\r\n250 ok"}`, "contact", "shape", "is neither an https address"},
+		"a contact at no port":       {"{contact: 'https://example.com:0/contact'}", "contact", "shape", "is neither an https address"},
+		"a contact past every port":  {"{contact: 'https://example.com:65536/contact'}", "contact", "shape", "is neither an https address"},
+		"a page of one's network":    {"{contact: 'https://intranet.local/contact'}", "contact", "unknown_value", "nobody outside your network can reach"},
+		"an address of one's network": {"{contact: help@mail.internal}", "contact", "unknown_value",
+			"the ending of mail.internal is set aside"},
 		"a contact with a space":     {"{contact: 'https://example.com/con tact'}", "contact", "shape", "is neither an https address"},
 		"a contact too long": {"{contact: 'https://example.com/" + strings.Repeat("c", 235) + "'}", "contact", "out_of_range",
 			"at most 254 fit"},
@@ -137,10 +146,10 @@ func TestAnEmailSettingWrittenRightIsAdmitted(t *testing.T) {
 	const maya = "\nroles: [{name: Maya}]\nunits: [{name: Ops, id: ops, roles: [{name: Watch, handle: watch-1}]}]"
 	for _, doc := range []string{
 		"{}", "{enabled: false}", "{domain: agents.example.com}", "{domain: Agents.Example.COM}",
-		"{domain: xn--mller-kva.example}", "{domain: agents.github.io}", "{domain: agents.internal}",
+		"{domain: xn--mller-kva.example}", "{domain: agents.github.io}",
 		"{domain: " + domainOf(email.MaxDomain) + "}", "{server_name: mx.example.net}",
 		"{domain: agents.example.com, server_name: mx.agents.example.com}",
-		"{contact: 'https://example.com'}", "{contact: 'https://example.com:8443/contact?from=mail#form'}",
+		"{contact: 'https://example.com'}", "{contact: 'https://example.com:65535/contact?from=mail#form'}",
 		"{contact: 'https://example.com/" + strings.Repeat("c", 234) + "'}",
 		"{domain: agents.example.com, contact: help@example.com}",
 		"{domain: agents.example.com, contact: help@support.agents.example.com}",
