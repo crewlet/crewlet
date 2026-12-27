@@ -147,7 +147,7 @@ func (m assistantModels) entry(take bool) (*Company, helperRun, error) {
 	if err != nil {
 		return nil, helperRun{}, err
 	}
-	run, err := helperPick(c, "assistant.model", ref, "assistant", take)
+	run, err := helperPick(c, c.Helpers, "assistant.model", ref, "assistant", take)
 	return c, run, err
 }
 

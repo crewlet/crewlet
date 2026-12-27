@@ -457,18 +457,21 @@ func (m fleetMember) signals() fleet.Signals {
 	return out
 }
 
-// buildHelpers builds a helper's run of every entry in
-// [config.Company.HelperKeys]: the entry again, web tools forced off
+// buildHelpers builds a helper's run of every entry the helpers of jobs run on
+// ([config.Company.HelperKeys]): the entry again, web tools forced off
 // ([config.LLMProvider.HelperOverrides]), on its own state directory and
 // sign-in, with slots of its own so seats never queue a person's question. An
 // entry no helper can run on is skipped; its helper answers why
 // ([config.Company.HelperModelProblem]).
-func buildHelpers(c *config.Company, r *config.Resolver,
-	plans *harness.Plans) (map[string]llm.Provider, error) {
+//
+// THE CHECKS OF EMAIL HAVE RUNS APART FROM THE OTHER HELPERS' ([Company.Checkers]):
+// whatever a stranger sends takes no slot of a person's question, nor the other way round.
+func buildHelpers(c *config.Company, r *config.Resolver, plans *harness.Plans,
+	jobs ...config.ProviderJob) (map[string]llm.Provider, error) {
 
 	var out map[string]llm.Provider
-	for _, key := range c.HelperKeys() {
-		if _, done := out[key]; done || c.HelperModelProblem(key) != nil {
+	for _, key := range c.HelperKeys(jobs...) {
+		if c.HelperModelProblem(key) != nil {
 			continue
 		}
 		p, err := BuildHelper(c, key, r, plans)
@@ -485,7 +488,8 @@ func buildHelpers(c *config.Company, r *config.Resolver,
 
 // BuildHelper constructs a helper's run of the providers.llm entry key, or
 // why no helper runs on it ([config.Company.HelperModelProblem]). Exported for
-// `crewlet assistant eval`, which must measure the run Ask Crewlet makes.
+// `crewlet assistant eval` and `crewlet email eval`, which must measure the run
+// Ask Crewlet and a check make.
 func BuildHelper(c *config.Company, key string, r *config.Resolver,
 	plans *harness.Plans) (*harness.Provider, error) {
 
