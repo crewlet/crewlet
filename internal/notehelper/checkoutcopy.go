@@ -119,9 +119,9 @@ func (e *otherFilesystemError) Unwrap() error { return syscall.EXDEV }
 var renameCopy = renameNoReplace
 
 // landEntry moves the file from to to, or makes the directory it is there, over
-// nothing. A FILESYSTEM MAY KNOW NO RENAME THAT REPLACES NOTHING (NFS, CephFS and
-// 9p answer its flag with EINVAL), and a plain one is never used instead: there a
-// file goes by a link, which replaces nothing either.
+// nothing. A FILESYSTEM MAY KNOW NO RENAME THAT REPLACES NOTHING ([noSuchRename]),
+// and a plain one is never used instead: there a file goes by a link, which replaces
+// nothing either.
 func landEntry(from, to string) error {
 	info, err := os.Lstat(from)
 	if err != nil {
@@ -130,7 +130,7 @@ func landEntry(from, to string) error {
 	if info.IsDir() {
 		return os.Mkdir(to, info.Mode().Perm())
 	}
-	if err = renameCopy(from, to); !errors.Is(err, syscall.EINVAL) {
+	if err = renameCopy(from, to); !noSuchRename(err) {
 		return err
 	}
 	if err = os.Link(from, to); err != nil {
@@ -497,7 +497,7 @@ func copyPlanned(ctx context.Context, p plannedSkill, spec checkoutSpec, staging
 		if spec.copies != nil {
 			err = spec.copies.land(ctx, built, p.name, list)
 		} else {
-			if err = renameCopy(built, final); errors.Is(err, syscall.EINVAL) {
+			if err = renameCopy(built, final); noSuchRename(err) {
 				err = landEach(built, final)
 			}
 		}
