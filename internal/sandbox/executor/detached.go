@@ -2130,6 +2130,25 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 			result.Error = harnessNoResult
 		}
 	}
+	// KNOWN NOT TO HAVE STARTED ([sandbox.Result.NotStarted]): its harness exited
+	// on a failure of its own, and everything it could have shown a turn or a
+	// request in was read and shows neither. Or its own script ended before it
+	// asked its harness for anything ([Paths.SessionAsked]), whatever records of
+	// the run are then missing. ONE THAT ENDED ON WORDS counts only where its script
+	// says that no request was sent ([noneSentMark]), and has no answer ([withoutAnswer]).
+	if findings == "" && !result.Success && (strings.TrimSpace(result.Text) == "" || lost.noneSent) && crashed && !killedOutside(code) && !cutOff && !begun &&
+		requests+undecided+doubted == 0 && len(refused) == 0 && !stepsUnknown {
+		asked, unread, askedErr := readWhole(ctx, box, paths.SessionAsked(), "whether its harness was asked for the session")
+		if askedErr != nil {
+			return sandbox.Result{}, askedErr
+		}
+		result.NotStarted = asked == "" && unread == "" || result.SpendGap == "" ||
+			slices.Contains(unsaidBeforeTurn, result.SpendGapWhy)
+		result.SessionUnasked = result.NotStarted && asked == ""
+		if result.NotStarted {
+			result = withoutAnswer(result)
+		}
+	}
 	// What the failure says after any piece that could not be read: the
 	// harness's own account where the run reported something, and where it
 	// produced nothing at all, the exit status, the harness's error and the
@@ -2163,24 +2182,9 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		if tailErr != nil {
 			return sandbox.Result{}, tailErr
 		}
-		// KNOWN NOT TO HAVE STARTED ([sandbox.Result.NotStarted]): its harness exited
-		// on a failure of its own, and everything it could have shown a turn or a
-		// request in was read and shows neither. Or its own script ended before it
-		// asked its harness for anything ([Paths.SessionAsked]), whatever records of
-		// the run are then missing.
-		if crashed && !killedOutside(code) && !cutOff && !begun &&
-			requests+undecided+doubted == 0 && len(refused) == 0 && !stepsUnknown {
-			asked, unread, askedErr := readWhole(ctx, box, paths.SessionAsked(), "whether its harness was asked for the session")
-			if askedErr != nil {
-				return sandbox.Result{}, askedErr
-			}
-			result.NotStarted = asked == "" && unread == "" || result.SpendGap == "" ||
-				slices.Contains(unsaidBeforeTurn, result.SpendGapWhy)
-			result.SessionUnasked = result.NotStarted && asked == ""
-		}
 		if h, ok := r.harness.(resumeRefuser); ok && rec.continued && result.NotStarted {
-			if why := refusedResume(h.resumeRefusals(), result.Error, tail.shown); why != "" {
-				result.ResumeRefused, result.Error = true, why
+			if why, passes := refusedResume(h.resumeRefusals(), result.Error, tail.shown); why != "" {
+				result.ResumeRefused, result.ResumeWithheld, result.Error = !passes, passes, why
 			}
 		}
 		if h, ok := r.harness.(modelUnreacher); ok && result.NotStarted {
