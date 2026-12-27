@@ -16,6 +16,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/module/ask"
 	"github.com/crewlet/crewlet/internal/module/ask/asktest"
@@ -195,6 +196,10 @@ func TestADisconnectTakesAProgramsWebhookAway(t *testing.T) {
 	sink, err := e.SetupSink(testParty)
 	if err != nil {
 		t.Fatal(err)
+	}
+	// WHO KEEPS THE ADDRESS CURRENT is what a moved public address goes by.
+	if passes := e.connectionPasses(nil); len(passes) != 1 || passes[0].Ingress != integration.IngressEngine {
+		t.Errorf("the engine looks after %+v, and the program keeps this address", passes)
 	}
 	pass, _ := e.connectionPass("desk")
 	findings, err := pass.Run(t.Context(), setup.PassInput{WebhookBase: e.webhookBase, Sink: sink, By: testParty})
