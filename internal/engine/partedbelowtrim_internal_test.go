@@ -29,6 +29,10 @@ func TestADonorRightBelowATrimOnAnotherRecordIsNotTaken(t *testing.T) {
 			if err != nil || !held {
 				t.Fatalf("read the record the trim is to take: %v (%v)", held, err)
 			}
+			_, _, left, held, err := log.At(t.Context(), last)
+			if err != nil || !held {
+				t.Fatalf("read the record the trim is to leave: %v (%v)", held, err)
+			}
 			serveDonorNamed(t, "right-below", e, back, q, running, at, last-1, nil)
 			if err := log.Purge(t.Context(), last); err != nil {
 				t.Fatalf("purge: %v", err)
@@ -37,8 +41,8 @@ func TestADonorRightBelowATrimOnAnotherRecordIsNotTaken(t *testing.T) {
 				took = took.Add(time.Second) // what stood there once the log was restored
 			}
 			if err := back.Fleet.PutFloor(t.Context(), coord.TrimFloor{Domain: running.domain.Name(), TrimTo: last, Floor: last,
-				Removed: last, RemovedFrom: running.runner.StreamCreatedAt(), RemovedAt: took, At: time.Now().UTC(),
-				By: "right-below"}); err != nil {
+				Removed: last, RemovedFrom: running.runner.StreamCreatedAt(), RemovedAt: took, LeftAt: left,
+				At: time.Now().UTC(), By: "right-below"}); err != nil {
 				t.Fatalf("publish what the trim removed: %v", err)
 			}
 
@@ -105,12 +109,16 @@ func TestANodeRightBelowATrimIsHeldToWhatItTook(t *testing.T) {
 			if tc.silent {
 				took = time.Time{}
 			}
+			_, _, left, held, err := log.At(t.Context(), at.Seq+1)
+			if err != nil || !held {
+				t.Fatalf("read the record the trim is to leave: %v (%v)", held, err)
+			}
 			if err := log.Purge(t.Context(), at.Seq+1); err != nil {
 				t.Fatalf("purge: %v", err)
 			}
 			if err := back.Fleet.PutFloor(t.Context(), coord.TrimFloor{Domain: running.domain.Name(), TrimTo: at.Seq + 1,
 				Floor: at.Seq + 1, Removed: at.Seq + 1, RemovedFrom: running.runner.StreamCreatedAt(), RemovedAt: took,
-				At: time.Now().UTC(), By: "node-gone"}); err != nil {
+				LeftAt: left, At: time.Now().UTC(), By: "node-gone"}); err != nil {
 				t.Fatalf("publish what the trim removed: %v", err)
 			}
 

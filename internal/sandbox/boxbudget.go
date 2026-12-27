@@ -227,6 +227,16 @@ func (b *BoxBudget) Admit(ctx context.Context, needs BoxRoom, had *BoxAdmission,
 	}
 }
 
+// AdmitNow is the room for a run that waits for none: nil where there is no room for it
+// beside what is held and what waits already, and where the budget keeps none, which can
+// answer for no run.
+func (b *BoxBudget) AdmitNow(needs BoxRoom) *BoxAdmission {
+	if !b.keeps() {
+		return nil
+	}
+	return b.take(turnRoom{needs: RunRoom{Host: needs}})
+}
+
 // turnRoom is the room a turn about to start asks for its run in one place, the node's
 // machine or the boxes' namespace ([podRoom.lacks]): what it needs, beside what each turn
 // before it in line needs, and what it is to leave free. further is whether its agent has

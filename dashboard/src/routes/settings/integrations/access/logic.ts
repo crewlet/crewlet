@@ -562,7 +562,7 @@ export function needsAttention(status: Status): boolean {
 export function boxSettings(saved: AccessSeatLane): string | null {
   const names = [
     ...(saved.box?.env ?? []).map((l) => l.name),
-    ...(saved.box?.files ?? []).map((f) => f.path),
+    ...(saved.box?.files ?? []).map((f) => (f.git ? `git's sign-in to ${f.git}` : f.path)),
   ];
   return names.length > 0 ? andList(names) : null;
 }

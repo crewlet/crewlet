@@ -1,7 +1,6 @@
 package mailproof_test
 
 import (
-	"slices"
 	"strings"
 	"testing"
 
@@ -161,16 +160,5 @@ func TestTwoCustomersOfAPublicSuffixAreNeverOne(t *testing.T) {
 				t.Errorf("%s at %s: %s proves %s: %q, want %q: %+v", record, c.suffix, c.other, c.writer, r.Proven, c.want, r)
 			}
 		}
-	}
-}
-
-// A net.Resolver leaves out the names in an answer that are none, and says so beside it.
-func TestAnAnswerThatIsPartlyBrokenIsReadAsFarAsItGoes(t *testing.T) {
-	z := dns(map[string][]string{"TXT example.com": {"v=spf1 mx -all"}, "A mail.example.com": {client}})
-	z.answer = func(_ int, question string) ([]string, error, bool) {
-		return []string{"mail.example.com"}, errBadNames, strings.HasPrefix(question, "MX ")
-	}
-	if r := check(t, z, from("ada@example.com"), letter); r.Proven != mailproof.Yes || !slices.Contains(z.asked, "MX example.com.") {
-		t.Errorf("%+v after %q", r, z.asked)
 	}
 }

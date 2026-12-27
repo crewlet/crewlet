@@ -47,7 +47,7 @@ func before(last uint64) ends {
 func weighAll(r *record, own map[string]streamCopy, now time.Time) {
 	r.own = own
 	for _, said := range r.said {
-		r.weigh(said.copies, now)
+		r.weigh(said.copies, r.before, now)
 	}
 }
 

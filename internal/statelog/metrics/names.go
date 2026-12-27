@@ -93,6 +93,11 @@ const (
 	CodePushDuration                 = "crewlet.code.push.duration"
 	CodeSeatworkHeld                 = "crewlet.code.seatwork.held"
 	CodeSeatworkWaits                = "crewlet.code.seatwork.waits"
+	EmailCheckDuration               = "crewlet.email.check.duration"
+	EmailChecks                      = "crewlet.email.checks"
+	EmailDNSQuestions                = "crewlet.email.dns.questions"
+	EmailWorkerDuration              = "crewlet.email.worker.duration"
+	EmailWorkerRuns                  = "crewlet.email.worker.runs"
 	HistoryAnswers                   = "crewlet.history.answers"
 	NotifyInboundDeadLetterExpired   = "crewlet.notify.inbound.dead_letter_expired"
 	ObjectsS3Attempts                = "crewlet.objects.s3.attempts"
@@ -353,11 +358,4 @@ const (
 	BoxPodsMemoryUsed = "crewlet.box_pods.memory.used_bytes"
 	BoxPodsOpen       = "crewlet.box_pods.open"
 	BoxPodsQuotaTaken = "crewlet.box_pods.quota.taken"
-)
-
-// THE CHECKS OF AGENTS' EMAIL, which internal/engine puts to the company's two models
-// (emailchecks.go). No attribute holds anything of an email.
-const (
-	EmailChecks        = "crewlet.email.checks"
-	EmailCheckDuration = "crewlet.email.check.duration"
 )

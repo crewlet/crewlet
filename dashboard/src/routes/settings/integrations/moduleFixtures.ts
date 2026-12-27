@@ -23,6 +23,7 @@ export const DESK: ModuleRow = {
     secrets: [],
     people: null,
     box: [],
+    git: [],
     events: [],
     tools: [],
     checks: [],

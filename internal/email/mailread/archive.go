@@ -75,7 +75,7 @@ func (r *reader) unzip(data []byte, depth int) verdict {
 			inner.holds = shortName(name)
 		}
 		v.worse(inner.kind, inner.holds)
-		v.closed = v.closed || inner.closed
+		v.closed, v.sealed = v.closed || inner.closed, v.sealed || inner.sealed
 	}
 	if macros {
 		v.worse(KindMacros, "")
@@ -153,6 +153,9 @@ func (r *reader) localNames(data []byte, v *verdict) {
 		end := min(len(data), head+size)
 		name := worstOf(r.zipNames(string(data[head:end]), data[end:min(len(data), end+more)]))
 		v.worse(byEnding(ending(name)), shortName(name))
+		if data[6]&1 != 0 { // it needs a password, which the directory says as well if there is one
+			v.worse(KindLockedArchive, shortName(name))
+		}
 		data = data[len(zipLocal):]
 	}
 }

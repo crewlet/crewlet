@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/email"
+	"github.com/crewlet/crewlet/internal/email/door"
 	"github.com/crewlet/crewlet/internal/email/mailcheck"
 	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/providers/llm"
@@ -30,10 +31,7 @@ import (
 )
 
 // WHAT WHOEVER TAKES AN EMAIL ASKS OF THE CHECKS, as the engine has it.
-var _ interface {
-	Ready(ctx context.Context) (with string, err error)
-	In(ctx context.Context, c email.Case) (email.Word, []email.Look, error)
-} = emailChecker{}
+var _ door.Checks = emailChecker{}
 
 // fleetEmailDoc is [emailDoc] with its first check on a fleet of three.
 var fleetEmailDoc = strings.NewReplacer("    model: big\n", "    model: fleet:strong\n",

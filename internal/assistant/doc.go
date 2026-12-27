@@ -114,10 +114,27 @@
 // are constants, as a helper's run: the harness's own web and local tools are
 // turned off when the engine builds it, whatever the entry says. It reads
 // through the generic read of the API's own routes, and the web only through
-// the engine, at addresses the conversation was given: no longer in a box of its
-// own (ADR-0054), nor from a list of hosts (ADR-0151). The images a question
-// carries are handed to the model beside its prompt, where its harness takes
-// them.
+// the engine, at addresses the conversation was given, never from a list of hosts
+// (ADR-0151). The images a question carries are handed to the model beside its
+// prompt, where its harness takes them.
+//
+// # The turn's box (ADR-3944)
+//
+// Where the node makes one, each run of the turn's model goes into a container of
+// its own with the harness's shell and files, closed to everything but that model
+// and the turn's tools. The engine makes it, or runs the harness on the host as
+// ever, and tells the model which through [Box]. A box is only a place to work:
+// the grant, the fence, the taint and the approval are what they are without one,
+// since nothing in it reaches Crewlet but the same tools. It is the turn's own run,
+// where the deep work of ADR-0054 was a second one beside it.
+//
+// box.go is what goes in and out: an answer too long for the model, as a file it can
+// search, and the harness's own calls, as steps (own_box). boxfiles.go is what
+// waits from one answer to the next, in this process's memory for an hour. It
+// taints the turn that begins with it as it tainted the one that left it, is not
+// given back once an app it was read through is lost, and is not kept at all from
+// a turn that read a web page, whose rule ([turn.onSubject]) would else hold the
+// next question for a file its model may never open.
 //
 // # Whose work a request is (ADR-3868)
 //

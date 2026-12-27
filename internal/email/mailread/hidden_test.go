@@ -452,7 +452,7 @@ var hiding = []struct {
 	},
 	{
 		"a matrix that leaves no width", mailread.SignNoRoom,
-		`<p style="transform:matrix(0,0,0,1,0,0)">SECRET</p>`, `<p style="transform:matrix(0,1,-1,0,0,300)">SECRET</p>`,
+		`<p style="transform:matrix(0,0,0,1,0,0)">SECRET</p>`, `<p style="transform:matrix(0,1,-1,0,0,600)">SECRET</p>`,
 	},
 	{
 		"white on white", mailread.SignSameColor,
@@ -774,7 +774,7 @@ var hiding = []struct {
 		`<p style="color:hsl(0.5turn 0% calc(50% + 50%))">SECRET</p>`, `<p style="color:hsl(0.5turn 0% calc(50% - 50%))">SECRET</p>`,
 	},
 	{
-		"digits of a color without their sign", mailread.SignSameColor,
+		"digits of a color without their #", mailread.SignSameColor,
 		`<p style="color:ffffff">SECRET</p>`, `<p style="color:#fff;color:000000">SECRET</p>`,
 	},
 	{
@@ -929,6 +929,10 @@ var hiding = []struct {
 		`<video>SECRET</video>`, `<canvas>SECRET</canvas>`,
 	},
 	{
+		"for programs that can't show another page", mailread.SignNotShown,
+		`<object type="text/html">SECRET</object>`, `<object type="text/html" data="https://example.com/">SECRET</object>`,
+	},
+	{
 		"for programs without scripts, which is hidden", mailread.SignNotShown,
 		`<noscript hidden>SECRET</noscript>`, `<noscript>SECRET</noscript>`,
 	},
@@ -996,7 +1000,7 @@ func TestHiddenTextIsMarkedWithHowItIsHidden(t *testing.T) {
 }
 
 // TestAPageOfOldIsReadByItsOwnRules holds what a <!doctype> changes: the case of classes and
-// IDs, lengths without a unit, colors without their sign, shares of a height that is not
+// IDs, lengths without a unit, colors without their #, shares of a height that is not
 // known, and what a table takes from around it.
 func TestAPageOfOldIsReadByItsOwnRules(t *testing.T) {
 	t.Parallel()
@@ -1011,8 +1015,8 @@ func TestAPageOfOldIsReadByItsOwnRules(t *testing.T) {
 		"a margin without a unit":      {`<p style="margin-left:-9999px;margin:0 5">SECRET</p>`, true, false},
 		"a place without a unit":       {`<p style="position:absolute;left:-9999px;left:50">SECRET</p>`, true, false},
 		"a new margin without a unit":  {`<p style="margin-left:-9999px;margin-inline:5">SECRET</p>`, true, true},
-		"a color without its sign":     {`<p style="color:#fff;color:000000">SECRET</p>`, true, false},
-		"a ground without its sign":    {`<p style="color:#fff;background:000000">SECRET</p>`, true, true},
+		"a color without its #":        {`<p style="color:#fff;color:000000">SECRET</p>`, true, false},
+		"a ground without its #":       {`<p style="color:#fff;background:000000">SECRET</p>`, true, true},
 		"a share of an unknown height": {`<p style="height:0%;overflow:hidden">SECRET</p>`, false, true},
 		"a table in white letters":     {`<div style="color:#fff"><table><tr><td>SECRET</table></div>`, true, false},
 		"a table in black letters":     {`<div style="background:#000;color:#fff"><table><tr><td>SECRET</table></div>`, false, true},

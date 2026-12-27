@@ -44,13 +44,14 @@ var ErrBoxLimitShort = errors.New("engine: node.boxes.max_memory_mib is less tha
 var ErrRunsFloorShort = errors.New("engine: this node's memory cannot hold the engine's lines for the runs it hosts")
 
 // boxMemory is what the node sized its boxes' room by, its memory and where it
-// read it, the engine's other lines, the one for its modules' programs among them,
-// and whether it serves Gitlet, and the room.
+// read it, the engine's other lines, the ones that it can do without among them (for its
+// modules' programs and for Ask Crewlet's box), and whether it serves Gitlet, and the room.
 type boxMemory struct {
-	memory, engine, programs int64
-	from                     string
-	gitlet                   bool
-	room                     sandbox.BoxRoom
+	memory, engine      int64
+	programs, assistant int64
+	from                string
+	gitlet              bool
+	room                sandbox.BoxRoom
 }
 
 // runsRoom is the room a node that keeps line bytes for its boxes has for the runs
@@ -111,9 +112,9 @@ func turnsThatFit(n nodebudget.Node, memory int64, readSlots int64, configured i
 }
 
 // boxesWanted judges a later revision's runs against the room the node has:
-// refused where one of them no longer fits beside the engine's lines but the one
-// for its modules' programs, which it can do without, or in what node.boxes gives,
-// logged where it is past the memory kept. Nothing on a node not yet sized.
+// refused where one of them no longer fits beside the engine's lines but the ones that
+// it can do without, or in what node.boxes gives, logged where it is past the memory
+// kept. Nothing on a node not yet sized.
 func (e *Engine) boxesWanted(ctx context.Context, cfg *config.Company) error {
 	kept := e.boxMemory.Load()
 	if kept == nil {
@@ -122,12 +123,12 @@ func (e *Engine) boxesWanted(ctx context.Context, cfg *config.Company) error {
 	n := e.budgetNode(e.boot)
 	n.Runs = cfg.HostRuns()
 	floor, by := n.BoxFloor()
-	f := floors{memory: nodememory.Memory{Bytes: kept.memory, From: kept.from}, engine: kept.engine - kept.programs,
-		boxes: floor, harness: by}
+	f := floors{memory: nodememory.Memory{Bytes: kept.memory, From: kept.from},
+		engine: kept.engine - kept.programs - kept.assistant, boxes: floor, harness: by}
 	if err := f.fit(e.boot); err != nil {
 		return err
 	}
-	e.programsUnreserved(ctx, cfg, kept.memory)
+	e.linesUnreserved(ctx, cfg, kept.memory)
 	if floor > kept.room.Memory {
 		log.WarnContext(ctx, "node_box_memory_reserved_short", "line", kept.room.Memory, "floor", floor,
 			"harness", by, "detail", "this revision places a harness whose runs need more of the node's "+

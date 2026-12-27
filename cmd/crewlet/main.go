@@ -37,6 +37,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/stream"
 	"github.com/crewlet/crewlet/internal/api/webhooks"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/email/mailserver"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/engineparent"
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
@@ -271,7 +272,7 @@ func runIn(inv invocation, args []string, stdout, stderr io.Writer) (err error) 
 	case "mcp-relay":
 		// The literal is mcprelay.Command; a case is read as the command list
 		// ([TestTheRelayIsDispatchedUnderItsOwnName] holds the two together).
-		return mcprelay.Run(rest, os.Stdin, stdout, stderr)
+		return mcprelay.Run(context.Background(), rest, os.Stdin, stdout, stderr)
 	case "job-supervisor":
 		// The literal is jobsupervisor.Command, held together as mcp-relay's.
 		return jobsupervisor.Run(rest, stderr)
@@ -283,6 +284,9 @@ func runIn(inv invocation, args []string, stdout, stderr io.Writer) (err error) 
 	case "module-worker":
 		// The literal is modulehost.WorkerCommand, held together as mcp-relay's.
 		return modulehost.RunWorker(rest, os.Stdin, stdout, stderr)
+	case "email-worker":
+		// The literal is mailserver.WorkerCommand, held together as mcp-relay's.
+		return mailserver.RunWorker(rest)
 	case "gitlab", "github", "jira", "slack", "confluence":
 		return runIntegration(inv, cmd, rest, stdout, stderr)
 	default:
@@ -396,6 +400,8 @@ Usage:
                               runs as a child process
   crewlet module-worker       Not for people: the process the engine runs a module's
                               program in
+  crewlet email-worker        Not for people: the walled-off process that opens an
+                              email for the engine, or takes one to another mail server
   crewlet gitlab <cmd>        Register a GitLab group's webhook and its signing secret
   crewlet github <cmd>        Report a GitHub deployment's seat accounts and hook it
   crewlet jira <cmd>          Report a Jira instance's seat accounts and projects
