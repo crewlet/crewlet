@@ -65,6 +65,8 @@ func NewSetupSurface(boot *config.Bootstrap, e *engine.Engine, configSurface *co
 		// The engine's one reader of a url-named site's cloud id, so a
 		// write's lookup is the one the node's route then reuses.
 		CloudIDs: e.AtlassianCloudIDs(),
+		// What a module's connection has, which its pages may be one for each of.
+		OnAtlas: e.OnAtlas,
 		// WHERE A VENDOR REACHES THIS DEPLOYMENT (the public listener's
 		// address where one is configured, `api.external_url` otherwise)
 		// from Tier A rather than through the resolver above: it cannot

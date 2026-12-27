@@ -441,12 +441,28 @@ var programmed = strings.NewReplacer(
 var registered = strings.Replace(programmed, "  steps:\n    - Under **Webhooks**, add the address with the signing secret.\n",
 	"  register: {by: program}\n", 1)
 
+// paged is the desk whose file names pages of its app.
+var paged = programmed + `
+atlas:
+  parts:
+    queues: {by: program, label: Queues, needs: Read queues, holds: [{kind: service}]}
+pages:
+  home: {label: Overview, url: "https://app.desk.example.com/"}
+  plan: {label: Plan, url: "https://app.desk.example.com/{company.plan.page}"}
+  queue:
+    label: "{args.queue}"
+    url: "https://app.desk.example.com/q/{args.queue}"
+    args: {queue: {from: {atlas: service}}}
+  team: {label: Country, url: "https://app.desk.example.com/{company.country}"}
+`
+
 // What a document pins their packages by.
 var (
 	postedDigest       = strings.ReplaceAll(moduletest.Digest, "1", "3")
 	companysOnlyDigest = strings.ReplaceAll(moduletest.Digest, "1", "4")
 	programmedDigest   = strings.ReplaceAll(moduletest.Digest, "1", "5")
 	registeredDigest   = strings.ReplaceAll(moduletest.Digest, "1", "6")
+	pagedDigest        = strings.ReplaceAll(moduletest.Digest, "1", "7")
 )
 
 // A WEBHOOK THE MODULE REGISTERS IS NOBODY'S TO SET UP: its page has no address to

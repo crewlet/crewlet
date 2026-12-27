@@ -32,6 +32,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/logging"
+	"github.com/crewlet/crewlet/internal/outside"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/redact"
@@ -327,6 +328,12 @@ func (s *Service) Eligible(p iam.Principal) (bool, wire.ViewerReason) {
 		return false, wire.ViewerNotAPerson
 	}
 	return true, ""
+}
+
+// vendors are the vendors whose pages the company's people may be shown.
+func (s *Service) vendors() outside.Set {
+	c, _ := s.company()
+	return outside.Of(c)
 }
 
 // AssignedModel is the model the company assigns Ask Crewlet, as anybody is

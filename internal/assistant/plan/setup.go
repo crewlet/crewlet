@@ -113,7 +113,10 @@ type Input struct {
 	// the places route answers them; nil where it was not read, and then no
 	// step carries a page.
 	Values outside.Values
-	State  assistantdomain.PlanState
+	// Vendors are the vendors whose pages the company's people may be shown
+	// ([outside.Of]). With none, too, no step carries a page.
+	Vendors outside.Set
+	State   assistantdomain.PlanState
 	// Open is the integration's setup form in Crewlet, Page its page, where a
 	// setting the form does not ask (a product's switch) is turned on, and
 	// Settings the page's settings, which show what a module's vendor needs of
@@ -256,7 +259,7 @@ func Build(in Input) wire.PlanCard {
 		default:
 			s.Kind = wire.PlanOutside
 			s.Outside = pageOf(in, kind, g.Text.URLs())
-			s.Browser = BrowserOf(s.Outside, uploadOf(g, reqs))
+			s.Browser = BrowserOf(in.Vendors, s.Outside, uploadOf(g, reqs))
 			if s.Browser != nil {
 				s.Browser.Field = s.Browser.Upload
 			}
@@ -396,7 +399,7 @@ func fieldStep(in Input, r setup.Requirement, name string) step {
 		if r.Identity != nil {
 			s.Copy = identityCopy(r.Identity)
 			s.Outside = pageOf(in, in.Setup.Kind, r.Identity.Where.URLs())
-			s.Browser = BrowserOf(s.Outside, "")
+			s.Browser = BrowserOf(in.Vendors, s.Outside, "")
 			s.done, s.live = r.Identity.State == "present", r.Identity.State != "unknown"
 		}
 	case r.Kind == setup.KindConsent:
@@ -456,7 +459,7 @@ func identityCopy(id *setup.IdentityStep) []wire.PlanCopy {
 // ([outside.Vendor.Parse]), else the vendor's home; nil where the vendor has
 // no pages or the company's values were not read.
 func pageOf(in Input, kind string, urls []string) *wire.OpenOutsideCard {
-	v, ok := outside.VendorOf(kind)
+	v, ok := in.Vendors.Vendor(kind)
 	if !ok || in.Values == nil {
 		return nil
 	}
@@ -471,13 +474,13 @@ func pageOf(in Input, kind string, urls []string) *wire.OpenOutsideCard {
 			break
 		}
 	}
-	return card(page, in.Values)
+	return card(v, page, in.Values)
 }
 
 // card is link as the vendor page card draws it, nil for an address the
 // vendor does not serve or the company's values do not configure.
-func card(link outside.Link, values outside.Values) *wire.OpenOutsideCard {
-	if !outside.AllowedFor(link.Kind, link.URL, values) {
+func card(v outside.Vendor, link outside.Link, values outside.Values) *wire.OpenOutsideCard {
+	if !v.Allows(link.URL, values) {
 		return nil
 	}
 	return &wire.OpenOutsideCard{Integration: link.Kind, Place: link.Place, Root: link.Root, Path: link.Path,
@@ -488,7 +491,7 @@ func card(link outside.Link, values outside.Values) *wire.OpenOutsideCard {
 // browser: the page's host and the vendor's own allowlist, never a model's
 // (ADR-0186), or a site's one host (ADR-0187); upload is the step whose field
 // takes what the step downloads. Nil for a step with no page.
-func BrowserOf(page *wire.OpenOutsideCard, upload string) *wire.PlanBrowser {
+func BrowserOf(vendors outside.Set, page *wire.OpenOutsideCard, upload string) *wire.PlanBrowser {
 	if page == nil {
 		return nil
 	}
@@ -496,11 +499,11 @@ func BrowserOf(page *wire.OpenOutsideCard, upload string) *wire.PlanBrowser {
 	if page.Site {
 		return &wire.PlanBrowser{Sites: []string{page.Label[0]}, URL: page.URL}
 	}
-	sites := outside.Sites(page.Integration, page.Host, wire.BrowserMaxSites)
-	if len(sites) == 0 {
+	v, ok := vendors.Vendor(page.Integration)
+	if !ok || page.Host == "" {
 		return nil
 	}
-	return &wire.PlanBrowser{Sites: sites, URL: page.URL, Upload: upload}
+	return &wire.PlanBrowser{Sites: v.Sites(page.Host, wire.BrowserMaxSites), URL: page.URL, Upload: upload}
 }
 
 // uploadOf is the field g makes the value of where that field takes a file

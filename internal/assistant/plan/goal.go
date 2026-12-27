@@ -16,6 +16,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
+	"github.com/crewlet/crewlet/internal/outside"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/setup"
@@ -174,6 +175,8 @@ type Goal struct {
 	// Taint is the surface whose words the turn had read, "" for none.
 	Taint  provenance.Source
 	Binder Binder
+	// Vendors are the vendors whose pages a step may open.
+	Vendors outside.Set
 	// Retired are the step ids an earlier revision dropped ([Retired]),
 	// which a revision never names again.
 	Retired []string
@@ -498,7 +501,7 @@ func bind(ctx context.Context, g Goal, s GoalStep) (wire.PlanStep, []string) {
 			faults = append(faults, err.Error())
 		} else {
 			out.Outside, out.Where = page, page.Label[0]
-			out.Browser = BrowserOf(page, "")
+			out.Browser = BrowserOf(g.Vendors, page, "")
 		}
 		kind, _ := s.Open["integration"].(string)
 		for _, c := range s.Copy {

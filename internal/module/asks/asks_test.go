@@ -58,6 +58,7 @@ func TestEverythingAModuleAsksForIsNamed(t *testing.T) {
 			// EUROPE'S AND AMERICA'S, and no MCP host for America, which
 			// the definition gives none.
 			"files-eu.example.com", "files.example.com", "mcp-eu.example.com"},
+		Links: []string{},
 		Secrets: []asks.Secret{{Name: "api_key", Label: "API key"},
 			{Name: "audit_key", Label: "Audit key"}, {Name: "token", Label: "Personal token", Agents: true}},
 		Box: []string{"TRACKER_TOKEN", "TRACKER_CONFIG", "config.json"},
@@ -79,6 +80,24 @@ const trackersCheck = `  check:
     headers: {X-Region: "{company.region}"}
     keeps: {team: team.name}
 `
+
+// WHERE PEOPLE ARE SENT IS AGREED TO, each host once and apart from where requests go,
+// and an update that sends them elsewhere asks again.
+func TestWhereAModulesPagesAreIsAskedFor(t *testing.T) {
+	t.Parallel()
+	const pages = `pages:
+  home: {label: Overview, url: "https://app.example.com/"}
+  usage: {label: Usage, url: "https://app.example.com/usage"}
+  issues: {label: Issues, url: "https://{company.workspace}.tracker.example.com/issues"}
+`
+	before, now := tracker(t), tracker(t, "\nhosts:", "\n"+pages+"hosts:")
+	if want := []string{"app.example.com", "<Workspace>.tracker.example.com"}; !slices.Equal(now.Links, want) {
+		t.Errorf("links to %q, want %q", now.Links, want)
+	}
+	if beyond := now.Beyond(before); !slices.Equal(beyond.Links, now.Links) || len(beyond.Hosts) != 0 || beyond.None() {
+		t.Errorf("newly asks for %+v", beyond)
+	}
+}
 
 // WHAT GOES ON THE ATLAS IS AGREED TO, with whose it is said to be, and so is a module
 // saying which names there are the company's: an update that does so newly asks again.

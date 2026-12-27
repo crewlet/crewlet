@@ -27,6 +27,10 @@ type Asks struct {
 	// its label (`<Workspace>.example.com`).
 	Hosts []string `json:"hosts"`
 
+	// Links are the hosts of the vendor's pages people are sent to, written as
+	// Hosts are. Nothing is sent there.
+	Links []string `json:"links"`
+
 	Secrets []Secret `json:"secrets"`
 
 	// Box is the variables and files each agent's box gets.
@@ -105,7 +109,7 @@ type AtlasPart struct {
 
 // Of is what d asks for.
 func Of(d *module.Definition) Asks {
-	a := Asks{Hosts: hosts(d), Secrets: secrets(d.Company, false), Program: d.Program != nil}.Beyond(Asks{})
+	a := Asks{Hosts: hosts(d, d.Hosts), Links: hosts(d, d.PageHosts()), Secrets: secrets(d.Company, false), Program: d.Program != nil}.Beyond(Asks{})
 	if d.Agent != nil {
 		a.Secrets = append(a.Secrets, secrets(d.Agent.Party, true)...)
 		for _, v := range d.Agent.Box.Env {
@@ -169,6 +173,7 @@ func (a Asks) Beyond(before Asks) Asks {
 	// EVERY LIST IS ONE, never null: a page draws each without asking first.
 	return Asks{
 		Hosts:   without(a.Hosts, before.Hosts, itself),
+		Links:   without(a.Links, before.Links, itself),
 		Secrets: without(a.Secrets, before.Secrets, func(s Secret) string { return fmt.Sprint(s.Name, s.Agents) }),
 		Box:     without(a.Box, before.Box, itself),
 		Events:  newEvents(a.Events, before.Events),
@@ -187,7 +192,7 @@ func (a Asks) Beyond(before Asks) Asks {
 
 // None reports that nothing is asked for.
 func (a Asks) None() bool {
-	return !a.Program && len(a.Hosts)+len(a.Secrets)+len(a.Box)+len(a.Events)+len(a.Tools)+len(a.Checks)+len(a.Atlas)+len(a.Owns)+
+	return !a.Program && len(a.Hosts)+len(a.Links)+len(a.Secrets)+len(a.Box)+len(a.Events)+len(a.Tools)+len(a.Checks)+len(a.Atlas)+len(a.Owns)+
 		len(a.Servers) == 0
 }
 
@@ -272,10 +277,10 @@ func secrets(p module.Party, agents bool) []Secret {
 	return out
 }
 
-// hosts writes out every host d's list can come to.
-func hosts(d *module.Definition) []string {
+// hosts writes out every host that list, one of d's, can come to.
+func hosts(d *module.Definition, list []module.Template) []string {
 	var out []string
-	for _, h := range d.Hosts {
+	for _, h := range list {
 		answers := []map[string]string{{}}
 		for _, place := range h.Places() {
 			answers = answer(d, place, answers)

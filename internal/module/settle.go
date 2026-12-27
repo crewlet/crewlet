@@ -180,6 +180,7 @@ func (r *reader) settle(d *Definition) {
 	r.settleOutgoing(d, perAgent)
 	r.settleTools(d)
 	r.settleProbes(d, values)
+	r.settlePages(d, values)
 	r.settleAtlas(d)
 	r.settleIssued(values)
 	r.settleWebhook(d, values)
