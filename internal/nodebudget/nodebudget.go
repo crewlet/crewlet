@@ -151,9 +151,10 @@
 // the engine's binary (internal/module/host). The line is what all of those
 // processes hold at once, each with its runs, and a compile: the host admits a run
 // where the line has room for it, and ends the worker used least recently where it
-// has none, so a node with many modules keeps no more than one with two. A NODE
-// KEEPS THE LINE OR DOES NOT FOR ITS WHOLE LIFE ([Node.Programs]), as its rebuilds'
-// is kept: a module is installed without a restart, and memory is divided at boot.
+// has none, so a node with many modules keeps no more than one with two.
+//
+// NO NODE KEEPS THIS LINE SO FAR: no engine starts a host, and nothing sets
+// [Node.Programs]. What starts one decides which nodes keep it, and from when.
 //
 // # The answers in flight
 //
@@ -298,8 +299,8 @@ type Node struct {
 	// Parent is whether a parent process stays beside its engine, as under
 	// `crewlet run` ([engineparent.Parent.Beside]).
 	Parent bool
-	// Programs is whether it runs modules' programs, now or once one is
-	// installed.
+	// Programs is whether it runs modules' programs. Nothing sets it so far (the
+	// package doc's "Its modules' programs").
 	Programs bool
 	// LiveAdvancesAtMost is the most reads of its live readings may redact at
 	// once, and LiveAdvancesAtMostBy what bounds it
