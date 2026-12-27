@@ -4,13 +4,13 @@
 // # Installing is a change of the settings
 //
 // Nothing here installs, updates or removes a module. A person looks one up
-// (`POST /modules/look`) or hands a file over (`POST /modules`), reads what it
+// (`POST /modules/look`), from the store's list or by its address, or hands a file over (`POST /modules`), reads what it
 // asks for, and then changes `modules` in the company's settings through
 // `/config`, under every rule a settings change is under.
 //
 // # Who decides
 //
-// The list is `config.read`, as the settings it is read from are. The other two
+// The lists are `config.read`, as the settings it is read from are. The other two
 // are `config.write`: a look has the node dial an address the caller names, and
 // a file is kept in the company's object store.
 package modulesapi
@@ -19,9 +19,11 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"net/http"
 	"slices"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/api/operator"
@@ -33,6 +35,7 @@ import (
 	"github.com/crewlet/crewlet/internal/module/asks"
 	"github.com/crewlet/crewlet/internal/module/modulekeep"
 	"github.com/crewlet/crewlet/internal/module/pack"
+	"github.com/crewlet/crewlet/internal/module/storeindex"
 )
 
 var log = logging.Get("api.modules")
@@ -44,9 +47,15 @@ type Packages interface {
 	Take(ctx context.Context, archive []byte) (config.Module, *module.Definition, error)
 }
 
+// Store lists what there is to install ([storeindex.Reader]).
+type Store interface {
+	Read(ctx context.Context) (storeindex.Listing, error)
+}
+
 // Options wire the surface.
 type Options struct {
 	Packages Packages
+	Store    Store
 
 	// Company is the company this node runs, nil while it runs none.
 	Company func() *config.Company
@@ -60,8 +69,8 @@ type Service struct{ Options }
 
 // New builds the surface, refusing a missing dependency by name.
 func New(opts Options) (*Service, error) {
-	if opts.Packages == nil || opts.Company == nil || opts.Clock.IsZero() {
-		return nil, errors.New("modulesapi: Options.Packages, Options.Company and Options.Clock are required")
+	if opts.Packages == nil || opts.Store == nil || opts.Company == nil || opts.Clock.IsZero() {
+		return nil, errors.New("modulesapi: Options.Packages, Options.Store, Options.Company and Options.Clock are required")
 	}
 	return &Service{opts}, nil
 }
@@ -72,6 +81,7 @@ func (s *Service) Routes(mux authz.Mux) error {
 	write := authz.Policy{Action: authz.ActionConfigWrite}
 	return errors.Join(
 		router.Handle("GET /modules", authz.Policy{Action: authz.ActionConfigRead}, http.HandlerFunc(s.list)),
+		router.Handle("GET /modules/store", authz.Policy{Action: authz.ActionConfigRead}, http.HandlerFunc(s.store)),
 		router.Handle("POST /modules/look", write.Reading(), http.HandlerFunc(s.look)),
 		router.Handle("POST /modules", write.Creating(), http.HandlerFunc(s.take)))
 }
@@ -178,6 +188,89 @@ func (s *Service) installed() []Module {
 	return out
 }
 
+// Shelf is what the store offers.
+type Shelf struct {
+	// Off is a node set to read no list.
+	Off bool `json:"off"`
+
+	// Problem is why there is no list, or why the one shown is not the
+	// newest, and empty while neither is so.
+	Problem string `json:"problem"`
+
+	// ReadAt is when the list was read, null where none was.
+	ReadAt *time.Time `json:"read_at"`
+
+	Modules []Offered `json:"modules"`
+}
+
+// Offered is one module of the list.
+type Offered struct {
+	Name      string          `json:"name"`
+	Title     string          `json:"title"`
+	Summary   string          `json:"summary"`
+	Category  module.Category `json:"category"`
+	Publisher string          `json:"publisher"`
+
+	// Logo is an SVG file, somebody else's: shown as an image, never put
+	// into a page.
+	Logo string `json:"logo"`
+
+	// Readme is Markdown, and Licence its licence's name.
+	Readme  string `json:"readme"`
+	Licence string `json:"licence"`
+
+	// Newest is the newest version this engine can run, and null where every
+	// one needs a newer engine.
+	Newest *storeindex.Version `json:"newest"`
+}
+
+func (s *Service) store(w http.ResponseWriter, r *http.Request) {
+	shelf := Shelf{Modules: []Offered{}}
+	listing, err := s.Store.Read(r.Context())
+	switch {
+	case errors.Is(err, storeindex.ErrNone):
+		shelf.Off = true
+	case err != nil:
+		shelf.Problem = err.Error()
+	default:
+		shelf.ReadAt = &listing.ReadAt
+		if listing.Late != nil {
+			shelf.Problem = listing.Late.Error()
+		}
+		for _, e := range listing.Modules {
+			o := Offered{Name: e.Name, Title: e.Title, Summary: e.Summary, Category: e.Category, Publisher: e.Publisher,
+				Logo: e.Logo, Readme: e.Readme, Licence: e.Licence}
+			if v, ok := e.Newest(); ok {
+				o.Newest = &v
+			}
+			shelf.Modules = append(shelf.Modules, o)
+		}
+	}
+	// A STORE THAT CAN'T BE READ is an answer: the page still adds a module
+	// from an address or a file.
+	httpjson.Write(w, http.StatusOK, shelf)
+}
+
+// listed reads the package the store's list names by name, at its digest: what
+// a registry has under the version since is not asked.
+func (s *Service) listed(ctx context.Context, name string) (config.Module, *module.Definition, error) {
+	listing, err := s.Store.Read(ctx)
+	if err != nil {
+		return config.Module{}, nil, err
+	}
+	i := slices.IndexFunc(listing.Modules, func(e storeindex.Entry) bool { return e.Name == name })
+	if i < 0 {
+		return config.Module{}, nil, fmt.Errorf("the store has no module named %q", name)
+	}
+	v, ok := listing.Modules[i].Newest()
+	if !ok {
+		return config.Module{}, nil, fmt.Errorf("every version of %s needs a newer engine", listing.Modules[i].Title)
+	}
+	m := config.Module{Source: v.Source, Version: v.Version, Digest: v.Digest}
+	d, err := s.Packages.Definition(ctx, name, m)
+	return m, d, err
+}
+
 // maxLook bounds the look's body, one address.
 const maxLook = 4 << 10
 
@@ -189,6 +282,7 @@ func (s *Service) look(w http.ResponseWriter, r *http.Request) {
 	}
 	var body struct {
 		Address string `json:"address"`
+		Name    string `json:"name"`
 
 		// As is the name it would be installed under, instead of its own.
 		As string `json:"as"`
@@ -197,7 +291,16 @@ func (s *Service) look(w http.ResponseWriter, r *http.Request) {
 		httpjson.FailWith(w, http.StatusBadRequest, httpjson.CodeInvalidBody, map[string]string{"detail": err.Error()})
 		return
 	}
-	m, d, err := s.Packages.Look(r.Context(), body.Address)
+	if (body.Address == "") == (body.Name == "") {
+		httpjson.FailWith(w, http.StatusBadRequest, httpjson.CodeInvalidBody,
+			map[string]string{"detail": "give a package's address, or the name of a module in the store"})
+		return
+	}
+	from, what := s.Packages.Look, body.Address
+	if body.Name != "" {
+		from, what = s.listed, body.Name
+	}
+	m, d, err := from(r.Context(), what)
 	s.answer(w, r, body.As, m, d, err)
 }
 

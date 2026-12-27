@@ -24,11 +24,14 @@ type Login struct{ User, Token string }
 // protocol names for an artifact that has none.
 const (
 	manifestKind = "application/vnd.oci.image.manifest.v1+json"
-	artifactKind = "application/vnd.crewlet.module.v1"
-	layerKind    = "application/vnd.crewlet.module.v1.tar+gzip"
+	moduleKind   = "application/vnd.crewlet.module.v1"
+	storeKind    = "application/vnd.crewlet.store.v1"
 	emptyKind    = "application/vnd.oci.empty.v1+json"
 	emptyConfig  = "{}"
 )
+
+// layerSuffix says how the layer is written.
+var layerSuffix = map[string]string{moduleKind: ".tar+gzip", storeKind: "+json"}
 
 // ErrPublished is a version the registry already has, with other bytes. Its
 // installs name those, so an author publishes a new version instead.
@@ -41,13 +44,24 @@ var errRefused = errors.New("the registry refused the sign-in: check its user an
 func (c *Client) Push(ctx context.Context, r Reference, archive []byte, login Login) error {
 	ctx, cancel := context.WithTimeoutCause(ctx, fetchWithin, errSlow)
 	defer cancel()
-	if err := c.push(ctx, r, archive, login); err != nil {
+	if err := c.push(ctx, r, archive, moduleKind, login); err != nil {
 		return fmt.Errorf("%s: %w", r, err)
 	}
 	return nil
 }
 
-func (c *Client) push(ctx context.Context, r Reference, archive []byte, login Login) error {
+// Replace publishes a store's list at r in place of the one there: nobody
+// names a list by its digest, and everybody wants the newest.
+func (c *Client) Replace(ctx context.Context, r Reference, list []byte, login Login) error {
+	ctx, cancel := context.WithTimeoutCause(ctx, fetchWithin, errSlow)
+	defer cancel()
+	if err := c.push(ctx, r, list, storeKind, login); err != nil {
+		return fmt.Errorf("%s: %w", r, err)
+	}
+	return nil
+}
+
+func (c *Client) push(ctx context.Context, r Reference, archive []byte, kind string, login Login) error {
 	if r.Version == "" {
 		return errors.New("the address names no version; end it with one, such as :2.1.0")
 	}
@@ -57,10 +71,10 @@ func (c *Client) push(ctx context.Context, r Reference, archive []byte, login Lo
 		return err
 	case there == pack.Digest(archive):
 		return nil
-	case there != "":
+	case there != "" && kind == moduleKind:
 		return ErrPublished
 	}
-	layer, err := p.upload(ctx, archive, layerKind)
+	layer, err := p.upload(ctx, archive, kind+layerSuffix[kind])
 	if err != nil {
 		return err
 	}
@@ -69,7 +83,7 @@ func (c *Client) push(ctx context.Context, r Reference, archive []byte, login Lo
 		return err
 	}
 	manifest, err := json.Marshal(map[string]any{
-		"schemaVersion": 2, "mediaType": manifestKind, "artifactType": artifactKind,
+		"schemaVersion": 2, "mediaType": manifestKind, "artifactType": kind,
 		"config": config, "layers": []any{layer},
 	})
 	if err != nil {

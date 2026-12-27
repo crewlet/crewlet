@@ -138,7 +138,11 @@ func TestSomebodysOwnChangesAreJudgedOnTheRowsTheyAreMadeOn(t *testing.T) {
 	}
 	for _, own := range d.ownChanges(d.changes()) {
 		before := d.node.IAM().Through()
-		if err := own.make(administrator, d.admin); !errors.Is(err, iamdomain.ErrOwnCopyNeeded) {
+		want := iamdomain.ErrOwnCopyNeeded
+		if own.name == "a token" { // which an administrator makes for service accounts
+			want = iamdomain.ErrRefused
+		}
+		if err := own.make(administrator, d.admin); !errors.Is(err, want) {
 			t.Errorf("%s by an administrator = %v, want it nobody's but theirs", own.name, err)
 		}
 		if err := own.make(token(), d.admin); err == nil {
@@ -313,7 +317,9 @@ func TestAPasswordChangedElsewhereEndsTheirOtherSessionsHere(t *testing.T) {
 			t.Fatalf("the change = %+v, %v, want it to land", ended, err)
 		}
 		facts, over := liveCaller(50), changed.endedThrough.before(&ownRows{}, true)
-		over.session(callerLineage, callerPerson, &facts)
+		if err := over.session(callerLineage, callerPerson, &facts); err != nil {
+			t.Fatal(err)
+		}
 		if row := session.Standing(openBearer, facts, nil).Row; row == session.RowValid {
 			t.Error("a session they had before is served on this node's own rows")
 		}
@@ -341,33 +347,31 @@ func elsewhereFor(t *testing.T, changes estate.PeopleChanger) (OwnAccountElsewhe
 		out:      func(context.Context) bool { return true }}}, e
 }
 
-// A TOKEN IS MADE THROUGH ANOTHER NODE FOR ONESELF ALONE, and never on this node's
-// own copy while that is out of service: a service account's needs it. With nobody to
-// ask nothing is written. Mutations: ask for anybody's; fall back to the own writer.
-func TestATokenIsMadeElsewhereForItsOwnerAlone(t *testing.T) {
+// A TOKEN IS MADE THROUGH ANOTHER NODE FOR ONESELF, never for somebody else, and never on
+// this node's own copy while that is out of service: with nobody to ask nothing is written.
+// Mutations: let an administrator make a person's; fall back to the own writer.
+func TestATokenOfAPersonsIsMadeElsewhereByThemAlone(t *testing.T) {
 	t.Parallel()
 	d := newDirectoryOfTwo(t)
 	before := d.node.IAM().Through()
-	mint := func(w PeopleWriter, person string) (iamdomain.TokenMinted, error) {
-		return w.MintToken(t.Context(), d.tokenOf(person))
+	mint := func(w PeopleWriter, in iamdomain.TokenMint) (minted iamdomain.TokenMinted, err error) {
+		_, err = untilAnswered(func() (statelog.Result, error) {
+			minted, err = w.MintToken(t.Context(), in)
+			return minted.Result, err
+		})
+		return minted, err
 	}
-	for _, silent := range []bool{false, true} {
-		if _, err := mint(d.pages(silent, nil), d.colleague); !errors.Is(err, iamdomain.ErrOwnCopyNeeded) {
-			t.Errorf("a token for somebody else, nobody to ask %t = %v, want %v", silent, err, iamdomain.ErrOwnCopyNeeded)
-		}
+	if _, err := mint(d.pages(false, nil), d.tokenOf(d.colleague)); !errors.Is(err, iamdomain.ErrRefused) {
+		t.Errorf("a token for somebody else = %v, want %v", err, iamdomain.ErrRefused)
 	}
-	if _, err := mint(d.pages(true, nil), d.admin); !errors.Is(err, statelog.ErrUnavailable) {
+	if _, err := mint(d.pages(true, nil), d.tokenOf(d.admin)); !errors.Is(err, statelog.ErrUnavailable) {
 		t.Errorf("a token with nobody to ask = %v, want %v", err, statelog.ErrUnavailable)
 	}
 	if now := d.node.IAM().Through(); now != before {
 		t.Errorf("the own rows moved to %v, want %v: something was written here", now, before)
 	}
-	w, in := d.pages(false, nil), d.tokenOf(d.admin)
-	var minted iamdomain.TokenMinted
-	if result, err := untilAnswered(func() (_ statelog.Result, err error) {
-		minted, err = w.MintToken(t.Context(), in)
-		return minted.Result, err
-	}); err != nil || !durable(result) {
+	in := d.tokenOf(d.admin)
+	if minted, err := mint(d.pages(false, nil), in); err != nil || !durable(minted.Result) {
 		t.Fatalf("their own token = %+v, %v, want it made", minted, err)
 	}
 	held, err := d.node.IAM().MachineToken(t.Context(), in.ID)

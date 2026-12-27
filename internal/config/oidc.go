@@ -25,6 +25,12 @@ type APIOIDC struct {
 	// ClientID is this company's client at the issuer: a public client with no
 	// secret, which redirects only to api.external_url + /auth/oidc/callback.
 	ClientID string `yaml:"client_id,omitempty" json:"client_id,omitempty" js:"maxlen=255" desc:"This company's client id at the issuer: a public client with no secret, whose one redirect URI is api.external_url followed by /auth/oidc/callback. At most 255 characters."`
+
+	// OfflineAccess asks the issuer for a refresh token that outlives the person's
+	// session there, for an issuer that gives no other. FALSE BY DEFAULT, since an
+	// issuer normally keeps such a token through a sign-out, so the hourly check no
+	// longer finds one whose notice was lost.
+	OfflineAccess bool `yaml:"offline_access,omitempty" json:"offline_access,omitempty" desc:"Ask the issuer for offline_access, for an issuer that gives a refresh token only then. With it, the hourly check still ends the session of a closed account, but not one whose sign-out at the issuer Crewlet never heard of. Default false."`
 }
 
 // IsZero lets an unset block drop out of a JSON round trip.

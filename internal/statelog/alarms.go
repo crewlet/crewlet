@@ -361,6 +361,9 @@ const (
 	KindSealedBoxWaits Kind = "sealed_box_waits"
 	// KindReadingCountsOver is the node's: its capped runs' counts.
 	KindReadingCountsOver Kind = "reading_counts_over_budget"
+	// KindIssuerUnconfirmed is the company's, on the node that asks the OpenID Connect
+	// issuer again: sign-ins the issuer hasn't confirmed, or can't be asked about.
+	KindIssuerUnconfirmed Kind = "issuer_sign_ins_unconfirmed"
 	// KindSpendUnread is the node's event log's: a launch whose spend Crewlet
 	// could not read whole, counted short against its seat's cap.
 	KindSpendUnread Kind = "spend_unread"
@@ -766,6 +769,19 @@ type Reading struct {
 	SealsPutOffSeat string
 	SealsPutOffFor  time.Duration
 	SealsPutOffWhy  string
+
+	// IssuerSignIns is how many live sign-ins the OpenID Connect issuer is asked about
+	// again, on the node that asks; IssuerUnanswered how many of them had no good answer
+	// for the hour, IssuerUnasked how many have no refresh token to be asked with, and
+	// IssuerUnkept how many answers the coordination store hasn't taken.
+	// IssuerRefusal is what the issuer last refused with, empty for none, and
+	// IssuerOffline whether it is asked for `offline_access`. Zero on every other node.
+	IssuerSignIns    int
+	IssuerUnanswered int
+	IssuerUnasked    int
+	IssuerUnkept     int
+	IssuerRefusal    string
+	IssuerOffline    bool
 
 	// SpendUnread is how many launch records this node's event log keeps from
 	// the last [SpendUnreadWindow] whose spend Crewlet could not read whole
@@ -2331,6 +2347,46 @@ var table = []rule{
 			"minutes at most, spending no delivery, and the turn runs once all of it answers. The " +
 			"wait ends once the box is almost seven days old. See docs/concepts/code-sandbox.md, A restore that fails " +
 			"keeps the sealed box.",
+	},
+	{
+		// AT THE FIRST SIGN-IN WITH NOTHING TO ASK WITH, hours before it ends: every
+		// later one is the same.
+		kind:  KindIssuerUnconfirmed,
+		title: "Single sign-on isn't confirming who is signed in",
+		person: "People signed in through single sign-on will be signed out, because the sign-in service doesn't " +
+			"confirm them. Check that it runs and still knows Crewlet.",
+		fires: func(r Reading) (string, bool) {
+			var said []string
+			if r.IssuerUnanswered > 0 {
+				one := fmt.Sprintf("the issuer hasn't confirmed %d of %d sign-in(s) for over an hour",
+					r.IssuerUnanswered, r.IssuerSignIns)
+				if r.IssuerRefusal != "" {
+					one += "; it last refused with " + r.IssuerRefusal
+				}
+				if r.IssuerUnkept > 0 {
+					one += fmt.Sprintf("; the coordination store takes no write of %d answer(s) of the issuer's, "+
+						"and nobody else is asked about until it does", r.IssuerUnkept)
+				}
+				said = append(said, one)
+			}
+			if r.IssuerUnasked > 0 {
+				way := "set `api.auth.oidc.offline_access: true` if the issuer gives one only then"
+				if r.IssuerOffline {
+					way = "`api.auth.oidc.offline_access` is on, so let the issuer give this client one"
+				}
+				said = append(said, fmt.Sprintf("%d of %d sign-in(s) can't be asked about, since the issuer gave "+
+					"no refresh token, it could not be kept or they are another issuer's: %s", r.IssuerUnasked, r.IssuerSignIns, way))
+			}
+			return strings.Join(said, "; "), len(said) > 0
+		},
+		remedy: "Each session opened through the issuer ends an hour and `sign_in.issuer_grace_seconds` after its " +
+			"last confirmation, and the person signs in again. Read the issuer_check_unanswered lines on this " +
+			"node: silence is the issuer or the network to it, and a refusal is this client's registration " +
+			"there (`api.auth.oidc.client_id`, the refresh token grant, no client secret). Answers the store " +
+			"doesn't take end nobody's session for about a day, then everybody signs in again: read the " +
+			"issuer_check_answers_unkept lines. Where no refresh token " +
+			"comes, look for api_issuer_check_not_filed lines. See docs/concepts/identity-and-access.md, The " +
+			"issuer is asked again every hour.",
 	},
 	{
 		// Either kind: a cut figure counts against the cap short too.

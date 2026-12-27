@@ -231,6 +231,50 @@ type Health struct {
 	// Objects is what this node's object store offers beyond streaming
 	// bytes through the engine. ABSENT on a node running no object store.
 	Objects *HealthObjects `json:"objects,omitempty"`
+
+	// IssuerChecks is how the OpenID Connect issuer's hourly word on the sign-ins
+	// through it stands. ABSENT on every node but the one that asks the issuer.
+	IssuerChecks *HealthIssuerChecks `json:"issuer_checks,omitempty"`
+}
+
+// HealthIssuerChecks is that in counts of sign-ins, each a browser's: whose they are,
+// and what the issuer refused with, is the alarm's (`issuer_sign_ins_unconfirmed`).
+type HealthIssuerChecks struct {
+	// SignIns is how many have a live session.
+	SignIns int `json:"sign_ins"`
+	// Unanswered is how many of them the issuer has not confirmed for over an hour.
+	Unanswered int `json:"unanswered"`
+	// Unasked is how many the issuer can't be asked about, no refresh token of its being
+	// kept.
+	Unasked int `json:"unasked"`
+	// Unkept is how many of its answers the coordination store hasn't taken, for which
+	// nobody else is asked about.
+	Unkept int `json:"unkept"`
+	// Detail says what to do where some can't be asked about.
+	Detail string `json:"detail,omitempty"`
+}
+
+// issuerUnaskedDetail is [HealthIssuerChecks.Detail].
+const issuerUnaskedDetail = "There is no refresh token to ask the issuer with for some sign-ins, so their sessions " +
+	"end an hour and sign_in.issuer_grace_seconds after it last confirmed them. If it gives one only for " +
+	"offline_access, set api.auth.oidc.offline_access to true. After a change of issuer or client, the sign-ins " +
+	"before it are such ones"
+
+// issuerChecksHealth is that on the node holding the duty, nil on every other.
+func (a *App) issuerChecksHealth() *HealthIssuerChecks {
+	if a.issuerChecks == nil {
+		return nil
+	}
+	stands := a.issuerChecks.Standing()
+	if !stands.Held {
+		return nil
+	}
+	out := &HealthIssuerChecks{SignIns: stands.SignIns, Unanswered: stands.Unanswered, Unasked: stands.Unasked,
+		Unkept: stands.Unkept}
+	if out.Unasked > 0 {
+		out.Detail = issuerUnaskedDetail
+	}
+	return out
 }
 
 // HealthObjects is the object store's half of a health body.
@@ -376,6 +420,7 @@ func (a *App) health(ctx context.Context) Health {
 	if coverage, seeded := a.state.SeededFrom(); seeded {
 		body.SeededFrom = &coverage
 	}
+	body.IssuerChecks = a.issuerChecksHealth()
 	if state.DirectUpload != "" {
 		body.Objects = &HealthObjects{DirectUpload: state.DirectUpload}
 	}
