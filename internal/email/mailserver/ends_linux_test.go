@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"syscall"
@@ -191,6 +192,39 @@ func TestWhatThisMachineDoesIsNoWordAboutTheEmail(t *testing.T) {
 
 // long is an email that cannot all wait to be taken, so it is not handed over before it is.
 var long = strings.Repeat("Hello\r\n", 600_000)
+
+// A CALL CLOSES WHAT IT OPENED. What only the garbage collector closes is there for minutes in
+// an engine that has little to do, and a stranger brings about two such with each email.
+func TestACallLeavesNothingOpen(t *testing.T) {
+	s := opened(t, Options{Names: dns(nil)})
+	email := fileOf(t, aLetter)
+	defer debug.SetGCPercent(debug.SetGCPercent(-1))
+	descriptors := func() int {
+		all, err := os.ReadDir("/proc/self/fd")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(all)
+	}
+	before := descriptors()
+	for range 4 {
+		if _, err := s.Prove(t.Context(), envelope(), email); err != nil {
+			t.Error(err)
+		}
+		if _, err := s.Read(t.Context(), email); err != nil {
+			t.Error(err)
+		}
+		its, mine := connected(t)
+		there := serves(mine, nil, nil)
+		if _, err := s.Greet(t.Context(), its, "out.example.com"); err != nil {
+			t.Error(err)
+		}
+		there.hears()
+	}
+	if after := descriptors(); after > before {
+		t.Errorf("twelve calls leave %d descriptors open", after-before)
+	}
+}
 
 var errHasGone = errors.New("the sender has gone")
 

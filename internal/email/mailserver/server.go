@@ -172,6 +172,7 @@ func (s *Server) start(ctx context.Context, do order, email io.Reader, conn *net
 	if err != nil {
 		return fmt.Errorf("%w: %w", errNotStarted, err)
 	}
+	defer func() { _ = ch.Close() }()
 	if err = ch.Send(ctx, do); err == nil && email != nil {
 		err = give(ctx, ch, email)
 	}
