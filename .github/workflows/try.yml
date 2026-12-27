@@ -16,10 +16,13 @@ jobs:
         what:
           - 'seeds 14000000-14000250'
           - 'seeds 14000250-14000500'
-          - 'seeds 13000000-13000150'
-          - 'seeds 11000000-11000100 12000000-12000100'
+          - 'seeds 13000000-13000200'
+          - 'seeds 11000000-11000150'
+          - 'seeds 12000000-12000150'
           - 'cases'
-          - 'brkset v60-stood-says-nothing v68-followed-unjudged v72-over-and-counts'
+          - 'lint ./internal/statelog ./internal/chatlet'
+          - 'lint ./internal/engine'
+          - 'suite ./internal/statelog'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -28,7 +31,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 94f43843b81f09da2f03398a869a55fbbab4efe6
+          ref: 224616d0fada3c9261753d47a38c11ec3a4943c0
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:

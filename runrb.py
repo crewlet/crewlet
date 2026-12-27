@@ -632,5 +632,9 @@ B('v68-followed-unjudged','internal/statelog/reanchor.go','\t\tif before, err = 
 B('v69-ended-ones-lists-dropped','internal/statelog/rowsover.go','\tfor _, r := range out[:min(stands+1, len(out))] {\n','\tfor _, r := range out[:min(stands+1, len(out))] {\n\t\tif r.end > 0 {\n\t\t\tcontinue\n\t\t}\n','./internal/chatlet','Test.*'),
 B('v71-unnamed-by-rows-alone','internal/statelog/rowsover.go','\tif r.openerAt.IsZero() && ends.First <= 1 && since > r.openerSeq {','\tif false {','./internal/chatlet','TestAReanchorNobodyCanName'),
 B('v72-over-and-counts','internal/statelog/rowsover.go','if r.ends(seq) || r.over(seq) {','if r.ends(seq) {','./internal/chatlet','Test[AW]'),
+B('v73-abandoned-unasked','internal/statelog/rowsover.go','\tif len(over) > 0 {\n\t\tout.Abandoned','\tif false {\n\t\tout.Abandoned','./internal/chatlet','TestWhatWasAbandoned'),
+B('v74-every-abandoned','internal/statelog/rowsover.go','\t\tif onIt {\n\t\t\tbreak\n\t\t}\n\t\tif r.openerSeq > 0 && (r.end == 0','\t\tif onIt {\n\t\t\tover = append(over, r)\n\t\t\tcontinue\n\t\t}\n\t\tif r.openerSeq > 0 && (r.end == 0','./internal/chatlet','TestWhatWasAbandoned'),
+B('v75-abandoned-by-another','internal/statelog/rowsover.go','max(out.AbandonedBy, over[by].opened)','max(out.AbandonedBy, over[by].from)','./internal/chatlet','TestWhatWasAbandoned'),
+B('v76-abandoned-unnamed','internal/statelog/rowsover.go','newerOf(newerOf(v.Before.Newest, v.Since.Newest), v.Abandoned.Newest)','newerOf(v.Before.Newest, v.Since.Newest)','./internal/chatlet','TestWhatWasAbandoned'),
 B('v28-held-still-lacking','internal/statelog/rowsover.go','missed.less(held)...)','missed.less(held[:0])...)','./internal/chatlet','TestARoomThatALongerCopy|TestWhatATrimTookIsAskedAboutAfterTheSecond|TestARecordTheRowsHold|TestARowOfTheShorter|TestWhatLiesBehind|TestWhatRowsLack|TestWhatIsBackUnder|TestAWriteThatWasRefused'),
 ]
