@@ -9,6 +9,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/module"
+	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 )
 
 // stripeDefinition is a module with a secret and something that is none in both
@@ -414,6 +415,56 @@ func TestAModulesReferencesAreFound(t *testing.T) {
 	counted, err := c.References()
 	if err != nil || counted.Integrations["STRIPE_KEY"] != 1 {
 		t.Errorf("the company's integrations name %v (%v)", counted.Integrations, err)
+	}
+}
+
+// AN AGENT CALLS A CONNECTION'S TOOLS BY ITS NAME AND THEIRS, which every harness
+// has to take and which has to be nobody else's.
+func TestAConnectionsNameHasToSuitItsTools(t *testing.T) {
+	t.Parallel()
+	long := strings.Repeat("r", 42) // with stripe_ the most any harness takes
+	const linearDigest = "sha256:" + "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+	c := withModules(t, stripe+"  linear: {source: ghcr.io/acme/crewlet-linear, version: 2.1.0, digest: "+linearDigest+"}\n"+
+		"integrations: {stripe: {}}\n"+
+		"mcp_servers: [{name: ledger, url: \"https://ledger.example.com/mcp\"}]\n")
+	if err := c.AttachModules(t.Context(), packages{
+		stripeDigest: {Name: "stripe", Version: "2.1.0", Title: "Stripe", Tools: []module.Tool{{Name: "report"}, {Name: "eu_refund"}, {Name: long}}},
+		linearDigest: {Name: "linear", Version: "2.1.0", Title: "Linear", Tools: []module.Tool{{Name: "refund"}}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ name, installed, says string }{
+		{"linear", "linear", ""},
+		{"stripe_us", "linear", ""},
+		{"stripe_eu", "linear", "stripe_eu and stripe would both give an agent a tool called stripe_eu_refund"},
+		{"ledger", "linear", "ledger is an MCP server too"},
+		{"crewlet", "linear", "a name the engine gives tools of its own"},
+		{"container", "linear", "a name the engine gives tools of its own"},
+		{"browser", "linear", "a name the engine gives tools of its own"},
+		{"stripey", "stripe", "Take a name of at most 6 characters"},
+	} {
+		var says string
+		for _, p := range config.Problems(c.CanConnect(tc.name, tc.installed)) {
+			says += p.Path + ": " + p.Message
+		}
+		if !strings.Contains(says, tc.says) || (says == "") != (tc.says == "") {
+			t.Errorf("connecting %s as %s says %q, want %q", tc.installed, tc.name, says, tc.says)
+		}
+	}
+	if err := c.ValidateAdmission(); err != nil {
+		t.Errorf("the connection whose longest tool just fits is refused: %v", err)
+	}
+	// THE BOUND IS THE HARNESSES': under either server a harness may list the
+	// tool on, the longest connection's name fits, and one longer does not.
+	fits := func(connection, tool string) bool {
+		called := module.ToolName(connection, tool)
+		return harnessprofile.BridgeToolName(called) &&
+			len("mcp__"+connection+"__"+called) < harnessprofile.ModelToolNameMax
+	}
+	for _, tool := range []string{"a", "find", "refund_a_charge", strings.Repeat("t", 40), long} {
+		if most := module.MaxConnectionName(tool); !fits(strings.Repeat("c", most), tool) || fits(strings.Repeat("c", most+1), tool) {
+			t.Errorf("beside a tool of %d characters a connection's name may have %d, which is not the most a harness takes", len(tool), most)
+		}
 	}
 }
 
