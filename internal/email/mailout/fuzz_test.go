@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/mailout"
@@ -60,11 +62,13 @@ func FuzzCompose(f *testing.F) {
 	})
 }
 
-// A secret that Crewlet holds is found wherever it stands, and no sentence repeats it.
+// A secret that Crewlet holds is found wherever it stands, and no sentence repeats it. What
+// the agent has read it can write again, whatever that is.
 func FuzzFaults(f *testing.F) {
-	f.Add("Dear Tom, ", " Maya", "read https://example.com/x")
+	f.Add("Dear Tom, ", " Maya", "read https://example.com/x, www.example.com. or shop.example.com:80")
 	f.Add("password: ", "\\", "[REDACTED:password]")
 	f.Add("\\u00", "\x00", "")
+	f.Add("https://", "https:///x _a.com_ see...a.com", "abc")
 	const secret = "Zebra-Quartz!77"
 	held := redact.NewKnown([]string{secret}, math.MaxInt)
 	f.Fuzz(func(t *testing.T, before, after, read string) {
@@ -77,6 +81,14 @@ func FuzzFaults(f *testing.F) {
 		for _, fault := range faults {
 			if strings.Contains(fault, secret) {
 				t.Errorf("the agent is told %q", fault)
+			}
+		}
+		if !utf8.ValidString(read) || strings.ContainsFunc(read, unicode.IsControl) {
+			return // it does not leave as it is
+		}
+		for _, fault := range mailout.Faults(read, given, nil) {
+			if strings.Contains(fault, "stands in nothing") {
+				t.Errorf("of its own source the agent is told %q", fault)
 			}
 		}
 	})
