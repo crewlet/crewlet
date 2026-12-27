@@ -197,10 +197,6 @@ type Ask struct {
 	// ACCOUNT, which every lane of a kind shares, so they are taken once.
 	Lane Lane
 
-	// HandIn is a credential a person pasted for the seat ([HandsIn]),
-	// which the step that checks it seals. Never logged or marshalled.
-	HandIn string `json:"-"`
-
 	// Identity is a person keeping or giving up the seat's own identity on
 	// Lane ([IdentityAsk]); nil where they asked nothing of it.
 	Identity *IdentityAsk `json:"-"`

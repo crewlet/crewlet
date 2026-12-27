@@ -314,7 +314,7 @@ func (s *syncer) seat(
 	held := map[Lane]bool{}
 	err := walk(s.in.Vendor, SeatInput{
 		Seat: ref, Want: want, Have: have, Record: &rec, Ask: s.in.Asks[h],
-		Options: s.options, Company: s.in.Open.Config,
+		Options: s.options,
 	}, func(lane Lane, w Desired, hv Observed, steps []Step) laneEffect {
 		if f := blocked[lane]; f != nil {
 			s.finish(&rec, lane, w, hv, SyncResult{At: s.now, Outcome: OutcomeFailed, Error: f})
@@ -660,7 +660,7 @@ func (s *syncer) take(
 		}
 		res, err := s.apply(ctx, ApplyInput{
 			Seat: ref, Lane: lane, Step: step, Want: want, Have: have, Record: rec, Sinks: sinks,
-			Prior: slices.Clone(prior), Credential: began, HandIn: s.in.Asks[ref.Handle].HandIn,
+			Prior: slices.Clone(prior), Credential: began,
 			Disconnect: s.in.Disconnect,
 		})
 		if err == nil && res.Waiting != nil {
@@ -1180,10 +1180,6 @@ func LaneName(lane Lane) string {
 		return "Confluence"
 	case LaneSlack:
 		return "Slack"
-	case LaneDigitalOcean:
-		return "DigitalOcean"
-	case LaneScaleway:
-		return "Scaleway"
 	case LaneAWS:
 		return "AWS"
 	case LaneGoogleCloud:

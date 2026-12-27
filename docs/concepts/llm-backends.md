@@ -2726,12 +2726,11 @@ harness and its sign-in is that harness's, so a launch passes over a `hermes` or
 or `opencode` entry is [refused](code-sandbox.md#failure-modes). A key given in the
 seat's `role.sandbox.env` is counted by the remote-box check as well, except the
 seat's own credential for a tool: a line that hands a box CLI one of the agent's
-integration credentials, such as doctl's
-`DIGITALOCEAN_ACCESS_TOKEN: "${DIGITALOCEAN_TOKEN_SRE}"` or glab's
+integration credentials, such as glab's
 `GITLAB_TOKEN: "${GITLAB_TOKEN_SRE}"`, is never counted as a sign-in, although
-`opencode` reads both names as provider keys. Such a line under a name the seat's
-executor entry signs in by (an `opencode` entry on DigitalOcean's models with
-`DIGITALOCEAN_ACCESS_TOKEN` in its `env`) is
+`opencode` reads that name as a provider key. Such a line under a name the seat's
+executor entry signs in by (an `opencode` entry on GitLab's models with
+`GITLAB_TOKEN` in its `env`) is
 [refused](code-sandbox.md#credentials-and-the-run-environment), since the harness
 would make its model calls with the agent's tool credential. A harness that reads
 its key from one variable of its own declares it as `api_key_env` rather than

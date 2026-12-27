@@ -33,9 +33,8 @@ type RateLimit struct {
 
 // VendorRateLimit is the rule every vendor client's calls take.
 //
-// THREE WAITS OF AT MOST THIRTY SECONDS, the values Cloudflare's and
-// DigitalOcean's clients each chose before this rule was shared. Every vendor
-// call runs inside a pass, a probe or a person's request with a deadline of
+// THREE WAITS OF AT MOST THIRTY SECONDS, the values two vendors' clients each chose before
+// this rule was shared. Every vendor call runs inside a pass, a probe or a person's request with a deadline of
 // its own, and [fits] keeps a wait inside it; the cap bounds a caller that set
 // none. A longer wait, such as the rest of an hourly window, is the caller's
 // to schedule rather than a call's to sit through.
@@ -93,7 +92,7 @@ func Sleep(ctx context.Context, d time.Duration) error {
 // number of seconds, or an HTTP date read against now. A date already past is
 // a wait of zero. False for a header that is absent, negative or says neither.
 // A vendor's own reset header is read in its client, not here: each spells
-// it differently (one counts seconds, DigitalOcean's `Ratelimit-Reset`
+// it differently (one counts seconds, GitHub's `X-RateLimit-Reset`
 // is a Unix time), so one shared reader would misread one.
 func RetryAfter(h http.Header, now time.Time) (time.Duration, bool) {
 	raw := strings.TrimSpace(h.Get("Retry-After"))

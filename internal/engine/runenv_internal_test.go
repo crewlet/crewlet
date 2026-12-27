@@ -445,6 +445,30 @@ func TestASetupFileWhoseSecretIsEmptyIsTheRunsGap(t *testing.T) {
 	}
 }
 
+// gitlabRunDoc is a company whose SRE agent is on at GitLab.
+const gitlabRunDoc = `
+name: Acme
+providers:
+  sandbox: {fake: true}
+  llm:
+    zulu:
+      model: claude-sonnet-5
+integrations:
+  gitlab:
+    enabled: true
+    url: https://gitlab.acme.example
+    signing_secret: "whsec_Y3Jld2xldC10ZXN0LXNpZ25pbmcta2V5LTMyYnl0ZXM="
+    provisioning:
+      admin_token: "${GITLAB_ADMIN}"
+      group: acme
+roles:
+  - name: SRE
+    handle: sre
+    llm: zulu
+    integrations:
+      gitlab: {enabled: true, access_level: 30}
+`
+
 // AN INTEGRATION'S BOX DEFAULTS SIT BELOW EVERY LAYER A PERSON WRITES, and
 // apart from the run's own: a setup step, the seat's own env and the agent's
 // identity each keep a name, the rest are returned for the launch to lay
@@ -452,15 +476,15 @@ func TestASetupFileWhoseSecretIsEmptyIsTheRunsGap(t *testing.T) {
 // out and said, never holding the run.
 func TestBoxDefaultsSitBelowEveryLayerAPersonWrites(t *testing.T) {
 	t.Parallel()
-	c := specCompany(t, digitaloceanRunDoc)
+	c := specCompany(t, gitlabRunDoc)
 	seat := c.Org.AgentSeatByHandle("sre")
 	e := &Engine{}
 	defaults := []seataccess.BoxDefault{
-		{Kind: integration.KindDigitalOcean, Env: "CLI_ORG", Value: seataccess.BoxRef("org-1")},
-		{Kind: integration.KindDigitalOcean, Env: "CLI_PROJECT", Value: seataccess.BoxRef("project-1")},
-		{Kind: integration.KindDigitalOcean, Env: "CLI_ZONE", Value: seataccess.BoxRef("fr-par-1")},
-		{Kind: integration.KindDigitalOcean, Env: "CREWLET_AGENT_HANDLE", Value: seataccess.BoxRef("impostor")},
-		{Kind: integration.KindDigitalOcean, Env: "CLI_UNSET", Value: seataccess.BoxRef("${NOBODY_SETS_THIS}")},
+		{Kind: integration.KindGitLab, Env: "CLI_ORG", Value: seataccess.BoxRef("org-1")},
+		{Kind: integration.KindGitLab, Env: "CLI_PROJECT", Value: seataccess.BoxRef("project-1")},
+		{Kind: integration.KindGitLab, Env: "CLI_ZONE", Value: seataccess.BoxRef("fr-par-1")},
+		{Kind: integration.KindGitLab, Env: "CREWLET_AGENT_HANDLE", Value: seataccess.BoxRef("impostor")},
+		{Kind: integration.KindGitLab, Env: "CLI_UNSET", Value: seataccess.BoxRef("${NOBODY_SETS_THIS}")},
 	}
 	step := []sandbox.SetupStep{{Name: "tools", Env: map[string]string{"CLI_PROJECT": "from-step"}}}
 	run := launchEnvironment(t.Context(), e, c, seat,
@@ -481,7 +505,7 @@ func TestBoxDefaultsSitBelowEveryLayerAPersonWrites(t *testing.T) {
 	if run.gap != nil {
 		t.Errorf("an unresolved default held the run: %+v", run.gap)
 	}
-	if !slices.Contains(run.facted, "integrations.digitalocean") {
+	if !slices.Contains(run.facted, "integrations.gitlab") {
 		t.Errorf("the unresolved default is not said: facted = %v", run.facted)
 	}
 	if slices.Contains(run.secrets, "org-1") {
