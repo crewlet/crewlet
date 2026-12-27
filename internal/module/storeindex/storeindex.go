@@ -136,6 +136,13 @@ func Open(file []byte, keys []ed25519.PublicKey) (*Index, error) {
 	if err := json.Unmarshal(list, &index); err != nil {
 		return nil, fmt.Errorf("%w: %w", errShape, err)
 	}
+	for _, e := range index.Modules {
+		for i, v := range e.Versions {
+			// WHAT ITS MAKER KNEW NOTHING OF is an empty list, as in every other answer: the page
+			// that reads it counts each. A company may be updated before the store is.
+			e.Versions[i].Asks = v.Asks.Beyond(asks.Asks{})
+		}
+	}
 	return &index, nil
 }
 

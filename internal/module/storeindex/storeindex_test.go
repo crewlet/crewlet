@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"os"
@@ -217,14 +218,48 @@ func TestOnlyASignedListIsRead(t *testing.T) {
 	}
 }
 
+// signed is list, as another build may have written it, signed with key.
+func signed(key ed25519.PrivateKey, list string) []byte {
+	const heading = "crewlet-module-index-v1"
+	return []byte(heading + " " + b64(ed25519.Sign(key, []byte(heading+"\n"+list))) + "\n" + list)
+}
+
 func TestAListInANewerFormatSaysSo(t *testing.T) {
 	t.Parallel()
 	public, private := newKey(t)
-	list := []byte(`{"format": 2, "modules": {"now": "a map"}}`)
-	file := []byte("crewlet-module-index-v1 " + b64(ed25519.Sign(private, append([]byte("crewlet-module-index-v1\n"), list...))) +
-		"\n" + string(list))
+	file := signed(private, `{"format": 2, "modules": {"now": "a map"}}`)
 	if _, err := storeindex.Open(file, []ed25519.PublicKey{public}); err == nil || !strings.Contains(err.Error(), "a newer engine reads it") {
 		t.Errorf("it says %v", err)
+	}
+}
+
+// WHAT AN OLDER LIST DOESN'T KNOW A MODULE COULD ASK FOR is asked for by none of its modules. It
+// reads as an empty list, never as null, which the store's page would count.
+func TestAnOlderListIsReadWhole(t *testing.T) {
+	t.Parallel()
+	public, private := newKey(t)
+	index, err := storeindex.Open(signed(private, `{"format": 1, "modules": [{"name": "tracker", "versions": [
+		{"version": "1.4.0", "asks": {"hosts": ["api.example.com"]}}, {"version": "1.3.0"}]}]}`), []ed25519.PublicKey{public})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range index.Modules[0].Versions {
+		answer, err := json.Marshal(v.Asks)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var members map[string]any
+		if err := json.Unmarshal(answer, &members); err != nil {
+			t.Fatal(err)
+		}
+		for name, member := range members {
+			if member == nil && name != "people" {
+				t.Errorf("%s of %s is null", name, v.Version)
+			}
+		}
+	}
+	if hosts := index.Modules[0].Versions[0].Asks.Hosts; len(hosts) != 1 || hosts[0] != "api.example.com" {
+		t.Errorf("the hosts it does know of are %q", hosts)
 	}
 }
 
