@@ -141,13 +141,13 @@ func TestAModuleIsConnectedASecondTime(t *testing.T) {
 	}
 	for name, want := range map[string]string{
 		"desk":    `{"settings":{"url":"https://first.example.com"}}`,
-		"desk_eu": `{"module":"desk","settings":{"key":"${MODULE_DESK_EU__KEY}","url":"https://eu.example.com"}}`,
+		"desk_eu": `{"module":"desk","settings":{"key":"${CONNECTION_DESK_EU__DESK__KEY}","url":"https://eu.example.com"}}`,
 	} {
 		if held, _ := json.Marshal(s.block(t, name)); string(held) != want {
 			t.Errorf("the document holds for %s\n%s\nwant\n%s", name, held, want)
 		}
 	}
-	if got, _ := s.vault.get("MODULE_DESK_EU__KEY"); got != "sk-eu" {
+	if got, _ := s.vault.get("CONNECTION_DESK_EU__DESK__KEY"); got != "sk-eu" {
 		t.Errorf("its key is sealed as %q", got)
 	}
 	if after := s.state(t, "desk_eu"); after["configured"] != true {
@@ -331,5 +331,143 @@ func TestCheckNowLeavesAConnectionsRow(t *testing.T) {
 	}
 	if row := s.status.states["desk"]; row.Module != "desk" || row.Report.Phase != integration.PhaseReady {
 		t.Errorf("the row says %+v", row)
+	}
+}
+
+// staffed is the fixture's company with the desk connected, and the SRE lead on
+// there or off, as lead says.
+func staffed(t *testing.T, lead string) *surface {
+	t.Helper()
+	s := newSurface(t)
+	s.seedDocument(t, strings.NewReplacer(`"name": "Acme",`, `"name": "Acme",
+	"integrations": {"desk": {"settings": {"url": "https://desk.example.com", "key": "${MODULE_DESK__KEY}"}}},
+	"modules": {"desk": {"source": "ghcr.io/acme/crewlet-desk", "version": "1.0.0", "digest": "`+moduletest.Digest+`"}},`,
+		`"handle": "sre-lead",`, `"handle": "sre-lead", "integrations": {"desk": {"enabled": `+lead+`}},`).Replace(companyDoc))
+	s.vault.values = map[string]string{"MODULE_DESK__KEY": "sk-1"}
+	return s
+}
+
+// seat is one agent's part of a state.
+func seat(t *testing.T, state map[string]any, handle string) map[string]any {
+	t.Helper()
+	seats, _ := state["seats"].([]any)
+	for _, one := range seats {
+		if held, _ := one.(map[string]any); held["handle"] == handle {
+			return held
+		}
+	}
+	t.Fatalf("the state has no %s: %v", handle, seats)
+	return nil
+}
+
+// AN AGENT IS SET UP ON A FORM OF ITS OWN: what it signs in with is kept for it
+// and written in no document, the save turns it on, and it signs in at once, so
+// the person sees who it is while they still look at it.
+func TestAnAgentIsSetUpAtAModule(t *testing.T) {
+	t.Parallel()
+	const sealed = "MODULE_DESK__TOKEN__SRE_LEAD"
+	s := staffed(t, "false")
+	before := s.state(t, "desk")
+	lead := seat(t, before, "sre-lead")
+	if lead["enrolled"] == true || lead["satisfied"] != false || lead["module"] == nil || lead["detail"] != nil {
+		t.Errorf("an agent that is off is %v", lead)
+	}
+	if fmt.Sprint(before["agents_waiting"]) != "[]" || before["form_complete"] != true || before["satisfied"] != true || before["seats_required"] == true {
+		t.Errorf("with every agent off, %v wait, and the company's form is complete: %v", before["agents_waiting"], before["form_complete"])
+	}
+
+	res := s.do(t, http.MethodPost, "/setup/integrations/desk/inputs", `{"seat": "sre-lead", "values": {"token": "pat-1"}}`, nil)
+	if res.Code != http.StatusCreated {
+		t.Fatalf("the save answered %d: %s", res.Code, res.Body)
+	}
+	if strings.Contains(res.Body.String(), "pat-1") {
+		t.Errorf("the answer holds the token:\n%s", res.Body)
+	}
+	after, _ := decode(t, res)["state"].(map[string]any)
+	if lead := seat(t, after, "sre-lead"); lead["enrolled"] != true || lead["satisfied"] != true {
+		t.Errorf("the answer to the save says of the agent %v", lead)
+	}
+	if got, _ := s.vault.get(sealed); got != "pat-1" {
+		t.Errorf("the token is sealed as %q", got)
+	}
+	for role := range s.activeCompany(t).EachRole() {
+		held, _ := json.Marshal(role.Integrations.Connections["desk"])
+		if want := `{"enabled":true}`; role.Handle == "sre-lead" && string(held) != want {
+			t.Errorf("the document holds %s for it, want %s", held, want)
+		}
+	}
+	sync := s.access.lastSync(t)
+	if sync.Kind != "desk" || !slices.Equal(sync.Handles, []string{"sre-lead"}) || !sync.AfterSave || sync.Revision != s.active(t).ID {
+		t.Errorf("the save starts the sync %+v", sync)
+	}
+
+	// THE COMPANY'S OWN SAVE is nobody's sign-in.
+	s.connect(t, "desk", `{"values": {"country": "de"}}`)
+	if len(s.access.syncs) != 1 {
+		t.Errorf("the company's save started a sync of its agents: %+v", s.access.syncs)
+	}
+}
+
+// AN AGENT THAT IS ON WAITS UNTIL ITS OWN FORM IS FILLED IN, whatever the
+// company's is, and one that is asked to stay off does.
+func TestAnAgentWaitsForItsOwnForm(t *testing.T) {
+	t.Parallel()
+	s := staffed(t, "true")
+	state := s.state(t, "desk")
+	if fmt.Sprint(state["agents_waiting"]) != "[sre-lead]" || state["satisfied"] != true || state["form_complete"] != true {
+		t.Errorf("%v wait, and the company's form is complete: %v", state["agents_waiting"], state["form_complete"])
+	}
+	if got := seat(t, state, "sre-lead")["detail"]; got != `Fill in its "Personal token"` {
+		t.Errorf("the agent's row says %v", got)
+	}
+
+	s = staffed(t, "true")
+	res := s.do(t, http.MethodPost, "/setup/integrations/desk/inputs", `{"seat": "sre-lead", "values": {"connection.enabled": "false"}}`, nil)
+	if res.Code != http.StatusCreated {
+		t.Fatalf("turning it off answered %d: %s", res.Code, res.Body)
+	}
+	if got := s.state(t, "desk"); fmt.Sprint(got["agents_waiting"]) != "[]" || seat(t, got, "sre-lead")["enrolled"] == true {
+		t.Errorf("turned off, it is %v, and %v wait", seat(t, got, "sre-lead"), got["agents_waiting"])
+	}
+}
+
+// AN AGENT'S TEST SIGNS IN AS THE AGENT, with the company's own answers as they
+// are stored.
+func TestAnAgentsTestAsksItsVendor(t *testing.T) {
+	t.Parallel()
+	asked := make(chan string, 1)
+	vendor := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked <- r.URL.Path + " " + r.Header.Get("Authorization")
+		fmt.Fprint(w, `{"id": "U1"}`)
+	}))
+	defer vendor.Close()
+	s := staffed(t, "true")
+	s.connect(t, "desk", `{"values": {"url": "`+vendor.URL+`"}}`)
+	res := s.do(t, http.MethodPost, "/setup/integrations/desk/verify", `{"seat": "sre-lead", "field": "token", "value": "pat-typed"}`, nil)
+	if body := decode(t, res); res.Code != http.StatusOK || body["outcome"] != string(setup.VerifyWorks) {
+		t.Fatalf("it answered %d: %s", res.Code, res.Body)
+	}
+	if got := <-asked; got != "/api/me Bearer pat-typed" {
+		t.Errorf("the vendor was asked %q", got)
+	}
+	if res := s.do(t, http.MethodPost, "/setup/integrations/desk/verify", `{"field": "token", "value": "pat-typed"}`, nil); res.Code != http.StatusBadRequest {
+		t.Errorf("a test of an agent's token on the company's form answered %d: %s", res.Code, res.Body)
+	}
+}
+
+// WHAT IS AN AGENT'S GOES WITH THE CONNECTION, so only a disconnect that runs no
+// teardown names it as left.
+func TestDisconnectingAModuleNamesItsAgentsSecretsOnlyWhereTheyStay(t *testing.T) {
+	t.Parallel()
+	for body, want := range map[string]string{
+		"":                `["MODULE_DESK__KEY"]`,
+		`{"force": true}`: `["MODULE_DESK__KEY","MODULE_DESK__TOKEN__SRE_LEAD"]`,
+	} {
+		s := staffed(t, "true")
+		s.vault.values["MODULE_DESK__TOKEN__SRE_LEAD"] = "pat-1"
+		res := s.do(t, http.MethodDelete, "/setup/integrations/desk", body, nil)
+		if got, _ := json.Marshal(decode(t, res)["orphaned_secrets"]); string(got) != want {
+			t.Errorf("DELETE %s answered %d and names %s, want %s", body, res.Code, got, want)
+		}
 	}
 }

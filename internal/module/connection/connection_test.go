@@ -216,7 +216,7 @@ func TestWhereAConnectionsEventsArrive(t *testing.T) {
 		if got := c.Inbound("ada"); got != tc.agent {
 			t.Errorf("%s: an agent's address is %q, want %q", name, got, tc.agent)
 		}
-		if got := c.Announce(); len(got) != tc.steps {
+		if got := c.Announce("", nil); len(got) != tc.steps {
 			t.Errorf("%s: the company's form says %+v", name, got)
 		}
 	}

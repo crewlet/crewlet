@@ -54,21 +54,17 @@ func (c *Connection) Converge(ctx context.Context, p Pass) ([]integration.Findin
 		return nil, integration.ErrNotConfigured
 	}
 	if p.Seal != nil {
-		if err := c.make(ctx, p.Seal); err != nil {
+		if err := c.make(ctx, p.Seal, ""); err != nil {
 			return nil, err
 		}
 	}
 	findings := []integration.Finding{}
-	answers := c.answered(p.Read)
+	answers := c.answered(p.Read, "")
 	if left := c.Module.Company.Unanswered(answers); len(left) > 0 {
-		labels := make([]string, len(left))
-		for i, s := range left {
-			labels[i] = s.Label
-		}
 		findings = append(findings, integration.Finding{
 			Kind: integration.FindingCredentialMissing, Subject: "integrations." + c.Name,
 			Title:  "Setup is not finished",
-			Detail: c.Module.Title + " does not work until it has its " + words.And(labels),
+			Detail: c.Module.Title + " does not work until it has its " + words.And(labels(left)),
 			Remedy: "Fill in what is missing",
 		})
 	}
@@ -98,14 +94,25 @@ func (c *Connection) Converge(ctx context.Context, p Pass) ([]integration.Findin
 	return append(findings, checked...), err
 }
 
-// make makes each secret the engine makes where none is sealed yet.
-func (c *Connection) make(ctx context.Context, seal Sealer) error {
+// labels is what the form calls each of these settings.
+func labels(of []*module.Setting) []string {
+	out := make([]string, len(of))
+	for i, s := range of {
+		out[i] = s.Label
+	}
+	return out
+}
+
+// make makes each secret the engine makes for agent, or for the company where
+// none is named, where none is sealed yet.
+func (c *Connection) make(ctx context.Context, seal Sealer, agent string) error {
+	party, _ := c.party(agent)
 	made := false
-	for _, keep := range c.Module.Company.Keeps {
+	for _, keep := range party.Keeps {
 		if keep.Make == "" {
 			continue
 		}
-		name := c.SecretName(keep.Name, "")
+		name := c.SecretName(keep.Name, agent)
 		if _, held, err := seal.Value(ctx, name); err != nil {
 			return fmt.Errorf("reading %s: %w", name, err)
 		} else if held {
@@ -141,7 +148,7 @@ func (c *Connection) check(ctx context.Context, p Pass) ([]integration.Finding, 
 		return c.refused(err)
 	}
 	if p.Seal != nil {
-		if err := c.keep(ctx, p.Seal, check, answer); err != nil {
+		if err := c.keep(ctx, p.Seal, check, answer, ""); err != nil {
 			return nil, err
 		}
 	}
@@ -181,15 +188,21 @@ func (c *Connection) refused(err error) ([]integration.Finding, error) {
 		f.Detail = c.Module.Title + " does not know what the setup names"
 		f.Remedy = "Check each answer against " + c.Module.Title
 	}
-	if no.Says != "" {
-		f.Detail += ". It said: " + strings.TrimRight(no.Says, ".")
-	}
+	f.Detail = quoting(f.Detail, no.Says)
 	return []integration.Finding{f}, nil
 }
 
-// keep seals each value the check's answer brings that differs from what is
-// kept.
-func (c *Connection) keep(ctx context.Context, seal Sealer, check *module.Check, answer *call.Answer) error {
+// quoting is a sentence with the vendor's own words after it, where it had any.
+func quoting(sentence, said string) string {
+	if said == "" {
+		return sentence
+	}
+	return sentence + ". It said: " + strings.TrimRight(said, ".")
+}
+
+// keep seals each value the answer to a check brings that differs from what is
+// kept: agent's, or the company's where none is named.
+func (c *Connection) keep(ctx context.Context, seal Sealer, check *module.Check, answer *call.Answer, agent string) error {
 	changed := false
 	for _, kept := range check.Keeps {
 		found, _ := kept.From.First(answer.Doc)
@@ -197,7 +210,7 @@ func (c *Connection) keep(ctx context.Context, seal Sealer, check *module.Check,
 			return fmt.Errorf("%s: the answer to the check has nothing at %s, where %s should be",
 				c.Module.Title, kept.From, kept.Name)
 		}
-		name := c.SecretName(kept.Name, "")
+		name := c.SecretName(kept.Name, agent)
 		held, _, err := seal.Value(ctx, name)
 		if err != nil {
 			return fmt.Errorf("reading %s: %w", name, err)

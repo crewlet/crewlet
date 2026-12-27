@@ -51,10 +51,15 @@ func runs(t *testing.T, e *Engine, integrations, definition string) {
 	e.epoch.current.Store(company)
 }
 
-// deskServer is a support desk that lets in whoever has the key.
+// deskServer is a support desk that lets in whoever has the key, and an agent by
+// its own token, which says who it is.
 func deskServer(t *testing.T) string {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if who, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer pat-"); ok && r.URL.Path == "/api/me" {
+			fmt.Fprintf(w, `{"id": "U-%s"}`, who)
+			return
+		}
 		if r.Header.Get("X-Api-Key") != "sk-1" {
 			w.WriteHeader(http.StatusUnauthorized)
 		}

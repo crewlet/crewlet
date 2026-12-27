@@ -16,7 +16,7 @@ import (
 func asked(t *testing.T, c *connection.Connection, read connection.Lookup) map[string]setup.Requirement {
 	t.Helper()
 	out := map[string]setup.Requirement{}
-	for _, r := range c.Requirements(read) {
+	for _, r := range c.Requirements("", read) {
 		if _, twice := out[r.Field]; twice {
 			t.Errorf("the form asks %s twice", r.Field)
 		}
@@ -215,8 +215,8 @@ func TestTheStepsAreFilledByTheForm(t *testing.T) {
 	t.Parallel()
 	c := connected(t, moduletest.Desk, "integrations:\n  desk: {settings: {url: \"https://desk.example.com\"}}\n")
 	guide := c.Guide()
-	if guide.Summary != "A support desk nobody runs." || len(guide.Prepare) != 1 || len(c.Announce()) != 1 {
-		t.Fatalf("the form begins with %+v and ends with %+v", guide, c.Announce())
+	if guide.Summary != "A support desk nobody runs." || len(guide.Prepare) != 1 || len(c.Announce("", nil)) != 1 {
+		t.Fatalf("the form begins with %+v and ends with %+v", guide, c.Announce("", nil))
 	}
 	var links []string
 	for _, part := range guide.Prepare[0].Text {
@@ -234,7 +234,7 @@ func TestTheStepsAreFilledByTheForm(t *testing.T) {
 func TestAKeptSecretIsNeverSaid(t *testing.T) {
 	t.Parallel()
 	c := connected(t, moduletest.Desk, "integrations:\n  desk: {}\n")
-	got := c.Kept(variables{"MODULE_DESK__SIGNING_SECRET": "signs-everything", "MODULE_DESK__TEAM": "Acme"}.read)
+	got := c.Kept("", variables{"MODULE_DESK__SIGNING_SECRET": "signs-everything", "MODULE_DESK__TEAM": "Acme"}.read)
 	want := []connection.Kept{
 		{Label: "Team", Value: "Acme", SecretName: "MODULE_DESK__TEAM", Present: true},
 		{Label: "Signing secret", Made: true, SecretName: "MODULE_DESK__SIGNING_SECRET", Present: true},
@@ -242,7 +242,7 @@ func TestAKeptSecretIsNeverSaid(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("it keeps\n%+v\nwant\n%+v", got, want)
 	}
-	for _, k := range c.Kept(variables{}.read) {
+	for _, k := range c.Kept("", variables{}.read) {
 		if k.Present || k.Value != "" {
 			t.Errorf("before there is one, it says %+v", k)
 		}

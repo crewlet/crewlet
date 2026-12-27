@@ -1,6 +1,7 @@
 package setupapi
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -220,21 +221,28 @@ type accessCheck struct {
 // accessKind is the integration a request names, or the refusal answered.
 //
 // THE KINDS THAT MANAGE AN ACCOUNT PER AGENT ([seataccess.Kinds]), and no
-// other. Jira and Confluence are lanes of `atlassian`, whose one account per
-// agent both products grant, so the two are named there rather than answered
-// twice.
+// other of the engine's own. Jira and Confluence are lanes of `atlassian`, whose
+// one account per agent both products grant, so the two are named there rather
+// than answered twice. Any other name may be a connected module's, which the
+// company's document says ([Service.accessQuery]).
 func accessKind(w http.ResponseWriter, r *http.Request) (integration.Kind, bool) {
 	kind := integration.Kind(strings.TrimSpace(r.PathValue("kind")))
-	if slices.Contains(seataccess.Kinds(), kind) {
+	if !kind.Valid() || slices.Contains(seataccess.Kinds(), kind) {
 		return kind, true
 	}
+	refuseSeatless(w, kind)
+	return "", false
+}
+
+// refuseSeatless answers for a name that is no integration with an account per
+// agent.
+func refuseSeatless(w http.ResponseWriter, kind integration.Kind) {
 	detail := map[string]string{"hint": accessElsewhere}
 	if kind == integration.KindJira || kind == integration.KindConfluence {
 		detail["detail"] = "Jira and Confluence are set per agent on atlassian, " +
 			"whose one account per agent both products grant"
 	}
 	httpjson.FailWith(w, http.StatusNotFound, httpjson.CodeNoSeatAccess, detail)
-	return "", false
 }
 
 // seatPath is the seat handle and lane an access seat route's path names. EVERY
@@ -264,13 +272,25 @@ func accessSeat(w http.ResponseWriter, r *http.Request) (integration.Kind, strin
 	return kind, handle, lane, true
 }
 
-// accessQuery is the fleet's company for a request, as an [AccessQuery].
+// accessQuery is the fleet's company for a request, as an [AccessQuery]. It
+// answers itself for a name the company has no integration of.
 func (s *Service) accessQuery(w http.ResponseWriter, r *http.Request,
 	kind integration.Kind) (AccessQuery, bool) {
 
 	fc, ok := s.companyFor(w, r, "no company configuration is active")
 	if !ok {
 		return AccessQuery{}, false
+	}
+	if !kind.Valid() {
+		connection, made := fc.company.Integrations.Connections[string(kind)]
+		if !made {
+			refuseSeatless(w, kind)
+			return AccessQuery{}, false
+		}
+		if _, read := fc.company.Connected(string(kind)); !read {
+			refuseUnread(w, cmp.Or(connection.Module, string(kind)))
+			return AccessQuery{}, false
+		}
 	}
 	return AccessQuery{Kind: kind, Company: fc.company, Roster: fc.roster,
 		Revision: fc.revision}, true
@@ -701,7 +721,9 @@ func accessSavePolicy() authz.Policy {
 // route refuses such a kind with, and what it declares ([authz.Absent]).
 const accessElsewhere = "an agent's access is set on an integration that manages one " +
 	"account per agent (slack, atlassian for Jira and Confluence, github, " +
-	"gitlab, datadog, cloudflare, expo, digitalocean, scaleway, aws, google_cloud, ssh, google_analytics, admob, adsense, google_ads, search_console, google_play); connect one with POST /setup/integrations/{kind}/inputs first"
+	"gitlab, datadog, cloudflare, expo, digitalocean, scaleway, aws, google_cloud, ssh, google_analytics, admob, " +
+	"adsense, google_ads, search_console, google_play, and every connected module); connect one with POST " +
+	"/setup/integrations/{kind}/inputs first"
 
 // accessAct serves POST /setup/integrations/{kind}/access/seats/{handle}/{lane}/{action}.
 //
@@ -1057,6 +1079,9 @@ func checkDraft(w http.ResponseWriter, kind integration.Kind, company *config.Co
 // scope entry is judged the same way, only where the scope was read
 // ([seataccess.Options.ScopeLive]); an empty scope where the lane requires one
 // is refused whatever was read.
+//
+// A CONNECTED MODULE HAS AN AGENT ON OR OFF, and the document keeps no more of
+// it, so anything else a draft sets there would be saved nowhere.
 func notOffered(kind integration.Kind, lane seataccess.Lane, o seataccess.Options,
 	under string, want seataccess.Desired) *seataccess.OfferRefusal {
 
@@ -1064,6 +1089,22 @@ func notOffered(kind integration.Kind, lane seataccess.Lane, o seataccess.Option
 		return &seataccess.OfferRefusal{Field: field, Detail: detail}
 	}
 
+	if !kind.Valid() {
+		for _, set := range []struct {
+			field seataccess.RefusalField
+			is    bool
+		}{
+			{seataccess.FieldLevel, want.Level != ""},
+			{seataccess.FieldPermissions, len(want.Permissions) > 0},
+			{seataccess.FieldScope, len(want.Scope) > 0},
+			{seataccess.FieldGrants, len(want.Grants) > 0},
+		} {
+			if set.is {
+				return refuse(set.field, "an agent is on or off at a connected module, and nothing else is set there")
+			}
+		}
+		return nil
+	}
 	if want.Level != "" && len(o.Levels) > 0 && (o.Live || !liveLevels(kind, lane)) {
 		// A SET OF LEVELS where the lane takes one (Confluence's space
 		// permissions by operation): every one of them must be offered.
