@@ -14,16 +14,14 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'vets 303650e5a46a9e932605893987273a9cefefe4ac b2f402a568e1866e9c4754306c1d3bd1bf0ac975 9dbe295a5ce56c0d4aa586443168d73cacfcc28b '
+          - 'vets c1fe4bb8ad1fddc87dd5f418e87a304fa9437b0e 34e763534d3b0c4fd02272c5b19f01202650f4b6 b981ee1a11b27ab76f767ada6a64cb009f6a7044 '
           - 'lint ./internal/engine ./internal/statelog'
-          - 'brkset q03-unread-over-rows q05-asked-forgotten-with-the-file q06-asked-though-read-since q26-no-rows-fits q30-start-unjudged q31-asking-unwritten q32-decision-unwritten q33-own-word-unwritten '
-          - 'brkset q34-register-unasked q35-snapshots-unasked q36-reads-answered q37-discard-unasked '
-          - 'brkset q38-no-case q39-halt-unsaid q40-ahead-behind-it '
-          - 'brkset q41-adopts-unweighed q42-decide-by-number q43-adopts-unconfirmed q44-nothing-more-to-hold '
-          - 'brkset q45-again-unsaid q46-refusal-unsaid-in-status q47-taken-back-too-soon q50-restore-keeps-snapshots '
-          - 'brkset q51-restore-overlooks-them q52-restore-removes-all q70-unlooked-under-the-hold '
-          - 'brkset q71-floor-unread q72-holds-read-once q73-crashed-holder-pins q74-purges-further '
-          - 'brkset q75-peer-unnamed q76-any-peer-named q77-unread-beside-kept-databases q78-another-witness-later q79-kept-rows-dont-count '
+          - 'say ./internal/engine TestAHealthyNodeDoesNotGoBack|TestANodeGoesBackToItsOwn|TestANodeAsksWhereItLogWas|TestANodeAsksNothing 2'
+          - 'suite ./internal/statelog'
+          - 'gates'
+          - 'digest internal/engine/statelog.go (*Engine).join (*Engine).startStateLog (*stateLog).start'
+          - 'brkset q26-no-rows-fits q40-ahead-behind-it q44-nothing-more-to-hold'
+          - 'brkset q47-taken-back-too-soon'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -32,7 +30,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: f54c952d24d4e20af59f82624b4d642a3fb40498
+          ref: 60f5b8040f2984a92da3dd92135ca81e1293082b
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
