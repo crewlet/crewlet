@@ -151,7 +151,7 @@ func piecesOf(text string, given []email.Source) []piece {
 	stands := map[string]int{} // in how many pieces
 	for i, s := range given {
 		for _, at := range split(s.Text) {
-			p, stand := piece{source: i, span: at}, numbers.of()
+			p, stand := piece{source: i, span: at}, numbers.within()
 			part, linked := legible(s.Text[at.from:at.to])
 			stand.add(part)
 			stand.addLinks(linked)

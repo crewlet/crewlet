@@ -7,6 +7,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"golang.org/x/text/unicode/norm"
+
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 )
 
@@ -24,7 +26,7 @@ func numbers(text string) iter.Seq[number] {
 	return func(yield func(number) bool) {
 		for at := 0; at < len(text); {
 			c, size := utf8.DecodeRuneInString(text[at:])
-			if !unicode.IsDigit(c) {
+			if digit(c) == "" {
 				at += size
 				continue
 			}
@@ -59,23 +61,35 @@ func digits(text string, at int) (string, int) {
 	var run []byte
 	for at < len(text) {
 		c, size := utf8.DecodeRuneInString(text[at:])
-		if !unicode.IsDigit(c) {
+		d := digit(c)
+		if d == "" {
 			break
 		}
-		run = append(run, digit(c))
+		run = append(run, d...)
 		at += size
 	}
 	return string(run), at
 }
 
-// digit is a digit of any script in ASCII. Each script has its ten in a row, zero first, and
-// where the ten of several stand behind each other (the letters of mathematics) it is still so.
-func digit(c rune) byte {
-	zero := c
-	for unicode.IsDigit(zero - 1) {
-		zero--
+// digit is a sign in ASCII that a reader takes for a digit, or nothing where it is none.
+func digit(c rune) string {
+	switch {
+	case '0' <= c && c <= '9':
+		return string(c)
+	case unicode.IsDigit(c):
+		// Each script has its ten in a row, zero first, and where the ten of several stand
+		// behind each other, as the letters of mathematics do, it is still so.
+		zero := c
+		for unicode.IsDigit(zero - 1) {
+			zero--
+		}
+		return string('0' + (c-zero)%10)
+	case unicode.Is(unicode.No, c): // a small one, or one in a circle
+		if plain := norm.NFKC.String(string(c)); strings.Trim(plain, "0123456789") == "" {
+			return plain
+		}
 	}
-	return '0' + byte((c-zero)%10)
+	return ""
 }
 
 // joins is whether sign stands inside a number, between what was read of it and next.
@@ -93,8 +107,8 @@ func joins(sign rune, groups []string, signs []rune, next string) bool {
 // a script without capitals don't belong to it, since such a script puts no space around a
 // number. Neither does the T between a date and a time, or the x of 2x24.50.
 func glued(text string, from, to int) span {
-	belongs := func(c rune) bool { return unicode.IsUpper(c) || unicode.IsLower(c) || unicode.IsDigit(c) }
-	between := func(c, beyond rune) bool { return (c == 'T' || c == 'x') && unicode.IsDigit(beyond) }
+	belongs := func(c rune) bool { return unicode.IsUpper(c) || unicode.IsLower(c) || digit(c) != "" }
+	between := func(c, beyond rune) bool { return (c == 'T' || c == 'x') && digit(beyond) != "" }
 	at := span{from, to}
 	for at.from > 0 {
 		c, size := utf8.DecodeLastRuneInString(text[:at.from])
@@ -175,8 +189,8 @@ func knownIn(texts ...string) known {
 	return k
 }
 
-// of are none yet, and will be no other than those of k.
-func (k known) of() known { return known{keys: map[string]bool{}, among: k.keys} }
+// within is a set that is empty yet, and takes up no others than those of k.
+func (k known) within() known { return known{keys: map[string]bool{}, among: k.keys} }
 
 func (k known) put(key string) {
 	if k.among == nil || k.among[key] {
@@ -215,7 +229,7 @@ func (k known) addLinks(links []mailtext.Link) {
 // addNumber takes up each way to read a number, with the letters that touch it and without
 // them, and says whether there is one.
 func (k known) addNumber(n number) bool {
-	isCode := strings.ContainsFunc(n.before+n.behind, unicode.IsDigit)
+	isCode := strings.ContainsFunc(n.before+n.behind, func(c rune) bool { return digit(c) != "" })
 	found := readings(n.groups, n.signs)
 	for _, reading := range found {
 		k.put(n.before + reading + n.behind)

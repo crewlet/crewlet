@@ -184,6 +184,8 @@ func TestANumberFromNoSourceIsMarked(t *testing.T) {
 		{"４９|円", "49", ""},
 		{"𞥔𞥙|", "49", ""},
 		{"𝟒𝟗| or 𝟺𝟿|", "49", ""},
+		{"We owe you €₅₀₀₀|, or €⑤⓪⓪⓪|.", "5 stars", none},
+		{"25| m²|", "25 m²", ""},
 		{"价格为49|元", "价格为49元。", ""},
 		{"价格为49|元", "价格为50元。", none},
 		// JSON writes signs outside ASCII in its own way, and a table or a list has no space

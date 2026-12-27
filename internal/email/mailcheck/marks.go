@@ -12,7 +12,7 @@ import (
 )
 
 // The remarks in the question about an email that goes out. The model is told what each of
-// them means ([legend]).
+// them means ([ruleOut], [numbersOut]).
 const (
 	markNowhere = markOpen + "in no source" + markShut
 	markTheirs  = markOpen + "only in their email" + markShut

@@ -203,7 +203,7 @@ func partsOf(b provenance.Boundary, l email.Letter) []string {
 // borneOut looks for the numbers and links that are asked for in the order, in what the agent
 // read, and in the email it answers.
 func borneOut(asked known, order, theirEmail string, given []answer) *borne {
-	from := &borne{seen: asked.of(), again: asked.of(), theirs: asked.of(), quoted: asked.of()}
+	from := &borne{seen: asked.within(), again: asked.within(), theirs: asked.within(), quoted: asked.within()}
 	from.seen.add(order)
 	from.theirs.add(theirEmail)
 	for _, a := range given {
