@@ -771,6 +771,31 @@ func TestWhatWasAbandonedOnThisLogIsntAskedAgain(t *testing.T) {
 	}
 }
 
+// AFTER ONE RESTORE IT WAS NEVER AWAY: the log is restored to right below the record of c's reanchor, so what that abandoned
+// is there and the record isn't. c is asked, in words that are true of this too.
+//
+// Mutation: say that a longer copy brought it back.
+func TestWhatWasAbandonedIsAskedAboutWhereOnlyTheReanchorIsGone(t *testing.T) {
+	t.Parallel()
+	w, a, b, c := fleetOf(t)
+	a.lostTo(2, b) // into 1
+	a.opensRoom(3)
+	w.nodes = []*fleetNode{c}
+	c.sync()
+	c.takes("a", false)
+	c.takes("b", false)
+	c.goesOnUnasked() // into 2
+	w.again(len(w.log.recs) - 1)
+	_, err := c.reanchorsAs(true, false, false)
+	if err == nil {
+		w.fails("by force alone c goes on, want it asked about what a wrote in generation 1: it holds %v", c.rooms())
+	}
+	c.says(err.Error(), "discard flag", "of generations that were given up when generation 2 was opened",
+		"a restore took that record, or brought these back")
+	c.goesOnAsTold()
+	w.agrees()
+}
+
 // WHAT GOES ON OVER A GENERATION THAT A TRIM TOOK SAYS WHERE THE OLDER ONES END on this log, as any other does. a's rows
 // are from its first reanchor, which had left out b's rooms at 6 to 8, and the log with a's own rooms there is back. a wrote
 // onto it in generation 2, whose record it doesn't show.

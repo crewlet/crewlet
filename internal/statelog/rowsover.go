@@ -600,7 +600,7 @@ func (in ReanchorInputs) abandonedSaid(refusal error) error {
 		return refusal
 	}
 	return joined(refusal, fmt.Sprintf("%s holds %s by %s of generations that were given up when generation %d was opened, and "+
-		"shows no record of that one: a restore from a longer copy brought them back. No node that went on over "+
+		"shows no record of that one: a restore took that record, or brought these back. No node that went on over "+
 		"generation %d applies them, so this reanchor leaves them out. The newest is %s, stored at %s. To keep them, this node "+
 		"needs rows that hold them: another data node's snapshot, or a backup from before that reanchor. Otherwise re-run with "+
 		"the discard flag, which gives them up for good", in.Stream, back.count(), words.And(back.Writers), by, by,
