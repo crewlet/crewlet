@@ -27,7 +27,7 @@ func (r *reader) document(f *File, data []byte) (s *sheet, end string) {
 	}
 	s = &sheet{r: r}
 	show := map[string]func([]byte) (string, error){
-		"application/pdf": s.showPDF,
+		"application/pdf": s.showPDF, typeWord: s.showOffice, typeExcel: s.showOffice, typeSlides: s.showOffice,
 	}[f.Shown]
 	switch {
 	case show == nil && f.Kind == KindLockedDocument: // which says why

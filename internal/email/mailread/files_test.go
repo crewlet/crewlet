@@ -594,7 +594,7 @@ func TestEachKindOfFileIsSaid(t *testing.T) {
 		{oleOf("WordDocument"), "a document, by its content application/msword", " because nothing here reads its format"},
 		{oleOf("EncryptedPackage"), "an encrypted document, by its content application/x-ole-storage", ""},
 		{oleOf("WordDocument", "_VBA_PROJECT"), "an office file with macros, by its content application/msword", ""},
-		{word("a.txt", "x"), "a document, by its content " + docx, " because nothing here reads its format"},
+		{word("a.txt", "x"), "a document, by its content " + docx, " because it is broken"},
 		{word("word/vbaProject.bin", "x"), "an office file with macros, by its content " + docx, ""},
 		{word("a.exe", "x"), "a file with a program in it, by its content " + docx, ""},
 		{"\x1f\x8b\x08", "an archive, by its content application/gzip, which could not be looked through", ""},

@@ -98,8 +98,10 @@ func (f *pdfFile) readPage(page pdfDict) *pdfPage {
 			data = append(append(data, more...), '\n')
 		}
 	}
+	notes := f.list(page["Annots"])
+	p.readLinks(notes)
 	p.run(data, f.dict(page["Resources"]), firstPDFLook(unmoved, p.box))
-	p.readNotes(f.list(page["Annots"]))
+	p.readNotes(notes)
 	return p
 }
 
@@ -114,8 +116,35 @@ type pdfLink struct {
 // The flags of a note that nobody sees (table 165).
 const pdfUnseen = 1<<1 | 1<<5
 
-// readNotes reads what was put on a page later: links, the fields of a form, and what
-// people wrote beside its text.
+// readLinks reads which parts of a page are links.
+func (p *pdfPage) readLinks(notes []any) {
+	f := p.f
+	for _, v := range notes {
+		note, _ := v.(pdfDict)
+		flags, _ := integer(f.get(note["F"]))
+		if f.name(note["Subtype"]) != "Link" || flags&pdfUnseen != 0 || f.isOff(note["OC"]) || !f.r.spend(2_500) { // names of hosts are dear
+			continue
+		}
+		box := numbers(f.list(note["Rect"]), 4)
+		if to := f.opens(note); box != nil && to.address != "" {
+			p.links = append(p.links, pdfLink{rect: rectOf(box), to: f.r.linkTo(to)})
+		}
+	}
+}
+
+// linkAt is the link at a place, counted from 1, or 0. Of two the one on top counts.
+func (p *pdfPage) linkAt(place point) int {
+	p.f.r.spend(len(p.links) / 2)
+	for i := len(p.links) - 1; i >= 0; i-- {
+		if p.links[i].has(place) {
+			return i + 1
+		}
+	}
+	return 0
+}
+
+// readNotes reads what else was put on a page later: the fields of a form, and what people
+// wrote beside its text.
 func (p *pdfPage) readNotes(notes []any) {
 	f := p.f
 	fresh, _ := f.get(f.dict(f.dict(f.trailer["Root"])["AcroForm"])["NeedAppearances"]).(bool)
@@ -131,11 +160,7 @@ func (p *pdfPage) readNotes(notes []any) {
 			p.hidden++
 		}
 		switch kind := f.name(note["Subtype"]); kind {
-		case "Link":
-			if to := f.opens(note); to.address != "" && !unseen && f.r.spend(2_500) { // names of hosts are dear
-				p.links = append(p.links, pdfLink{rect: rectOf(box), to: f.r.linkTo(to)})
-			}
-		case "Popup":
+		case "Link", "Popup":
 		case "FreeText", "Widget":
 			text := f.fieldText(note)
 			if kind == "FreeText" {
@@ -301,11 +326,6 @@ func (s *sheet) showPDFPage(p *pdfPage, lines []*pdfLine, number int) (text int)
 	return s.length - from
 }
 
-// middle is the middle of a run, a little above its line.
-func (r *pdfRun) middle() point {
-	return point{(r.from.x+r.to.x)/2 - r.along.y*r.size/3, (r.from.y+r.to.y)/2 + r.along.x*r.size/3}
-}
-
 // showPDFLines writes the lines of a page.
 func (s *sheet) showPDFLines(p *pdfPage, lines []*pdfLine) {
 	for i, l := range lines {
@@ -342,21 +362,16 @@ func (s *sheet) showPDFLine(p *pdfPage, l *pdfLine, number int) {
 	end := func() {
 		text := asRead(b.String())
 		b.Reset()
-		if was.way != "" {
-			s.conceal(was.way, text)
-			return
-		}
-		seen, tagged := s.r.clean(text)
-		s.words(seen)
-		s.hide(SignTagLetters, tagged)
-		if was.link == 0 {
+		s.say(text, was.way)
+		if was.way != "" || was.link == 0 {
 			return
 		}
 		link := &p.links[was.link-1]
-		link.words.WriteString(seen + " ")
+		link.words.WriteString(text + " ")
 		if link.last == number {
 			link.last = -1
 			s.leads(link.to, link.words.String(), len(s.lines))
+			s.blank = strings.HasSuffix(text, " ")
 		}
 	}
 	for at, i := range l.runs {

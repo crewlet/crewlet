@@ -515,10 +515,12 @@ func (x *pdfPainter) show(s pdfString) {
 		s = s[size:]
 		// Where it goes: along its line as far as it is wide, and up from there as its size.
 		m := matrix{l.size * l.scale, 0, 0, l.size, 0, l.rise}.then(x.text).then(l.place)
-		way := p.hides(m.apply(letter.width/2, 0.3), m, l)
-		if run.letters == 0 || way != run.way || math.Abs(l.letter) > 0.3*math.Abs(l.size) {
+		middle := m.apply(letter.width/2, 0.3)
+		way, link := p.hides(middle, m, l), p.linkAt(middle)
+		if run.letters == 0 || way != run.way || link != run.link || math.Abs(l.letter) > 0.3*math.Abs(l.size) {
 			end()
 			run = x.newRun(m.apply(0, 0), way)
+			run.link = link
 			run.along, run.size = l.font.along(m), math.Hypot(m.c, m.d)
 		}
 		run.to = m.apply(letter.width, 0)
@@ -613,20 +615,11 @@ func (p *pdfPage) hides(middle point, m matrix, l *pdfLook) SignKind {
 }
 
 // judge finds what is hidden by what a page painted, over a text or below it in its own
-// color, and which link a text is of.
+// color.
 func (p *pdfPage) judge() {
 	for i := range p.runs {
-		run := &p.runs[i]
-		if !p.f.r.spend(len(p.links)) {
-			return
-		}
-		if run.way == "" {
+		if run := &p.runs[i]; run.way == "" && p.f.r.work >= 0 {
 			run.way = p.ground(run)
-		}
-		for at := range p.links {
-			if p.links[at].has(run.middle()) {
-				run.link = at + 1
-			}
 		}
 	}
 }
