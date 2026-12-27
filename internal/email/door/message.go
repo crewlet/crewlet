@@ -1,0 +1,351 @@
+package door
+
+import (
+	"context"
+	"errors"
+	"io"
+	"os"
+	"slices"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/email"
+	"github.com/crewlet/crewlet/internal/email/book"
+	"github.com/crewlet/crewlet/internal/email/mailproof"
+	"github.com/crewlet/crewlet/internal/email/mailread"
+	"github.com/crewlet/crewlet/internal/panics"
+)
+
+// errClock is a message for which clockTime is over.
+var errClock = errors.New("the message took longer than there is time for")
+
+// isLeft is whether nobody waits for an answer any more: the sender left, or the talk was
+// told to end.
+func isLeft(ctx context.Context) bool {
+	return ctx.Err() != nil && !errors.Is(context.Cause(ctx), errClock)
+}
+
+// failed is the outcome o, where a part of the engine gave no answer. The line about it
+// comes at most once a minute for each outcome, since a stranger says how often that is.
+func (d *Door) failed(ctx context.Context, o Outcome, err error) verdict {
+	if isLeft(ctx) {
+		return verdict{Outcome: Unfinished}
+	}
+	if d.said.Take(string(o), "", 1) == nil {
+		log.WarnContext(ctx, "email_put_off", "outcome", string(o), "error", err)
+	}
+	return verdict{Outcome: o}
+}
+
+// unread is the outcome where a process could not come to an end with an email.
+func (d *Door) unread(ctx context.Context, err error) verdict {
+	if d.Broken(err) {
+		return verdict{Outcome: Broken}
+	}
+	return d.failed(ctx, LaterServer, err)
+}
+
+// refuse is v, and keeps a line of the email where v is a no. The no is the rule's, and
+// stands whether or not that line could be kept.
+func (d *Door) refuse(ctx context.Context, a email.Arrival, v verdict) verdict {
+	if !v.isNo() {
+		return v
+	}
+	a.Rule = string(v.Outcome)
+	d.enter(context.WithoutCancel(ctx), a)
+	return v
+}
+
+// enter puts an email into the book. It says how that stands there now, or that it does not.
+func (d *Door) enter(ctx context.Context, a email.Arrival) (email.Standing, verdict) {
+	saving, stop := context.WithTimeout(ctx, saveTime)
+	defer stop()
+	standing, err := d.Book.Take(saving, a)
+	if err != nil {
+		return email.Standing{}, d.failed(ctx, LaterBook, err)
+	}
+	return standing, verdict{}
+}
+
+// arriving is a text on its way in, which says afterwards whether it came whole.
+type arriving struct {
+	io.Reader
+	end error // what ended it: [io.EOF] where nothing is missing
+}
+
+func (a *arriving) Read(into []byte) (int, error) {
+	count, err := a.Reader.Read(into)
+	if err != nil {
+		a.end = err
+	}
+	return count, err
+}
+
+// message is what becomes of the text.
+func (t *Talk) message(ctx context.Context, text io.Reader) verdict {
+	d, coming := t.door, &arriving{Reader: text}
+	file, err := d.Mail.Keep(ctx, t.client, coming)
+	if err == nil {
+		defer file.Close()
+	}
+	switch {
+	case coming.end != nil && !errors.Is(coming.end, io.EOF):
+		return verdict{Outcome: Unfinished}
+	case err == nil && (coming.end == nil || len(t.to) == 0):
+		err = errors.New("a message came that has no end, or no recipient")
+	}
+	if err != nil {
+		return d.failed(ctx, LaterServer, err)
+	}
+
+	ctx, stop := context.WithTimeoutCause(ctx, clockTime, errClock)
+	defer stop()
+	// AFTER THE LAST BYTE, or whoever sends a byte a second keeps the others out.
+	place, _ := d.places.enter(t.network)
+	if place == nil {
+		return verdict{Outcome: LaterPlace}
+	}
+	defer place.leave()
+	if t.isNotice() {
+		return t.notice(ctx, file)
+	}
+	return t.letter(ctx, file, place)
+}
+
+// notice is what becomes of a message to a return address: a report that an email of the
+// company's did not arrive, or an automatic reply. NOBODY HAS TO PROVE WHO WROTE IT, since
+// many a report comes without a proof, and only who got that email knows the address. None
+// of its words goes any further.
+func (t *Talk) notice(ctx context.Context, file *os.File) verdict {
+	d := t.door
+	a := email.Arrival{
+		Case: email.Case{Writer: email.Party{Who: email.WhoOutsider}},
+		To:   inOrder(t.to, mailread.Header{}), Kind: email.KindAutomatic,
+	}
+	m, err := d.Mail.Read(ctx, file)
+	if err != nil {
+		return d.refuse(ctx, a, d.unread(ctx, err))
+	}
+	if m.Broken != "" {
+		return d.refuse(ctx, a, verdict{Outcome: Broken})
+	}
+	a.MessageID, a.Date, a.Copy = m.Header.MessageID, m.Header.Date, m.Text // to know it again
+	if isReport(m.Files) {
+		a.Kind = email.KindReturned
+		return d.take(ctx, a, Returned)
+	}
+	return d.take(ctx, a, Automatic)
+}
+
+// letter is what becomes of a message to agents. The package doc has the order of its
+// questions, and why it is that one.
+func (t *Talk) letter(ctx context.Context, file *os.File, place *place) verdict {
+	d, domain := t.door, t.door.Domain()
+	a := email.Arrival{
+		Case: email.Case{Writer: email.Party{Who: email.WhoOutsider}},
+		To:   inOrder(t.to, mailread.Header{}), Kind: email.KindMail,
+	}
+	a.Postmaster = slices.ContainsFunc(a.To, func(t email.Target) bool { return t.Postmaster })
+
+	// Who wrote it?
+	proof, err := d.Mail.Prove(ctx, mailproof.Envelope{Client: t.client, Helo: t.helo, From: t.from}, file)
+	if err != nil {
+		if errors.Is(context.Cause(ctx), errClock) {
+			return verdict{Outcome: LaterDNS} // a proof waits for nothing else
+		}
+		return d.refuse(ctx, a, d.unread(ctx, err))
+	}
+	a.Writer.Address, a.Writer.Name = proof.Writer, proof.Name
+	a.SPF = proof.SPF.Verdict == mailproof.VerdictPass
+	own, err := d.Company.Own(ctx)
+	if err != nil {
+		return d.failed(ctx, LaterDirectory, err)
+	}
+	if o := writer(proof, domain, own); o != "" {
+		return d.refuse(ctx, a, verdict{Outcome: o})
+	}
+	if a.Writer, err = d.Company.Writer(ctx, proof); err != nil {
+		return d.failed(ctx, LaterDirectory, err)
+	}
+
+	// What does it say?
+	m, err := d.Mail.Read(ctx, file)
+	if err != nil {
+		return d.refuse(ctx, a, d.unread(ctx, err))
+	}
+	if m.Broken != "" {
+		return d.refuse(ctx, a, verdict{Outcome: Broken})
+	}
+	a.To = inOrder(t.to, m.Header)
+	a.MessageID, a.Date, a.Copy = m.Header.MessageID, m.Header.Date, m.Text
+	a.Refers = slices.Concat(m.Header.InReplyTo, m.Header.References)
+	if o := files(m.Files); o != "" {
+		a.Subject = m.Header.Subject
+		return d.refuse(ctx, a, verdict{Outcome: o})
+	}
+	if isAutomatic(m.Header, t.from) {
+		a.Kind = email.KindAutomatic
+		return d.take(ctx, a, Automatic)
+	}
+	a.Subject, a.Facts = m.Header.Subject, facts(proof, t.helo, m, domain, own)
+	if a.Original, a.Size, err = whole(file); err != nil {
+		return d.failed(ctx, LaterServer, err)
+	}
+
+	// What does the book say of it?
+	if a.With, err = d.Checks.Ready(ctx); err != nil {
+		return d.failed(ctx, LaterChecks, err)
+	}
+	standing, err := d.Book.Look(ctx, a)
+	if err != nil {
+		return d.failed(ctx, LaterBook, err)
+	}
+	if standing.State != "" && standing.State != email.StateChecked {
+		return cameTo(standing, Again)
+	}
+	if room := standing.Room; room.May == email.MayNo && room.Limit == limitShutOut {
+		return d.refuse(ctx, a, verdict{Outcome: ShutOut, until: room.Until})
+	}
+	if isBulk(m.Header) && !standing.Ours && a.Writer.Who != email.WhoSystem {
+		return d.refuse(ctx, a, verdict{Outcome: Bulk})
+	}
+	if v := roomFor(standing); v.stands() {
+		return v
+	}
+	if a.New = standing.New; a.New && place.isLast() {
+		return verdict{Outcome: LaterPlace}
+	}
+	if a.Word = standing.Word; a.Word != "" {
+		return d.take(ctx, a, Accepted)
+	}
+	if standing.Rest.After(time.Now()) {
+		return verdict{Outcome: LaterWord}
+	}
+	if a.Word, a.Looks = d.ask(ctx, a, place); a.Word == "" {
+		return tooLate(ctx)
+	}
+	return d.take(ctx, a, Accepted)
+}
+
+// whole is all of a file from its first byte, wherever it was read to.
+func whole(file *os.File) (io.Reader, int64, error) {
+	info, err := file.Stat()
+	if err != nil {
+		return nil, 0, err
+	}
+	return io.NewSectionReader(file, 0, info.Size()), info.Size(), nil
+}
+
+// roomFor is why there is no room for an email, or nothing where there is.
+func roomFor(s email.Standing) verdict {
+	switch s.Room.May {
+	case email.MayYes:
+		return verdict{}
+	case email.MayNo:
+		return verdict{Outcome: NoRoom, until: s.Room.Until}
+	}
+	return verdict{Outcome: LaterRoom}
+}
+
+// take has an email taken, where its sender hears the outcome as. If email was turned off
+// meanwhile, or the sender has left, the book keeps the word alone, for when the email is
+// brought again.
+func (d *Door) take(ctx context.Context, a email.Arrival, as Outcome) verdict {
+	closed := d.open(ctx)
+	a.Gone = closed.stands() || ctx.Err() != nil
+	standing, failed := d.enter(context.WithoutCancel(ctx), a)
+	switch {
+	case closed.stands():
+		return closed
+	case a.Gone:
+		return tooLate(ctx)
+	case failed.stands():
+		return failed
+	}
+	return cameTo(standing, as)
+}
+
+// tooLate is the outcome where there is no word for whoever waits for it, or nobody waits.
+func tooLate(ctx context.Context) verdict {
+	if isLeft(ctx) {
+		return verdict{Outcome: Unfinished}
+	}
+	return verdict{Outcome: LaterWord}
+}
+
+// cameTo is what the sender of an email hears that stands so in the book. ONLY THESE STATES
+// ARE A YES, which is taken where the book has it.
+func cameTo(s email.Standing, taken Outcome) verdict {
+	switch s.State {
+	case email.StateAccepted, email.StateHanded, email.StateAnswered, email.StateClosed:
+		return verdict{Outcome: taken}
+	case email.StateHeld:
+		return verdict{Outcome: Held}
+	case email.StateRefused:
+		if v := (verdict{Outcome: Outcome(s.Reason), until: s.Room.Until}); v.isNo() && v.Outcome != Stopped {
+			return v
+		}
+		return verdict{Outcome: Stopped, ref: email.Ref(s.ID)}
+	}
+	if v := roomFor(s); v.stands() {
+		return v
+	}
+	return verdict{Outcome: LaterWord}
+}
+
+// ask has both models asked about an email, unless that is under way, and waits for their
+// word. Where it can wait no longer the check goes on without it, and keeps the place that
+// the email has.
+func (d *Door) ask(ctx context.Context, a email.Arrival, place *place) (email.Word, []email.Look) {
+	_, print := book.Prints(a)
+	place.hold()
+	k, began := d.checks.join(ctx, print, func(ctx context.Context, k *check) {
+		defer place.leave()
+		d.check(ctx, print, k, a)
+	})
+	if !began {
+		place.leave()
+	}
+	if k == nil {
+		return "", nil
+	}
+	end, _ := ctx.Deadline()
+	return d.checks.wait(ctx, k, min(wordTime, time.Until(end)-saveTime))
+}
+
+// check gets the word about an email for all who wait for it. It is what puts it into the
+// book where nobody waits any more, and where there is none: the book counts how often.
+func (d *Door) check(ctx context.Context, print [32]byte, k *check, a email.Arrival) {
+	defer func() { reportPanic(panics.RecoveredBeforeAuthentication(panics.ScopeEmail, recover())) }()
+	a.Word, a.Looks = d.look(ctx, a.Case)
+	left := d.checks.end(print, k, a.Word, a.Looks)
+	if a.Word != "" && !left || ctx.Err() != nil {
+		return
+	}
+	a.Gone, a.Original = true, nil // the file ended with the talk
+	d.enter(ctx, a)
+}
+
+// look has the models asked. THERE IS NO WORD after an error, a fault or a word that is
+// none of the three, whatever else came.
+func (d *Door) look(ctx context.Context, c email.Case) (word email.Word, looks []email.Look) {
+	defer func() {
+		if p := panics.RecoveredBeforeAuthentication(panics.ScopeEmail, recover()); p != nil {
+			reportPanic(p)
+			word, looks = "", nil
+		}
+	}()
+	ctx, stop := context.WithTimeout(ctx, checkTime)
+	defer stop()
+	word, looks, err := d.Checks.In(ctx, c)
+	if err != nil {
+		d.failed(ctx, LaterWord, err)
+		return "", looks
+	}
+	if !slices.Contains(email.WordsIn, word) {
+		return "", looks
+	}
+	return word, looks
+}
+
+// limitShutOut is the book's name for a writer it shut out.
+const limitShutOut = "shut_out"

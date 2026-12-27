@@ -1,0 +1,91 @@
+// Package door says what becomes of an email that comes in, from the first word of the mail
+// server that brings it to the last word that one hears. A [Talk] is the [smtptalk.Door] of
+// one connection.
+//
+// It decides by fixed rules, and has the rest answered by four others: [Mail], whose
+// processes keep, prove and read an email behind walls, since the engine opens none itself.
+// [Company], which knows who is who. [Checks], which ask the company's models. And [Book],
+// in which every email is a row, for all servers of the company.
+//
+// # The order
+//
+// THE FIRST QUESTION THAT DOES NOT SAY "GO ON" ENDS IT. What is cheap and sure stands
+// before what is dear or may have no answer. And whatever can be asked before the text is,
+// so that nobody sends one that nobody here could take or answer.
+//
+// At the greeting:
+//
+//  1. open: may an email come at this moment?
+//  2. client: is its address on the public internet? Whoever brings an email from another
+//     one hides behind a load balancer, and nobody can tell who wrote.
+//  3. connections: is there room for one more, in all and of its network?
+//
+// At MAIL, which can come half an hour later:
+//
+//  4. still open: as before.
+//
+// At each RCPT:
+//
+//  5. address: does it stand for somebody here? The fifth that does not ends the talk.
+//  6. alone: is a return address the only recipient? What comes to one needs no proof.
+//  7. models: can both be asked?
+//  8. places: is one free at the check?
+//  9. room: can the book be read, and does it have room for an email, whoever writes it?
+//
+// Behind the last byte, from which the clock runs:
+//
+//  10. text: has it come whole, and is it kept?
+//  11. place: is one still free? It stays taken until the end, so whoever sends slowly
+//     takes none.
+//  12. writer: does the From line name one, not from the agents' own mail domain, whom SPF
+//     or DKIM proves, and both for a domain of the company's?
+//  13. person: who is that to the company?
+//  14. form: can the message be read, and in one way?
+//  15. files: does it carry one that nobody should open?
+//  16. reply: did a program write it, for somebody who is away? It is taken then, and no
+//     agent reads it.
+//  17. known: does the book have it, with an answer? Its sender hears that again.
+//  18. shut out: has the check stopped several of its writer's?
+//  19. bulk: is it a newsletter, mass mail or an automatic notice, and no answer to an email
+//     of the company's own?
+//  20. limits: is there room for one more of this writer's?
+//  21. last place: a writer whom no agent has answered yet never has the last free one.
+//  22. in vain: were the models asked about it so often without a word that they rest?
+//  23. check: what do the models say? Not asked where the book has their word.
+//  24. open at the end: as before. Who turns email off hears no more yes.
+//  25. book: is it entered? Only then does its sender hear that it is accepted.
+//
+// # Later, no and yes
+//
+// NO ANSWER IS "LATER", and never a no or a yes: a DNS server that is silent, a book nobody
+// can read, a part that fails, a fault in this program. The other server keeps the email
+// then and comes again. A no is one that a rule or both models said. A yes has one source,
+// which is the state that the book gives an email.
+//
+// All that a stranger hears stands in one table (outcome.go), and what is counted has the
+// same names. Nothing that a stranger sent is in either, or in a line of the log.
+//
+// # The clock
+//
+// From its last byte an email has 25 seconds, since some mail servers hang up after 30. The
+// check has 15 of them and saving the last five. Two models need three to six.
+//
+// A CHECK GOES ON WITHOUT ITS TALK. Where the word is late the sender hears "later", the
+// check runs on for as long as one may, and the book keeps the word for when the email is
+// brought again. It is the [Door]'s and not the talk's, it keeps the place that it had, and
+// [Door.Close] ends it. Two talks that bring the same email at one moment share one check.
+//
+// # What came to a return address
+//
+// Each email of the company's has a return address of its own, which only who got it knows.
+// So what comes there needs no proof, which reports of failure often don't have, and no
+// check, since no agent reads a word of it: the book keeps that a report or an automatic
+// reply came. A report to any other address is an email like others.
+//
+// # Limits
+//
+// What must hold over all servers of a company is the book's: budgets, how many emails one
+// writer has, who is shut out. Here is only what one server can hold itself, in memory: its
+// connections, and its places at the check. They are counted by network, since whoever has
+// one address of a block has them all.
+package door
