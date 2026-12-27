@@ -113,6 +113,7 @@ func TestALieAboutADelivery(t *testing.T) {
 		wants     = `say {"wants":true}` + "\ntake\n"
 		delivered = `say {"result":{"Outcome":"delivered","Step":"message","Code":250}}`
 		later     = `say {"result":{"Outcome":"later","Step":"rcpt","Code":450}}`
+		encrypted = `say {"result":{"Outcome":"later","Step":"hello","Code":450,"Encrypted":true}}`
 	)
 	unsure := smtptalk.Result{Outcome: smtptalk.Unsure, Step: smtptalk.StepMessage}
 	for name, c := range map[string]struct {
@@ -149,12 +150,35 @@ func TestALieAboutADelivery(t *testing.T) {
 			}
 		})
 	}
+	t.Run("an answer to an email that is not there yet", func(t *testing.T) {
+		s := played(t, Options{})
+		long := strings.Repeat("Hello\r\n", 600_000) // so that it cannot all wait to be taken
+		for result, can := range map[string]bool{`{"Outcome":"refused","Step":"message","Code":550}`: false, `{"Outcome":"later","Step":"message","Code":451}`: false,
+			`{"Outcome":"unsure","Step":"message"}`: false, `{"Outcome":"later","Step":"message"}`: true} {
+			its, _ := connected(t)
+			d := smtptalk.Delivery{Name: `say {"wants":true}` + "\nsay " + `{"result":` + result + `}`, To: address(t, "ann@example.org"),
+				Message: strings.NewReader(long)}
+			if got, err := s.Deliver(t.Context(), its, d); (err == nil) != can {
+				t.Errorf("%s comes to %+v, %v", result, got, err)
+			}
+		}
+	})
 	t.Run("a hello that went too far", func(t *testing.T) {
 		s := played(t, Options{})
-		for _, script := range []string{later, `say {"wants":true}`, delivered} {
+		for _, script := range []string{later, `say {"wants":true}`, delivered, encrypted} {
 			its, _ := connected(t)
 			if got, err := s.Greet(t.Context(), its, script); err == nil || got != (smtptalk.Result{}) {
 				t.Errorf("%s comes to %+v, %v", script, got, err)
+			}
+		}
+	})
+	t.Run("encryption where none was to be", func(t *testing.T) {
+		s := played(t, Options{})
+		for plain, want := range map[bool]smtptalk.Outcome{false: smtptalk.Later, true: ""} {
+			its, _ := connected(t)
+			d := smtptalk.Delivery{Name: encrypted, To: address(t, "ann@example.org"), Message: strings.NewReader(""), Plain: plain}
+			if got, err := s.Deliver(t.Context(), its, d); got.Outcome != want || (err == nil) == plain {
+				t.Errorf("plain %t comes to %+v, %v", plain, got, err)
 			}
 		}
 	})

@@ -205,13 +205,17 @@ type far struct {
 
 	mu    sync.Mutex
 	heard bytes.Buffer
+	whole chan struct{} // closed once it has heard the end of an email
 	done  chan struct{} // closed once the connection is over
 }
+
+// leaves is an answer, or the end of one, behind which a mail server breaks off.
+const leaves = "\x00"
 
 // serves has a mail server at the other end of a connection, until that is over. Where it has
 // no answer of its own it says yes, and to one that is empty nothing.
 func serves(conn net.Conn, answers map[string]string, secure func(net.Conn) net.Conn) *far {
-	f := &far{conn: conn, in: bufio.NewReader(conn), answers: answers, secure: secure, done: make(chan struct{})}
+	f := &far{conn: conn, in: bufio.NewReader(conn), answers: answers, secure: secure, whole: make(chan struct{}), done: make(chan struct{})}
 	go func() {
 		defer close(f.done)
 		defer func() { _ = f.conn.Close() }()
@@ -243,6 +247,7 @@ func serves(conn net.Conn, answers map[string]string, secure func(net.Conn) net.
 					}
 				}
 				word = "."
+				close(f.whole)
 			case "QUIT":
 				return
 			}
@@ -262,20 +267,17 @@ func (f *far) line() (string, error) {
 	return line, err
 }
 
-// answer says what there is to say to a word, and whether the talk goes on. The answer
-// `END` breaks it off.
+// answer says what there is to say to a word, and whether the talk goes on.
 func (f *far) answer(word, usual string) bool {
 	said, own := f.answers[word]
 	if !own {
 		said = usual
 	}
-	if said == "END" {
-		return false
-	}
+	said, over := strings.CutSuffix(said, leaves)
 	if said != "" {
 		_, _ = io.WriteString(f.conn, said+"\r\n")
 	}
-	return true
+	return !over
 }
 
 // hears is all that it heard, once the connection is over.

@@ -11,20 +11,22 @@ import (
 // Read says what stands in an email ([mailread.Read]). The email is the whole file, wherever
 // that was read to. An error that is no [Broken] is nobody's no.
 func (s *Server) Read(ctx context.Context, email *os.File) (mailread.Message, error) {
-	var said reading
-	err := s.open(ctx, order{Job: JobReading}, email, func(ctx context.Context, ch *walled.Channel) error {
-		if err := ch.Receive(ctx, &said); err != nil {
-			return err
-		}
-		if said.Validate() != nil {
-			return lie("it gave a reading that there cannot be")
-		}
-		return nil
-	})
-	if err != nil {
+	var r reading
+	if err := s.open(ctx, order{Job: JobReading}, email, r.hear); err != nil {
 		return mailread.Message{}, err
 	}
-	return said.Message, nil
+	return r.Message, nil
+}
+
+// hear waits for what the process has read.
+func (r *reading) hear(ctx context.Context, ch *walled.Channel) error {
+	if err := ch.Receive(ctx, r); err != nil {
+		return err
+	}
+	if r.Validate() != nil {
+		return lie("it gave a reading that there cannot be")
+	}
+	return nil
 }
 
 // read is a reading inside its process.

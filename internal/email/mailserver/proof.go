@@ -25,32 +25,40 @@ const mostReceived = 100
 // ([mailproof.Check]). The email is the whole file, wherever that was read to. An error that
 // is no [Broken] is nobody's no: the email may be proven the next time.
 func (s *Server) Prove(ctx context.Context, e mailproof.Envelope, email *os.File) (mailproof.Result, error) {
-	var said proving
-	q := s.questions(e.Client)
-	err := s.open(ctx, order{Job: JobProof, Envelope: e}, email, func(ctx context.Context, ch *walled.Channel) error {
-		for {
-			if err := ch.Receive(ctx, &said); err != nil {
-				return err
-			}
-			if said.Ask == nil {
-				return said.proves()
-			}
-			a, err := q.answer(ctx, said)
-			if err == nil {
-				err = ch.Send(ctx, a)
-			}
-			if err != nil {
-				return err
-			}
-		}
-	})
+	p := proof{dns: s.questions(e.Client)}
+	err := s.open(ctx, order{Job: JobProof, Envelope: e}, email, p.hear)
 	switch {
 	case err != nil:
 		return mailproof.Result{}, err
-	case said.Received > mostReceived:
+	case p.said.Received > mostReceived:
 		return mailproof.Result{}, &Broken{Job: JobProof, Why: WhyLoops}
 	}
-	return *said.Result, nil
+	return *p.said.Result, nil
+}
+
+// proof is the engine's side of one.
+type proof struct {
+	dns  *questions
+	said proving // last
+}
+
+// hear answers what the process asks, until it has a result.
+func (p *proof) hear(ctx context.Context, ch *walled.Channel) error {
+	for {
+		if err := ch.Receive(ctx, &p.said); err != nil {
+			return err
+		}
+		if p.said.Ask == nil {
+			return p.said.proves()
+		}
+		a, err := p.dns.answer(ctx, p.said)
+		if err == nil {
+			err = ch.Send(ctx, a)
+		}
+		if err != nil {
+			return err
+		}
+	}
 }
 
 // proves is a lie unless p has a result that there can be.
@@ -190,7 +198,12 @@ func prove(ctx context.Context, ch *walled.Channel, do order) {
 	if err != nil {
 		return
 	}
-	r, err := mailproof.Check(ctx, asks{ch}, do.Envelope, email)
+	r, err := mailproof.Check(ctx, asks(func(ctx context.Context, q question) (a answer, err error) {
+		if err = ch.Send(ctx, proving{Ask: &q}); err == nil {
+			err = ch.Receive(ctx, &a)
+		}
+		return a, err
+	}), do.Envelope, email)
 	if err != nil {
 		return // the engine has no more time for it
 	}
@@ -198,15 +211,11 @@ func prove(ctx context.Context, ch *walled.Channel, do order) {
 	_ = ch.Send(ctx, proving{Result: &r, Received: len(header.All("Received"))})
 }
 
-// asks is the DNS inside the process of a proof, where the engine answers for it.
-type asks struct{ ch *walled.Channel }
+// asks is the DNS inside the process of a proof: a question to the engine, and its answer.
+type asks func(context.Context, question) (answer, error)
 
-func (a asks) ask(ctx context.Context, what kind, name string) (answer, error) {
-	var said answer
-	err := a.ch.Send(ctx, proving{Ask: &question{Kind: what, Name: name}})
-	if err == nil {
-		err = a.ch.Receive(ctx, &said)
-	}
+func (a asks) of(ctx context.Context, what kind, name string) (answer, error) {
+	said, err := a(ctx, question{Kind: what, Name: name})
 	switch {
 	case err != nil || said.Silent:
 		return answer{}, &net.DNSError{Err: "nobody said", IsTemporary: true}
@@ -217,17 +226,17 @@ func (a asks) ask(ctx context.Context, what kind, name string) (answer, error) {
 }
 
 func (a asks) LookupTXT(ctx context.Context, name string) ([]string, error) {
-	said, err := a.ask(ctx, kindTXT, name)
+	said, err := a.of(ctx, kindTXT, name)
 	return said.Text, err
 }
 
 func (a asks) LookupAddr(ctx context.Context, addr string) ([]string, error) {
-	said, err := a.ask(ctx, kindPTR, addr)
+	said, err := a.of(ctx, kindPTR, addr)
 	return said.Text, err
 }
 
 func (a asks) LookupMX(ctx context.Context, name string) (records []*net.MX, err error) {
-	said, err := a.ask(ctx, kindMX, name)
+	said, err := a.of(ctx, kindMX, name)
 	for _, h := range said.Hosts {
 		records = append(records, &net.MX{Host: h.Name, Pref: h.First})
 	}
@@ -235,6 +244,6 @@ func (a asks) LookupMX(ctx context.Context, name string) (records []*net.MX, err
 }
 
 func (a asks) LookupNetIP(ctx context.Context, network, name string) ([]netip.Addr, error) {
-	said, err := a.ask(ctx, kind(network), name)
+	said, err := a.of(ctx, kind(network), name)
 	return said.IPs, err
 }

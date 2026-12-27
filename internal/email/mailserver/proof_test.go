@@ -2,19 +2,25 @@ package mailserver
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
+	"hash/fnv"
+	"net"
 	"net/netip"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
+	"unicode/utf8"
 
 	"github.com/crewlet/crewlet/internal/email/mailproof"
+	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/jsonwhole"
 )
 
@@ -194,5 +200,93 @@ func FuzzWhatAProofSays(f *testing.F) {
 	})
 }
 
-// The type that answers inside the process is what the libraries ask.
-var _ mailproof.Resolver = asks{}
+// crowded is a DNS that has something under every name, by what stands in it: records like
+// these for most, nothing for some, and silence for others.
+type crowded struct {
+	record string
+	client netip.Addr
+}
+
+func (c crowded) says(name string) error {
+	sum := fnv.New32a()
+	_, _ = sum.Write([]byte(name))
+	switch sum.Sum32() % 8 {
+	case 0:
+		return errNone
+	case 1:
+		return errSilent
+	}
+	return nil
+}
+
+func have[T any](records []T, err error) ([]T, error) {
+	if err != nil {
+		return nil, err
+	}
+	return records, nil
+}
+
+func (c crowded) LookupTXT(_ context.Context, name string) ([]string, error) {
+	if strings.HasPrefix(name, "_dmarc.") {
+		return have([]string{"v=DMARC1; p=none"}, c.says(name))
+	}
+	return have([]string{"something else", c.record}, c.says("txt "+name))
+}
+
+func (c crowded) LookupMX(_ context.Context, name string) ([]*net.MX, error) {
+	return have([]*net.MX{{Host: "a." + name, Pref: 10}, {Host: "b.example.org.", Pref: 20}}, c.says("mx "+name))
+}
+
+func (c crowded) LookupAddr(_ context.Context, addr string) ([]string, error) {
+	return have([]string{"mail.example.com.", "c.example.org."}, c.says(addr))
+}
+
+func (c crowded) LookupNetIP(_ context.Context, network, name string) ([]netip.Addr, error) {
+	ips := []netip.Addr{netip.MustParseAddr("127.0.0.2")}
+	if c.client.Unmap().Is4() == (network == "ip4") && strings.HasPrefix(name, "b") {
+		ips = append(ips, c.client.Unmap())
+	}
+	return have(ips, c.says(network+" "+name))
+}
+
+// A PROOF THAT ASKS THROUGH THE ENGINE COMES TO THE SAME AS ONE THAT ASKS THE DNS, whatever
+// stands in a stranger's records, and none of its questions is taken for a lie: the honest
+// email of a domain with an odd record would be refused for good.
+func FuzzAProofThroughTheEngine(f *testing.F) {
+	const letter = "From: ada@example.com\r\nDKIM-Signature: v=1; a=rsa-sha256; d=example.com; s=s; h=from:subject; bh=AAAA; b=AAAA\r\n\r\nHello\r\n"
+	four, six := []byte{93, 184, 215, 14}, netip.MustParseAddr("2606:4700::1").AsSlice()
+	for _, record := range []string{"v=spf1 a mx ptr exists:%{i}._spf.%{d} include:%{l}.example.net redirect=example.org",
+		"v=spf1 a:%{h} mx:%{d2} include:%{ir}.%{v}.example.net ptr:example.org -all", "v=spf1 exists:%{S}.%{L}.%{O}.%{p}.example.com ~all",
+		"v=spf1 a:Example.COM a:x_y.example.com. a:a..b a:-.example.com ip4:93.184.215.14 -all", "v=DKIM1; p=AAAA"} {
+		f.Add(record, "mail.example.com", "ada@example.com", four, letter)
+		f.Add(record, "[93.184.215.14]", "", six, letter)
+	}
+	f.Fuzz(func(t *testing.T, record, helo, from string, client []byte, letter string) {
+		at, is := netip.AddrFromSlice(client)
+		if !is || !utf8.ValidString(record+helo) {
+			return
+		}
+		e := mailproof.Envelope{Client: at, Helo: helo}
+		e.From, _ = mailtext.ParseAddress(from)
+		c := crowded{record, at}
+		want, err := mailproof.Check(t.Context(), c, e, []byte(letter))
+		if err != nil {
+			t.Fatal(err)
+		}
+		q := New(Options{Names: c}).questions(at)
+		got, err := mailproof.Check(t.Context(), asks(func(ctx context.Context, asked question) (heard answer, err error) {
+			a, err := q.answer(ctx, proving{Ask: &asked})
+			if err != nil {
+				t.Errorf("%+v is taken for a lie: %v", asked, err)
+			}
+			text, err := json.Marshal(a)
+			if err == nil {
+				err = strictly(text, &heard)
+			}
+			return heard, err
+		}), e, []byte(letter))
+		if err != nil || !reflect.DeepEqual(got, want) {
+			t.Errorf("through the engine it is %+v, %v, want %+v", got, err, want)
+		}
+	})
+}
