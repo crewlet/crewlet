@@ -872,13 +872,11 @@ roles:
 	}
 
 	for _, kind := range []string{"stripe", "stripe_eu"} {
-		if !c.SeatAccessConnected(kind) || !c.SeatAccessMigratedFor(kind) || c.SeatAccessPending(kind) ||
-			c.SeatCredentialMode(kind, true) != config.SeatCredentialEngine {
-			t.Errorf("%s is connected %v, migrated %v, pending %v and %s", kind, c.SeatAccessConnected(kind),
-				c.SeatAccessMigratedFor(kind), c.SeatAccessPending(kind), c.SeatCredentialMode(kind, true))
+		if !c.SeatAccessConnected(kind) || c.SeatCredentialMode(kind, true) != config.SeatCredentialEngine {
+			t.Errorf("%s is connected %v and %s", kind, c.SeatAccessConnected(kind), c.SeatCredentialMode(kind, true))
 		}
 	}
-	if c.SeatAccessConnected("stripe_us") || c.SeatAccessMigratedFor("stripe_us") {
+	if c.SeatAccessConnected("stripe_us") {
 		t.Error("a connection nobody made is one")
 	}
 }

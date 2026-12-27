@@ -9,7 +9,7 @@
  * the unions by `TestTheDashboardKnowsExactlyTheAccessValues`.
  *
  * IN THE VENDOR'S OWN TERMS. A level is the identifier the vendor's API takes
- * (a Datadog role id; a GitLab `access_level` such as "30", or
+ * (a GitLab `access_level` such as "30", or
  * "member_role:<id>"; a Jira project role id; a Confluence space role id, or
  * sorted "<op>:<target>" permissions; Cloudflare's `read`, `operate`, `configure` or `secure`,
  * Crewlet's own sets of permission groups; DigitalOcean's `read`, `operate` or
@@ -18,9 +18,9 @@
  * permission sets; AWS's `read`, `operate` or `administer`, Crewlet's own
  * customer managed policies; Google Cloud's `viewer`, `operator` or
  * `administer`, Crewlet's own sets of Google's predefined roles) and is drawn
- * under the vendor's exact name, which `options` carries. Datadog's, Jira's
- * and Confluence's lists are read live from the vendor, so no list of them
- * lives here. GitHub has no levels; a seat holds GitHub App permissions.
+ * under the vendor's exact name, which `options` carries. Jira's and
+ * Confluence's lists are read live from the vendor, so no list of them lives
+ * here. GitHub has no levels; a seat holds GitHub App permissions.
  */
 
 import type { SetupVerdict } from "./setup.ts";
@@ -31,7 +31,6 @@ export type GitHubAccess = "read" | "write";
 
 /** One product a seat can be on: Atlassian has two, every other integration one. */
 export type AccessLaneKey =
-  | "datadog"
   | "github"
   | "gitlab"
   | "jira"
@@ -671,15 +670,6 @@ export interface AccessSeat {
   lanes: Partial<Record<AccessLaneKey, AccessSeatLane>>;
 }
 
-/** A company-level notice on an integration's Agents tab (the shared-credential repair, D12). */
-interface AccessNotice {
-  tone: "danger" | "warning" | "info";
-  title: string;
-  body: string;
-  /** Offers the integration's own key replacement. */
-  replace_key?: boolean;
-}
-
 /** `GET /setup/integrations/{kind}/access`, and the answer to every write below. */
 export interface AccessAnswer {
   kind: string;
@@ -690,7 +680,6 @@ export interface AccessAnswer {
   syncing: boolean;
   started_at?: string;
   last_sync_at?: string;
-  notice?: AccessNotice;
   /**
    * "operator" where the Kubernetes operator writes the company document:
    * saves and Keep are refused, and actions at the vendor still run.

@@ -47,8 +47,8 @@ type prepared struct {
 	writes  bool
 	account string
 
-	// passed says that a program wrote it, which reads the answer itself, and
-	// room is asked for that as it comes in ([Passed.Room]).
+	// passed says that a program reads the answer itself, and room is asked for that
+	// as it comes in ([Passed.Room]).
 	passed bool
 	room   func(bytes int) error
 
@@ -80,7 +80,7 @@ type Drawn struct {
 	As  string
 	Own bool
 
-	// Header is what the definition writes itself, by name.
+	// Header is what the definition or its program writes itself, by name.
 	Header map[string]string
 	Body   string
 }

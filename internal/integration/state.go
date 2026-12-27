@@ -103,18 +103,6 @@ type State struct {
 	// read back without a configuration token the operator may lack.
 	Endpoint string `json:"endpoint,omitempty"`
 
-	// Registration is the NAME this surface's registration is held under
-	// at the third-party app, where the address is not enough to find it.
-	//
-	// Datadog is the case and today the only one: a webhook definition is
-	// addressed by name, that name is a live config field, and Datadog
-	// serves no listing at all — so a definition the engine stops managing
-	// can never be found again by anything. Recorded so a rename is VISIBLE:
-	// the previous definition goes on delivering, correctly, for every
-	// monitor still naming it, and this is the only place an operator can
-	// learn there are now two. See [StampRegistration].
-	Registration string `json:"registration,omitempty"`
-
 	// Disconnecting is set the moment somebody asks for removal, BEFORE
 	// any teardown pass has set a phase; otherwise the screen shows a
 	// connected integration until the first pass starts and a reader
@@ -464,7 +452,7 @@ func Observe(state State, kind Kind, findings []Finding, err error, now time.Tim
 // whether a tick or a button wrote it.
 //
 // IT CLEARS THE LAST RECONCILE'S FINDINGS: they describe a world being taken
-// apart (a stale "re-enable it at Datadog" under Disconnecting says the
+// apart (a stale "re-enable it at GitLab" under Disconnecting says the
 // operator has work to do). [ObserveTeardown] erases them on later passes, and
 // nothing unsets Disconnecting, so they never matter again. NextAttemptAt is
 // zeroed (DUE NOW) so the disconnect skips a reconciled row's backoff. BY is

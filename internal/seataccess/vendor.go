@@ -107,7 +107,7 @@ type PassReads interface {
 // Session is one pass's connection to the vendor.
 type Session interface {
 	// Options is what the vendor offers on lane now: its levels in its own
-	// order, read live where the vendor lists them (Datadog roles, Jira
+	// order, read live where the vendor lists them (Jira
 	// project roles, Confluence space roles, GitLab custom roles) and from
 	// its fixed set otherwise, and the scope it lists now. A [DocumentReach]
 	// vendor's reach is the document's, which [ReadOptions] applies over
@@ -400,7 +400,7 @@ type Catalog struct {
 	Kind integration.Kind
 
 	// Credentials are the fields the engine seals per seat for this kind, the
-	// credential itself first: `APP_KEY` for Datadog; `TOKEN` and `EMAIL`
+	// credential itself first: `TOKEN` for GitLab; `TOKEN` and `EMAIL`
 	// for Atlassian; `BOT_TOKEN` and `SIGNING_SECRET` for Slack; `APP_KEY`
 	// and `APP_WEBHOOK_SECRET` for GitHub. Each is sealed under
 	// [Catalog.SinkName]. Empty only where every lane's credential is issued
@@ -933,7 +933,7 @@ type Level struct {
 	// vendor ships.
 	Custom bool `json:"custom,omitempty"`
 
-	// Administers marks an administration role (D10): Datadog Admin Role,
+	// Administers marks an administration role (D10):
 	// GitLab Maintainer and Owner, Jira Administrators, Confluence Admin.
 	// DERIVED by the vendor from its own facts, never stored in the
 	// document.

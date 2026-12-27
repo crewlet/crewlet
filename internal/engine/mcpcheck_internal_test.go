@@ -406,14 +406,10 @@ providers:
     zulu:
       model: claude-sonnet-5
 integrations:
-  datadog:
+  digitalocean:
     enabled: true
-    webhook_token: EXAMPLEDATADOGTOKEN0000000
-    route_to: ceo
     provisioning:
-      site: datadoghq.com
-      api_key: "${DD_API_KEY}"
-      app_key: "${DD_APP_KEY}"
+      team: Acme
   cloudflare:
     enabled: true
     provisioning:
@@ -424,11 +420,11 @@ roles:
     handle: ceo
     llm: zulu
     integrations:
-      datadog: {enabled: true, role: 00000000-0000-0000-0000-000000000001}
+      digitalocean: {enabled: true}
       cloudflare: {enabled: true}
 `)
 	sealed := config.MapSource{
-		envref.SealedName("datadog", "APP_KEY", "ceo"):      "datadog-seat-key-not-real-0001",
+		envref.SealedName("digitalocean", "TOKEN", "ceo"):   "digitalocean-seat-token-not-real-0001",
 		envref.SealedName("cloudflare", "API_TOKEN", "ceo"): "cloudflare-seat-token-not-real-0001",
 	}
 	e := &Engine{testNode: "node-a", mcp: mcp.NewBridge(nil, mcp.Supervision{}), cipher: valueRing(t, "k1"),
@@ -436,7 +432,7 @@ roles:
 	e.epoch.current.Store(company)
 	heldSeatChildren(t, e, "ceo", func() bool { return true })
 
-	for _, kind := range []string{"datadog", "cloudflare"} {
+	for _, kind := range []string{"digitalocean", "cloudflare"} {
 		draft := config.MCPServer{Name: kind + "-tools", Transport: config.TransportStdio, Command: os.Args[0],
 			Shared: org.Off(), Env: map[string]string{
 				ToolServerModeEnv:    "server",

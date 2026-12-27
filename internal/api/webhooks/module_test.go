@@ -384,7 +384,7 @@ func TestAModulesAddressAnswersATrial(t *testing.T) {
 func TestAModuleNeverTakesABuiltInAddress(t *testing.T) {
 	t.Parallel()
 	company := oneTracker(t)
-	for _, name := range []string{"github", "gitlab", "jira", "datadog", "confluence", "forge"} {
+	for _, name := range []string{"github", "gitlab", "jira", "confluence", "forge"} {
 		company.made[name] = company.made["tracker"]
 	}
 	e := newEdge(t, company.option)

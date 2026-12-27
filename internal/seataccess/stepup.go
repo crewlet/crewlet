@@ -3,7 +3,7 @@ package seataccess
 import "slices"
 
 // NeedsStepUp reports whether moving one seat's lane from before to after is a
-// raise to an administration grant (Datadog Admin Role, GitLab Maintainer or
+// raise to an administration grant (GitLab Maintainer or
 // Owner, Jira Administrators, Confluence Admin, GitHub write on Contents or
 // Workflows), which needs a fresh step-up (D10). DERIVED FROM THE VENDOR'S
 // OWN FACTS, never stored: opts marks each level

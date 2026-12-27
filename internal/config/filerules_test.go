@@ -552,8 +552,7 @@ roles:
 // refuses documents the engine runs perfectly — which is a worse failure than
 // the silence it was written to end, because it happens at boot, to a
 // configuration somebody already deployed. Six blocks are read by the ENGINE
-// directly rather than through `mcp_servers`: a Datadog company declares no
-// Datadog tool server at all, and a company using the GitHub App for
+// directly rather than through `mcp_servers`: a company using the GitHub App for
 // reconciliation alone declares no GitHub one.
 func TestTheVendorBlocksTheEngineReadsNeedNoServer(t *testing.T) {
 	t.Parallel()
@@ -598,7 +597,7 @@ func TestEveryBlockAVendorReadsIsInTheTable(t *testing.T) {
 	// that catches an omission: grep `MCPEnv[` across internal/ and every
 	// key is one of these.
 	for _, block := range []string{
-		org.MCPEnvAtlassian, org.MCPEnvConfluence, org.MCPEnvDatadog,
+		org.MCPEnvAtlassian, org.MCPEnvConfluence,
 		org.MCPEnvGitHub, org.MCPEnvGitLab, org.MCPEnvJira,
 	} {
 		if !slices.Contains(table, block) {
@@ -609,8 +608,8 @@ func TestEveryBlockAVendorReadsIsInTheTable(t *testing.T) {
 	}
 	// AND NOTHING ELSE IS IN IT. A block in the table that nothing reads is
 	// a hole in the rule: it admits a key that is as inert as any typo.
-	if len(table) != 6 {
-		t.Errorf("the table holds %d blocks, want the six the engine reads: %v",
+	if len(table) != 5 {
+		t.Errorf("the table holds %d blocks, want the five the engine reads: %v",
 			len(table), table)
 	}
 }

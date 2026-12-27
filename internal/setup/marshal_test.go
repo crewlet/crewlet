@@ -13,7 +13,7 @@ import (
 //
 // Without the current value the settings dialog is a blank form over a live
 // configuration, and saving it blanks every setting the operator did not
-// retype. Observed: a Datadog dialog offering "Choose one" over a region and
+// retype. Observed: a dialog offering "Choose one" over a region and
 // a fallback seat the document held.
 func TestAPlainRequirementCarriesItsCurrentValue(t *testing.T) {
 	t.Parallel()
@@ -60,10 +60,10 @@ func TestASecretRequirementNeverCarriesItsValue(t *testing.T) {
 func TestMarshallingKeepsTheRestOfTheRequirement(t *testing.T) {
 	t.Parallel()
 	out, err := json.Marshal(setup.Requirement{
-		Field: "site", Label: "Datadog region", Kind: setup.KindChoice,
-		ConfigPath: "integrations.datadog.provisioning.site",
+		Field: "site", Label: "Desk region", Kind: setup.KindChoice,
+		ConfigPath: "integrations.desk.provisioning.site",
 		Required:   true, Connect: true, Hint: vendortext.Plain("h"), More: vendortext.Plain("m"),
-		Stored: "datadoghq.com",
+		Stored: "desk.example.com",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -73,9 +73,9 @@ func TestMarshallingKeepsTheRestOfTheRequirement(t *testing.T) {
 		t.Fatal(err)
 	}
 	for field, want := range map[string]any{
-		"field": "site", "label": "Datadog region", "kind": "choice",
-		"config_path": "integrations.datadog.provisioning.site",
-		"required":    true, "connect": true, "value": "datadoghq.com",
+		"field": "site", "label": "Desk region", "kind": "choice",
+		"config_path": "integrations.desk.provisioning.site",
+		"required":    true, "connect": true, "value": "desk.example.com",
 	} {
 		if got[field] != want {
 			t.Errorf("%s = %v, want %v", field, got[field], want)

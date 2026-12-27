@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/config"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/setup"
@@ -96,9 +97,9 @@ func (p *capturingPass) Run(_ context.Context, in setup.PassInput) ([]integratio
 // which only the engine knows.
 func TestTheLoopHandsAPassTheVendorsAddressAndItsKey(t *testing.T) {
 	t.Parallel()
-	pass := &capturingPass{kind: integration.KindDatadog}
+	pass := &capturingPass{kind: integration.KindGitLab}
 	e := sealingNode(t)
-	e.epoch.current.Store(&Company{})
+	e.epoch.current.Store(&Company{Config: &config.Company{}})
 	e.webhookBase, e.webhookBaseKey = "https://hooks.example.com", "api.public.external_url"
 	c := &passConverger{pass: pass, engine: e}
 
@@ -117,9 +118,9 @@ func TestTheLoopHandsAPassTheVendorsAddressAndItsKey(t *testing.T) {
 // row the loop writes.
 func TestTheConvergerReportsThePassesKind(t *testing.T) {
 	t.Parallel()
-	c := &passConverger{pass: &countingPass{kind: integration.KindDatadog}, engine: &Engine{}}
-	if got := c.Kind(); got != integration.KindDatadog {
-		t.Errorf("Kind() = %q, want %q", got, integration.KindDatadog)
+	c := &passConverger{pass: &countingPass{kind: integration.KindGitLab}, engine: &Engine{}}
+	if got := c.Kind(); got != integration.KindGitLab {
+		t.Errorf("Kind() = %q, want %q", got, integration.KindGitLab)
 	}
 }
 

@@ -59,7 +59,6 @@ const ascDoc = `{
   "providers": {"sandbox": {"fake": true}, "llm": {"zulu": {"model": "claude-sonnet-5"}}},
   "integrations": {"app_store_connect": {"enabled": true, "connections": {"main": {
     "issuer_id": "57246542-96fe-1a63-e053-0824d011072a"}}}},
-  "seat_access_migrated": ["app_store_connect"],
   "roles": [{"name": "Growth", "handle": "growth", "llm": "zulu",
     "integrations": {"app_store_connect": {"enabled": true, "level": "read", "apps": ["111"]}}}]
 }`

@@ -45,21 +45,6 @@ type SyncInput struct {
 	// and its credential revoked, and removed where Asks says so.
 	Disconnect bool
 
-	// Unmigrated is an integration whose seats the migration onto per-seat
-	// access has not written yet. Its document reads every seat as off, and
-	// acting on that would disable the very accounts the migration is about
-	// to record, so the sync makes no vendor call at all and reports it.
-	Unmigrated bool
-
-	// UnmigratedReason is why the migration has not finished, where it
-	// said ([UnmigratedFinding]); empty where it did not.
-	UnmigratedReason string
-
-	// Written is when the sealed store last wrote a variable, which tells a
-	// seat's shared company credential (D12) replaced ([SharedCredential]).
-	// Nil holds every seat that shared one, as if it were never replaced.
-	Written Written
-
 	// Now is the clock a record is dated on; nil is the wall clock in UTC.
 	Now func() time.Time
 
@@ -115,13 +100,6 @@ func Sync(ctx context.Context, in SyncInput) (SyncReport, error) {
 	}
 	cat := in.Vendor.Catalog()
 	kind := cat.Kind
-	if in.Unmigrated {
-		// NOT EVEN OPENED: a session may write a company value of its own
-		// on the way in (Slack's configuration token).
-		return SyncReport{Findings: []integration.Finding{
-			UnmigratedFinding(in.Vendor.Kind(), in.UnmigratedReason),
-		}}, nil
-	}
 	now := in.Now
 	if now == nil {
 		now = func() time.Time { return time.Now().UTC() }
@@ -308,16 +286,6 @@ func (s *syncer) seat(
 		Actor: ByYou,
 	}
 
-	// AND WHILE A COMPANY CREDENTIAL MAY STILL HOLD THIS AGENT'S VALUE (D12),
-	// nothing that would stop that value working is taken: the company
-	// setting would stop with it. Held as a person's step until the
-	// credential is replaced, which the integration's shared-credential
-	// finding asks for.
-	holding, err := s.sharedOpen(ctx, rec)
-	if err != nil {
-		return err
-	}
-
 	// A LEVEL OR SCOPE THE VENDOR DOES NOT OFFER is a finding, never a
 	// silent fallback: the lane is left as it is until the document names one
 	// the vendor has.
@@ -344,7 +312,7 @@ func (s *syncer) seat(
 
 	var removed bool
 	held := map[Lane]bool{}
-	err = walk(s.in.Vendor, SeatInput{
+	err := walk(s.in.Vendor, SeatInput{
 		Seat: ref, Want: want, Have: have, Record: &rec, Ask: s.in.Asks[h],
 		Options: s.options, Company: s.in.Open.Config,
 	}, func(lane Lane, w Desired, hv Observed, steps []Step) laneEffect {
@@ -375,20 +343,6 @@ func (s *syncer) seat(
 			s.finish(&rec, lane, w, hv, SyncResult{At: s.now, Outcome: OutcomeFailed,
 				Steps: []StepOutcome{}, Error: sharedFailure})
 			s.finding(integration.FindingIdentityFailed, h, lane, sharedFailure)
-			return laneEffect{}
-		}
-		if i := slices.IndexFunc(steps, func(st Step) bool { return st.Op.Retires() }); holding && i >= 0 {
-			// NO FINDING OF ITS OWN: the shared credential's finding on the
-			// integration is the one thing to do, and says so.
-			variable, vendor := rec.SharedCredential.Variable, KindName(s.kind)
-			s.finish(&rec, lane, w, hv, SyncResult{At: s.now, Outcome: OutcomeWaiting,
-				Steps: []StepOutcome{}, Error: &Failure{
-					Step: steps[i].Verb, Actor: ByYou,
-					Said: fmt.Sprintf("%s may still hold this agent's %s credential, so "+
-						"changing it now would stop that company setting too", variable, vendor),
-					Remedy: fmt.Sprintf("Replace %s with the company's own credential at %s; "+
-						"the next sync takes this change", variable, vendor),
-				}})
 			return laneEffect{}
 		}
 		// A LANE WHOSE RECORD WOULD OUTGROW ITS KEY takes no step: a step
@@ -1192,24 +1146,6 @@ func anyEnabled(got map[Lane]Observed) bool {
 	return false
 }
 
-// sharedOpen reports whether rec's seat once kept its credential in a company
-// credential (D12) that has not been replaced since: the company setting may
-// still hold the seat's value.
-func (s *syncer) sharedOpen(ctx context.Context, rec Record) (bool, error) {
-	shared := rec.SharedCredential
-	if shared == nil {
-		return false, nil
-	}
-	if s.in.Written == nil {
-		return true, nil
-	}
-	at, held, err := s.in.Written(ctx, shared.Variable)
-	if err != nil {
-		return false, fmt.Errorf("seataccess: when %s was last written: %w", shared.Variable, err)
-	}
-	return !shared.Replaced(at, held), nil
-}
-
 func anyExists(have map[Lane]Observed) bool {
 	for _, o := range have {
 		if o.Exists {
@@ -1231,8 +1167,6 @@ func firstNonEmpty(values ...string) string {
 // LaneName is a lane as its vendor names itself, for a sentence.
 func LaneName(lane Lane) string {
 	switch lane {
-	case LaneDatadog:
-		return "Datadog"
 	case LaneGitHub:
 		return "GitHub"
 	case LaneGitLab:

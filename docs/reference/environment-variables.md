@@ -134,20 +134,6 @@ Unlike GitLab, **nothing here is minted for you**: GitHub issues no credential o
 
 ---
 
-## Datadog
-
-Conventions used by the [Datadog integration](../integrations/datadog.md).
-
-| Variable | Description | Where to get it |
-|----------|-------------|-----------------|
-| `DATADOG_WEBHOOK_TOKEN` | The shared token compared against the `X-Crewlet-Token` header on every delivery (`integrations.datadog.webhook_token`). **Treat it as a signing key**: Datadog's webhook can attach headers only with fixed values, so nothing varies with the payload to sign, and this constant-time comparison is the entire authentication. A replay looks fresh and anyone holding the token can forge an alert. Rotate it like a signing secret; the next reconcile pass writes the new value into the Datadog webhook. | Generate one: `openssl rand -base64 32`, or let the setup form mint it |
-| `DATADOG_API_KEY` | Says which organization the engine acts in (`integrations.datadog.provisioning.api_key`). **Required when the block is enabled**: with the app key it registers the webhook that makes alerts arrive. | Datadog > Organization Settings > API Keys |
-| `DATADOG_APP_KEY` | Says which user acts (`integrations.datadog.provisioning.app_key`). Datadog refuses a write carrying only an API key, and its message names neither. | Datadog > Organization Settings > Application Keys |
-
-`integrations.datadog.route_to`, `webhook_name` and `handle_tag` are **not** secrets: write plain values in the company document, not `${VAR}` references, which nothing resolves there (a reference is used as literal text). The address a vendor reaches this deployment on is in the operator's Tier A file: `api.public.external_url` when the deployment has a [public listener](../guides/deployment.md#exposing-webhooks-without-the-admin-api), `api.external_url` otherwise. Tier A resolves its `${VAR}` references before the document is decoded, so a reference that resolves to nothing is refused at load. `route_to` is required when the block is enabled: it names the seat an alert wakes when no monitor tag names an owner, and without it those alerts are verified, counted and delivered to nobody. See [Routing](../integrations/datadog.md#routing-is-by-ownership-not-by-mention).
-
----
-
 ## The store
 
 **There is no database environment variable, because there is no database server.** The store is two local files: the node's own, named by `store.path` in the Tier A bootstrap YAML, and the replicated estate beside it (`store.replicated_path`, beside `path` unless you name it):

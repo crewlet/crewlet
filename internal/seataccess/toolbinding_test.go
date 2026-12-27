@@ -7,7 +7,6 @@ import (
 	_ "github.com/crewlet/crewlet/internal/aws"
 	"github.com/crewlet/crewlet/internal/cloudflare"
 	"github.com/crewlet/crewlet/internal/config"
-	"github.com/crewlet/crewlet/internal/datadog"
 	"github.com/crewlet/crewlet/internal/digitalocean"
 	"github.com/crewlet/crewlet/internal/github"
 	"github.com/crewlet/crewlet/internal/gitlab"
@@ -24,14 +23,14 @@ import (
 func TestASyncReportsAToolDeclaredWithNoCredentialBinding(t *testing.T) {
 	t.Parallel()
 	h := newHarness()
-	c := company(&config.RoleDatadog{Enabled: yes(), Role: "a"})
+	c := company(&config.RoleConnection{Enabled: yes(), Level: "a"})
 	c.MCPServers = []config.MCPServer{
-		{Name: "datadog", Transport: config.TransportStdio, Command: "my-datadog-server", Shared: org.Off()},
+		{Name: "robots", Transport: config.TransportStdio, Command: "my-robots-server", Shared: org.Off()},
 	}
 	report := h.sync(t, c, nil)
 	var found *integration.Finding
 	for i := range report.Findings {
-		if report.Findings[i].Subject == "mcp_servers.datadog" {
+		if report.Findings[i].Subject == "mcp_servers.robots" {
 			found = &report.Findings[i]
 		}
 	}
@@ -40,9 +39,9 @@ func TestASyncReportsAToolDeclaredWithNoCredentialBinding(t *testing.T) {
 	}
 
 	// RECOGNISED, OR DECLARED, it is bound and not reported.
-	c.MCPServers[0].SeatCredentials = []config.SeatCredential{{Kind: "datadog", Key: "DD_KEY"}}
+	c.MCPServers[0].SeatCredentials = []config.SeatCredential{{Kind: "robots", Key: "ROBOTS_KEY"}}
 	for _, f := range newHarness().sync(t, c, nil).Findings {
-		if f.Subject == "mcp_servers.datadog" {
+		if f.Subject == "mcp_servers.robots" {
 			t.Errorf("a declared server was reported: %+v", f)
 		}
 	}
@@ -71,7 +70,7 @@ func TestTheToolStateComesFromTheResolvedBinding(t *testing.T) {
 		{"a recognised server under another name", &config.Company{MCPServers: []config.MCPServer{
 			server("chat", "slack-mcp-server")}}, seataccess.LaneSlack, seataccess.ToolLive},
 		{"a server reading another integration", &config.Company{MCPServers: []config.MCPServer{
-			server("chat", "slack-mcp-server")}}, seataccess.LaneDatadog, seataccess.ToolNoServer},
+			server("chat", "slack-mcp-server")}}, seataccess.LaneGitLab, seataccess.ToolNoServer},
 		{"Jira on the engine's own tools", &config.Company{}, seataccess.LaneJira, seataccess.ToolBuiltin},
 		{"Jira through mcp-atlassian", &config.Company{MCPServers: []config.MCPServer{
 			server("atl", "mcp-atlassian")}}, seataccess.LaneJira, seataccess.ToolLive},
@@ -98,7 +97,6 @@ func TestTheToolStateComesFromTheResolvedBinding(t *testing.T) {
 func TestRecognisedKeysAreTheVendorsCredentialKeys(t *testing.T) {
 	t.Parallel()
 	vendors := map[string][]string{
-		"datadog":      datadog.CredentialKeys,
 		"gitlab":       gitlab.CredentialKeys,
 		"github":       github.CredentialKeys,
 		"cloudflare":   cloudflare.CredentialKeys,
@@ -164,10 +162,10 @@ func TestAnOnSeatsBoxIsItsToolWithNoLine(t *testing.T) {
 		}
 	}
 	// A LANE WITH NO BOX VARIABLE IS UNMOVED by a box naming its credential.
-	dd := &config.Company{Roles: []config.Role{{Name: "QA", Handle: "qa",
-		Sandbox: &config.RoleSandbox{Env: map[string]string{"DD_APP_KEY": "${DATADOG_APP_KEY_QA}"}}}}}
-	if got := seataccess.ToolStateOf(dd, "qa", seataccess.LaneDatadog, on("a"), held("a")); got != seataccess.ToolNoServer {
-		t.Errorf("datadog with its key in the box = %q, want no_server", got)
+	boxed := &config.Company{Roles: []config.Role{{Name: "QA", Handle: "qa",
+		Sandbox: &config.RoleSandbox{Env: map[string]string{"GITLAB_KEY": "${GITLAB_TOKEN_QA}"}}}}}
+	if got := seataccess.ToolStateOf(boxed, "qa", seataccess.LaneGitLab, on("a"), held("a")); got != seataccess.ToolNoServer {
+		t.Errorf("GitLab with its key in the box = %q, want no_server", got)
 	}
 }
 
@@ -177,7 +175,7 @@ func TestAnOnSeatsBoxIsItsToolWithNoLine(t *testing.T) {
 func TestEveryLaneAServerReadsNamesItsEntry(t *testing.T) {
 	t.Parallel()
 	for lane, want := range map[seataccess.Lane]string{
-		seataccess.LaneGitHub: "github", seataccess.LaneDatadog: "datadog",
+		seataccess.LaneGitHub: "github", robots: "",
 		seataccess.LaneCloudflare: "cloudflare", seataccess.LaneGitLab: "gitlab",
 		seataccess.LaneSlack: "slack",
 		seataccess.LaneJira:  "atlassian", seataccess.LaneConfluence: "atlassian",
@@ -187,18 +185,18 @@ func TestEveryLaneAServerReadsNamesItsEntry(t *testing.T) {
 			t.Errorf("%s: %q, want %q", lane, got, want)
 		}
 	}
-	bound := []config.SeatCredential{{Kind: "datadog", Key: "DD_APPLICATION_KEY"}}
+	bound := []config.SeatCredential{{Kind: "robots", Key: "ROBOTS_KEY"}}
 	declared := &config.Company{MCPServers: []config.MCPServer{
-		{Name: "dd-off", Transport: config.TransportStdio, Command: "my-datadog-server", Shared: org.Off(),
+		{Name: "robots-off", Transport: config.TransportStdio, Command: "my-robots-server", Shared: org.Off(),
 			Enabled: org.Off(), SeatCredentials: bound},
-		{Name: "dd-ours", Transport: config.TransportStdio, Command: "my-datadog-server", Shared: org.Off(),
+		{Name: "robots-ours", Transport: config.TransportStdio, Command: "my-robots-server", Shared: org.Off(),
 			SeatCredentials: bound},
 	}}
-	if got := seataccess.ToolServerOf(declared, seataccess.LaneDatadog); got != "dd-ours" {
-		t.Errorf("a declared server: %q, want the enabled one, dd-ours", got)
+	if got := seataccess.ToolServerOf(declared, robots); got != "robots-ours" {
+		t.Errorf("a declared server: %q, want the enabled one, robots-ours", got)
 	}
 	declared.MCPServers = declared.MCPServers[:1]
-	if got := seataccess.ToolServerOf(declared, seataccess.LaneDatadog); got != "dd-off" {
-		t.Errorf("only a declared server turned off: %q, want dd-off", got)
+	if got := seataccess.ToolServerOf(declared, robots); got != "robots-off" {
+		t.Errorf("only a declared server turned off: %q, want robots-off", got)
 	}
 }
