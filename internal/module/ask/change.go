@@ -102,7 +102,7 @@ func (a *Asker) Change(ctx context.Context, q ChangeQuestion, keep Keeper) (*Cha
 		return nil, err
 	}
 	q.Addresses = a.addresses(q.Agent.Handle)
-	may := allowed{agents: []string{q.Agent.Handle}, writes: true, keep: keep, within: changeWithin}
+	may := allowed{agents: []string{q.Agent.Handle}, writes: true, records: true, keep: keep, within: changeWithin}
 	answer := &ChangeAnswer{}
 	if err := a.ask(ctx, DoChange, may, q, answer); err != nil {
 		return nil, err

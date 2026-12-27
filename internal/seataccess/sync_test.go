@@ -841,7 +841,7 @@ func TestASettlingGrantHoldsTheToolNotTheSync(t *testing.T) {
 		"once it has settled": {until, seataccess.ToolLive, ""},
 	} {
 		// READ AS GITLAB'S, whose tool is a server's: a module's is always the engine's own.
-		tool, reason := seataccess.ToolOf(c, "sre", seataccess.LaneGitLab, want, lane.Observed, lane.Settling, fleetAt(tc.now))
+		tool, reason := seataccess.ToolOf(c, seataccess.LaneGitLab, want, lane.Observed, lane.Settling, fleetAt(tc.now))
 		if tool != tc.tool || reason != tc.reason {
 			t.Errorf("%s: tool %q (%q), want %q (%q)", name, tool, reason, tc.tool, tc.reason)
 		}

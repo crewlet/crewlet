@@ -22,6 +22,14 @@
 // or a template whose places are paths ([Value]); a sentence of the module's
 // own ([Event.Did], [Event.Do]) takes no place at all.
 //
+// # How a request is signed
+//
+// An [Auth] says what a request is sent with, and the engine makes it. A key or a
+// [JWT] is good for any request while it lasts. Two are good for one alone, made
+// anew for each try: a token that says which request it is for ([RequestClaim]),
+// and a signature over all that is sent ([SigV4]). An [HMAC] beside a credential
+// shows that its sender has a second secret, which never goes out itself.
+//
 // # What a definition cannot do
 //
 // [Parse] refuses a definition that does any of these, so whoever installs a

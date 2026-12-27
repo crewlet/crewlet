@@ -1,18 +1,27 @@
 package engine
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"log/slog"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/atlas/collect"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/module"
+	"github.com/crewlet/crewlet/internal/module/ask/asktest"
 	"github.com/crewlet/crewlet/internal/module/modulekeep"
 	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/module/pack"
+	"github.com/crewlet/crewlet/internal/notify"
+	"github.com/crewlet/crewlet/internal/queue/memory"
+	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // withForge is a revision of e's company that has the made-up forge installed, its package
@@ -58,6 +67,52 @@ func TestEveryConnectionIsASourceOfTheAtlas(t *testing.T) {
 	}
 }
 
+// A PROGRAM THAT LOOKS AS THE AGENTS IS TOLD WHO IS ON THERE NOW, however long the same one
+// has been asked: a revision that turns an agent off, and an account that this node reads
+// later, both count at the next question. With nobody on there is nothing to read with.
+func TestAProgramThatLooksAsTheAgentsIsToldWhoIsOnNow(t *testing.T) {
+	t.Parallel()
+	e := connectedEngine(t, "")
+	e.notify.accounts = notify.Accounts{} // read, and nobody has one
+	var told []string
+	(&standInHost{Program: asktest.Program{"atlas": func(_ context.Context, q asktest.Question) (any, error) {
+		var asked struct{ Agents []struct{ Handle string } }
+		if err := q.Into(&asked); err != nil {
+			return nil, err
+		}
+		for _, a := range asked.Agents {
+			told = append(told, a.Handle)
+		}
+		return map[string]any{"entries": []any{}}, nil
+	}}}).on(e)
+	definition := strings.Replace(moduletest.Forge, "  protocol: 1\n", "  protocol: 1\n  looks_as: agents\n", 1)
+	company := func(ada, bo bool) string {
+		return fmt.Sprintf("integrations: {forge: {settings: {group: acme}}}\nroles: [{name: Ada, handle: ada, integrations: {forge: {enabled: %t}}}, "+
+			"{name: Bo, handle: bo, integrations: {forge: {enabled: %t}}}]\n", ada, bo)
+	}
+	for _, c := range []struct {
+		when     string
+		ada, bo  bool
+		accounts map[string]notify.Account
+		told     string
+		nothing  bool
+	}{
+		{"with one account", true, true, map[string]notify.Account{"ada": {IDs: []string{"U-1"}}}, "ada", false},
+		{"with both", true, true, map[string]notify.Account{"ada": {IDs: []string{"U-1"}}, "bo": {IDs: []string{"U-2"}}}, "ada bo", false},
+		{"with one of them off", false, true, map[string]notify.Account{"ada": {IDs: []string{"U-1"}}, "bo": {IDs: []string{"U-2"}}}, "bo", false},
+		{"with both off", false, false, map[string]notify.Account{"ada": {IDs: []string{"U-1"}}, "bo": {IDs: []string{"U-2"}}}, "", true},
+	} {
+		e.epoch.current.Store(withForge(t, e, company(c.ada, c.bo), definition))
+		e.notify.accounts = notify.Accounts{"forge": c.accounts}
+		e.refreshParties(t.Context(), e.Company())
+		told = nil
+		_, err := e.connectionSources()[0].Collect(t.Context(), collect.Input{Config: e.Company().Config, Now: time.Now().UTC()})
+		if got := strings.Join(told, " "); got != c.told || errors.Is(err, integration.ErrNotConfigured) != c.nothing || !c.nothing && err != nil {
+			t.Errorf("%s the program is told of %q (%v), want %q", c.when, got, err, c.told)
+		}
+	}
+}
+
 // THE COMPANY'S CODE HOSTS ARE ITS CONNECTIONS' TO THOSE, from the revision that makes one
 // until the one that takes it away, whose code there is this company's with it. A module
 // that hosts no code is none of them, and one without a webhook is one all the same.
@@ -72,12 +127,20 @@ func TestTheCodeHostsAreTheRevisions(t *testing.T) {
 	silent := strings.Replace(moduletest.Forge[:webhook]+moduletest.Forge[jobs:], "  keeps:\n    hook_token: {secret: true, make: token}\n", "", 1)
 	of := func(name, group string) string { return name + ": {module: forge, settings: {group: " + group + "}}" }
 	e.epoch.current.Store(withForge(t, e, "integrations: {"+of("forge", "acme")+"}\n", moduletest.Forge))
-	routing(t, e)
+	q := memory.New()
+	if err := q.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	e.backends.Queue, e.mode = q, statelog.ModeNormal
+	if err := e.startInbound(t.Context(), e.Company()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { e.stopNotifications(context.Background()) })
 	for _, c := range []struct {
 		when, integrations, definition string
 		reads                          map[string]string // a repository, and the connection it is read at
 	}{
-		{"at first", "", "", map[string]string{"acme/web": "forge", "acme-labs/web": ""}},
+		{"as the node starts", "", "", map[string]string{"acme/web": "forge", "acme-labs/web": ""}},
 		{"with a second one", "integrations: {" + of("forge", "acme") + ", " + of("forge_labs", "acme-labs") + "}\n", moduletest.Forge,
 			map[string]string{"acme/web": "forge", "acme-labs/web": "forge_labs"}},
 		{"with the first gone, and the other's owner another", "integrations: {" + of("forge_labs", "acme-tools") + "}\n", moduletest.Forge,

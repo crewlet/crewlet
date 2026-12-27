@@ -473,8 +473,6 @@ type RoleIntegrations struct {
 	GitLab          *RoleGitLab          `yaml:"gitlab,omitempty" json:"gitlab,omitempty" desc:"This seat's GitLab service account: whether it is on, its role and its projects."`
 	Jira            *RoleJira            `yaml:"jira,omitempty" json:"jira,omitempty" desc:"This seat's Jira access: whether it is on, its project role and its projects."`
 	Confluence      *RoleConfluence      `yaml:"confluence,omitempty" json:"confluence,omitempty" desc:"This seat's Confluence access: whether it is on, its space role and its spaces."`
-	DigitalOcean    *RoleDigitalOcean    `yaml:"digitalocean,omitempty" json:"digitalocean,omitempty" desc:"This seat's own DigitalOcean personal access token: whether it is on and its level."`
-	Scaleway        *RoleScaleway        `yaml:"scaleway,omitempty" json:"scaleway,omitempty" desc:"This seat's own Scaleway IAM application: whether it is on, its level and its projects."`
 	AWS             *RoleAWS             `yaml:"aws,omitempty" json:"aws,omitempty" desc:"This seat's own IAM role: whether it is on and its level."`
 	GoogleCloud     *RoleGoogleCloud     `yaml:"google_cloud,omitempty" json:"google_cloud,omitempty" desc:"This seat's own Google Cloud service account: whether it is on, its level and its projects."`
 	SSH             *RoleSSH             `yaml:"ssh,omitempty" json:"ssh,omitempty" desc:"This seat's SSH access: whether it is on, its level and its servers."`
@@ -497,7 +495,7 @@ type RoleIntegrations struct {
 func (r RoleIntegrations) IsZero() bool {
 	return r.GitHub == nil && r.Slack == nil &&
 		r.GitLab == nil && r.Jira == nil && r.Confluence == nil &&
-		r.DigitalOcean == nil && r.Scaleway == nil && r.AWS == nil &&
+		r.AWS == nil &&
 		r.GoogleCloud == nil && r.SSH == nil && !r.holdsGrowthSeat() && len(r.Connections) == 0
 }
 

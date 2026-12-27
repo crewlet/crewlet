@@ -161,40 +161,6 @@ export const STORIES: Record<string, ToolStory> = {
     ],
     identity: "Crewlet makes an Atlassian account for each agent.",
   },
-  scaleway: {
-    does: [
-      "Read servers, storage, networks, DNS and databases in the projects you choose",
-      "Restart servers and change firewalls, IPs, load balancers and private networks, where you allow it",
-      "Use the Scaleway CLI or MCP server as themselves, with their own API key",
-    ],
-    identity:
-      "Crewlet makes a Scaleway IAM application for each agent, with its own policy and API key.",
-    byHand: [
-      { text: "Create an IAM application for Crewlet with an API key, and a policy giving it " },
-      { ui: ["IAMApplicationManager"] },
-      { text: ", " },
-      { ui: ["IAMPolicyManager"] },
-      { text: " and " },
-      { ui: ["ProjectReadOnly"] },
-      {
-        text: " on your Organization. That key is equivalent to an Organization administrator for IAM applications and policies, so give it a short expiry and rotate it.",
-      },
-    ],
-  },
-  digitalocean: {
-    does: [
-      "Read Droplets, Kubernetes clusters, databases and DNS",
-      "Create, resize and remove infrastructure, where you allow it",
-      "Use doctl or the DigitalOcean MCP server as themselves",
-    ],
-    identity:
-      "Each agent gets its own DigitalOcean token, so you can cut off one agent without touching the others.",
-    byHand: [
-      {
-        text: "Create a personal access token for each agent in DigitalOcean's control panel, with the scopes Crewlet lists, and paste it here. DigitalOcean has no API to create one.",
-      },
-    ],
-  },
   aws: {
     does: [
       "Read EC2, ECS, EKS, Lambda, RDS, S3 and CloudWatch, log contents included, in the Regions you allow",

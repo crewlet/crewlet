@@ -825,7 +825,7 @@ func TestAHermesRunsScriptTakesItsSearchedSessionsIn(t *testing.T) {
 		t.Errorf("the run's script takes its searched sessions in at %d, want after its session gate (%d) "+
 			"and before its guard (%d)", taken, gate, guard)
 	}
-	if strings.Contains(script, "unsearch") || !strings.Contains(script, "trap 'endgw; hput' EXIT") {
+	if strings.Contains(script, "unsearch") || !strings.Contains(script, "trap 'endgw; hput; htidy' EXIT") {
 		t.Error("the run's script deletes the searched sessions on its way out, want them kept for the next run")
 	}
 	if slices.Contains(Hermes{}.artifactFiles(p), p.HermesSearchedHeld()) {

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
 	"reflect"
 	"slices"
 	"sync"
@@ -133,94 +132,6 @@ func (a *SeatAccessAPI) InstallLink(ctx context.Context, q setupapi.AccessQuery,
 	return a.installLink(ctx, handle, rec.Account.ID)
 }
 
-// HandIn checks a pasted credential for one seat's lane with the vendor, then
-// runs the seat's sync carrying it, which seals it and records the account.
-func (a *SeatAccessAPI) HandIn(ctx context.Context, q setupapi.AccessQuery, handle string,
-	lane seataccess.Lane, value string, by iam.Actor) (seataccess.HandedIn, error) {
-
-	vendor, ok := seataccess.VendorOf(q.Company, q.Kind)
-	if !ok {
-		return seataccess.HandedIn{}, setupapi.ErrNoHandIn
-	}
-	var seat *seataccess.Seat
-	for _, s := range seataccess.SeatsOf(q.Company) {
-		if s.Handle == handle {
-			seat = &s
-			break
-		}
-	}
-	if seat == nil {
-		return seataccess.HandedIn{}, fmt.Errorf("%w: %s", setupapi.ErrNoSuchAccessSeat, handle)
-	}
-	want, _ := seataccess.DesiredOf(q.Company, seat.Role, lane)
-	if !want.Enabled {
-		return seataccess.HandedIn{}, fmt.Errorf("%w: %s", setupapi.ErrNotAwaitingHandIn, handle)
-	}
-	ledger, err := a.engine.SeatAccessLedger()
-	if err != nil {
-		return seataccess.HandedIn{}, err
-	}
-	records, err := ledger.Records(ctx, q.Kind)
-	if errors.Is(err, coord.ErrUnavailable) {
-		return seataccess.HandedIn{}, fmt.Errorf("%w: %w", setupapi.ErrAccessUnavailable, err)
-	}
-	if err != nil {
-		return seataccess.HandedIn{}, err
-	}
-	session, err := vendor.Open(ctx, seataccess.OpenInput{Config: q.Company, Org: q.Roster, Env: a.engine.resolver(),
-		Derive: a.engine.deriveKey})
-	if errors.Is(err, integration.ErrNotConfigured) {
-		return seataccess.HandedIn{}, fmt.Errorf("%w: %w", setupapi.ErrNotAwaitingHandIn, err)
-	}
-	if err != nil {
-		return seataccess.HandedIn{}, err
-	}
-	hands, ok := session.(seataccess.HandsIn)
-	if !ok {
-		return seataccess.HandedIn{}, setupapi.ErrNoHandIn
-	}
-	in := seataccess.HandInInput{Seat: seat.SeatRef, Lane: lane, Want: want, Records: records, Value: value}
-	if rec, ok := records[handle]; ok {
-		in.Record = &rec
-	}
-	handed, err := hands.CheckHandIn(ctx, in)
-	if refusal, ok := seataccess.RefusalOf(err); ok {
-		return seataccess.HandedIn{}, &setupapi.AccessRefusal{Status: http.StatusBadRequest,
-			Reason: refusal.Said, Remedy: refusal.Remedy}
-	}
-	if err != nil {
-		return seataccess.HandedIn{}, &setupapi.AccessRefusal{Status: http.StatusBadGateway,
-			Reason: seataccess.KindNameIn(q.Company, q.Kind) + " did not answer, so the token was not " +
-				"checked. Nothing was stored.",
-			Remedy: "Try again in a moment"}
-	}
-	asks := map[string]seataccess.Ask{handle: {HandIn: value, Rotate: handed.Rotate, Lane: lane}}
-	if err = a.syncNow(ctx, q.Kind, by, asks, []string{handle}, nil); err != nil {
-		return seataccess.HandedIn{}, err
-	}
-	// THE SYNC IS WHAT SEALED IT, and it refuses what changed since the check.
-	after, err := ledger.Records(ctx, q.Kind)
-	if err != nil {
-		return seataccess.HandedIn{}, err
-	}
-	sync := after[handle].Lanes[lane].Sync
-	if sync != nil && sync.Outcome == seataccess.OutcomeFailed && sync.Error != nil {
-		return seataccess.HandedIn{}, &setupapi.AccessRefusal{Status: http.StatusBadRequest,
-			Reason: sync.Error.Said, Remedy: sync.Error.Remedy}
-	}
-	if after[handle].Credential == nil {
-		return seataccess.HandedIn{}, fmt.Errorf("engine: %s's %s sync sealed no credential", handle, q.Kind)
-	}
-	// READ BACK WITH THE SEALED VALUE, so the answer shows what else still
-	// works there (the token this one replaced). The seal stands either way;
-	// the next pass rereads it.
-	if reread := a.syncNow(ctx, q.Kind, by, nil, []string{handle}, nil); reread != nil {
-		log.WarnContext(ctx, "seat_access_reread_deferred", "kind", q.Kind, "seat", handle,
-			"error", reread.Error())
-	}
-	return handed, nil
-}
-
 // Answer composes one integration's Agents tab.
 func (a *SeatAccessAPI) Answer(ctx context.Context, q setupapi.AccessQuery) (seataccess.Answer, error) {
 	answer, _, err := a.compose(ctx, q, nil)
@@ -316,7 +227,7 @@ func (a *SeatAccessAPI) compose(ctx context.Context, q setupapi.AccessQuery,
 		// without asking anybody again.
 		steps := map[seataccess.Lane][]seataccess.Step{}
 		if planned {
-			if steps, err = seataccess.Plan(vendor, seatInput(q.Company, seat.SeatRef, next, rec, held,
+			if steps, err = seataccess.Plan(vendor, seatInput(seat.SeatRef, next, rec, held,
 				offers, fleet)); err != nil {
 				return answer, plan, err
 			}
@@ -380,7 +291,7 @@ func (a *SeatAccessAPI) seatAnswer(q setupapi.AccessQuery, vendor seataccess.Ven
 	steps := map[seataccess.Lane][]seataccess.Step{}
 	if planned {
 		var err error
-		if steps, err = seataccess.Plan(vendor, seatInput(q.Company, ref, want, rec, held, offers,
+		if steps, err = seataccess.Plan(vendor, seatInput(ref, want, rec, held, offers,
 			fleet)); err != nil {
 			return sa, err
 		}
@@ -398,14 +309,13 @@ func (a *SeatAccessAPI) seatAnswer(q setupapi.AccessQuery, vendor seataccess.Ven
 			observed.Credential = issued
 		}
 		now := time.Now()
-		tool, reason := seataccess.ToolOf(q.Company, ref.Handle, lane, d, observed, lr.Settling, fleet)
+		tool, reason := seataccess.ToolOf(q.Company, lane, d, observed, lr.Settling, fleet)
 		sa.Lanes[lane] = seataccess.LaneAnswer{
 			Desired: d, Observed: observed, ObservedAt: lr.ObservedAt, Sync: lr.Sync,
 			Plan: nonNilSteps(steps[lane]),
 			Tool: tool, ToolReason: reason,
 			Administers: seataccess.Administers(offers[lane], d),
-			Box:         seataccess.BoxOf(q.Company, q.Kind, lane, ref.Handle),
-			HandIn:      seataccess.HandInOf(vendor, q.Company, ref, lane, d),
+			Box:         seataccess.BoxOf(q.Company, q.Kind, ref.Handle),
 			Identity:    seataccess.IdentityOf(vendor, q.Company, ref, lane, d, lr.Identity, now),
 		}
 	}
@@ -431,7 +341,7 @@ func handedIn(sa *seataccess.SeatAnswer, role *config.Role, kind integration.Kin
 // seatInput is one seat's plan input from its document and ledger record, with
 // each lane's current offer so a step names a live role as the vendor does,
 // not by id.
-func seatInput(c *config.Company, ref seataccess.SeatRef, want map[seataccess.Lane]seataccess.Desired,
+func seatInput(ref seataccess.SeatRef, want map[seataccess.Lane]seataccess.Desired,
 	rec seataccess.Record, held bool,
 	offers map[seataccess.Lane]seataccess.Options, fleet fleettime.Clock) seataccess.SeatInput {
 
@@ -444,7 +354,7 @@ func seatInput(c *config.Company, ref seataccess.SeatRef, want map[seataccess.La
 		live[lane] = d
 	}
 	in := seataccess.SeatInput{Seat: ref, Want: live, Have: map[seataccess.Lane]seataccess.Observed{},
-		Options: offers, Company: c}
+		Options: offers}
 	for lane, lr := range rec.Lanes {
 		in.Have[lane] = lr.Observed
 	}

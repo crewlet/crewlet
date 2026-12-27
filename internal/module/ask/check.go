@@ -2,6 +2,7 @@ package ask
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -22,6 +23,9 @@ type CheckQuestion struct {
 	// Args are held to the definition's list already, and those that are bound to
 	// what the company has.
 	Args map[string]string `json:"args"`
+
+	// Agents are those to look as, for a program that does ([module.Program.AsAgents]).
+	Agents []Agent `json:"agents,omitempty"`
 }
 
 // CheckAnswer is one reading.
@@ -45,11 +49,15 @@ func (a *Asker) Check(ctx context.Context, c *module.Probe, args map[string]stri
 	if err != nil {
 		return nil, err
 	}
+	may, as, _, err := a.looks(ctx, checkWithin)
+	if err != nil {
+		return nil, err
+	}
 	if args == nil {
 		args = map[string]string{}
 	}
 	answer := &CheckAnswer{of: c}
-	if err := a.ask(ctx, DoCheck, allowed{within: checkWithin}, CheckQuestion{Question: asked, Check: c.Name, Args: args}, answer); err != nil {
+	if err := a.ask(ctx, DoCheck, may, CheckQuestion{Question: asked, Check: c.Name, Args: args, Agents: as}, answer); err != nil {
 		return nil, err
 	}
 	if answer.Refused != nil {
@@ -74,10 +82,12 @@ func (c *CheckAnswer) judge(*module.Definition) error {
 	return nil
 }
 
-// HoldsQuestion asks whether the company's credential may make a check.
+// HoldsQuestion asks whether the company's credential may make a check, or any of the
+// agents' where the program looks as them.
 type HoldsQuestion struct {
 	Question
-	Check string `json:"check"`
+	Check  string  `json:"check"`
+	Agents []Agent `json:"agents,omitempty"`
 }
 
 // HoldsAnswer is that it may. A refusal is a no.
@@ -86,14 +96,22 @@ type HoldsAnswer struct {
 	Refused *Refused `json:"refused,omitempty"`
 }
 
-// Holds has the program say whether the company's credential may make check c.
+// Holds has the program say whether what it looks with may make check c. NOBODY TO LOOK AS
+// is a no.
 func (a *Asker) Holds(ctx context.Context, c *module.Probe) (bool, error) {
 	asked, err := a.question(ctx, DoHolds, checkWithin)
 	if err != nil {
 		return false, err
 	}
+	may, as, _, err := a.looks(ctx, checkWithin)
+	if errors.Is(err, ErrNobody) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
 	answer := &HoldsAnswer{}
-	if err := a.ask(ctx, DoHolds, allowed{within: checkWithin}, HoldsQuestion{Question: asked, Check: c.Name}, answer); err != nil {
+	if err := a.ask(ctx, DoHolds, may, HoldsQuestion{Question: asked, Check: c.Name, Agents: as}, answer); err != nil {
 		return false, err
 	}
 	return answer.Holds && answer.Refused == nil, nil

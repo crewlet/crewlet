@@ -155,7 +155,7 @@ func TestAnAgentsIdentityAnswersTheEnginesRefusals(t *testing.T) {
 	}{
 		{&setupapi.AccessRefusal{Status: http.StatusBadRequest, Reason: "not a key", Remedy: "choose the file"},
 			http.StatusBadRequest, "not a key"},
-		{setupapi.ErrNotAwaitingHandIn, http.StatusConflict, ""},
+		{setupapi.ErrAgentOff, http.StatusConflict, ""},
 		{setupapi.ErrAccessSyncInFlight, http.StatusConflict, ""},
 		{setupapi.ErrNoIdentity, http.StatusNotFound, ""},
 		{fmt.Errorf("seataccess: identity for growth: %w", context.DeadlineExceeded), http.StatusBadGateway, vendor},
@@ -277,10 +277,10 @@ func TestARefusedCheckNamesTheStepItStoppedAt(t *testing.T) {
 // AN AGENT'S KEY IS SAVED ONLY FROM THE PERSON'S OWN SESSION (ADR-0186). The
 // dashboard's plan saves a downloaded key through the identity route as the
 // person, after their choice and their confirmation; Ask Crewlet, even
-// carrying a request the person approved, is refused it and the credential
-// route alike, so no model's call ever reaches a key. Mutation: take the
-// connect verb and the secret write (the key in the body) off the
-// assistant's never list, and the assistant's save goes through.
+// carrying a request the person approved, is refused it and a trip to an app
+// alike, so no model's call ever reaches a key. Mutation: take the connect verb
+// and the secret write (the key in the body) off the assistant's never list,
+// and the assistant's save goes through.
 func TestAnAgentsKeyIsSavedOnlyFromThePersonsOwnSession(t *testing.T) {
 	t.Parallel()
 	s := newSurface(t)
@@ -293,7 +293,7 @@ func TestAnAgentsKeyIsSavedOnlyFromThePersonsOwnSession(t *testing.T) {
 	key := `{"way": "handed_in", "value": "-----BEGIN PRIVATE KEY-----fake", "file_name": "AuthKey_TESTKEY001.p8"}`
 	for path, body := range map[string]string{
 		identityPath: key,
-		strings.TrimSuffix(identityPath, "/identity") + "/credential": `{"value": "-----BEGIN PRIVATE KEY-----fake"}`,
+		strings.TrimSuffix(identityPath, "/identity") + "/trip": `{"trip": "create"}`,
 	} {
 		res := s.doAs(t, assisted, http.MethodPost, path, body, nil)
 		if got := decode(t, res); res.Code != http.StatusForbidden ||

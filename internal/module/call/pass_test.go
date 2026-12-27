@@ -311,23 +311,31 @@ func TestANoToAPlannedRequestIsAnError(t *testing.T) {
 }
 
 // TestAnAddressIsLoggedAsItsAskerSays holds that what stands in an address and is as good
-// as a password is neither in the node's log nor in the words of a request that failed,
-// while the vendor gets all of it.
+// as a password is neither in the node's log nor in the words of a request that failed or
+// was held back here, whoever signs it, while the vendor gets all of it.
 func TestAnAddressIsLoggedAsItsAskerSays(t *testing.T) {
 	var logs strings.Builder
 	logging.Configure(slog.LevelDebug, logging.FormatJSON, &logs)
 	t.Cleanup(func() { logging.Configure(slog.LevelInfo, logging.FormatConsole, os.Stderr) })
 	b := newBench(t)
-	b.vendor.answer = func(w http.ResponseWriter, _ seen, _ int) { w.WriteHeader(http.StatusBadGateway) }
+	b.vendor.answer = func(w http.ResponseWriter, _ seen, _ int) {
+		w.Header().Set("Retry-After", "3600")
+		w.WriteHeader(http.StatusTooManyRequests)
+	}
+	const whole = tickets + "/the-code?again=the-code"
 	quiet := func(address string) string { return strings.ReplaceAll(address, "the-code", "[withheld]") }
-	_, err := b.Make(t.Context(), Passed{Method: "POST", URL: tickets + "/the-code?again=the-code", As: module.Nobody, Quiet: quiet})
-	if got := failure(t, err).Address; got != tickets+"/[withheld]" {
-		t.Errorf("it is told as %s", got)
+	for i, as := range []string{module.Nobody, "company"} {
+		for _, what := range []string{"sent", "held back, since the vendor asked to wait"} {
+			_, err := b.Make(t.Context(), Passed{Method: "POST", URL: whole, As: as, Quiet: quiet})
+			if got := failure(t, err).Address; got != tickets+"/[withheld]" {
+				t.Errorf("as %s, %s: it is told as %s", as, what, got)
+			}
+			if got := b.vendor.requests(); len(got) != i+1 || got[i].url != whole {
+				t.Errorf("as %s, %s: the vendor got %+v", as, what, got)
+			}
+		}
 	}
-	if got := logs.String(); strings.Contains(got, "the-code") || !strings.Contains(got, tickets+"/[withheld]") {
+	if got := logs.String(); strings.Contains(got, "the-code") || strings.Count(got, tickets+"/[withheld]") != 2 {
 		t.Errorf("the log has\n%s", got)
-	}
-	if got := b.vendor.requests(); len(got) != 1 || got[0].url != tickets+"/the-code?again=the-code" {
-		t.Errorf("the vendor got %+v", got)
 	}
 }

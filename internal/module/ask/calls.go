@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"maps"
 	"math"
@@ -87,6 +88,10 @@ func (c *calls) Send(ctx context.Context, r protocol.Request) (protocol.Response
 	}
 	if err != nil {
 		room.leave()
+		if no := call.Unissued(err); no != nil && (!c.may.records || !call.Early(err)) {
+			return protocol.Response{Status: no.Status, Header: no.Header, Outcome: string(no.Outcome),
+				Body: io.NopCloser(strings.NewReader(c.withholding()(no.Body)))}, nil
+		}
 		return protocol.Response{}, c.told(ctx, err)
 	}
 	if c.may.sent != nil {

@@ -75,6 +75,10 @@ func (p *Provider) serveTools(
 	ctx context.Context, req llm.Request, checkout *Checkout, s *slot, in *invocation, session, sent string,
 ) (*toolRun, error) {
 	m := p.profile.MCP
+	if in.box != nil && req.Streaming() {
+		in.box.prose = &liveProse{handed: in.box.handed, send: req.Send}
+		req.OnDelta = in.box.prose.delta
+	}
 	t := &toolRun{
 		host: req.Tools,
 		// AS A RUN WITH TOOLS PRINTS: its output may be the route's own
@@ -107,9 +111,13 @@ func (p *Provider) serveTools(
 	t.values = harnessprofile.MCPValues{
 		RelayCommand: served.Command, RelayArgs: served.Args, Work: checkout.Work,
 	}
-	if n := len(served.Args); n > 0 {
+	if in.box != nil {
+		t.values.RelayCommand, t.values.RelayArgs = in.box.relay(served)
+		in.box.renewed = t.carry.nudge
+	}
+	if n := len(t.values.RelayArgs); n > 0 {
 		// The relay's socket is its last argument (toolsession's Command).
-		t.values.Socket = served.Args[n-1]
+		t.values.Socket = t.values.RelayArgs[n-1]
 	}
 	for _, f := range m.Seed {
 		if err := writeSeed(checkout.Work, f.Path, m.Render(f.Content, t.values)); err != nil {
@@ -164,9 +172,12 @@ func (p *Provider) serveTools(
 			t.events = &recordEvents{p: p.profile}
 			line = func(s string) { t.reader.fileLine(s); t.events.line(s) }
 		}
+		pattern := recordPattern(r, checkout, session)
+		if in.box != nil {
+			in.box.record, line = pattern, in.box.handed.lines(line)
+		}
 		t.stopTail = make(chan struct{})
-		t.waitTail = tailRecord(recordPattern(r, checkout, session), recordOwner(r.Owner, session, checkout.Work),
-			line, t.stopTail)
+		t.waitTail = tailRecord(pattern, recordOwner(r.Owner, session, in.dir), line, t.stopTail)
 	}
 	return t, nil
 }

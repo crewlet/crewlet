@@ -197,10 +197,6 @@ type Ask struct {
 	// ACCOUNT, which every lane of a kind shares, so they are taken once.
 	Lane Lane
 
-	// HandIn is a credential a person pasted for the seat ([HandsIn]),
-	// which the step that checks it seals. Never logged or marshalled.
-	HandIn string `json:"-"`
-
 	// Back is a person back from a trip for the seat's account ([Trip]), who may have
 	// made what the ledger knows nothing of: it is looked for as after a create nobody
 	// answered ([Record.Tried]).
