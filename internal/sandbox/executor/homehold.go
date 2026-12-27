@@ -30,7 +30,7 @@ const heldPart = ".tmp"
 // heldTarget and heldToken are a shared hold's records beside held
 // ([holdHomeAt]): the file live leads to, and the run's token, which names its
 // entry among the holders. Written before the entry is made, so a run killed
-// at any point is put back by the next ([putBackHomeAt]). Without the target or
+// at any point is put back by the next ([putBackHome]). Without the target or
 // the place ([heldPlace]) no hold is looked for, and the run's entry is left to
 // its lease ([heldReap]).
 const (
@@ -864,8 +864,8 @@ func logHoldSaid(ctx context.Context, of, name, stderr string) {
 	}
 }
 
-// putBackHome is the shell putting a held home file back once the run has
-// stopped, by its script's end or the next run's clear ([homeKeeper]): a
+// putBackHome is the shell putting a home's held settings file back once the run
+// has stopped, by its script's end or the next run's clear ([homeKeeper]): a
 // shared hold released with restore ([sharedRelease]), looked for first, where a
 // record says the file lay; the home's path made the link again that it was
 // ([homePut]); a copy of the run's own given back ([heldBack]), or the run's
@@ -873,22 +873,16 @@ func logHoldSaid(ctx context.Context, of, name, stderr string) {
 // ([heldPart]). One command group, its status the put-back's, crkp set where
 // the person's own is still held ([heldKeeps]). What else will not go back
 // says which file and fails, held for the next try. A RECORD A RUN LEFT LOST
-// ([lostFile]) is never read ([homeLost]), what is held being kind; of a
-// shared hold only its shared copy can be, which the clear then releases
-// without restore. One in a directory that can't be looked into stays held and fails nothing.
-func putBackHome(live, held, box string, kind sandbox.HomeLeftKind) string {
-	return putBackHomeAt(shellword.Quote(live), held, box, kind)
+// ([lostFile]) is never read ([homeLost]); of a shared hold only its shared copy
+// can be, which the clear then releases without restore. One in a directory that can't be looked into stays held and fails nothing.
+func putBackHome(live, held, box string) string {
+	return putBackHomeWord(shellword.Quote(live), shellword.Quote(held), box, heldReap(), "", sandbox.HomeLeftSettings)
 }
 
-// putBackHomeAt is [putBackHome] for the live file the shell word live names,
-// which may be a variable's expansion.
-func putBackHomeAt(live, held, box string, kind sandbox.HomeLeftKind) string {
-	return putBackHomeWord(live, shellword.Quote(held), box, heldReap(), "", kind)
-}
-
-// putBackHomeWord is [putBackHomeAt] with held a shell word too, and reap what
-// drops the dead holders' entries ([holdTerms]), and look, a line of shell run
-// under a shared hold's lock before anything is written ([sharedRelease]).
+// putBackHomeWord is [putBackHome] with live and held shell words, kind what of the
+// home is held, reap what drops the dead holders' entries ([holdTerms]), and look, a
+// line of shell run under a shared hold's lock before anything is written
+// ([sharedRelease]).
 func putBackHomeWord(live, held, box, reap, look string, kind sandbox.HomeLeftKind) string {
 	// Each path once, in the box's own variables: a run's script holds several
 	// put-backs within the one argument Linux takes (MAX_ARG_STRLEN).

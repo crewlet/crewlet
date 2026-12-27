@@ -142,6 +142,7 @@ A node told to stop before it serves (a signal during the boot) answers a drain'
 | `POST /fleet/start/{node}` for this node, on `api.port` where that serves the API | [Starts the engine at once](#restarting-and-draining-a-node), for a token of the node's own that holds `admin`: `202`, and from then on every answer is a starting node's |
 | `POST /fleet/stop/{node}` for this node, likewise | The engine is tried no more: the node [is stopped](#while-a-node-is-stopped) |
 | `GET /fleet/settings/{node}` for this node, likewise | [The node's settings](#a-nodes-settings) |
+| `PATCH /fleet/settings/{node}` for this node, likewise | [Changes them](#changing-a-nodes-settings) and starts the engine at once, as `POST /fleet/start/{node}` does |
 | Anything else | What [a starting node](#while-a-node-is-starting) answers |
 
 `/health` says how many engines have failed in a row, since when, and when the next one starts. `version` is the release that failed:
@@ -200,6 +201,7 @@ A node that somebody [stopped](../guides/fleet.md#stopping-a-node-and-starting-i
 - **The `Retry-After` is a minute**, since nothing starts the node until somebody does.
 - **Who stopped it** is what only a token of the node's own that holds `admin` is told, in a refusal's `detail`.
 - **`POST /fleet/start/{node}` and `POST /fleet/restart/{node}` both start it**, and so does **Start now** on the page.
+- **`PATCH /fleet/settings/{node}` leaves it stopped**: its next start tries the change.
 
 ---
 
@@ -289,6 +291,7 @@ The CLI and dashboard rely on it. A non-2xx answer with no code was written by s
 | `POST` | `/fleet/drain/{node}` | Have a node finish its work, take no more and go on serving, until it is restarted. `?confirm=` repeats the node id. **Takes `admin`** and a recent proof |
 | `POST` | `/fleet/stop/{node}` | Have a node finish its work and go down until somebody starts it. `?confirm=` repeats the node id. **Takes `admin`** and a recent proof |
 | `POST` | `/fleet/start/{node}` | Start a node that was stopped, or that can't run its engine now, rather than at its next try. An engine that runs is left as it is. `?confirm=` repeats the node id. **Takes `admin`** and a recent proof |
+| `GET` | `/fleet/settings` | Every setting a node's file can hold, and what each takes. `?q=` finds some of them. **Takes `admin`** (see [The settings there are](#the-settings-there-are)) |
 | `GET` | `/fleet/settings/{node}` | What a node runs with and what gives each value, what its settings file says now, and what would keep Crewlet from changing that file. `?defaults=false` leaves out what is at its default. **Takes `admin`** (see [A node's settings](#a-nodes-settings)) |
 | `PATCH` | `/fleet/settings/{node}` | Change a node's settings file and have the node restart with it. `?confirm=` repeats the node id; `?dry_run=true` judges the change and does nothing. **Takes `admin`** and a recent proof (see [Changing a node's settings](#changing-a-nodes-settings)) |
 | `POST` | `/fleet/settings/{node}/keep` | Have a node keep a change of its settings that it would go back from. No body. **Takes `admin`** and a recent proof (see [Keeping a change of a node's settings](#keeping-a-change-of-a-nodes-settings)) |
@@ -308,7 +311,7 @@ The CLI and dashboard rely on it. A non-2xx answer with no code was written by s
 | `GET` | `/delegated-decisions/checks` | The check names a rule can require of one branch, `repo=owner/name&branch=`: `{repo, branch, checks, unread?}`, each name once from the check runs on the branch's newest commit, leaving out any an agent's own app or no app reported, since neither passes a declared check. An app without Checks (Read-only) answers no checks and `unread` naming the permission; a `branch` that is not a branch name is `400 bad_params`. **Takes `admin`** |
 | `GET` | `/growth/changes` | What agents changed on the company's growth accounts ([ADR-0171](../../adr/0171-spend-public-and-admin-acts-are-held-for-an-administrator-never-a-delegate.md)), newest first: every step of a call that was not a read, off the access log. `product=` narrows to one integration kind; `cursor=` and `limit=` (1 to 100, 25 when unset) page it; a `product` that is no kind, or a `cursor` no page answered, is `400 bad_params`. Each row is `{seat, turn, act, held, product, connection, account, target, tool, class, step, answered_by, answerer, operation, before, changes, money, failure, at}`: `act` is the held call's id where `held`, else the call's; `step` is `made` (an operate call made at once), `failed` (with `failure`, a closed word), or a held call's `asked`, `allowed`, `denied`, `lapsed` (the engine's, a day after the ask), `applied` or `void` (allowed, but the target moved and nothing was sent); `answered_by` is `person` (with `answerer`, their human seat) or `engine`; `operation` and `before` are SHA-256 hex of the exact vendor operation and the target's before-state; each change is `{field, label, before, after, money, text}`, a published text (`text: true`) as `before_sha256`, `before_bytes`, `after_sha256` and `after_bytes` alone; `money` is null or `{currency, delta_micros, daily_micros, daily_after_micros, per_change_cap_micros, daily_cap_micros}` as decimal strings. Each page is `{rows, next, complete}`. **Takes `admin`** (`audit.read`) |
 | `GET` | `/advisor/review` | What each agent may do and where it runs, as its next turn is told: per agent (`seat`, `name`), its `access`, the integrations with their levels and permissions, the MCP servers with the tools at each level, and the boxes its runs use with their memory and, once a run has read the box, its browser and container runtime. The go-live check's review. **Takes `admin`** |
-| `GET` | `/advisor/findings` | The [Advisor](../guides/advisor.md)'s findings as its duty keeps them: `state=open` (the default) every live one, the most costly first, then the most hours a week, then the longest standing; `state=closed` the closed ones, the newest first; both narrowed by `severity=`, `area=` and `class=`, a page of `limit=` (1 to 100, 50 by default) at `cursor=`. Answers `{findings, next_cursor, counts, last_run}`: `counts` the owner's open findings neither snoozed nor applied, by severity (an `engine` finding is the engine's own work and not counted), and `last_run` the latest run, as `GET /advisor/runs/latest` answers it. Each finding is `{id, key, class, source, actor, area, severity, subject, alarm, title, why, item, names, path, entries, explanation, look, state, close_reason, ineffective, snoozed_until, opened_at, last_confirmed_at, closed_at, effect_due_at, alone, confirmed, revision, seen_before, impact, evidence, fix, headline, stats, chart, seats, actions, premise_checked_at}`, every field always sent, `null` where it has no value: `id` the episode and `key` its class and subject across episodes; `alarm` the kind of the [alarm](alarms.md) an `engine.alarm` finding is of, whose `subject` is the alarm itself or the one model, tool server or node it is about; `state` `open`, `applied`, `resolved`, `retired`, `expired` or `dismissed`; `confirmed` `stale` once its class has not run for three of its intervals; `evidence` `{window, facts, records}`, each fact `{key, label, value, unit}`; `entries` what an `atlas_act` fix acts on, for a caller holding `atlas` and `null` for any other ([what the atlas shows](../guides/advisor.md#what-the-atlas-shows)); `look` what the Advisor's model found when it last [looked into it](../guides/advisor.md#looking-into-a-finding), `{run, at, outcome, cause, advice, read}`, `run` that look's id, `outcome` `fixed` (it ended it [by itself](../guides/advisor.md#what-it-does-by-itself)), `setting`, `by_hand`, `passed`, `bug` or `unclear`, `cause` and `advice` its words (`""` where none were kept) and `read` what it read, or `null` where it has not; `alone` whether what it is `applied` with or was fixed by is the Advisor's own doing and no person's; `ineffective`, on an open finding, the change last applied that did not clear it, `{fix_digest, applied_at, alone}`; `headline` one line carrying the finding's number (its class's from its facts where the finding states none, its title only for a document's own warning), `close_reason` among them `duplicate` (a rule's finding says it with its numbers) and `replaced` (its premise moved while a rule's finding is about the same work), `stats` the numbers behind it (`{key, label, value, unit, was, better}`, `was` the same number over the range before where the finding read it), `chart` a chart as `GET /advisor/snapshot` draws them or `null`, `seats` the seats it is about (`{handle, name, value, unit}`), `actions` `{primary, secondary}`, each action `{kind, label, option, items, to, page, target, setting, url, question}` with `kind` `apply` (re-check and send fix option `option`), `reassign` (move `items` to the seat `to`, a fix's `reassign`), `open` (`page` and `target`, or `setting`), `step`, `ask` or `fix`, every key sent and `null` where its kind does not use it; `premise_checked_at` when the fact it rests on last held, `null` until re-checked. **Takes `admin`** |
+| `GET` | `/advisor/findings` | The [Advisor](../guides/advisor.md)'s findings as its duty keeps them: `state=open` (the default) every live one, the most costly first, then the most hours a week, then the longest standing; `state=closed` the closed ones, the newest first; both narrowed by `severity=`, `area=` and `class=`, a page of `limit=` (1 to 100, 50 by default) at `cursor=`. Answers `{findings, next_cursor, counts, last_run}`: `counts` the owner's open findings neither snoozed nor applied, by severity (an `engine` finding is the engine's own work and not counted), and `last_run` the latest run, as `GET /advisor/runs/latest` answers it. Each finding is `{id, key, class, source, actor, area, severity, subject, alarm, title, why, item, names, path, entries, explanation, look, state, close_reason, ineffective, snoozed_until, opened_at, last_confirmed_at, closed_at, effect_due_at, alone, confirmed, revision, seen_before, impact, evidence, fix, headline, stats, chart, seats, actions, premise_checked_at}`, every field always sent, `null` where it has no value: `id` the episode and `key` its class and subject across episodes; `alarm` the kind of the [alarm](alarms.md) an `engine.alarm` finding is of, whose `subject` is the alarm itself or the one model, tool server or node it is about; `state` `open`, `applied`, `resolved`, `retired`, `expired` or `dismissed`; `confirmed` `stale` once its class has not run for three of its intervals; `evidence` `{window, facts, records}`, each fact `{key, label, value, unit}`; `entries` what an `atlas_act` fix acts on, for a caller holding `atlas` and `null` for any other ([what the atlas shows](../guides/advisor.md#what-the-atlas-shows)); `look` what the Advisor's model found when it last [looked into it](../guides/advisor.md#looking-into-a-finding), `{run, at, outcome, cause, advice, read}`, `run` that look's id, `outcome` `fixed` (it ended it [by itself](../guides/advisor.md#what-it-does-by-itself)), `setting`, `by_hand`, `passed`, `bug` or `unclear`, `cause` and `advice` its words (`""` where none were kept) and `read` what it read, or `null` where it has not; `alone` whether what it is `applied` with or was fixed by is the Advisor's own doing and no person's; `ineffective`, on an open finding, the change last applied that did not clear it, `{fix_digest, applied_at, alone}`; `headline` one line carrying the finding's number (its class's from its facts where the finding states none, its title only for a document's own warning), `close_reason` among them `duplicate` (a rule's finding says it with its numbers) and `replaced` (its premise moved while a rule's finding is about the same work), `stats` the numbers behind it (`{key, label, value, unit, was, better}`, `was` the same number over the range before where the finding read it), `chart` a chart as `GET /advisor/snapshot` draws them or `null`, `seats` the seats it is about (`{handle, name, value, unit}`), `actions` `{primary, secondary}`, each action `{kind, label, option, items, to, page, target, setting, url, question}` with `kind` `apply` (re-check and send fix option `option`), `reassign` (move `items` to the seat `to`, a fix's `reassign`), `open` (`page` on `target`, at `setting` where it is about one of a node's, or `setting` alone), `step`, `ask` or `fix`, every key sent and `null` where its kind does not use it; `premise_checked_at` when the fact it rests on last held, `null` until re-checked. **Takes `admin`** |
 | `GET` | `/advisor/findings/{id}` | One finding, with `looking` (whether the Advisor's model is looking into it now), its `history` (`{at, event, by, moved, act}`, `by` the engine or a person, `{kind, handle, name}`, `name` the name the company gives their seat (the handle where it no longer holds one), `moved` each fact or field that moved, was and now, `act` on an `acted` event what the Advisor did [by itself](../guides/advisor.md#what-it-does-by-itself) and `null` on any other: `{run, did, method, path, result, refusal}`, `run` the look that sent it, `did` what it does in words, `result` `sent` (no answer yet), `taken`, `refused` (`refusal` the error's code), `unanswered` or `not_sent`) and its key's earlier `episodes` (`{id, opened_at, closed_at, close_reason, alone}`). `404` for an id the log does not hold. **Takes `admin`** |
 | `GET` | `/advisor/findings/{id}/steps` | The steps a `step.repeated` finding rests on, read off the turns it names, the newest first: `{steps, turns, coverage}`, one step a turn, as the turn's newest review that marked the problem did. Each is `{at, turn_id, seat, name, step, cause, why, problem}`: `at` when that review ended; `seat` whose turn it was, empty for a seat the company no longer has, `name` what it is or was called; `step` `{tool, call, made, failed, worked, at, of, first, last, harness, release, run_in}`, the step as the reviewer was shown it, `first` and `last` lines of what it printed, and `harness`, `release` and `run_in` what ran it and in which kind of box, each left out where it is not known; `cause` `setup`, `agent` or `crewlet` and `why`, the reviewer's own words. `turns` is how many turns were looked for: one that has left the event log, 30 days on, has no step. `coverage` names each node that was asked. Empty for a finding of any other class. `404` for an id the log does not hold. **Takes `admin`** |
 | `GET` | `/advisor/runs/latest` | The latest run: `{run_id, trigger, by, started_at, ended_at, status, classes_run, unread, opened, resolved, model, deep_skipped, deep_kept_from}`, `status` `running` for a Run now the duty has not taken yet, `done`, `failed`, `ceiling`, or `interrupted` for a deep run whose server stopped during it (it concluded nothing, `model.reason` says so, and its `budget` is what it had spent by its newest checkpoint, `null` where it left none), `unread` the sources it could not read by their words, `model` the model pass's `{status, tokens, listed, dropped, reason}` or `null`; `kind` `rules` or `deep`; `progress` a deep run's steps `{at, text, step, state, detail, why}`, oldest first: `step` `note`, `read` (the snapshot's included), `verdict`, `question` or `checks` (a press's checks), a line from before steps a `note`; `state` `done`, `failed`, or `running` for the newest note, read or checks of a run in flight; `detail` the read's call or the verdict's item and question, `why` a failed step's reason, each `""` where none; a read that failed is one step, its failure folded into the read it ended; read while it runs (a deep run in flight is the latest run, `status` `running`, until a later run ends after its last line or it goes unheard for longer than any investigation lasts), and after it ends its whole trail, every read it asked and the verdict on each agenda item, from its progress record (up to 400 lines; the last three its record keeps once its lines are past their retention), `[]` for a rules run; `budget` what a deep run spent of its bounds, on every server that ran it, `{tokens, tokens_ceiling, minutes, minutes_ceiling}`, and `stopped_by` the bound it stopped at, both `null` for a rules run; `agenda` a deep run's `{items, answered}`, how many questions it has to answer and has answered, in flight (from its checkpoint) or ended, `null` for a rules run or one that kept none; `classes` what the run concluded about each class, `{class, status, reason}` with `status` `found`, `clear`, `silent` (it read its sources and still could not judge all of the company, `reason` saying what and why) or `unread`. `deep_skipped` is why a run's deep part did not run, `kept` (the investigation from `deep_kept_from` stands) or `no_model`, `null` where it ran or the run has none; `model.repaired` counts the findings its model proposed that were listed after a repair (`fix_not_built`, `reworded`, `worded_by_engine`, `subject_widened`), beside `model.dropped`. **Takes `admin`** |
@@ -9696,7 +9699,7 @@ Asked again of a node that does it already, an order changes `mode`, `now` and `
 | `409` | `nodes_away` | Another node is starting, restarting, draining, drained or stopping |
 | `409` | `node_needed` | The broker would lose its majority with the node, or messages that another member's copy lacks. For a stop also: no other node at work has a role of its that the company needs, the broker keeps something in one or two copies, one of them there, or the node's own broker [no longer writes its list of streams](../guides/deployment.md#when-it-is-the-list-of-streams), which its restart mends |
 | `409` | `node_would_not_start` | The node [wouldn't start again](cli.md#checking-a-start): `detail` says what is wrong, and which release says so where another one is installed by now |
-| `409` | `node_starting` | The node has not finished starting |
+| `409` | `node_starting` | The node has not finished starting. One whose starts fail takes an order between two of them |
 | `409` | `node_restarting` | A drain or a start of a node that is restarting, or a drain of one whose engine can't run |
 | `409` | `node_stopped` | A drain of a node that was stopped |
 | `409` | `node_running` | A start of a node whose engine runs: nothing was done |
@@ -9708,6 +9711,44 @@ Asked again of a node that does it already, an order changes `mode`, `now` and `
 | `503` | `node_not_asked` | The order did not reach the node, no process there takes orders though it still counts as running, or the node did not take it: nothing was done |
 | `504` | `node_unanswered` | The node gave no answer within 22 seconds and may be doing it: read `GET /fleet` first |
 | `500` | `node_order_failed` | Anything else |
+
+### The settings there are
+
+```
+GET /fleet/settings[?q=]
+```
+
+Every setting that a node's file can hold, one by one, for a client that offers to [change them](#changing-a-nodes-settings). `q` keeps those whose `path` or `description` has every word of it, in any case. [`crewlet schema bootstrap`](cli.md#crewlet-schema) prints the same as a JSON Schema for the whole file.
+
+```json
+{
+  "settings": [
+    {
+      "path": "logging.level",
+      "class": "open",
+      "type": "string",
+      "enum": ["debug", "info", "warn", "error"],
+      "minimum": null,
+      "maximum": null,
+      "secret": false,
+      "fleet_wide": false,
+      "description": "debug, info (default), warn or error."
+    }
+  ]
+}
+```
+
+| Field | What it is |
+|---|---|
+| `path` | The setting: a list or a map is one |
+| `class` | Who changes it through Crewlet. `open`: whoever may operate the node, and Ask Crewlet once somebody says yes. `person`: [a person who is there](../guides/node-settings.md#changing-a-setting), or a token of the node's own file. `procedure`: nobody, since [it takes more than a restart](../guides/node-settings.md#settings-that-take-more-than-a-restart), and `how` is the page with its steps |
+| `type` | `string`, `integer`, `number`, `boolean`, `array` or `object`, and `items` the same of each entry of the last two |
+| `enum` | All that it takes, or that each of its entries does. Left out where it takes any value of its type |
+| `minimum`, `maximum` | A number's bounds, `null` for none |
+| `secret` | Whether it is a credential, or its entries hold one |
+| `fleet_wide` | Whether [every node should have it alike](../guides/node-settings.md#changing-a-setting) |
+
+**Takes `admin`.** The node that answers says it of its own release.
 
 ### A node's settings
 
@@ -9728,14 +9769,15 @@ GET /fleet/settings/{node}[?defaults=false]
   },
   "effective": [
     {"path": "api.external_url", "value": "https://crewlet.example.com", "from": "file"},
-    {"path": "api.port", "value": 8000, "from": "default"},
-    {"path": "node.roles", "value": ["data", "ingress"], "from": "flag", "by": "-roles"}
+    {"path": "node.roles", "value": ["data", "ingress"], "from": "flag", "by": "-roles"},
+    {"path": "stream.replicas", "value": 1, "from": "default"}
   ],
   "refusal": {
     "error": "node_settings_managed",
     "message": "Another tool writes that node's settings file, so nothing in it is changed from here.",
     "detail": "Ansible writes the file, and would write over a change made here.",
-    "hint": "Make the change where ansible takes the file from."
+    "hint": "Make the change where ansible takes the file from.",
+    "by_hand": true
   }
 }
 ```
@@ -9747,7 +9789,7 @@ GET /fleet/settings/{node}[?defaults=false]
 | `settings` | What the file says now, as it is written: a `${VAR}` stays one, and a credential written out is masked. `null` where the file can't be read |
 | `effective` | Every setting the node runs with, by `path`: a list or a map is one setting, a `${VAR}` is what it stands for, a credential is masked. `from` is `file`, `flag`, `environment` or `default`, and `by` names the flag or the variable. One that is empty and that nobody gives is left out, and with `defaults=false` every one at its default is. While the engine is down this is what the next one would run with, and empty where none could start |
 | `change` | The last change that Crewlet made in the file, left out where it made none: `by`, `by_kind`, `operator_id` and `at` for whoever asked, `settings` by path, `needs_keeping` where [somebody has to have the node keep it](#keeping-a-change-of-a-nodes-settings), and its `state`. A start tries one that is `untried`. One it is `trying` the node isn't at work with yet, or it is, waits to be told to keep it, and goes back at `keep_by`. It stays with one that was `kept`. The file holds again what it held before one that was `put_back`, and `why` says why the node didn't keep that. An edit made before it was settled stays, and the change is `overwritten`. `settled_at` is when that was |
-| `refusal` | What would keep Crewlet from changing the file, `null` where nothing does |
+| `refusal` | What would keep Crewlet from changing the file, `null` where nothing does. `by_hand` is whether [a change](#changing-a-nodes-settings) asked for all the same is answered with what to put in the file |
 
 | `refusal.error` | When |
 |---|---|
@@ -9767,10 +9809,10 @@ GET /fleet/settings/{node}[?defaults=false]
 PATCH /fleet/settings/{node}?confirm={node}[&dry_run=true][&now=true][&force=true]
 Content-Type: application/merge-patch+json
 
-{"settings": {"node": {"max_concurrent": 4, "owner": null}}}
+{"settings": {"node": {"max_concurrent": 4}, "logging": {"level": null}}}
 ```
 
-[Change a node's settings file](../guides/node-settings.md#changing-a-setting) through any node. `settings` is a [JSON Merge Patch](https://www.rfc-editor.org/rfc/rfc7396) of the `settings` that [the `GET`](#a-nodes-settings) answers: what is to change, `null` for what is to go, and a list as a whole. The node judges it, puts the changed file in the place of the old one and restarts. `crewlet fleet set` is a client.
+[Change a node's settings file](../guides/node-settings.md#changing-a-setting) through any node. `settings` is a [JSON Merge Patch](https://www.rfc-editor.org/rfc/rfc7396) of the `settings` that [the `GET`](#a-nodes-settings) answers: what is to change, `null` for what is to go, and a list as a whole. The node judges it, puts the changed file in the place of the old one and restarts. While its engine is down, what stands in for it takes the change, at [the node's own address](#while-a-nodes-engine-cant-run) as well. `crewlet fleet set` is a client.
 
 | | |
 |---|---|
@@ -9779,18 +9821,19 @@ Content-Type: application/merge-patch+json
 | `now`, `force` | As for [a restart](#restarting-and-draining-a-node), but nothing forces a file on a node that wouldn't start with it |
 | `If-Match` | The `ETag` of the `GET` that the change was made from. Without it, or with `*`, the change is made to what the file holds by then |
 
-The answer is `202` where the node restarts with the changed file, and `200` for a check and for a change that changes nothing:
+The answer is `202` where the file was changed, and `200` for a check and for a change that changes nothing:
 
 ```json
 {
   "node": "node-b",
   "changed": true,
   "moves": [
-    {"path": "node.max_concurrent", "class": "open", "before": 2, "after": 4},
-    {"path": "node.owner", "class": "open", "before": "platform"}
+    {"path": "logging.level", "class": "open", "before": "debug"},
+    {"path": "node.max_concurrent", "class": "open", "before": 2, "after": 4}
   ],
   "warnings": [],
   "needs_keeping": false,
+  "tried_by": "restart",
   "away": {"node": "node-b", "reason": "restart", "state": "draining", "in_flight": 2}
 }
 ```
@@ -9800,7 +9843,8 @@ The answer is `202` where the node restarts with the changed file, and `200` for
 | `moves` | Every setting that comes to hold something else, by `path`: `before` and `after` as the file writes it, left out where it doesn't, a credential masked. `class` is `person` for one that only a person changes, and otherwise `open` |
 | `warnings` | What is worth knowing about the changed file, each with its `path`, its `message` and whether the change `introduced` it |
 | `needs_keeping` | Whether the node goes back to the file it had unless [somebody has it keep the change](#keeping-a-change-of-a-nodes-settings). Otherwise it keeps it once it is at work with it |
-| `away` | The node's entry in [`GET /fleet`](#get-fleet)'s `away`, `null` where it doesn't restart. What came of the change is then the `GET`'s `change` |
+| `tried_by` | What has the node try the changed file, left out where nothing changes. `restart`: it goes down and comes back with it. `start`: its engine can't run, and is started with it at once. `next_start`: it was stopped, stays so, and tries it once somebody starts it |
+| `away` | The node's entry in [`GET /fleet`](#get-fleet)'s `away`, `null` where nothing was done. What came of the change is then the `GET`'s `change` |
 
 **Takes `admin`** and a [recent proof](#some-gestures-ask-how-recently-you-proved-who-you-are). [Some settings](../guides/node-settings.md#changing-a-setting) also take a person who is there, or a token of the node's own file: `403 unauthorized`, with their paths in `settings`.
 
@@ -9812,13 +9856,13 @@ The answer is `202` where the node restarts with the changed file, and `200` for
 | `409` | `node_settings_procedure` | [It takes more than a restart](../guides/node-settings.md#settings-that-take-more-than-a-restart): `settings` has the paths, and `detail` the page with the steps for each |
 | `409` | `node_settings_managed`, `node_settings_unwritable`, `node_settings_shared`, `node_settings_by_hand` | Crewlet can't change the file, for the reason the `GET` gives, or because of how it is written (`by_hand`), with an anchor for one. `change` is what to write there by hand: `give`, a piece of YAML, and `remove`, the paths to take out |
 | `409` | `node_settings_unreadable`, `node_settings_changing`, `node_settings_edited` | For the reason the `GET` gives |
-| `412` | `version_moved` | The node's settings aren't what `If-Match` names any more |
+| `412` | `version_moved` | The node's settings aren't what `If-Match` names any more, or somebody edited the file as the change was judged |
 | `413` | `body_too_large` | The body is over 256 KiB |
 | `415` | `unsupported_patch_media_type` | The body is another kind of patch |
 | `503` | `node_settings_undecided` | Whether Crewlet can change the file could not be told. It has `change` too |
 | `500` | `node_settings_failed` | Anything else |
 
-The rest is refused as [a restart](#restarting-and-draining-a-node) is, `node_needed` also where the node gives up a role that no other has. A node whose engine is stopped or can't run is `404 node_not_running`: change its file there.
+The rest is refused as [a restart](#restarting-and-draining-a-node) is, `node_needed` also where the node gives up a role that no other has. A node whose engine is down is held up by no other that is away, and by nothing the broker needs.
 
 ### Keeping a change of a node's settings
 

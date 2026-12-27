@@ -2232,7 +2232,7 @@ const (
 	tellAlone = "What the Advisor may do without asking is yours to decide, so this stays with " +
 		"you: use Advisor in Settings."
 	tellTrust = "Who gets in to a node and what it trusts is yours to decide, so this stays with " +
-		"you: use `crewlet fleet set`, or edit the node's settings file."
+		"you: use the node's own settings, under Nodes in Settings."
 	tellSeat     = "Only an agent does this, as part of its own work."
 	tellReady    = "Only an open artifact reports that it has finished drawing."
 	tellApproval = "A call an agent waits on is approved by a person, so this stays with " +

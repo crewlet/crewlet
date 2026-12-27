@@ -448,6 +448,32 @@ func (a *attachment) fetch(n, maxBytes int, wait time.Duration, take func(mail))
 	return a.readFrom(a.cons, n, maxBytes, wait, take)
 }
 
+// firstWaits is how long each read of the topic that a cycle may begin with waits: a
+// poll, and where that ran out and [attachment.asksForNone], a read of what the topic
+// holds now, whose empty answer is the broker's word that nothing waits.
+//
+// THE POLL FIRST: a message just published may not be counted yet. So an idle seat that
+// owes a return is held up by one answer more than one that owes none: a round trip, and
+// where the answer is lost what finds any lost read, a third of the ack window at the
+// latest ([Queue.unansweredRead]; 10 minutes as shipped).
+func (a *attachment) firstWaits() [2]time.Duration { return [2]time.Duration{a.q.fetchWait(), 0} }
+
+// asksForNone reports whether something waits here for the topic to hold no mail: a
+// return the loop owes behind it, or late mail behind a deferral (behind.go). A poll that
+// ran out does not say so: a message that loads slower than a poll runs it out as well
+// ([jsapi.RanOut]).
+func (a *attachment) asksForNone() bool {
+	if a.blocked() {
+		return false
+	}
+	a.spacedMu.Lock()
+	owed := len(a.spaced) > 0
+	a.spacedMu.Unlock()
+	a.asideMu.Lock()
+	defer a.asideMu.Unlock()
+	return owed || len(a.heads)+len(a.behind) > 0
+}
+
 // readFrom is one read of box, waiting up to wait, that hands each message to take and
 // then looks after what box should have handed out.
 func (a *attachment) readFrom(box mailbox, n, maxBytes int, wait time.Duration, take func(mail)) (pullEnd, error) {
@@ -975,13 +1001,19 @@ func (a *attachment) takeOne(ctx context.Context, h queue.Handler) {
 	if took {
 		return
 	}
-	//nolint:contextcheck // a fetch runs on the attachment's fetch scope, never the loop's: see [attachment.fetching]
-	end, err := a.fetch(1, 0, a.q.fetchWait(), func(msg mail) {
-		took = true
-		a.dispatchOne(ctx, msg, false, h)
-	})
+	end, err := pullAnswered, error(nil)
+	for _, wait := range a.firstWaits() {
+		//nolint:contextcheck // a fetch runs on the attachment's fetch scope, never the loop's: see [attachment.fetching]
+		end, err = a.fetch(1, 0, wait, func(msg mail) {
+			took = true
+			a.dispatchOne(ctx, msg, false, h)
+		})
+		if err != nil || took || end != pullAnswered || ctx.Err() != nil || !a.asksForNone() {
+			break
+		}
+	}
 	switch {
-	case end.answered() && !took:
+	case end == pullNone && !took:
 		a.sendSpaced()
 		a.readmitBehind()
 	case !took:
@@ -1045,8 +1077,7 @@ func (a *attachment) logLaneFetchErr(ctx context.Context, err error) {
 		"mail is read as usual and the lane is asked again on the next one"
 	if errors.Is(err, errUnanswered) {
 		detail = "the broker did not answer the priority lane's read within a third of " +
-			"the ack window; the cycle ends, and what it held waits, unspent, for the " +
-			"next, which reads the lane first"
+			"the ack window; the cycle ends, and what it held waits, unspent, for the next"
 	}
 	a.log.Warn("lane_fetch_failed", "error", err.Error(), "detail", detail)
 }
@@ -1458,7 +1489,7 @@ func (a *attachment) sendSpaced() {
 }
 
 // sendSpacedIfEmptied sends the spaced returns the loop owes once the broker
-// has answered, with nothing left to deliver, a pull sent after the newest was
+// has answered, with its word that none waited, a pull sent after the newest was
 // owed: one whose answer came after its fetch presumed it gone. A presumption
 // is no answer ([puller.ask]), and taken for one under a stalled member it
 // sent a return the broker served ahead of the mail still waiting (#2480). A

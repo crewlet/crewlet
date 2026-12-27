@@ -25,8 +25,10 @@ import (
 func copilotRepoLaunched(t *testing.T, files map[string]string) (Paths, string) {
 	t.Helper()
 	p, work := codexRepoBox(t, files)
-	if err := os.MkdirAll(p.CopilotSkills(), 0o700); err != nil {
-		t.Fatal(err)
+	for _, dir := range []string{p.CopilotSkills(), p.CopilotInstructionsDir()} { // as the run's script makes them
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
 	}
 	bin, err := noteHelperBinary(linuxBuild(runtime.GOARCH))
 	if err != nil {

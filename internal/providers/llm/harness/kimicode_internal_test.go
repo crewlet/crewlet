@@ -37,7 +37,7 @@ func fakeChannel(ch harnessprofile.Channel) map[string]any {
 	}
 	return map[string]any{
 		"args": args,
-		"file": map[string]any{"name": ch.File.Name, "template": ch.File.Template},
+		"file": map[string]any{"name": ch.File.Name, "template": ch.File.Template, "escape": string(ch.File.Escape)},
 	}
 }
 
@@ -98,6 +98,34 @@ func TestKimiCodeNeverHandsItsHarnessAnAgentFileWithNoBody(t *testing.T) {
 		}
 		if tc.system != "" && !strings.Contains(body, tc.system) {
 			t.Errorf("%s: the body does not carry the call's system prompt:\n%s", name, body)
+		}
+	}
+}
+
+// A PROMPT REACHES THE MODEL AS IT IS WRITTEN, on either channel: Kimi Code
+// fills in the names it knows across the whole agent file, in one pass, and
+// what is left of the engine's text after that pass is the text.
+//
+// Mutations, each red: drop `escape` from either channel's file; break the
+// `${` by a name that is filled in.
+func TestAPromptReachesKimiCodesModelAsItIsWritten(t *testing.T) {
+	t.Parallel()
+	kimi := kimiCode(t)
+	p := fakeProvider(t, map[string]string{"FAKE_PROMPT_FILE": "--agent-file"}, map[string]any{
+		"system_prompt":        fakeChannel(kimi.SystemPrompt),
+		"append_system_prompt": fakeChannel(kimi.AppendSystemPrompt),
+	})
+	const system = "Run it in ${cwd}, never in $${cwd} or ${base_prompt}. ${now}, $HOME and ${ stay, as does ${"
+	fills := strings.NewReplacer("${cwd}", "/the/calls/own", "${base_prompt}", "THE VENDOR'S", "${role_additional}", "")
+	for _, agent := range []bool{true, false} {
+		got, err := ask(t, p, llm.Request{Agent: agent, Messages: []llm.Message{
+			{Role: llm.RoleSystem, Content: system}, {Role: llm.RoleUser, Content: "the build is red"}}})
+		if err != nil {
+			t.Fatalf("for a seat %v: Complete: %v", agent, err)
+		}
+		_, _, file := splitFileProbe(t, got.Content)
+		if read := fills.Replace(file); !strings.Contains(read, system) {
+			t.Errorf("for a seat %v: the model reads\n%s\nwant in it, as it is written,\n%s", agent, read, system)
 		}
 	}
 }

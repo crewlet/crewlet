@@ -16,8 +16,8 @@ import (
 // kubernetes box keeps it alive or ends it, and only the node that made a box
 // drives it (ADR-0065), so a node gone for good would leave its boxes to run
 // to their pods' deadlines, holding the namespace's quota. Each meter pass
-// asks the fleet's roster about every node of its own fleet that owns a box
-// pod not yet ended; one gone for longer than [kubeAbandonedAfter] has its
+// asks the fleet's roster how long every node of its own fleet that owns a box
+// pod not yet ended has run no engine; one silent for [kubeAbandonedAfter] has its
 // boxes counted to their end and deleted, paused ones alike. A node of
 // another fleet is never judged: this fleet's roster cannot see it.
 
@@ -30,8 +30,8 @@ const kubeSweepMargin = 4 * DefaultPollInterval
 // ends its boxes.
 func (k *KubeBoxes) kubeAbandonedAfter() time.Duration { return k.opts.HostGrace + kubeSweepMargin }
 
-// sweep ends the box pods among pods whose node has been gone from roster for
-// [KubeBoxes.kubeAbandonedAfter] at at, the API server's time of the list.
+// sweep ends the box pods among pods whose node has run no engine for
+// [KubeBoxes.kubeAbandonedAfter]. at is the API server's time of the list.
 func (k *KubeBoxes) sweep(ctx context.Context, roster NodeRoster, pods []corev1.Pod, at time.Time) {
 	fleet, _, _ := strings.Cut(k.opts.Owner, "/")
 	byNode := map[string][]*corev1.Pod{}
@@ -45,35 +45,18 @@ func (k *KubeBoxes) sweep(ctx context.Context, roster NodeRoster, pods []corev1.
 		}
 		byNode[node] = append(byNode[node], p)
 	}
-	k.mu.Lock()
-	for node := range k.absent {
-		if _, owns := byNode[node]; !owns {
-			delete(k.absent, node)
-		}
-	}
-	k.mu.Unlock()
 	for _, node := range slices.Sorted(maps.Keys(byNode)) {
 		if ctx.Err() != nil {
 			return
 		}
-		present, err := roster.Present(ctx, node)
+		silent, err := roster.Silent(ctx, node)
 		if err != nil {
 			log.WarnContext(ctx, "kubernetes_box_owner_unknown", "node", node, "error", err.Error(),
-				"detail", "the fleet's roster could not say whether the node that made these boxes is present; "+
+				"detail", "it could not be told how long the node that made these boxes has run no engine; "+
 					"nothing is decided about them this pass")
 			continue
 		}
-		k.mu.Lock()
-		since, seen := k.absent[node]
-		switch {
-		case present:
-			delete(k.absent, node)
-		case !seen:
-			since = at
-			k.absent[node] = at
-		}
-		k.mu.Unlock()
-		if present || at.Sub(since) < k.kubeAbandonedAfter() {
+		if silent < k.kubeAbandonedAfter() {
 			continue
 		}
 		for _, p := range byNode[node] {

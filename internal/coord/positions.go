@@ -130,6 +130,11 @@ type NodePositions struct {
 	KeptSince Stored[InPositions] `json:"kept_since,omitzero"`
 	KeptTo    Stored[InPositions] `json:"kept_to,omitzero"`
 
+	// LastRan is when an engine last ran on the node, on a row written before the start of the one
+	// there was over, copied off the row before ([NodePositions.Ran]): a node that fails each start
+	// goes on writing rows and runs none. Zero is one that ran as it wrote the row.
+	LastRan Stored[InPositions] `json:"last_ran,omitzero"`
+
 	// Domains is this node's position on each log it runs, keyed by the
 	// log's domain name.
 	Domains map[string]DomainPosition `json:"domains"`
@@ -148,14 +153,28 @@ type NodePositions struct {
 }
 
 // Kept is since when p's node has kept its row, as it was read back: since its run
-// of rows began, or since this one where the last before it is older than within,
-// or nobody said. Each stamp is the store's, so a node that was suspended, or that
+// of rows began, or since this one where the last before it is older than within, or
+// later than it (the store's clock was set back in between), or nobody said. Each stamp is the store's, so a node that was suspended, or that
 // restarted in between, is judged as any other.
 func (p NodePositions) Kept(within time.Duration) Stored[InPositions] {
-	if p.KeptTo.IsZero() || p.StoredAt.Since(p.KeptTo) > within {
+	if p.KeptTo.IsZero() || p.StoredAt.Before(p.KeptTo) || p.StoredAt.Since(p.KeptTo) > within {
 		return p.StoredAt
 	}
 	return p.KeptSince
+}
+
+// Ran is when an engine last ran on p's node, as it was read back.
+func (p NodePositions) Ran() Stored[InPositions] { return lastRan(p.LastRan, p.StoredAt) }
+
+// lastRan is what a row stored at stored says of when its node last ran, said on it. THE EARLIER OF
+// THE TWO: the store's clock may have been set back in between, and a node that fails its starts
+// would count as having just run until it had caught up. The first row of a node that never ran is
+// where its count begins.
+func lastRan(said, stored Stored[InPositions]) Stored[InPositions] {
+	if !said.IsZero() && said.Before(stored) {
+		return said
+	}
+	return stored
 }
 
 // PositionRegister is the fleet's record of where every node stands.

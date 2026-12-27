@@ -185,10 +185,9 @@ func piScript(req sandbox.RunRequest, session Session, paths Paths, extension st
 	line(`printf 'id %%s\ncontinued %%s\nwhy %%s\nunchecked %%s\nrelease %%s\n' "$s" "$k" "$w" "$u" "$v" > %s`,
 		q(paths.SessionRecord()))
 	// THE CHECKOUTS IN THE WORKSPACE ([Pi.checkoutHome]), and once
-	// pi has stopped, on a failure before and on a teardown's signal, the
-	// agent directory's own instruction file back and what a firing left out
-	// said, each step whatever came of the other ([everyStep]); a run killed
-	// outright leaves the put-back to the next run's clear ([homeKeeper]).
+	// pi has stopped, on a failure before and on a teardown's signal, their
+	// state ended and what a firing left out said, each step whatever came of
+	// the other ([everyStep]).
 	home := Pi{}.checkoutHome(paths)
 	line(`piput() { %s; }`, home.ended(Pi{}.homeRestore(paths)))
 	line(`piquit() { trap '' USR1; trap - EXIT TERM INT HUP; end "$harness"; harness=; piput; exit "$1"; }`)
@@ -760,6 +759,7 @@ func (p Pi) writeExtension(ctx context.Context, box sandbox.Sandbox, paths Paths
 	settings := piExtensionSettings{System: system, Cap: max(req.Limits.MaxTurns, 0),
 		Required: piRequired(servers), MCPFiles: piMCPFiles(paths), SettingsFiles: piSettingsFiles(paths),
 		Listed: len(skills) > 0, Checkouts: nested, Record: paths.SessionRecord(),
+		Sections: paths.PiCheckoutSections(), AgentDir: paths.PiAgentDir(),
 		Hold: holdSettingsOf(hold, paths.PiNoteHelper(), paths),
 		Left: piLeft{File: paths.PiLeft(), Type: piShellsEvent, Max: sandbox.MaxShellsNamed}}
 	for _, name := range slices.Sorted(maps.Keys(servers)) {

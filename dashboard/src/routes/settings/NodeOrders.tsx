@@ -47,6 +47,7 @@ import {
 import { engineWords, refusalText } from "~/lib/refusal.ts";
 import { pathSegment, rest, RestError } from "~/protocol/index.ts";
 import type { FleetAnswer, FleetNode } from "~/protocol/index.ts";
+import { Problems } from "~/ui/Problems.tsx";
 import { AwayTag } from "./AwayTag.tsx";
 
 const VERB: Record<NodeOp, string> = {
@@ -87,7 +88,7 @@ const MODES = modes("As usual");
 const MODES_AGAIN = modes("Same as the last try");
 
 /** What a restart can cost where the fleet can't spare the node (`engine.BrokerNeedsNode`). */
-const UNSPARED =
+export const UNSPARED =
   "The broker may stop writing until enough of its members are back, and messages that only this node’s copy holds may be lost for good.";
 
 /** And where the node wouldn't start again (`engine.WouldNotStart`). */
@@ -98,7 +99,7 @@ const NOT_BACK =
 const UNDONE = "What only this node does isn’t done until it’s started.";
 
 /** What the last order came back with, where the node didn't take it. */
-interface Refused {
+export interface Refused {
   /** The engine's own code for it, "" where it isn't the engine's answer. */
   code: string;
   words: string;
@@ -107,7 +108,7 @@ interface Refused {
   forceable: boolean;
 }
 
-function refusedBy(err: unknown): Refused {
+export function refusedBy(err: unknown): Refused {
   if (!(err instanceof RestError) || err.fault) {
     return { code: "", words: refusalText(err), hint: "", forceable: false };
   }
@@ -127,6 +128,18 @@ function refusedBy(err: unknown): Refused {
     hint: err.hint,
     forceable: Array.isArray(actions) && actions.includes("force"),
   };
+}
+
+/** Why an order wasn't taken, and what to do about it. */
+export function OrderRefusal({ refused }: { refused: Refused }) {
+  return (
+    <Callout variant={refused.forceable ? "warning" : "danger"} role="alert">
+      <span className="col" style={{ gap: 6 }}>
+        <Problems detail={refused.words} />
+        {refused.hint && <span className="t-caption">{refused.hint}</span>}
+      </span>
+    </Callout>
+  );
 }
 
 /** What giving the order all the same can cost, by what refused it. */
@@ -434,14 +447,7 @@ export function NodeOrderDialog({
       onConfirm={give}
       onClose={onClose}
     >
-      {refused && (
-        <Callout variant={refused.forceable ? "warning" : "danger"} role="alert">
-          <span className="col" style={{ gap: 6 }}>
-            <span>{refused.words}</span>
-            {refused.hint && <span className="t-caption">{refused.hint}</span>}
-          </span>
-        </Callout>
-      )}
+      {refused && <OrderRefusal refused={refused} />}
     </ConfirmModal>
   );
 }

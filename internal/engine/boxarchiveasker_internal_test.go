@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/signedask/signedasktest"
+	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // askedFor is node-b's ask, as its launch of t3 makes it, for the box t2 left
@@ -242,12 +243,13 @@ func TestANextTurnStartsFromItsKeepersAnswer(t *testing.T) {
 // A NODE THAT DRAINS IS ASKED FOR THE BOXES IT KEEPS: its seats move because it does, their next
 // turns want those boxes, and it serves them until it goes. One that is down and started again
 // isn't asked and isn't taken for gone: the launch ends, for its message to wait, until the
-// node is back or its entry has lapsed, however many of its starts failed; nor is one that
-// stopped serving the ask on its way down. One that somebody stopped is gone, since nobody can
-// say when it is started.
+// node is back, however many of its starts failed, or its entry has lapsed and it has been silent
+// for the host grace; nor is one that stopped serving the ask on its way down. One that somebody
+// stopped is gone, since nobody can say when it is started.
 //
 // Mutation: ask a node only while it holds its presence, or whatever process the record names;
-// start a new box while the node starts or stops, or once a start of it failed, or wait for one that is overdue or stopped.
+// start a new box while the node starts or stops, once a start of it failed or its entry lapsed, or
+// wait for one that is stopped.
 func TestANodeThatDrainsIsAskedForItsBoxes(t *testing.T) {
 	t.Parallel()
 	gone := movedBox{loss: executorkeep.BoxKeeperGone}
@@ -267,7 +269,7 @@ func TestANodeThatDrainsIsAskedForItsBoxes(t *testing.T) {
 		"down":                               {state: coord.AwayGone, waits: true},
 		"starting":                           {state: coord.AwayStarting, waits: true},
 		"starting after a start that failed": {state: coord.AwayStarting, failed: true, waits: true},
-		"overdue":                            {state: coord.AwayStarting, overdue: true, want: gone},
+		"overdue":                            {state: coord.AwayStarting, overdue: true, waits: true},
 		"failed":                             {state: coord.AwayFailed, waits: true},
 		"stopped":                            {state: coord.AwayStopped, want: gone},
 	} {
@@ -303,9 +305,10 @@ func TestANodeThatDrainsIsAskedForItsBoxes(t *testing.T) {
 
 // WHETHER A MESSAGE WAITS DOESN'T HANG ON WHEN SOMEBODY LOOKS: a keeper whose engine fails at each
 // start is starting, failed or gone by turns, and is waited for in each, told as what it is. Once
-// nothing answers for it any more, it is gone.
+// nothing answers for it any more, it is gone after the host grace.
 //
-// Mutations, each red: take a node whose engine failed for gone, or one that starts after that.
+// Mutations, each red: take a node whose engine failed for gone, one that starts after that, or one
+// whose entry has just lapsed.
 func TestAKeeperWhoseStartsFailIsWaitedForAtEveryLook(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -318,11 +321,11 @@ func TestAKeeperWhoseStartsFailIsWaitedForAtEveryLook(t *testing.T) {
 			if entry, _ := standsAs(t, w, "node-a"); entry.State != state {
 				t.Fatalf("the record says %+v, want the node %s", entry, state)
 			}
-			want := "node node-a, which keeps the box, is starting again"
+			why := "is starting again"
 			if failed > 0 {
-				want = fmt.Sprintf("node node-a, which keeps the box, has yet to get its engine started "+
-					"(failed starts in a row: %d)", failed)
+				why = fmt.Sprintf("has yet to get its engine started (failed starts in a row: %d)", failed)
 			}
+			want := "node node-a, which keeps the box, " + why + " (evicting it ends the wait, without the box)"
 			if moved := e.moveKept(t.Context(), askedFor); moved.unread == nil || moved.unread.Error() != want {
 				t.Errorf("%s after %d failed starts, the ask ended %+v, want its message to wait: %s", state, failed, moved, want)
 			}
@@ -344,6 +347,15 @@ func TestAKeeperWhoseStartsFailIsWaitedForAtEveryLook(t *testing.T) {
 			<-n.ended
 		}
 		time.Sleep(awayTTL + time.Second)
+		if moved := e.moveKept(t.Context(), askedFor); moved.unread == nil {
+			t.Errorf("as its entry has lapsed, the ask ended %+v, want its message to wait", moved)
+		}
+		// Another node is heard meanwhile, for the grace from its first row on.
+		peer := &stateLog{fleet: w.Fleet, nodeID: "node-b"}
+		for range sandbox.DefaultHostGrace/statelog.PositionHeartbeat + 1 {
+			time.Sleep(statelog.PositionHeartbeat)
+			peer.publishPositions(t.Context())
+		}
 		if moved := e.moveKept(t.Context(), askedFor); moved != (movedBox{loss: executorkeep.BoxKeeperGone}) {
 			t.Errorf("once nothing answers for the node, the ask ended %+v, want its keeper gone", moved)
 		}

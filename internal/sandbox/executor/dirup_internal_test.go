@@ -32,11 +32,11 @@ func TestADirectoryIsFoundInTheShellItself(t *testing.T) {
 }
 
 // EVERY WALK UP ENDS IN A BOX THAT CAN START NO dirname, and has found all it would with one:
-// the directories a gate makes again for the home's file, the checkout above a start directory, the `.mcp.json` files Muse Code reads and its guard names, and the
-// directories OpenCode reads plugins from. Under every sh a box may have, each held to two
-// seconds of processor time, which a walk without an end uses up.
+// the checkout above a start directory, the `.mcp.json` files Muse Code reads and its guard
+// names, and the directories OpenCode reads plugins from. Under every sh a box may have, each
+// held to two seconds of processor time, which a walk without an end uses up.
 //
-// Mutation: ask dirname for the next directory in any of the five, and its row goes red.
+// Mutation: ask dirname for the next directory in any of the four, and its row goes red.
 func TestEveryWalkUpEndsWithoutDirname(t *testing.T) {
 	t.Parallel()
 	const without = "ulimit -t 2; dirname() { return 1; }; "
@@ -69,17 +69,6 @@ func TestEveryWalkUpEndsWithoutDirname(t *testing.T) {
 			}
 			return repo, start
 		}
-		t.Run("a home's file in directories made again", func(t *testing.T) {
-			t.Parallel()
-			h, agent, work := candidateHome(t, []string{"AGENTS.md"})
-			live := agent + "/made/for it/AGENTS.md"
-			h.agents = []string{live}
-			// What the hold made is gone again before the gate writes.
-			run(t, work, h.prepare()+"rm -rf "+shellword.Quote(agent+"/made")+"\n"+h.compose())
-			if got := readAt(live); !strings.Contains(got, "REPO\n") {
-				t.Errorf("the gate wrote %q, want the repository's section", got)
-			}
-		})
 		t.Run("the checkout above a start directory", func(t *testing.T) {
 			t.Parallel()
 			repo, start := nested(t)
