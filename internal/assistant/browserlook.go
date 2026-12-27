@@ -11,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/cards"
 	"github.com/crewlet/crewlet/internal/assistant/catalog"
 	"github.com/crewlet/crewlet/internal/assistant/exec"
+	"github.com/crewlet/crewlet/internal/assistant/plan"
 	"github.com/crewlet/crewlet/internal/assistant/proposal/approval"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/provenance"
@@ -179,7 +180,8 @@ func (s *Service) rowFacts(ctx context.Context, read exec.Grant, st wire.PlanSte
 	if !onRow || !keyLike(row["kind"]) || !keyLike(row["handle"]) {
 		return ""
 	}
-	got := s.readSeat(ctx, read, row["kind"], wire.PlanSeat{Handle: row["handle"], Lane: row["lane"]})
+	// A row stands on the Agents tab, so the integration is connected.
+	got := s.readSeat(ctx, read, plan.Setup{Kind: row["kind"]}, wire.PlanSeat{Handle: row["handle"], Lane: row["lane"]})
 	if got.StatusLabel == "" {
 		return ""
 	}
