@@ -678,6 +678,34 @@ func TestAFileIsCopiedOutAsItChanges(t *testing.T) {
 	}
 }
 
+// THE ONE LINK IS REFUSED TO NOBODY WHILE IT STANDS. net/http asks for a second one where a
+// request comes in the moment that the first is still on its way to those who share it, and
+// one refused then would fail over a link that is there.
+func TestAQuestionWaitsForTheOneLinkWhileItStands(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		dial := newBoxEnd(strings.NewReader(""), io.Discard).client.Transport.(*http.Transport).DialContext
+		link, err := dial(t.Context(), "tcp", "engine:80")
+		if err != nil {
+			t.Fatal(err)
+		}
+		second := make(chan error, 1)
+		go func() {
+			_, err := dial(t.Context(), "tcp", "engine:80")
+			second <- err
+		}()
+		synctest.Wait()
+		select {
+		case err := <-second:
+			t.Fatalf("while the link stood, another was answered with %v", err)
+		default:
+		}
+		_ = link.Close()
+		if err := <-second; err == nil || err.Error() != "the engine is gone" {
+			t.Errorf("once the link was gone, another was answered with %v", err)
+		}
+	})
+}
+
 // A RUN WHOSE FILES CANNOT BE FOLLOWED IS ENDED, and says why: the engine would go on
 // reading them as though nothing more had come.
 func TestAFileThatCannotBeCopiedEndsItsRun(t *testing.T) {

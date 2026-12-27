@@ -53,19 +53,30 @@ func do(ctx context.Context, stdin io.Reader, stdout io.Writer, open func() stri
 type boxEnd struct{ client *http.Client }
 
 func newBoxEnd(stdin io.Reader, stdout io.Writer) *boxEnd {
-	link := &streams{Reader: stdin, Writer: stdout, close: func() error { return nil }}
+	gone := make(chan struct{})
+	link := &streams{Reader: stdin, Writer: stdout, close: sync.OnceValue(func() error {
+		close(gone)
+		return nil
+	})}
 	var given atomic.Bool
 	return &boxEnd{client: &http.Client{Transport: &http.Transport{
 		Protocols: plainHTTP2(), DisableCompression: true,
 		HTTP2: &http.HTTP2Config{StrictMaxConcurrentRequests: true, MaxReceiveBufferPerStream: streamWindow,
 			SendPingTimeout: pingAfter, PingTimeout: pingWithin},
 		// THERE IS ONE LINK, and an engine that is gone does not come back over
-		// another.
-		DialContext: func(context.Context, string, string) (net.Conn, error) {
-			if !given.CompareAndSwap(false, true) {
-				return nil, errors.New("the engine is gone")
+		// another. Nor is a second one refused while the first stands: the
+		// transport asks for it where a request comes before the one that dialed has
+		// put the link among those it shares, and takes the first as it is there.
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			if given.CompareAndSwap(false, true) {
+				return link, nil
 			}
-			return link, nil
+			select {
+			case <-gone:
+				return nil, errors.New("the engine is gone")
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
 		},
 	}}}
 }

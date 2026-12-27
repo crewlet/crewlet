@@ -375,7 +375,8 @@ func TestTheClosedSetsKnowTheirOwn(t *testing.T) {
 func TestWhatFillsAnAddressStaysInItsPlace(t *testing.T) {
 	for _, c := range []struct{ address, value, want string }{
 		{"https://api.example.com/issues/{x}/comments", "42", "https://api.example.com/issues/42/comments"},
-		{"https://api.example.com/issues/{x}/comments", "42/../../admin?x=1#y", "https://api.example.com/issues/42%2F..%2F..%2Fadmin%3Fx=1%23y/comments"},
+		{"https://api.example.com/issues/{x}/comments", "42/admin?x=1#y", "https://api.example.com/issues/42%2Fadmin%3Fx=1%23y/comments"},
+		{"https://api.example.com/issues/{x}/comments", ".../.a/b..", "https://api.example.com/issues/...%2F.a%2Fb../comments"},
 		{"https://api.example.com/issues/{x}", "%2e%2e", "https://api.example.com/issues/%252e%252e"},
 		{"https://api.example.com/search?q={x}&n=5", "a b&n=9", "https://api.example.com/search?q=a+b%26n%3D9&n=5"},
 		{"https://{x}.example.com/api", "Acme-2", "https://acme-2.example.com/api"},
@@ -386,6 +387,10 @@ func TestWhatFillsAnAddressStaysInItsPlace(t *testing.T) {
 		{"{x}?all=1", "https://git.example.com", "https://git.example.com?all=1"},
 
 		{"https://api.example.com/issues/{x}", "..", ""},
+		{"https://api.example.com/issues/{x}/comments", "42/../../admin", ""},
+		{"https://api.example.com/issues/{x}", "./42", ""},
+		{"https://api.example.com/issues/%2E%2e/{x}", "42", ""},
+		{"https://api.example.com/issues/%zz/{x}", "42", ""},
 		{"https://api.example.com/issues/.{x}", ".", ""},
 		{"https://api.example.com/issues/{x}", "", ""},
 		{"https://{x}.example.com/api", "evil.example/x#", ""},

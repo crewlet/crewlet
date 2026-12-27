@@ -1473,6 +1473,10 @@ type Profile struct {
 	// in its argv, or nil where no measured way exists ([ToolsOff]).
 	ToolsOff *ToolsOff `yaml:"tools_off,omitempty"`
 
+	// Boxed is how the harness runs with its own tools in a closed box, or nil where
+	// no measured way exists ([Boxed]).
+	Boxed *Boxed `yaml:"boxed,omitempty"`
+
 	// SeedFiles are settings files written before a call, for vendors taking
 	// tool policy from a file ([SeedFile]).
 	SeedFiles []SeedFile `yaml:"seed_files,omitempty"`
@@ -2140,6 +2144,7 @@ func (p *Profile) problems() []string {
 	p.validateHostTools(add)
 	p.validateHostSettings(add)
 	p.validateToolsOff(add)
+	p.validateBoxed(add)
 	p.validateImageInput(add)
 	for i, f := range p.SeedFiles {
 		if strings.TrimSpace(f.Path) == "" {

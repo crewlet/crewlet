@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/providers/llm"
+	"github.com/crewlet/crewlet/internal/providers/llm/harness/boxrun"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/childrun"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 )
@@ -109,6 +110,9 @@ type invocation struct {
 	// first line of it that says the plan is spent.
 	spent *spentLog
 
+	// box is where the child runs, nil for this machine.
+	box *boxedRun
+
 	// hooks and janitor are the provider's: the suite's seams, and where a
 	// capture something still holds at the end goes.
 	hooks   *runHooks
@@ -122,6 +126,9 @@ type runHooks struct {
 
 	// limited is told each child's arguments and how long it is given.
 	limited func(args []string, limit time.Duration)
+
+	// boxed is [boxrun.Run], where a case plays the box.
+	boxed func(ctx context.Context, start boxrun.Exec, helper boxrun.Helper, job boxrun.Job) (*boxrun.Outcome, error)
 }
 
 // child is the seams of the child a run starts.
@@ -235,7 +242,11 @@ func run(ctx context.Context, in invocation) (*rawResult, error) {
 	if in.stdin != "" {
 		stdin = strings.NewReader(in.stdin)
 	}
-	ended, err := childrun.Run(callCtx, childrun.Spec{
+	start := childrun.Run
+	if in.box != nil {
+		start = in.box.run
+	}
+	ended, err := start(callCtx, childrun.Spec{
 		Binary: string(in.binary), Args: in.args, Dir: in.dir, Env: in.env, Stdin: stdin,
 		OutDir: in.outDir, Setting: in.setting, InMemory: in.credential,
 		Out:   out,

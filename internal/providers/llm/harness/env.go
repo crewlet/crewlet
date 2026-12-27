@@ -79,6 +79,11 @@ func childEnv(p harnessprofile.Profile, c *Checkout, extra map[string]string, au
 	// sandbox's by five names. Anything else a harness needs is declared — in the
 	// profile's passthrough_env, or the operator's env.
 	env := hostbox.Inherit()
+	if c.boxed {
+		// A box has a PATH, a locale and a network of its own, and nothing of this
+		// machine's ([boxedRun.bring] adds what does carry over).
+		env = map[string]string{}
+	}
 
 	// The isolation. Every path a harness could keep state under is pointed
 	// inside the seat's own home; XDG_CACHE_HOME is the one exception,
