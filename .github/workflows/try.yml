@@ -14,12 +14,12 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'look ./internal/engine TestALogThatThisNodeNeverRead|RightBelowATrim|TestATrimNames 60'
-          - 'brkset t18-other-floor-uncarried t19-other-floor-known-peer'
-          - 'brkset t21-status-without-doubt t22-status-refusal-without'
-          - 'seeds 10160000-10160170'
-          - 'seeds 10160170-10160340'
-          - 'seeds 10160340-10160500'
+          - 'cases'
+          - 'seeds 11000000-11000100'
+          - 'seeds 11000100-11000200'
+          - 'seeds 11000200-11000300'
+          - 'seeds 11000300-11000400'
+          - 'seeds 11000400-11000500'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -28,7 +28,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 9580717ec5542b3859d9e2290a4903ae5c14f047
+          ref: 95ef61cfee7ecb9afb50fa6edb3111c93f301ea6
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
