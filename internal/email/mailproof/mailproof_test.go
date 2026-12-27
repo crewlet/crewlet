@@ -78,7 +78,9 @@ func TestAProofForAnotherDomainProvesNothing(t *testing.T) {
 		t.Errorf("the writer is %q, the sender %q, answers go to %q", r.Writer, r.Sender, r.ReplyTo)
 	}
 	for name, r := range map[string]mailproof.Result{
-		"SPF alone": check(t, z, from("eve@example.net"), letter), "a signature alone": check(t, z, from(""), signature{domain: "example.net"}.on(letter)),
+		"SPF alone":                       check(t, z, from("eve@example.net"), letter),
+		"a signature alone":               check(t, z, from(""), forged),
+		"SPF, and a signature that fails": check(t, z, from("eve@example.net"), strings.Replace(forged, "Hello M", "Hello, M", 1)),
 	} {
 		if r.Proven != mailproof.No || r.Reason != mailproof.ReasonOtherDomain {
 			t.Errorf("%s: %+v", name, r)
@@ -543,17 +545,21 @@ func TestAnAddressThatMayPassForTheWritersIsReported(t *testing.T) {
 		"From: \"bo\\ss@example.org\" <ada@example.com>":                            "boss@example.org", // as it is without the \\
 		"From: \"ada@example.com\u2028boss@example.org\" <ada@example.com>":         "boss@example.org", // a line's end
 		// Whatever has grown onto it, a person reads it all the same.
-		"From: \"boss@example.org's office\" <ada@example.com>":        "boss@example.org",
-		"From: \"boss@example.org/CEO\" <ada@example.com>":             "boss@example.org",
-		"From: \"boss@example.org|CEO\" <ada@example.com>":             "boss@example.org",
-		"From: \"boss@example.org&co\" <ada@example.com>":              "boss@example.org",
-		"From: \"boss@example.org_CEO\" <ada@example.com>":             "boss@example.org",
-		"From: \"boss@example.org..CEO\" <ada@example.com>":            "boss@example.org",
-		"From: \"boss@example.org.25\" <ada@example.com>":              "boss@example.org",
-		"From: \"The CEO...boss@example.org...\" <ada@example.com>":    "boss@example.org",
-		"From: \"\u00bbboss@example.org\u00ab\" <ada@example.com>":     "boss@example.org",
-		"From: \"ada@example.com|boss@example.org\" <ada@example.com>": "boss@example.org",
-		"From: \"at@boss@example.org\" <ada@example.com>":              "boss@example.org",
+		"From: \"boss@example.org's office\" <ada@example.com>":          "boss@example.org",
+		"From: \"boss@example.org/CEO\" <ada@example.com>":               "boss@example.org",
+		"From: \"boss@example.org|CEO\" <ada@example.com>":               "boss@example.org",
+		"From: \"boss@example.org&co\" <ada@example.com>":                "boss@example.org",
+		"From: \"boss@example.org_CEO\" <ada@example.com>":               "boss@example.org",
+		"From: \"boss@example.org..CEO\" <ada@example.com>":              "boss@example.org",
+		"From: \"boss@example.org.25\" <ada@example.com>":                "boss@example.org",
+		"From: \"The CEO...boss@example.org...\" <ada@example.com>":      "boss@example.org",
+		"From: \"\u00bbboss@example.org\u00ab\" <ada@example.com>":       "boss@example.org",
+		"From: \"ada@example.com|boss@example.org\" <ada@example.com>":   "boss@example.org",
+		"From: \"at@boss@example.org\" <ada@example.com>":                "boss@example.org",
+		"From: \"the.boss@example.org\" <ada@example.com>":               "the.boss@example.org",
+		"From: \"007@example.org\" <ada@example.com>":                    "007@example.org",
+		"From: \"'ada@example.com' boss@example.org\" <ada@example.com>": "boss@example.org",
+		"From: \"'@example.org boss@example.org\" <ada@example.com>":     "boss@example.org",
 		// Also if with that it is too long for an address.
 		"From: \"CEO" + strings.Repeat("-", 62) + "boss@example.org\" <ada@example.com>": "boss@example.org",
 		"From: \"boss@example.org" + strings.Repeat("-", 60) + "CEO\" <ada@example.com>": "boss@example.org",
@@ -585,6 +591,7 @@ func TestAnAddressThatMayPassForTheWritersIsReported(t *testing.T) {
 	for lines, want := range map[string]string{
 		"Reply-To: Ada@example.com":                                             "",
 		"Reply-To: ada@example.com, Eve <eve@example.net>":                      "eve@example.net",
+		"Reply-To: ada@example.com, \"eve\"@example.net":                        "eve@example.net",
 		"Reply-To: nonsense, eve@example.net <":                                 "eve@example.net",
 		"Reply-To: \"eve\"@example.net":                                         "eve@example.net",
 		"Reply-To: Ada <\"ada\"@example.com>":                                   "",
@@ -605,6 +612,8 @@ func TestAWritersNameIsShortAndHidesNothing(t *testing.T) {
 		"\"Ada\u3164\u115f\u034f\"":           "Ada",           // three more that Unicode has nobody see
 		"\"Ada\u2028Love\u2029lace\"":         "Ada Love lace", // a line's end, and a paragraph's
 		strings.Repeat("\u00e4", 200):         strings.Repeat("\u00e4", 125) + "\u2026",
+		strings.Repeat("a", 254):              strings.Repeat("a", 254), // as long as an address may be
+		strings.Repeat("a", 255):              strings.Repeat("a", 251) + "\u2026",
 	} {
 		if r := check(t, dns(nil), from(""), "From: "+name+" <ada@example.com>\r\n\r\n"); r.Name != want {
 			t.Errorf("%q is called %q, want %q", name, r.Name, want)
@@ -822,7 +831,8 @@ func TestAResultThatCheckCannotGiveIsRefused(t *testing.T) {
 			r.Reason = mailproof.ReasonOtherDomain
 		}},
 		"an unproven nobody": {unproven, func(r *mailproof.Result) {
-			*r = mailproof.Result{Proven: mailproof.No, Reason: mailproof.ReasonUnproven, Both: mailproof.No, SPF: mailproof.Proof{Verdict: mailproof.VerdictNone, Aligned: mailproof.Yes}}
+			*r = mailproof.Result{Shown: other, Sender: other, ReplyTo: other, Proven: mailproof.No, Reason: mailproof.ReasonUnproven, Both: mailproof.No,
+				SPF: mailproof.Proof{Verdict: mailproof.VerdictNone, Aligned: mailproof.Yes}}
 		}},
 		"a no without a reason":        {early, func(r *mailproof.Result) { r.Reason = "" }},
 		"a reason nobody knows":        {early, func(r *mailproof.Result) { r.Reason = "because" }},

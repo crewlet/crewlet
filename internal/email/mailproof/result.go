@@ -328,5 +328,5 @@ func (r Result) Valid() bool {
 
 // within is whether name is domain, or a name below it.
 func within(name, domain string) bool {
-	return domain != "" && strings.HasSuffix("."+name, "."+domain)
+	return strings.HasSuffix("."+name, "."+domain)
 }
