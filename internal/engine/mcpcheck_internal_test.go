@@ -413,6 +413,7 @@ integrations:
   gitlab:
     enabled: true
     url: https://gitlab.acme.example
+    signing_secret: "whsec_Y3Jld2xldC10ZXN0LXNpZ25pbmcta2V5LTMyYnl0ZXM="
     provisioning:
       admin_token: "${GITLAB_ADMIN}"
       group: acme
@@ -422,7 +423,7 @@ roles:
     llm: zulu
     integrations:
       digitalocean: {enabled: true}
-      gitlab: {enabled: true}
+      gitlab: {enabled: true, access_level: 30}
 `)
 	sealed := config.MapSource{
 		envref.SealedName("digitalocean", "TOKEN", "ceo"): "digitalocean-seat-token-not-real-0001",

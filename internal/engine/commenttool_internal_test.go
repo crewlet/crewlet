@@ -415,7 +415,7 @@ func TestARunIsToldOfTheCommentAndAccessToolsOnlyWhereItsCompanyRunsWorklet(t *t
 				"the run's standing instructions": run.job.System, "the run's brief": run.job.Brief,
 				"the run's fresh brief": run.job.FreshBrief, "the run's brief on a refused resume": run.job.RefusedBrief,
 				sweptAccess:     lineWith(access, "What you can reach with your own credentials now."),
-				sweptGrant:      lineWith(access, "- Scaleway: "),
+				sweptGrant:      lineWith(access, "- Scaleway ("),
 				sweptEscalation: section(run.job.System, "## When a decision is not yours to make"),
 				sweptAsk:        section(run.job.System, "## When you need a person's answer"),
 				sweptBrowser:    lineWith(run.job.System, "can take control of your browser"),
