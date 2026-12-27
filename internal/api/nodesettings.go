@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"strings"
 
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/config"
@@ -41,9 +42,15 @@ type settingsThereAre struct {
 }
 
 // serveSettingsThereAre says what a node's settings file can hold, and what each setting takes, as this build has it. A
-// node of another release refuses what it doesn't know itself.
-func serveSettingsThereAre(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, settingsThereAre{Settings: config.Settings()})
+// node of another release refuses what it doesn't know itself. `q` keeps those whose path or description holds every
+// word of it: the whole list is more than Ask Crewlet reads in one step.
+func serveSettingsThereAre(w http.ResponseWriter, r *http.Request) {
+	all, sought := config.Settings(), strings.Fields(strings.ToLower(r.URL.Query().Get("q")))
+	settings := slices.DeleteFunc(all, func(s config.Setting) bool {
+		text := strings.ToLower(s.Path + " " + s.Description)
+		return slices.ContainsFunc(sought, func(word string) bool { return !strings.Contains(text, word) })
+	})
+	writeJSON(w, http.StatusOK, settingsThereAre{Settings: settings})
 }
 
 // serveNodeSettings answers for any node, which is asked as it is told an order: only a process on its own

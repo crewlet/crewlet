@@ -395,7 +395,7 @@ func (s Sources) ownBackups(ctx context.Context) (advisor.OwnBackups, error) {
 				Due: tests.Since, NoRoom: tests.Owed == string(backupschedule.SkipNoRoom)})
 		}
 		if n.backups.Kept > 0 {
-			out.Beside++
+			out.Beside = append(out.Beside, n.id)
 		}
 		if copies := n.backups.Copies; copies != nil {
 			elsewhere = true
@@ -405,7 +405,7 @@ func (s Sources) ownBackups(ctx context.Context) (advisor.OwnBackups, error) {
 		}
 	}
 	if elsewhere {
-		out.Beside = 0
+		out.Beside = nil
 	}
 	return out, nil
 }

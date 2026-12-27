@@ -14,6 +14,9 @@ In the dashboard, open the node under **Settings › Nodes** and press **Setting
 together there and press **Review changes**: the node says what they come to, and nothing is changed
 before you confirm.
 
+Or ask [Ask Crewlet](../concepts/assistant.md) for it in your own words. It prepares the change, and
+its card shows what the node says that comes to before you approve it.
+
 Or by command, from any machine that reaches one of the nodes:
 
 ```sh
@@ -58,11 +61,11 @@ crewlet fleet set node-b -keep
 `-wait` does so for you once it gets in, which takes its token alone. To try a changed sign-in in
 the browser first, leave it out.
 
-What holds a [restart](fleet.md#restarting-or-draining-a-node) up holds this one up for 10 more
-minutes at most. Two things hold it for as long as they last: a start that would fail, and another
-node's [copy that lacks messages](deployment.md#a-member-whose-copy-is-short) which this node's own
-copy holds. Where the copies can't be compared it goes after those minutes, and its log says that
-messages may be lost.
+It goes back by a [restart](fleet.md#restarting-or-draining-a-node), and what holds one up holds
+this one up for 10 more minutes at most. Two things hold it for as long as they last: a start that
+would fail, and another node's [copy that lacks messages](deployment.md#a-member-whose-copy-is-short)
+which this node's own copy holds. Where the copies can't be compared it goes after those minutes,
+and its log says that messages may be lost.
 
 **An administrator may change most settings.** Who gets in to the node and at what address, what
 the engine trusts, and where credentials or the company's data go take one who is signed in as
@@ -136,6 +139,10 @@ node:
 
 Crewlet then changes nothing in the file. It tells whoever asks for a change to make it there, and
 writes out what to put in the file.
+
+On Kubernetes, crewlet-operator writes it. Its [Engine
+Settings](https://github.com/crewlet/crewlet-operator/blob/main/docs/reference/engine-settings.md)
+says where each setting is given there.
 
 ## When nodes share a file
 

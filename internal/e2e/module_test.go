@@ -66,7 +66,7 @@ roles:
 	edge, err := webhooks.New(webhooks.Options{
 		Secrets:   func() webhooks.Secrets { return webhooks.Secrets{} },
 		Publisher: n.engine.Backends().Queue, Claims: n.engine.Backends().Fleet,
-		Configured: func() bool { return true }, AppFlow: noApps{}, CloudIDs: noApps{},
+		Configured: func() bool { return true }, SettingsAt: n.engine.SettingsAt, AppFlow: noApps{}, CloudIDs: noApps{},
 		Modules: n.engine.WebhookModules(),
 	})
 	if err != nil {
