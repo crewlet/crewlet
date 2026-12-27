@@ -1,12 +1,14 @@
 package builtin_test
 
 import (
+	"encoding/json"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
+	"github.com/crewlet/crewlet/internal/assistant/assistanttest"
 	"github.com/crewlet/crewlet/internal/assistant/catalog"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/chatlet"
@@ -20,11 +22,11 @@ import (
 // and its verb one an approval may carry; every other operator tool is the
 // person's own through the generic change, decided by its own verb
 // (ADR-0052). A catalogue write's tier derives from its tool's destructive
-// hint, and every argument it sends is one the tool declares, of the same
-// type, so the tool reads an approved request whole (`removes` aside: it
-// admits a removal the preview found and is never sent). Mutation: name an
-// operator tool that is not served, mark update_task not destructive, or
-// declare an argument create_work_item does not take, and this fails.
+// hint, and every argument it takes is one the tool declares, sent in the
+// tool's type, so the tool reads an approved request whole (`removes` aside: it
+// admits a removal the preview found and is never sent). Mutation: name a tool
+// that is not served, mark update_task not destructive, declare an argument
+// create_work_item does not take, or send whom a chat goes on with as one name.
 func TestEveryCuratedWriteExecutesAsAnOperatorTool(t *testing.T) {
 	t.Parallel()
 	served := map[string]map[string]any{}
@@ -84,9 +86,10 @@ func TestEveryCuratedWriteExecutesAsAnOperatorTool(t *testing.T) {
 				t.Errorf("%s takes %q, which %s does not declare", tool.Name, arg, tool.Act)
 				continue
 			}
-			if !sameType(p.(map[string]any)["type"], theirs["type"]) {
-				t.Errorf("%s takes %q as %v and %s as %v", tool.Name, arg,
-					p.(map[string]any)["type"], tool.Act, theirs["type"])
+			ours := p.(map[string]any)["type"]
+			if !sameType(ours, theirs["type"]) && !sameType(sentAs(t, tool, arg), theirs["type"]) {
+				t.Errorf("%s takes %q as %v and %s as %v", tool.Name, arg, ours, tool.Act,
+					theirs["type"])
 			}
 		}
 	}
@@ -204,6 +207,33 @@ func TestACuratedChatWriteSaysWhatALinkIs(t *testing.T) {
 					"be %s", tool, said, scheme)
 			}
 		}
+	}
+}
+
+// sentAs is the JSON type arg goes out as in the tool's own example call: what a
+// write that takes an argument in another shape than its act (one name, where
+// the act takes a list) is held to.
+func sentAs(t *testing.T, tool catalog.Tool, arg string) string {
+	t.Helper()
+	req, err := tool.Build(assistanttest.ProposalArgs[tool.Name])
+	if err != nil {
+		t.Fatalf("%s: build its example call: %v", tool.Name, err)
+	}
+	var call struct {
+		Args map[string]any `json:"args"`
+	}
+	if err := json.Unmarshal(req.Body, &call); err != nil {
+		t.Fatalf("%s: read what it sends: %v", tool.Name, err)
+	}
+	switch call.Args[arg].(type) {
+	case string:
+		return "string"
+	case []any:
+		return "array"
+	case map[string]any:
+		return "object"
+	default:
+		return ""
 	}
 }
 
