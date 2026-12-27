@@ -522,7 +522,7 @@ func (t *arriving) answered() bool {
 // owes is whether somebody waits for an answer to it. Nobody reads what a system is sent.
 func (t *arriving) owes() bool { return t.a.Writer.Who != email.WhoSystem }
 
-// size is what the file of the email takes, for each agent that gets one.
+// size is what the file of the email takes, which is one for all agents that get a copy.
 func (t *arriving) size() int64 { return t.a.Size + int64(len(t.a.Copy)) }
 
 // accept takes the email for the agent of r, or holds it, and gives the other agents a
@@ -541,12 +541,16 @@ func (t *arriving) accept(r Row, to email.State) (email.Standing, error) {
 			return email.Standing{}, err
 		}
 	}
-	for _, c := range t.each(r) {
+	rows := t.each(r)
+	// Each row has its part of the file, so that all of them take what the file does and one
+	// that is deleted gives its part back. Rounded up, a file is never counted short.
+	part := (t.size() + int64(len(rows)) - 1) / int64(len(rows))
+	for _, c := range rows {
 		state := to
 		if copied && to == email.StateAccepted {
 			state, c.Reason = email.StateClosed, ReasonCopy
 		}
-		if err := t.keep(&c, state, copied); err != nil {
+		if err := t.keep(&c, part, state, copied); err != nil {
 			return email.Standing{}, err
 		}
 		copied, t.known[c.Keys.Agent] = true, c
@@ -554,10 +558,10 @@ func (t *arriving) accept(r Row, to email.State) (email.Standing, error) {
 	return t.stands(), nil
 }
 
-// keep puts a row with its file into the book: one that its agent will be woken with, one
-// that is held, or a copy.
-func (t *arriving) keep(r *Row, to email.State, copied bool) error {
-	if err := t.file(r, t.size()); err != nil {
+// keep puts a row with its part of the file into the book: one that its agent will be woken
+// with, one that is held, or a copy.
+func (t *arriving) keep(r *Row, part int64, to email.State, copied bool) error {
+	if err := t.file(r, part); err != nil {
 		return err
 	}
 	r.Thread = r.ID
@@ -662,14 +666,8 @@ func (t *arriving) room(agent string, word email.Word) (email.Room, error) {
 	if stops(word) && !t.neverRefused() {
 		return t.perDay()
 	}
-	files := 0
-	for _, a := range t.agents {
-		if r, known := t.known[a]; !known || r.State == email.StateChecked {
-			files++
-		}
-	}
 	judges := []func() (email.Room, error){
-		func() (email.Room, error) { return t.toStore(int64(files)*t.size(), t.isNew) },
+		func() (email.Room, error) { return t.toStore(t.size(), t.isNew) },
 	}
 	copied := t.answered()
 	if word == "" {
