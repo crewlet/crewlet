@@ -146,7 +146,7 @@ func (s Sources) atlasFindings(ctx context.Context, answer advisor.Answer, now t
 	ev.Interval = time.Duration(report.RefreshIntervalSeconds) * time.Second
 	for _, source := range report.Sources {
 		ev.Sources = append(ev.Sources, advisor.AtlasSource{Kind: string(source.Kind),
-			Name: advisor.SurfaceName(source.Kind), LastCompleteAt: source.LastCompleteAt})
+			Name: cmp.Or(source.Title, advisor.SurfaceName(source.Kind)), LastCompleteAt: source.LastCompleteAt})
 	}
 	return advisor.WithAtlas(answer, ev)
 }

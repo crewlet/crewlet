@@ -42,6 +42,12 @@ type Asks struct {
 	// company's credentials.
 	Checks []Check `json:"checks"`
 
+	// Atlas is what its program puts on the company's atlas, and Owns the kinds
+	// of name there it says are the company's own (`domain`, `hostname`), which a
+	// check may then ask at their public addresses.
+	Atlas []AtlasPart `json:"atlas"`
+	Owns  []string    `json:"owns"`
+
 	// Servers are the vendor's own MCP servers an agent is connected to,
 	// whose tools and words are the vendor's to change.
 	Servers []string `json:"servers"`
@@ -87,6 +93,16 @@ type Check struct {
 	Said string `json:"said"`
 }
 
+// AtlasPart is one listing that goes on the atlas.
+type AtlasPart struct {
+	Name  string `json:"name"`
+	Label string `json:"label"`
+
+	// As is the vendor whose the entries are said to be, by its word on the
+	// atlas.
+	As string `json:"as"`
+}
+
 // Of is what d asks for.
 func Of(d *module.Definition) Asks {
 	a := Asks{Hosts: hosts(d), Secrets: secrets(d.Company, false), Program: d.Program != nil}.Beyond(Asks{})
@@ -112,6 +128,12 @@ func Of(d *module.Definition) Asks {
 	}
 	for _, c := range d.Checks {
 		a.Checks = append(a.Checks, Check{Name: c.Name, About: c.About, Said: c.Said.String()})
+	}
+	for _, p := range d.Atlas.Parts {
+		a.Atlas = append(a.Atlas, AtlasPart{Name: p.Name, Label: p.Label, As: string(d.AtlasVendor())})
+	}
+	for _, k := range d.Atlas.Owns {
+		a.Owns = append(a.Owns, string(k))
 	}
 	return a
 }
@@ -155,6 +177,8 @@ func (a Asks) Beyond(before Asks) Asks {
 			return slices.ContainsFunc(before.Tools, func(b Tool) bool { return b.Name == t.Name && (b.Writes || !t.Writes) })
 		}),
 		Checks:  without(a.Checks, before.Checks, func(c Check) string { return c.Name }),
+		Atlas:   without(a.Atlas, before.Atlas, func(p AtlasPart) string { return p.Name + " " + p.As }),
+		Owns:    without(a.Owns, before.Owns, itself),
 		Servers: without(a.Servers, before.Servers, itself),
 		// ANOTHER PROGRAM CAN DO WHAT THE LAST ONE COULD: send to its hosts.
 		Program: a.Program && !before.Program,
@@ -163,7 +187,8 @@ func (a Asks) Beyond(before Asks) Asks {
 
 // None reports that nothing is asked for.
 func (a Asks) None() bool {
-	return !a.Program && len(a.Hosts)+len(a.Secrets)+len(a.Box)+len(a.Events)+len(a.Tools)+len(a.Checks)+len(a.Servers) == 0
+	return !a.Program && len(a.Hosts)+len(a.Secrets)+len(a.Box)+len(a.Events)+len(a.Tools)+len(a.Checks)+len(a.Atlas)+len(a.Owns)+
+		len(a.Servers) == 0
 }
 
 func itself(s string) string { return s }

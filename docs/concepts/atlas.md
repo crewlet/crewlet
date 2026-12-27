@@ -156,6 +156,32 @@ Each source's standing, kept on the coordination store beside the integration st
 
 **A person may ask for a read now.** The dashboard's Sources page shows each standing and offers "Refresh now" ([Sources and Refresh now](../guides/atlas.md#sources-and-refresh-now)). The ask is a record of its own on the coordination store, apart from the standing the duty rewrites, so the node a person asks on need not hold the duty. The duty reads the source on its next tick once five minutes have passed since its last read (the refresh interval's floor, so no gesture reads a vendor more often than the smallest company cadence), and drops the ask once the read is made or the source is gone. An ask inside the floor is refused where made, and an agent cannot make one.
 
+### What a module's program reads
+
+A [module](../getting-started/configuration.md#connecting-an-installed-module) with a program can say what is inside the account it connects. Its definition lists the parts, and the engine asks the program for each on the schedule of every other read:
+
+```yaml
+atlas:
+  parts:
+    projects:
+      by: program
+      label: Projects
+      needs: Read projects            # what the credential must be allowed, in the vendor's words
+      holds: [{kind: service}, {kind: domain}]
+    alerts:
+      by: program
+      label: Alerts
+      needs: Read alerts
+      optional: true                  # a credential without it is no finding
+      holds: [{kind: monitor}, {relation: monitored_by, from: service, to: monitor}]
+  owns: domain                        # the domains it reports are the company's own
+```
+
+- **A program says only what `holds` names.** One kind, or one relation from a kind, is one part's alone, so a part that fails withdraws nothing another part found. `to` narrows a relation to what it goes to, and any other relation of an entry is the part's that holds its kind.
+- **It speaks for its own vendor.** An account it names is its own connection's. An entry is recorded in the connection's voice, held to the same grammars, retirement and history as a built-in integration's. A name with brackets or a `>` in it, which a label can't carry, is made one: `[prod] API` is `(prod) API`.
+- **A part answers whole, every time.** The engine works out what is new and what is gone. A part that fails or is refused is a finding with the definition's words, never the program's, and keeps what it recorded before.
+- **`owns`** makes the domains or host names it reports the company's own, so a [`public_url` check](checks.md#public-url-checks) may open them. A person agrees to that when the module is installed.
+
 ### What a repository's files declare
 
 The engine reads a **closed list** of deploy and dependency files from each Gitlet repository the whole company may read, and from each GitHub and GitLab repository Gitlet does not mirror, at its default branch, and records what they declare in that repository's own voice ([ADR-0133](../../adr/0133-a-repositorys-deploy-and-dependency-files-are-read-from-a-closed-list-and-what-they-declare-is-likely.md), [ADR-0136](../../adr/0136-a-forge-repository-gitlet-does-not-mirror-has-its-files-read-through-the-forge.md)).

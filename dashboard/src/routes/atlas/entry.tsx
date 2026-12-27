@@ -19,7 +19,6 @@ import type {
 } from "~/contract/atlas.ts";
 import { useNow } from "~/lib/clock.ts";
 import { relTime } from "~/lib/format.ts";
-import { useSeatBadgeOf } from "~/lib/seats.ts";
 import { useQuery, type QueryResult } from "~/lib/useQuery.ts";
 import { ATLAS_POLL_MS } from "./filters.ts";
 import {
@@ -40,6 +39,8 @@ import {
   VendorName,
   WordTag,
   sourceSetBy,
+  useSourceNamer,
+  type SourceNamer,
 } from "./parts.tsx";
 import {
   factLabel,
@@ -319,13 +320,13 @@ export function Signals({ entry, now }: { entry: AtlasEntry; now: number }) {
 /** A fact's row: its value, where it came from, when, and how far it is trusted. */
 function factProperty(
   fact: AtlasFactView,
-  seatName: (handle: string) => string,
+  namer: SourceNamer,
   now: number,
 ): PropertyGroup["properties"][number] {
   return {
     label: factLabel(fact),
     value: <FactValue value={fact.value} />,
-    setBy: sourceSetBy(fact, seatName, now),
+    setBy: sourceSetBy(fact, namer, now),
     title:
       fact.standing === "settled"
         ? fact.suggested
@@ -336,13 +337,13 @@ function factProperty(
 }
 
 /** The entry's facts, grouped, each with its source, when it was seen and its confidence word. */
-export function Facts({ entry, now }: { entry: AtlasEntry; now: number }) {
-  const seatBadge = useSeatBadgeOf();
-  const seatName = (handle: string) => seatBadge(handle).name;
+export function Facts({ answer, now }: { answer: AtlasEntryAnswer; now: number }) {
+  const { entry, source_titles: titles } = answer;
+  const namer = useSourceNamer(titles);
   const facts = entry.facts.filter((fact) => fact.fact !== "name");
   const group = (name: string, pick: (fact: AtlasFactView) => boolean): PropertyGroup => ({
     name,
-    properties: facts.filter(pick).map((fact) => factProperty(fact, seatName, now)),
+    properties: facts.filter(pick).map((fact) => factProperty(fact, namer, now)),
   });
   const groups = [
     group("Identity", (fact) => IDENTITY.has(fact.fact)),

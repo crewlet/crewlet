@@ -56,6 +56,14 @@ interface ModuleCheck {
   said: string;
 }
 
+/** One listing a module puts on the company's atlas. */
+interface ModuleAtlasPart {
+  name: string;
+  label: string;
+  /** The vendor whose the entries are said to be, by its word on the atlas. */
+  as: string;
+}
+
 /** What a version of a module asks of the company that installs it. */
 export interface ModuleAsks {
   hosts: string[];
@@ -64,6 +72,9 @@ export interface ModuleAsks {
   events: ModuleEvent[];
   tools: ModuleTool[];
   checks: ModuleCheck[];
+  atlas: ModuleAtlasPart[];
+  /** The kinds of name on the atlas it says are the company's own. */
+  owns: string[];
   servers: string[];
   /** It brings a program, which runs on the company's nodes and sends to its hosts. */
   program: boolean;

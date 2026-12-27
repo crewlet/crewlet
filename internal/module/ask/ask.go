@@ -10,6 +10,7 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/logging"
@@ -32,6 +33,14 @@ const (
 	// DoTool is an agent's call of a tool ([Asker.Tool]).
 	DoTool Do = "tool"
 
+	// DoCheck is one reading for a plan or a watch ([Asker.Check]), and DoHolds
+	// whether the credential may make it ([Asker.Holds]).
+	DoCheck Do = "check"
+	DoHolds Do = "check_holds"
+
+	// DoAtlas is one part of what the company has at the vendor ([Asker.Atlas]).
+	DoAtlas Do = "atlas"
+
 	// DoOptions is what an agent can be given now ([Asker.Offer]).
 	DoOptions Do = "options"
 
@@ -43,7 +52,7 @@ const (
 )
 
 // Dos is every question.
-var Dos = []Do{DoCompany, DoTool, DoOptions, DoAccounts, DoChange}
+var Dos = []Do{DoCompany, DoTool, DoCheck, DoHolds, DoAtlas, DoOptions, DoAccounts, DoChange}
 
 // Valid reports whether d is one this build asks.
 func (d Do) Valid() bool { return slices.Contains(Dos, d) }
@@ -109,6 +118,9 @@ type allowed struct {
 
 	// within bounds the run, the time it waits for the vendor included.
 	within time.Duration
+
+	// sent counts the requests that left for the vendor, nil where nobody asks.
+	sent *atomic.Int64
 }
 
 // Unfinished is a question without an answer whose run had sent something by then

@@ -30,6 +30,10 @@
 // own: a team's resources and the names that point at them, and an
 // account's projects and their builds.
 //
+// A connection to an installed module is a source too, where the module's program
+// reads its vendor (internal/module/atlasread). The company's document brings those,
+// so the worker asks for them on every tick (Options.More).
+//
 // # A source may be the company's choice
 //
 // A source that reads under an identity the company adds by choice (AWS's

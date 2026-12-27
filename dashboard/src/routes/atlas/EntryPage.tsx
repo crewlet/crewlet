@@ -57,7 +57,7 @@ import {
   type EntryReads,
 } from "./entry.tsx";
 import type { RelatedGroups } from "./Neighbourhood.tsx";
-import { FactValue, sourceName } from "./parts.tsx";
+import { FactValue, useSourceNamer, type SourceNamer } from "./parts.tsx";
 import {
   EntryWork,
   WORK_LABEL,
@@ -161,10 +161,10 @@ function EntryReading({ answer, reads }: { answer: AtlasEntryAnswer; reads: Entr
           }))}
         />
         <div className="tabpanel" role="tabpanel" id={panelId} tabIndex={0}>
-          {tab === "overview" && <Overview entry={entry} reads={reads} now={now} />}
+          {tab === "overview" && <Overview answer={answer} reads={reads} now={now} />}
           {tab === "relations" && <Relations answer={answer} groups={groups} reads={reads} />}
           {tab === WORK_TAB && <EntryWork reading={work} />}
-          {tab === "sources" && <Sources entry={entry} names={namesOf(reads)} now={now} />}
+          {tab === "sources" && <Sources answer={answer} names={namesOf(reads)} now={now} />}
           {tab === "history" && (
             <Section spacing="tight" headingLevel={2} title="Every change, newest first">
               <p className="muted">
@@ -181,13 +181,22 @@ function EntryReading({ answer, reads }: { answer: AtlasEntryAnswer; reads: Entr
   );
 }
 
-function Overview({ entry, reads, now }: { entry: AtlasEntry; reads: EntryReads; now: number }) {
+function Overview({
+  answer,
+  reads,
+  now,
+}: {
+  answer: AtlasEntryAnswer;
+  reads: EntryReads;
+  now: number;
+}) {
+  const { entry } = answer;
   return (
     <Stack gap={5}>
       <Signals entry={entry} now={now} />
       <Touches self={selfOf(reads)} reads={reads} stacked={false} headingLevel={2} />
       <Section spacing="tight" headingLevel={2} title="Facts">
-        <Facts entry={entry} now={now} />
+        <Facts answer={answer} now={now} />
       </Section>
       {(entry.use?.length ?? 0) > 0 && <Use entry={entry} now={now} />}
       {(entry.holders?.length ?? 0) > 0 && <Holders entry={entry} now={now} />}
@@ -411,9 +420,9 @@ function sameSource(a: AtlasSource, b: AtlasSource): boolean {
   return a.kind === b.kind && a.name === b.name && a.turn === b.turn && a.revision === b.revision;
 }
 
-function Sources({ entry, names, now }: { entry: AtlasEntry; names: Names; now: number }) {
-  const seatBadge = useSeatBadgeOf();
-  const seatName = (handle: string) => seatBadge(handle).name;
+function Sources({ answer, names, now }: { answer: AtlasEntryAnswer; names: Names; now: number }) {
+  const { entry, source_titles: titles } = answer;
+  const namer = useSourceNamer(titles);
   const disputed = disagreements(entry);
   const says = (source: AtlasSource) =>
     entry.facts.flatMap((fact) => {
@@ -440,7 +449,7 @@ function Sources({ entry, names, now }: { entry: AtlasEntry; names: Names; now: 
                 others={fact.others ?? []}
                 decisions={factDecisions(entry, fact)}
                 held={settledElsewhere(fact, fact.others)}
-                seatName={seatName}
+                namer={namer}
                 now={now}
               />
             ))}
@@ -460,7 +469,7 @@ function Sources({ entry, names, now }: { entry: AtlasEntry; names: Names; now: 
                   settledElsewhere(edge, edge.others) ??
                   (edge.relation === "owned_by" ? OWNER_DECIDED_BY : null)
                 }
-                seatName={seatName}
+                namer={namer}
                 now={now}
               />
             ))}
@@ -477,7 +486,7 @@ function Sources({ entry, names, now }: { entry: AtlasEntry; names: Names; now: 
             const values = says(source);
             const named =
               source.kind === "settings" || source.kind === "records" || source.kind === "code";
-            const name = sourceName(source, seatName);
+            const name = namer(source);
             return (
               <Card
                 key={`${source.kind}:${source.name ?? ""}:${source.turn ?? ""}:${source.revision ?? ""}`}
@@ -531,7 +540,7 @@ function Disagreement({
   others,
   decisions,
   held,
-  seatName,
+  namer,
   now,
 }: {
   label: string;
@@ -541,7 +550,7 @@ function Disagreement({
   decisions: readonly Decision[];
   /** Why no decision is offered here, where none is. */
   held: string | null;
-  seatName: (handle: string) => string;
+  namer: SourceNamer;
   now: number;
 }) {
   return (
@@ -553,7 +562,7 @@ function Disagreement({
         <Card.Title as="h3">{label}</Card.Title>
       </Card.Header>
       <Card.Body>
-        <ClaimList shown={shown} others={others} seatName={seatName} now={now} />
+        <ClaimList shown={shown} others={others} namer={namer} now={now} />
         {held && <p className="muted">{held}</p>}
         <DecisionButtons decisions={decisions} />
       </Card.Body>

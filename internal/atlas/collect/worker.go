@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -71,6 +72,10 @@ type Options struct {
 	// Sources are the vendors to read; nil takes every registered one.
 	Sources []Source
 
+	// More are the sources the company's document brings, a connection to a
+	// module each, asked for on every tick; nil brings none.
+	More func() []Source
+
 	Store Store
 	Log   Log
 
@@ -104,6 +109,7 @@ type Options struct {
 // Worker is the loop.
 type Worker struct {
 	sources  []Source
+	more     func() []Source
 	store    Store
 	log      Log
 	input    func(context.Context) (Input, bool)
@@ -137,7 +143,7 @@ func New(opts Options) (*Worker, error) {
 		return nil, errors.New("collect: the refresh interval is required")
 	}
 	w := &Worker{
-		sources: opts.Sources, store: opts.Store, log: opts.Log, input: opts.Input,
+		sources: opts.Sources, more: opts.More, store: opts.Store, log: opts.Log, input: opts.Input,
 		interval: opts.Interval, claim: opts.ClaimDuty, admits: opts.Admits, code: opts.Code, tick: opts.Tick,
 		now: opts.Now,
 	}
@@ -167,7 +173,7 @@ func (w *Worker) Start(ctx context.Context) {
 	if w.stop != nil {
 		return
 	}
-	if len(w.sources) == 0 {
+	if len(w.sources) == 0 && w.more == nil {
 		log.InfoContext(ctx, "atlas_collect_idle", "detail", "no source is registered in this build")
 		return
 	}
@@ -251,7 +257,11 @@ func (w *Worker) Tick(ctx context.Context) {
 	now := w.now().UTC()
 	interval := w.interval()
 	known := map[integration.Kind]bool{}
-	for _, src := range w.sources {
+	sources := w.sources
+	if w.more != nil {
+		sources = slices.Concat(sources, w.more())
+	}
+	for _, src := range sources {
 		if ctx.Err() != nil {
 			return
 		}
