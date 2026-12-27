@@ -339,6 +339,39 @@ func TestAnEncryptedTalkEndsWithAWordToo(t *testing.T) {
 	}
 }
 
+// TestTheLimitsHoldUnderEncryptionToo: 2,048 bytes for a command, and three minutes of
+// silence in a message.
+func TestTheLimitsHoldUnderEncryptionToo(t *testing.T) {
+	t.Run("a command", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			d, _, done := encryptedTalk(t, &record{})
+			line := "NOOP " + strings.Repeat("x", 2048-len("NOOP \r\n"))
+			d.says(line)
+			d.hears("250 ")
+			go func() { _, _ = io.WriteString(d.conn, line+"x\r\n") }() // not all of it is read
+			d.hears("421 4.5.2 ")
+			<-done
+		})
+	})
+	t.Run("a message", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			d, _, done := encryptedTalk(t, &record{})
+			for _, line := range []string{"HELO client.example", "MAIL FROM:<>", "RCPT TO:<maya@mx.example.com>"} {
+				d.says(line)
+				d.hears("250 ")
+			}
+			d.says("DATA")
+			d.hears("354 ")
+			start := time.Now()
+			d.hears("421 4.4.2 You took too long")
+			if took := time.Since(start); took != 3*time.Minute {
+				t.Errorf("a client that is silent was waited for %v, want three minutes", took)
+			}
+			<-done
+		})
+	})
+}
+
 // TestAnEncryptedClientThatNeverReads holds a server that stops for two seconds with the
 // 421, and for two more with the word that ends TLS, which would take five by itself.
 func TestAnEncryptedClientThatNeverReads(t *testing.T) {

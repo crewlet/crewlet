@@ -233,12 +233,14 @@ func (c *chopped) Read(into []byte) (int, error) {
 	return count, nil
 }
 
-// TestTheReaderIsAReader: a door may read in any way an [io.Reader] allows.
+// TestTheReaderIsAReader: a door may read in any way an [io.Reader] allows, our own line on
+// top included.
 func TestTheReaderIsAReader(t *testing.T) {
 	const text = "..one\r\n\r\n..\r\ntwo\r\n.\r\n"
 	message, _, _ := whole([]byte(text))
-	data := &mailData{wire: newWire(&input{Reader: strings.NewReader(text)}), whole: func() {}, patience: messageTime}
-	if err := iotest.TestReader(data, message); err != nil {
+	const top = "Received: x\r\n"
+	data := &mailData{wire: newWire(&input{Reader: strings.NewReader(text)}), top: top, whole: func() {}, patience: messageTime}
+	if err := iotest.TestReader(data, append([]byte(top), message...)); err != nil {
 		t.Fatal(err)
 	}
 }

@@ -5,9 +5,12 @@ import (
 	"errors"
 	"io"
 	"net"
+	"net/netip"
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/crewlet/crewlet/internal/email/mailtext"
 )
 
 // stops ends a talk's context, and holds the talk to be over at once with these words.
@@ -139,6 +142,41 @@ func TestAStoppingServerSaysSo(t *testing.T) {
 			}
 		})
 	})
+}
+
+// waits is a door that thinks about one question until its context ends.
+type waits struct {
+	record
+	at string
+}
+
+func (w *waits) answer(ctx context.Context, at string) Answer {
+	if at == w.at {
+		<-ctx.Done()
+	}
+	return taken
+}
+
+func (w *waits) Connect(ctx context.Context, _ netip.Addr) Answer    { return w.answer(ctx, "connect") }
+func (w *waits) Mail(ctx context.Context, _ Envelope) Answer         { return w.answer(ctx, "mail") }
+func (w *waits) Rcpt(ctx context.Context, _ mailtext.Address) Answer { return w.answer(ctx, "rcpt") }
+
+// TestEveryQuestionEndsWithTheTalk: a door that waits for something else does not hold up a
+// server that stops, whichever question it was asked.
+func TestEveryQuestionEndsWithTheTalk(t *testing.T) {
+	for _, at := range []string{"connect", "mail", "rcpt"} {
+		t.Run(at, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s := talking(t, mx, &waits{at: at})
+				s.lines("HELO client.example")
+				s.watched()
+				s.lines("MAIL FROM:<>", "RCPT TO:<maya@mx.example.com>")
+				s.goesOn()
+				s.stop()
+				_ = s.ended()
+			})
+		})
+	}
 }
 
 // halfClosing is a connection that can say that it is done and be read all the same, as

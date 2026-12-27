@@ -234,10 +234,11 @@ func TestTheLargestMessage(t *testing.T) {
 	t.Run("without an end", func(t *testing.T) {
 		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
-			s := begun(t, &record{message: func(_ context.Context, _ Envelope, message io.Reader) Answer {
+			door := &record{message: func(_ context.Context, _ Envelope, message io.Reader) Answer {
 				_, _ = io.Copy(io.Discard, message)
 				return Answer{}
-			}})
+			}}
+			s := begun(t, door)
 			for range 2 {
 				s.says(most)
 			}
@@ -245,8 +246,8 @@ func TestTheLargestMessage(t *testing.T) {
 			s.goesOn()
 			s.says(line + line)
 			s.hears("552 5.3.4 ")
-			if err := s.ended(); !errors.Is(err, errEndless) {
-				t.Errorf("Serve says %v, want that the message had no end", err)
+			if err := s.ended(); !errors.Is(err, errEndless) || door.unheard != 1 {
+				t.Errorf("Serve says %v, and the door was told %d times that nobody heard it; want that the message had no end, and once", err, door.unheard)
 			}
 		})
 	})
@@ -320,6 +321,27 @@ func TestAMessageKeepsAPace(t *testing.T) {
 			})
 		})
 	}
+}
+
+// TestASlowDoorCostsTheClientNothing: the three minutes are for what the client takes. A door
+// that takes fourteen for a message all of which has come has no client that is too slow.
+func TestASlowDoorCostsTheClientNothing(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		door := &record{message: func(_ context.Context, _ Envelope, message io.Reader) Answer {
+			for piece := make([]byte, 2048); ; time.Sleep(2 * time.Minute) {
+				if _, err := message.Read(piece); errors.Is(err, io.EOF) {
+					return taken
+				} else if err != nil {
+					t.Errorf("the door reads the message: %v", err)
+					return Answer{}
+				}
+			}
+		}}
+		s := begun(t, door)
+		s.lines(strings.Repeat("x", 5*2048), ".")
+		time.Sleep(15 * time.Minute)
+		s.hears("250 ")
+	})
 }
 
 // TestATalkHasThirtyMinutes, however busy it is.

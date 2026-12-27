@@ -157,6 +157,19 @@ func TestADelivery(t *testing.T) {
 	}
 }
 
+// TestTheMessageIsReadOnlyOnceItIsWanted: until the other server has said 354, whoever has the
+// message may keep it back.
+func TestTheMessageIsReadOnlyOnceItIsWanted(t *testing.T) {
+	for _, word := range []string{"EHLO", "MAIL", "RCPT", "DATA"} {
+		read := false
+		d := hello(t)
+		d.Message = stopping(func() { read = true })
+		if got := respond(t, d, append(upTo(word), "S: 454 4.7.0 Later", "C: QUIT")...); got.Outcome != Later || read {
+			t.Errorf("behind a no to %s Deliver gives %+v, and the message was read: %v", word, got, read)
+		}
+	}
+}
+
 // TestTheMessageGoesOutByteForByte in whatever pieces it is read.
 func TestTheMessageGoesOutByteForByte(t *testing.T) {
 	for name, pieces := range map[string]func(io.Reader) io.Reader{
@@ -509,6 +522,47 @@ func TestAMessageStopsWithTheContext(t *testing.T) {
 		}
 		if heard := server.heard.Len(); heard > 100*len(line) {
 			t.Errorf("the other server has %d bytes, want none that were read behind the end of the context", heard)
+		}
+	})
+}
+
+// stopsAt is a connection that calls while a word is written to it.
+type stopsAt struct {
+	net.Conn
+	word string
+	call func()
+}
+
+func (s stopsAt) Write(data []byte) (int, error) {
+	if strings.Contains(string(data), s.word) {
+		s.call()
+	}
+	return s.Conn.Write(data)
+}
+
+// TestTheEndIsNotSentBehindTheContext: one that ends while the last piece goes out leaves the
+// message without an end, so that it reached nobody and is not unsure.
+func TestTheEndIsNotSentBehindTheContext(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		conn, near := net.Pipe()
+		ctx, stop := context.WithCancel(t.Context())
+		done := make(chan Result, 1)
+		go func() {
+			got, err := Deliver(ctx, stopsAt{Conn: near, word: "Hello.", call: stop}, hello(t))
+			if err != nil {
+				t.Errorf("Deliver: %v", err)
+			}
+			done <- got
+		}()
+		d := newDialog(t, conn)
+		d.says("220 hi")
+		for _, answer := range []string{"250 EHLO", "250 MAIL", "250 RCPT", "354 DATA"} {
+			d.hears("")
+			d.says(answer)
+		}
+		said, _ := io.ReadAll(d.in)
+		if got := <-done; got != (Result{Outcome: Later, Step: StepMessage}) || !strings.HasSuffix(string(said), "Hello.\r\n") {
+			t.Errorf("Deliver gives %+v, and the other server has %q; want later, and no end", got, said)
 		}
 	})
 }
