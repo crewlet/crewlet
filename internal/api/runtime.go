@@ -83,6 +83,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/api/browserapi"
+	"github.com/crewlet/crewlet/internal/api/emailapi"
 	"github.com/crewlet/crewlet/internal/api/mcpapi"
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/api/repoconfigapi"
@@ -338,6 +339,9 @@ type NodeRuntime interface {
 	// nil on a node with no reporter.
 	IssueReports() queries.IssueReportReader
 
+	// Email is how agents' email stands, as this node has it, for `email_status`.
+	Email() queries.EmailReader
+
 	// ExecutorTails reads a running executor's live output from the node
 	// hosting its box (`executor_tail`), nil where the engine built no
 	// reader. READ HERE, not handed over by each composition root: every
@@ -418,6 +422,11 @@ type NodeRuntime interface {
 	// (`/setup/access/repo-config-trusts`); nil on a node that holds no
 	// fleet store.
 	RepoConfigTrusts() repoconfigapi.Store
+
+	// EmailStops is the fleet's record of the stop of agents' email, which an
+	// administrator sets and lifts (`/email/stop`); nil on a node that holds no
+	// fleet store.
+	EmailStops() emailapi.Store
 }
 
 // AcceptedStore writes one tool's accepted definition at a version

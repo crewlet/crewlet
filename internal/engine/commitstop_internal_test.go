@@ -80,6 +80,7 @@ func TestEveryStateLogPublisherStopsBeforeTheAdmissionIsWithdrawn(t *testing.T) 
 		t.Fatal("the teardown never withdraws this node's admission")
 	}
 	for _, c := range []struct{ stop, appends string }{
+		{"stopEmail", "what the workers of agents' email write of each step"},
 		{"stopRetention", "the trim's purges and trimmed records"},
 		{"stopUsage", "the usage log's records"},
 		{"stopCodeRetention", "the code log's purge steps and re-declarations"},

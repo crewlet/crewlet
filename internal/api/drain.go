@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/api/auth"
+	"github.com/crewlet/crewlet/internal/api/emailapi"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 )
@@ -90,6 +91,11 @@ func (a *App) servedWhileDraining(r *http.Request, git auth.GitOp) bool {
 	// one node could only be brought back from its machine. Neither starts work:
 	// an order drains what it reaches, and a sign-in is its person's own.
 	case ordersANode(path), strings.HasPrefix(path, auth.PathAuthPrefix):
+		return true
+	// THE STOP OF AGENTS' EMAIL, one record that starts nothing: a drain lasts as long as the
+	// longest turn, a company of one node has no other to ask, and what waits to go out
+	// leaves as soon as the engine is back. Its lift is refused like any other write.
+	case r.Method+" "+path == emailapi.StopRoute:
 		return true
 	// Every other read starts nothing and is how an operator watches the drain.
 	default:

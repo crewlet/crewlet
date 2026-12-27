@@ -11,6 +11,10 @@
   - `internal/config.TestNoAgentIsCalledWhatAMailDomainMeansOtherwise`
   - `internal/config.TestACheckOfEmailRunsOnWhatAHelperCanRunOn`
   - `internal/config.TestTheSecondCheckSharesNoEntryWithTheFirst`
+  - `internal/config.TestOnlyATestRunsEmail`
+  - `internal/engine.TestWhatIsNotReadYetIsANo`
+  - `internal/engine.TestTheStopWinsUntilItIsLifted`
+  - `internal/engine.TestLiftingAStopTurnsNothingOn`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -32,6 +36,12 @@ it says.
 
 One switch in the company document, `email.enabled`, covers all of it. The right
 that every change of the settings needs turns it, and no right of its own does.
+
+A stop stands beside the switch: one record every node watches, which holds email
+back at once and wins until an administrator lifts it. Lifting it turns nothing
+on. It isn't a setting, since it has to hold where a change of the settings can't
+be made or doesn't arrive. A node that hasn't read the switch, the stop or the
+company's hold has no email.
 
 What this forbids: a way to an agent for a stranger's words, or out for an
 agent's, that skips the rules or the checks, a setting that turns off one of them

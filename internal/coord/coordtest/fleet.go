@@ -94,6 +94,7 @@ func RunFleet(t *testing.T, newFleet func(t *testing.T) (node func() coord.Fleet
 		{coord.IntegrationGrantClass, oauthGrantCases(coord.IntegrationGrantFamily)},
 		{"google_identities", googleIdentityCases},
 		{"operator_limits", operatorLimitsCases},
+		{"email_stop", emailStopCases},
 		{"nodes_away", nodesAwayCases},
 		{"usage_totals", usageTotalsCases},
 		{"mcp_accepted", mcpAcceptedCases},
