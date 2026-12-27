@@ -249,6 +249,9 @@ func TestWhoHasAModulesTools(t *testing.T) {
 	e.fileSharedTools(t.Context(), e.Company(), true)
 	has("after the shared servers were read")
 
+	if entry, _ := e.ToolsFor("ada").Lookup("desk_find"); !strings.HasPrefix(entry.ServerDescription, "Acme Desk: ") {
+		t.Errorf("what the tools are for is said as %q", entry.ServerDescription)
+	}
 	reads := e.ToolsFor("ada").KnownReads()
 	if !slices.Contains(reads, "desk_find") || slices.Contains(reads, "desk_close") || slices.Contains(reads, "desk_report") {
 		t.Errorf("the tools that only read are %q", reads)

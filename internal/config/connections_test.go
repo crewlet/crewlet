@@ -501,7 +501,7 @@ func TestAConnectionsNameHasToSuitItsTools(t *testing.T) {
 		return harnessprofile.BridgeToolName(called) &&
 			len("mcp__"+connection+"__"+called) < harnessprofile.ModelToolNameMax
 	}
-	for _, tool := range []string{"a", "find", "refund_a_charge", strings.Repeat("t", 40), long} {
+	for _, tool := range []string{"a", "find", "refund_a_charge", strings.Repeat("t", 40), long, strings.Repeat("t", 45)} {
 		if most := module.MaxConnectionName(tool); !fits(strings.Repeat("c", most), tool) || fits(strings.Repeat("c", most+1), tool) {
 			t.Errorf("beside a tool of %d characters a connection's name may have %d, which is not the most a harness takes", len(tool), most)
 		}

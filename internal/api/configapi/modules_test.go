@@ -82,7 +82,8 @@ func TestADisconnectTakesItsLimitsWithIt(t *testing.T) {
 	s := newSurfaceWith(t, func(o *configapi.Options) { o.Modules = &packages{} })
 	const limits = `"mcp_limits":{"tracker":{"enabled":false}}`
 	doc := strings.TrimSuffix(trackerDoc, "}") + `,"integrations":{"tracker":{}},"units":[{"name":"Money","id":"money",` + limits +
-		`,"roles":[{"name":"Ada","handle":"ada",` + limits + `,"integrations":{"tracker":{"enabled":true}}}]}]}`
+		`,"roles":[{"name":"Ada","handle":"ada",` + limits + `,"integrations":{"tracker":{"enabled":true}}}]},` +
+		`{"name":"Support","id":"support","roles":[{"name":"Bob","handle":"bob",` + limits + `}]}]}`
 	if res := s.do(t, http.MethodPut, "/config", doc, map[string]string{"X-Summary": "connect the tracker"}); res.Code >= 300 {
 		t.Fatalf("connecting answers %d %s", res.Code, res.Body)
 	}

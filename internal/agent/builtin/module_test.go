@@ -3,6 +3,7 @@ package builtin_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -21,6 +22,7 @@ type oneConnection struct {
 	desk   *module.Definition
 	answer *modulecall.Answer
 	err    error
+	sent   int
 }
 
 func (o *oneConnection) Uses(string, string) (*module.Definition, bool, error) {
@@ -28,6 +30,7 @@ func (o *oneConnection) Uses(string, string) (*module.Definition, bool, error) {
 }
 
 func (o *oneConnection) Send(context.Context, string, *module.Request, modulecall.For) (*modulecall.Answer, error) {
+	o.sent++
 	return o.answer, o.err
 }
 
@@ -130,6 +133,45 @@ func TestAModulesFailureSaysWhatToDo(t *testing.T) {
 	}
 }
 
+// A CALL NO AGENT'S TURN MADE IS NOBODY'S, so nothing is sent for it.
+func TestAModulesToolRunsForAnAgentAlone(t *testing.T) {
+	t.Parallel()
+	o, all := deskTools(t)
+	res, err := all["desk_eu_report"].Call(t.Context(), map[string]any{})
+	if err != nil || !res.Failed || tools.RefusalOf(res) != tools.RefusalForbidden || o.sent != 0 {
+		t.Errorf("a call outside a turn: %v, %d sent, %+v", err, o.sent, res)
+	}
+}
+
+// WHAT A PERSON ALLOWED IS NAMED WHOLE: a tool that says something else, takes
+// something else or is of another version is another one to allow.
+func TestAModulesToolIsAllowedAsItWasRead(t *testing.T) {
+	t.Parallel()
+	digest := func(change func(*module.Definition)) string {
+		o, _ := deskTools(t)
+		change(o.desk)
+		at := slices.IndexFunc(o.desk.Tools, func(t module.Tool) bool { return t.Name == "find" })
+		return builtin.ModuleTools(o, "desk", o.desk)[at].Digest()
+	}
+	read := digest(func(*module.Definition) {})
+	if again := digest(func(*module.Definition) {}); again != read {
+		t.Errorf("the same tool is %s and then %s", read, again)
+	}
+	find := func(d *module.Definition) *module.Tool {
+		tool, _ := d.Tool("find")
+		return tool
+	}
+	for name, change := range map[string]func(*module.Definition){
+		"another version": func(d *module.Definition) { d.Version += "1" },
+		"other words":     func(d *module.Definition) { find(d).About = "Delete tickets." },
+		"other arguments": func(d *module.Definition) { find(d).Args[0].Optional = true },
+	} {
+		if digest(change) == read {
+			t.Errorf("%s is still the tool that was allowed", name)
+		}
+	}
+}
+
 // AN AGENT IS OFFERED EACH ARGUMENT AS THE FILE DECLARES IT, and which tools
 // only read is known from the requests they send.
 func TestAModulesToolsAreOfferedAsDeclared(t *testing.T) {
@@ -147,6 +189,7 @@ func TestAModulesToolsAreOfferedAsDeclared(t *testing.T) {
 		wrong bool
 	}{
 		{map[string]any{"words": "x", "state": "open", "most": 2.0, "mine": true, "tags": []any{"a"}}, false},
+		{map[string]any{"words": "x"}, false},
 		{map[string]any{"state": "open"}, true},
 		{map[string]any{"words": "x", "state": "lost"}, true},
 		{map[string]any{"words": "x", "nobody": "x"}, true},
