@@ -1014,9 +1014,10 @@ func requesterOf(evs []*events.Event, interactions []types.InboundInteraction, s
 			return start.Caller
 		}
 		// A MEET'S MESSAGE is the seat's whose run wrote it, by whichever key it
-		// spoke, and the engine's names nobody.
+		// spoke, or a person's; the engine's names nobody, and a credential's is
+		// [credentialRequesterOf]'s.
 		if msg, ok := events.DataAs[*types.MeetMessage](ev); ok {
-			if msg.FromRunOf(seat) {
+			if msg.FromRunOf(seat) || msg.FromKind == iam.ActorOperator {
 				return ""
 			}
 			return types.MeetSeatOf(msg.From)
@@ -1047,7 +1048,8 @@ func speakerOf(interactions []types.InboundInteraction, seat string) types.Canon
 // ITS APPS ARE EVERY WRITE'S, intersected, off the ask's constituents (the
 // interactions carry no apps): a merge must not launder a constraint. A write
 // carrying none leaves none, and a credential's turn with no apps is worked
-// for as a stranger (ADR-0109).
+// for as a stranger (ADR-0109). What a credential said in a meet carries none: a turn
+// it starts works for whom the meet's caller does ([workingForIn]).
 func credentialRequesterOf(evs, ask []*events.Event, interactions []types.InboundInteraction,
 	seat string) (string, []iam.Grant) {
 
@@ -1058,7 +1060,10 @@ func credentialRequesterOf(evs, ask []*events.Event, interactions []types.Inboun
 		if _, ok := events.DataAs[*types.MeetStart](ev); ok {
 			return "", nil
 		}
-		if _, ok := events.DataAs[*types.MeetMessage](ev); ok {
+		if msg, ok := events.DataAs[*types.MeetMessage](ev); ok {
+			if msg.FromKind == iam.ActorOperator {
+				return msg.From, nil
+			}
 			return "", nil
 		}
 		break

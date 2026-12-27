@@ -107,6 +107,10 @@ type OperatorDeps struct {
 	// omits the tool.
 	Steer SteerDeps
 
+	// SteerMeet sends a message to a meet between agents (steermeet.go). Nil
+	// Meets omits the tool.
+	SteerMeet SteerMeetDeps
+
 	// PlanResets resets a seat's conversation's plans — see
 	// sessionplanreset.go. A nil resetter omits the tool.
 	PlanResets SessionPlanResetDeps
@@ -226,6 +230,8 @@ func OperatorTools(deps OperatorDeps) []tools.Callable {
 		// directing it past the person who asked for the work.
 		{&steerTurn{deps: deps.Steer, authorize: deps.Authorize, org: deps.Org},
 			deps.Steer.Asker != nil},
+		// NOR THIS, for the same reason: a seat speaks in a meet it is in.
+		{&steerMeet{deps: deps.SteerMeet, authorize: deps.Authorize}, deps.SteerMeet.Meets != nil},
 		// NOR THIS: what a seat's conversation works toward next is its
 		// lead's to reset, and a seat dropping a colleague's plans, or its
 		// own, would be redirecting work past the people who set it.

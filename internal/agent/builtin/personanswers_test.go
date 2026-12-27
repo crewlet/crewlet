@@ -202,6 +202,8 @@ func everyLandedAnswer(t *testing.T) map[string]tools.Result {
 	asker := &fleetAsker{replies: []steer.Reply{{Version: 1, TurnID: "run-1",
 		AgentHandle: "swe", Status: steer.StatusAccepted}}}
 	out[builtin.SteerTurnTool], _ = steerCall(t, steerTool(t, asker, requestKey()), "run-1", "use staging")
+	out[builtin.SteerMeetTool], _ = steerMeetCall(t, steerMeetTool(t, &steeredMeets{seq: 3}, requestKey(),
+		operatorCaller, seatLeads), "use staging")
 
 	// THE ARTIFACTS AND THEIR DATASTORES.
 	chart := artifactChart{}

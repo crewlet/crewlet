@@ -670,6 +670,7 @@ func sweepArgs(artifact string) map[string]map[string]any {
 		builtin.SetArtifactSchemaTool:   {"artifact": artifact, "collections": []any{map[string]any{"name": "notes"}}},
 		builtin.ShareArtifactTool:       {"artifact": artifact, "to": "agent-ceo", "role": "viewer"},
 		builtin.SteerTurnTool:           {"turn_id": "turn-1", "note": "plain"},
+		builtin.SteerMeetTool:           {"meet_id": steeredMeet.String(), "message": "plain"},
 		builtin.UnshareArtifactTool:     {"artifact": artifact, "from": "founder"},
 		builtin.UpdateArtifactTool:      {"artifact": artifact, "icon": "chart"},
 		builtin.UploadArtifactAssetTool: {"artifact": artifact, "name": "logo.png", "content": "iVBORw0KGgo=", "encoding": "base64"},

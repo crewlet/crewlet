@@ -41,11 +41,15 @@ type Meet struct {
 	// ONE: the stored record names a participant by its place ([coord.MeetWord]).
 	Participants []Participant
 
-	// Seq numbers every message, the engine's included, so one order holds for
-	// every reader; Used counts the participants' own against Budget.
+	// Seq numbers every message, the engine's and people's included, so one order
+	// holds for every reader; Used counts the participants' own against Budget.
 	Seq    int
 	Budget int
 	Used   int
+	// People is who spoke in it from outside it, whoever spoke last at the end, and
+	// Steered how many messages people sent it ([Meet.Steer]).
+	People  []Person
+	Steered int
 
 	// ClosedBy is the key of the participant that closed it without the rest
 	// ([Meet.CloseNow]), empty for the engine.
@@ -207,6 +211,15 @@ const (
 	// dispatch). Closing early drops a message on its way; closing late only
 	// delays the close.
 	IdleClose = time.Hour
+	// MaxSteers is how many messages people may send one meet: as many as notes one
+	// turn takes (internal/agent/steer's MaxTurnNotes), for its reason. More is a
+	// conversation, which belongs on the work.
+	MaxSteers = 10
+	// AnswerWait is how long a wait in a meet may rest on a person's answer alone, from
+	// the message that asked them: the length of one wait call
+	// (internal/agent/builtin's waitCallBound), so an agent waits for somebody who may
+	// be gone once.
+	AnswerWait = 4 * time.Minute
 	// Retention is how long a closed meet's record is kept: a week, long
 	// enough for an operator to reconstruct a meet after a weekend.
 	Retention = 7 * 24 * time.Hour
@@ -349,6 +362,10 @@ var (
 	// ErrBudgetSpent: the participants have sent every message the meet
 	// allows. Post the outcome where the work lives.
 	ErrBudgetSpent = errors.New("meet: the meet's messages are spent; post the outcome where the work lives")
+	// ErrSteersSpent: people have sent the meet every message it takes from them.
+	// Write the rest where the work lives.
+	ErrSteersSpent = errors.New("meet: the meet has every message it takes from people; write the rest where the " +
+		"work lives")
 	// ErrNoOutcome: nobody has put an outcome to the meet, so there is none to be
 	// done with, to close it on or to post. Put one first.
 	ErrNoOutcome = errors.New("meet: no outcome stands in the meet; put one first")
