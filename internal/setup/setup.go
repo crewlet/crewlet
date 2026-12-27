@@ -614,21 +614,19 @@ type Gate struct {
 // Needed reports whether this requirement must be answered, given what the
 // rest of the list currently holds.
 //
-// ONE IMPLEMENTATION, because three readers ask it (the form's required
-// marker, [Outstanding] deciding whether a pass may run, and the submission
-// path deciding whether to store an answer), and a gate honoured by two is
-// broken by the third. The route's copy matters most: a form is a courtesy,
-// a route the boundary.
+// ONE IMPLEMENTATION, because four readers ask it (the form's required marker,
+// [Outstanding] deciding whether a pass may run, the submission path deciding
+// whether to store an answer, and Ask Crewlet's plan of the setup), and a gate
+// honoured by three is broken by the fourth. The route's copy matters most: a
+// form is a courtesy, a route the boundary.
 //
 // A step at the vendor ([Kind.AtVendor]) never is: the pass reports whether it was taken.
 func (r Requirement) Needed(among []Requirement) bool {
-	return r.Required && !r.Kind.AtVendor() && r.Asked(among, func(other Requirement) string {
-		return cmp.Or(strings.TrimSpace(other.Stored), other.Default)
-	})
+	return r.Required && !r.Kind.AtVendor() && r.Asked(among, nil)
 }
 
 // Asked reports whether the form asks for this requirement, where answer is
-// what each other field of the list holds.
+// what each other field of the list holds, or nil for what it holds now.
 //
 // A GATE BEHIND A SHUT GATE IS SHUT, whatever its own field still holds: an
 // answer nobody is asked for any more opens nothing. So is a gate naming a
@@ -637,6 +635,9 @@ func (r Requirement) Needed(among []Requirement) bool {
 func (r Requirement) Asked(among []Requirement, answer func(Requirement) string) bool {
 	if r.AskedWhen == nil {
 		return true
+	}
+	if answer == nil {
+		answer = func(other Requirement) string { return cmp.Or(strings.TrimSpace(other.Stored), other.Default) }
 	}
 	for _, other := range among {
 		if other.Field == r.AskedWhen.Field {

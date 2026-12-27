@@ -108,13 +108,35 @@ func refuseEmpty(values map[string]string, reqs []setup.Requirement) error {
 		// here in any case — this route's own answer to "leave it alone"
 		// is to omit the field — so an empty secret is never a request,
 		// only ever a form that rendered a value it never had.
-		if r := byField[field]; r.Required || r.Kind == setup.KindSecret {
-			return fmt.Errorf(
-				"%s is a credential the submission clears; omit the field to leave it alone",
-				field)
+		var what string
+		switch r := byField[field]; {
+		case r.Kind == setup.KindSecret:
+			what = "a credential"
+		case r.Required && askedAfter(values, r, reqs):
+			what = "a required answer"
+		default:
+			continue
 		}
+		return fmt.Errorf("%s is %s the submission clears; omit the field to leave it alone", field, what)
 	}
 	return nil
+}
+
+// after is what r's field holds once values are written: what they say of it,
+// and what the document has where they are silent.
+func after(values map[string]string, r setup.Requirement) string {
+	v, sent := values[r.Field]
+	if !sent {
+		v = r.Stored
+	}
+	return strings.TrimSpace(v)
+}
+
+// askedAfter reports whether the form asks for r once values are written.
+func askedAfter(values map[string]string, r setup.Requirement, reqs []setup.Requirement) bool {
+	return r.Asked(reqs, func(other setup.Requirement) string {
+		return cmp.Or(after(values, other), other.Default)
+	})
 }
 
 // refuseUngated refuses a submission that turns a gate on without answering
@@ -130,17 +152,8 @@ func refuseEmpty(values map[string]string, reqs []setup.Requirement) error {
 // UNANSWERED, NOT EMPTY. An empty gated secret is caught by [refuseEmpty];
 // this adds the field being absent altogether.
 func refuseUngated(values map[string]string, reqs []setup.Requirement) error {
-	after := func(r setup.Requirement) string {
-		v, sent := values[r.Field]
-		if !sent {
-			v = r.Stored
-		}
-		return strings.TrimSpace(v)
-	}
 	for _, r := range reqs {
-		if r.AskedWhen == nil || !r.Required || !r.Asked(reqs, func(other setup.Requirement) string {
-			return cmp.Or(after(other), other.Default)
-		}) {
+		if r.AskedWhen == nil || !r.Required || !askedAfter(values, r, reqs) {
 			continue
 		}
 		// ALREADY HELD IS ANSWERED. A company that supplied the token on
@@ -148,7 +161,7 @@ func refuseUngated(values map[string]string, reqs []setup.Requirement) error {
 		// nothing for it, and demanding it again would make the value
 		// unre-submittable without retyping a credential nobody can read
 		// back.
-		if after(r) != "" || r.Satisfied() {
+		if after(values, r) != "" || r.Satisfied() {
 			continue
 		}
 		return fmt.Errorf("%s is required by the answer this submission gives "+
