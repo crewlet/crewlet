@@ -34,6 +34,7 @@ import (
 	"github.com/crewlet/crewlet/internal/research"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/search"
+	"github.com/crewlet/crewlet/internal/selfprofile"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/tokens"
@@ -89,6 +90,10 @@ type emptyNodes struct{}
 
 func (emptyNodes) NodePrograms(context.Context, string) (machine.Programs, error) {
 	return machine.Programs{}, nil
+}
+
+func (emptyNodes) NodeProfile(context.Context, string) (selfprofile.Profile, error) {
+	return selfprofile.Profile{}, nil
 }
 
 func (emptyNodes) NodeLog(context.Context, string, nodelog.Query) (nodelog.Answer, error) {
@@ -573,6 +578,7 @@ var readOutsideTheDashboard = map[string]string{
 	"advisor_capacity":  "the Advisor's deep run and an admin's script: GET /advisor/capacity (docs/guides/advisor.md)",
 	"node_log":          "`crewlet fleet log`, Ask Crewlet and the Advisor's look: GET /fleet/log/{node} (docs/guides/fleet.md)",
 	"node_programs":     "`crewlet fleet programs`, Ask Crewlet and the Advisor's look: GET /fleet/programs/{node} (docs/guides/fleet.md)",
+	"node_profile":      "`crewlet fleet profile`, Ask Crewlet and the Advisor's look: GET /fleet/profile/{node} (docs/guides/fleet.md)",
 }
 
 // AND THE SWEEP ITSELF CANNOT GO QUIET.

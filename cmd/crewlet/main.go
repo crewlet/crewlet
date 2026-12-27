@@ -348,6 +348,8 @@ Usage:
                               otherwise, for whoever has no account on its machine
   crewlet fleet programs <node>  What runs on a node's machine and how much of it each
                               program takes, watched for two seconds
+  crewlet fleet profile <node>  What a node's engine is busy with and what it waits
+                              for, by places in the code, watched for five seconds
   crewlet fleet broker <cmd>  The fleet broker's members, as the nodes advertise them
                               and as its metadata group counts them: list, and
                               remove a member that is gone for good

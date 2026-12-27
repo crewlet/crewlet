@@ -303,6 +303,7 @@ The CLI and dashboard rely on it. A non-2xx answer with no code was written by s
 | `GET` | `/fleet/history/{node}` | What one node's machine did over `window=` `hour`, `day` (the default), `week` or `month`, ending at `until=` or where its history ends, in at most `points=` steps (30 to 400, 180 by default). `404 machine_history` where nothing is kept of the node. **Takes `admin`** (see [What each node's machine did](#what-each-nodes-machine-did)) |
 | `GET` | `/fleet/log/{node}` | What one node logged from `since=` until `until=`, the last hour by default: how many lines have each name, and the newest `limit=` of those at least at `level=` that hold every word of `q=`. **Takes `admin`** (see [What a node logged](#what-a-node-logged)) |
 | `GET` | `/fleet/programs/{node}` | What runs on one node's machine and how much of it each program takes, watched for two seconds. **Takes `admin`** (see [What runs on a node's machine](#what-runs-on-a-nodes-machine)) |
+| `GET` | `/fleet/profile/{node}` | What one node's engine is busy with and what it waits for, by places in Crewlet's code, watched for five seconds. **Takes `admin`** (see [What a node's engine is busy with](#what-a-nodes-engine-is-busy-with)) |
 | `GET` | `/fleet/time` | An instant on the fleet's time, which a command installing a harness login on this host stamps it with. Waits up to 20 s for this node's clock to be measured. **Takes `admin`** (see [The fleet's time](#the-fleets-time)) |
 | `GET` | `/feeds/dead-letters` | Every wake feed's dead letters (records no node could read in the hour each was handed back), by feed, each entry by the id a discard names and what its feed kept of the record, never its frame; a feed that could not be listed is named with its error. **Takes `admin`** (see [The wake feeds' dead letters](#the-wake-feeds-dead-letters)) |
 | `POST` | `/feeds/dead-letters/{id}/discard` | Give one entry's wake up for good, whichever feed's subject holds it. `?confirm=` repeats the id; an id no wake feed holds is `404 no_dead_letter`. **Takes `admin`** and a [recent proof](#some-gestures-ask-how-recently-you-proved-who-you-are) |
@@ -4483,6 +4484,7 @@ REST route calls, so the two surfaces cannot diverge:
 | `machine_history` | `{node, window, until, points}` | `GET /fleet/history/{node}`: what one node's machine did over a window. **Takes `admin`**. See [below](#what-each-nodes-machine-did) |
 | `node_log` | `{node, level, since, until, q, limit}` | `GET /fleet/log/{node}`: what one node logged in a window. **Takes `admin`**. See [below](#what-a-node-logged) |
 | `node_programs` | `{node}` | `GET /fleet/programs/{node}`: what runs on one node's machine, and how much of it each program takes. **Takes `admin`**. See [below](#what-runs-on-a-nodes-machine) |
+| `node_profile` | `{node}` | `GET /fleet/profile/{node}`: what one node's engine is busy with and what it waits for, by places in Crewlet's code. **Takes `admin`**. See [below](#what-a-nodes-engine-is-busy-with) |
 | `delegated_decisions` | `{day}` | `GET /delegated-decisions`: the rules, the limits, a day's digest, the week's spot-checks and flagged denials. **Takes `admin`, or a person a rule names in `escalate_to`** |
 | `delegated_repositories` | `{}` | `GET /delegated-decisions/repositories`: the company's GitHub repositories a rule's required checks can name. **Takes `admin`** |
 | `delegated_branches` | `{repo}` | `GET /delegated-decisions/branches`: one repository's branches. **Takes `admin`** |
@@ -9834,6 +9836,58 @@ GET /fleet/programs/{node}
 | `read_bytes_per_second`, `written_bytes_per_second` | Off the machine's disks and to them: left out where the system doesn't tell the node's user, as it doesn't of another user's |
 
 **Takes `admin`.** The question is `node_programs`, so the [socket's query channel](#ws-wsstream) answers it too. A figure that wasn't measured is left out. Where the node can't be asked or can't read its machine, the answer is refused as [its log's](#what-a-node-logged) is.
+
+### What a node's engine is busy with
+
+```
+GET /fleet/profile/{node}
+```
+
+[What one node's engine is busy with](../guides/fleet.md#what-a-nodes-engine-is-busy-with) and what it waits for, whichever node is asked: the engine watches itself for five seconds and then answers, everybody who asked meanwhile with the same. `crewlet fleet profile` is a client.
+
+```json
+{
+  "node": "node-b", "at": "2026-04-01T09:00:05.021Z", "seconds": 5,
+  "cores": 1.42, "cores_allowed": 4,
+  "busy": [
+    {"cores": 0.81, "path": ["tracker.(*Applier).run", "store.(*Tx).Exec"], "in": "database/sql.(*Tx).ExecContext"},
+    {"cores": 0.06, "of": "net/http", "path": ["(*conn).serve", "(*conn).readRequest"]}
+  ],
+  "elsewhere_cores": 0.35, "collecting_cores": 0.2,
+  "waited_to_run": {"half_ms": 0.004, "p99_ms": 1.2},
+  "locks": {"waited_seconds": 6.1, "held": [{"waited_seconds": 5.9, "path": ["meet.(*Room).say"], "in": "sync.(*Mutex).Unlock"}]},
+  "goroutines": {
+    "count": 1904, "states": {"select": 1610, "chan receive": 240, "sync.Mutex.Lock": 14},
+    "waiting": [{"count": 14, "state": "sync.Mutex.Lock", "longest_minutes": 3, "path": ["meet.(*Room).say"], "in": "sync.(*Mutex).Lock"}]
+  },
+  "memory": {
+    "total_bytes": 734003200, "live_bytes": 310378496, "collects_at_bytes": 620756992,
+    "collections": 4, "allocated_bytes_per_second": 104857600,
+    "holding": [{"bytes": 88080384, "path": ["search.(*Index).load"], "in": "bytes.growSlice"}]
+  }
+}
+```
+
+**A place in the code** is what `busy`, `held`, `waiting` and `holding` list, the most first:
+
+| Of a place | What it is |
+|---|---|
+| `path` | The functions that led there, each called by the one before. They are Crewlet's own wherever one of those is among them, with the package under `internal/` that each is in. Of more than six the first and the last five are told, with `…` between them |
+| `of` | The package that the functions are in where none is Crewlet's: one that Crewlet is built with, or Go's own |
+| `in` | The first function of somebody else's that the last of `path` called, left out where it called none |
+
+| Field | What it is |
+|---|---|
+| `at`, `seconds` | Until when the engine was watched, and for how long |
+| `cores`, `cores_allowed` | How many processors it kept busy, and how many it may at once |
+| `busy` | The 12 places that took most of them |
+| `elsewhere_cores`, `collecting_cores` | What all other places took, and what went into collecting garbage: with `busy` they make up `cores` |
+| `waited_to_run` | How long work that was ready waited for a processor: half of it `half_ms` at most, and 99 of a hundred `p99_ms`. Left out where none did |
+| `locks` | How long goroutines waited for the locks that were let go meanwhile, all together, and the 4 places that let go of those waited for longest. For a lock that nobody let go of, `waiting` has who waits |
+| `goroutines` | How many there were at the end and in which `states`, by the Go runtime's words. `waiting` is 12 places where they waited: first where another one keeps them waiting (for a lock, or to take what they send) or a call out of Go has lasted a minute, then where most do. `longest_minutes` counts whole ones |
+| `memory` | What the engine holds of the machine's, what of that was in use when it last collected garbage, at how much it does so again, and `limit_bytes`, all it may take, left out where there is no limit. `holding` is the 8 places where most of what is in use was made. What the store's own engine holds is in none of these |
+
+**Takes `admin`.** It holds names of functions, counts and sizes alone, never a value. The question is `node_profile`, so the [socket's query channel](#ws-wsstream) answers it too. It is refused as [the node's log](#what-a-node-logged) is, and with `404` and `reason: "no_engine"` where the node's engine isn't running. An engine that something else is profiling refuses with `node_unread`, since Go takes one profile at a time.
 
 ### Restarting and draining a node
 

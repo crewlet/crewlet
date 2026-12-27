@@ -11,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/nodelog"
+	"github.com/crewlet/crewlet/internal/selfprofile"
 )
 
 // NodeLooks is what goes on inside each node of the fleet, as the node itself says it — see
@@ -18,6 +19,7 @@ import (
 type NodeLooks interface {
 	NodeLog(ctx context.Context, node string, q nodelog.Query) (nodelog.Answer, error)
 	NodePrograms(ctx context.Context, node string) (machine.Programs, error)
+	NodeProfile(ctx context.Context, node string) (selfprofile.Profile, error)
 }
 
 // NodeLog is what one node logged in a window.
@@ -43,6 +45,25 @@ func (s Sources) nodePrograms(ctx context.Context, p Params) (any, error) {
 		return nil, err
 	}
 	return NodePrograms{Node: node, Programs: says}, nil
+}
+
+// NodeProfile is what one node's engine is busy with.
+type NodeProfile struct {
+	Node string `json:"node"`
+	selfprofile.Profile
+}
+
+// nodeProfile answers `node_profile`: what the engine of `node=` is busy with, and what it waits for.
+func (s Sources) nodeProfile(ctx context.Context, p Params) (any, error) {
+	node, err := nodeAsked(p)
+	if err != nil {
+		return nil, err
+	}
+	says, err := s.NodeLooks.NodeProfile(ctx, node)
+	if err != nil {
+		return nil, err
+	}
+	return NodeProfile{Node: node, Profile: says}, nil
 }
 
 // nodeAsked is the node that p names.

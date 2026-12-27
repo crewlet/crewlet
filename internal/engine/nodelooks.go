@@ -2,34 +2,43 @@ package engine
 
 import (
 	"context"
+	"errors"
 
 	"golang.org/x/sync/singleflight"
 
 	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/nodelog"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/selfprofile"
 )
 
 // WHAT GOES ON INSIDE A NODE is asked of any node for any other (ADR-3876), as its settings are, and the node answers for
-// itself: what it logged, by the copy it keeps (internal/nodelog), and what runs on its machine (internal/machine). A node
-// whose engine is down says it too: what the engine logged before it ended, and what fills the machine that it can't
-// start on, is what whoever puts it right looks for.
+// itself: what it logged, by the copy it keeps (internal/nodelog), what runs on its machine (internal/machine), and what
+// its engine is busy with (internal/selfprofile). A node whose engine is down says the first two as well: what the engine
+// logged before it ended, and what fills the machine that it can't start on, is what whoever puts it right looks for.
 
 const (
-	// nodeSaysLog asks a node what it logged, and nodeSaysPrograms what runs on its machine. Neither is an order
-	// ([NodeOps]): the node does nothing.
+	// nodeSaysLog asks a node what it logged, nodeSaysPrograms what runs on its machine, and nodeSaysProfile what its
+	// engine is busy with. None is an order ([NodeOps]): the node does nothing.
 	nodeSaysLog      NodeOp = "log"
 	nodeSaysPrograms NodeOp = "programs"
+	nodeSaysProfile  NodeOp = "profile"
 )
 
-// nodeLooks is how a process of a node answers them.
+// ErrNoEngine is a node that is asked what its engine is busy with while that is down.
+var ErrNoEngine = errors.New("engine: the node's engine isn't running")
+
+// nodeLooks is how a process of a node answers them. profile is nil for one that runs no engine.
 type nodeLooks struct {
 	log      func(ctx context.Context, q nodelog.Query) (nodelog.Answer, error)
 	programs func(ctx context.Context) (machine.Programs, error)
+	profile  func(ctx context.Context) (selfprofile.Profile, error)
 }
 
 // looks is how this node's engine does.
-func (e *Engine) looks() nodeLooks { return nodeLooks{log: e.nodeLog.Read, programs: e.ownPrograms} }
+func (e *Engine) looks() nodeLooks {
+	return nodeLooks{log: e.nodeLog.Read, programs: e.ownPrograms, profile: e.ownProfile}
+}
 
 // answer is the answer to req, false where it is no such question.
 func (l nodeLooks) answer(ctx context.Context, req nodeRequest) (reply nodeReply, asked bool, err error) {
@@ -44,6 +53,12 @@ func (l nodeLooks) answer(ctx context.Context, req nodeRequest) (reply nodeReply
 	case nodeSaysPrograms:
 		says, err := l.programs(ctx)
 		return nodeReply{Programs: &says}, true, err
+	case nodeSaysProfile:
+		if l.profile == nil {
+			return nodeReply{}, true, ErrNoEngine
+		}
+		says, err := l.profile(ctx)
+		return nodeReply{Profile: &says}, true, err
 	}
 	return nodeReply{}, false, nil
 }
@@ -59,6 +74,11 @@ func (f *FleetNodes) Log(ctx context.Context, node string, q nodelog.Query) (nod
 // Programs is what runs on node's machine, watched for a moment.
 func (f *FleetNodes) Programs(ctx context.Context, node string) (machine.Programs, error) {
 	return lookInto(ctx, f, node, nodeRequest{Op: nodeSaysPrograms}, func(r nodeReply) *machine.Programs { return r.Programs })
+}
+
+// Profile is what node's engine is busy with, watched for a moment.
+func (f *FleetNodes) Profile(ctx context.Context, node string) (selfprofile.Profile, error) {
+	return lookInto(ctx, f, node, nodeRequest{Op: nodeSaysProfile}, func(r nodeReply) *selfprofile.Profile { return r.Profile })
 }
 
 // lookInto is what node says to what, one of [nodeLooks]: this node's own is answered as another's is, in the same time.
@@ -98,6 +118,11 @@ func (e *Engine) ownPrograms(ctx context.Context) (machine.Programs, error) {
 	return e.runningHere.get(ctx, func(ctx context.Context) (machine.Programs, error) {
 		return machine.ReadPrograms(ctx, sandbox.BoxMarkVar, e.machineUses)
 	})
+}
+
+// ownProfile is what this engine is busy with.
+func (e *Engine) ownProfile(ctx context.Context) (selfprofile.Profile, error) {
+	return e.profiling.get(ctx, selfprofile.Take)
 }
 
 // Log is what the node logged, its engine's lines from before it was down among them.

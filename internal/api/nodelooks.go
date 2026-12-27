@@ -10,22 +10,28 @@ import (
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/api/stream"
+	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/nodelog"
+	"github.com/crewlet/crewlet/internal/selfprofile"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // WHAT GOES ON INSIDE A NODE any node answers for any other (ADR-3876), and a node whose engine is down for
-// itself: `node_log` is what it logged, and `node_programs` what runs on its machine. `crewlet fleet log` and
-// `crewlet fleet programs` are clients.
+// itself: `node_log` is what it logged, and `node_programs` what runs on its machine. What an engine is busy with,
+// `node_profile`, only one that runs can say. `crewlet fleet log`, `programs` and `profile` are clients.
 
 const (
 	nodeLogPath      = "/fleet/log/{node}"
 	nodeProgramsPath = "/fleet/programs/{node}"
+	nodeProfilePath  = "/fleet/profile/{node}"
 )
 
-// reasonNoLog is a node that keeps no copy of its log, in a [queries.NotFound].
-const reasonNoLog = "no_log"
+// Why a node has no answer, in a [queries.NotFound]: it keeps no copy of its log, or runs no engine.
+const (
+	reasonNoLog    = "no_log"
+	reasonNoEngine = "no_engine"
+)
 
 // nodeLooks asks the fleet's nodes, for the registry.
 type nodeLooks struct{ nodes FleetNodeControl }
@@ -40,6 +46,11 @@ func (n nodeLooks) NodePrograms(ctx context.Context, node string) (machine.Progr
 	return says, nodeUnread(node, err)
 }
 
+func (n nodeLooks) NodeProfile(ctx context.Context, node string) (selfprofile.Profile, error) {
+	says, err := n.nodes.Profile(ctx, node)
+	return says, nodeUnread(node, err)
+}
+
 // nodeUnread is err, which kept what was asked of node from being answered, in the registry's words. The codes are an
 // order's to the node ([RenderNodeRefusal]), which say the same of it here, and each of them is over soon: only what
 // the node itself can't read stays so.
@@ -51,6 +62,9 @@ func nodeUnread(node string, err error) error {
 		return fmt.Errorf("%w: %w", queries.ErrBadParams, err)
 	case errors.Is(err, nodelog.ErrNotKept):
 		return &queries.NotFound{Reason: reasonNoLog, Detail: node + " keeps no copy of its log, because its store is in memory."}
+	case errors.Is(err, engine.ErrNoEngine):
+		return &queries.NotFound{Reason: reasonNoEngine, Detail: node + "'s engine isn't running, so it is busy with nothing. " +
+			"What it logged says why."}
 	}
 	refusal, known := renderNodeUnasked(node, err)
 	unserved := &stream.Unserved{Code: refusal.Code, Detail: saidOf(refusal), RetryAfter: statelog.ElectionRetryHint}
