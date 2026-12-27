@@ -61,11 +61,19 @@ A direction that is left out keeps its default, which for a role's `email_budget
 
 ## What opens an email
 
-The engine opens no email itself. It starts a process of its own binary for that ([`crewlet email-worker`](../reference/cli.md)): one that finds out who wrote an email and what proves it, another that finds out what it says, and one for each delivery to another mail server. Every email gets new ones, so no two strangers meet in one.
+The engine opens no email itself. It starts its own binary again for that ([`crewlet email-worker`](../reference/cli.md)): one process finds out who wrote an email and what proves it, another what it says, and one more hands an agent's email to the other mail server. Every email gets new ones, so no two strangers meet in one.
 
-Such a process holds no key and no password, and nothing of the engine's environment. Before it reads a word it gives up all files, new connections and starting programs, and tries each to see that it is refused. The engine asks the DNS for it, opens the connection a delivery goes over, and believes nothing it says that could not be so. A fault in the code that reads emails is then one in a process that reaches nothing.
+Such a process holds no key, no password and nothing of the engine's environment. Before it reads a word it gives up all files, new connections and starting programs, and it doesn't run where one of them still works. The engine asks the DNS for it, opens the connection a delivery goes over, and believes nothing it says that could not be so. A fault in the code that reads emails is then one in a process that reaches nothing.
 
-It needs Linux 5.13 or newer with Landlock switched on, which it needs no rights for, in a container neither. On any other machine, macOS among them, no email is opened.
+It takes Linux 5.13 or newer with Landlock switched on, and no right that a container doesn't have. On any other machine, macOS among them, no email is opened.
+
+| | At most |
+|---|---|
+| Emails open at the same time | 2 |
+| Memory for one of these processes | 512 MB |
+| Its processor time | 10 seconds |
+
+An email that brings its process down, or needs more than that, is refused, since it would do the same each time. A process that the machine can't start, or kills, is no fault of the email's, so its sender is asked to come again later.
 
 ## Turning it on
 
