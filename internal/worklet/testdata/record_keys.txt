@@ -108,6 +108,7 @@ statelog.PeerStands.opener_stored_at
 statelog.PeerStands.seq
 statelog.PeerStands.stored_at
 statelog.PeerStands.stream_created_at
+statelog.ReanchoredRows.ended
 statelog.ReanchoredRows.from
 statelog.ReanchoredRows.held
 statelog.ReanchoredRows.lacked
@@ -116,6 +117,8 @@ statelog.ReanchoredRows.opened
 statelog.ReanchoredRows.restored
 statelog.ReanchoredRows.seq
 statelog.ReanchoredRows.stored_at
+statelog.RowEnd.by
+statelog.RowEnd.from
 struct.reason
 types.WorkingFor.apps
 types.WorkingFor.kind

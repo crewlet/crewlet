@@ -5,7 +5,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/module/connection"
-	"github.com/crewlet/crewlet/internal/module/deliver"
 )
 
 func hostsCode(d *module.Definition) bool { return d.Jobs.CodeHost != nil }
@@ -41,15 +40,7 @@ func (e *Engine) wireModuleCode(ctx context.Context, c *Company) {
 // moduleCodeHost is the code host that conn is a connection to, read as the company's
 // agents there.
 func (e *Engine) moduleCodeHost(conn *connection.Connection, by sender) *connection.CodeHost {
-	return connection.NewCodeHost(conn, connection.CodeHostOptions{
-		Asker: by.asker, Read: e.LookupSecret,
-		Agents: func() ([]deliver.Agent, bool) {
-			if registry := e.Registry(); registry != nil {
-				return registry.AgentsOn(conn.Name)
-			}
-			return nil, false
-		},
-	})
+	return connection.NewCodeHost(conn, connection.CodeHostOptions{Asker: by.asker, Read: e.LookupSecret, Agents: e.agentsOn(conn.Name)})
 }
 
 // ModuleLinks is how links to the pages of one connection's app are drawn.

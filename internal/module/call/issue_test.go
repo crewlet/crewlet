@@ -281,11 +281,41 @@ func TestOnlyAClearNoTakesACredentialAway(t *testing.T) {
 				if TakesAway(err) != c.takes || Passes(err) != c.passes {
 					t.Errorf("%v: takes away %t, want %t; passes %t, want %t", err, TakesAway(err), c.takes, Passes(err), c.passes)
 				}
+				if no := Unissued(err); (no != nil) != c.takes {
+					t.Errorf("%v reads as %+v", err, no)
+				}
 				if _, err := b.tool(t, "read", "ada", nil); (err != nil) != c.takes {
 					t.Errorf("a request that the credential held still serves said %v", err)
 				}
 			})
 		}
+	}
+}
+
+// TestACredentialThatIsNotIssuedReadsAsOneThatIsNotTaken holds what whoever wrote a request
+// reads where the vendor says no to its credential: the vendor's words under the one status
+// that says so, whatever the vendor's own was, and none that go on for ever.
+func TestACredentialThatIsNotIssuedReadsAsOneThatIsNotTaken(t *testing.T) {
+	for name, c := range map[string]struct {
+		status     int
+		body, want string
+	}{
+		"suspended":   {403, `{"message": "suspended"}`, `{"message": "suspended"}`},
+		"no such app": {404, `{"message": "no such app"}`, `{"message": "no such app"}`},
+		"endless":     {403, `{"message": "` + strings.Repeat("a", maxNo) + `"}`, ""},
+	} {
+		b, s := inCloud(t)
+		s.turned, s.says = "broker", says(c.status, c.body)
+		_, err := b.tool(t, "read", "ada", nil)
+		no := Unissued(err)
+		if no == nil || no.Status != http.StatusUnauthorized || no.Outcome != module.Refused || no.Body != c.want {
+			t.Errorf("%s: %v reads as %+v", name, err, no)
+		} else if kind := no.Header.Get("Content-Type"); (kind == "application/json") != (c.want != "") {
+			t.Errorf("%s: it is called %q", name, kind)
+		}
+	}
+	if no := Unissued(errors.New("a broken line")); no != nil {
+		t.Errorf("any other failure reads as %+v", no)
 	}
 }
 

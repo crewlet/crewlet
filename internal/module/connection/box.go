@@ -20,6 +20,10 @@ const BoxFolder = ".crewlet/apps"
 
 func (c *Connection) boxFolder() string { return BoxFolder + "/" + c.Name }
 
+// gitFolder is where the file stands that each connection's git signs in with, by the
+// connection's name. No connection is called that, whose name has no hyphen.
+const gitFolder = BoxFolder + "/git-sign-in"
+
 // BoxDefaults is what the module's `agent.box` puts in the box of an agent that
 // is on ([seataccess.BoxDefaulter]): each value the agent's own, and filled at
 // launch.
@@ -50,6 +54,16 @@ func (v vendor) BoxDefaults(_ *config.Company, role *config.Role) seataccess.Box
 		set.Files = append(set.Files, seataccess.BoxFile{
 			Path: v.boxFolder() + "/" + file.Path, Content: content, Rewritten: len(content.issued()) > 0,
 		})
+	}
+	if git := v.Module.Agent.Box.Git; git != nil {
+		host := seataccess.GitHost{Address: boxAddress{value(git.Host, nil)}}
+		if !git.Name.IsZero() {
+			host.Name, host.Email = value(git.Name, nil), value(git.Email, nil)
+		}
+		password := value(git.Password, nil)
+		file := seataccess.GitSignIn(gitFolder+"/"+v.Name, host, value(git.User, nil), password)
+		file.Rewritten = len(password.issued()) > 0
+		set.Files = append(set.Files, file)
 	}
 	return set
 }
@@ -116,16 +130,14 @@ func (b *boxValue) String() string {
 // A CREDENTIAL THE VENDOR ISSUES IS READ FOR THE VALUE IT STANDS IN and no other, since
 // reading it asks the vendor: a box is given none that nothing in it uses.
 func (b *boxValue) Fill(read func(name string) (string, bool)) seataccess.BoxFill {
-	for _, name := range b.of.boxReads(b.agent) {
-		read(name)
-	}
+	left := b.left(read)
 	var unissued []string
 	for _, name := range b.issued() {
 		if v, _ := read(name); v == "" {
 			unissued = append(unissued, name)
 		}
 	}
-	if left := b.of.ToFillIn(b.agent, read); left != "" {
+	if left != "" {
 		return seataccess.BoxFill{Left: left}
 	}
 	if len(unissued) > 0 {
@@ -145,6 +157,33 @@ func (b *boxValue) Fill(read func(name string) (string, bool)) seataccess.BoxFil
 		return seataccess.BoxFill{}
 	}
 	return seataccess.BoxFill{Text: strings.Split(text, home), Secrets: secrets}
+}
+
+// left is why an agent gets nothing of the connection yet, and empty for one that is
+// set up. It asks read for every variable that a value of the connection's may need.
+func (b *boxValue) left(read Lookup) string {
+	for _, name := range b.of.boxReads(b.agent) {
+		read(name)
+	}
+	return b.of.ToFillIn(b.agent, read)
+}
+
+// boxAddress is a host as the address that something in a box asks.
+type boxAddress struct{ *boxValue }
+
+// Fill implements [seataccess.BoxValue]. A host whose setting nobody filled in is none.
+func (b boxAddress) Fill(read func(name string) (string, bool)) seataccess.BoxFill {
+	if left := b.left(read); left != "" {
+		return seataccess.BoxFill{Left: left}
+	}
+	address, _, err := b.text.Base(func(place string) (any, bool, error) { return b.of.Text(read, b.agent, place) })
+	if _, unanswered := errors.AsType[*module.Missing](err); unanswered {
+		return seataccess.BoxFill{}
+	}
+	if err != nil {
+		return seataccess.BoxFill{Left: err.Error()}
+	}
+	return seataccess.BoxFill{Text: []string{address}}
 }
 
 // fill is the value with text in its places, and false for one that is a single

@@ -265,7 +265,7 @@ test("a GitHub grant sets its one permission on the entity as read, and keeps th
   });
   const integrations = {
     github: { enabled: true, permissions: { contents: "write" } },
-    scaleway: { enabled: true, level: "operate" },
+    aws: { enabled: true, level: "operate" },
   };
   readEntity.mockResolvedValue({
     kind: "entity",
@@ -309,7 +309,7 @@ test("a GitHub grant sets its one permission on the entity as read, and keeps th
     name: "Ada",
     integrations: {
       github: { enabled: true, permissions: { contents: "write", pull_requests: "write" } },
-      scaleway: { enabled: true, level: "operate" },
+      aws: { enabled: true, level: "operate" },
     },
   });
 });

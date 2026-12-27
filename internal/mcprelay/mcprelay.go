@@ -34,11 +34,13 @@
 // The binary's switch and [DispatchIfRelay] in a test binary standing in for the
 // engine both key on argv, never on a variable: a dispatch keyed on the
 // environment falls through to the whole test suite the first time a harness
-// strips it. The relay ends when the engine closes the socket, and half-closes
-// when the harness closes stdin so the answer to a call already sent arrives.
+// strips it. The relay ends when the engine closes the socket or it is told to go
+// ([Run]), and half-closes when the harness closes stdin so the answer to a call
+// already sent arrives.
 package mcprelay
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -56,7 +58,8 @@ import (
 const Command = "mcp-relay"
 
 // Run relays stdin to the socket at args[0] and the socket to stdout, until
-// either side ends.
+// either side ends, or ctx does: a harness that ends tells its tool server to go by a
+// signal and waits for it, so a program that takes signals over hands them on as ctx.
 //
 // The engine's end ends it: when it retires the invocation it closes the
 // socket and the relay returns once the copy to stdout sees that, whatever the
@@ -66,7 +69,7 @@ const Command = "mcp-relay"
 // half-closed on the socket so the engine answers what was in flight and
 // closes its side, ending the copy and the relay. Closing both directions at
 // the first EOF would drop the answer to a call already sent.
-func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	if len(args) != 1 || !filepath.IsAbs(args[0]) {
 		fmt.Fprintf(stderr, "usage: crewlet %s <absolute path of the engine's tool socket>\n", Command)
 		return errors.New("mcp-relay: expects exactly one argument, the absolute path of a socket")
@@ -82,6 +85,7 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		return fmt.Errorf("mcp-relay: %w", err)
 	}
 	defer func() { _ = conn.Close() }()
+	defer context.AfterFunc(ctx, func() { _ = conn.Close() })()
 
 	go func() {
 		// The harness finished: half-close, so the engine still answers what it
@@ -111,7 +115,7 @@ func DispatchIfRelay() {
 	if len(os.Args) < 2 || os.Args[1] != Command {
 		return
 	}
-	if err := Run(os.Args[2:], os.Stdin, os.Stdout, os.Stderr); err != nil {
+	if err := Run(context.Background(), os.Args[2:], os.Stdin, os.Stdout, os.Stderr); err != nil {
 		os.Exit(1)
 	}
 	os.Exit(0)

@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -113,7 +114,7 @@ func stageBothInOneGeneration(t *testing.T) replacedStage {
 // log holds, and it is asked first about those that only the replaced database had.
 //
 // Mutations: abandon the generation an evicted node's row, or its trim floor, stands at, whoever
-// opened it; open another generation where nothing is lost, or none where something is; ask nothing; ask over rows that lost nothing; name no
+// opened it; judge the rows by a log with no time left; open another generation where nothing is lost, or none where something is; ask nothing; ask over rows that lost nothing; name no
 // other log that asks.
 func TestANodeWhoseDatabaseWasReplacedGoesOn(t *testing.T) {
 	t.Parallel()
@@ -162,6 +163,11 @@ func TestANodeWhoseDatabaseWasReplacedGoesOn(t *testing.T) {
 			if err != nil || short.Uncounted == "" || short.Case != "" || short.Refusal != "" || short.CreatedAt != view.CreatedAt ||
 				view.Uncounted != "" {
 				t.Fatalf("in no time the status answers %+v (%v), want it to say that it read nothing", short, err)
+			}
+			// NOR DOES IT JUDGE THE ROWS' REANCHORS THEN, which can take a walk of the whole log.
+			late, err := e.reanchorFacts(t.Context(), running, time.Unix(1, 0))
+			if !errors.Is(err, errTimeUp) || !reflect.DeepEqual(late.Reanchors, statelog.JudgedReanchors{}) {
+				t.Fatalf("with its time up it judged %+v (%v), want nothing judged", late.Reanchors, err)
 			}
 			ask := ReanchorRequest{Stream: running.spec.Name, Confirm: statelog.ConfirmationOf(view.CreatedAt), By: reanchorOperator}
 			if tc.rows != before {

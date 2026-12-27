@@ -95,7 +95,7 @@ func TestATitleIsChargedAndRecordedInOneDay(t *testing.T) {
 	e, budget := midnightEngine(t, pub)
 	use := auxspend.Use{Stage: types.AuxStageOperator, Purpose: types.AuxAssistantTitle,
 		TurnID: "t-1", Budget: budget}
-	provider, _, err := AssistantModels(e).Model(t.Context(), iam.Principal{Seat: "ada"}, use)
+	provider, _, err := AssistantModels(e).Model(t.Context(), iam.Principal{Seat: "ada"}, use, nil)
 	if err != nil {
 		t.Fatalf("Model: %v", err)
 	}

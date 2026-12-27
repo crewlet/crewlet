@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/module/ask"
 	"github.com/crewlet/crewlet/internal/module/call"
 	"github.com/crewlet/crewlet/internal/module/connection"
+	"github.com/crewlet/crewlet/internal/module/deliver"
 	"github.com/crewlet/crewlet/internal/module/host"
 	"github.com/crewlet/crewlet/internal/module/modulekeep"
 	"github.com/crewlet/crewlet/internal/nodememory"
@@ -60,7 +61,32 @@ func (e *Engine) programOf(name string, m config.Module, d *module.Definition) h
 // ([connection.Asks]).
 func (e *Engine) ModuleAsker(c *connection.Connection, sender *call.Caller, stored connection.Stored) (*ask.Asker, error) {
 	return ask.New(ask.Options{Definition: c.Module, Connection: c.Name, Program: e.programOf(c.Installed, c.Package, c.Module),
-		Runner: e.programs(), Sender: sender, Stored: stored})
+		Runner: e.programs(), Sender: sender, Stored: stored,
+		Agents: func() ([]string, bool, error) {
+			now, err := e.connection(c.Name) // An asker outlives a change of who is on.
+			if err != nil {
+				return nil, false, err
+			}
+			return now.Able(e.agentsOn(c.Name), e.LookupSecret)
+		},
+		Access: func(handle string) (ask.Access, error) {
+			now, err := e.connection(c.Name)
+			if err != nil {
+				return ask.Access{}, err
+			}
+			return now.Access(handle, e.FleetTime()), nil
+		}})
+}
+
+// agentsOn is who each agent of the company's is at the connection of that name, and false
+// until this node has read it ([notify.Registry.AgentsOn]).
+func (e *Engine) agentsOn(name string) func() ([]deliver.Agent, bool) {
+	return func() ([]deliver.Agent, bool) {
+		if registry := e.Registry(); registry != nil {
+			return registry.AgentsOn(name)
+		}
+		return nil, false
+	}
 }
 
 // prepareModules compiles the programs of c's modules in the background, for the first

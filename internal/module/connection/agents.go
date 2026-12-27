@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/module/ask"
 	"github.com/crewlet/crewlet/internal/module/call"
+	"github.com/crewlet/crewlet/internal/module/deliver"
 	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -188,6 +189,31 @@ func (c *Connection) ToFillIn(handle string, read Lookup) string {
 
 func fillIn(left []*module.Setting) string { return "Fill in its " + words.And(labels(left)) }
 
+// Able are the agents whose accounts there can be used, in the company's order: on, and
+// with an account that this node has read. every is false where another has all it was
+// asked for, and its account could not be read. agents is who each is at the connection,
+// and false until this node has read that.
+//
+// NOBODY IS USED BEFORE THEN: an agent's approval of its own change, or its report of a
+// check on it, would count as somebody else's.
+func (c *Connection) Able(agents func() ([]deliver.Agent, bool), read Lookup) (who []string, every bool, err error) {
+	known, all := agents()
+	if !all {
+		return nil, false, fmt.Errorf("%s: this node has not read yet who each agent is at %s", c.Name, c.Module.Title)
+	}
+	every = true
+	for _, a := range known {
+		switch {
+		case !c.On(a.Handle):
+		case len(a.IDs) == 0:
+			every = every && c.ToFillIn(a.Handle, read) != ""
+		default:
+			who = append(who, a.Handle)
+		}
+	}
+	return who, every, nil
+}
+
 // toFillIn is what an agent of whom nothing is sealed still has to be given, and
 // empty where the module asks nothing it needs. An answer that names a variable
 // may turn out to be none.
@@ -288,10 +314,7 @@ type session struct {
 // asked for, and what its program says beside that.
 func (s *session) Options(ctx context.Context, lane seataccess.Lane) (seataccess.Options, error) {
 	out := seataccess.Options{Lane: lane, Levels: s.FixedLevels(lane)}
-	if agent := s.Module.Agent; agent != nil && agent.Access != nil {
-		out.Refused = agent.Access.Never
-	}
-	if !s.offersMore() {
+	if !s.Module.Offers() {
 		return out, nil
 	}
 	return s.fromProgram(ctx, out)
