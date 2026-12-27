@@ -31,10 +31,10 @@ import {
   type Intent,
   type Operation,
 } from "./operations.ts";
-import { countingKeys, fixtureCompany } from "./testkit.ts";
+import { countingKeys, fixtureCompany, fixtureSeatSettings, TRIAGE } from "./testkit.ts";
 
 function fixture(doc: CompanyDocument = fixtureCompany()): Draft {
-  return fromDocument(doc);
+  return fromDocument(doc, fixtureSeatSettings(doc));
 }
 
 function recordOk(draft: Draft, intent: Intent): Operation {
@@ -232,9 +232,59 @@ describe("removing", () => {
     expect(seat(draft, "seat:boss").manages).toEqual(["ops"]);
   });
 
-  test("replacing the Datadog fallback travels with the removal", () => {
-    const { draft } = run(fixture(), { type: "remove", target: "seat:sre", routeTo: "dev" });
-    expect(getPath(doc(draft), ["integrations", "datadog", "route_to"])).toBe("dev");
+  test("what a setting that named the seat says instead travels with the removal", () => {
+    const { draft } = run(fixture(), {
+      type: "remove",
+      target: "seat:sre",
+      reassign: [{ holder: COMPANY_KEY, path: TRIAGE, handle: "dev" }],
+    });
+    expect(getPath(doc(draft), TRIAGE)).toBe("dev");
+  });
+
+  test("a setting left without an answer keeps the integration connected", () => {
+    const { draft } = run(fixture(), {
+      type: "remove",
+      target: "seat:sre",
+      reassign: [{ holder: COMPANY_KEY, path: TRIAGE }],
+    });
+    expect(getPath(doc(draft), ["integrations", "desk"])).toEqual({});
+  });
+
+  test("a setting is never written for an integration that is not connected", () => {
+    const base = fixtureCompany();
+    delete (base.integrations as Record<string, unknown>).desk;
+    const reassign = [{ holder: COMPANY_KEY, path: TRIAGE, handle: "dev" }];
+    const draft = fromDocument(base, fixtureSeatSettings(fixtureCompany()));
+    expect(record(draft, { type: "remove", target: "seat:sre", reassign })).toMatchObject({
+      refusal: "no_setting",
+    });
+    // Disconnected by somebody else since: the removal says so on a rebase.
+    const op = recordOk(fixture(), { type: "remove", target: "seat:sre", reassign });
+    expect(evaluate(draft, op)).toEqual({
+      kind: "gone",
+      reason: "Desk: Who gets a ticket nobody owns is no longer there.",
+    });
+  });
+
+  test("a setting somebody else moved since is a conflict, not overwritten", () => {
+    const op = recordOk(fixture(), {
+      type: "remove",
+      target: "seat:sre",
+      reassign: [{ holder: COMPANY_KEY, path: TRIAGE, handle: "dev" }],
+    });
+    const theirs = fixtureCompany();
+    theirs.integrations = { ...theirs.integrations, desk: { settings: { triage: "ceo" } } };
+    expect(evaluate(fixture(theirs), op)).toEqual({
+      kind: "conflict",
+      conflicts: [
+        {
+          subject: "Desk: Who gets a ticket nobody owns",
+          base: "sre",
+          theirs: "ceo",
+          mine: "dev",
+        },
+      ],
+    });
   });
 });
 
@@ -296,7 +346,7 @@ describe("renaming", () => {
 // names it yet, so choosing it again moves every reference the draft holds
 // to it. A node the saved company holds keeps its identity for good.
 describe("choosing a new node's identity again", () => {
-  test("a created seat's new handle moves every lead, manages entry and fallback naming it", () => {
+  test("a created seat's new handle moves every lead, manages entry and setting naming it", () => {
     let draft = run(fixture(), {
       type: "addSeat",
       key: "new:q",
@@ -309,7 +359,11 @@ describe("choosing a new node's identity again", () => {
       target: "seat:ceo",
       manages: ["engineering", "designer", "qa"],
     }).draft;
-    draft = run(draft, { type: "setDatadogRouteTo", routeTo: "qa" }).draft;
+    draft = run(draft, {
+      type: "remove",
+      target: "seat:sre",
+      reassign: [{ holder: COMPANY_KEY, path: TRIAGE, handle: "qa" }],
+    }).draft;
     const { draft: next, report } = run(draft, {
       type: "updateSeat",
       target: "new:q",
@@ -318,7 +372,7 @@ describe("choosing a new node's identity again", () => {
     expect(seat(next, "new:q").handle).toBe("quality");
     expect(unit(next, "unit:sales").lead).toBe("quality");
     expect(seat(next, "seat:ceo").manages).toEqual(["engineering", "designer", "quality"]);
-    expect(getPath(doc(next), ["integrations", "datadog", "route_to"])).toBe("quality");
+    expect(getPath(doc(next), TRIAGE)).toBe("quality");
     expect(report.followed).toEqual([
       { kind: "lead", holder: "unit:sales", from: "qa", to: "quality" },
       { kind: "manages", holder: "seat:ceo", from: "qa", to: "quality" },
@@ -410,15 +464,36 @@ describe("replacing a saved seat", () => {
       handle: "developer",
     });
 
-    // The Datadog fallback follows too: an alert naming nobody wakes the
-    // seat that took the role, rather than a handle no seat holds.
+    // A setting that names the seat follows too: a ticket nobody owns goes to
+    // the seat that took the role, rather than to a handle no seat holds.
     const sre = run(draft, {
       type: "replaceSeat",
       target: "seat:sre",
       key: "new:s",
       handle: "reliability",
     }).draft;
-    expect(getPath(doc(sre), ["integrations", "datadog", "route_to"])).toBe("reliability");
+    expect(getPath(doc(sre), TRIAGE)).toBe("reliability");
+  });
+
+  test("a setting each seat has of its own follows on every seat but the one replaced", () => {
+    const own = ["integrations", "desk", "settings", "escalates_to"];
+    const company = fixtureCompany();
+    const entry = { desk: { settings: { escalates_to: "sre" } } };
+    company.roles![0]!.integrations = entry;
+    company.units![1]!.roles![0]!.integrations = { desk: { settings: { escalates_to: "dev" } } };
+    const draft = fromDocument(company, [
+      { path: own, per_seat: true, integration: "Desk", label: "Escalates to", optional: false },
+    ]);
+    const next = run(draft, {
+      type: "replaceSeat",
+      target: "seat:sre",
+      key: "new:s",
+      handle: "reliability",
+    }).draft;
+    expect(getPath(seat(next, "seat:ceo"), own)).toBe("reliability");
+    expect(getPath(seat(next, "seat:account-executive"), own)).toBe("dev");
+    // The company's own answer is not one the engine listed here, so it stays.
+    expect(getPath(doc(next), TRIAGE)).toBe("sre");
   });
 
   // A MASK IS FILLED BACK BY ITS SEAT'S HANDLE, which a replacement does not
@@ -743,39 +818,6 @@ describe("editing", () => {
       refusal: "no_schedule",
     });
   });
-
-  test("the Datadog fallback is set only while Datadog is connected", () => {
-    const draft = fixture();
-    expect(
-      run(draft, { type: "setDatadogRouteTo", routeTo: "dev" }).draft.company.integrations,
-    ).toMatchObject({ datadog: { route_to: "dev" } });
-    const base = fixtureCompany();
-    delete (base.integrations as Record<string, unknown>).datadog;
-    expect(record(fixture(base), { type: "setDatadogRouteTo", routeTo: "dev" })).toMatchObject({
-      refusal: "no_datadog",
-    });
-  });
-});
-
-describe("integration blocks", () => {
-  test("a Datadog fallback is never written into a block that is not connected", () => {
-    const base = fixtureCompany();
-    delete (base.integrations as Record<string, unknown>).datadog;
-    const draft = fixture(base);
-    expect(record(draft, { type: "remove", target: "seat:sre", routeTo: "dev" })).toMatchObject({
-      refusal: "no_datadog",
-    });
-  });
-
-  test("removing the fallback leaves the connected block standing", () => {
-    const base: CompanyDocument = {
-      name: "X",
-      integrations: { datadog: { route_to: "solo" } },
-      roles: [{ name: "Solo" }],
-    };
-    const cleared = run(fixture(base), { type: "setDatadogRouteTo" }).draft;
-    expect(doc(cleared).integrations).toEqual({ datadog: {} });
-  });
 });
 
 describe("evaluating", () => {
@@ -896,7 +938,7 @@ describe("an operation as data", () => {
         type: "remove",
         target: "unit:engineering",
         placedSeats: "remove",
-        routeTo: "account-executive",
+        reassign: [{ holder: COMPANY_KEY, path: TRIAGE, handle: "account-executive" }],
       },
       { type: "renameSeat", target: "seat:dev", name: "Developer" },
       {

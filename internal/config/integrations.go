@@ -1403,6 +1403,17 @@ type Datadog struct {
 	RouteTo string `yaml:"route_to,omitempty" json:"route_to,omitempty" desc:"Handle of the seat an alert naming no owner wakes; required when enabled."`
 }
 
+// seatSettings is every setting of the engine's own integrations that holds an
+// agent's handle: Datadog's fallback, while Datadog is on, which is when it is
+// held to the roster.
+func (i Integrations) seatSettings() []SeatSetting {
+	if i.Datadog == nil || !i.Datadog.Enabled {
+		return nil
+	}
+	return []SeatSetting{{Path: []string{"integrations", "datadog", "route_to"},
+		Integration: "Datadog", Label: "Fallback seat", None: "None: dismiss alerts nobody owns"}}
+}
+
 // DatadogSites is every Datadog region a company may name.
 //
 // Restated here rather than imported from internal/datadog for the reason

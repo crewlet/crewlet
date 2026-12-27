@@ -401,7 +401,7 @@ describe("the tree", () => {
     expect(markSentences(item("Scout"))).toEqual([
       "Seat Scout names unit Ghost, which is no unit.",
     ]);
-    expect(markSentences(item("SRE"))).toEqual(["Alerts that name no seat wake this seat"]);
+    expect(markSentences(item("SRE"))).toEqual(["Named in Desk: Who gets a ticket nobody owns"]);
   });
 
   /*

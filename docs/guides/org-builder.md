@@ -359,7 +359,7 @@ its sentence as its name and tooltip:
 | Declared at the root with a unit reference | a seat declared at the top level that its `unit:` reference places in this unit |
 | No unit named *X* | a `unit:` reference the engine resolved to no unit; the seat stays at the top level |
 | Lead names no seat | the unit's lead names no seat of the company |
-| Alerts that name no seat wake this seat | the Datadog fallback seat, while Datadog is enabled |
+| Named in *X*: *Y* | an integration's setting names the seat: Datadog's fallback seat while Datadog is enabled, or an agent an installed module asks for |
 
 A node carries no problem count: the Table writes each seat's problems out, the
 toolbar's status counts the draft's configuration problems, and each shows in
@@ -679,7 +679,7 @@ Shown and not changed: each schedule's cron, timezone, runner and task, and the 
 | Placement: pinned to node, node labels | Agent seats, on **Advanced**. `placement.node` and `placement.labels`, each label written `key=value`; a node must carry every label to run the seat. |
 | Executor box: paused for, rounds per run, checked every, runs at once, starts another run | Agent seats, on **Advanced**. `sandbox.pause_ttl_seconds`, `sandbox.max_turns`, `sandbox.hold_check_seconds` and `sandbox.max_concurrent_runs`, whole numbers; empty is the default. 0 is a setting for the first two (never pause, or no round cap); checked every takes 60 to 86400. Runs at once takes 1 or more; empty is 2, or no fixed number where the agent decides. Starts another run is `sandbox.concurrency`: whenever there is room (`fixed`, the default), or when the agent [decides to](../concepts/code-sandbox.md#a-seat-can-decide-what-it-takes-on) (`auto`). |
 
-Shown and not changed, each depending on a company-level block the builder does not edit: the rest of the executor box (setup steps, variables, tool servers and its browser; where it runs is its model entry's `run_in`), tool credentials (names only) and whether the seat is the Datadog fallback.
+Shown and not changed, each depending on a company-level block the builder does not edit: the rest of the executor box (setup steps, variables, tool servers and its browser; where it runs is its model entry's `run_in`), tool credentials (names only) and each setting of an integration that names the seat.
 
 **Delete seat** is on the editor's last tab (**Advanced** for an agent seat, **Work** for a human seat) and opens the same dialog as the chart's Delete.
 
@@ -687,7 +687,7 @@ A seat has no skills to edit. A skill is a knowledge base page the engine admits
 
 #### Replacing a seat
 
-A saved seat's handle never changes, because another handle is another seat: new mailbox, new sessions, new agent id. **Replace this seat…**, beside the handle in the editor, gives the role a new handle by doing exactly that, and says so before it records anything. The new seat takes the old one's place and fields, and every unit lead, `manages` entry and Datadog fallback that named the old handle moves to the new one.
+A saved seat's handle never changes, because another handle is another seat: new mailbox, new sessions, new agent id. **Replace this seat…**, beside the handle in the editor, gives the role a new handle by doing exactly that, and says so before it records anything. The new seat takes the old one's place and fields, and every unit lead, `manages` entry and integration's setting that named the old handle moves to the new one.
 
 A credential the old seat holds as a value rather than a `${NAME}` reference does not come along: the engine fills a masked value back in by the seat's handle, which the new seat does not share, and the builder never holds the value to copy it. The replacement names each one it leaves behind and the review lists them again. A reference carries over as written.
 
@@ -748,7 +748,7 @@ Removing more than half of the saved company's seats asks for an acknowledgement
 
 Some of what a seat has is not in the chart, and the dialog says so before the seat goes:
 
-- **The Datadog fallback.** While Datadog is enabled, an alert whose tags name no seat wakes the fallback seat, and the engine refuses an enabled Datadog block whose `route_to` names no agent seat. Deleting the fallback seat therefore asks for the agent seat that takes over, and writes it with the removal. When the removal would leave no agent seat at all, the dialog says so instead: add an agent seat first, or disconnect Datadog. A switched-off Datadog block wakes nobody and needs no fallback, so its `route_to` asks nothing of a removal.
+- **An integration's setting that names the seat.** Datadog's fallback seat is one, and an installed module may ask for an agent of its own, once for the company or once for each agent. The engine refuses a setting that names no agent seat, so the dialog asks, for each one, which agent takes over, and writes it with the removal. A setting that takes nobody offers that too. When neither is possible, the dialog says so instead: add an agent seat first, or disconnect the integration. A switched-off Datadog block needs no fallback, so its `route_to` asks nothing of a removal.
 - **Vendor identities and sealed credentials.** The seat's GitHub App and Slack app, the GitLab, Datadog and Atlassian accounts it is enrolled for (it is on at that integration), an account you made for it at an [installed module's](../getting-started/configuration.md#modules) app, and the secret store entries its config references, stay until you decommission them. They are listed by name, never value, with links to **Company › Integrations** and **Settings › Secrets**. A seat added in this draft was never saved, so nothing exists for it outside the chart. An account that a module's program made is named apart: the engine turns it off with the seat, and the app's **Agents** tab says what is left there to remove.
 - **The mailbox and executor.** A removed agent seat's mailbox, and the mail still addressed to it, is kept for 24 hours after the engine applies the change and then retired, together with its executor on any turn it still has out. See [Seat Ownership](../concepts/seat-ownership.md#the-removed-seat).
 
@@ -763,7 +763,7 @@ To change kind, delete the seat and add a new one of the kind you want; the dele
 **Review and save** opens once the draft has changes, and says what the save would do before it does it:
 
 - **What changes:** the units and seats added, removed, renamed, moved and edited, and the company's new name when the save renames it.
-- **What follows:** the consequences the engine attaches, computed from the hierarchy it derives for the base and for the draft: a replaced seat (listed as the old seat removed and the new one added, since the new seat carries none of the old one's sessions or mail), reporting lines and leads that move (including a reorder that only changes which manager comes first), channels, where unrouted work goes, the tool credentials a seat gains or loses (names only), credentials a replaced seat leaves behind, references a removal clears, and the Datadog fallback seat.
+- **What follows:** the consequences the engine attaches, computed from the hierarchy it derives for the base and for the draft: a replaced seat (listed as the old seat removed and the new one added, since the new seat carries none of the old one's sessions or mail), reporting lines and leads that move (including a reorder that only changes which manager comes first), channels, where unrouted work goes, the tool credentials a seat gains or loses (names only), credentials a replaced seat leaves behind, references a removal clears, and the integrations' settings that name another seat.
 - **Warnings** the engine gave for exactly this save.
 
 A company rename, a change of tool credentials (a credential a replacement leaves behind included) and removing more than half of the seats each need an acknowledgement before **Save** enables. While the engine reports problems the review opens so you can read it, with Save disabled until they are fixed. While a check is out, Save waits for it. If the engine could not be reached to check, saving is still allowed: the write itself is validated.
