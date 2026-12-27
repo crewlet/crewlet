@@ -14,12 +14,12 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'say ./internal/engine TestANodeAsks|TestANodeGoesBack|TestANodesSnapshotCosts|TestALogWrittenOnPast|TestANodeWithNothingRead|TestABackupsDatabasePutBack 1'
+          - 'say ./internal/engine TestANodeAsksWhereIt|TestANodeAsksNothing 1'
+          - 'say ./internal/engine TestANodeGoesBack|TestANodesSnapshotCosts|TestALogWrittenOnPast|TestANodeWithNothingRead|TestABackupsDatabasePutBack 1'
           - 'say ./internal/engine TestARestore 1'
-          - 'suite ./internal/statelog'
-          - 'suite ./internal/api ./cmd/crewlet ./internal/assistant/catalog ./internal/store ./internal/gitlet/gitlettest'
+          - 'suite ./internal/api ./cmd/crewlet'
+          - 'say ./internal/statelog TestWhatANodeHad|TestANodesOwnWord|TestAnOwnSnapshot 1'
           - 'lint ./internal/engine ./internal/statelog ./internal/api ./cmd/crewlet'
-          - 'gates'
           - 'suite ./internal/engine'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -29,7 +29,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 960b42a4c1b56c8daa3f1913111972d460540e60
+          ref: 712b6fd30067e68fa8434c746a2507cd19cc4f10
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
