@@ -94,9 +94,9 @@ type askRig struct {
 	desk    *askDesk
 	hold    *builtin.CallHold
 
-	// artifact is agent-cto's and founders the founder's own; thread is the founder's on
-	// the first.
-	artifact, founders, thread string
+	// artifact is agent-cto's, founders the founder's own and ceos agent-ceo's; thread is
+	// the founder's on the first.
+	artifact, founders, ceos, thread string
 }
 
 func newAskRig(t *testing.T) *askRig {
@@ -110,6 +110,8 @@ func newAskRig(t *testing.T) *askRig {
 	r.artifact = own.ID.String()
 	r.founders = r.arts.seed("founder", iam.ActorHuman, founder, []artifacts.Share{shareWith("agent-cto",
 		artifacts.RoleEditor)}, [2]string{"index.html", "<p>y</p>"}).ID.String()
+	r.ceos = r.arts.seed("agent-ceo", iam.ActorAgent, cto, []artifacts.Share{shareWith("agent-cto",
+		artifacts.RoleEditor)}, [2]string{"index.html", "<p>z</p>"}).ID.String()
 	r.thread = r.arts.comment(own.ID, commentanchor.Whole(), "", artifactsdomain.Remark{Author: founder,
 		Body: "Is this final?"}).ID.String()
 	r.trk.thread = worklet.ResolvedThread{RepliedAuthor: "founder",
@@ -285,7 +287,15 @@ func TestNobodyIsAskedInATurnAnEmailStarted(t *testing.T) {
 			turn := turnFor(t, "agent-cto")
 			theirs(turn)
 			for what, q := range r.questions() {
-				refused(t, what, q.tool, r.call(t, turn, q.tool, q.args))
+				got := r.call(t, turn, q.tool, q.args)
+				refused(t, what, q.tool, got)
+				// AND HOW NEWS STILL GOES, of words that say whether they ask.
+				for _, arg := range []string{"asks", "asks_answer"} {
+					if q.args[arg] == true && q.args["ask"] == nil &&
+						!strings.Contains(got.Output, "go with `"+arg+"` set to false") {
+						t.Errorf("%s answers %q, want it told how news goes", what, got.Output)
+					}
+				}
 			}
 			held := 0
 			for _, call := range r.callsThatWait() {
@@ -345,7 +355,19 @@ func (r *askRig) callsThatWait() []tools.HeldCall {
 // Mutation: refuse whatever names a person, or whatever asks.
 func TestWhatAsksNoPersonGoesOnInATurnThatAsksNobody(t *testing.T) {
 	t.Parallel()
-	for what, q := range map[string]question{
+	for what, q := range goesOn(newAskRig(t)) {
+		r := newAskRig(t)
+		turn := turnFor(t, "agent-cto")
+		turn.ConversationKey, turn.WorkingFor = thread, outsider
+		if got := r.call(t, turn, q.tool, q.args); got.Failed || r.wrote() != 1 {
+			t.Errorf("%s answers %q and reached %d, want it to go through", what, got.Output, r.wrote())
+		}
+	}
+}
+
+// goesOn is a call of each kind that asks no person, over what r holds.
+func goesOn(r *askRig) map[string]question {
+	return map[string]question{
 		"a question to an agent on a work item": {tool: builtin.CommentOnWorkTool, args: map[string]any{
 			"item": "ENG-1", "asks": true, "body": "Is it live?", "ask": "agent-ceo"}},
 		"news for a person on a work item": {tool: builtin.CommentOnWorkTool, args: map[string]any{"item": "ENG-1",
@@ -377,23 +399,21 @@ func TestWhatAsksNoPersonGoesOnInATurnThatAsksNobody(t *testing.T) {
 			"asks_answer": true}},
 		"news for a person in a meet": {tool: builtin.SpeakInMeetTool, args: map[string]any{
 			"meet_id": sweepMeet, "text": "The bill is filed.", "to": []any{"founder"}, "asks_answer": false}},
-	} {
-		r := newAskRig(t)
-		turn := turnFor(t, "agent-cto")
-		turn.ConversationKey, turn.WorkingFor = thread, outsider
-		if got := r.call(t, turn, q.tool, q.args); got.Failed || r.wrote() != 1 {
-			t.Errorf("%s answers %q and reached %d, want it to go through", what, got.Output, r.wrote())
-		}
+		"a question on an artifact of an agent's": {tool: builtin.CommentOnArtifactTool, args: map[string]any{
+			"artifact": r.ceos, "asks": true, "body": "Is this final?"}},
+		"news on a person's artifact": {tool: builtin.CommentOnArtifactTool, args: map[string]any{
+			"artifact": r.founders, "asks": false, "body": "The numbers are in."}},
 	}
 }
 
 // A MESSAGE ASKS WHOEVER IS TO ANSWER IT: whom it names, everybody beside its writer in a
-// direct conversation, everybody in a room it addresses whole, and the person whose
-// message it answers. A room this node cannot read is no reason to ask: the message is not
-// posted.
+// direct conversation, whoever wrote the message it answers but the engine, and everybody
+// in a room it addresses whole or puts to nobody else. A room this node cannot read is no
+// reason to ask: the message is not posted.
 //
 // Mutations, each red: read the names alone; leave out the direct conversation, the whole
-// room or the message it answers; post where the room could not be read.
+// room or the message it answers; count the engine's own line, or the writer's own message,
+// as somebody's to answer; post where the room could not be read.
 func TestAMessageAsksWhoeverIsToAnswerIt(t *testing.T) {
 	t.Parallel()
 	const asks = "is it live?"
@@ -419,6 +439,18 @@ func TestAMessageAsksWhoeverIsToAnswerIt(t *testing.T) {
 		}, false},
 		"an answer to an agent": {builtin.ReplyInThreadTool, asks, func(f *fakeChat) {
 			f.author, f.rootKind = "agent-ceo", chatlet.AuthorAgent
+		}, true},
+		// THE ENGINE'S LINE IS NOBODY'S, so whom the words name is all they ask.
+		"an answer to the engine's own line, asking an agent": {builtin.ReplyInThreadTool, "@agent-ceo " + asks,
+			func(f *fakeChat) { f.author, f.rootKind = "crewlet", chatlet.AuthorSystem }, true},
+		"an answer to the engine's own line, asking nobody": {builtin.ReplyInThreadTool, asks,
+			func(f *fakeChat) { f.author, f.rootKind = "crewlet", chatlet.AuthorSystem }, false},
+		"an answer in a thread of its own": {builtin.ReplyInThreadTool, asks, func(f *fakeChat) {
+			f.author, f.rootKind = "agent-cto", chatlet.AuthorAgent
+		}, false},
+		"a room of people, asking nobody": {builtin.PostMessageTool, asks, nil, false},
+		"a room of agents, asking nobody": {builtin.PostMessageTool, asks, func(f *fakeChat) {
+			f.members = []chatlet.ChannelMember{{Handle: "agent-ceo"}, {Handle: "agent-cto"}}
 		}, true},
 		"a room that cannot be read": {builtin.PostMessageTool, "@agent-ceo " + asks, func(f *fakeChat) {
 			f.readErr = statelog.ErrUnavailable

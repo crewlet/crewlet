@@ -54,8 +54,8 @@ var errNoRequesters = errors.New("builtin: this surface composes nobody a turn i
 // ([credentialCeiling] for a credential acting as no seat), read before the
 // senders since a person's message names both their seat and themselves; else
 // a stranger, for any sender but the seat with no known requester, even beside
-// a colleague's voice. An error is UNKNOWN, never read as a turn nobody woke,
-// the one kind that bounds nothing.
+// a colleague's voice. An error is UNKNOWN, never read as one of the kinds that
+// bound nothing ([authz.Ceiling.Unbounded]).
 func ceilingOf(ctx context.Context, turn *turnctx.Turn, seat string, r Requesters) (authz.Ceiling, error) {
 	// The call's own where its gate bound one ([bindCeiling]).
 	if bound, ok := ctx.Value(ceilingKey{}).(boundCeiling); ok {

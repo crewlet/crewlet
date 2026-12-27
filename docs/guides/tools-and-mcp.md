@@ -1511,8 +1511,9 @@ A call to a tool at `approve` is never made until a person answers it
 - **From any other phase, the call is refused.** The reviewer and the side passes run in one turn on the
   engine host with no run to park, so the call is refused as `forbidden` and
   the model is told the seat's own run, its executor, may ask.
-- **In a turn that an email started, the call is refused**, from any phase and at
-  once: [nobody is asked there](../concepts/agent-runtime.md#a-turn-that-asks-nobody).
+- **In a turn that an email started, or that works for an outsider who wrote one, the
+  call is refused**, from any phase and at once: [nobody is asked
+  there](../concepts/agent-runtime.md#a-turn-that-asks-nobody).
   A tool the company set to `allow` runs as ever.
 - **What the call would send stays sealed.** The arguments ride the run's
   record encrypted under the fleet keyring, never in the question, call log or
