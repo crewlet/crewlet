@@ -12,6 +12,8 @@
   - `internal/config.TestACheckOfEmailRunsOnWhatAHelperCanRunOn`
   - `internal/config.TestTheSecondCheckSharesNoEntryWithTheFirst`
   - `internal/config.TestAnEmailBudgetIsAnsweredByTheNearestThatIsWritten`
+  - `internal/email/mailcheck.TestNoErrorIsAYes`
+  - `internal/email/mailcheck.TestNoErrorLetsAnEmailLeave`
 - **Tag-status:** unreleased
 
 ## The decision
