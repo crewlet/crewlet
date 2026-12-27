@@ -93,7 +93,8 @@
 // FIRST COME, FIRST SERVED. One exception: no module has more than half of the node's
 // runs, so one that hangs in every run leaves the others theirs. Where there is no room,
 // the idle worker used least recently is ended. One without a run for [limits].idle is
-// ended whether there is or not.
+// ended whether there is or not. A program that once loaded leaves no room for a run is
+// refused.
 //
 // A compile stands in the same queue, for [compileRoom] or, on a node that keeps less,
 // for the whole line. What comes after it waits until it has that, and on such a node

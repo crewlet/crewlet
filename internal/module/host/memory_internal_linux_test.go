@@ -37,6 +37,19 @@ func TestAProgramTooLargeToLoad(t *testing.T) {
 	serves(t, h, "docs")
 }
 
+// A PROGRAM THAT WOULD LEAVE NO ROOM FOR A RUN IS REFUSED once that is known: each run of
+// it would wait for memory that never comes, and the other modules' runs behind it.
+func TestAProgramThatLeavesNoRoomForARun(t *testing.T) {
+	h := alone(t, func(l *limits) { l.program, l.memory = 1<<20, l.line-beside-1<<20 })
+	p := shipped("tracker", answers)
+	for range 2 {
+		_, err := h.Run(t.Context(), p, json.RawMessage(`{}`), newVendor())
+		wantReason(t, err, Unloadable, "once it has loaded, and this node has 1 MiB for it beside one run")
+	}
+	h.limits.memory = memoryCap
+	serves(t, h, "docs")
+}
+
 // A THREAD IT CANNOT HAVE IS MEMORY IT CANNOT HAVE, which the thread's stack is: whichever
 // a process is refused first, its end is told as the same.
 func TestAThreadRefusedIsMemoryRefused(t *testing.T) {
