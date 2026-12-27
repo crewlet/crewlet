@@ -108,7 +108,7 @@ func evictedAt(ctx context.Context, tx *sql.Tx, writer string, packed int64) (bo
 		return false, err
 	}
 	at := uint64(packed)
-	return at > row.From && !(row.Back && at >= row.Readmitted), nil
+	return at > row.From && (!row.Back || at < row.Readmitted), nil
 }
 
 const evictionRow = `SELECT from_position, readmitted_position FROM email_evictions WHERE node_id = ?`

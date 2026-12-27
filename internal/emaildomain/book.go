@@ -73,7 +73,7 @@ func (b *Book) settle(ctx context.Context, what string, body *File, make decisio
 	if wrote || err != nil && !errors.Is(err, email.ErrLost) {
 		return err
 	}
-	if err := b.catchUp(ctx); err != nil {
+	if err = b.catchUp(ctx); err != nil {
 		return err
 	}
 	_, err = b.decide(ctx, what, body, make)
@@ -129,18 +129,17 @@ func (b *Book) write(ctx context.Context, what string, keys *Keys, file *objstor
 		Subject: subject.framework(), Scope: subject.scope(), OpID: opID, Pattern: statelog.PatternArbitrated,
 		Decide: func(tx *sql.Tx, stamp statelog.Stamp) (statelog.Decision, error) {
 			wrote = false
-			if err := vouched(ctx, tx, opID); err != nil {
-				return statelog.Decision{}, err
+			if unread := vouched(ctx, tx, opID); unread != nil {
+				return statelog.Decision{}, unread
 			}
 			v := newView(ctx, tx, keys)
-			decided, err := make(v, limits)
-			if err != nil && decided.Empty() {
-				return statelog.Decision{}, err
+			var decided book.Change
+			if decided, besides = make(v, limits); besides != nil && decided.Empty() {
+				return statelog.Decision{}, besides
 			}
-			besides = err
-			change, err := v.change(decided, file)
-			if err != nil || change.empty() {
-				return statelog.Decision{}, err
+			change, refused := v.change(decided, file)
+			if refused != nil || change.empty() {
+				return statelog.Decision{}, refused
 			}
 			wrote = true
 			return stamped(stamp, subject, OpChange, opID, change)

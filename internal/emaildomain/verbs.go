@@ -204,22 +204,21 @@ func (b *Book) Original(ctx context.Context, id uuid.UUID) (io.ReadCloser, error
 }
 
 // fileOf is the file of an email, the zero object where it has none.
-func (b *Book) fileOf(ctx context.Context, id uuid.UUID) (o objstore.Object, err error) {
-	err = b.certain(ctx, wholeLog, func(v *view) error {
+func (b *Book) fileOf(ctx context.Context, id uuid.UUID) (objstore.Object, error) {
+	var row Row
+	if err := b.certain(ctx, wholeLog, func(v *view) error {
 		rows, err := v.stored(selectRows+at(book.ColumnID), id.String())
-		switch {
-		case err != nil:
-			return err
-		case len(rows) == 0:
-			return fmt.Errorf("%w: %s", email.ErrLost, id)
-		case rows[0].Object == "":
-			o = objstore.Object{}
-			return nil
+		if err == nil && len(rows) == 0 {
+			err = fmt.Errorf("%w: %s", email.ErrLost, id)
 		}
-		o, err = rows[0].object()
+		if err == nil {
+			row = rows[0]
+		}
 		return err
-	})
-	return o, err
+	}); err != nil || row.Object == "" {
+		return objstore.Object{}, err
+	}
+	return row.object()
 }
 
 // Used is how much of each limit is used up.

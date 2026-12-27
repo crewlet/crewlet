@@ -132,10 +132,8 @@ type private struct {
 
 // equal is whether p and o are the same, but for the reason.
 func (p private) equal(o private) bool {
-	refers, theirs := p.Refers, o.Refers
-	p.Refers, o.Refers = nil, nil
 	return p.Address == o.Address && p.Name == o.Name && p.Seat == o.Seat && p.Proof == o.Proof &&
-		p.Return == o.Return && p.Subject == o.Subject && p.MessageID == o.MessageID && slices.Equal(refers, theirs)
+		p.Return == o.Return && p.Subject == o.Subject && p.MessageID == o.MessageID && slices.Equal(p.Refers, o.Refers)
 }
 
 // place and placeOfReason are what an email's sealed words are bound to, so that they open
@@ -170,11 +168,11 @@ func (k *Keys) reason(id, why string) (string, error) {
 // opened is what a row has sealed.
 func (k *Keys) opened(row Row) (p private, err error) {
 	if row.Sealed != "" {
-		text, err := k.open(row.Sealed, place(row.ID))
-		if err != nil {
+		var text string
+		if text, err = k.open(row.Sealed, place(row.ID)); err != nil {
 			return private{}, err
 		}
-		if err := json.Unmarshal([]byte(text), &p); err != nil {
+		if json.Unmarshal([]byte(text), &p) != nil {
 			// NOT WHAT IT SAYS: a decoder's error can quote the words.
 			return private{}, fmt.Errorf("%w: email %s", ErrUnreadable, row.ID)
 		}

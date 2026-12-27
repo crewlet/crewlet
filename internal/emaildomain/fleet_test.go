@@ -307,7 +307,7 @@ func TestNoSuchEmailIsSaidOnlyByRowsThatHoldTheWholeLog(t *testing.T) {
 			n, err := b.Delete(t.Context(), email.Filter{Address: arrival(t, 104).Writer.Address})
 			a.caughtUp(t)
 			if _, lost := a.Body(t.Context(), gone); err == nil && (n != 1 || !errors.Is(lost, email.ErrLost)) {
-				err = fmt.Errorf("%d went, and of the email itself the other server says: %v", n, lost)
+				t.Errorf("%d went, and of the email itself the other server says: %v", n, lost)
 			}
 			return err
 		},

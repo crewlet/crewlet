@@ -160,35 +160,42 @@ func applyChange(ctx context.Context, tx *sql.Tx, at statelog.Position, maxVaria
 	if err != nil {
 		return 0, fmt.Errorf("emaildomain: write the emails at %s: %w", at, err)
 	}
+	var n int
 	for i := range c.Steps {
-		res, err := tx.ExecContext(ctx, moveRow, append(places(c.Steps[i].moving()), c.Steps[i].ID)...)
-		if err != nil {
-			return 0, fmt.Errorf("emaildomain: move email %s at %s: %w", c.Steps[i].ID, at, err)
+		step := &c.Steps[i]
+		if n, err = exec(ctx, tx, moveRow, append(places(step.moving()), step.ID)...); err != nil {
+			return 0, fmt.Errorf("emaildomain: move email %s at %s: %w", step.ID, at, err)
 		}
-		written += affected(res)
+		written += n
 	}
-	n, err := store.InsertRows(ctx, tx, maxVariables, putCounts, `(?, ?, ?, ?, ?)`, putCountOver, len(c.Counts),
+	if n, err = store.InsertRows(ctx, tx, maxVariables, putCounts, `(?, ?, ?, ?, ?)`, putCountOver, len(c.Counts),
 		func(i int) []any {
-			n := c.Counts[i]
-			return []any{n.Scope, n.Counter, n.Period, n.Label, n.Used}
-		})
-	if err != nil {
+			k := c.Counts[i]
+			return []any{k.Scope, k.Counter, k.Period, k.Label, k.Used}
+		}); err != nil {
 		return 0, fmt.Errorf("emaildomain: write the counts at %s: %w", at, err)
 	}
 	written += n
-	n, err = store.InsertRows(ctx, tx, maxVariables, putBlocks, `(?, ?)`, putBlockOver, len(c.Blocks),
-		func(i int) []any { return []any{c.Blocks[i].AddressKey, c.Blocks[i].Why} })
-	if err != nil {
+	if n, err = store.InsertRows(ctx, tx, maxVariables, putBlocks, `(?, ?)`, putBlockOver, len(c.Blocks),
+		func(i int) []any { return []any{c.Blocks[i].AddressKey, c.Blocks[i].Why} }); err != nil {
 		return 0, fmt.Errorf("emaildomain: write whom nobody writes to at %s: %w", at, err)
 	}
 	written += n
 	// ONE AT A TIME: a list of ids in one statement is looked for in every row there is.
 	for _, id := range c.Gone {
-		res, err := tx.ExecContext(ctx, dropRow, id)
-		if err != nil {
+		if n, err = exec(ctx, tx, dropRow, id); err != nil {
 			return 0, fmt.Errorf("emaildomain: delete email %s at %s: %w", id, at, err)
 		}
-		written += affected(res)
+		written += n
 	}
 	return written, nil
+}
+
+// exec runs one statement and answers how many rows it wrote.
+func exec(ctx context.Context, tx *sql.Tx, statement string, args ...any) (int, error) {
+	res, err := tx.ExecContext(ctx, statement, args...)
+	if err != nil {
+		return 0, err
+	}
+	return affected(res), nil
 }

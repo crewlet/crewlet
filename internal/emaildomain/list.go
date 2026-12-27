@@ -23,14 +23,15 @@ const (
 )
 
 // List is the emails that f names, the newest first or the largest, [ListMost] at most.
-func (b *Book) List(ctx context.Context, f email.Filter) (messages []email.Message, err error) {
-	err = b.judge(ctx, func(v *view, l book.Limits) error {
-		rows, err := v.named(f, ListMost)
+func (b *Book) List(ctx context.Context, f email.Filter) ([]email.Message, error) {
+	var messages []email.Message
+	err := b.judge(ctx, func(v *view, l book.Limits) error {
+		rows, unread := v.named(f, ListMost)
 		messages = make([]email.Message, len(rows))
 		for i, r := range rows {
 			messages[i] = book.Show(l, r)
 		}
-		return err
+		return unread
 	})
 	return messages, err
 }
