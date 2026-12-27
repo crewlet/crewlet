@@ -1,6 +1,7 @@
 package book
 
 import (
+	"cmp"
 	"errors"
 	"slices"
 	"time"
@@ -282,7 +283,7 @@ func (w *writing) first(r Row) (email.Standing, error) {
 // other words, and has it checked.
 func (w *writing) save(r Row) (email.Standing, error) {
 	r.Agent, r.Out, r.Keys.Agent, r.At = w.d.Agent, true, w.d.Agent, w.l.Now
-	size := bodySize(w.d.Body)
+	size := cmp.Or(w.d.Size, w.d.Body.Size())
 	room, saved, err := w.roomFor(r, size)
 	if err != nil || !saved {
 		return email.Standing{Room: room}, err
@@ -359,15 +360,6 @@ func (w *writing) isToGo(but uuid.UUID) func(r Row) (bool, error) {
 		drafts, err := w.drafts(r)
 		return r.Holds() && len(drafts) == 0, err
 	}
-}
-
-// bodySize is what the file of an email that goes out takes.
-func bodySize(b email.Body) int64 {
-	n := len(b.Text) + len(b.Order) + len(b.Bytes)
-	for _, s := range b.Sources {
-		n += len(s.Tool) + len(s.Text)
-	}
-	return int64(n)
 }
 
 // Close ends the promise to answer an email, and those of the earlier ones of its thread

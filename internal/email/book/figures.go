@@ -91,6 +91,8 @@ const (
 	// are not. Nobody has measured the three figures.
 	stoppedEmails = 3
 	stoppedWithin = 30 * 24 * time.Hour
+	// StoppedKept is how long the row of a stopped email has to be kept for that.
+	StoppedKept = stoppedWithin
 	// ShutOutFor is how long that lasts: longer than a server brings an email again, so what
 	// is refused in it comes back to its writer, and short enough that a person who was shut
 	// out by mistake can write again.
