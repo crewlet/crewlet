@@ -190,7 +190,7 @@ func (t *Talk) letter(ctx context.Context, file *os.File, place *place) verdict 
 		return d.refuse(ctx, a, d.unread(ctx, err))
 	}
 	a.Writer.Address, a.Writer.Name = proof.Writer, proof.Name
-	a.SPF = proof.SPF.Verdict == mailproof.VerdictPass && proof.SPF.Aligned == mailproof.Yes // for his own domain
+	a.SPF = isFromOwn(proof)
 	own, err := d.asks.Company.Own(ctx)
 	if err != nil {
 		return d.failed(ctx, LaterDirectory, err)

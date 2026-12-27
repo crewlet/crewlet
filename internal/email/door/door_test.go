@@ -31,7 +31,7 @@ func TestAnEmailThatIsFineIsTaken(t *testing.T) {
 	w.message.Header.To = append(w.message.Header.To, mailread.Recipient{Address: address("ben@" + domain)})
 	w.message.Header.References = []string{"0@customer.example", "9@" + domain}
 	w.message.Header.InReplyTo = []string{"9@" + domain, "8@" + domain}
-	w.message.Header.Date = time.Date(2026, time.December, 27, 12, 0, 0, 0, time.UTC)
+	w.message.Header.Date = time.Now().UTC()
 	var kept string
 	w.take = func(_ context.Context, a email.Arrival) (email.Standing, error) {
 		text, err := io.ReadAll(a.Original)

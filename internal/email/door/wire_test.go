@@ -9,8 +9,10 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/emersion/go-msgauth/dkim"
 
@@ -223,6 +225,37 @@ func TestCopiesThatAStrangerSendsOnHoldUpNobody(t *testing.T) {
 	}
 	brings(eve, "eve@evil.example", mail("tom", "Lunch 5"), LaterRoom)
 	brings(tom, "tom@customer.example", mail("tom", "What does plan B cost?"), Accepted)
+}
+
+// TestTheCheckHearsOfACopy: Tom wrote yes to Eve, who sends it on to an agent. The check is told
+// that nobody here is named in it. Where the signature is not over the line that names Eve, or
+// she adds one that names the agent, it is told that somebody else may have written that.
+func TestTheCheckHearsOfACopy(t *testing.T) {
+	t.Parallel()
+	const maya = "maya@" + domain
+	text := strings.Join([]string{"From: tom@customer.example", "To: eve@evil.example", "Subject: Re: The contract",
+		"Date: " + time.Now().Format(time.RFC1123Z), "Message-ID: <1@customer.example>", "", "Yes, please cancel it.", ""}, "\r\n")
+	for _, c := range []struct {
+		what   string
+		over   []string
+		change func(signed string) string
+		want   string
+	}{
+		{"as he wrote it", []string{"From", "To", "Subject", "Date"}, func(s string) string { return s }, notToUs},
+		{"with another To line", []string{"From", "Subject", "Date"}, func(s string) string {
+			return strings.Replace(s, "To: eve@evil.example", "To: "+maya, 1)
+		}, openTo},
+		{"with a Cc line on top", []string{"From", "To", "Subject", "Date"}, func(s string) string { return "Cc: " + maya + "\r\n" + s }, openTo},
+	} {
+		w := realWorld(t)
+		result := deliver(t, w.door(), eve, smtptalk.Delivery{
+			Name: "mail.evil.example", From: address("eve@evil.example"), To: address(maya), Message: strings.NewReader(c.change(w.signs(c.over...)(text))),
+		})
+		w.hears(smtptalk.Answer{Code: result.Code, Text: result.Text}, Accepted)
+		if got := w.checked[0].Facts; !slices.Equal(got, []email.Fact{{Name: c.want}}) {
+			t.Errorf("%s: the check is told %q, want %q", c.what, got, c.want)
+		}
+	}
 }
 
 // TestAnAlteredCopyDecidesNothingForTheEmail: whoever got the same email can put lines on top

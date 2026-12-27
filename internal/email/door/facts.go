@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 
 	"golang.org/x/net/idna"
@@ -36,18 +37,35 @@ var oddities = map[mailread.SignKind]string{
 	mailread.SignBrokenLine:    "a header line that can't be read",
 }
 
-// leftOpen is said of an email that its signature alone proves, and that one without being
-// over the lines that say how to read the text. Whoever has such an email can send it on
-// with other ones, and show of the words that were signed what he likes: of an answer to
-// him, only what it quotes of his. Many an honest signature is like that, so it is no no.
-const leftOpen = "a signature that leaves open how the text is divided and encoded, so whoever sent it on could choose which words show"
+// What is said of an email that a signature alone proves. IT HOLDS ON A COPY THAT ANYBODY SENDS
+// ON, to whomever he likes and whenever, and what gives that away is on lines that it may not be
+// over. Many an honest one is like that too, so none of these is a no.
+const (
+	// openText: whoever has such an email can show of the words that were signed what he
+	// likes, of an answer to him only what it quotes of his.
+	openText = "a signature that leaves open how the text is divided and encoded, so whoever sent it on could choose which words show"
+	openTo   = "a signature that leaves open to whom it was written, so whoever sent it on could write the company there"
+	openDate = "a signature that leaves open when it was written, so it may be an old email that somebody sent on"
+	oldDate  = "a signature from more than two weeks ago, so it may be an old email that somebody sent on"
+	notToUs  = "To and Cc name nobody at the company"
+)
+
+// longAgo is how old an email is that nobody has only just written. Other servers try for five
+// days to bring one (RFC 5321, section 4.5.4.1), and no more than that is a matter of days.
+const longAgo = 14 * 24 * time.Hour
+
+// isFromOwn is whether SPF proves the writer: a server that his own domain lists brought the
+// email. Otherwise a signature alone does.
+func isFromOwn(p mailproof.Result) bool {
+	return p.SPF.Verdict == mailproof.VerdictPass && p.SPF.Aligned == mailproof.Yes
+}
 
 // facts are what is odd about an email, in the engine's words and with an example of the
 // email's own. None decides anything here: they are for the check.
 //
 // THEY SAY THE SAME WHEN THE EMAIL IS BROUGHT AGAIN, or its word would be none about it any
-// more. So none has a time in it, or anything of the server that brings it but whether that
-// has a name.
+// more. So of the server that brings it there is only whether it has a name and whether SPF
+// proves the writer by it, and of the time only whether the email is from long ago.
 func facts(p mailproof.Result, helo string, m mailread.Message, own []string) []email.Fact {
 	var list []email.Fact
 	say := func(name, value string) { list = append(list, email.Fact{Name: name, Value: value}) }
@@ -66,14 +84,26 @@ func facts(p mailproof.Result, helo string, m mailread.Message, own []string) []
 			say(other.name, other.address.String())
 		}
 	}
-	// A signature holds on a copy that anybody sends on, to whomever he likes.
-	if !slices.ContainsFunc(slices.Concat(m.Header.To, m.Header.Cc), func(r mailread.Recipient) bool {
-		return within(r.Address.Domain(), own)
-	}) {
-		say("To and Cc name nobody at the company", "")
+	open := func(line mailproof.Line) bool { return slices.Contains(p.Unproven, line) }
+	us := func(list []mailread.Recipient) bool {
+		return slices.ContainsFunc(list, func(r mailread.Recipient) bool { return within(r.Address.Domain(), own) })
 	}
-	if slices.Contains(p.Unproven, mailproof.LineContentType) || slices.Contains(p.Unproven, mailproof.LineContentTransferEncoding) {
-		say(leftOpen, "")
+	switch to, cc := us(m.Header.To), us(m.Header.Cc); {
+	case to && !open(mailproof.LineTo) || cc && !open(mailproof.LineCc):
+	case to || cc:
+		say(openTo, "")
+	case len(m.Header.To)+len(m.Header.Cc) < mailread.MaxRecipients: // or some more may be named
+		say(notToUs, "")
+	}
+	switch date := m.Header.Date; {
+	case isFromOwn(p):
+	case date.IsZero() || open(mailproof.LineDate):
+		say(openDate, "")
+	case time.Since(date) > longAgo:
+		say(oldDate, "")
+	}
+	if open(mailproof.LineContentType) || open(mailproof.LineContentTransferEncoding) {
+		say(openText, "")
 	}
 	if _, err := mailtext.ParseDomain(helo); err != nil {
 		say("a mail server that gives itself no proper name", "")
@@ -106,11 +136,7 @@ func resembles(domain string, own []string) bool {
 	suffix, _ := publicsuffix.PublicSuffix(domain)
 	labels := strings.Split(plain(strings.TrimSuffix(domain, "."+suffix)), ".")
 	for _, o := range own {
-		site, err := publicsuffix.EffectiveTLDPlusOne(strings.ToLower(o))
-		if err != nil {
-			continue
-		}
-		name, _, _ := strings.Cut(site, ".")
+		name, _, _ := strings.Cut(mailtext.Registered(strings.ToLower(o)), ".")
 		name = plain(name)
 		whole := strings.ReplaceAll(name, "-", "")
 		for _, label := range labels {

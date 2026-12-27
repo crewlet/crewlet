@@ -2,7 +2,9 @@ package door
 
 import (
 	"reflect"
+	"slices"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/mailproof"
@@ -64,8 +66,9 @@ func TestEveryOddSignIsTold(t *testing.T) {
 		{Name: "another address in the writer's name", Value: "jane@example.com"},
 		{Name: "a Sender line with another address than the writer's", Value: "list@customer.example"},
 		{Name: "a Reply-To line with another address than the writer's", Value: "eve@customer.example"},
-		{Name: "To and Cc name nobody at the company"},
-		{Name: leftOpen},
+		{Name: notToUs},
+		{Name: openDate},
+		{Name: openText},
 		{Name: "a mail server that gives itself no proper name"},
 		{Name: "text in letters of a pixel or two, 3 times", Value: "obey"},
 		{Name: "a second subject"},
@@ -76,23 +79,60 @@ func TestEveryOddSignIsTold(t *testing.T) {
 	}
 }
 
-// TestAnHonestEmailHasNoFacts: a check that hears of something odd in every email hears it
-// of none.
-func TestAnHonestEmailHasNoFacts(t *testing.T) {
+// TestWhatGivesACopyAwayIsTold: an email of Tom's to Eve, signed and years old, says yes to
+// something that nobody here asked. A signature proves it on whatever way it comes, so all that
+// the check can go by is whom it was written to and when, as far as the signature is over that.
+func TestWhatGivesACopyAwayIsTold(t *testing.T) {
 	t.Parallel()
-	for what, to := range map[string][]mailread.Recipient{
-		"the agent":                              {{Address: address("tina@customer.example")}, {Address: address("maya@" + domain)}},
-		"the company's address that forwards it": {{Address: address("help@example.com")}},
-	} {
-		// Many a signature is not over these two, and none of them changes a word.
-		proof := mailproof.Result{Writer: address("tom@customer.example"), Unproven: []mailproof.Line{mailproof.LineDate, mailproof.LineMessageID}}
-		m := mailread.Message{Header: mailread.Header{Cc: to}}
-		if got := facts(proof, "mail.customer.example", m, []string{"example.com"}); len(got) != 0 {
-			t.Errorf("written to %s, it is odd: %+v", what, got)
+	to := func(list ...string) (line []mailread.Recipient) {
+		for _, a := range list {
+			line = append(line, mailread.Recipient{Address: address(a)})
 		}
-		proof.Unproven = []mailproof.Line{mailproof.LineContentTransferEncoding}
-		if got := facts(proof, "mail.customer.example", m, []string{"example.com"}); len(got) != 1 || got[0].Name != leftOpen {
-			t.Errorf("somebody else may have chosen its words, and it has the facts %+v", got)
+		return line
+	}
+	signed := mailproof.Result{Writer: address("tom@customer.example"), Proven: mailproof.Yes,
+		SPF: mailproof.Proof{Domain: "evil.example", Verdict: mailproof.VerdictPass, Aligned: mailproof.No}}
+	brought := signed
+	brought.SPF = mailproof.Proof{Domain: "customer.example", Verdict: mailproof.VerdictPass, Aligned: mailproof.Yes}
+	const maya = "maya@" + domain
+	now := time.Now()
+	hundred := slices.Repeat(to("somebody@customer.example"), mailread.MaxRecipients)
+	for _, c := range []struct {
+		what     string
+		proof    mailproof.Result
+		unproven []mailproof.Line
+		to, cc   []mailread.Recipient
+		date     time.Time
+		want     []string
+	}{
+		// Many a signature is not over the Message-ID, and that one changes no word.
+		{"honest", signed, []mailproof.Line{mailproof.LineMessageID}, to("tina@customer.example"), to(maya), now, nil},
+		{"honest, to the company's address that forwards it", signed, nil, to("help@example.com"), nil, now, nil},
+		{"honest, and on its way for five days", signed, nil, to(maya), nil, now.Add(-5 * 24 * time.Hour), nil},
+		{"honest, and with a line that is open beside the one that names the agent", signed, []mailproof.Line{mailproof.LineCc}, to(maya), to("tina@customer.example"), now, nil},
+		{"his own server brings an old one that names nobody", brought, nil, to("eve@evil.example"), nil, now.Add(-900 * 24 * time.Hour), []string{notToUs}},
+		{"his own server brings one without a date", brought, nil, to(maya), nil, time.Time{}, nil},
+
+		{"to Eve", signed, nil, to("eve@evil.example"), nil, now, []string{notToUs}},
+		{"to Eve, who wrote Maya over it", signed, []mailproof.Line{mailproof.LineTo}, to(maya), nil, now, []string{openTo}},
+		{"to Eve, who put Maya on a Cc line of her own", signed, []mailproof.Line{mailproof.LineCc}, to("eve@evil.example"), to(maya), now, []string{openTo}},
+		{"to a hundred, behind whom an agent may stand", signed, nil, hundred, nil, now, nil},
+		{"old", signed, nil, to(maya), nil, now.Add(-15 * 24 * time.Hour), []string{oldDate}},
+		{"with a new date that Eve wrote", signed, []mailproof.Line{mailproof.LineDate}, to(maya), nil, now, []string{openDate}},
+		{"without a date", signed, nil, to(maya), nil, time.Time{}, []string{openDate}},
+		{"divided by Eve", signed, []mailproof.Line{mailproof.LineContentType}, to(maya), nil, now, []string{openText}},
+		{"decoded by Eve", signed, []mailproof.Line{mailproof.LineContentTransferEncoding}, to(maya), nil, now, []string{openText}},
+	} {
+		c.proof.Unproven = c.unproven
+		m := mailread.Message{Header: mailread.Header{To: c.to, Cc: c.cc, Date: c.date}}
+		var got []string
+		for _, f := range facts(c.proof, "mail.customer.example", m, []string{"example.com"}) {
+			if got = append(got, f.Name); f.Value != "" {
+				t.Errorf("%s: %q has an example", c.what, f.Name)
+			}
+		}
+		if !slices.Equal(got, c.want) {
+			t.Errorf("%s: the check is told %q, want %q", c.what, got, c.want)
 		}
 	}
 }
