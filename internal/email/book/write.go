@@ -306,13 +306,16 @@ func (w *writing) roomFor(r Row, bytes int64) (room email.Room, saved bool, err 
 // placed is whether r goes on the place of an email that no other answer is under way for.
 func (w *writing) placed(r Row) (bool, error) {
 	promises, err := w.promises(r)
-	for i := 0; i < len(promises) && err == nil; i++ {
-		var under bool
-		if under, err = w.underWay(promises[i], r.ID); err == nil && !under {
-			return true, nil
+	if err != nil {
+		return false, err
+	}
+	for _, in := range promises {
+		under, underErr := w.underWay(in, r.ID)
+		if underErr != nil || !under {
+			return underErr == nil, underErr
 		}
 	}
-	return false, err
+	return false, nil
 }
 
 // isToGo is whether an answer other than but is still to go for a row of a thread: one that is
