@@ -353,6 +353,8 @@ func (c *styleReader) line(name string, sets []declaration, own bool) ([]declara
 	if t := c.solid(); t.kind != ':' {
 		return sets, false
 	}
+	low := lowered(name)
+	known := len(properties[low]) > 0 || low == "all"
 	var value []token
 	for {
 		from := c.at
@@ -367,11 +369,15 @@ func (c *styleReader) line(name string, sets []declaration, own bool) ([]declara
 		if !own && t.kind == '{' && !strings.HasPrefix(name, "--") {
 			return sets, false // a rule with a colon in its selector
 		}
+		if !known {
+			c.skip(t)
+			continue
+		}
 		c.at = from
 		value = c.take(value)
 	}
 	value = trimmed(value)
-	if len(value) > maxValue {
+	if !known || len(value) > maxValue {
 		return sets, true
 	}
 	important := false
@@ -380,7 +386,7 @@ func (c *styleReader) line(name string, sets []declaration, own bool) ([]declara
 			value, important = trimmed(rest[:len(rest)-1]), true
 		}
 	}
-	for _, d := range c.to.declare(lowered(name), value) {
+	for _, d := range c.to.declare(low, value) {
 		d.important = important
 		sets = append(slices.DeleteFunc(sets, func(o declaration) bool {
 			return o.of == d.of && o.important == d.important

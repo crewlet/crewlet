@@ -10,6 +10,8 @@ import (
 	"hash/crc32"
 	"io"
 	"maps"
+	"os"
+	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -112,10 +114,13 @@ func worst(t testing.TB, length int) map[string]func() []byte {
 	page := func(source func(length int) string) func() []byte { return letter("text/html; charset=utf-8", source) }
 	parts := func(body func(length int) string) func() []byte { return letter("multipart/mixed; boundary=b", body) }
 	return map[string]func() []byte{
-		"one line":                 letter("text/plain", func(n int) string { return strings.Repeat("a", n) }),
-		"one line in an old set":   letter("text/plain; charset=windows-1252", func(n int) string { return strings.Repeat("\x80", n) }),
-		"letters without width":    letter("text/plain; charset=utf-8", func(n int) string { return fill("a\u200b\U000e0041", n) }),
-		"quotes":                   letter("text/plain", func(n int) string { return fill("From: a\r\n> b\r\n", n) }),
+		"one line":               letter("text/plain", func(n int) string { return strings.Repeat("a", n) }),
+		"one line in an old set": letter("text/plain; charset=windows-1252", func(n int) string { return strings.Repeat("\x80", n) }),
+		"letters without width":  letter("text/plain; charset=utf-8", func(n int) string { return fill("a\u200b\U000e0041", n) }),
+		"quotes":                 letter("text/plain", func(n int) string { return fill("From: a\r\n> b\r\n", n) }),
+		"lines, every other one quoted": letter("text/plain\r\nContent-Transfer-Encoding: base64", func(n int) string {
+			return encoded([]byte(fill("a\n>\n", n*18/25)))
+		}),
 		"quote signs":              letter("text/plain", func(n int) string { return strings.Repeat(">", n) }),
 		"hosts":                    letter("text/plain; charset=utf-8", func(n int) string { return fill("p\u0430y.com ", n) }),
 		"signs that are no base64": letter("text/plain\r\nContent-Transfer-Encoding: base64", func(n int) string { return fill("!A", n) }),
@@ -219,7 +224,7 @@ func worst(t testing.TB, length int) map[string]func() []byte {
 		}),
 		"links behind a long base": page(func(n int) string {
 			var b strings.Builder
-			b.WriteString("<base href='https://example.com/" + strings.Repeat("a", min(1_000_000, n/4)) + "/'>")
+			b.WriteString("<base href='https://example.com/" + fill("a/", min(1_000_000, n/4)) + "'>")
 			for i := range 32_000 {
 				fmt.Fprintf(&b, "<a href=%d>x</a>", i)
 			}
@@ -403,15 +408,34 @@ func TestAMillionOfOneThing(t *testing.T) {
 	})
 }
 
-// BenchmarkWorstMessages is where the package doc has its numbers from.
+// BenchmarkWorstMessages is where the package doc has its numbers from: how long each takes, and
+// the most memory that a process has which reads it once (with -benchtime=1x), the message in it.
 func BenchmarkWorstMessages(b *testing.B) {
-	for name, build := range worst(b, mailread.MaxMessage) {
+	all := worst(b, mailread.MaxMessage)
+	for _, name := range slices.Sorted(maps.Keys(all)) {
 		b.Run(strings.ReplaceAll(name, " ", "-"), func(b *testing.B) {
-			message := build()
-			b.ReportAllocs()
+			message := all[name]()
+			debug.FreeOSMemory()
+			peak()
 			for b.Loop() {
 				mailread.Read(message)
 			}
+			b.ReportMetric(peak(), "MB")
 		})
 	}
+}
+
+// peak is the most memory that this process had since it was asked last, in MB, or 0 where the
+// system does not say (VmHWM and clear_refs, proc_pid_status(5) and proc_pid_clear_refs(5)).
+func peak() (mb float64) {
+	status, err := os.ReadFile("/proc/self/status")
+	if err != nil || os.WriteFile("/proc/self/clear_refs", []byte("5"), 0) != nil {
+		return 0
+	}
+	if _, most, ok := strings.Cut(string(status), "VmHWM:"); ok {
+		if _, err := fmt.Sscan(most, &mb); err != nil {
+			return 0
+		}
+	}
+	return mb / 1024
 }

@@ -148,9 +148,13 @@ func (s *scanner) beginsName(at int) bool {
 }
 
 func (s *scanner) beginsNumber(at int) bool {
-	rest := s.css[at:min(len(s.css), at+3)]
-	rest = strings.TrimPrefix(strings.TrimLeft(rest[:1], "+-")+rest[1:], ".")
-	return rest != "" && isDigit(rest[0])
+	if s.css[at] == '+' || s.css[at] == '-' {
+		at++
+	}
+	if at < len(s.css) && s.css[at] == '.' {
+		at++
+	}
+	return at < len(s.css) && isDigit(s.css[at])
 }
 
 // name is the name that begins here, with its escapes read.
