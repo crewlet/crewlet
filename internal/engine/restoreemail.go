@@ -25,7 +25,8 @@ const restoreStopsAs = "crewlet restore"
 func restoredEmailReason(taken time.Time) string {
 	return "The company was restored from a backup of " + taken.UTC().Format("2 January 2006, 15:04 UTC") +
 		". What was on its way then may have arrived long ago and would go out once more, what came in since is " +
-		"missing, and what was erased since is back. Look at both first. `crewlet email resume` then lifts the stop."
+		"missing, and what was erased since is back. Look at both first, with `crewlet email list`. " +
+		"`crewlet email resume` then lifts the stop."
 }
 
 // stopRestoredEmail stops the company's email where the restored book holds any, and answers
