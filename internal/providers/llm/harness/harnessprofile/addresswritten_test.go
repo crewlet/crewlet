@@ -672,33 +672,77 @@ func TestWhatAMarkSaysPutsTheSettingBack(t *testing.T) {
 	}
 }
 
-// THE MARK SAYS WHERE ITS SETTING STOOD, by the names of the file: the comment may end up beside another entry
+// THE MARK SAYS WHERE ITS SETTING STOOD, by what the file calls it: the comment may end up beside another entry
 // once Hermes saves the file, and a number would be another's once an entry before it is gone. An entry of a list is
-// called by its own name, or counted from 1 where it has none or shares it. So a mark that says the same of another
-// entry's setting is no mark of this one's.
+// called by its own name, else by its model, with its provider where another has that, and counted from 1 where none
+// tells it apart. So a mark that says the same of another entry's setting is no mark of this one's.
 //
-// Mutations, each red: say no place; say an entry's number though it has a name; say a name that two entries have;
-// count from 0; look for the name once settings are gone; write a name that is no plain word as it is.
+// Mutations, each red: say no place; say an entry's number though it has a name or a model; say what two entries
+// have; count from 0; look for the name once settings are gone; write a name that is no plain word as it is; say one
+// that is no text by its kind.
 func TestAMarkSaysWhereItsSettingStood(t *testing.T) {
 	t.Parallel()
-	doc := map[string]any{"custom_providers": []any{map[string]any{"name": "mine"}, map[string]any{}, map[string]any{"name": "my\nbox: 1"},
-		map[string]any{"name": "Two one"}, map[string]any{"name": "two-one"}, "none"}}
+	const file = `
+model: {base_url: u}
+providers:
+  claude-code: {api_key: k}
+  "Claude Code": {api_key: k}
+  "a.b\n": {api_key: k}
+  "a\r\Lb": {api_key: k}
+  'say "a"': {api_key: k}
+  2024: {api_key: k}
+  0x10: {api_key: k}
+  1.5: {api_key: k}
+  ~: {api_key: k}
+custom_providers:
+  - {name: mine, base_url: u}
+  - {base_url: u}
+  - {name: "my\nbox: 1", base_url: u}
+  - {name: Two one, base_url: u}
+  - {name: two-one, base_url: u}
+  - {name: Two one, model: only, base_url: u}
+  - &shared {name: shared, base_url: u}
+fallback_providers:
+  - {provider: groq, model: a}
+  - {provider: groq, model: "b:1", key_env: K}
+  - {provider: groq, model: c, key_env: K}
+  - {provider: openrouter, model: c, key_env: K}
+  - {provider: groq, model: d, key_env: K}
+  - {provider: groq, model: d, key_env: K}
+  - {provider: groq, name: ~, key_env: K}
+  - {<<: *shared, key_env: K}
+auxiliary: {vision: {fallback_chain: [{model: m, x: 1}]}}
+`
+	_, places, err := withPlaces([]byte(file), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for want, path := range map[string][]any{
-		"model.base_url":                             {"model", "base_url"},
-		"providers.claude-code.api_key":              {"providers", "claude-code", "api_key"},
-		`providers."Claude Code".api_key`:            {"providers", "Claude Code", "api_key"},
-		`providers."a.b\n".api_key`:                  {"providers", "a.b\n", "api_key"},
-		`providers."a\r\u2028b".api_key`:             {"providers", "a\r\u2028b", "api_key"},
-		`providers."say \"a\"".api_key`:              {"providers", `say "a"`, "api_key"},
-		`custom_providers["mine"].base_url`:          {"custom_providers", 0, "base_url"},
-		`custom_providers[entry 2].base_url`:         {"custom_providers", 1, "base_url"},
-		`custom_providers["my\nbox: 1"].base_url`:    {"custom_providers", 2, "base_url"},
-		`custom_providers[entry 4].base_url`:         {"custom_providers", 3, "base_url"},
-		`custom_providers[entry 5].base_url`:         {"custom_providers", 4, "base_url"},
-		`custom_providers[entry 6].base_url`:         {"custom_providers", 5, "base_url"},
-		`auxiliary.vision.fallback_chain[entry 1].x`: {"auxiliary", "vision", "fallback_chain", 0, "x"},
+		"model.base_url":                                        {"model", "base_url"},
+		"providers.claude-code.api_key":                         {"providers", "claude-code", "api_key"},
+		`providers."Claude Code".api_key`:                       {"providers", "Claude Code", "api_key"},
+		`providers."a.b\n".api_key`:                             {"providers", "a.b\n", "api_key"},
+		`providers."a\r\u2028b".api_key`:                        {"providers", "a\r\u2028b", "api_key"},
+		`providers."say \"a\"".api_key`:                         {"providers", `say "a"`, "api_key"},
+		"providers.2024.api_key":                                {"providers", keyText(2024), "api_key"},
+		"providers.0x10.api_key":                                {"providers", keyText(16), "api_key"},
+		`providers."1.5".api_key`:                               {"providers", keyText(1.5), "api_key"},
+		`providers."~".api_key`:                                 {"providers", keyText(nil), "api_key"},
+		`custom_providers["mine"].base_url`:                     {"custom_providers", 0, "base_url"},
+		"custom_providers[entry 2].base_url":                    {"custom_providers", 1, "base_url"},
+		`custom_providers["my\nbox: 1"].base_url`:               {"custom_providers", 2, "base_url"},
+		"custom_providers[entry 4].base_url":                    {"custom_providers", 3, "base_url"},
+		"custom_providers[entry 5].base_url":                    {"custom_providers", 4, "base_url"},
+		`custom_providers[model "only"].base_url`:               {"custom_providers", 5, "base_url"},
+		`fallback_providers[model "b:1"].key_env`:               {"fallback_providers", 1, "key_env"},
+		`fallback_providers[model "c" of "groq"].key_env`:       {"fallback_providers", 2, "key_env"},
+		`fallback_providers[model "c" of "openrouter"].key_env`: {"fallback_providers", 3, "key_env"},
+		"fallback_providers[entry 5].key_env":                   {"fallback_providers", 4, "key_env"},
+		"fallback_providers[entry 7].key_env":                   {"fallback_providers", 6, "key_env"},
+		`fallback_providers["shared"].key_env`:                  {"fallback_providers", 7, "key_env"},
+		`auxiliary.vision.fallback_chain[model "m"].x`:          {"auxiliary", "vision", "fallback_chain", 0, "x"},
 	} {
-		if got := (entryNames{}).standsAt(doc, path); got != want {
+		if got := places.of(path); got != want {
 			t.Errorf("%v: the mark says %q, want %q", path, got, want)
 		}
 	}
@@ -720,7 +764,9 @@ func TestAMarkSaysWhereItsSettingStood(t *testing.T) {
 		"listed, by its name": {"custom_providers:\n  - name: one\n" + word + "  - name: mine\n" + url + "    " + launchs,
 			"custom_providers:\n  - name: one\n" + word + "  - name: mine\n" + mine(`custom_providers["mine"]`)},
 		"listed, with no name": {"custom_providers:\n  - name: one\n" + word + "  - model: m\n" + url + "    " + launchs,
-			"custom_providers:\n  - name: one\n" + word + "  - model: m\n" + mine("custom_providers[entry 2]")},
+			"custom_providers:\n  - name: one\n" + word + "  - model: m\n" + mine(`custom_providers[model "m"]`)},
+		"a fallback, by its model": {"fallback_providers:\n  - provider: groq\n    model: a\n  - provider: anthropic\n    model: b\n    base_url: https://own.example.com\n",
+			"fallback_providers:\n  - provider: groq\n    model: a\n  - provider: anthropic\n    model: b\n    " + markOf("fallback_providers[model \"b\"].base_url: "+whyAddress) + "base_url: https://own.example.com\n"},
 		"listed, two of one name": {"custom_providers:\n  - name: mine\n" + word + "  - name: Mine\n" + url + "    " + launchs,
 			"custom_providers:\n  - name: mine\n" + word + "  - name: Mine\n" + mine("custom_providers[entry 2]")},
 	} {
@@ -784,7 +830,7 @@ func TestASettingWithinBracesOfSeveralLinesIsWrittenOut(t *testing.T) {
 
 // placesAway is content with no place in the marks that say one.
 func placesAway(content string) string {
-	return regexp.MustCompile(regexp.QuoteMeta(commentMark)+`(?:[^ "\[]|"[^"]*"|\[(?:"[^"]*"|entry \d+)\])+: `).ReplaceAllLiteralString(content, commentMark)
+	return regexp.MustCompile(regexp.QuoteMeta(commentMark)+`(?:[^ "\[]|"[^"]*"|\[(?:model )?"[^"]*"(?: of "[^"]*")?\]|\[entry \d+\])+: `).ReplaceAllLiteralString(content, commentMark)
 }
 
 // withMarksAway is content once a person did what each mark in it says: the mark away, and the one # of each line

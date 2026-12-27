@@ -236,21 +236,20 @@ func entriesOut(content []byte, settings []goneSetting, entries []goneEntry) ([]
 	if len(entries) == 0 {
 		return settingsOut(content, settings)
 	}
-	doc, err := decodeYAML(content)
+	out, places, err := withPlaces(content, settings)
 	if err != nil {
 		return nil, err
 	}
-	out, called := withPlaces(content, settings), entryNames{}
 	for _, entry := range entries {
 		var names []string
 		for _, one := range entry.settings {
-			names = append(names, called.standsAt(doc, one.path))
+			names = append(names, places.of(one.path))
 			out = slices.DeleteFunc(out, func(alone goneSetting) bool { return slices.Equal(alone.path, one.path) })
 		}
 		slices.Sort(names)
 		under := ""
 		if len(entry.path) > 1 {
-			under = called.standsAt(doc, entry.path[:len(entry.path)-1])
+			under = places.of(entry.path[:len(entry.path)-1])
 		}
 		out = append(out, goneSetting{path: entry.path, why: whyEntry(names, under)})
 	}

@@ -42,7 +42,8 @@ func (a AllTakenOut) sorted() AllTakenOut {
 
 // Why a setting is commented out. NONE HOLDS A QUOTE, A BACKSLASH OR A $, since the mark may
 // stand in a quoted value of several lines, which it must not end or change the reading of;
-// AND NONE A WORD OF THE FILE'S, which may be a key in a name's place: a log says each too.
+// AND NONE A WORD OF THE FILE'S, which may be a key in a name's place: a log says each too. A mark in a YAML file
+// holds such words beside its reason, by [filePlaces].
 const (
 	whyAddress = "the address of this sign-in is set in its entry, not here: set it there"
 	whyKey     = "a key of the entry stays only beside its own address: name one of your own here"

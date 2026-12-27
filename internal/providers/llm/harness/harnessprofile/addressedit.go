@@ -152,83 +152,112 @@ type goneSetting struct {
 }
 
 // withPlaces is settings of content, each why with THE PLACE ITS SETTING STOOD AT before it, since what a
-// harness saves may come between a mark and that. Read before anything goes, an entry's name among it.
-func withPlaces(content []byte, settings []goneSetting) []goneSetting {
-	doc, err := decodeYAML(content)
+// harness saves may come between a mark and that. Read before anything goes, what an entry is called by among it.
+func withPlaces(content []byte, settings []goneSetting) ([]goneSetting, *filePlaces, error) {
+	_, root, err := parseYAML(content)
 	if err != nil {
-		return settings // Which the edit says.
+		return nil, nil, err
 	}
-	out, entries := slices.Clone(settings), entryNames{}
+	places := &filePlaces{root: writtenOut(root), nodes: nodesOf{}, entries: map[*yaml.Node][]string{}}
+	out := slices.Clone(settings)
 	for i, one := range out {
 		if len(one.path) > 1 {
-			out[i].why = entries.standsAt(doc, one.path) + ": " + one.why
+			out[i].why = places.of(one.path) + ": " + one.why
 		}
 	}
-	return out
+	return out, places, nil
 }
 
-// standsAt is path as the file has it: BY NAMES, since a number is another's once an entry before it goes; one that
-// is no plain word is in quotes. FOR THE FILE ITSELF ALONE: a log has [AddressRule.placing].
-func (n entryNames) standsAt(value any, path []any) string {
+// filePlaces says a setting's place BY WHAT THE FILE CALLS IT, since a number is another's once an entry before it
+// goes. FOR THE FILE ITSELF ALONE: a log has [AddressRule.placing].
+type filePlaces struct {
+	root    *yaml.Node // With no reference in it.
+	nodes   nodesOf
+	entries map[*yaml.Node][]string // What each entry of a list is called, each list's looked through once.
+}
+
+// of is path as the file writes it, a name that is no plain word in quotes.
+func (p *filePlaces) of(path []any) string {
 	var b strings.Builder
+	in := p.root
 	for _, step := range path {
+		in = bodyOf(in)
 		switch step := step.(type) {
 		case string:
+			name := step
+			if at := p.nodes.keyIndex(in, step); at >= 0 {
+				name = in.Content[at].Value
+			}
 			if b.Len() > 0 {
 				b.WriteByte('.')
 			}
-			if step == "" || strings.ContainsFunc(step, func(r rune) bool { return r != '-' && r != '_' && !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
-				b.WriteString(strconv.Quote(step))
-			} else {
-				b.WriteString(step)
+			if name == "" || strings.ContainsFunc(name, func(r rune) bool { return r != '-' && r != '_' && !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
+				name = strconv.Quote(name)
 			}
-			held, _ := value.(map[string]any)
-			value = held[step]
+			b.WriteString(name)
 		case int:
-			items, _ := value.([]any)
-			b.WriteString("[" + n.of(items, step) + "]")
-			value = nil
-			if step < len(items) {
-				value = items[step]
+			called, known := p.entries[in]
+			if !known {
+				called = p.called(in)
+				p.entries[in] = called
 			}
+			b.WriteString("[" + called[step] + "]")
 		}
+		in = p.nodes.under(in, step)
 	}
 	return b.String()
 }
 
-// entryNames is how many entries of each list have a name, each list's looked through once.
-type entryNames map[*any]map[string]int
-
-// of is the entry at of items by its own name, in quotes, or, where it has none or shares it, by its number as a
-// person counts: from 1.
-func (n entryNames) of(items []any, at int) string {
-	if at < len(items) {
-		sharing, known := n[&items[0]]
-		if !known {
-			sharing = map[string]int{}
-			for _, item := range items {
-				sharing[endpointName(nameIn(item))]++
+// called is what each entry of list is called: by its own name, else by its model, else by that and its provider,
+// whichever no other entry has, and by its number as a person counts, from 1, where none tells it apart.
+func (p *filePlaces) called(list *yaml.Node) []string {
+	type way struct{ as, says string }
+	ways, having := make([][]way, len(list.Content)), map[string]int{}
+	for i, entry := range list.Content {
+		text := func(setting string) string {
+			if value := p.nodes.under(entry, setting); value != nil && value.Kind == yaml.ScalarNode && value.ShortTag() != "!!null" {
+				return strings.TrimSpace(value.Value)
 			}
-			n[&items[0]] = sharing
+			return ""
 		}
-		if name := nameIn(items[at]); name != "" && sharing[endpointName(name)] == 1 {
-			return strconv.Quote(name)
+		if name := text("name"); name != "" {
+			ways[i] = append(ways[i], way{strconv.Quote(endpointName(name)), strconv.Quote(name)})
+		}
+		if model := text("model"); model != "" {
+			model = "model " + strconv.Quote(model)
+			ways[i] = append(ways[i], way{model, model})
+			if provider := text("provider"); provider != "" {
+				model += " of " + strconv.Quote(provider)
+				ways[i] = append(ways[i], way{model, model})
+			}
+		}
+		for _, one := range ways[i] {
+			having[one.as]++
 		}
 	}
-	return fmt.Sprintf("entry %d", at+1)
-}
-
-// nameIn is the name entry gives itself, "" for none.
-func nameIn(entry any) string {
-	held, _ := entry.(map[string]any)
-	return textOf(held["name"])
+	called := make([]string, len(ways))
+	for i := range ways {
+		called[i] = fmt.Sprintf("entry %d", i+1)
+		if at := slices.IndexFunc(ways[i], func(one way) bool { return having[one.as] == 1 }); at >= 0 {
+			called[i] = ways[i][at].says
+		}
+	}
+	return called
 }
 
 // settingsOut is content with each of settings taken out of it, held to mean
 // what it did without them: every line of its own commented out, one within another's line once the
 // file is written in lines, and the file written anew with an empty one for what still is none.
 func settingsOut(content []byte, settings []goneSetting) ([]byte, error) {
-	settings = withPlaces(content, settings)
+	placed, _, err := withPlaces(content, settings)
+	if err != nil {
+		return nil, err
+	}
+	return placedOut(content, placed)
+}
+
+// placedOut is [settingsOut] of settings that say their place.
+func placedOut(content []byte, settings []goneSetting) ([]byte, error) {
 	if rest, err := linesCommented(content, settings); err == nil {
 		return rest, nil
 	}
