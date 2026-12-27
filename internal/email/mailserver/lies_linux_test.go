@@ -126,7 +126,7 @@ func TestALieAboutADelivery(t *testing.T) {
 		"a wish with a result":                     {`say {"wants":true,"result":{"Outcome":"later","Step":"rcpt","Code":450}}`, smtptalk.Result{}},
 		"no wish":                                  {`say {}`, smtptalk.Result{}},
 		"nothing any more, with the email":         {wants + "leave", unsure},
-		"a wish for one more":                      {wants + `say {"wants":true}`, unsure},
+		"a wish for it once more":                  {wants + wants + delivered, unsure},
 		"a step before the one it asked at":        {wants + later, unsure},
 		"another shape, with the email":            {wants + `say {"` + theirs + `":1}`, unsure},
 		"delivered, with the answer to no message": {wants + `say {"result":{"Outcome":"delivered","Step":"message","Code":354}}`, unsure},
