@@ -34,6 +34,12 @@ import (
 // real: a person's spend is counted only while the company caps it
 // ([engine.AssistantBudget]), and a non-person has none, so where `counted` is
 // false every `used` is a zero nobody measured and a screen draws no figure.
+//
+// WHAT THE CHECKS OF AGENTS' EMAIL SPEND rides it as `email_checks`, against
+// `email.checks.token_budget`: all of it, and `new_writers`, the part spent on
+// writers no agent has answered yet against the half they may
+// ([engine.EmailCheckCaps]). It is the ceiling that has their emails wait, so
+// whoever finds out why has to see both.
 func (s Sources) budgets(ctx context.Context, _ Params) (any, error) {
 	// WHO IS ASKING decides the `assistant` block's figures, so a caller this
 	// node could not CHECK is refused as the node's condition, never answered
@@ -51,6 +57,7 @@ func (s Sources) budgets(ctx context.Context, _ Params) (any, error) {
 		"org":           map[string]any{"windows": []types.BudgetWindow{}},
 		"seats":         []any{},
 		"assistant":     map[string]any{"counted": false, "windows": []types.BudgetWindow{}},
+		"email_checks":  map[string]any{"windows": []types.BudgetWindow{}, "new_writers": []types.BudgetWindow{}},
 	}
 	company, roster := s.Company()
 	if company == nil {
@@ -113,6 +120,11 @@ func (s Sources) budgets(ctx context.Context, _ Params) (any, error) {
 	out["assistant"] = map[string]any{
 		"counted": counted,
 		"windows": engine.BudgetWindows(caps, mine),
+	}
+	checks, newWriters := engine.EmailCheckCaps(company)
+	out["email_checks"] = map[string]any{
+		"windows":     engine.BudgetWindows(checks, read(coord.EmailChecksScope)),
+		"new_writers": engine.BudgetWindows(newWriters, read(coord.EmailChecksNewScope)),
 	}
 	return out, nil
 }

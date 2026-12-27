@@ -416,10 +416,11 @@ func cappedEmailDoc(company, checks string) string {
 // A CHECK IS HELD TO THE COMPANY'S BUDGET AND TO THE CHECKS' OWN, in every window of either,
 // before a model is asked: one that is used up refuses it and says until when, as the figures
 // of the budgets do, and one that nobody can read refuses it too. New writers find the
-// checks' own used up at half of it, and nobody else does.
+// checks' own used up at half of it, and nobody else does. The counter that refused says so,
+// for whoever asks why email waits.
 //
-// Mutation: ask one of the two budgets alone, start on one that can't be read, or have the
-// half hold everybody.
+// Mutation: ask one of the two budgets alone, start on one that can't be read, have the half
+// hold everybody, or record no refusal of the half.
 func TestACheckIsHeldToBothBudgets(t *testing.T) {
 	t.Parallel()
 	day, month := snapshotWindows[0].End, snapshotWindows[2].End
@@ -467,15 +468,17 @@ func TestACheckIsHeldToBothBudgets(t *testing.T) {
 			if tc.refused == "all" && len(big.Seen()) != 0 {
 				t.Errorf("the model was asked %d times with nothing left to spend", len(big.Seen()))
 			}
-			scope := coord.EmailChecksScope
-			if tc.of == "token_budget" {
+			scope, period := coord.EmailChecksScope, period.Day
+			switch {
+			case tc.of == "token_budget":
 				scope = coord.OrgScope
+			case tc.refused == "new":
+				scope = coord.EmailChecksNewScope
 			}
-			period := period.Day
 			if tc.until.Equal(month) {
 				period = "month"
 			}
-			if stamped := !stampOf(t, r.fleet, scope, period, snapshotWindows).IsZero(); stamped != (tc.refused == "all") {
+			if stamped := !stampOf(t, r.fleet, scope, period, snapshotWindows).IsZero(); stamped != (tc.refused != "") {
 				t.Errorf("the counter of %s says that it refused something: %t", scope, stamped)
 			}
 		})
@@ -546,10 +549,11 @@ func TestAChecksSpendIsBookedOnBothBudgetsAndCostsNoWord(t *testing.T) {
 	}
 }
 
-// EVERY CHECK IS COUNTED ONCE, by its direction and by its word or why it has none, with how
-// long it took.
+// EVERY CHECK IS COUNTED ONCE, by its direction and by its word or why it has none, and the
+// reference of the metrics names each of them.
 //
-// Mutation: count looks, or a check without a word as nothing.
+// Mutation: count looks, count a check without a word as nothing, or add a reason that the
+// reference doesn't know.
 func TestEveryCheckIsCountedByWhatItCameTo(t *testing.T) {
 	t.Parallel()
 	r := newCheckRig(t, emailDoc, map[string]llm.Provider{
@@ -561,18 +565,40 @@ func TestEveryCheckIsCountedByWhatItCameTo(t *testing.T) {
 	for range 2 {
 		_, _ = r.Out(t.Context(), ofAgent())
 	}
-	got := map[string]uint64{}
+	r.e.adoptEmailStop(t.Context(), &coord.EmailStop{Version: 1})
+	_, _, _ = r.In(t.Context(), letter(email.WhoOutsider, false))
+	got, timed := map[string]uint64{}, uint64(0)
 	for _, series := range r.e.metrics.Read() {
-		if series.Name == metrics.EmailChecks {
+		switch series.Name {
+		case metrics.EmailChecks:
 			got[series.Attrs["direction"]+" "+series.Attrs["word"]] = series.Total
+		case metrics.EmailCheckDuration:
+			timed += series.Count
 		}
 	}
-	if want := map[string]uint64{"in fine": 1, "in attack": 1, "in silent": 1, "out rewrite_secret": 1, "out signed_out": 1}; fmt.Sprint(got) != fmt.Sprint(want) {
-		t.Errorf("the checks are counted as %v, want %v", got, want)
+	want := map[string]uint64{"in fine": 1, "in attack": 1, "in silent": 1, "in off": 1, "out rewrite_secret": 1, "out signed_out": 1}
+	if !maps.Equal(got, want) || timed != 6 {
+		t.Errorf("the checks are counted as %v and %d were timed, want %v and 6", got, timed, want)
+	}
+
+	shows := ""
+	for _, instrument := range metrics.Catalogue() {
+		if instrument.Name == metrics.EmailChecks {
+			shows = instrument.Shows
+		}
+	}
+	named := []string{string(email.WordSend), string(email.WordStop)} // a rewrite is named as one
+	for _, word := range email.WordsIn {
+		named = append(named, string(word))
 	}
 	for _, why := range noWordWhys {
-		if !why.Valid() || email.Word(why).Valid() {
+		if named = append(named, string(why)); !why.Valid() || email.Word(why).Valid() {
 			t.Errorf("%q is both a word and none", why)
+		}
+	}
+	for _, value := range named {
+		if !strings.Contains(shows, "`"+value+"`") {
+			t.Errorf("the reference of %s doesn't say what %q is", metrics.EmailChecks, value)
 		}
 	}
 }

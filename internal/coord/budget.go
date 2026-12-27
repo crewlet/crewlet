@@ -47,7 +47,7 @@ const (
 	// `email.checks.token_budget`.
 	EmailChecksScope = "email_checks"
 	// EmailChecksNewScope is the part of it spent on writers no agent has answered yet,
-	// held to half of that budget (internal/engine).
+	// judged by half of that budget (internal/engine, EmailCheckCaps).
 	EmailChecksNewScope = "email_checks_new"
 )
 

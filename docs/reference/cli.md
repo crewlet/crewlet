@@ -1310,11 +1310,15 @@ you for that request. A `401` therefore has one thing to check: the value in
 `-api` none is read, so a laptop or CI job with no Tier A file reaches a node.
 
 The **ceilings** are not stored here: they are the company document's
-`token_budget`s (the company's and each seat's), so every process derives the
-same numbers. Only usage is shared.
+`token_budget`s (the company's, each seat's and the email checks'), so every
+process derives the same numbers. Only usage is shared.
 
 `show` names the company clock, then prints **one row per window**: the
-company's day, week and month, then each seat's.
+company's day, week and month, then each seat's. Where the
+[checks of agents' email](../concepts/email.md#the-checks) spent something or
+have a ceiling, `email_checks` is what both spent, and `email_checks_new` the
+part of it spent on writers no agent has answered yet, against the half they may
+have.
 
 ```
 Windows on the company clock: Europe/Berlin

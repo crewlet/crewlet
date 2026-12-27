@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/crewlet/crewlet/internal/agent/toolloop"
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 )
 
@@ -14,6 +15,20 @@ import (
 // HALF OF THE SECOND, by a counter of their own: anybody can send an email, and with all of
 // it used up by strangers no agent could send one either.
 
+// EmailCheckCaps is what the company document cfg lets the checks of agents' email spend, and
+// how much of that new writers may: half, and one of a budget of one. Both are empty where it
+// sets nothing. THE ONE READING that the checks' meter and the budgets answer share.
+func EmailCheckCaps(cfg *config.Company) (all, newWriters coord.Caps) {
+	if cfg == nil {
+		return nil, nil
+	}
+	all, newWriters = coord.Caps(cfg.Email.Checks.TokenBudget.Ceilings()), coord.Caps{}
+	for p, ceiling := range all {
+		newWriters[p] = (ceiling + 1) / 2
+	}
+	return all, newWriters
+}
+
 // checkMeter charges one question and judges it before it is put. It is a [meter] whose
 // second scope is the checks' and not a seat's.
 type checkMeter struct {
@@ -22,7 +37,8 @@ type checkMeter struct {
 	fleet interface {
 		PostChargeSeat(ctx context.Context, seat string, tokens int, windows coord.Windows) (coord.Usage, error)
 	}
-	// new is whether it is a new writer's, and half what all of those may spend.
+	// new is whether it is a new writer's, and half what all of those may spend, empty for
+	// anybody else's.
 	new  bool
 	half coord.Caps
 }
@@ -38,22 +54,20 @@ const (
 
 // meter is the meter of one question of a check with rank, on the ceilings of company.
 func (c emailChecker) meter(company *Company, rank checkRank) checkMeter {
+	all, half := EmailCheckCaps(company.Config)
 	m := checkMeter{fleet: c.e.backends.Fleet, new: rank == checkNew,
 		meter: &meter{budgets: c.e.budgets(), agentScope: coord.EmailChecksScope, basis: basisOf(company, nil),
 			clock: c.e.budgetClock}}
-	m.basis.seat = coord.Caps(company.Config.Email.Checks.TokenBudget.Ceilings())
+	m.basis.seat = all
 	if m.new {
-		m.half = coord.Caps{}
-		for p, ceiling := range m.basis.seat {
-			m.half[p] = (ceiling + 1) / 2 // rounded up, so that a budget of one is one
-		}
+		m.half = half
 	}
 	return m
 }
 
 // read reads what is left of each budget, and is the [emailNoWord] of one that can't be told,
 // since nobody spends on a ceiling nobody can read. One that is used up is refused by the
-// tool loop, which asks [meter.Refused] right before the model and so records the refusal.
+// tool loop, which asks [checkMeter.Refused] right before the model.
 func (m checkMeter) read(ctx context.Context) error {
 	windows := m.windows()
 	for _, scope := range []struct {
@@ -86,6 +100,19 @@ func (m checkMeter) room(ctx context.Context) error {
 		return &emailNoWord{Why: noWordSpent, Of: checkBudget(full.Scope), Until: full.ResetsAt}
 	}
 	return nil
+}
+
+// Refused is [meter.Refused]. The refusal of a new writer past the half is recorded here, on
+// the counter of that half, which a [meter] doesn't know.
+func (m checkMeter) Refused(ctx context.Context) (toolloop.SpendOutcome, bool) {
+	full, found := m.standing()
+	if !found || full.Scope != checksNewBudget {
+		return m.meter.Refused(ctx)
+	}
+	if m.claim(full) {
+		m.stamp(ctx, coord.EmailChecksNewScope, m.half, full.Period, full.Window)
+	}
+	return full, true
 }
 
 // Spend charges what one request of the question has cost, and refuses nothing: the answer is
