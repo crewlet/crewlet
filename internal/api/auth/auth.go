@@ -755,8 +755,7 @@ func (g *Guard) Middleware(next http.Handler) http.Handler {
 				gitIdentityUnavailable(w)
 				return
 			}
-			httpjson.Unavailable(w, httpjson.CodeIdentityUnavailable,
-				RetryIdentitySeconds)
+			UnavailableIdentity(w, iam.Reason(r.Context())) //nolint:contextcheck // as above
 			return
 		}
 		if how != iam.Resolved {

@@ -94,7 +94,7 @@ func (t *Tool) handedOn(ctx context.Context, args map[string]any, h *handoff) (R
 	case <-ctx.Done():
 		return Result{}, ctx.Err()
 	}
-	name := fmt.Sprintf("%s/%s", t.srv.spec().Name, t.raw)
+	name := t.shown()
 	if h.next == nil {
 		return Result{
 			Output: fmt.Sprintf("MCP tool %s cannot be called: the %q server was being restarted "+

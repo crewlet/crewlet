@@ -348,16 +348,28 @@ func (d *Definition) Level() Level { return d.level }
 // once must not keep the answer it was filed with.
 func (t *Tool) Unreviewed() bool {
 	unreviewed := t.srv.b.sup.Unreviewed
-	return unreviewed != nil && unreviewed(t.Server(), t.raw, t.digest)
+	return t.srv.spec().Connection == "" && unreviewed != nil && unreviewed(t.Server(), t.raw, t.digest)
 }
 
 // Instance is the full instance name of the server serving this tool —
 // "github::Engineer" for a per-role child. It identifies the PROCESS.
 func (t *Tool) Instance() string { return t.srv.spec().Name }
 
-// Server is the bare server name, which is what the model is shown. Two seats'
-// children of one template are the same server to a reader.
-func (t *Tool) Server() string { return ServerName(t.srv.spec().Name) }
+// Server is the name the tool is filed under, which is what the model is shown
+// ([Spec.Server]). Two seats' children of one template are the same server to a
+// reader.
+func (t *Tool) Server() string { return t.srv.spec().Server() }
+
+// shown is the tool as a refused call names it: by its instance and the
+// server's own name for it, or as the model calls it where an app named the
+// server.
+func (t *Tool) shown() string {
+	spec := t.srv.spec()
+	if spec.Connection != "" {
+		return t.name
+	}
+	return spec.Name + "/" + t.raw
+}
 
 // Origin is this tool's entry in the tool-origin grammar, ready for whatever
 // registry the caller keeps. See origin.go.
@@ -406,7 +418,7 @@ func (t *Tool) Call(ctx context.Context, args map[string]any) (Result, error) {
 			return t.srv.refusal(t, c, true), nil
 		}
 		return Result{
-			Output: fmt.Sprintf("MCP tool error (%s/%s): %v", t.srv.spec().Name, t.raw, err),
+			Output: fmt.Sprintf("MCP tool error (%s): %v", t.shown(), err),
 			Failed: true,
 		}, nil
 	}

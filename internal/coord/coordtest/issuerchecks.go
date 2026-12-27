@@ -150,4 +150,28 @@ var issuerCheckCases = []fleetCase{{
 			}
 		}
 	},
+}, {
+	name: "the last pass is every node's, apart from the checks",
+	fn: func(h *fleetHarness) {
+		if p, ok, err := h.f.IssuerPass(h.ctx); err != nil || ok {
+			h.t.Fatalf("before any pass one reads %+v, %v, %v", p, ok, err)
+		}
+		if err := h.f.PutIssuerPass(h.ctx, coord.IssuerPass{}); err == nil {
+			h.t.Error("a pass with no instant was kept")
+		}
+		for _, minute := range []int{1, 7} {
+			want := coord.IssuerPass{Finished: issuerCheckOf(uuid.New(), "sealed", minute).Answered}
+			if err := h.f.PutIssuerPass(h.ctx, want); err != nil {
+				h.t.Fatalf("PutIssuerPass: %v", err)
+			}
+			for _, node := range h.nodes(2) {
+				if got, ok, err := node.IssuerPass(h.ctx); err != nil || !ok || !got.Finished.Equal(want.Finished) {
+					h.t.Errorf("the last pass reads %+v, %v, %v, want %+v", got, ok, err, want)
+				}
+			}
+		}
+		if all, err := h.f.ListIssuerChecks(h.ctx); err != nil || len(all) != 0 {
+			h.t.Errorf("the checks list %+v, %v, want none", all, err)
+		}
+	},
 }}

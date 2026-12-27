@@ -32,7 +32,7 @@ func TestTheDashboardDeclaresExactlyTheHealthTheEngineReports(t *testing.T) {
 		{"EngineHealth", reflect.TypeFor[api.Health](), 10},
 		{"HealthAlarms", reflect.TypeFor[api.HealthAlarms](), 2},
 		{"HealthObjects", reflect.TypeFor[api.HealthObjects](), 1},
-		{"HealthIssuerChecks", reflect.TypeFor[api.HealthIssuerChecks](), 3},
+		{"HealthIssuerChecks", reflect.TypeFor[api.HealthIssuerChecks](), 4},
 		{"ConfigAttempt", reflect.TypeFor[api.ConfigAttempt](), 3},
 		{"EngineFailed", reflect.TypeFor[api.EngineFailed](), 3},
 		{"EngineStopped", reflect.TypeFor[api.EngineStopped](), 1},

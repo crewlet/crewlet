@@ -470,7 +470,9 @@ func (s SessionRows) Resolve(ctx context.Context, lineage, person string) (sessi
 	if !ok {
 		return session.Identity{}, errNoDirectory
 	}
-	return rows.session(ctx, lineage, person)
+	// JUDGED HERE AND NOT IN THE SHARED ROUND: it is this node's reading, of now.
+	identity, err := rows.session(ctx, lineage, person)
+	return s.engine.issuerJudged(identity), err
 }
 
 // AwaitApplied waits for the position a bearer states, as the session arm asks

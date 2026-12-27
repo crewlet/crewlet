@@ -10,6 +10,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/issuercheck"
 	"github.com/crewlet/crewlet/internal/oidc"
@@ -77,6 +78,44 @@ func (e *Engine) IssuerChecks(issuer issuercheck.Issuer, grace func() time.Durat
 	return duty, nil
 }
 
+// IssuerWatch builds this node's view of whether that duty still runs anywhere, for the
+// node's API to serve, and judges every session by it from here on.
+func (e *Engine) IssuerWatch(grace func() time.Duration) (*issuercheck.Watch, error) {
+	if e.backends == nil || e.backends.Fleet == nil || e.IAM() == nil {
+		return nil, errNoIssuerChecks
+	}
+	watch, err := issuercheck.NewWatch(issuercheck.WatchOptions{Passes: e.backends.Fleet,
+		Sessions: e.issuerCheckedSessions, Grace: grace, Fleet: e.FleetTime(), Now: e.now,
+		Recheck: func() { e.identityMoved(iamdomain.Moved{Recheck: true}) }})
+	if err != nil {
+		return nil, err
+	}
+	e.issuerWatch.Store(watch)
+	return watch, nil
+}
+
+// issuerJudged is identity with whether nobody can say that its session's sign-in
+// stands ([issuercheck.Watch.Unknown]), as this node reads it now.
+func (e *Engine) issuerJudged(identity session.Identity) session.Identity {
+	if watch := e.issuerWatch.Load(); watch != nil {
+		identity.Unasked = watch.Unknown(identity.Session.IssuerCheck)
+	}
+	return identity
+}
+
+// judgedDirectory is a directory whose sessions are judged so, for the browsers people
+// are told on, whose devices a sign-in opened.
+type judgedDirectory struct {
+	session.Directory
+	engine *Engine
+}
+
+// Resolve implements [session.Directory].
+func (d judgedDirectory) Resolve(ctx context.Context, lineage, person string) (session.Identity, error) {
+	identity, err := d.Directory.Resolve(ctx, lineage, person)
+	return d.engine.issuerJudged(identity), err
+}
+
 // issuerCheckClaim claims or renews the lease, and gives it back while the duty doesn't
 // want it, this node writes nothing or its identity copy is out of service: the duty
 // reads who is signed in off that copy.
@@ -136,8 +175,12 @@ type issuerChecked struct {
 }
 
 // issuerReading fills out with how the issuer's word on this company's sign-ins stands
-// (`issuer_sign_ins_unconfirmed`), on the node that holds the duty.
+// (`issuer_sign_ins_unconfirmed`), on the node that holds the duty, and on every node
+// how many wait for one that holds it.
 func (e *Engine) issuerReading(out *statelog.Reading) {
+	if watch := e.issuerWatch.Load(); watch != nil {
+		out.IssuerWaiting = watch.Waiting()
+	}
 	held := e.issuerChecked.Load()
 	if held == nil {
 		return

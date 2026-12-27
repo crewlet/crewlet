@@ -83,6 +83,8 @@ func widestFleetRecords(t *testing.T) []widestRecord {
 			Sealed: widestText(coord.MaxIssuerCheckSealed), LastsSeconds: math.MaxInt64, Answered: fleettime.New(func() time.Time {
 				return widestInstant
 			}, nil).Proved()}))},
+		{"a pass over the issuer's sign-ins", issuerCheckHolding, coord.IssuerPassKey(), must(json.Marshal(coord.IssuerPass{
+			Finished: fleettime.New(func() time.Time { return widestInstant }, nil).Proved()}))},
 		{"a scheduled fire", firesHolding, fireKey("minute", "runner"),
 			must(json.Marshal(fireRecord{At: widestInstant}))},
 		{"the fires' mark", firesHolding, fireMarkKey, must(coord.EncodeFireMark(coord.FireMark{Through: widestInstant,

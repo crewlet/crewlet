@@ -783,6 +783,10 @@ type Reading struct {
 	IssuerRefusal    string
 	IssuerOffline    bool
 
+	// IssuerWaiting is how many sign-ins the issuer hasn't confirmed for over an hour,
+	// while no node has got through them for as long, on every node that serves the API.
+	IssuerWaiting int
+
 	// SpendUnread is how many launch records this node's event log keeps from
 	// the last [SpendUnreadWindow] whose spend Crewlet could not read whole
 	// (`spend_gap` of either kind), SpendUnreadUnknown how many of them read
@@ -2353,21 +2357,27 @@ var table = []rule{
 		// later one is the same.
 		kind:  KindIssuerUnconfirmed,
 		title: "Single sign-on isn't confirming who is signed in",
-		person: "People signed in through single sign-on will be signed out, because the sign-in service doesn't " +
+		person: "People signed in through single sign-on will lose access, because the sign-in service doesn't " +
 			"confirm them. Check that it runs and still knows Crewlet.",
 		fires: func(r Reading) (string, bool) {
 			var said []string
+			unkept := ""
+			if r.IssuerUnkept > 0 {
+				unkept = fmt.Sprintf("; the coordination store takes no write of %d answer(s) of the issuer's, "+
+					"and nobody else is asked about until it does", r.IssuerUnkept)
+			}
+			if r.IssuerWaiting > 0 {
+				said = append(said, fmt.Sprintf("no node has got through the sign-ins for over an hour, and %d "+
+					"went unconfirmed as long, so their sessions will be answered 503%s", r.IssuerWaiting, unkept))
+				unkept = ""
+			}
 			if r.IssuerUnanswered > 0 {
 				one := fmt.Sprintf("the issuer hasn't confirmed %d of %d sign-in(s) for over an hour",
 					r.IssuerUnanswered, r.IssuerSignIns)
 				if r.IssuerRefusal != "" {
 					one += "; it last refused with " + r.IssuerRefusal
 				}
-				if r.IssuerUnkept > 0 {
-					one += fmt.Sprintf("; the coordination store takes no write of %d answer(s) of the issuer's, "+
-						"and nobody else is asked about until it does", r.IssuerUnkept)
-				}
-				said = append(said, one)
+				said = append(said, one+unkept)
 			}
 			if r.IssuerUnasked > 0 {
 				way := "set `api.auth.oidc.offline_access: true` if the issuer gives one only then"
@@ -2385,7 +2395,10 @@ var table = []rule{
 			"there (`api.auth.oidc.client_id`, the refresh token grant, no client secret). Answers the store " +
 			"doesn't take end nobody's session for about a day, then everybody signs in again: read the " +
 			"issuer_check_answers_unkept lines. Where no refresh token " +
-			"comes, look for api_issuer_check_not_filed lines. See docs/concepts/identity-and-access.md, The " +
+			"comes, look for api_issuer_check_not_filed lines. Where no node asks, one that writes, serves the " +
+			"API with `api.auth.oidc` set and holds sound identity data has to run, and the coordination store has " +
+			"to take its writes: look for issuer_check_step_failed and issuer_pass_unread lines. Until then an " +
+			"administrator signs in with a password. See docs/concepts/identity-and-access.md, The " +
 			"issuer is asked again every hour.",
 	},
 	{

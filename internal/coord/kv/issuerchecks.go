@@ -108,6 +108,37 @@ func (f *FleetStore) DeleteIssuerCheck(ctx context.Context, id uuid.UUID, versio
 	return true, nil
 }
 
+// IssuerPass reads the last finished pass.
+func (f *FleetStore) IssuerPass(ctx context.Context) (coord.IssuerPass, bool, error) {
+	var p coord.IssuerPass
+	entry, err := f.get(ctx, f.issuerChecks, coord.IssuerPassKey())
+	switch {
+	case errors.Is(err, jetstream.ErrKeyNotFound):
+		return p, false, nil
+	case err != nil:
+		return p, false, unavailable("read the last pass over the issuer's sign-ins", err)
+	}
+	if err := json.Unmarshal(entry.Value(), &p); err != nil {
+		return coord.IssuerPass{}, false, unavailable("decode the last pass over the issuer's sign-ins", err)
+	}
+	return p, true, nil
+}
+
+// PutIssuerPass keeps p in place of the last.
+func (f *FleetStore) PutIssuerPass(ctx context.Context, p coord.IssuerPass) error {
+	if err := p.Validate(); err != nil {
+		return err
+	}
+	raw, err := json.Marshal(p)
+	if err != nil {
+		return fmt.Errorf("coord/kv: encode the last pass over the issuer's sign-ins: %w", err)
+	}
+	if _, err := f.issuerChecks.Put(ctx, coord.IssuerPassKey(), raw); err != nil {
+		return unavailable("keep the last pass over the issuer's sign-ins", err)
+	}
+	return nil
+}
+
 func encodeIssuerCheck(c coord.IssuerCheck) ([]byte, error) {
 	if err := c.Validate(); err != nil {
 		return nil, err

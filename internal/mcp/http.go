@@ -57,8 +57,8 @@ const maxBufferedErrorBody = 1 << 20
 const protocolVersionHeader = "Mcp-Protocol-Version"
 
 // newHTTPTransport builds the streamable transport and the round tripper that
-// carries the seat's identity, over d's transport ([httpx.Transport] when it
-// names none).
+// carries the seat's identity, over d's transport, the spec's own
+// ([Spec.Through]) or else [httpx.Transport].
 //
 // DisableStandaloneSSE is on deliberately: that GET stream only delivers
 // server-initiated list-changed notifications, which this engine registers no
@@ -69,6 +69,9 @@ const protocolVersionHeader = "Mcp-Protocol-Version"
 func newHTTPTransport(spec Spec, log *slog.Logger, d dialing) (sdk.Transport, *httpIdentity) {
 	base := d.base
 	if base == nil {
+		base = spec.Through
+	}
+	if base == nil {
 		base = httpx.Transport()
 	}
 	ident := &httpIdentity{
@@ -76,6 +79,7 @@ func newHTTPTransport(spec Spec, log *slog.Logger, d dialing) (sdk.Transport, *h
 		headers: maps.Clone(spec.Headers),
 		bearer:  spec.Bearer,
 		signer:  spec.Signer,
+		signed:  spec.Through != nil,
 		origin:  originOf(spec.URL),
 		server:  spec.Name,
 		log:     log,
@@ -189,6 +193,9 @@ type httpIdentity struct {
 	// ([Spec.Signer]), nil for any other: on a request to the configured
 	// origin alone, as the headers are.
 	signer RequestSigner
+	// signed is whether base carries a credential of its own ([Spec.Through]),
+	// which a refusal is then of: this tripper sees none on the request.
+	signed bool
 	// origin is the configured address's: the one origin a request is sent
 	// the configured headers to.
 	origin origin
@@ -353,7 +360,7 @@ func (h *httpIdentity) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	challenge := resp.Header.Get("WWW-Authenticate")
 	h.failed.Store(&answerFailure{status: resp.StatusCode, class: classOfStatus(resp.StatusCode,
-		bearerChallenge(challenge), req.Header.Get("Authorization") != "",
+		bearerChallenge(challenge), h.signed || req.Header.Get("Authorization") != "",
 		bytes.Contains(bytes.ToLower(body), []byte("protocol version"))),
 		challenge: textcut.Bytes(challenge, maxChallenge)})
 	if len(body) > maxBufferedErrorBody {
