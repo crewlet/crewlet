@@ -2,6 +2,8 @@ package mailproof
 
 import (
 	"context"
+	"errors"
+	"net"
 
 	"blitiri.com.ar/go/spf"
 
@@ -35,9 +37,13 @@ func (q *questions) spf(ctx context.Context, e Envelope) Proof {
 		}
 		sender = "postmaster@" + domain
 	}
+	dns := asker{q, []string{"ip6", "ip4"}}
+	if e.Client.Unmap().Is4() {
+		dns.networks = []string{"ip4"}
+	}
 	silent := q.silent
 	// Its error says how it came to the result, in words of the record.
-	result, _ := spf.CheckHostWithSender(e.Client.AsSlice(), helo, sender, spf.WithContext(ctx), spf.WithResolver(q),
+	result, _ := spf.CheckHostWithSender(e.Client.AsSlice(), helo, sender, spf.WithContext(ctx), spf.WithResolver(dns),
 		spf.OverrideLookupLimit(maxSPFLookups), spf.OverrideVoidLookupLimit(maxSPFVoid))
 	if q.silent > silent {
 		// The library goes on past a silence about the client's own name (section 5.5),
@@ -46,4 +52,27 @@ func (q *questions) spf(ctx context.Context, e Envelope) Proof {
 		result = spf.TempError
 	}
 	return Proof{Domain: domain, Verdict: Verdict(result)}
+}
+
+// asker is questions as the SPF library asks them.
+type asker struct {
+	*questions
+	networks []string
+}
+
+// LookupIPAddr asks for addresses of the client's own kind, since no other can match it
+// (RFC 7208 section 5). But `exists` is about IPv4 for every client (section 5.7), and the
+// library does not say which term it asks for, so an IPv6 client takes both.
+func (a asker) LookupIPAddr(ctx context.Context, host string) ([]net.IPAddr, error) {
+	var all []net.IPAddr
+	for _, network := range a.networks {
+		found, err := a.LookupNetIP(ctx, network, host)
+		if errors.Is(err, errSilent) {
+			return nil, err
+		}
+		for _, address := range found {
+			all = append(all, net.IPAddr{IP: address.AsSlice()})
+		}
+	}
+	return all, nil
 }

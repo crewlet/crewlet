@@ -74,11 +74,13 @@ func (z *zone) LookupMX(_ context.Context, name string) ([]*net.MX, error) {
 	return records, err
 }
 
-func (z *zone) LookupIPAddr(_ context.Context, host string) ([]net.IPAddr, error) {
-	addresses, err := z.ask("A", host)
-	var records []net.IPAddr
-	for _, a := range addresses {
-		records = append(records, net.IPAddr{IP: net.ParseIP(a)})
+func (z *zone) LookupNetIP(_ context.Context, network, host string) ([]netip.Addr, error) {
+	addresses, err := z.ask(map[string]string{"ip4": "A", "ip6": "AAAA"}[network], host)
+	var records []netip.Addr
+	for _, text := range addresses {
+		if a, err := netip.ParseAddr(text); err == nil {
+			records = append(records, a)
+		}
 	}
 	return records, err
 }
