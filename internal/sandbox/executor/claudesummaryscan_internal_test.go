@@ -311,6 +311,9 @@ func TestEveryRecordedClaudeSummaryReadsAsBeforeTheWalk(t *testing.T) {
 	}
 	read, met := 0, 0
 	err := filepath.WalkDir(filepath.Join("testdata", "claude"), func(path string, d os.DirEntry, err error) error {
+		if err == nil && d.IsDir() && d.Name() == "prompts" {
+			return filepath.SkipDir // what the harness hands its prompt tool, which is no thread
+		}
 		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".jsonl") {
 			return err
 		}
