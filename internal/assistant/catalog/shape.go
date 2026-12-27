@@ -102,7 +102,7 @@ func Shape(t Tool, args Args, resp exec.Response, b provenance.Boundary, now tim
 		return oversize(t, args, b, o)
 	}
 	if t.Infer {
-		return shapeAnswer(t, args, resp, b, now)
+		return shapeAnswer(t, args, resp, b, now, o)
 	}
 	spec, ok := t.CardFor(args)
 	if !ok {
@@ -186,9 +186,10 @@ func modelText(t Tool, trust provenance.Trust, b provenance.Boundary, summary []
 // An answer that is not JSON (an export, a file's bytes) is its text, redacted
 // and fenced the same way, with no card. An answer with no body is its status
 // and the headers that describe the resource. A call naming select reads only
-// the fields it names ([Select]).
+// the fields it names ([Select]), which are then what one step reads: past its
+// bound they are cut as a whole answer is ([oversize]).
 func shapeAnswer(t Tool, args Args, resp exec.Response, b provenance.Boundary,
-	now time.Time) (Result, error) {
+	now time.Time, o cards.Options) (Result, error) {
 
 	if len(bytes.TrimSpace(resp.Body)) == 0 {
 		described := map[string]any{"status": resp.Status}
@@ -240,6 +241,9 @@ func shapeAnswer(t Tool, args Args, resp exec.Response, b provenance.Boundary,
 		encoded, encodeErr := json.Marshal(picked)
 		if encodeErr != nil {
 			return Result{}, fmt.Errorf("catalog: encode %s's selection: %w", t.Name, encodeErr)
+		}
+		if len(encoded) > exec.MaxResponseBytes {
+			return oversize(t, args, b, o)
 		}
 		answer, doc = string(encoded), picked
 	}

@@ -215,6 +215,53 @@ func TestAReadSelectsOnlyTheFieldsAsked(t *testing.T) {
 	}
 }
 
+// WHAT A CALL SELECTS IS WHAT ITS STEP READS: a call naming select is sent to
+// read the whole answer, past what one step reads, and only the fields it named
+// are held to a step's bound, so the advice a cut read gives ("select naming only
+// the fields you need") is one that works. A selection past that bound is cut as
+// a whole answer is, and a read naming none keeps a step's own bound.
+//
+// Mutations: drop the larger bound from the request, and the answer arrives cut
+// before anything is selected; drop the selection's own, and it is handed on.
+func TestASelectionIsWhatItsStepReads(t *testing.T) {
+	t.Parallel()
+	b := provenance.NewBoundary()
+	read := readAPI(t)
+	rows := make([]any, 200)
+	for i := range rows {
+		rows[i] = map[string]any{"key": fmt.Sprintf("ENG-%d", i), "body": strings.Repeat("long ", 200)}
+	}
+	body, err := json.Marshal(map[string]any{"items": rows})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(body) <= exec.MaxResponseBytes {
+		t.Fatalf("the answer is %d bytes, not past a step's %d", len(body), exec.MaxResponseBytes)
+	}
+	args := readArgs("GET /worklet/search")
+	if req, reqErr := read.Request(args); reqErr != nil || req.Bound() != exec.MaxResponseBytes {
+		t.Errorf("a read naming no field reads to %d (%v), want a step's bound", req.Bound(), reqErr)
+	}
+	for field, cut := range map[string]bool{"items.*.key": false, "items.*.body": true} {
+		args[catalog.SelectArgument] = []any{field}
+		req, reqErr := read.Request(args)
+		if reqErr != nil || req.Bound() < len(body) {
+			t.Fatalf("select %s reads %d bytes (%v) of an answer of %d", field, req.Bound(), reqErr, len(body))
+		}
+		res, shapeErr := catalog.Shape(read, args, exec.Response{Status: 200, Body: body}, b,
+			evals.Epoch, cards.Options{})
+		if shapeErr != nil {
+			t.Fatal(shapeErr)
+		}
+		if got := len(res.Cards) == 1 && res.Cards[0].Type == wire.CardOversize; got != cut {
+			t.Errorf("select %s is cut: %v, want %v", field, got, cut)
+		}
+		if !cut && !strings.Contains(res.Model, "ENG-199") {
+			t.Errorf("select %s does not hand the model the last row", field)
+		}
+	}
+}
+
 // A SERIES POINT KEEPS ITS DATE THROUGH A SELECTION: a read that selects only
 // a series' numbers still hands each point the field it is named by, so its
 // card labels the points by their dates and never as "Entry N". Mutation:

@@ -338,7 +338,7 @@ func updateTaskPreview(t Tool) proposal.Previewer {
 
 // company is what a task preview reads of the company through the grant: its
 // clock, which a due date is resolved on, and its seats, which a handle is
-// shown by. Read from the one chart every reader is shown (`GET /org`).
+// shown by. Read from the one chart every reader is shown ([chartRoute]).
 type company struct {
 	zone  *time.Location
 	seats map[string]seatShown
@@ -351,7 +351,7 @@ type seatShown struct{ name, kind string }
 
 // companyOf reads the company's clock and seats through the grant.
 func companyOf(ctx context.Context, read proposal.Read) (company, error) {
-	doc, err := readGet(ctx, read, "GET /org", nil, nil)
+	doc, err := readGet(ctx, read, chartRoute, nil, whoIsWho)
 	if err != nil {
 		return company{}, err
 	}

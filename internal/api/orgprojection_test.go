@@ -9,21 +9,28 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"reflect"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/phase"
 	"github.com/crewlet/crewlet/internal/api"
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/api/stream"
+	"github.com/crewlet/crewlet/internal/assistant/assistanttest"
+	"github.com/crewlet/crewlet/internal/assistant/cards"
+	"github.com/crewlet/crewlet/internal/assistant/catalog"
+	"github.com/crewlet/crewlet/internal/assistant/exec"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/org"
+	"github.com/crewlet/crewlet/internal/provenance"
 )
 
 // The org projection is read by everybody a node resolves — it is the
@@ -461,6 +468,50 @@ func TestTheDirectoryNamesEveryFieldItLeavesOut(t *testing.T) {
 			t.Errorf("%s: reading the directory changed the whole chart to %s", reader, again)
 		}
 	}
+}
+
+// THE EXAMPLE COMPANY'S CHART REACHES THE ASSISTANT WHOLE: what its generic read
+// asks `GET /org` for, answered by the shipped company and shaped as a model is
+// handed it, names every seat and is not cut. The whole chart was cut half way
+// through this company's eight seats, so the assistant never read of the rest.
+//
+// Mutation: drop the chart's own query from the generic read, and it is cut.
+func TestTheAssistantReadsTheExampleCompanyWhole(t *testing.T) {
+	t.Parallel()
+	document, err := os.ReadFile("../../examples/nimbus.company.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	company, err := config.ParseCompany(document)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chart, err := company.Organization()
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := assistanttest.ReadAPI(t, "GET /org")
+	args := map[string]any{"route": "GET /org"}
+	req, err := read.Request(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := orgAnswer(t, orgReaders(t, company), orgOpsToken, req.Query.Encode())
+	b := provenance.NewBoundary()
+	got, err := catalog.Shape(read, args, exec.Response{Status: http.StatusOK, Body: body}, b,
+		time.Date(2031, 5, 6, 7, 8, 0, 0, time.UTC), cards.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(body) > exec.MaxResponseBytes || strings.Contains(got.Model, "[cut here") {
+		t.Errorf("the chart read is %d bytes and reaches the model cut", len(body))
+	}
+	for seat := range chart.AllRoles() {
+		if !strings.Contains(got.Model, seat.Handle()) {
+			t.Errorf("the model reads nothing of %s", seat.Handle())
+		}
+	}
+	t.Logf("the directory of the example company is %d bytes", len(body))
 }
 
 // publicKeys is every JSON key the public shape may contain.
