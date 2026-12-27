@@ -306,7 +306,7 @@ func (p *page) start(z *html.Tokenizer, closed, full bool) (raw *start) {
 		if endsDrawing(name) || name == "font" && colored {
 			p.leave()
 			switch name {
-			case "body", "embed", "head", "meta": // of which the parser gets to see this one alone
+			case "body", "head", "meta": // of which the parser gets to see this one alone
 				p.out.WriteString("<meta>")
 			}
 		}
@@ -325,7 +325,7 @@ func (p *page) start(z *html.Tokenizer, closed, full bool) (raw *start) {
 			}
 		}
 		return nil
-	case "basefont", "bgsound", "col", "embed", "frame", "frameset", "head", "keygen", "link", "meta", "param", "source", "track",
+	case "basefont", "bgsound", "col", "frame", "frameset", "head", "keygen", "link", "meta", "param", "source", "track",
 		"wbr":
 		return nil
 	case "noscript":
@@ -393,7 +393,7 @@ func (p *page) start(z *html.Tokenizer, closed, full bool) (raw *start) {
 	}
 	p.write(e.as, place, end)
 	switch {
-	case !drawn && (name == "area" || name == "base" || name == "br" || name == "hr" || name == "img" || name == "input"):
+	case !drawn && (name == "area" || name == "base" || name == "br" || name == "embed" || name == "hr" || name == "img" || name == "input"):
 	case closed && (drawn || e.drawn): // only in a drawing does a tag such as <g/> end what it begins
 	case !drawn && p.tables == 0 && isTablePart(name) && !p.inPattern(): // which is none outside of a table
 	default:

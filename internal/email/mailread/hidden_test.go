@@ -929,6 +929,10 @@ var hiding = []struct {
 		`<video>SECRET</video>`, `<canvas>SECRET</canvas>`,
 	},
 	{
+		"for programs that can't show another page", mailread.SignNotShown,
+		`<object type="text/html">SECRET</object>`, `<object type="text/html" data="https://example.com/">SECRET</object>`,
+	},
+	{
 		"for programs without scripts, which is hidden", mailread.SignNotShown,
 		`<noscript hidden>SECRET</noscript>`, `<noscript>SECRET</noscript>`,
 	},

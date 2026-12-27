@@ -165,6 +165,9 @@ func (w *walk) element(n *html.Node, up *look) {
 		l.x, w.along = l.x+along, l.indent
 	}
 	seen, line := w.seen, len(w.lines)
+	if own && isFrame(e) {
+		w.mark("a page in a frame, which was not read")
+	}
 	switch e.tag {
 	case "br":
 		if l.way == "" {
@@ -201,11 +204,6 @@ func (w *walk) element(n *html.Node, up *look) {
 		w.item = ""
 	case "tr":
 		w.row(n, &l)
-	case "iframe":
-		if own {
-			w.mark("a page in a frame, which was not read")
-		}
-		w.inside(n, e, &l)
 	case "details":
 		w.folded(n, e, &l)
 	case "option", "optgroup":
@@ -511,11 +509,27 @@ func hasMargin(tag string) bool {
 // mail programs show a drawing that is written into a page.
 func isEmpty(e *start) bool {
 	switch e.tag {
-	case "audio", "iframe", "math", "meter", "noembed", "progress", "svg", "template", "video":
+	case "audio", "math", "meter", "noembed", "progress", "svg", "template", "video":
+		return true
+	}
+	return isFrame(e)
+}
+
+// isFrame is whether an element shows another page in place of what stands in it. An <object>
+// does so where nothing has to be loaded for it: an address that holds the page, one of the
+// page around it, or none beside a type that a browser shows.
+func isFrame(e *start) bool {
+	switch e.tag {
+	case "embed", "iframe":
 		return true
 	case "object":
 		address, _ := e.get("data")
-		return strings.HasPrefix(lowered(strings.TrimSpace(address)), "data:")
+		kind, _ := e.get("type")
+		address, kind = lowered(strings.TrimSpace(address)), lowered(strings.TrimSpace(kind))
+		if address == "" {
+			return strings.HasPrefix(kind, "text/") || strings.HasPrefix(kind, "image/") || strings.Contains(kind, "xml")
+		}
+		return address[0] == '#' || address[0] == '?' || strings.HasPrefix(address, "about:") || strings.HasPrefix(address, "data:")
 	}
 	return false
 }
