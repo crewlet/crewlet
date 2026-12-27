@@ -157,6 +157,26 @@ func TestAWrongProgramIsRefusedWithItsLine(t *testing.T) {
 	}
 }
 
+// TestASignatureOfTheProgramsAloneMayLackItsValue holds that a module can ask for a
+// second key nobody has to give, where only its program signs with it: the program hears
+// whether there is one. A request the file writes itself would go out without.
+func TestASignatureOfTheProgramsAloneMayLackItsValue(t *testing.T) {
+	const (
+		key    = "    admin_key: {kind: secret, label: Admin key}\n"
+		signer = "auth:\n"
+		usage  = "    by: program\n    writes: false\n"
+	)
+	second := []string{
+		key, key + "    read_key: {kind: secret, label: Read key, optional: true}\n",
+		signer, signer + "  reader:\n    headers: {Authorization: \"Bearer {company.read_key}\"}\n",
+	}
+	mustParse(t, meter(t, second...))
+	_, err := Parse(meter(t, append(second, usage, "    get: https://api.meter.example.com/v1/usage\n    as: reader\n")...))
+	if want := "names {company.read_key}, which may have no value, where one is needed"; err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("a request of the file's own is refused with %v, want %q", err, want)
+	}
+}
+
 // company answers a definition's places from what it holds.
 func company(d *Definition, answers map[string]any) Values {
 	return func(place string) (any, bool, error) {

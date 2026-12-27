@@ -75,12 +75,13 @@ type spot struct {
 }
 
 // use is one place in one template, held until every value is known. only
-// says that the template is this place and nothing else.
+// says that the template is this place and nothing else, and asked that whoever
+// sends it learns first whether there is a value.
 type use struct {
-	at    at
-	place string
-	only  bool
-	spot  spot
+	at          at
+	place       string
+	only, asked bool
+	spot        spot
 }
 
 // outgoing is one request or tool server, and what it goes out as.
@@ -161,8 +162,15 @@ func (r *reader) settle(d *Definition) {
 	if d.Agent != nil {
 		values[agentHalf] = r.declare(agentHalf, &d.Agent.Party)
 	}
-	perAgent := map[string]bool{}
+	perAgent, byFile := map[string]bool{}, map[string]bool{}
+	for _, o := range r.outgoing {
+		byFile[o.as] = true
+	}
 	for _, u := range r.uses {
+		// A SIGNATURE ONLY THE PROGRAM USES may rest on a value a person can leave
+		// out: the program is told whether there is one, and a request it makes
+		// without is refused to it by the value's name.
+		u.asked = u.spot.auth != "" && !byFile[u.spot.auth]
 		r.settleUse(u, values)
 		if u.spot.auth != "" && strings.HasPrefix(u.place, agentHalf.String()+".") {
 			perAgent[u.spot.auth] = true
@@ -286,7 +294,7 @@ func (r *reader) settleUse(u use, values map[half]map[string]*held) {
 // that needs one. Found here and not when a request is sent, so a definition
 // does not work for one company and fail for the next.
 func (u use) settleAbsent(mayLack, isList bool) {
-	fine := u.spot.shown || u.spot.optional || u.only && u.spot.alone
+	fine := u.spot.shown || u.spot.optional || u.asked || u.only && u.spot.alone
 	switch {
 	case mayLack && !fine:
 		u.at.fail("names {%s}, which may have no value, where one is needed: always ask for it, or let it stand alone", u.place)
