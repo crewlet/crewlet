@@ -349,7 +349,8 @@ func (p *process) write(to io.WriteCloser) {
 // begin starts a run in the worker, whose turn done ends. It returns nil where the
 // worker is gone, and an error where there is no question to ask.
 func (p *process) begin(ctx context.Context, question json.RawMessage, calls protocol.Calls, done func()) (*run, error) {
-	r := &run{in: p, left: p.h.limits.own, done: done, over: make(chan struct{}), ended: make(chan struct{})}
+	own := p.h.limits.ownTime(ctx)
+	r := &run{in: p, own: own, left: own, done: done, over: make(chan struct{}), ended: make(chan struct{})}
 	talk, err := protocol.Begin(question, calls, r.ready)
 	if err != nil {
 		done()

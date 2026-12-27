@@ -11,7 +11,6 @@ import (
 	"io"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -291,8 +290,8 @@ type limits struct {
 	// is charged, and line what all that is charged may come to.
 	memory, program, compile, spare, line int64
 
-	// own is a run's own time, and grace what one told to end has to do so before
-	// its process is.
+	// own is the least that a run has of its own time ([limits.ownTime]), and grace what
+	// one that is over has for its next call, after that, before its process is ended.
 	own, grace time.Duration
 
 	// compilers is how many processors a compile uses at once.
@@ -308,6 +307,17 @@ type limits struct {
 	again time.Duration
 }
 
-// processors is how many a worker uses: as many as its module has runs, or the
-// engine has.
-func (l limits) processors() int { return min(l.each, runtime.GOMAXPROCS(0)) }
+// ownTime is what a run may compute for a caller who waits until ctx ends: a tenth of
+// that, so ten minutes of reading have one, and no less than own.
+func (l limits) ownTime(ctx context.Context) time.Duration {
+	if ends, bounded := ctx.Deadline(); bounded {
+		return max(l.own, (time.Until(ends) / 10).Round(time.Second))
+	}
+	return l.own
+}
+
+// processors is how many a worker uses: one for each run its module may have and one for
+// its own work, HOWEVER FEW THE MACHINE HAS. Go's scheduler cannot take one from a program
+// between its calls, so with fewer a program that computes would keep the others' input
+// from them. The kernel shares out what there is.
+func (l limits) processors() int { return l.each + 1 }
