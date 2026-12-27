@@ -1,0 +1,576 @@
+package booktest
+
+import (
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/crewlet/crewlet/internal/email"
+	"github.com/crewlet/crewlet/internal/email/book"
+)
+
+// wayCases are about the way of an email: its thread, who answers it, and what is due.
+var wayCases = []suiteCase{
+	{"AThreadGoesOnWhereItsWriterNamesOneOfItsEmails", aThreadGoesOn},
+	{"TwoWritersNeverShareAThread", twoWritersNeverShareAThread},
+	{"AFormerColleagueGoesOnInNoOldThread", aFormerColleagueGoesOnInNoOldThread},
+	{"OnlyTheFirstAgentOfAnEmailAnswers", onlyTheFirstAgentAnswers},
+	{"EveryRowNotAtRestIsDue", everyRowNotAtRestIsDue},
+	{"TheSameWakeIsSentAgainUntilTheSentence", theSameWakeIsSentAgain},
+	{"WhatMustWaitHidesNothingBehindIt", whatMustWaitHidesNothing},
+	{"AClockThatRanAheadStrandsNoEmail", aClockThatRanAhead},
+	{"AStepBelongsToOneClaim", aStepBelongsToOneClaim},
+	{"AnAnswerThatWaitsIsHeard", anAnswerThatWaitsIsHeard},
+	{"ASystemWaitsForNoAnswer", aSystemWaitsForNoAnswer},
+	{"AnAutomaticReplyIsALineAndNothingElse", anAutomaticReplyIsALine},
+	{"AnEmailIsTriedForFiveDays", anEmailIsTriedForFiveDays},
+	{"AnEmailFromAnOldDomainNeverLeaves", anEmailFromAnOldDomainNeverLeaves},
+}
+
+var tom, eve = outsider("tom@customer.example"), outsider("eve@other.example")
+
+// An email of the writer's joins the thread of the one it names, whichever of the two that
+// is: his own, or our answer to it.
+func aThreadGoesOn(w *world) {
+	first := w.taken(tom, "maya")
+	ours := w.answered(first)
+	if ours.Thread != first.Thread || ours.Party.Address != tom.Address {
+		w.Fatalf("the answer is in another thread, or to somebody else")
+	}
+	if got := ours.Refers; !slices.Equal(got, []string{first.MessageID}) {
+		w.Errorf("the answer names %q, want the email it answers", got)
+	}
+	byOurs := w.accepted(w.take(fine(answers(w.mail(tom, "maya"), ours))))
+	own := w.mail(tom, "maya")
+	own.Refers = []string{"nobody@knows.example", first.MessageID}
+	byOwn := w.accepted(w.take(fine(own)))
+	if byOurs.Thread != first.Thread || byOwn.Thread != first.Thread {
+		w.Error("an email that names one of the thread's is in another thread")
+	}
+	if stranger := w.taken(tom, "maya"); stranger.Thread == first.Thread {
+		w.Error("an email that names none is in an old thread")
+	}
+	w.pass(24 * time.Hour)
+	// Another agent has a thread of its own, since each works for itself.
+	other := answers(w.mail(tom, "ben"), ours)
+	if m := w.accepted(w.take(fine(other))); m.Thread == first.Thread {
+		w.Error("two agents share a thread")
+	}
+	// What the answer to a long thread names: the first email and the last ones.
+	long := w.mail(tom, "maya")
+	for range 100 {
+		long.Refers = append(long.Refers, uuid.NewSHA1(uuid.Nil, []byte{byte(w.next())}).String()+"@long.example")
+	}
+	in := w.accepted(w.take(fine(long)))
+	refers := w.answered(in).Refers
+	if refers[0] != long.Refers[0] || refers[len(refers)-1] != in.MessageID || refers[len(refers)-2] != long.Refers[99] || len(refers) > 25 {
+		w.Errorf("the answer names %d emails: %q", len(refers), refers)
+	}
+}
+
+// AN ANSWER GOES ONLY TO THE ADDRESS THAT WROTE, and an agent's session goes on by its
+// thread. So whoever names an email of somebody else's, as one that was forwarded to him,
+// begins a thread of his own.
+func twoWritersNeverShareAThread(w *world) {
+	first := w.taken(tom, "maya")
+	ours := w.answered(first)
+	for name, from := range map[string]email.Party{
+		"another writer":                            eve,
+		"another address of one writer":             outsider("tom+x@customer.example"),
+		"a person of the company at the same place": {Who: email.WhoPerson, Address: tom.Address, Seat: "tom"},
+	} {
+		m := w.accepted(w.take(fine(answers(w.mail(from, "maya"), ours))))
+		if m.Thread == first.Thread {
+			w.Errorf("%s is in Tom's thread", name)
+		}
+		if answer := w.message(w.written(w.draft(m))); answer.Party.Address != from.Address || answer.Thread != m.Thread {
+			w.Errorf("%s: the answer goes to somebody else, or into another thread", name)
+		}
+	}
+}
+
+// Somebody who left the company writes from the address he had. He is an outsider now, and
+// the agent must not go on as it did with a colleague. The same goes for whoever gets his
+// address and his seat.
+func aFormerColleagueGoesOnInNoOldThread(w *world) {
+	ada := person("ada")
+	first := w.taken(ada, "maya")
+	ours := w.answered(first)
+	if m := w.accepted(w.take(fine(answers(w.mail(ada, "maya"), ours)))); m.Thread != first.Thread {
+		w.Fatal("a colleague's own answer is in another thread, so this shows nothing")
+	}
+	left := outsider(ada.Address.String())
+	successor := ada
+	successor.Seat = "ada-2"
+	for name, from := range map[string]email.Party{"a former colleague": left, "his successor": successor} {
+		if m := w.accepted(w.take(fine(answers(w.mail(from, "maya"), ours)))); m.Thread == first.Thread {
+			w.Errorf("%s goes on in the thread of the colleague", name)
+		}
+	}
+}
+
+// ONE EMAIL HAS ONE ANSWER. The first agent it was written to gives it, the others keep a
+// copy that wakes nobody. Where a server brings it once for each of them, the first to
+// arrive answers.
+func onlyTheFirstAgentAnswers(w *world) {
+	both := w.taken(tom, "maya", "ben", "maya")
+	if both.Agent != "maya" {
+		w.Fatalf("%s answers, and maya was named first", both.Agent)
+	}
+	split := w.mail(tom, "ben")
+	first := w.accepted(w.take(fine(split)))
+	split.To = []email.Target{{Agent: "carl"}, {Agent: "maya"}}
+	if s := w.take(fine(again(split))); s.State != email.StateClosed || s.Reason != book.ReasonCopy {
+		w.Errorf("brought to two more agents, it is %s, want a copy", words(s))
+	}
+	for _, m := range w.list(email.Filter{}) {
+		if m.ID == both.ID || m.ID == first.ID {
+			continue
+		}
+		if m.State != email.StateClosed || m.Reason != book.ReasonCopy || !m.Due.IsZero() || !m.AnswerBy.IsZero() {
+			w.Errorf("the copy for %s is %q for %q, due %s", m.Agent, m.State, m.Reason, m.Due)
+		}
+		if b, err := w.book.Body(w.Context(), m.ID); err != nil || b.Text == "" {
+			w.Errorf("the copy for %s has no text: %v", m.Agent, err)
+		}
+		if s := w.write(w.draft(m)); s.State != "" || s.Reason != book.ReasonNotYours {
+			w.Errorf("%s answers a copy: %s", m.Agent, words(s))
+		}
+	}
+	if n := len(w.list(email.Filter{})); n != 5 {
+		w.Errorf("two emails for five agents are %d rows", n)
+	}
+	// The others can't answer it as theirs either.
+	d := w.draft(both)
+	d.Agent = "ben"
+	if s := w.write(d); s.State != "" || s.Reason != book.ReasonNotYours {
+		w.Errorf("ben answers maya's email: %s", words(s))
+	}
+}
+
+// NOTHING IS STUCK: an email that is not at rest says when somebody has to look at it
+// again, and no more than a day from now, wherever it is on its way.
+func everyRowNotAtRestIsDue(w *world) {
+	atRest := []email.State{email.StateRefused, email.StateChecked, email.StateHeld, email.StateAnswered, email.StateClosed, email.StateDelivered}
+	seen := map[email.State]bool{}
+	look := func() {
+		w.Helper()
+		for _, m := range w.list(email.Filter{}) {
+			seen[m.State] = true
+			left := m.Due.Unix() - w.time().Unix()
+			switch {
+			case slices.Contains(atRest, m.State):
+				if !m.Due.IsZero() {
+					w.Errorf("an email that is %s is due", m.State)
+				}
+			case m.Due.IsZero() && !slices.Contains([]email.State{email.StateStopped, email.StateUndelivered, email.StateUnsure, email.StateDropped}, m.State):
+				w.Errorf("an email that is %s is never due", m.State)
+			case left > int64((24*time.Hour)/time.Second):
+				w.Errorf("an email that is %s is due only in %d seconds", m.State, left)
+			}
+		}
+	}
+	in := w.taken(tom, "maya")
+	look()
+	w.hand(in.ID)
+	look()
+	id := w.written(w.draft(in))
+	look()
+	w.check(id, email.WordRewriteSecret)
+	look()
+	d := w.draft(in)
+	w.written(d)
+	_, by := w.claim(id)
+	look()
+	w.end(id, by, email.Outcome{Word: email.WordSend})
+	look()
+	_, by = w.claim(id)
+	look()
+	w.end(id, by, email.Outcome{Reason: "busy"})
+	look()
+	w.pass(time.Hour)
+	_, by = w.claim(id)
+	w.end(id, by, email.Outcome{State: email.StateUndelivered, Reason: "no"})
+	look()
+	w.end(id, "", email.Outcome{State: email.StateUndelivered})
+	look()
+	for _, word := range []email.Word{email.WordSpam, email.WordFine} {
+		w.take(says(w.mail(eve, "ben"), word))
+	}
+	held := w.mail(eve, "ben")
+	held.Postmaster = true
+	w.take(says(held, email.WordSpam))
+	w.take(silent(w.mail(eve, "ben")))
+	w.take(fine(w.mail(system("bills"), "ben")))
+	look()
+	for _, m := range w.due(email.Ripe{States: []email.State{email.StateAccepted}}) {
+		w.hand(m.ID)
+	}
+	w.pass(25 * time.Hour)
+	for _, m := range w.due(email.Ripe{States: []email.State{email.StateHanded}}) {
+		w.end(m.ID, "", email.Outcome{State: email.StateClosed})
+	}
+	look()
+	for _, s := range []email.State{email.StateAccepted, email.StateHanded, email.StateAnswered, email.StateClosed, email.StateHeld,
+		email.StateRefused, email.StateChecked, email.StateChecking, email.StateRewrite, email.StateWaiting, email.StateUndelivered} {
+		if !seen[s] {
+			w.Errorf("no email was %s, so nothing is shown about it", s)
+		}
+	}
+}
+
+// A wake may be lost, so the same one is sent once more after 1, 4 and 12 hours. After a
+// day the fixed sentence is due and no wake any longer.
+func theSameWakeIsSentAgain(w *world) {
+	in := w.taken(tom, "maya")
+	if m := w.due(email.Ripe{}); len(m) != 1 || m[0].ID != in.ID || m[0].Late {
+		w.Fatalf("a new email is not due at once: %v", m)
+	}
+	at := time.Duration(0)
+	w.hand(in.ID)
+	for _, next := range []time.Duration{time.Hour, 4 * time.Hour, 12 * time.Hour, 24 * time.Hour} {
+		w.pass(next - at - time.Second)
+		if w.isDue(in.ID) {
+			w.Errorf("it is due before %s", next)
+		}
+		w.pass(time.Second)
+		at = next
+		due := w.due(email.Ripe{})
+		if len(due) != 1 || due[0].Late != (next == 24*time.Hour) {
+			w.Fatalf("after %s: %d are due", next, len(due))
+		}
+		if next < 24*time.Hour {
+			w.lost(w.book.End(w.Context(), in.ID, "", email.Outcome{State: email.StateClosed}), "the sentence before a day is over")
+			w.hand(in.ID)
+		}
+	}
+	w.end(in.ID, "", email.Outcome{State: email.StateClosed})
+	if m := w.message(in.ID); m.State != email.StateClosed || m.Reason != book.ReasonSentence || !m.AnswerBy.IsZero() {
+		w.Errorf("after a day it is %q for %q", m.State, m.Reason)
+	}
+	said := w.sentences(in.ID)
+	if len(said) != 1 {
+		w.Fatalf("%d fixed sentences were written", len(said))
+	}
+	if s := said[0]; s.State != email.StateWaiting || s.Party != in.Party || s.Thread != in.Thread || !s.Return.IsZero() ||
+		!slices.Equal(s.Refers, []string{in.MessageID}) {
+		w.Errorf("the sentence is not one that can be delivered: %+v", s)
+	}
+	w.deliver(said[0].ID)
+	if due := w.due(email.Ripe{}); len(due) != 0 {
+		w.Errorf("something is due after the sentence has arrived: %d", len(due))
+	}
+}
+
+// WHAT CAN'T GO NOW HIDES NOTHING BEHIND IT: the emails of a paused agent, those to a
+// domain that rests, and a new writer's fourth. But whoever has waited too long gets the
+// sentence also from a paused agent.
+func whatMustWaitHidesNothing(w *world) {
+	for i := range 150 { // more than are read at once
+		w.taken(system(fmt.Sprintf("system%d", i)), "maya")
+	}
+	late := w.taken(person("ada"), "maya")
+	w.pass(time.Second)
+	behind := w.taken(person("ada"), "ben")
+	paused := email.Ripe{States: []email.State{email.StateAccepted, email.StateHanded}, Agents: []string{"maya"}, Most: 1}
+	if due := w.due(paused); len(due) != 1 || due[0].ID != behind.ID {
+		w.Fatalf("150 emails of a paused agent hide the one behind them: %v", due)
+	}
+	w.hand(behind.ID)
+	if due := w.due(paused); len(due) != 0 {
+		w.Errorf("%d emails of a paused agent can be worked", len(due))
+	}
+	w.pass(24 * time.Hour)
+	paused.Most = 1000
+	if due := w.due(paused); len(due) != 2 || !slices.ContainsFunc(due, func(m email.Message) bool { return m.ID == late.ID && m.Late }) {
+		w.Errorf("after a day %d writers get their word, want the two that wait, the paused agent's too", len(due))
+	}
+
+	w.newDay()
+	w.answered(w.taken(tom, "ben"))
+	for _, from := range []email.Party{tom, eve} {
+		w.pass(time.Second)
+		w.check(w.written(w.draft(w.taken(from, "ben"))), email.WordSend)
+	}
+	out := func(r email.Ripe) (to []string) {
+		r.States = []email.State{email.StateWaiting}
+		for _, m := range w.due(r) {
+			to = append(to, m.Party.Address.String())
+		}
+		return to
+	}
+	if to := out(email.Ripe{}); !slices.Equal(to, []string{"tom@customer.example", "eve@other.example"}) {
+		w.Fatalf("what waits goes to %q", to)
+	}
+	if to := out(email.Ripe{Domains: []string{"mail.customer.example"}}); !slices.Equal(to, []string{"eve@other.example"}) {
+		w.Errorf("while one domain rests, what can go goes to %q", to)
+	}
+	if to := out(email.Ripe{Known: true}); !slices.Equal(to, []string{"tom@customer.example"}) {
+		w.Errorf("to domains that took an email of ours before, what can go goes to %q", to)
+	}
+}
+
+// newDay begins another day with nothing left to do.
+func (w *world) newDay() {
+	w.Helper()
+	_, err := w.book.Delete(w.Context(), email.Filter{Before: w.time().Add(time.Second)})
+	w.must(err, "delete everything")
+	w.pass(24 * time.Hour)
+}
+
+// The clock of a log may run ahead, and what it wrote is then due years from now. NO STEP
+// WAITS LONGER THAN A DAY, so whatever is due later than that is due now.
+func aClockThatRanAhead(w *world) {
+	const ahead = 40 * 24 * time.Hour
+	w.pass(ahead)
+	in, handed := w.taken(tom, "maya"), w.taken(tom, "maya")
+	w.hand(handed.ID)
+	draft := w.written(w.draft(w.taken(eve, "ben")))
+	tried := w.written(w.draft(w.taken(eve, "ben")))
+	w.check(tried, email.WordSend)
+	w.claim(tried)
+	w.pass(-ahead)
+	for _, id := range []uuid.UUID{in.ID, handed.ID, draft, tried} {
+		if !w.isDue(id) {
+			w.Errorf("an email that is %s waits for forty days", w.message(id).State)
+		}
+	}
+	// Whoever wrote hears something within a day of now, and not of that clock.
+	w.hand(in.ID)
+	w.pass(24 * time.Hour)
+	if due := w.due(email.Ripe{States: []email.State{email.StateHanded}}); !slices.ContainsFunc(due, func(m email.Message) bool {
+		return m.ID == in.ID && m.Late
+	}) {
+		w.Error("the promise of a clock that ran ahead is not over after a day")
+	}
+	// The claim of that clock is over, and another server goes on.
+	if _, by := w.claim(tried); by == "" {
+		w.Error("nobody can claim it")
+	}
+	w.check(draft, email.WordSend)
+	w.deliver(draft)
+}
+
+// TWO SERVERS NEVER WORK AT ONE EMAIL AT A TIME. The claim says when another may try, and
+// whoever comes with an old one changes nothing.
+func aStepBelongsToOneClaim(w *world) {
+	id := w.written(w.draft(w.taken(tom, "maya")))
+	ctx := w.Context()
+	claim := func(by string) error {
+		_, err := w.book.Claim(ctx, id, by)
+		return err
+	}
+	w.must(claim("one"), "the first claim")
+	w.lost(claim("two"), "a second claim")
+	w.lost(claim("one"), "the same claim again")
+	w.lost(w.book.End(ctx, id, "two", email.Outcome{Word: email.WordSend}), "a word of somebody else's")
+	w.lost(w.book.End(ctx, id, "", email.Outcome{Word: email.WordSend}), "a word of nobody's")
+	w.pass(5 * time.Minute)
+	w.must(claim("two"), "a claim after the first is over")
+	w.lost(w.book.End(ctx, id, "one", email.Outcome{Word: email.WordStop}), "a word that comes too late")
+	w.end(id, "two", email.Outcome{Word: email.WordSend})
+	w.lost(w.book.End(ctx, id, "two", email.Outcome{Word: email.WordStop}), "a second word")
+
+	w.must(claim("three"), "the claim of a delivery")
+	w.lost(w.book.Ahead(ctx, id, "two"), "the last bytes of somebody else's try")
+	w.pass(20 * time.Minute)
+	w.lost(w.book.Ahead(ctx, id, "three"), "the last bytes after the claim is over")
+	w.must(claim("four"), "a claim of the next try")
+	w.must(w.book.Ahead(ctx, id, "four"), "the last bytes")
+	w.lost(w.book.Ahead(ctx, id, "four"), "the last bytes a second time")
+	w.lost(w.book.End(ctx, id, "three", email.Outcome{State: email.StateUndelivered}), "a no of the try before")
+	// What the other mail server took it took, whoever brought it.
+	w.end(id, "three", email.Outcome{State: email.StateDelivered})
+	w.lost(w.book.End(ctx, id, "four", email.Outcome{State: email.StateUndelivered}), "a no after it was taken")
+	w.is(id, email.StateDelivered)
+	for name, err := range map[string]error{
+		"a claim of what has arrived": claim("five"),
+		"a claim of nothing":          errOf(w.book.Claim(ctx, uuid.Max, "five")),
+		"the end of nothing":          w.book.End(ctx, uuid.Max, "five", email.Outcome{Word: email.WordSend}),
+		"the last bytes of nothing":   w.book.Ahead(ctx, uuid.Max, "five"),
+		"closing nothing":             w.book.Close(ctx, uuid.Max, false),
+		"waiting for nothing":         errOf(w.book.Await(ctx, uuid.Max)),
+		"the text of nothing":         errOf(w.book.Body(ctx, uuid.Max)),
+	} {
+		w.lost(err, name)
+	}
+}
+
+func errOf[T any](_ T, err error) error { return err }
+
+// The tool that saved an email waits until its check has said something, or until it has
+// waited long enough.
+func anAnswerThatWaitsIsHeard(w *world) {
+	id := w.written(w.draft(w.taken(tom, "maya")))
+	said := make(chan email.Standing)
+	go func() {
+		s, err := w.book.Await(w.Context(), id)
+		if err != nil {
+			w.Errorf("await: %v", err)
+		}
+		said <- s
+	}()
+	_, by := w.claim(id)
+	w.end(id, by, email.Outcome{}) // no word yet
+	w.pass(5 * time.Minute)
+	w.check(id, email.WordRewriteSecret)
+	if s := <-said; s.State != email.StateRewrite || s.Reason != string(email.WordRewriteSecret) || s.ID != id {
+		w.Errorf("it was told %s", words(s))
+	}
+}
+
+// A system's email is a job, and nobody reads an answer to it. Its agent is woken once, it
+// holds no place, and nobody is told anything after a day.
+func aSystemWaitsForNoAnswer(w *world) {
+	in := w.taken(system("bills"), "maya")
+	if u := w.used("", book.CounterSent, "day"); u.Held != 0 {
+		w.Errorf("a system holds %d places", u.Held)
+	}
+	if s := w.write(w.draft(in)); s.State != "" || s.Reason != book.ReasonNotYours {
+		w.Errorf("an answer to a system: %s", words(s))
+	}
+	w.hand(in.ID)
+	if m := w.message(in.ID); m.State != email.StateClosed || m.Reason != book.ReasonSystem {
+		w.Errorf("once its agent was woken it is %q for %q", m.State, m.Reason)
+	}
+	w.pass(25 * time.Hour)
+	if due := w.due(email.Ripe{}); len(due) != 0 {
+		w.Errorf("%d emails are due", len(due))
+	}
+}
+
+// NOBODY ANSWERS A PROGRAM, and no agent is shown its words, since no model has read them:
+// an automatic reply and a notice of failure are kept as their kind, their time and their
+// thread.
+func anAutomaticReplyIsALine(w *world) {
+	first := w.taken(tom, "maya")
+	ours := w.answered(first)
+	id, err := w.book.Returned(w.Context(), ours.Return)
+	w.must(err, "find the email that came back")
+	if id != ours.ID {
+		w.Fatalf("the return address is %s's, want %s's", id, ours.ID)
+	}
+	if other := w.answered(w.taken(tom, "maya")); other.Return == ours.Return || other.Return.Domain() != domain {
+		w.Errorf("two emails have the return address %q", ours.Return)
+	}
+	if _, err := w.book.Returned(w.Context(), address("engine.aaaaaaaaaaaaaaaaaaaaaaaaaa@"+domain)); err != email.ErrNobody {
+		w.Errorf("an invented return address: %v, want nobody", err)
+	}
+
+	received := w.used("", book.CounterReceived, "day").Used
+	notice, away := w.mail(email.Party{Who: email.WhoOutsider}), answers(w.mail(tom, "maya"), ours)
+	notice.Kind, notice.To, notice.With = email.KindReturned, []email.Target{{Returned: ours.ID}}, ""
+	away.Kind = email.KindAutomatic
+	for _, a := range []email.Arrival{notice, away} {
+		s := w.take(a)
+		m := w.message(s.ID)
+		if s.State != email.StateClosed || m.Kind != a.Kind || m.Thread != first.Thread || m.Agent != "maya" {
+			w.Errorf("%s: %s, kind %q", a.Kind, words(s), m.Kind)
+		}
+		if m.Subject != "" || !m.Party.Address.IsZero() || m.Party.Name != "" || m.MessageID != "" || !m.Due.IsZero() {
+			w.Errorf("%s: words of it are kept: %+v", a.Kind, m)
+		}
+		if b, err := w.book.Body(w.Context(), m.ID); err != nil || b.Text != "" {
+			w.Errorf("%s: its text is kept: %v", a.Kind, err)
+		}
+		if s := w.write(w.draft(m)); s.State != "" || s.Reason != book.ReasonNotYours {
+			w.Errorf("%s is answered: %s", a.Kind, words(s))
+		}
+		if twice := w.take(again(a)); twice.ID != s.ID {
+			w.Errorf("%s: brought again it is another row", a.Kind)
+		}
+	}
+	if now := w.used("", book.CounterReceived, "day").Used; now != received {
+		w.Errorf("they were counted as received: %d", now-received)
+	}
+	w.is(ours.ID, email.StateDelivered)
+}
+
+// An email is tried after 5, 15 and 30 minutes, 1 and 2 hours, and then every three, 44
+// times in all, which is five days. The claim says when the next try is, and an answer
+// brings it forward.
+func anEmailIsTriedForFiveDays(w *world) {
+	id := w.written(w.draft(w.taken(tom, "maya")))
+	w.check(id, email.WordSend)
+	begun := w.time()
+	waits := []time.Duration{5 * time.Minute, 15 * time.Minute, 30 * time.Minute, time.Hour, 2 * time.Hour}
+	for try := 1; ; try++ {
+		m, by := w.claim(id)
+		if m.Tries != try {
+			w.Fatalf("try %d is counted as %d", try, m.Tries)
+		}
+		wait := 3 * time.Hour
+		if try <= len(waits) {
+			wait = waits[try-1]
+		}
+		if claim := max(wait, 20*time.Minute); !m.Due.Equal(w.time().Add(claim)) {
+			w.Fatalf("claim %d lasts until %s", try, m.Due)
+		}
+		w.end(id, by, email.Outcome{Reason: "busy"})
+		if m = w.message(id); m.State != email.StateWaiting {
+			if m.State != email.StateUndelivered || m.Reason != book.ReasonTries || try != 44 {
+				w.Errorf("after %d tries it is %q for %q", try, m.State, m.Reason)
+			}
+			break
+		}
+		if !m.Due.Equal(w.time().Add(wait)) {
+			w.Fatalf("after try %d the next one is at %s, want in %s", try, m.Due, wait)
+		}
+		w.pass(wait)
+	}
+	if days := float64(w.time().Unix()-begun.Unix()) / (24 * 3600); days < 4.5 || days > 5 {
+		w.Errorf("it was given up after %.1f days", days)
+	}
+	if !w.isDue(id) {
+		w.Error("its agent is not told")
+	}
+	w.end(id, "", email.Outcome{State: email.StateUndelivered})
+	if w.isDue(id) {
+		w.Error("its agent is told twice")
+	}
+
+	// Email was turned off in the middle: the next try is at once when it is on again.
+	id = w.written(w.draft(w.taken(tom, "maya")))
+	w.check(id, email.WordSend)
+	_, by := w.claim(id)
+	w.end(id, by, email.Outcome{Due: w.time().Add(-time.Minute)})
+	if !w.isDue(id) {
+		w.Error("a delivery that was broken off waits")
+	}
+	_, by = w.claim(id)
+	w.end(id, by, email.Outcome{Due: w.time().Add(24 * time.Hour)})
+	if m := w.message(id); !m.Due.Equal(w.time().Add(15 * time.Minute)) {
+		w.Errorf("a step put the next one off until %s", m.Due)
+	}
+}
+
+// The company moves its agents to another mail domain. What waits is signed for the old
+// one and says so in its From line, so it goes nowhere, and its agent is told. Whoever
+// waits for it still gets a word.
+func anEmailFromAnOldDomainNeverLeaves(w *world) {
+	in := w.taken(tom, "maya")
+	id := w.written(w.draft(in))
+	w.check(id, email.WordSend)
+	tried := w.written(w.draft(w.taken(tom, "maya")))
+	w.check(tried, email.WordSend)
+	_, by := w.claim(tried)
+	w.end(tried, by, email.Outcome{Reason: "busy"})
+	w.set(func(l *book.Limits) { l.Domain = "new.example.com" })
+	w.pass(time.Hour)
+	for _, id := range []uuid.UUID{id, tried} {
+		w.lost(errOf(w.book.Claim(w.Context(), id, "late")), "a claim of an email from the old domain")
+		if m := w.message(id); m.State != email.StateDropped || m.Reason != book.ReasonDomain || !w.isDue(id) {
+			w.Errorf("it is %q for %q, and its agent is told: %v", m.State, m.Reason, w.isDue(id))
+		}
+	}
+	if m := w.message(in.ID); m.AnswerBy.IsZero() {
+		w.Error("nobody owes Tom an answer any more, and none was sent")
+	}
+	if s := w.write(w.draft(in)); s.State != email.StateChecking {
+		w.Errorf("its agent can't write it again: %s", words(s))
+	} else if m := w.message(s.ID); m.Return.Domain() != "new.example.com" {
+		w.Errorf("the new one is from %q", m.Return)
+	}
+}
