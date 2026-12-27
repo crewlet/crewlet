@@ -225,14 +225,18 @@ func (c *client) hello() bool {
 		c.result.Code/100 == 5 && c.ask(StepHello, "HELO "+c.name, 2, commandTime)
 }
 
-// encrypt goes on over TLS, or in the clear where the other server takes back its
-// offer. THE CERTIFICATE IS NOT CHECKED: nothing here says which name it should have,
-// and the alternative to a wrong one is no encryption at all (RFC 7435). So it keeps
-// out who listens between the two servers, and not who can change what passes there.
+// unverified is the TLS of a talk that would go on in the clear without it. THE
+// CERTIFICATE IS NOT CHECKED: nothing here says which name it should have, and the
+// alternative to a wrong one is no encryption at all (RFC 7435). So it keeps out who
+// listens between the two servers, and not who can change what passes there.
+func unverified() *tls.Config { return &tls.Config{InsecureSkipVerify: true} }
+
+// encrypt goes on over TLS ([unverified]), or in the clear where the other server takes
+// back its offer.
 func (c *client) encrypt(ctx context.Context) bool {
 	if c.ask(StepEncrypt, "STARTTLS", 2, commandTime) {
 		c.begin(StepEncrypt)
-		conn := tls.Client(timed{c.wire.raw}, &tls.Config{InsecureSkipVerify: true})
+		conn := tls.Client(timed{c.wire.raw}, unverified())
 		c.wire.readUntil(time.Now().Add(commandTime))
 		c.wire.writeUntil(time.Now().Add(commandTime))
 		if conn.HandshakeContext(ctx) == nil {
