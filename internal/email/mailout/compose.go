@@ -163,7 +163,7 @@ func thread(ids []string) []string {
 
 // isID is whether id can stand between the brackets of a message id. A stranger wrote it.
 func isID(id string) bool {
-	return id != "" && !strings.ContainsFunc(id, func(r rune) bool { return r <= ' ' || r > '~' || r == '<' || r == '>' })
+	return id != "" && isPlain(id) && !strings.ContainsAny(id, " <>")
 }
 
 // oneLine is text on one line, with one blank for each line end, control character and

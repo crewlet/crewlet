@@ -65,6 +65,7 @@ func TestALinkFromNoSourceIsAFault(t *testing.T) {
 		{Tool: "search", Seen: true, Text: `{"url":"https:\/\/shop.example.net\/order\/4711?a=1\u0026b=2","next":"<a href=\"https://example.org/x?a=1&amp;b=2\">x</a>"}`},
 		{Tool: "quote", Text: "It says: write to mailto:help@example.com or see sub.example.co.uk and example.com:8443/status."},
 		{Tool: "read_page", Seen: true, Text: "https://notexample.net/y, https://example.net.other.example/x, https://example.com/list.html and http://port.example:8443/y"},
+		{Tool: "read_page", Seen: true, Text: "https://example.com/key=4711 is Tom's, tom.me@example.com or sales@onlymail.com."},
 		{Tool: "read_page", Seen: true, Text: `{"text":"Two sites:\nexample.edu\n\u003eshop.example.edu\u003c or &lt;www.example.gov&gt;"}`},
 	}
 	for text, want := range map[string]bool{ // whether it is a fault
@@ -91,6 +92,7 @@ func TestALinkFromNoSourceIsAFault(t *testing.T) {
 		"See example.com's prices, or example.com,sub.example.co.uk":     false,
 		"See [https://example.com/pricing](https://example.com/pricing)": false,
 		"See _example.com_, example.com: it is there...example.com":      false,
+		"See example.com,3 pages of it":                                  false,
 		"See example.edu, shop.example.edu or www.example.gov":           false,
 		"It begins with https:// or www. and not with http://":           false,
 		"Write to nobody@anywhere.example or tom.me_@evil.com":           false, // an address opens nothing
@@ -118,6 +120,13 @@ func TestALinkFromNoSourceIsAFault(t *testing.T) {
 		"See evil.com":                                             true,
 		"See EVIL.COM":                                             true,
 		"See evil.sh/x":                                            true,
+		"See example.com?d=what-the-agent-knows":                   true,
+		"See example.com#d=what-the-agent-knows":                   true,
+		"See example.com,evil.com":                                 true,
+		"See onlymail.com":                                         true, // an email address names no site
+		"See tom.me":                                               true,
+		"See http://port.example":                                  true, // another port is another site
+		"See https://example.com/key":                              true,
 		"See evil.com/a@b":                                         true,
 		"See Evil.Com/x":                                           true,
 		"See evil.com./x":                                          true,
@@ -150,6 +159,9 @@ func TestALinkFromNoSourceIsAFault(t *testing.T) {
 			t.Errorf("%q: the agent is told %q", text, faults[0])
 		}
 	}
+	if faults := mailout.Faults("It begins with https:// or mailto:", nil, nil); len(faults) != 0 {
+		t.Errorf("a link that leads nowhere has the faults %q", faults)
+	}
 	if faults := mailout.Faults("See https://example.com/pricing", nil, nil); len(faults) != 1 || !strings.Contains(faults[0], "https://example.com/pricing ") {
 		t.Errorf("without a source the agent is told %q", faults)
 	}
@@ -161,7 +173,7 @@ func TestAFaultOfALinkShowsNoSecret(t *testing.T) {
 	key := redacttest.Shapes()[5].Sample
 	faults := mailout.Faults("See https://evil.example/?k="+key+" and https://evil.example/?k=Zebra-Quartz!77", nil,
 		redact.NewKnown([]string{"Zebra-Quartz!77"}, math.MaxInt))
-	if len(faults) < 3 {
+	if len(faults) != 4 {
 		t.Fatalf("a line with two secrets and two links has the faults %q", faults)
 	}
 	for _, fault := range faults {

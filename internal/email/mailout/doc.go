@@ -1,9 +1,10 @@
 // Package mailout makes an email of what an agent wrote, and takes it to the receiver's own
-// mail server. [Faults] holds the words to the rules that need no model. [Compose] writes the finished email, which the check reads and
-// which is kept, and [Envelope] what is said about it to the receiver's mail server. [Sign]
-// signs it, at each try anew, with a key that [NewKey] made, and [Selector] and [KeyRecord]
-// are the DNS entry that goes with the key. [Road.Try] is one try to deliver it. The package
-// keeps nothing, logs nothing, and has its caller say whether an email may go.
+// mail server. [Faults] holds the words to the rules that need no model. [Compose] writes the
+// finished email, which the check reads and which is kept, and [Envelope] what is said about
+// it to the receiver's mail server. [Sign] signs it, at each try anew, with a key that
+// [NewKey] made, and [Selector] and [KeyRecord] are the DNS entry that goes with the key.
+// [Road.Try] is one try to deliver it. The package keeps nothing, logs nothing, and has its
+// caller say whether an email may go.
 //
 // # The fixed rules
 //
@@ -42,10 +43,11 @@
 //
 // # Header lines
 //
-// NO WORD REACHES A HEADER LINE AS IT STANDS. An address is one that mailtext read. An id
-// of another message, which a stranger wrote, is visible ASCII without a bracket, or it is
-// left out. The subject and a name are put on one line, and encoded (RFC 2047) where they
-// hold anything but plain signs, or what a reader would decode. There is one receiver.
+// NO WORD REACHES A HEADER LINE AS IT STANDS. An address is one that mailtext read. The
+// subject and a name are put on one line, and encoded (RFC 2047) where they hold anything but
+// plain signs, or what a reader would decode. An id of another message, which a stranger
+// wrote, can't be encoded: one with any such sign in it, a blank or a bracket is left out.
+// There is one receiver.
 //
 // The engine's own fixed sentence is an automatic reply and says so (RFC 3834), and has no
 // return address, so two machines that answer each other stop at the first answer.

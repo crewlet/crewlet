@@ -131,6 +131,7 @@ func TestNobodysWordsMakeAHeaderLine(t *testing.T) {
 		"x\u2028Bcc: all@customer.example",
 		"x\x00\x0bBcc: all@customer.example",
 		"x>\r\n <y@z.example",
+		"x y@z.example",
 		"x>y@z.example",
 		"x<y@z.example",
 		"=?utf-8?q?x=0D=0ABcc:_all@customer.example?=",
@@ -140,7 +141,7 @@ func TestNobodysWordsMakeAHeaderLine(t *testing.T) {
 		strings.Repeat("x\r\nBcc: all@customer.example ", 40),
 	} {
 		h, m := house, letter(email.KindAnswer)
-		m.Subject, m.Refers = evil, []string{evil, "<" + evil + ">", "good@customer.example"}
+		m.Subject, m.Refers = evil, []string{evil, "", "<" + evil + ">", "good@customer.example"}
 		m.Party.Name, m.MessageID = evil, evil
 		h.Company = evil
 		h.Agent = func(string) string { return evil }
@@ -166,7 +167,7 @@ func TestNobodysWordsMakeAHeaderLine(t *testing.T) {
 			t.Errorf("%q: the receivers are %q", evil, to)
 		}
 		want := "<good@customer.example>"
-		if !strings.ContainsAny(evil, " \r\n<>") && !strings.Contains(evil, "é") {
+		if !strings.ContainsAny(evil, " \r\n<>") && !strings.Contains(evil, "é") && !strings.Contains(evil, "=?") {
 			want = "<" + evil + "> " + want // odd, and harmless between its brackets
 		}
 		if ids := header.All("References"); !slices.Equal(ids, []string{want}) {
@@ -215,6 +216,13 @@ func TestASubjectAndANameArriveAsTheyAre(t *testing.T) {
 	header, _ := read(t, compose(t, h, m, "Hello"))
 	if from := header.Get("From"); header.Get("Subject") != "Plan B and C" || from != `"Maya of sales" <maya@agents.example.com>` {
 		t.Errorf("a subject and a name of several lines arrive as %q and %q", header.Get("Subject"), from)
+	}
+	// An agent nobody gave a name goes by its handle.
+	for _, unnamed := range []func(string) string{nil, func(string) string { return " \r\n" }} {
+		h.Agent = unnamed
+		if header, _ = read(t, compose(t, h, m, "Hello")); header.Get("From") != `"maya" <maya@agents.example.com>` {
+			t.Errorf("an agent without a name writes as %q", header.Get("From"))
+		}
 	}
 	long := letter(email.KindFirst)
 	long.Subject = strings.Repeat("é ", 4_000)

@@ -309,26 +309,40 @@ func TestTheDNSIsAskedForIPv4Alone(t *testing.T) {
 	}
 }
 
-// partly is a resolver that left names out of an answer because they are none, and says so
-// beside the rest, as Go's own does.
-type partly struct{ *zone }
+// beside is a resolver that says something beside its answer, as Go's own does.
+type beside struct {
+	*zone
+	said net.DNSError
+}
 
-func (p partly) LookupMX(ctx context.Context, name string) ([]*net.MX, error) {
-	records, _ := p.zone.LookupMX(ctx, name)
-	return records, &net.DNSError{Err: "DNS response contained records which contain invalid names"}
+func (b beside) LookupMX(ctx context.Context, name string) ([]*net.MX, error) {
+	records, _ := b.zone.LookupMX(ctx, name)
+	return records, &b.said
 }
 
 // A MISTAKE IN ONE ENTRY OF A DOMAIN'S DNS does not hide the others. Where nothing else is
-// left, nobody knows.
+// left, nobody knows, and neither where the DNS was not well when it said that there is
+// nothing.
 func TestWhatTheDNSSaysBesideAMistakeCounts(t *testing.T) {
 	t.Parallel()
-	for records, want := range map[string]smtptalk.Outcome{"10 mx1.customer.example.": smtptalk.Delivered, "": smtptalk.Later} {
+	broken := net.DNSError{Err: "DNS response contained records which contain invalid names"}
+	for name, c := range map[string]struct {
+		records []string
+		said    net.DNSError
+		want    smtptalk.Outcome
+	}{
+		"one entry is broken":        {[]string{"10 mx1.customer.example."}, broken, smtptalk.Delivered},
+		"every entry is broken":      {nil, broken, smtptalk.Later},
+		"none, and it is not well":   {nil, net.DNSError{IsNotFound: true, IsTemporary: true}, smtptalk.Later},
+		"there is none, so itself":   {nil, net.DNSError{IsNotFound: true}, smtptalk.Delivered},
+		"there is none, says nobody": {nil, net.DNSError{IsTemporary: true}, smtptalk.Later},
+	} {
 		w := world(t, map[string]peer{first: {}})
-		w.zone.records["MX customer.example"] = slices.DeleteFunc([]string{records}, func(r string) bool { return r == "" })
-		road := mailout.Road{Names: partly{w.zone}, Carrier: carrier{}, Dial: w.dial}
+		w.zone.records["MX customer.example"], w.zone.records["A customer.example"] = c.records, []string{first}
+		road := mailout.Road{Names: beside{w.zone, c.said}, Carrier: carrier{}, Dial: w.dial}
 		result, err := road.Try(t.Context(), envelope("tom@customer.example"), []byte(signedText), func(context.Context) error { return nil })
-		if err != nil || result.Outcome != want {
-			t.Errorf("with the record %q the result is %+v, %v, want %q", records, result, err, want)
+		if err != nil || result.Outcome != c.want {
+			t.Errorf("%s: the result is %+v, %v, want %q", name, result, err, c.want)
 		}
 	}
 }
@@ -356,8 +370,8 @@ func TestTheLastBytesWaitForAhead(t *testing.T) {
 	for _, text := range []string{signedText, "Subject: x\r\n\r\nx\r\n\r\n   \r\n", "x"} {
 		var before []byte
 		road := mailout.Road{Names: w.zone, Dial: w.dial, Carrier: carrier{func(_ context.Context, _ *net.TCPConn, d smtptalk.Delivery) (smtptalk.Result, error) {
-			_, err := io.CopyBuffer(writer(func(p []byte) { before = append(before, p...) }), struct{ io.Reader }{d.Message}, make([]byte, 7))
-			return smtptalk.Result{Outcome: smtptalk.Later, Step: smtptalk.StepMessage}, err
+			_, _ = io.CopyBuffer(writer(func(p []byte) { before = append(before, p...) }), struct{ io.Reader }{d.Message}, make([]byte, 7))
+			return smtptalk.Result{Outcome: smtptalk.Later, Step: smtptalk.StepMessage}, nil // it hides the no
 		}}}
 		w.peers = map[string]peer{first: {}}
 		_, err = road.Try(t.Context(), envelope("tom@customer.example"), []byte(text), func(context.Context) error { return no })
@@ -365,6 +379,27 @@ func TestTheLastBytesWaitForAhead(t *testing.T) {
 		if !errors.Is(err, no) || string(before) != seen[:len(seen)-1] {
 			t.Errorf("of %q the carrier had %q before the answer, %v", text, before, err)
 		}
+	}
+}
+
+// A CARRIER THAT READS NOTHING ASKS NOTHING ANEW: the question is one record on a log, and one
+// yes is for one copy.
+func TestAheadIsAskedOnce(t *testing.T) {
+	t.Parallel()
+	w := world(t, map[string]peer{first: {}})
+	road := mailout.Road{Names: w.zone, Dial: w.dial, Carrier: carrier{func(_ context.Context, _ *net.TCPConn, d smtptalk.Delivery) (smtptalk.Result, error) {
+		for range 3 {
+			if n, err := d.Message.Read(nil); n != 0 || err != nil {
+				t.Errorf("a read of nothing gives %d, %v", n, err)
+			}
+		}
+		_, err := io.Copy(io.Discard, d.Message)
+		return smtptalk.Result{Outcome: smtptalk.Delivered, Step: smtptalk.StepMessage, Code: 250}, err
+	}}}
+	asked := 0
+	result, err := road.Try(t.Context(), envelope("tom@customer.example"), []byte("x"), func(context.Context) error { asked++; return nil })
+	if err != nil || result.Outcome != smtptalk.Delivered || asked != 1 {
+		t.Errorf("the result is %+v, %v, asked %d times", result, err, asked)
 	}
 }
 

@@ -68,7 +68,8 @@ func FuzzFaults(f *testing.F) {
 	f.Add("Dear Tom, ", " Maya", "read https://example.com/x, www.example.com. or shop.example.com:80")
 	f.Add("password: ", "\\", "[REDACTED:password]")
 	f.Add("\\u00", "\x00", "")
-	f.Add("https://", "https:///x _a.com_ see...a.com", "abc")
+	f.Add("https://", "https:///x", "abc")
+	f.Add("", "", "see...a.com, _b.com_ and https:///c.com/x or d.com+e?")
 	const secret = "Zebra-Quartz!77"
 	held := redact.NewKnown([]string{secret}, math.MaxInt)
 	f.Fuzz(func(t *testing.T, before, after, read string) {

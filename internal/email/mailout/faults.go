@@ -53,7 +53,8 @@ func Faults(text string, given []email.Source, held *redact.Known) []string {
 		}
 	}
 	for _, link := range found {
-		if !slices.ContainsFunc(read, func(s source) bool { return s.has(link) }) {
+		host, path := opens(link)
+		if host != "" && !slices.ContainsFunc(read, func(s source) bool { return s.has(host, path) }) {
 			faults = append(faults, "The link "+textcut.Ellipsis(hidden(link, held), 4*beside)+" stands in nothing that you have read. "+
 				"Take it out, or write the one that does, letter for letter. If you read it where Crewlet can't see, quote that place as a source.")
 		}
@@ -67,17 +68,11 @@ func secretFaults(text string, held *redact.Known) (faults []string) {
 	// The engine's own mark, where the agent copied one, stands for no secret of this text.
 	text = strings.ReplaceAll(text, redact.Marker, "[")
 	for line := range strings.SplitSeq(hidden(text, held), "\n") {
-		for at := strings.Index(line, redact.Marker); at >= 0; {
-			end := min(at+2*beside, len(line))
-			next := strings.Index(line[at+1:], redact.Marker)
-			if next >= 0 {
-				next += at + 1
-				end = min(end, next)
-			}
+		for at, next := 0, strings.Index(line, redact.Marker); next >= 0; next = strings.Index(line[at:], redact.Marker) {
+			at += next + 1
 			faults = append(faults, "A password, a key or a token stands where the mark is in this line: "+
-				strings.ToValidUTF8(line[max(at-beside, 0):end], "")+
+				strings.ToValidUTF8(line[max(at-beside, 0):min(at+2*beside, len(line))], "")+
 				"\nNobody gets one by email, so take it out. If it is none, say it in other words.")
-			at = next
 		}
 	}
 	return faults
@@ -122,13 +117,14 @@ func nextLink(word string) (link, rest string) {
 			at += size
 			continue
 		}
-		at += len(word[at:over]) - len(strings.TrimLeft(word[at:over], ends))
 		name := strings.TrimRight(word[at:over], ends)
 		behind := word[at+len(name):]
 		path := strings.TrimLeft(behind, ends)
 		switch {
-		case strings.HasPrefix(behind, "://"), strings.EqualFold(name, "mailto") && strings.HasPrefix(behind, ":"):
+		case strings.HasPrefix(behind, "://"):
 			return withoutEnd(word[at:]), ""
+		case strings.EqualFold(name, "mailto") && strings.HasPrefix(behind, ":"):
+			return name + ":" + withoutEnd(behind[1:]), ""
 		case strings.HasPrefix(path, "@"), strings.HasSuffix(strings.TrimRight(word[:at], ends), "@"), !namesHost(name, path):
 			at = over // one of an email address opens nothing
 		case hasPort(path), path != "" && strings.IndexByte("/?#", path[0]) >= 0:
@@ -205,14 +201,9 @@ var unescaped = strings.NewReplacer(`\/`, "/", `\"`, `"`, `\n`, "\n", `\r`, "\r"
 	`\u0026`, "&", `\u003c`, "<", `\u003C`, "<", `\u003d`, "=", `\u003D`, "=", `\u003e`, ">", `\u003E`, ">",
 	"&amp;", "&", "&lt;", "<", "&gt;", ">", "&quot;", `"`, "&nbsp;", " ", "&#47;", "/", "&#x2F;", "/", "&#x2f;", "/")
 
-// source is a text that the agent read, and the same with its ASCII letters in lower case,
-// which is as long.
-type source struct{ text, low string }
-
-// has is whether link stands in s. The host may be written in capitals, and what is behind it
-// stands letter for letter. The text may go on behind the link, but not in the middle of a
-// word: a shorter one opens the same site, and carries nothing there.
-func (s source) has(link string) bool {
+// opens is where a link leads: the host, in lower case and without a www. before it, which may
+// be nothing, and what of the link stands behind that.
+func opens(link string) (host, path string) {
 	if at := strings.Index(link, "://"); at >= 0 {
 		link = strings.TrimLeft(link[at:], ":/") // a browser passes over a third slash
 	}
@@ -222,11 +213,18 @@ func (s source) has(link string) bool {
 		}
 	}
 	link = strings.TrimSuffix(strings.TrimLeft(link, ends), "/")
-	host := lower(link[:strings.IndexAny(link+"/", "/?#")])
-	path := link[len(host):]
-	if host == "" {
-		return true // it leads nowhere
-	}
+	end := strings.IndexAny(link+"/", "/?#")
+	return lower(link[:end]), link[end:]
+}
+
+// source is a text that the agent read, and the same with its ASCII letters in lower case,
+// which is as long.
+type source struct{ text, low string }
+
+// has is whether a link to that host and path stands in s. The host may be written in capitals,
+// and the path stands letter for letter. The text may go on behind the link, but not in the
+// middle of a word: a shorter one opens the same site, and carries nothing there.
+func (s source) has(host, path string) bool {
 	for at := 0; ; at++ {
 		next := strings.Index(s.low[at:], host)
 		if next < 0 {

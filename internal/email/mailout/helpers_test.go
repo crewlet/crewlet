@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/mail"
 	"net/netip"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -57,6 +58,13 @@ func address(text string) mailtext.Address {
 	return a
 }
 
+// encodedWord is what stands for other signs than ASCII on a header line, and plainWord one
+// that may stand before an address too (RFC 2047 section 5, rule 3).
+var (
+	encodedWord = regexp.MustCompile(`=\?\S*\?=`)
+	plainWord   = regexp.MustCompile(`^=\?utf-8\?q\?[A-Za-z0-9_=]+\?=$`)
+)
+
 // compose is the finished email, held to what is true of all of them: every byte is ASCII
 // and every line ends in CRLF and is short, but for one that is a single word.
 func compose(t testing.TB, h mailout.House, m email.Message, text string) []byte {
@@ -77,6 +85,11 @@ func compose(t testing.TB, h mailout.House, m email.Message, text string) []byte
 		oneWord := !strings.Contains(strings.TrimSpace(value), " ")
 		if len(line) > 78 && !oneWord || len(line) > 76 && strings.Contains(line, "=?") {
 			t.Errorf("a line has %d characters: %q", len(line), line)
+		}
+	}
+	for _, word := range encodedWord.FindAllString(head, -1) {
+		if !plainWord.MatchString(word) {
+			t.Errorf("a reader may break off in the encoded word %q", word)
 		}
 	}
 	for line := range strings.SplitSeq(head, "\r\n") {
