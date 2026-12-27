@@ -3382,7 +3382,7 @@ Every integration that has an account or credential per agent (Slack, Atlassian 
 
 A lane is the block's key: `atlassian` has two, `jira` and `confluence`, over one account per agent; every other integration has one named after itself. Jira and Confluence asked for by their own names answer `404 no_seat_access`.
 
-A connection to an [installed module](#an-installed-modules-connection) answers here too, under the connection's name. Its one lane is on or off, at one of the module's levels where its file has any. The engine makes no account at the app: a person fills in what the agent signs in with, on the agent's own form, and the account is whoever that signs in as. Two agents can't sign in as the same one.
+A connection to an [installed module](#an-installed-modules-connection) answers here too, under the connection's name. Its one lane is on or off, with a level, a scope and extra permissions where the module's file has them; a draft that sets a part it does not have is refused. Where the module has no program to make accounts, a person fills in what the agent signs in with, on the agent's own form, and the account is whoever that signs in as. Two agents can't sign in as the same one.
 
 The agent's credential is never in the document or a request. The engine seals it under a name it derives for the seat (`DATADOG_APP_KEY_SRE`, `GITLAB_TOKEN_SRE`), binds it to the integration's tool server itself, and answers the name and when it was minted, never the value.
 
@@ -3491,11 +3491,11 @@ curl -X POST https://engine.example.com/setup/integrations/datadog/access/plan \
 open, at_least?, changes}`, `open` counting its distinct open items (the questions it asked that are still
 open, what its executor waits on a person for and its work items in progress or blocked, each work item once), `at_least` set where the tracker stopped counting at its ceiling so `open` is a floor, and `changes` the change worded about the agent. The draft is measured by the same seat edits the save writes. Each reviews that work once the draft is saved ([ADR-0111](../../adr/0111-an-agent-whose-access-changed-reviews-its-open-work-once.md)). It is absent where the open work could not be counted.
 
-A draft names each seat by handle and each lane by its key; a seat or lane it leaves out keeps its setting. Its fields are `enabled`, `level`, `permissions` (GitHub only, each `read` or `write`) and `scope`; any other field is refused `400 invalid_body`, so a body cannot name a variable. Refusals:
+A draft names each seat by handle and each lane by its key; a seat or lane it leaves out keeps its setting. Its fields are `enabled`, `level`, `permissions` (GitHub only, each `read` or `write`), `scope` and `grants` (the permissions given beside the level, where the lane's `options` lists any); any other field is refused `400 invalid_body`, so a body cannot name a variable. Refusals:
 
 - A person's seat or a seat the company does not hold: `404 no_such_seat`.
 - A lane the integration does not grant: `400 no_seat_access`.
-- A level, permission or scope entry the vendor does not offer now: `400 access_not_offered`, naming the first such `seat`, its `lane`, the `field` it is about (`level`, `permissions` or `scope`) and the `detail`, with what is `offered` instead where a list says it, or the level a set is `required` to hold.
+- A level, permission or scope entry the vendor does not offer now: `400 access_not_offered`, naming the first such `seat`, its `lane`, the `field` it is about (`level`, `permissions`, `scope` or `grants`) and the `detail`, with what is `offered` instead where a list says it, or the level a set is `required` to hold.
 - A live-listed level (a Datadog role, a Jira project role) is judged only when the vendor answered just now; otherwise the sync reports an id it does not hold as a finding. A scope entry is judged the same way, only when `scope_live` says the list was read.
 - On a lane with `scope_required`, a seat turned on with an empty `scope` is `400 access_not_offered` whatever was read; the sync reports a stored one as a finding, and `crewlet validate` refuses it in the document at the lane's scope key.
 - A GitLab project is within reach only inside the group the company's connection joins agents to, so where the connection lists no projects, a project outside that group is `400 access_not_offered` too.

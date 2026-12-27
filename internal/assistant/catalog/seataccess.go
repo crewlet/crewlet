@@ -80,7 +80,7 @@ func seatAccessWrite() Tool {
 			"integration": integrationArg("a connected module's name"),
 			"enabled":     flag("false disables its account at the vendor and keeps it."),
 			"access": text("Its role or level, by the vendor's id or exact name. Not for GitHub "+
-				"(permissions), nor for Slack or a module (none).", nameBytes),
+				"(permissions), nor for Slack or a module without levels (none).", nameBytes),
 			"permissions": object(nil, permissions),
 			"scope": names("The whole list of repositories, projects, spaces or channels it is "+
 				"narrowed to; empty is the vendor's default reach.", 100),
@@ -318,7 +318,7 @@ func accessAfter(a map[string]any, before seataccess.Desired, offer seataccess.O
 // carries it (a custom GitLab role may share a built-in one's name).
 func accessLevel(offer seataccess.Options, named, title string) (string, error) {
 	switch {
-	case !offer.Lane.Valid():
+	case !offer.Lane.Valid() && !offer.Levelled:
 		return "", fmt.Errorf("%w: %s has no roles to choose from: an agent is on or off there",
 			ErrInvalidArguments, title)
 	case offer.Lane == seataccess.LaneGitHub || offer.Lane == seataccess.LaneSlack:

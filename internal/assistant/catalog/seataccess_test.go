@@ -212,8 +212,8 @@ func TestASharedNameIsNeverGuessedAt(t *testing.T) {
 
 // AN AGENT IS TURNED ON AT AN INSTALLED MODULE AS AT ANY INTEGRATION, by the
 // connection's name as a person says it: the change goes to that connection's own
-// Agents tab, its card says what the module is called, and since an agent is on or
-// off there, a level is refused in those words.
+// Agents tab, its card says what the module is called, and a module without levels
+// refuses one in those words, while one that has them takes its own.
 func TestAnAgentIsTurnedOnAtAModule(t *testing.T) {
 	t.Parallel()
 	const tab, lane = "/setup/integrations/stripe_eu/access", seataccess.Lane("stripe_eu")
@@ -248,6 +248,24 @@ func TestAnAgentIsTurnedOnAtAModule(t *testing.T) {
 		"enabled": true, "access": "admin"})
 	if !errors.Is(err, catalog.ErrInvalidArguments) || !strings.Contains(err.Error(), "Stripe (stripe_eu) has no roles to choose from: an agent is on or off there") {
 		t.Errorf("a level at a module: %v", err)
+	}
+	answer.Options = []seataccess.Options{{Lane: lane, Live: true, Levelled: true,
+		Levels: []seataccess.Level{{ID: "read", Name: "Read"}, {ID: "refund", Name: "Read and refund"}}}}
+	p, err = tool.Preview(t.Context(), read, wednesday, map[string]any{"handle": "Ada", "integration": "stripe_eu",
+		"enabled": true, "access": "read and refund"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(p.Request.Body, &draft); err != nil {
+		t.Fatal(err)
+	}
+	if got := draft.Seats["ada"][lane]; !got.Enabled || got.Level != "refund" {
+		t.Errorf("the draft is %+v, want the agent on at the level called that", got)
+	}
+	_, err = tool.Preview(t.Context(), read, wednesday, map[string]any{"handle": "Ada", "integration": "stripe_eu",
+		"enabled": true, "access": "admin"})
+	if !errors.Is(err, catalog.ErrInvalidArguments) || !strings.Contains(err.Error(), `it offers "Read" or "Read and refund"`) {
+		t.Errorf("a level the module does not have: %v", err)
 	}
 	// A NAME NO CONNECTION CAN HAVE never reaches a route.
 	for _, named := range []string{"store", "../secrets", ""} {
