@@ -831,6 +831,12 @@ func TestWhatWasLearntWithAnotherKeyIsForgotten(t *testing.T) {
 	put("company.admin_key", "the-key-of-another-account")
 	reads("")
 	if _, err := b.tool(t, "usage", func(ctx context.Context, q asktest.Question) (any, error) {
+		return ToolAnswer{}, q.Calls.Write(ctx, "roles", json.RawMessage(`["b"]`))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	reads("") // beside what is learnt of the other account
+	if _, err := b.tool(t, "usage", func(ctx context.Context, q asktest.Question) (any, error) {
 		// REPLACED WHILE A PROGRAM IS AT WORK: what this one learns is of the old one.
 		put("company.admin_key", "the-key-of-a-third")
 		return learn(ctx, q)

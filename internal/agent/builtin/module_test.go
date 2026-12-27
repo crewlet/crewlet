@@ -1,6 +1,7 @@
 package builtin_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -50,11 +51,25 @@ func (o *oneConnection) Send(context.Context, string, *module.Request, modulecal
 	return o.answer, o.err
 }
 
+// toolsOf is a connection to the module this file defines, and its tools by name.
+func toolsOf(t *testing.T, file string) (*oneConnection, map[string]*builtin.ModuleTool) {
+	t.Helper()
+	desk, err := module.Parse([]byte(file))
+	if err != nil {
+		t.Fatal(err)
+	}
+	o, out := &oneConnection{desk: desk}, map[string]*builtin.ModuleTool{}
+	for _, tool := range builtin.ModuleTools(o, "desk_eu", desk) {
+		out[tool.Name()] = tool
+	}
+	return o, out
+}
+
 // deskTools is the desk with a tool for each kind of argument, which only
 // reads, and beside it its own, which writes.
 func deskTools(t *testing.T) (*oneConnection, map[string]*builtin.ModuleTool) {
 	t.Helper()
-	desk, err := module.Parse([]byte(moduletest.Desk + `  find:
+	return toolsOf(t, moduletest.Desk+`  find:
     about: Find tickets.
     args:
       words: {about: What to look for}
@@ -64,15 +79,7 @@ func deskTools(t *testing.T) (*oneConnection, map[string]*builtin.ModuleTool) {
       tags: {about: With these, kind: list, optional: true}
     get: "{company.url}/api/tickets"
     query: {q: "{args.words}", state: "{args.state}", most: "{args.most}", mine: "{args.mine}", tags: "{args.tags}"}
-`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	o, out := &oneConnection{desk: desk}, map[string]*builtin.ModuleTool{}
-	for _, tool := range builtin.ModuleTools(o, "desk_eu", desk) {
-		out[tool.Name()] = tool
-	}
-	return o, out
+`)
 }
 
 // WHAT AN APP ANSWERS IS SOMEBODY ELSE'S WORDS, all of it, and no word of it
@@ -109,10 +116,47 @@ func TestAModulesAnswerIsFencedWhole(t *testing.T) {
 	}
 }
 
+// ONLY THE PARTS A FILE NAMES ARE SHOWN, one as the app wrote it and several as a list.
+// An answer with none of them is said to be that, and is no empty object to wonder about.
+func TestAModulesAnswerIsCutToItsParts(t *testing.T) {
+	t.Parallel()
+	o, all := toolsOf(t, moduletest.Desk+`  newest:
+    about: The newest ticket.
+    get: "{company.url}/api/newest"
+    answer: {title: ticket.title, tags: "ticket.tags[]"}
+`)
+	turn := asked(t)
+	for body, want := range map[string]string{
+		`{"ticket": {"title": "Login fails", "tags": ["web", "ios"], "note": "for us"}}`: `{"tags":["web","ios"],"title":"Login fails"}`,
+		`{"ticket": {"title": "Login fails", "tags": ["web"]}}`:                          `{"tags":"web","title":"Login fails"}`,
+		`{"ticket": null}`: "",
+	} {
+		o.answer = &modulecall.Answer{Status: 200, Body: body, Doc: module.Doc{Body: module.Decode(body)}}
+		res, err := all["desk_eu_newest"].CallForTurn(t.Context(), turn, map[string]any{})
+		if err != nil || res.Failed {
+			t.Fatalf("%s: %v %+v", body, err, res)
+		}
+		said := decode(t, res)
+		text, _ := said["answer"].(string)
+		var shown bytes.Buffer
+		if got := provenance.Unfence(turn.Boundary, text); got != "" {
+			if err := json.Compact(&shown, []byte(got)); err != nil {
+				t.Fatalf("of %s it shows %q: %v", body, got, err)
+			}
+		}
+		if shown.String() != want {
+			t.Errorf("of %s it shows %s, want %s", body, &shown, want)
+		}
+		if nothing := said["note"] == "Acme Desk did it, and said nothing more."; nothing != (want == "") {
+			t.Errorf("of %s it says %v", body, said["note"])
+		}
+	}
+}
+
 // programmedDesk is the desk with two tools its program answers, of which close writes.
 func programmedDesk(t *testing.T) (*oneConnection, map[string]*builtin.ModuleTool) {
 	t.Helper()
-	desk, err := module.Parse([]byte(strings.Replace(moduletest.Desk, "\nhosts:", "\nprogram: {protocol: 1}\nhosts:", 1) + `  waiting:
+	return toolsOf(t, strings.Replace(moduletest.Desk, "\nhosts:", "\nprogram: {protocol: 1}\nhosts:", 1)+`  waiting:
     about: Who waits longest.
     args:
       most: {about: How many, kind: number, optional: true}
@@ -122,15 +166,7 @@ func programmedDesk(t *testing.T) (*oneConnection, map[string]*builtin.ModuleToo
     about: Close what nobody answers.
     by: program
     writes: true
-`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	o, out := &oneConnection{desk: desk}, map[string]*builtin.ModuleTool{}
-	for _, tool := range builtin.ModuleTools(o, "desk_eu", desk) {
-		out[tool.Name()] = tool
-	}
-	return o, out
+`)
 }
 
 // WHAT A PROGRAM ANSWERS IS SOMEBODY ELSE'S WORDS, as an app's are: an answer stands in
