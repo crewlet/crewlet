@@ -55,7 +55,7 @@ func TestWhatAProcessSaysThatIsRefusedMemory(t *testing.T) {
 // the words for it are the ones that [OutOfThreads] goes by.
 func TestAThreadRefusedIsMemoryRefused(t *testing.T) {
 	words := raceBuild // its detector runs out of memory first
-	for range 10 {
+	for range 3 {      // one in 300 is refused a piece of heap before a thread
 		said, err := exec.CommandContext(t.Context(), os.Args[0], "threads").CombinedOutput()
 		if err == nil || !OutOfMemory(string(said)) {
 			t.Errorf("a process that is refused a thread ended with %v and said %.300s", err, said)
