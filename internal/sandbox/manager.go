@@ -773,7 +773,7 @@ func (m *Manager) provision(ctx context.Context, spec Spec, setup []SetupStep, r
 		}
 	}
 	setup = still(setup)
-	if err := ApplySetup(ctx, box, setup, env); err != nil {
+	if err := ApplySetup(ctx, box, setup, spec.gitHosts.over(env, box.Home())); err != nil {
 		stopKeepalive()
 		// Apart from an install failure: this one is the operator's config,
 		// or the box's git.
