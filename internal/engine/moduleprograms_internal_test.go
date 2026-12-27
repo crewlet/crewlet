@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/machine"
+	"github.com/crewlet/crewlet/internal/module/ask"
 	"github.com/crewlet/crewlet/internal/module/ask/asktest"
 	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/module/host"
@@ -145,6 +146,76 @@ roles: [{name: Ada, integrations: {desk: {enabled: true}}}]
 	}
 	if reads, _ := e.seatReads(t.Context(), "desk").(connection.Reads); by.asker == nil || reads.Asker != by.asker {
 		t.Error("a sync a person starts asks a program that knows nothing of the last time")
+	}
+}
+
+// A DISCONNECT HAS THE PROGRAM TAKE ITS WEBHOOK AWAY while there is still a key to sign
+// that with, and where the vendor won't, nothing the engine keeps is gone either.
+func TestADisconnectTakesAProgramsWebhookAway(t *testing.T) {
+	t.Parallel()
+	var sent []string
+	vendor := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Error(err)
+		}
+		sent = append(sent, r.Method+" "+r.URL.Path+" "+r.Header.Get("X-Api-Key")+" "+string(body))
+	}))
+	defer vendor.Close()
+	settings := fmt.Sprintf(`integrations: {desk: {settings: {url: %q, key: "${DESK_KEY}"}}}`+"\n", vendor.URL)
+	e := connectedEngine(t, settings)
+	e.webhookBase = "https://crewlet.example.com"
+	held := true // by somebody the vendor asks first
+	(&standInHost{Program: asktest.Program{
+		"company": func(context.Context, asktest.Question) (any, error) { return ask.CompanyAnswer{}, nil },
+		"webhook": func(ctx context.Context, q asktest.Question) (any, error) {
+			var about ask.WebhookQuestion
+			if err := q.Into(&about); err != nil {
+				return nil, err
+			}
+			r := protocol.Request{Method: "DELETE", URL: vendor.URL + "/api/hooks", As: "company", Body: []protocol.Piece{{Text: about.Address}}}
+			switch {
+			case about.Want == ask.WantKept:
+				r.Method, r.Body = "PUT", append(r.Body, protocol.Piece{Text: " "},
+					protocol.Piece{Secret: &protocol.Secret{Place: "company.signing_secret", In: protocol.InForm}})
+			case held:
+				return ask.WebhookAnswer{Refused: &ask.Refused{Said: "An owner has to let it go."}}, nil
+			}
+			_, err := q.Send(ctx, r)
+			return ask.WebhookAnswer{}, err
+		},
+	}}).on(e)
+	const steps, register = "  steps:\n    - Under **Webhooks**, add the address with the signing secret.\n", "  register: {by: program}\n"
+	if !strings.Contains(programmedDesk, steps) {
+		t.Fatal("the desk has other steps")
+	}
+	runs(t, e, settings, strings.Replace(programmedDesk, steps, register, 1))
+
+	const signer, address = "MODULE_DESK__SIGNING_SECRET", "https://crewlet.example.com/webhooks/desk"
+	sink, err := e.SetupSink(testParty)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pass, _ := e.connectionPass("desk")
+	findings, err := pass.Run(t.Context(), setup.PassInput{WebhookBase: e.webhookBase, Sink: sink, By: testParty})
+	secret, _ := e.LookupSecret(signer)
+	if err != nil || len(findings) > 0 || len(secret) < 40 || !slices.Equal(sent, []string{"PUT /api/hooks sk-1 " + address + " " + secret}) {
+		t.Fatalf("the desk was sent %q for a secret of %d characters: %+v, %v", sent, len(secret), findings, err)
+	}
+
+	down := pass.(setup.Teardowner)
+	_, err = down.Teardown(t.Context(), setup.TeardownInput{By: testParty})
+	e.refreshSecrets(t.Context())
+	if now, _ := e.LookupSecret(signer); err == nil || !strings.Contains(err.Error(), "An owner has to let it go") || now != secret {
+		t.Errorf("a webhook that stays leaves the secret %q, and says %v", now, err)
+	}
+	held, sent = false, nil
+	if _, err = down.Teardown(t.Context(), setup.TeardownInput{By: testParty}); err != nil {
+		t.Fatal(err)
+	}
+	e.refreshSecrets(t.Context())
+	if now, _ := e.LookupSecret(signer); now != "" || !slices.Equal(sent, []string{"DELETE /api/hooks sk-1 " + address}) {
+		t.Errorf("the desk was sent %q, and the engine holds the secret %q", sent, now)
 	}
 }
 

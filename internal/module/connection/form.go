@@ -343,6 +343,27 @@ func (c *Connection) Inbound(agent string) string {
 	return path
 }
 
+// Ingress is who keeps that address at the vendor: the module's program, or the
+// person who typed it there.
+func (c *Connection) Ingress() integration.Ingress {
+	switch {
+	case c.Module.Webhook == nil:
+		return integration.IngressNone
+	case c.Registers():
+		return integration.IngressEngine
+	}
+	return integration.IngressOperator
+}
+
+// Pasted is the same path where a person gives it to the vendor, and "" where the
+// module's program does.
+func (c *Connection) Pasted(agent string) string {
+	if c.Registers() {
+		return ""
+	}
+	return c.Inbound(agent)
+}
+
 func steps(id string, texts []vendortext.Text, wording func(vendortext.Text) vendortext.Text) []setup.Step {
 	var out []setup.Step
 	for i, text := range texts {
@@ -393,15 +414,28 @@ type Kept struct {
 	Present    bool   `json:"present"`
 }
 
-// Kept is every value the engine keeps for agent, or for the company where none
-// is named: what it made, and what its checks brought. They go with the
-// connection, unlike what the company pasted. One the vendor issues for an hour
-// is kept nowhere.
-func (c *Connection) Kept(agent string, read Lookup) []Kept {
+// Sealed is the name of every value the engine keeps for agent, or for the company
+// where none is named: what it made, and what its checks brought. They go with the
+// connection, unlike what the company pasted. One the vendor issues for an hour is
+// kept nowhere.
+func (c *Connection) Sealed(agent string) []string {
 	party, _ := c.party(agent)
+	var names []string
+	for _, keep := range party.Keeps {
+		if keep.Issued == nil {
+			names = append(names, c.SecretName(keep.Name, agent))
+		}
+	}
+	return names
+}
+
+// Kept is what of those values a person may want to see. A secret that the module's
+// program tells the vendor is nobody's to paste.
+func (c *Connection) Kept(agent string, read Lookup) []Kept {
+	party, half := c.party(agent)
 	var out []Kept
 	for _, keep := range party.Keeps {
-		if keep.Issued != nil {
+		if keep.Issued != nil || c.Registers() && c.proves(half+keep.Name) {
 			continue
 		}
 		k := Kept{Label: keep.Label, Made: keep.Make != "", SecretName: c.SecretName(keep.Name, agent)}

@@ -119,6 +119,15 @@ func (p *modulePass) Kind() integration.Kind { return integration.Kind(p.name) }
 // Module is the installed module it is a connection to ([setup.Runner.Module]).
 func (p *modulePass) Module() string { return p.module }
 
+// Ingress is who keeps the address its events arrive at ([setup.Runner.Ingress]).
+func (p *modulePass) Ingress() integration.Ingress {
+	c, err := p.engine.connection(p.name)
+	if err != nil {
+		return "" // it can't be read now, or is gone and its row with it
+	}
+	return c.Ingress()
+}
+
 // Needs is nil: what a module signs in with is among its settings.
 func (*modulePass) Needs() *setup.Requirement { return nil }
 
@@ -167,11 +176,11 @@ func (e *Engine) moduleReads(c *connection.Connection) (connection.Reads, error)
 	return connection.Reads{Connection: c.Name, Sender: by.caller, Asker: by.asker, Read: e.LookupSecret}, err
 }
 
-// Teardown deletes what the engine keeps for the connection: what it made and
-// found, and every agent's own secret and record, one that has left the company
-// included, which nothing names once the connection is gone. The company's own
-// secrets stay, and so does all that is at the vendor, which a person set up
-// there.
+// Teardown takes back the webhook the module's program registered, and then deletes
+// what the engine keeps for the connection: what it made and found, and every agent's
+// own secret and record, one that has left the company included, which nothing names
+// once the connection is gone. The company's own secrets stay, and so does what a
+// person set up at the vendor.
 func (p *modulePass) Teardown(ctx context.Context, in setup.TeardownInput) (provision.Removed, error) {
 	c, err := p.engine.connection(p.name)
 	switch {
@@ -184,10 +193,15 @@ func (p *modulePass) Teardown(ctx context.Context, in setup.TeardownInput) (prov
 	if err != nil {
 		return provision.Removed{}, err
 	}
-	var names []string
-	for _, kept := range c.Kept("", nil) {
-		names = append(names, kept.SecretName)
+	// FIRST, while there is something to sign its requests with.
+	by, err := p.engine.moduleSender(c)
+	if err != nil {
+		return provision.Removed{}, err
 	}
+	if err = c.Unregister(ctx, by.asker, p.engine.LookupSecret, p.engine.ConnectionAddress(p.name, "")); err != nil {
+		return provision.Removed{}, fmt.Errorf("engine: %s teardown: %w", p.name, err)
+	}
+	names := c.Sealed("")
 	held, err := seal.store.List(ctx)
 	if err != nil {
 		return provision.Removed{}, fmt.Errorf("engine: %s teardown: %w", p.name, err)
@@ -260,6 +274,7 @@ func (e *Engine) connectionPasses(recorded []integration.State) []integration.Re
 		pass := &modulePass{engine: e, name: name, module: modules[name]}
 		out = append(out, integration.Registration{
 			Module:       pass.module,
+			Ingress:      pass.Ingress(),
 			Reconciler:   &passConverger{pass: pass, engine: e},
 			Disconnector: vendorDisconnect{engine: e, kind: pass.Kind(), pass: pass},
 		})

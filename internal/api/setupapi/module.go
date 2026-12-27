@@ -71,7 +71,7 @@ func (s *Service) moduleSeats(roster *org.Organization, c *connection.Connection
 			Present:     slices.ContainsFunc(reqs, func(r setup.Requirement) bool { return r.Present }),
 			Satisfied:   len(setup.Outstanding(reqs)) == 0,
 			Detail:      c.ToFillIn(handle, s.resolve),
-			InboundPath: c.Inbound(handle),
+			InboundPath: c.Pasted(handle),
 			Module: &AgentState{
 				Steps: c.Steps(handle, s.resolve), Announce: c.Announce(handle, s.resolve), Kept: c.Kept(handle, s.resolve),
 			},
@@ -123,11 +123,10 @@ func (s ToolState) installed() string {
 	return s.Module.Name
 }
 
-// ingress says who keeps the address kind's events arrive at: at a module's
-// vendor, a person typed it.
+// ingress says who keeps the address kind's events arrive at.
 func ingress(kind integration.Kind, state ToolState) integration.Ingress {
-	if state.Module != nil && state.InboundPath != "" {
-		return integration.IngressOperator
+	if state.Module != nil {
+		return state.Module.of.Ingress()
 	}
 	return kind.Ingress()
 }

@@ -1945,14 +1945,15 @@ What there is to install comes from a signed list, the store, which each node re
 What a module's file can't say, a program in its package can do, such as a tool that takes several requests, each resting on the last. Before you install one you are told that it brings a program.
 
 - **It runs on your nodes, shut in.** Each node compiles it once and runs it in a process of its own when there is something to ask it. It has no network, no files and none of your secrets there ([ADR-3795](https://github.com/crewlet/crewlet/blob/main/adr/3795-a-modules-program-runs-in-a-process-of-its-own-over-two-pipes.md)).
-- **The engine sends its requests**, to the module's hosts alone, and signs them itself. A secret one of them brings back is sealed before the program reads the answer, with the secret taken out.
+- **The engine sends its requests**, to the module's hosts alone, and signs them itself. A secret one of them brings back is sealed before the program reads the answer, and no answer shows it a secret the engine holds.
+- **It can set up the app's webhook**, so that nobody pastes an address or a secret there. It is kept in line with your public address, and taken away when you disconnect.
 - **One that can't run refuses the install** at `modules.<name>`, saying why, and nothing changes.
 - **One that fails is said where it was asked**: on the connection's row in **Settings → Integrations**, in the form's **Test**, or to the agent whose tool it answers. The node's log says it too (`module_program_failed`), and at debug what the program wrote.
 - **A node keeps memory for them** from its next start on ([Modules' programs](../reference/memory.md#every-line)). Until then, and on a node too small for that, they run in what its boxes leave (`node_program_memory_unreserved`).
 
 ### Connecting an installed module
 
-In the dashboard, an administrator presses **Set up** on the module's page and answers its form. Once connected, the integration's **Settings** tab says what is left to do at the app: the module's own steps, the address its events arrive at, and any secret the engine made for you to paste there, shown when you press **Show**. That takes a recent sign-in and is logged. **Connect another** makes a second connection, for a second account at the same app, under a name you choose.
+In the dashboard, an administrator presses **Set up** on the module's page and answers its form. Once connected, the integration's **Settings** tab says what is left to do at the app: the module's own steps, the address its events arrive at, and any secret the engine made for you to paste there, shown when you press **Show**. That takes a recent sign-in and is logged. A module whose [program](#a-modules-program) sets up its webhook leaves you no address or secret to paste. **Connect another** makes a second connection, for a second account at the same app, under a name you choose.
 
 The integration's **Agents** tab, and each agent's **Access** page, turn agents on. Where the module asks something of each agent, **Set up** on the agent's row opens a form of its own, and saving it turns the agent on. The row then says who the agent signs in as, and what is left for it at the app.
 

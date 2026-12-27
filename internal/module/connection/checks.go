@@ -132,7 +132,7 @@ func (p *prober) works(ctx context.Context) (bool, error) {
 	if !own.Asks() {
 		return p.yes(ctx, &own.Request)
 	}
-	if len(p.of.Module.Company.Unanswered(p.of.answered(p.read, ""))) > 0 {
+	if p.of.unfinished(p.read) {
 		return false, nil // a program can't tell half a form from one that doesn't work
 	}
 	answer, err := p.asker.Company(ctx, nil)

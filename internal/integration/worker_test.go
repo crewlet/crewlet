@@ -1028,8 +1028,10 @@ func TestAnOrdinaryFaultIsStillRecorded(t *testing.T) {
 // depending on which writer touched it last.
 func TestStampEndpointFollowsTheSurfacesIngress(t *testing.T) {
 	t.Parallel()
+	module := func(by Ingress) Registration { return Registration{Module: "stripe", Ingress: by} }
 	for name, tc := range map[string]struct {
 		kind  Kind
+		reg   Registration
 		start string
 		want  string
 	}{
@@ -1048,11 +1050,25 @@ func TestStampEndpointFollowsTheSurfacesIngress(t *testing.T) {
 		"a surface with no inbound records none": {
 			kind: KindAtlassian, start: "", want: "",
 		},
+		// WHO KEEPS A MODULE'S IS THE MODULE'S TO SAY, and its next version may
+		// say something else.
+		"a module that registers it takes the current one": {
+			kind: "stripe", reg: module(IngressEngine), start: "https://typed.example.com", want: "https://now.example.com",
+		},
+		"a module's that a person typed stays": {
+			kind: "stripe", reg: module(IngressOperator), start: "https://typed.example.com", want: "https://typed.example.com",
+		},
+		"a module without events any more records none": {
+			kind: "stripe", reg: module(IngressNone), start: "https://typed.example.com", want: "",
+		},
+		"a module nobody can read now leaves it": {
+			kind: "stripe", reg: module(""), start: "https://typed.example.com", want: "https://typed.example.com",
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			state := State{Kind: tc.kind, Endpoint: tc.start}
-			StampEndpoint(&state, tc.kind, "https://now.example.com")
+			StampEndpoint(&state, tc.reg.ingress(tc.kind), "https://now.example.com")
 			if state.Endpoint != tc.want {
 				t.Errorf("Endpoint = %q, want %q", state.Endpoint, tc.want)
 			}

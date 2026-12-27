@@ -270,6 +270,19 @@ type Registration struct {
 	// that comes from [Options.Connections]. Its row carries it, so the row is
 	// known for a connection's once the connection is gone ([State.Module]).
 	Module string
+
+	// Ingress says who keeps that connection's address current, as [Kind.Ingress]
+	// does for a surface this build has itself. Empty is a module that can't be read
+	// now, and its row keeps the address it has.
+	Ingress Ingress
+}
+
+// ingress is who keeps the address of kind, the surface r is for.
+func (r Registration) ingress(kind Kind) Ingress {
+	if r.Module != "" {
+		return r.Ingress
+	}
+	return kind.Ingress()
 }
 
 // DutyFunc claims the single-owner reconcile duty for one tick.
@@ -1093,7 +1106,7 @@ func (w *Worker) reconcile(
 	// against the base it was given. Which surfaces that applies to is
 	// [StampEndpoint]'s to decide, because the dashboard's pass writes these
 	// same rows and the two must not disagree.
-	StampEndpoint(&state, kind, w.currentEndpoint())
+	StampEndpoint(&state, reg.ingress(kind), w.currentEndpoint())
 	switch {
 	case forget:
 		// AND IT IS NOT ASKED AGAIN until the company document moves.
@@ -1145,7 +1158,7 @@ func (w *Worker) scheduleNow() Schedule {
 // StampEndpoint records the address a pass ran against, where that pass is
 // what keeps the address current.
 //
-// THREE-WAY on [Kind.Ingress]: IngressEngine (a pass registers the delivery,
+// THREE-WAY on who keeps it: IngressEngine (a pass registers the delivery,
 // so the address it ran against is the registered one) stamps; IngressNone
 // (nothing delivers) records none, or it would become an unactionable false
 // alarm once the base moved; IngressOperator (a person typed it at the app)
@@ -1153,9 +1166,13 @@ func (w *Worker) scheduleNow() Schedule {
 //
 // EXPORTED because two writers share these rows, the loop's tick and an
 // operator's dashboard pass, and the rule must not differ between them.
-func StampEndpoint(state *State, kind Kind, current string) {
-	if kind.Ingress() == IngressEngine {
+func StampEndpoint(state *State, by Ingress, current string) {
+	switch by {
+	case IngressEngine:
 		state.Endpoint = current
+	case IngressNone:
+		// A module's next version may take no events any more.
+		state.Endpoint = ""
 	}
 }
 

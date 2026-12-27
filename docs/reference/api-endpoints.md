@@ -2879,8 +2879,8 @@ A connection to a [module](../getting-started/configuration.md#modules) the comp
 ```
 
 - **`name`** is the module's under `modules`. A second connection to one module has a name of its own and the same `module.name`.
-- **`announce`** is what a person does at the app once the connection is made, as steps like `prepare`'s: a module's webhook is always typed in there, at the address in `public_url`.
-- **`kept`** are the values the engine keeps for the connection that nobody typed: a secret it made (`made`), which a person may have to paste at the app, and what the app answered with. `secret_name` is the name each is sealed under, and `value` is what it holds where that is no secret. A secret is read like any other, never here.
+- **`announce`** is what a person does at the app once the connection is made, as steps like `prepare`'s: they give it the address in `public_url` for its webhook. Where the module's program does that, there is no `announce`, `inbound_path` or `public_url`.
+- **`kept`** are the values the engine keeps for the connection that nobody typed: a secret it made (`made`), which a person may have to paste at the app, and what the app answered with. The secret of a webhook that the program sets up is not among them. `secret_name` is the name each is sealed under, and `value` is what it holds where that is no secret. A secret is read like any other, never here.
 - **Its form always has the hidden field `connection.module`**, the module it is to. Sending that alone makes the connection, with every answer still to come: some apps show their key only once they have the address and the secret above.
 
 **Each agent has a form of its own**, where the module has anything for each agent: something it asks, a value the engine keeps, an address its events arrive at. `seats` then lists every agent, those that are off too:
