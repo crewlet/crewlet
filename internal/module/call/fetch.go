@@ -157,6 +157,11 @@ func (c *Caller) ask(ctx context.Context, agent, place string, i *module.Issued)
 	answer, err := c.Send(ctx, &i.Request, For{Agent: agent})
 	now := c.now()
 	if err != nil {
+		if no, ok := errors.AsType[*Error](err); ok {
+			// Whatever became of this one, the request that needed it never
+			// went out.
+			no.Unsure = false
+		}
 		h := fetched{err: fmt.Errorf("fetching {%s}: %w", place, err)}
 		if no, ok := errors.AsType[*Error](err); ok && no.Outcome != module.Down && no.Outcome != module.Busy {
 			h.until = now.Add(refusedFor)

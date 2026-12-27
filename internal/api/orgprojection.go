@@ -1,6 +1,7 @@
 package api
 
 import (
+	"maps"
 	"slices"
 
 	"github.com/crewlet/crewlet/internal/agent/phase"
@@ -285,6 +286,7 @@ func orgProjection(company func() (*config.Company, *org.Organization),
 	b := orgBuilder{
 		models:  c.Providers.PhaseModels(),
 		servers: c.MCPServers,
+		modules: toolModules(c),
 		avatars: avatars(c),
 	}
 	return OrgProjection{
@@ -325,6 +327,9 @@ type orgBuilder struct {
 	// models is providers.llm's keys in config order and the LLM fleets.
 	models  phase.Models
 	servers []config.MCPServer
+
+	// modules is the connections whose tools each agent has, by its handle.
+	modules map[string][]string
 
 	// avatars is each authored seat's avatar by handle. The DOCUMENT's, not
 	// the running organisation's: how a seat is drawn is presentation the
@@ -396,12 +401,33 @@ func (b orgBuilder) llm(seat *org.Role) map[string][]string {
 	return out
 }
 
-// toolSources is the builtins, then each granted server in declaration order.
+// toolModules is every connection that gives an agent it is turned on for tools,
+// sorted, by the agent's handle.
+func toolModules(c *config.Company) map[string][]string {
+	out := map[string][]string{}
+	for role := range c.EachRole() {
+		for _, name := range slices.Sorted(maps.Keys(role.Integrations.Connections)) {
+			d, read := c.Connected(name)
+			if read && len(d.Tools) > 0 && config.SeatAccessOn(role.Integrations.Connections[name].Enabled) {
+				out[role.IdentityKey()] = append(out[role.IdentityKey()], name)
+			}
+		}
+	}
+	return out
+}
+
+// toolSources is the builtins, then each granted server in declaration order,
+// then each connection to a module the seat has the tools of.
 func (b orgBuilder) toolSources(seat *org.Role) []string {
 	out := []string{tools.OriginBuiltin}
 	for i := range b.servers {
 		if b.servers[i].Grants(seat) {
 			out = append(out, tools.Origin(b.servers[i].Name))
+		}
+	}
+	for _, name := range b.modules[seat.Handle()] {
+		if !seat.LimitOn(name).Off {
+			out = append(out, tools.Origin(name))
 		}
 	}
 	return out

@@ -167,6 +167,7 @@ func (r *reader) settle(d *Definition) {
 		}
 	}
 	r.settleOutgoing(d, perAgent)
+	r.settleTools(d)
 	r.settleIssued(values)
 	r.settleWebhook(d, values)
 	r.settleFills(d, values)
@@ -341,6 +342,17 @@ func known(u use, values map[half]map[string]*held) string {
 	}
 	slices.Sort(names)
 	return ": " + words.AndMore(names, 8)
+}
+
+// settleTools refuses a tool that nobody could be given while the connection
+// has the module's own name, which most have.
+func (r *reader) settleTools(d *Definition) {
+	for i, t := range d.Tools {
+		if room := MaxConnectionName(t.Name); len(d.Name) > room {
+			r.tools[i].fail("is %s to an agent, which is too long beside a module called %s: give one of the two a shorter name",
+				ToolName(d.Name, t.Name), d.Name)
+		}
+	}
 }
 
 func (r *reader) settleOutgoing(d *Definition, perAgent map[string]bool) {
