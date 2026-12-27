@@ -567,7 +567,7 @@ func (r *reader) settleRevoke(d *Definition, values map[half]map[string]*held) {
 			continue
 		}
 		for _, place := range a.Places() {
-			scope, name, _ := strings.Cut(place, ".")
+			scope, name, _ := strings.Cut(valuePlace(place), ".")
 			v := values[agentHalf][name]
 			switch {
 			case scope != agentHalf.String() || v == nil || !v.secret():
