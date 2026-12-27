@@ -204,7 +204,11 @@ func boxOf(set BoxSet, tool map[string]BoxValue) *Box {
 	}
 	var files []BoxFileLine
 	for _, f := range set.Files {
-		files = append(files, BoxFileLine{Path: f.Path, Value: f.Content.String(), Rewritten: f.Rewritten})
+		line := BoxFileLine{Path: f.Path, Value: f.Content.String(), Rewritten: f.Rewritten}
+		if f.Git != nil {
+			line.Git = f.Git.Said()
+		}
+		files = append(files, line)
 		if _, setting := set.Env[f.PathEnv]; f.PathEnv != "" && !setting {
 			// THE PATH AS EVERY BOX READS IT, from its home: the launch joins
 			// it onto the box's own, and a setting of the same name wins.
@@ -271,22 +275,24 @@ func boxDefaults(c *config.Company, handle string, vendors []Vendor) []BoxDefaul
 	return out
 }
 
-// BoxClash is a variable that a connection would set in a seat's box and that By
-// has already: the box has one value, and the connection's other tools reach the
-// second account.
+// BoxClash is what a connection would set in a seat's box and By has already: the
+// variable Env, or the account that git signs in to the host Git as. The box has one,
+// and the connection's other tools reach the second account.
 type BoxClash struct {
-	Env      string
+	Env, Git string
 	Kind, By integration.Kind
 }
 
-// BoxClashes is each [BoxClash] in the box of the seat with handle, by variable.
+// BoxClashes is each [BoxClash] in the box of the seat with handle, by host and
+// variable.
 func BoxClashes(c *config.Company, handle string) []BoxClash {
 	_, clashes := boxSets(c, roleOf(c, handle), VendorsOf(c))
 	return clashes
 }
 
 // boxSets is what each of vendors supplies to role's box, by its kind, less every
-// variable of a connection's that another has already, and those.
+// variable and every host of git's of a connection's that another has already, and
+// those.
 //
 // AN INTEGRATION OF THE ENGINE'S OWN HAS IT FIRST, so installing an app changes
 // nothing an agent already had. Then the connection named like its module, which
@@ -306,7 +312,8 @@ func boxSets(c *config.Company, role *config.Role, vendors []Vendor) (map[integr
 	slices.SortStableFunc(order, func(a, b Vendor) int {
 		return cmp.Or(cmp.Compare(rank(a), rank(b)), strings.Compare(string(a.Kind()), string(b.Kind())))
 	})
-	sets, has := map[integration.Kind]BoxSet{}, map[string]integration.Kind{}
+	sets := map[integration.Kind]BoxSet{}
+	has, signsIn := map[string]integration.Kind{}, map[string]integration.Kind{}
 	var clashes []BoxClash
 	for _, v := range order {
 		kind, set := v.Kind(), vendorDefaults(c, role, v)
@@ -323,15 +330,27 @@ func boxSets(c *config.Company, role *config.Role, vendors []Vendor) (map[integr
 		}
 		take(set.Credentials)
 		take(set.Env)
+		var files []BoxFile
 		for _, f := range set.Files {
+			if f.Git != nil {
+				at := strings.ToLower(f.Git.Said())
+				if by, taken := signsIn[at]; taken && connected {
+					clashes = append(clashes, BoxClash{Git: f.Git.Said(), Kind: kind, By: by})
+					continue
+				} else if !taken {
+					signsIn[at] = kind
+				}
+			}
 			if _, taken := has[f.PathEnv]; f.PathEnv != "" && !taken {
 				has[f.PathEnv] = kind
 			}
+			files = append(files, f)
 		}
+		set.Files = files
 		sets[kind] = set
 	}
 	slices.SortFunc(clashes, func(a, b BoxClash) int {
-		return cmp.Or(strings.Compare(a.Env, b.Env), strings.Compare(string(a.Kind), string(b.Kind)))
+		return cmp.Or(strings.Compare(a.Git, b.Git), strings.Compare(a.Env, b.Env), strings.Compare(string(a.Kind), string(b.Kind)))
 	})
 	return sets, clashes
 }

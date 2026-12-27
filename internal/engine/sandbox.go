@@ -428,6 +428,10 @@ type runEnv struct {
 	homePaths       map[string][]string
 	homeCredentials []string
 
+	// gitHosts are the hosts that the box's git signs in to with one of the
+	// integrations' files ([seataccess.BoxFile.Git]).
+	gitHosts []sandbox.GitHost
+
 	// left is why an integration put nothing in the box, by its kind: what an
 	// agent still has to be given there ([seataccess.BoxFill.Left]).
 	left map[integration.Kind]string
@@ -706,10 +710,14 @@ func (e *Engine) runEnvironment(ctx context.Context, c *Company, seat *org.Role,
 		if out.leaves(d.Kind, fill) {
 			continue
 		}
-		// ITS VARIABLE NAMES A FILE THE BOX HOLDS: one written here, or a
+		// ITS VARIABLE, OR GIT, NAMES A FILE THE BOX HOLDS: one written here, or a
 		// rewritten one the poll writes once issued. A name a layer sets is its.
-		if _, set := merged[d.File.PathEnv]; d.File.PathEnv != "" && !set && (len(fill.Missing) == 0 || d.File.Rewritten) {
+		held := len(fill.Missing) == 0 || d.File.Rewritten
+		if _, set := merged[d.File.PathEnv]; d.File.PathEnv != "" && !set && held {
 			out.atHome(d.File.PathEnv, []string{"", "/" + d.File.Path})
+		}
+		if d.File.Git != nil && held {
+			out.signsGitIn(c, seat, d.Kind, d.File.Path, d.File.Git, resolver.LookupOK)
 		}
 		if len(fill.Missing) > 0 {
 			facts.hold(d.File.Path, fill.Missing, false, "", false)
@@ -722,9 +730,16 @@ func (e *Engine) runEnvironment(ctx context.Context, c *Company, seat *org.Role,
 		supplied[d.File.Path] = fill.Whole()
 		out.secrets = append(out.secrets, fill.Secrets...)
 	}
+	for _, host := range out.gitHosts {
+		if supplied == nil {
+			supplied = map[string]string{}
+		}
+		path, identity := host.Identity()
+		supplied[path] = identity
+	}
 	if supplied != nil {
-		out.setup = append([]sandbox.SetupStep{{Name: integrationFilesStep, Files: supplied, Credentials: true}},
-			out.setup...)
+		out.setup = append([]sandbox.SetupStep{{Name: integrationFilesStep, Files: supplied, Credentials: true,
+			Brief: sandbox.GitHostsBrief(out.gitHosts)}}, out.setup...)
 	}
 
 	out.gap = gap.missing(seat.Handle(), "the run")
