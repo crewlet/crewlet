@@ -115,9 +115,12 @@ func anErasedAddressIsNowhere(w *world) {
 	}
 }
 
+// NO DELETION TAKES EVERYTHING BY MISTAKE. A filter whose fields are there and say nothing, as a
+// request with an empty list has them, names nothing either.
 func aDeletionNamesSomething(w *world) {
 	in := w.taken(tom, "maya")
-	for _, f := range []email.Filter{{}, {Largest: true}} {
+	for _, f := range []email.Filter{{}, {Largest: true}, {States: []email.State{}}, {Before: time.Time{}.In(time.FixedZone("east", 3600))},
+		{States: []email.State{}, Largest: true}} {
 		if n, err := w.book.Delete(w.Context(), f); !errors.Is(err, book.ErrNoFilter) || n != 0 {
 			w.Errorf("a deletion that names nothing took %d: %v", n, err)
 		}
@@ -163,7 +166,7 @@ func anAnswerOutlivesItsAgent(w *world) {
 	w.check(rewrite, email.WordRewriteSecret)
 	waits := w.taken(eve, "maya")
 	bens := w.taken(eve, "ben")
-	n, err := w.book.Delete(w.Context(), email.Filter{Agent: "maya"})
+	n, err := w.book.Delete(w.Context(), email.Filter{Agent: "maya", States: []email.State{}}) // which leaves no state out
 	w.must(err, "delete an agent's email")
 	if n != 4 {
 		w.Errorf("%d emails went, want the two that were answered, their answer and the draft nobody will rewrite", n)

@@ -2,7 +2,6 @@ package book
 
 import (
 	"errors"
-	"reflect"
 	"slices"
 	"time"
 
@@ -25,6 +24,13 @@ func Picks(v View, f email.Filter, r Row) bool {
 		(f.Before.IsZero() || r.At.Before(f.Before))
 }
 
+// namesNothing is whether f leaves no row out. It asks each field what [Picks] asks it: a list
+// that is there and empty, or a zero time of another zone, names nothing either.
+func namesNothing(f email.Filter) bool {
+	return f.ID == uuid.Nil && f.Thread == uuid.Nil && f.Agent == "" && f.Ref == "" && f.Address.IsZero() &&
+		len(f.States) == 0 && f.Before.IsZero()
+}
+
 // ErrNoFilter is a deletion that names nothing, which would delete everything. Whoever
 // wants that says so with a time.
 var ErrNoFilter = errors.New("say which emails to delete: an address, an agent, or everything older than a time")
@@ -38,16 +44,16 @@ var ErrNoFilter = errors.New("say which emails to delete: an address, an agent, 
 // Each is deleted once it is at rest, and until then nobody finds it by the agent, whose
 // handle may be another's by now.
 func Delete(v View, l Limits, f email.Filter, rows []Row) (Change, error) {
-	largest := f
-	largest.Largest = false
-	if reflect.DeepEqual(largest, email.Filter{}) {
+	if namesNothing(f) {
 		return Change{}, ErrNoFilter
 	}
 	d, err := decide(v, l, VerbDelete)
 	if err != nil {
 		return Change{}, err
 	}
-	gone := f.Agent != "" && reflect.DeepEqual(largest, email.Filter{Agent: f.Agent})
+	but := f
+	but.Agent = ""
+	gone := namesNothing(but)
 	for _, r := range rows {
 		if !gone || r.AtRest() || !d.goesOn(&r) {
 			if err := d.drop(r, r.State); err != nil {
