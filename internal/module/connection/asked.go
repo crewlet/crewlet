@@ -36,13 +36,13 @@ func (c *Connection) asked(ctx context.Context, p Pass) ([]integration.Finding, 
 // look: the agents' own accounts, which come after this, need no webhook.
 func (c *Connection) registered(ctx context.Context, p Pass) ([]integration.Finding, error) {
 	var (
-		answer *ask.WebhookAnswer
-		failed *host.RunError
+		answer  *ask.WebhookAnswer
+		stopped string // why there is none
 	)
 	err := c.keeping(ctx, p, func(keep ask.Keeper) (err error) {
 		answer, err = p.Asker.KeepWebhook(ctx, p.PublicURL+c.Inbound(""), keep)
 		if run, ok := errors.AsType[*host.RunError](err); ok {
-			failed, err = run, nil
+			answer, stopped, err = nil, unstopped(run.Why), nil
 		}
 		return err
 	})
@@ -50,10 +50,10 @@ func (c *Connection) registered(ctx context.Context, p Pass) ([]integration.Find
 	switch {
 	case err != nil:
 		return nil, err
-	case failed != nil:
+	case answer == nil:
 		return []integration.Finding{{
 			Kind: integration.FindingIngressPending, Subject: subject, Title: "Webhook not settled",
-			Detail: "The " + c.Module.Title + " module could not see to it that events arrive: " + unstopped(failed.Why),
+			Detail: "The " + c.Module.Title + " module could not see to it that events arrive: " + stopped,
 			Remedy: "Wait for the next try, or check again",
 		}}, nil
 	}
