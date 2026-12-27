@@ -41,6 +41,7 @@ func TestWhatAnEndSaysOfTheEmail(t *testing.T) {
 		{"a crash while its caller goes", late, ended(walled.Crashed), "crashed", "its kind"},
 
 		{"killed", t.Context(), ended(walled.Killed), outcomeKilled, (&walled.EndError{Reason: walled.Killed}).Error()},
+		{"no thread for it", t.Context(), ended(walled.OutOfThreads), outcomeKilled, (&walled.EndError{Reason: walled.OutOfThreads}).Error()},
 		{"its caller has gone", late, walled.ErrStopped, outcomeStopped, ""},
 		{"its caller has gone, without a word", late, io.ErrUnexpectedEOF, outcomeStopped, ""},
 		{"no process", t.Context(), fmt.Errorf("%w: no memory", errNotStarted), outcomeNotStarted, "there is no process for it: no memory"},

@@ -71,7 +71,7 @@ type outcome string
 const (
 	outcomeDone       outcome = "done"
 	outcomeStopped    outcome = "stopped"     // its caller has no more time, or the server closed
-	outcomeKilled     outcome = "killed"      // by somebody else on this machine
+	outcomeKilled     outcome = "killed"      // by this machine, or for want of a thread
 	outcomeNotStarted outcome = "not_started" // there never was one
 	outcomeNotHeld    outcome = "not_held"    // it got past a wall when it tried
 	outcomeFailed     outcome = "failed"      // on the engine's side, as where the email cannot be read
@@ -108,7 +108,9 @@ func judged(ctx context.Context, err error) (outcome, string) {
 			return outcome(WhyOutOfTime), end.Error()
 		case walled.BrokeRules:
 			return outcome(WhyLied), end.Why
-		case walled.Killed:
+		case walled.Killed, walled.OutOfThreads:
+			// Of the second nobody can tell whether it was the email or a machine that has
+			// no thread left, and then it is not the email.
 		}
 		return outcomeKilled, end.Error()
 	case errors.As(err, &said):
