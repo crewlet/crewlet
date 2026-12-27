@@ -161,6 +161,11 @@ func TestHowARunWithoutAnAnswerEnds(t *testing.T) {
 		t.Errorf("one that ends without a word: %v, and it said %q", err, said.String())
 	}
 
+	if _, err := native.Run(t.Context(), plays("one that says nothing"), json.RawMessage(`{}`), newVendor(0)); err == nil ||
+		!strings.Contains(err.Error(), "ended without an answer") {
+		t.Errorf("one that ends well and says nothing: %v", err)
+	}
+
 	var broken *protocol.Broken
 	if _, err := native.Run(t.Context(), plays("one that prints"), json.RawMessage(`{}`), newVendor(0)); !errors.As(err, &broken) {
 		t.Errorf("one that prints: %v, want that it broke the protocol", err)

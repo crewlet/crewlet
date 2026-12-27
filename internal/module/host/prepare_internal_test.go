@@ -8,13 +8,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/module/host/protocol"
+	"github.com/crewlet/crewlet/internal/nativelib"
 )
 
 // alone is a host with a folder of its own, for a case that counts compiles or damages
@@ -141,6 +141,109 @@ func TestACompileThatHangs(t *testing.T) {
 	serves(t, h, "tracker")
 }
 
+// A COMPILER THAT BREAKS leaves its last words for whoever built the program.
+func TestACompilerThatBreaks(t *testing.T) {
+	h := alone(t)
+	h.first(true, "breaks")
+	failed := wantReason(t, h.Prepare(t.Context(), shipped("tracker", answers)), Unloadable, "compiling it ended with exit status 2")
+	if failed.Said != "panic: index out of range" {
+		t.Errorf("it left the words %q", failed.Said)
+	}
+}
+
+// A PROGRAM IS COMPILED ONCE ON A NODE, however many runs wait for it and however many
+// engines keep their programs in one folder.
+func TestAProgramIsCompiledOnce(t *testing.T) {
+	one, other := alone(t), alone(t)
+	other.dir = one.dir
+	var compiled atomic.Int32
+	p := shipped("tracker", answers)
+	var runs []<-chan outcome
+	for _, h := range []*Host{one, other} {
+		h.command = func(args []string) *exec.Cmd {
+			if compiles(args) {
+				compiled.Add(1)
+			}
+			return workerProcess(args)
+		}
+		for range 3 {
+			runs = append(runs, begun(t, h, p, `{}`, newVendor()))
+		}
+	}
+	for _, run := range runs {
+		wantAnswer(t, <-run, `{"protocol":1,"question":{}}`)
+	}
+	if n := compiled.Load(); n != 1 {
+		t.Errorf("it was compiled %d times, want once", n)
+	}
+}
+
+// A CALLER THAT LEAVES DURING A COMPILE leaves it to go on, for whoever comes next.
+func TestACompileOutlivesItsCaller(t *testing.T) {
+	h := alone(t)
+	began, goOn := make(chan struct{}, 2), make(chan struct{})
+	h.command = func(args []string) *exec.Cmd {
+		if compiles(args) {
+			began <- struct{}{}
+			<-goOn
+		}
+		return workerProcess(args)
+	}
+	ctx, leave := context.WithCancel(t.Context())
+	left := make(chan error, 1)
+	go func() { left <- h.Prepare(ctx, shipped("tracker", answers)) }()
+	<-began
+	leave()
+	if err := <-left; !errors.Is(err, context.Canceled) {
+		t.Errorf("the caller that left was told %v, want %v", err, context.Canceled)
+	}
+	close(goOn)
+	serves(t, h, "tracker")
+	if len(began) != 0 {
+		t.Error("it was compiled again for the next")
+	}
+}
+
+// CLOSING A HOST ENDS A COMPILE, which could else keep the engine for minutes.
+func TestAHostIsClosedDuringACompile(t *testing.T) {
+	h := alone(t)
+	started := h.first(true, "hangs")
+	prepared := make(chan error, 1)
+	go func() { prepared <- h.Prepare(t.Context(), shipped("tracker", answers)) }()
+	eventually(t, "the compile to start", func() bool { return started.Load() == 1 })
+	h.Close()
+	if err := <-prepared; !errors.Is(err, ErrClosed) {
+		t.Errorf("the compile under way ended with %v, want %v", err, ErrClosed)
+	}
+}
+
+// A WORKER THAT DOES NOT SAY THAT IT HAS LOADED, in time and in words the engine reads, is
+// ended, and the run has another.
+func TestAWorkerThatDoesNotSayItHasLoaded(t *testing.T) {
+	for what, as := range map[string][]string{"it says nothing": {"hangs"}, "it says it wrong": {"lies", "{", silent}} {
+		t.Run(what, func(t *testing.T) {
+			h, workers := alone(t), 0
+			h.command = func(args []string) *exec.Cmd {
+				if compiles(args) {
+					return workerProcess(args)
+				}
+				h.limits.loading = time.Minute
+				if workers++; workers > 1 {
+					return workerProcess(args)
+				}
+				if as[0] == "hangs" {
+					h.limits.loading = 50 * time.Millisecond
+				}
+				return exec.Command(os.Args[0], as...)
+			}
+			serves(t, h, "tracker")
+			if workers != 2 {
+				t.Errorf("it took %d workers, want two", workers)
+			}
+		})
+	}
+}
+
 // WHAT IS KEPT OF A PROGRAM CAN BE DAMAGED OR TAKEN AWAY, and the next worker's first run
 // then brings it back, as often as that happens.
 func TestAProgramIsBroughtBack(t *testing.T) {
@@ -201,11 +304,11 @@ func TestAProgramIsBroughtBack(t *testing.T) {
 // nothing.
 func TestAProgramThatNeverLoads(t *testing.T) {
 	h := alone(t)
-	var compiles, workers atomic.Int32
+	var compiled, workers atomic.Int32
 	broken := true
 	h.command = func(args []string) *exec.Cmd {
-		if slices.Contains(args, "-compile=true") {
-			compiles.Add(1)
+		if compiles(args) {
+			compiled.Add(1)
 		} else if workers.Add(1); broken {
 			return exec.Command(os.Args[0], "ends")
 		}
@@ -216,7 +319,7 @@ func TestAProgramThatNeverLoads(t *testing.T) {
 		_, err := h.Run(t.Context(), p, json.RawMessage(`{}`), newVendor())
 		wantReason(t, err, Unloadable, "exit status 0")
 	}
-	if c, w := compiles.Load(), workers.Load(); c != 2 || w != 2 {
+	if c, w := compiled.Load(), workers.Load(); c != 2 || w != 2 {
 		t.Errorf("it was compiled %d times and started %d times, want each twice", c, w)
 	}
 	broken = false
@@ -247,6 +350,12 @@ func TestAFolderOthersWriteToIsRefused(t *testing.T) {
 	}
 	if failed := (*RunError)(nil); errors.As(err, &failed) {
 		t.Errorf("the node's fault is told as the program's: %v", err)
+	}
+	// The error says how to have another.
+	another := t.TempDir()
+	t.Setenv(nativelib.CacheEnv, another)
+	if h := New(Config{}); !strings.HasPrefix(h.dir, another) {
+		t.Errorf("with %s set to %s, programs are kept in %s", nativelib.CacheEnv, another, h.dir)
 	}
 }
 

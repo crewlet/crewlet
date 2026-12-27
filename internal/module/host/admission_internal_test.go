@@ -49,6 +49,25 @@ func TestAHostHoldsProgramsToItsNodesLine(t *testing.T) {
 	}
 }
 
+// A NODE RUNS SO MANY AT ONCE, whichever modules they belong to.
+func TestANodeHasSoManyRuns(t *testing.T) {
+	h, v := node(t, func(l *limits) { l.runs, l.each = 2, 2 }), newVendor()
+	first, second := shipped("first", asks), shipped("second", asks)
+	h.prepared(t, first, second)
+	runs := []<-chan outcome{begun(t, h, first, `{}`, v), begun(t, h, second, `{}`, v)}
+	<-v.came
+	<-v.came
+	runs = append(runs, begun(t, h, first, `{}`, v))
+	h.queued(t, 1)
+	if n := len(v.came); n != 0 {
+		t.Errorf("%d runs more than a node has at once have begun", n)
+	}
+	close(v.pass)
+	for _, run := range runs {
+		wantAnswer(t, <-run, `"asked"`)
+	}
+}
+
 // NO MODULE HAS MORE THAN ITS HALF of a node's runs: past it, its runs wait, and those
 // of another that came after them go first.
 func TestAModuleLeavesRoomForTheOthers(t *testing.T) {
@@ -169,6 +188,18 @@ func TestAWorkerThatIsLeavingHoldsItsMemory(t *testing.T) {
 	h.charged, h.leaving = 30, 0
 	if !h.room(40, nil) {
 		t.Error("it is still refused once that worker is gone")
+	}
+
+	// One that has just loaded when it is told to is charged what it holds all the
+	// same, and all of that is given back.
+	h.charged, h.leaving = 50, 50
+	w := &process{h: h, i: &installed{}, charge: 50, leaving: true, from: &preparation{}}
+	h.loaded(w, 20)
+	if h.charged != 20 || h.leaving != 20 {
+		t.Errorf("a worker that holds 20 bytes is charged %d, %d of them leaving", h.charged, h.leaving)
+	}
+	if h.gone(w); h.charged != 0 || h.leaving != 0 {
+		t.Errorf("once it is gone, %d bytes are still charged, %d of them leaving", h.charged, h.leaving)
 	}
 }
 

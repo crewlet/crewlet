@@ -178,6 +178,14 @@ func TestNullIsAValue(t *testing.T) {
 	}
 }
 
+// A value that is no JSON is the engine's fault. The program is told so in a line it can
+// read.
+func TestAValueThatIsNoJSON(t *testing.T) {
+	p := asked(t, &engine{read: func(context.Context, string) (json.RawMessage, error) { return json.RawMessage(`{`), nil }})
+	p.writes(`{"call":1,"read":"cursor"}`)
+	p.reads(`{"result":1,"failed":"the engine could not do this; the node's log says why"}`)
+}
+
 // ONLY WORDS MEANT FOR THE PROGRAM REACH IT. Another error's text can hold an
 // address with the company's key in it.
 func TestAProgramIsToldOnlyWhatItMayKnow(t *testing.T) {
@@ -401,6 +409,30 @@ func TestTheRestOfAnAnswerIsGivenUp(t *testing.T) {
 	p.talk.End()
 	<-closed
 }
+
+// A piece on its way when its answer is given up still comes, and is the last.
+func TestAPieceOnItsWayIsTheLast(t *testing.T) {
+	reads, goOn, closed := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	pieces := func(n int) io.Reader { return strings.NewReader(strings.Repeat("a", n*protocol.PieceBytes)) }
+	slow := readerFunc(func([]byte) (int, error) { close(reads); <-goOn; return 0, io.EOF })
+	p := asked(t, &engine{send: func(context.Context, protocol.Request) (protocol.Response, error) {
+		return protocol.Response{Status: 200, Body: &watched{Reader: io.MultiReader(pieces(2), slow, pieces(2)), closed: closed}}, nil
+	}})
+	p.writes(`{"call":1,"send":{"method":"GET","url":"https://api.example.com/"}}`)
+	p.line()
+	p.writes(`{"call":2,"more":1}`)
+	<-reads
+	p.writes(`{"close":1}`)
+	close(goOn)
+	if line := p.line(); !strings.HasPrefix(line, `{"result":2,"body":"aaa`) || strings.Contains(line, `"more"`) {
+		t.Errorf("the piece on its way came as %.40s … %s", line, line[max(0, len(line)-20):])
+	}
+	<-closed
+}
+
+type readerFunc func([]byte) (int, error)
+
+func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
 
 // NOTHING OF A RUN OUTLIVES ITS END: a write still under way is told to stop, and End
 // waits until it has.
