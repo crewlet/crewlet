@@ -429,7 +429,7 @@ func (t *arriving) of(agent string) Row {
 	}
 	r.Agent, r.Kind, r.At = agent, t.a.Kind, t.l.Now
 	r.Subject = textcut.Within(t.a.Subject, maxSubject)
-	r.SPF, r.New = t.a.SPF, t.isNew
+	r.SPF, r.New = r.SPF || t.a.SPF, t.isNew // whoever sends a copy on takes nothing back
 	r.Keys.Agent, r.Keys.Same, r.Keys.Word = agent, t.sameKey, t.wordKey
 	t.party(&r, t.a.Writer)
 	return r
@@ -707,7 +707,7 @@ func (t *arriving) perDay() (email.Room, error) {
 		rows, err := t.pick(Pick{Column: c, Key: t.key(c, text), Since: t.l.Windows[0].Start})
 		today := map[[2]string]bool{{t.sameKey, t.wordKey}: true}
 		for _, r := range rows {
-			if !r.Out && (t.l.today(r.Counted) || r.State != email.StateChecked && t.l.today(r.At)) {
+			if !r.Out && t.speaks(r) && (t.l.today(r.Counted) || r.State != email.StateChecked && t.l.today(r.At)) {
 				today[[2]string{r.Keys.Same, r.Keys.Word}] = true
 			}
 		}
@@ -738,6 +738,13 @@ var stoppedStates = []email.State{email.StateChecked, email.StateRefused, email.
 
 func stops(w email.Word) bool { return w == email.WordSpam || w == email.WordAttack }
 
+// speaks is whether r counts against the writer of this email, for his day and for shutting him
+// out. WHAT A SIGNATURE ALONE PROVES SAYS NOTHING AGAINST WHAT HIS OWN SERVER BRINGS. It holds on
+// every copy that anybody sends on, so whoever has three bad ones, such as automatic answers that
+// quote him, would shut out everybody at their writer's domain. Among each other they count, and
+// what his own server brought counts for both.
+func (t *arriving) speaks(r Row) bool { return r.SPF || !t.a.SPF }
+
 // stop notes on an email that the check stopped whether it shuts its writer out: whether it
 // is the last of too many different ones. THOSE ARE AS MANY AS THE MODELS WERE ASKED ABOUT: the
 // same words sent three times were judged once. At a domain that nobody knows all emails
@@ -758,7 +765,7 @@ func (t *arriving) stop(r *Row) error {
 	}
 	different := map[string]bool{t.wordKey: true}
 	for _, o := range rows { // nobody else is at a domain that nobody knows
-		if stops(o.Word) && t.l.fresh(o.Asked, stoppedWithin) {
+		if stops(o.Word) && t.speaks(o) && t.l.fresh(o.Asked, stoppedWithin) {
 			different[o.Keys.Word] = true
 		}
 	}
@@ -790,7 +797,7 @@ func (t *arriving) shutOut() (email.Room, error) {
 	}
 	room := roomy
 	for _, r := range rows {
-		if r.Shuts != ShutsNobody && t.l.fresh(r.Asked, ShutOutFor) {
+		if r.Shuts != ShutsNobody && t.speaks(r) && t.l.fresh(r.Asked, ShutOutFor) {
 			room = worst(room, email.Room{May: email.MayNo, Limit: LimitShutOut, Until: r.Asked.Add(ShutOutFor)})
 		}
 	}

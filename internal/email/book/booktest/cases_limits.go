@@ -24,6 +24,7 @@ var limitCases = []suiteCase{
 	{"ThreeStoppedEmailsShutAWriterOut", threeStoppedEmailsShutAWriterOut},
 	{"AMailServiceIsNeverCountedOrShutOutWhole", aMailServiceIsNeverCountedWhole},
 	{"TheTenantsOfOneDomainCountEachForItself", theTenantsOfOneDomain},
+	{"ASignatureAloneSpeaksAgainstNobodysServer", aSignatureAloneSpeaksAgainstNobodysServer},
 	{"YourOwnPeopleAndSystemsAreNeverShutOut", yourOwnAreNeverShutOut},
 	{"OnlyWhoWeWroteToAnswersOurEmail", onlyWhoWeWroteToAnswers},
 	{"AnAddressThatDoesNotExistIsNotUsedAgain", anAddressThatDoesNotExist},
@@ -404,6 +405,82 @@ func theTenantsOfOneDomain(w *world) {
 	}
 	if s := w.look(w.mail(at("n4", "spammer"), "maya")); s.Room.Limit != book.LimitShutOut {
 		w.Errorf("three of one tenant were stopped: %s", words(s))
+	}
+}
+
+// A SIGNED EMAIL CAN BE SENT ON BY ANYBODY, and is its writer's all the same. So one that no
+// server of his brought uses up nothing of what his own server may bring, and shuts nobody out
+// there: a stranger who had the automatic answers of a help desk could shut out its company.
+// Against others of its kind it counts, and so does what his own server brought.
+func aSignatureAloneSpeaksAgainstNobodysServer(w *world) {
+	brought := func(from string, bySelf bool) email.Arrival {
+		a := w.mail(outsider(from), "maya")
+		a.SPF = bySelf
+		return a
+	}
+	asked := func(from string, bySelf bool, word email.Word) email.Arrival {
+		a := says(brought(from, bySelf), word)
+		a.Gone = true // so that none of them takes a place for its answer
+		w.take(a)
+		return a
+	}
+	// Three bad ones, each from another address, as nobody at that domain is known.
+	for i := range 3 {
+		asked(fmt.Sprintf("n%d@customer.example", i), false, email.WordAttack)
+	}
+	if r := w.look(brought("tom@customer.example", true)).Room; r.May != email.MayYes {
+		w.Errorf("three copies that somebody sent on shut out Tom's own server: %+v", r)
+	}
+	asked("ann@customer.example", true, email.WordAttack)
+	if r := w.look(brought("tom@customer.example", true)).Room; r.May != email.MayYes {
+		w.Errorf("one bad one of the own server's is the fourth: %+v", r)
+	}
+	if r := w.look(brought("tom@customer.example", false)).Room; r.Limit != book.LimitShutOut {
+		w.Errorf("a spammer who signs his emails is not shut out after three: %+v", r)
+	}
+
+	// The same for a writer's five of a day, and for the ten of his domain.
+	for _, c := range []struct {
+		limit string
+		most  int
+		from  func(i int) string
+	}{
+		{book.LimitWriter, 5, func(int) string { return "ann@bakery.example" }},
+		{book.LimitDomain, 10, func(i int) string { return fmt.Sprintf("n%d@garage.example", i) }},
+	} {
+		for i := range c.most {
+			asked(c.from(i), false, email.WordFine)
+		}
+		if r := w.look(brought(c.from(c.most), false)).Room; r.May != email.MayLater || r.Limit != c.limit {
+			w.Errorf("%s: after %d copies one more has room: %+v", c.limit, c.most, r)
+		}
+		if r := w.look(brought(c.from(c.most), true)).Room; r.May != email.MayYes {
+			w.Errorf("%s: %d copies used up what the own server may bring: %+v", c.limit, c.most, r)
+		}
+		for i := range c.most {
+			asked(c.from(i), true, email.WordFine)
+		}
+		if r := w.look(brought(c.from(c.most), true)).Room; r.May != email.MayLater || r.Limit != c.limit {
+			w.Errorf("%s: after %d of his own server's one more has room: %+v", c.limit, c.most, r)
+		}
+	}
+
+	// What his own server brought counts however the next one comes.
+	for range 5 {
+		asked("bob@forge.example", true, email.WordFine)
+	}
+	if r := w.look(brought("bob@forge.example", false)).Room; r.Limit != book.LimitWriter {
+		w.Errorf("after five of a writer's own server a copy has room: %+v", r)
+	}
+
+	// And it stays his own server's, also where somebody sends the very same one on.
+	for i := range 3 {
+		copied := again(asked(fmt.Sprintf("n%d@spam.example", i), true, email.WordSpam))
+		copied.SPF = false
+		w.take(copied)
+	}
+	if r := w.look(brought("new@spam.example", true)).Room; r.Limit != book.LimitShutOut {
+		w.Errorf("a spammer sends his own emails on, and is not shut out: %+v", r)
 	}
 }
 
