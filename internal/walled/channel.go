@@ -28,8 +28,9 @@ import (
 // What fails ends its direction, since nothing after it could be told apart: a context
 // that is over in the middle does. Only what says so below leaves the channel as it was.
 //
-// In the engine, receiving from a process that is gone says how it ended ([EndError]), and
-// what a job of it could not have said ends the process.
+// In the engine, receiving from a process that is gone says how it ended ([EndError]), from
+// a job that went without a word it is [io.ErrUnexpectedEOF], and what a job could not have
+// said ends the process.
 type Channel struct {
 	sock    *os.File
 	from    io.Reader // what sock says
