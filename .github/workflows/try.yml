@@ -14,11 +14,16 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'suite ./internal/chatlet'
-          - 'pins -'
-          - 'brksay v4-evicted-uncounted'
+          - 'say ./internal/engine TestANodeAsksWhereIt|TestARefusedSnapshot|TestANodeWithNothingRead 2'
+          - 'say ./internal/engine TestANodeAsksNothing|TestABackupsDatabasePutBack|TestALogWrittenOnPast 2'
+          - 'say ./internal/engine TestANodeGoesBack|TestANodesSnapshotCosts|TestATrimBeforeTheSnapshots 2'
+          - 'say ./internal/engine TestAHoldPutWhile|TestARestoreOfABusy|TestAFloorThatCould|TestATrimStopped|TestARestoreOver 1'
+          - 'lint ./internal/engine ./internal/statelog ./internal/api ./cmd/crewlet ./internal/chatlet'
           - 'gates'
-          - 'lint ./internal/statelog ./internal/chatlet'
+          - 'digest internal/engine/statelog.go (*Engine).join (*Engine).startStateLog (*stateLog).start'
+          - 'suite ./internal/statelog ./internal/api ./cmd/crewlet'
+          - 'brkset q01-by-number q02-a-trim-loses q03-unread-over-rows q04-unread-beside-own-word q05-asked-forgotten-with-the-file q06-asked-though-read-since q07-went-on-past-it q08-reanchored-asked-again q09-first-word-counts q10-decision-takes-records q11-unread-word-stays q20-older-generation-fits q21-rebuilt-fits q22-trimmed-fits q23-each-own-weighed q24-last-record-unread q25-rows-past-it-unread q26-no-rows-fits '
+          - 'brkset q60-command-unsaid q61-refusal-unsaid q62-puts-back-at-once '
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -27,7 +32,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 3eead039cd3e171f7316cef4328740a935045791
+          ref: 03b8b92e03e9ada4e3eda037c3a7cee8ef479955
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:

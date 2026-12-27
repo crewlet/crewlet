@@ -14,6 +14,8 @@ gates) # make test-gates, as CI's build + vet runs it
 	sudo sysctl -q -w kernel.apparmor_restrict_unprivileged_userns=0
 	make test-gates > /tmp/m.log 2>&1; rc=$?
 	echo "== GATES rc $rc"; [ $rc = 0 ] && tail -n 6 /tmp/m.log | cut -c1-300 || { grep -E -- '--- FAIL|_test\.go:[0-9]+:|^FAIL|Error' /tmp/m.log | cut -c1-600 | head -60; tail -n 15 /tmp/m.log | cut -c1-400; }; exit $rc ;;
+digest) # FILE NAME...: the operator's fingerprints of declarations
+	(cd "$PWD/../rig/digest" && go build -o /tmp/digest .) && /tmp/digest "$@" ;;
 pins) # BREAK|-...: the seeds that every run lives, under each break
 	for n in "$@"; do
 		git checkout -q -- .; [ "$n" = - ] || python3 "$PWD/../rig/brk.py" "$PWD/../rig" "$n" || exit 4
