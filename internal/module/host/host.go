@@ -197,7 +197,9 @@ func workerProcess(args []string) *exec.Cmd {
 
 // Run asks p's program one question and returns its answer. A run without one is a
 // [RunError], ctx's own error, or [ErrClosed]. calls answers what the program asks for
-// meanwhile, and has been let go of when Run returns.
+// meanwhile, and has been let go of when Run returns. IT ASKS THIS HOST FOR NO RUN of its
+// own: that would wait for a turn which this run, or others like it, keep until calls
+// has answered.
 //
 // ctx is how long the caller waits in all: for its turn, for the vendor, and for the
 // program, which has a time of its own that stands still while it waits for calls.
