@@ -11,8 +11,7 @@
  * IN THE VENDOR'S OWN TERMS. A level is the identifier the vendor's API takes
  * (a GitLab `access_level` such as "30", or
  * "member_role:<id>"; a Jira project role id; a Confluence space role id, or
- * sorted "<op>:<target>" permissions; Cloudflare's `read`, `operate`, `configure` or `secure`,
- * Crewlet's own sets of permission groups; DigitalOcean's `read`, `operate` or
+ * sorted "<op>:<target>" permissions; DigitalOcean's `read`, `operate` or
  * `administer`, each a set of DigitalOcean token scopes sent as its `grants`;
  * Scaleway's `read`, `operate` or `administer`, Crewlet's own sets of Scaleway
  * permission sets; AWS's `read`, `operate` or `administer`, Crewlet's own
@@ -36,7 +35,6 @@ export type AccessLaneKey =
   | "jira"
   | "confluence"
   | "slack"
-  | "cloudflare"
   | "digitalocean"
   | "scaleway"
   | "aws"
@@ -97,7 +95,7 @@ interface AccessLevel {
 
 /**
  * One permission a lane's live catalogue offers a seat beside its level (a
- * Cloudflare permission group), as the company's connection can grant it now.
+ * Google Cloud role), as the company's connection can grant it now.
  */
 export interface AccessGrantEntry {
   /** The vendor's own name for it, which a grant stores ("Origin Write"). */

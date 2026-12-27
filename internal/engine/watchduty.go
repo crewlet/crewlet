@@ -12,7 +12,6 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/check"
 	"github.com/crewlet/crewlet/internal/check/reads"
-	"github.com/crewlet/crewlet/internal/cloudflare"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/fleettime"
@@ -343,12 +342,7 @@ func watchRateLimited(err error) bool {
 	if no, ok := errors.AsType[*call.Error](err); ok && no.Outcome == module.Busy {
 		return true
 	}
-	for _, status := range []int{googleauth.Status(err), cloudflare.Status(err)} {
-		if status == http.StatusTooManyRequests {
-			return true
-		}
-	}
-	return false
+	return googleauth.Status(err) == http.StatusTooManyRequests
 }
 
 // ---- watch_work_item's side --------------------------------------------- //

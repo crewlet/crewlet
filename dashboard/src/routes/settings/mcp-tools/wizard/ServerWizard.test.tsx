@@ -62,22 +62,22 @@ const LINEAR: McpCatalogueEntry = {
   updated_at: null,
 };
 
-/** Cloudflare, which its integration signs in for each agent it has turned on. */
-const CLOUDFLARE: McpCatalogueEntry = {
+/** DigitalOcean, which its integration signs in for each agent it has turned on. */
+const DIGITALOCEAN: McpCatalogueEntry = {
   ...LINEAR,
-  id: "cloudflare",
-  name: "cloudflare",
-  title: "Cloudflare",
-  vendor: "cloudflare",
-  description: "The Cloudflare API.",
-  url: "https://mcp.cloudflare.com/mcp",
+  id: "digitalocean",
+  name: "digitalocean",
+  title: "DigitalOcean",
+  vendor: "digitalocean",
+  description: "The DigitalOcean API.",
+  url: "https://mcp.digitalocean.com/mcp",
   headers: [{ ...LINEAR.headers[0]!, from_integration: true, format: "Bearer <token>" }],
   auth: ["integration", "oauth", "headers"],
-  integration: "cloudflare",
+  integration: "digitalocean",
 };
 
-/** Cloudflare's Agents tab with the given seats on, the rest off. */
-function cloudflareAccess(on: readonly string[]): AccessAnswer {
+/** DigitalOcean's Agents tab with the given seats on, the rest off. */
+function digitaloceanAccess(on: readonly string[]): AccessAnswer {
   const lane = (enabled: boolean) => ({
     desired: { enabled, level: "read" },
     observed: { exists: enabled, enabled },
@@ -87,15 +87,15 @@ function cloudflareAccess(on: readonly string[]): AccessAnswer {
     tool: enabled ? ("live" as const) : ("off" as const),
   });
   return {
-    kind: "cloudflare",
-    name: "Cloudflare",
+    kind: "digitalocean",
+    name: "DigitalOcean",
     revision: "rev-1",
     syncing: false,
-    options: [{ lane: "cloudflare", live: false, levels: [{ id: "read", name: "Read" }] }],
+    options: [{ lane: "digitalocean", live: false, levels: [{ id: "read", name: "Read" }] }],
     seats: ["backend-engineer", "pm"].map((handle) => ({
       handle,
       name: handle,
-      lanes: { cloudflare: lane(on.includes(handle)) },
+      lanes: { digitalocean: lane(on.includes(handle)) },
     })),
   };
 }
@@ -830,11 +830,11 @@ test("a service identity is tested with its secret, written without it, then its
   expect(onSaved).toHaveBeenCalledWith("sentry", false);
 });
 
-/** Cloudflare from the catalogue, on its own sign-in, walked to the Test step. */
-async function walkCloudflare() {
+/** DigitalOcean from the catalogue, on its own sign-in, walked to the Test step. */
+async function walkDigitalOcean() {
   vi.mocked(readCatalogue).mockResolvedValue({
     reading: "admin",
-    curated: [LINEAR, SENTRY, CLOUDFLARE],
+    curated: [LINEAR, SENTRY, DIGITALOCEAN],
     community: [],
     registry: "",
     reason: "",
@@ -842,7 +842,7 @@ async function walkCloudflare() {
   });
   mount();
   await settle();
-  fireEvent.click(screen.getByRole("radio", { name: /Cloudflare/ }));
+  fireEvent.click(screen.getByRole("radio", { name: /DigitalOcean/ }));
   await press("Continue"); // Name
   await press("Continue"); // Connection
   await press("Continue"); // Sign-in, the integration's own
@@ -856,7 +856,7 @@ async function walkCloudflare() {
 function serveAccess(answer: AccessAnswer) {
   const fetched = vi.fn(async (input: RequestInfo | URL) => {
     const path = new URL(String(input), "http://engine.test").pathname;
-    return path.endsWith("/setup/integrations/cloudflare/access")
+    return path.endsWith("/setup/integrations/digitalocean/access")
       ? new Response(JSON.stringify(answer), { status: 200 })
       : new Response(JSON.stringify({ error: "not_found" }), { status: 404 });
   });
@@ -865,14 +865,14 @@ function serveAccess(answer: AccessAnswer) {
 }
 
 // A SERVER AN INTEGRATION SIGNS IN IS TESTED AS AN AGENT IT HAS ON. The test
-// defaulted to the chart's first agent, which had Cloudflare off, and failed
+// defaulted to the chart's first agent, which had DigitalOcean off, and failed
 // with a refusal that named nothing. Mutation: default to the chart's first
 // agent again and the test runs as backend-engineer.
 test("a server an integration signs in is tested as an agent the integration has on", async () => {
-  const fetched = serveAccess(cloudflareAccess(["pm"]));
-  await walkCloudflare();
+  const fetched = serveAccess(digitaloceanAccess(["pm"]));
+  await walkDigitalOcean();
   expect(fetched.mock.calls.map(([input]) => String(input))).toContainEqual(
-    expect.stringContaining("/setup/integrations/cloudflare/access"),
+    expect.stringContaining("/setup/integrations/digitalocean/access"),
   );
   expect(testDraft).toHaveBeenCalled();
   for (const [, , seat] of vi.mocked(testDraft).mock.calls) expect(seat).toBe("pm");
@@ -881,14 +881,14 @@ test("a server an integration signs in is tested as an agent the integration has
 
 // AND NOT AT ALL WHILE IT HAS NONE ON: the test could only fail, so the step
 // says where the fix is instead of running it. Mutation: drop the gate and a
-// test runs as an agent with Cloudflare off.
+// test runs as an agent with DigitalOcean off.
 test("with no agent on at the integration, the test says to turn one on and runs nothing", async () => {
-  serveAccess(cloudflareAccess([]));
-  await walkCloudflare();
+  serveAccess(digitaloceanAccess([]));
+  await walkDigitalOcean();
   expect(testDraft).not.toHaveBeenCalled();
-  expect(screen.getByText("No agent has Cloudflare on")).toBeDefined();
+  expect(screen.getByText("No agent has DigitalOcean on")).toBeDefined();
   expect(screen.getByRole("link", { name: "Open its Agents tab" }).getAttribute("href")).toBe(
-    "#/company/integrations/cloudflare?tab=agents",
+    "#/company/integrations/digitalocean?tab=agents",
   );
   expect(screen.queryByRole("combobox", { name: "Test as" })).toBeNull();
 });

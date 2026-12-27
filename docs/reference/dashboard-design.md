@@ -3708,11 +3708,11 @@ a new canvas would drop the screen a fullscreen map holds. It follows the
 box, or the screen while the map is fullscreen, when that changes by more
 than 3%, and is held while an entry is selected, so a sheet opening beside
 the page never moves the entries. **Every lane is drawn**: an
-empty one says what in this build fills it (the Cloudflare integration's zones,
-the SSH servers, the integrations' accounts, Gitlet and the repositories the
+empty one says what in this build fills it (the zones a connected vendor
+serves, the SSH servers, the integrations' accounts, Gitlet and the repositories the
 code hosts name, the models and tool servers) or, for a lane only people fill,
 that a person adds one with Add entry, never a promise. A link to fill it (Open
-Cloudflare, Open SSH, Open Integrations, Open Models) is drawn only for a reader
+SSH, Open Integrations, Open Models) is drawn only for a reader
 who may open it. With a filter set, an empty lane says nothing matched.
 
 A card is one line: the kind's glyph in a ruled cell, the vendor's mark on its
@@ -3802,7 +3802,7 @@ shows them and holds the switch on, with its reason.
 **The coverage line** (kit `PageNote` under the toolbar, which wraps on a phone)
 is how many entries the filters leave and which vendors they come from, most
 entries first, four named before "and N more": "48 entries, from GitHub,
-Cloudflare, Gitlet and Anthropic". It never says complete. Its notes are what
+AWS, Gitlet and Anthropic". It never says complete. Its notes are what
 the read could not read in full, in the engine's reason (Gitlet for a reader who
 does not use it), and how many values were left out for looking like a
 credential, counted, never shown. Drawn once the first count arrives.
@@ -3855,7 +3855,7 @@ closes. It holds:
 
 - **Overview**: signals, what it touches with the diagram drawn wide, facts
   grouped Identity, Meaning, Details, each with a by-line of where the value came
-  from and how far it is trusted ("seen by Cloudflare · confirmed · 4 min ago",
+  from and how far it is trusted ("seen by AWS · confirmed · 4 min ago",
   "observed by sre · likely · turn"), use channel by channel, agents holding an
   account at it, the exact keys merged into it, its eight latest changes, then
   the way to History.
@@ -4751,7 +4751,7 @@ The directory is **every integration by category**, Crewlet's own services first
 | Work tracking | Worklet, Jira |
 | Docs and knowledge | Doclet, Confluence |
 | Code | Gitlet, GitHub, GitLab |
-| Cloud and Infrastructure | AWS, Cloudflare, DigitalOcean, Google Cloud, Scaleway, SSH |
+| Cloud and Infrastructure | AWS, DigitalOcean, Google Cloud, Scaleway, SSH |
 | Mobile apps | App Store Connect, Google Play |
 | Advertising | Google Ads, Meta Ads, Apple Ads |
 | Analytics | Google Analytics, Search Console |

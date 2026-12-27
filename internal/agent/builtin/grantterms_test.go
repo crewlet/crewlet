@@ -18,7 +18,7 @@ func TestRequestAccessNamesEveryGrantLane(t *testing.T) {
 	if !got.Failed {
 		t.Fatal("a grant was asked on an integration that is none")
 	}
-	for _, lane := range []seataccess.Lane{seataccess.LaneCloudflare, seataccess.LaneScaleway,
+	for _, lane := range []seataccess.Lane{seataccess.LaneScaleway,
 		seataccess.LaneAWS, seataccess.LaneGoogleCloud} {
 		if !strings.Contains(got.Output, "`"+string(lane)+"`") {
 			t.Errorf("it is told %q, which leaves out %s", got.Output, lane)

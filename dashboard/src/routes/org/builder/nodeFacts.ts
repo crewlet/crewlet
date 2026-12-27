@@ -210,7 +210,6 @@ export type Tool =
   | "jira"
   | "confluence"
   | "atlassian"
-  | "cloudflare"
   | "digitalocean"
   | "scaleway"
   | "aws"
@@ -231,7 +230,6 @@ export const TOOL_NAMES: Readonly<Record<Tool, string>> = {
   jira: "Jira",
   confluence: "Confluence",
   atlassian: "Atlassian",
-  cloudflare: "Cloudflare",
   digitalocean: "DigitalOcean",
   scaleway: "Scaleway",
   aws: "AWS",
@@ -458,9 +456,6 @@ const VENDOR_LANES = {
  * because the engine creates accounts for those seats only; naming one for
  * every seat of a company that connected the tool sends somebody to
  * decommission an account that does not exist.
- *
- * NOTHING FOR CLOUDFLARE: a seat's token is all it has there, and the engine
- * deletes it once the seat is off or gone, so nothing is left to decommission.
  *
  * NOTHING FOR DIGITALOCEAN: a seat's token is all it has there, and Crewlet
  * revokes it itself once the seat is off or gone, so nothing is left to

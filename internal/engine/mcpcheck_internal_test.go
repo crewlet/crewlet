@@ -409,30 +409,30 @@ integrations:
   digitalocean:
     enabled: true
     provisioning:
-      team: Acme
-  cloudflare:
+      team: acme
+  gitlab:
     enabled: true
     provisioning:
-      account_id: 0123456789abcdef0123456789abcdef
-      api_token: "${CLOUDFLARE_API_TOKEN}"
+      admin_token: "${GITLAB_ADMIN}"
+      group: acme
 roles:
   - name: CEO
     handle: ceo
     llm: zulu
     integrations:
       digitalocean: {enabled: true}
-      cloudflare: {enabled: true}
+      gitlab: {enabled: true}
 `)
 	sealed := config.MapSource{
-		envref.SealedName("digitalocean", "TOKEN", "ceo"):   "digitalocean-seat-token-not-real-0001",
-		envref.SealedName("cloudflare", "API_TOKEN", "ceo"): "cloudflare-seat-token-not-real-0001",
+		envref.SealedName("digitalocean", "TOKEN", "ceo"): "digitalocean-seat-token-not-real-0001",
+		envref.SealedName("gitlab", "TOKEN", "ceo"):       "gitlab-seat-token-not-real-0001",
 	}
 	e := &Engine{testNode: "node-a", mcp: mcp.NewBridge(nil, mcp.Supervision{}), cipher: valueRing(t, "k1"),
 		environ: sealed}
 	e.epoch.current.Store(company)
 	heldSeatChildren(t, e, "ceo", func() bool { return true })
 
-	for _, kind := range []string{"digitalocean", "cloudflare"} {
+	for _, kind := range []string{"digitalocean", "gitlab"} {
 		draft := config.MCPServer{Name: kind + "-tools", Transport: config.TransportStdio, Command: os.Args[0],
 			Shared: org.Off(), Env: map[string]string{
 				ToolServerModeEnv:    "server",
