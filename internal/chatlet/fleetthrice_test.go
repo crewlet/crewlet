@@ -530,22 +530,25 @@ func TestAReanchorThatWasCutOffEndsNoNewerOne(t *testing.T) {
 // whoever looks at a status waits for it. One read is of each record that lies past the first that a had given up.
 //
 // Mutations: judge the rows twice; look down to the record of a reanchor that lacked nothing; look past the first record of
-// the generation that a trimmed one opened.
+// the generation that a trimmed one opened, which only a trim's row that is silent shows.
 func TestALogThatIsBackIsWalkedOnce(t *testing.T) {
 	t.Parallel()
 	const long = 120
 	for name, tc := range map[string]struct {
 		given   bool
 		trimmed bool // the log isn't restored again: a trim took the record of a's reanchor, and a is where it was then
+		silent  bool // and the trim's row doesn't say so
 		most    int
 	}{
 		"nothing was given up":   {most: 30},
 		"a gave up b's rooms":    {given: true, most: long + long/2},
 		"a trim took a's record": {trimmed: true, most: 2*long + 30}, // what it left out is counted, and what a skips
+		"and its row is silent":  {trimmed: true, silent: true, most: 2*long + 30},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			w := newFleetWorld(t, "a", "b")
+			w.floorSilent = tc.silent
 			a, b := w.nodes[0], w.nodes[1]
 			a.opensRoom(1)
 			a.opensRoom(2)
@@ -793,6 +796,46 @@ func TestWhatWasAbandonedIsAskedAboutWhereOnlyTheReanchorIsGone(t *testing.T) {
 	c.says(err.Error(), "discard flag", "of generations that were given up when generation 2 was opened",
 		"a restore took that record, or brought these back")
 	c.goesOnAsTold()
+	w.agrees()
+}
+
+// A REANCHOR THAT HAD ENDED IS JUDGED BY WHAT THE ROWS TOOK SINCE, also past a record of its own generation. The longer copy
+// is back from room 6 on. b, which followed a's first reanchor, writes onto it before it looks at it, and c writes behind
+// that without having read of either. a holds room 6, so its first reanchor is over, and it reads both. A trim takes room 6,
+// and a's second reanchor is lost with the log's end: what a holds is c's room, so whoever starts over reads that too.
+//
+// Mutation: stop at the first record of its generation, as for one that never ended.
+func TestWhatRowsTookSinceAReanchorEndedStillEndsIt(t *testing.T) {
+	t.Parallel()
+	w := newFleetWorld(t, "a", "b", "c")
+	a, b, c := w.nodes[0], w.nodes[1], w.nodes[2]
+	a.opensRoom(1)
+	a.opensRoom(2)
+	a.sync()
+	c.sync()
+	for z := range 4 {
+		a.opensRoom(3 + z)
+	}
+	a.sync()
+	whole := w.logCopy()
+	w.nodes = []*fleetNode{a}
+	delete(w.register, "b")
+	delete(w.register, "c")
+	w.again(2)
+	a.goesOn(false) // into 1, at 3
+	b.replaced(a.copied())
+	w.comesBack(whole, 6, 6)
+	b.writesUnread(20) // of generation 1, at 7
+	c.writesUnread(30) // of generation 0, at 8
+	a.goesOnAsTold()   // into 2, at 9
+	a.hasRooms("room-6", "room-20", "room-30")
+	w.trimmedTo(7)
+	w.comesBack(w.logCopy(), 8, 7)
+	a.goesOnAsTold() // into 3, at 9
+	a.hasRooms("room-6", "room-20", "room-30")
+	a.replaced(nil)
+	a.goesOnAsTold()
+	a.hasRooms("room-20", "room-30")
 	w.agrees()
 }
 
