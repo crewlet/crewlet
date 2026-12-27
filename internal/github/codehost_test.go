@@ -7,12 +7,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/codehost"
+	"github.com/crewlet/crewlet/internal/codehost/codehosttest"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/github"
 )
@@ -100,138 +102,106 @@ func TestAnAddressIsReadOnTheCompanysOwnGitHub(t *testing.T) {
 	}
 }
 
-// WHAT NAMES AN AGENT IS ASKED AS THAT AGENT'S OWN APP and no other stands in for it,
-// since a merge is decided on what the agent may see. What names nobody is asked as the
-// first app that covers the repository.
-//
-// Mutation: fall back to any app that can read, and an agent is told of code its own app
-// was never given.
-func TestAnAgentReadsAsItsOwnApp(t *testing.T) {
+// TestGitHubIsACodeHost holds GitHub to what every code host is held to.
+func TestGitHubIsACodeHost(t *testing.T) {
 	t.Parallel()
-	const pull = "GET /repos/acme/web/pulls/41"
-	api := newHostAPI(t, map[string]http.HandlerFunc{"tok-42 " + pull: answer(pullJSON("writer", "true"))})
-	h := api.host(t, installedSeat(t, "sre", 41), installedSeat(t, "dev", 42))
-	for _, tc := range []struct {
-		agent string
-		reads bool
-		asked []string
-	}{
-		{"sre", false, []string{"tok-41 " + pull}},
-		{"dev", true, []string{"tok-42 " + pull}},
-		{"", true, []string{"tok-41 " + pull, "tok-42 " + pull}},
-	} {
-		api.asked = nil
-		f, err := h.Read(t.Context(), tc.agent, webChange(h), codehost.Want{})
-		if tc.reads != (err == nil) || tc.reads && f.Title != "Add a ceiling" {
-			t.Errorf("as %q it reads %+v (%v)", tc.agent, f, err)
+	apps := map[string]int64{"sre": 41, "dev": 42, "ci": 101, "lints": 102}
+	codehosttest.Run(t, func(t *testing.T, at *codehosttest.At) codehosttest.Host {
+		t.Helper()
+		agent := func(r *http.Request) string {
+			return map[string]string{"Bearer tok-41": "sre", "Bearer tok-42": "dev"}[r.Header.Get("Authorization")]
 		}
-		if !slices.Equal(api.asked, tc.asked) {
-			t.Errorf("as %q GitHub was asked %q, want %q", tc.agent, api.asked, tc.asked)
+		// as has the app that asks answered as at says, and with answers where it covers the repository.
+		as := func(answers http.HandlerFunc) http.HandlerFunc {
+			return func(w http.ResponseWriter, r *http.Request) {
+				switch at.As(agent(r)) {
+				case codehosttest.Covered:
+					answers(w, r)
+				case codehosttest.Limited:
+					refuse(http.StatusForbidden, "X-RateLimit-Remaining", "0", "X-RateLimit-Reset", "4070908800")(w, r)
+				default:
+					http.NotFound(w, r)
+				}
+			}
 		}
-	}
-	if _, err := h.Read(t.Context(), "nobody", webChange(h), codehost.Want{}); err == nil {
-		t.Error("an agent without an app read the pull request")
-	}
-	if handle, ok := h.Agent("dev[bot]"); !ok || handle != "dev" {
-		t.Errorf("dev[bot] is the agent %q (%v)", handle, ok)
-	}
-	if handle, ok := h.Agent("writer"); ok {
-		t.Errorf("writer is the agent %q", handle)
-	}
+		author := at.Author
+		if apps[author] != 0 {
+			author += "[bot]"
+		}
+		var contexts, checks, runs []string
+		for _, name := range at.Required {
+			contexts = append(contexts, strconv.Quote(name))
+			checks = append(checks, fmt.Sprintf(`{"context":%q,"app_id":null}`, name))
+		}
+		for i, r := range at.Reports {
+			conclusion := map[codehost.Result]string{codehost.Passed: "success", codehost.Failed: "failure"}[r.Result]
+			runs = append(runs, runJSON(int64(len(at.Reports)-i), r.Name, "completed", conclusion, apps[r.By]))
+		}
+		reported, posted := answer(runsJSON(runs...)), answer(`[]`)
+		if at.Unread {
+			reported, posted = refuse(http.StatusForbidden), refuse(http.StatusForbidden)
+		}
+		merged := map[codehosttest.Merge]http.HandlerFunc{
+			codehosttest.Made:  answer(`{"merged":true,"sha":"` + strings.ToUpper(codehosttest.Base) + `"}`),
+			codehosttest.Moved: refuse(http.StatusConflict), codehosttest.Held: refuse(http.StatusMethodNotAllowed),
+			codehosttest.Forbidden: refuse(http.StatusForbidden),
+		}[at.Merge]
+		status := map[bool]string{true: "ahead", false: "diverged"}[at.Holds]
+		const web = "/repos/acme/web/"
+		api := newHostAPI(t, map[string]http.HandlerFunc{
+			"GET " + web + "pulls/41":       as(answer(pullJSON(author, "true"))),
+			"PUT " + web + "pulls/41/merge": as(merged),
+			"GET " + web + "branches":       as(answer(`[{"name":"main"}]`)),
+			"GET " + web + "branches/main": as(answer(fmt.Sprintf(`{"name":"main","commit":{"sha":%q},"protected":%v,`+
+				`"protection":{"enabled":%[2]v,"required_status_checks":{"enforcement_level":"non_admins","contexts":[%s],"checks":[%s]}}}`,
+				codehosttest.Head, len(contexts) > 0, strings.Join(contexts, ","), strings.Join(checks, ",")))),
+			"GET " + web + "rules/branches/main":                                      as(answer(`[]`)),
+			"GET " + web + "commits/main/check-runs":                                  as(reported),
+			"GET " + web + "commits/" + codehosttest.Head + "/check-runs":             as(reported),
+			"GET " + web + "commits/" + codehosttest.Head + "/statuses":               as(posted),
+			"GET " + web + "compare/" + codehosttest.Base + "..." + codehosttest.Head: as(answer(`{"status":"` + status + `"}`)),
+			"GET /installation/repositories": as(func(w http.ResponseWriter, r *http.Request) {
+				var rows []string
+				for _, l := range at.Lists[agent(r)] {
+					rows = append(rows, fmt.Sprintf(`{"full_name":%q,"default_branch":%q,"archived":%v}`, l.Path, l.Branch, l.Archived))
+				}
+				answer(fmt.Sprintf(`{"total_count":%d,"repositories":%s}`, len(rows), jsonList(rows...)))(w, r)
+			}),
+		})
+		return codehosttest.Host{Service: api.host(t, installedSeat(t, "sre", 41), installedSeat(t, "dev", 42)), Page: api.url + "/acme/web"}
+	})
 }
 
-// WHAT GITHUB REFUSES SAYS WHAT THE ENGINE DOES ABOUT IT: wait, ask for access, or tell
-// which permission is missing. Anything else is the host's own failure.
-func TestARefusalSaysWhatToDoAboutIt(t *testing.T) {
+// WHAT AN APP IS MISSING IS NAMED as GitHub names it, for whoever has to give it.
+func TestWhatAnAppIsMissingIsNamed(t *testing.T) {
 	t.Parallel()
-	limited := refuse(http.StatusForbidden, "X-RateLimit-Remaining", "0", "X-RateLimit-Reset", "4070908800")
 	api := newHostAPI(t, map[string]http.HandlerFunc{
-		"GET /repos/acme/web/pulls/41":                   limited,
-		"GET /installation/repositories":                 limited,
-		"GET /repos/acme/web/branches/main":              limited,
-		"GET /repos/acme/web/branches":                   limited,
-		"PUT /repos/acme/web/pulls/41/merge":             limited,
-		"GET /repos/acme/locked/commits/main/check-runs": refuse(http.StatusForbidden),
+		"PUT /repos/acme/web/pulls/41/merge":          refuse(http.StatusForbidden),
+		"GET /repos/acme/web/commits/main/check-runs": refuse(http.StatusForbidden),
 	})
 	h := api.host(t, installedSeat(t, "sre", 41))
-	web, ctx := codehost.Repository{Host: h.Host(), Path: "acme/web"}, t.Context()
-	waits := map[string]error{}
-	_, waits["reading a pull request"] = h.Read(ctx, "sre", webChange(h), codehost.Want{})
-	_, waits["reading one as anybody"] = h.Read(ctx, "", webChange(h), codehost.Want{})
-	_, waits["what a branch requires"] = h.Checks(ctx, "sre", web, "main", factsHead, true)
-	_, waits["a branch's tip"] = h.OnBranch(ctx, "sre", web, "main", factsHead)
-	_, waits["merging"] = h.Merge(ctx, "sre", webChange(h), factsHead, codehost.MethodMerge)
-	for what, err := range waits {
-		if !errors.Is(err, codehost.ErrWait) {
-			t.Errorf("%s at the limit answered %v, want that GitHub asks to wait", what, err)
+	_, names := h.CheckNames(t.Context(), codehost.Repository{Host: h.Host(), Path: "acme/web"}, "main")
+	_, merged := h.Merge(t.Context(), "sre", webChange(h), factsHead, codehost.MethodMerge)
+	for want, err := range map[string]error{"Give one Checks (Read-only)": names,
+		"Give your app Contents write, and let the rules of the branch have it merge": merged} {
+		if no, ok := errors.AsType[*codehost.Forbidden](err); !ok || no.Remedy != want {
+			t.Errorf("%v, want %q", err, want)
 		}
-	}
-	if _, _, err := h.Branches(ctx, codehost.Repository{Host: h.Host(), Path: "acme/gone"}); !errors.Is(err, codehost.ErrUnreached) {
-		t.Errorf("a repository that no app covers answered %v", err)
-	}
-	_, err := h.CheckNames(ctx, codehost.Repository{Host: h.Host(), Path: "acme/locked"}, "main")
-	if no, ok := errors.AsType[*codehost.Forbidden](err); !ok || no.Remedy != "give one Checks (Read-only)" {
-		t.Errorf("checks no app may read answered %v", err)
 	}
 }
 
-// AN APP AT ITS LIMIT MAY BE THE ONE THAT COVERS THE REPOSITORY, so where no other does,
-// GitHub asks to wait: each app has a limit of its own. One that does cover it answers.
-//
-// Mutation: keep what the last app said, and a pass over a hundred changes asks the app at
-// its limit for each of them.
-func TestAnAppAtItsLimitIsWaitedForWhereNoOtherCovers(t *testing.T) {
+// A MERGE IS ASKED FOR AT THE HEAD THAT WAS DECIDED ON, by the method that was. A request
+// that GitHub can't make sense of is a change it does not merge as it stands.
+func TestAMergeIsAskedForAtTheHeadDecidedOn(t *testing.T) {
 	t.Parallel()
-	const pull = "GET /repos/acme/web/pulls/41"
-	routes := map[string]http.HandlerFunc{
-		"tok-41 " + pull: refuse(http.StatusForbidden, "X-RateLimit-Remaining", "0", "X-RateLimit-Reset", "4070908800")}
-	h := newHostAPI(t, routes).host(t, installedSeat(t, "sre", 41), installedSeat(t, "dev", 42))
-	if _, err := h.Read(t.Context(), "", webChange(h), codehost.Want{}); !errors.Is(err, codehost.ErrWait) {
-		t.Errorf("with one app at its limit and none that covers it: %v, want that GitHub asks to wait", err)
-	}
-	routes["tok-42 "+pull] = answer(pullJSON("writer", "true"))
-	h = newHostAPI(t, routes).host(t, installedSeat(t, "sre", 41), installedSeat(t, "dev", 42))
-	if f, err := h.Read(t.Context(), "", webChange(h), codehost.Want{}); err != nil || f.Title != "Add a ceiling" {
-		t.Errorf("with another that covers it: %+v (%v)", f, err)
-	}
-}
-
-// A MERGE SAYS WHY IT WAS NOT MADE in the three ways a person acts on: ask again about the
-// new head, repair what holds it, or give the app more. It is made at the head decided on,
-// by the method asked, as the agent's own app.
-func TestAMergeSaysWhyItWasNotMade(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name string
-		to   http.HandlerFunc
-		want error
-	}{
-		{"the head moved", refuse(http.StatusConflict), codehost.ErrMoved},
-		{"held back", refuse(http.StatusMethodNotAllowed), codehost.ErrHeld},
-		{"refused as a request", refuse(http.StatusUnprocessableEntity), codehost.ErrHeld},
-	} {
-		h := newHostAPI(t, map[string]http.HandlerFunc{"PUT /repos/acme/web/pulls/41/merge": tc.to}).
-			host(t, installedSeat(t, "sre", 41))
-		if _, err := h.Merge(t.Context(), "sre", webChange(h), factsHead, codehost.MethodMerge); !errors.Is(err, tc.want) {
-			t.Errorf("%s: answered %v, want %v", tc.name, err, tc.want)
-		}
-	}
-	h := newHostAPI(t, map[string]http.HandlerFunc{"PUT /repos/acme/web/pulls/41/merge": refuse(http.StatusForbidden)}).
-		host(t, installedSeat(t, "sre", 41))
-	_, err := h.Merge(t.Context(), "sre", webChange(h), factsHead, codehost.MethodMerge)
-	if no, ok := errors.AsType[*codehost.Forbidden](err); !ok || !strings.Contains(no.Remedy, "Contents write") {
-		t.Errorf("an app that may not merge answered %v", err)
-	}
 	var body string
-	api := newHostAPI(t, map[string]http.HandlerFunc{"tok-41 PUT /repos/acme/web/pulls/41/merge": func(w http.ResponseWriter, r *http.Request) {
+	h := newHostAPI(t, map[string]http.HandlerFunc{"tok-41 PUT /repos/acme/web/pulls/41/merge": func(w http.ResponseWriter, r *http.Request) {
 		sent, _ := io.ReadAll(r.Body)
 		body = string(sent)
-		answer(`{"merged":true,"sha":"`+strings.ToUpper(factsOlder[:39])+`F"}`)(w, r)
-	}})
-	h = api.host(t, installedSeat(t, "sre", 41))
-	as, err := h.Merge(t.Context(), "sre", webChange(h), factsHead, codehost.MethodSquash)
-	if err != nil || as != factsOlder[:39]+"f" {
-		t.Errorf("merged as %q (%v)", as, err)
+		refuse(http.StatusUnprocessableEntity)(w, r)
+	}}).host(t, installedSeat(t, "sre", 41))
+	if _, err := h.Merge(t.Context(), "sre", webChange(h), factsHead, codehost.MethodSquash); !errors.Is(err, codehost.ErrHeld) {
+		t.Errorf("a request GitHub refuses answers %v", err)
 	}
 	if !strings.Contains(body, `"sha":"`+factsHead+`"`) || !strings.Contains(body, `"merge_method":"squash"`) {
 		t.Errorf("GitHub was asked to merge with %s", body)

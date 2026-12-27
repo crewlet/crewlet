@@ -57,7 +57,6 @@ function ledState(): BuilderState {
     slack: on,
     gitlab: on,
     jira: on,
-    cloudflare: on,
     google_cloud: on,
     app_store_connect: on,
     search_console: on,

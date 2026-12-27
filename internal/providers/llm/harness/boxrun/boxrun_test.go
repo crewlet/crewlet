@@ -540,6 +540,7 @@ func TestWhatABoxSaysIsTakenOnceAndWithinItsBound(t *testing.T) {
 			{pathOutput + "stdout", strings.NewReader("the answer"), true},
 			{pathOutput + "stdout", strings.NewReader("another"), false},
 			{pathOutput + "elsewhere", strings.NewReader("x"), false},
+			{pathOutput + "stderr", io.LimitReader(zeros{}, childrun.MaxOutput+1), false},
 			{pathCopy + "0?name=a.jsonl&from=0", strings.NewReader("one"), true},
 			{pathCopy + "0?name=a.jsonl&from=3", strings.NewReader(", two"), true},
 			{pathCopy + "0?name=a.jsonl&from=3", strings.NewReader("again"), false},
@@ -576,7 +577,7 @@ func TestWhatABoxSaysIsTakenOnceAndWithinItsBound(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out.Stdout != "the answer" || out.ExitCode != 0 || out.Kept != nil || out.Cause != nil ||
+	if out.Stdout != "the answer" || out.Stderr != "" || out.ExitCode != 0 || out.Kept != nil || out.Cause != nil ||
 		lines.String() != "first" || started != 1 {
 		t.Errorf("it was taken as %+v, lines %q, started %d times", out, lines.String(), started)
 	}

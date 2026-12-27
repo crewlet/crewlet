@@ -1,6 +1,8 @@
 package webgate
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
@@ -32,6 +34,17 @@ import (
 // whose client reads no body, in the status line.
 const Refusal = "Crewlet refused this address: this run may fetch from the public internet alone, " +
 	"and from nothing on the engine's own machine or network. Another try is refused too."
+
+// ClosedRefusal is [Refusal] for a closed run ([Config.Closed]).
+const ClosedRefusal = "Crewlet refused this address: this run has no internet, and reaches its model's own service alone. " +
+	"Another try is refused too."
+
+// errUnnamed is an address that a closed run's entry does not name.
+var errUnnamed = errors.New("not an address of the run's own entry")
+
+// maxTold is how many addresses the run's owner is told of. A harness asks for a
+// handful, and a script in a closed box for as many as it likes.
+const maxTold = 64
 
 // user is the name half of the credential; the secret is minted per launch.
 const user = "crewlet"
@@ -67,6 +80,11 @@ type Config struct {
 	// standing for letters, digits and hyphens inside one label.
 	Hosts []string
 
+	// Closed is a run that reaches Addresses and Hosts alone: nothing else of the
+	// internet, and no metadata address, since its model's own commands can set any
+	// header. A tunnel is held to the host it was opened to ([Gate.greeted]).
+	Closed bool
+
 	// Metadata is the headers a GET to a cloud's metadata address is admitted
 	// with, any one of them; none admits none.
 	Metadata []Header
@@ -88,6 +106,7 @@ type Gate struct {
 
 	addresses []string
 	hosts     []*regexp.Regexp
+	only      bool // these alone, and nothing else
 	metadata  []Header
 	upstream  func(*url.URL) (*url.URL, error)
 	roots     *x509.CertPool
@@ -129,7 +148,8 @@ func Open(ctx context.Context, cfg Config) (*Gate, error) {
 		return nil, fmt.Errorf("webgate: minting the run's credential: %w", err)
 	}
 	g := &Gate{
-		secret: hex.EncodeToString(raw), metadata: slices.Clone(cfg.Metadata), upstream: upstreamOf(cfg.Env), roots: rootsOf(cfg.Env),
+		secret: hex.EncodeToString(raw), only: cfg.Closed, metadata: slices.Clone(cfg.Metadata),
+		upstream: upstreamOf(cfg.Env), roots: rootsOf(cfg.Env),
 		plain:  &net.Dialer{Timeout: dialTerm, KeepAlive: dialKeepAlive},
 		entry:  &net.Dialer{Timeout: dialTerm, KeepAlive: dialKeepAlive, Control: pastMetadata},
 		public: httpx.DialOffHost, metadataAt: metadataAddress, conns: map[net.Conn]struct{}{}, told: map[outcome]bool{},
@@ -243,6 +263,9 @@ func (g *Gate) send(r *http.Request) (*http.Response, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err = g.judgeClosed(address); err != nil {
+		return nil, err
+	}
 	if g.asksMetadata(r, address) {
 		return g.asking.RoundTrip(r)
 	}
@@ -277,7 +300,7 @@ func (g *Gate) proxyFor(u *url.URL) (*url.URL, error) {
 // asksMetadata reports whether r is a cloud's own client asking the machine's
 // metadata: a GET in plain HTTP, with a header a fetch cannot set.
 func (g *Gate) asksMetadata(r *http.Request, address string) bool {
-	return r.Method == http.MethodGet && r.URL.Scheme == "http" && slices.Contains(metadataHosts, address) &&
+	return !g.only && r.Method == http.MethodGet && r.URL.Scheme == "http" && slices.Contains(metadataHosts, address) &&
 		slices.ContainsFunc(g.metadata, func(h Header) bool { return r.Header.Get(h.Name) == h.Value })
 }
 
@@ -288,7 +311,8 @@ func (g *Gate) tunnel(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "this is a proxy: ask it for a host and port", http.StatusBadRequest)
 		return
 	}
-	up, err := g.reach(r.Context(), address)
+	ctx := r.Context()
+	up, err := g.reach(ctx, address)
 	if err != nil {
 		g.fail(w, r, address, err)
 		return
@@ -316,7 +340,14 @@ func (g *Gate) tunnel(w http.ResponseWriter, r *http.Request) {
 	go func() {
 		defer close(sent)
 		// What the run sent behind its CONNECT is the tunnel's first bytes.
-		carry(up, buffered)
+		from, why := g.greeted(ctx, address, buffered.Reader)
+		if why != nil {
+			g.tell(outcome{address: address, refused: true}, why)
+			_ = up.Close()
+			_ = down.Close()
+			return
+		}
+		carry(up, from)
 	}()
 	carry(down, up)
 	<-sent
@@ -324,6 +355,67 @@ func (g *Gate) tunnel(w http.ResponseWriter, r *http.Request) {
 
 // opened is the answer that opens a tunnel.
 const opened = "HTTP/1.1 200 Connection established\r\n\r\n"
+
+// recordHandshake is the first byte of a TLS connection, and extensionECH the
+// extension that hides the host its greeting asks for.
+const (
+	recordHandshake = 0x16
+	extensionECH    = 0xfe0d
+)
+
+// greeted is what the run sends into its tunnel to address, held back in a closed run
+// until its greeting is seen to ask for that host. A SERVICE SHARES ITS FRONT with
+// everybody its provider serves, and that answers for whichever host a greeting asks
+// for, whatever name the tunnel was opened by. So one that hides the host is refused
+// too, and so is what is no TLS, but to an address that the entry itself names.
+func (g *Gate) greeted(ctx context.Context, address string, from *bufio.Reader) (io.Reader, error) {
+	if !g.only {
+		return from, nil
+	}
+	first, err := from.Peek(1)
+	if err != nil {
+		return from, nil //nolint:nilerr // it hung up, which carrying nothing says
+	}
+	if first[0] != recordHandshake {
+		if slices.Contains(g.addresses, address) {
+			return from, nil
+		}
+		return nil, fmt.Errorf("%w: what was sent to %s is no TLS", errUnnamed, address)
+	}
+	var (
+		sent  bytes.Buffer
+		hello *tls.ClientHelloInfo
+	)
+	unanswered := errors.New("read, and not answered")
+	err = tls.Server(greeting{from: io.TeeReader(from, &sent)}, &tls.Config{
+		GetConfigForClient: func(h *tls.ClientHelloInfo) (*tls.Config, error) {
+			hello = h
+			return nil, unanswered
+		},
+	}).HandshakeContext(ctx)
+	host, _, _ := net.SplitHostPort(address)
+	_, literal := netip.ParseAddr(host)
+	switch {
+	case hello == nil:
+		return nil, fmt.Errorf("%w: the greeting sent to %s could not be read: %w", errUnnamed, address, err)
+	case slices.Contains(hello.Extensions, extensionECH):
+		return nil, fmt.Errorf("%w: the greeting sent to %s hides which host it asks for", errUnnamed, address)
+	case literal != nil && !strings.EqualFold(hello.ServerName, host):
+		return nil, fmt.Errorf("%w: the greeting sent to %s asks for the host %q", errUnnamed, address, hello.ServerName)
+	}
+	return io.MultiReader(&sent, from), nil
+}
+
+// greeting is a connection as [tls.Server] reads a greeting from one, with nobody to
+// answer.
+type greeting struct {
+	net.Conn
+	from io.Reader
+}
+
+func (g greeting) Read(p []byte) (int, error) { return g.from.Read(p) }
+func (greeting) Write(p []byte) (int, error)  { return len(p), nil }
+func (greeting) Close() error                 { return nil }
 
 // carry copies src to dst and tells dst no more is coming, leaving the other way
 // open: one side of a connection may finish before the other.
@@ -339,6 +431,9 @@ func carry(dst net.Conn, src io.Reader) {
 // reach connects to address, through the operator's proxy where that is set for
 // it.
 func (g *Gate) reach(ctx context.Context, address string) (net.Conn, error) {
+	if err := g.judgeClosed(address); err != nil {
+		return nil, err
+	}
 	proxy, err := g.proxyFor(&url.URL{Scheme: "https", Host: address})
 	switch {
 	case err != nil:
@@ -390,6 +485,15 @@ func (g *Gate) named(address string) bool {
 	return port == "443" && slices.ContainsFunc(g.hosts, func(p *regexp.Regexp) bool { return p.MatchString(host) })
 }
 
+// judgeClosed refuses a closed run what its entry does not name, before anybody is
+// asked where that is: a name looked up is told to whoever answers for it.
+func (g *Gate) judgeClosed(address string) error {
+	if g.only && !g.named(address) {
+		return fmt.Errorf("%w: %s", errUnnamed, address)
+	}
+	return nil
+}
+
 // judgeWritten refuses an address written out, not a name, that is not public,
 // before the operator's proxy hears of it, and the metadata address's name with
 // it: that proxy would ask its own machine's.
@@ -426,7 +530,7 @@ func pastMetadata(_, address string, _ syscall.RawConn) error {
 // gave up at once on a 502 or a 503, where alone it tried for over a minute, and
 // closed on unanswered it asked again without a pause (all measured).
 func (g *Gate) fail(w http.ResponseWriter, r *http.Request, address string, err error) {
-	if !errors.Is(err, httpx.ErrNotPublic) {
+	if !errors.Is(err, httpx.ErrNotPublic) && !errors.Is(err, errUnnamed) {
 		if r.Context().Err() == nil {
 			// A harness that hung up says nothing of the address, and told as its
 			// one failure it would keep the next from the log.
@@ -443,14 +547,18 @@ func (g *Gate) fail(w http.ResponseWriter, r *http.Request, address string, err 
 		return
 	}
 	g.tell(outcome{address: address, refused: true}, err)
+	refusal := Refusal
+	if g.only {
+		refusal = ClosedRefusal
+	}
 	down, _, hijackErr := http.NewResponseController(w).Hijack()
 	if hijackErr != nil {
-		http.Error(w, Refusal, http.StatusForbidden)
+		http.Error(w, refusal, http.StatusForbidden)
 		return
 	}
 	defer func() { _ = down.Close() }()
 	_, _ = fmt.Fprintf(down, "HTTP/1.1 %d %s\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: %d\r\n"+
-		"Connection: close\r\n\r\n%s", http.StatusForbidden, Refusal, len(Refusal), Refusal)
+		"Connection: close\r\n\r\n%s", http.StatusForbidden, refusal, len(refusal), refusal)
 }
 
 // tell reports what became of an address the first time: a model or an exporter
@@ -458,8 +566,10 @@ func (g *Gate) fail(w http.ResponseWriter, r *http.Request, address string, err 
 // of the address's.
 func (g *Gate) tell(what outcome, why error) {
 	g.mu.Lock()
-	first := !g.told[what] && !g.closed
-	g.told[what] = true
+	first := !g.told[what] && !g.closed && len(g.told) < maxTold
+	if first {
+		g.told[what] = true
+	}
 	g.mu.Unlock()
 	to := g.failed
 	if what.refused {

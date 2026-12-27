@@ -896,7 +896,7 @@ a screen, and every workspace and section the code declares is below.
 | `#/settings/service-accounts` | **Service accounts**, the machine principals: each with its stage, login, access and the seat it acts as, and the directory's report on them; an admin creates one (on a human seat or none) and mints its token, shown once *(needs Admin access)*. A row opens in the peek, as on People | `peek=person:{id}` |
 | `#/settings/tokens` | **API tokens**, this node's Tier A token labels, each joined to the directory row its login names and the seat that row binds (`/iam/node-tokens`), and, where the company document is managed, the tokens that alone may write it *(needs Admin access)*. Never a value. A person's own tokens are on their Account | |
 | `#/settings/sign-in` | **Sign-in policy**, how the company's people sign in, each changed in place: whether two-step verification is required, the shortest password, how long a session lives (from sign-in and unused) and how long a step-up lasts, beside the limits the answering node's operator holds them within *(needs Admin access)* | |
-| `#/settings/delegated-decisions` | **Settings › Delegated decisions** ([Delegated decisions](../guides/delegated-decisions.md)): whether delegation is on, each rule as the engine numbers it (the kinds it delegates, its delegates, the people it escalates to, the paths a merge or deploy rule always puts to people and its spot-check rate), the limits the engine holds every delegate to, then the digest (what delegates decided on one company day, the last whole one unless `day=` names another), the spot-checks and the flagged denials of the week before, one toolbar narrowing all three and each list's foot saying how many of its rows it shows and whether the log held more (`delegated_decisions`) *(an administrator's and the people a rule escalates to; the engine refuses anybody else, so the row names no grant)*. The switch, **Add a rule** and each rule's change and removal write the `delegated_decisions` block (`PATCH /config`), an administrator's; the rule sheet offers the company's GitHub repositories, branches and check names (`delegated_repositories`, `delegated_branches`, `delegated_checks`) | `day=` (a company day, `2026-11-09`) · `q=` · `verdict=allow\|escalate\|deny` · `by=agent\|person\|engine` |
+| `#/settings/delegated-decisions` | **Settings › Delegated decisions** ([Delegated decisions](../guides/delegated-decisions.md)): whether delegation is on, each rule as the engine numbers it (the kinds it delegates, its delegates, the people it escalates to, the paths a merge or deploy rule always puts to people and its spot-check rate), the limits the engine holds every delegate to, then the digest (what delegates decided on one company day, the last whole one unless `day=` names another), the spot-checks and the flagged denials of the week before, one toolbar narrowing all three and each list's foot saying how many of its rows it shows and whether the log held more (`delegated_decisions`) *(an administrator's and the people a rule escalates to; the engine refuses anybody else, so the row names no grant)*. The switch, **Add a rule** and each rule's change and removal write the `delegated_decisions` block (`PATCH /config`), an administrator's; the rule sheet offers the repositories at the company's code hosts, their branches and check names (`delegated_repositories`, `delegated_branches`, `delegated_checks`) | `day=` (a company day, `2026-11-09`) · `q=` · `verdict=allow\|escalate\|deny` · `by=agent\|person\|engine` |
 | `#/settings/repo-configs` | **Repository configs**, every repository config an agent seat trusts ([`trust_repository_config`](../guides/tools-and-mcp.md)): the repository, the branch and commit it was read at, the harness, the digest and what each config directory held, who trusted it, when and why, narrowed by a search, each revoked after asking *(needs Admin access)* | |
 | `#/settings/audit` | **Audit log**: every write a person or a token made, every call they made at runtime and every watch and take of an agent's browser, the identity estate's own trail, every artifact's history (an administrator's read of somebody's private artifact said in words), and every configuration revision labelled with the kind of writer it recorded (`agent`, `human`, `operator` or `system`) *(needs Admin access)*. Where the company's plan [withholds the audit log](../guides/operate.md#withholding-features), the notice with the plan link alone, and where it withholds the export, the export's press answers with that notice. No detail route | `window=` · `actor=` · `kind=worklet\|doclet\|config\|credentials\|runtime\|identity\|artifacts` |
 | `#/settings/nodes` · `#/settings/nodes/{node}` | **Nodes**: how much of each one's CPU, memory and fullest disk is in use, with every figure of its machine on its page and in its peek, no bar coloured by its fill (the alarm table judges), and under it what is using it: the engine, each run by its agent (leading to its executor), each check and everything else, the most memory first; on its page a **Log**, **Programs** and **Engine** tab, which the node answers itself; **Settings**, **Restart** and **Drain** on both, and the nodes that take no work, each with what it is doing and how far it has got; leases (each seat's holder and **since** when), duties, config rollout, and the fleet broker's members as the nodes advertise them and as its metadata group counts them *(needs Admin access)* | |
@@ -3708,11 +3708,11 @@ a new canvas would drop the screen a fullscreen map holds. It follows the
 box, or the screen while the map is fullscreen, when that changes by more
 than 3%, and is held while an entry is selected, so a sheet opening beside
 the page never moves the entries. **Every lane is drawn**: an
-empty one says what in this build fills it (the Cloudflare integration's zones,
-the SSH servers, the integrations' accounts, Gitlet and the repositories the
+empty one says what in this build fills it (the zones a connected vendor
+serves, the SSH servers, the integrations' accounts, Gitlet and the repositories the
 code hosts name, the models and tool servers) or, for a lane only people fill,
 that a person adds one with Add entry, never a promise. A link to fill it (Open
-Cloudflare, Open SSH, Open Integrations, Open Models) is drawn only for a reader
+SSH, Open Integrations, Open Models) is drawn only for a reader
 who may open it. With a filter set, an empty lane says nothing matched.
 
 A card is one line: the kind's glyph in a ruled cell, the vendor's mark on its
@@ -3802,7 +3802,7 @@ shows them and holds the switch on, with its reason.
 **The coverage line** (kit `PageNote` under the toolbar, which wraps on a phone)
 is how many entries the filters leave and which vendors they come from, most
 entries first, four named before "and N more": "48 entries, from GitHub,
-Cloudflare, Gitlet and Anthropic". It never says complete. Its notes are what
+AWS, Gitlet and Anthropic". It never says complete. Its notes are what
 the read could not read in full, in the engine's reason (Gitlet for a reader who
 does not use it), and how many values were left out for looking like a
 credential, counted, never shown. Drawn once the first count arrives.
@@ -3855,7 +3855,7 @@ closes. It holds:
 
 - **Overview**: signals, what it touches with the diagram drawn wide, facts
   grouped Identity, Meaning, Details, each with a by-line of where the value came
-  from and how far it is trusted ("seen by Cloudflare · confirmed · 4 min ago",
+  from and how far it is trusted ("seen by AWS · confirmed · 4 min ago",
   "observed by sre · likely · turn"), use channel by channel, agents holding an
   account at it, the exact keys merged into it, its eight latest changes, then
   the way to History.
@@ -4579,8 +4579,8 @@ node applied, which may be older), in four groups:
   range, with a line saying what the choice means; the engine's default is
   written as no value.
 - **Conditions**, merge or deploy rules only: required checks, one entry per
-  repository and branch, each picked from the company's GitHub repositories
-  (`delegated_repositories`), that repository's branches (`delegated_branches`,
+  repository and branch, each picked from the repositories at the company's code
+  hosts (`delegated_repositories`), that repository's branches (`delegated_branches`,
   default branch filled in) and the check names on the branch's newest commit
   (`delegated_checks`), typing the fallback for anything the lists do not show;
   and the paths it always sends to people.
@@ -4751,7 +4751,7 @@ The directory is **every integration by category**, Crewlet's own services first
 | Work tracking | Worklet, Jira |
 | Docs and knowledge | Doclet, Confluence |
 | Code | Gitlet, GitHub, GitLab |
-| Cloud and Infrastructure | AWS, Cloudflare, DigitalOcean, Google Cloud, Scaleway, SSH |
+| Cloud and Infrastructure | AWS, DigitalOcean, Google Cloud, Scaleway, SSH |
 | Mobile apps | App Store Connect, Google Play |
 | Advertising | Google Ads, Meta Ads, Apple Ads |
 | Analytics | Google Analytics, Search Console |
@@ -4913,7 +4913,7 @@ Add checks the whole company with the server in it (the create-only `PUT /config
 
 A model's page (`models/{id}`) has its sign-in (the route, the secret, when and by whom stored, its expiry, and on a harness login each node's state with the command that makes it there), its sit-out with **Retry now** and **Clear sit-out** for every model on its plan, its last answer and failure, usage over seven days, limits, and every place that runs on it, grouped by category with backups apart and Ask Crewlet and the Advisor named. **Test** runs the harness's own checks on the answering node and says each in words. A Codex model signs in with a device code: the page shows the address and code and follows the session until it ends.
 
-**Remove** says in one line what uses the model ("Used by 9 seats, Ask Crewlet, and the Advisor.", or that nothing does) and asks one question, where all of it moves: a model that fits every place, or Leave unset. It preselects a model only where every place already runs on it (a backup in its field, another of the seat's jobs, the other helper's model); otherwise it asks, *Choose a model*, and holds the button. *Choose per seat* opens a row per place, its name (a seat's jobs in the page's categories) and a picker, for the rare split. The list is read (`GET /config/llm-providers/{id}/references`), never asked as a refused dry run, and each complete set of moves is checked with a dry run as it changes; a refusal is said in its own words under the choice. A removal that moves everything to another model needs only the button; one that turns Ask Crewlet off, runs the Advisor with no model, or leaves seats with no model at all (the last model) asks for one tick of a box that says so. The model and every move are removed as one revision, and no config path is printed. Its own stored secrets (the ones nothing else reads, as the references read lists them) go with it by default, said in one ticked line naming them ("Delete its secret ANTHROPIC_API_KEY_SONNET"); one another model or setting still uses is said to stay. A caller the engine refuses `secrets.write` is told the secrets stay and that an admin deletes them in Settings › Secrets, and the model is removed without them. A secret the engine could not delete is said in the toast after the removal, with where to delete it.
+**Remove** says in one line what uses the model ("Used by 9 seats, Ask Crewlet, and the Advisor.", or that nothing does) and asks one question, where all of it moves: a model that fits every place, or Leave unset. It preselects a model only where every place already runs on it (a backup in its field, another of the seat's jobs, the other helper's model); otherwise it asks, *Choose a model*, and holds the button. *Choose per seat* opens a row per place, its name (a seat's jobs in the page's categories) and a picker, for the rare split. The list is read (`GET /config/llm-providers/{id}/references`), never asked as a refused dry run, and each complete set of moves is checked with a dry run as it changes; a refusal is said in its own words under the choice. A removal that moves everything to another model needs only the button; one that turns Ask Crewlet off, leaves the Advisor, a [check of email](../concepts/email.md#the-checks) or a fleet with no model, or leaves seats with no model at all (the last model) asks for one tick of a box that says so. The model and every move are removed as one revision, and no config path is printed. Its own stored secrets (the ones nothing else reads, as the references read lists them) go with it by default, said in one ticked line naming them ("Delete its secret ANTHROPIC_API_KEY_SONNET"); one another model or setting still uses is said to stay. A caller the engine refuses `secrets.write` is told the secrets stay and that an admin deletes them in Settings › Secrets, and the model is removed without them. A secret the engine could not delete is said in the toast after the removal, with where to delete it.
 
 **Adding and editing a model is one wizard**, a page of its own in place of the list: the name and harness (fixed once the model exists), how it signs in, the model (the harness's own names, each saying the model it runs today as the harness on the answering node reports it, the public catalogue's models, or any name as text), where it runs a seat's executor (for a harness with a runner), its limits, and a review of exactly what changes (where adding a model on the default fleet's harness offers to add it to that fleet, ticked where the fleet is empty or runs that very model, and otherwise naming what it runs; a company's first model always joins it, with every seat job, Ask Crewlet and the Advisor, where on no fleet, set to the default fleet rather than pinned to it), where the test call is run with its button and said in one line (the failure's own words, the engine's detail on hover).
 

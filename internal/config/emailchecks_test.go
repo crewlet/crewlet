@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -129,24 +130,49 @@ func TestTheChecksTokenBudgetIsRefusedAsTheCompanysIs(t *testing.T) {
 }
 
 // WHAT MUST NEVER LEAVE IS A TEXT EVERY CHECK CAN CARRY: at most 4,000 characters, however
-// many bytes they take, and never a credential, which the refusal does not repeat.
+// many bytes they take, and never a credential. Such a text speaks of credentials, and a
+// line that does may read as one, so each is refused by its number and never its words, or
+// by the text where only several lines together are one.
 //
-// Mutation: count bytes, or leave out the search for a credential.
+// Mutation: count bytes, leave out the search for a credential, or name the first line of
+// several alone.
 func TestWhatMustNeverLeaveIsHeldToWhatACheckCanCarry(t *testing.T) {
 	t.Parallel()
 	refused := func(text string) []config.Problem {
-		return emailProblems(t, "name: Acme\nemail:\n  checks:\n    never_send: \""+text+"\"\n")
+		return emailProblems(t, "name: Acme\nemail:\n  checks:\n    never_send: "+strconv.Quote(text)+"\n")
 	}
 	if problems := refused(strings.Repeat("ß", config.MaxNeverSend)); len(problems) > 0 {
 		t.Errorf("a text of %d characters is refused: %+v", config.MaxNeverSend, problems)
 	}
 	oneProblem(t, refused(strings.Repeat("ß", config.MaxNeverSend+1)), "email.checks.never_send", "out_of_range",
 		fmt.Sprintf("runs to %d characters; shorten it to at most %d", config.MaxNeverSend+1, config.MaxNeverSend))
+
 	secret := "ghp_" + strings.Repeat("a1B2", 9)
-	problems := refused("Our key " + secret + " and our prices.")
-	oneProblem(t, problems, "email.checks.never_send", "conflict", "looks like a credential")
-	if strings.Contains(fmt.Sprint(problems), secret) {
-		t.Error("the refusal repeats the credential")
+	key := "-----BEGIN RSA PRIVATE KEY-----\n" + strings.Repeat(strings.Repeat("Ab3d", 16)+"\n", 4) + "-----END RSA PRIVATE KEY-----"
+	for name, tc := range map[string]struct {
+		text string
+		at   []string
+	}{
+		"prices alone":               {"Prices we have not published.\nPasswords, API keys and tokens.", nil},
+		"in a text of one line":      {"Our key " + secret + " and our prices.", []string{"the text"}},
+		"in lines among others":      {"Our prices.\npassword: never write one down\nWho left.\nOur key " + secret, []string{"line 2 of the text", "line 4 of the text"}},
+		"over several lines at once": {"Our prices.\n" + key, []string{"the text"}},
+	} {
+		problems := refused(tc.text)
+		var at []string
+		for _, p := range problems {
+			place, _, said := strings.Cut(strings.TrimPrefix(p.Message, "email.checks.never_send: conflicting settings: "), " holds what looks like a credential; ")
+			if !said || p.Path != "email.checks.never_send" || p.Kind != "conflict" {
+				t.Errorf("%s: refused for %+v, want a credential named by its line", name, p)
+			}
+			at = append(at, place)
+		}
+		if !slices.Equal(at, tc.at) {
+			t.Errorf("%s: a credential is refused at %q, want %q", name, at, tc.at)
+		}
+		if said := fmt.Sprint(problems); strings.Contains(said, secret) || strings.Contains(said, "never write") || strings.Contains(said, "Ab3d") {
+			t.Errorf("%s: the refusal repeats what it found: %s", name, said)
+		}
 	}
 }
 
@@ -185,31 +211,78 @@ func TestNoModelChecksEmailWhileNoAgentHasIt(t *testing.T) {
 	}
 }
 
-// BOTH CHECKS ON ONE MAKER'S MODELS IS WARNED OF, NEVER REFUSED, and only where the
-// settings say whose they are: what an entry runs on its harness's own service, or the
-// provider its model names, and for a provider that sells others' models the maker behind
-// it.
+// A CHECK IS HELD TO ITS OWN RULES AGAIN WHERE ITS MODEL IS HANDED OUT, since a stored
+// revision that breaks one runs. That no agent has email is said before any of them.
+//
+// Mutation: hand either model out without asking one of its rules.
+func TestACheckThatBreaksARuleIsHandedNoModel(t *testing.T) {
+	t.Parallel()
+	const first, second = "    model: big\n", "    second_model: other\n"
+	doc := strings.Replace(emailCompany, "  sandbox:\n",
+		"    tools: {harness: codex, model: gpt}\n  llm_fleets:\n    none: {name: Nobody}\n  sandbox:\n", 1)
+	for _, tc := range []struct{ line, now, says string }{
+		{first, "", "email can't be on without it"},
+		{first, "    model: fleet:none\n", "has no model in it"},
+		{first, "    model: tools\n", "no tool of its own"},
+		{second, "", "email can't be on without it"},
+		{second, "    second_model: fleet:none\n", "has no model in it"},
+		{second, "    second_model: tools\n", "no tool of its own"},
+		{second, "    second_model: big\n", "one that agrees with itself is no second"},
+	} {
+		c := parsed(t, strings.Replace(doc, tc.line, tc.now, 1))
+		handed := c.EmailCheckModel
+		if tc.line == second {
+			handed = c.EmailSecondCheckModel
+		}
+		got, err := handed()
+		right := errors.Is(err, config.ErrEmailOff)
+		if c.EmailOn() {
+			right = err != nil && strings.Contains(err.Error(), tc.says)
+		}
+		if got != "" || !right {
+			t.Errorf("with %q for %q, a check runs on %q (%v), want it refused: %q", tc.now, tc.line, got, err, tc.says)
+		}
+	}
+}
+
+// TWO CHECKS THAT ONE TRICK MAY PASS ARE WARNED OF, NEVER REFUSED, by what the settings say
+// and no more: one model that both can run, whoever makes it, or else one provider that all
+// their models come from, with a provider that sells several makers' never called a maker.
 //
 // Mutation: judge the first member of a fleet alone, call a gateway's model the harness's
-// own, take the provider for the maker of a model of three parts, or a variable for one.
-func TestTwoChecksOnOneMakersModelsAreWarnedOf(t *testing.T) {
+// own, take the provider for the maker of a model of three parts, a variable for a
+// provider, or one name behind two gateways for one model.
+func TestTwoChecksThatOneTrickMayPassAreWarnedOf(t *testing.T) {
 	t.Parallel()
 	pi := func(model string) string { return "{harness: pi, model: '" + model + "'}" }
+	behind := func(gateway string) string {
+		return "{model: sonnet, env: {ANTHROPIC_BASE_URL: 'https://" + gateway + ".example.com'}}"
+	}
 	const own = "{model: sonnet}"
-	for name, tc := range map[string]struct{ first, second, member, maker string }{
-		"two of a harness's own":             {own, "{model: haiku}", "", "anthropic"},
-		"its own, and by name":               {own, pi("Anthropic/large"), "", "anthropic"},
-		"two of one provider":                {pi("maker/large"), pi("maker/small"), "", "maker"},
-		"behind another provider":            {pi("seller/maker/large"), pi("maker/small"), "", "maker"},
-		"all of a fleet's":                   {pi("maker/large"), pi("maker/small"), pi("seller/maker/tiny"), "maker"},
-		"two providers":                      {pi("maker/large"), pi("another/large"), "", ""},
-		"two makers behind one provider":     {pi("seller/maker/large"), pi("seller/another/large"), "", ""},
-		"a fleet with one of another's":      {pi("maker/large"), pi("maker/small"), pi("another/large"), ""},
-		"one behind a gateway":               {own, "{model: haiku, env: {ANTHROPIC_BASE_URL: 'https://gateway.example.com'}}", "", ""},
-		"a model nobody can see":             {pi("${CHECK_MODEL}"), pi("${CHECK_MODEL}"), "", ""},
-		"a maker nobody can see":             {pi("${MAKER}/large"), pi("${MAKER}/small"), "", ""},
-		"a model of more parts":              {pi("a/b/c/d"), pi("a/b/c/e"), "", ""},
-		"a harness that runs whatever it is": {"{harness: custom, model: a, overrides: " + config.RunnerlessProfile + "}", own, "", ""},
+	custom := "{harness: custom, model: a, overrides: " + config.RunnerlessProfile + "}"
+	for name, tc := range map[string]struct{ first, second, member, model, provider string }{
+		"two of a harness's own":             {own, "{model: haiku}", "", "", "anthropic"},
+		"its own, and by name":               {own, pi("Anthropic/large"), "", "", "anthropic"},
+		"two of one provider":                {pi("maker/large"), pi("maker/small"), "", "", "maker"},
+		"two at a seller of several makers'": {pi("seller/alpha-large"), pi("seller/beta-large"), "", "", "seller"},
+		"behind another provider":            {pi("seller/maker/large"), pi("maker/small"), "", "", "maker"},
+		"all of a fleet's":                   {pi("maker/large"), pi("maker/small"), pi("seller/maker/tiny"), "", "maker"},
+		"two providers":                      {pi("maker/large"), pi("another/large"), "", "", ""},
+		"two makers behind one provider":     {pi("seller/maker/large"), pi("seller/another/large"), "", "", ""},
+		"a fleet with one of another's":      {pi("maker/large"), pi("maker/small"), pi("another/large"), "", ""},
+		"one behind a gateway":               {own, "{model: haiku, env: {ANTHROPIC_BASE_URL: 'https://gateway.example.com'}}", "", "", ""},
+		"two that nobody can see":            {pi("${CHECK_MODEL}"), pi("${SECOND_MODEL}"), "", "", ""},
+		"a provider nobody can see":          {pi("${MAKER}/large"), pi("${MAKER}/small"), "", "", ""},
+		"two of more parts":                  {pi("a/b/c/d"), pi("a/b/c/e"), "", "", ""},
+		"a harness that runs whatever it is": {custom, custom, "", "", ""},
+
+		"one model twice":              {own, own, "", "sonnet", ""},
+		"one model of one provider":    {pi("maker/large"), pi("maker/large"), "", "maker/large", ""},
+		"one model of a fleet's":       {own, "{model: haiku}", own, "sonnet", ""},
+		"one model of one variable's":  {pi("${CHECK_MODEL}"), pi("${CHECK_MODEL}"), "", "${CHECK_MODEL}", ""},
+		"one model of more parts":      {pi("a/b/c/d"), pi("a/b/c/d"), "", "a/b/c/d", ""},
+		"one model behind one gateway": {behind("one"), behind("one"), "", "sonnet", ""},
+		"one name behind two gateways": {behind("one"), behind("two"), "", "", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -227,15 +300,21 @@ func TestTwoChecksOnOneMakersModelsAreWarnedOf(t *testing.T) {
 					got = append(got, w)
 				}
 			}
-			if tc.maker == "" {
+			item, says := tc.model, fmt.Sprintf("can both run the model %q", tc.model)
+			if tc.provider != "" {
+				item, says = tc.provider, fmt.Sprintf("run models that all come from %q: an email is refused only "+
+					"where the two agree, and what tricks one model often tricks others from the same maker. "+
+					"Unless these come from different makers", tc.provider)
+			}
+			if item == "" {
 				if len(got) > 0 {
-					t.Errorf("warned of %+v, want nothing said of makers the settings tell apart or don't tell", got)
+					t.Errorf("warned of %+v, want nothing said of models the settings tell apart or don't tell", got)
 				}
 				return
 			}
-			if len(got) != 1 || got[0].Path != "email.checks.second_model" || got[0].Item != tc.maker ||
-				!strings.Contains(got[0].Message, fmt.Sprintf("both run models of %q", tc.maker)) {
-				t.Errorf("warnings = %+v, want one at email.checks.second_model about %s", got, tc.maker)
+			if len(got) != 1 || got[0].Path != "email.checks.second_model" || got[0].Item != item ||
+				!strings.Contains(got[0].Message, says) {
+				t.Errorf("warnings = %+v, want one at email.checks.second_model saying %q", got, says)
 			}
 			if problems := config.Problems(c.Validate()); len(problems) > 0 {
 				t.Errorf("refused, not warned about: %+v", problems)

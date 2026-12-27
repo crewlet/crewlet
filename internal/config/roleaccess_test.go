@@ -85,42 +85,44 @@ roles:
 }
 
 // THE ENGINE BINDS A SEAT'S OWN CREDENTIAL TO ITS PER-SEAT SERVER (D15), under
-// the key the server reads, and only for a seat that is on. Both integrations
-// are ones the engine provisions, so the credential is the one it seals (D4b).
+// the key the server reads, and only for a seat that is on. The engine provisions GitLab,
+// so the credential is the one it seals (D4b).
 func TestTheOrgModelBindsASeatsCredentialToItsTool(t *testing.T) {
 	t.Parallel()
 	c := parsedDoc(t, `
 name: Acme
 integrations:
-  cloudflare: {enabled: true, provisioning: {account_id: 0123456789abcdef0123456789abcdef, api_token: "${CLOUDFLARE_API_TOKEN}"}}
   gitlab: {enabled: true, url: "https://gitlab.example.com", provisioning: {group: acme}}
 mcp_servers:
-  - {name: cloudflare, transport: http, url: "https://mcp.cloudflare.com/mcp", shared: false}
+  - name: code
+    transport: http
+    url: "https://code.example.com/mcp"
+    shared: false
+    seat_credentials: [{kind: gitlab, key: Authorization, prefix: "Bearer "}]
   - {name: gitlab, command: gitlab-mcp, shared: false}
 roles:
   - name: SRE
     handle: sre
-    mcp_env: {cloudflare: {authorization: "stale"}}
+    mcp_env: {code: {authorization: "stale"}}
     integrations:
-      cloudflare: {enabled: true, level: read}
       gitlab: {enabled: true, access_level: 30}
   - name: CTO
     handle: cto
     integrations:
-      cloudflare: {enabled: false, level: read}
+      gitlab: {enabled: false, access_level: 30}
 `)
 	o, err := c.Organization()
 	if err != nil {
 		t.Fatalf("Organization: %v", err)
 	}
 	sre := o.AgentSeatByHandle("sre")
-	if got := sre.MCPEnv["cloudflare"]; len(got) != 1 || got["Authorization"] != "Bearer ${CLOUDFLARE_API_TOKEN_SRE}" {
-		t.Errorf("sre's cloudflare block = %v, want only Authorization bound to its own token", got)
+	if got := sre.MCPEnv["code"]; len(got) != 1 || got["Authorization"] != "Bearer ${GITLAB_TOKEN_SRE}" {
+		t.Errorf("sre's code block = %v, want only Authorization bound to its own token", got)
 	}
 	if got := sre.MCPEnv["gitlab"]["GITLAB_PERSONAL_ACCESS_TOKEN"]; got != "${GITLAB_TOKEN_SRE}" {
 		t.Errorf("sre's gitlab variable = %q", got)
 	}
-	if _, bound := o.AgentSeatByHandle("cto").MCPEnv["cloudflare"]; bound {
+	if _, bound := o.AgentSeatByHandle("cto").MCPEnv["code"]; bound {
 		t.Error("a seat that is off was bound a tool")
 	}
 }

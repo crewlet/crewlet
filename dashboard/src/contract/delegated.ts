@@ -80,21 +80,21 @@ export interface DelegatedRule {
    */
   always_escalate_paths: string[];
   /**
-   * The checks the rule requires on a GitHub repository's branch, beside
-   * what its branch protection requires; empty for none.
+   * The checks the rule requires on a repository's branch, beside what its
+   * branch protection requires; empty for none.
    */
   required_checks: DelegatedRequiredChecks[];
 }
 
 /**
- * The checks one rule requires on one GitHub repository's branch: each passes
- * only as a check run that succeeded on the commit decided.
+ * The checks one rule requires on one repository's branch: each passes only
+ * where it succeeded on the commit decided.
  */
 export interface DelegatedRequiredChecks {
-  /** The repository, as owner/name. */
+  /** The repository, as owner/name, with any groups between the two. */
   repo: string;
   branch: string;
-  /** The checks' names, as GitHub shows their check runs. */
+  /** The checks' names, as the code host shows them. */
   checks: string[];
 }
 
@@ -181,21 +181,21 @@ export interface DelegatedDecisionsAnswer {
 }
 
 /**
- * `GET /delegated-decisions/repositories`: the company's GitHub repositories
+ * `GET /delegated-decisions/repositories`: the company's repositories at its code hosts
  * an agent's app covers, which a rule's required checks name. An
  * administrator's.
  */
 export interface DelegatedRepositoriesAnswer {
-  /** False for a company that runs no GitHub. */
+  /** False for a company that has none. */
   connected: boolean;
   repos: DelegatedRepository[];
   /** Why nothing could be listed, where it could not; a name can still be typed. */
   unread?: string;
 }
 
-/** One GitHub repository a rule can name. */
+/** One repository a rule can name. */
 export interface DelegatedRepository {
-  /** As owner/name. */
+  /** As owner/name, with any groups between the two. */
   repo: string;
   default_branch: string;
   archived: boolean;
@@ -205,7 +205,7 @@ export interface DelegatedRepository {
 export interface DelegatedBranchesAnswer {
   repo: string;
   branches: string[];
-  /** GitHub holds more branches than were read; one past them is typed. */
+  /** There are more branches than were read; one past them is typed. */
   more: boolean;
   unread?: string;
 }

@@ -182,6 +182,9 @@ func (s Sources) advisorEvidence(ctx context.Context, company *config.Company, n
 		ev.WorkUnread = true
 	}
 	ev.Work = work
+	if s.DelegatedCode != nil {
+		ev.CodeHosts = s.DelegatedCode.Connected()
+	}
 	if ev.Ledger, err = s.advisorLedger(ctx, now); err != nil {
 		log.WarnContext(ctx, "advisor_turn_ledger_unreadable", "error", err.Error())
 		ev.LedgerUnread = true

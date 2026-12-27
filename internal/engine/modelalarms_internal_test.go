@@ -113,23 +113,31 @@ func TestAModelsConditionIsTheFleetsStatusRecords(t *testing.T) {
 
 // A MODEL NOTHING SIGNS IN IS JUDGED ON EVERY NODE THAT WOULD RUN IT, so every
 // data node says the same of it, one that runs no model included: where an agent
-// on it may be placed, and for Ask Crewlet and the Advisor where the API is
-// served. What each node is outlives a listing that fails, as its rows do.
+// on it may be placed, and for each helper that is on where the API is served: a
+// check of email runs nowhere while no agent has email. What each node is outlives
+// a listing that fails, as its rows do.
 //
 // Mutations, each red: judge the judging node alone; read every node as one with
 // every role; leave the seat's placement out, or a node that is draining its
-// seats; leave the Advisor out, or look for it where the duties run; forget what
-// the nodes are once a listing fails.
+// seats; leave a helper out, count one that is off, or look for one where the
+// duties run; forget what the nodes are once a listing fails.
 func TestAMissingSignInIsJudgedOnEveryNodeThatWouldRunTheModel(t *testing.T) {
 	t.Parallel()
 	c, seat := chainCompany(t,
 		chainMember{key: "works", agent: "claude-code", model: "opus"},
 		chainMember{key: "asked", agent: "claude-code", model: "sonnet"},
 		chainMember{key: "advises", agent: "claude-code", model: "haiku"},
+		chainMember{key: "checks", agent: "claude-code", model: "opus"},
+		chainMember{key: "agrees", agent: "claude-code", model: "haiku"},
 		chainMember{key: "idle", agent: "claude-code", model: "opus"})
 	seat.LLM = org.ProviderKeys{"works"}
 	seat.Placement = placement.SeatPlacement{Labels: map[string]string{"gpu": "yes"}}
 	c.Config.Assistant.Model, c.Config.Advisor.Model = "asked", "advises"
+	c.Config.Email = config.Email{Enabled: true, Checks: config.EmailChecks{Model: "checks", SecondModel: "agrees"}}
+	var checked []string
+	if c.Config.EmailOn() {
+		checked = []string{"serves"}
+	}
 	now := time.Date(2026, 11, 17, 9, 0, 0, 0, time.UTC)
 	node := func(id string, labels map[string]string, roles ...string) placement.NodeProfile {
 		set, err := placement.ParseRoles(roles)
@@ -152,7 +160,7 @@ func TestAMissingSignInIsJudgedOnEveryNodeThatWouldRunTheModel(t *testing.T) {
 		}
 		if err := coordtest.PutNodeStatus(t.Context(), fleet, coord.NodeStatusRecord{Node: n.ID,
 			Epoch: lease.Epoch, At: now, Models: []coord.ModelStatus{{Key: "works"}, {Key: "asked"},
-				{Key: "advises"}, {Key: "idle"}}}); err != nil {
+				{Key: "advises"}, {Key: "checks"}, {Key: "agrees"}, {Key: "idle"}}}); err != nil {
 			t.Fatalf("%s's record: %v", n.ID, err)
 		}
 	}
@@ -162,7 +170,7 @@ func TestAMissingSignInIsJudgedOnEveryNodeThatWouldRunTheModel(t *testing.T) {
 		var got statelog.Reading
 		e.entriesReading(t.Context(), now, &got)
 		for key, want := range map[string][]string{"works": {"leaving"}, "asked": {"serves"},
-			"advises": {"serves"}, "idle": nil} {
+			"advises": {"serves"}, "checks": checked, "agrees": checked, "idle": nil} {
 			if on := conditionOf(t, got.Models, key).NoSignInOn; !slices.Equal(on, want) {
 				t.Errorf("with the fleet %s, nothing signs %s in on %v, want %v", step, key, on, want)
 			}

@@ -8,7 +8,7 @@ import (
 
 // Why the door gets no more of a message.
 var (
-	errBroken  = errors.New("smtptalk: the message holds a bare CR, a bare LF or a NUL")
+	errBroken  = errors.New("smtptalk: the message begins with a space or a tab, or has a bare CR, a bare LF or a NUL in it")
 	errTooBig  = errors.New("smtptalk: the message is larger than the limit")
 	errEndless = errors.New("smtptalk: the message went on far over the limit")
 )
@@ -149,10 +149,15 @@ func (m *mailData) read(into []byte) (count int) {
 			}
 			taken++
 		}
+		// A line that begins with a space or a tab is a part of the one before it, and before
+		// the first one stands the line that this server puts on top.
+		if m.given == 0 && count > 0 && (into[0] == ' ' || into[0] == '\t') {
+			m.ending.broken = true
+		}
 		_, _ = m.wire.in.Discard(taken)
 		m.came += taken
 		m.given += count
-		if m.came >= 2*MaxMessage {
+		if m.came >= maxSent {
 			m.err = errEndless
 		}
 	}

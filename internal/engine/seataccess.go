@@ -223,7 +223,7 @@ func (e *Engine) withSeatAccess(
 
 // withSeatAccessReads is [Engine.withSeatAccess] for a company half that
 // hands its session what it already read at the vendor, so a pass reads a
-// listing once (Cloudflare's zones and permission groups).
+// listing once (Google Cloud's projects and roles).
 func (e *Engine) withSeatAccessReads(
 	ctx context.Context, kind integration.Kind, in setup.PassInput,
 	company func(context.Context, setup.PassInput) ([]integration.Finding, seataccess.PassReads, error),

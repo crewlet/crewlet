@@ -148,7 +148,7 @@ const inlinePath = new RegExp(INLINE_PATH, "g");
 // which never starts with a digit, and after a URL, which may carry one.
 //
 // A VARIABLE'S NAME IS UPPER SNAKE CASE WITH AN UNDERSCORE
-// (`CLOUDFLARE_API_TOKEN_SRE`), so an acronym ("API") stays prose. It is tried
+// (`GITLAB_TOKEN_SRE`), so an acronym ("API") stays prose. It is tried
 // after a path, whose last key may be one (`mcp_env.tracker.API_TOKEN`), so the
 // path keeps it.
 const token = new RegExp(

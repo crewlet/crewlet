@@ -75,15 +75,15 @@ func TestEveryAccessSeatRouteReadsItsPathTrimmed(t *testing.T) {
 // lookup is refused. Mutation: drop the requests or the lookup and this fails.
 func TestOneAgentsLaneCarriesItsRequestsAndALookup(t *testing.T) {
 	t.Parallel()
-	s := newCloudflareSurface(t)
+	s := newScalewaySurface(t)
 	s.access.requests = map[string]seataccess.GrantRequest{
-		"abcde12345": {ID: "abcde12345", Kind: integration.KindCloudflare, Lane: seataccess.LaneCloudflare,
-			Handle: "sre", Permission: "Origin Write", Scope: []string{"example.com"}, Hours: 4,
-			Reason: "add the origin rule", Item: "ENG-58", Ask: "owner"},
-		"fghij67890": {ID: "fghij67890", Kind: integration.KindCloudflare, Lane: seataccess.LaneCloudflare,
-			Handle: "cto", Permission: "Origin Read", Hours: 4, Reason: "read", Item: "ENG-59", Ask: "owner"},
+		"abcde12345": {ID: "abcde12345", Kind: integration.KindScaleway, Lane: seataccess.LaneScaleway,
+			Handle: "sre", Permission: "SecretManagerFullAccess", Scope: []string{"22222222-2222-4222-8222-222222222222"}, Hours: 4,
+			Reason: "add the secret", Item: "ENG-58", Ask: "owner"},
+		"fghij67890": {ID: "fghij67890", Kind: integration.KindScaleway, Lane: seataccess.LaneScaleway,
+			Handle: "cto", Permission: "SecretManagerReadOnly", Hours: 4, Reason: "read", Item: "ENG-59", Ask: "owner"},
 	}
-	res := s.do(t, http.MethodGet, "/setup/integrations/cloudflare/access/seats/sre/cloudflare?permission=dns", "", nil)
+	res := s.do(t, http.MethodGet, "/setup/integrations/scaleway/access/seats/sre/scaleway?permission=dns", "", nil)
 	if res.Code != http.StatusOK {
 		t.Fatalf("GET = %d: %s", res.Code, res.Body)
 	}
@@ -91,21 +91,21 @@ func TestOneAgentsLaneCarriesItsRequestsAndALookup(t *testing.T) {
 	if err := json.Unmarshal(res.Body.Bytes(), &view); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(view.Requests, "request abcde12345 asks for Origin Rules: Edit on example.com") ||
+	if !strings.Contains(view.Requests, "request abcde12345 asks for SecretManagerFullAccess on 22222222-2222-4222-8222-222222222222") ||
 		!strings.Contains(view.Requests, "grant-rabcde12345-t") || strings.Contains(view.Requests, "fghij67890") {
 		t.Errorf("requests = %q, want the SRE's own request and its options", view.Requests)
 	}
-	if !strings.Contains(view.Permissions, "Origin Rules: Edit (Zone, changes things, in no level)") {
+	if !strings.Contains(view.Permissions, "SecretManagerFullAccess (Projects, changes things, in no level)") {
 		t.Errorf("permissions = %q, want the requested permission worded", view.Permissions)
 	}
-	if len(view.Lookup) != 1 || view.Lookup[0].Name != "DNS Write" ||
-		view.Lookup[0].Grantable != "The provisioner token does not hold DNS Write" ||
-		view.Lookup[0].Missing != "DNS Write" {
-		t.Errorf("lookup = %+v, want DNS Write and what the connection lacks", view.Lookup)
+	if len(view.Lookup) != 1 || view.Lookup[0].Name != "DomainsDNSFullAccess" ||
+		view.Lookup[0].Grantable != "The provisioner token does not hold DomainsDNSFullAccess" ||
+		view.Lookup[0].Missing != "DomainsDNSFullAccess" {
+		t.Errorf("lookup = %+v, want DomainsDNSFullAccess and what the connection lacks", view.Lookup)
 	}
 
 	long := strings.Repeat("x", seataccess.MaxLookupChars+1)
-	res = s.do(t, http.MethodGet, "/setup/integrations/cloudflare/access/seats/sre/cloudflare?permission="+long, "", nil)
+	res = s.do(t, http.MethodGet, "/setup/integrations/scaleway/access/seats/sre/scaleway?permission="+long, "", nil)
 	if res.Code != http.StatusBadRequest || decode(t, res)["error"] != string(httpjson.CodeInvalidQuery) {
 		t.Errorf("a lookup past %d characters = %d %s, want 400 invalid_query", seataccess.MaxLookupChars,
 			res.Code, res.Body)

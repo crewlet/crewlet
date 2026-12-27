@@ -173,6 +173,7 @@ worklet.ChangeKind view_deleted
 worklet.ChangeKind view_saved
 worklet.ChangeKind watchers
 worklet.ChangeSettlement.at
+worklet.ChangeSettlement.host
 worklet.ChangeSettlement.ref
 worklet.ChangeSettlement.source
 worklet.ChangeSettlement.state
