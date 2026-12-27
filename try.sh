@@ -31,6 +31,13 @@ brkset)
 		else echo "BREAK $n red: $(grep -oE '^--- FAIL: [^ ]*' /tmp/m.log | awk '{print $3}' | head -4 | tr '\n' ' ')"; fi
 	done
 	exit $bad ;;
+brksay) # NAME...: what the cases of a break say
+	for n in "$@"; do
+		git checkout -q -- . && python3 "$PWD/../rig/brk.py" "$PWD/../rig" "$n" || exit 4
+		IFS='|' read -r pkgs re < <(python3 "$PWD/../rig/brkwhat.py" "$PWD/../rig" "$n" | sed 's/\t/|/')
+		go test -vet=off -count=1 -timeout 10m -run "$re" $pkgs > /tmp/m.log 2>&1; rc=$?
+		echo "== SAY $n rc $rc"; grep -E '^(ok|FAIL|#)|^ *--- FAIL|_test\.go:[0-9]+:' /tmp/m.log | cut -c1-900 | head -24
+	done ;;
 mainpkg)
 	R=$PWD/../rig; git fetch -q --depth 1 origin "$1" && mkdir /tmp/main && git archive FETCH_HEAD | tar x -C /tmp/main || exit 4
 	{ cp "$2" "/tmp/main/$2" 2>/dev/null || cp "$R/$2" "/tmp/main/$2"; } && cd /tmp/main || exit 4

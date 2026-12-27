@@ -14,16 +14,16 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'say ./internal/chatlet TestAReanchorWhoseRecordIsBack|TestWhatARevived|TestAReanchorOffTheLog|TestWhatOnlyTheLonger|TestATrimmedReanchorHides|TestWhatAnUndecided|TestAReanchorThatWasCutOff|TestAReanchorEndsWhere|TestWhatIsBackUnder|TestALogThatIsBack|TestNothingVoid|TestWhatANewer 1'
-          - 'suite ./internal/statelog'
-          - 'suite ./internal/chatlet'
-          - 'lint ./internal/statelog/... ./internal/chatlet/... ./internal/engine'
-          - 'seeds 11000000-11000200'
-          - 'seeds 12000000-12000200'
-          - 'seeds 13000000-13000200'
-          - 'brkset v66-decided-asked-again v67-held-past-walks-on v64-judged-twice v58-looks-down-to-nothing'
-          - 'brkset v65-judged-with-no-time'
-          - 'seeds 10000000-10000150'
+          - 'look ./internal/chatlet TestWhatAnUndecided|TestAReanchorThatWasCutOff'
+          - 'say ./internal/chatlet TestAReanchorOffTheLog|TestWhatLiesBelow|TestWhatANewer|TestNothingVoid|TestALogThatIsBack|TestAReanchorWhoseRecord 1'
+          - 'histp 10000117'
+          - 'seeds 13000000-13000300'
+          - 'brk v41-row-stays-ended 13000000-13000200'
+          - 'brk v47-ended-one-limits 13000000-13000200'
+          - 'brk v51-undecided-hides 13000000-13000200'
+          - 'brk v59-parted-unheeded 13000000-13000200'
+          - 'brk v62-place-on-the-log-uncounted 13000000-13000200'
+          - 'brk v63-restored-unasked 13000000-13000200'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -32,7 +32,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: f943f208bf9b6f5cbf306640ec77a1e35d46bb45
+          ref: 47adb0c02adf27dddd100a01712246a053116ce6
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:

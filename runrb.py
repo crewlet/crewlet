@@ -383,9 +383,9 @@ B('y-row-before-read','internal/engine/statelog.go','\tif unpublished == nil {\n
 B('y-row-forgets','internal/engine/statelog.go','s.stood[name] = at.Stood','_, _ = name, at.Stood','./internal/engine','TestANodesRowSays'),
 B('y-row-never-again','internal/engine/statelog.go','\tcase errors.Is(err, coord.ErrPositionsUnreadable):\n\t\trow = coord.NodePositions{}','\tcase s.nodeID == "" && errors.Is(err, coord.ErrPositionsUnreadable):\n\t\trow = coord.NodePositions{}','./internal/engine','TestANodeWritesOverARowOfItsOwn'),
 B('r-put-back-nothing','internal/engine/restore.go','if err = restorePositions(ctx, b, broker, v.Manifest().Positions); err != nil {','if err = restorePositions(ctx, b, broker, nil); false && err != nil {','./internal/engine','TestARestoreOfABusyFleets'),
-B('r-as-on-main','internal/coord/kv/positions.go','\theld := map[string]time.Time{}\n','\tif ctx != nil {\n\t\treturn 0, nil\n\t}\n\theld := map[string]time.Time{}\n','./internal/engine','TestARestoreOfABusyFleets'),
+B('r-as-on-main','internal/coord/kv/positions.go','\theld := map[string]time.Time{} // by node\n','\tif ctx != nil {\n\t\treturn 0, nil\n\t}\n\theld := map[string]time.Time{} // by node\n','./internal/engine','TestARestoreOfABusyFleets'),
 B('r-own-alone','internal/coord/kv/positions.go','\tfor key, row := range rows {\n','\tfor key, row := range rows {\n\t\tif row.NodeID == "node-peer" {\n\t\t\tcontinue\n\t\t}\n','./internal/engine','TestARestoreOfABusyFleets'),
-B('r-newcomer-stays','internal/coord/kv/positions.go','\t\tif _, had := rows[key]; had {','\t\tif _, had := rows[key]; had || true {','./internal/coord/kv','TestARestoredRegister'),
+B('r-newcomer-stays','internal/coord/kv/positions.go','\t\tif _, had := rows[coord.PositionKey(node)]; had {','\t\tif _, had := rows[coord.PositionKey(node)]; had || true {','./internal/coord/kv','TestARestoredRegister'),
 B('r-every-row','internal/coord/kv/positions.go','found && !at.IsZero() && at.Equal(row.At)','false && found && at.Equal(row.At)','./internal/coord/kv','TestARestoredRegister'),
 B('r-ack-stays','internal/coord/kv/positions.go','\t\trow.AckWithin = 0\n','','./internal/coord/kv','TestARestoredRegister'),
 B('r-stamp-goes','internal/coord/kv/positions.go','\t\trow.AckWithin = 0\n','\t\trow.At, row.AckWithin = time.Time{}, 0\n','./internal/coord/kv','TestARestoredRegister'),
@@ -629,5 +629,6 @@ B('v65-judged-with-no-time','internal/engine/reanchor.go','\terr = walkUntil(ctx
 B('v66-decided-asked-again','internal/statelog/rowsover.go','\t\tif onIt {\n\t\t\tbreak\n\t\t}\n\t\tif r.openerSeq > 0 && (r.end == 0','\t\tif onIt {\n\t\t\tcontinue\n\t\t}\n\t\tif r.openerSeq > 0 && (r.end == 0','./internal/chatlet','Test[WAN]'),
 B('v67-held-past-walks-on','internal/statelog/rowsover.go','env.Gen >= r.opened && len(r.ended) == 0','false','./internal/chatlet','TestALogThatIsBack'),
 B('v68-followed-unjudged','internal/statelog/reanchor.go','\t\tif before, err = in.Followed.stands().standOn(ctx, d.Domain, spec, d.DB, d.Stream, in); err != nil {\n','\t\tif before, err = in.Followed.stands(), nil; err != nil {\n','./internal/chatlet','Test.*'),
+B('v69-ended-ones-lists-dropped','internal/statelog/rowsover.go','\tfor _, r := range out[:min(stands+1, len(out))] {\n','\tfor _, r := range out[:min(stands+1, len(out))] {\n\t\tif r.end > 0 {\n\t\t\tcontinue\n\t\t}\n','./internal/chatlet','Test.*'),
 B('v28-held-still-lacking','internal/statelog/rowsover.go','missed.less(held)...)','missed.less(held[:0])...)','./internal/chatlet','TestARoomThatALongerCopy|TestWhatATrimTookIsAskedAboutAfterTheSecond|TestARecordTheRowsHold|TestARowOfTheShorter|TestWhatLiesBehind|TestWhatRowsLack|TestWhatIsBackUnder|TestAWriteThatWasRefused'),
 ]
