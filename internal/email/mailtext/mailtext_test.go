@@ -80,10 +80,11 @@ func TestHeaderLinesPastTheLimitAreRefused(t *testing.T) {
 
 func TestAnAddressIsReadOneWay(t *testing.T) {
 	for text, want := range map[string]string{
-		"ada@example.com":                        "ada@example.com",
-		"Ada.Lovelace+x@Mail.EXAMPLE.com":        "Ada.Lovelace+x@mail.example.com",
-		"o'brien_{a}@xn--bcher-kva.example":      "o'brien_{a}@xn--bcher-kva.example",
-		strings.Repeat("a", 64) + "@example.com": strings.Repeat("a", 64) + "@example.com",
+		"ada@example.com":                   "ada@example.com",
+		"Ada.Lovelace+x@Mail.EXAMPLE.com":   "Ada.Lovelace+x@mail.example.com",
+		"o'brien_{a}@xn--bcher-kva.example": "o'brien_{a}@xn--bcher-kva.example",
+		// 254 characters, as many as a path holds: some have a recipient's address in them.
+		strings.Repeat("a", 242) + "@example.com": strings.Repeat("a", 242) + "@example.com",
 	} {
 		a, err := mailtext.ParseAddress(text)
 		if err != nil || a.String() != want {
@@ -107,7 +108,7 @@ func TestAnAddressThatCouldPassForAnotherIsRefused(t *testing.T) {
 		"ad\u0430@example.com", "ada@ex\u0430mple.com", "ada\x00@example.com", "ada\r\n@example.com",
 		"ada@localhost", "ada@example.com.", "ada@.example.com", "ada@-example.com", "ada@example-.com", "ada@exa_mple.com",
 		"ada@[192.0.2.1]", "ada@192.0.2.1", "ada@example.123", "ada%example.com@", "ada(comment)@example.com",
-		strings.Repeat("a", 65) + "@example.com", "ada@" + strings.Repeat("a", 64) + ".com",
+		strings.Repeat("a", 243) + "@example.com", "ada@" + strings.Repeat("a", 64) + ".com",
 		"ada@" + strings.Repeat("a.", 127) + "com",
 	} {
 		if a, err := mailtext.ParseAddress(text); !errors.Is(err, mailtext.ErrAddress) || !a.IsZero() {
