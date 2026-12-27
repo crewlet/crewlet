@@ -217,3 +217,48 @@ func TestAnUpdateAsksOnlyForWhatIsNew(t *testing.T) {
 		t.Errorf("a tool that only reads now asks for %+v", more)
 	}
 }
+
+// A TOOL IS AGREED TO FOR WHO HAS IT AND WHO IS ASKED, and one that asks nobody any more,
+// or that agents of a lower level have now, is asked about anew.
+func TestAToolIsAgreedToForWhoIsAsked(t *testing.T) {
+	t.Parallel()
+	version := func(from, rest string, changed ...string) asks.Asks {
+		t.Helper()
+		d, err := module.Parse([]byte(strings.NewReplacer(changed...).Replace(moduletest.Robots) +
+			"\ntools:\n  refund:\n    about: Give it back.\n" + from + rest + "    post: https://api.robots.example.com/refunds\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return asks.Of(d)
+	}
+	const asked = "    asks: {for: spend, to: refund it}\n"
+	now := version("    from: build\n", asked)
+	if tool := now.Tools[0]; !tool.Asks || tool.From != "Build" || !tool.Writes {
+		t.Errorf("it asks for %+v", tool)
+	}
+	for name, c := range map[string]struct {
+		from, rest string
+		new        bool
+	}{
+		"as before":            {"    from: build\n", asked, false},
+		"asks nobody any more": {"    from: build\n", "", true},
+		"from a lower level":   {"    from: view\n", asked, true},
+		"from no level":        {"", asked, true},
+		"from a higher level":  {"    from: admin\n", asked, false},
+	} {
+		if got := version(c.from, c.rest).Beyond(now); (len(got.Tools) == 1) != c.new || got.None() == c.new {
+			t.Errorf("%s: an update asks for %+v", name, got.Tools)
+		}
+	}
+	if got := now.Beyond(version("    from: build\n", "")); !got.None() {
+		t.Errorf("one that asks from now on is asked about: %+v", got.Tools)
+	}
+	// A LEVEL ADDED BEFORE THE OTHERS moves each of them up, and not who has the tool.
+	const first = "      - {value: view, "
+	added := []string{first, "      - {value: peek, label: Peek}\n" + first}
+	for from, isNew := range map[string]bool{"build": false, "view": true, "peek": true} {
+		if got := version("    from: "+from+"\n", asked, added...).Beyond(now); (len(got.Tools) == 1) != isNew {
+			t.Errorf("from %s, with a level before the others, an update asks for %+v", from, got.Tools)
+		}
+	}
+}

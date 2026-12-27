@@ -2807,6 +2807,7 @@ describe("the pane", () => {
         card: {
           act: "spend",
           product: "google_ads",
+          app: "Google Ads",
           tool: "google_ads_raise_budget",
           account: {
             product: "google_ads",
@@ -2837,6 +2838,7 @@ describe("the pane", () => {
           lapses_at: new Date(Date.now() + 3_600_000).toISOString(),
           moved: false,
           other_open_asks: 0,
+          sends: [],
         },
       });
       uninstall = setStepUpConfirmer(async () => true);

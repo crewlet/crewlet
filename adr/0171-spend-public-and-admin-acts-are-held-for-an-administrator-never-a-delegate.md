@@ -18,6 +18,11 @@
   - `internal/accessdomain.TestAGrowthActHoldsOneAnswerAndOneOutcome`
   - `internal/googlegrowth.TestTwoAppliesOnOneTargetMakeOneCall`
   - `internal/googlegrowth.TestAHeldCallsAnswerIsRecordedBeforeItActs`
+  - `internal/agent/builtin.TestAModulesCallIsHeldForAnAdministrator`
+  - `internal/agent/builtin.TestAnAllowedCallIsMadeAsItWasRead`
+  - `internal/agent/builtin.TestAnAllowedCallThatChangedIsNotMade`
+  - `internal/module/plan.TestAnAllowedCallIsKnownByWhatItSends`
+  - `internal/module/call.TestWhatIsDrawnIsWhatIsSent`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -42,6 +47,14 @@ hold (Google Analytics' BigQuery exports), is admin rather than spend. Pausing a
 recorded, since a brake must not wait on a step-up and its undo is a decision.
 The access log records every step: an operate call made, and a held call's
 ask, its one answer and its one outcome.
+
+**So is a call of an installed module's tool whose definition says `asks`**,
+with one of the three acts. Nothing reads its target beforehand, so its
+approval binds the exact requests instead: they are drawn as the agent asks,
+which is what the administrator reads, and again once they allowed it, and
+where the two differ, or the module's version does, nothing is sent. Which of
+its tools ask is the module's own word, and whoever installs it is told of
+each, as they are of one that an update makes ask nobody.
 
 ## Why the obvious alternative is wrong
 

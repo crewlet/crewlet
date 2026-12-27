@@ -1,7 +1,8 @@
 /**
- * A held growth call as the decision a person makes: allow once or deny an
- * agent's ask to start or raise spend (`spend`), publish to customers
- * (`public_post`) or manage the vendor account (`account_admin`).
+ * A held growth call, or one of an installed module's, as the decision a
+ * person makes: allow once or deny an agent's ask to start or raise spend
+ * (`spend`), publish to customers (`public_post`) or manage the vendor
+ * account (`account_admin`).
  *
  * WHAT IS ALLOWED IS WHAT IS SHOWN. Every name and text is drawn whole and
  * wrapped, never cut, and money is drawn only through the kit's `Money`, in
@@ -12,10 +13,14 @@
 
 import type { ReactNode } from "react";
 import {
+  CodeBlock,
+  Disclosure,
   Money,
   ProposalCard,
   Rating,
   SegmentedMeter,
+  Stack,
+  Text,
   formatMoney,
   type ChangeListRow,
   type ProposalDecisionRefusal,
@@ -26,8 +31,9 @@ import type {
   GrowthCardAct,
   GrowthCardChange,
   GrowthCardMoney,
+  GrowthCardRequest,
 } from "~/contract/growth.ts";
-import { growthProductName, spendCapsNote } from "./words.ts";
+import { spendCapsNote } from "./words.ts";
 import "~/styles/growth.css";
 
 export interface GrowthDecisionCardProps {
@@ -69,15 +75,13 @@ export function GrowthDecisionCard({
   return (
     <ProposalCard
       title={titleOf(card)}
-      subtitle={growthProductName(card.product)}
+      subtitle={card.app}
       state={state}
       stepUp
       expiresAt={card.lapses_at}
       tone={danger ? "danger" : "default"}
       confirmation={
-        danger
-          ? { label: `I understand this cannot be undone in ${growthProductName(card.product)}.` }
-          : undefined
+        danger ? { label: `I understand this cannot be undone in ${card.app}.` } : undefined
       }
       summary={summaryOf(card, question)}
       caution={findingsOf(card)}
@@ -95,7 +99,7 @@ export function GrowthDecisionCard({
       approveBlocked={
         held ??
         (unpriced
-          ? `${growthProductName(card.product)} did not say which currency the amounts are in, so this cannot be allowed here.`
+          ? `${card.app} did not say which currency the amounts are in, so this cannot be allowed here.`
           : undefined)
       }
       decisionRefusal={refusal}
@@ -135,7 +139,7 @@ function posts(card: GrowthCard): boolean {
 function summaryOf(card: GrowthCard, question: string): string {
   if (card.act !== "public_post") return question;
   const n = card.acts.length;
-  const product = growthProductName(card.product);
+  const product = card.app;
   const together = `allowed or denied ${n === 1 ? "as one" : "together"}`;
   return posts(card)
     ? `${question} ${n === 1 ? "It is" : `All ${n} are`} published on ${product}, where anyone can read ${n === 1 ? "it" : "them"}, and ${together}.`
@@ -146,7 +150,7 @@ function findingsOf(card: GrowthCard): ReactNode {
   if (card.findings.length === 0) return undefined;
   return (
     <>
-      {`${growthProductName(card.product)} flagged ${card.findings.length === 1 ? "this" : "these"} when it checked the change:`}
+      {`${card.app} flagged ${card.findings.length === 1 ? "this" : "these"} when it checked the change:`}
       <ul className="growth-decision__findings">
         {card.findings.map((finding, index) => (
           <li key={index}>{finding}</li>
@@ -188,7 +192,10 @@ function carriesMoney(card: GrowthCard): boolean {
   return card.money !== null || card.acts.some((act) => act.changes.some((change) => change.money));
 }
 
-/** Every row the card draws, in order: each act's changes or text, the money against the caps, then the agent's reason. */
+/**
+ * Every row the card draws, in order: each act's changes or text, the money
+ * against the caps, the agent's reason, then the requests themselves.
+ */
 export function growthCardRows(card: GrowthCard): ChangeListRow[] {
   const currency = pricedIn(card);
   const rows: ChangeListRow[] = [
@@ -199,13 +206,55 @@ export function growthCardRows(card: GrowthCard): ChangeListRow[] {
     // A PUBLIC ACT WITHOUT TEXT (a live listing's edit, a delete) is drawn as the fields it changes.
     if (card.act === "public_post" && act.text !== undefined)
       rows.push(publicRow(act, many ? `${index + 1} of ${card.acts.length}` : ""));
-    else rows.push(...changeRows(act, currency));
+    else rows.push(...changeRows(act, currency, card.sends.length > 0));
   });
   if (card.money && currency) rows.push(moneyRow(card.money, currency, card.product));
   if (card.reason.trim()) {
     rows.push({ kind: "fact", label: "The agent's reason", value: card.reason, block: true });
   }
+  if (card.sends.length > 0) rows.push(sentRow(card.sends));
   return rows;
+}
+
+/** What Allow once sends, to the letter: folded, since the rows above say what the agent wants. */
+function sentRow(sends: readonly GrowthCardRequest[]): ChangeListRow {
+  return {
+    kind: "fact",
+    label: "What is sent",
+    block: true,
+    value: (
+      <Disclosure
+        title={sends.length === 1 ? "The whole request" : `All ${sends.length} requests`}
+        size="compact"
+        headingLevel="none"
+        flush
+      >
+        <Stack gap={3}>
+          {sends.map((sent, index) => (
+            <Stack key={index} gap={1}>
+              <CodeBlock plain wrap code={requestText(sent)} />
+              <Text as="p" variant="caption">
+                {sentWords(sent)}
+              </Text>
+            </Stack>
+          ))}
+        </Stack>
+      </Disclosure>
+    ),
+  };
+}
+
+/** A request as it goes over the wire: its address, its headers, then its body, never reformatted. */
+function requestText(sent: GrowthCardRequest): string {
+  const headers = Object.entries(sent.header).map(([name, value]) => `${name}: ${value}`);
+  const head = [`${sent.method} ${sent.address}`, ...headers].join("\n");
+  return sent.body ? `${head}\n\n${sent.body}` : head;
+}
+
+function sentWords(sent: GrowthCardRequest): string {
+  if (sent.own) return "Sent in the agent's own name, with a credential that isn't shown.";
+  if (sent.as === "nobody") return "Sent without a credential.";
+  return "Sent in the company's name, with a credential that isn't shown.";
 }
 
 function valueOf(
@@ -223,11 +272,25 @@ function valueOf(
   );
 }
 
-function changeRows(act: GrowthCardAct, currency: string | undefined): ChangeListRow[] {
-  const target: ChangeListRow = { kind: "fact", label: "Target", value: act.target, block: true };
+/** The fields act changes. said is a call of a module's: what it says is told as it is, being no change of a value. */
+function changeRows(
+  act: GrowthCardAct,
+  currency: string | undefined,
+  said: boolean,
+): ChangeListRow[] {
+  const target: ChangeListRow[] = act.target
+    ? [{ kind: "fact", label: "Target", value: act.target, block: true }]
+    : [];
   return [
-    target,
+    ...target,
     ...act.changes.map((change): ChangeListRow => {
+      if (said && change.before === "")
+        return {
+          kind: "fact",
+          label: change.label,
+          value: <span className="growth-decision__text">{change.after}</span>,
+          block: true,
+        };
       if (change.before === "")
         return { kind: "added", label: change.label, to: valueOf(change, "after", currency) };
       if (change.after === "")

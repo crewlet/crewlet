@@ -247,9 +247,13 @@ func (h *CallHold) holdFixed(ctx context.Context, turn *turnctx.Turn, runID, lau
 	if refusal != nil {
 		return *refusal, false
 	}
+	server, raw := config.ToolServerName, call.Name
+	if of, ok := tool.(heldTool); ok { // a module's, of its connection's name
+		server, raw = of.Server(), of.RawName()
+	}
 	held := sandbox.HeldCall{
 		ID: uuid.Must(uuid.NewV7()).String(), LaunchID: launch,
-		Server: config.ToolServerName, Tool: call.Name, Raw: call.Name, Digest: tool.Digest(),
+		Server: server, Tool: call.Name, Raw: raw, Digest: tool.Digest(),
 		HeldAt: h.now().UTC(), HeldClock: h.clock, Fixed: true, Approvers: tool.Approvers(), Binding: prep.Binding,
 		Acting: acting, Act: string(tool.Act()), Delegation: h.delegation(tool.Act(), call.Args),
 		Subject: prep.Subject,

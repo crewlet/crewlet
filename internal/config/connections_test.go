@@ -157,6 +157,42 @@ roles:
 	}
 }
 
+// WHOM A MODULE'S CALL IS PUT TO FIRST ARE PEOPLE, each named once, in both encodings.
+func TestAConnectionsApproversArePeople(t *testing.T) {
+	t.Parallel()
+	company := func(approvers string) *config.Company {
+		return connected(t, `integrations:
+  stripe: {approvers: [`+approvers+`], settings: {account: acme, secret_key: "${STRIPE_KEY}", live: true}}
+roles:
+  - {name: Ada}
+  - {name: Carol, kind: human}
+`, true)
+	}
+	wrong := company("carol, ada, nobody, carol")
+	want := []string{"integrations.stripe.approvers[1]", "integrations.stripe.approvers[2]", "integrations.stripe.approvers[3]"}
+	if got := moduleFaults(wrong.Validate()); !slices.Equal(got, want) {
+		t.Errorf("found %q, want %q", got, want)
+	}
+	if err := wrong.ValidateRunnable(); err != nil {
+		t.Errorf("a stored company does not run: %v", err)
+	}
+	c := company("carol")
+	if err := c.Validate(); err != nil {
+		t.Errorf("a person is refused: %v", err)
+	}
+	encoded, err := json.Marshal(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored, err := config.DecodeCompany(encoded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := stored.Integrations.Connections["stripe"].Approvers; !slices.Equal(got, []string{"carol"}) {
+		t.Errorf("stored, they are %q", got)
+	}
+}
+
 // AN AGENT IS TURNED ON WHERE THERE IS SOMETHING FOR IT, a form of its own or a
 // tool. One that is off may stand anywhere: an update that takes both away
 // leaves it so.

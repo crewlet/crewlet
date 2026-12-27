@@ -81,7 +81,8 @@ func (f Failure) Valid() bool { return slices.Contains(Failures(), f) }
 // fields, a published text goes as its digest and length, and people are
 // counted, never named.
 type Record struct {
-	// Product is the integration kind, Connection the connection's id,
+	// Product is the integration's name in the company's settings, which is a
+	// connection's own for an installed module; Connection the connection's id,
 	// Account the vendor account and Target the object the act changes ("" for
 	// an act on several, as a public ask's replies are).
 	Product, Connection, Account, Target string
