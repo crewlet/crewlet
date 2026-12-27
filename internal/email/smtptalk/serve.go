@@ -122,7 +122,7 @@ func (s *Server) Serve(ctx context.Context, conn net.Conn, client netip.Addr, do
 	if !client.IsValid() {
 		return errors.New("smtptalk: the client's address is missing")
 	}
-	ctx, cancel := context.WithTimeoutCause(ctx, talkTime, errLong)
+	ctx, cancel := context.WithTimeoutCause(ctx, MaxTalk, errLong)
 	defer cancel()
 	defer context.AfterFunc(ctx, wire.cut)()
 	t := &talk{server: s, door: door, wire: wire}
