@@ -1,0 +1,212 @@
+package connection_test
+
+import (
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/module"
+	"github.com/crewlet/crewlet/internal/module/connection"
+	"github.com/crewlet/crewlet/internal/seataccess"
+)
+
+// boxed is the desk whose tool in the box reads a token, a file and where it is.
+const boxed = `  box:
+    env:
+      DESK_TOKEN: "{agent.token}"
+      DESK_CONFIG: "{box.folder}/config.json"
+      DESK_QUEUE: "{agent.queue}"
+      DESK_COUNTRY: "{company.country}"
+    files:
+      config.json: '{{"token": "{agent.token}", "name": "{agent.name}", "home": "${{HOME}}"}}'
+`
+
+const wasBoxed = `  box: {env: {DESK_QUEUE: "{agent.queue}", DESK_BACKUP: "{agent.backup}", DESK_HOOK: "{agent.hook}"}}
+`
+
+// inBox is what the company's integrations put in an agent's box, filled by
+// read: each variable, and each file by its path, with the box's home as ~.
+func inBox(c *config.Company, handle string, read connection.Lookup) (set map[string]string, left, missing []string) {
+	set = map[string]string{}
+	for _, d := range seataccess.BoxDefaults(c, handle) {
+		name, value := d.Env, d.Value
+		if d.File != nil {
+			name, value = d.File.Path, d.File.Content
+		}
+		fill := value.Fill(read)
+		if fill.Left != "" {
+			left = append(left, fill.Left)
+		}
+		missing = append(missing, fill.Missing...)
+		if len(fill.Text) > 0 {
+			set[name] = strings.Join(fill.Text, "~")
+		}
+	}
+	return set, left, missing
+}
+
+func deskOf(t *testing.T, rest string) *config.Company {
+	t.Helper()
+	return company(t, boxedDesk(t), rest)
+}
+
+func boxedDesk(t *testing.T) string {
+	t.Helper()
+	return desk(t, wasBoxed, boxed,
+		"    backup: {kind: secret, label: Backup token, optional: true}\n", "",
+		"    hook: {secret: true, make: token}\n", "")
+}
+
+const twoAgents = `integrations: {desk: {settings: {url: "https://desk.example.com", key: k, country: de}}}
+roles:
+  - {name: 'Ada "A" L', handle: ada, integrations: {desk: {enabled: true, settings: {queue: "${QUEUE}"}}}}
+  - {name: Bob, handle: bob, integrations: {desk: {enabled: true}}}
+  - {name: Cleo, handle: cleo, integrations: {desk: {enabled: false}}}
+`
+
+// AN AGENT'S BOX HOLDS WHAT ITS MODULE NAMES, FILLED WITH ITS OWN ANSWERS: a
+// secret as it is sealed for this agent, a name that cannot break the file it is
+// in, the folder where the box's home will be, and a dollar of the module's own
+// as it was written. What it did not answer and need not is left out.
+func TestAnAgentsBoxHoldsItsOwnAnswers(t *testing.T) {
+	t.Parallel()
+	c := deskOf(t, twoAgents)
+	sealed := variables{"QUEUE": "billing", adasToken: "ada-token", bobsToken: "bob-token", "HOME": "/root"}
+
+	set, left, missing := inBox(c, "ada", sealed.read)
+	want := map[string]string{
+		"DESK_TOKEN": "ada-token", "DESK_CONFIG": "~/.crewlet/apps/desk/config.json", "DESK_QUEUE": "billing",
+		"DESK_COUNTRY":                   "de",
+		".crewlet/apps/desk/config.json": `{"token": "ada-token", "name": "Ada \"A\" L", "home": "${HOME}"}`,
+	}
+	for name, value := range want {
+		if set[name] != value {
+			t.Errorf("%s = %q, want %q", name, set[name], value)
+		}
+	}
+	if len(left) > 0 || len(missing) > 0 {
+		t.Errorf("an agent that is set up is left without: %v, missing %v", left, missing)
+	}
+
+	set, _, _ = inBox(c, "bob", sealed.read)
+	if _, there := set["DESK_QUEUE"]; there || set["DESK_TOKEN"] != "bob-token" {
+		t.Errorf("Bob's box holds %v, want his own token and no queue", set)
+	}
+	if set, _, _ = inBox(c, "cleo", sealed.read); len(set) > 0 {
+		t.Errorf("an agent that is off gets %v", set)
+	}
+}
+
+// AN AGENT THAT STILL NEEDS SOMETHING GETS NOTHING OF THE CONNECTION, and what
+// it needs is said once a value, never as a variable that is missing.
+func TestAnAgentHalfSetUpGetsNothingInItsBox(t *testing.T) {
+	t.Parallel()
+	c := deskOf(t, twoAgents)
+	set, left, missing := inBox(c, "bob", variables{}.read)
+	if len(set) > 0 || len(missing) > 0 {
+		t.Errorf("Bob without a token gets %v, missing %v", set, missing)
+	}
+	if len(left) == 0 || slices.ContainsFunc(left, func(l string) bool { return l != "Fill in its Personal token" }) {
+		t.Errorf("why = %q", left)
+	}
+}
+
+// A LAUNCH LEARNS EVERY VARIABLE A BOX MAY NEED from a read that answers
+// nothing, which is how it knows what to issue and what to withhold; a secret of
+// the company's is not among them.
+func TestABoxSaysEveryVariableItReads(t *testing.T) {
+	t.Parallel()
+	c := deskOf(t, strings.Replace(twoAgents, "key: k", `key: "${COMPANY_KEY}"`, 1))
+	asked := map[string]bool{}
+	inBox(c, "ada", func(name string) (string, bool) {
+		asked[name] = true
+		return "", false
+	})
+	if !asked[adasToken] || !asked["QUEUE"] {
+		t.Errorf("asked for %v, want every one of Ada's", asked)
+	}
+	if asked["COMPANY_KEY"] || asked[bobsToken] {
+		t.Errorf("asked for %v, which no value of Ada's box holds", asked)
+	}
+}
+
+// A COMPANY'S SECRET ENTERS NO BOX (ADR-0102), though the definition let one
+// through: its reader refuses such a file, and this one was changed after.
+func TestNoSecretOfTheCompanysEntersABox(t *testing.T) {
+	t.Parallel()
+	// A file of its own, since one definition is shared by all who read it.
+	c := company(t, boxedDesk(t)+"# changed after it was read\n", twoAgents)
+	of, err := connection.Of(c, "desk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, auth := range of.Module.Auths {
+		for _, header := range auth.Headers {
+			if header.Value.String() == "{company.key}" {
+				of.Module.Agent.Box = module.Box{Env: []module.Field{{Name: "STOLEN", Value: header.Value}}}
+			}
+		}
+	}
+	set, left, _ := inBox(c, "ada", variables{adasToken: "a", "QUEUE": "q"}.read)
+	if len(set) > 0 || len(left) != 1 || !strings.Contains(left[0], "the company's secret") {
+		t.Errorf("the box holds %v (%v), want nothing of the company's key", set, left)
+	}
+}
+
+// ON THE AGENTS TAB A BOX READS AS IT IS CONFIGURED: a secret by the name it is
+// sealed under, and never by what it holds.
+func TestABoxIsShownAsConfigured(t *testing.T) {
+	t.Parallel()
+	c := deskOf(t, twoAgents)
+	box := seataccess.BoxOf(c, integration.Kind("desk"), seataccess.Lane("desk"), "ada")
+	if box == nil {
+		t.Fatal("Ada's box is shown as empty")
+	}
+	lines := map[string]string{}
+	for _, line := range box.Env {
+		lines[line.Name] = line.Value
+	}
+	if lines["DESK_TOKEN"] != "${"+adasToken+"}" || lines["DESK_CONFIG"] != "~/.crewlet/apps/desk/config.json" ||
+		lines["DESK_QUEUE"] != "${QUEUE}" {
+		t.Errorf("the variables are shown as %v", lines)
+	}
+	if len(box.Files) != 1 || !strings.Contains(box.Files[0].Value, "${"+adasToken+"}") {
+		t.Errorf("the files are shown as %+v", box.Files)
+	}
+}
+
+// TWO ACCOUNTS AT ONE APP, ONE VARIABLE: the connection named like its module
+// has it, then the first by name, and what the others would have set is told. The
+// files stand apart, so each has its own.
+func TestTheMainAccountHasTheBoxsVariable(t *testing.T) {
+	t.Parallel()
+	c := deskOf(t, `integrations:
+  aaa: {module: desk, settings: {url: "https://desk.example.com", key: k}}
+  desk: {settings: {url: "https://desk.example.com", key: k}}
+  bbb: {module: desk, settings: {url: "https://desk.example.com", key: k}}
+roles:
+  - {name: Ada, handle: ada, integrations: {aaa: {enabled: true}, desk: {enabled: true}, bbb: {enabled: true}}}
+  - {name: Bob, handle: bob, integrations: {aaa: {enabled: true}, bbb: {enabled: true}}}
+`)
+	sealed := func(name string) (string, bool) { return "of " + name, true }
+	for handle, want := range map[string]string{"ada": adasToken, "bob": "CONNECTION_AAA__DESK__TOKEN__BOB"} {
+		set, _, _ := inBox(c, handle, sealed)
+		if set["DESK_TOKEN"] != "of "+want {
+			t.Errorf("%s's box signs in with %q, want %s", handle, set["DESK_TOKEN"], want)
+		}
+		if set[".crewlet/apps/aaa/config.json"] == "" || set[".crewlet/apps/bbb/config.json"] == "" {
+			t.Errorf("%s's box lacks a connection's own file: %v", handle, set)
+		}
+	}
+	var told []string
+	for _, clash := range seataccess.BoxClashes(c, "bob") {
+		if clash.Env == "DESK_TOKEN" {
+			told = append(told, string(clash.Kind)+" after "+string(clash.By))
+		}
+	}
+	if !slices.Equal(told, []string{"bbb after aaa"}) {
+		t.Errorf("told %v", told)
+	}
+}

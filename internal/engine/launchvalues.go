@@ -10,6 +10,7 @@ import (
 
 	awsint "github.com/crewlet/crewlet/internal/aws"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -515,6 +516,7 @@ func (e *Engine) launchGiven(ctx context.Context, c *Company, seat *org.Role, ag
 		given.MCPServers, withheld = asked(ctx, values)
 		e.sayServersWithheld(ctx, seat, withheld)
 	}
+	given.OwnFolder = connection.BoxFolder
 	given.HomePaths, given.MCPTools = run.homePaths, boxServersListed(surface, given.MCPServers)
 	// AND WHAT THE RUN SIGNS IN AS, of the entry whose credentials these are.
 	given.SignInID, given.NoLogin, given.EntryVars = signIn, run.signIn.replacesLogin(), run.entryVars
