@@ -2902,6 +2902,7 @@ A connection to a [module](../getting-started/configuration.md#modules) the comp
 
 - **`enrolled`** says the agent is on. **`detail`** is what is left to fill in for one that is, and `agents_waiting` lists it until nothing is.
 - **`sealed_only`** marks an agent's own secret. The document never names it: it is sealed under its `secret_name`, and a `${VAR}` in its place is refused. A save of nothing else changes no setting, so it works where [the operator writes the document](#each-agents-access-to-an-integration) too.
+- **What an agent signs in with is checked before it is saved**, as [`verify`](#checking-a-credential-before-it-is-stored) checks it. One the app refuses, one of an account with another level, scope or extra permission than the agent has here, and one that another agent or the company signs in with is `400 invalid_input` at its `field`; an app that gives no answer is `502 invalid_input`. Nothing is stored either way.
 - **A save for an agent turns it on**, unless it sends `"connection.enabled": "false"`. The engine then signs in as the agent at once, and [the agent's access](#each-agents-access-to-an-integration) says who it is at the app, or why the app refuses it. An agent that is turned off has its secrets deleted.
 - **`module`** holds the agent's own `steps`, `announce` and `kept`.
 
@@ -3384,7 +3385,7 @@ Every integration that has an account or credential per agent (Slack, Atlassian 
 
 A lane is the block's key: `atlassian` has two, `jira` and `confluence`, over one account per agent; every other integration has one named after itself. Jira and Confluence asked for by their own names answer `404 no_seat_access`.
 
-A connection to an [installed module](#an-installed-modules-connection) answers here too, under the connection's name. Its one lane is on or off, with a level, a scope and extra permissions where the module's file has them; a draft that sets a part it does not have is refused. Where the module has no program to make accounts, a person fills in what the agent signs in with, on the agent's own form, and the account is whoever that signs in as. Two agents can't sign in as the same one.
+A connection to an [installed module](#an-installed-modules-connection) answers here too, under the connection's name. Its one lane is on or off, with a level, a scope and extra permissions where the module's file has them; a draft that sets a part it does not have is refused. Where the module has no program to make accounts, a person fills in what the agent signs in with, on the agent's own form, and the account is whoever that signs in as. Two agents can't have the same one unless the module says that agents may share one (a personal token is its maker's), and never with the same credential.
 
 The agent's credential is never in the document or a request. The engine seals it under a name it derives for the seat (`DATADOG_APP_KEY_SRE`, `GITLAB_TOKEN_SRE`), binds it to the integration's tool server itself, and answers the name and when it was minted, never the value.
 
