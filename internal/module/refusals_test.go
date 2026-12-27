@@ -33,6 +33,7 @@ func TestAValueOutOfItsFormIsRefused(t *testing.T) {
 		account  = "  account: \"{company.workspace}\"\n"
 		apiKey   = "    api_key: {kind: secret, label: API key}\n"
 		triage   = "    triage: {kind: agent, label: Who gets an issue nobody owns, optional: true}\n"
+		site     = "    site: {kind: url, label: Site}\n"
 		checks   = "\nchecks:\n"
 		space    = "      space: {from: {setting: workspace}}\n"
 
@@ -146,6 +147,15 @@ func TestAValueOutOfItsFormIsRefused(t *testing.T) {
 		"asked under two others":    {[]string{"only: {plan: enterprise}", "only: {plan: enterprise, workspace: x}"}, "names one other setting and its answer"},
 		"asked under a text":        {[]string{"only: {plan: enterprise}", "only: {workspace: acme}"}, "which is neither a choice nor a toggle"},
 		"asked under half a toggle": {[]string{triage, "    loud: {kind: toggle, label: Loud}\n    triage: {kind: agent, label: Who, optional: true, only: {loud: maybe}}\n"}, "it is true or false"},
+		"a server under a text":     {[]string{"{url: https://mcp.tracker.example.com/v1}", "{url: https://mcp.tracker.example.com/v1, only: {company.workspace: acme}}"}, `servers.tracker.only rests on "workspace", which is neither a choice nor a toggle`},
+		"a server under no option":  {[]string{"{url: https://mcp.tracker.example.com/v1}", "{url: https://mcp.tracker.example.com/v1, only: {company.plan: free}}"}, `rests on an answer that is none of "plan"'s options`},
+		"a server under nothing":    {[]string{"{url: https://mcp.tracker.example.com/v1}", "{url: https://mcp.tracker.example.com/v1, only: {plan: team}}"}, `rests on "plan", which is no setting: name one as company.<name> or agent.<name>`},
+		"a server under what stays": {[]string{"{url: https://mcp.tracker.example.com/v1}", "{url: https://mcp.tracker.example.com/v1, only: {company.team: Core}}"}, `rests on "company.team", which is no setting`},
+		"a server under two":        {[]string{"{url: https://mcp.tracker.example.com/v1}", "{url: https://mcp.tracker.example.com/v1, only: {company.plan: team, company.region: eu}}"}, "names one other setting and its answer"},
+		"a server under no address": {[]string{nickname, "    nickname: {kind: url, label: Site, optional: true}\n", "{url: https://mcp.tracker.example.com/v1}", "{url: https://mcp.tracker.example.com/v1, only: {agent.nickname: tracker.example.com}}"}, `rests on "tracker.example.com", which is no address beginning with https:// or http://`},
+		"a part of an address":      {[]string{triage, site + triage, "/api/team\n", "/api/team/{company.site.port}\n"}, "names {company.site.port}, which nothing here fills"},
+		"a host's name for itself":  {[]string{triage, site + triage, "  - mcp.tracker.example.com\n", "  - \"{company.site.host}\"\n"}, "or one url setting alone"},
+		"a hint of a host's name":   {[]string{triage, site + triage, "hint: The first part of your address, before **.tracker.example.com**.", `hint: "Open {company.site.host}."`}, "names {company.site.host}, which is no setting"},
 		"a hint of a kept value":    {[]string{"hint: The first part of your address, before **.tracker.example.com**.", `hint: "You are {company.team}."`}, "names {company.team}, which is no setting"},
 		"a hint with half a place":  {[]string{"hint: The first part of your address, before **.tracker.example.com**.", `hint: "Write { here."`}, "company.settings.workspace.hint "},
 

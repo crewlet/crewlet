@@ -2,6 +2,7 @@ package call
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -15,17 +16,18 @@ import (
 )
 
 // serving is a bench of the desk with servers of its own, one for each way that
-// there is to sign in to it.
-func serving(t *testing.T) (*bench, func(name, agent string) (Server, error)) {
+// there is to sign in to it. It takes pairs of a text in their lines and what to write
+// for it.
+func serving(t *testing.T, replace ...string) (*bench, func(name, agent string) (Server, error)) {
 	t.Helper()
 	b := newBench(t)
-	d, err := module.Parse([]byte(strings.Replace(desk, "auth:\n", `  servers:
+	d, err := module.Parse([]byte(strings.Replace(desk, "auth:\n", strings.NewReplacer(replace...).Replace(`  servers:
     issued: {url: https://api.desk.example/mcp}
     query: {url: "https://api.desk.example/mcp?v=1", as: asked}
     ours: {url: "{company.url}/mcp", as: company}
     signed: {url: https://api.desk.example/mcp, as: signed}
 auth:
-`, 1)))
+`), 1)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,6 +84,32 @@ func TestAServersRequestsAreSignedAsTheDefinitionSays(t *testing.T) {
 			want.header != "" && !strings.HasPrefix(got.header.Get(want.header), strings.TrimSuffix(want.value, "1")) {
 			t.Errorf("%s sends %+v, want %+v", name, got, want)
 		}
+	}
+}
+
+// A SERVER THAT A VENDOR RUNS FOR SOME CONNECTIONS ALONE is out of reach for the others,
+// whose credential it has no business with. One address is one, however it is written.
+func TestAServerIsForTheConnectionsThatItIsSaidToBeFor(t *testing.T) {
+	b, server := serving(t, "issued: {url: https://api.desk.example/mcp}",
+		"issued: {url: https://api.desk.example/mcp, only: {company.url: [https://DESK.example/, https://eu.desk.example]}}")
+	for address, reaches := range map[string]bool{
+		"https://desk.example": true, "https://desk.example/": true, "https://Desk.Example": true, "https://eu.desk.example": true,
+		"http://desk.example": false, "https://desk.example/base": false, "https://desk.internal:8443/base/": false,
+	} {
+		b.stored.set("company.url", address)
+		s, err := server("issued", "ada")
+		if reaches && (err != nil || s.Address() != "https://api.desk.example/mcp") || !reaches && !errors.Is(err, ErrNotServed) {
+			t.Errorf("a desk at %s has %q, %v", address, s.address, err)
+		}
+	}
+	b.stored.set("company.url", nil)
+	if _, err := server("issued", "ada"); !errors.Is(err, ErrNotServed) {
+		t.Errorf("a desk that has no address yet: %v", err)
+	}
+	down := errors.New("the store did not answer")
+	b.Caller.stored = func(context.Context, string, string) (any, bool, error) { return nil, false, down }
+	if _, err := server("issued", "ada"); !errors.Is(err, down) || errors.Is(err, ErrNotServed) {
+		t.Errorf("and one whose address could not be read: %v", err)
 	}
 }
 

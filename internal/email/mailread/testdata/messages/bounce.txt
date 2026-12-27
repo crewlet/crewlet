@@ -1,0 +1,62 @@
+⟦subject⟧ Undelivered Mail Returned to Sender
+⟦file 1, 383 bytes, a text, which stands below⟧ without a name (message/delivery-status)
+⟦file 2, 164 bytes, a text, which stands below⟧ without a name (text/rfc822-headers)
+
+⟦text⟧
+This is the mail system at host mx.example.org.
+
+I'm sorry to have to inform you that your message could not
+be delivered to one or more recipients. It's attached below.
+
+<nobody@example.org>: host mail.example.org[192.0.2.25] said: 550 5.1.1
+    <nobody@example.org>: Recipient address rejected: User unknown (in reply to
+    RCPT TO command)
+
+⟦text of file 1⟧
+Reporting-MTA: dns; mx.example.org
+X-Postfix-Queue-ID: 9A1C22F03B
+Arrival-Date: Wed,  9 Dec 2026 08:29:58 +0000 (UTC)
+
+Final-Recipient: rfc822; nobody@example.org
+Original-Recipient: rfc822;nobody@example.org
+Action: failed
+Status: 5.1.1
+Remote-MTA: dns; mail.example.org
+Diagnostic-Code: smtp; 550 5.1.1 <nobody@example.org>: Recipient address
+    rejected: User unknown
+
+⟦text of file 2⟧
+Message-ID: <out-771@agents.example.com>
+Date: Wed, 9 Dec 2026 08:29:57 +0000
+From: Sales <sales@agents.example.com>
+To: nobody@example.org
+Subject: Our offer
+
+=====
+{
+  "header": {
+    "message_id": "20261209083000.4F5A6B7C8D@mx.example.org",
+    "date": "2026-12-09T08:30:00Z",
+    "subject": "Undelivered Mail Returned to Sender",
+    "to": [
+      {
+        "address": "sales@agents.example.com"
+      }
+    ],
+    "auto_submitted": "auto-replied"
+  },
+  "files": [
+    {
+      "stated": "message/delivery-status",
+      "shown": "text/plain",
+      "size": 383,
+      "kind": "text"
+    },
+    {
+      "stated": "text/rfc822-headers",
+      "shown": "text/plain",
+      "size": 164,
+      "kind": "text"
+    }
+  ]
+}
