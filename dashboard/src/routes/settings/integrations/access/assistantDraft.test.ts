@@ -29,8 +29,8 @@ import {
   robotsAnswer,
   confluenceAnswer,
   pagerAnswer,
+  depotAnswer,
   githubAnswer,
-  gitlabAnswer,
   jiraAnswer,
   offLane,
   scalewayAnswer,
@@ -364,10 +364,10 @@ describe("a change Ask Crewlet proposes to the Agents tab", () => {
     expect(proposed(scaleway, { "agent_2.scaleway.scope": ["acme-prod", SCW_STAGING] })).toEqual(
       withScope({}, sre.seat, sre.lane, [SCW_PROD, SCW_STAGING]),
     );
-    const gitlab = gitlabAnswer();
-    const dev = at(gitlab, "dev", "gitlab");
+    const depot = depotAnswer();
+    const dev = at(depot, "dev", "depot");
     expect(
-      proposed(gitlab, { "agent_1.gitlab.scope": ["acme/backend", "acme/new-service"] }),
+      proposed(depot, { "agent_1.depot.scope": ["acme/backend", "acme/new-service"] }),
     ).toEqual(withScope({}, dev.seat, dev.lane, ["acme/backend", "acme/new-service"]));
   });
 
@@ -563,27 +563,27 @@ describe("an agent's Access page, every tab one draft", () => {
   // Atlassian tab is handed a draft it did not change.
   test("reads and sets each tab's fields through that tab", () => {
     const pager = pagerAnswer();
-    const gitlab = gitlabAnswer();
+    const depot = depotAnswer();
     const only = (answer: AccessAnswer, handle: string): AccessAnswer => ({
       ...answer,
       seats: answer.seats.filter((s) => s.handle === handle),
     });
     const sre = at(pager, "sre", "pager");
     const first = tab(only(pager, "sre"), withEnabled({}, sre.seat, sre.lane, false));
-    const second = tab(only(gitlab, "dev"));
+    const second = tab(only(depot, "dev"));
     const spec = accessDraftsOf([second.part, first.part], "SRE")!;
     expect(spec.scope).toBe("SRE's access (not saved)");
     expect(draftSnapshot(spec).fields.map((f) => [f.path, f.value])).toEqual([
       ["agent_1.pager.enabled", "Off"],
       ["agent_1.pager.level", "Admin"],
-      ["agent_1.gitlab.enabled", "On"],
-      ["agent_1.gitlab.level", "Developer"],
-      ["agent_1.gitlab.scope", "acme/backend"],
+      ["agent_1.depot.enabled", "On"],
+      ["agent_1.depot.level", "Developer"],
+      ["agent_1.depot.scope", "acme/backend"],
     ]);
-    const parsed = parseDraftChange(spec, { values: { "agent_1.gitlab.level": "Maintainer" } });
+    const parsed = parseDraftChange(spec, { values: { "agent_1.depot.level": "Maintainer" } });
     if (!parsed.ok) throw new Error(parsed.reason);
     if (typeof spec.write === "function") spec.write(parsed.value.next);
-    const dev = at(gitlab, "dev", "gitlab");
+    const dev = at(depot, "dev", "depot");
     expect(second.apply).toHaveBeenCalledWith(withLevel({}, dev.seat, dev.lane, "40"));
     expect(first.apply).not.toHaveBeenCalled();
   });

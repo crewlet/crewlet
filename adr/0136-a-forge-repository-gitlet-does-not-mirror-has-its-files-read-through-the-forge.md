@@ -15,9 +15,6 @@
   - `internal/atlas/collect.TestAForgesRepositoriesAreReadAsAVisitOfTheirOwn`
   - `internal/github.TestTheFilesOfAGitHubRepositoryAreReadByTheClosedList`
   - `internal/github.TestWhatGitHubRefusesOrCutsShortIsNeverReadAsEmpty`
-  - `internal/gitlab.TestTheFilesOfAGitLabProjectAreReadByTheClosedList`
-  - `internal/gitlab.TestAGitLabTreeIsWalkedToItsEndOrNotAtAll`
-  - `internal/gitlab.TestAGitLabProjectThatRefusesItsCodeIsLeftAsItWas`
 - **Cost-when-tried:** not tried. ADR-0133 reads a repository's files where Gitlet holds them, so a company whose code lives on GitHub or GitLab and is not mirrored had no file read at all.
 - **Tag-status:** unreleased
 
@@ -27,7 +24,7 @@
 
 **Only a repository Gitlet does not mirror is read through its forge.** A repository a Gitlet repository pulls from is read by Gitlet's own scan, under the mirror's name and the mirror's visibility, and is skipped here by the exact key its address reduces to. One that gains a mirror has what this reader said of it withdrawn at once. A pass that cannot learn Gitlet's mirrors reads nothing. Every other repository the forge lists that is neither archived nor empty is read, private ones included: who may read a forge's repository is the forge's to say, and the atlas already shows every holder that repository and its pipelines.
 
-**It is read under the forge's own atlas access, narrowed to reading code.** GitHub is read as the agents' installations that hold Contents, under a token minted for the pass with Read-only of Metadata and Contents and revoked when the pass ends; an installation without Contents serves no file. GitLab is read under ADR-0135's one credential. Every request is a `GET` beside the token's mint and revoke.
+**It is read under the forge's own atlas access, narrowed to reading code.** GitHub is read as the agents' installations that hold Contents, under a token minted for the pass with Read-only of Metadata and Contents and revoked when the pass ends; an installation without Contents serves no file. Every request is a `GET` beside the token's mint and revoke.
 
 **A repository is read when its default branch moves, found by asking.** No forge event is subscribed for it. A pass asks each repository where its default branch is, one request, and reads only where that commit is not the one last read whole; GitHub's listing says when anything was last pushed, so a repository nothing was pushed to is not asked at all. A moved branch costs one listing of its tree and one read per listed file whose object changed. What a forge answers is held to what it listed: a blob's bytes must hash to the id the tree gave it.
 

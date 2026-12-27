@@ -923,7 +923,7 @@ Where that shows on the screens:
 A turn is charged to **one work item or to none**, never split, and every
 turn-level record says which, as `work_item{backend, id, key,
 project}` beside `work_item_basis`, the rule that named it. `backend` is
-`native` (Worklet), `jira`, `github`, `gitlab` or the name of a connection to an
+`native` (Worklet), `jira`, `github` or the name of a connection to an
 installed module; `id` is the identity (`key` is
 the label a person reads, an installed module's after the connection's name, as
 in `desk/ENG-12`; a rename or move changes it); `<backend>:<id>` is
@@ -932,7 +932,7 @@ an item wins:
 
 | Basis | When | Where the item comes from |
 |---|---|---|
-| `trigger` | the wake is about one item | a Worklet wake and a [work pickup](scheduling.md#the-work-pickup) name their task; a [follow-up](scheduling.md#a-seats-follow-ups) the item of the turn that scheduled it; a Jira webhook its issue by **issue id**; a GitHub event `<repository id>#<number>` and a GitLab one `<project id>!<iid>` (or `#<iid>` for an issue). A code host's numeric repository or project id survives a rename or transfer; GitHub's global id is not used because a pull request has two (a comment carries its issue face's, a review its pull request face's); an [installed module's](event-system.md#a-modules-event-wakes-agents) event the item its file names by id |
+| `trigger` | the wake is about one item | a Worklet wake and a [work pickup](scheduling.md#the-work-pickup) name their task; a [follow-up](scheduling.md#a-seats-follow-ups) the item of the turn that scheduled it; a Jira webhook its issue by **issue id**; a GitHub event `<repository id>#<number>`. A code host's numeric repository or project id survives a rename or transfer; GitHub's global id is not used because a pull request has two (a comment carries its issue face's, a review its pull request face's); an [installed module's](event-system.md#a-modules-event-wakes-agents) event the item its file names by id |
 | `called_by` | the turn hears a meet's message | the item the meet is about, the **calling** turn's, carried on the `meet_message` wake: work in a meet on a task is work on it |
 | `resume` | the turn resumes after its executor parked it | the item the executor's row recorded at launch (the resuming event, a box's completion or a person's chat answer, names none) |
 | `sole_write` | nothing above named an item, and the turn's own writes committed to **exactly one** task | resolved at completion only, because only then is "exactly one" a fact |

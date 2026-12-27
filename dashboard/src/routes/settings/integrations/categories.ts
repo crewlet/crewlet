@@ -64,7 +64,6 @@ export const DIRECTORY: Group[] = [
     lines: [
       { kind: "service", key: "gitlet" },
       { kind: "app", key: "github" },
-      { kind: "app", key: "gitlab" },
     ],
   },
   {

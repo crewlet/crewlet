@@ -2989,7 +2989,7 @@ Each piece is load-bearing:
 
 So the one step works in every cell.
 
-The GitLab form (same shape, `gitlab.com` scoping, `oauth2` username, MRs opened via `git push -o merge_request.create` push options) is in [GitLab Integration](../integrations/gitlab.md#how-code-authoring-works); the block above is the GitHub form, and [GitHub Integration](../integrations/github.md#how-code-authoring-works) covers the rest of a GitHub seat's code authoring. The repo to work in is task context, not role config: the turn's ask names it, and the run clones it in the box with the seat's injected token. This recipe is for **other hosts** only: a repository on Gitlet is given to a run by the engine, never by a recipe (next section).
+The block above is the GitHub form; [GitHub Integration](../integrations/github.md#how-code-authoring-works) covers the rest of a GitHub seat's code authoring. The repo to work in is task context, not role config: the turn's ask names it, and the run clones it in the box with the seat's injected token. This recipe is for **other hosts** only: a repository on Gitlet is given to a run by the engine, never by a recipe (next section).
 
 ---
 ## Repositories on Gitlet
@@ -3312,7 +3312,7 @@ roles:
   - name: Backend
     sandbox:
       env:
-        GITLAB_TOKEN: "${SWE_GITLAB_TOKEN}"            # expected: a run started without it has no code-host
+        GITHUB_TOKEN: "${SWE_GITHUB_TOKEN}"            # expected: a run started without it has no code-host
                                                        #   identity, and sandbox_env_unresolved names it
         DATABASE_URL: "postgres://${TEST_DB_HOST}/app"
       optional_keys: [DATABASE_URL]                    # left out when TEST_DB_HOST resolves to nothing
@@ -3329,7 +3329,6 @@ An integration that gives an agent a credential puts it in that agent's box itse
 | DigitalOcean | `DIGITALOCEAN_ACCESS_TOKEN`, the sealed token | doctl |
 | Scaleway | `SCW_SECRET_KEY` and `SCW_ACCESS_KEY`, the sealed key | scw |
 | GitHub | `GITHUB_TOKEN`, the app's installation token, and the same token in `~/.config/crewlet/github-token`, which the completion poll keeps current; a box whose executor runs Copilot gets the file alone ([Copilot](#github-copilot-cli)) | git's credential helper and gh |
-| GitLab | `GITLAB_TOKEN`, the service account's sealed token | git's credential helper and glab |
 | Google Cloud | `~/.config/crewlet/gcloud-token`, named by `CLOUDSDK_AUTH_ACCESS_TOKEN_FILE` and kept current | gcloud |
 | AWS | `~/.aws/crewlet-credentials.json`, read by the `crewlet` profile in `~/.aws/config` and kept current | the AWS CLI |
 | [An installed module](../getting-started/configuration.md#modules) | the variables and files its file names under `agent.box`, the files in `~/.crewlet/apps/<connection>/` | what the module says |

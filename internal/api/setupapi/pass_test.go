@@ -27,12 +27,8 @@ func TestTheSurfaceLeaseIsHeldWhenThePassIsRecorded(t *testing.T) {
 	// THE REQUIREMENTS SATISFIED, because a pass refuses to run against a
 	// half-configured integration and this case is about what happens after
 	// one runs.
-	for _, name := range []string{"GL_SIGN", "GL_ADMIN"} {
-		if err := s.vault.Set(t.Context(), name,
-			"whsec_Y3Jld2xldC10ZXN0LXNpZ25pbmcta2V5LTMyYnl0ZXM=",
-			testAuthor, secrets.SourceAPI, pinned); err != nil {
-			t.Fatal(err)
-		}
+	if err := s.vault.Set(t.Context(), "GH_SIGN", "a-webhook-secret", testAuthor, secrets.SourceAPI, pinned); err != nil {
+		t.Fatal(err)
 	}
 	status, runner := s.withPass(t, &recordingPass{kind: integration.KindGitHub})
 
@@ -79,12 +75,8 @@ func TestThePassesOfOneSurfaceAreListable(t *testing.T) {
 	t.Parallel()
 	s := newSurface(t)
 	s.seedDocument(t, identityDoc)
-	for _, name := range []string{"GL_SIGN", "GL_ADMIN"} {
-		if err := s.vault.Set(t.Context(), name,
-			"whsec_Y3Jld2xldC10ZXN0LXNpZ25pbmcta2V5LTMyYnl0ZXM=",
-			testAuthor, secrets.SourceAPI, pinned); err != nil {
-			t.Fatal(err)
-		}
+	if err := s.vault.Set(t.Context(), "GH_SIGN", "a-webhook-secret", testAuthor, secrets.SourceAPI, pinned); err != nil {
+		t.Fatal(err)
 	}
 	s.withPass(t, &recordingPass{kind: integration.KindGitHub})
 

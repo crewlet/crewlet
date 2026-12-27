@@ -185,7 +185,7 @@ export function fixtureCompany(): CompanyDocument {
     future_setting: { kept: true },
     integrations: {
       desk: { settings: { triage: "sre" } },
-      gitlab: { provisioning: { group: "acme" } },
+      aws: { enabled: true, provisioning: { region: "us-east-2" } },
     },
     roles: [
       { name: "CEO", handle: "ceo", goal: "Lead", manages: ["engineering", "designer"] },

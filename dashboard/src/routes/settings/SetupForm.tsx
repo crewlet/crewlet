@@ -1303,8 +1303,8 @@ export function SetupForm({
       const connected = next === null && (connecting || finished);
       // WHAT THE BUTTON SAID. The title and the button already branch on
       // `connecting` — "a title reading Connect over a Save button is the
-      // wrong promise" — and the toast did not, so a dialog headed "GitLab
-      // settings", submitted with Save, confirmed with "GitLab connected".
+      // wrong promise" — and the toast did not, so a dialog headed "GitHub
+      // settings", submitted with Save, confirmed with "GitHub connected".
       toast.ok(
         rotated
           ? `${title} credentials rotated and republished`

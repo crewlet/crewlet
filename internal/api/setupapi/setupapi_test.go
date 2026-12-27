@@ -961,7 +961,7 @@ func TestOnlyAMintableFieldCanBeGenerated(t *testing.T) {
 	if res.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, want 400: %s", res.Code, res.Body)
 	}
-	if !strings.Contains(res.Body.String(), "token") {
+	if !strings.Contains(res.Body.String(), "Token is not something") {
 		t.Errorf("the refusal does not name the field: %s", res.Body)
 	}
 }
@@ -992,12 +992,12 @@ func TestASubmissionIsValidatedAsTheWholeCompany(t *testing.T) {
 	s := newSurface(t)
 	s.seed(t)
 
-	res := s.do(t, http.MethodPost, "/setup/integrations/github/inputs", `{
-		"values": {"provisioning.org_webhook": "true", "enabled": "true"},
+	res := s.do(t, http.MethodPost, "/setup/integrations/jira/inputs", `{
+		"values": {"url": "https://jira.example.com"},
 		"generate": ["webhook_secret"]
 	}`, nil)
-	// The block comes into existence with a secret and a hook
-	// and no organization, which the config validator refuses.
+	// The block comes into existence with a secret and an
+	// address and no token, which the config validator refuses.
 	if res.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, want 400: %s", res.Code, res.Body)
 	}
@@ -1014,8 +1014,8 @@ func TestASubmissionIsValidatedAsTheWholeCompany(t *testing.T) {
 		path, _ := problem["path"].(string)
 		paths = append(paths, path)
 	}
-	if !slices.Contains(paths, "integrations.github.provisioning.org") {
-		t.Errorf("problems name %v, want integrations.github.provisioning.org: %s", paths, res.Body)
+	if !slices.Contains(paths, "integrations.jira.token") {
+		t.Errorf("problems name %v, want integrations.jira.token: %s", paths, res.Body)
 	}
 	// AND THE HIERARCHY THE REFUSED DOCUMENT DERIVES, so the screen can
 	// place the problems on the company it would have produced.
@@ -1026,8 +1026,8 @@ func TestASubmissionIsValidatedAsTheWholeCompany(t *testing.T) {
 	// activation builds it, after the token is in the store, so the refusal
 	// names what it left there. Mutation: drop the sealed names from refuse's
 	// validation arm.
-	if named, _ := body["wrote_secrets"].([]any); !slices.Contains(named, any("GITHUB_WEBHOOK_SECRET")) {
-		t.Errorf("wrote_secrets = %v, want the sealed GITHUB_WEBHOOK_SECRET named", named)
+	if named, _ := body["wrote_secrets"].([]any); !slices.Contains(named, any("JIRA_WEBHOOK_SECRET")) {
+		t.Errorf("wrote_secrets = %v, want the sealed JIRA_WEBHOOK_SECRET named", named)
 	}
 }
 
@@ -2199,7 +2199,7 @@ func TestAVendorWithNoPassSaysSo(t *testing.T) {
 	s.seed(t)
 	s.withPass(t, &recordingPass{})
 
-	res := s.do(t, http.MethodPost, "/setup/integrations/github/provision", `{}`, nil)
+	res := s.do(t, http.MethodPost, "/setup/integrations/atlassian/provision", `{}`, nil)
 	if res.Code != http.StatusConflict {
 		t.Fatalf("status = %d, want 409: %s", res.Code, res.Body)
 	}
@@ -2681,6 +2681,7 @@ func TestAProvisionedSeatSaysWhichSideOfOptingInItIsOn(t *testing.T) {
 	  "integrations": {
 	    "atlassian": {"org_id": "org-1", "api_key": "org-key"},
 	    "jira": {"cloud_id": "c1", "site_url": "https://acme.atlassian.net", "email": "ops@example.com", "token": "t"}},
+	  "mcp_servers": [{"name": "atlassian", "command": "uvx", "args": ["mcp-atlassian"], "shared": false}],
 	  "roles": [
 	    {"name": "Coder", "handle": "coder", "llm": "zulu",
 	     "integrations": {"jira": {"enabled": true, "project_role": "10101"}}},

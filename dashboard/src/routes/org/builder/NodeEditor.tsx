@@ -26,8 +26,7 @@
  * A FIELD FOR A TOOL IS DRAWN ONLY WHERE THE TOOL IS. A seat's GitHub
  * repositories mean something only when the company has connected GitHub, so
  * an unconnected tool is named as not in use instead of offering a setting
- * that does nothing. A seat's GitLab access is shown and never edited: GitLab's
- * Agents tab on the Integrations screen sets it. A seat's code
+ * that does nothing. A seat's code
  * access is drawn only where Gitlet reads it (`code.backend: gitlet`): GitHub never
  * reads it, since a seat's app is registered with the seat's own
  * `integrations.github.permissions`, which GitHub's Agents tab on the
@@ -160,8 +159,6 @@ import {
   currentCheck,
   derivedSeatOf,
   derivedUnitOf,
-  gitLabAccess,
-  hasGitLabProvisioning,
   identityProblemOf,
   isConnected,
   nameOfHandle,
@@ -2221,12 +2218,8 @@ function IntegrationsSection({
 
   const integrations = useQuery("integrations", undefined, {});
   const tools = integrations.data?.tools;
-  const used = (["github", "slack", "gitlab"] as const).filter((tool) =>
-    isConnected(company, tool),
-  );
-  const unused = (["github", "slack", "gitlab"] as const).filter(
-    (tool) => !isConnected(company, tool),
-  );
+  const used = (["github", "slack"] as const).filter((tool) => isConnected(company, tool));
+  const unused = (["github", "slack"] as const).filter((tool) => !isConnected(company, tool));
   const installed =
     isRecord(github) && github.installation_id !== undefined && github.installation_id !== "";
 
@@ -2279,24 +2272,6 @@ function IntegrationsSection({
         </ToolCard>
       )}
 
-      {used.includes("gitlab") && (
-        <ToolCard tool="gitlab" tools={tools}>
-          {!hasGitLabProvisioning(company) ? (
-            <p className="builder-note muted">
-              GitLab isn’t set up. <ScreenLink to="integrations">Open Integrations</ScreenLink>
-            </p>
-          ) : (
-            <ReadOnlyFact
-              label="Access"
-              reason="GitLab's Agents tab in Integrations sets what each agent may do."
-              link={{ to: "integrations", label: "Open Integrations" }}
-            >
-              {gitLabAccess(data)}
-            </ReadOnlyFact>
-          )}
-        </ToolCard>
-      )}
-
       {used.includes("slack") && (
         <ToolCard tool="slack" tools={tools}>
           <p className="builder-note muted">
@@ -2335,7 +2310,7 @@ function ToolCard({
   tools,
   children,
 }: {
-  tool: "github" | "gitlab" | "slack";
+  tool: "github" | "slack";
   tools: readonly IntegrationTool[] | undefined;
   children: ReactNode;
 }) {
@@ -2403,7 +2378,6 @@ const CONTACT_VENDOR: Readonly<Record<HumanContactKey, Vendor>> = {
   slack_user_id: "slack",
   atlassian_account_id: "atlassian",
   github_login: "github",
-  gitlab_username: "gitlab",
 };
 
 /** The executor box's own keys this section edits; the rest stay the document's. */

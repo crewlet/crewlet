@@ -9,8 +9,7 @@
  * the unions by `TestTheDashboardKnowsExactlyTheAccessValues`.
  *
  * IN THE VENDOR'S OWN TERMS. A level is the identifier the vendor's API takes
- * (a GitLab `access_level` such as "30", or
- * "member_role:<id>"; a Jira project role id; a Confluence space role id, or
+ * (a Jira project role id; a Confluence space role id, or
  * sorted "<op>:<target>" permissions; DigitalOcean's `read`, `operate` or
  * `administer`, each a set of DigitalOcean token scopes sent as its `grants`;
  * Scaleway's `read`, `operate` or `administer`, Crewlet's own sets of Scaleway

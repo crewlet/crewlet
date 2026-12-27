@@ -57,8 +57,8 @@ import {
   digitaloceanAnswer,
   digitaloceanRetiredAnswer,
   digitaloceanWaitingAnswer,
+  depotAnswer,
   githubAnswer,
-  gitlabAnswer,
   googleCloudAnswer,
   jiraAnswer,
   neutralAnswer,
@@ -1605,7 +1605,7 @@ test("an App Store Connect app is chosen by its name, its IDs quiet beside it", 
 });
 
 // AN OPEN CONNECTION LISTS NOT ALL IT REACHES (a GitHub installation on every
-// repository, a GitLab group with no project list), so its picker takes a
+// repository, a module that lists no projects), so its picker takes a
 // typed entry. The tab once keyed its scope on the list alone and never read
 // scope_open, so neither drew a picker. Mutation: drop the open branch and
 // both go red.
@@ -1622,11 +1622,11 @@ test.each([
     sent: { qa: { github: { scope: ["acme/backend", "acme/web"] } } },
   },
   {
-    vendor: "GitLab",
-    answer: gitlabAnswer,
-    who: "Dev's GitLab projects",
+    vendor: "Depot",
+    answer: depotAnswer,
+    who: "Dev's Depot projects",
     typed: "acme/infra",
-    sent: { dev: { gitlab: { scope: ["acme/backend", "acme/infra"] } } },
+    sent: { dev: { depot: { scope: ["acme/backend", "acme/infra"] } } },
   },
 ])("an open $vendor connection takes a typed entry", async ({ answer, who, typed, sent }) => {
   draw(answer());

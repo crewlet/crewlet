@@ -19,9 +19,6 @@ import {
   companyIdentities,
   derivedSeatOf,
   derivedUnitOf,
-  GITLAB_ROLES,
-  gitLabAccess,
-  hasGitLabProvisioning,
   homeUnitOf,
   identityProblemOf,
   isConnected,
@@ -41,7 +38,6 @@ import {
   vendorIdentities,
 } from "./nodeFacts.ts";
 import { DESK } from "~/routes/settings/integrations/moduleFixtures.ts";
-import { gitLabRolesInSchema } from "./schemaKeys.ts";
 import { keyedState, recheck } from "./testState.ts";
 
 describe("the engine's answers about a node", () => {
@@ -152,28 +148,9 @@ describe("the engine's answers about a node", () => {
 describe("integrations", () => {
   test("a tool is connected when its block is present, whatever it holds", () => {
     const company = fixtureCompany();
-    expect(isConnected(company, "gitlab")).toBe(true);
+    expect(isConnected(company, "aws")).toBe(true);
     expect(isConnected(company, "slack")).toBe(false);
     expect(isConnected({ integrations: { jira: { enabled: false } } }, "jira")).toBe(true);
-    expect(hasGitLabProvisioning(company)).toBe(true);
-    expect(hasGitLabProvisioning({ integrations: { gitlab: {} } })).toBe(false);
-  });
-
-  // NO COMPANY DEFAULT: an agent has what its own block says, and one that is
-  // off has nothing, whatever role its block keeps for later.
-  test("an agent's GitLab access is its own block's, and none while it is off", () => {
-    const access = (gitlab?: Record<string, unknown>) =>
-      gitLabAccess({ name: "Dev", ...(gitlab ? { integrations: { gitlab } } : {}) });
-    expect(access()).toBe("No access");
-    expect(access({ enabled: false, access_level: 40 })).toBe("No access");
-    expect(access({ access_level: 40 })).toBe("No access");
-    expect(access({ enabled: true, access_level: 30 })).toBe("Developer");
-    expect(access({ enabled: true, member_role_id: 77 })).toBe("Custom role 77");
-    expect(access({ enabled: true })).toBe("On, with no role chosen");
-  });
-
-  test("the GitLab roles are the engine's, by its numbers and names", () => {
-    expect(GITLAB_ROLES).toEqual(gitLabRolesInSchema());
   });
 
   // GITLET ALONE READS A SEAT'S CODE ACCESS. GitHub registers a seat's app
@@ -237,7 +214,7 @@ describe("credentials", () => {
       confluence: { enabled: true },
       scaleway: { enabled: true, level: "operate" },
     };
-    doc.units![1]!.roles![0]!.integrations = { gitlab: { enabled: true, access_level: 30 } };
+    doc.units![1]!.roles![0]!.integrations = { aws: { enabled: true, level: "operate" } };
     // The engine refuses a seat key in mcp_env, so it names no account.
     doc.units![0]!.children![0]!.roles![0]!.mcp_env = { jira: { JIRA_API_TOKEN: "${SRE_JIRA}" } };
     doc.units![0]!.children![0]!.roles![0]!.integrations = { jira: { enabled: false } };
@@ -249,7 +226,7 @@ describe("credentials", () => {
     };
     expect(vendorIdentities(state, seat("seat:dev"))).toEqual(["its Atlassian account"]);
     expect(vendorIdentities(state, seat("seat:account-executive"))).toEqual([
-      "its GitLab service account",
+      "its AWS IAM role",
     ]);
     // Connected tools, a block that is off and a stale credential: no enrolment.
     expect(vendorIdentities(state, seat("seat:sre"))).toEqual([]);
@@ -347,7 +324,7 @@ describe("credentials", () => {
   // A GOOGLE CLOUD SERVICE ACCOUNT OUTLIVES ITS SEAT: the engine disables it
   // when the seat goes and deletes it only when somebody removes it, so a seat
   // enrolled at Google Cloud names it. One not enrolled names nothing, by the
-  // rule GitLab's accounts follow.
+  // rule AWS's roles follow.
   test("a Google Cloud seat names its service account to decommission", () => {
     const doc = fixtureCompany();
     doc.integrations = {

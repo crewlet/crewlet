@@ -141,17 +141,6 @@ func (c *Company) connected(lane string) bool {
 	}
 }
 
-// levelRequired reports whether a seat that is on at kind must name a level.
-//
-// ONLY WHERE THE ENGINE PROVISIONS THE KIND ([Company.documentMode]). An
-// agent whose account or token was made outside Crewlet (D4b) holds whatever
-// access it was given there; the engine binds its credential and grants
-// nothing, so a level would be a setting nothing reads, and requiring one would
-// refuse a company whose seats are external.
-func (c *Company) levelRequired(kind string) bool {
-	return c.documentMode(kind) == SeatCredentialEngine
-}
-
 // namedContainers is every tracker project and knowledge space the document
 // names, which is the company's reach at Jira and Confluence.
 func (c *Company) namedContainers() (projects, spaces []string) {

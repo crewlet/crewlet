@@ -187,19 +187,20 @@ func TestAnExternalCredentialIsBoundFromWhereTheSeatNamesIt(t *testing.T) {
 	cfg := &config.Company{
 		Name: "acme",
 		Integrations: config.Integrations{
-			Slack:  &config.Slack{},
-			GitHub: &config.GitHub{},
+			Slack:     &config.Slack{},
+			Atlassian: &config.Atlassian{Deployment: config.AtlassianDataCenter},
+			Jira:      &config.Jira{URL: "https://jira.example.com", Token: "${JIRA_TOKEN}"},
 		},
 		MCPServers: []config.MCPServer{
 			stdio("chat", "npx", "-y", "slack-mcp-server@latest", "--transport", "stdio"),
-			stdio("code", "github-mcp-server", "stdio"),
+			stdio("tracker", "uvx", "mcp-atlassian"),
 		},
 		Roles: []config.Role{{
 			Name: "SRE", Handle: "sre",
-			MCPEnv: map[string]map[string]string{"code": {"GITHUB_PERSONAL_ACCESS_TOKEN": "${SRE_OWN_GITHUB_TOKEN}"}},
+			MCPEnv: map[string]map[string]string{"tracker": {"JIRA_API_TOKEN": "${SRE_OWN_JIRA_TOKEN}"}},
 			Integrations: config.RoleIntegrations{
-				Slack:  &config.RoleSlack{Enabled: &on, BotToken: "${SRE_SLACK_TOKEN}"},
-				GitHub: &config.RoleGitHub{Enabled: &on},
+				Slack: &config.RoleSlack{Enabled: &on, BotToken: "${SRE_SLACK_TOKEN}"},
+				Jira:  &config.RoleJira{Enabled: &on},
 			},
 		}},
 	}
@@ -214,8 +215,8 @@ func TestAnExternalCredentialIsBoundFromWhereTheSeatNamesIt(t *testing.T) {
 	if got := sre.MCPEnv["chat"]["SLACK_MCP_XOXB_TOKEN"]; got != "${SRE_SLACK_TOKEN}" {
 		t.Errorf("the Slack server reads %q, want the seat's own bot token", got)
 	}
-	if got := sre.MCPEnv["code"]["GITHUB_PERSONAL_ACCESS_TOKEN"]; got != "${SRE_OWN_GITHUB_TOKEN}" {
-		t.Errorf("the GitHub server reads %q, want the seat's own value left alone", got)
+	if got := sre.MCPEnv["tracker"]["JIRA_API_TOKEN"]; got != "${SRE_OWN_JIRA_TOKEN}" {
+		t.Errorf("the Jira server reads %q, want the seat's own value left alone", got)
 	}
 }
 

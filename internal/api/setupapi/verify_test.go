@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/api/setupapi"
 	"github.com/crewlet/crewlet/internal/atlassianhost"
+	"github.com/crewlet/crewlet/internal/config"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -360,7 +361,7 @@ func TestAVerifyCarriesTheDeclaredAtlassianDeployment(t *testing.T) {
   },
   "roles": [{"name": "SRE Lead", "handle": "sre-lead", "llm": "zulu"}]
 }`)
-	probe := &recordingProbe{verdict: setup.Works("Works."), read: []string{"provisioning.org_webhook"}}
+	probe := &recordingProbe{verdict: setup.Works("Works."), read: []string{"url"}}
 	s.withProbe(t, integration.KindJira, probe.probe)
 	res := s.do(t, http.MethodPost, "/setup/integrations/jira/verify",
 		verifyBody("token", "a-pat", ""), nil)

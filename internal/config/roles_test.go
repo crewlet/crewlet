@@ -259,6 +259,8 @@ func TestOrganizationNormalisesTheHierarchy(t *testing.T) {
 	t.Parallel()
 	cfg := mustCompany(t, `
 name: Acme
+mcp_servers:
+  - {name: tracker, command: tracker-mcp, shared: false}
 roles:
   - name: Contractor
     unit: core
@@ -312,6 +314,8 @@ func TestOrganizationDoesNotMutateTheConfig(t *testing.T) {
 	t.Parallel()
 	cfg := mustCompany(t, `
 name: Acme
+mcp_servers:
+  - {name: tracker, command: tracker-mcp, shared: false}
 roles:
   - {name: Contractor, unit: core}
 units:

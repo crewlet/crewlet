@@ -19,7 +19,7 @@
 box itself, for as long as the agent is on at it.** A lane whose tool is a CLI
 in the box declares the variables it reads (`seataccess.LaneSpec.BoxEnv`), and
 a vendor whose box needs more declares it as a `seataccess.BoxDefaulter`: a
-credential a CLI beside the tool reads (GitHub's and GitLab's token for git), a
+credential a CLI beside the tool reads (GitHub's token for git), a
 setting, or a file. The launch resolves each credential through the seat's own
 resolution, scrubs it from the run's output, never counts it as the harness's
 sign-in, and withholds it under a name a member of the seat's executor chain

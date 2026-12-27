@@ -254,30 +254,17 @@ units:
 
 // A SEAT MANAGED OUTSIDE CREWLET NAMES NO LEVEL (D4b): where the engine does
 // not provision the kind, an agent that is on holds whatever access its
-// account was given there, so `enabled: true` alone is a whole block. Where the
-// engine provisions it, the level is required, because it is what the engine
-// grants. Mutation: require the level whatever the mode, and a
-// company with external seats is refused.
-func TestALevelIsRequiredOnlyWhereTheEngineGrantsIt(t *testing.T) {
+// account was given there, so `enabled: true` alone is a whole block. Mutation:
+// require a level of every seat that is on, and a company with external seats
+// is refused.
+func TestAnExternalSeatIsOnWithNoLevel(t *testing.T) {
 	t.Parallel()
-	external := `
+	if _, err := ParseCompany([]byte(`
 name: Acme
 roles:
   - {name: SRE, handle: sre, integrations: {github: {enabled: true}, slack: {enabled: true}}}
-`
-	if _, err := ParseCompany([]byte(external)); err != nil {
+`)); err != nil {
 		t.Fatalf("an external seat that is on with no level was refused: %v", err)
-	}
-	engine := `
-name: Acme
-integrations:
-  atlassian: {org_id: org-1, api_key: "${ATLASSIAN_KEY}"}
-  jira: {url: "https://jira.example.com", token: "${JIRA_TOKEN}"}
-roles:
-  - {name: SRE, handle: sre, integrations: {jira: {enabled: true}}}
-`
-	if err := rejects(t, engine, "roles[0].integrations.jira.project_role"); !errors.Is(err, ErrMissing) {
-		t.Fatalf("an engine-provisioned seat with no role: want ErrMissing, got %v", err)
 	}
 }
 

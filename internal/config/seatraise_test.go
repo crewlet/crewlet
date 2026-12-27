@@ -192,6 +192,8 @@ func fillField(t *testing.T, lane string, v reflect.Value, field reflect.StructF
 		}
 	case *bool:
 		*v = true
+	case *int64:
+		*v = 7
 	case *[]string:
 		*v = []string{"x"}
 	case *[]SeatGrant:

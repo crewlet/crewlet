@@ -1771,11 +1771,9 @@ export interface ConfigRole {
 
 /**
  * The accounts a human seat's `contact` has a field for, as `org.HumanContact`
- * names them: a Slack member ID, an Atlassian account ID, a GitHub login and a
- * GitLab username.
+ * names them: a Slack member ID, an Atlassian account ID and a GitHub login.
  */
-export type HumanContactKey =
-  "slack_user_id" | "atlassian_account_id" | "github_login" | "gitlab_username";
+export type HumanContactKey = "slack_user_id" | "atlassian_account_id" | "github_login";
 
 /** A human seat's accounts elsewhere. A person with none is reached through the dashboard alone. */
 export type HumanContact = { [K in HumanContactKey]?: string } & {
@@ -7431,7 +7429,7 @@ export interface TurnOrigin {
  *  spelling every stored record keeps, and no screen shows it
  *  (`lib/work.ts`'s `WORKLET_ITEM_BACKEND`). */
 export interface TurnWorkItem {
-  backend: "native" | "jira" | "github" | "gitlab" | (string & {});
+  backend: "native" | "jira" | "github" | (string & {});
   id: string;
   key: string;
   project: string;

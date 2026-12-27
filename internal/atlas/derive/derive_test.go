@@ -116,8 +116,8 @@ func TestTheSettingsDeclareWhatTheCompanyRunsOn(t *testing.T) {
 			t.Errorf("%s is %s, %s: what the settings declare is confirmed", e.Ref, e.State, e.Word)
 		}
 	}
-	if accounts != 10 {
-		t.Errorf("%d accounts, want one for each of the 9 integrations that name one (Jira and Confluence "+
+	if accounts != 9 {
+		t.Errorf("%d accounts, want one for each of the 8 integrations that name one (Jira and Confluence "+
 			"share a site) and Gitlet's, and none for the sandbox", accounts)
 	}
 	scw := find(t, v, atlas.KindAccount, "scaleway/a1b2c3d4-0000-4000-8000-000000000001")

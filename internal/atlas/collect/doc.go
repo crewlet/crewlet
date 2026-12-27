@@ -7,8 +7,6 @@
 //   - the company's servers (ADR-0134): on each that opts in, the ports it
 //     listens on and the containers it runs. The engine hands this one to the
 //     worker, since it runs commands through the node's SSH runner.
-//   - GitLab (ADR-0135): every project of the company's group, its pipeline
-//     and its environments.
 //   - Google Cloud and Scaleway (ADR-0137): every project as an account, and
 //     what a Google Cloud project's enabled APIs say it is used for. Where a
 //     company asks, what each project runs (ADR-0149) and Scaleway's products

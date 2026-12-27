@@ -143,18 +143,6 @@ export const LANE_WORDS: Record<string, LaneWords> = {
     boxNote:
       "git and gh read the agent's app token, and the file is kept current for runs longer than an hour; git-auth must be set up in the box",
   },
-  gitlab: {
-    name: "GitLab",
-    access: "Role at GitLab",
-    turnOn:
-      "Turning it on creates a GitLab service account with the chosen role and its own token.",
-    off: "Crewlet revokes the service account's tokens. With an instance administrator token it also blocks the account; otherwise it removes the account's memberships. Its commits and comments stay.",
-    remove: "Crewlet deletes the account. GitLab keeps its contributions under Ghost User.",
-    rotate:
-      "Crewlet mints a new token for the service account and revokes the old one. Anything still using the old token stops working.",
-    scope: { noun: "Projects", singular: "project", empty: "The whole group" },
-    tool: "GitLab MCP server, one per agent",
-  },
   jira: {
     name: "Jira",
     access: "Project role",

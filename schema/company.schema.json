@@ -1251,7 +1251,7 @@
       "additionalProperties": false,
       "properties": {
         "hosts": {
-          "description": "The hosts this variable's value may be sent to, each a host name or an IP address with an optional :port (github.com, gitlab.example.com:8443), matched whole against a mirror's or an import's URL, its port included (443 where none is written): at least one, at most 16, each once.",
+          "description": "The hosts this variable's value may be sent to, each a host name or an IP address with an optional :port (github.com, git.example.com:8443), matched whole against a mirror's or an import's URL, its port included (443 where none is written): at least one, at most 16, each once.",
           "items": {
             "type": [
               "string",
@@ -1972,139 +1972,6 @@
         "null"
       ]
     },
-    "GitLab": {
-      "additionalProperties": false,
-      "properties": {
-        "enabled": {
-          "description": "Turn the integration on.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "provisioning": {
-          "$ref": "#/$defs/GitLabProvisioning",
-          "description": "Inputs the reconcile loop and the provisioning CLI both read."
-        },
-        "signing_secret": {
-          "description": "Standard-Webhooks signing token; required when enabled.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
-        },
-        "token": {
-          "description": "Read PAT (read_api) for participants-based routing and the atlas's read of the group; empty degrades routing.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
-        },
-        "url": {
-          "description": "Instance base URL, e.g. https://gitlab.com.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "webhook_name": {
-          "description": "Name every hook the engine registers on this instance carries; give two deployments watching one instance two names (default crewlet).",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "GitLabProvisioning": {
-      "additionalProperties": false,
-      "properties": {
-        "admin_token": {
-          "description": "Personal access token with the full api scope, belonging to a group owner. Creates and removes the service accounts.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
-        },
-        "group": {
-          "description": "Top-level group the service accounts join.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "group_webhook": {
-          "description": "auto (one group hook if the plan allows), true, or false.",
-          "enum": [
-            "auto",
-            "true",
-            "false",
-            true,
-            false,
-            "",
-            null
-          ]
-        },
-        "mode": {
-          "description": "Where service accounts are owned: group (default, and all GitLab.com offers) or instance (self-managed only; needs an instance-administrator token).",
-          "enum": [
-            "group",
-            "instance",
-            "",
-            null
-          ]
-        },
-        "projects": {
-          "description": "Extra projects to join and hook.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "username_prefix": {
-          "description": "Prefix on each service-account username.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
     "GoogleAds": {
       "additionalProperties": false,
       "properties": {
@@ -2585,14 +2452,6 @@
             "null"
           ]
         },
-        "gitlab_username": {
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
         "slack_user_id": {
           "type": [
             "string",
@@ -2722,10 +2581,6 @@
         "github": {
           "$ref": "#/$defs/GitHub",
           "description": "GitHub.com or Enterprise Server, webhook secret and provisioning. Absent = disabled."
-        },
-        "gitlab": {
-          "$ref": "#/$defs/GitLab",
-          "description": "GitLab instance, webhook signing and provisioning. Absent = disabled."
         },
         "google_ads": {
           "$ref": "#/$defs/GoogleAds",
@@ -4965,53 +4820,6 @@
         "null"
       ]
     },
-    "RoleGitLab": {
-      "additionalProperties": false,
-      "properties": {
-        "access_level": {
-          "description": "GitLab role: 10 Guest, 15 Planner, 20 Reporter, 30 Developer, 40 Maintainer, 50 Owner.",
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "enabled": {
-          "description": "Whether this agent has a GitLab service account. Off blocks the account and keeps it.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "member_role_id": {
-          "description": "GitLab custom role id (Ultimate), instead of access_level.",
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "projects": {
-          "description": "Projects this agent is a member of; empty means the whole group.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
     "RoleGoogleAds": {
       "additionalProperties": false,
       "properties": {
@@ -5238,10 +5046,6 @@
         "github": {
           "$ref": "#/$defs/RoleGitHub",
           "description": "This seat's own GitHub App: whether it is on, its permissions, and where."
-        },
-        "gitlab": {
-          "$ref": "#/$defs/RoleGitLab",
-          "description": "This seat's GitLab service account: whether it is on, its role and its projects."
         },
         "google_ads": {
           "$ref": "#/$defs/RoleGoogleAds",
@@ -6475,7 +6279,6 @@
             "atlassian",
             "digitalocean",
             "github",
-            "gitlab",
             "google_cloud",
             "scaleway",
             "slack",
