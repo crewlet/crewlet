@@ -20,9 +20,10 @@
  */
 
 import { GrowthProductSection, growthDetailsOf } from "~/components/growth/GrowthProduct.tsx";
+import { RecentChanges } from "~/components/growth/RecentChanges.tsx";
 import { GROWTH_PRODUCTS } from "~/components/growth/words.ts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Button, Callout, HeadingLevelProvider, Tabs } from "@crewlethq/ui";
+import { Button, Callout, HeadingLevelProvider, Section, Tabs } from "@crewlethq/ui";
 import { RotateCwGlyph } from "@crewlethq/icons/glyphs";
 import { ObjectHeader, type Fact } from "~/app/frame/ObjectHeader.tsx";
 import { QueryState } from "~/components/common.tsx";
@@ -678,6 +679,11 @@ export function AppPane({
                     />
                   )}
                   {googleRow && <GoogleRelated row={googleRow} />}
+                  {module?.asks && (
+                    <Section spacing="tight" title="Recent agent changes">
+                      <RecentChanges product={tool.entry.key} said />
+                    </Section>
+                  )}
                   <DocsLink tool={tool} />
                 </>
               )}
