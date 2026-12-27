@@ -207,7 +207,7 @@ func prove(ctx context.Context, ch *walled.Channel, do order) {
 	}
 	r, err := mailproof.Check(ctx, asks(func(ctx context.Context, q question) (a answer, err error) {
 		// Others work on their emails while this one waits ([place.rest]), so what this took to
-		// compute goes back to the machine first: up to 270 MiB, of an email of 25 MB.
+		// compute goes back to the machine first: up to 250 MiB, of an email of 25 MB.
 		debug.FreeOSMemory()
 		if err = ch.Send(ctx, proving{Ask: &q}); err == nil {
 			err = ch.Receive(ctx, &a)

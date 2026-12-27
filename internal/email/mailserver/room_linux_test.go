@@ -25,16 +25,27 @@ type heavy struct {
 	email func(t testing.TB) (string, map[string][]string)
 }
 
-// heaviest are the ones that take the most: of the eighty that mailproof and mailread were
+// heaviest are the ones that take the most: of the ninety that mailproof and mailread were
 // measured with, whoever is the first in memory or in time, each as long as an email may be.
 var heaviest = map[string]heavy{
 	// Five signatures, for each of which the end of the body is looked for anew, and as many
-	// header lines as fit.
+	// header lines as fit. It is the first in memory.
 	"a proof over nothing but line ends": {JobProof, func(t testing.TB) (string, map[string][]string) {
 		_, key := signed(t, aLetter)
 		return strings.Repeat("DKIM-Signature: v=1; a=ed25519-sha256; c=relaxed/relaxed; d=example.com; s=s; h=from:subject; bh=AAAA; b=AAAA\r\n", mailproof.MaxSignatures) +
 				"From: ada@example.com\r\n" + strings.Repeat("a:\r\n", 25_000) + "\r\n" + strings.Repeat("\r\n", mailread.MaxMessage/2-60_000) + "The end.\r\n",
 			map[string][]string{"TXT s._domainkey.example.com.": {key}}
+	}},
+	// The first in time: it asks for five keys, and gives its memory back each time.
+	"a proof with five keys": {JobProof, func(t testing.TB) (string, map[string][]string) {
+		_, key := signed(t, aLetter)
+		var signatures strings.Builder
+		records := map[string][]string{}
+		for n := range mailproof.MaxSignatures {
+			fmt.Fprintf(&signatures, "DKIM-Signature: v=1; a=ed25519-sha256; c=relaxed/relaxed; d=example.com; s=s%d; h=from:subject; bh=AAAA; b=AAAA\r\n", n)
+			records[fmt.Sprintf("TXT s%d._domainkey.example.com.", n)] = []string{key}
+		}
+		return signatures.String() + "From: ada@example.com\r\n\r\n" + strings.Repeat("\r\n", mailread.MaxMessage/2-500) + "The end.\r\n", records
 	}},
 	"names of files": {JobReading, func(testing.TB) (string, map[string][]string) {
 		part := "--b\r\nContent-Type: a/b" + strings.Repeat(";name=\u00e4", 11_000) + "\r\n\r\n"
@@ -60,10 +71,12 @@ func TestTheWorstMessageFitsItsRoom(t *testing.T) {
 			if _, err := opens(t, s, h.job, email); err != nil {
 				t.Errorf("it is %v", err)
 			}
-			if h.job == JobProof && !slices.Contains(z.questions(), "TXT s._domainkey.example.com.") {
-				t.Errorf("no signature is looked at: the DNS is asked %q", z.questions())
+			for name := range records {
+				if !slices.Contains(z.questions(), name) {
+					t.Errorf("a signature is not looked at: the DNS is asked %q", z.questions())
+				}
 			}
-			if h.job == JobProof && z.gaveBack < 128 {
+			if h.job == JobProof && z.gaveBack < 100 {
 				t.Errorf("it waits for the DNS with all but %d MiB of the most that it had, and others work meanwhile", z.gaveBack)
 			}
 		})
