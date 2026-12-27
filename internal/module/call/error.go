@@ -24,6 +24,9 @@ type Answer struct {
 	// carried.
 	Header http.Header
 	Body   string `untrusted:"fence"`
+
+	// Wait is how long the vendor asks to wait, on [module.Busy].
+	Wait time.Duration
 }
 
 // Error is a request that got no yes. It holds nothing secret.

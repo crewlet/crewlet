@@ -63,6 +63,15 @@
 // WHAT COMES BACK WITH THEM IS AS GOOD AS A PASSWORD for some minutes. The program reads
 // it, and nothing that is logged of either question has it, nor the state.
 //
+// # What was not delivered
+//
+// Of a vendor that keeps a log of what it sent, a program says what came of each try
+// ([Asker.Missed]) and has the vendor make one again ([Asker.Resend]). WHICH ARE OWED IS THE
+// ENGINE'S TO SAY, as for its own integrations (internal/redeliver): it knows what the fleet
+// took, how often one was asked for and how fast to go. So these are two questions, one that
+// only looks and one for each delivery. A program that did both in one run would decide all
+// that itself, and one that was cut short would have sent again nobody knows which.
+//
 // # When it fails
 //
 // A program that crashed, was too slow, broke the protocol or answered in another

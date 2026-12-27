@@ -27,6 +27,10 @@ type Webhook struct {
 	Proof      Proof
 	Handshakes []Handshake
 
+	// Missed is how a delivery that was not taken comes again, nil for a vendor that sends
+	// it again by itself, or never.
+	Missed *Missed
+
 	// ID is what makes two deliveries the same one: the vendor's id of the event, the same
 	// in every try of it and at every address it is sent to. One that differs by address
 	// would wake an agent of both twice.
@@ -145,6 +149,28 @@ type ProofTime struct {
 	Within time.Duration
 }
 
+// Missed is a vendor that keeps a log of what it sent, and sends one again only when it is
+// asked to. The program finds those that nobody took while no node was there, and has each
+// sent once more (internal/redeliver).
+type Missed struct {
+	// Horizon is how far back the vendor can still send one again.
+	Horizon time.Duration
+
+	// Pace is the least time between two that are asked for.
+	Pace time.Duration
+}
+
+const (
+	// MaxHorizon is the longest a module may name. The fleet remembers what it took for
+	// longer (DeliveryRetention in internal/coord), or one that comes again would be taken
+	// for a new one.
+	MaxHorizon = 7 * 24 * time.Hour
+
+	// defaultPace is the pace of a module that names none. The module of a vendor that
+	// allows fewer than sixty a minute says so.
+	defaultPace = time.Second
+)
+
 // Handshake is a delivery the vendor sends to try the address. It is
 // answered, and never read as an event. One that comes as a GET, as some
 // vendors send theirs, can be nothing else.
@@ -192,6 +218,7 @@ func (a at) webhook() *Webhook {
 			v.asks(companyHalf)
 		},
 		"proof":      func(v at) { proof = &v },
+		"missed":     func(v at) { w.Missed = v.missed() },
 		"handshakes": func(v at) { v.oneOrMore(4, func(v at) { w.Handshakes = append(w.Handshakes, v.handshake()) }) },
 		"id":         func(v at) { w.ID = v.value() },
 		"at":         func(v at) { w.At = v.value() },
@@ -216,6 +243,17 @@ func (a at) webhook() *Webhook {
 		register.fail("is the program's to do, so nobody has steps to follow: write one of the two")
 	}
 	return w
+}
+
+func (a at) missed() *Missed {
+	m := &Missed{Pace: defaultPace}
+	a.object(keys{
+		"by":      func(v at) { oneOf(v, Bys) },
+		"horizon": func(v at) { m.Horizon = v.span(time.Hour, MaxHorizon) },
+		"pace":    func(v at) { m.Pace = v.span(time.Second, time.Minute) },
+	}, "by", "horizon")
+	a.asks()
+	return m
 }
 
 // byAddress reads what a webhook that has these addresses says of each: the value itself

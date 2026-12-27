@@ -318,7 +318,7 @@ func (c *Caller) read(ctx context.Context, p *prepared) (*Answer, *Error) {
 		if !said {
 			wait = httpx.DefaultRetryAfter
 		}
-		failed.Wait = wait
+		failed.Wait, answer.Wait = wait, wait
 	}
 	return answer, failed
 }

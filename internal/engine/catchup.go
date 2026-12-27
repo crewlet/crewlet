@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/github"
 	"github.com/crewlet/crewlet/internal/gitlab"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/outside"
 	"github.com/crewlet/crewlet/internal/redeliver"
 )
@@ -111,6 +112,23 @@ func (e *Engine) catchUpTargets(ctx context.Context) []redeliver.Target {
 	}
 	if cfg := integrations.GitLab; cfg != nil && cfg.Enabled {
 		out = append(out, e.gitlabCatchUp(ctx, cfg, env)...)
+	}
+	return append(out, e.moduleCatchUp(company)...)
+}
+
+// moduleCatchUp is each address of a connection whose module says that its app keeps what
+// was not taken, asked through the module's program.
+func (e *Engine) moduleCatchUp(company *Company) []redeliver.Target {
+	var out []redeliver.Target
+	for _, conn := range connectionsTo(company.Config, func(d *module.Definition) bool {
+		return d.Webhook != nil && d.Webhook.Missed != nil
+	}) {
+		by, err := e.moduleSender(conn)
+		if err != nil {
+			log.Warn("webhook_catchup_unreadable", "vendor", conn.Name, "error", err)
+			continue
+		}
+		out = append(out, conn.Missed(by.asker, e.LookupSecret, func(agent string) string { return e.inboundAddress(conn, agent) })...)
 	}
 	return out
 }

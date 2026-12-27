@@ -240,6 +240,7 @@ func TestAWebhooksAnswerSpeaksOfTheWebhook(t *testing.T) {
 		integration.FindingIngressBlocked:       {true, false},
 		integration.FindingIngressPending:       {true, false},
 		integration.FindingRegistrationOrphaned: {true, true},
+		integration.FindingDeliveriesMissed:     {true, false},
 		integration.FindingCredentialRejected:   {false, false},
 		integration.FindingGrantShort:           {false, true},
 	} {

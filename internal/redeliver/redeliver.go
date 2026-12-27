@@ -15,6 +15,10 @@
 //     deliveries for three days, and redelivers one through the REST API.
 //   - GitLab keeps a group's and a project's hook events for seven days, and
 //     resends one through the REST API (GitLab 17.4 and later).
+//   - An installed module says it of its app, with for how long (`webhook.missed`),
+//     and its program reads the log and has one sent again
+//     (internal/module/connection). Each address of the connection is a [Target],
+//     whose webhooks at the app only the program tells apart ([Failure.Hook]).
 //
 // Nothing a vendor's API returns is ever published as a delivery. A
 // redelivery re-enters through the signed edge like the original, verified

@@ -295,6 +295,47 @@ func TestAProgramIsToldWhereAnAppsEventsGo(t *testing.T) {
 	}
 }
 
+// A MODULE'S ADDRESSES ARE CAUGHT UP ON WITH THE VENDORS': the company's, and that of each
+// agent that is on and whose deliveries this node could prove. Its program is asked about
+// each with where this deployment takes them.
+func TestAModulesAddressesAreCaughtUpOn(t *testing.T) {
+	t.Parallel()
+	e := connectedEngine(t, "")
+	e.webhookBase = "https://hooks.example.com"
+	var asked []string
+	(&standInHost{Program: asktest.Program{"missed": func(_ context.Context, q asktest.Question) (any, error) {
+		var about ask.MissedQuestion
+		err := q.Into(&about)
+		asked = append(asked, about.Address)
+		return ask.MissedAnswer{Tries: []ask.Try{}}, err
+	}}}).on(e)
+	sink, err := e.SetupSink(testParty)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(sink.Record(t.Context(), "MODULE_DESK__HOOK", "s-0"), sink.Record(t.Context(), "MODULE_DESK__HOOK__ADA", "s-1"),
+		sink.Flush(t.Context())); err != nil {
+		t.Fatal(err)
+	}
+	e.refreshSecrets(t.Context())
+	for definition, want := range map[string][]string{
+		moduletest.Apps(): {"https://hooks.example.com/webhooks/desk", "https://hooks.example.com/webhooks/desk/ada"},
+		strings.Replace(moduletest.Apps(), "  missed: {by: program, horizon: 72h}\n", "", 1): nil,
+		moduletest.Robots: nil,
+	} {
+		runs(t, e, "roles: [{name: Ada, integrations: {desk: {enabled: true}}}, {name: Sam}]\nintegrations: {desk: {}}\n", definition)
+		asked = nil
+		for _, target := range e.catchUpTargets(t.Context()) {
+			if _, err := target.Failed(t.Context()); err != nil {
+				t.Error(err)
+			}
+		}
+		if !slices.Equal(asked, want) {
+			t.Errorf("the program is asked about %q, want %q", asked, want)
+		}
+	}
+}
+
 // packageOf is the desk's package with definition, in a node's folder, as the settings
 // name it.
 func packageOf(t *testing.T, p *modulekeep.Packages, definition string, program []byte) config.Module {

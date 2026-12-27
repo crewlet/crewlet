@@ -65,6 +65,7 @@ webhook:
     value: "sha256={hex}"
     signs: "{body}"
     secret: {agent: "{agent.hook}", company: "{company.hook}"}
+  missed: {by: program, horizon: 72h}
   id: header.X-Robots-Delivery
   events:
     - when: {type: comment}

@@ -68,7 +68,7 @@ type WebhookAnswer struct {
 // webhookKinds are the kinds of finding this answer may name.
 var webhookKinds = []integration.FindingKind{
 	integration.FindingIngressBlocked, integration.FindingIngressPending, integration.FindingApprovalRequired,
-	integration.FindingRegistrationOrphaned, integration.FindingCoveragePartial,
+	integration.FindingRegistrationOrphaned, integration.FindingCoveragePartial, integration.FindingDeliveriesMissed,
 }
 
 // KeepWebhook has the program see to it that the vendor sends its events to address.
