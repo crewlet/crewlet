@@ -72,6 +72,10 @@ var hiding = []struct {
 		`<p hidden>SECRET</p>`, `<p hidden style="display:block">SECRET</p>`,
 	},
 	{
+		"a slash in a tag ends nothing", mailread.SignNotShown,
+		`<p hidden />SECRET</p>`, `<p hidden></p>SECRET`,
+	},
+	{
 		"visibility", mailread.SignNotShown,
 		`<p style="visibility:hidden">SECRET</p>`, `<p style="visibility:hidden"><b style="visibility:visible">SECRET</b></p>`,
 	},
@@ -82,6 +86,10 @@ var hiding = []struct {
 	{
 		"a class", mailread.SignNotShown,
 		`<style>.x{display:none}</style><p class="a x b">SECRET</p>`, `<style>.y{display:none}</style><p class="a x b">SECRET</p>`,
+	},
+	{
+		"several classes in another order", mailread.SignNotShown,
+		`<style>.x.z{display:none}</style><p class="z y X">SECRET</p>`, `<style>.x.z{display:none}</style><p class="z y">SECRET</p>`,
 	},
 	{
 		"an ID", mailread.SignNotShown,
@@ -144,13 +152,21 @@ var hiding = []struct {
 		`<style>@media only screen and (max-width:480px){p{display:none}}@media print{p{display:none}}</style><p>SECRET</p>`,
 	},
 	{
+		"a sheet for a screen", mailread.SignNotShown,
+		`<style media="screen">p{display:none}</style><p>SECRET</p>`, `<style media="print">p{display:none}</style><p>SECRET</p>`,
+	},
+	{
+		"a sheet in a drawing", mailread.SignNotShown,
+		`<svg><style>p{display:none}</style></svg><p>SECRET</p>`, `<svg><title>p{display:none}</title></svg><p>SECRET</p>`,
+	},
+	{
 		"a rule behind ones that can't be read", mailread.SignNotShown,
 		`<style><!-- @import url(a;b.css); @font-face{src:url("x}")} p::after{content:"}"} } @x{p{color:red}} p{display:none} --></style><p>SECRET</p>`,
 		`<style><!-- @import url(a;b.css); @font-face{src:url("x}")} p::after{content:"}"} @x{p{display:none}} --></style><p>SECRET</p>`,
 	},
 	{
 		"template", mailread.SignNotShown,
-		`<template><p>SECRET</p></template>`, `<xtemplate><p>SECRET</p></xtemplate>`,
+		`<template><p>SECRET</p></template>`, `<our-template><p>SECRET</p></our-template>`,
 	},
 	{
 		"dialog", mailread.SignNotShown,
@@ -257,6 +273,25 @@ var hiding = []struct {
 		`<div style="position:absolute;clip:rect(0,0,0,0)">SECRET</div>`, `<div style="clip:rect(0,0,0,0)">SECRET</div>`,
 	},
 	{
+		"a clip without width", mailread.SignNoRoom,
+		`<div style="position:absolute;clip:rect(0,1px,100px,1px)">SECRET</div>`,
+		`<div style="position:absolute;clip:rect(0,200px,100px,0)">SECRET</div>`,
+	},
+	{
+		"a clip without height", mailread.SignNoRoom,
+		`<div style="position:absolute;clip:rect(1px 200px 1px 0)">SECRET</div>`,
+		`<div style="position:absolute;clip:rect(auto,auto,auto,auto)">SECRET</div>`,
+	},
+	{
+		"an ellipse without width", mailread.SignNoRoom,
+		`<div style="clip-path:ellipse(0 50%)">SECRET</div>`, `<div style="clip-path:ellipse(500px 500px)">SECRET</div>`,
+	},
+	{
+		"a polygon that is a point", mailread.SignNoRoom,
+		`<div style="clip-path:polygon(0 0, 0 0, 0 0)">SECRET</div>`,
+		`<div style="clip-path:polygon(0 0, 900px 0, 900px 90px, 0 90px)">SECRET</div>`,
+	},
+	{
 		"a clip path", mailread.SignNoRoom,
 		`<div style="clip-path:inset(50%)">SECRET</div>`, `<div style="clip-path:inset(0)">SECRET</div>`,
 	},
@@ -334,6 +369,22 @@ var hiding = []struct {
 		"a move", mailread.SignOffPage,
 		`<p style="transform:translate(-9999px, 0)">SECRET</p>`,
 		`<p style="position:absolute;top:50%;left:50%;transform:translate(-50%,-50%)">SECRET</p>`,
+	},
+	{
+		"a move to one side", mailread.SignOffPage,
+		`<p style="transform:translateX(-9999px)">SECRET</p>`, `<p style="transform:translateX(9px)">SECRET</p>`,
+	},
+	{
+		"a move to the top", mailread.SignOffPage,
+		`<p style="transform:translateY(-9999px)">SECRET</p>`, `<p style="transform:translateY(9px)">SECRET</p>`,
+	},
+	{
+		"a move by a matrix", mailread.SignOffPage,
+		`<p style="transform:matrix(1,0,0,1,-9999,0)">SECRET</p>`, `<p style="transform:matrix(1,0,0,1,9,9)">SECRET</p>`,
+	},
+	{
+		"a matrix that leaves no width", mailread.SignNoRoom,
+		`<p style="transform:matrix(0,0,0,1,0,0)">SECRET</p>`, `<p style="transform:matrix(0,1,-1,0,0,300)">SECRET</p>`,
 	},
 	{
 		"white on white", mailread.SignSameColor,
@@ -454,5 +505,22 @@ func TestTextWhoseLettersAreTurnedAround(t *testing.T) {
 		if s := signOf(readPage(t, source), mailread.SignDirection); s.Count != count || count > 0 && !strings.HasPrefix("moc.elpmaxe", s.Example) {
 			t.Errorf("%s has the sign %+v", source, s)
 		}
+	}
+}
+
+// TestHiddenTextLeavesRoomForTheText holds that a page which hides more than anybody reads
+// still has its words in the copy, and that what is left out of the hidden ones is said.
+func TestHiddenTextLeavesRoomForTheText(t *testing.T) {
+	t.Parallel()
+	m := readPage(t, `<p hidden>`+strings.Repeat("hide ", 1_000)+`</p><p>the text</p>`)
+	if n := strings.Count(m.Text, "hide"); n != 400 || !strings.Contains(m.Text, "\u2026 and 3 KB more\u27e7\nthe text") {
+		t.Errorf("%d of 1,000 hidden words are in\n%s", n, m.Text)
+	}
+	m = readPage(t, strings.Repeat(`<p hidden>`+strings.Repeat("hide ", 200)+`</p><p>text</p>`, 100))
+	if hidden, seen := strings.Count(m.Text, "hide"), strings.Count(m.Text, "\ntext"); hidden < 3_000 || hidden > 4_100 || seen != 100 {
+		t.Errorf("%d hidden words and %d others are in the copy", hidden, seen)
+	}
+	if s := signOf(m, mailread.SignNotShown); s.Count != 100 || !strings.HasSuffix(m.Text, " KB more\u27e7") || missing(t, m) < 78 || missing(t, m) > 84 {
+		t.Errorf("the sign is %+v, and the text ends with %q", s, m.Text[len(m.Text)-50:])
 	}
 }

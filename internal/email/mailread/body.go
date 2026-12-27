@@ -123,14 +123,15 @@ func (s *sheet) show(p *part) {
 	s.showPage(s.r.decode(set, data))
 }
 
-// head is the first length bytes of data, without a character that would be cut. The rest
-// is counted.
+// head is the first length bytes of data, without a character that would be cut: text in
+// UTF-8 with half a one at its end is none, and would be read in another set. The rest is
+// counted.
 func (s *sheet) head(data []byte, length int) []byte {
 	if len(data) <= length {
 		return data
 	}
 	end := max(0, length)
-	for end > max(0, length-utf8.UTFMax) && data[end-1] >= utf8.RuneSelf {
+	for end > max(0, length-utf8.UTFMax) && !utf8.RuneStart(data[end]) {
 		end--
 	}
 	s.left += len(data) - end

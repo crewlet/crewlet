@@ -436,6 +436,7 @@ func TestNestedMessages(t *testing.T) {
 		"From: Sam <sam@example.com>\nDate: Mon, 7 Dec 2026 10:00:00 +0000\nSubject: inner\n\nthe inner text\n\n" +
 		"\u27e6text of file 2\u27e7\n1,2\n\n\u27e6quoted in the message in file 1\u27e7\n> older"
 	for name, part := range map[string]string{
+		"in a digest":        "Content-Type: multipart/digest; boundary=d\r\n\r\n--d\r\n\r\n" + inner + "\r\n--d--",
 		"as it is":           "Content-Type: message/rfc822\r\n\r\n" + inner,
 		"encoded":            "Content-Type: message/rfc822\r\nContent-Transfer-Encoding: base64\r\n\r\n" + encoded([]byte(inner)),
 		"with half of CRLF":  "Content-Type: message/rfc822\r\nContent-Transfer-Encoding: base64\r\n\r\n" + encoded([]byte(strings.ReplaceAll(inner, "\r\n", "\n"))),
@@ -450,13 +451,25 @@ func TestNestedMessages(t *testing.T) {
 			if _, got, _ := strings.Cut(m.Text, "See below.\n\n"); got != text {
 				t.Errorf("reads as\n%s", m.Text)
 			}
-			if a, b := m.Files[0], m.Files[1]; a.Kind != mailread.KindMessage || a.In != 0 || b.Name != "a.csv" || b.In != 1 {
+			if a, b := m.Files[0], m.Files[1]; a.Kind != mailread.KindMessage || a.In != 0 || b.Name != "a.csv" || b.In != 1 ||
+				name != "with half of CRLF" && a.Size != len(inner) {
 				t.Errorf("has the files %+v", m.Files)
 			}
 			if m.Header.Subject != "outer" || !m.Header.Date.IsZero() {
 				t.Errorf("has the header %+v", m.Header)
 			}
 		})
+	}
+}
+
+// TestANestedMessageWithoutAnEndIsWhole holds that one which goes on to the end of the message
+// around it is read to there.
+func TestANestedMessageWithoutAnEndIsWhole(t *testing.T) {
+	t.Parallel()
+	const inner = "Subject: inner\r\n\r\nthe text"
+	m := mailread.Read([]byte("Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: message/rfc822\r\n\r\n" + inner))
+	if len(m.Files) != 1 || m.Files[0].Size != len(inner) || !strings.HasSuffix(m.Text, "Subject: inner\n\nthe text") {
+		t.Errorf("reads as\n%s\nwith the files %+v", m.Text, m.Files)
 	}
 }
 

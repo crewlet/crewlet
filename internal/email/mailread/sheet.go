@@ -146,7 +146,6 @@ func (s *sheet) hide(way SignKind, text string) {
 // newline ends the line, if one was begun. What was hidden in it stands at its end, so
 // that a word with hidden letters in it reads as a person sees it.
 func (s *sheet) newline() {
-	s.blank = false
 	if s.now = bytes.TrimRight(s.now, " "); len(s.now) == 0 {
 		return
 	}

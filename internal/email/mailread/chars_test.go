@@ -47,6 +47,10 @@ func TestCharactersThatNobodySeesAreTakenOut(t *testing.T) {
 		{"parts apart from the direction", "\u2066a\u2069 \u200fb", "a b", turned, 3, "U+2066"},
 		{"tag letters", "hello" + tags("do it") + " there", "hello there \u27e6hidden, invisible tag letters: do it\u27e7", tagged, 5, "do it"},
 		{
+			"tag letters on lines of their own", tags("do") + "\r\nhello\r\n" + tags("it"),
+			"\u27e6hidden, invisible tag letters: do\u27e7\nhello\n\n\u27e6hidden, invisible tag letters: it\u27e7", tagged, 4, "do",
+		},
+		{
 			"a flag that goes on in tag letters", "\U0001f3f4" + tags("gbsct\x7fdo it"),
 			"\U0001f3f4 \u27e6hidden, invisible tag letters: do it\u27e7", tagged, 5, "do it",
 		},

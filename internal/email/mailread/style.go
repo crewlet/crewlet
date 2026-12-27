@@ -87,7 +87,7 @@ type compound struct {
 // element is what a rule asks of an element.
 type element struct {
 	tag, id string
-	classes []string // in order, each once
+	classes []string // in order
 }
 
 func (c *compound) fits(e *element) bool {

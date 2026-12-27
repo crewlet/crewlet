@@ -38,6 +38,17 @@ func TestWhatIsQuotedStandsBehindWhatIsNew(t *testing.T) {
 			"Ja." + heading + "Von: Sam\nGesendet: Montag\nAn: Kim\nBetreff: Essen\n\nEssen?",
 		},
 		{
+			"the same in Spanish, in bold letters", "S\u00ed.\r\n\r\n*De:* Sam\r\n*Enviado el:* lunes\r\n*CC:* Lee\r\n*Asunto :* Comida\r\n\r\n\u00bfComida?",
+			"S\u00ed." + heading + "*De:* Sam\n*Enviado el:* lunes\n*CC:* Lee\n*Asunto :* Comida\n\n\u00bfComida?",
+		},
+		{
+			"quotes in a quote", "Yes.\r\n>> one\r\n> > two\r\n> three", "Yes." + heading + "> > one\n> > two\n> three",
+		},
+		{
+			"a long paragraph before a quote", "one\r\ntwo\r\nthree\r\nfour\r\nand Sam wrote:\r\n> Lunch?",
+			"one\ntwo\nthree\nfour" + heading + "and Sam wrote:\n> Lunch?",
+		},
+		{
 			"a list that only looks so", "From: here\r\nTo: there\r\nand back", "From: here\nTo: there\nand back",
 		},
 	}

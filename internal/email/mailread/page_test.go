@@ -1,6 +1,7 @@
 package mailread_test
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -30,15 +31,19 @@ func TestHowAPageReadsAsText(t *testing.T) {
 		{"a table with an empty cell", `<table><tr><td>a<td><td>c<tr><td>1<td>2<td></table>`, "a |  | c\n1 | 2"},
 		{"a table with a cell of two lines", `<table><tr><td>a<br>b<td>c</table>`, "a\nb\nc"},
 		{"a table that only puts things in their place", `<table><tr><td><table><tr><td>a<td>b</table><tr><td>c</table>`, "a | b\nc"},
-		{"a row whose cells stand in boxes", `<table><tr><td><p>a</p><td><p>b</p></table>`, "a | b"},
+		{"a row whose cells stand in boxes", `<table><tr><td><p>a</p><td><p>b</p></table>c`, "a | b\n\nc"},
+		{"a row with hidden words", `<table><tr><td><i hidden>x</i><td>a<td>b</table>`, "\u27e6hidden, not shown: x\u27e7\n | a | b"},
 
 		{"text that keeps its blanks", "<pre>a   b\r\n  c</pre>d  e", "a   b\n  c\n\nd e"},
 		{"a style that keeps them", "<p style='white-space:pre-wrap'>a   b</p><pre><b style='white-space:normal'>c   d</b></pre>", "a   b\n\nc d"},
-		{"more blanks than any text needs", "<pre>a" + strings.Repeat(" ", 500) + "b</pre>", "a" + strings.Repeat(" ", 40) + "b"},
+		{
+			"more blanks than any text needs", "<pre>a" + strings.Repeat(" ", 500) + "b" + strings.Repeat(" ", 30) + "c</pre>",
+			"a" + strings.Repeat(" ", 40) + "b" + strings.Repeat(" ", 30) + "c",
+		},
 
 		{"a quote", `<blockquote>one<blockquote>two</blockquote></blockquote>three`, "> one\n>\n> > two\n\nthree"},
 
-		{"a picture with words", `see <img alt="the plan"> here`, "see \u27e6picture: the plan\u27e7 here"},
+		{"a picture with words", `see<img alt="the plan">here`, "see \u27e6picture: the plan\u27e7 here"},
 		{"a picture without", `<img src=x>`, "\u27e6picture\u27e7"},
 		{"a picture by its other name", `<image alt="the plan">`, "\u27e6picture: the plan\u27e7"},
 		{"a picture that nobody sees", `a<img alt="" width=1 height=1>b`, "ab"},
@@ -50,10 +55,11 @@ func TestHowAPageReadsAsText(t *testing.T) {
 			"a b \u27e6picture: c\u27e7 f\ng\nh\ni  j",
 		},
 		{
-			"what is not shown at all", `<title>a</title><style>p{}b</style><script>c</script><!-- d --><noscript>e</noscript><![CDATA[f]]>g`, "eg",
+			"what is not shown at all", `<title>a</title>1<style>p{}b</style>2<script>c</script>3<!-- d --><noscript>e</noscript><![CDATA[f]]>g`, "123eg",
 		},
 		{"a drawing", `a<svg><title>b</title><text>c</text></svg>d`, "ad \u27e6hidden, not shown: b c\u27e7"},
 		{"a drawing that ends in its tag", `a<svg/><math/>b`, "ab"},
+		{"a style in a drawing that ends in its tag", `a<svg><style/></svg><math><style/></math>b`, "ab"},
 		{"text behind a tag that has no end", `a<textarea>b<p>c`, "a\nb<p>c"},
 		{"nothing", ``, ""},
 	}
@@ -71,6 +77,55 @@ func TestHowAPageReadsAsText(t *testing.T) {
 				t.Errorf("reads as\n%s\nand not as\n%s", got, c.text)
 			}
 		})
+	}
+}
+
+// TestADoctypeCounts holds that a page is read by the rules it asks for: by those of today a
+// table ends the paragraph before it, and by the older ones it stands in it.
+func TestADoctypeCounts(t *testing.T) {
+	t.Parallel()
+	const page = `<p style="display:none">x<table><tr><td>the table</table>`
+	if got := textOf(t, readPage(t, page)); got != "\u27e6hidden, not shown: x the table\u27e7" {
+		t.Errorf("without a doctype it reads as\n%s", got)
+	}
+	if got := textOf(t, readPage(t, "<!-- x --><!DOCTYPE html>"+page)); got != "\u27e6hidden, not shown: x\u27e7\nthe table" {
+		t.Errorf("with one it reads as\n%s", got)
+	}
+}
+
+// missing is how many KB of a message its copy says are missing.
+func missing(t *testing.T, m mailread.Message) (kb int) {
+	t.Helper()
+	_, end, _ := strings.Cut(m.Text, "\u27e6cut, about ")
+	if _, err := fmt.Sscanf(end, "%d KB more\u27e7", &kb); err != nil {
+		t.Errorf("the copy ends with %q: %v", m.Text[max(0, len(m.Text)-60):], err)
+	}
+	return kb
+}
+
+// TestWhatIsMissingIsCounted holds that the copy says how much of a text it lacks, wherever
+// the text was cut: behind what may be read of a page, or behind what the copy holds.
+func TestWhatIsMissingIsCounted(t *testing.T) {
+	t.Parallel()
+	text := strings.Repeat("some words ", 270_000)    // 2,900 KB, past the 2,000 that are read
+	page := strings.Repeat("some words<br>", 110_000) // 1,074 KB in tags and texts past those that are read
+	for name, c := range map[string]struct {
+		m    mailread.Message
+		most int
+	}{
+		"a text":                 {readText(t, text), 2_900},
+		"a page of one text":     {readPage(t, "<p>"+text), 2_900},
+		"a page of many":         {readPage(t, page), 1_074},
+		"a file":                 {mailread.Read(withFile("a.txt", []byte(text))), 2_900},
+		"letters of two bytes":   {readText(t, "x"+strings.Repeat("\u00fc", 1_500_000)), 2_930},
+		"a set that is not said": {mailread.Read([]byte("Subject: x\r\n\r\nx" + strings.Repeat("\u00fc", 1_500_000))), 2_930},
+	} {
+		if got := missing(t, c.m); got > c.most-90 || got < c.most-105 {
+			t.Errorf("of %s with %d KB it says that %d are missing", name, c.most, got)
+		}
+		if strings.Contains(c.m.Text, "\u00c3") || strings.Contains(c.m.Text, "\ufffd") {
+			t.Errorf("%s is read in another set, or cut in a letter", name)
+		}
 	}
 }
 

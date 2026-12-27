@@ -409,7 +409,6 @@ func newStart(name string, attributes []html.Attribute) *start {
 		case "class":
 			s.classes = strings.Fields(strings.ToLower(a.Val))
 			slices.Sort(s.classes)
-			s.classes = slices.Compact(s.classes)
 		case "style":
 			s.own = declarations(withoutComments(a.Val))
 		}

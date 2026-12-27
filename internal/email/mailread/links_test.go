@@ -153,6 +153,10 @@ func TestALinkSaysWhereItLeads(t *testing.T) {
 			"one\n\ntwo \u27e6link 1: https://example.com/\u27e7\n\nthree", "", "",
 		},
 		{
+			"words on two lines", `<a href="https://example.net/"><p>www.example</p><p>.com</p></a>`,
+			"www.example\n\n.com \u27e6link 1: https://example.net/\u27e7", "", "",
+		},
+		{
 			"nothing that is seen", `<p>x<a href="https://example.com/"> </a></p>`, "x", "", "",
 		},
 		{
@@ -205,5 +209,13 @@ func TestLongAddressesLeaveRoomForTheText(t *testing.T) {
 	long := textOf(t, readPage(t, `<a href="https://example.com/`+strings.Repeat("a", 5_000)+`">x</a>`))
 	if len(long) > 2_100 || !strings.HasSuffix(long, "aa\u2026\u27e7") {
 		t.Errorf("an address of 5,000 signs takes %d and ends with %q", len(long), long[len(long)-20:])
+	}
+}
+
+func TestAHostInLettersOfTwoAlphabetsIsFoundInAText(t *testing.T) {
+	t.Parallel()
+	m := readText(t, "Go to ex\u0430mple.com, or to b\u00fccher.example, or to \u043f\u0440\u0438\u043c\u0435\u0440.com.")
+	if s := signOf(m, mailread.SignMixedLetters); s.Count != 1 || s.Example != "ex\u0430mple.com," {
+		t.Errorf("has the signs %+v", m.Signs)
 	}
 }
