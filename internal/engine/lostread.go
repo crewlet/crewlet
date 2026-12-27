@@ -1,0 +1,197 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/queue/jetstream"
+	"github.com/crewlet/crewlet/internal/statelog"
+)
+
+// knownReads is every witness's word on how far this node had read domain's log ([statelog.JudgeRead]), under
+// s.publishing, once [stateLog.readStood] took the two rows over.
+func (s *stateLog) knownReads(domain statelog.Domain) []statelog.KnownRead {
+	name, stream := domain.Name(), domain.Stream().Name
+	own := s.readTo[stream]
+	own.By = statelog.WitnessNode
+	known := []statelog.KnownRead{own, {By: statelog.WitnessRegister, Stood: s.stoodBefore[name]}}
+	for _, snapshot := range snapshotReads(s.snapshotDir, name) {
+		if snapshot.Unread == nil || !s.readKept {
+			known = append(known, snapshot)
+		}
+	}
+	return known
+}
+
+// keptRead settles [stateLog.readKept], from which on a manifest that can't be read opens no question: a log that has
+// neither rows nor a word beside others that have one is a log that this node never read, as in a company that writes no
+// pages. Only where both databases are empty can that manifest be all that is left.
+func (s *stateLog) keptRead(ctx context.Context) error {
+	for _, domain := range registeredDomains() {
+		cp, _, err := statelog.CheckpointOf(ctx, s.estate().Reader(), domain.Stream().Name)
+		if err != nil {
+			return err
+		}
+		s.readKept = s.readKept || cp.At.Seq > 0 || s.readTo[domain.Stream().Name].Stood.Seq > 0
+	}
+	return nil
+}
+
+// furthestRead is how far this node had read domain's log, created at live, by row, which is what its row in the
+// register says now, and every other witness.
+func (s *stateLog) furthestRead(domain statelog.Domain, row coord.StoodIn, live time.Time) statelog.KnownRead {
+	own := statelog.KnownRead{By: statelog.WitnessRegister, Stood: row}
+	if !domain.ClaimsIdentity() {
+		return own
+	}
+	s.publishing.Lock()
+	known := append(s.knownReads(domain), own)
+	s.publishing.Unlock()
+	at, _ := statelog.Furthest(live, known...)
+	return at
+}
+
+// snapshotReads is what the manifests in dir say of how far this node read domain's log: the newest one's word, and
+// apart from it that one couldn't be read, since that can be newer. An artefact with no manifest is an unfinished one.
+func snapshotReads(dir, domain string) []statelog.KnownRead {
+	files, err := statelog.SnapshotFiles(dir)
+	if err != nil {
+		return []statelog.KnownRead{{By: statelog.WitnessSnapshot, Unread: err}}
+	}
+	var out []statelog.KnownRead
+	for _, file := range files {
+		if !strings.HasSuffix(file, ".json") {
+			continue
+		}
+		if _, err := statelog.ReadManifest(file); err != nil {
+			out = append(out, statelog.KnownRead{By: statelog.WitnessSnapshot, Unread: err})
+		}
+	}
+	newest, have := newestSnapshot(dir)
+	if at, named := newest.Domains[domain]; have && named {
+		out = append(out, readBySnapshot(at))
+	}
+	return out
+}
+
+// readBySnapshot is what a manifest says of one log, which it has at at.
+func readBySnapshot(at statelog.DomainPosition) statelog.KnownRead {
+	return statelog.KnownRead{By: statelog.WitnessSnapshot, Stood: coord.StoodIn{StreamCreatedAt: at.StreamCreatedAt,
+		Generation: at.Generation, Seq: at.Seq, StoredAt: at.CheckpointStoredAt}}
+}
+
+// judgeRead asks whether this node had read more of runner's log than its rows and the log now hold, and tells the
+// runner, which refuses every read and write of it while it did ([statelog.Runner.ObserveRead]). BEFORE THE LOG SERVES
+// ANYTHING, and again by each beat while it holds: the log can come back whole.
+//
+// Not of a log each node re-anchors for itself, whose rows were never the whole of it.
+func (s *stateLog) judgeRead(ctx context.Context, domain statelog.Domain, runner *statelog.Runner,
+	on *jetstream.DomainLog, known []statelog.KnownRead) error {
+
+	if !domain.ClaimsIdentity() {
+		return nil
+	}
+	name, stream := domain.Name(), domain.Stream().Name
+	stance := runner.Stance()
+	stats, err := on.Stats(ctx)
+	if err != nil {
+		return fmt.Errorf("engine: read where %s ends to compare it with what this node had read: %w", stream, err)
+	}
+	lost, err := statelog.JudgeRead(ctx, s.estate().Reader(), on, stream, stats.CreatedAt.UTC(), stats.FirstSeq,
+		stats.LastSeq, known...)
+	if err != nil {
+		return err
+	}
+	had := runner.LostRead()
+	if had != nil && lost != nil && lost.Read == had.Read {
+		lost.By = had.By // since it asked, its own database says it too
+	}
+	if lost != nil && (had == nil || had.Unread != lost.Unread) {
+		// THE NODE REMEMBERS THAT IT ASKED, whichever witness spoke: a snapshot can be removed.
+		if err = s.remembersAsking(ctx, name, stream, lost); err != nil {
+			return err
+		}
+	}
+	switch established, cleared := runner.ObserveRead(stance, lost); {
+	case established:
+		log.ErrorContext(ctx, "statelog_read_before", "node", s.nodeID, "domain", name, "stream", stream,
+			"witness", string(lost.By), "read", lost.Read.String(), "last_seq", stats.LastSeq, "unread", lost.Unread,
+			"detail", "this node had read further than its rows and the log now reach, so its database was replaced and "+
+				"the log came back from an older copy; it refuses every read and every write of this log, each naming "+
+				"`wrong_stream`, and takes no snapshot, until the replaced database is put back or the log is re-anchored "+
+				"(crewlet retention reanchor)")
+	case cleared:
+		log.InfoContext(ctx, "statelog_read_before_cleared", "node", s.nodeID, "domain", name, "stream", stream,
+			"last_seq", stats.LastSeq, "detail", "this node's rows or the log hold again what this node had read, so it "+
+				"answers from this log again")
+	}
+	return nil
+}
+
+// remembersAsking writes what lost says in this node's own database, before the question is open.
+func (s *stateLog) remembersAsking(ctx context.Context, domain, stream string, lost *statelog.LostRead) error {
+	own := statelog.KnownRead{By: statelog.WitnessNode}
+	if lost.Unread != "" {
+		own.Unread = errors.New(lost.Unread)
+		if err := statelog.WriteUnread(ctx, s.db, stream, lost.Unread); err != nil {
+			return err
+		}
+	} else {
+		own.Stood = coord.StoodIn{StreamCreatedAt: lost.Read.StreamCreatedAt, Generation: lost.Read.Generation,
+			Seq: lost.Read.Seq, StoredAt: lost.Read.StoredAt}
+		if err := statelog.WriteReadTo(ctx, s.db, stream, own.Stood); err != nil {
+			return err
+		}
+		s.stood[domain] = own.Stood
+	}
+	s.readTo[stream] = own
+	return nil
+}
+
+// decidedRead forgets that how far this node had read stream wasn't known, once a reanchor asked about it.
+func (s *stateLog) decidedRead(ctx context.Context, stream string) error {
+	s.publishing.Lock()
+	defer s.publishing.Unlock()
+	if s.readTo[stream].Unread == nil {
+		return nil
+	}
+	if err := statelog.ForgetUnread(ctx, s.db, stream); err != nil {
+		return err
+	}
+	delete(s.readTo, stream)
+	return nil
+}
+
+// judgesReadAgain is [stateLog.judgeRead] on a beat, where the question is open. What can't be read leaves it so.
+func (s *stateLog) judgesReadAgain(ctx context.Context, running *runningLog) {
+	stance := running.runner.Stance()
+	if running.runner.LostRead() == nil || s.stood == nil || stance.At.Seq > 0 && stance.StoredAt.IsZero() {
+		return // or the loop hasn't read yet which record its rows end with, so nothing has held them to the log
+	}
+	if err := s.judgeRead(ctx, running.domain, running.runner, running.log, s.knownReads(running.domain)); err != nil && ctx.Err() == nil {
+		log.WarnContext(ctx, "statelog_read_before_unjudged", "node", s.nodeID, "domain", running.domain.Name(),
+			"error", err.Error(), "detail", "whether the log holds again what this node had read couldn't be read, so it "+
+				"goes on refusing; the next beat asks again")
+	}
+}
+
+// remembersRead writes in this node's own database that it read stream up to at, where that moved. A failed write is
+// tried again by the next beat.
+func (s *stateLog) remembersRead(ctx context.Context, stream string, at coord.StoodIn) {
+	if at.Seq == 0 || statelog.SameStood(at, s.readTo[stream].Stood) {
+		return
+	}
+	if err := statelog.WriteReadTo(ctx, s.db, stream, at); err != nil {
+		if ctx.Err() == nil {
+			log.WarnContext(ctx, "statelog_read_to_unwritten", "node", s.nodeID, "stream", stream, "error", err.Error(),
+				"detail", "how far this node has read this log isn't in its own database, so a start on an older broker "+
+					"and an empty replicated database compares with less; the next beat writes it again")
+		}
+		return
+	}
+	s.readTo[stream] = statelog.KnownRead{By: statelog.WitnessNode, Stood: at}
+}

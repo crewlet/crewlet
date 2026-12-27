@@ -120,6 +120,11 @@ const (
 	// checkpoint the end looks ordinary and the caught-up term is true.
 	SkipLogDiverged SkipReason = "log_diverged"
 
+	// SkipReadBefore — this node had read more of a log than its rows and the log now
+	// hold ([ErrReadBefore]). Its newest snapshot may be the one copy of that, and a take
+	// would rotate it away.
+	SkipReadBefore SkipReason = "read_before"
+
 	// SkipGenerationPassed — a peer re-anchored a log past this node's rows
 	// ([ErrGenerationPassed]). Nobody can adopt a copy of them, and it would take
 	// the room this node needs for that peer's snapshot. The caught-up terms say
@@ -142,7 +147,7 @@ const (
 // SkipReasons are every reason, so an operator surface can enumerate them.
 var SkipReasons = []SkipReason{
 	SkipLagging, SkipUnhydrated, SkipSoleNode,
-	SkipInsufficientSpace, SkipDeferred, SkipRecent, SkipAheadOfLog, SkipLogDiverged,
+	SkipInsufficientSpace, SkipDeferred, SkipRecent, SkipAheadOfLog, SkipLogDiverged, SkipReadBefore,
 	SkipGenerationPassed, SkipRecreated, SkipFailed,
 }
 
@@ -585,6 +590,11 @@ func (s *Snapshotter) gate(ctx context.Context) error {
 					"with the log at the position it resumes from",
 				name, h.Position.Seq)}
 		}
+		if h.ReadBefore {
+			return &ErrSkipped{Reason: SkipReadBefore, Detail: fmt.Sprintf(
+				"this node had read more of %s than its rows and the log now hold, and its newest "+
+					"snapshot may be the one copy of that, which a new one would replace", name)}
+		}
 		// And a log that went on without these rows, which stay drained and near
 		// its end until they have owed a record for [StallGrace].
 		if h.GenerationPassed {
@@ -750,6 +760,28 @@ func (s *Snapshotter) current(m Manifest) bool {
 	return true
 }
 
+// snapshotPrefix is what the name of every file of a snapshot begins with.
+const snapshotPrefix = "snapshot-"
+
+// SnapshotFiles is every file of a snapshot in dir, a manifest and an unfinished copy alike, and nothing else that
+// lies there. None for a directory that doesn't exist.
+func SnapshotFiles(dir string) ([]string, error) {
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) || dir == "" {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("statelog: read %s: %w", dir, err)
+	}
+	var out []string
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasPrefix(e.Name(), snapshotPrefix) {
+			out = append(out, filepath.Join(dir, e.Name()))
+		}
+	}
+	return out, nil
+}
+
 // rotate removes every snapshot but the newest SnapshotsKept.
 func (s *Snapshotter) rotate(ctx context.Context, keep string) {
 	entries, err := os.ReadDir(s.deps.Dir)
@@ -762,7 +794,7 @@ func (s *Snapshotter) rotate(ctx context.Context, keep string) {
 		}
 		name := filepath.Join(s.deps.Dir, e.Name())
 		base := strings.TrimSuffix(strings.TrimSuffix(name, ".json"), ".db")
-		if base == keep || !strings.HasPrefix(filepath.Base(base), "snapshot-") {
+		if base == keep || !strings.HasPrefix(filepath.Base(base), snapshotPrefix) {
 			continue
 		}
 		if err := os.Remove(name); err != nil {

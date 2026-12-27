@@ -495,7 +495,7 @@ func (in ReanchorInputs) skips(opens uint32) (RepeatVoids, bool) {
 	which, after, err := in.Case()
 	over := which == ReanchorReplaced && in.Followed.Differs()
 	if err != nil || !in.ClaimsIdentity || which != ReanchorRecreated &&
-		which != ReanchorAbandoned && which != ReanchorPassed && !over {
+		which != ReanchorAbandoned && which != ReanchorPassed && which != ReanchorLost && !over {
 		return RepeatVoids{}, false // [PermitReanchor] reports Case's refusal
 	}
 	v := RepeatVoids{From: in.Generation, Opens: opens, After: after, Last: in.LastSeq, Node: in.Node}

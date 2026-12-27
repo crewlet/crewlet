@@ -155,6 +155,10 @@ func (e *Engine) Reanchor(ctx context.Context, req ReanchorRequest) (statelog.Re
 	// this node's position row. Waiting for the heartbeat leaves them serving
 	// the old generation up to ten seconds; waiting for the snapshot interval
 	// leaves them nothing to adopt for up to a day.
+	if err = s.decidedRead(ctx, req.Stream); err != nil {
+		// The re-anchor stands. The node asks once more after a restart, and running it again answers that.
+		log.WarnContext(ctx, "statelog_read_to_unwritten", "node", s.nodeID, "stream", req.Stream, "error", err.Error())
+	}
 	s.forgetSkip()
 	s.publishPositions(ctx)
 	s.nudgeSnapshot()
@@ -516,7 +520,8 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 		return c.log.goneOn(ctx, running.domain, running.spec, running.standing(), nodes, false)
 	}
 	own, ownErr := ownRow(ctx, c.log.fleet, rows, readErr, self)
-	stood := own.Domains[domain].Stood
+	furthest := c.log.furthestRead(running.domain, own.Domains[domain].Stood, in.StreamCreatedAt)
+	stood := furthest.Stood
 	in.Followed, err = statelog.FollowOf(ctx, running.domain, running.spec, enc, running.standing(),
 		c.log.estate().Reader(), in, statelog.FollowFacts{OnLog: onLog,
 			Wrote:   func(gen uint32) bool { return stamps.Of(gen, self) },
@@ -539,6 +544,10 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 			}})
 	if err == nil {
 		in.ReadBefore, err = statelog.ReadBefore(ctx, c.log.estate().Reader(), running.log, in, stood)
+		in.ReadBy = furthest.By
+	}
+	if lost := running.runner.LostRead(); err == nil && in.ReadBefore == nil && lost != nil && lost.Unread != "" {
+		in.ReadBy, in.ReadUnread = lost.By, lost.Unread
 	}
 	if err == nil && in.Followed != nil {
 		// NOTHING UP TO THERE BECOMES VOID, so an eviction this node wrote once that generation
@@ -627,6 +636,7 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 		// record says so and no row of a peer's does. One of a deleted log numbers nothing here.
 		in.PassedAt = max(in.PassedAt, floor.Generation)
 	}
+	in.PassedAt = max(in.PassedAt, statelog.NumberUsed(time.Time{}, 0, stood, in.StreamCreatedAt))
 	for _, row := range append(slices.Clip(rows), own) {
 		at := row.Domains[domain]
 		in.PassedAt = max(in.PassedAt, statelog.NumberUsed(at.StreamCreatedAt, at.Generation, at.Stood, in.StreamCreatedAt))

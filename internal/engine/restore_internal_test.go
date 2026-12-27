@@ -216,13 +216,25 @@ func TestARestoreOverACompanyIsRefusedUnlessForced(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// ITS OWN SNAPSHOT, which reads further than the backup, and a file that isn't of one.
+	snapshots := target.Store.SnapshotDirFor()
+	snapshot, strange := filepath.Join(snapshots, "snapshot-later.json"), filepath.Join(snapshots, "notes.txt")
+	if err = os.MkdirAll(snapshots, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range []string{snapshot, strange} {
+		if err = os.WriteFile(file, []byte("{"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
 	report, err := Restore(ctx, target, RestoreOptions{From: dir, DryRun: true})
 	if !errors.Is(err, ErrNotEmpty) {
 		t.Fatalf("a dry run onto a node holding a company = %v, want ErrNotEmpty", err)
 	}
-	if len(report.Held) != 2+len(manifest.Streams) {
-		t.Errorf("the dry run reports the node holding %v, want its two store files and "+
-			"the %d streams restored into it", report.Held, len(manifest.Streams))
+	if len(report.Held) != 3+len(manifest.Streams) || !strings.Contains(err.Error(), snapshots) {
+		t.Errorf("the dry run reports the node holding %v (%v), want its two store files, its snapshots and "+
+			"the %d streams restored into it", report.Held, err, len(manifest.Streams))
 	}
 	_, err = Restore(ctx, target, RestoreOptions{From: dir})
 	if !errors.Is(err, ErrNotEmpty) || !strings.Contains(err.Error(), target.Store.Path) ||
@@ -232,6 +244,9 @@ func TestARestoreOverACompanyIsRefusedUnlessForced(t *testing.T) {
 	}
 	if after, err := os.Stat(target.Store.Path); err != nil || !os.SameFile(before, after) {
 		t.Fatalf("a refused restore replaced the node's store file (%v)", err)
+	}
+	if _, err = os.Stat(snapshot); err != nil {
+		t.Fatalf("a refused restore removed the node's snapshot (%v)", err)
 	}
 
 	report, err = Restore(ctx, target, RestoreOptions{From: dir, Force: true})
@@ -244,10 +259,17 @@ func TestARestoreOverACompanyIsRefusedUnlessForced(t *testing.T) {
 	if after, err := os.Stat(target.Store.Path); err != nil || os.SameFile(before, after) {
 		t.Fatalf("the forced restore kept the node's old store file (%v)", err)
 	}
+	if _, err = os.Stat(snapshot); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the forced restore kept a snapshot of the rows it replaced (%v)", err)
+	}
+	if _, err = os.Stat(strange); err != nil {
+		t.Fatalf("the forced restore removed a file that is no snapshot (%v)", err)
+	}
 	restored, err := New(ctx, Options{Bootstrap: target, Company: directoryConfig(t)})
 	if err != nil {
 		t.Fatalf("boot the node a forced restore replaced: %v", err)
 	}
+	asksNothing(t, restored)
 	restored.Stop(context.Background())
 }
 

@@ -509,6 +509,7 @@ const (
 	foundRecreated
 	foundPassed
 	foundDiverged
+	foundLostRead
 )
 
 // findingOf is the verdict that speaks where several hold: ONE ORDER for the
@@ -518,7 +519,11 @@ const (
 // A live peer's generation before every other: its snapshot answers them all,
 // while the reanchor a recreation asks for is refused here ([PermitReanchor]).
 // Otherwise the recreation, which that reanchor ends whoever opened a generation.
-func findingOf(foreign *foreignStream, passed *passedGeneration, diverged *divergedLog) finding {
+//
+// What this node had read and lost speaks last: it asks about a log whose rows are its own.
+func findingOf(foreign *foreignStream, passed *passedGeneration, diverged *divergedLog, lost *LostRead,
+	ahead *aheadOfLog) finding {
+
 	switch {
 	case passed != nil && passed.holder == passedByPeer:
 		return foundPassed
@@ -528,6 +533,8 @@ func findingOf(foreign *foreignStream, passed *passedGeneration, diverged *diver
 		return foundPassed
 	case diverged != nil:
 		return foundDiverged
+	case lost != nil && ahead == nil: // rows past the log's end are re-anchored, which asks about both
+		return foundLostRead
 	}
 	return foundNothing
 }

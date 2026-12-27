@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/objstore/s3obj"
+	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -195,13 +196,17 @@ func storePaths(b *config.Bootstrap) []string {
 }
 
 // storesHeld names each file the node already holds that a restore would replace: its
-// databases, and an unfinished restore's marker.
+// databases, its own snapshots, which read further than an older backup, and an unfinished restore's marker.
 func storesHeld(b *config.Bootstrap) []string {
 	var out []string
 	for _, path := range storePaths(b) {
 		if databaseAt(path) {
 			out = append(out, "the store file "+path)
 		}
+	}
+	// ONE THAT CAN'T BE READ counts: the restore fails on it before it has placed a database.
+	if files, err := statelog.SnapshotFiles(b.Store.SnapshotDirFor()); err != nil || len(files) > 0 {
+		out = append(out, "this node's snapshots in "+b.Store.SnapshotDirFor())
 	}
 	if _, err := os.Stat(RestoreMarker(b)); err == nil {
 		out = append(out, "an unfinished restore ("+RestoreMarker(b)+")")

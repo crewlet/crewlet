@@ -367,7 +367,8 @@ The usage it published under the old id stays there and counts once: what the no
 from then on counts under the new one.
 
 **It refuses a node that already holds a company**, naming what it holds: a
-store file at `store.path` or the replicated path, a stream it would replace,
+store file at `store.path` or the replicated path, a [snapshot](retention.md#snapshots)
+of its own in `store.snapshot_dir`, a stream it would replace,
 or the marker of an unfinished restore. `-force` replaces them. Which streams a
 forced restore replaces depends on whose broker it is:
 
@@ -439,9 +440,10 @@ It restores, a line of progress for each step:
 6. **The usage totals' epoch**: the restored [usage totals](operate.md#usage-totals)
    are the backup's, older than any reported since, so the restore mints them
    a new epoch in the coordination store and says so. Their source stays.
-7. **The store files**: each copied beside its destination, checked, opened,
-   then renamed into place with no stale `-wal` beside it. Then the marker is
-   removed.
+7. **The store files**: the node's own snapshots go first, since they are of the
+   database that is replaced. Then each file is copied beside its destination,
+   checked, opened, and renamed into place with no stale `-wal` beside it. Then
+   the marker is removed.
 
 A backup taken on a node of an external NATS cluster holds no streams: restore
 those at the cluster from the same moment (`nats account restore`) first, then
@@ -487,7 +489,10 @@ too.
 `store-replicated.db` at its `store.replicated_path` (default
 `crewlet-replicated.db` beside `store.path`), with no `-wal` beside either: a
 stale sidecar from the old database would corrupt it. **Both, from the same
-backup set**, or the audit log and tracker come from different moments.
+backup set**, or the audit log and tracker come from different moments. Remove
+the `snapshot-*` files in `store.snapshot_dir` too: they are of the old database,
+and where one reads further than the backup the node
+[asks about it](retention.md#a-log-that-ends-before-what-this-node-had-read).
 
 **Object half:**
 

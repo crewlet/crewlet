@@ -314,6 +314,11 @@ type ReanchorInputs struct {
 	// that and don't come to it ([ReadBefore]), nil otherwise. It takes [ReanchorGuard.Discard].
 	ReadBefore *HeldRecord
 
+	// ReadBy is the witness that says so, the register where it is empty. ReadUnread is instead why a witness
+	// couldn't be read, over rows that hold nothing: how far they had read is not known ([LostRead.Unread]).
+	ReadBy     ReadWitness
+	ReadUnread string
+
 	// ClaimsIdentity is the domain's own [Domain.ClaimsIdentity], which
 	// decides whether the two fleet guards apply ([PermitReanchor]).
 	// [Reanchor] takes it from the domain, never its caller.
@@ -937,6 +942,12 @@ const (
 	// between ([ReanchorInputs.Gone]), which only the operator may accept ([ReanchorGuard.Force]).
 	ReanchorPassed ReanchorCase = "passed"
 
+	// ReanchorLost is the stream the rows are keyed to, which holds everything they lack and less than this node
+	// had read before its database was replaced ([ReanchorInputs.ReadBefore]). The checkpoint STAYS where the rows
+	// are, and what the log holds past it is applied. IN A NEW GENERATION, though nothing on the log is void: an
+	// older copy of the database put back later stands at numbers that were given out twice, and is refused by it.
+	ReanchorLost ReanchorCase = "lost"
+
 	// ReanchorRepeated is a log this node already re-anchored, as recreated or abandoned,
 	// and that came back from a copy older than that before the rows consumed the record
 	// of it ([Opener]). They still lack everything between, and the restored case would
@@ -986,7 +997,8 @@ func RepeatOf(cp Checkpoint, with []Opener, ends LogEnds, another bool) *Repeat 
 // Valid reports whether c is one of the cases.
 func (c ReanchorCase) Valid() bool {
 	switch c {
-	case ReanchorRecreated, ReanchorRestored, ReanchorAbandoned, ReanchorPassed, ReanchorRepeated, ReanchorReplaced:
+	case ReanchorRecreated, ReanchorRestored, ReanchorAbandoned, ReanchorPassed, ReanchorLost, ReanchorRepeated,
+		ReanchorReplaced:
 		return true
 	}
 	return false
@@ -1129,6 +1141,9 @@ func (in ReanchorInputs) Case() (ReanchorCase, uint64, error) {
 			"applier stops at that record, and a reanchor can't bring rows that old on. If you still have "+
 			"the database it replaced, stop this node, put the replaced database back and start it again, "+
 			"which loses nothing. If you don't, do the same with this node's newest backup. %s", in.Stream, in.OwnOpened, in.withoutReplaced())
+	}
+	if in.lostRead() && len(in.ReanchoredPeers) == 0 {
+		return ReanchorLost, in.Position, nil
 	}
 	// NAME WHO MOVED IT ON, where somebody did: a node a peer re-anchored
 	// past acts on that peer.
@@ -1568,7 +1583,7 @@ func (in ReanchorInputs) permit(guard ReanchorGuard) (ReanchorPlan, error) {
 			return ReanchorPlan{}, in.unnumbered()
 		}
 	}
-	if in.ReadBefore != nil && !guard.Discard {
+	if in.lostRead() && !guard.Discard {
 		return ReanchorPlan{}, in.losing(nil)
 	}
 	next := in.Next()
@@ -2005,7 +2020,7 @@ func Reanchor(ctx context.Context, d ReanchorDeps, in ReanchorInputs,
 	// WHAT A REPLACED DATABASE HAD READ IS ASKED ABOUT LAST ([ReanchorInputs.ReadBefore]): one flag accepts that and
 	// what the log holds, which isn't counted whole until it's known which generation this opens.
 	first := in
-	first.ReadBefore = nil
+	first.ReadBefore, first.ReadUnread = nil, ""
 	plan, err := PermitReanchor(first, guard)
 	if err != nil || plan.Case == ReanchorReplaced && !plan.Opens {
 		plan, err = PermitReanchor(in, guard)
@@ -2326,6 +2341,11 @@ func reanchoredDetail(plan ReanchorPlan, claimsIdentity bool) string {
 	if c == ReanchorPassed {
 		return "a trim had removed the records after these rows' checkpoint, and no node had them left to give: " +
 			"this domain goes on without those, from the first record the log holds" + common + "; every other node " +
+			"adopts this node's snapshot"
+	}
+	if c == ReanchorLost {
+		return "the log ends before what this node had read, and the database that held the rest was replaced: this " +
+			"domain follows it from its own checkpoint, and applies all it holds" + common + "; every other node " +
 			"adopts this node's snapshot"
 	}
 	if c == ReanchorRepeated {

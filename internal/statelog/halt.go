@@ -37,6 +37,11 @@ const (
 	// ([ErrLogDiverged]).
 	StopDiverged StopCause = "diverged"
 
+	// StopReadBefore is a log of which this node had read more than its rows and the log
+	// now hold ([ErrReadBefore]). NO STOP OF THE LOOP, which reads what the log has: the
+	// copy answers nothing until somebody decides.
+	StopReadBefore StopCause = "read_before"
+
 	// StopPassed is a log re-anchored past the rows into a generation no live peer
 	// holds ([ErrGenerationPassed]): an evicted node's, or this node's own
 	// unfinished reanchor's.
@@ -88,7 +93,7 @@ const (
 
 // StopCauses is every cause, in the order declared.
 var StopCauses = []StopCause{StopNewerBuild, StopUnknownKey, StopForged, StopUnreadable,
-	StopHole, StopRecreated, StopDiverged, StopPassed, StopNoDonor, StopNoDonorRebuilt,
+	StopHole, StopRecreated, StopDiverged, StopReadBefore, StopPassed, StopNoDonor, StopNoDonorRebuilt,
 	StopNotInstalled, StopNotAsked, StopNotOffered, StopUndecided, StopUndecidedRebuilt,
 	StopNotOpen, StopRetrying}
 
@@ -100,7 +105,7 @@ func (c StopCause) Valid() bool { _, ok := stopWords[c]; return ok }
 // record the loop cannot go past, and refuses [RefuseStalled] ([Health.Refusal]).
 func (c StopCause) anotherHistory() bool {
 	switch c {
-	case StopRecreated, StopDiverged, StopPassed, StopNoDonor, StopNoDonorRebuilt, StopNotInstalled,
+	case StopRecreated, StopDiverged, StopReadBefore, StopPassed, StopNoDonor, StopNoDonorRebuilt, StopNotInstalled,
 		StopNotAsked, StopNotOffered, StopUndecided, StopUndecidedRebuilt:
 		return true
 	}
@@ -176,6 +181,9 @@ var stopWords = map[StopCause][2]string{
 		reanchorOnOne + "`crewlet retention reanchor -stream %s`"},
 	StopDiverged: {"the broker was restored from a copy older than this node's rows and written to since",
 		reanchorOnOne + "`crewlet retention reanchor -stream %s`. Or replace this node's rows with a peer's"},
+	StopReadBefore: {"{why}", "If you still have the database that was replaced, stop this node, put that one back and " +
+		"start it again, which loses nothing. Otherwise run `crewlet retention reanchor -stream %s` here: it says " +
+		"what each way on keeps, and what it gives up for good"},
 	StopPassed: {"the log was re-anchored past this node's rows, by a node since evicted or by a reanchor " +
 		"of this node's own that did not finish, so there is no snapshot to adopt",
 		"Re-anchor it: `crewlet retention reanchor -stream %s`, which also finishes one that stopped part-way"},
@@ -246,6 +254,8 @@ func stopCauseOf(err error) StopCause {
 		return StopPassed
 	case errors.Is(err, ErrLogDiverged):
 		return StopDiverged
+	case errors.Is(err, ErrReadBefore):
+		return StopReadBefore
 	}
 	return ""
 }
@@ -260,7 +270,7 @@ type Halt struct {
 	// what is said of the logs that could not be asked ([UnreadSaid]).
 	Kept, Besides string
 
-	// Why is the error [StopNotOpen] and [StopRetrying] stand on.
+	// Why is the error [StopNotOpen] and [StopRetrying] stand on, and what [StopReadBefore] is over.
 	Why string
 
 	// EachOwn is a log every data node keeps its own copy of, so each
@@ -279,7 +289,11 @@ func (h Halt) said() string {
 	if h.EachOwn {
 		remedy = strings.Replace(remedy, reanchorOnOne, reanchorOwn, 1)
 	}
-	return fmt.Sprintf("this node applies nothing past %s: %s. %s", h.At,
+	where := fmt.Sprintf("this node applies nothing past %s", h.At)
+	if h.Cause == StopReadBefore {
+		where = "this node answers nothing from " + h.At.Stream
+	}
+	return fmt.Sprintf("%s: %s. %s", where,
 		strings.NewReplacer("{kept}", h.Kept, "{besides}", h.Besides, "{why}", h.Why).Replace(words[0]),
 		strings.ReplaceAll(remedy, "%s", h.At.Stream))
 }
@@ -307,7 +321,7 @@ func (r *Runner) Halted(now time.Time) (Halt, bool) {
 		closed.Why = r.lost.Error()
 		return closed, true
 	}
-	switch findingOf(r.foreign, r.passed, r.diverged) {
+	switch findingOf(r.foreign, r.passed, r.diverged, r.lostRead, r.ahead) {
 	case foundRecreated:
 		return halt(StopRecreated), r.foreign.confirmed
 	case foundPassed:
@@ -323,6 +337,10 @@ func (r *Runner) Halted(now time.Time) (Halt, bool) {
 		return waiting, cause != ""
 	case foundDiverged:
 		return halt(StopDiverged), true
+	case foundLostRead:
+		open := halt(StopReadBefore)
+		open.Why = r.lostRead.said(r.spec.Name)
+		return open, true
 	}
 	if r.stopped != nil {
 		return halt(stopCauseOf(r.stopped)), true
@@ -400,7 +418,7 @@ func (r *Runner) Judged() (ReadRefusal, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	switch {
-	case findingOf(r.foreign, r.passed, r.diverged) != foundNothing:
+	case findingOf(r.foreign, r.passed, r.diverged, r.lostRead, r.ahead) != foundNothing:
 		return RefuseWrongStream, true
 	case r.stopped != nil:
 		return RefuseStalled, true

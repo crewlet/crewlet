@@ -2394,7 +2394,8 @@ engine, which binds no socket. The exception is `verify --restore`, which reads 
 
 A domain this node **refuses** leads with the
 refusal's own sentence, and for a `wrong_stream` the finding behind it
-(`recreated`, `ahead_of_log`, `log_diverged`, `generation_passed`):
+(`recreated`, `ahead_of_log`, `log_diverged`, `read_before`,
+`generation_passed`):
 
 ```
 NOT READY pages: wrong_stream (recreated): pages's rows are keyed to the stream created at … and the broker's CREWLET_PAGES_LOG was created at …
@@ -2470,7 +2471,8 @@ each of them a line too where there are several.
 Its own verb because the repository is per
 node: *which of my machines can donate, and how old is what they hold*. A node with no artefact still gets a row carrying the reason:
 `sole_node`, `lagging`, `unhydrated`, `deferred`, `insufficient_space`,
-`ahead_of_log`, `log_diverged`, `generation_passed`, `recreated` or `failed`. A
+`ahead_of_log`, `log_diverged`, `read_before`, `generation_passed`,
+`recreated` or `failed`. A
 node holding a current artefact carries no reason (`recent` is the
 skip a healthy node takes, never published).
 
@@ -2842,7 +2844,7 @@ confirmation means *I looked at the thing I am re-anchoring*, which a verb feedi
 stamped into its configuration (`crewlet.created_at`), which a snapshot
 restore keeps.
 
-The six cases are where the log is followed **from**:
+The seven cases are where the log is followed **from**:
 
 - **recreated**: the stream is not the one this node's rows are keyed to, so it
   is followed from its first surviving record;
@@ -2895,6 +2897,11 @@ The six cases are where the log is followed **from**:
   where the log still holds a record that this node wrote in it. It
   [asks for `-discard` as well](../guides/retention.md#after-this-nodes-database-was-replaced)
   where nothing says whether that generation still counted;
+- **lost**: the rows and the log agree, but this node
+  [had read more](../guides/retention.md#a-log-that-ends-before-what-this-node-had-read)
+  than both hold, or nobody can say whether it had. It is followed from this
+  node's own checkpoint, in the next generation. The verb names the newest record
+  that is gone and refuses unless you pass `-discard`;
 - **repeated**: it is the same stream, restored from a copy older than this
   node's own last reanchor of it, before its rows had read that one's record.
   It is followed from this node's own checkpoint again, as that reanchor had it.

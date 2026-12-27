@@ -959,6 +959,8 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 	case answer.Case == statelog.ReanchorPassed:
 		from = fmt.Sprintf("from its first surviving record, after sequence %d, over the rows this node has",
 			answer.Cursor)
+	case answer.Case == statelog.ReanchorLost:
+		from = fmt.Sprintf("from this node's own checkpoint, after sequence %d, with every record it holds", answer.Cursor)
 	case answer.Case == statelog.ReanchorRepeated:
 		from = fmt.Sprintf("from this node's own checkpoint again, after sequence %d",
 			answer.Cursor)
@@ -985,7 +987,7 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 		fmt.Fprintf(stdout, "The records it leaves out are applied on no node, as you accepted; the newest was %s.\n",
 			*answer.Discarded)
 	case answer.Case == statelog.ReanchorRecreated, answer.Case == statelog.ReanchorAbandoned,
-		answer.Case == statelog.ReanchorReplaced:
+		answer.Case == statelog.ReanchorLost, answer.Case == statelog.ReanchorReplaced:
 		fmt.Fprintf(stdout, "The records in the generations it skips are applied on no node, as you "+
 			"accepted; the newest was %s.\n", *answer.Discarded)
 	default:
@@ -1114,6 +1116,12 @@ func reanchorCaseText(c statelog.ReanchorCase, cursor uint64, ownCopy bool) stri
 			"after the next record they would read, as after an older backup was put back. A node whose rows hold more gives "+
 			"this one its snapshot. Where none is left, the log is followed from its FIRST SURVIVING RECORD, after sequence "+
 			"%d, over the rows this node has, and what lay between is gone for good. %s Every other node adopts a snapshot "+
+			"from this one.", cursor, common)
+	}
+	if c == statelog.ReanchorLost {
+		return fmt.Sprintf("THIS LOG ENDS BEFORE WHAT THIS NODE HAD READ: it came back from an older copy, and the database "+
+			"that held the rest was replaced. It is followed from THIS NODE'S CHECKPOINT, after sequence %d, and every record "+
+			"it holds is kept. What this node had read past its end is gone for good. %s Every other node adopts a snapshot "+
 			"from this one.", cursor, common)
 	}
 	if c == statelog.ReanchorRepeated {

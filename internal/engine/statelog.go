@@ -250,6 +250,18 @@ type stateLog struct {
 	// that says so once the database under it was replaced.
 	stood map[string]coord.StoodIn
 
+	// stoodBefore is what that row said as this node started, by domain, and readTo what the node's
+	// own database says, by stream ([statelog.ReadTo]), both under publishing and read with stood.
+	stoodBefore map[string]coord.StoodIn
+	readTo      map[string]statelog.KnownRead
+
+	// readKept is whether either database still said, as this node started, that it had read any log
+	// ([stateLog.keptRead]). Written once, before the logs start.
+	readKept bool
+
+	// snapshotDir is where this node keeps its snapshots, whose manifests say it a third time.
+	snapshotDir string
+
 	// goneWalks is how far each log was read for an evicted peer's records.
 	goneWalks statelog.GoneWalks
 
@@ -693,6 +705,7 @@ func (e *Engine) startStateLog(ctx context.Context, boot *config.Bootstrap,
 		snapshotNudge:  make(chan struct{}, 1),
 		heartbeatNudge: make(chan struct{}, 1),
 		tailHoldEvery:  statelog.TrimHoldHeartbeat,
+		snapshotDir:    boot.Store.SnapshotDirFor(),
 		admit:          e.nudgeAdmission,
 		live: func(ctx context.Context) ([]statelog.Presence, error) {
 			return e.watchedHolders().LiveData(ctx)
@@ -749,6 +762,15 @@ func (e *Engine) startStateLog(ctx context.Context, boot *config.Bootstrap,
 	// snapshot and can take minutes, which must not eat the creates' budget.
 	consumerCtx, cancelConsumers := context.WithTimeout(ctx, host.Clustered().SequenceBudget())
 	defer cancelConsumers()
+
+	// What this node had read of each log, by its rows beside the database, before a log
+	// is served from that ([stateLog.judgeRead]). Inside that ceiling, as what each log is
+	// asked about it is, so that it adds nothing to the time a boot is given.
+	if err = errors.Join(s.readStood(consumerCtx), s.keptRead(consumerCtx)); err != nil {
+		s.Stop()
+		return nil, fmt.Errorf("engine: read how far this node had read its logs, without which it can't tell "+
+			"whether they lost anything: %w", err)
+	}
 
 	started := make([]*runningLog, 0, len(logs))
 	for _, domain := range registeredDomains() {
@@ -1140,6 +1162,11 @@ func (s *stateLog) start(ctx, provisionCtx context.Context, host domainHost, dom
 	// writes the checkpoint row between the two reads, and on a healthy log
 	// the end only grows.
 	s.observeEnd(ctx, domain.Name(), runner, runner.Stance(), stats.LastSeq)
+	// Whether this node had read more than both hold. FIRST, under the consumers' ceiling: what verifies the
+	// checkpoint below it can outlast that.
+	if err = s.judgeRead(provisionCtx, domain, runner, appendTo, s.knownReads(domain)); err != nil {
+		return nil, err
+	}
 	// And whether the log still holds, at that checkpoint, the record the row
 	// names: a restored broker written past this node's rows ends at or past
 	// the checkpoint, so the end reading finds nothing. Through the runner,
@@ -2100,6 +2127,7 @@ func (s *stateLog) observeWith(ctx context.Context, running *runningLog,
 	// finding the identity names, so a node both diverged and re-anchored
 	// past reports both. Read with it: a reanchor clears both at once.
 	health.LogDiverged, health.OpenerLost = identity.Diverged, identity.OpenerLost
+	health.ReadBefore = errors.Is(identity.Err, statelog.ErrReadBefore)
 	lag := uint64(0)
 	if end > at.Seq {
 		lag = end - at.Seq
@@ -3545,7 +3573,7 @@ func (s *stateLog) Status(ctx context.Context) []ReplicationStatus {
 			// to surface.
 			row.Detail = "this node cannot read the domain's own position: " +
 				err.Error()
-		case health.StreamRecreated || health.GenerationPassed || health.LogDiverged:
+		case health.StreamRecreated || health.GenerationPassed || health.LogDiverged || health.ReadBefore:
 			// A rebuilt, passed or diverged log first, ahead of the stop it
 			// may have caused: this is the cause, with the remedy, and a node
 			// not yet faulted past its budget would read as ready.
@@ -4157,10 +4185,21 @@ func (s *stateLog) readStood(ctx context.Context) error {
 	case err != nil:
 		return err
 	}
-	s.stood = make(map[string]coord.StoodIn, len(row.Domains))
-	for name, at := range row.Domains {
-		s.stood[name] = at.Stood
+	readTo, err := statelog.ReadTo(ctx, s.db)
+	if err != nil {
+		return err
 	}
+	stood, before := map[string]coord.StoodIn{}, map[string]coord.StoodIn{}
+	for name, at := range row.Domains {
+		stood[name], before[name] = at.Stood, at.Stood
+	}
+	for _, domain := range registeredDomains() {
+		if at, name := readTo[domain.Stream().Name].Stood, domain.Name(); at.Seq > 0 {
+			// The row lies in the broker, which may have come back older than this database.
+			stood[name] = statelog.StoodSince(stood[name], at, at.StreamCreatedAt)
+		}
+	}
+	s.stood, s.stoodBefore, s.readTo = stood, before, readTo
 	return nil
 }
 
@@ -4168,13 +4207,14 @@ func (s *stateLog) readStood(ctx context.Context) error {
 // beat leaves it as it was: the next reads it again.
 func (s *stateLog) standsIn(ctx context.Context, running *runningLog, live time.Time, unread error) coord.StoodIn {
 	name := running.domain.Name()
-	if s.stood == nil || unread != nil {
-		return s.stood[name]
+	if s.stood == nil || unread != nil || running.runner.LostRead() != nil {
+		return s.stood[name] // what it had read is asked about by this alone
 	}
 	now, err := statelog.StoodIn(ctx, s.estate().Reader(), running.spec.Name)
 	switch {
 	case err == nil:
 		s.stood[name] = statelog.StoodSince(s.stood[name], now, live)
+		s.remembersRead(ctx, running.spec.Name, s.stood[name])
 	case ctx.Err() == nil && !errors.Is(err, store.ErrNoEstate):
 		log.WarnContext(ctx, "statelog_stood_in_unread", "node", s.nodeID, "domain", name, "error", err.Error(),
 			"detail", "which generation this node's rows stand in couldn't be read, so its row in the positions "+
@@ -4375,6 +4415,8 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 			// exactly to its checkpoint), a stopped one, and a broker
 			// restored between the loop's moments. One direct read a beat.
 			s.verifyCheckpoint(ctx, name, running.runner)
+			// AFTER THAT, so that no beat takes this question back before the other stands.
+			s.judgesReadAgain(ctx, running)
 			if s.observeLacking(ctx, running, at, stats) {
 				below = true
 			}

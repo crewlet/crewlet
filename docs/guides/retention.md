@@ -640,6 +640,7 @@ Every skip is published on the node's own register row, so a failed join has an 
 | `insufficient_space` | not enough disk in `store.snapshot_dir` for the copy and the write-ahead log it holds back, or on the replicated estate's own volume for that log |
 | `ahead_of_log` | this node's checkpoint is past the log's end, so its rows are keyed to a sequence space the stream no longer has |
 | `log_diverged` | the log holds, at this node's checkpoint, another record than the one it consumed there (a broker restored from an older copy and written past these rows), so they are a history the log does not continue |
+| `read_before` | this node [had read more of a log](#a-log-that-ends-before-what-this-node-had-read) than its rows and the log hold now, and nobody has decided about it yet |
 | `generation_passed` | a peer [re-anchored](#re-anchoring-a-recreated-or-restored-log) a log past this node's rows, so nobody could adopt a copy of them, and this node needs the room for that peer's snapshot |
 | `recreated` | a log was deleted and built again under this node's rows |
 | `recent` | the newest artefact is younger than `snapshot_interval` **and names every domain this node runs, at the generation this node is on**; a young artefact short of a domain is replaced at once (`statelog_snapshot_recent_but_short`), because no joiner can adopt it (see [Running a Fleet](fleet.md#draining-and-rolling-upgrades)), and so is one a peer just asked for more than. And see below |
@@ -1357,6 +1358,27 @@ A reanchor that skips records another way, on rows that weren't replaced, asks t
 A record can also land while the verb runs, from a node that hadn't read of the reanchor yet. The verb's own record lands only as the next one after what the verb has read. If a record that it would give up landed first, it commits nothing and names that one, with `-discard` too, and the node that wrote it goes on. Stop that node, then re-run the verb without the flag: it names all that it would give up. Or keep those records by giving this node a snapshot of that node's rows.
 
 If one of those records can't be read, the verb refuses with `-discard` as well: it doesn't give up what it can't name. For a record signed under a key this node doesn't hold, it names the record and the key: add that key to the node's `secrets.keys`, restart it and re-run.
+
+### A log that ends before what this node had read
+
+A node's replicated database can be lost while the broker comes back from an older copy. Then neither its rows nor the log hold the newest records that it had read, and nothing on either shows it. So each data node remembers beside them how far it had read every log. On its start it compares that with its rows and the log, by the record and not by the number. Three places say it, and the one that reaches furthest counts:
+
+- its own database (`store.path`), written with each heartbeat;
+- its row in the positions register, which lies in the broker;
+- the manifest of its newest own [snapshot](#snapshots).
+
+Where neither the rows nor the log hold that record, the node logs `statelog_read_before` and answers nothing from that log: every read and write is refused as `wrong_stream`, `crewlet retention status` leads with `NOT READY <domain>: wrong_stream (read_before)`, and the `log_stopped` [alarm](../reference/alarms.md) names the ways on. It still reads what the log has. The question stays over a restart. It goes away by itself only once the log or the rows hold that record again.
+
+If all that's left is a manifest that can't be read, and both databases are empty, the node asks too: nobody can say whether that snapshot holds more than the log.
+
+The ways on, the one that keeps most first:
+
+1. **You still have the replaced database.** Stop the node, put it back with its `-wal`, and start the node again. That loses nothing.
+2. **You have a [backup](backup.md) of this node that reads further.** Stop the node, move its replicated database and the `-wal` beside it aside, put the backup's copy of that database in its place, and start the node. Then its rows reach past the log's end, and you re-anchor the log.
+3. **Another data node has read further**, with its rows past the log's end. Re-anchor the log there. This node then takes that node's next snapshot.
+4. **None of these.** `crewlet retention reanchor -stream <log>` names what goes for good, and takes `-discard`. The node then goes on from what the log holds.
+
+**Where nothing that is left knows more, nobody is told**: a node with no peer that lost both its databases and has no snapshot, whose broker came back from an older copy too, or one that was put back as a whole to one point in time. `crewlet restore` does the latter on purpose, so it asks nothing.
 
 ### A log that was restored twice
 
