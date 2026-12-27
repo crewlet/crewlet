@@ -182,6 +182,8 @@ func TestAValueOutOfItsFormIsRefused(t *testing.T) {
 
 		// Events and tools.
 		"too many facts":            {[]string{facts, "      facts: " + many(maxFacts+1, func(i int) string { return fmt.Sprintf("F%d: a", i) }) + "\n"}, fmt.Sprintf("has %d entries, and %d is the most", maxFacts+1, maxFacts)},
+		"a place without quotes":    {[]string{"for: build.started_by.id", "for: {build.started_by.id}"}, `for begins with a brace, which YAML reads as a mapping: write it in quotes, "{build.started_by.id}"`},
+		"a key without its value":   {[]string{"for: build.started_by.id", "for: {followers}"}, "for.followers is empty"},
 		"a writer of nothing":       {[]string{"      about: audit.id\n", "      about: audit.id\n      writer: audit.by\n"}, "of a text it does not have"},
 		"an author nobody named":    {[]string{"      by: nobody\n", "      by: nobody\n      tell_author: true\n"}, "tells its author, and says that nobody is named"},
 		"otherwise than nothing":    {[]string{`for: {agent: "{company.triage}"}`, `for: {agent: "{company.triage}", otherwise: true}`}, "begins with an entry that counts only after another"},
