@@ -164,6 +164,81 @@ func TestWhatADeadRunLeftBesideALinkGoes(t *testing.T) {
 	}
 }
 
+// WHAT A DEAD RUN LEFT BESIDE ANY PLACE A HOME'S LINKS LEAD BY IS FOUND, by a look and by a hold,
+// the path's own place, one between and the last alike, missing or not: what lay there is back, and
+// nothing is left beside it for a file put there later to be taken for the run's.
+//
+// Mutations, each red: look beside the first and the last alone; count a link from another
+// directory; stop where the end is missing; let a hold skip what is beside the end that is missing.
+func TestWhatADeadRunLeftOnTheWayGoes(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		layout string
+		by     string            // the home's path the next run comes by, in the root
+		links  map[string]string // what is a link by now, in the root
+		gone   bool              // the file is no more
+	}{
+		"a link held at its own path, reached by a link": {"a link leading nowhere", "/three/.tool/settings.json",
+			map[string]string{"/three/.tool/settings.json": "../../home/.tool/settings.json", "/home/.tool/settings.json": "../../dotfiles/none.json"}, false},
+		"a link held at its own path, reached by two": {"a link leading nowhere", "/three/.tool/settings.json",
+			map[string]string{"/three/.tool/settings.json": "../../dotfiles/way.json", "/dotfiles/way.json": "../home/.tool/settings.json",
+				"/home/.tool/settings.json": "../../dotfiles/none.json"}, false},
+		"a file that is a link by now": {"a link", "/home/.tool/settings.json",
+			map[string]string{"/dotfiles/tool.json": "../theirs/settings.json"}, false},
+		"a file that is a link to a link by now": {"a link", "/home/.tool/settings.json",
+			map[string]string{"/dotfiles/tool.json": "../elsewhere/next.json", "/elsewhere/next.json": "../theirs/settings.json"}, false},
+		"a file that is a link back by now": {"a link", "/home/.tool/settings.json",
+			map[string]string{"/dotfiles/tool.json": "../home/.tool/settings.json"}, false},
+		"a file that is gone": {"a link", "/home/.tool/settings.json", nil, true},
+	} {
+		for _, by := range []string{"look", "hold"} {
+			t.Run(name+", a "+by, func(t *testing.T) {
+				t.Parallel()
+				underEveryShell(t, func(t *testing.T, argv []string) {
+					h := newPlacedHome(t, argv, c.layout)
+					if c.gone {
+						h.do(os.Remove(h.target))
+					}
+					for at, to := range c.links {
+						h.do(os.MkdirAll(filepath.Dir(h.root+at), 0o700))
+						h.points(h.root+at, to)
+					}
+					live := h.root + c.by
+					was, _ := os.Readlink(live)
+					h.aliveAt(time.Now().Add(-10 * time.Minute))
+					h.do(os.RemoveAll(filepath.Dir(h.held)))
+					cmd := dropDeadHold(shellword.Quote(live))
+					if by == "hold" {
+						cmd = holdHomeShell(live, h.two(), "two")
+					}
+					if code, said := h.runs(cmd); code != 0 {
+						t.Errorf("exited %d saying %q", code, said)
+					}
+					if by == "hold" {
+						if got := readAt(h.two()); got != h.own {
+							t.Errorf("the next run holds %q, want %q", got, h.own)
+						}
+						h.do(os.WriteFile(live, []byte("the next run's\n"), 0o600))
+						if code, said := h.runs(putBackHome(live, h.two(), "two")); code != 0 || said != "" {
+							t.Errorf("the next run's end exited %d saying %q", code, said)
+						}
+					}
+					if to, _ := os.Readlink(live); to != was {
+						t.Errorf("the home's path leads to %q, want %q", to, was)
+					}
+					if to, _ := os.Readlink(h.live); to != h.link || readAt(h.target) != h.own {
+						t.Errorf("the path held leads to %q, want %q, and the file reads %q, want %q", to, h.link, readAt(h.target), h.own)
+					}
+					if beside, _ := filepath.Glob(h.holds + ".crewlet*"); len(beside) != 0 {
+						t.Errorf("still beside the place it was held at: %q", beside)
+					}
+					h.theirsStands()
+				})
+			})
+		}
+	}
+}
+
 // A PUT-BACK KILLED ONCE THE SHARED MARK IS GONE LEAVES THE LINK, where the run itself held none:
 // another run's end wrote where the link led into the mark, for the last holder to make it
 // ([homePut]), and nothing else says it by then.

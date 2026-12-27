@@ -676,7 +676,7 @@ func holdHomeWith(live, held string, terms holdTerms) string {
 	// ITS PUT-BACK OF A DEAD RUN'S COPY WRITES NO [heldBegun] (hbk empty): the shared copy and the
 	// dead entry stand until the file is back, so a look after one cut short writes it all again.
 	return strings.NewReplacer("NONE", heldNone, "PART", heldPart, "SHARED", heldShared, "BEGUN", heldBegun,
-		"BESIDE", dropDeadBeside(), "MKDIR", `if [ -n "$t" ] && [ ! -d "$dru" ]; then hmt=$dru; while dirup "$hmt"; [ ! -e "$dru" ] && [ ! -L "$dru" ] && [ "$dru" != "$hmt" ]; do hmt=$dru; done; `+
+		"WAYS", homeWays(), "MKDIR", `if [ -n "$t" ] && [ ! -d "$dru" ]; then hmt=$dru; while dirup "$hmt"; [ ! -e "$dru" ] && [ ! -L "$dru" ] && [ "$dru" != "$hmt" ]; do hmt=$dru; done; `+
 			`{ printf '%s\n' "$hmt" > "$h`+heldPart+`" && hmerge "$h`+heldPart+`" "$h`+heldMade+`" "$h`+heldPart+`.m" && rm -f "$h`+heldPart+`" && dirup "$t" && mkdir -p "$dru"; } 2> /dev/null || rm -f "$h`+heldPart+`"; dirup "$t"; fi`,
 		"MADE", heldMade, "DIRS", heldDirs,
 		"TOKEN", heldToken, "TARGETREC", heldTarget, "LOCK", heldLock("$l was not held"), "REAP", terms.reap,
@@ -689,9 +689,9 @@ func holdHomeWith(live, held string, terms holdTerms) string {
 			`o=$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n'); [ -n "$o" ] || exit 1; hbk=; [ ! -e "$hBEGUN" ] || rm -f "$hBEGUN"; ` +
 			// LOOKED AT AGAIN UNDER THE LOCK: another run's end may have made the path the
 			// link again that it was, and this lock is then another file's.
-			// WHERE THE PATH IS A LINK TO A FILE, a dead run's hold beside the path itself is looked for
-			// first: a hold of that file never sees it.
-			`if [ -L "$l" ] && [ -e "$l" ]; then ( hwhere "$l"; hwa=$hwp t=$hwp; BESIDE ) || exit 1; fi; ` +
+			// WHERE THE PATH IS A LINK, a dead run's hold is looked for first beside every other place on
+			// the way, which this hold never sees: its own is the last, or the path where none is.
+			`if [ -L "$l" ]; then hcs=first; [ ! -e "$l" ] || hcs=last; WAYS hways "$l" || exit 1; fi; ` +
 			// AND FROM THE START where the lock was broken as a dead holder's copy went back, or what
 			// stands at the path as the hold ends is not the link it looked at (hbn).
 			`hbn=0; while :; do hwn=0; while :; do hplace; t=$hwt k=$hwtSHARED; ` +
@@ -1005,13 +1005,25 @@ func sharedRelease(restore bool, reap, look string) string {
 // dropDeadHold is the shell giving the file the shell word live names back
 // from a shared hold whose every lease has lapsed ([heldLeaseReapKept]), as the
 // next hold of it would ([holdHomeWith]), and removing the hold's records: beside
-// the file live leads to, and beside live itself where that is a link. Like a
+// live itself and every place its links lead by ([homeWays]). Like a
 // hold's, its put-back writes no [heldBegun], and having no directory of a run's,
 // no [heldMoved].
 func dropDeadHold(live string) string {
-	return strings.NewReplacer("BESIDE", dropDeadBeside(), "TARGET", homeTarget(`"$l"`, "t"), "LIVE", live).Replace(
-		`( hln=; ` + heldCopy + heldBack() + homeMade + `l=LIVE hbk= haw= hdr=0 hdl=; TARGET; hwhere "$l"; hwa=$hwp; [ ! -L "$l" ] || hdl=$hwa; ` +
-			`for t in "$hdl" "$t"; do [ -z "$t" ] || ( BESIDE ) || hdr=1; done; exit "$hdr" )`)
+	return `( hln=; ` + heldCopy + heldBack() + homeMade + homeWays() + `l=` + live + ` hbk= haw= hcs=; hways "$l" )`
+}
+
+// homeWays is the shell function `hways PATH` looking for a dead run's hold ([dropDeadBeside])
+// beside PATH and beside each place the links from there lead by, the last one missing too, but
+// for the one hcs names (first, last): a home's link may lead to another's, held at its own path,
+// and a file once held may be a link by now. Each link is read before the look beside it, which
+// may change it, and counted from its own directory; a ring ends the walk back at PATH, or after
+// 40, Linux's own bound. It fails where a look did.
+func homeWays() string {
+	return `hways() { hcw=$1 hcf= hcn=0 hcr=0; while hwhere "$hcw"; hcw=$hwp; [ -n "$hcw" ] && [ "$hcw" != "$hcf" ] && [ "$hcn" -le 40 ]; do ` +
+		`[ -n "$hcf" ] || hcf=$hcw; hce=; [ ! -L "$hcw" ] || { hce=$(readlink "$hcw" && echo .) || hce=; hce=${hce%??}; }; ` +
+		`case $hce in "" | /*) ;; *) dirup "$hcw"; hce=${dru%/}/$hce;; esac; ` +
+		`if { [ "$hcs" != first ] || [ "$hcn" != 0 ]; } && { [ "$hcs" != last ] || [ -n "$hce" ]; }; then ( hwa=$hcf t=$hcw; ` + dropDeadBeside() + ` ) || hcr=1; fi; ` +
+		`[ -n "$hce" ] || break; hcn=$((hcn+1)) hcw=$hce; done; return "$hcr"; }; `
 }
 
 // dropDeadBeside is [dropDeadHold] for the hold beside the file "$t", in a subshell
