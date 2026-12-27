@@ -283,7 +283,7 @@ func TestAModulesTestAsksItsProgram(t *testing.T) {
 	res := s.do(t, http.MethodPost, "/setup/integrations/desk/verify",
 		`{"field": "key", "value": "sk-typed", "values": {"url": "`+vendor.URL+`"}}`, nil)
 	body := decode(t, res)
-	if facts := fmt.Sprint(body["details"]); res.Code != http.StatusOK || body["outcome"] != string(setup.VerifyWorks) ||
+	if facts := fmt.Sprint(body["facts"]); res.Code != http.StatusOK || body["outcome"] != string(setup.VerifyWorks) ||
 		!strings.Contains(facts, "Tickets") || !strings.Contains(facts, "12") {
 		t.Errorf("it answered %d: %s", res.Code, res.Body)
 	}
