@@ -102,6 +102,8 @@ export interface ModuleAsks {
   /** What each person is asked for, null for nothing. */
   people: ModulePeople | null;
   box: string[];
+  /** The hosts that git in an agent's box signs in to with the agent's own credential. */
+  git: string[];
   events: ModuleEvent[];
   tools: ModuleTool[];
   checks: ModuleCheck[];

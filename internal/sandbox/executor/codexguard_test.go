@@ -243,10 +243,11 @@ func TestALaunchWritesNoGitEntryOfTheOperators(t *testing.T) {
 	} {
 		runner, box, record := codexBox(t, "0.171.0")
 		plant(t, box, map[string]string{".codex/config.toml": "[shell_environment_policy]\n" + policy + "\n"})
-		req := sandbox.RunRequest{Brief: "go", System: "Be brief.", GitOwn: map[string]string{"GIT_CONFIG_PARAMETERS": own}, Env: map[string]string{
+		req := sandbox.RunRequest{Brief: "go", System: "Be brief.", Env: map[string]string{
 			"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "http.extraHeader", "GIT_CONFIG_VALUE_0": "X-Own: operators-own",
 			"GIT_CONFIG_PARAMETERS": "'http.extraHeader=X-Own: operators-own' " + own,
-			"CREWLET_GIT_URL":       "https://git.example.com/box/git", "CREWLET_GIT_ACCESS_FILE": "/a"}}
+			"CREWLET_GIT_URL":       "https://git.example.com/box/git", "CREWLET_GIT_ACCESS_FILE": "/a"},
+			GitOwn: map[string]string{"GIT_CONFIG_PARAMETERS": own, "CREWLET_GIT_URL": "https://git.example.com/box/git"}}
 		if _, res := runToEnd(t, runner, box, req); !res.Success {
 			t.Fatalf("%s: the run failed: %s", policy, res.Error)
 		}

@@ -276,13 +276,7 @@ func (d *Definition) Reaches(u *url.URL, values Values) (reaches, given bool, er
 // person of the company gave.
 func among(hosts []Template, u *url.URL, values Values) (is, given bool, err error) {
 	for _, h := range hosts {
-		_, whole := h.Only()
-		if !whole {
-			// AS A REQUEST'S ADDRESS IS FILLED, so an answer in it is part of a name and
-			// can't end one: "evil.example/x" would.
-			h = Template{parts: slices.Concat([]part{{words: "https://"}}, h.parts)}
-		}
-		address, err := h.Address(values)
+		address, whole, err := h.Base(values)
 		if _, unanswered := errors.AsType[*Missing](err); unanswered {
 			continue // nothing goes there yet
 		}

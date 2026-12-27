@@ -22,6 +22,7 @@ const ASKS: ModuleAsks = {
   ],
   people: { label: "Payments member ID", hint: [], mention: "<@{id}>" },
   box: ["PAYMENTS_KEY", "PAYMENTS_A_VERY_LONG_NAME_OF_A_VARIABLE_THAT_DOES_NOT_WRAP_BY_ITSELF"],
+  git: ["git.a-rather-long-name-of-a-host-with-repositories.example.com"],
   events: [
     { did: "A payment failed", told: ["Find out why, and tell its owner."], wakes: ["a"] },
     { did: "A dispute was opened", told: ["Gather what answers it."], wakes: ["b"] },

@@ -435,6 +435,8 @@ interface AccessBoxFile {
   value: string;
   /** Whether the engine rewrites it while a run is live, so it stays current. */
   rewritten: boolean;
+  /** The host that git in the box signs in to with this file, absent for any other. */
+  git?: string;
 }
 
 export interface AccessSeatLane {

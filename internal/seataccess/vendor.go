@@ -641,6 +641,10 @@ type BoxFile struct {
 	// the run lasts, where Content holds a credential issued at use, which
 	// renews under a running box; a launch alone writes the rest.
 	Rewritten bool
+
+	// Git is the host that git signs in to with this file ([GitSignIn]), nil for a
+	// file of any other use. The launch points git at it, for that host alone.
+	Git *GitHost
 }
 
 // PermissionSpec is one permission a GitHub App can hold.

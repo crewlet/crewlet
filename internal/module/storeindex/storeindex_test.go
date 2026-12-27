@@ -10,12 +10,14 @@ import (
 	"encoding/pem"
 	"errors"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"testing/fstest"
 	"testing/synctest"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/module/asks"
 	"github.com/crewlet/crewlet/internal/module/pack"
 	"github.com/crewlet/crewlet/internal/module/registry"
 	"github.com/crewlet/crewlet/internal/module/storeindex"
@@ -218,48 +220,49 @@ func TestOnlyASignedListIsRead(t *testing.T) {
 	}
 }
 
-// signed is list, as another build may have written it, signed with key.
-func signed(key ed25519.PrivateKey, list string) []byte {
-	const heading = "crewlet-module-index-v1"
-	return []byte(heading + " " + b64(ed25519.Sign(key, []byte(heading+"\n"+list))) + "\n" + list)
+// WHAT AN OLDER BUILD'S LIST DOESN'T SAY A MODULE ASKS FOR is nothing asked for, which a
+// page draws as an empty list; and what a list says is read as it was made.
+func TestAnOlderBuildsListAsksForNothingItDidNotKnow(t *testing.T) {
+	t.Parallel()
+	public, private := newKey(t)
+	index := built(t, newShelf(), monday, "1.4.0")
+	made := index.Modules[0].Versions[0].Asks
+	read := func(file []byte) asks.Asks {
+		t.Helper()
+		got, err := storeindex.Open(file, []ed25519.PublicKey{public})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got.Modules[0].Versions[0].Asks
+	}
+	file := sealed(t, index, private)
+	if got := read(file); !reflect.DeepEqual(got, made) {
+		t.Errorf("a list says\n%+v\nand was made with\n%+v", got, made)
+	}
+	_, list, _ := bytes.Cut(file, []byte("\n"))
+	git, err := json.Marshal(made.Git)
+	if err != nil {
+		t.Fatal(err)
+	}
+	older := bytes.Replace(list, []byte(`"git":`+string(git)+`,`), nil, 1)
+	if len(older) == len(list) {
+		t.Fatalf("the list has no word of git's hosts:\n%s", list)
+	}
+	older = append([]byte("crewlet-module-index-v1 "+b64(ed25519.Sign(private, append([]byte("crewlet-module-index-v1\n"), older...)))+"\n"), older...)
+	made.Git = []string{}
+	if got := read(older); !reflect.DeepEqual(got, made) {
+		t.Errorf("an older build's list says\n%+v\nwant\n%+v", got, made)
+	}
 }
 
 func TestAListInANewerFormatSaysSo(t *testing.T) {
 	t.Parallel()
 	public, private := newKey(t)
-	file := signed(private, `{"format": 2, "modules": {"now": "a map"}}`)
+	list := []byte(`{"format": 2, "modules": {"now": "a map"}}`)
+	file := []byte("crewlet-module-index-v1 " + b64(ed25519.Sign(private, append([]byte("crewlet-module-index-v1\n"), list...))) +
+		"\n" + string(list))
 	if _, err := storeindex.Open(file, []ed25519.PublicKey{public}); err == nil || !strings.Contains(err.Error(), "a newer engine reads it") {
 		t.Errorf("it says %v", err)
-	}
-}
-
-// WHAT AN OLDER LIST DOESN'T KNOW A MODULE COULD ASK FOR is asked for by none of its modules. It
-// reads as an empty list, never as null, which the store's page would count.
-func TestAnOlderListIsReadWhole(t *testing.T) {
-	t.Parallel()
-	public, private := newKey(t)
-	index, err := storeindex.Open(signed(private, `{"format": 1, "modules": [{"name": "tracker", "versions": [
-		{"version": "1.4.0", "asks": {"hosts": ["api.example.com"]}}, {"version": "1.3.0"}]}]}`), []ed25519.PublicKey{public})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, v := range index.Modules[0].Versions {
-		answer, err := json.Marshal(v.Asks)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var members map[string]any
-		if err := json.Unmarshal(answer, &members); err != nil {
-			t.Fatal(err)
-		}
-		for name, member := range members {
-			if member == nil && name != "people" {
-				t.Errorf("%s of %s is null", name, v.Version)
-			}
-		}
-	}
-	if hosts := index.Modules[0].Versions[0].Asks.Hosts; len(hosts) != 1 || hosts[0] != "api.example.com" {
-		t.Errorf("the hosts it does know of are %q", hosts)
 	}
 }
 
