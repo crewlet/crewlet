@@ -66,7 +66,7 @@ var goPackages = sync.OnceValue(func() map[string]bool {
 		"schedule": true, "scheduletest": true, "screen": true, "search": true, "seat": true,
 		"seam": true, "seataccess": true, "seataccesstest": true, "seatname": true, "secrets": true, "secretsapi": true, "selfprofile": true, "session": true, "settingsfile": true, "setup": true, "plan": true,
 		"setupapi": true, "setuptest": true, "shellword": true, "shellwordtest": true, "signedask": true, "signedasktest": true, "shortcopy": true, "sigv4": true, "skillname": true, "skills": true,
-		"skillsync": true, "slack": true, "ssh": true, "sshdtest": true, "slideformat": true, "solo": true, "sockcount": true,
+		"skillsync": true, "slack": true, "ssh": true, "sshdtest": true, "slideformat": true, "smtptalk": true, "solo": true, "sockcount": true,
 		"sourcetree": true, "speech": true, "spendguard": true, "spendguardtest": true, "sqlledger": true, "stacks": true,
 		"standintest": true, "statelog": true, "statelogtest": true, "static": true, "steer": true, "stoppedwrites": true,
 		"steersourcetest": true, "store": true, "storegate": true, "storetest": true, "stream": true, "structured": true,
