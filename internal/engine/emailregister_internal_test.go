@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/emaildomain"
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
 	"github.com/crewlet/crewlet/internal/objstore"
+	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/secrets"
 )
 
@@ -82,11 +83,12 @@ func emailToSWE(t *testing.T, n int) email.Arrival {
 		Word: email.WordFine, Looks: []email.Look{{Entry: "a", Word: email.WordFine}}}
 }
 
-// THE COMPANY'S KEYS FOR EMAIL ARE MADE WITH ITS FIRST EMAIL, AND NEVER OVER A LOST ONE. An
-// email sealed under a key that was deleted opens under no other, and an address hashed
-// under another is found by nobody: whoever is told so puts the key back.
+// THE COMPANY'S KEYS FOR EMAIL ARE MADE WHEN ITS BOOK IS FIRST ASKED FOR ANYTHING, AND NEVER
+// OVER A LOST ONE. An email sealed under a key that was deleted opens under no other, and an
+// address hashed under another is found by nobody: whoever is told so puts the key back. That
+// is so also where every email is erased, and an address that wants none is all there is.
 //
-// Mutation: let mayMintEmailKey allow every key.
+// Mutation: let mayMintEmailKey allow every key, or ask for emails alone in emaildomain.Holds.
 func TestALostKeyOfTheCompanysEmailsIsNotMadeAnew(t *testing.T) {
 	t.Parallel()
 	e := newSandboxNodeWith(t, parseCompany(t, emailDoc(2)), func(*Options) {})
@@ -95,12 +97,13 @@ func TestALostKeyOfTheCompanysEmailsIsNotMadeAnew(t *testing.T) {
 	names := []string{emaildomain.ContentKeyName, emaildomain.LookupKeyName}
 	for _, name := range names {
 		if _, err := store.Get(t.Context(), name); !errors.Is(err, secrets.ErrNotFound) {
-			t.Fatalf("the premise: a company without an email holds %s: %v", name, err)
+			t.Fatalf("the premise: a company whose book nobody asked holds %s: %v", name, err)
 		}
 	}
 	b := emailBook(t, e)
-	if s, err := b.Take(t.Context(), emailToSWE(t, 1)); err != nil || s.State != email.StateAccepted {
-		t.Fatalf("the first email: %+v, %v", s, err)
+	first, err := b.Take(t.Context(), emailToSWE(t, 1))
+	if err != nil || first.State != email.StateAccepted {
+		t.Fatalf("the first email: %+v, %v", first, err)
 	}
 	for _, name := range names {
 		record, found, err := fleet.Secret(t.Context(), name)
@@ -124,6 +127,19 @@ func TestALostKeyOfTheCompanysEmailsIsNotMadeAnew(t *testing.T) {
 		if listed, _, err := b.List(t.Context(), email.Filter{}); err != nil || len(listed) != 1 || listed[0].Party.Seat != "person-1" {
 			t.Errorf("with %s back: %d emails, %v", name, len(listed), err)
 		}
+	}
+	if err := b.Close(t.Context(), first.ID, true); err != nil {
+		t.Fatalf("its writer wants no email: %v", err)
+	}
+	if gone, err := b.Delete(t.Context(), email.Filter{ID: first.ID}); err != nil || gone != 1 {
+		t.Fatalf("erase it: %d, %v", gone, err)
+	}
+	if removed, err := fleet.DeleteSecret(t.Context(), emaildomain.LookupKeyName); err != nil || !removed {
+		t.Fatalf("delete the key: %v, %v", removed, err)
+	}
+	e.emailKeysHeld.Store(nil)
+	if _, _, err := b.List(t.Context(), email.Filter{}); !errors.Is(err, errEmailKeyDeleted) {
+		t.Errorf("without the key that finds the address which wants no email: %v", err)
 	}
 }
 
@@ -152,6 +168,84 @@ func TestWhoeverWaitsForAnEmailIsToldThatItMoved(t *testing.T) {
 		case <-next:
 		default:
 			t.Errorf("after %s nobody who waits looks again", what)
+		}
+	}
+}
+
+// THE BOOK COUNTS BY THE COMPANY'S DAY AND THE LOG'S CLOCK, AND HOLDS EACH AGENT TO ITS OWN
+// BUDGET. A budget's day turns at midnight where the company is. What time it is the log says
+// to all servers alike, so one that can't ask it decides nothing, whatever its own clock says.
+//
+// Mutation: cut the windows without the company's zone, take time.Now for the log's clock, or
+// give an agent no ceilings.
+func TestTheBookCountsByTheCompanysDayAndTheLogsClock(t *testing.T) {
+	t.Parallel()
+	doc := strings.Replace(emailDoc(20), "    handle: swe\n", "    handle: swe\n    email_budget: {received: {day: 3}}\n", 1) +
+		"  seat_budget: {sent: {day: 7}}\ntimezone: Asia/Kolkata\n"
+	e := newSandboxNodeWith(t, parseCompany(t, doc), func(*Options) {})
+	used, err := emailBook(t, e).Used(t.Context())
+	if err != nil {
+		t.Fatalf("Used: %v", err)
+	}
+	ceilings := map[string]int{}
+	for _, u := range used {
+		if u.Period != string(period.Day) {
+			continue
+		}
+		ceilings[u.Agent+" "+u.Counter] = u.Ceiling
+		if at := u.Until.In(e.Company().Config.Location()).Format(time.TimeOnly); at != "00:00:00" {
+			t.Errorf("the day of %q ends at %s where the company is", u.Agent+" "+u.Counter, at)
+		}
+	}
+	for _, c := range []struct {
+		of   string
+		want int
+	}{{" " + book.CounterReceived, 20}, {"swe " + book.CounterReceived, 3}, {"swe " + book.CounterSent, 7}} {
+		if ceilings[c.of] != c.want {
+			t.Errorf("%q may have %d a day, want %d", c.of, ceilings[c.of], c.want)
+		}
+	}
+	running, err := e.runningEmailLog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	left, leave := context.WithCancel(t.Context())
+	leave()
+	if l, err := e.emailLimits(left, running, func(context.Context) (int64, error) { return 1, nil }); err == nil {
+		t.Errorf("without the log's clock it is %s", l.Now)
+	}
+	if again, err := e.EmailBook(&emailTexts{}, nil); err != nil || again != e.emailBook {
+		t.Errorf("a process has a second book, which would race the first: %v", err)
+	}
+}
+
+// A COMPANY THAT TOOK EMAIL OUT OF ITS SETTINGS STILL ERASES WHAT IT HAD, for somebody who
+// asks for it and for its age, and also while nobody can say how much room its files take.
+//
+// Mutation: ask for the limits before a deletion.
+func TestACompanyThatTookEmailOutStillErases(t *testing.T) {
+	t.Parallel()
+	e := newSandboxNodeWith(t, parseCompany(t, emailDoc(5)), func(*Options) {})
+	var away error // of the file store
+	b, err := e.EmailBook(&emailTexts{}, func(context.Context) (int64, error) { return 1 << 30, away })
+	if err != nil {
+		t.Fatalf("EmailBook: %v", err)
+	}
+	for n := range 2 {
+		if s, err := b.Take(t.Context(), emailToSWE(t, n)); err != nil || s.State != email.StateAccepted {
+			t.Fatalf("an email: %+v, %v", s, err)
+		}
+	}
+	if status, stages, err := e.Apply(t.Context(), parseCompany(t, companyWithoutSandboxDoc), time.Now()); err != nil || status != configplane.StatusOK {
+		t.Fatalf("Apply = (%s, %v, %v), want ok", status, stages, err)
+	}
+	if listed, _, err := b.List(t.Context(), email.Filter{}); err != nil || len(listed) != 2 {
+		t.Errorf("List: %d emails, %v", len(listed), err)
+	}
+	away = errors.New("the file store is away")
+	for _, f := range []email.Filter{{Address: emailToSWE(t, 0).Writer.Address}, {Before: time.Now().Add(time.Hour)}} {
+		if gone, err := b.Delete(t.Context(), f); err != nil || gone != 1 {
+			t.Errorf("%d emails went, %v; want one", gone, err)
 		}
 	}
 }
