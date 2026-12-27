@@ -27,7 +27,9 @@
 // separates the engine's user from every other user on the host. It does NOT
 // separate one seat from another: every seat's harness runs as the engine's user,
 // and what keeps one seat's model off another's tools is each harness's own tool
-// confinement, which leaves it no shell (see docs/concepts/llm-backends.md).
+// confinement, which leaves it no shell (see docs/concepts/llm-backends.md). A harness
+// that has one runs in a box (ADR-3944), which this directory is not in: the engine
+// carries that run's calls to its own socket and to no other.
 //
 // ONE SOCKET PER HARNESS RUN, retired when the run ends. A run that outlives its
 // end — a harness killed past its grace whose relay was in a process group of its

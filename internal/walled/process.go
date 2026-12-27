@@ -18,7 +18,7 @@ type Command struct {
 	Memory int64
 
 	// CPU is how long it may compute, on all its processors together. The kernel counts
-	// whole seconds and ends it one or two later. Zero is no limit, and then nothing ends a
+	// whole seconds and ends it one to three later. Zero is no limit, and then nothing ends a
 	// process that somebody took over and that computes on once its engine is gone.
 	CPU time.Duration
 }

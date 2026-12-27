@@ -158,8 +158,6 @@ var integrationRows = map[integration.Kind]func(b *builder, c *config.Company){
 	integration.KindConfluence:      confluence,
 	integration.KindGitHub:          github,
 	integration.KindGitLab:          gitlab,
-	integration.KindScaleway:        scaleway,
-	integration.KindDigitalOcean:    digitalocean,
 	integration.KindAWS:             aws,
 	integration.KindGoogleCloud:     googleCloud,
 	integration.KindSSH:             sshHosts,
@@ -348,19 +346,6 @@ func gitlab(b *builder, c *config.Company) {
 	forge(b, "integrations.gitlab", atlas.VendorGitLab, g.URL, group, "GitLab", g.Enabled, projects)
 }
 
-func scaleway(b *builder, c *config.Company) {
-	s := c.Integrations.Scaleway
-	if s == nil {
-		return
-	}
-	var id string
-	if s.Provisioning != nil {
-		id = config.ScalewayID(s.Provisioning.OrganizationID)
-	}
-	b.account("integrations.scaleway.provisioning.organization_id", atlas.VendorScaleway, id, id, "Scaleway",
-		s.Enabled, atlas.CapabilityCompute)
-}
-
 // metaAds records the connected Meta business portfolio, keyed by its ID
 // where the document names it, else by its app's ID; neither is a secret.
 func metaAds(b *builder, c *config.Company) {
@@ -532,23 +517,6 @@ func googlePlay(b *builder, c *config.Company) {
 		b.account("integrations.google_play.apps["+strconv.Itoa(i)+"]", atlas.VendorGoogle, "play/"+app, app,
 			"Google Play", g.Enabled, atlas.CapabilityAppDelivery)
 	}
-}
-
-func digitalocean(b *builder, c *config.Company) {
-	d := c.Integrations.DigitalOcean
-	if d == nil {
-		return
-	}
-	var team string
-	if d.Provisioning != nil {
-		// A NAME WITH A SPACE IS NO KEY: a team is keyed by its name's slug,
-		// as the read of the team keys it. A reference stays one, unresolved.
-		if team = d.Provisioning.Team; !strings.Contains(team, "${") {
-			team = config.DigitalOceanTeamRef(team)
-		}
-	}
-	b.account("integrations.digitalocean.provisioning.team", atlas.VendorDigitalOcean, team, team, "DigitalOcean",
-		d.Enabled, atlas.CapabilityCompute)
 }
 
 func googleCloud(b *builder, c *config.Company) {

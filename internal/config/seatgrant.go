@@ -50,7 +50,7 @@ type SeatGrant struct {
 
 	// Target is what the one change a grant was asked for changes, as the
 	// vendor names it (a bucket), copied from the agent's request.
-	Target string `yaml:"target,omitempty" json:"target,omitempty" js:"pattern=^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,254}$" desc:"What the change the agent asked the grant for changes, as the integration names it (a Scaleway bucket), which the engine copies from the request; absent for one a person added."`
+	Target string `yaml:"target,omitempty" json:"target,omitempty" js:"pattern=^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,254}$" desc:"What the change the agent asked the grant for changes, as the integration names it (a bucket), which the engine copies from the request; absent for one a person added."`
 }
 
 // MaxSeatGrants is how many grants one seat may hold at one integration: one

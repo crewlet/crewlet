@@ -32,7 +32,7 @@ import (
 type Identities interface {
 	// Identity has the seat's sync keep or give up its identity on lane and
 	// answers what the check read. [ErrNoIdentity] where the lane offers
-	// none, [ErrNotAwaitingHandIn] where the agent is not on there.
+	// none, [ErrAgentOff] where the agent is not on there.
 	Identity(ctx context.Context, q AccessQuery, handle string, lane seataccess.Lane,
 		ask seataccess.IdentityAsk, by iam.Actor) (seataccess.IdentityCheck, error)
 }
@@ -129,7 +129,7 @@ func (s *Service) accessIdentity(w http.ResponseWriter, r *http.Request) {
 		answer.ManagedBy = seataccess.ManagedByOperator
 	}
 	w.Header().Set("ETag", `"`+answer.Revision+`"`)
-	httpjson.Write(w, http.StatusOK, seataccess.CredentialAnswer{
+	httpjson.Write(w, http.StatusOK, seataccess.IdentitySaved{
 		Verdict: IdentityVerdict(check, la.Identity.Guide), Access: answer})
 }
 
@@ -209,7 +209,7 @@ func (s *Service) identityRefused(w http.ResponseWriter, r *http.Request, kind i
 		httpjson.FailWith(w, http.StatusNotFound, httpjson.CodeNoSuchSeat, map[string]string{
 			"detail": "no agent seat " + handle,
 		})
-	case errors.Is(err, ErrNotAwaitingHandIn):
+	case errors.Is(err, ErrAgentOff):
 		httpjson.FailWith(w, http.StatusConflict, httpjson.CodeInvalidInput, map[string]string{
 			"detail": "this agent is off on this integration",
 			"hint":   "turn the agent on and save, then set up its identity",

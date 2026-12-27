@@ -198,7 +198,7 @@ func TestABoxHoldsWhatTheVendorIssues(t *testing.T) {
 		t.Errorf("the credentials in the box are %q, want %q", got, want)
 	}
 
-	box := seataccess.BoxOf(c, integration.Kind("desk"), seataccess.Lane("desk"), "ada")
+	box := seataccess.BoxOf(c, integration.Kind("desk"), "ada")
 	shown := map[string]string{}
 	for _, line := range box.Env {
 		shown[line.Name] = line.Value
@@ -308,7 +308,7 @@ func TestNoSecretOfTheCompanysEntersABox(t *testing.T) {
 func TestABoxIsShownAsConfigured(t *testing.T) {
 	t.Parallel()
 	c := deskOf(t, twoAgents)
-	box := seataccess.BoxOf(c, integration.Kind("desk"), seataccess.Lane("desk"), "ada")
+	box := seataccess.BoxOf(c, integration.Kind("desk"), "ada")
 	if box == nil {
 		t.Fatal("Ada's box is shown as empty")
 	}

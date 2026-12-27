@@ -140,13 +140,37 @@ func (t Template) Address(values Values) (string, error) {
 	if hostAt > 0 && !isHostName(hostIn(filled[hostAt:])) {
 		return "", fmt.Errorf("%s has a host that is no name", t)
 	}
-	// A segment of dots is a step up the path, for a server that takes it as
-	// one, and so the request of another address than the one written here.
 	road, _, _ := strings.Cut(filled, "?")
-	if slices.ContainsFunc(strings.Split(road, "/"), func(s string) bool { return s == "." || s == ".." }) {
+	plain, err := url.PathUnescape(road)
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", t, err)
+	}
+	if Steps(plain) {
 		return "", fmt.Errorf("%s has a part of its path that is only dots", t)
 	}
 	return filled, nil
+}
+
+// Steps reports whether a path, with nothing in it escaped any more, has a part that is
+// only dots. A server may take that for a step up the path, and so read another address
+// than the one that was written, or judged. AN ESCAPED SLASH ENDS A PART TOO: nginx, for
+// one, reads what is escaped before it looks for steps.
+func Steps(path string) bool {
+	return slices.ContainsFunc(strings.Split(path, "/"), func(part string) bool { return part == "." || part == ".." })
+}
+
+// Base is the address that a host, as [Definition.Hosts] has them, comes to: its
+// scheme and name, and the path of a url setting that has one, with no slash at its
+// end. given says that a person of the company gave all of it.
+//
+// FILLED AS A REQUEST'S ADDRESS IS, so an answer in a host is part of a name and
+// can't end one: "evil.example/x" would.
+func (t Template) Base(values Values) (address string, given bool, err error) {
+	if _, given = t.Only(); !given {
+		t = Template{parts: slices.Concat([]part{{words: "https://"}}, t.parts)}
+	}
+	address, err = t.Address(values)
+	return address, given, err
 }
 
 // base is an address a person gave, as what an address begins with.

@@ -149,7 +149,6 @@ import (
 	"github.com/crewlet/crewlet/internal/confluence"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/costlimit"
-	"github.com/crewlet/crewlet/internal/digitalocean"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/github"
 	"github.com/crewlet/crewlet/internal/gitlab"
@@ -165,7 +164,6 @@ import (
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/plainjson"
 	"github.com/crewlet/crewlet/internal/provision"
-	"github.com/crewlet/crewlet/internal/scaleway"
 	"github.com/crewlet/crewlet/internal/searchconsole"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/setup"
@@ -530,8 +528,6 @@ func (s *Service) Routes(mux authz.Mux) error {
 		authz.EffectCreates, s.accessInstall)
 	// A credential a person created at the vendor, checked and sealed for one
 	// agent.
-	post("POST /setup/integrations/{kind}/access/seats/{handle}/{lane}/credential",
-		authz.EffectRewrites, s.accessCredential)
 	// An agent's own identity at the vendor (accessidentity.go): kept, or given
 	// up for the company's. Each may seal or clear a credential.
 	post("POST /setup/integrations/{kind}/access/seats/{handle}/{lane}/identity",
@@ -1032,31 +1028,16 @@ func (s *Service) stateOf(company *config.Company, roster *org.Organization, kin
 		reqs = appleads.Requirements(block, s.resolve)
 		configured = block != nil
 		enabled = block.GrowthEnabled()
-	case integration.KindDigitalOcean:
-		// No roster: no seat names its token in the document; each is on the
-		// Agents tab from the access ledger.
-		block := company.Integrations.DigitalOcean
-		guide = digitalocean.Guide()
-		reqs = digitalocean.Requirements(block, s.resolve)
-		configured = block != nil
-		enabled = block != nil && block.Enabled
-	case integration.KindScaleway:
-		// No roster, as for DigitalOcean; the key reaches the agent through the
-		// engine's own sealed names.
-		block := company.Integrations.Scaleway
-		guide = scaleway.Guide()
-		reqs = scaleway.Requirements(block, s.resolve)
-		configured = block != nil
-		enabled = block != nil && block.Enabled
 	case integration.KindAWS:
-		// No roster, as for DigitalOcean.
+		// No roster: no seat names its session in the document, which is issued
+		// at use.
 		block := company.Integrations.AWS
 		guide = awsint.Guide()
 		reqs = awsint.Requirements(block, company.Name, s.resolve)
 		configured = block != nil
 		enabled = block != nil && block.Enabled
 	case integration.KindGoogleCloud:
-		// No roster, as for DigitalOcean; the token is issued at use, never named
+		// No roster, as for AWS; the token is issued at use, never named
 		// in the document.
 		block := company.Integrations.GoogleCloud
 		guide = googlecloud.Guide()

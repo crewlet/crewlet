@@ -648,24 +648,24 @@ test("a credential field refuses every saved login", () => {
     <SetupForm
       sections={[
         {
-          name: "Scaleway",
+          name: "GitLab",
           tool: {
             ...tool,
-            key: "scaleway",
+            key: "gitlab",
             requirements: [
               req({
                 field: "api_token",
                 label: "Provisioner token",
                 kind: "secret",
                 connect: true,
-                secret_name: "SCALEWAY_SECRET_KEY",
-                config_path: "integrations.scaleway.provisioning.secret_key",
+                secret_name: "GITLAB_ADMIN_TOKEN",
+                config_path: "integrations.gitlab.provisioning.admin_token",
               }),
             ],
           },
         },
       ]}
-      title="Scaleway"
+      title="GitLab"
       onClose={() => {}}
       onDone={() => {}}
     />,
@@ -689,7 +689,7 @@ test("an invalid_input refusal is shown against the field its path names", async
         error: "invalid_input",
         detail,
         field: "api_token",
-        path: "integrations.scaleway.provisioning.secret_key",
+        path: "integrations.gitlab.provisioning.admin_token",
       },
       400,
     ),
@@ -698,24 +698,24 @@ test("an invalid_input refusal is shown against the field its path names", async
     <SetupForm
       sections={[
         {
-          name: "Scaleway",
+          name: "GitLab",
           tool: {
             ...tool,
-            key: "scaleway",
+            key: "gitlab",
             requirements: [
               req({
                 field: "api_token",
                 label: "Provisioner token",
                 kind: "secret",
                 connect: true,
-                secret_name: "SCALEWAY_SECRET_KEY",
-                config_path: "integrations.scaleway.provisioning.secret_key",
+                secret_name: "GITLAB_ADMIN_TOKEN",
+                config_path: "integrations.gitlab.provisioning.admin_token",
               }),
             ],
           },
         },
       ]}
-      title="Scaleway"
+      title="GitLab"
       onClose={() => {}}
       onDone={() => {}}
     />,
@@ -741,7 +741,7 @@ test("a save a gateway answered says who answered and places nothing under a fie
         JSON.stringify({
           error: "invalid_input",
           detail,
-          path: "integrations.scaleway.provisioning.secret_key",
+          path: "integrations.gitlab.provisioning.admin_token",
         }),
         { status: 400 },
       ),
@@ -750,24 +750,24 @@ test("a save a gateway answered says who answered and places nothing under a fie
     <SetupForm
       sections={[
         {
-          name: "Scaleway",
+          name: "GitLab",
           tool: {
             ...tool,
-            key: "scaleway",
+            key: "gitlab",
             requirements: [
               req({
                 field: "api_token",
                 label: "Provisioner token",
                 kind: "secret",
                 connect: true,
-                secret_name: "SCALEWAY_SECRET_KEY",
-                config_path: "integrations.scaleway.provisioning.secret_key",
+                secret_name: "GITLAB_ADMIN_TOKEN",
+                config_path: "integrations.gitlab.provisioning.admin_token",
               }),
             ],
           },
         },
       ]}
-      title="Scaleway"
+      title="GitLab"
       onClose={() => {}}
       onDone={() => {}}
     />,
@@ -3164,7 +3164,7 @@ test("a field draws one line, with its link in it and the rest behind More", () 
     <SetupForm
       sections={[
         {
-          name: "Scaleway",
+          name: "GitLab",
           tool: {
             ...tool,
             requirements: [
@@ -3173,12 +3173,12 @@ test("a field draws one line, with its link in it and the rest behind More", () 
                 label: "Provisioner token",
                 kind: "secret",
                 connect: true,
-                secret_name: "SCALEWAY_SECRET_KEY",
+                secret_name: "GITLAB_ADMIN_TOKEN",
                 hint: [
                   { text: "An API key that can create keys, from your " },
                   {
                     text: "IAM API keys page",
-                    url: "https://console.scaleway.com/iam/api-keys",
+                    url: "https://console.example.com/api-keys",
                   },
                   { text: "." },
                 ],
@@ -3192,7 +3192,7 @@ test("a field draws one line, with its link in it and the rest behind More", () 
           },
         },
       ]}
-      title="Scaleway"
+      title="GitLab"
       onClose={() => {}}
       onDone={() => {}}
     />,
@@ -3243,7 +3243,7 @@ test("a tool's caution is a warning above the first field, said once", () => {
 function stepsTool(configured: boolean, finished = configured): SetupToolState {
   return {
     ...tool,
-    key: "scaleway",
+    key: "gitlab",
     configured,
     form_complete: finished,
     agents_waiting: [],
@@ -3284,8 +3284,8 @@ function stepsForm(
 ) {
   return (
     <SetupForm
-      sections={[{ name: "Scaleway", tool: stepsTool(configured, finished) }]}
-      title="Scaleway"
+      sections={[{ name: "GitLab", tool: stepsTool(configured, finished) }]}
+      title="GitLab"
       onClose={() => {}}
       onDone={() => {}}
       {...extra}
@@ -3401,21 +3401,21 @@ test("a key replacement says its reason first, keeps the caution and puts the st
     <SetupForm
       sections={[
         {
-          name: "Scaleway",
+          name: "GitLab",
           tool: {
             ...stepsTool(true),
             caution: { title: "This key administers IAM", body: "Keep its expiry short." },
           },
         },
       ]}
-      title="Scaleway"
-      rotate="Scaleway refused the secret key."
+      title="GitLab"
+      rotate="GitLab refused the secret key."
       onClose={() => {}}
       onDone={() => {}}
     />,
   );
-  expect(screen.getByRole("heading", { name: "Replace the Scaleway key" })).toBeTruthy();
-  const reason = screen.getByText("Scaleway refused the secret key.");
+  expect(screen.getByRole("heading", { name: "Replace the GitLab key" })).toBeTruthy();
+  const reason = screen.getByText("GitLab refused the secret key.");
   const caution = screen.getByText("This key administers IAM");
   expect(reason.compareDocumentPosition(caution) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   const aside = screen.getByRole("complementary", { name: "Setup steps" });
@@ -3547,7 +3547,7 @@ function pairs(): string[][] {
   ]);
 }
 
-const scalewayWorks: SetupVerdict = {
+const keyWorks: SetupVerdict = {
   outcome: "works",
   summary: "Works. The key can manage the agents' applications.",
   facts: [
@@ -3571,10 +3571,10 @@ const scalewayWorks: SetupVerdict = {
 // it on the screen. Mutation: put any of them back behind a disclosure, or drop
 // a kind from the render, and what is read below goes missing.
 test("a result shows its status, its facts as pairs and every warning with its action", async () => {
-  stubCheck(scalewayWorks);
+  stubCheck(keyWorks);
   renderCheckable();
-  const answer = await screen.findByText(scalewayWorks.summary);
-  expect(answer.closest(".crewlet-status")?.textContent?.trim()).toBe(scalewayWorks.summary);
+  const answer = await screen.findByText(keyWorks.summary);
+  expect(answer.closest(".crewlet-status")?.textContent?.trim()).toBe(keyWorks.summary);
   expect(pairs()).toEqual([
     ["Application", "crewlet-provisioner"],
     ["Projects", "3"],
@@ -3584,7 +3584,7 @@ test("a result shows its status, its facts as pairs and every warning with its a
 
   const callouts = Array.from(document.querySelectorAll(".int-verdict .crewlet-callout"));
   expect(callouts).toHaveLength(2);
-  for (const [i, warning] of (scalewayWorks.warnings ?? []).entries()) {
+  for (const [i, warning] of (keyWorks.warnings ?? []).entries()) {
     const callout = callouts[i] as HTMLElement;
     expect(callout.classList.contains("crewlet-callout--warning")).toBe(true);
     expect(callout.getAttribute("aria-live")).toBe("polite");
@@ -3665,9 +3665,9 @@ test("a result with no facts or warnings draws only its status", async () => {
 // everything else on a line below them. Mutation: nest the body in the status's
 // box and the block becomes the button's flex sibling on the first line.
 test("a result's facts and warnings stand on their own line below the control", async () => {
-  stubCheck(scalewayWorks);
+  stubCheck(keyWorks);
   renderCheckable();
-  await screen.findByText(scalewayWorks.summary);
+  await screen.findByText(keyWorks.summary);
   const check = document.querySelector(".int-key-check") as HTMLElement;
   expect(Array.from(check.children).map((c) => c.className.split(" ")[0])).toEqual([
     "crewlet-btn",

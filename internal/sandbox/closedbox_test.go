@@ -173,6 +173,31 @@ func TestAClosedBoxThatIsNotStartedSaysWhy(t *testing.T) {
 	}
 }
 
+// AN IMAGE IS FETCHED ONCE, where the machine holds none, and one that could not be says so.
+//
+// Mutation: pull whatever `image inspect` says.
+func TestAClosedBoxsImageIsFetchedWhereItIsAbsent(t *testing.T) {
+	t.Parallel()
+	absent := `[ -e "$NOTES/pulled" ] && echo sha256:1 || { echo 'No such image: img' >&2; exit 1; }`
+	for name, want := range map[string]struct {
+		scripts map[string]string
+		took    []string
+		fails   bool
+	}{
+		"held":    {map[string]string{"image": "echo sha256:1"}, []string{"image"}, false},
+		"absent":  {map[string]string{"image": absent, "pull": `touch "$NOTES/pulled"`}, []string{"image", "pull", "image"}, false},
+		"no more": {map[string]string{"image": absent, "pull": "echo 'not found' >&2; exit 1"}, []string{"image", "pull"}, true},
+	} {
+		l, _, calls := closedRuntime(t, want.scripts)
+		if err := l.FetchImage(t.Context()); (err != nil) != want.fails || err != nil && !strings.Contains(err.Error(), "not found") {
+			t.Errorf("%s: %v", name, err)
+		}
+		if got := verbs(calls()); !slices.Equal(got, want.took) {
+			t.Errorf("%s: it took %q, want %q", name, got, want.took)
+		}
+	}
+}
+
 // A BOX THAT IS STOPPED ENDS BY ITSELF where its command heeds the end of its stdin,
 // its client left to see it out: killed as it makes the box, a client can leave one
 // that no removal found, and one that dies because its caller has stopped listening

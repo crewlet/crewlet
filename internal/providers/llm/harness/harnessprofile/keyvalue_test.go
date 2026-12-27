@@ -74,7 +74,7 @@ func TestAValueTheHarnessTakesForNoKeyIsNone(t *testing.T) {
 	const at = "https://entry.example.com/v1"
 	const fallback = "fallback_model:\n  provider: openrouter\n  model: m\n  "
 	const named = "\n    base_url: https://llm.openrouter.example/v1\n"
-	const launchs = `base_url: "${OPENROUTER_BASE_URL}" ` + writtenMark
+	launchs := markedLine("${OPENROUTER_BASE_URL}", "")
 	p, _ := Builtin("hermes")
 	settings := p.AddressRules()[0]
 	rules := []AddressRule{settings, settings.OfLogin(".hermes/.env"), settings}

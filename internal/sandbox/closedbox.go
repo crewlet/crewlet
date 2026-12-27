@@ -24,7 +24,7 @@ import (
 // which end with the engine, and with them a command that reads its stdin.
 
 // ErrImageAbsent is a closed box whose image this machine does not hold. It is not
-// fetched for one: somebody is waiting for the command.
+// fetched for one: somebody is waiting for the command ([Local.FetchImage]).
 var ErrImageAbsent = errors.New("its image is not on this machine")
 
 // ClosedSpec is what a closed box is given.
@@ -108,6 +108,13 @@ func (l *Local) RunClosed(ctx context.Context, spec ClosedSpec, argv []string, s
 	}
 	code, _ := hostExit(state, "")
 	return fmt.Errorf("sandbox: the command of a closed box ended with exit status %d", code)
+}
+
+// FetchImage has this machine hold the backend's image, for the closed boxes to come:
+// a pull where it holds none, which takes as long as the image is large.
+func (l *Local) FetchImage(ctx context.Context) error {
+	_, err := l.imageID(ctx)
+	return err
 }
 
 // lastingWriter is a caller's writer that a box's client can write to until the box is

@@ -32,7 +32,8 @@ func TestAnEvictionStopsEveryIdentityLogCountingTheNode(t *testing.T) {
 	self := s.nodeID
 	const away = "node-away"
 	r := onDutysClock(&retention{fleet: back.Fleet, state: s, db: back.Store, nodeID: self,
-		cfg: config.TrackerRetention{MinAgeRaw: "1ns"}})
+		estate: func() statelog.ReadEstate { return s.estate().Reader() },
+		cfg:    config.TrackerRetention{MinAgeRaw: "1ns"}})
 	identity := identityLogs(t, s)
 	for _, running := range identity {
 		for range 3 {
@@ -376,7 +377,8 @@ func TestALogWithoutEvictionsLetsGoOfANodeEvictedOnEveryOther(t *testing.T) {
 		}
 	}
 	r := onDutysClock(&retention{fleet: e.backends.Fleet, state: s, db: e.backends.Store, nodeID: s.nodeID,
-		cfg: config.TrackerRetention{MinAgeRaw: "1ns"}})
+		estate: func() statelog.ReadEstate { return s.estate().Reader() },
+		cfg:    config.TrackerRetention{MinAgeRaw: "1ns"}})
 	gone := coord.NodePositions{NodeID: away, At: time.Now().UTC().Add(-time.Hour),
 		Domains: map[string]coord.DomainPosition{}}
 	point := coord.BackupPoint{Owner: s.nodeID, At: provedAt(time.Now()), Verified: true,

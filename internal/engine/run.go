@@ -547,6 +547,9 @@ type Engine struct {
 	// boxMemory is the room the node has for its boxes and what it sized it by
 	// ([Engine.limitMemory]), nil until its first company's lines are sized.
 	boxMemory atomic.Pointer[boxMemory]
+	// questionOnLine is whether a box that Ask Crewlet answers from has the memory that
+	// the node keeps for one ([Engine.roomForQuestion]).
+	questionOnLine atomic.Bool
 	// readingsBudget is the most bytes the readings of its runs hold at
 	// once, sized with its lines ([Engine.limitMemory]); zero until they are.
 	readingsBudget atomic.Int64
@@ -949,7 +952,8 @@ type Engine struct {
 
 	// modules is the packages of the company's modules ([Engine.Modules]), programs
 	// the host that runs the programs in them, made as it is first needed, and
-	// preparing what compiles them ahead (moduleprograms.go).
+	// preparing what readies the company's next questions ahead of them: those
+	// programs, compiled (moduleprograms.go), and the image of Ask Crewlet's box.
 	modules   *modulekeep.Packages
 	programs  func() programHost
 	preparing sync.WaitGroup

@@ -111,6 +111,25 @@ func TestAnEventSaysWhatItsFileSays(t *testing.T) {
 	}
 }
 
+// TestADeliverySaysWhenAtAPlaceOfItsOwn holds that each kind of event may say it at
+// another place, and that one which says none, or something else, takes its arrival.
+func TestADeliverySaysWhenAtAPlaceOfItsOwn(t *testing.T) {
+	t.Parallel()
+	w := tracker(t).Webhook
+	sent, edited := time.Date(2026, 12, 26, 20, 0, 0, 0, time.UTC), time.Date(2026, 12, 27, 9, 30, 0, 0, time.UTC)
+	for body, want := range map[string]time.Time{
+		`"created_at": "2026-12-26T20:00:00Z"`:                                                   sent,
+		`"created_at": "2026-12-26T20:00:00Z", "comment": {"edited_at": "2026-12-27T09:30:00Z"}`: edited,
+		`"created_at": "2026-12-26T20:00:00Z", "comment": {"edited_at": null}`:                   sent,
+		`"comment": {"body": "hello"}`:                                                           {},
+		`"comment": {"edited_at": "soon"}`:                                                       {},
+	} {
+		if got := read(t, w, `{"type": "comment", "action": "created", `+body+`}`).At; !got.Equal(want) {
+			t.Errorf("%s happened at %s, want %s", body, got, want)
+		}
+	}
+}
+
 // TestAnItemIsNamedByItsIDOrNotAtAll holds that a turn is never charged to a key,
 // which another item may have once this one moves.
 func TestAnItemIsNamedByItsIDOrNotAtAll(t *testing.T) {

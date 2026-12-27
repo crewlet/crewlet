@@ -51,7 +51,7 @@ func PlaceCopy(ctx context.Context, log CheckpointLog, at DomainPosition, remove
 	case start > at.Seq && first <= at.Seq:
 		return nil, nil
 	case start > at.Seq:
-		_, lacks, err = removedUnseen(ctx, TrimWord{Of: removed}, Checkpoint{
+		_, lacks, err = removedUnseen(ctx, log, TrimWord{Of: removed}, Checkpoint{
 			At:      Position{Stream: at.Stream, Generation: at.Generation, Seq: at.Seq},
 			KeyedTo: at.StreamCreatedAt, NewestAt: at.NewestStoredAt,
 		}, LogEnds{First: first, Last: last})

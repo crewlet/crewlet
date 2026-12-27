@@ -365,6 +365,7 @@ func (c *Coordinator) settleFiles(ctx context.Context, req LaunchRequest, box Sa
 		})
 		var outside *outsideHomeError
 		switch {
+		case err != nil && settled.LeftOnly: // The run's own start takes that out, or says that it stays.
 		case errors.As(err, &outside):
 			return false, Because(WhySignInAddress, fmt.Errorf("sandbox: %q in box %s is a link to a file outside the "+
 				"box's home, which the engine leaves as it is, and %s: %w", rule.Path, box.ID(), outsideNeeds(settled), err))
@@ -487,6 +488,12 @@ func launchedBy(req LaunchRequest, box Sandbox) harnessprofile.Launched {
 	return by
 }
 
+// fitted is what [fitEnvironment] leaves to the run: [RunRequest.Held] and [RunRequest.Stated].
+type fitted struct {
+	held   map[string]string
+	stated []harnessprofile.StatedSignIn
+}
+
 // fitEnvironment makes the run's environment fit what box's files say of who signs it in.
 //
 // THE ENTRY'S ADDRESS GOES WITH THE ENTRY'S KEY: where a person's own signs in to that provider
@@ -496,19 +503,20 @@ func launchedBy(req LaunchRequest, box Sandbox) harnessprofile.Launched {
 // AN ADDRESS THAT A SHELL PROFILE SETS is held to what a file's is, and held is what the run's
 // wrapper sets after the profile ([RunRequest.Held]). A key of the launch's that the profile
 // sets anew is left out with its address, so a profile that does so only where it is asked
-// leaves the run with neither.
-func fitEnvironment(ctx context.Context, req LaunchRequest, box Sandbox) (held map[string]string, err error) {
+// leaves the run with neither. WHAT IS LEFT OF THE LAUNCH'S is what the run's settings state
+// ([harnessprofile.AddressRule.Stated]).
+func fitEnvironment(ctx context.Context, req LaunchRequest, box Sandbox) (fit fitted, err error) {
 	by := launchedBy(req, box)
 	if !slices.ContainsFunc(req.Spec.AddressFiles, func(rule harnessprofile.AddressRule) bool { return rule.Concerns(by) }) {
-		return nil, nil
+		return fit, nil
 	}
 	files, err := NewHomeFiles(box, metaName)
 	if err != nil {
-		return nil, err
+		return fit, err
 	}
 	if holder, holds := Inner(box).(loginHolder); holds {
 		if by.Values, err = keyValues(ctx, box, holder, req.Spec.LoginPaths); err != nil {
-			return nil, err
+			return fit, err
 		}
 	}
 	rules := append(slices.Clone(req.Spec.AddressFiles), loginRules(req.Spec)...)
@@ -516,7 +524,7 @@ func fitEnvironment(ctx context.Context, req LaunchRequest, box Sandbox) (held m
 	for i, rule := range rules {
 		content, readErr := addressFile(ctx, files, rule.Path)
 		if readErr != nil && !loops(readErr) {
-			return nil, settingsStay(fmt.Errorf("sandbox: %q in box %s may say where the run's model is called, and it could "+
+			return fit, settingsStay(fmt.Errorf("sandbox: %q in box %s may say where the run's model is called, and it could "+
 				"not be read: %w", rule.Path, box.ID(), readErr))
 		}
 		contents[i], said = content, said || req.Spec.Naming.SaidIn(rule, content, by)
@@ -524,7 +532,7 @@ func fitEnvironment(ctx context.Context, req LaunchRequest, box Sandbox) (held m
 	between := &harnessprofile.AddressNames{}
 	between.Gather(rules, contents, by)
 	if err = ownBetween(ctx, box, rules[0], rules[0].AsksKeys(by, between), rules[0].AsksAddresses(between), by, between); err != nil {
-		return nil, err
+		return fit, err
 	}
 	if rules[0].BringsAddress(by) {
 		keysBeside(ctx, box, rules[0].Beside(by, between))
@@ -550,7 +558,9 @@ func fitEnvironment(ctx context.Context, req LaunchRequest, box Sandbox) (held m
 			delete(req.Spec.Env, name)
 		}
 	}
-	held, moved := rules[0].Held(by, between)
+	var moved []string
+	fit.held, moved = rules[0].Held(by, between)
+	fit.stated = rules[0].Stated(by)
 	if len(moved) > 0 {
 		log.WarnContext(ctx, "sandbox_sign_in_address_held", "sandbox_id", box.ID(), "variables", moved,
 			"detail", "a shell profile of the box sets these addresses of a model provider the launch brings a key for, "+
@@ -559,14 +569,14 @@ func fitEnvironment(ctx context.Context, req LaunchRequest, box Sandbox) (held m
 	}
 	variable, provider := req.Spec.Naming.Of(by) // With its address left out, none is named by the entry's key.
 	if said || variable == "" {
-		return held, nil
+		return fit, nil
 	}
 	for _, rule := range rules {
 		names, lessErr := rewriteIn(ctx, box, rule.Path, addressFile, (*HomeFiles).WriteWithin, func(content []byte) ([]byte, []string, error) {
 			return req.Spec.Naming.LessAuto(rule, content)
 		})
 		if lessErr != nil {
-			return nil, Because(WhySignInAddress, fmt.Errorf("sandbox: %q in box %s leaves the run's provider to the harness, where the "+
+			return fit, Because(WhySignInAddress, fmt.Errorf("sandbox: %q in box %s leaves the run's provider to the harness, where the "+
 				"launch names one, and the engine could not comment that out; take %s out of it, or name the provider "+
 				"there: %w", rule.Path, box.ID(), strings.Join(names, ", "), lessErr))
 		}
@@ -578,7 +588,7 @@ func fitEnvironment(ctx context.Context, req LaunchRequest, box Sandbox) (held m
 	log.InfoContext(ctx, "sandbox_provider_named", "sandbox_id", box.ID(), "variable", variable, "provider", provider,
 		"detail", "the launch brings the key and the address of this provider, and nothing in the run's environment "+
 			"or the harness's settings names another, so the launch names it")
-	return held, nil
+	return fit, nil
 }
 
 // settingsStay is err, of a file of the harness's settings, classed as a person's to clear
@@ -660,7 +670,7 @@ func namesBetween(ctx context.Context, box Sandbox, runner Runner, rules []harne
 		}
 		between.Answered(ids)
 	}
-	if names && between.AsksRelease() {
+	if names && rules[0].AsksRelease(by, between) {
 		if between.Release, err = namer.HarnessRelease(ctx, box); errors.Is(err, ErrUnheard) {
 			return nil, neverAsked(box, err)
 		} else if err != nil {
@@ -725,9 +735,9 @@ const ownAnswered = "crewlet-variables-asked"
 // finds holding NONE OF THE KEYS BY BRINGS, and what the harness has in it there
 // ([harnessprofile.Holding]); and each of addresses it finds holding another value than by
 // gives it, with that value, and has whether each of those is set there, to nothing too. A KEY
-// IS ANSWERED BY ITS NAME ALONE, never a value. Asked in a shell of its own, which has what the profile exports and no more, and against the launch's
-// keys as the launch has them, by names of the question's own: the profile may have set the
-// key's.
+// IS ANSWERED BY ITS NAME ALONE, never a value. Asked in a shell of its own, which has what
+// the profile exports and no more, and against the launch's keys as the launch has them, by
+// names of the question's own: the profile may have set the key's.
 func ownVariables(ctx context.Context, box Sandbox, names, addresses []string, by harnessprofile.Launched) (
 	own map[string]harnessprofile.Holding, moved map[string]string, has map[string]bool, err error) {
 	env := maps.Clone(by.Env)
