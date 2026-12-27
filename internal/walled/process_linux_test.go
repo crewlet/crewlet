@@ -116,6 +116,9 @@ func init() {
 			}
 		},
 		"take threads": func(context.Context, *Channel, *net.TCPConn) { startThreads() },
+		"kill itself": func(context.Context, *Channel, *net.TCPConn) {
+			_ = unix.Tgkill(os.Getpid(), unix.Gettid(), unix.SIGKILL)
+		},
 		"compute": func(context.Context, *Channel, *net.TCPConn) {
 			for range runtime.GOMAXPROCS(0) {
 				go func() {
@@ -137,8 +140,9 @@ func init() {
 		},
 		"send without an end": func(ctx context.Context, ch *Channel, _ *net.TCPConn) { _, _ = ch.SendStream(ctx, &endless{}) },
 
-		"nothing": func(ctx context.Context, _ *Channel, _ *net.TCPConn) { <-ctx.Done() },
-		"stay":    func(context.Context, *Channel, *net.TCPConn) { select {} },
+		"nothing":          func(ctx context.Context, _ *Channel, _ *net.TCPConn) { <-ctx.Done() },
+		"panic at the end": func(ctx context.Context, _ *Channel, _ *net.TCPConn) { <-ctx.Done(); panic(theirs) },
+		"stay":             func(context.Context, *Channel, *net.TCPConn) { select {} },
 		"say goodbye": func(ctx context.Context, _ *Channel, conn *net.TCPConn) {
 			_, _ = io.WriteString(conn, "220 here\r\n")
 			<-ctx.Done()
@@ -418,6 +422,7 @@ func TestHowAProcessEnded(t *testing.T) {
 		"take memory":  {OutOfRoom, ""},
 		"take threads": {OutOfRoom, ""},
 		"compute":      {OutOfTime, ""},
+		"kill itself":  {Killed, ""},
 		"nothing":      {Killed, ""}, // by this case
 	} {
 		t.Run(what, func(t *testing.T) {
@@ -482,7 +487,8 @@ func TestAChannelThatClosesInALivingProcess(t *testing.T) {
 
 // A HAND-OVER THAT FINDS NO ROOM IS LOST AS A WHOLE, and by itself: a process with too few
 // descriptors left does no job with half of it, its engine hears that, and what goes on
-// there goes on.
+// there goes on. It takes three: one for the channel, one for the connection, and one more
+// for a moment, when Go makes a [net.TCPConn] of that.
 func TestAProcessWithoutADescriptorLeft(t *testing.T) {
 	echoes := func(ch *Channel) error {
 		if err := ch.Send(t.Context(), note{Said: "x"}); err != nil && !errors.Is(err, io.ErrClosedPipe) {
@@ -490,7 +496,7 @@ func TestAProcessWithoutADescriptorLeft(t *testing.T) {
 		}
 		return ch.Receive(t.Context(), &note{})
 	}
-	for _, left := range []uint64{0, 1} {
+	for _, left := range []uint64{0, 1, 2} {
 		on := here
 		on.settling = 50 * time.Millisecond
 		p, err := on.start(t.Context(), Command{Name: "echo", Memory: 256 << 20})
@@ -522,7 +528,7 @@ func TestAProcessWithoutADescriptorLeft(t *testing.T) {
 		}
 		t.Cleanup(func() { _ = ch.Close() })
 		if err := echoes(ch); !errors.Is(err, io.ErrUnexpectedEOF) {
-			t.Errorf("a channel with room for %d of the two came to %v, want %v", left, err, io.ErrUnexpectedEOF)
+			t.Errorf("a channel to one with %d left came to %v, want %v", left, err, io.ErrUnexpectedEOF)
 		}
 		if n, err := mine.Read(make([]byte, 1)); n != 0 || err == nil {
 			t.Errorf("its connection is still open: %d bytes, %v", n, err)
@@ -672,6 +678,30 @@ func TestAProcessIsToldToEnd(t *testing.T) {
 		if !errors.Is(p.Err(), ErrStopped) {
 			t.Errorf("it ended with %v, want %v", p.Err(), ErrStopped)
 		}
+	}
+}
+
+// WHAT ENDED A PROCESS FIRST IS WHAT IS TOLD, since the rest comes of it. A fault of its own
+// is told all the same where it came to that after it was told to end.
+func TestWhatEndedAProcess(t *testing.T) {
+	first := &EndError{Reason: BrokeRules, Why: "it lied"}
+	p := begun(t, "many", Command{})
+	p.end(first)
+	if err := p.Stop(t.Context()); err != nil {
+		t.Errorf("stopping one that is ended came to %v", err)
+	}
+	if err := p.Err(); !errors.Is(err, first) {
+		t.Errorf("it ended with %v, want %v", err, first)
+	}
+
+	p = begun(t, "many", Command{})
+	doing(t, p, "panic at the end", nil)
+	if err := p.Stop(t.Context()); err != nil {
+		t.Errorf("stopping one that panics came to %v", err)
+	}
+	var end *EndError
+	if err := p.Err(); !errors.As(err, &end) || end.Reason != Crashed || strings.Contains(err.Error(), theirs) {
+		t.Errorf("it ended with %v, want it crashed", err)
 	}
 }
 
