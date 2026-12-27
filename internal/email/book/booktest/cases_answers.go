@@ -1,6 +1,7 @@
 package booktest
 
 import (
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -229,6 +230,11 @@ func closingLosesNoAnswerUnderWay(w *world) {
 		if s := w.write(w.unasked("ben", in.Party)); s.State != "" || s.Reason != book.ReasonNoMail {
 			w.Errorf("somebody who wants no mail is written to first: %s", words(s))
 		}
+		// Nor under an address of his that only has another tag.
+		local, at, _ := strings.Cut(from, "@")
+		if s := w.write(w.unasked("maya", outsider(local+"+news@"+at))); s.State != "" || s.Reason != book.ReasonNoMail {
+			w.Errorf("somebody who wants no mail is written to under another name: %s", words(s))
+		}
 	}
 	// A draft that waits for other words is not under way: its agent says that none come.
 	in = w.taken(outsider("c@third.example"), "ben")
@@ -420,6 +426,22 @@ func aStoppedAnswerIsTheSentence(w *world) {
 	}
 	w.deliver(goodID)
 	w.is(two.ID, email.StateAnswered)
+
+	// He wrote twice, and each email has an answer of its own under way. The second one is
+	// stopped, and only what that was for gets the sentence.
+	older := w.taken(person("ada"), "ben")
+	w.hand(older.ID)
+	its := w.written(w.draft(older))
+	w.pass(time.Second)
+	newer := w.accepted(w.take(fine(named(w.mail(person("ada"), "ben"), older))))
+	w.check(w.written(w.draft(newer)), email.WordStop)
+	if n, before := len(w.sentences(newer.ID)), len(w.sentences(older.ID)); n != 1 || before != 0 {
+		w.Errorf("%d and %d sentences go out", n, before)
+	}
+	w.is(older.ID, email.StateHanded)
+	w.check(its, email.WordSend)
+	w.deliver(its)
+	w.is(older.ID, email.StateAnswered)
 }
 
 // The connection breaks after the last bytes, and nobody knows whether the email arrived.
@@ -448,6 +470,10 @@ func aThirdCopyNeverLeaves(w *world) {
 		}
 		if m := w.message(id); m.State != email.StateUnsure || copies != 2 || !w.isDue(id) {
 			w.Errorf("%s: after %d copies it is %q, and its agent hears of it: %v", name, copies, m.State, w.isDue(id))
+		}
+		w.end(id, "", email.Outcome{State: email.StateUnsure})
+		if w.isDue(id) {
+			w.Errorf("%s: its agent hears of it twice", name)
 		}
 	}
 	// A try that ended before its last bytes, or that the other server answered, left no
@@ -495,10 +521,14 @@ func aCheckWithoutAWord(w *world) {
 }
 
 // Something in an email ends the server that checks it, and the next one, and the next.
-// The fifth claim that nobody lived to end stops it.
+// The fifth claim that nobody lived to end stops it. Whoever waits hears the sentence, and
+// a draft that still waited for other words of its agent is over with it.
 func aDraftThatEndsItsServer(w *world) {
 	in := w.taken(tom, "maya")
-	id := w.written(w.draft(in))
+	waits, ends := w.draft(in), w.draft(in)
+	ends.Another = true
+	other, id := w.written(waits), w.written(ends)
+	w.check(other, email.WordRewriteSecret)
 	for range 4 {
 		w.claim(id)
 		w.pass(5 * time.Minute)
@@ -506,6 +536,9 @@ func aDraftThatEndsItsServer(w *world) {
 	w.lost(errOf(w.book.Claim(w.Context(), id, "fifth")), "the fifth claim")
 	if m := w.message(id); m.State != email.StateStopped || m.Reason != book.ReasonBroken || len(w.sentences(in.ID)) != 1 {
 		w.Errorf("it is %q for %q, with %d sentences", m.State, m.Reason, len(w.sentences(in.ID)))
+	}
+	if m := w.message(other); m.State != email.StateDropped || m.Reason != book.ReasonSentence || !m.Due.IsZero() {
+		w.Errorf("after the sentence a draft that wants other words is %q for %q", m.State, m.Reason)
 	}
 }
 

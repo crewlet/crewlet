@@ -134,11 +134,29 @@ func newWritersLeaveTheRest(w *world) {
 	if s := w.look(large(person("ada"))); s.Room.May != email.MayLater || s.Room.Limit != book.LimitSpace {
 		w.Errorf("the space is full: %s", words(s))
 	}
+	two := large(person("ada")) // of which each agent gets its own
+	two.Size = 4_000
+	if s := w.look(two); s.Room.May != email.MayYes {
+		w.Errorf("4,000 bytes for one agent find no room: %s", words(s))
+	}
+	two.To = append(two.To, email.Target{Agent: "ben"}, email.Target{Agent: "carl"})
+	if s := w.look(two); s.Room.Limit != book.LimitSpace {
+		w.Errorf("4,000 bytes for each of three agents: %s", words(s))
+	}
 	if u := w.used("", book.CounterBytes, ""); u.Used < before+90_000 || u.Ceiling != 100_000 {
 		w.Errorf("the space: %+v", u)
 	}
 	if u := w.used("", book.CounterBytesNew, ""); u.Used < 30_000 || u.Used > 31_000 || u.Ceiling != 50_000 {
 		w.Errorf("the strangers' half of the space: %+v", u)
+	}
+	// An email that nobody waits for is not saved then, and can be written again later.
+	first := w.unasked("maya", person("ada"))
+	first.Body.Bytes = make([]byte, 20_000)
+	if s := w.write(first); s.State != "" || s.Room.May != email.MayLater || s.Room.Limit != book.LimitSpace {
+		w.Errorf("an email without room for it: %s", words(s))
+	}
+	if _, found := w.find(first.ID); found {
+		w.Error("it was saved all the same")
 	}
 	// Whoever has an answer coming gets it, also from a full store.
 	w.answered(w.list(email.Filter{Agent: "maya", States: []email.State{email.StateAccepted}})[0])
@@ -235,6 +253,21 @@ func threeStoppedEmailsShutAWriterOut(w *world) {
 	}
 	if r := shut(eve); r.May != email.MayYes {
 		w.Errorf("another domain is shut out with it: %+v", r)
+	}
+
+	// Tim was shut out alone, at a domain that somebody knew. It stays so when nobody does
+	// any longer.
+	for range 3 {
+		stop(tim)
+	}
+	if _, err := w.book.Delete(w.Context(), email.Filter{Address: tom.Address}); err != nil {
+		w.Fatal(err)
+	}
+	if r := shut(tim); r.May != email.MayNo {
+		w.Errorf("three more of Tim's: %+v", r)
+	}
+	if r := shut(outsider("ann@customer.example")); r.May != email.MayYes {
+		w.Errorf("Ann pays for Tim: %+v", r)
 	}
 
 	// Two in a month, for a year, are nobody's third.

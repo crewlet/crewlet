@@ -3,6 +3,7 @@ package booktest
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -19,6 +20,7 @@ var wayCases = []suiteCase{
 	{"TwoWritersNeverShareAThread", twoWritersNeverShareAThread},
 	{"AFormerColleagueGoesOnInNoOldThread", aFormerColleagueGoesOnInNoOldThread},
 	{"OnlyTheFirstAgentOfAnEmailAnswers", onlyTheFirstAgentAnswers},
+	{"WhoeverGetsAnEmailFirstAnswersIt", whoeverGetsItFirstAnswers},
 	{"EveryRowNotAtRestIsDue", everyRowNotAtRestIsDue},
 	{"TheSameWakeIsSentAgainUntilTheSentence", theSameWakeIsSentAgain},
 	{"WhatMustWaitHidesNothingBehindIt", whatMustWaitHidesNothing},
@@ -150,6 +152,21 @@ func onlyTheFirstAgentAnswers(w *world) {
 	d.Agent = "ben"
 	if s := w.write(d); s.State != "" || s.Reason != book.ReasonNotYours {
 		w.Errorf("ben answers maya's email: %s", words(s))
+	}
+}
+
+// An email could not be taken for one agent, and was then taken for another, which their
+// server brought it for in a talk of its own. Brought again for the first, it is a copy.
+func whoeverGetsItFirstAnswers(w *world) {
+	a := w.mail(tom, "maya")
+	left := fine(a)
+	left.Gone = true
+	before := w.take(left)
+	bens := again(a)
+	bens.To = []email.Target{{Agent: "ben"}}
+	w.accepted(w.take(bens))
+	if s := w.take(again(a)); s.State != email.StateClosed || s.Reason != book.ReasonCopy || s.ID != before.ID {
+		w.Errorf("ben has it to answer, and brought for maya it is %s", words(s))
 	}
 }
 
@@ -355,6 +372,15 @@ func aClockThatRanAhead(w *world) {
 	}
 	w.check(draft, email.WordSend)
 	w.deliver(draft)
+
+	// What it dated came before anything that comes now, so an answer to the newest email of
+	// a thread is one to that as well.
+	next := w.accepted(w.take(fine(named(w.mail(tom, "maya"), handed))))
+	w.hand(handed.ID)
+	answer := w.written(w.draft(next))
+	w.check(answer, email.WordSend)
+	w.deliver(answer)
+	w.is(handed.ID, email.StateAnswered)
 
 	// Where nobody can be woken there is only the sentence left, and nobody knows when a day
 	// is over that such a clock began.
@@ -601,6 +627,24 @@ func anEmailIsTriedForFiveDays(w *world) {
 		w.Error("its agent is told twice")
 	}
 
+	// A server that dies at each try ends none of them, and whoever comes next finds that
+	// there were enough. If a copy may have arrived, nobody says that none did.
+	for state, leaves := range map[email.State]bool{email.StateUndelivered: false, email.StateUnsure: true} {
+		id := w.written(w.draft(w.taken(tom, "maya")))
+		w.check(id, email.WordSend)
+		for try := range 44 {
+			_, by := w.claim(id)
+			if leaves && try == 7 {
+				w.must(w.book.Ahead(w.Context(), id, by), "the last bytes")
+			}
+			w.pass(3 * time.Hour)
+		}
+		w.lost(errOf(w.book.Claim(w.Context(), id, "one more")), "a 45th try")
+		if m := w.message(id); m.State != state || !w.isDue(id) {
+			w.Errorf("after 44 tries that nobody ended it is %q, want %q, and its agent is told: %v", m.State, state, w.isDue(id))
+		}
+	}
+
 	// Email was turned off in the middle: the next try is at once when it is on again.
 	id = w.written(w.draft(w.taken(tom, "maya")))
 	w.check(id, email.WordSend)
@@ -627,6 +671,9 @@ func anEmailFromAnOldDomainNeverLeaves(w *world) {
 	w.check(tried, email.WordSend)
 	_, by := w.claim(tried)
 	w.end(tried, by, email.Outcome{Reason: "busy"})
+	rewrite := w.taken(eve, "maya")
+	again := w.written(w.draft(rewrite))
+	w.check(again, email.WordRewriteSecret)
 	w.set(func(l *book.Limits) { l.Domain = "new.example.com" })
 	w.pass(time.Hour)
 	for _, id := range []uuid.UUID{id, tried} {
@@ -643,4 +690,13 @@ func anEmailFromAnOldDomainNeverLeaves(w *world) {
 	} else if m := w.message(s.ID); m.Return.Domain() != "new.example.com" {
 		w.Errorf("the new one is from %q", m.Return)
 	}
+	// Its agent wrote other words since. Those are of the new domain, and they go.
+	if got := w.written(w.draft(rewrite)); got != again {
+		w.Fatal("the new words are another draft")
+	}
+	if m := w.message(again); m.Return.Domain() != "new.example.com" || !strings.HasSuffix(m.MessageID, "@new.example.com") {
+		w.Errorf("the new words are from %q, with the id %q", m.Return, m.MessageID)
+	}
+	w.check(again, email.WordSend)
+	w.deliver(again)
 }

@@ -25,7 +25,7 @@ import (
 // do. What becomes of an email is decided by internal/email/book alone.
 func New(l func() book.Limits) Book {
 	return &twin{limits: l, rows: map[uuid.UUID]book.Row{}, bodies: map[uuid.UUID]email.Body{},
-		counts: map[string]book.Count{}, blocked: map[string]string{}, moved: make(chan struct{})}
+		counts: map[counter][]book.Count{}, blocked: map[string]string{}, moved: make(chan struct{})}
 }
 
 type twin struct {
@@ -34,10 +34,12 @@ type twin struct {
 	mu      sync.Mutex
 	rows    map[uuid.UUID]book.Row
 	bodies  map[uuid.UUID]email.Body
-	counts  map[string]book.Count // by scope, counter and period
+	counts  map[counter][]book.Count // one for each period
 	blocked map[string]string
 	moved   chan struct{} // closed by the next change
 }
+
+type counter struct{ scope, name string }
 
 // view is the twin while its mutex is held.
 type view struct{ *twin }
@@ -108,14 +110,8 @@ func (v view) Held(agent string) (company, its int, err error) {
 	return company, its, nil
 }
 
-func (v view) Counts(scope, counter string) ([]book.Count, error) {
-	var counts []book.Count
-	for _, c := range v.counts {
-		if c.Scope == scope && c.Counter == counter {
-			counts = append(counts, c)
-		}
-	}
-	return counts, nil
+func (v view) Counts(scope, name string) ([]book.Count, error) {
+	return v.counts[counter{scope, name}], nil
 }
 
 func (v view) Blocked(address string) (string, error) { return v.blocked[address], nil }
@@ -137,7 +133,9 @@ func (v view) write(c book.Change, body email.Body) {
 		v.bodies[id] = body
 	}
 	for _, k := range c.Counts {
-		v.counts[k.Scope+" "+k.Counter+" "+string(k.Period)] = k
+		of := counter{k.Scope, k.Counter}
+		others := slices.DeleteFunc(slices.Clone(v.counts[of]), func(o book.Count) bool { return o.Period == k.Period })
+		v.counts[of] = append(others, k)
 	}
 	for _, b := range c.Blocks {
 		v.blocked[b.Address] = b.Why

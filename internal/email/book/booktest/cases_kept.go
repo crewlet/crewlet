@@ -18,6 +18,7 @@ var keptCases = []suiteCase{
 	{"ADeletionNamesSomething", aDeletionNamesSomething},
 	{"AnEmailErasedInTheMiddleIsOver", anEmailErasedInTheMiddle},
 	{"AnAnswerOutlivesItsAgent", anAnswerOutlivesItsAgent},
+	{"WhatAGoneAgentLeavesComesToRest", whatAGoneAgentLeaves},
 }
 
 func theListFindsWhatAFilterNames(w *world) {
@@ -71,13 +72,22 @@ func anErasedAddressIsNowhere(w *world) {
 	first := w.taken(tom, "maya")
 	w.answered(first)
 	w.must(w.book.Close(w.Context(), first.ID, true), "close")
+	w.check(w.another(first).ID, email.WordStop)
+	unsure := w.another(first).ID
+	w.check(unsure, email.WordSend)
+	for range 2 {
+		_, by := w.claim(unsure)
+		w.must(w.book.Ahead(w.Context(), unsure, by), "the last bytes")
+		w.end(unsure, by, email.Outcome{Unsure: true})
+		w.pass(5 * time.Minute)
+	}
 	w.taken(tom, "ben")
 	w.take(says(w.mail(tom, "ben"), email.WordSpam))
 	w.take(ruled(w.mail(tom, "ben"), "macros"))
 	other := w.taken(outsider("tim@customer.example"), "maya")
 	used, bytes := w.used("", book.CounterReceived, "day").Used, w.used("", book.CounterBytes, "").Used
 	n, err := w.book.Delete(w.Context(), email.Filter{Address: tom.Address})
-	if err != nil || n != 5 {
+	if err != nil || n != 7 {
 		w.Fatalf("%d emails went: %v", n, err)
 	}
 	if left := w.list(email.Filter{}); len(left) != 1 || left[0].ID != other.ID {
@@ -206,5 +216,52 @@ func anAnswerOutlivesItsAgent(w *world) {
 	}
 	if u := w.used("", book.CounterSent, "day"); u.Held != 0 {
 		w.Errorf("%d places are held for nobody", u.Held)
+	}
+}
+
+// What an agent that has gone had under way comes to rest one way or another, and is
+// deleted then. Nobody is left to be told, and whoever waited has heard something.
+func whatAGoneAgentLeaves(w *world) {
+	waits := map[string]email.Message{}
+	drafts := map[string]uuid.UUID{}
+	for _, name := range []string{"stopped by its check", "in need of other words", "ending its server", "from an old domain"} {
+		waits[name] = w.taken(person("ada"), "maya")
+		drafts[name] = w.written(w.draft(waits[name]))
+	}
+	stopped, ending, old := drafts["stopped by its check"], drafts["ending its server"], drafts["from an old domain"]
+	w.check(old, email.WordSend)
+	if _, err := w.book.Delete(w.Context(), email.Filter{Agent: "maya"}); err != nil {
+		w.Fatal(err)
+	}
+	w.check(stopped, email.WordStop)
+	w.check(drafts["in need of other words"], email.WordRewriteSecret)
+	for _, name := range []string{"stopped by its check", "in need of other words"} { // which nobody will write
+		if _, found := w.find(drafts[name]); found || len(w.sentences(waits[name].ID)) != 1 {
+			w.Errorf("a draft %s keeps whoever waits waiting", name)
+		}
+	}
+	for range 4 {
+		w.claim(ending)
+		w.pass(5 * time.Minute)
+	}
+	w.lost(errOf(w.book.Claim(w.Context(), ending, "fifth")), "the fifth claim")
+	w.set(func(l *book.Limits) { l.Domain = "new.example.com" })
+	w.lost(errOf(w.book.Claim(w.Context(), old, "late")), "a claim of an email from the old domain")
+	w.pass(24 * time.Hour)
+	for _, m := range w.due(email.Ripe{States: []email.State{email.StateHanded}}) {
+		w.end(m.ID, "", email.Outcome{State: email.StateClosed})
+	}
+	for name, in := range waits {
+		if _, found := w.find(drafts[name]); found {
+			w.Errorf("a draft %s is kept for nobody", name)
+		}
+		said := w.sentences(in.ID)
+		if len(said) != 1 {
+			w.Fatalf("with a draft %s whoever waited hears %d sentences", name, len(said))
+		}
+		w.deliver(said[0].ID)
+	}
+	if left := w.list(email.Filter{}); len(left) != 0 {
+		w.Errorf("%d emails are kept for nobody", len(left))
 	}
 }

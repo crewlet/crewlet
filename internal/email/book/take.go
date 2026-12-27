@@ -255,10 +255,17 @@ func (t *arriving) undecided() (agent string, open bool) {
 	return "", false
 }
 
-// stands is the standing of an email about which everything is decided.
+// stands is the standing of an email about which everything is decided. Its sender hears
+// one word for all whom it was written to, so where it was refused for some of them it is
+// that of the first who has it.
 func (t *arriving) stands() email.Standing {
 	if len(t.agents) == 0 {
 		return t.standing(Row{Message: email.Message{State: email.StateClosed}})
+	}
+	for _, agent := range t.agents {
+		if r := t.known[agent]; r.State != email.StateRefused {
+			return t.standing(r)
+		}
 	}
 	return t.standing(t.known[t.agents[0]])
 }
@@ -345,14 +352,14 @@ func (t *arriving) refuse(r Row) (email.Standing, error) {
 	if err := t.count(&r); err != nil {
 		return email.Standing{}, err
 	}
-	rows := t.each(r)
-	for i := range rows {
-		rows[i].Reason, rows[i].Keys.Ref = string(r.Word), email.Ref(rows[i].ID)
-		if err := t.step(&rows[i], email.StateRefused); err != nil {
+	for _, c := range t.each(r) {
+		c.Reason, c.Keys.Ref = string(r.Word), email.Ref(c.ID)
+		if err := t.step(&c, email.StateRefused); err != nil {
 			return email.Standing{}, err
 		}
+		t.known[c.Keys.Agent] = c
 	}
-	return t.standing(rows[0]), nil
+	return t.stands(), nil
 }
 
 // each is r, which is the first undecided agent's, and the rows of the others that are
@@ -374,11 +381,8 @@ func (t *arriving) each(r Row) []Row {
 // arrival says of it.
 func (t *arriving) of(agent string) Row {
 	r, known := t.known[agent]
-	switch {
-	case !known:
+	if !known {
 		r.ID = arrivalID(t.l.Now, t.same, agent)
-	case r.Keys.Word != t.wordKey: // what the check said was about something else
-		r.Word, r.Asked, r.Silent, r.Shuts = "", time.Time{}, 0, ShutsNobody
 	}
 	r.Agent, r.Kind, r.At = agent, t.a.Kind, t.l.Now
 	r.Subject = textcut.Within(t.a.Subject, maxSubject)
@@ -429,7 +433,7 @@ func (t *arriving) leave(r Row, room email.Room) (email.Standing, error) {
 // is used up it is not counted, so that a budget is never passed: it is then not taken
 // either, and counts when it is.
 func (t *arriving) count(r *Row) error {
-	if t.wasCounted || t.answered() {
+	if t.wasCounted {
 		return nil
 	}
 	room, err := t.toReceive(r.Agent, t.isNew)
@@ -471,18 +475,17 @@ func (t *arriving) accept(r Row, to email.State) (email.Standing, error) {
 	if err := t.count(&r); err != nil {
 		return email.Standing{}, err
 	}
-	rows := t.each(r)
-	for i := range rows {
+	for _, c := range t.each(r) {
 		state := to
 		if copied && to == email.StateAccepted {
-			state, rows[i].Reason = email.StateClosed, ReasonCopy
+			state, c.Reason = email.StateClosed, ReasonCopy
 		}
-		if err := t.keep(&rows[i], state, copied); err != nil {
+		if err := t.keep(&c, state, copied); err != nil {
 			return email.Standing{}, err
 		}
-		copied = true
+		copied, t.known[c.Keys.Agent] = true, c
 	}
-	return t.standing(rows[0]), nil
+	return t.stands(), nil
 }
 
 // keep puts a row with its file into the book: one that its agent will be woken with, one
@@ -535,34 +538,31 @@ func thread(ids []string) []string {
 // theirs, so nobody can be shown one. After too many in a day nothing is kept: whoever
 // brought it hears the same.
 func (t *arriving) line(to email.State, reason string) (email.Standing, error) {
-	var first *email.Standing
 	for _, agent := range t.agents {
 		r, known := t.known[agent]
-		if !known || r.State == email.StateChecked {
-			r = t.of(agent)
-			r.Reason = reason
-			if t.a.Kind != email.KindMail {
-				r = t.note(r)
-			} else if r.Counted.IsZero() {
-				r.Keys.Word, r.Keys.Writer, r.Keys.Domain = "", "", ""
-			}
-			kept, err := t.lined(known)
-			if err != nil {
+		if known && r.State != email.StateChecked {
+			continue
+		}
+		r = t.of(agent)
+		r.Reason = reason
+		if t.a.Kind != email.KindMail {
+			r = t.note(r)
+		} else if r.Counted.IsZero() {
+			r.Keys.Word, r.Keys.Writer, r.Keys.Domain = "", "", ""
+		}
+		kept, err := t.lined(known)
+		if err != nil {
+			return email.Standing{}, err
+		}
+		if kept {
+			if err := t.step(&r, to); err != nil {
 				return email.Standing{}, err
 			}
-			if kept {
-				if err := t.step(&r, to); err != nil {
-					return email.Standing{}, err
-				}
-			}
-			r.State = to
 		}
-		if first == nil {
-			s := t.standing(r)
-			first = &s
-		}
+		r.State = to
+		t.known[agent] = r
 	}
-	return *first, nil
+	return t.stands(), nil
 }
 
 // note is the row of an automatic reply or of a notice: its kind, its time and its thread.
@@ -695,8 +695,8 @@ func (t *arriving) stop(r *Row) error {
 		return err
 	}
 	different := map[string]bool{t.sameKey: true}
-	for _, o := range rows {
-		if stops(o.Word) && o.Party.Who == email.WhoOutsider && t.l.fresh(o.Asked, stoppedWithin) {
+	for _, o := range rows { // nobody else is at a domain that nobody knows
+		if stops(o.Word) && t.l.fresh(o.Asked, stoppedWithin) {
 			different[o.Keys.Same] = true
 		}
 	}
@@ -710,7 +710,7 @@ func (t *arriving) stop(r *Row) error {
 // has to take those (RFC 5321 section 4.5.1), and nobody can say there that he was shut
 // out by mistake if that is shut too.
 func (t *arriving) shutOut() (email.Room, error) {
-	if t.a.Writer.Who != email.WhoOutsider || t.a.Postmaster {
+	if t.a.Postmaster {
 		return roomy, nil
 	}
 	since := t.l.Now.Add(-ShutOutFor)
