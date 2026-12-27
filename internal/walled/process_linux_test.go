@@ -11,6 +11,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
@@ -18,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -132,15 +134,11 @@ func init() {
 		"kill itself": func(context.Context, *Channel, *net.TCPConn) {
 			_ = unix.Tgkill(os.Getpid(), unix.Gettid(), unix.SIGKILL)
 		},
-		"compute": func(context.Context, *Channel, *net.TCPConn) {
-			for range runtime.GOMAXPROCS(0) {
-				go func() {
-					for n := 0; ; n++ {
-						_ = n
-					}
-				}()
-			}
-			select {}
+		"compute": func(context.Context, *Channel, *net.TCPConn) { compute() },
+		// As one goes on that somebody took over.
+		"compute whatever it is told": func(context.Context, *Channel, *net.TCPConn) {
+			signal.Notify(make(chan os.Signal, 1), unix.SIGXCPU)
+			compute()
 		},
 		// For longer than a second, which is less than the two that the kernel then gives it.
 		"compute a little": func(ctx context.Context, ch *Channel, _ *net.TCPConn) {
@@ -461,18 +459,31 @@ func TestAProcessThatLiesIsEnded(t *testing.T) {
 	}
 }
 
+// compute takes every processor it is let use, and never ends.
+func compute() {
+	for range runtime.GOMAXPROCS(0) {
+		go func() {
+			for n := 0; ; n++ {
+				_ = n
+			}
+		}()
+	}
+	select {}
+}
+
 // HOW A PROCESS ENDED IS TOLD BY ITS KIND, and never with its words. What this machine did to it
 // is not told as a fault of its job, whose email would be refused for that.
 func TestHowAProcessEnded(t *testing.T) {
 	for what, want := range map[string]EndError{
-		"panic":               {Crashed, "a Go panic"},
-		"break Go":            {Crashed, "an error that Go does not go on after"},
-		"leave":               {Crashed, "it left without being told to"},
-		"leave badly":         {Crashed, "exit status 3"},
-		"take memory":         {OutOfRoom, ""},
-		"be refused a thread": {OutOfThreads, ""},
-		"compute":             {OutOfTime, ""},
-		"kill itself":         {Killed, ""},
+		"panic":                       {Crashed, "a Go panic"},
+		"break Go":                    {Crashed, "an error that Go does not go on after"},
+		"leave":                       {Crashed, "it left without being told to"},
+		"leave badly":                 {Crashed, "exit status 3"},
+		"take memory":                 {OutOfRoom, ""},
+		"be refused a thread":         {OutOfThreads, ""},
+		"compute":                     {OutOfTime, ""},
+		"compute whatever it is told": {OutOfTime, ""},
+		"kill itself":                 {Killed, ""},
 		// These two by this case.
 		"nothing":          {Killed, ""},
 		"compute a little": {Killed, ""},
@@ -501,6 +512,12 @@ func TestHowAProcessEnded(t *testing.T) {
 			}
 			if strings.Contains(err.Error(), theirs) {
 				t.Errorf("the error quotes it: %v", err)
+			}
+			if what == "compute" { // of which its engine is told, and does not guess
+				<-p.Done()
+				if by := p.cmd.ProcessState.Sys().(syscall.WaitStatus).Signal(); by != unix.SIGXCPU {
+					t.Errorf("it was ended by the signal %v", by)
+				}
 			}
 		})
 	}
