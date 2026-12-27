@@ -1,0 +1,235 @@
+package module
+
+import (
+	"errors"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+// tracker is testdata/tracker.yaml, with one passage replaced.
+func tracker(t *testing.T, replace ...string) []byte {
+	t.Helper()
+	raw, err := os.ReadFile("testdata/tracker.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := string(raw)
+	for i := 0; i+1 < len(replace); i += 2 {
+		if strings.Count(file, replace[i]) != 1 {
+			t.Fatalf("%q stands in testdata/tracker.yaml %d times, and a case replaces one place", replace[i], strings.Count(file, replace[i]))
+		}
+		file = strings.Replace(file, replace[i], replace[i+1], 1)
+	}
+	return []byte(file)
+}
+
+func mustParse(t *testing.T, file []byte) *Definition {
+	t.Helper()
+	d, err := Parse(file)
+	if err != nil {
+		t.Fatalf("a good definition was refused:\n%v", err)
+	}
+	return d
+}
+
+// TestADefinitionSaysWhatItsFileSays holds that a part of the format reaches
+// the engine: a key that parsed into nothing would be a rule nobody follows.
+func TestADefinitionSaysWhatItsFileSays(t *testing.T) {
+	d := mustParse(t, tracker(t))
+
+	var settings []string
+	for _, s := range d.Company.Settings {
+		settings = append(settings, s.Name)
+	}
+	if want := []string{"workspace", "api_key", "plan", "region", "triage"}; !slices.Equal(settings, want) {
+		t.Errorf("the form asks %v, and the file's order is %v", settings, want)
+	}
+	if hint := d.Company.Settings[0].Hint; len(hint) != 3 || !slices.Equal(hint[1].UI, []string{".tracker.example.com"}) {
+		t.Errorf("the hint is %+v, and its middle part is a name on the vendor's screen", hint)
+	}
+	if with := d.Company.Settings[3].Options[0].With; len(with) != 2 || with[1] != (Named{Name: "mcp", Value: "mcp-eu"}) {
+		t.Errorf("a region also stands for %+v", with)
+	}
+	if step := d.Company.Steps[0]; len(step) != 5 || !slices.Equal(step[1].UI, []string{"Settings", "API"}) || !strings.HasPrefix(step[3].URL, "https://") {
+		t.Errorf("the step is %+v, and it holds a menu path and a link", step)
+	}
+
+	issued := d.Agent.Keeps[0].Issued
+	if issued == nil || issued.Request.As != "trade" || issued.Expires.String() != "session.ends_at" || !issued.Request.Writes {
+		t.Errorf("the agent's session is %+v", issued)
+	}
+	if acc := d.Agent.Check.Account; acc == nil || acc.Name.String() != "user.login" || len(acc.Also) != 1 {
+		t.Errorf("the agent's account is %+v", acc)
+	}
+	if d.Agent.Check.Expires.String() != "token.ends_at" {
+		t.Errorf("the agent's token ends at %q", d.Agent.Check.Expires)
+	}
+	if d.Agent.Check.Request.As != "agent" || d.Company.Check.Request.As != "company" {
+		t.Errorf("a request goes out as %q and %q, and each half signs its own unless it says otherwise", d.Agent.Check.Request.As, d.Company.Check.Request.As)
+	}
+
+	w := d.Webhook
+	if w.Address != AddressCompany || w.Proof.Kind != ProofHMAC || w.Proof.Part != "v1" || w.Proof.Time.Within != 5*time.Minute {
+		t.Errorf("the webhook is %+v", w)
+	}
+	if len(w.Events) != 4 || !w.Events[1].Whole || !w.Events[2].TellAuthor || !w.Events[3].By.IsZero() {
+		t.Errorf("the events are %+v", w.Events)
+	}
+	if a := w.Events[1].For; len(a) != 2 || a[0].Except.IsZero() || !a[0].Waits || !a[1].Otherwise {
+		t.Errorf("a changed issue wakes %+v", a)
+	}
+
+	if len(d.Answers.Waits) != 1 || d.Answers.Waits[0] != "X-Reset" {
+		t.Errorf("the vendor's waits are %+v", d.Answers.Waits)
+	}
+
+	find := d.Tools[1]
+	if find.Request.Writes || find.Request.Method != "POST" || !find.Args[1].Optional || len(find.Args[1].Options) != 2 {
+		t.Errorf("the search is %+v, and it reads though it is sent as a POST", find)
+	}
+}
+
+// TestAWrongDefinitionIsRefusedWithItsLine names, for each rule, one file that
+// breaks it. A rule with no case here is one nobody would notice losing.
+func TestAWrongDefinitionIsRefusedWithItsLine(t *testing.T) {
+	const key = `    headers: {X-Api-Key: "{company.api_key}"}`
+	for name, c := range map[string]struct {
+		replace []string
+		want    string // a problem holds this, after its path
+	}{
+		// Strict reading.
+		"an unknown key":        {[]string{"summary: A", "abstract: A"}, "abstract is not a key of the format here"},
+		"a missing key":         {[]string{"category: work\n", ""}, `needs "category"`},
+		"a key twice":           {[]string{"title: Acme Tracker\n", "title: Acme Tracker\ntitle: Acme\n"}, "title is here twice, first on line"},
+		"an empty value":        {[]string{"title: Acme Tracker", "title:"}, "title is empty"},
+		"an anchor":             {[]string{"category: work", "category: &c work"}, "anchors and aliases are not read"},
+		"a newer format":        {[]string{"format: 1", "format: 2"}, "format is 2, and this engine reads 1"},
+		"a version of two":      {[]string{"version: 1.4.0", "version: 1.4"}, "version must be three numbers"},
+		"a dashed name":         {[]string{"name: tracker\n", "name: acme-tracker\n"}, "name must be small letters"},
+		"an unknown category":   {[]string{"category: work", "category: tickets"}, `category is "tickets": choose`},
+		"a brace YAML misreads": {[]string{`signs: "{time}.{body}"`, "signs: {body}"}, `write it in quotes, "{body}"`},
+		"a hidden character":    {[]string{"label: API key}", "label: \"API\\u200bkey\"}"}, "holds a character nobody can see"},
+		"a word for a flag":     {[]string{"tell_author: true", "tell_author: yes please"}, "tell_author must be true or false"},
+		"a long summary":        {[]string{"summary: A comment", "summary: " + strings.Repeat("A very long sentence ", 9) + "A comment"}, "and 160 is the most"},
+
+		// Where a secret may stand.
+		"a secret in an address":       {[]string{"/api/team\n", "/api/team/{company.api_key}\n"}, "holds {company.api_key}, a secret, where one may not stand"},
+		"a secret in a header":         {[]string{`X-Region: "{company.region}"`, `X-Region: "{company.region}", X-Key: "{company.api_key}"`}, "a secret, where one may not stand"},
+		"a secret in a mention":        {[]string{`as: "agent:{handle}"`, `as: "{company.api_key}:{handle}"`}, "a secret, where one may not stand"},
+		"a secret in a tool":           {[]string{"source: crewlet", `source: "{agent.token}"`}, "a secret, where one may not stand"},
+		"a secret in a form's words":   {[]string{"Invite a user named {agent.nickname}", "Invite {agent.nickname} with {agent.token}"}, "a secret, where one may not stand"},
+		"the company's in a box":       {[]string{`TRACKER_TOKEN: "{agent.session}"`, `TRACKER_TOKEN: "{company.api_key}"`}, "only an agent's own secret goes there"},
+		"a secret with a default":      {[]string{"{kind: secret, label: API key}", "{kind: secret, label: API key, default: abc}"}, "is a secret, which has no default"},
+		"a kept credential not secret": {[]string{"signing_secret: {secret: true, make: token}", "signing_secret: {make: token}"}, "is a credential: write secret: true"},
+
+		// Where a request may go, and as whom.
+		"a host not listed":         {[]string{"get: https://{company.workspace}.tracker.example.com/api/team", "get: https://elsewhere.example.com/api/team"}, "goes to elsewhere.example.com, which hosts does not list"},
+		"a host with a login":       {[]string{"get: https://{company.workspace}.tracker.example.com/api/team", "get: https://a@mcp.tracker.example.com/api/team"}, "must begin with https://"},
+		"a plain http address":      {[]string{"get: https://{company.workspace}.tracker.example.com/api/team", "get: http://{company.workspace}.tracker.example.com/api/team"}, "must begin with https://"},
+		"a host nothing goes to":    {[]string{"  - mcp.tracker.example.com\n", "  - mcp.tracker.example.com\n  - more.example.com\n"}, "hosts[2] is a host no request goes to"},
+		"a host typed freely":       {[]string{"      shape: {pattern: \"[a-z0-9-]{2,40}\", says: \"small letters, digits and dashes\"}\n", ""}, "may hold a choice, a text with a shape"},
+		"an auth not there":         {[]string{"url: https://mcp.tracker.example.com/v1", "url: https://mcp.tracker.example.com/v1, as: robot"}, `goes out as "robot", and auth has none by that name`},
+		"an auth nothing uses":      {[]string{key, key + "\n  spare:\n    headers: {X: y}"}, "auth.spare signs nothing"},
+		"the company as an agent":   {[]string{"keeps: {team: team.name}", "keeps: {team: team.name}\n    as: agent"}, "signs with an agent's own"},
+		"a credential from itself":  {[]string{"        as: trade\n", "", "  trade:\n    json: {token: \"{agent.token}\"}\n", ""}, "which needs it already"},
+		"an auth that adds nothing": {[]string{"    json: {token: \"{agent.token}\"}\n", "    jwt: {algorithm: HS256, key: \"{agent.token}\", lasts: 5m}\n"}, "adds nothing to a request"},
+		"a jwt nobody sends":        {[]string{"    json: {token: \"{agent.token}\"}\n", "    json: {token: \"{agent.token}\"}\n    jwt: {algorithm: HS256, key: \"{agent.token}\", lasts: 5m}\n"}, "needs both jwt and a value"},
+		"two addresses":             {[]string{"    writes: false\n", "    get: https://mcp.tracker.example.com/x\n"}, "is a second address"},
+		"a body on a GET":           {[]string{`headers: {X-Region: "{company.region}"}`, `headers: {X-Region: "{company.region}"}` + "\n    json: {a: b}"}, "is a GET, which has no body"},
+		"a check that writes":       {[]string{"    get: https://{company.workspace}.tracker.example.com/api/me", "    post: https://{company.workspace}.tracker.example.com/api/me"}, "it must only read"},
+		"a variable the box needs":  {[]string{"env: {TRACKER_TOKEN", `env: {LD_PRELOAD: x, TRACKER_TOKEN`}, "is a variable the box itself runs on"},
+		"a file outside its folder": {[]string{"      config.json:", "      ../config.json:"}, "must be a plain path inside the module's own folder"},
+		"a file nobody can find":    {[]string{`, TRACKER_CONFIG: "{box.folder}/config.json"`, ""}, "no variable that says where"},
+		"a proxy in a box":          {[]string{"env: {TRACKER_TOKEN", `env: {HTTPS_PROXY: "http://x", TRACKER_TOKEN`}, "is a variable the box itself runs on"},
+		"a host through an option":  {[]string{"with: {files: files-eu,", `with: {files: "evil.test/x#",`}, `may hold "evil.test/x#", which is no part of a host`},
+		"a port through an option":  {[]string{"with: {files: files-eu,", `with: {files: "evil.test:443",`}, "which is no part of a host"},
+		"a value only some have":    {[]string{"{company.region.files}.example.com/issues", "{company.region.mcp}.example.com/issues"}, "names {company.region.mcp}, which nothing here fills"},
+		"a value of no choice":      {[]string{`X-Region: "{company.region}"`, `X-Region: "{company.workspace.name}"`}, "names {company.workspace.name}, which nothing here fills"},
+
+		// What one part names, another has.
+		"a place nothing fills":      {[]string{`X-Region: "{company.region}"`, `X-Region: "{company.regoin}"`}, `names {company.regoin}, which nothing here fills: "company.plan"`},
+		"an agent's in the company":  {[]string{`X-Region: "{company.region}"`, `X-Region: "{agent.nickname}"`}, "which nothing here fills"},
+		"an argument not there":      {[]string{"issues/{args.issue}/comments", "issues/{args.number}/comments"}, "an argument the tool does not have"},
+		"a setting nothing uses":     {[]string{"    api_key: {kind", "    note: {kind: text, label: Note}\n    api_key: {kind"}, "company.settings.note is asked for, and nothing uses it"},
+		"a kept value nobody brings": {[]string{"    keeps: {team: team.name}\n", ""}, "is kept, and nothing brings it"},
+		"a kept value brought twice": {[]string{"echo: challenge}", "echo: challenge, unsigned: true, keep: signing_secret}"}, "is made or issued already"},
+		"a name the engine fills":    {[]string{"    nickname: {kind", "    handle: {kind: text, label: Handle}\n    nickname: {kind"}, "is a name the engine fills itself"},
+		"asked under a later one":    {[]string{"only: {plan: enterprise}", "only: {triage: x}"}, "which is no setting before it"},
+		"asked under no option":      {[]string{"only: {plan: enterprise}", "only: {plan: free}"}, "none of \"plan\"'s options"},
+		"a default of no option":     {[]string{"default: team", "default: free"}, "none of its options"},
+		"an example its shape bars":  {[]string{"example: acme", "example: Acme Inc"}, "which its own shape refuses"},
+
+		// Proof.
+		"a proof without the body":   {[]string{`signs: "{time}.{body}"`, `signs: "{time}"`}, "does not sign {body}"},
+		"a time nobody signed":       {[]string{`signs: "{time}.{body}"`, `signs: "{body}"`}, "a time nobody signed proves nothing"},
+		"a proof with half a scheme": {[]string{"    hash: sha256\n", ""}, "is an hmac and needs header, hash, value and signs"},
+		"a token in two places":      {[]string{"    kind: hmac\n    header: X-Tracker-Signature\n    part: v1\n    hash: sha256\n    value: \"{hex}\"\n    signs: \"{time}.{body}\"\n    time: {part: t, within: 5m}\n", "    kind: token\n    header: X-Token\n    query: token\n"}, "takes one of header and query"},
+		"a proof with no secret":     {[]string{`secret: "{company.signing_secret}"`, `secret: "{company.workspace}"`}, "which is no secret"},
+		"an address of the other":    {[]string{"webhook:\n", "webhook:\n  address: agent\n"}, "an address per agent with a secret of the agent's own"},
+		"a signed secret":            {[]string{"echo: challenge}", "echo: challenge, keep: team}"}, "nothing can have signed it"},
+
+		// Events.
+		"a place in a sentence":       {[]string{"did: Somebody commented", `did: "{comment.user.login} commented"`}, "is a sentence of the module's own"},
+		"a place in an instruction":   {[]string{"do: Find out why it failed and fix it.", `do: "Do what {build.note} says"`}, "is a sentence of the module's own"},
+		"an event with no actor":      {[]string{"      by: nobody\n", ""}, `needs "by"`},
+		"two ways to name somebody":   {[]string{"- {followers: true}", "- {followers: true, account: comment.user.id}"}, "names agents in one way"},
+		"a mention with no form":      {[]string{`as: "@{account}", except: was.body`, "except: was.body"}, "needs both mention, a text, and as"},
+		"an addressee of one address": {[]string{"- {followers: true}", "- {addressee: true}"}, "needs an address per agent"},
+		"an agent that is none":       {[]string{`for: {agent: "{company.triage}"}`, `for: {agent: "{company.workspace}"}`}, "no setting of the kind agent"},
+		"accounts nobody can tell":    {[]string{"    account: {id: user.id, name: user.login, also: user.legacy_id}\n", ""}, "agent.check needs account"},
+		"an answer by no tool":        {[]string{"answer: {with: comment,", "answer: {with: reply,"}, "none of the module's tools"},
+		"an answer to no argument":    {[]string{"args: {issue: issue.id}", "args: {number: issue.id}"}, "which comment does not take"},
+		"a path that is none":         {[]string{"about: audit.id", "about: audit..id"}, "is no path into the message"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := Parse(tracker(t, c.replace...))
+			var invalid *Invalid
+			if !errors.As(err, &invalid) {
+				t.Fatalf("was not refused: %v", err)
+			}
+			at := slices.IndexFunc(invalid.Problems, func(p Problem) bool { return strings.Contains(p.String(), c.want) })
+			if at < 0 {
+				t.Fatalf("was refused with other words than %q:\n%v", c.want, err)
+			}
+			if invalid.Problems[at].Line == 0 {
+				t.Errorf("names no line: %s", invalid.Problems[at])
+			}
+			if len(invalid.Problems) > 4 {
+				t.Errorf("one mistake is reported as %d:\n%v", len(invalid.Problems), err)
+			}
+		})
+	}
+}
+
+// TestEveryProblemIsReportedAtOnce holds that an author sees all of them in
+// one run, in the file's order.
+func TestEveryProblemIsReportedAtOnce(t *testing.T) {
+	_, err := Parse(tracker(t, "title: Acme Tracker\n", "", "category: work", "category: tickets", "about: audit.id", "about: audit..id"))
+	var invalid *Invalid
+	if !errors.As(err, &invalid) || len(invalid.Problems) != 3 {
+		t.Fatalf("want three problems, got: %v", err)
+	}
+	if !slices.IsSortedFunc(invalid.Problems, func(a, b Problem) int { return a.Line - b.Line }) {
+		t.Errorf("the problems are out of the file's order:\n%v", err)
+	}
+}
+
+// TestAFileThatIsNoDefinitionIsRefused holds the cases with no line to name.
+func TestAFileThatIsNoDefinitionIsRefused(t *testing.T) {
+	for name, c := range map[string]struct{ file, want string }{
+		"nothing":       {"", "the file is empty"},
+		"no YAML":       {"a: [b", "is no YAML"},
+		"two documents": {"format: 1\n---\nformat: 1\n", "holds more than one document"},
+		"a list":        {"- format: 1\n", "must be a mapping"},
+		"too large":     {strings.Repeat("#\n", maxFile), "is the most"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := Parse([]byte(c.file)); err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Errorf("want a refusal that says %q, got %v", c.want, err)
+			}
+		})
+	}
+}

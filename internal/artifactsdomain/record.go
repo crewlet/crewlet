@@ -32,6 +32,7 @@ var versionedFields = statelog.RecordFields{
 		Equals: string(artifacts.KindBrand)},
 	{Name: "VersionPayload.Brand", Path: []string{"mutation", "version", "brand"}},
 	{Name: "Subject.Kind comment", Path: []string{"subject", "k"}, Equals: string(KindComment)},
+	{Name: "Subject.Kind module", Path: []string{"subject", "k"}, Equals: string(KindModule)},
 	{Name: "RecordEnvelope.Op inbox_marks", Path: []string{"op"}, Equals: string(OpInboxMarks)},
 	{Name: "CommentNotify.WorkingFor.Grants",
 		Path: []string{"mutation", "notify", "working_for", "grants"}},
@@ -145,6 +146,11 @@ const (
 	// OpInboxMarks moves a person's marks over their comment notices by one
 	// gesture, on the person's own reader subject (marks.go).
 	OpInboxMarks OpKind = "inbox_marks"
+
+	// OpKeep keeps a module's package or holds a released one again, and
+	// OpRelease marks one the current settings no longer name.
+	OpKeep    OpKind = "keep"
+	OpRelease OpKind = "release"
 )
 
 // OpKinds are every op, in the order they are documented. A FOLDER'S OPS
@@ -155,7 +161,7 @@ var OpKinds = []OpKind{
 	OpTrash, OpRestore, OpPurgeBegin, OpPurge, OpRemove, OpPin, OpUnpin, OpOpened, OpLinkWorkItem,
 	OpReadElevated, OpEviction, OpGeneration, OpBarrier, OpTrimmed, OpMove, OpRename,
 	OpAdopt, OpClear, OpCommentOpen, OpCommentReply, OpCommentEdit, OpCommentRemove,
-	OpCommentResolve, OpCommentReopen, OpInboxMarks,
+	OpCommentResolve, OpCommentReopen, OpInboxMarks, OpKeep, OpRelease,
 }
 
 // CommentOps are every op on a comment thread's subject, in the order they are

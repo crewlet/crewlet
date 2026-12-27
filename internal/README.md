@@ -104,6 +104,8 @@
 | `oidc` | The OpenID Connect relying party for the one issuer a node configures (ADR-0185): discovery, PKCE S256, the code exchange and every ID token check. Holds no session; `api/authapi` signs the person in |
 | `oidc/oidctest` | An OpenID Connect issuer a test serves itself over https: discovery, keys, PKCE-checked codes and ID tokens a test reshapes to prove each refusal |
 | `mcp/catalogue` | The MCP servers this build knows: the curated table, the one recognition of a configured server by address or command, and the search of a community registry |
+| `module/pack` | A module as one file: the archive its author publishes, written the same each time and read with every bound held before a byte is unpacked, and the digest that names it. |
+| `module/registry` | Fetches a module's package from the container registry it was published to: one request for a pinned digest, the manifest only for a version somebody typed, public packages only. |
 | `meet` | A meet between agent seats: its record (who is in it and in which run, its budget, how it closed; no words but its title), the transitions that return each change with its row, and the store over the fleet's. |
 | `decision` | The shape of a structured ask (question, two to four options, recommendation, evidence, role) and its validation, shared by the tracker and executor asks that put a choice to a person. |
 | `delegated` | Delegated decisions (ADR-0125): the typed act of a request that waits on a person, how a panel's verdicts combine, and the engine's limits, escalating paths and required checks that bound a delegate; values only. |
@@ -265,6 +267,8 @@
 | `pushduty` | The duty that tells people on their devices what has come to wait on them: what is news, what is held back, and how much at once. |
 | `personpush` | What waits on a person, said as their own devices are told it: one line for each thing, worded from the domains' rows. |
 | `panics` | The one way a contained panic is read: every `recover()` that keeps a defect from ending the process calls `Recovered`, which names the panicking function and its kind and tells the observers. |
+| `module` | The format an integration outside the engine is written in: `module.yaml`, read strictly and checked as a whole, with the small language of its templates, paths and conditions. |
+| `module/deliver` | Reads one webhook delivery by a module's definition: the proof over its raw bytes, the handshake, the event it is, and the agents it wakes. Pure. |
 | `integration` | The app-neutral reconcile spine for external surfaces: the finding/phase vocabulary, the who-acts schedule, the fleet-singleton worker, the disconnect intent and the tool roll-up; `integrationtest` certifies every reconciler. |
 | `capability` | What one agent seat can reach, as the seat is told it: a pure snapshot of its access, the closed list of what counts as a change, the difference between two snapshots, and the two prompt sections that say them. |
 | `fleetsecrets` | The company's credential store on the coordination KV: this package owns the sealing key, coordination owns the bytes; an operator view and a separate engine view over one bucket. |
