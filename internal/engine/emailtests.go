@@ -128,7 +128,9 @@ func (e *Engine) judgeEmailDoor(ctx context.Context, judge func(s *emailServer) 
 	}
 	s.mu.Unlock()
 	if moved {
-		log.InfoContext(ctx, "email_door_"+string(state), "was", string(was))
+		log.InfoContext(ctx, "email_door_moved", "state", string(state), "was", string(was))
+	}
+	if (was == coord.MailOpen) != (state == coord.MailOpen) {
 		e.kickEmail()
 	}
 	e.statusRowsMoved()
