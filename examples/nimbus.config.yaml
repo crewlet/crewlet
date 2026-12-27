@@ -295,6 +295,7 @@ api:
       # max_session_lifetime: 168h
       # max_idle_timeout: 12h
       # max_step_up: 1h
+      # max_issuer_grace: 4h
       # min_password_length: 16
 
     # A MANAGED company document: the ids of the tokens below that alone

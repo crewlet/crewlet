@@ -136,9 +136,14 @@ func (p *moduleParser) Parse(ctx context.Context, w types.RawWebhook, r *Registr
 		return nil, nil
 	}
 
+	agents, told := r.agentsOn(p.Connection)
+	if !told {
+		return nil, &Deferral{Reason: DeferUnreadAccounts, Err: fmt.Errorf(
+			"this node has not read yet who each agent is at %s", p.Connection)}
+	}
 	var unread error
 	company := deliver.Company{
-		Agents:    r.agentsOn(p.Connection),
+		Agents:    agents,
 		Addressee: w.Handle,
 		Setting: func(place string) (string, bool) {
 			value, ok, err := p.Setting(ctx, place)

@@ -1449,6 +1449,7 @@ api:
                                  #   at most 168h (default 168h)
       max_idle_timeout: 720h     # 15m..720h (default 720h)
       max_step_up: 24h           # 5m..24h (default 24h)
+      max_issuer_grace: 24h      # 0s..24h (default 24h)
       issuer_second_factor: none # none (default) | admins | everyone: the
                                  #   least the company's
                                  #   sign_in.issuer_second_factor may ask
@@ -1461,6 +1462,10 @@ api:
                                        #   /auth/oidc/callback, jwks_uri
                                        #   external_url + /auth/oidc/jwks;
                                        #   the keyring holds at most 4
+      offline_access: false      # true for an issuer that gives a refresh
+                                 #   token only for this scope. The hourly
+                                 #   check then misses a sign-out there
+                                 #   whose notice was lost (default false)
     audit:
       changes: 9600h    # 2160h..24000h (default 9600h = 400 days)
       sessions: 2160h   # 168h..9600h   (default 2160h = 90 days), and never
@@ -1555,6 +1560,11 @@ dictation:                # optional: voice dictation, on with no setup. See
   max_concurrent: 0       # live dictations at once; 0 = 4 per available core
   session_seconds: 300    # the longest dictation, by time and audio (1..3600)
   idle_seconds: 15        # ends one that sends no audio (1..300)
+
+modules:                  # optional: the list of integrations to offer
+  store: ghcr.io/crewlet/integrations/store   # the default. Your own copy of
+                          #   the signed list, or none to offer none; an
+                          #   installed module never needs it
 
 operate:                  # optional: the operate grant, for whatever runs this
                           #   engine. See the Operate guide
@@ -1918,6 +1928,8 @@ modules:
 
 [`crewlet module add`](../reference/cli.md#crewlet-module-add) writes an entry for you, after showing what the module asks for.
 
+What there is to install comes from a signed list, the store, which each node reads from a container registry when somebody opens it and keeps for an hour. The list names every package by its digest, so a changed list or package is refused. [`modules.store`](#tier-a) in a node's own configuration names a copy of the list, or `none`.
+
 - **The digest decides.** The engine fetches the package with that digest and refuses any other bytes, wherever they come from. The package has to say the version you write.
 - **A change that names a module fetches its package**, checks it and has the company keep it in its [object store](../concepts/object-store.md), and only then takes effect. A package that can't be fetched, isn't the one the digest names or can't be kept refuses the change at `modules.<name>`, saying why, and nothing changes.
 - **An installed module needs no registry.** Every node reads the package from the object store and saves a copy in `modules/` beside its database, which is what it starts from while the object store is still coming up. A node with neither starts without its company, says so in its log (`module_not_on_this_node`) and applies the company once it has read the package.
@@ -1957,7 +1969,7 @@ roles:
 - **What the engine keeps for a connection** isn't in the settings. It is sealed under a name of its own: `MODULE_STRIPE__SIGNING_SECRET` for the company's, `MODULE_STRIPE__TOKEN__ADA` for one agent's, and `CONNECTION_STRIPE_EU__STRIPE__TOKEN__ADA` at a second connection called `stripe_eu`. Disconnecting deletes all of it. A secret the settings name stays.
 - **An app in another's place starts afresh.** The name holds the module's, so a connection you point at another `module` never hands it what was given to the first: every agent is asked again.
 - **Its events arrive at `/webhooks/<connection>`**, or at `/webhooks/<connection>/<agent>` for a module with an address per agent, and wake [whom the module's file says](../concepts/event-system.md#a-modules-event-wakes-agents). A connection taken out of the settings takes none from then on: its address answers `404`.
-- **A name under `integrations`** that is neither an integration of the engine's own nor an installed module's is refused. A second connection to one module takes a name of its own and says which `module` it is.
+- **A name under `integrations`** that is neither an integration of the engine's own nor an installed module's is refused. A second connection to one module takes a name of its own and says which `module` it is. No connection is called `google` or `store`: those are pages of the dashboard already.
 
 ## Knowledge
 
@@ -2026,6 +2038,10 @@ sign_in:
   step_up_seconds: 3600                  # 300..86400 (default 1 hour): how long a
                                          #   proof of identity authorises a sensitive
                                          #   change before it is asked again
+  issuer_grace_seconds: 14400            # 0..86400 (default 4 hours): how long a
+                                         #   session opened through the node's issuer
+                                         #   goes on past the hour it is asked in,
+                                         #   while the issuer doesn't confirm it
   issuer_second_factor: none             # none (default) | admins | everyone: who
                                          #   also gives their own second factor after
                                          #   signing in through the node's issuer.

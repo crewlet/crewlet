@@ -141,6 +141,8 @@ op status
 op sweep
 op trimmed
 op update
+session.IssuerCheck.id
+session.IssuerCheck.since
 statelog.CarriedEviction.at
 statelog.CarriedEviction.by
 statelog.CarriedEviction.lost

@@ -285,6 +285,22 @@
             "boolean",
             "null"
           ]
+        },
+        "offline_access": {
+          "anyOf": [
+            {
+              "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$"
+            },
+            {
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$"
+            }
+          ],
+          "description": "Ask the issuer for offline_access, for an issuer that gives a refresh token only then. With it, the hourly check still ends the session of a closed account, but not one whose sign-out at the issuer Crewlet never heard of. Default false.",
+          "type": [
+            "boolean",
+            "string",
+            "null"
+          ]
         }
       },
       "type": [
@@ -1350,6 +1366,32 @@
         "null"
       ]
     },
+    "NodeModules": {
+      "additionalProperties": false,
+      "properties": {
+        "store": {
+          "anyOf": [
+            {
+              "maxLength": 512
+            },
+            {
+              "pattern": "\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}"
+            }
+          ],
+          "description": "Container registry address of the signed list of modules the Integrations page offers. Empty = ghcr.io/crewlet/integrations/store. Name your own copy of the list for a node with no route to it, or none to offer none: modules are then added by address or as files. An installed module never needs the list.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "type": [
+        "object",
+        "null"
+      ]
+    },
     "Operate": {
       "additionalProperties": false,
       "properties": {
@@ -1846,6 +1888,15 @@
         },
         "max_idle_timeout": {
           "description": "Longest idle limit the company may set (default 720h, 15m..720h).",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "max_issuer_grace": {
+          "description": "Longest sign_in.issuer_grace_seconds the company may set (default 24h, 0s..24h).",
           "type": [
             "string",
             "number",
@@ -2898,6 +2949,9 @@
     },
     "logging": {
       "$ref": "#/$defs/Logging"
+    },
+    "modules": {
+      "$ref": "#/$defs/NodeModules"
     },
     "node": {
       "$ref": "#/$defs/Node"

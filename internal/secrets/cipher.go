@@ -339,5 +339,9 @@ func AADForCredential(credentialID, field string) string {
 	return "iam_credential/" + credentialID + "/" + field
 }
 
+// AADForIssuerCheck binds what an identity issuer is asked again with to the one
+// sign-in it was given to (internal/issuercheck).
+func AADForIssuerCheck(id string) string { return "issuer_check/" + id }
+
 // AADForDocument is the associated data for a whole-config document.
 const AADForDocument = "company_config/document"

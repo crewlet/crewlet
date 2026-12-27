@@ -11,17 +11,23 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/api/setupapi"
 	"github.com/crewlet/crewlet/internal/api/webhooks"
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/e2e/standintest"
+	"github.com/crewlet/crewlet/internal/fleetsecrets"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/notify"
+	"github.com/crewlet/crewlet/internal/secrets"
 )
 
 // noApps completes no GitHub App and knows no Atlassian site: the edge asks
@@ -30,33 +36,57 @@ type noApps struct{ webhooks.AppCompleter }
 
 func (noApps) Resolve(context.Context, string) (string, error) { return "", nil }
 
+// theTracker is the made-up tracker at an address the company gives, where an
+// agent signs in with its token itself.
+func theTracker(t *testing.T) string {
+	t.Helper()
+	file, err := os.ReadFile("../module/testdata/tracker.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := strings.NewReplacer(
+		`"{company.workspace}.tracker.example.com"`, `"{company.site}"`,
+		"    workspace:\n", "    site: {kind: url, label: Site}\n    workspace:\n",
+		"Bearer {agent.session}", "Bearer {agent.token}",
+	).Replace(string(file))
+	// Quoted: YAML reads a brace a value begins with as keys.
+	return regexp.MustCompile(`https://\{company\.workspace\}\.tracker\.example\.com(/api/\S*)`).
+		ReplaceAllString(doc, `"{company.site}$1"`)
+}
+
 // TestAModulesFileWakesAnAgent is the inbound half of a module end to end: the
-// made-up tracker installed and connected in the company's document, a delivery
-// signed as its vendor signs one and sent over HTTP, a running engine, and the
+// made-up tracker installed and connected in the company's document, the token
+// pasted for an agent, which the engine signs in with to learn who that is
+// there, a delivery signed as the vendor signs one and sent over HTTP, and the
 // agent it names, woken once and told what the file says. Nothing on the way
 // knows the app, and nothing arrives once the connection is gone.
 func TestAModulesFileWakesAnAgent(t *testing.T) {
 	t.Parallel()
 	const connection = "tracker"
-	file, err := os.ReadFile("../module/testdata/tracker.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
+	vendor := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/api/team" && r.Header.Get("X-Api-Key") == "example-key":
+			_, _ = w.Write([]byte(`{"ok": true, "team": {"name": "Acme"}}`))
+		case r.URL.Path == "/api/me" && r.Header.Get("Authorization") == "Bearer example-token":
+			_, _ = w.Write([]byte(`{"ok": true, "user": {"id": "u-9", "login": "ada"}}`))
+		default:
+			w.WriteHeader(http.StatusUnauthorized)
+		}
+	}))
+	t.Cleanup(vendor.Close)
 
 	n := startNode(t, nodeSpec{
-		packages: moduletest.Packages{moduletest.Digest: string(file)},
+		packages: moduletest.Packages{moduletest.Digest: theTracker(t)},
 		company: func(doc string) string {
+			doc = strings.Replace(doc, ceoSeat, ceoSeat+"    integrations: {tracker: {enabled: true}}\n", 1)
 			return strings.Replace(doc, "roles:\n", `modules:
   tracker: {source: ghcr.io/acme/crewlet-tracker, version: 1.4.0, digest: "`+moduletest.Digest+`"}
 integrations:
-  tracker: {settings: {workspace: acme, api_key: example-key, triage: ceo}}
+  tracker: {settings: {site: "`+vendor.URL+`", workspace: acme, api_key: example-key, triage: ceo}}
 roles:
 `, 1)
 		},
 	})
-	if err := n.engine.Registry().RegisterAccount(connection, "ceo", []string{"u-9"}, "ada"); err != nil {
-		t.Fatal(err)
-	}
 	// WHAT THE VENDOR SIGNS WITH the engine makes itself, once it looks after
 	// the connection.
 	var secret string
@@ -64,6 +94,25 @@ roles:
 		var made bool
 		secret, made = n.engine.LookupSecret(module.SpaceOf(connection, connection).SecretName("signing_secret", ""))
 		return made
+	})
+	// WHO THE AGENT IS THERE it learns by signing in with what its form sealed.
+	by := iam.Actor{Name: "test", Kind: iam.ActorOperator}
+	forms := n.engine.SetupSecrets(fleetsecrets.New(n.engine.Backends().Fleet, n.engine.Cipher()))
+	if err := forms.Set(t.Context(), module.SpaceOf(connection, connection).SecretName("token", "ceo"), "example-token",
+		secrets.Author{Name: by.Name, Kind: string(by.Kind)}, secrets.SourceSetup, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	agents := n.engine.SeatAccessAPI(func(context.Context) (*config.Company, string, error) {
+		return n.engine.Company().Config, "", nil
+	}, nil, func() bool { return false })
+	if err := agents.Sync(t.Context(), setupapi.AccessSync{
+		Kind: connection, Handles: []string{"ceo"}, AfterSave: true, By: by,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the agent to be known by the account it signs in to", func() bool {
+		party, _ := n.engine.Registry().ByExternalID(connection, "u-9")
+		return party.Handle == "ceo"
 	})
 	edge, err := webhooks.New(webhooks.Options{
 		Secrets:   func() webhooks.Secrets { return webhooks.Secrets{} },

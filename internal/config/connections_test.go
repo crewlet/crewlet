@@ -151,6 +151,54 @@ roles:
 	}
 }
 
+// AN AGENT IS TURNED ON WHERE THERE IS SOMETHING FOR IT, a form of its own or a
+// tool. One that is off may stand anywhere: an update that takes both away
+// leaves it so.
+func TestAnAgentIsOnWhereAModuleHasSomethingForIt(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		form, tool, on bool
+		want           []string
+	}{
+		"a form":                 {form: true, on: true},
+		"a tool":                 {tool: true, on: true},
+		"nothing":                {on: true, want: []string{"roles[0].integrations.stripe"}},
+		"nothing, and it is off": {},
+	} {
+		d := stripeDefinition()
+		if !tc.form {
+			d.Agent = nil
+		}
+		if tc.tool {
+			d.Tools = []module.Tool{{Name: "refund"}}
+		}
+		c := withModules(t, stripe+fmt.Sprintf("integrations: {stripe: {}}\nroles: [{name: Ada, integrations: {stripe: {enabled: %t}}}]\n", tc.on))
+		if err := c.AttachModules(t.Context(), packages{stripeDigest: d}); err != nil {
+			t.Fatal(err)
+		}
+		if got := moduleFaults(c.Validate()); !slices.Equal(got, tc.want) {
+			t.Errorf("with %s for it the agent is refused at %q, want %q", name, got, tc.want)
+		}
+	}
+}
+
+// AN INTEGRATION OF THE ENGINE'S OWN IS NEVER A CONNECTION, however its name is
+// written: none is read as one, and none is written in its place.
+func TestAnIntegrationOfTheEnginesOwnIsNoConnection(t *testing.T) {
+	t.Parallel()
+	var c config.Integrations
+	if err := json.Unmarshal([]byte(`{"expo": {}, "Slack": {}, "stripe": {}}`), &c); err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Connections) != 1 || c.Expo == nil || c.Slack == nil {
+		t.Errorf("it reads as %+v", c)
+	}
+	c.Connections["slack"] = config.Connection{}
+	if out, err := json.Marshal(c); err == nil || !strings.Contains(err.Error(), "slack") {
+		t.Errorf("a connection is written over Slack: %s (%v)", out, err)
+	}
+}
+
 // A NAME CREWLET DOESN'T HAVE IS TAKEN FOR A MODULE'S, so what is wrong with a
 // misspelt one is its name, and the key beneath it is only where that shows.
 func TestAMisspeltIntegrationIsToldByItsName(t *testing.T) {
@@ -182,11 +230,11 @@ roles:
 	var told []string
 	for _, w := range c.AdvisoryWarnings() {
 		if strings.Contains(w.Path, "stripe") {
-			told = append(told, w.Path+": "+w.Message)
+			told = append(told, w.Path+" ("+w.Item+"): "+w.Message)
 		}
 	}
-	if len(told) != 2 || !strings.HasPrefix(told[0], "integrations.stripe.settings.secret_key: ") || !strings.Contains(told[0], "Secret key") ||
-		!strings.HasPrefix(told[1], "roles[0].integrations.stripe.settings.nickname: ") {
+	if len(told) != 2 || !strings.HasPrefix(told[0], "integrations.stripe.settings.secret_key (Secret key): ") ||
+		!strings.HasPrefix(told[1], "roles[0].integrations.stripe.settings.nickname (Nickname): ") {
 		t.Errorf("what is missing is told as %q", told)
 	}
 }
@@ -427,15 +475,19 @@ func TestAConnectionsNameIsJudgedBeforeItsForm(t *testing.T) {
 	t.Parallel()
 	c := connected(t, "  linear: {source: ghcr.io/acme/crewlet-linear, version: 2.1.0, digest: "+stripeDigest+"}\n"+
 		"integrations: {stripe_eu: {module: stripe}}\n", true)
+	long := strings.Repeat("s", 41)
 	for _, tc := range []struct{ name, installed, at, says string }{
 		{"stripe_us", "stripe", "", ""},
+		{long[1:], "stripe", "", ""},
 		{"stripe", "stripe", "", ""},
 		{"stripe_eu", "stripe", "integrations.stripe_eu", "taken already"},
 		{"slack", "stripe", "integrations.slack", "taken already"},
 		{"check_interval_seconds", "stripe", "integrations.check_interval_seconds", "taken already"},
 		{"linear", "stripe", "integrations.linear", "is an installed module"},
 		{"stripe-us", "stripe", "integrations.stripe-us", "small letters, digits and single underscores"},
+		{long, "stripe", "integrations." + long, "at most 40 characters"},
 		{"store", "stripe", "integrations.store", "call this connection something else"},
+		{"google", "stripe", "integrations.google", "call this connection something else"},
 		{"stripe_us", "stirpe", "integrations.stripe_us.module", "no module is installed under modules.stirpe"},
 	} {
 		var at, says string
