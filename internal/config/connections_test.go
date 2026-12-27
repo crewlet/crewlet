@@ -207,6 +207,8 @@ func TestAMisspeltIntegrationIsToldByItsName(t *testing.T) {
 	for _, doc := range []string{
 		"name: Acme\nintegrations:\n  gihub: {token: x}\n",
 		"name: Acme\nroles:\n  - name: Ada\n    integrations: {expoo: {level: viewer}}\n",
+		"name: Acme\nroles:\n  - name: Ada\n    integrations: {expoo: {enabled: true, level: viewer}}\n",
+		"name: Acme\nroles:\n  - name: Ada\n    integrations: {expoo: {scope: [x]}}\n",
 	} {
 		_, err := config.ParseCompany([]byte(doc))
 		if err == nil || !strings.Contains(err.Error(), "the spelling of the integration's name") {
@@ -420,7 +422,7 @@ func TestALaterLevelOfAModuleIsARaise(t *testing.T) {
 func TestAnAgentsLevelIsOneOfItsModules(t *testing.T) {
 	t.Parallel()
 	for level, want := range map[string]string{
-		"": "", "read": "", "admin": "", "owner": `"owner" is no level of Stripe: write read, refund or admin`,
+		"": "", "read": "", "admin": "", "owner": `"owner" is no level of Stripe: write "read", "refund" or "admin"`,
 	} {
 		err := levelled(t, level, true, true).ValidateAdmission()
 		if want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {

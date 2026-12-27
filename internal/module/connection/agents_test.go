@@ -870,7 +870,7 @@ func TestNothingIsMadeForAnAgentWhileTheStoreIsSilent(t *testing.T) {
 func deskLevels(t *testing.T) string {
 	t.Helper()
 	return desk(t, "    account: {id: id, name: name, also: [login, email]}\n",
-		"    account: {id: id, name: name, also: [login, email]}\n    level: roles\n",
+		"    account: {id: id, name: name, also: [login, email]}\n    level: roles[]\n",
 		"\nauth:\n", `
   access:
     levels:

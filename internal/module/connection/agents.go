@@ -107,6 +107,9 @@ func (v vendor) Steps(
 			step.Verb, step.Text = seataccess.VerbMint, "Paste a new "+words.And(labels(refused))
 		}
 	case seataccess.OpLevel:
+		if len(v.Module.Levels()) == 0 {
+			return nil
+		}
 		step.Verb, step.Text = seataccess.VerbRerole, "Give its account the level "+v.levelNamed(want.Level)+" at "+v.Module.Title
 	case seataccess.OpDisable:
 		step.Verb, step.By = seataccess.VerbRevoke, seataccess.ByCrewlet
