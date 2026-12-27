@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -75,7 +76,7 @@ type turnedVendor struct {
 	good func(w http.ResponseWriter, r *http.Request, issued int)
 	// where names r's endpoint, "" for one the vendor does not have.
 	where  func(r *http.Request) string
-	issued int
+	issued atomic.Int64 // a launch and the poll ask for several at once
 }
 
 func (v *turnedVendor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -85,8 +86,7 @@ func (v *turnedVendor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case v.at:
 		v.says.write(w)
 	default:
-		v.issued++
-		v.good(w, r, v.issued)
+		v.good(w, r, int(v.issued.Add(1)))
 	}
 }
 

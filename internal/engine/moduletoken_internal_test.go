@@ -277,7 +277,7 @@ func TestABoxAndAToolCallShareOneCredential(t *testing.T) {
 		e, c := deskEngine(t, v)
 		seat := c.Org.AgentSeatByHandle("builder")
 		given := givenNow(t, e, c, seat, launchable(t, c, seat))
-		asked := v.issued
+		asked := v.issued.Load()
 		file := func(given sandbox.Given) string { return given.Setup[0].Files[deskSession] }
 		signs := func() string {
 			t.Helper()
@@ -294,9 +294,9 @@ func TestABoxAndAToolCallShareOneCredential(t *testing.T) {
 			}
 			return signed
 		}
-		if got := signs(); got == "" || got != file(given) || v.issued != asked+1 {
+		if got := signs(); got == "" || got != file(given) || v.issued.Load() != asked+1 {
 			t.Errorf("a tool's request is signed with %q, after %d more asks, want the box's %q after its own alone",
-				got, v.issued-asked, file(given))
+				got, v.issued.Load()-asked, file(given))
 		}
 		time.Sleep(59 * time.Minute)
 		got := signs()
@@ -544,8 +544,8 @@ func TestWhoAModuleIssuesNothing(t *testing.T) {
 			t.Errorf("%s: issued %t (%v), told as refused %t, as settling %t", handle, issued, link.err, tokens.refused(), tokens.settling())
 		}
 	}
-	if v.issued != 0 {
-		t.Errorf("the desk was asked %d times", v.issued)
+	if v.issued.Load() != 0 {
+		t.Errorf("the desk was asked %d times", v.issued.Load())
 	}
 }
 
@@ -605,8 +605,8 @@ func TestAnAccountThatIsNotThereIsIssuedNothing(t *testing.T) {
 					t.Errorf("a wait clears it: %t, and it takes away what was issued before: %t", passes, link.withdrawn())
 				}
 			}
-			if got != tc.want || (v.issued > 0) != (tc.want == issues) {
-				t.Errorf("it %s (%v), after %d requests, want that it %s", got, link.err, v.issued, tc.want)
+			if got != tc.want || (v.issued.Load() > 0) != (tc.want == issues) {
+				t.Errorf("it %s (%v), after %d requests, want that it %s", got, link.err, v.issued.Load(), tc.want)
 			}
 		})
 	}
@@ -627,11 +627,11 @@ func TestAModuleIssuesForTheRevisionThatRuns(t *testing.T) {
 		", integrations: {desk: {enabled: true}}", "").Replace(deskDocument), issuingDesk)
 	issued := func(c *Company) bool {
 		t.Helper()
-		before := v.issued
+		before := v.issued.Load()
 		_, tokens := e.seatResolver(t.Context(), c, c.Org.AgentSeatByHandle("builder"), toolTokenLife)
 		_, issued := tokens.link(buildersDesk).Lookup(buildersDesk)
-		if !issued && (!tokens.settling() || v.issued != before) {
-			t.Errorf("it is told as %v, after %d requests, want as waiting and none", tokens.link(buildersDesk).err, v.issued-before)
+		if !issued && (!tokens.settling() || v.issued.Load() != before) {
+			t.Errorf("it is told as %v, after %d requests, want as waiting and none", tokens.link(buildersDesk).err, v.issued.Load()-before)
 		}
 		return issued
 	}
