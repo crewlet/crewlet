@@ -33,6 +33,8 @@ var limitCases = []suiteCase{
 	{"AFullDayStaysFull", aFullDayStaysFull},
 	{"TheSameWordsAgainCostNothing", theSameWordsAgainCostNothing},
 	{"AnAgentsBudgetIsItsOwn", anAgentsBudgetIsItsOwn},
+	{"OneFirstEmailUntilTheyAnswer", oneFirstEmailUntilTheyAnswer},
+	{"AThreadTakesFiveAnswersADay", aThreadTakesFiveAnswers},
 	{"AMonthThatIsUsedUpIsANoWithItsDate", aMonthThatIsUsedUp},
 	{"ManyAtOnceNeverPassOneLimit", manyAtOnceNeverPassOneLimit},
 }
@@ -736,6 +738,67 @@ func anAgentsBudgetIsItsOwn(w *world) {
 	}
 	if u := w.used("", book.CounterReceived, "day"); u.Used != 3 {
 		w.Errorf("three emails count %d times for the company", u.Used)
+	}
+}
+
+// NOBODY GETS TWO EMAILS THAT HE DID NOT ASK FOR, whichever agents write them: one that still
+// waits for other words stands there too, and what the check stopped is no answer of his.
+func oneFirstEmailUntilTheyAnswer(w *world) {
+	to := outsider("new@fresh.example")
+	bens := func(what string, want email.May) {
+		w.Helper()
+		if s := w.write(w.unasked("ben", outsider("new+again@fresh.example"))); s.Room.May != want || want != email.MayYes && s.Room.Limit != book.LimitUnanswered {
+			w.Errorf("%s, ben writes first as well: %s", what, words(s))
+		}
+	}
+	id := w.written(w.unasked("maya", to))
+	bens("in its check", email.MayNo)
+	w.check(id, email.WordRewriteAdvertising)
+	bens("while maya is to write other words", email.MayNo)
+	if got := w.written(w.unasked("maya", to)); got != id {
+		w.Error("maya's other words are another email")
+	}
+	w.check(id, email.WordSend)
+	w.deliver(id)
+	w.pass(time.Minute)
+	w.take(says(answers(w.mail(to, "maya"), w.message(id)), email.WordSpam))
+	bens("after a spam from there", email.MayNo)
+	gone := fine(answers(w.mail(to, "maya"), w.message(id)))
+	gone.Gone = true
+	w.take(gone)
+	bens("after an answer that was not taken", email.MayNo)
+	w.accepted(w.take(again(gone)))
+	bens("after an answer", email.MayYes)
+}
+
+// An outsider gets at most five answers a day in one thread, so no more are saved than can go.
+// A place is good for one answer, and each more needs room of its own.
+func aThreadTakesFiveAnswers(w *world) {
+	in := w.taken(tom, "maya")
+	var ids []uuid.UUID
+	for range 5 {
+		ids = append(ids, w.written(func() email.Draft { d := w.draft(in); d.Another = true; return d }()))
+	}
+	d := w.draft(in)
+	d.Another = true
+	if s := w.write(d); s.State != "" || s.Room.May != email.MayLater || s.Room.Limit != book.LimitThread {
+		w.Errorf("a sixth answer in one thread: %s", words(s))
+	}
+	if _, found := w.find(d.ID); found {
+		w.Error("it was saved all the same")
+	}
+	for _, id := range ids {
+		w.check(id, email.WordSend)
+		w.deliver(id)
+	}
+	// Those that somebody waits for are held against the day too, also over midnight.
+	first := w.taken(eve, "ben")
+	for range 4 {
+		w.accepted(w.take(fine(named(w.mail(eve, "ben"), first))))
+	}
+	w.pass(16 * time.Hour)
+	if s := w.look(named(w.mail(eve, "ben"), first)); s.Room.May != email.MayLater || s.Room.Limit != book.LimitThread {
+		w.Errorf("five answers are still to come in a thread, and a sixth email stands %s", words(s))
 	}
 }
 

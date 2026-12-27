@@ -296,13 +296,14 @@ func (d *decision) promises(r Row) ([]Row, error) {
 	if err != nil || !found {
 		return nil, err
 	}
-	return d.owed(in)
+	return d.owed(in, r.At)
 }
 
-// owed are the emails that an answer to in is one to, as long as somebody waits for it: in
-// itself, which comes first, and the earlier ones of its thread that its agent has. One
-// that came later wakes the agent by itself, and so does one that it was not woken with.
-func (d *decision) owed(in Row) ([]Row, error) {
+// owed are the emails that an answer to in of a moment is one to, as long as somebody waits
+// for it: in itself, which comes first, and the earlier ones of its thread that its agent had
+// by then. One that came later wakes the agent by itself, and so does one that it was woken
+// with only after it wrote.
+func (d *decision) owed(in Row, by time.Time) ([]Row, error) {
 	rows, err := d.pick(Pick{Column: ColumnThread, Key: idKey(in.Thread),
 		States: []email.State{email.StateAccepted, email.StateHanded}})
 	if err != nil {
@@ -310,8 +311,9 @@ func (d *decision) owed(in Row) ([]Row, error) {
 	}
 	rows = slices.DeleteFunc(rows, func(o Row) bool {
 		// What a clock that ran ahead wrote came before anything that comes now.
-		earlier := o.State == email.StateHanded && (!o.At.After(in.At) || d.l.ahead(o.At))
-		return !o.Holds() || o.ID != in.ID && !earlier
+		before := func(t, moment time.Time) bool { return !t.After(moment) || d.l.ahead(t) }
+		had := o.State == email.StateHanded && before(o.At, in.At) && before(o.Handed, by)
+		return !o.Holds() || o.ID != in.ID && !had
 	})
 	if i := slices.IndexFunc(rows, func(o Row) bool { return o.ID == in.ID }); i > 0 {
 		rows[0], rows[i] = rows[i], rows[0]
@@ -412,9 +414,43 @@ func answering(in Row) []string {
 	return append(slices.Clone(in.Refers), in.MessageID)
 }
 
+// dayOver ends the promise to answer in once its day is over: with the fixed sentence, which
+// ends every answer that nobody has claimed yet. WHOEVER WROTE HEARS ONE WORD, so where such
+// an answer is for more of his emails than in, the one sentence is for all of them.
+func (d *decision) dayOver(in Row) error {
+	promises := []Row{in}
+	for i := 0; i < len(promises); i++ {
+		drafts, err := d.drafts(promises[i])
+		if err != nil {
+			return err
+		}
+		for _, r := range drafts {
+			its, err := d.promises(r)
+			if err != nil {
+				return err
+			}
+			promises = append(promises, slices.DeleteFunc(its, func(o Row) bool { return holds(promises, o) })...)
+		}
+	}
+	return d.saySentence(promises)
+}
+
+// holds is whether r is one of rows.
+func holds(rows []Row, r Row) bool {
+	return slices.ContainsFunc(rows, func(o Row) bool { return o.ID == r.ID })
+}
+
 // saySentence ends promises with the fixed sentence, which is written to the first of
 // them, and ends every draft for one of them that nobody has sent yet.
 func (d *decision) saySentence(promises []Row) error {
+	var drafts []Row
+	for _, in := range promises {
+		its, err := d.drafts(in)
+		if err != nil {
+			return err
+		}
+		drafts = append(drafts, slices.DeleteFunc(its, func(r Row) bool { return holds(drafts, r) })...)
+	}
 	if err := d.sentence(promises[0]); err != nil {
 		return err
 	}
@@ -422,31 +458,49 @@ func (d *decision) saySentence(promises []Row) error {
 		if err := d.keptPromise(&in, email.StateClosed, ReasonSentence); err != nil {
 			return err
 		}
-		drafts, err := d.drafts(in.ID)
-		if err != nil {
+	}
+	for _, r := range drafts {
+		r.Reason, r.By, r.Due = ReasonSentence, "", time.Time{}
+		if err := d.step(&r, email.StateDropped); err != nil {
 			return err
-		}
-		for _, r := range drafts {
-			r.Reason, r.By, r.Due = ReasonSentence, "", time.Time{}
-			if err := d.step(&r, email.StateDropped); err != nil {
-				return err
-			}
 		}
 	}
 	return nil
 }
 
-// drafts are the answers to an email that nobody has sent and that may still go.
-func (d *decision) drafts(id uuid.UUID) ([]Row, error) {
-	rows, err := d.pick(Pick{Column: ColumnAnswers, Key: idKey(id),
+// drafts are the answers for an email that nobody has sent and that may still go: those that
+// were written to it, and those under way to a later one of its thread that are for it too.
+// One to a later email whose agent is to write other words is for whatever those are for.
+func (d *decision) drafts(in Row) ([]Row, error) {
+	rows, err := d.pick(Pick{Column: ColumnThread, Key: idKey(in.Thread),
 		States: []email.State{email.StateChecking, email.StateRewrite, email.StateWaiting}})
-	return slices.DeleteFunc(rows, func(r Row) bool { return !r.Sent.IsZero() }), err
+	if err != nil {
+		return nil, err
+	}
+	var drafts []Row
+	for _, r := range rows {
+		if !r.Sent.IsZero() {
+			continue
+		}
+		isFor := r.Answers == in.ID
+		if !isFor && r.State != email.StateRewrite {
+			promises, err := d.promises(r)
+			if err != nil {
+				return nil, err
+			}
+			isFor = holds(promises, in)
+		}
+		if isFor {
+			drafts = append(drafts, r)
+		}
+	}
+	return drafts, nil
 }
 
-// underWay is whether another answer than but to the email with this id may still go,
+// underWay is whether another answer for an email than the one with the id but may still go,
 // without its agent having to write anything.
-func (d *decision) underWay(id, but uuid.UUID) (bool, error) {
-	drafts, err := d.drafts(id)
+func (d *decision) underWay(in Row, but uuid.UUID) (bool, error) {
+	drafts, err := d.drafts(in)
 	return slices.ContainsFunc(drafts, func(r Row) bool { return r.ID != but && r.State != email.StateRewrite }), err
 }
 
@@ -459,21 +513,14 @@ func (d *decision) stopped(r *Row, reason string) error {
 	if err != nil {
 		return err
 	}
-	// Another answer to the same email is one to all of them.
-	under, err := d.underWay(r.Answers, r.ID)
-	if err != nil {
-		return err
-	}
 	var left []Row
 	for _, in := range promises {
+		under, err := d.underWay(in, r.ID)
+		if err != nil {
+			return err
+		}
 		if !under {
-			its, err := d.underWay(in.ID, r.ID)
-			if err != nil {
-				return err
-			}
-			if !its {
-				left = append(left, in)
-			}
+			left = append(left, in)
 		}
 	}
 	if len(left) == 0 {
@@ -499,8 +546,8 @@ func (d *decision) over(r *Row, to email.State) error {
 // Ahead asks whether the last bytes of a delivery may go. Without a nil error they may
 // not: the claim is another server's by now, or over, or somebody erased the email.
 //
-// It is a change of its own, so the book knows of every copy that may have arrived. A
-// third one never goes ([maxCopies]).
+// It is a change of its own, so the book knows of every copy that may have arrived. A claim
+// lets one go, and after [maxCopies] there is no further claim, so a third never goes.
 func Ahead(v View, l Limits, id uuid.UUID, by string) (Change, error) {
 	d, err := decide(v, l, VerbAhead)
 	if err != nil {
@@ -510,7 +557,7 @@ func Ahead(v View, l Limits, id uuid.UUID, by string) (Change, error) {
 	if err != nil {
 		return Change{}, err
 	}
-	if !found || r.State != email.StateWaiting || by == "" || r.By != by || l.due(r) || r.Leaving || r.Copies >= maxCopies {
+	if !found || r.State != email.StateWaiting || by == "" || r.By != by || l.due(r) || r.Leaving {
 		return Change{}, email.ErrLost
 	}
 	r.Copies++
@@ -522,19 +569,15 @@ func Ahead(v View, l Limits, id uuid.UUID, by string) (Change, error) {
 }
 
 // End says how a step of an email ended. What it may say depends on where the email is:
-//
-//   - accepted or handed: State handed, once its agent was woken. State closed, once
-//     whoever wrote it has waited too long ([email.Message.Late]): the fixed sentence is
-//     then written.
-//   - checking: the Word of the check. An empty one is none, and Silent says that a model
-//     that works gave none.
+//   - accepted or handed: State handed, once its agent was woken. State closed, once whoever
+//     wrote it has waited too long ([email.Message.Late]), which writes the fixed sentence.
+//   - checking: the Word of the check, or none. Silent says that a model that works gave none.
 //   - waiting: State delivered or undelivered. None says that it is to be tried again.
-//   - rewrite, stopped, undelivered, unsure, dropped: the same State, once its agent was
-//     told.
+//   - rewrite, stopped, undelivered, unsure, dropped: the same State, once its agent was told.
 //
-// A check and a delivery are ended by whoever claimed them, or the error is
-// [email.ErrLost]. Only a delivery that the other mail server took is believed of a claim
-// that is over, since a copy more would be the price of not listening.
+// A check and a delivery are ended by whoever claimed them, or the error is [email.ErrLost].
+// Only a delivery that the other mail server took is believed of a claim that is over, since
+// a copy more would be the price of not listening.
 func End(v View, l Limits, id uuid.UUID, by string, o email.Outcome) (Change, error) {
 	d, err := decide(v, l, VerbEnd)
 	if err != nil {
@@ -568,7 +611,7 @@ func End(v View, l Limits, id uuid.UUID, by string, o email.Outcome) (Change, er
 func (d *decision) endWake(r *Row, o email.Outcome) error {
 	switch {
 	case o.State == email.StateClosed && (d.l.late(*r) || d.l.undated(*r)):
-		return d.saySentence([]Row{*r})
+		return d.dayOver(*r)
 	case o.State == email.StateClosed:
 		return email.ErrLost // an answer may still come
 	case o.State != email.StateHanded:
