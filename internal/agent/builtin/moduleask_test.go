@@ -380,13 +380,18 @@ func moving(t *testing.T, said func(*ask.Plan)) (*oneConnection, *deskLedger, *b
 		o.leases = append(o.leases, "plan")
 		planned := ask.Plan{Class: growth.ClassPublic, To: "move two tickets to the desk in Bonn", Account: ask.PlanAccount{ID: "team_3", Name: "Support"},
 			Changes: []ask.PlanChange{{About: "Ticket 12", Fields: []ask.PlanField{{Name: "desk", Label: "Desk", Before: "Berlin", After: "Bonn"}}}}}
+		both := []string{"12", "13"}
+		for _, ticket := range both {
+			planned.Writes = append(planned.Writes, ask.PlanWrite{To: "move ticket " + ticket, Answer: map[string]string{"move": id.String()},
+				Reads: []module.Kept{{Name: "move", From: id}}})
+		}
 		if said != nil {
 			said(&planned)
 		}
 		p.Take(&planned)
 		p.Sends = nil
-		for _, ticket := range []string{"12", "13"} {
-			p.Sends = append(p.Sends, plan.Send{Does: "move ticket " + ticket, Reads: []module.Kept{{Name: "move", From: id}},
+		for i, ticket := range both {
+			p.Sends = append(p.Sends, plan.Send{Does: planned.Writes[i].To, Reads: planned.Writes[i].Reads,
 				Drawn: modulecall.Drawn{Method: "PUT", Address: "https://desk.example.com/api/tickets/" + ticket, As: "company"},
 				Now: func(ctx context.Context) (*modulecall.Answer, error) {
 					sent := "send " + ticket
@@ -500,10 +505,16 @@ func TestAPlanThatMovedIsNotMade(t *testing.T) {
 		failure growth.Failure
 		says    string
 	}{
-		"before the lease": {func(o *oneConnection, _ *deskLedger) { elsewhere(o, 1) }, []string{"plan"}, growth.StepVoid, "",
+		"before the lease": {func(o *oneConnection, _ *deskLedger) { elsewhere(o, 1, munich) }, []string{"plan"}, growth.StepVoid, "",
 			"since what it changes, or a setting of Acme Desk's, changed"},
-		"while it was waited for": {func(o *oneConnection, _ *deskLedger) { elsewhere(o, 2) }, []string{"plan", "hold team_3", "plan", "release"},
+		"while it was waited for": {func(o *oneConnection, _ *deskLedger) { elsewhere(o, 2, munich) }, []string{"plan", "hold team_3", "plan", "release"},
 			growth.StepVoid, "", "it would do something else now than the administrator allowed"},
+		"a request said to do more": {func(o *oneConnection, _ *deskLedger) {
+			elsewhere(o, 1, func(p *plan.Plan) { p.Writes[0].To = "move ticket 12 and all like it" })
+		}, []string{"plan"}, growth.StepVoid, "", "it would do something else now"},
+		"another part of its answer read": {func(o *oneConnection, _ *deskLedger) {
+			elsewhere(o, 1, func(p *plan.Plan) { p.Writes[0].Answer["move"] = "customer.name" })
+		}, []string{"plan"}, growth.StepVoid, "", "it would do something else now"},
 		"refused by now": {func(o *oneConnection, _ *deskLedger) { o.undrawn = &ask.Refused{Said: "Bonn is closed."} }, nil, growth.StepVoid, "",
 			`"Bonn is closed."`},
 		"a program that fails": {func(o *oneConnection, _ *deskLedger) {
@@ -529,16 +540,19 @@ func TestAPlanThatMovedIsNotMade(t *testing.T) {
 }
 
 // elsewhere has o plan something else from its nth plan on.
-func elsewhere(o *oneConnection, nth int) {
+func elsewhere(o *oneConnection, nth int, change func(*plan.Plan)) {
 	plans, n := o.plans, 0
 	o.plans = func(p *plan.Plan) error {
 		err := plans(p)
 		if n++; n >= nth {
-			p.Target = "desk_munich"
+			change(p)
 		}
 		return err
 	}
 }
+
+// munich has a plan move the tickets to another desk.
+func munich(p *plan.Plan) { p.Target = "desk_munich" }
 
 // NOBODY IS ASKED ABOUT WHAT NOBODY HAS TO ALLOW: it is made at once, as carefully, and is
 // on the log as made. Where nothing went out there is nothing to record.
@@ -559,7 +573,7 @@ func TestWhatNobodyHasToAllowIsMadeAtOnce(t *testing.T) {
 	}
 
 	o, log, tool = moving(t, pause)
-	elsewhere(o, 2)
+	elsewhere(o, 2, munich)
 	if _, res, _ = holding(t, tool, tickets()); o.sent != 0 || len(log.steps) != 0 || !strings.Contains(res.Output, "moved while the call was made") {
 		t.Errorf("one that moved meanwhile: %d sent, %v recorded: %s", o.sent, log.steps, res.Output)
 	}
