@@ -29,6 +29,17 @@ An **entry** is one thing the company runs on. Its kind is from a closed set, an
 
 What a vendor does for the company (chat, tracking, code hosting, CI, monitoring, DNS, CDN, compute, a model API, analytics, monetization, advertising) is an account's **capabilities**, not a kind per product: "which CDN do we use" is the account with the `cdn` capability. An unknown vendor is an account with the vendor `other` and a name.
 
+A connection to an installed [module](../getting-started/configuration.md#connecting-an-installed-module) is an account too, under the module's own name as its vendor. The module's definition may say more:
+
+```yaml
+atlas:
+  vendor: acme                     # whose account it is, where that is not the module's name
+  account: "{company.workspace}"   # the vendor's name for it, from the settings; never a secret
+  does: [tracker, alerting]        # its capabilities
+```
+
+Two connections that name one account are one entry. A second connection that names none goes by its own name. Such a vendor enters the atlas only from its connection: a person or an agent picks one the engine knows.
+
 **Relations** point from the thing that relies to the thing relied on, so "what depends on X" is one walk against the arrows. Drawn at rest: `runs_on`, `depends_on`, `exposes`, `resolves_to`, `in_zone`, `fronted_by`. Shown when an entry is selected: `served_by`, `built_from`, `deployed_by`, `monitored_by`, `belongs_to`, `documented_in` (a Doclet page), `owned_by` (a seat or a unit).
 
 **Facts** are a closed list per kind, each with a value type: host name, IP address, address without credentials, port, version, region, an account's own id, branch, container image reference, short label, a word from a closed set. Facts of **meaning** (purpose, environment, importance, owner) are decided only by people and the settings; an integration or agent can only suggest them.

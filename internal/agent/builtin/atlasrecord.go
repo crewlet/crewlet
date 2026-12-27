@@ -442,7 +442,7 @@ func (o *observing) planRecord(a map[string]any) (atlas.Ref, *tools.Result) {
 	ref := m.ref
 	src := o.source(atlas.EvidenceNone)
 	if !m.found || m.entry.State == atlas.StateRetired {
-		if declarer, named := m.ref.EngineNamed(); named && !m.found {
+		if declarer, named := m.ref.AddedAt(); named && !m.found {
 			return atlas.Ref{}, o.declaredRefusal(fmt.Sprintf("a %s keyed like %s", ref.Kind, ref.Key), declarer)
 		}
 		shown, host := met(m)
