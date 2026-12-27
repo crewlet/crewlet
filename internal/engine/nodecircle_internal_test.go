@@ -1026,12 +1026,36 @@ func endsWithoutForce(t *testing.T, happens func(f *trio, a *trioNode), b, c tri
 func (f *trio) isSeenTo(asked []string) {
 	f.t.Helper()
 	var refused map[string]error
+	asks := func() (taken bool) {
+		refused = map[string]error{}
+		for _, id := range asked {
+			if order, asks := f.orderFor(f.nodes[id]); asks {
+				if refused[id] = f.told(f.nodes[id], order); refused[id] == nil {
+					return true
+				}
+			}
+		}
+		return false
+	}
 	// A START THAT FAILS AND IS TRIED AGAIN fills a copy meanwhile, so nothing is stuck before that is over.
 	for still, round := 0, 0; round < 40; still, round = still+1, round+1 {
 		// THE START OF A NODE THAT FAILED IS TAKEN EACH TIME, and brings nothing nearer while a list is stopped: so
 		// a person's patience ends after some rounds too.
-		if (still == 4 || round%10 == 9) && f.forces(asked, refused) {
-			still = 0
+		if still == 4 || round%10 == 9 {
+			moves, early := f.forces(asked, refused)
+			// WHO IS TOLD TO ASK AGAIN IN A MINUTE DOES: the first starts of the two others take four at most.
+			for again := 0; early && again < 5; again++ {
+				if f.runsFor(time.Minute); f.over() {
+					return
+				}
+				if moves = asks(); moves {
+					break
+				}
+				moves, early = f.forces(asked, refused)
+			}
+			if moves {
+				still = 0
+			}
 		}
 		if still == 4 {
 			break
@@ -1040,19 +1064,7 @@ func (f *trio) isSeenTo(asked []string) {
 		if f.t.Failed() || f.over() {
 			return
 		}
-		taken := false
-		refused = map[string]error{}
-		for _, id := range asked {
-			order, asks := f.orderFor(f.nodes[id])
-			if !asks {
-				continue
-			}
-			if refused[id] = f.told(f.nodes[id], order); refused[id] == nil {
-				taken = true
-				break
-			}
-		}
-		if taken || f.sees(asked, refused) {
+		if asks() || f.sees(asked, refused) {
 			still = 0
 		}
 	}
@@ -1069,41 +1081,36 @@ func (f *trio) isSeenTo(asked []string) {
 }
 
 // forces has a person force a node, where the copies of one can never be compared, and says whether there was
-// one to force: one that it is offered for, which is none that another's copy is known to lack messages of, nor one
-// that waits for a first start. WHERE IT IS OFFERED FOR NONE, two are short crosswise, and each is told that the
-// other's copy lacks what its own holds. Then it is one that is short itself, which its alarm has restarted.
-func (f *trio) forces(asked []string, refused map[string]error) bool {
+// one to force: one that it is offered for, which is none that another's copy is known to lack messages of. early is
+// that it is offered for none yet, since somebody is on a first start.
+func (f *trio) forces(asked []string, refused map[string]error) (forced, early bool) {
 	f.t.Helper()
 	if !slices.ContainsFunc(trioIDs, func(id string) bool { return f.nodes[id].untold && !f.nodes[id].wavers }) {
-		return false
+		return false, false
 	}
-	for _, offered := range []bool{true, false} {
-		for _, id := range asked {
-			n := f.nodes[id]
-			says, _ := f.says(f.t, id)
-			held := refused[id]
-			if held == nil && says.Waits != "" {
-				held = errors.New(says.Waits)
-			}
-			if !n.begun || held == nil {
-				continue
-			}
-			more, _ := errors.AsType[*HoldsMore](n.engine.besideItsCopies(f.t.Context(), held))
-			tells := func(what string) bool { return strings.Contains(held.Error(), what) }
-			first := tells("still drop messages") && !tells("times in a row") && !tells("lack")
-			if (more.Sure() || first) && (offered || len(n.short) == 0) {
-				continue
-			}
-			forced := restart
-			forced.Force = true
-			if err := f.told(n, forced); err != nil {
-				f.t.Errorf("%s is forced, and answers %v", id, err)
-			}
-			f.forced++
-			return true
+	for _, id := range asked {
+		n := f.nodes[id]
+		says, _ := f.says(f.t, id)
+		held := refused[id]
+		if held == nil && says.Waits != "" {
+			held = errors.New(says.Waits)
 		}
+		if !n.begun || held == nil {
+			continue
+		}
+		more, _ := errors.AsType[*HoldsMore](n.engine.besideItsCopies(f.t.Context(), held))
+		if early = early || more.Early(); more.Early() || more.Sure() {
+			continue
+		}
+		order := restart
+		order.Force = true
+		if err := f.told(n, order); err != nil {
+			f.t.Errorf("%s is forced, and answers %v", id, err)
+		}
+		f.forced++
+		return true, false
 	}
-	return false
+	return false, early
 }
 
 // ONE THAT WAITED SAYS THAT IT GOES BEFORE ANYTHING OF IT ENDS, whatever ends the wait: another node may go

@@ -863,6 +863,71 @@ func TestABrokerThatCannotBeAskedSaysNothing(t *testing.T) {
 	})
 }
 
+// WHO CRASHED A MOMENT AGO IS NAMED WHATEVER THE ORDER IS REFUSED FOR, where that was the first time in a row: its copies
+// may turn out to lack what this node's hold, and forcing isn't offered meanwhile. One that keeps crashing isn't named.
+//
+// Mutations: name it in the broker's refusal alone; name one that keeps crashing; or none where another does.
+func TestARefusalNamesWhoJustCrashed(t *testing.T) {
+	t.Parallel()
+	is := func(refusal error) func(error) bool { return func(err error) bool { return errors.Is(err, refusal) } }
+	for name, tc := range map[string]struct {
+		order NodeOrder
+		queue comparedQueue
+		// alone has nobody but the broker know of other nodes, and before makes the rest of what the order meets.
+		alone  bool
+		before func(t *testing.T, e, crashed *Engine)
+		// refused is whether it is refused for that.
+		refused func(error) bool
+	}{
+		"that one is still on its way up": {order: restart, before: func(_ *testing.T, _, crashed *Engine) {
+			crashed.away.put(coord.NodeAway{Node: "node-c", Boot: "node-c:2", Reason: coord.AwayRestart, State: coord.AwayStarting, Since: time.Now()})
+			synctest.Wait() // Until the record has it.
+		}, refused: func(err error) bool { return heldFor(err, "node-c") }},
+		"it has to be restarted first": {order: stop, queue: comparedQueue{stopped: []stoppedwrites.Stop{{Scope: stoppedwrites.Metadata}}},
+			refused: func(err error) bool { _, is := errors.AsType[*ListUnwritten](err); return is }},
+		"no other node does what it does": {order: stop, alone: true,
+			refused: func(err error) bool { _, is := errors.AsType[*RolesNeedNode](err); return is }},
+		"its next start would fail": {order: restart, before: func(t *testing.T, e, _ *Engine) { checkedBy(t, e, wouldFail("no such key")) },
+			refused: func(err error) bool { _, is := errors.AsType[*WouldNotStart](err); return is }},
+		"nobody could judge": {order: restart, queue: comparedQueue{unread: func() error { return errStoreDown }}, refused: is(ErrNodeUndecided)},
+		"the broker":         {order: restart, refused: func(err error) bool { _, is := errors.AsType[*BrokerNeedsNode](err); return is }},
+	} {
+		for says, starts := range map[string]struct {
+			of   []shortcopy.Settling
+			want []string
+		}{
+			"it crashed once":                    {of: []shortcopy.Settling{{Member: "node-c", Starts: 1}}, want: []string{"node-c"}},
+			"it keeps crashing":                  {of: []shortcopy.Settling{{Member: "node-c", Starts: 2}}},
+			"it crashed once and another keeps ": {of: []shortcopy.Settling{{Member: "node-b", Starts: 3}, {Member: "node-c", Starts: 1}}, want: []string{"node-c"}},
+		} {
+			t.Run(name+", "+says, func(t *testing.T) {
+				t.Parallel()
+				synctest.Test(t, func(t *testing.T) {
+					f, group := newToldFleet(), groupOf("node-a", "node-b", "node-c")
+					group.Peers[0].Self = true
+					e, crashed := f.started(t, "node-a", &fakeMember{group: group}), (*Engine)(nil)
+					if !tc.alone {
+						f.started(t, "node-b", nil)
+						crashed = f.started(t, "node-c", nil)
+					}
+					queue := tc.queue
+					queue.EventQueue, queue.heard = e.backends.Queue, heardFrom(group)
+					queue.uncompared, queue.settling = map[string][]string{"T": {"node-b", "node-c"}}, starts.of
+					e.backends.Queue = &queue
+					if tc.before != nil {
+						tc.before(t, e, crashed)
+					}
+					_, err := e.orderSelf(t.Context(), tc.order, "node-a")
+					more, is := errors.AsType[*HoldsMore](err)
+					if !is || !tc.refused(err) || !slices.Equal(more.FirstStart, starts.want) {
+						t.Errorf("answered %v (%+v), want it refused for what it met, and to name %v", err, more, starts.want)
+					}
+				})
+			})
+		}
+	}
+}
+
 // A REFUSED ORDER SAYS WHERE FORCING IT MAY TAKE THE ONLY WHOLE COPY AWAY, whatever it was refused for, and
 // where that couldn't be told: the copies are compared last, and forcing gets past that as well. One that
 // leaves the node up takes none away.

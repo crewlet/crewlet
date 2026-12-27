@@ -821,16 +821,15 @@ func (e *Engine) saysItWaits(ctx context.Context, held error) {
 
 // waitsHint is what a node that waits says of not waiting, held as [Engine.besideItsCopies] has it.
 // THAT IS NO WAY OUT WHERE A COPY IS KNOWN TO LACK WHAT ITS OWN HOLD ([HoldsMore.Sure]), or may turn out to within a
-// minute, though it is taken as a person's word.
+// minute ([HoldsMore.Early]), though it is taken as a person's word.
 func waitsHint(held error) string {
 	more, is := errors.AsType[*HoldsMore](held)
-	needs, needed := errors.AsType[*BrokerNeedsNode](held)
 	switch {
-	case needed && len(needs.Settling) > 0 && len(needs.Short) == 0 && len(needs.KeepStarting()) == 0 && !more.Sure():
-		return "it goes once that is over"
 	case more.Sure():
 		return "it goes once that is over. Until no copy lacks what its own hold, it is not to be told to go without " +
 			"waiting: messages that only its copies hold may be lost then"
+	case more.Early():
+		return "it goes once that is over"
 	case is:
 		return "it goes once that is over, or at once when it is told not to wait, " + MayLose
 	}

@@ -195,14 +195,22 @@ func (b *BrokerNeedsNode) settling() string {
 }
 
 // KeepStarting is those of Settling that started like that at least twice in a row. Each start has everybody wait
-// anew, so whoever is refused for one is offered a way past it.
-func (b *BrokerNeedsNode) KeepStarting() (members []string) {
-	for _, s := range b.Settling {
+// anew, so whoever is refused for such alone is offered a way past them.
+func (b *BrokerNeedsNode) KeepStarting() []string {
+	keep, _ := byStarts(b.Settling)
+	return keep
+}
+
+// byStarts is those of settling that keep starting like that, and those that did for the first time in a row.
+func byStarts(settling []shortcopy.Settling) (keep, first []string) {
+	for _, s := range settling {
 		if s.Starts > 1 {
-			members = append(members, s.Member)
+			keep = append(keep, s.Member)
+		} else {
+			first = append(first, s.Member)
 		}
 	}
-	return members
+	return keep, first
 }
 
 // copied is how the sentence about the stopped members goes on where the store of one has to be
@@ -457,10 +465,15 @@ func untoldOf(copies shortcopy.Others, streams []string) []string {
 //
 // Likely is whether all of those streams drop what is acknowledged, so that they lack some is likely and never
 // sure ([shortcopy.Others.Likely]).
+//
+// FirstStart is the members that started after a crash a moment ago, and for the first time in a row. In a minute or
+// two it can be told whether their copies lack messages, or they have started again. SO NOBODY IS OFFERED FORCE
+// MEANWHILE, whatever the refusal is for.
 type HoldsMore struct {
-	Refusal error
-	Lacking []string
-	Likely  bool
+	Refusal    error
+	Lacking    []string
+	Likely     bool
+	FirstStart []string
 }
 
 func (h *HoldsMore) Error() string { return h.Refusal.Error() }
@@ -470,6 +483,9 @@ func (h *HoldsMore) Unwrap() error { return h.Refusal }
 // Sure is whether copies are known to lack messages that this node's hold. Then forcing it is offered nowhere,
 // though it is taken: its own may be the only ones.
 func (h *HoldsMore) Sure() bool { return h != nil && len(h.Lacking) > 0 && !h.Likely }
+
+// Early is whether that may turn out within a minute or two ([HoldsMore.FirstStart]). Then forcing isn't offered yet.
+func (h *HoldsMore) Early() bool { return h != nil && len(h.FirstStart) > 0 }
 
 // MayLose is what is said to whoever has a node go in spite of what holds it, where its copies weren't
 // all compared.
@@ -494,7 +510,8 @@ func (e *Engine) besideItsCopies(ctx context.Context, refusal error) error {
 	}
 	if members, streams := lackingBeside(idle, copies, nil); len(members) > 0 || len(copies.Uncompared) > 0 {
 		sure := slices.ContainsFunc(streams, func(stream string) bool { return !slices.Contains(copies.Likely, stream) })
-		return &HoldsMore{Refusal: refusal, Lacking: members, Likely: len(members) > 0 && !sure}
+		_, first := byStarts(copies.Settling)
+		return &HoldsMore{Refusal: refusal, Lacking: members, Likely: len(members) > 0 && !sure, FirstStart: first}
 	}
 	return refusal
 }

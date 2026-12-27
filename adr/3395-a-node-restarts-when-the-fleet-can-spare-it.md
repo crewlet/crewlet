@@ -124,10 +124,12 @@ counts as whole once looks half a minute apart found it so and none between foun
 Until then no other node goes, two minutes at most after each such start: a copy that no
 look could tell of by then is one that can't be compared. A member that keeps crashing has
 the others wait anew each time, since any of its crashes may have cost it messages, and
-from the second start in a row on the refusal says so and offers to force.
+from the second start in a row on the refusal says so and offers to force. **While any member
+is on its first such start no refusal offers that**, whatever it is for: within two minutes
+its copies are told of, or it has started again.
 
-One found to lack messages holds the others until it is filled or proven whole in that way,
-however long it takes. A clean stop mends nothing: it ends a crash only for copies that were
+One found to lack messages holds the others until it is proven whole in that way, a filled
+one too, however long it takes. A clean stop mends nothing: it ends a crash only for copies that were
 proven whole beside every other member's by then. After any other the next start counts as
 one after a crash, for all of that node's copies.
 
@@ -136,8 +138,9 @@ moments: under steady load a whole copy looked short in up to a fifth of the loo
 short one whole in up to a third (measured). So one in doubt is looked at for ten seconds,
 four times a second, and lacks messages where fewer than a tenth of the looks that could
 tell showed it whole. That was wrong for 1 of 1,520 such spans over whole copies and 3 of 591
-over short ones. So a refusal for a mailbox alone offers to force, as one for a log or a
-bucket never does.
+over short ones. A copy can stay short for days, so the next look comes a minute after one
+that found it so, and at once only while a member has just come back from a crash. So a refusal for a mailbox alone offers to force, unless a member is on its first start.
+One for a log or a bucket never does.
 
 Until that broker restarts, no node that starts gets up, since it is refused what a
 start asks for. So the node with the stopped list waits only for what can finish

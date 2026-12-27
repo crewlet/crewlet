@@ -18,7 +18,7 @@ import (
 // and where one does that comes half a minute after its start, 3 and 15.
 //
 // EVERY FOURTH IS TAKEN TWICE, with a node whose copies can be compared now and then, and one whose copies
-// never can. Of those hundred of the first 400, 36 wait for good until a person forces a node, which is offered
+// never can. Of those hundred of the first 400, 33 wait for good until a person forces a node, which is offered
 // each time ([trio.forces]).
 //
 // TWO THINGS THEY DON'T GUARD, since none goes wrong without them, and each has tests of its own: how a turn
