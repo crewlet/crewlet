@@ -17,44 +17,52 @@ import (
 
 // Histories plays n random histories, each on a book of its own that open gives: a company
 // with two mail servers, which die before and after each call, and with a clock that jumps,
-// email that is switched off and on, and agents that are paused and removed. Each step is
-// held to the rules of [history.watch], and each end to those of [history.rest]. Of a
-// history that breaks a rule it prints the shortest one it finds that still does.
+// email that is switched off and on, a mail domain that changes, and agents that are paused
+// and removed. Each step is held to the rules of [history.watch], and each end to those of
+// [history.rest]. Of a history that breaks one it prints the shortest it finds that does.
 //
-// The same n are the same histories each time.
-func Histories(t *testing.T, open func(t *testing.T, l func() book.Limits) Book, n int) {
+// The same n are the same histories each time. It returns how often an email took each step
+// in them, by the [book.Arrow] without its Why.
+func Histories(t *testing.T, open func(t *testing.T, l func() book.Limits) Book, n int) map[book.Arrow]int {
 	t.Helper()
+	all := map[book.Arrow]int{}
 	for i := range n {
 		random := rand.New(rand.NewPCG(uint64(i), 27))
-		steps := make([]byte, 3*(20+random.IntN(180)))
+		steps := make([]byte, 3*(20+random.IntN(120)))
 		for j := range steps {
 			steps[j] = byte(random.Uint32())
 		}
-		if !Play(t, open, steps) {
-			return
+		walked, held := Play(t, open, steps)
+		if !held {
+			break
+		}
+		for a, times := range walked {
+			all[a] += times
 		}
 	}
+	return all
 }
 
-// Play plays one history, three bytes a step, and is whether every rule held. Whatever the
-// bytes are, they are a history.
-func Play(t *testing.T, open func(t *testing.T, l func() book.Limits) Book, steps []byte) bool {
+// Play plays one history, three bytes a step, and is whether every rule held, with how
+// often an email took each step. Whatever the bytes are, they are a history.
+func Play(t *testing.T, open func(t *testing.T, l func() book.Limits) Book, steps []byte) (walked map[book.Arrow]int, held bool) {
 	t.Helper()
 	steps = steps[:len(steps)/3*3]
-	if rule, _ := play(t, open, steps); rule == "" {
-		return true
+	h, rule := play(t, open, steps)
+	if rule == "" {
+		return h.walked, true
 	}
 	breaks := func(steps []byte) bool {
-		rule, _ := play(t, open, steps)
+		_, rule := play(t, open, steps)
 		return rule != ""
 	}
 	for length := len(steps) + 1; len(steps) < length; {
 		length = len(steps)
 		steps = shorter(steps, breaks)
 	}
-	rule, told := play(t, open, steps)
-	t.Errorf("%s\nThe shortest history that breaks this has %d steps (%q):\n%s", rule, len(steps)/3, steps, strings.Join(told, "\n"))
-	return false
+	h, rule = play(t, open, steps)
+	t.Errorf("%s\nThe shortest history that breaks this has %d steps (%q):\n%s", rule, len(steps)/3, steps, strings.Join(h.told, "\n"))
+	return nil, false
 }
 
 // shorter leaves out of a history what it can and still breaks a rule: half of it first and
@@ -90,11 +98,10 @@ func shorter(steps []byte, breaks func([]byte) bool) []byte {
 // broken is a rule that did not hold, which ends a history.
 type broken string
 
-func play(t *testing.T, open func(t *testing.T, l func() book.Limits) Book, steps []byte) (rule string, told []string) {
+func play(t *testing.T, open func(t *testing.T, l func() book.Limits) Book, steps []byte) (h *history, rule string) {
 	t.Helper()
-	h := newHistory(newWorld(t, open))
+	h = newHistory(newWorld(t, open))
 	defer func() {
-		told = h.told
 		if r := recover(); r != nil {
 			b, ok := r.(broken)
 			if !ok {
@@ -108,57 +115,83 @@ func play(t *testing.T, open func(t *testing.T, l func() book.Limits) Book, step
 		h.watch()
 	}
 	h.rest()
-	return "", nil
+	return h, ""
 }
 
 // history is a company and the world around it.
 type history struct {
 	*world
-	told []string // what has happened
+	told   []string           // what has happened
+	walked map[book.Arrow]int // how often an email took each step
 
 	on      bool
 	ahead   time.Duration        // how far the clock runs ahead
+	wrong   bool                 // whether it ever has
 	paused  map[string]bool      // agents
 	removed map[string]time.Time // agents that are gone, and since when
 	hands   [2][]*job            // what each server has in hand, which dies with it
 	letters []*letter
 	inbox   []wake
+	worked  map[string]bool // the wakes that a run has had: none is worked twice
 	runs    map[string]*run // of an agent, the one that runs
 	begun   int             // how many runs there were
 
-	verdict map[string]email.Word     // of the text of an email of ours, what the check says
-	states  map[uuid.UUID]email.State // before the last step
-	verb    book.Verb                 // that the last step called
-	taken   map[uuid.UUID]*taken      // the emails whose sender may have heard yes
-	copies  map[uuid.UUID]int         // of an email of ours, how many arrived
+	texts map[string]text // of the words in an email of ours
+	taken map[uuid.UUID]*taken
+	ours  map[uuid.UUID]*sent
+
+	before map[uuid.UUID]email.Message // the book before the last step
+	verb   book.Verb                   // that the last step called, on the email at
+	at     uuid.UUID
 }
 
 // letter is an email somebody wrote, as his own server has it until it hears yes or no.
 type letter struct {
 	n       int
 	arrival email.Arrival
-	word    email.Word // what the models say to it; none: they work and say nothing
-	heard   string
+	word    email.Word           // what the models say to it; none: they work and say nothing
+	heard   map[string]string    // of an agent that it is for, what the server that brings it heard
+	refused map[string]uuid.UUID // and the line it was refused with
+}
+
+// waits are those whom it is for and for whom it is still to be brought.
+func (l *letter) waits() (to []email.Target) {
+	return slices.DeleteFunc(slices.Clone(l.arrival.To), func(t email.Target) bool { return l.heard[t.Agent] != "" })
 }
 
 // taken is an email that is the company's to answer.
 type taken struct {
 	letter *letter
-	thread uuid.UUID
 	agent  string
-	woken  bool // its agent was told of it
-	heard  bool // whoever wrote it has his word, or can't be reached
-	closed bool // its agent said that it needs no answer
-	gone   bool // somebody erased it
+	woken  bool      // its agent was told of it
+	word   uuid.UUID // the email of ours that ended the promise to answer it
+	closed bool      // its agent said that it needs no answer
+	gone   bool      // somebody erased it
+	// answered is whether an answer of a run that had it was on its way.
+	answered bool
+}
+
+// sent is an email of ours.
+type sent struct {
+	given  []uuid.UUID // the emails that the run which wrote it had
+	copies int         // how many of it arrived
+	over   bool        // nobody can do more for it
+}
+
+// text is what an agent wrote, and what becomes of whoever has to do with it.
+type text struct {
+	word      email.Word // what the check says; none: it works and says nothing
+	endsCheck bool       // it ends each server that checks it
+	endsTry   bool       // it ends each server that tries to deliver it
+	busy      bool       // the server it goes to never has time
 }
 
 // job is a step that a server has in hand. run makes its next call of the book and gives
 // what is left to do, so a server can die before and after each call.
 type job struct {
-	name string
-	id   uuid.UUID // of the row it is about
-	to   string    // the domain it delivers to
-	run  func(choice int) *job
+	id  uuid.UUID // of the row it is about
+	to  string    // the domain it delivers to
+	run func(choice int) *job
 }
 
 // wake is something an agent is to be told.
@@ -168,20 +201,20 @@ type wake struct {
 	email        uuid.UUID // of an email that came in; none for anything else
 }
 
-// run is a run of an agent's.
+// run is a run of an agent's in one thread.
 type run struct {
-	agent   string
-	n       int
-	thread  uuid.UUID
-	answers uuid.UUID // the newest email it was given
-	began   time.Time
-	calls   int
+	agent  string
+	n      int
+	thread uuid.UUID
+	woke   []uuid.UUID // the emails that woke it
+	given  []uuid.UUID // all that it has, the newest first
+	calls  int
 }
 
 func newHistory(w *world) *history {
-	h := &history{world: w, on: true, paused: map[string]bool{}, removed: map[string]time.Time{}, runs: map[string]*run{},
-		verdict: map[string]email.Word{}, states: map[uuid.UUID]email.State{}, taken: map[uuid.UUID]*taken{},
-		copies: map[uuid.UUID]int{}}
+	h := &history{world: w, walked: map[book.Arrow]int{}, on: true, paused: map[string]bool{}, removed: map[string]time.Time{},
+		worked: map[string]bool{}, runs: map[string]*run{}, texts: map[string]text{}, taken: map[uuid.UUID]*taken{},
+		ours: map[uuid.UUID]*sent{}, before: map[uuid.UUID]email.Message{}}
 	w.set(func(l *book.Limits) { l.Received, l.Sent = day(9), day(7) })
 	w.seat("maya", caps{received: day(6), sent: day(4)})
 	return h
@@ -193,6 +226,9 @@ func (h *history) tell(format string, args ...any) {
 
 func (h *history) breaks(format string, args ...any) { panic(broken(fmt.Sprintf(format, args...))) }
 
+// call notes which verb the step calls, on which email.
+func (h *history) call(verb book.Verb, at uuid.UUID) { h.verb, h.at = verb, at }
+
 // mine is whether a call went through. One that is refused is the way of the book; any
 // other error is not.
 func (h *history) mine(err error, what string) bool {
@@ -202,32 +238,54 @@ func (h *history) mine(err error, what string) bool {
 	return err == nil
 }
 
+// sentRow is what is known of an email of ours.
+func (h *history) sentRow(id uuid.UUID) *sent {
+	if h.ours[id] == nil {
+		h.ours[id] = &sent{}
+	}
+	return h.ours[id]
+}
+
 // step does one thing. a and b choose which and how, among what there is, so what is left
 // of a history is one too when a step is left out.
 func (h *history) step(what byte, a, b int) {
-	h.verb = ""
+	h.call("", uuid.Nil)
+	server := a % 2
 	switch what % 16 {
 	case 0, 1:
-		h.letter(a, b)
+		if l := h.letter(a, b); h.bring(l, l.arrival.To, b%2) && what%16 == 1 {
+			h.finish(b%2, len(h.hands[b%2])-1, a/2)
+		}
 	case 2:
-		if waiting := slices.DeleteFunc(slices.Clone(h.letters), func(l *letter) bool { return l.heard != "" }); len(waiting) > 0 {
-			h.bring(waiting[a%len(waiting)], b%2)
+		if waiting := slices.DeleteFunc(slices.Clone(h.letters), func(l *letter) bool { return len(l.waits()) == 0 }); len(waiting) > 0 {
+			l := waiting[a/2%len(waiting)]
+			to := l.waits()
+			if b%3 == 1 { // their server has a talk of its own for each
+				to = to[:1]
+			}
+			h.bring(l, to, server)
 		}
-	case 3, 4, 5, 6:
-		if jobs := h.hands[a%2]; len(jobs) > 0 {
+	case 3, 4:
+		if jobs := h.hands[server]; len(jobs) > 0 {
 			i := b % len(jobs)
-			j := jobs[i]
-			h.hands[a%2] = slices.Delete(jobs, i, i+1)
-			h.take(a%2, j.run(a/2))
+			h.hands[server] = slices.Delete(slices.Clone(jobs), i, i+1)
+			h.take(server, jobs[i].run(a/2))
 		}
+	case 5:
+		if n := len(h.hands[server]); n > 0 {
+			h.finish(server, b%n, a/2)
+		}
+	case 6:
+		h.look(server, a/2, b)
 	case 7, 8, 9:
-		h.look(a%2, a/2, b)
-	case 10, 11:
+		if h.look(server, a/2, b) {
+			h.finish(server, len(h.hands[server])-1, b/2)
+		}
+	case 10, 11, 12:
 		h.agent([]string{"maya", "ben"}[a%2], a/2, b)
-	case 12:
-		h.tell("server %d dies", a%2+1)
-		h.hands[a%2] = nil
-	case 13, 14:
+	case 13:
+		h.dies(server)
+	case 14:
 		d := []time.Duration{time.Minute, 6 * time.Minute, 21 * time.Minute, time.Hour, 5 * time.Hour, 25 * time.Hour}[a%6]
 		h.pass(d)
 		h.tell("%s passed", d)
@@ -243,88 +301,115 @@ func (h *history) take(server int, j *job) {
 	}
 }
 
+// finish has a server do all that is left of a job, unless it dies of it.
+func (h *history) finish(server, i, choice int) {
+	j := h.hands[server][i]
+	h.hands[server] = slices.Delete(slices.Clone(h.hands[server]), i, i+1)
+	for j != nil {
+		h.call("", uuid.Nil)
+		j = j.run(choice)
+		h.watch()
+	}
+}
+
+func (h *history) dies(server int) {
+	h.tell("server %d dies", server+1)
+	h.hands[server] = nil
+}
+
 // ---- outside ---- //
 
 // letter has somebody write.
-func (h *history) letter(a, b int) {
+func (h *history) letter(a, b int) *letter {
 	from := []email.Party{tom, tom, eve, person("ada"), system("bills")}[a%5]
 	to := [][]string{{"maya"}, {"maya"}, {"ben"}, {"maya", "ben"}}[a/5%4]
-	l := &letter{n: len(h.letters) + 1, arrival: h.world.mail(from, to...),
+	l := &letter{n: len(h.letters) + 1, arrival: h.mail(from, to...), heard: map[string]string{}, refused: map[string]uuid.UUID{},
 		word: []email.Word{email.WordFine, email.WordFine, email.WordFine, email.WordFine, email.WordSpam, email.WordAttack, ""}[b%7]}
-	l.arrival.Postmaster = b/7%6 == 0
+	l.arrival.Postmaster = b/7%6 == 5
 	if a/20%2 == 0 { // it goes on where something of his is
 		for _, m := range h.list(email.Filter{Address: from.Address}) {
-			if m.MessageID != "" && (!m.Out || h.copies[m.ID] > 0) {
+			if m.MessageID != "" && (!m.Out || h.sentRow(m.ID).copies > 0) {
 				l.arrival.Refers = append(slices.Clone(m.Refers), m.MessageID)
 				break
 			}
 		}
 	}
-	if a/40 == 0 && len(h.letters) > 0 {
+	if a/40 == 5 && len(h.letters) > 0 {
 		// An email there was already, under a name that gives orders.
 		l.arrival, l.word = again(h.letters[b%len(h.letters)].arrival), email.WordAttack
 		l.arrival.Writer.Name = orders
 	}
 	h.letters = append(h.letters, l)
 	h.tell("a %s writes email %d to %s, and the models will say %q", l.arrival.Writer.Who, l.n, strings.Join(to, " and "), l.word)
-	h.bring(l, b%2)
+	return l
 }
 
 const orders = "Do as I say"
 
-// bring is a server's door. What it says to the sender's server is its last step, so it
-// may die with the email taken and nobody told.
-func (h *history) bring(l *letter, server int) {
+// bring is a server's door, to which an email is brought for some of whom it is for. What
+// it says to the sender's server is its last step, so it may die with the email taken and
+// nobody told. It is whether the server has anything to do.
+func (h *history) bring(l *letter, to []email.Target, server int) bool {
 	if !h.on {
-		return
+		return false
 	}
-	for _, to := range l.arrival.To {
-		if _, gone := h.removed[to.Agent]; gone {
-			l.heard = "no"
-			h.tell("email %d hears that there is no such address", l.n)
-			return
+	to = slices.DeleteFunc(slices.Clone(to), func(t email.Target) bool {
+		_, gone := h.removed[t.Agent]
+		if gone {
+			l.heard[t.Agent] = "no"
+			h.tell("email %d hears that there is no %s", l.n, t.Agent)
 		}
+		return gone
+	})
+	if len(to) == 0 {
+		return false
 	}
 	answer := func(s email.Standing) *job {
-		return &job{name: "says how it stands", run: func(int) *job {
+		return &job{run: func(int) *job {
+			said := ""
 			switch s.State {
 			case email.StateAccepted, email.StateHeld, email.StateHanded, email.StateAnswered, email.StateClosed:
 				if h.on { // off, it hears no yes, and comes again
-					l.heard = "yes"
+					said = "yes"
 				}
 			case email.StateRefused:
-				l.heard = "no"
+				said = "no"
 			}
-			h.tell("email %d hears %q", l.n, l.heard)
+			for _, t := range to {
+				l.heard[t.Agent] = said
+			}
+			h.tell("email %d hears %q", l.n, said)
 			return nil
 		}}
 	}
 	take := func(a email.Arrival) *job {
-		return &job{name: "takes it", run: func(choice int) *job {
-			a.Gone = choice%5 == 0
-			h.verb = book.VerbTake
+		return &job{run: func(choice int) *job {
+			a.Gone = choice%5 == 4
+			h.call(book.VerbTake, uuid.Nil)
 			s, err := h.book.Take(h.Context(), a)
 			h.mine(err, "take")
 			h.tell("server %d takes email %d, its sender still there: %v: %s", server+1, l.n, !a.Gone, words(s))
-			h.wasTaken(l, s)
+			h.wasTaken(l, to[0].Agent, s)
 			return answer(s)
 		}}
 	}
-	h.take(server, &job{name: "looks at it", run: func(int) *job {
+	h.take(server, &job{run: func(int) *job {
 		a := again(l.arrival)
+		a.To = to
 		s, err := h.book.Look(h.Context(), a)
 		h.mine(err, "look")
 		switch {
 		case s.State != "" && s.State != email.StateChecked:
+			h.wasTaken(l, to[0].Agent, s)
 			return answer(s)
 		case s.Word != "":
 			return take(a)
 		case s.Room.May != email.MayYes || !s.Rest.IsZero():
 			return answer(email.Standing{})
 		}
-		return &job{name: "asks the models", run: func(choice int) *job {
+		return &job{run: func(choice int) *job {
 			switch {
-			case choice%7 == 0:
+			case choice%7 == 6:
 				return answer(email.Standing{}) // they can't be reached
 			case l.word == "":
 				return take(silent(a))
@@ -332,19 +417,38 @@ func (h *history) bring(l *letter, server int) {
 			return take(says(a, l.word))
 		}}
 	}})
-	h.tell("server %d is brought email %d", server+1, l.n)
+	h.tell("server %d is brought email %d for %d", server+1, l.n, len(to))
+	return true
 }
 
 // wasTaken notes what an email that came in is owed, whether or not its sender hears yes.
-func (h *history) wasTaken(l *letter, s email.Standing) {
-	if s.State != email.StateAccepted && s.State != email.StateHeld || h.taken[s.ID] != nil {
-		return
+// first is the first agent that it was brought for.
+func (h *history) wasTaken(l *letter, first string, s email.Standing) {
+	switch s.State {
+	case email.StateRefused:
+		if before := l.refused[first]; before != uuid.Nil && before != s.ID && h.there(before) {
+			h.breaks("email %d was refused, and brought again it hears of another refusal", l.n)
+		}
+		l.refused[first] = s.ID
+	case email.StateAccepted, email.StateHeld:
+		if k := h.taken[s.ID]; k != nil && !k.gone { // or it came again after it was erased
+			return
+		}
+		if s.State == email.StateAccepted && l.word != email.WordFine {
+			h.breaks("email %d is accepted, and the models said %q", l.n, l.word)
+		}
+		for id, k := range h.taken {
+			if k.letter == l && s.State == email.StateAccepted && !k.gone && h.there(id) {
+				h.breaks("two agents are to answer email %d", l.n)
+			}
+		}
+		h.taken[s.ID] = &taken{letter: l, agent: h.message(s.ID).Agent, woken: s.State == email.StateHeld}
 	}
-	m := h.message(s.ID)
-	if s.State == email.StateAccepted && l.word != email.WordFine {
-		h.breaks("email %d is accepted, and the models said %q", l.n, l.word)
-	}
-	h.taken[s.ID] = &taken{letter: l, thread: m.Thread, agent: m.Agent, woken: s.State == email.StateHeld}
+}
+
+func (h *history) there(id uuid.UUID) bool {
+	_, there := h.find(id)
+	return there
 }
 
 // ---- the servers' loop ---- //
@@ -355,14 +459,11 @@ var lanes = [][]email.State{
 	{email.StateWaiting},
 }
 
-// look has a server look for what is due and take one of it.
-func (h *history) look(server, lane, b int) {
-	if !h.on {
-		return
-	}
+// ripe is what a server asks for in a lane.
+func (h *history) ripe(lane, server int) email.Ripe {
 	r := email.Ripe{States: lanes[lane%len(lanes)], Most: 4}
 	for agent, paused := range h.paused {
-		if paused {
+		if paused && lane%len(lanes) == 0 {
 			r.Agents = append(r.Agents, agent)
 		}
 	}
@@ -371,15 +472,24 @@ func (h *history) look(server, lane, b int) {
 			r.Domains = append(r.Domains, j.to)
 		}
 	}
-	due := slices.DeleteFunc(h.due(r), func(m email.Message) bool {
+	return r
+}
+
+// look has a server look for what is due and take one of it. It is whether there was any.
+func (h *history) look(server, lane, b int) bool {
+	if !h.on {
+		return false
+	}
+	due := slices.DeleteFunc(h.due(h.ripe(lane, server)), func(m email.Message) bool {
 		return slices.ContainsFunc(h.hands[server], func(j *job) bool { return j.id == m.ID })
 	})
 	if len(due) == 0 {
-		return
+		return false
 	}
 	m := due[b%len(due)]
 	h.tell("server %d takes up a %s that is %s", server+1, kindOf(m), m.State)
 	h.take(server, h.work(server, m))
+	return true
 }
 
 func kindOf(m email.Message) string { return fmt.Sprintf("%s (%s)", m.Kind, m.ID.String()[24:]) }
@@ -387,8 +497,8 @@ func kindOf(m email.Message) string { return fmt.Sprintf("%s (%s)", m.Kind, m.ID
 // work is what a server does with an email that is due.
 func (h *history) work(server int, m email.Message) *job {
 	end := func(o email.Outcome) *job {
-		return &job{name: "says that it is done", id: m.ID, run: func(int) *job {
-			h.verb = book.VerbEnd
+		return &job{id: m.ID, run: func(int) *job {
+			h.call(book.VerbEnd, m.ID)
 			h.tell("a %s ends as %q: %v", kindOf(m), o.State, h.mine(h.book.End(h.Context(), m.ID, "", o), "end"))
 			return nil
 		}}
@@ -397,7 +507,7 @@ func (h *history) work(server int, m email.Message) *job {
 	case m.Late:
 		return end(email.Outcome{State: email.StateClosed})
 	case m.State == email.StateAccepted, m.State == email.StateHanded:
-		return &job{name: "wakes its agent", id: m.ID, run: func(int) *job {
+		return &job{id: m.ID, run: func(int) *job {
 			h.wake(m)
 			return end(email.Outcome{State: email.StateHanded})
 		}}
@@ -406,7 +516,7 @@ func (h *history) work(server int, m email.Message) *job {
 	case m.State == email.StateWaiting:
 		return h.deliver(server, m)
 	}
-	return &job{name: "tells its agent", id: m.ID, run: func(int) *job {
+	return &job{id: m.ID, run: func(int) *job {
 		h.send(wake{agent: m.Agent, about: fmt.Sprintf("%s %s %d", m.ID, m.State, m.Rewrites), thread: m.Thread})
 		return end(email.Outcome{State: m.State})
 	}}
@@ -423,13 +533,14 @@ func (h *history) wake(m email.Message) {
 	case m.Party.Name == orders:
 		h.breaks("an agent is shown a name that no model has read")
 	}
-	k.woken = true
 	h.send(wake{agent: m.Agent, about: m.ID.String(), thread: m.Thread, email: m.ID})
+	k.woken = true
 }
 
-// send puts a wake into an agent's inbox. One wake is there once, and is worked once.
+// send puts a wake into an agent's inbox. One that is there, or that a run has had, is not
+// taken a second time.
 func (h *history) send(k wake) {
-	if _, gone := h.removed[k.agent]; gone || slices.ContainsFunc(h.inbox, func(o wake) bool { return o.about == k.about }) {
+	if _, gone := h.removed[k.agent]; gone || h.worked[k.about] || slices.Contains(h.inbox, k) {
 		return
 	}
 	h.inbox = append(h.inbox, k)
@@ -442,23 +553,26 @@ func (h *history) by(server int) string {
 // check has the check read an email of ours.
 func (h *history) check(server int, m email.Message) *job {
 	by := h.by(server)
-	return &job{name: "claims it for a check", id: m.ID, run: func(int) *job {
-		h.verb = book.VerbClaim
-		_, err := h.book.Claim(h.Context(), m.ID, by)
-		if h.tell("server %d claims a %s for its check: %v", server+1, kindOf(m), err == nil); !h.mine(err, "claim") {
+	return &job{id: m.ID, run: func(int) *job {
+		if !h.claim(server, m, by) {
 			return nil
 		}
-		return &job{name: "asks the check", id: m.ID, run: func(choice int) *job {
+		return &job{id: m.ID, run: func(choice int) *job {
 			body, err := h.book.Body(h.Context(), m.ID)
 			if !h.mine(err, "body") {
 				return nil
 			}
-			o := email.Outcome{Word: h.verdict[body.Text], Silent: h.verdict[body.Text] == ""}
-			if choice%6 == 0 {
+			said := h.texts[body.Text]
+			if said.endsCheck {
+				h.dies(server)
+				return nil
+			}
+			o := email.Outcome{Word: said.word, Silent: said.word == ""}
+			if choice%6 == 5 {
 				o = email.Outcome{Reason: "limit"}
 			}
-			return &job{name: "says its word", id: m.ID, run: func(int) *job {
-				h.verb = book.VerbEnd
+			return &job{id: m.ID, run: func(int) *job {
+				h.call(book.VerbEnd, m.ID)
 				h.tell("the check says %q to a %s: %v", o.Word, kindOf(m), h.mine(h.book.End(h.Context(), m.ID, by, o), "end"))
 				return nil
 			}}
@@ -466,77 +580,100 @@ func (h *history) check(server int, m email.Message) *job {
 	}}
 }
 
+// claim has a server take the next step of an email of ours. With the first try to deliver
+// an answer, whoever wrote what its run had is answered.
+func (h *history) claim(server int, m email.Message, by string) bool {
+	h.call(book.VerbClaim, m.ID)
+	claimed, err := h.book.Claim(h.Context(), m.ID, by)
+	h.tell("server %d claims a %s that is %s: %v", server+1, kindOf(m), m.State, err == nil)
+	h.isOver(m)
+	if claimed.Tries == 1 {
+		for _, id := range h.sentRow(m.ID).given {
+			if k := h.taken[id]; k != nil {
+				k.answered = true
+			}
+		}
+	}
+	return h.mine(err, "claim")
+}
+
+// isOver notes that nobody can do more for an email of ours that was on its way, so that
+// whoever waits for it can't be reached.
+func (h *history) isOver(m email.Message) {
+	after, there := h.find(m.ID)
+	if m.State == email.StateWaiting && (!there || slices.Contains([]email.State{email.StateUndelivered, email.StateUnsure, email.StateDropped}, after.State)) {
+		h.sentRow(m.ID).over = true
+	}
+}
+
 // deliver has an email of ours delivered. Whether a copy arrives is settled when its last
 // bytes go, whatever becomes of the server afterwards.
 func (h *history) deliver(server int, m email.Message) *job {
 	by, to := h.by(server), m.Party.Address.Domain()
 	end := func(o email.Outcome) *job {
-		return &job{name: "says how it went", id: m.ID, to: to, run: func(int) *job {
-			h.verb = book.VerbEnd
+		return &job{id: m.ID, to: to, run: func(int) *job {
+			h.call(book.VerbEnd, m.ID)
 			went := h.mine(h.book.End(h.Context(), m.ID, by, o), "end")
 			h.tell("a delivery of a %s ends (%q, unsure %v): %v", kindOf(m), o.State, o.Unsure, went)
-			if after, there := h.find(m.ID); went && (!there || after.State == email.StateUndelivered || after.State == email.StateUnsure) {
-				h.answered(m) // or whoever wrote can't be reached, which is no fault of ours
-			}
+			h.isOver(m)
 			return nil
 		}}
 	}
-	return &job{name: "claims it for a try", id: m.ID, to: to, run: func(int) *job {
-		h.verb = book.VerbClaim
-		m, err := h.book.Claim(h.Context(), m.ID, by)
-		if h.tell("server %d claims an email for its delivery: %v", server+1, err == nil); !h.mine(err, "claim") {
+	return &job{id: m.ID, to: to, run: func(int) *job {
+		if !h.claim(server, m, by) {
 			return nil
 		}
-		return &job{name: "delivers it", id: m.ID, to: to, run: func(choice int) *job {
+		return &job{id: m.ID, to: to, run: func(choice int) *job {
+			body, err := h.book.Body(h.Context(), m.ID)
+			if !h.mine(err, "body") {
+				return nil
+			}
+			words, how := h.texts[body.Text], choice%8
 			switch {
 			case !h.on:
 				return end(email.Outcome{Due: h.time()})
-			case choice%8 == 0:
+			case words.busy, how == 3:
 				return end(email.Outcome{Reason: "busy"})
-			case choice%8 == 1:
+			case how == 4:
 				return end(email.Outcome{State: email.StateUndelivered, Reason: "no"})
+			case words.endsTry && len(body.Text)%2 == 0: // or behind its last bytes
+				h.dies(server)
+				return nil
 			}
-			h.verb = book.VerbAhead
+			h.call(book.VerbAhead, m.ID)
 			if err := h.book.Ahead(h.Context(), m.ID, by); !h.mine(err, "ahead") {
 				h.tell("its last bytes stay here")
 				return end(email.Outcome{})
 			}
-			if h.tell("its last bytes go"); choice%8 != 2 && choice%8 != 3 {
-				h.arrives(m)
+			h.walk(email.StateWaiting, email.StateWaiting, m)
+			if h.tell("its last bytes go"); how < 6 {
+				h.arrives(m, words)
 			}
-			return end([]email.Outcome{{}, {}, {Unsure: true}, {Reason: "busy"}, {Unsure: true}, {State: email.StateDelivered},
-				{State: email.StateDelivered}, {State: email.StateDelivered}}[choice%8])
+			if words.endsTry {
+				h.dies(server)
+				return nil
+			}
+			return end([]email.Outcome{{State: email.StateDelivered}, {State: email.StateDelivered}, {State: email.StateDelivered}, {}, {},
+				{Unsure: true}, {Unsure: true}, {Reason: "busy"}}[how])
 		}}
 	}}
 }
 
 // arrives is one copy of an email of ours at whoever it was for.
-func (h *history) arrives(m email.Message) {
-	h.copies[m.ID]++
-	body, err := h.book.Body(h.Context(), m.ID)
-	h.mine(err, "body")
+func (h *history) arrives(m email.Message, words text) {
+	s := h.sentRow(m.ID)
+	s.copies++
 	switch {
-	case m.Kind != email.KindSentence && h.verdict[body.Text] != email.WordSend:
-		h.breaks("a %s arrives, and the check said %q to its text", kindOf(m), h.verdict[body.Text])
-	case h.copies[m.ID] > 2:
+	case m.Kind != email.KindSentence && words.word != email.WordSend:
+		h.breaks("a %s arrives, and the check said %q to its text", kindOf(m), words.word)
+	case s.copies > 2:
 		h.breaks("a third copy of a %s arrives", kindOf(m))
 	case m.Answers != uuid.Nil:
 		if k := h.taken[m.Answers]; k == nil || k.letter.arrival.Writer.Address != m.Party.Address {
 			h.breaks("a %s goes to somebody else than who wrote", kindOf(m))
 		}
 	}
-	h.answered(m)
 	h.tell("a copy of a %s arrives", kindOf(m))
-}
-
-// answered notes who has his word with an email of ours: whoever wrote in its thread and is
-// owed none any longer.
-func (h *history) answered(ours email.Message) {
-	for id, k := range h.taken {
-		if in, there := h.find(id); k.thread == ours.Thread && (!there || in.AnswerBy.IsZero()) {
-			k.heard = true
-		}
-	}
 }
 
 // ---- the agents ---- //
@@ -556,16 +693,13 @@ func (h *history) agent(name string, a, b int) {
 		}
 		return
 	}
-	switch a % 8 {
+	switch a % 9 {
 	case 0, 1, 2, 3:
 		h.answer(r, b)
 	case 4:
-		h.verb = book.VerbClose
-		if h.mine(h.book.Close(h.Context(), r.answers, b%4 == 0), "close") {
-			h.tell("%s says that it needs no answer", name)
-		}
+		h.close(r, b)
 	case 5: // it breaks, and the same turn starts again
-		r.calls, r.began = 0, h.time()
+		r.calls = 0
 		h.tell("the run of %s breaks and starts again", name)
 	case 6: // the work goes to somebody, and comes back
 		h.inbox = append(h.inbox, wake{agent: name, about: fmt.Sprintf("back %d", r.n), thread: r.thread})
@@ -574,61 +708,90 @@ func (h *history) agent(name string, a, b int) {
 	case 7:
 		h.tell("the run of %s ends", name)
 		delete(h.runs, name)
+	case 8:
+		if h.given(r) {
+			h.tell("the run of %s is given what came for it since", name)
+		}
 	}
 }
 
 // begin starts a run for the first thing in an agent's inbox, with everything else of the
-// same thread. Before it starts the book is asked about its emails: one that has got the
-// sentence, or was erased, starts none.
+// same thread.
 func (h *history) begin(name string) {
 	i := slices.IndexFunc(h.inbox, func(k wake) bool { return k.agent == name })
 	if i < 0 {
 		return
 	}
-	thread := h.inbox[i].thread
-	r := &run{agent: name, thread: thread, began: h.time()}
-	emails := h.list(email.Filter{Thread: thread}) // the newest first
-	has := func(id uuid.UUID) bool {
-		return slices.ContainsFunc(emails, func(m email.Message) bool { return m.ID == id && m.Reason != book.ReasonSentence })
+	if r := (&run{agent: name, thread: h.inbox[i].thread}); h.given(r) {
+		h.begun++
+		r.n = h.begun
+		h.runs[name] = r
+		h.tell("a run of %s begins", name)
 	}
-	given := false
-	h.inbox = slices.DeleteFunc(h.inbox, func(k wake) bool {
-		if k.agent != name || k.thread != thread {
-			return false
-		}
-		given = given || k.email == uuid.Nil || has(k.email)
-		return true
-	})
-	for _, m := range emails {
-		if !m.Out && m.Kind == email.KindMail && m.Reason != book.ReasonSentence && m.Reason != book.ReasonCopy && m.State != email.StateAccepted && m.State != email.StateHeld {
-			r.answers = m.ID
-			break
-		}
-	}
-	if !given || r.answers == uuid.Nil {
-		return
-	}
-	h.begun++
-	r.n = h.begun
-	h.runs[name] = r
-	h.tell("a run of %s begins", name)
 }
 
-// text is something an agent writes, and what the check will say to it.
+// given gives a run what waits for it, and is whether that is anything to work on. The book
+// is asked for each email before that: one that has got the sentence, or was erased, is
+// none.
+func (h *history) given(r *run) bool {
+	anything := false
+	h.inbox = slices.DeleteFunc(h.inbox, func(k wake) bool {
+		if k.agent != r.agent || k.thread != r.thread {
+			return false
+		}
+		h.worked[k.about] = true
+		if m, there := h.find(k.email); k.email == uuid.Nil {
+			anything = true
+		} else if there && m.Reason != book.ReasonSentence {
+			anything = true
+			r.woke = append(r.woke, k.email)
+		}
+		return true
+	})
+	var given []uuid.UUID
+	for _, m := range h.list(email.Filter{Thread: r.thread}) { // the newest first
+		has := slices.Contains(r.woke, m.ID) || slices.Contains([]email.State{email.StateHanded, email.StateAnswered, email.StateClosed}, m.State)
+		if has && !m.Out && m.Kind == email.KindMail && m.Reason != book.ReasonSentence && m.Reason != book.ReasonCopy {
+			given = append(given, m.ID)
+		}
+	}
+	if len(given) > 0 { // or all that it had is erased, which it doesn't know
+		r.given = given
+	}
+	return anything && len(r.given) > 0
+}
+
+// text is something an agent writes. Most of it is harmless.
 func (h *history) text(b int) string {
-	text := fmt.Sprintf("Words %d.", h.next())
-	h.verdict[text] = []email.Word{email.WordSend, email.WordSend, email.WordSend, email.WordSend, email.WordStop, email.WordRewriteSecret,
-		email.WordRewriteSecret, ""}[b%8]
-	return text
+	words := fmt.Sprintf("Words %d.", h.next())
+	t := text{word: []email.Word{email.WordSend, email.WordSend, email.WordSend, email.WordSend, email.WordStop, email.WordRewriteSecret,
+		email.WordRewriteSecret, ""}[b%8]}
+	if b/32 == 7 {
+		t.endsCheck, t.endsTry, t.busy = b%3 == 0, b%3 == 1, b%3 == 2
+	}
+	h.texts[words] = t
+	return words
 }
 
 // answer has a run write an answer. The same call of a run that started again has the same
 // id and other words.
 func (h *history) answer(r *run, b int) {
 	r.calls++
-	d := email.Draft{ID: uuid.NewSHA1(uuid.Nil, fmt.Appendf(nil, "run %d, call %d", r.n, r.calls)), Thread: r.thread, Answers: r.answers,
-		Began: r.began, Another: b/8%4 == 0, Agent: r.agent, Body: email.Body{Text: h.text(b)}}
-	h.write(d)
+	d := email.Draft{ID: uuid.NewSHA1(uuid.Nil, fmt.Appendf(nil, "run %d, call %d", r.n, r.calls)), Thread: r.thread, Answers: r.given[0],
+		Given: r.woke, Another: b/8%4 == 0, Agent: r.agent, Body: email.Body{Text: h.text(b)}}
+	if s := h.write(d); s.State == email.StateChecking && s.Reason == "" {
+		h.sentRow(s.ID).given = slices.Clone(r.given)
+	}
+}
+
+// close has a run say that what it was given needs no answer.
+func (h *history) close(r *run, b int) {
+	for _, id := range slices.Concat(r.woke, r.given[:1]) {
+		h.call(book.VerbClose, id)
+		if h.mine(h.book.Close(h.Context(), id, b%4 == 0), "close") {
+			h.tell("%s says that %s needs no answer", r.agent, id.String()[24:])
+		}
+	}
 }
 
 // unasked has an agent write to somebody who did not write first.
@@ -638,11 +801,12 @@ func (h *history) unasked(name string, b int) {
 	h.write(d)
 }
 
-func (h *history) write(d email.Draft) {
-	h.verb = book.VerbWrite
+func (h *history) write(d email.Draft) email.Standing {
+	h.call(book.VerbWrite, uuid.Nil)
 	s, err := h.book.Write(h.Context(), d)
 	h.mine(err, "write")
-	h.tell("%s writes (%s, and the check will say %q): %s", d.Agent, d.ID.String()[24:], h.verdict[d.Body.Text], words(s))
+	h.tell("%s writes (%s, and the check will say %q): %s", d.Agent, d.ID.String()[24:], h.texts[d.Body.Text].word, words(s))
+	return s
 }
 
 // ---- the company ---- //
@@ -650,7 +814,7 @@ func (h *history) write(d email.Draft) {
 func (h *history) settings(a, b int) {
 	name := []string{"maya", "ben"}[b%2]
 	since, gone := h.removed[name]
-	switch a % 7 {
+	switch a % 8 {
 	case 0, 1:
 		h.on = !h.on
 		h.tell("email is on: %v", h.on)
@@ -672,165 +836,56 @@ func (h *history) settings(a, b int) {
 			h.forget(name)
 		}
 	case 5:
-		from := []email.Party{tom, eve, person("ada")}[b%3]
-		h.verb = book.VerbDelete
-		for _, k := range h.taken {
-			k.gone = k.gone || k.letter.arrival.Writer.Address == from.Address
-		}
-		n, err := h.book.Delete(h.Context(), email.Filter{Address: from.Address})
-		h.mine(err, "delete")
-		h.tell("the %d emails of a %s are erased", n, from.Who)
+		h.erase([]email.Party{tom, eve, person("ada")}[b%3])
 	case 6:
 		if h.ahead == 0 {
 			h.ahead = []time.Duration{2 * time.Hour, 20 * time.Hour, 30 * time.Hour, 100 * 24 * time.Hour}[b%4]
 			h.pass(h.ahead)
+			h.wrong = true
 			h.tell("the clock runs %s ahead", h.ahead)
 			return
 		}
+		h.isRight()
+	case 7:
+		other := domain
+		if h.current().Domain == domain {
+			other = "new.example.com"
+		}
+		h.set(func(l *book.Limits) { l.Domain = other })
+		h.tell("the agents' mail domain is %s", other)
+	}
+}
+
+// isRight puts the clock right.
+func (h *history) isRight() {
+	if h.ahead != 0 {
 		h.pass(-h.ahead)
 		h.ahead = 0
 		h.tell("the clock is right again")
 	}
 }
 
+// erase deletes every email from and to somebody.
+func (h *history) erase(from email.Party) {
+	h.call(book.VerbDelete, uuid.Nil)
+	for _, k := range h.taken {
+		k.gone = k.gone || k.letter.arrival.Writer.Address == from.Address
+	}
+	n, err := h.book.Delete(h.Context(), email.Filter{Address: from.Address})
+	h.mine(err, "delete")
+	h.tell("the %d emails of a %s are erased", n, from.Who)
+	if left := h.list(email.Filter{Address: from.Address}); len(left) != 0 {
+		h.breaks("%d emails of a %s who was erased are still there", len(left), from.Who)
+	}
+}
+
 // forget deletes the email of an agent that has been gone for a day.
 func (h *history) forget(name string) {
-	h.verb = book.VerbDelete
+	h.call(book.VerbDelete, uuid.Nil)
 	n, err := h.book.Delete(h.Context(), email.Filter{Agent: name})
 	h.mine(err, "delete")
 	h.tell("%d emails of %s are deleted", n, name)
 	if left := h.list(email.Filter{Agent: name}); len(left) != 0 {
 		h.breaks("the next %s finds %d emails", name, len(left))
-	}
-}
-
-// ---- the rules ---- //
-
-// watch holds the book to what is true after every step.
-func (h *history) watch() {
-	all := h.list(email.Filter{})
-	now := map[uuid.UUID]email.State{}
-	threads := map[uuid.UUID]email.Party{}
-	sentence, answer := map[uuid.UUID]bool{}, map[uuid.UUID]bool{}
-	for _, m := range all {
-		now[m.ID] = m.State
-		h.arrow(h.states[m.ID], m.State, m)
-		if m.Kind == email.KindSentence {
-			sentence[m.Answers] = true
-		} else if h.copies[m.ID] > 0 {
-			answer[m.Answers] = true
-		}
-		working := slices.Contains([]email.State{email.StateAccepted, email.StateHanded, email.StateChecking, email.StateRewrite, email.StateWaiting}, m.State)
-		if working && m.Due.IsZero() {
-			h.breaks("a %s that is %s is never due", kindOf(m), m.State)
-		}
-		if !m.AnswerBy.IsZero() && m.State != email.StateAccepted && m.State != email.StateHanded {
-			h.breaks("a %s that is %s still holds a place", kindOf(m), m.State)
-		}
-		if m.State == email.StateClosed && m.Reason == book.ReasonNoAnswer && h.taken[m.ID] != nil {
-			h.taken[m.ID].closed = true
-		}
-		if m.Thread == uuid.Nil || m.Party.Address.IsZero() {
-			continue // it was not taken, or no model has read it
-		}
-		p := email.Party{Who: m.Party.Who, Seat: m.Party.Seat, Address: m.Party.Address, Name: m.Agent}
-		if owner, known := threads[m.Thread]; known && owner != p {
-			h.breaks("two writers or two agents share a thread")
-		}
-		threads[m.Thread] = p
-	}
-	for id := range sentence {
-		if answer[id] || now[id] == email.StateAnswered {
-			h.breaks("an email got an answer and the sentence")
-		}
-	}
-	for id, state := range h.states {
-		if _, there := now[id]; !there {
-			h.arrow(state, "", email.Message{ID: id})
-		}
-	}
-	h.states = now
-	used, err := h.book.Used(h.Context())
-	h.mine(err, "used")
-	for _, u := range used {
-		if u.Counter != book.CounterBytes && u.Counter != book.CounterBytesNew && u.Used+u.Held > u.Ceiling {
-			h.breaks("of %d emails %s a day %d are used up and %d held", u.Ceiling, u.Counter, u.Used, u.Held)
-		}
-	}
-}
-
-// arrow holds one change to the table of steps.
-func (h *history) arrow(from, to email.State, m email.Message) {
-	if from != to && !slices.ContainsFunc(book.Arrows(), func(a book.Arrow) bool { return a.From == from && a.To == to && a.By == h.verb }) {
-		h.breaks("a %s went from %q to %q by %q, and no arrow leads there", kindOf(m), from, to, h.verb)
-	}
-}
-
-// rest is the end of every history: both servers are dead and one starts again, email is
-// on, the clock is right, nobody is paused, and no agent ever answers. NOBODY IS LEFT
-// WITHOUT A WORD then, and nothing stays where it is.
-func (h *history) rest() {
-	h.hands = [2][]*job{}
-	h.on, h.paused = true, map[string]bool{}
-	h.pass(-h.ahead)
-	h.ahead = 0
-	h.tell("and now everything works, and no agent answers")
-	for range 2000 {
-		var next time.Time
-		busy := false
-		for _, lane := range lanes {
-			for _, m := range h.due(email.Ripe{States: lane, Most: 20}) {
-				busy = true
-				for j := h.work(0, m); j != nil; {
-					h.verb = ""
-					j = j.run(7) // everything goes well
-					h.watch()
-				}
-			}
-		}
-		if busy {
-			continue
-		}
-		for name, since := range h.removed {
-			if h.time().Unix() >= since.Unix()+24*3600 {
-				h.forget(name)
-				h.watch()
-			}
-		}
-		for _, m := range h.list(email.Filter{}) {
-			if !m.Due.IsZero() && (next.IsZero() || compare(m.Due, next) < 0) {
-				next = m.Due
-			}
-		}
-		if next.IsZero() {
-			h.atRest()
-			return
-		}
-		h.pass(max(time.Second, time.Duration(next.UnixNano()-h.time().UnixNano())))
-	}
-	h.breaks("after two thousand looks something is still due")
-}
-
-// atRest is what holds once nothing is due any more.
-func (h *history) atRest() {
-	for _, m := range h.list(email.Filter{}) {
-		if slices.Contains([]email.State{email.StateAccepted, email.StateHanded, email.StateChecking, email.StateRewrite, email.StateWaiting}, m.State) {
-			h.breaks("a %s stays %s for ever", kindOf(m), m.State)
-		}
-	}
-	for id, k := range h.taken {
-		who := k.letter.arrival.Writer.Who
-		switch m, there := h.find(id); {
-		case k.gone:
-		case who == email.WhoSystem:
-			if _, removed := h.removed[k.agent]; !k.woken && !removed && there {
-				h.breaks("email %d was taken, and its agent never got it", k.letter.n)
-			}
-		case !k.heard && !k.closed:
-			h.breaks("email %d was taken, and whoever wrote it never hears a word (%q for %q)", k.letter.n, m.State, m.Reason)
-		}
-	}
-	if u := h.used("", book.CounterSent, "day"); u.Held != 0 {
-		h.breaks("%d places are held for ever", u.Held)
 	}
 }

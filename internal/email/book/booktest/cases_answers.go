@@ -15,6 +15,7 @@ var answerCases = []suiteCase{
 	{"AnAnswerOrTheSentenceNeverBoth", anAnswerOrTheSentence},
 	{"TheRealAnswerGoesAfterAnInterimOne", theRealAnswerGoesAfterAnInterimOne},
 	{"AnAnswerFromWorkHandedBackEndsThePromise", anAnswerFromWorkHandedBack},
+	{"OneAnswerIsForAllThatItsRunHad", oneAnswerForAllThatItsRunHad},
 	{"ClosingLosesNoAnswerUnderWay", closingLosesNoAnswerUnderWay},
 	{"ARunStartedAgainAnswersOnce", aRunStartedAgainAnswersOnce},
 	{"ARewriteKeepsItsRowAndItsCount", aRewriteKeepsItsRow},
@@ -111,23 +112,26 @@ func theRealAnswerGoesAfterAnInterimOne(w *world) {
 }
 
 // Work comes back to the agent hours later, or it goes on by itself: no email woke that
-// run. Its answer ends the promise of every email of the thread that the agent had by
-// then. One that was handed after the run began was not read in it, and keeps its own.
+// run. Its answer ends the promise of the newest email it was given and of the earlier ones
+// of the thread. One that came while it ran was not read in it, and keeps its own.
 func anAnswerFromWorkHandedBack(w *world) {
 	first := w.taken(tom, "maya")
 	w.hand(first.ID)
-	second := w.accepted(w.take(fine(named(w.mail(tom, "maya"), first))))
+	next := func() email.Message {
+		w.pass(time.Minute)
+		return w.accepted(w.take(fine(named(w.mail(tom, "maya"), first))))
+	}
+	unread := next() // its wake was lost
+	second := next()
 	w.hand(second.ID)
 	w.pass(3 * time.Hour)
-	d := w.draft(second) // the run that writes this begins now
-	w.pass(time.Minute)
-	third := w.accepted(w.take(fine(named(w.mail(tom, "maya"), first))))
+	d := w.draft(second) // of a run that began now
+	third := next()
 	w.hand(third.ID)
-	fourth := w.accepted(w.take(fine(named(w.mail(tom, "maya"), first))))
+	fourth := next()
 	if fourth.Thread != first.Thread {
-		w.Fatal("the four are not in one thread, so this shows nothing")
+		w.Fatal("they are not in one thread, so this shows nothing")
 	}
-	d.Began = d.Began.Add(time.Second)
 	id := w.written(d)
 	w.check(id, email.WordSend)
 	w.claim(id)
@@ -136,7 +140,7 @@ func anAnswerFromWorkHandedBack(w *world) {
 			w.Errorf("an email that the run had is %q", m.State)
 		}
 	}
-	for _, in := range []email.Message{third, fourth} {
+	for _, in := range []email.Message{unread, third, fourth} {
 		if m := w.message(in.ID); m.State == email.StateAnswered || m.AnswerBy.IsZero() {
 			w.Errorf("an email that the run never had is %q", m.State)
 		}
@@ -148,6 +152,35 @@ func anAnswerFromWorkHandedBack(w *world) {
 	w.claim(id)
 	w.is(fourth.ID, email.StateAnswered)
 	w.lost(w.book.End(w.Context(), fourth.ID, "", email.Outcome{State: email.StateHanded}), "a wake after the answer")
+}
+
+// A writer remembers something and writes once more, and both emails are given to one run.
+// Its one answer is for both, however fast the agent is: the word that it was woken may
+// come after the answer, or be lost with the server that woke it. Nobody who has his answer
+// hears a day later that there is none.
+func oneAnswerForAllThatItsRunHad(w *world) {
+	first := w.taken(tom, "maya")
+	w.pass(time.Second)
+	second := w.accepted(w.take(fine(named(w.mail(tom, "maya"), first))))
+	elsewhere, bens := w.taken(eve, "maya"), w.taken(eve, "ben")
+	d := w.draft(second)
+	d.Given = []uuid.UUID{first.ID, second.ID, elsewhere.ID, bens.ID, uuid.Max}
+	id := w.written(d)
+	for _, in := range []email.Message{first, second} {
+		if m := w.message(in.ID); m.State != email.StateHanded || !m.Due.Equal(w.time().Add(time.Hour)) {
+			w.Errorf("its agent answers, so it has the email, which is %q and due at %s", m.State, m.Due)
+		}
+	}
+	for _, in := range []email.Message{elsewhere, bens} { // a run works in one thread, for one agent
+		w.is(in.ID, email.StateAccepted)
+	}
+	w.check(id, email.WordSend)
+	w.deliver(id)
+	for _, in := range []email.Message{first, second} {
+		if m := w.message(in.ID); m.State != email.StateAnswered || !m.AnswerBy.IsZero() {
+			w.Errorf("one answer to two emails, and one of them is %q", m.State)
+		}
+	}
 }
 
 // named makes a an email that goes on where another one is.
@@ -216,7 +249,7 @@ func closingLosesNoAnswerUnderWay(w *world) {
 // unasked is an email that an agent writes to somebody who did not write first.
 func (w *world) unasked(agent string, to email.Party) email.Draft {
 	n := w.next()
-	return email.Draft{ID: uuid.NewSHA1(uuid.Nil, []byte{1, byte(n), byte(n >> 8)}), Began: w.time(), Agent: agent, Subject: "Hello", To: to,
+	return email.Draft{ID: uuid.NewSHA1(uuid.Nil, []byte{1, byte(n), byte(n >> 8)}), Agent: agent, Subject: "Hello", To: to,
 		Body: email.Body{Text: "First.", Order: "Ask them."}}
 }
 

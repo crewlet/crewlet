@@ -32,8 +32,8 @@ type View interface {
 	Blocked(address string) (why string, err error)
 }
 
-// Pick is which rows a decision asks for: those with Key in Column. What else is not set
-// leaves nothing out.
+// Pick is which rows a decision asks for: those with Key in Column, and none where Key is
+// empty. What else is not set leaves nothing out.
 type Pick struct {
 	Column Column
 	Key    string

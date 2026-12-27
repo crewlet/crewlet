@@ -343,10 +343,12 @@ type Body struct {
 // Draft is an email an agent wrote.
 type Draft struct {
 	// ID is the call's that wrote it, so the same call again is the same draft. Answers
-	// is the newest email of its thread that its run was given.
+	// is the newest email of its thread that its run was given. The answer is one to that
+	// email and to the earlier ones of the thread that its agent has.
 	ID, Thread, Answers uuid.UUID
-	// Began is when its run began, by the clock of the book.
-	Began time.Time
+	// Given are the emails that woke its run. Its agent has them, also where the book has not
+	// heard of that yet.
+	Given []uuid.UUID
 	// Another says that it is meant as one more, though an answer stands there.
 	Another bool
 	Agent   string
@@ -414,8 +416,9 @@ type Used struct {
 	Until               time.Time
 }
 
-// MessageID is the Message-ID of the email of ours with this id, without its brackets. An
-// answer names it, and that is how the answer finds the thread it belongs to.
+// MessageID is the Message-ID of an email of ours, without its brackets. id is that of the
+// call that wrote its words ([Draft]), and of the fixed sentence its own. An answer names
+// it, and that is how the answer finds the thread it belongs to.
 func MessageID(id uuid.UUID, domain string) string { return id.String() + "@" + domain }
 
 // refSigns are Crockford's 32: digits and capitals without I, L, O and U, so that a sign
