@@ -208,6 +208,15 @@ func RetryIdentity(cause error) int {
 		RetryIdentitySeconds*time.Second))
 }
 
+// issuerUnaskedSentence is what a person is told whose sign-in through the issuer no
+// node can vouch for ([session.ErrIssuerUnasked]), and retryIssuerSeconds when to ask
+// again: a node looks for a new pass once a minute.
+const (
+	issuerUnaskedSentence = "Single sign-on can't be confirmed right now. Wait a few minutes, or sign out and " +
+		"sign in again, with single sign-on or your password."
+	retryIssuerSeconds = 60
+)
+
 // UnavailableIdentity answers a request the identity estate could not serve:
 // `503 identity_unavailable` under the hint [RetryIdentity] gives cause, and,
 // where cause is a refusal the state log made, its sentence for a person
@@ -222,6 +231,11 @@ func RetryIdentity(cause error) int {
 // one refusal in one sentence.
 func UnavailableIdentity(w http.ResponseWriter, cause error) {
 	var detail httpjson.Detail
+	if errors.Is(cause, session.ErrIssuerUnasked) {
+		httpjson.UnavailableWith(w, httpjson.CodeIdentityUnavailable, retryIssuerSeconds,
+			httpjson.Detail{"detail": issuerUnaskedSentence})
+		return
+	}
 	if said, ok := statelog.ConditionSentence(cause); ok {
 		detail = httpjson.Detail{"detail": said}
 	}
@@ -419,6 +433,9 @@ type sessionAnswer struct {
 	how       iam.Resolution
 	refusal   *Refusal
 
+	// why is the failure behind an [iam.Unknown], where one is known.
+	why error
+
 	// presented is "this arm applies" rather than "it succeeded": a request
 	// with no cookie falls through to the Tier A arm, and one with a cookie
 	// gets this arm's answer whatever it is.
@@ -487,7 +504,7 @@ func (s *Sessions) resolve(w http.ResponseWriter, r *http.Request,
 	case session.AnswerUnavailable:
 		log.Log(r.Context(), UnreadLevel(r.Context()), "api_session_unavailable",
 			"row", string(v.Row), "detail", v.Detail, "error", errText(v.Err))
-		return sessionAnswer{how: iam.Unknown, presented: true}
+		return sessionAnswer{how: iam.Unknown, why: v.Err, presented: true}
 	case session.AnswerServe:
 	default:
 		// EVERY REFUSING ROW IS ANONYMOUS and the cookie is CLEARED. The

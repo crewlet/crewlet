@@ -113,6 +113,16 @@ func TestWhatWasKeptOutlivesAFailedRun(t *testing.T) {
 	}
 }
 
+// TestWhatAProgramKeepsHasToReachTheEngine holds that a look fails where what its
+// program kept did not get there: the next request would go out without it.
+func TestWhatAProgramKeepsHasToReachTheEngine(t *testing.T) {
+	l := lookWith(t, ready, variables{"KEY": "sk-1", signer: "made"}, answers(http.StatusOK, `{"session": "s-1"}`), login)
+	l.kept.lost = errors.New("nobody was told")
+	if _, err := l.Converge(t.Context(), l.pass); !errors.Is(err, l.kept.lost) {
+		t.Errorf("the look says %v", err)
+	}
+}
+
 // TestCheckNowKeepsNothingAProgramFinds holds that a look which only looks leaves the
 // company as it is, whatever its program tries.
 func TestCheckNowKeepsNothingAProgramFinds(t *testing.T) {
@@ -341,8 +351,10 @@ func TestAProgramTestsWhatIsTyped(t *testing.T) {
 // TestAProgramsFormHasOneTest holds which settings a program's look is made with: all
 // of them but one that only proves a delivery.
 func TestAProgramsFormHasOneTest(t *testing.T) {
+	hooked := strings.NewReplacer("    signing_secret: {secret: true, make: token}\n", "", "{company.signing_secret}", "{company.hook}",
+		"    audit_key: {", "    hook: {kind: secret, label: Webhook secret}\n    audit_key: {").Replace(programmed(t))
 	var tested, with []string
-	for _, r := range connected(t, programmed(t), "").Requirements("", nil) {
+	for _, r := range connected(t, hooked, "").Requirements("", nil) {
 		if r.Checkable {
 			tested, with = append(tested, r.Field), append(with, r.CheckWith...)
 		}

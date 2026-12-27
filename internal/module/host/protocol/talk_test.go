@@ -206,8 +206,10 @@ func TestAProgramIsToldOnlyWhatItMayKnow(t *testing.T) {
 	}{
 		{"a refusal", fmt.Errorf("send: %w", protocol.Refusal("the module may not reach evil.example")),
 			`{"result":1,"refused":"the module may not reach evil.example"}`},
-		{"a failure", fmt.Errorf("send: %w", protocol.Failure("the vendor did not answer")),
+		{"a failure", fmt.Errorf("send: %w", protocol.Failure{Why: "the vendor did not answer"}),
 			`{"result":1,"failed":"the vendor did not answer"}`},
+		{"a change that may have been made", fmt.Errorf("send: %w", protocol.Failure{Why: "the vendor did not answer", Unsure: true}),
+			`{"result":1,"failed":"the vendor did not answer","unsure":true}`},
 		{"any other error", errors.New(`Get "https://api.example.com/?key=SECRET": EOF`),
 			`{"result":1,"failed":"the engine could not do this; the node's log says why"}`},
 	} {

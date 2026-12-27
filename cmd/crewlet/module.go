@@ -222,7 +222,7 @@ func describe(w io.Writer, offer modulesapi.Offer, name string) {
 		}
 	}
 	section("Sends requests to", now.Hosts)
-	var secrets, writes, reads, events, reworded []string
+	var secrets, writes, reads, checks, events, reworded []string
 	for _, s := range now.Secrets {
 		whose := "the company's"
 		if s.Agents {
@@ -246,6 +246,10 @@ func describe(w io.Writer, offer modulesapi.Offer, name string) {
 	}
 	section("Lets agents change things with", writes)
 	section("Lets agents read with", reads)
+	for _, c := range now.Checks {
+		checks = append(checks, c.Name+": "+c.About)
+	}
+	section("Lets plans and watches look at", checks)
 	for _, e := range now.Events {
 		events = append(events, strings.Join(append([]string{e.Did}, e.Told...), ". "))
 	}

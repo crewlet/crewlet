@@ -37,7 +37,7 @@ func TestOnlyAProbeItsProberHoldsIsOffered(t *testing.T) {
 	t.Parallel()
 	gh := &fakeProber{holds: map[string]bool{"workflow_run": true, "checks": false, "deployment": true}}
 	cf := &fakeProber{holds: map[string]bool{"dns_record": true}, err: errors.New("cloudflare: 503")}
-	got := held(t.Context(), map[string]check.Prober{"github": gh, "cloudflare": cf}, declared())
+	got := held(t.Context(), map[string]check.Prober{"github": gh, "cloudflare": cf}, declared(Deps{}))
 	var offered []string
 	for _, p := range got {
 		offered = append(offered, p.Integration+"."+p.Name)

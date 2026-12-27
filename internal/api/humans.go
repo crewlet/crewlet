@@ -96,6 +96,9 @@ type HumanSurfaces struct {
 	// IssuerChecks is the duty that asks the OpenID Connect issuer again whether each
 	// sign-in through it stands, nil on a node with no issuer.
 	IssuerChecks *issuercheck.Duty
+
+	// IssuerWatch is this node's view of whether any node still asks.
+	IssuerWatch *issuercheck.Watch
 }
 
 // NewHumanSurfaces builds a node's human surfaces over its engine and the Tier
@@ -123,6 +126,13 @@ func NewHumanSurfaces(boot *config.Bootstrap, e *engine.Engine) (HumanSurfaces, 
 	checks, err := issuerChecksOf(boot, e, issuer)
 	if err != nil {
 		return HumanSurfaces{}, err
+	}
+	// EVERY NODE WATCHES IT, one with no issuer of its own too: it reads the sessions
+	// another node opened.
+	policy := signInPolicyOf(boot, engineCompany(e))
+	watch, err := e.IssuerWatch(func() time.Duration { return policy().IssuerGrace })
+	if err != nil {
+		return HumanSurfaces{}, fmt.Errorf("api: watching that the issuer is asked again: %w", err)
 	}
 	// AND THE THIRD CREDENTIAL, a machine token the directory minted.
 	tokens, err := auth.NewTokens(auth.TokensDeps{
@@ -158,6 +168,7 @@ func NewHumanSurfaces(boot *config.Bootstrap, e *engine.Engine) (HumanSurfaces, 
 		SignIn: signIn, Sessions: sessions, Tokens: tokens,
 		Directory: directory, Work: work, Operator: operators,
 		Listens: listens, Push: pushOf(boot, e), IssuerChecks: checks,
+		IssuerWatch: watch,
 	}, nil
 }
 
@@ -175,7 +186,7 @@ func (h HumanSurfaces) Mount(o *Options) {
 	o.Sessions, o.Tokens = h.Sessions, h.Tokens
 	o.IAM, o.Work = h.Directory, h.Work
 	o.Operator, o.OperatorListens = h.Operator, h.Listens
-	o.Push, o.IssuerChecks = h.Push, h.IssuerChecks
+	o.Push, o.IssuerChecks, o.IssuerWatch = h.Push, h.IssuerChecks, h.IssuerWatch
 }
 
 // signInSurface builds /auth and the session arm beside it.

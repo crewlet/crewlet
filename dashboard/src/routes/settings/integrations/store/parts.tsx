@@ -6,6 +6,7 @@ import {
   CodeGlyph,
   GlobeGlyph,
   KeyGlyph,
+  ListChecksGlyph,
   MessageSquareGlyph,
   PlugGlyph,
   ServerGlyph,
@@ -90,6 +91,16 @@ export function Asks({ asks, also = false }: { asks: ModuleAsks; also?: boolean 
             <p key={t.name}>
               {t.about} {t.writes && <span className="t-caption">Makes changes.</span>}
             </p>
+          ))}
+        </Row>
+      )}
+      {asks.checks.length > 0 && (
+        <Row
+          glyph={<ListChecksGlyph size="sm" aria-hidden />}
+          title={title("Lets plans and watches check")}
+        >
+          {asks.checks.map((c) => (
+            <p key={c.name}>{c.about}</p>
           ))}
         </Row>
       )}

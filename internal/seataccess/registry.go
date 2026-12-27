@@ -8,6 +8,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -154,6 +155,16 @@ func Lookup(kind integration.Kind) (Vendor, bool) {
 // custom roles) answers its fixed ones alone.
 type FixedLevels interface {
 	FixedLevels(lane Lane) []Level
+}
+
+// ModuleLevels are the levels the file of an installed module gives its agents, least
+// access first, and none where they are on or off and no more.
+func ModuleLevels(d *module.Definition) []Level {
+	var out []Level
+	for _, l := range d.Levels() {
+		out = append(out, Level{ID: l.Value, Name: l.Label, Note: l.Note, Administers: l.Administers})
+	}
+	return out
 }
 
 // KnownLevels is lane's levels as c's vendor of kind fixes them, least access

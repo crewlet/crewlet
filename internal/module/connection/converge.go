@@ -169,7 +169,7 @@ func (c *Connection) check(ctx context.Context, p Pass) ([]integration.Finding, 
 // expiring tells that what the company signs in with ends soon, nothing where ends
 // is the zero time.
 func (c *Connection) expiring(ends, now time.Time) []integration.Finding {
-	if ends.IsZero() || !integration.ExpiresSoon(ends, now) {
+	if !integration.ExpiresSoon(ends, now) {
 		return nil
 	}
 	return []integration.Finding{{

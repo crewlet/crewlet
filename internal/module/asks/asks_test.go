@@ -62,6 +62,7 @@ func TestEverythingAModuleAsksForIsNamed(t *testing.T) {
 		Tools: []asks.Tool{{Name: "comment", About: "Comment on an issue.", Writes: true},
 			{Name: "find_issues", About: "Search issues by their words."},
 			{Name: "attach", About: "Attach a text file to an issue.", Writes: true}},
+		Checks:  []asks.Check{{Name: "issue_state", About: "The state of an issue.", Said: "Issue {args.issue} is {state}."}},
 		Servers: []string{"tracker", "regional"},
 	}
 	if !reflect.DeepEqual(got, want) {
@@ -98,6 +99,9 @@ func TestAnUpdateAsksOnlyForWhatIsNew(t *testing.T) {
 		"somebody it wakes":  {[]string{"      for: build.started_by.id\n", "      for: [build.started_by.id, build.owner.id]\n"}, []string{"A build you started failed"}, nil},
 		"nobody more":        {[]string{"        - {followers: true}\n", ""}, nil, nil},
 		"a tool's words":     {[]string{"Comment on an issue.", "Say something on an issue."}, nil, []string{"comment"}},
+		"a check":            {[]string{"  issue_state:", "  issue_status:"}, []string{"issue_status"}, nil},
+		"a check's words":    {[]string{"The state of an issue.", "What an issue has come to."}, nil, []string{"issue_state"}},
+		"a check's sentence": {[]string{"is {state}.", "stands at {state}."}, nil, []string{"issue_state"}},
 		"an event's words":   {[]string{"You were named", "You were asked"}, nil, []string{"Somebody commented"}},
 		"a program": {[]string{"\nhosts:", "\nprogram: {protocol: 1}\nhosts:", trackersCheck, "  check: {by: program}\n",
 			"    team: {label: Team}\n", ""}, []string{"a program"}, nil},
@@ -112,6 +116,9 @@ func TestAnUpdateAsksOnlyForWhatIsNew(t *testing.T) {
 		more = append(append(more, got.Box...), got.Servers...)
 		for _, x := range got.Tools {
 			more = append(more, x.Name)
+		}
+		for _, c := range got.Checks {
+			more = append(more, c.Name)
 		}
 		for _, e := range got.Events {
 			more = append(more, e.Did)
@@ -128,6 +135,11 @@ func TestAnUpdateAsksOnlyForWhatIsNew(t *testing.T) {
 		if !slices.Equal(more, tc.more) || !slices.Equal(words, tc.words) || got.None() != (len(tc.more) == 0) {
 			t.Errorf("an update with %s new asks for %q and rewords %q, want %q and %q", name, more, words, tc.more, tc.words)
 		}
+	}
+	// ANOTHER PROGRAM reaches the hosts the last one did, and asks for nothing.
+	programmed := []string{"\nhosts:", "\nprogram: {protocol: 1}\nhosts:", trackersCheck, "  check: {by: program}\n", "    team: {label: Team}\n", ""}
+	if more := tracker(t, append(programmed, "version: 1.4.0", "version: 1.5.0")...).Beyond(tracker(t, programmed...)); !more.None() {
+		t.Errorf("a program in the place of another asks for %+v", more)
 	}
 	// AND BACK: a tool that stops writing asks for nothing.
 	if more := before.Beyond(tracker(t, "    writes: false\n", "")); !more.None() {

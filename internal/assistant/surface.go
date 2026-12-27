@@ -850,7 +850,7 @@ func (s *surface) startPlan(ctx context.Context, tool catalog.Tool, args map[str
 		if bindErr != nil {
 			return s.notPlanned(ctx, step, "Not started", bindErr)
 		}
-		in.Seat, in.SeatRead = &seat, s.t.svc.readSeat(ctx, s.t.read, kind, seat)
+		in.Seat, in.SeatRead = &seat, s.t.svc.readSeat(ctx, s.t.read, setup, seat)
 	}
 	t, err := s.t.svc.transcripts.Transcript(ctx, s.t.person.ID, s.t.conversation)
 	if err != nil {

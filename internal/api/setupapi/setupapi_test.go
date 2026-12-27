@@ -428,6 +428,7 @@ func TestNewRefusesEveryMissingDependencyByName(t *testing.T) {
 			SSHTests:       coordmemory.NewFleet(),
 			SSH:            &fakeSSHAccess{},
 			FleetTime:      fleettime.New(nil, nil),
+			Asks:           noAsker,
 		}
 	}
 	if _, err := setupapi.New(complete()); err != nil {
@@ -450,6 +451,7 @@ func TestNewRefusesEveryMissingDependencyByName(t *testing.T) {
 		"SSHTests":       func(o *setupapi.Options) { o.SSHTests = nil },
 		"SSH":            func(o *setupapi.Options) { o.SSH = nil },
 		"FleetTime":      func(o *setupapi.Options) { o.FleetTime = fleettime.Clock{} },
+		"Asks":           func(o *setupapi.Options) { o.Asks = nil },
 	} {
 		opts := complete()
 		strip(&opts)

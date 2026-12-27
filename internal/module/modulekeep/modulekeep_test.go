@@ -1,6 +1,7 @@
 package modulekeep_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -154,17 +155,24 @@ func (c *company) restarted(n *modulekeep.Packages) *modulekeep.Packages {
 // settings name it.
 func (c *company) publish(version string) (config.Module, []byte) {
 	c.t.Helper()
-	definition, err := os.ReadFile("../testdata/tracker.yaml")
+	return c.publishes("tracker", version, nil)
+}
+
+// publishes is publish for one of the definitions there are, with the program its
+// package brings.
+func (c *company) publishes(name, version string, program []byte) (config.Module, []byte) {
+	c.t.Helper()
+	definition, err := os.ReadFile("../testdata/" + name + ".yaml")
 	if err != nil {
 		c.t.Fatal(err)
 	}
 	written := regexp.MustCompile(`(?m)^version: .*$`).ReplaceAll(definition, []byte("version: "+version))
-	archive, err := pack.Write(pack.Files{Definition: written, Logo: []byte("<svg/>"),
+	archive, err := pack.Write(pack.Files{Definition: written, Program: program, Logo: []byte("<svg/>"),
 		Readme: []byte("# Tracker\n"), Licence: []byte("MIT\n")})
 	if err != nil {
 		c.t.Fatal(err)
 	}
-	m := config.Module{Source: "registry.example.com/acme/crewlet-tracker", Version: version, Digest: pack.Digest(archive)}
+	m := config.Module{Source: "registry.example.com/acme/crewlet-" + name, Version: version, Digest: pack.Digest(archive)}
 	c.registry[m.Source+"@"+m.Digest] = archive
 	c.tags[m.Source+":"+version], c.tags[m.Source+":latest"] = m.Digest, m.Digest
 	return m, archive
@@ -242,6 +250,29 @@ func TestAModulesPageIsReadFromItsPackage(t *testing.T) {
 	}
 	if page, err := c.node().Page(t.Context(), s); err == nil {
 		t.Errorf("a node that reaches no copy shows %+v", page)
+	}
+}
+
+// A PROGRAM IS READ FROM THE PACKAGE THE SETTINGS NAME, whole, and a package that
+// holds none is not one with an empty program.
+func TestAProgramIsReadFromItsPackage(t *testing.T) {
+	c := newCompany(t)
+	wasm := []byte("\x00asm\x01\x00\x00\x00 and its sections")
+	with, _ := c.publishes("meter", "2.1.0", wasm)
+	without, _ := c.publish("2.1.0")
+	n := c.node()
+	keeps(t, n, with)
+	keeps(t, n, without)
+	c.registryAway = errors.New("gone")
+	file, err := n.Program(t.Context(), with)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := io.ReadAll(file); err != nil || !bytes.Equal(got, wasm) {
+		t.Errorf("read %q, %v", got, err)
+	}
+	if file, err = n.Program(t.Context(), without); err == nil {
+		t.Errorf("a package without a program opened %v", file)
 	}
 }
 

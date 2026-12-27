@@ -48,6 +48,14 @@ interface ModuleTool {
   writes: boolean;
 }
 
+/** One thing a plan's step or an agent's watch may look at. */
+interface ModuleCheck {
+  name: string;
+  about: string;
+  /** The sentence a reading is told in, empty for the engine's own. */
+  said: string;
+}
+
 /** What a version of a module asks of the company that installs it. */
 export interface ModuleAsks {
   hosts: string[];
@@ -55,6 +63,7 @@ export interface ModuleAsks {
   box: string[];
   events: ModuleEvent[];
   tools: ModuleTool[];
+  checks: ModuleCheck[];
   servers: string[];
   /** It brings a program, which runs on the company's nodes and sends to its hosts. */
   program: boolean;
@@ -84,7 +93,7 @@ export interface ModulesAnswer {
   modules: ModuleRow[];
 }
 
-/** A tool or an event whose words an update changes. */
+/** A tool, a check or an event whose words an update changes. */
 export interface ModuleRewording {
   of: string;
   was: string[];

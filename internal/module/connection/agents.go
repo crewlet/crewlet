@@ -268,11 +268,7 @@ func (s *session) Options(ctx context.Context, lane seataccess.Lane) (seataccess
 
 // FixedLevels is the module's levels, least access first ([seataccess.FixedLevels]).
 func (v vendor) FixedLevels(seataccess.Lane) []seataccess.Level {
-	var out []seataccess.Level
-	for _, l := range v.Module.Levels() {
-		out = append(out, seataccess.Level{ID: l.Value, Name: l.Label, Note: l.Note, Administers: l.Administers})
-	}
-	return out
+	return seataccess.ModuleLevels(v.Module)
 }
 
 // levelNamed is what a person calls the level of that value.

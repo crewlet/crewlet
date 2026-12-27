@@ -46,6 +46,7 @@ type Definition struct {
 	Answers Answers
 	Webhook *Webhook
 	Tools   []Tool
+	Checks  []Probe
 
 	// Program is nil for a module that is its definition alone.
 	Program *Program
@@ -174,6 +175,9 @@ func (a at) definition() *Definition {
 		"program": func(v at) { d.Program = v.program() },
 		"tools": func(v at) {
 			v.named(maxTools, func(name string, v at) { d.Tools = append(d.Tools, v.tool(name)); v.r.tools = append(v.r.tools, v) })
+		},
+		"checks": func(v at) {
+			v.named(maxProbes, func(name string, v at) { d.Checks = append(d.Checks, v.probe(name)) })
 		},
 	}, "format", "name", "version", "title", "summary", "category")
 	return d

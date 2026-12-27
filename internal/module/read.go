@@ -61,6 +61,7 @@ type reader struct {
 	outgoing []outgoing
 	fills    []fill
 	answers  []answered
+	probes   []probing
 
 	// hosts, auths and tools stand beside the definition's own, in its order.
 	hosts []at

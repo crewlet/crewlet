@@ -172,6 +172,9 @@ func failed(t *testing.T, err error) *host.RunError {
 	return run
 }
 
+// second is what a call that failed says.
+func second[T any](_ T, err error) error { return err }
+
 func same(t *testing.T, what string, got json.RawMessage, want string) {
 	t.Helper()
 	var a, b any
@@ -189,6 +192,7 @@ func same(t *testing.T, what string, got json.RawMessage, want string) {
 func TestAQuestionSaysEveryAnswerAndNoSecret(t *testing.T) {
 	const base = `"now":"2026-12-27T05:00:00Z","module":{"name":"meter","version":"0.2.0"},"connection":"meter_eu",
 		"company":{"region":"eu","region.host":"eu","admin_key":true,"org":"acme"}`
+	const minute, two = `"until":"2026-12-27T05:01:00Z",`, `"until":"2026-12-27T05:02:00Z",`
 	b := newBench(t)
 	var asked json.RawMessage
 	note := func(answer any) func(context.Context, asktest.Question) (any, error) {
@@ -197,22 +201,22 @@ func TestAQuestionSaysEveryAnswerAndNoSecret(t *testing.T) {
 	if _, err := b.tool(t, "usage", note(ToolAnswer{})); err != nil {
 		t.Fatal(err)
 	}
-	same(t, "a tool's question", asked, `{"do":"tool",`+base+`,"tool":"usage","args":{"month":"2026-11"},
+	same(t, "a tool's question", asked, `{"do":"tool",`+minute+base+`,"tool":"usage","args":{"month":"2026-11"},
 		"agent":{"handle":"ada","name":"Ada","settings":{"token":true}}}`)
 	if _, err := b.company(t, nil, note(CompanyAnswer{})); err != nil {
 		t.Fatal(err)
 	}
-	same(t, "a test's question", asked, `{"do":"company",`+base+`,"test":true}`)
+	same(t, "a test's question", asked, `{"do":"company",`+minute+base+`,"test":true}`)
 	if _, err := b.company(t, new(vault).keep, note(CompanyAnswer{})); err != nil {
 		t.Fatal(err)
 	}
-	same(t, "a pass's question", asked, `{"do":"company",`+base+`,"test":false}`)
+	same(t, "a pass's question", asked, `{"do":"company",`+two+base+`,"test":false}`)
 
 	b.stored = map[string]any{"agent.name of ada": "Ada"}
 	if _, err := b.tool(t, "usage", note(ToolAnswer{})); err != nil {
 		t.Fatal(err)
 	}
-	same(t, "a question before anybody answered", asked, `{"do":"tool","now":"2026-12-27T05:00:00Z",
+	same(t, "a question before anybody answered", asked, `{"do":"tool","now":"2026-12-27T05:00:00Z",`+minute+`
 		"module":{"name":"meter","version":"0.2.0"},"connection":"meter_eu","company":{"region":"eu","region.host":"eu"},
 		"tool":"usage","args":{"month":"2026-11"},"agent":{"handle":"ada","name":"Ada","settings":{}}}`)
 }
@@ -638,14 +642,18 @@ func TestARequestTheEngineCannotReadIsRefused(t *testing.T) {
 }
 
 // TestARequestWithoutAnAnswerIsAFailure holds that a program tells a request that got
-// no answer from one that was never sent.
+// no answer from one that was never sent, and one that may have changed something from
+// one that can't have.
 func TestARequestWithoutAnAnswerIsAFailure(t *testing.T) {
 	b := newBench(t)
 	b.cut = io.ErrUnexpectedEOF
 	_, err := b.tool(t, "limit", func(ctx context.Context, q asktest.Question) (any, error) {
+		if failure, failed := errors.AsType[protocol.Failure](second(q.Get(ctx, api+"/v1/limits", "company"))); !failed || failure.Unsure {
+			t.Errorf("a read says %+v", failure)
+		}
 		_, err := q.Post(ctx, api+"/v1/limits", "company", nil, nil)
-		if _, failed := errors.AsType[protocol.Failure](err); !failed {
-			t.Errorf("%v is no failure", err)
+		if failure, failed := errors.AsType[protocol.Failure](err); !failed || !failure.Unsure {
+			t.Errorf("a write says %+v", failure)
 		}
 		return nil, err
 	})
@@ -798,12 +806,66 @@ func TestAProgramRemembersForItsConnection(t *testing.T) {
 	}
 }
 
+// TestWhatWasLearntWithAnotherKeyIsForgotten holds that a program never takes what it
+// learnt of one account for another's: it can't see that the key was replaced.
+func TestWhatWasLearntWithAnotherKeyIsForgotten(t *testing.T) {
+	b := newBench(t)
+	reads := func(want string) {
+		t.Helper()
+		if _, err := b.tool(t, "usage", func(ctx context.Context, q asktest.Question) (any, error) {
+			if v, _ := q.Calls.Read(ctx, "zones"); string(v) != want {
+				t.Errorf("it remembers %q, want %q", v, want)
+			}
+			return ToolAnswer{}, nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put := func(place string, value any) {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		b.stored[place] = value
+	}
+	learn := func(ctx context.Context, q asktest.Question) (any, error) {
+		return ToolAnswer{}, q.Calls.Write(ctx, "zones", json.RawMessage(`["a"]`))
+	}
+	if _, err := b.tool(t, "usage", learn); err != nil {
+		t.Fatal(err)
+	}
+	put("agent.token of ada", "another-token-of-ada")
+	reads(`["a"]`)
+	put("company.admin_key", "the-key-of-another-account")
+	reads("")
+	if _, err := b.tool(t, "usage", func(ctx context.Context, q asktest.Question) (any, error) {
+		return ToolAnswer{}, q.Calls.Write(ctx, "roles", json.RawMessage(`["b"]`))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	reads("") // beside what is learnt of the other account
+	if _, err := b.tool(t, "usage", func(ctx context.Context, q asktest.Question) (any, error) {
+		// REPLACED WHILE A PROGRAM IS AT WORK: what this one learns is of the old one.
+		put("company.admin_key", "the-key-of-a-third")
+		return learn(ctx, q)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	reads("")
+}
+
 // TestAQuestionEndsInItsTime holds that a program which never answers is told as slow,
-// and one whose caller left as that.
+// and one whose caller left as that, each at the moment its question said.
 func TestAQuestionEndsInItsTime(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		b := newBench(t)
-		wait := func(ctx context.Context, _ asktest.Question) (any, error) { <-ctx.Done(); return nil, ctx.Err() }
+		b.now = time.Now
+		wait := func(ctx context.Context, q asktest.Question) (any, error) {
+			<-ctx.Done()
+			var said struct{ Until time.Time }
+			if err := q.Into(&said); err != nil || !said.Until.Equal(time.Now()) {
+				t.Errorf("it is ended at %s, and was told %s, %v", time.Now(), said.Until, err)
+			}
+			return nil, ctx.Err()
+		}
 		began := time.Now()
 		_, err := b.tool(t, "usage", wait)
 		if run := failed(t, err); run.Reason != host.TooSlow || run.Why != `it had no answer to "tool" after 1m0s` {

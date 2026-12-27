@@ -526,6 +526,9 @@ func (s Sources) mcpStatusOf(leases []coord.Lease, records map[string]coord.Node
 			r.reported = true
 			r.servers = make(map[string]coord.MCPServerStatus, len(record.MCP))
 			for _, m := range record.MCP {
+				if _, ofModule := m.Connection(); ofModule {
+					continue // an installed app's, which its connection's page speaks for
+				}
 				r.servers[m.Server] = m
 			}
 		}

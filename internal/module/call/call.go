@@ -284,7 +284,7 @@ func (c *Caller) read(ctx context.Context, p *prepared) (*Answer, *Error) {
 	if !p.passed || c.def.Answers.ReadsBody() {
 		doc.Body = module.Decode(text)
 	}
-	answer := &Answer{Status: resp.StatusCode, Doc: doc, Body: text, Header: p.withheld(resp.Header),
+	answer := &Answer{Status: resp.StatusCode, Doc: doc, Body: text, Header: p.withholdHeader(resp.Header),
 		Outcome: c.def.Answers.Read(resp.StatusCode, doc)}
 	if answer.Outcome == module.Yes {
 		return answer, nil
@@ -413,8 +413,8 @@ func bare(err error) error {
 	return err
 }
 
-// withheld is an answer's headers without them.
-func (p *prepared) withheld(h http.Header) http.Header {
+// withholdHeader is an answer's headers without the secrets the request carried.
+func (p *prepared) withholdHeader(h http.Header) http.Header {
 	out := make(http.Header, len(h))
 	for name, all := range h {
 		for _, v := range all {

@@ -34,7 +34,7 @@ A result shows what it read only where that is a typed value: a number, a boolea
 
 ## Vendor probes
 
-Each probe is declared in its integration's package and runs on that integration's typed client. It is offered only where the company's credential already holds its read, so no permission is ever added for one.
+Each built-in probe is declared in its integration's package and runs on that integration's typed client. It is offered only where the company's credential already holds its read, so no permission is ever added for one.
 
 | Integration | Probe | Target | Reads | Credential and permission |
 |---|---|---|---|---|
@@ -49,6 +49,32 @@ Each probe is declared in its integration's package and runs on that integration
 | Cloudflare | `zone_status` | zone | the zone's activation | the provisioner token; Zone Read |
 | Datadog | `monitor` | monitor | the monitor's state: `ok`, `warn`, `alert`, `no_data` or `unknown` | the application key; `monitors_read` |
 | Google Cloud | `api_enabled` | project, service | whether a service is `ENABLED` or `DISABLED` | the company's Google identity, only on projects where it holds `serviceusage.services.get` |
+
+### An installed module's checks
+
+A module's definition can write checks down, and each connection to it has them as `vendor_probe`s under the connection's name (`desk_eu.queue`). They are held to every rule on this page: a check only reads, with the company's own credentials, and goes the moment the connection does.
+
+```yaml
+checks:
+  queue:
+    about: What a queue is doing.       # what a person agrees to when it is installed
+    needs: Read queues                  # what the credential must be allowed, in the vendor's words
+    args:
+      queue: {from: {setting: queues}}  # one of the values the company gave this setting
+      view: {shape: {pattern: "[a-z]+", says: a view's name}, optional: true}
+    get: https://api.example.com/queues/{args.queue}
+    query: {view: "{args.view}"}
+    fields: {state: queue.state, open: queue.open}   # the first is what a condition is about by default
+    said: The queue {args.queue} is {state}.
+    pending: {queue.state: [starting]}
+    holds: {get: https://api.example.com/queues}
+```
+
+- **Arguments.** Each is one of the company's own values (`from`), or a text of a `shape`. At least one that is not optional is the company's own, and the request uses every one.
+- **`said`** is the reading in a sentence. It takes only a status, an id, a version, a number or a time. Where a field holds anything else, or nothing, the engine's own sentence stands alone.
+- **`pending`** is an answer about something not settled yet, in the conditions the rest of the definition uses.
+- **`holds`** is a request the vendor says yes to where the credential may make the check. Without it the check is offered where `company.check` passes.
+- Something the vendor doesn't have is a reading with no value, so `absent` passes.
 
 ## Public URL checks
 
