@@ -172,6 +172,22 @@ func (a *App) auditNodeOrder(r *http.Request, by iam.Actor, record types.NodeOrd
 	apiOperator.Audit(r.Context(), a.audit, types.NewNodeOrdered(record))
 }
 
+// beforeThat names the nodes that somebody has to start or restart before waiting for the copies of
+// another is any use.
+func beforeThat(needs *engine.BrokerNeedsNode) string {
+	var first []words.Said
+	if len(needs.Off) > 0 {
+		first = append(first, words.Said("start "+words.And(needs.Off)))
+	}
+	if again := slices.Concat(needs.Stopped, needs.Unlisted, needs.Aside); len(again) > 0 {
+		first = append(first, words.Said("restart "+words.And(again)))
+	}
+	if len(first) == 0 {
+		return ""
+	}
+	return words.And(first) + " first, then "
+}
+
 // RenderNodeRefusal renders err if it is one of the refusals of an order for node, reporting false for
 // anything else, which the route answers `500 node_order_failed`.
 //
@@ -230,7 +246,7 @@ func RenderNodeRefusal(node string, err error) (FleetRefusal, bool) {
 			"wait until no copy lacks any: one is filled by itself, or by restarting its node where that one's "+
 				"stream_copy_short alarm says so")
 	case errors.As(err, &needs) && len(needs.Settling) > 0:
-		return refuse(http.StatusConflict, httpjson.CodeNodeNeeded, needs.Why(), "wait half a minute and ask again")
+		return refuse(http.StatusConflict, httpjson.CodeNodeNeeded, needs.Why(), beforeThat(needs)+"wait half a minute and ask again")
 	case errors.As(err, &needs) && needs.TooFew(): // for a stop, which waiting brings no nearer
 		return forceable(http.StatusConflict, httpjson.CodeNodeNeeded, needs.Why(),
 			"have the broker keep three copies on three members", doWithout)
