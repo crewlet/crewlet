@@ -720,6 +720,10 @@ members a restart is refused:
   copy holds, since [a restart now could lose them](deployment.md#a-member-whose-copy-is-short).
   The member with that copy fills it by itself, and its `stream_copy_short` alarm
   says how far that is;
+- **while another member has just started after a crash**, and it can't be told yet
+  whether its copies are whole: its broker may still drop messages for some seconds. They
+  count once they have stayed whole for half a minute, so ask again then. After two
+  minutes nobody waits for that any more;
 - **while another member is about to go as well, or has [stepped
   aside](deployment.md#when-it-is-the-list-of-streams)**, and too few would be left. The
   members ask each other last of all, so of two nodes told at the same moment only as
@@ -778,10 +782,10 @@ Two kinds of pair do wait for each other, both while a node no longer writes the
   node is back, and the refusal says where forcing may lose messages.
 
 `-force` has the node you name go all the same. A refusal says what to do first, and
-offers forcing except where another member's copy lacks messages that this node's holds:
-no other node may have them. Where not every copy could be compared, it says that forcing
-may lose messages that only this node's copies hold. A stop by the machine itself (`SIGTERM`) is never held
-up ([ADR-3395](https://github.com/crewlet/crewlet/blob/main/adr/3395-a-node-restarts-when-the-fleet-can-spare-it.md)).
+offers forcing except where another member's copy lacks messages that this node's holds, or
+half a minute will tell whether it does: no other node may have them. Where not every copy
+could be compared, it says that forcing may lose messages that only this node's copies
+hold. A stop by the machine itself (`SIGTERM`) is never held up ([ADR-3395](https://github.com/crewlet/crewlet/blob/main/adr/3395-a-node-restarts-when-the-fleet-can-spare-it.md)).
 
 **A drain waits for the turns it runs**, however long they take. `-now` ends them
 where they are, and whichever node takes each seat runs its turn again, so what a

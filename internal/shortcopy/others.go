@@ -1,11 +1,13 @@
 package shortcopy
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/nats-io/nats-server/v2/server"
@@ -37,6 +39,10 @@ type Others struct {
 	// Uncompared is the members, by stream, that hold a copy of one this one writes and of which it
 	// couldn't be told whether that lacks messages: they gave no answer, or none that decides it.
 	Uncompared map[string][]string
+	// Settling is those of Uncompared whose servers started a moment ago after a stop that wasn't clean,
+	// so that nobody can tell yet whether their copies stay whole ([record.proves]). It passes, within
+	// [settledFor] at most.
+	Settling []Settling
 	// CopyFirst is those in Stopped that may be the only ones to hold a stream whole, so their
 	// stores are to be copied before they start.
 	CopyFirst []string
@@ -55,6 +61,13 @@ type Others struct {
 	// Aside is those of Heard, by peer id, whose servers have switched their streams off, until
 	// they are started again. They show no copy, and refuse nobody's requests any more.
 	Aside []string
+}
+
+// Settling is a member in [Others.Settling]. Up is how long its server has been up, and zero where that
+// is longer than settledFor, or the member doesn't say.
+type Settling struct {
+	Member string
+	Up     time.Duration
 }
 
 // OthersLack is what the other members' copies lack of this one's, for whoever wants to stop
@@ -109,7 +122,20 @@ func (w *Watch) OthersLack(ctx context.Context) (Others, error) {
 	r, now := w.record, time.Now()
 	out := r.answered(asked)
 	out.Lacking, out.Stopped = r.names.byStream(lacks), r.names.byStream(c.still)
-	out.Uncompared, out.Untold = r.names.byStream(r.uncompared(c, lacks, own, asked)), r.names.list(membersOf(c.unsure))
+	uncompared := r.uncompared(c, lacks, own, asked)
+	out.Uncompared, out.Untold = r.names.byStream(uncompared), r.names.list(membersOf(c.unsure))
+	for _, member := range membersOf(uncompared) {
+		said := r.said[member]
+		if said.at.Before(asked) || said.off || !r.settling(member, now) {
+			continue
+		}
+		is := Settling{Member: cmp.Or(r.names[member], string(member))}
+		if up := now.Sub(r.runs[member].began); up < settledFor {
+			is.Up = up
+		}
+		out.Settling = append(out.Settling, is)
+	}
+	slices.SortFunc(out.Settling, func(a, b Settling) int { return strings.Compare(a.Member, b.Member) })
 	for _, p := range lacks {
 		if !slices.Contains(out.Elsewhere, p.stream) && slices.ContainsFunc(own[p.stream].members, func(m peerID) bool { return c.whole[pair{p.stream, m}] }) {
 			out.Elsewhere = append(out.Elsewhere, p.stream)
@@ -128,7 +154,7 @@ func (r *record) answered(asked time.Time) Others {
 	out := Others{Unlisted: r.names.list(r.unlisted()), Heard: map[string]string{}}
 	for member, said := range r.said {
 		if !said.at.Before(asked) {
-			out.Heard[string(member)] = r.processes[member]
+			out.Heard[string(member)] = r.runs[member].process
 			if said.off {
 				out.Aside = append(out.Aside, string(member))
 			}
@@ -203,7 +229,7 @@ func (r *record) seenLacking() map[pair]bool {
 type comparison struct {
 	// found is what the others' copies lack of this member's, seen the ones that were seen lacking
 	// before ([record.seenLacking]) and don't show that they made up for it, and whole the ones that
-	// lacked nothing at the last look here that could tell.
+	// lacked nothing at the last look here that could tell, and count as whole by it ([record.proves]).
 	found       map[pair]difference
 	seen, whole map[pair]bool
 	// unsure and still are the last look's copies of which nobody told whether they are written, and
@@ -262,8 +288,11 @@ func (r *record) lookAtOthers(c *comparison, own map[string]streamCopy, asked, n
 		}
 		for _, member := range mine.members {
 			said, p := r.said[member], pair{stream, member}
-			d := c.found[p]
-			switch v := judge(said.copies[stream], mine); {
+			d, v := c.found[p], judge(said.copies[stream], mine)
+			if !c.seen[p] && d.since.IsZero() {
+				v = beside(said.copies[stream], mine, r.before[stream])
+			}
+			switch {
 			case member == r.self:
 			case said.at.Before(asked):
 				delete(c.whole, p)
@@ -289,13 +318,16 @@ func (r *record) lookAtOthers(c *comparison, own map[string]streamCopy, asked, n
 					delete(c.found, p)
 				}
 			case v.missing == 0:
-				c.whole[p] = true
+				delete(c.found, p)
+				if c.whole[p] = r.proves(p, r.self, v, now); !c.whole[p] {
+					continue // What was seen before stands here too.
+				}
 				if c.seen[p] {
 					r.weighed(p, copyWhole, lack{})
 				}
-				delete(c.found, p)
 				delete(c.seen, p)
 			default:
+				r.proves(p, r.self, v, now)
 				if c.seen[p] {
 					r.weighed(p, fullnessOf(v, copyLacking), lackOf(v, mine))
 				}

@@ -817,10 +817,14 @@ func (e *Engine) saysItWaits(ctx context.Context, held error) {
 }
 
 // waitsHint is what a node that waits says of not waiting, held as [Engine.besideItsCopies] has it.
-// THAT IS NO WAY OUT WHERE A COPY LACKS WHAT ITS OWN HOLD, though it is taken as a person's word.
+// THAT IS NO WAY OUT WHERE A COPY LACKS WHAT ITS OWN HOLD, or may turn out to within half a minute, though
+// it is taken as a person's word.
 func waitsHint(held error) string {
 	more, is := errors.AsType[*HoldsMore](held)
+	needs, needed := errors.AsType[*BrokerNeedsNode](held)
 	switch {
+	case needed && len(needs.Settling) > 0 && len(more.lacking()) == 0:
+		return "it goes once that is over"
 	case is && len(more.Lacking) > 0:
 		return "it goes once that is over. Until no copy lacks what its own hold, it is not to be told to go without " +
 			"waiting: messages that only its copies hold may be lost then"
@@ -830,8 +834,17 @@ func waitsHint(held error) string {
 	return "it goes once that is over, or at once when it is told not to wait"
 }
 
-// waitsFor is err, what holds a node, as the record says it.
+// waitsFor is err, what holds a node, as the record says it: not how long ago somebody started, which
+// would be news at each asking.
 func waitsFor(err error) string {
+	if needs, is := errors.AsType[*BrokerNeedsNode](err); is && len(needs.Settling) > 0 {
+		ageless := *needs
+		ageless.Settling = slices.Clone(needs.Settling)
+		for i := range ageless.Settling {
+			ageless.Settling[i].Up = 0
+		}
+		err = &ageless
+	}
 	why, told := whyHeld(err)
 	if !told {
 		why = err.Error()

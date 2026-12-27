@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/settingsfile"
+	"github.com/crewlet/crewlet/internal/shortcopy"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -233,7 +234,8 @@ func TestEveryRefusalOfAnOrderIsAnsweredAndRecordedAsItIs(t *testing.T) {
 // stays as it is until somebody does something is said to be that: a node that was drained or stopped,
 // an engine that can't run, a copy that only a restart has written again, too few copies, a role that
 // nobody else has. WHICH NODE IS FORCED is said, which isn't the one to see to, and forcing isn't
-// offered where what this node holds may be all there is, nor without a word where that couldn't be told.
+// offered where what this node holds may be all there is, nor where half a minute tells that, nor without a
+// word where that couldn't be told.
 //
 // Mutation: answer every node that is needed alike, or every node that is away; name no node; or offer
 // forcing alike whether the copies were compared or not.
@@ -269,6 +271,10 @@ func TestAPersonIsToldToWaitOnlyForWhatPasses(t *testing.T) {
 		{&engine.BrokerNeedsNode{Node: "node-b", Aside: []string{"node-c"}}, `restart "node-c" first` + forced},
 		{&engine.ListUnwritten{Node: "node-b"},
 			"restart it first, then stop it, or force node-b to go, and do without it until it is started"},
+		{&engine.BrokerNeedsNode{Node: "node-b", Settling: []shortcopy.Settling{{Member: "node-c"}}}, "wait half a minute and ask again"},
+		{&engine.HoldsMore{Refusal: &engine.BrokerNeedsNode{Node: "node-b", FewMembers: true, Settling: []shortcopy.Settling{{Member: "node-c"}}}},
+			"wait half a minute and ask again"},
+		{&engine.BrokerNeedsNode{Node: "node-b", Short: []string{"node-d"}, ShortStreams: 1, Settling: []shortcopy.Settling{{Member: "node-c"}}}, fills},
 		{&engine.HoldsMore{Refusal: away(restarts)}, waits + ", which may lose messages that only its copies hold"},
 		{&engine.HoldsMore{Refusal: engine.ErrNodeUndecided},
 			"ask again, or force node-b to go without knowing, which may lose messages that only its copies hold"},

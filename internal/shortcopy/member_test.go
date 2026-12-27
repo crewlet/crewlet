@@ -78,7 +78,7 @@ func TestACopyThatStandsStillIsNeitherWholeNorLacking(t *testing.T) {
 		for name, c := range map[string]struct{ is, against streamCopy }{
 			"as full": {whole, held("a", 266, 1, 266)}, "short": {short, whole}, "against one that stands still too": {whole, stopped(short)}, "against none": {whole, streamCopy{}},
 		} {
-			if got := stopped(c.is).fullness(c.against, was); got != copyStopped {
+			if got := stopped(c.is).fullness(judge(stopped(c.is), c.against), was); got != copyStopped {
 				t.Errorf("%s, taken for %q: %q, want it stopped", name, was, got)
 			}
 		}
@@ -86,7 +86,7 @@ func TestACopyThatStandsStillIsNeitherWholeNorLacking(t *testing.T) {
 		if was == copyStopped {
 			want = copyUnseen
 		}
-		if got := short.fullness(stopped(whole), was); got != want {
+		if got := short.fullness(judge(short, stopped(whole)), was); got != want {
 			t.Errorf("a short copy taken for %q, held against one that stands still: %q, want %q", was, got, want)
 		}
 	}

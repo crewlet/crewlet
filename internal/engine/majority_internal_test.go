@@ -394,6 +394,7 @@ type comparedQueue struct {
 	// holds a copy that couldn't be compared.
 	elsewhere  []string
 	uncompared map[string][]string
+	settling   []shortcopy.Settling
 	fail       error
 	stopped    []stoppedwrites.Stop
 	// during runs while the copies are compared.
@@ -421,7 +422,8 @@ func (q *comparedQueue) OthersLack(context.Context) (shortcopy.Others, error) {
 		q.during()
 	}
 	return shortcopy.Others{Lacking: q.lacking, Stopped: q.still, Unlisted: q.unlisted, Fuller: q.fuller, CopyFirst: q.first,
-		Heard: q.heard, Untold: q.untold, Aside: q.aside, Elsewhere: q.elsewhere, Uncompared: q.uncompared}, q.fail
+		Heard: q.heard, Untold: q.untold, Aside: q.aside, Elsewhere: q.elsewhere, Uncompared: q.uncompared,
+		Settling: q.settling}, q.fail
 }
 
 func (q *comparedQueue) StoppedWrites() []stoppedwrites.Stop { return q.stopped }
@@ -443,7 +445,7 @@ var (
 // member for whole, or wait for one that is down; ask an answer of every voter, or of none; go
 // past a copy whose node doesn't run; count a stream this node no longer writes; let what stopped
 // with a consumer excuse its stream; or, with the list stopped here, go past a copy that catches up.
-// Or go past one that a third holds whole from a node that is well, or for a stream that none does.
+// Or go past one that a third holds whole from a node that is well, or that none does, or that just crashed.
 func TestANodeStaysWhileAnothersCopyLacksMessages(t *testing.T) {
 	t.Parallel()
 	unread := errors.New("no answer")
@@ -542,6 +544,22 @@ func TestANodeStaysWhileAnothersCopyLacksMessages(t *testing.T) {
 			waits: `the copy of 1 stream on "node-b" lacks messages`},
 		"two, of one stream": {queue: comparedQueue{lacking: map[string][]string{"A": {"node-b", "node-c"}}},
 			waits: `the copies of 1 stream on "node-b" and "node-c" lack messages`},
+		// WHETHER A COPY STAYS WHOLE AFTER A CRASH is told half a minute later. Nobody goes meanwhile.
+		"one that crashed, and can't be told of yet": {queue: comparedQueue{settling: []shortcopy.Settling{{Member: "node-c", Up: 11*time.Second + 1}}},
+			waits: `"node-c" started 12 seconds ago and hadn't stopped cleanly, so it can't be told yet whether its copies are whole`},
+		"two that crashed": {queue: comparedQueue{settling: []shortcopy.Settling{{Member: "node-b", Up: 40 * time.Second}, {Member: "node-c", Up: time.Second}}},
+			waits: `"node-b" and "node-c" started within the last 40 seconds and hadn't stopped cleanly, so it can't be told yet whether their copies are whole`},
+		"one that crashed before this node started": {queue: comparedQueue{settling: []shortcopy.Settling{{Member: "node-c"}}},
+			waits: `"node-c" isn't known to have stopped cleanly before its last start, so it can't be told yet whether its copies are whole`},
+		"two that crashed, one of them before this node started": {queue: comparedQueue{settling: []shortcopy.Settling{{Member: "node-b", Up: time.Second}, {Member: "node-c"}}},
+			waits: `"node-b" and "node-c" aren't known to have stopped cleanly before their last start, so it can't be told yet whether their copies are whole`},
+		"one that crashed, and one filled at its start here": {queue: comparedQueue{fuller: []string{"node-b"},
+			settling: []shortcopy.Settling{{Member: "node-c", Up: time.Second}}},
+			waits: `"node-c" started 1 second ago and hadn't stopped cleanly, so it can't be told yet whether its copies are whole`},
+		"one that crashed, and another that lacks some": {queue: comparedQueue{lacking: map[string][]string{"A": {"node-b"}},
+			settling: []shortcopy.Settling{{Member: "node-c", Up: time.Second}}},
+			waits: `the copy of 1 stream on "node-b" lacks messages and "node-c" started 1 second ago and hadn't stopped cleanly, ` +
+				`so it can't be told yet whether its copies are whole`},
 		"one beside a member that is down": {queue: comparedQueue{lacking: map[string][]string{"A": {"node-c"}}},
 			streams: []shortcopy.Stream{atRisk}, down: []string{"node-e"}, silent: []string{"node-e"},
 			waits: `"node-e" isn't running and the copy of 1 stream on "node-c" lacks messages`},

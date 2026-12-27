@@ -70,6 +70,9 @@ type BrokerNeedsNode struct {
 	// Untold are the members that hold a copy of one of those streams too and don't say whether that has
 	// them, where the node would go if it did.
 	Untold []string
+	// Settling are the members that hold a copy too and started a moment ago after a stop that wasn't
+	// clean, so that nobody can tell yet whether that stays whole.
+	Settling []shortcopy.Settling
 	// Unanswered is how many streams couldn't say how their copies stand.
 	Unanswered int
 	// FewMembers says that the broker has one or two members, and FewCopies is how many streams
@@ -97,7 +100,7 @@ func (b *BrokerNeedsNode) Error() string {
 
 // nothing reports whether the node may go.
 func (b *BrokerNeedsNode) nothing() bool {
-	return len(b.Down)+len(b.Off)+len(b.Aside)+len(b.Behind)+len(b.Stopped)+len(b.Unlisted)+len(b.Short) == 0 &&
+	return len(b.Down)+len(b.Off)+len(b.Aside)+len(b.Behind)+len(b.Stopped)+len(b.Unlisted)+len(b.Short)+len(b.Settling) == 0 &&
 		b.Moving == 0 && b.Unanswered == 0 && !b.TooFew()
 }
 
@@ -162,7 +165,26 @@ func (b *BrokerNeedsNode) Why() string {
 		why = append(why, words.Said(words.Count(b.FewCopies, "stream has", "streams have")+
 			" too few copies to go on without "+b.Node))
 	}
+	if len(b.Settling) > 0 {
+		why = append(why, words.Said(b.settling()))
+	}
 	return words.And(why)
+}
+
+// settling is the sentence about those that just started after a stop that wasn't clean.
+func (b *BrokerNeedsNode) settling() string {
+	var names []string
+	longest, told := time.Duration(0), true
+	for _, s := range b.Settling {
+		names = append(names, s.Member)
+		longest, told = max(longest, s.Up), told && s.Up > 0
+	}
+	is := oneOr(names, " isn't known to have stopped cleanly before its last start", " aren't known to have stopped cleanly before their last start")
+	if told {
+		up := words.Count(int((longest+time.Second-1)/time.Second), "second", "seconds")
+		is = oneOr(names, " started "+up+" ago", " started within the last "+up) + " and hadn't stopped cleanly"
+	}
+	return words.AndMore(names, namesSaid) + is + ", so it can't be told yet whether " + oneOr(names, "its", "their") + " copies are whole"
 }
 
 // copied is how the sentence about the stopped members goes on where the store of one has to be
@@ -372,6 +394,7 @@ func (e *Engine) brokerSpares(ctx context.Context, stays bool) (spare, error) {
 	if needs.Short, needs.ShortStreams = short, len(streams); fills {
 		needs.Untold = untoldOf(copies, streams)
 	}
+	needs.Settling = copies.Settling
 	if !needs.nothing() {
 		return spare{}, needs
 	}
@@ -421,6 +444,14 @@ type HoldsMore struct {
 func (h *HoldsMore) Error() string { return h.Refusal.Error() }
 
 func (h *HoldsMore) Unwrap() error { return h.Refusal }
+
+// lacking is Lacking of one that there may not be.
+func (h *HoldsMore) lacking() []string {
+	if h == nil {
+		return nil
+	}
+	return h.Lacking
+}
 
 // MayLose is what is said to whoever has a node go in spite of what holds it, where its copies weren't
 // all compared.

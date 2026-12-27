@@ -67,8 +67,9 @@ type stoppedCopy struct {
 
 	Group   string `json:"group"`
 	Members roster `json:"members,omitempty"`
-	// Files is its block files with their sizes.
-	Files map[string]int64 `json:"files"`
+	// Files is its block files with their sizes, and Unwritten whether its server no longer wrote it.
+	Files     map[string]int64 `json:"files"`
+	Unwritten bool             `json:"unwritten,omitempty"`
 
 	// lost is whether one of them is gone since, or shorter.
 	lost bool
@@ -98,7 +99,8 @@ func (w *Watch) LeaveList() (stopped func() error) {
 	w.mu.Lock()
 	for stream, c := range own {
 		if len(c.members) > 1 {
-			list[stream] = stoppedCopy{Group: c.group, counts: *c.counts(), Members: w.record.rosterOf(stream, c.members)}
+			list[stream] = stoppedCopy{Group: c.group, counts: *c.counts(), Members: w.record.rosterOf(stream, c.members),
+				Unwritten: c.writes == writingStopped}
 		}
 	}
 	w.mu.Unlock()
@@ -144,6 +146,17 @@ func readList(storeDir string) (map[string]stoppedCopy, error) {
 		list[stream] = was
 	}
 	return list, errors.Join(errs...)
+}
+
+// endedCleanly is whether the last run on storeDir ended with a clean stop, by the list that one left.
+// WHAT THE SERVER COULD NO LONGER WRITE ITS STOP DIDN'T WRITE EITHER: that copy comes back as one
+// does after a crash. A store that holds no stream has nothing to lose, as a new one hasn't.
+func endedCleanly(storeDir string, list map[string]stoppedCopy) bool {
+	if list != nil {
+		return !slices.ContainsFunc(slices.Collect(maps.Values(list)), func(c stoppedCopy) bool { return c.Unwritten })
+	}
+	streams, err := os.ReadDir(streamDir(storeDir, ""))
+	return len(streams) == 0 && (err == nil || errors.Is(err, fs.ErrNotExist))
 }
 
 // HeldAlone is the streams, by name, that no member but self was known to hold whole when

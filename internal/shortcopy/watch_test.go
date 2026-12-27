@@ -87,8 +87,8 @@ func TestOnlyAnotherMembersAnswerCounts(t *testing.T) {
 			t.Fatal(err)
 		}
 		w.answered(&nats.Msg{Data: body})
-		if c.counts && w.record.processes[idOf(c.from.Name)] != c.from.Name+":1" {
-			t.Errorf("%s: it is run by %q", name, w.record.processes[idOf(c.from.Name)])
+		if c.counts && w.record.runs[idOf(c.from.Name)].process != c.from.Name+":1" {
+			t.Errorf("%s: it is run by %q", name, w.record.runs[idOf(c.from.Name)].process)
 		}
 		counts, off := false, false
 		for member, said := range w.record.said {

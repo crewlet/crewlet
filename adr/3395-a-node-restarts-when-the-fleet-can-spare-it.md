@@ -111,6 +111,12 @@ two: a node with a copy that is no longer written, or one that only its own star
 Two that are short crosswise, or three in a ring, would wait for each other. It keeps
 every other node.
 
+A member that comes back after a crash can show a whole copy which its broker cuts seconds
+later. So each says how the run before ended, and after any end but a clean stop its copy
+counts as whole once looks half a minute apart found it so and none between found it short.
+Until then no other node goes, two minutes at most: a copy that no look could tell of by
+then is one that can't be compared.
+
 Until that broker restarts, no node that starts gets up, since it is refused what a
 start asks for. So the node with the stopped list waits only for what can finish
 without its restart: not for one that is down or isn't up yet, nor for a copy that only

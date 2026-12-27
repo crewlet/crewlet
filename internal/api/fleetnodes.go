@@ -228,6 +228,8 @@ func RenderNodeRefusal(node string, err error) (FleetRefusal, bool) {
 		return refuse(http.StatusConflict, httpjson.CodeNodeNeeded, needs.Why(),
 			"wait until no copy lacks any: one is filled by itself, or by restarting its node where that one's "+
 				"stream_copy_short alarm says so")
+	case errors.As(err, &needs) && len(needs.Settling) > 0:
+		return refuse(http.StatusConflict, httpjson.CodeNodeNeeded, needs.Why(), "wait half a minute and ask again")
 	case errors.As(err, &needs) && needs.TooFew(): // for a stop, which waiting brings no nearer
 		return forceable(http.StatusConflict, httpjson.CodeNodeNeeded, needs.Why(),
 			"have the broker keep three copies on three members", doWithout)
