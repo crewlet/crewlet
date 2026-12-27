@@ -411,6 +411,13 @@ func TestAZipWithAPasswordSaysWhatItHides(t *testing.T) {
 		}
 		return string(data)
 	}
+	// Some programs open one whose directory is gone, by what stands before each file.
+	bare, _, _ := strings.Cut(locked("a.pdf"), "PK\x01\x02")
+	for what, data := range map[string]string{"alone": bare, "in another": string(zipOf(t, map[string]string{"b.zip": bare}))} {
+		if f, _ := readFile(t, "a.zip", data); f.Kind != mailread.KindLockedArchive || f.Holds != "a.pdf" || !f.Closed {
+			t.Errorf("a locked zip without its directory, %s, is %+v", what, f)
+		}
+	}
 	if f, m := readFile(t, "a.zip", locked("a.pdf")); f.Kind != mailread.KindLockedArchive || f.Holds != "a.pdf" || f.Closed ||
 		!strings.Contains(m.Text, " bytes, an archive with a password, by its content application/zip, not read\u27e7 a.zip (application/octet-stream), in it a.pdf") {
 		t.Errorf("a locked zip is %+v:\n%s", f, m.Text)
