@@ -22,6 +22,7 @@ type reader struct {
 	page  int // bytes
 	tags  int // tags and texts between them
 	steps int // comparisons of an element with a rule of a style sheet
+	work  int // of its documents ([maxWork])
 
 	files []File
 	about []string // what the copy says about each
@@ -39,7 +40,7 @@ type reader struct {
 func newReader() *reader {
 	return &reader{
 		signs: map[SignKind]*Sign{}, places: map[string]int{},
-		page: maxPage, tags: maxTags, steps: maxSteps,
+		page: maxPage, tags: maxTags, steps: maxSteps, work: maxWork,
 	}
 }
 
