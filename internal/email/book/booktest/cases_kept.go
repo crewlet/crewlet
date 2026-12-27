@@ -29,6 +29,7 @@ func theListFindsWhatAFilterNames(w *world) {
 	w.pass(time.Minute)
 	large := w.mail(eve, "ben")
 	large.Copy += string(make([]byte, 5000))
+	large.SPF = false
 	second := w.accepted(w.take(fine(large)))
 	w.pass(time.Minute)
 	refused := w.take(says(w.mail(eve, "maya"), email.WordSpam))
@@ -59,6 +60,10 @@ func theListFindsWhatAFilterNames(w *world) {
 	}
 	if m := w.message(second.ID); m.Late {
 		w.Error("an email that came just now is late")
+	}
+	// The first one whose domain lists who brought it proves that the way in is open.
+	if !w.message(first.ID).SPF || w.message(second.ID).SPF {
+		w.Error("nobody is shown whether the domain of an email lists who brought it")
 	}
 	w.pass(24 * time.Hour)
 	if m := w.message(second.ID); !m.Late {
