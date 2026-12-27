@@ -186,13 +186,14 @@ type Party struct {
 	Proof string
 }
 
-// Target is whom an address of the company's stands for. One of its fields is set.
+// Target is whom an address of the company's stands for: an agent, or an email of ours.
 type Target struct {
-	// Agent is the handle of the agent whose address it is.
+	// Agent is the handle of the agent who gets what is written to the address.
 	Agent string
-	// Postmaster is set for the names that reach whoever looks after the domain.
+	// Postmaster is set for the names that reach whoever looks after the domain, which is
+	// the Agent that the company named for them.
 	Postmaster bool
-	// Returned is the email of ours whose return address it is.
+	// Returned is the email of ours whose return address it is. No agent is named then.
 	Returned uuid.UUID
 }
 
@@ -242,7 +243,8 @@ type Arrival struct {
 	Size     int64
 	// Rule is the fixed rule that refused it, if one did.
 	Rule string
-	// Word is what the check says, and Looks what each model did.
+	// Word is what the check says, and Looks what each model did that was asked about this
+	// very arrival: none where the book had the word already.
 	Word  Word
 	Looks []Look
 	// Gone is a sender that left before it was answered. Nothing is taken then, and only
@@ -305,13 +307,19 @@ type Message struct {
 	Return             mailtext.Address
 	Subject, MessageID string   `untrusted:"name"`
 	Refers             []string `untrusted:"name"`
+	// SPF is whether the domain it came from lists the address that brought it. Whoever
+	// brought it then reached the company from outside, at the address the world is given.
+	SPF bool
 	// Tries is how often it was tried to deliver it, and Rewrites how often its agent
 	// was asked for other words.
 	Tries, Rewrites int
 	// At is when it came or was written. Due is when somebody has to look at it again,
 	// and zero for one that is at rest. AnswerBy is when whoever wrote it has to have
-	// heard something.
+	// heard something, and zero once nobody waits for that.
 	At, Due, AnswerBy time.Time
+	// Late is one whose AnswerBy has passed, by the clock of the book. What is to be done
+	// for it is the fixed sentence, and no longer a wake.
+	Late bool
 }
 
 // Source is something an agent read before it wrote an email.
@@ -339,16 +347,18 @@ type Body struct {
 // Draft is an email an agent wrote.
 type Draft struct {
 	// ID is the call's that wrote it, so the same call again is the same draft. Answers
-	// is the newest email of its thread that its run was given.
+	// is the newest email of its thread that its run was given. The answer is one to that
+	// email and to the earlier ones of the thread that its agent has.
 	ID, Thread, Answers uuid.UUID
-	// Began is when its run began, by the clock of the book.
-	Began time.Time
+	// Given are the emails that woke its run. Its agent has them, also where the book has not
+	// heard of that yet.
+	Given []uuid.UUID
 	// Another says that it is meant as one more, though an answer stands there.
 	Another bool
 	Agent   string
 	Subject string
 	// To is whom it goes to where it answers nobody.
-	To   mailtext.Address
+	To   Party
 	Body Body
 }
 
@@ -413,6 +423,11 @@ type Used struct {
 	Used, Held, Ceiling int
 	Until               time.Time
 }
+
+// MessageID is the Message-ID of an email of ours, without its brackets. id is that of the
+// call that wrote its words ([Draft]), and of the fixed sentence its own. An answer names
+// it, and that is how the answer finds the thread it belongs to.
+func MessageID(id uuid.UUID, domain string) string { return id.String() + "@" + domain }
 
 // refSigns are Crockford's 32: digits and capitals without I, L, O and U, so that a sign
 // read out on the phone is not taken for another.
