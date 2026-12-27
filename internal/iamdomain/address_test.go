@@ -38,7 +38,7 @@ func TestWhoHasAnAddressIsProved(t *testing.T) {
 		return reader.PersonAtAddress(t.Context(), blindOf(t, address), end)
 	}
 	got, err := at("sarah.chen@example.com")
-	if err != nil || got.ID != sarah || got.Stage != iam.StageActive || got.Seat != "sarah-chen" || got.EmailSealed == "" {
+	if err != nil || got.ID != sarah || got.Stage != iam.StageActive || got.Seat != "sarah-chen" || len(got.EmailSealed) == 0 {
 		t.Errorf("her address leads to %+v (%v), want her row", got, err)
 	}
 	if got, err = at("somebody.else@example.com"); err != nil || got.ID != "" {
