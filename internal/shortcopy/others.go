@@ -129,6 +129,7 @@ func (w *Watch) OthersLack(ctx context.Context) (Others, error) {
 			// WHAT WAS ANSWERED ONCE HOLDS until closer looks have proven the copy whole.
 			r.disproves(p)
 			r.weighed(p, copyLacking, lack{Missing: d.missing, Messages: own[p.stream].msgs, Last: own[p.stream].last})
+			r.glimpsed[p] = true
 		}
 	}
 	out := r.answered(asked)

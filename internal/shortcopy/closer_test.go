@@ -3,8 +3,10 @@ package shortcopy
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"math/rand/v2"
 	"slices"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -74,8 +76,11 @@ func TestALookAtAMailboxGoesOnForTenSeconds(t *testing.T) {
 // long that takes and however its member's last run ended. ONCE PROVEN IT IS AS ANY OTHER: a single look that finds
 // it short is no more than an acknowledgement on its way.
 //
-// Mutation: let one look end it, or two minutes; let a look between that finds it short end no proof; or doubt a
-// proven copy again by one asking.
+// WHERE ITS MEMBER DIDN'T CRASH AND ONLY A SECOND OF LOOKS FOUND IT SHORT, for somebody who asked, one that finds it
+// whole ends that.
+//
+// Mutation: let one look end it, or two minutes; let a look between that finds it short end no proof; doubt a
+// proven copy again by one asking; or ask for two where a second of looks was all, or for one after a crash.
 func TestAMailboxCopyFoundShortStaysThatUntilProven(t *testing.T) {
 	t.Parallel()
 	type look struct {
@@ -88,18 +93,22 @@ func TestAMailboxCopyFoundShortStaysThatUntilProven(t *testing.T) {
 		crashed, lacking bool
 		looks            []look
 	}{
-		"whole after a crash":    {true, false, []look{{0, whole, copyUnseen}, {staysFor, whole, copyWhole}}},
-		"short after a crash":    {true, false, []look{{0, short, copyLacking}, {settledFor, short, copyLacking}, {time.Hour, short, copyLacking}}},
-		"short, then whole":      {true, false, []look{{0, short, copyLacking}, {time.Hour, whole, copyLacking}, {time.Hour + staysFor, whole, copyWhole}}},
-		"short between":          {true, false, []look{{0, whole, copyUnseen}, {15 * time.Second, short, copyLacking}, {staysFor, whole, copyLacking}, {2 * staysFor, whole, copyWhole}}},
-		"never crashed, whole":   {false, false, []look{{0, whole, copyWhole}}},
-		"never crashed, lacking": {false, true, []look{{0, whole, copyLacking}, {15 * time.Second, whole, copyLacking}, {staysFor, whole, copyWhole}}},
-		"never crashed, short":   {false, true, []look{{0, short, copyLacking}, {time.Hour, short, copyLacking}}},
+		"whole after a crash":                     {true, false, []look{{0, whole, copyUnseen}, {staysFor, whole, copyWhole}}},
+		"short after a crash":                     {true, false, []look{{0, short, copyLacking}, {settledFor, short, copyLacking}, {time.Hour, short, copyLacking}}},
+		"short, then whole":                       {true, false, []look{{0, short, copyLacking}, {time.Hour, whole, copyLacking}, {time.Hour + staysFor, whole, copyWhole}}},
+		"short between":                           {true, false, []look{{0, whole, copyUnseen}, {staysFor, short, copyLacking}, {2 * staysFor, whole, copyLacking}, {3 * staysFor, whole, copyWhole}}},
+		"never crashed, whole":                    {false, false, []look{{0, whole, copyWhole}}},
+		"never crashed, lacking":                  {false, true, []look{{0, whole, copyLacking}, {15 * time.Second, whole, copyLacking}, {staysFor, whole, copyWhole}}},
+		"never crashed, short":                    {false, true, []look{{0, short, copyLacking}, {time.Hour, short, copyLacking}, {2 * time.Hour, whole, copyLacking}}},
+		"called short in a second, whole":         {false, true, []look{{0, whole, copyWhole}}},
+		"called short in a second, short":         {false, true, []look{{0, short, copyLacking}, {time.Hour, whole, copyLacking}, {time.Hour + staysFor, whole, copyWhole}}},
+		"after a crash, called short in a second": {true, true, []look{{0, whole, copyLacking}, {staysFor, whole, copyWhole}}},
 	} {
 		r, began, c := recordOf("a"), time.Now(), pair{"S", idOf("c")}
 		r.runs[c.member] = run{crashed: tc.crashed}
 		if tc.lacking {
 			r.weighed(c, copyLacking, lack{Missing: 10, Messages: 990, Last: 1000})
+			r.glimpsed[c] = strings.Contains(name, "in a second")
 		}
 		for _, l := range tc.looks {
 			if looksLong(r, mail("a", whole), mail("c", l.msgs), began.Add(l.at)); r.told(c) != l.want {
@@ -117,6 +126,90 @@ func TestAMailboxCopyFoundShortStaysThatUntilProven(t *testing.T) {
 				t.Errorf("%s: proven, and at one look with %d letters: %q, looked at more closely: %t; want %q", name, msgs, r.told(c), len(r.closer) > 0, want)
 			}
 		}
+	}
+}
+
+// THE NEXT LOOK AT A COPY WAITS once one is over: for a minute after one that found it short or couldn't tell, for a copy may
+// stay so for days, and after one that found it whole until the two are half a minute apart. Not where a member of the
+// two has just come back from a crash, whose copy may seem short for its first seconds.
+//
+// Mutation: go on at once whatever the last one said; or wait a minute beside one that just crashed, or for half of a proof.
+func TestTheNextLookAtACopyWaits(t *testing.T) {
+	t.Parallel()
+	const whole, short = 990, 980
+	for name, tc := range map[string]struct {
+		msgs          uint64
+		theirs, mine  bool // Who has just come back from a crash.
+		lasts, settle time.Duration
+	}{
+		"short":                          {msgs: short, lasts: lookEvery},
+		"whole":                          {msgs: whole, lasts: staysFor - closeFor},
+		"none could tell":                {msgs: 0, lasts: lookEvery},
+		"short, just after its crash":    {msgs: short, theirs: true},
+		"short, just after ours":         {msgs: short, mine: true},
+		"whole, just after its crash":    {msgs: whole, theirs: true, lasts: staysFor - closeFor},
+		"short, two minutes after those": {msgs: short, theirs: true, mine: true, settle: settledFor, lasts: lookEvery},
+	} {
+		r, began, c := recordOf("a"), time.Now(), pair{"S", idOf("c")}
+		r.groups["S"] = ids("a", "b", "c")
+		r.runs[c.member], r.runs[r.self] = run{crashed: tc.theirs}, run{crashed: tc.mine, began: began}
+		r.weighed(c, copyLacking, lack{Missing: 10, Messages: 990, Last: 1000})
+		other := mail("c", tc.msgs)
+		if tc.msgs == 0 {
+			other = with(mail("c", 900), func(c *streamCopy) { c.last = 910 })
+		}
+		r.hears(c.member, string(c.member)+"1", copies(other, false), began)
+		over := began.Add(tc.settle + closeFor)
+		looksLong(r, mail("a", whole), other, over.Add(-closeFor))
+		if len(r.closer) > 0 {
+			t.Fatalf("%s: the look isn't over: %+v", name, r.closer)
+		}
+		if tc.lasts > 0 && r.proving(c.member, over.Add(tc.lasts-time.Second)) || !r.proving(c.member, over.Add(tc.lasts)) {
+			t.Errorf("%s: the next look comes a second before %v: %t, and then: %t", name, tc.lasts,
+				r.proving(c.member, over.Add(tc.lasts-time.Second)), r.proving(c.member, over.Add(tc.lasts)))
+		}
+		if _, over := r.looksCloser(versus{c, r.self}, verdict{}, over.Add(tc.lasts-time.Second)); over || tc.lasts > 0 && len(r.closer) > 0 {
+			t.Errorf("%s: a regular look begins the next one sooner: %+v", name, r.closer)
+		}
+	}
+}
+
+// AN ANSWER THAT IS LONG ON ITS WAY BREAKS NO LOOK OFF, or a mailbox's copy once found short would stay that as long as the
+// way is slow.
+//
+// Mutation: give a look up after a second without an answer.
+func TestALookGoesOnWhereAnswersAreSlow(t *testing.T) {
+	t.Parallel()
+	r, now, of := recordOf("a"), time.Now(), versus{pair{"S", idOf("c")}, idOf("a")}
+	for d := time.Duration(0); d < closeFor; d += 2 * time.Second {
+		if _, over := r.looksCloser(of, verdict{compared: true}, now.Add(d)); over {
+			t.Fatalf("over after %v", d)
+		}
+	}
+	if got, over := r.looksCloser(of, verdict{compared: true}, now.Add(closeFor)); !over || !got.whole() {
+		t.Errorf("with an answer every two seconds it is over after ten: %t, and says %+v; want it whole", over, got)
+	}
+}
+
+// AN ANSWER TO A CLOSER LOOK JUDGES THE COPY THAT IS IN QUESTION AND NO OTHER: this member's own, where it alone came back from
+// a crash. By one asking the other's whole copy of a mailbox would seem short, and count as whole no more.
+//
+// Mutation: weigh every copy that such an answer tells of.
+func TestACloserAnswerJudgesOnlyWhatIsInQuestion(t *testing.T) {
+	t.Parallel()
+	w, now, c := &Watch{record: recordOf("a"), closer: make(chan struct{}, 1)}, time.Now(), pair{"S", idOf("c")}
+	in := func(c *streamCopy) { c.group, c.members = "S-1", ids("a", "c") }
+	r, mine, theirs := w.record, copies(with(mail("a", 990), in), false), copies(with(mail("c", 980), in), false)
+	r.own, r.runs[r.self] = mine, run{crashed: true, began: now}
+	r.weighed(c, copyWhole, lack{})
+	r.hears(c.member, "C1", theirs, now)
+	r.closerAsked[c.member] = question{at: now, own: mine}
+	w.answeredCloser(c.member, mine, theirs, now)
+	if l := r.closer[versus{pair{"S", r.self}, c.member}]; l.whole != 1 {
+		t.Errorf("the look at this member's own copy is %+v, want one that showed it whole", l)
+	}
+	if r.told(c) != copyWhole {
+		t.Errorf("by that answer the other's copy, which is in no question, counts as %q", r.told(c))
 	}
 }
 
@@ -199,9 +292,9 @@ func TestTheSharesOfWrongAskingsDecideNothing(t *testing.T) {
 }
 
 // WHAT WAS ANSWERED ONCE HOLDS: a member that is told of a short copy isn't told a moment later that it can go, since
-// that one shows no loss just then.
+// that one shows no loss just then. Where its member never crashed one longer look that finds it whole ends that.
 //
-// Mutation: forget what an asking found.
+// Mutation: forget what an asking found; or have it end as one that a longer look found, or that crashed.
 func TestAnAnswerThatACopyIsShortHolds(t *testing.T) {
 	t.Parallel()
 	for name, crashed := range map[string]bool{"after a crash": true, "after a clean stop": false} {
@@ -225,6 +318,10 @@ func TestAnAnswerThatACopyIsShortHolds(t *testing.T) {
 					if !slices.Equal(got.Lacking["S"], []string{"c"}) || !slices.Equal(got.Likely, []string{"S"}) || !slices.Equal(got.Elsewhere, []string{"S"}) || len(got.Settling)+len(got.Uncompared) > 0 {
 						t.Errorf("after %v more: %+v, want c to lack messages of S that b holds too", at, got)
 					}
+				}
+				looksLong(w.record, mail("a", 990), mail("c", 990), time.Now())
+				if c := (pair{"S", idOf("c")}); (w.record.told(c) == copyWhole) == crashed {
+					t.Errorf("after one look of ten seconds that finds it whole it counts as %q", w.record.told(c))
 				}
 			})
 		})
@@ -267,11 +364,38 @@ func TestAMailboxCopyProvenWholeIsWaitedForNoMore(t *testing.T) {
 	}
 }
 
-// SUCH A LOOK GOES ON BY ITSELF where nobody asks: the member puts the question again until it is over, and takes
-// the answers for that alone. They are no answers to whoever asks just then, and move no lead and no alarm.
+// ONE QUESTION AT A TIME IS ON ITS WAY TO A MEMBER, or an answer would be held against this member's copies as they were after
+// it was asked, which shows a whole copy short. One that is lost holds the next ones up for no longer than a look lasts
+// without an answer.
 //
-// Mutation: put it once; ask for no word on whether the copy is written and count none; count what its next start
-// answers; or judge by them as by the regular ones.
+// Mutation: ask whatever is on its way; or never again where no answer came.
+func TestTheNextQuestionWaitsForTheLastOnesAnswer(t *testing.T) {
+	t.Parallel()
+	mine, now, c := mail("a", 990), time.Now(), idOf("c")
+	asks, asked := systemOf(t)
+	w := &Watch{ns: ownCopy{&mine}, system: asks, stopped: writesAll, record: recordOf("a"), answers: "in"}
+	w.record.hears(c, "C1", nil, now)
+	w.record.closer[versus{pair{"S", c}, idOf("a")}] = closeLook{began: now, latest: now}
+	for i, want := range []int{1, 0, 1} {
+		if i == 2 {
+			q := w.record.closerAsked[c]
+			q.at = q.at.Add(-closeGap - time.Second)
+			w.record.closerAsked[c] = q
+		}
+		w.asksCloser((*record).looksAt)
+		if got := asked(); len(got) != want {
+			t.Errorf("the %dth time it asks %q, want %d questions", i+1, got, want)
+		}
+	}
+}
+
+// SUCH A LOOK GOES ON BY ITSELF where nobody asks: the member puts the question again until it is over, to the one member
+// that it is for, and only once the last one is answered. It takes the answers for that alone: they are no answers to
+// whoever asks just then, and move no lead and no alarm.
+//
+// Mutation: put it once, to everyone, or before the last one is answered; go by an answer alone for what it doesn't tell,
+// the stream's settings and whether the copy is written; count what its next start answers; or judge by them as by the
+// regular ones.
 func TestACloserLookGoesOnByItself(t *testing.T) {
 	t.Parallel()
 	mine, theirs := with(mail("a", 990), func(c *streamCopy) { c.group = "S-1" }), with(mail("c", 990), func(c *streamCopy) { c.group = "S-1" })
@@ -293,7 +417,9 @@ func TestACloserLookGoesOnByItself(t *testing.T) {
 			t.Fatal(err)
 		}
 		s := &counted.AccountDetails[0].Streams[0]
-		counted.ID, s.Config.Storage = "C1", server.FileStorage
+		if counted.ID, s.Config.Storage = "C1", server.FileStorage; end == closerSaid {
+			s.Config = nil // It wasn't asked for.
+		}
 		s.Cluster.Replicas = append(s.Cluster.Replicas, &server.PeerInfo{Name: "a", Peer: string(idOf("a"))})
 		hears(end, server.ServerAPIJszResponse{Server: from, Data: counted})
 	}
@@ -320,18 +446,23 @@ func TestACloserLookGoesOnByItself(t *testing.T) {
 	w.mu.Unlock()
 	waits, giveUp := context.WithTimeout(t.Context(), 20*time.Second)
 	defer giveUp()
-	for i := range 3 {
-		for len(asked()) == 0 { // Until it asks, which it does of its own accord.
-			if waits.Err() != nil {
-				t.Fatalf("after %d answers it asks no more", i)
+	isAsked := func(after string) {
+		t.Helper()
+		for questions := asked(); !slices.Equal(questions, []string{"$SYS.REQ.SERVER.C1.JSZ "}); questions = asked() { // Of its own accord.
+			if len(questions) > 0 || waits.Err() != nil {
+				t.Fatalf("after %s it asks %q", after, questions)
 			}
 		}
+	}
+	for i := range 3 {
+		isAsked(fmt.Sprintf("%d answers", i))
 		answers(closerSaid)
 		l, at := found()
 		if l.whole != 2+i || !at.Equal(heard) {
 			t.Errorf("after %d answers more the look is %+v, and the member was last heard from anew: %t", i+1, l, !at.Equal(heard))
 		}
 	}
+	isAsked("the last answer")
 	was, _ := found()
 	from.ID = "C2"
 	answers(closerSaid)

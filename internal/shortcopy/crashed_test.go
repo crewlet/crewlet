@@ -122,6 +122,27 @@ func TestAProofBeginsAnewWithEachCrash(t *testing.T) {
 	}
 }
 
+// A START ENDS THE LOOKS THAT GO ON, and the wait for the next ones: the first half of one is of what was there
+// before. That goes for the looks at the member's copies, and for those at others' beside its own.
+//
+// Mutation: keep either as another server answers, of the member's copies or beside them.
+func TestALookBeginsAnewWithEachStart(t *testing.T) {
+	t.Parallel()
+	r, now := recordOf("a"), time.Now()
+	r.hears(idOf("c"), "C1", nil, now)
+	theirs, beside, others := versus{pair{"S", idOf("c")}, idOf("a")}, versus{pair{"S", idOf("a")}, idOf("c")}, versus{pair{"S", idOf("b")}, idOf("a")}
+	for _, of := range []versus{theirs, beside, others} {
+		r.closer[of], r.rest[of] = closeLook{began: now, latest: now}, now.Add(lookEvery)
+	}
+	r.hears(idOf("c"), "C2", nil, now.Add(time.Second))
+	for _, of := range []versus{theirs, beside, others} {
+		_, goesOn := r.closer[of]
+		if _, waits := r.rest[of]; goesOn != (of == others) || waits != (of == others) {
+			t.Errorf("of %v, once c has started: the look goes on: %t, the next one waits: %t; want both only for b's", of, goesOn, waits)
+		}
+	}
+}
+
 // AND SO DOES EACH STREAM: one made anew under the name of another has nothing of that one's looks, nor has one
 // that was gone meanwhile. But a copy refilled here leaves for that long, and the others' looks stand.
 //
@@ -333,17 +354,17 @@ func TestACopyIsLookedAtUntilItStaysWhole(t *testing.T) {
 			r.hears(idOf("c"), "C1", whole, at)
 			r.look(own, whole, at)
 		}
-		if got := r.unsettled(now.Add(tc.after)); got != tc.want {
+		if got := r.proving(idOf("c"), now.Add(tc.after)); got != tc.want {
 			t.Errorf("%s: the next look comes at once: %t, want %t", name, got, tc.want)
 		}
 		r = recordOf("a")
 		r.runs[r.self] = run{crashed: tc.crashed, began: now}
 		two := map[string]streamCopy{"S": with(own["S"], func(c *streamCopy) { c.members = ids("a", "c") })}
 		for _, at := range []time.Time{now, now.Add(tc.after)} {
+			r.hears(idOf("c"), "C1", whole, at)
 			r.look(two, whole, at)
 		}
-		r.fresh = map[string]time.Time{}
-		if got := r.unsettled(now.Add(tc.after)); got != tc.want {
+		if got := r.proving(idOf("c"), now.Add(tc.after)); got != tc.want {
 			t.Errorf("this member's own, %s: the next look comes at once: %t, want %t", name, got, tc.want)
 		}
 	}
@@ -352,14 +373,18 @@ func TestACopyIsLookedAtUntilItStaysWhole(t *testing.T) {
 	mine, never := copies(held("a", 260, 1, 266), false), copies(held("c", 200, 1, 200), false)
 	r.hears(idOf("c"), "C1", never, now)
 	r.look(mine, never, now)
-	if before, after := r.unsettled(now.Add(settledFor-time.Second)), r.unsettled(now.Add(settledFor)); !before || after {
+	if before, after := r.proving(idOf("c"), now.Add(settledFor-time.Second)), r.proving(idOf("c"), now.Add(settledFor)); !before || after {
 		t.Errorf("where no look can tell, the next one comes at once within two minutes: %t, and after them: %t", before, after)
 	}
 	for _, mailbox := range []bool{true, false} {
 		r = recordOf("a")
 		r.groups["S"], r.own = ids("a", "b", "c"), copies(with(held("a", 990, 1, 1000), func(c *streamCopy) { c.dropsOnAcks = mailbox }), false)
 		r.weighed(pair{"S", idOf("c")}, copyLacking, lack{Missing: 1})
-		if got := r.unsettled(now); got != mailbox {
+		r.hears(idOf("c"), "C1", nil, now)
+		if r.proving(idOf("c"), now.Add(2*lookEvery+time.Second)) {
+			t.Errorf("one that has answered nothing for two minutes is asked all the same")
+		}
+		if got := r.proving(idOf("c"), now); got != mailbox {
 			t.Errorf("found short, of a mailbox: %t: the next look comes at once: %t", mailbox, got)
 		}
 	}
@@ -557,8 +582,8 @@ func TestACleanStopEndsACrashOnlyForACopyShownWhole(t *testing.T) {
 		"whole for half a minute":             {looks: twice, want: true},
 		"beside one other alone":              {looks: []look{{0, whole, "b"}, {staysFor, whole, "b"}}},
 		"beside one after the other":          {looks: []look{{0, whole, "b"}, {time.Second, whole, "c"}, {staysFor, whole, "b"}, {staysFor + time.Second, whole, "c"}}, want: true},
-		"short between, beside one":           {looks: []look{{0, whole, "bc"}, {10 * time.Second, short, "c"}, {staysFor, whole, "bc"}}},
-		"short at first":                      {looks: []look{{0, short, "bc"}, {5 * time.Second, whole, "bc"}, {5*time.Second + staysFor, whole, "bc"}}, want: true},
+		"short between, beside one":           {looks: []look{{0, whole, "bc"}, {staysFor, short, "c"}, {2 * staysFor, whole, "bc"}}},
+		"short at first":                      {looks: []look{{0, short, "bc"}, {15 * time.Second, whole, "bc"}, {15*time.Second + staysFor, whole, "bc"}}, want: true},
 		"short since, for a moment":           {looks: append(slices.Clone(twice), look{time.Minute, short, "b"}), want: true},
 		"short since, for a minute":           {looks: append(slices.Clone(twice), slices.Repeat([]look{{time.Minute, short, "b"}}, 7)...)},
 		"none could tell between":             {looks: []look{{0, whole, "bc"}, {10 * time.Second, untell, "bc"}, {staysFor, whole, "bc"}}, want: true},

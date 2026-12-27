@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -198,6 +199,76 @@ func TestTheOwnCopiesAreReadBeforeTheOthersAreAsked(t *testing.T) {
 	}
 	stop()
 	<-ran
+}
+
+// WHILE A COPY IS IN QUESTION ITS MEMBER IS ASKED AT EACH TICK, FOR THAT ALONE: a regular look gives the leads of consumers
+// away by copies of its own that seem short for a moment, and comes no sooner for another's.
+//
+// Mutation: have the regular look come at that tick, or none at all; ask everyone, or for the streams' settings too.
+func TestACopyInQuestionIsAskedForAlone(t *testing.T) {
+	t.Parallel()
+	w := (&groupOfThree{}).watch(t)
+	w.system, w.answers, w.wake = w.engine, w.engine.NewInbox(), make(chan struct{}, 1)
+	mine := mail("a", 990)
+	w.ns, w.stopped, w.record = ownCopy{&mine}, writesAll, recordOf("a")
+	w.record.groups["S"], w.record.own = ids("a", "b", "c"), copies(mine, false)
+	w.record.weighed(pair{"S", idOf("c")}, copyLacking, lack{Missing: 1})
+	for _, member := range []string{"b", "c"} {
+		w.record.hears(idOf(member), strings.ToUpper(member)+"1", nil, time.Now())
+	}
+	questions, err := w.engine.SubscribeSync("$SYS.REQ.SERVER.*.*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, stop := context.WithCancel(t.Context())
+	ran := make(chan struct{})
+	go func() { defer close(ran); w.run(ctx) }()
+	defer func() { stop(); <-ran }()
+	for n, end := range []string{writesSaid, countsSaid, closerSaid, closerSaid} { // The first two are the regular look.
+		asked, err := questions.NextMsg(4 * relookEvery)
+		if err != nil {
+			t.Fatalf("question %d never comes: %v", n+1, err)
+		}
+		whom, settings := everyServer, n == 1
+		if end == closerSaid {
+			whom = "C1"
+		}
+		var of server.JSzOptions
+		if err := json.Unmarshal(asked.Data, &of); err != nil {
+			t.Fatal(err)
+		}
+		if asked.Reply != w.answers+end || !strings.HasPrefix(asked.Subject, "$SYS.REQ.SERVER."+whom+".") || of.Config != settings {
+			t.Errorf("question %d is put to %q and answered to %q, for the settings too: %t; want it put to %s, the end %q, and %t",
+				n+1, asked.Subject, asked.Reply, of.Config, whom, end, settings)
+		}
+		w.mu.Lock()
+		w.record.heard = map[pair]bool{{"S", idOf("b")}: true, {"S", idOf("c")}: true}
+		w.mu.Unlock()
+	}
+}
+
+// AND ITS ANSWERS PROVE A COPY as those of the regular looks do: of a member that came back from a crash, and of this one.
+//
+// Mutation: take them for a mailbox that is looked at closer alone.
+func TestAnAnswerAskedForAloneProvesACopy(t *testing.T) {
+	t.Parallel()
+	in := func(c *streamCopy) { c.group, c.members = "S-1", ids("a", "c") }
+	own, whole := copies(with(held("a", 266, 1, 266), in), false), copies(with(held("c", 266, 1, 266), in), false)
+	w, now := &Watch{record: recordOf("a"), closer: make(chan struct{}, 1)}, time.Now()
+	r, c := w.record, idOf("c")
+	r.runs[c], r.runs[r.self] = run{crashed: true}, run{crashed: true, began: now}
+	r.hears(c, "C1", whole, now)
+	r.look(own, whole, now)
+	for _, l := range []struct {
+		after time.Duration
+		want  bool
+	}{{5 * time.Second, false}, {staysFor, true}} {
+		r.closerAsked[c] = question{own: own}
+		w.answeredCloser(c, own, whole, now.Add(l.after))
+		if is, mine := r.told(pair{"S", c}) == copyWhole, r.proven("S", ids("a", "c")); is != l.want || mine != l.want {
+			t.Errorf("after %v its copy is whole: %t, and this one's: %t, want %t", l.after, is, mine, l.want)
+		}
+	}
 }
 
 // Everyone is asked again once a minute, and at each tick while a copy this leader waits for

@@ -282,7 +282,9 @@ func (w *Watch) run(ctx context.Context) {
 			case <-ctx.Done():
 				return
 			case <-tick.C:
-				waiting = !w.due(asked)
+				if waiting = !w.due(asked); waiting {
+					w.asksCloser((*record).proving)
+				}
 			case <-w.wake:
 				waiting = false
 			}
@@ -546,10 +548,11 @@ func (w *Watch) answered(m *nats.Msg) {
 	maps.Copy(w.record.names, told)
 	w.record.runs[member] = runOf(resp.Server.Metadata, resp.Server.Time, now)
 	if strings.HasSuffix(m.Subject, closerSaid) {
-		if unread == nil && !resp.Data.Disabled && w.record.said[member].server == resp.Server.ID {
+		if _, asked := w.record.closerAsked[member]; asked && unread == nil && !resp.Data.Disabled && w.record.said[member].server == resp.Server.ID {
 			w.answeredCloser(member, own, theirs, now)
 		}
 		w.mu.Unlock()
+		w.remember()
 		return
 	}
 	if !strings.HasSuffix(m.Subject, judgedSaid) && !resp.Data.Disabled {
