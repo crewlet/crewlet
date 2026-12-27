@@ -353,6 +353,7 @@ func emailErase(environ config.Source, args []string, stdin io.Reader, stdout, s
 		return errors.New("say what to erase, one thing at a time: -address ADDRESS, -older-than DAY, or while email is off -waiting or -all")
 	}
 	ctx, erased := context.Background(), 0
+	var stays []string
 	for {
 		var found struct {
 			Emails int       `json:"emails"`
@@ -362,7 +363,7 @@ func emailErase(environ config.Source, args []string, stdin io.Reader, stdout, s
 			Newest time.Time `json:"newest"`
 		}
 		if err := client.patiently(eraseWait).postKeyed(ctx, "/email/erase?dry_run=true", "", body, &found); err != nil {
-			return err
+			return before(err, erased)
 		}
 		if found.Emails == 0 {
 			break // nothing was there, or nothing is left
@@ -386,28 +387,32 @@ func emailErase(environ config.Source, args []string, stdin io.Reader, stdout, s
 		if err := client.patiently(eraseWait).postKeyed(ctx, "/email/erase?confirm="+strconv.Itoa(found.Emails), "", body, &done); err != nil {
 			return eraseFailed(err, erased)
 		}
-		if erased += done.Erased; done.More {
-			continue
+		if erased, stays = erased+done.Erased, done.Stays; !done.More {
+			break
 		}
-		fmt.Fprintf(stdout, "%s erased. What an erase doesn't reach:\n", words.Count(erased, "email is", "emails are"))
-		for _, stays := range done.Stays {
-			fmt.Fprintf(stdout, "  - %s\n", printed(stays))
-		}
-		return nil
 	}
 	if erased == 0 {
 		fmt.Fprintln(stdout, "There is no such email, so nothing was erased.")
 		return nil
 	}
-	fmt.Fprintf(stdout, "%s erased.\n", words.Count(erased, "email is", "emails are"))
+	fmt.Fprintf(stdout, "%s erased. What an erase doesn't reach:\n", words.Count(erased, "email is", "emails are"))
+	for _, one := range stays {
+		fmt.Fprintf(stdout, "  - %s\n", printed(one))
+	}
 	return nil
+}
+
+// before is err with what went before it.
+func before(err error, erased int) error {
+	if erased == 0 {
+		return err
+	}
+	return fmt.Errorf("%w\n\n%s erased before that", err, words.Count(erased, "email is", "emails are"))
 }
 
 // eraseFailed is err as an erase tells it, after erased emails went.
 func eraseFailed(err error, erased int) error {
-	if erased > 0 {
-		err = fmt.Errorf("%w\n\n%s erased before that", err, words.Count(erased, "email is", "emails are"))
-	}
+	err = before(err, erased)
 	var refusal *nodeRefusal
 	var lost noAnswer
 	switch {

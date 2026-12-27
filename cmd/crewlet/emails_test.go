@@ -253,36 +253,45 @@ func TestEmailEraseSaysWhatGoesAsksAndSaysWhatStays(t *testing.T) {
 	}
 }
 
-// AN ERASE THAT TAKES LONGER THAN ONE REQUEST GOES ON UNTIL NOTHING IS LEFT, asked once, and one that
-// breaks off says how many went and that the rest is still there.
+// AN ERASE THAT TAKES LONGER THAN ONE REQUEST GOES ON UNTIL NOTHING IS LEFT, asked once, also where
+// the time of a round was over just as the last email went. One that breaks off, at a look or at an
+// erase, says how many went, and one whose answer was lost that nobody knows of the rest.
 //
-// Mutation: stop after the first answer.
+// Mutation: stop after the first answer, or leave out what went before a look that failed.
 func TestEmailEraseGoesOnUntilNothingIsLeft(t *testing.T) {
 	t.Parallel()
-	left, away := 5, false
+	var left int
+	var hurried bool
+	var away string // the request that isn't answered once some emails have gone
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set(httpjson.EngineHeader, httpjson.EngineHeaderValue)
-		if r.URL.Query().Get("dry_run") == "true" {
+		asks := r.URL.Query().Get("dry_run") == "true"
+		if left < 5 && away == map[bool]string{true: "look", false: "erase"}[asks] {
+			panic(http.ErrAbortHandler)
+		}
+		if asks {
 			_ = json.NewEncoder(w).Encode(emailapi.EraseCheck{Emails: left, Agents: []string{"maya"}})
 			return
 		}
-		if away && left < 5 {
-			panic(http.ErrAbortHandler)
-		}
 		gone := min(left, 2)
 		left -= gone
-		_ = json.NewEncoder(w).Encode(emailapi.EraseAnswer{Erased: gone, More: left > 0, Stays: emailapi.Stays})
+		_ = json.NewEncoder(w).Encode(emailapi.EraseAnswer{Erased: gone, More: left > 0 || hurried, Stays: emailapi.Stays})
 	}))
 	defer server.Close()
 	n := &emailNode{url: server.URL}
-	out, err := n.run(t, "y\n", "erase", "-address", "tom@customer.example")
-	if err != nil || strings.Count(out, "[y/N]") != 1 || !strings.Contains(out, "5 emails are erased.") || left != 0 {
-		t.Errorf("an erase in three rounds printed %q (%v), and %d are left", out, err, left)
+	for _, hurried = range []bool{false, true} {
+		left = 5
+		out, err := n.run(t, "y\n", "erase", "-address", "tom@customer.example")
+		if err != nil || strings.Count(out, "[y/N]") != 1 || !strings.Contains(out, "5 emails are erased. What an erase doesn't reach:\n  - ") || left != 0 {
+			t.Errorf("an erase in three rounds printed %q (%v), and %d are left", out, err, left)
+		}
 	}
-	left, away = 5, true
-	if _, err := n.run(t, "", "erase", "-address", "tom@customer.example", "-yes"); err == nil ||
-		!strings.Contains(err.Error(), "2 emails are erased before that") || !strings.Contains(err.Error(), "says what is left") {
-		t.Errorf("an erase that broke off ended with %v", err)
+	for request, unsure := range map[string]bool{"look": false, "erase": true} {
+		left, away = 5, request
+		_, err := n.run(t, "", "erase", "-address", "tom@customer.example", "-yes")
+		if err == nil || !strings.Contains(err.Error(), "2 emails are erased before that") || strings.Contains(err.Error(), "says what is left") != unsure {
+			t.Errorf("an erase that broke off at the next %s ended with %v", request, err)
+		}
 	}
 }
