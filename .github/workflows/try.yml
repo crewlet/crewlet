@@ -14,15 +14,12 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'vets bd77b2c7438029f1edd5c6f722e7657446e31b9f'
+          - 'vets 5d21946a49c23cf7423ed919b1dd360be2c21fc3 adc6acafb91aa2991ffb7076f0b62c95e25a8b31'
           - 'cases'
-          - 'suite ./internal/statelog ./internal/docsgate ./internal/commentgate'
-          - 'look ./internal/engine RightBelowATrim|TestALogThatThisNodeNeverRead|RestoredLogWasTrimmed|TestALoneNodesJoin|WhatATrimRemoved|TestATick|TestATrimNames|TestWhatATrim 60'
-          - 'seeds 10160331-10160332'
-          - 'brkset t1-applier-asks-nobody-model t5-by-the-newest t6-silent-is-another t7-another-sequence t8-asks-wherever t9-unread-goes-on t10-ends-from-before t15-earlier-openers t20-other-floor-unsaid t23-further-below-unsaid'
-          - 'brkset t1-applier-asks-nobody t2-reanchor-asks-nobody t3-adoption-asks-nobody t4-copy-asks-nobody t16-untold-unsaid'
-          - 'brkset t17-untold-every-time t11-names-the-newest t12-newer-instant-kept t13-purges-less t14-sequence-held-again'
-          - 'brkset t18-other-floor-uncarried t19-other-floor-known-peer t21-status-without-doubt t22-status-refusal-without t24-instant-under-the-other-name'
+          - 'suite ./internal/statelog ./internal/docsgate ./internal/commentgate ./internal/coord/...'
+          - 'look ./internal/engine RightBelowATrim|TestALogThatThisNodeNeverRead|RestoredLogWasTrimmed|TestALoneNodesJoin|WhatATrimRemoved|TestATick|TestATrimNames|TestWhatATrim|Rebuilt|Reanchor|Diverged|Adopt 60'
+          - 'brkset t4-copy-asks-nobody t11-names-the-newest t18-other-floor-uncarried'
+          - 'brkset t19-other-floor-known-peer t21-status-without-doubt t22-status-refusal-without'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -31,7 +28,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 9e946638ddcad99d48903b3a7b077c8f361d31ce
+          ref: 4bc482acd96b00272a57c68b680314873a5a6dab
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
