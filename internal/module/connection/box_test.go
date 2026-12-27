@@ -108,7 +108,7 @@ func TestAnAgentHalfSetUpGetsNothingInItsBox(t *testing.T) {
 	if len(set) > 0 || len(missing) > 0 {
 		t.Errorf("Bob without a token gets %v, missing %v", set, missing)
 	}
-	if len(left) == 0 || slices.ContainsFunc(left, func(l string) bool { return l != "Fill in its Personal token" }) {
+	if len(left) == 0 || slices.ContainsFunc(left, func(l string) bool { return l != `Fill in its "Personal token"` }) {
 		t.Errorf("why = %q", left)
 	}
 }
