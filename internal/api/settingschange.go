@@ -275,14 +275,15 @@ func renderChangeRefusal(node string, err error, patch map[string]any, trusted a
 			"detail": "the node's settings have changed since they were read",
 			"hint":   "read them again, and send the change if it still holds"}}
 	case errors.As(err, &kept):
-		code, fields, byHand := renderSettingsRefusal(kept)
-		if byHand {
+		says := renderSettingsRefusal(kept)
+		fields := httpjson.Detail{"detail": says.Detail, "hint": says.Hint}
+		if says.ByHand {
 			if theirs, unwritten := config.NewHandChange(patch); unwritten == nil {
 				fields["change"] = theirs
 			}
 		}
-		out := conflict(code, fields)
-		if code == httpjson.CodeNodeSettingsUndecided {
+		out := conflict(says.Code, fields)
+		if says.Code == httpjson.CodeNodeSettingsUndecided {
 			out.Status, out.RetryAfter = http.StatusServiceUnavailable, authz.RetryUndecidedSeconds
 		}
 		return out

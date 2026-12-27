@@ -376,6 +376,7 @@ describe("routing", () => {
       ["doclet", "pages", "66666666-6666-4666-8666-666666666666"],
       ["chatlet", "88888888-8888-4888-8888-888888888888"],
       ["settings", "nodes", "node-a"],
+      ["settings", "nodes", "node-a", "settings"],
       ["company", "integrations", "slack"],
       ["settings", "secrets", "SLACK_SIGNING_SECRET"],
       ["settings", "config", "revisions", "77777777-7777-4777-8777-777777777777"],

@@ -1188,30 +1188,6 @@ func bareList(typ reflect.Type) bool {
 	return true
 }
 
-// holdsCredential reports whether a type carries a secret-tagged field
-// anywhere beneath it.
-func holdsCredential(t reflect.Type, seen map[reflect.Type]bool) bool {
-	if seen[t] {
-		return false
-	}
-	seen[t] = true
-	switch t.Kind() {
-	case reflect.Pointer, reflect.Map, reflect.Slice:
-		return holdsCredential(t.Elem(), seen)
-	case reflect.Struct:
-		for i := range t.NumField() {
-			field := t.Field(i)
-			if !field.IsExported() {
-				continue
-			}
-			if secrets.Field(field) || holdsCredential(field.Type, seen) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 // A STANDING MASK SAYS EVERY REASON IT COULD NOT BE MATCHED, AND WHAT TO DO.
 //
 // The refusal once named only a new or renamed member. A stored revision with

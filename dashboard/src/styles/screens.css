@@ -8994,6 +8994,13 @@ ul.md-tasks > li > input[type="checkbox"] {
   font-weight: var(--font-weight-regular);
   color: var(--color-text-tertiary);
 }
+/* A NODE'S CHANGES NOT MADE YET: their bar stands at the window's foot on a wide
+   screen too, after the last card once that is in view. The list is longer than
+   any window, and a bar over it would move the row that was just changed. */
+.node-settings-changes {
+  --crewlet-selection-bar-top: auto;
+  bottom: var(--spacing-4);
+}
 .ceiling-status:empty {
   display: none;
 }
@@ -9419,7 +9426,7 @@ ul.md-tasks > li > input[type="checkbox"] {
    was otherwise under the bar, out of a thumb's reach. Here rather than in
    the folders' own sheet, because it pads the frame's own content. */
 @media (width < 640px) {
-  .app .crewlet-app-shell__content:has(.artifacts-selection) {
+  .app .crewlet-app-shell__content:has(.artifacts-selection, .node-settings-changes) {
     padding-bottom: calc(var(--size-control-lg) + var(--spacing-8));
   }
 }
