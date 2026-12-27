@@ -19,6 +19,8 @@
   - `internal/engine.TestWhatIsNotReadYetIsANo`
   - `internal/engine.TestTheStopWinsUntilItIsLifted`
   - `internal/engine.TestLiftingAStopTurnsNothingOn`
+  - `internal/email/mailserver.TestNobodyElseOpensAnEmail`
+  - `internal/email/mailserver.TestNothingBehindTheWallsHoldsAKey`
 - **Tag-status:** unreleased
 
 ## The decision

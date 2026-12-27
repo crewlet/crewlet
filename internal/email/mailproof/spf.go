@@ -15,6 +15,12 @@ import (
 // can write it out some thousand times over (`%{h}`), so a longer one is none.
 const maxHelo = 255
 
+// maxEmpty is how many terms of a record may find nothing: as many as may ask the DNS at all
+// (RFC 7208 section 4.6.4), though the standard would have the third one end it. Whoever
+// answers may leave out what is inside a network ([Resolver]), and a company whose own DNS has
+// such addresses for its servers would be nobody to itself.
+const maxEmpty = 10
+
 // spf is whether the domain of the return address lists the client (RFC 7208). A return
 // address that is none, as a notice has, stands for the postmaster of the server that
 // says hello (section 2.4).
@@ -37,7 +43,8 @@ func (q *questions) spf(ctx context.Context, e Envelope) Proof {
 	}
 	silent := q.silent
 	// Its error says how it came to the result, in words of the record.
-	result, _ := spf.CheckHostWithSender(e.Client.AsSlice(), helo, sender, spf.WithContext(ctx), spf.WithResolver(dns))
+	result, _ := spf.CheckHostWithSender(e.Client.AsSlice(), helo, sender, spf.WithContext(ctx), spf.WithResolver(dns),
+		spf.OverrideVoidLookupLimit(maxEmpty))
 	if q.silent > silent && (result != spf.Pass || q.turned()) {
 		// The library goes on past a silence about the client's own name (section 5.5).
 		// A term behind it may still list the client, and then a name could only have
@@ -81,12 +88,4 @@ func (a asker) LookupIPAddr(ctx context.Context, host string) ([]net.IPAddr, err
 		}
 	}
 	return all, nil
-}
-
-// LookupAddr has a silence be an empty answer: to the library both are no name, but only
-// the second counts towards the empty ones that a record may have (section 4.6.4), and it
-// may have been one.
-func (a asker) LookupAddr(ctx context.Context, addr string) ([]string, error) {
-	names, _ := a.questions.LookupAddr(ctx, addr) // which counted the silence
-	return names, nil
 }
