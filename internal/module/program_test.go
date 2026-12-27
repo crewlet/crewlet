@@ -141,9 +141,10 @@ func TestAWrongProgramIsRefusedWithItsLine(t *testing.T) {
 		"one kind, under and whole":         {[]string{"{kind: domain}]", "{kind: domain}, {kind: monitor, under: alert}]"}, "atlas.parts.alerts.holds[0] holds monitor a second time"},
 		"one kind, under one name twice":    {[]string{"{kind: domain}]", "{kind: domain}, {kind: host, under: vm}, {kind: host, under: vm}]"}, "atlas.parts.projects.holds[3] holds host a second time"},
 		"under two names":                   {[]string{"{kind: monitor}", "{kind: monitor, under: alert/eu}"}, "under must be the part of a key after the vendor's name"},
-		"under, without a vendor's key":     {[]string{"{kind: domain}]", "{kind: domain, under: eu}]"}, "has an under, which only a kind with the vendor's name in its key"},
-		"an account under a name":           {[]string{"{kind: domain}]", "{kind: vendor_account, under: eu}]"}, "has an under, which only a kind with the vendor's name in its key"},
-		"a relation under a name":           {[]string{"from: service, to: monitor}", "from: service, under: alert}"}, "has an under, which only a kind with the vendor's name in its key"},
+		"under, without a vendor's key":     {[]string{"{kind: domain}]", "{kind: domain, under: eu}]"}, "has an under, which only a pipeline can have, and a kind with the vendor's name in its key"},
+		"an account under a name":           {[]string{"{kind: domain}]", "{kind: vendor_account, under: eu}]"}, "has an under, which only a pipeline can have"},
+		"a relation under a name":           {[]string{"from: service, to: monitor}", "from: service, under: alert}"}, "has an under, which only a pipeline can have"},
+		"a pipeline under more than a word": {[]string{"{kind: domain}]", "{kind: pipeline, under: \"workflow:ci\"}]"}, "has an under with a colon"},
 		"a part that does one thing twice":  {[]string{"      optional: true\n", "      optional: true\n      does: [monitoring, monitoring]\n"}, "atlas.parts.alerts.does[1] is here twice"},
 		"a part that does what nobody does": {[]string{"      optional: true\n", "      optional: true\n      does: alarms\n"}, "atlas.parts.alerts.does is \"alarms\": choose"},
 		"what the engine declares":          {[]string{"{kind: monitor}", "{kind: model_provider}"}, "is \"model_provider\": choose"},
@@ -310,6 +311,20 @@ func TestPartsShareAKind(t *testing.T) {
 	} {
 		got := ""
 		if p := a.PartOf(atlas.Claim{Subject: atlas.MustRef(atlas.KindWorkload, key)}); p != nil {
+			got = p.Name
+		}
+		if got != want {
+			t.Errorf("%s is part %q's, want %q", key, got, want)
+		}
+	}
+	// A pipeline has none either. What its name begins with is a word, or all of it.
+	a = mustParse(t, meter(t, "{kind: domain}]", "{under: workflow, kind: pipeline}]", "{kind: monitor}", "{kind: monitor}, {kind: pipeline, under: pipeline}", "  owns: domain\n", "")).Atlas
+	for key, want := range map[string]string{
+		"github.com/acme/shop#workflow:ci.yml": "projects", "github.com/acme/shop#pipeline": "alerts", "github.com/acme/shop#pipeline:eu": "alerts",
+		"github.com/acme/shop#workflows": "", "github.com/acme/workflow#ci": "",
+	} {
+		got := ""
+		if p := a.PartOf(atlas.Claim{Subject: atlas.MustRef(atlas.KindPipeline, key)}); p != nil {
 			got = p.Name
 		}
 		if got != want {
