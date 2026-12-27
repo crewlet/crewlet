@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/providers/llm/harness/childrun"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 )
 
@@ -144,7 +145,7 @@ func TestTheCodexProfileReadsARealStream(t *testing.T) {
 		t.Fatalf("Load: %v", err)
 	}
 	prov := &Provider{profile: p, model: "gpt-5.5", harness: "codex", key: "coding", now: time.Now}
-	comp, err := prov.completion(t.Context(), "prompt", &rawResult{stdout: codexStream}, "")
+	comp, err := prov.completion(t.Context(), "prompt", &rawResult{Result: childrun.Result{Stdout: codexStream}}, "")
 	if err != nil {
 		t.Fatalf("completion: %v", err)
 	}
