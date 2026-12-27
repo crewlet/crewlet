@@ -48,6 +48,30 @@ func (d *Definition) Revokes() bool { return d.Agent != nil && d.Agent.Revoke !=
 type Box struct {
 	Env   []Field
 	Files []File
+
+	// Git is nil for a module that signs an agent's git in nowhere.
+	Git *Git
+}
+
+// Git is the host that git in an agent's box signs in to, and whom the agent's
+// commits in its repositories are by.
+//
+// ONE HOST. Git asks for a sign-in at whatever address a repository, or a submodule
+// of one, names, and only this one is answered with the agent's credential. Which
+// program answers is the engine's to say, so no variable of git's is a module's
+// ([boxOwnPrefixes]).
+type Git struct {
+	// Host is written as one of [Definition.Hosts] is, and need not be one of them:
+	// it is the box that asks there, and no request of the module's.
+	Host Template
+
+	// User and Password are what the host is answered with, Password a secret of the
+	// agent's. Where one of the three has no value, git signs in nowhere.
+	User, Password Template
+
+	// Name and Email are both or neither. With neither, or where one has no value, a
+	// commit is by the agent as its company names it.
+	Name, Email Template
 }
 
 // boxFolder is the place that holds the folder's absolute path.
@@ -132,11 +156,37 @@ func (a at) box() Box {
 				b.Files = append(b.Files, File{Path: p.key, Content: content})
 			}
 		},
+		"git": func(v at) { b.Git = v.git() },
 	})
 	if len(b.Files) > 0 && !slices.ContainsFunc(b.Env, func(f Field) bool { return slices.Contains(f.Value.Places(), boxFolder) }) {
 		a.fail("has files, and no variable that says where: they stand in {%s}", boxFolder)
 	}
 	return b
+}
+
+func (a at) git() *Git {
+	var g Git
+	line := func(into *Template, s spot) func(at) {
+		s.half, s.alone = agentHalf, true
+		return func(v at) {
+			*into = v.template(maxText, s)
+			if strings.Contains(into.String(), "\n") {
+				v.fail("must be one line")
+			}
+		}
+	}
+	password := line(&g.Password, spot{secrets: true, boxed: true})
+	a.object(keys{
+		"host":     func(v at) { g.Host = v.host() },
+		"user":     line(&g.User, spot{}),
+		"password": func(v at) { password(v); a.r.password = v },
+		"name":     line(&g.Name, spot{}),
+		"email":    line(&g.Email, spot{}),
+	}, "host", "user", "password")
+	if g.Name.IsZero() != g.Email.IsZero() {
+		a.fail("has one of name and email, and a commit is by both: say both, or leave both out for the agent's own")
+	}
+	return &g
 }
 
 // refusedVariable says why a box takes no variable by this name, and is empty

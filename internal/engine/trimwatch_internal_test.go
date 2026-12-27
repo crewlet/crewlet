@@ -250,7 +250,7 @@ func TestAPurgeRefusedAtEveryTickIsDatedOnTheRow(t *testing.T) {
 			in.previous[name] = row
 		}
 		ticks++
-		if err := r.publish(ctx, worklet.Domain{}, 1, decision, statelog.LogEnds{First: first, Last: 2_000}, logMade, time.Time{}, in); err != nil {
+		if err := r.publish(ctx, worklet.Domain{}, 1, decision, statelog.LogEnds{First: first, Last: 2_000}, logMade, trimEdge{}, in); err != nil {
 			t.Fatalf("publish: %v", err)
 		}
 		row, _, err := r.fleet.Floor(ctx, name)
