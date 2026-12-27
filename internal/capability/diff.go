@@ -302,12 +302,12 @@ func laneChanges(base Change, was, is Integration, v voice) []Change {
 		key, access := pendingEntry(entry)
 		arrived[key] = config.PermissionLevel(is.Permissions[key]).Rank() >= access.Rank()
 	}
-	// A PERMISSION HELD BACK AT GITHUB moved for the app's sake, not the
+	// A PERMISSION HELD BACK AT THE VENDOR moved for the app's sake, not the
 	// grant's, so its line does not credit the grant.
-	atGitHub := map[string]bool{}
+	heldBack := map[string]bool{}
 	for _, entry := range append(slices.Clone(wasPending), isPending...) {
 		key, _ := pendingEntry(entry)
-		atGitHub[key] = true
+		heldBack[key] = true
 	}
 	keys := slices.Sorted(maps.Keys(unionKeys(was.Permissions, is.Permissions)))
 	for _, key := range keys {
@@ -319,7 +319,7 @@ func laneChanges(base Change, was, is Integration, v voice) []Change {
 		c := base
 		c.Kind, c.Items, c.From, c.To = ChangePermission, []string{name}, from.Label(), to.Label()
 		switch {
-		case atGitHub[key]:
+		case heldBack[key]:
 			c.Line = fmt.Sprintf("%s: %s is now %s (was %s).", vendor, name, c.To, c.From)
 		case to == "":
 			c.Line = fmt.Sprintf("%s: %s Crewlet grant no longer gives %s (was %s).",
@@ -350,8 +350,8 @@ func laneChanges(base Change, was, is Integration, v voice) []Change {
 		c := base
 		c.Kind, c.Items, c.To = ChangePendingStarted, []string{name}, access.Label()
 		c.Line = fmt.Sprintf("%s: %s %s is in %s Crewlet grant and not in effect yet: an "+
-			"organization owner has to accept the app's new permissions at GitHub.",
-			vendor, name, access.Label(), v.your)
+			"owner has to accept the app's new permissions at %s.",
+			vendor, name, access.Label(), v.your, vendor)
 		out = append(out, c)
 	}
 	for _, entry := range minus(wasPending, isPending) {

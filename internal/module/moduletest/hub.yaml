@@ -1,0 +1,61 @@
+# A made-up code hub whose program gives each agent an app of its own: permissions one by
+# one, the repositories it reaches, and a token that is made with both.
+format: 1
+name: hub
+version: 1.0.0
+title: Acme Hub
+summary: An app for each agent, with the permissions you choose.
+category: code
+hosts: [api.hub.example.com]
+
+program:
+  protocol: 1
+
+company:
+  settings:
+    key: {kind: secret, label: Owner key}
+  check: {by: program}
+
+agent:
+  keeps:
+    key: {label: App key, secret: true, by: program}
+    token:
+      label: Token
+      secret: true
+      issued:
+        post: https://api.hub.example.com/v1/tokens
+        as: app
+        json: {permissions: "{agent.permissions}", repositories: "{agent.scope.repo}"}
+        value: token
+        expires: ends
+  access:
+    by: program
+    permissions:
+      contents: {label: Contents, administers: write}
+      issues: {label: Issues}
+      workflows:
+        label: Workflows
+        only: write
+        administers: write
+        needs: {contents: write}
+        because: a changed workflow is a push
+    always: {metadata: read}
+    scope:
+      label: Repositories
+      one: repository
+      empty: every repository the app is installed on
+      shape: {pattern: "[a-z-]+/(?P<repo>[a-z-]+)", says: "an owner and a repository, as acme/web"}
+
+auth:
+  company:
+    headers: {X-Owner: "{company.key}"}
+  app:
+    headers: {X-App: "{agent.key}"}
+  agent:
+    headers: {Authorization: "Bearer {agent.token}"}
+
+tools:
+  read_file:
+    about: Read a file.
+    args: {path: {about: Where it is}}
+    get: "https://api.hub.example.com/v1/files/{args.path}"

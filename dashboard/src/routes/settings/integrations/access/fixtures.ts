@@ -122,6 +122,25 @@ const ROBOTS_OPTIONS: AccessOptions = {
   ],
 };
 
+/** A module that gives its agents permissions one by one; the plan has no Workflows yet. */
+const HUB_OPTIONS: AccessOptions = {
+  lane: "hub",
+  tool_server: "hub",
+  live: false,
+  rotatable: true,
+  permissions: [
+    { key: "contents", name: "Contents", administers_on_write: true },
+    { key: "issues", name: "Issues" },
+    {
+      key: "workflows",
+      name: "Workflows",
+      write_only: true,
+      administers_on_write: true,
+      unavailable: "Your plan has no workflows: upgrade it",
+    },
+  ],
+};
+
 /** The cloud module's two projects, by the IDs it stores, and the names a person reads. */
 export const CLOUD_PROD = "11111111-1111-4111-8111-111111111111";
 export const CLOUD_STAGING = "22222222-2222-4222-8222-222222222222";
@@ -979,6 +998,35 @@ export function robotsAnswer(): AccessAnswer {
             account: "crewlet-acme-sre",
             level: "operate",
             credential: { variable: "MODULE_ROBOTS__TOKEN__SRE", minted_at: ago(DAY) },
+          },
+        }),
+      }),
+    ],
+  };
+}
+
+/** A module of an app per agent: SRE on with two permissions, PM off. */
+export function hubAnswer(): AccessAnswer {
+  const permissions = { contents: "read", issues: "write" } as const;
+  return {
+    kind: "hub",
+    name: "Acme Hub",
+    revision: "rev-7",
+    syncing: false,
+    last_sync_at: ago(4 * MIN),
+    options: [HUB_OPTIONS],
+    seats: [
+      seat("pm", "PM", { hub: offLane() }),
+      seat("sre", "SRE", {
+        hub: onLane({
+          variable: "MODULE_HUB__KEY__SRE",
+          desired: { enabled: true, permissions: { ...permissions } },
+          observed: {
+            exists: true,
+            enabled: true,
+            account: "crewlet-acme-sre",
+            permissions: { ...permissions },
+            ceiling: { ...permissions, workflows: "write" },
           },
         }),
       }),

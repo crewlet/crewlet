@@ -52,6 +52,9 @@
 //   - LEAN ON A VALUE THAT MAY BE ABSENT. An optional setting or argument
 //     stands alone, and what it stands in is left out where it is empty, so a
 //     definition does not work for one company and fail for the next.
+//   - LEAVE WHAT AN AGENT MAY DO TO THE VENDOR. Its permissions stand alone in a
+//     body, never among other words or in an address, and a request that would
+//     name none of them is not sent: many vendors read that as all there are.
 //   - LOOK AT SOMEBODY ELSE'S. A check asks about at least one thing the company
 //     named in a setting, and its request uses it. It only reads.
 //   - TURN A VENDOR'S WORDS INTO AN INSTRUCTION. What an agent is told to do is

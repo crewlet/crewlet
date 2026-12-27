@@ -25,6 +25,12 @@ var Desk string
 //go:embed robots.yaml
 var Robots string
 
+// Hub is a module of a code hub whose program gives each agent an app: permissions one by
+// one, a scope, and a token the engine fetches with both.
+//
+//go:embed hub.yaml
+var Hub string
+
 // Forge is a module of a code host nobody runs, whose program reads the company's merge
 // requests there, and whose webhook tells of one that ended.
 //

@@ -48,6 +48,7 @@ import {
   appStoreConnectAnswer,
   appStoreConnectIdentityAnswer,
   awsAnswer,
+  hubAnswer,
   robotsAnswer,
   robotsGrantsAnswer,
   cloudGrantsAnswer,
@@ -656,6 +657,27 @@ test("GitHub's permissions are edited in GitHub's own words, in a dialog", async
   fireEvent.click(screen.getByRole("button", { name: "Edit QA's GitHub permissions" }));
   const dialog = await screen.findByRole("dialog", { name: "QA's GitHub permissions" });
   const contents = within(dialog).getByRole("radiogroup", { name: "QA's Contents permission" });
+  fireEvent.click(within(contents).getByRole("radio", { name: "Read and write" }));
+  fireEvent.click(within(dialog).getByRole("button", { name: "Done" }));
+  expect(screen.getByText("Not saved")).toBeTruthy();
+});
+
+// A MODULE'S PERMISSIONS ARE THE SAME COLUMN AND DIALOG, by its own name, and one that
+// can't be given yet says why and takes no more than the agent has. Mutation: drop
+// `closedTo` from the dialog.
+test("a module's permissions are edited in the same dialog, and a closed one says why", async () => {
+  draw(hubAnswer());
+  expect(screen.getByText("2 permissions")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Edit SRE's Acme Hub permissions" }));
+  const dialog = await screen.findByRole("dialog", { name: "SRE's Acme Hub permissions" });
+  const workflows = within(dialog).getByRole("radiogroup", { name: "SRE's Workflows permission" });
+  const write = within(workflows).getByRole("radio", { name: "Read and write" });
+  expect(write.hasAttribute("disabled") || write.getAttribute("aria-disabled") === "true").toBe(
+    true,
+  );
+  expect(within(workflows).queryByRole("radio", { name: "Read-only" })).toBeNull();
+  expect(dialog.textContent).toContain("Your plan has no workflows: upgrade it");
+  const contents = within(dialog).getByRole("radiogroup", { name: "SRE's Contents permission" });
   fireEvent.click(within(contents).getByRole("radio", { name: "Read and write" }));
   fireEvent.click(within(dialog).getByRole("button", { name: "Done" }));
   expect(screen.getByText("Not saved")).toBeTruthy();

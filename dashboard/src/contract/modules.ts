@@ -87,6 +87,12 @@ interface ModuleAtlasPart {
   as: string;
 }
 
+/** One of the app's permissions an agent can be given. */
+interface ModulePermission {
+  name: string;
+  label: string;
+}
+
 /** What a version of a module asks of the company that installs it. */
 export interface ModuleAsks {
   hosts: string[];
@@ -109,6 +115,8 @@ export interface ModuleAsks {
   program: boolean;
   /** The program makes each agent an account of its own there, changes it and takes it away. */
   accounts: boolean;
+  /** What each agent can be given there, one by one. */
+  permissions: ModulePermission[];
   /** What an agent signs in with is ended there once it is turned off or gets another. */
   ends: boolean;
   /** What the engine takes its word on. */

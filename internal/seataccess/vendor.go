@@ -650,6 +650,9 @@ type PermissionSpec struct {
 	// administration grant for the step-up rule (D10): GitHub's Contents
 	// and Workflows.
 	AdministersOnWrite bool `json:"administers_on_write,omitempty"`
+
+	// Unavailable is why no seat can be given it yet, as [Level.Unavailable] is.
+	Unavailable string `json:"unavailable,omitempty"`
 }
 
 // Options is what a vendor offers on one lane now.

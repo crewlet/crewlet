@@ -1,0 +1,97 @@
+package module_test
+
+import (
+	"errors"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/crewlet/crewlet/internal/module"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
+)
+
+func hub(t *testing.T) *module.Definition {
+	t.Helper()
+	d, err := module.Parse([]byte(moduletest.Hub))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+type held = map[string]module.PermissionLevel
+
+// WHAT AN AGENT WAS GIVEN STANDS IN A REQUEST AS IT IS: the permissions as an object with
+// what every agent has, and the scope as a list, or a named part of each of its entries.
+func TestARequestNamesWhatAnAgentWasGiven(t *testing.T) {
+	t.Parallel()
+	d := hub(t)
+	give := held{"contents": module.PermissionWrite, "issues": module.PermissionRead}
+	for name, c := range map[string]struct {
+		place string
+		held  held
+		scope []string
+		want  any
+		there bool
+	}{
+		"permissions":           {"agent.permissions", give, nil, map[string]any{"metadata": "read", "contents": "write", "issues": "read"}, true},
+		"none":                  {"agent.permissions", nil, nil, map[string]any{"metadata": "read"}, true},
+		"a scope":               {"agent.scope", nil, []string{"acme/web", "acme/app"}, []any{"acme/web", "acme/app"}, true},
+		"a part of each":        {"agent.scope.repo", nil, []string{"acme/web"}, []any{"web"}, true},
+		"an entry without it":   {"agent.scope.repo", nil, []string{"web"}, []any{"web"}, true},
+		"no scope":              {"agent.scope", nil, nil, []any{}, false},
+		"something else":        {"agent.token", give, nil, nil, false},
+		"the company's by name": {"company.permissions", give, nil, nil, false},
+	} {
+		if got, there := d.Given(c.place, c.held, c.scope); there != c.there || !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s: {%s} is %v (%v), want %v (%v)", name, c.place, got, there, c.want, c.there)
+		}
+	}
+	d.Agent.Access.Scope.Required = true
+	if got, there := d.Given("agent.scope", nil, nil); !there || len(got.([]any)) != 0 {
+		t.Errorf("a scope that has to be named and is not is %v (%v), and has to be missed", got, there)
+	}
+}
+
+// PERMISSIONS THE ENGINE COULD NOT HOLD AN ACCOUNT TO, or that say two things, are refused
+// with the line they stand in.
+func TestPermissionsThatCannotBeGivenAreRefused(t *testing.T) {
+	t.Parallel()
+	const (
+		issues = "      issues: {label: Issues}\n"
+		needs  = "        needs: {contents: write}\n"
+		body   = `json: {permissions: "{agent.permissions}", repositories: "{agent.scope.repo}"}`
+	)
+	for name, c := range map[string]struct {
+		was, is string
+		want    string
+	}{
+		"levels as well":            {"    permissions:\n", "    levels: [{value: read, label: Read}]\n    permissions:\n", "an agent has the one or the other"},
+		"one with no label":         {issues, "      issues: {}\n", `needs "label"`},
+		"only for reading":          {"only: write", "only: read", "write"},
+		"a need of nobody":          {needs, "        needs: {pages: write}\n", `needs "pages", which is no other permission here`},
+		"a need of itself":          {needs, "        needs: {workflows: write}\n", "which is no other permission here"},
+		"a need and no why":         {"        because: a changed workflow is a push\n", "", "says needs and because together"},
+		"always, and chosen":        {"always: {metadata: read}", "always: {issues: read}", `has "issues" under always`},
+		"a map among other words":   {body, `json: {permissions: "all {agent.permissions}"}`, "only a JSON body takes one, and alone"},
+		"a map in an address":       {"/v1/tokens\n", "/v1/tokens/{agent.permissions}\n", "only a JSON body takes one, and alone"},
+		"a map in a header":         {"        as: app\n", "        as: app\n        headers: {X-Asks: \"{agent.permissions}\"}\n", "only a JSON body takes one, and alone"},
+		"a list among other words":  {body, `json: {repositories: "all {agent.scope}"}`, "agent.scope"},
+		"a part there is not":       {"{agent.scope.repo}", "{agent.scope.owner}", "which nothing here fills"},
+		"a value of the same name":  {"    key: {label: App key,", "    permissions: {label: P, secret: true, by: program}\n    key: {label: App key,", "is a name the engine fills itself"},
+		"what every one has, alone": {moduletest.Hub[strings.Index(moduletest.Hub, "    permissions:\n"):strings.Index(moduletest.Hub, "    always:")], "", "has no permissions"},
+	} {
+		if strings.Count(moduletest.Hub, c.was) != 1 {
+			t.Fatalf("%s: the definition has %q %d times", name, c.was, strings.Count(moduletest.Hub, c.was))
+		}
+		_, err := module.Parse([]byte(strings.Replace(moduletest.Hub, c.was, c.is, 1)))
+		var invalid *module.Invalid
+		if !errors.As(err, &invalid) || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: refused with %v, want %q", name, err, c.want)
+		}
+	}
+	person := strings.NewReplacer("  access:\n    by: program\n", "  access:\n").Replace(moduletest.Hub)
+	if _, err := module.Parse([]byte(person)); err == nil || !strings.Contains(err.Error(), "gives permissions one by one, and only the program can read back") {
+		t.Errorf("permissions of an account a person makes: %v", err)
+	}
+}

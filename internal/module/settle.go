@@ -58,6 +58,10 @@ type spot struct {
 	// many says that such a template may be a list.
 	many bool
 
+	// body says that it is a value of a JSON body, where a template that is one place
+	// may be an object.
+	body bool
+
 	// header says that it stands in a request's headers.
 	header bool
 
@@ -177,6 +181,9 @@ var engineOwn = []string{"handle", "name"}
 // use every host and every way to sign there is, and is told each answer but the
 // secrets, so of a module with one only an idle secret is seen here.
 func (r *reader) settle(d *Definition) {
+	if d.Agent != nil {
+		r.given = d.Agent.Access
+	}
 	values := map[half]map[string]*held{
 		companyHalf: r.declare(companyHalf, &d.Company),
 		agentHalf:   {},
@@ -238,6 +245,8 @@ func (r *reader) declare(h half, p *Party) map[string]*held {
 			v.at.fail("is a name the engine fills itself, with the agent's own")
 		case out[name] != nil:
 			v.at.fail("is the name of a setting already")
+		case h == agentHalf && r.given != nil && (name == givenPermissions && r.given.Permissions != nil || name == givenScope && r.given.Scope != nil):
+			v.at.fail("is a name the engine fills itself, with what the agent was given under access")
 		}
 		out[name] = &v
 	}
@@ -345,6 +354,9 @@ func (r *reader) settleUse(u use, values map[half]map[string]*held) {
 			v = of[name]
 		}
 	}
+	if v == nil && !u.spot.shown && u.spot.half == agentHalf && scope == agentHalf.String() && r.settleGiven(u, name, further) {
+		return
+	}
 	if v == nil && u.spot.shown && u.spot.half == agentHalf && scope == agentHalf.String() && slices.Contains(r.levelPlaces, name) {
 		return
 	}
@@ -371,6 +383,33 @@ func (r *reader) settleUse(u use, values map[half]map[string]*held) {
 	default:
 		u.settleAbsent(v.mayLack(), v.setting != nil && v.setting.Kind == SettingList)
 	}
+}
+
+// The places a request may name of what an agent was given: its permissions as an object
+// and its scope as a list. `agent.scope.<part>` is the group of that name in the scope's
+// pattern, of each entry.
+const (
+	givenPermissions = "permissions"
+	givenScope       = "scope"
+)
+
+// settleGiven holds a use of what an agent was given to where that can stand, and is
+// false for a place that names nothing of it.
+func (r *reader) settleGiven(u use, name, part string) bool {
+	acc := r.given
+	switch {
+	case acc == nil:
+		return false
+	case name == givenPermissions && part == "" && acc.Permissions != nil:
+		if !u.only || !u.spot.body {
+			u.at.fail("names {%s}, an object, where one value goes: only a JSON body takes one, and alone", u.place)
+		}
+	case name == givenScope && acc.Scope != nil && (part == "" || acc.Scope.hasPart(part)):
+		u.settleAbsent(!acc.Scope.Required, true)
+	default:
+		return false
+	}
+	return true
 }
 
 // settleAbsent refuses a value that may be absent, or be several, in a spot

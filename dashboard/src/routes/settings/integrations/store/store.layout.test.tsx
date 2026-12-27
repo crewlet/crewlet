@@ -43,6 +43,10 @@ const ASKS: ModuleAsks = {
   servers: ["payments-docs"],
   program: true,
   accounts: true,
+  permissions: [
+    { name: "contents", label: "Contents" },
+    { name: "pull_requests", label: "Pull requests" },
+  ],
   ends: true,
   jobs: ["code_host"],
 };

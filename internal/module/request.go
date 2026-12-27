@@ -508,7 +508,7 @@ func (a at) json(s spot, depth int) JSON {
 		}
 		return JSON{plain: json.Number(a.node.Value)}
 	}
-	s.alone = true
+	s.alone, s.body = true, true
 	t := a.template(maxText, s)
 	return JSON{kind: jsonText, text: &t}
 }

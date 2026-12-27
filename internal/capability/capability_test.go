@@ -99,7 +99,7 @@ func TestASnapshotReadsWhatTheSeatReaches(t *testing.T) {
 		"- AWS: Operate. Everything Read does, plus restarting servers. Your Crewlet grant " +
 			"sets this; an administrator changes it under Settings, Integrations, AWS, Agents.",
 		"- GitHub (acme/api, acme/web): Checks Read-only, Contents Read and write.",
-		"Requested in your Crewlet grant and not in effect yet, until an organization owner " +
+		"Requested in your Crewlet grant and not in effect yet, until an owner " +
 			"accepts the app's new permissions at GitHub: Commit statuses Read-only.",
 		"Not in your Crewlet grant: Workflows. Your Crewlet grant sets this; an administrator " +
 			"changes it under Settings, Integrations, GitHub, Agents.",
@@ -114,7 +114,7 @@ func TestASnapshotReadsWhatTheSeatReaches(t *testing.T) {
 
 // A PERMISSION THE APP HOLDS AND THE GRANT LEAVES OUT is said to be the grant's
 // alone, at the level the app holds it, so an agent asks for it in Crewlet and
-// knows what past that level still waits on an organization owner; and since
+// knows what past that level still waits on an owner; and since
 // the app's registration is not the seat's access, its moving is never a
 // change and leaves the digest as it was.
 func TestAPermissionOnlyTheAppHoldsIsTheGrantsToAdd(t *testing.T) {
@@ -132,7 +132,7 @@ func TestAPermissionOnlyTheAppHoldsIsTheGrantsToAdd(t *testing.T) {
 	}
 	if text := capability.YourAccess(held, nil); !strings.Contains(text,
 		"Not in your Crewlet grant: Checks (the app already holds it at Read-only, so that waits on "+
-			"nothing at GitHub; Read and write waits on an organization owner accepting it there), "+
+			"nothing at GitHub; Read and write waits on an owner accepting it there), "+
 			"Workflows (the app already holds it at Read and write, so nothing at GitHub waits).") {
 		t.Errorf("Your access does not say what the app holds, at its level:\n%s", text)
 	}
@@ -385,7 +385,7 @@ func TestEveryKindOfChangeIsTold(t *testing.T) {
 		"GitHub: your Crewlet grant now lets you work in acme/docs.",
 		"GitHub: your Crewlet grant no longer lets you work in acme/web.",
 		"GitHub: Workflows Read and write is in your Crewlet grant and not in effect yet: an " +
-			"organization owner has to accept the app's new permissions at GitHub.",
+			"owner has to accept the app's new permissions at GitHub.",
 		"GitHub: Commit statuses Read-only is now in effect.",
 		"Google Cloud: you now have your own account at Viewer.",
 		"New tool server: linear.",

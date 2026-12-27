@@ -48,6 +48,7 @@ const NOTHING: ModuleAsks = {
   servers: [],
   program: false,
   accounts: false,
+  permissions: [],
   ends: false,
   jobs: [],
 };
@@ -76,6 +77,7 @@ const ASKS: ModuleAsks = {
   servers: ["stripe-docs"],
   program: true,
   accounts: true,
+  permissions: [],
   ends: true,
   jobs: ["code_host", "code_files"],
 };
@@ -326,6 +328,10 @@ test("an update asks only for what the installed version didn't", async () => {
         hosts: ["files.stripe.com"],
         program: true,
         accounts: true,
+        permissions: [
+          { name: "contents", label: "Contents" },
+          { name: "issues", label: "Issues" },
+        ],
         jobs: ["code_host", "code_files"],
       },
       reworded: [{ of: "find", was: ["Find a customer."], now: ["Look a customer up."] }],
@@ -339,6 +345,7 @@ test("an update asks only for what the installed version didn't", async () => {
   expect(asked.textContent).toContain("Also talks to");
   expect(asked.textContent).toContain("Also runs a program of its own");
   expect(asked.textContent).toContain("Also makes accounts for your agents");
+  expect(asked.textContent).toContain("You choose for each: Contents, Issues.");
   expect(asked.textContent).toContain("Also answers for your company's code");
   expect(asked.textContent).toContain(
     "Also adds to your atlasWhat your repositories' deploy and dependency files say",

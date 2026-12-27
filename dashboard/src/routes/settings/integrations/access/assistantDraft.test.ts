@@ -30,6 +30,7 @@ import {
   confluenceAnswer,
   pagerAnswer,
   githubAnswer,
+  hubAnswer,
   gitlabAnswer,
   jiraAnswer,
   offLane,
@@ -346,6 +347,13 @@ describe("a change Ask Crewlet proposes to the Agents tab", () => {
     );
     expect(proposed(answer, { "agent_1.github.permission.contents": "No access" })).toEqual(
       withPermission({}, qa.seat, qa.lane, "contents", "none"),
+    );
+  });
+
+  // Mutation: leave `closedTo` out of the field, and Ask Crewlet proposes what the save refuses.
+  test("refuses a permission that can't be given yet, in the engine's words", () => {
+    expect(proposed(hubAnswer(), { "agent_2.hub.permission.workflows": "Read and write" })).toBe(
+      "Your plan has no workflows: upgrade it",
     );
   });
 

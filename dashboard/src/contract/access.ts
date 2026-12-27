@@ -147,6 +147,8 @@ interface AccessPermission {
   write_only?: boolean;
   /** Read and write on it is an administration grant (GitHub's Contents, Workflows). */
   administers_on_write?: boolean;
+  /** Why no agent can be given it yet, and what opens it; absent where one can. */
+  unavailable?: string;
 }
 
 /** What one lane offers a seat, in the vendor's own terms. */

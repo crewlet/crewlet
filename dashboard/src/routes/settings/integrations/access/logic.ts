@@ -49,7 +49,7 @@ export const FORGETS = "The next sync forgets what it signed in with.";
 
 /** Whether a seat's access is anything but on or off on this lane. */
 export function choosesAccess(lane: Lane): boolean {
-  return !ofModule(lane.key) || lane.levelled === true;
+  return !ofModule(lane.key) || lane.levelled === true || lane.permissions !== undefined;
 }
 
 /** The lanes an answer offers, in the engine's order. */
@@ -85,6 +85,15 @@ const sameScope = (a: string[] | undefined, b: string[] | undefined) =>
   [...(a ?? [])].sort().join("\n") === [...(b ?? [])].sort().join("\n");
 
 const order = (a: PermissionLevel | undefined) => (a === "write" ? 2 : a === "read" ? 1 : 0);
+
+/** Whether a permission can't be raised to `level` yet. What the agent has saved it keeps. */
+export function closedTo(
+  perm: NonNullable<Lane["permissions"]>[number],
+  level: "none" | PermissionLevel,
+  saved: PermissionLevel | undefined,
+): boolean {
+  return Boolean(perm.unavailable) && level !== "none" && order(level) > order(saved);
+}
 
 export function samePermissions(
   lane: Lane,
@@ -657,7 +666,10 @@ export function clockValue(saved: AccessSeatLane, now: number): string {
 export function ceilingNote(lane: Lane, want: AccessDesired, o: AccessObserved): string | null {
   if (!lane.permissions || !want.enabled || !o.ceiling) return null;
   const unused: string[] = [];
-  const narrower = new Map<string, { held: PermissionLevel; uses: PermissionLevel; names: string[] }>();
+  const narrower = new Map<
+    string,
+    { held: PermissionLevel; uses: PermissionLevel; names: string[] }
+  >();
   for (const p of lane.permissions) {
     const held = o.ceiling[p.key];
     const uses = want.permissions?.[p.key];
