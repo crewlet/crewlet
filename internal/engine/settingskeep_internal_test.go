@@ -501,7 +501,7 @@ func TestANodeThatGoesBackKeepsWhatItsCopiesAloneHold(t *testing.T) {
 						said = append(said, detail)
 					case "settings_change_not_taken_back":
 						waitsForCopy = waitsForCopy || strings.Contains(detail, `"node-c"`)
-						if len(tc.crashed) > 0 && strings.Contains(detail, `"node-c"`) && !strings.Contains(detail, "or it has waited for 14 minutes") {
+						if len(tc.crashed) > 0 && strings.Contains(detail, `"node-c"`) && !strings.Contains(detail, "or 2 minutes after the last start there, 14 minutes in all at most") {
 							t.Errorf("it says %q, and not until when it waits at most", detail)
 						}
 					}

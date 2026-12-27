@@ -132,8 +132,8 @@ func (e *Engine) GoBack(ctx context.Context) {
 			detail += ", which is not before the copies on " + words.And(short) + " hold all the messages that its own do"
 		} else if len(starting) > 0 {
 			detail += ", which is not before it can be told whether the copies on " + words.And(starting) +
-				" hold all the messages that its own do, or it has waited for " +
-				strconv.Itoa(int((returnWithin+crashWait)/time.Minute)) + " minutes"
+				" hold all the messages that its own do, or " + strconv.Itoa(int(shortcopy.SettlesWithin()/time.Minute)) +
+				" minutes after the last start there, " + strconv.Itoa(int((returnWithin+crashWait)/time.Minute)) + " minutes in all at most"
 		}
 		if why := waitsFor(err) + detail; why != held {
 			held = why

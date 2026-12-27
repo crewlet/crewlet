@@ -138,8 +138,8 @@ moments: under steady load a whole copy looked short in up to a fifth of the loo
 short one whole in up to a third (measured). So one in doubt is looked at for ten seconds,
 four times a second. It lacks messages where fewer than a quarter of the looks that could tell
 showed it whole. It is whole only where six more that showed it short wouldn't change that,
-since of slow answers a handful can tell. In between nothing is told. So 1 of 232 such spans
-over whole copies was wrong, and none of 421 over copies that lacked four messages. A copy can
+since of slow answers a handful can tell. In between nothing is told. So 2 of 292 such spans
+over whole copies were wrong, and none of 421 over copies that lacked four messages. A copy can
 stay short for days, so the next look comes a minute after one that found it so, and at once
 only while a member has just come back from a crash. So a refusal for a mailbox alone offers
 to force, unless a member is on its first start. One for a log or a bucket never does.

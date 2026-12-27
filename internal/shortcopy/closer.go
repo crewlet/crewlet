@@ -12,10 +12,11 @@ const (
 	// asks meanwhile, and wholeIn how many askings that could tell there may be to each that showed the copy whole.
 	//
 	// ONE ASKING TELLS NOTHING WHERE MAIL IS READ ALL THE TIME: one member drops a letter before the other does, or
-	// after. Measured with three members, by looks of ten seconds: at copies that lacked 4 letters 1 of 421 showed them whole
-	// at 27 % of the askings that could tell, and no other at more than 23 %. At whole copies 1 of 232 did at 17 %, and no
-	// other at less than 31 %. ONE IN FOUR LIES BETWEEN THEM, AND BOTH MISTAKES STAY POSSIBLE: so a short copy goes by two in
-	// a row, and a whole one is looked at again. A second is too short: at 474 letters whole ones showed none for up to 3.
+	// after. Measured with three members, by looks of ten seconds: at copies that lacked 4 letters, with answers that came at
+	// once, 1 of 421 showed them whole at 27 % of the askings that could tell, and no other at more than 23 %. At whole copies
+	// 2 of 292 were below a quarter, one at 17 % and one at none of the two that could tell. ONE IN FOUR LIES BETWEEN THEM,
+	// AND BOTH MISTAKES STAY POSSIBLE: so a short copy goes by two in a row, and a whole one is looked at again. A second is
+	// too short: at 474 letters whole ones showed none for up to 3.
 	closeFor   = 10 * time.Second
 	closeEvery = 250 * time.Millisecond
 	wholeIn    = 4
