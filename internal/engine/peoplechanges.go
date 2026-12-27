@@ -735,8 +735,7 @@ func (w PeopleWriter) SetIdentity(ctx context.Context, in iamdomain.IdentityEdit
 			return x.SetIdentity(ctx, placed)
 		},
 		unknownEnd)
-	// ONE THAT CHANGED NOTHING HAS NO RECORD, and so nothing to hold.
-	if err == nil && durable(ended.Result) && !ended.Result.Position.IsZero() {
+	if err == nil && durable(ended.Result) {
 		w.engine.endedThrough.moved(in.PersonID, w.on(ended.Result.Position))
 		w.given(ended.Result, iamdomain.Moved{Seats: true, People: []string{in.PersonID}, Recheck: true})
 	}

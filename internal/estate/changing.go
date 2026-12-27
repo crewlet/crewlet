@@ -64,10 +64,9 @@ type GrantsChange struct {
 	Person string
 	Grants iamdomain.GrantsEdit
 
-	// NameSealed is a new name for them, sealed on the asking node, empty for none.
-	// LEFT OFF THE WIRE THEN: a build that doesn't know it takes an edit without one,
-	// and refuses one with it whole.
-	NameSealed string `json:",omitempty"`
+	// NameSealed is a new name for them, sealed on the asking node, empty for none. A
+	// build that doesn't know it takes an edit without one, and refuses one with it whole.
+	NameSealed string
 
 	Reason string
 	OpID   string
