@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"testing/iotest"
 	"testing/synctest"
@@ -1378,7 +1379,8 @@ func TestASealLeavesABoxTakenSinceToItsTaker(t *testing.T) {
 }
 
 // A SEAL WHOSE NAMING WAS NEVER WRITTEN PUT NO BOX OUT OF REACH: the node needs the box's bytes, its
-// record's disk fails until the seal gives up, and a turn that took the box by then keeps it.
+// record's disk is full until the seal gives up, and a turn that took the box by then keeps it. FULL, as
+// that still lets a record go ([closeKept]): one that fails every write lets no box be deleted either.
 //
 // Mutation: go by the seal having come to that write, and the taker's box is deleted.
 func TestASealThatCouldNotWriteItsNamingLeavesABoxTakenSince(t *testing.T) {
@@ -1399,7 +1401,7 @@ func TestASealThatCouldNotWriteItsNamingLeavesABoxTakenSince(t *testing.T) {
 				taken.TakenBy, taken.Cut = "t3", taken.Cut+1
 				store.boxes[kept.Box] = taken
 			}
-			return false, errors.New("input/output error")
+			return false, syscall.ENOSPC
 		}
 		c.sealKept(t.Context(), sealCtx, job)
 		if refused < 2 || sealed.names != 0 {
