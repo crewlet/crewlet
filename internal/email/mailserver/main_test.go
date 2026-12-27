@@ -35,6 +35,8 @@ func TestMain(m *testing.M) {
 			standIn()
 		case stillbornCommand:
 			panic(stillborn)
+		case keeperCommand:
+			keeper(os.Args[2])
 		}
 	}
 	logging.Configure(slog.LevelError, logging.FormatText, io.Discard)
@@ -47,13 +49,33 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// standInCommand plays a script in place of a job, and stillbornCommand falls before it is
-// behind its walls.
+// standInCommand plays a script in place of a job, stillbornCommand falls before it is behind
+// its walls, and keeperCommand is an engine that keeps texts until it is killed.
 const (
 	standInCommand   = "email-stand-in"
 	stillbornCommand = "email-stillborn"
 	stillborn        = "a fault before there is an email"
+	keeperCommand    = "email-keeper"
 )
+
+// keeper keeps one text whole, and as much of another as comes in, and says what it has.
+func keeper(folder string) {
+	s := New(Options{Folder: folder})
+	s.texts.free = 0
+	for _, text := range []io.Reader{strings.NewReader("whole"), os.Stdin} {
+		if _, err := s.Keep(context.Background(), netip.MustParseAddr(client), io.TeeReader(text, os.Stdout)); err != nil {
+			panic(err)
+		}
+	}
+}
+
+// opened is a server for one case.
+func opened(t testing.TB, o Options) *Server {
+	t.Helper()
+	s := New(o)
+	t.Cleanup(func() { _ = s.Close() })
+	return s
+}
 
 // client is where the emails of these cases come from. It is on the public internet, unlike
 // the addresses for documentation.

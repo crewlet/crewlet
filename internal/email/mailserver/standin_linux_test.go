@@ -156,14 +156,6 @@ func played(t testing.TB, o Options) *Server {
 	return s
 }
 
-// opened is a server for one case.
-func opened(t testing.TB, o Options) *Server {
-	t.Helper()
-	s := New(o)
-	t.Cleanup(func() { _ = s.Close() })
-	return s
-}
-
 // children are the processes that this one started and has not heard the end of.
 func children() (pids []int) {
 	of, err := filepath.Glob("/proc/self/task/*/children")
