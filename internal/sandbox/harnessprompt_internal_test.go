@@ -216,7 +216,7 @@ func TestAStepIsNamedByItsToolAndInput(t *testing.T) {
 		}
 		seen[id] = fmt.Sprintf("%q", s)
 	}
-	if StepID("Bash", []byte("x")) != StepID("Bash", []byte("x")) {
+	if _, same := seen[StepID("Bash", []byte("x"))]; !same {
 		t.Error("one step has two names")
 	}
 }
