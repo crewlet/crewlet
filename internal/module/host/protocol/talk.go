@@ -246,6 +246,8 @@ type result struct {
 	Result  uint64            `json:"result"`
 	Status  int               `json:"status,omitempty"`
 	Headers map[string]string `json:"headers,omitempty"`
+	Outcome string            `json:"outcome,omitempty"`
+	Unkept  string            `json:"unkept,omitempty"`
 	Body    string            `json:"body,omitempty"`
 	Bytes   []byte            `json:"bytes,omitempty"`
 	More    bool              `json:"more,omitempty"`
@@ -411,7 +413,7 @@ func (t *Talk) send(ctx context.Context, r Request) (result, *body) {
 	if err != nil {
 		return refusedOrFailed(ctx, err), nil
 	}
-	out := result{Status: got.Status, Headers: headers(got.Header)}
+	out := result{Status: got.Status, Headers: headers(got.Header), Outcome: got.Outcome, Unkept: got.Unkept}
 	if got.Body == nil {
 		return out, nil
 	}

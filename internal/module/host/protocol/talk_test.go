@@ -157,6 +157,16 @@ func TestARunIsAQuestionCallsAndAnAnswer(t *testing.T) {
 	}
 }
 
+// What the engine makes of an answer reaches the program beside it: what it means, and
+// that something is not kept, which the program has to undo at the vendor.
+func TestAResultSaysWhatTheEngineMakesOfTheAnswer(t *testing.T) {
+	p := asked(t, &engine{send: func(context.Context, protocol.Request) (protocol.Response, error) {
+		return protocol.Response{Status: 201, Outcome: "yes", Unkept: "the store is away", Body: text(`{}`)}, nil
+	}})
+	p.writes(`{"call":1,"send":{"method":"POST","url":"https://api.example.com/v1/tokens","as":"company","keeps":{"agent.token":"token"}}}`)
+	p.reads(`{"result":1,"status":201,"outcome":"yes","unkept":"the store is away","body":"{}"}`)
+}
+
 // AN ANSWER OF NULL IS ONE, and so is a value of null: each is JSON the module meant.
 func TestNullIsAValue(t *testing.T) {
 	wrote := "nothing"
@@ -535,27 +545,33 @@ func TestTheBodyIsAListOfPieces(t *testing.T) {
 	}}
 	p := asked(t, e)
 	p.writes(`{"call":1,"send":{"method":"POST","url":"https://api.example.com/","headers":{"a":"b"},` +
-		`"keeps":{"token":"data.key"},"body":["text",{"bytes":"3q2+7w=="},{"file":"artifact:7f3a/app.aab"},` +
-		`{"file":"artifact:7f3a/app.aab","from":5,"length":7},{"file":"artifact:7f3a/logo.png","base64":true}]}}`)
+		`"agent":"ada","keeps":{"agent.token":"data.key"},"body":["text",{"bytes":"3q2+7w=="},{"file":"artifact:7f3a/app.aab"},` +
+		`{"file":"artifact:7f3a/app.aab","from":5,"length":7},{"file":"artifact:7f3a/logo.png","base64":true},` +
+		`{"secret":"company.signing_secret","in":"form"}]}}`)
 	p.reads(`{"result":1,"status":204}`)
 	want := protocol.Request{Method: "POST", URL: "https://api.example.com/",
-		Headers: map[string]string{"a": "b"}, Keeps: map[string]string{"token": "data.key"},
+		Agent: "ada", Headers: map[string]string{"a": "b"}, Keeps: map[string]string{"agent.token": "data.key"},
 		Body: []protocol.Piece{{Text: "text"}, {Bytes: []byte{0xde, 0xad, 0xbe, 0xef}},
 			{File: &protocol.File{Name: "artifact:7f3a/app.aab"}},
 			{File: &protocol.File{Name: "artifact:7f3a/app.aab", From: 5, Length: 7}},
-			{File: &protocol.File{Name: "artifact:7f3a/logo.png", Base64: true}}}}
+			{File: &protocol.File{Name: "artifact:7f3a/logo.png", Base64: true}},
+			{Secret: &protocol.Secret{Place: "company.signing_secret", In: protocol.InForm}}}}
 	if !reflect.DeepEqual(sent, want) {
 		t.Errorf("sent %+v\nwant %+v", sent, want)
 	}
 	for piece, says := range map[string]string{
-		`{}`:                             "a piece of a body is text, bytes or a file",
-		`{"bytes":"","file":"a"}`:        "a piece of a body is text, bytes or a file",
-		`{"bytes":"","base64":true}`:     "from, length and base64 belong to a file",
-		`{"file":""}`:                    "a file needs a name",
-		`{"file":"a","from":-1}`:         "no part of it begins or ends before it does",
-		`{"file":"a","offset":1}`:        "unknown",
-		`7`:                              "number",
-		`{"bytes":"not base64 at all!"}`: "base64",
+		`{}`:                                  "a piece of a body is text, bytes, a file or a secret",
+		`{"bytes":"","file":"a"}`:             "a piece of a body is text, bytes, a file or a secret",
+		`{"secret":"company.key"}`:            "says what it is written in",
+		`{"secret":"","in":"json"}`:           "a secret needs its name",
+		`{"secret":"company.key","in":"xml"}`: "says what it is written in",
+		`{"file":"a","in":"json"}`:            "in belongs to a secret",
+		`{"bytes":"","base64":true}`:          "from, length and base64 belong to a file",
+		`{"file":""}`:                         "a file needs a name",
+		`{"file":"a","from":-1}`:              "no part of it begins or ends before it does",
+		`{"file":"a","offset":1}`:             "unknown",
+		`7`:                                   "number",
+		`{"bytes":"not base64 at all!"}`:      "base64",
 	} {
 		_, err := asked(t, e).answers(`{"call":1,"send":{"method":"POST","url":"https://api.example.com/","body":[` + piece + `]}}`)
 		if err == nil || !strings.Contains(err.Error(), says) {
