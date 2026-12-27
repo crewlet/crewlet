@@ -31,8 +31,12 @@ const (
 // of the streams it writes, each member by its name, or by its peer id where nobody knows that.
 type Others struct {
 	// Lacking is the members whose copies hold fewer messages than this one's, by stream,
-	// and Stopped those that no longer write theirs: only their servers' start ends that.
+	// and Stopped those that no longer write theirs: only their servers' start ends that. ONE FOUND LACKING
+	// STAYS THAT until it was filled or proven whole ([record.proves]), however long that takes.
 	Lacking, Stopped map[string][]string
+	// Likely is the streams of Lacking that drop what is acknowledged. Two whole copies of one differ now and
+	// then, so what is said of it is likely, and never sure ([closeFor]).
+	Likely []string
 	// Elsewhere is the streams of Lacking that yet another member writes and holds as whole as this
 	// one does, by what it answered just now: what the lacking copies lack doesn't go with this member.
 	Elsewhere []string
@@ -40,8 +44,8 @@ type Others struct {
 	// couldn't be told whether that lacks messages: they gave no answer, or none that decides it.
 	Uncompared map[string][]string
 	// Settling is those of Uncompared whose servers started a moment ago after a stop that wasn't clean,
-	// so that nobody can tell yet whether their copies stay whole ([record.proves]). It passes, within
-	// [settledFor] at most.
+	// so that nobody can tell yet whether their copies stay whole ([record.proves]). It passes with the proof,
+	// or within [settledFor] of the start.
 	Settling []Settling
 	// CopyFirst is those in Stopped that may be the only ones to hold a stream whole, so their
 	// stores are to be copied before they start.
@@ -64,10 +68,12 @@ type Others struct {
 }
 
 // Settling is a member in [Others.Settling]. Up is how long its server has been up, and zero where that
-// is longer than settledFor, or the member doesn't say.
+// is longer than settledFor, or the member doesn't say. Starts is how many such starts this member has seen
+// in a row, each within settledFor of the one before.
 type Settling struct {
 	Member string
 	Up     time.Duration
+	Starts int
 }
 
 // OthersLack is what the other members' copies lack of this one's, for whoever wants to stop
@@ -111,25 +117,31 @@ func (w *Watch) OthersLack(ctx context.Context) (Others, error) {
 		case <-time.After(lacksEvery):
 		}
 	}
-	var lacks []pair
-	for p, d := range c.found {
-		if d.lasts() || c.seen[p] {
-			lacks = append(lacks, p)
-		}
-	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	r, now := w.record, time.Now()
+	lacks := slices.Clone(c.lacking)
+	for p, d := range c.found {
+		if !d.lasts() && !c.seen[p] {
+			continue
+		}
+		if lacks = append(lacks, p); r.mailbox(p) && r.told(p) != copyLacking {
+			// WHAT WAS ANSWERED ONCE HOLDS until closer looks have proven the copy whole.
+			r.disproves(p)
+			r.weighed(p, copyLacking, lack{Missing: d.missing, Messages: own[p.stream].msgs, Last: own[p.stream].last})
+		}
+	}
 	out := r.answered(asked)
 	out.Lacking, out.Stopped = r.names.byStream(lacks), r.names.byStream(c.still)
 	uncompared := r.uncompared(c, lacks, own, asked)
 	out.Uncompared, out.Untold = r.names.byStream(uncompared), r.names.list(membersOf(c.unsure))
 	for _, member := range membersOf(uncompared) {
 		said := r.said[member]
-		if said.at.Before(asked) || said.off || !r.settling(member, now) {
+		proven := !slices.ContainsFunc(uncompared, func(p pair) bool { return p.member == member && r.doubted(versus{p, r.self}) })
+		if said.at.Before(asked) || said.off || proven || !r.settling(member, now) {
 			continue
 		}
-		is := Settling{Member: cmp.Or(r.names[member], string(member))}
+		is := Settling{Member: cmp.Or(r.names[member], string(member)), Starts: said.starts}
 		if up := now.Sub(r.runs[member].began); up < settledFor {
 			is.Up = up
 		}
@@ -142,6 +154,12 @@ func (w *Watch) OthersLack(ctx context.Context) (Others, error) {
 		}
 	}
 	slices.Sort(out.Elsewhere)
+	for stream := range out.Lacking {
+		if own[stream].dropsOnAcks {
+			out.Likely = append(out.Likely, stream)
+		}
+	}
+	slices.Sort(out.Likely)
 	if len(r.refusing(now)) > 0 {
 		out.Fuller = r.names.list(r.fuller())
 	}
@@ -233,8 +251,8 @@ type comparison struct {
 	found       map[pair]difference
 	seen, whole map[pair]bool
 	// unsure and still are the last look's copies of which nobody told whether they are written, and
-	// those that stand still.
-	unsure, still []pair
+	// those that stand still, and lacking the ones in doubt that the closer looks found short ([record.inDoubt]).
+	unsure, still, lacking []pair
 }
 
 // membersOf is whose copies pairs are, each once.
@@ -273,9 +291,10 @@ func (r *record) uncompared(c comparison, lacks []pair, own map[string]streamCop
 // what the stream has dropped since. Nor does a member that shows no copy of the stream, or
 // has its streams off. Then WHAT WAS SEEN BEFORE STANDS, until a look finds the copy whole or
 // it has made up for what it lacked ([record.madeUp]), as it does for the alarm: of a stream
-// that is always written no look may be able to tell.
+// that is always written no look may be able to tell. OF A MAILBOX'S COPY IN DOUBT ONLY THE CLOSER LOOKS DO
+// ([record.inDoubt]), and one here that finds it short for as long as it takes holds this member for the moment.
 func (r *record) lookAtOthers(c *comparison, own map[string]streamCopy, asked, now time.Time) {
-	c.unsure, c.still = nil, nil
+	c.unsure, c.still, c.lacking = nil, nil, nil
 	for stream, mine := range own {
 		if mine.writes == writingStopped {
 			maps.DeleteFunc(c.found, func(p pair, _ difference) bool { return p.stream == stream })
@@ -286,9 +305,10 @@ func (r *record) lookAtOthers(c *comparison, own map[string]streamCopy, asked, n
 			}
 			continue
 		}
+		_, short := r.fullest(stream)
 		for _, member := range mine.members {
 			said, p := r.said[member], pair{stream, member}
-			d := c.found[p]
+			d, doubt := c.found[p], r.inDoubt(versus{p, r.self}, said.copies[stream])
 			switch v := beside(said.copies[stream], mine, r.before[stream]); {
 			case member == r.self:
 			case said.at.Before(asked):
@@ -301,11 +321,16 @@ func (r *record) lookAtOthers(c *comparison, own map[string]streamCopy, asked, n
 				c.unsure = append(c.unsure, p)
 				delete(c.whole, p)
 				c.found[p] = d // Not decided yet, so it is asked again.
+			case doubt && r.told(p) != copyUnseen:
+				delete(c.found, p)
+				if c.whole[p] = r.told(p) == copyWhole; !c.whole[p] && !short {
+					c.lacking = append(c.lacking, p)
+				}
 			case !v.compared || v.open || mine.last < said.copies[stream].last:
 				if !v.compared {
 					delete(c.whole, p)
 				}
-				if v.missing > 0 {
+				if v.missing > 0 && !doubt {
 					r.proves(p, r.self, v, now)
 				}
 				if c.seen[p] && r.full[stream][member] != copyLacking {
@@ -317,6 +342,8 @@ func (r *record) lookAtOthers(c *comparison, own map[string]streamCopy, asked, n
 				case d.since.IsZero():
 					delete(c.found, p)
 				}
+			case doubt && v.missing == 0:
+				delete(c.found, p)
 			case v.missing == 0:
 				delete(c.found, p)
 				if c.whole[p] = r.proves(p, r.self, v, now); !c.whole[p] {
@@ -327,7 +354,9 @@ func (r *record) lookAtOthers(c *comparison, own map[string]streamCopy, asked, n
 				}
 				delete(c.seen, p)
 			default:
-				r.proves(p, r.self, v, now)
+				if !doubt {
+					r.proves(p, r.self, v, now)
+				}
 				if c.seen[p] {
 					r.weighed(p, fullnessOf(v, copyLacking), lackOf(v, mine))
 				}

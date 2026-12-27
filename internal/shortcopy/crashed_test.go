@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -34,12 +36,9 @@ type aLook struct {
 func TestACopyIsWholeAfterACrashOnceItStaysWhole(t *testing.T) {
 	t.Parallel()
 	whole, short, untell := held("c", 990, 1, 1000), held("c", 980, 11, 1000), held("c", 950, 1, 950)
-	mailbox := func(c streamCopy) streamCopy { c.dropsOnAcks = true; return c }
-	acked := mailbox(held("c", 989, 2, 1000))
 	for name, tc := range map[string]struct {
-		clean   bool
-		mailbox bool
-		looks   []aLook
+		clean bool
+		looks []aLook
 	}{
 		"after a clean stop": {clean: true, looks: []aLook{{0, whole, copyWhole}}},
 		"after a crash": {looks: []aLook{{0, whole, copyUnseen}, {5 * time.Second, whole, copyUnseen},
@@ -51,13 +50,10 @@ func TestACopyIsWholeAfterACrashOnceItStaysWhole(t *testing.T) {
 		"whole for as long as that, and told at the end": {looks: []aLook{{0, whole, copyUnseen}, {staysFor, untell, copyUnseen}, {2 * staysFor, whole, copyWhole}}},
 		"short, then further than this one's, which shows nothing": {looks: []aLook{{0, short, copyLacking}, {10 * time.Second, held("c", 990, 1, 1010), copyLacking},
 			{10*time.Second + staysFor, whole, copyLacking}, {10*time.Second + 2*staysFor, whole, copyWhole}}},
-		"a mailbox's, for a moment short": {mailbox: true, looks: []aLook{{0, mailbox(whole), copyUnseen}, {10 * time.Second, acked, copyUnseen},
-			{20 * time.Second, mailbox(whole), copyUnseen}, {staysFor, mailbox(whole), copyUnseen}, {20*time.Second + staysFor, mailbox(whole), copyWhole}}},
 	} {
 		r, began := recordOf("a"), time.Now()
 		r.runs[idOf("c")] = run{crashed: !tc.clean}
 		mine := held("a", 990, 1, 1000)
-		mine.dropsOnAcks = tc.mailbox
 		for _, l := range tc.looks {
 			now := began.Add(l.at)
 			r.before = copies(mine, false)
@@ -167,51 +163,6 @@ func TestAProofGoesWithItsStream(t *testing.T) {
 	}
 }
 
-// A LOOK THAT FINDS A COPY SHORT ENDS EVERY PROOF OF IT, whoever the others held it against: which copy is the
-// fullest changes from look to look where mail is dropped as it is acknowledged, and one that lost some is it for
-// a moment where it has dropped fewer. The fullest is held against itself, and whole where nothing says otherwise.
-//
-// Mutation: end only the proof against the member that this look held it against; count none against itself; or
-// doubt a whole copy once it is the fullest, or none once another is fuller.
-func TestAShortLookEndsEveryProofOfACopy(t *testing.T) {
-	t.Parallel()
-	mail := func(member string, msgs uint64) streamCopy {
-		return with(held(member, msgs, 1, 1000), func(c *streamCopy) { c.dropsOnAcks = true })
-	}
-	type look struct {
-		at               time.Duration
-		mine, other, its uint64
-	}
-	for name, tc := range map[string]struct {
-		looks []look
-		want  fullness
-	}{
-		"held against itself, twice":           {[]look{{0, 980, 980, 990}, {staysFor, 980, 980, 990}}, copyWhole},
-		"against itself, and short meanwhile":  {[]look{{0, 980, 980, 990}, {10 * time.Second, 990, 990, 980}, {staysFor, 980, 980, 990}}, copyUnseen},
-		"against another, short beside this":   {[]look{{0, 980, 990, 990}, {10 * time.Second, 990, 980, 980}, {staysFor, 980, 990, 990}}, copyUnseen},
-		"against another, and never short":     {[]look{{0, 980, 990, 990}, {staysFor, 980, 990, 990}}, copyWhole},
-		"whole by both, against itself after":  {[]look{{0, 990, 990, 990}, {staysFor, 990, 990, 990}, {staysFor + time.Second, 980, 980, 990}}, copyWhole},
-		"whole by this one, then by a fuller":  {[]look{{0, 990, 980, 990}, {staysFor, 990, 980, 990}, {staysFor + time.Second, 980, 995, 995}}, copyUnseen},
-		"itself, short, and whole by this one": {[]look{{0, 980, 980, 990}, {10 * time.Second, 990, 990, 980}, {staysFor, 990, 990, 990}}, copyUnseen},
-	} {
-		r, began := recordOf("a"), time.Now()
-		r.runs[idOf("c")] = run{crashed: true}
-		for _, l := range tc.looks {
-			now, mine := began.Add(l.at), copies(mail("a", l.mine), false)
-			r.before = mine
-			for member, msgs := range map[string]uint64{"b": l.other, "c": l.its} {
-				r.hears(idOf(member), member+"1", copies(mail(member, msgs), false), now)
-			}
-			for _, member := range []string{"b", "c", "b", "c"} { // As they answer: whom this one is short of is known by the second.
-				r.look(mine, r.said[idOf(member)].copies, now)
-			}
-		}
-		if got := r.full["S"][idOf("c")]; got != tc.want {
-			t.Errorf("%s: it is %q, want %q", name, got, tc.want)
-		}
-	}
-}
-
 // NOR IS A COPY WHOLE BY THE ONE LOOK that is taken again as this member's own turns out to be short.
 //
 // Mutation: believe that look.
@@ -277,7 +228,7 @@ func TestWhoCrashedIsWaitedForUntilItsCopyStaysWhole(t *testing.T) {
 	t.Parallel()
 	whole, untell := held("c", 260, 1, 266), held("c", 200, 1, 200)
 	said := func(c streamCopy) report { return report{copies: copies(c, false)} }
-	settles := []Settling{{Member: "c", Up: 12 * time.Second}}
+	settles := []Settling{{Member: "c", Up: 12 * time.Second, Starts: 1}}
 	for name, tc := range map[string]struct {
 		c      report
 		silent bool
@@ -289,7 +240,7 @@ func TestWhoCrashedIsWaitedForUntilItsCopyStaysWhole(t *testing.T) {
 		lacks      bool
 	}{
 		"whole": {c: said(whole), run: run{crashed: true}, asked: []time.Duration{0, staysFor - time.Second, staysFor + time.Second},
-			settling: [][]Settling{settles, {{Member: "c", Up: 12*time.Second + staysFor - time.Second}}, nil}, uncompared: []bool{true, true, false}},
+			settling: [][]Settling{settles, {{Member: "c", Up: 12*time.Second + staysFor - time.Second, Starts: 1}}, nil}, uncompared: []bool{true, true, false}},
 		"after a clean stop": {c: said(whole), asked: []time.Duration{0}, settling: [][]Settling{nil}, uncompared: []bool{false}},
 		"never told": {c: said(untell), run: run{crashed: true}, asked: []time.Duration{0, settledFor + time.Second},
 			settling: [][]Settling{settles, nil}, uncompared: []bool{true, true}},
@@ -297,7 +248,7 @@ func TestWhoCrashedIsWaitedForUntilItsCopyStaysWhole(t *testing.T) {
 		"no longer written":     {c: said(stopped(whole)), run: run{crashed: true}, asked: []time.Duration{0}, settling: [][]Settling{nil}, uncompared: []bool{false}},
 		"that gives no answer":  {c: said(whole), silent: true, run: run{crashed: true}, asked: []time.Duration{0}, settling: [][]Settling{nil}, uncompared: []bool{true}},
 		"with its streams off":  {c: report{off: true}, run: run{crashed: true}, asked: []time.Duration{0}, settling: [][]Settling{nil}, uncompared: []bool{true}},
-		"that crashed long ago": {c: said(whole), run: run{crashed: true, began: time.Unix(1, 0)}, asked: []time.Duration{0}, settling: [][]Settling{{{Member: "c"}}}, uncompared: []bool{true}},
+		"that crashed long ago": {c: said(whole), run: run{crashed: true, began: time.Unix(1, 0)}, asked: []time.Duration{0}, settling: [][]Settling{{{Member: "c", Starts: 1}}}, uncompared: []bool{true}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -312,7 +263,7 @@ func TestWhoCrashedIsWaitedForUntilItsCopyStaysWhole(t *testing.T) {
 				if tc.run.began.IsZero() {
 					tc.run.began = began.Add(-12 * time.Second)
 				}
-				w.record.runs[idOf("c")], w.record.said[idOf("c")] = tc.run, report{server: "before", at: began, came: began.Add(-settledFor), first: began.Add(-settledFor)}
+				w.record.runs[idOf("c")], w.record.said[idOf("c")] = tc.run, report{server: "before", at: began, came: began.Add(-settledFor)}
 				for i, at := range tc.asked {
 					time.Sleep(at - time.Since(began))
 					got, err := w.OthersLack(t.Context())
@@ -362,7 +313,8 @@ func TestAnAskingsLooksCountToo(t *testing.T) {
 
 // IT IS LOOKED AT EVERY FEW SECONDS UNTIL THEN, or half a minute would be the wait for the next regular look.
 //
-// Mutation: look at it once a minute; or go on once it is known, or for a member that stopped cleanly.
+// Mutation: look at it once a minute; or go on once it is known, or for a member that stopped cleanly; the same
+// of this member's own; or look at a mailbox's that was found short no sooner, whose proof takes several looks.
 func TestACopyIsLookedAtUntilItStaysWhole(t *testing.T) {
 	t.Parallel()
 	own, whole := copies(held("a", 266, 1, 266), false), copies(held("c", 266, 1, 266), false)
@@ -384,6 +336,16 @@ func TestACopyIsLookedAtUntilItStaysWhole(t *testing.T) {
 		if got := r.unsettled(now.Add(tc.after)); got != tc.want {
 			t.Errorf("%s: the next look comes at once: %t, want %t", name, got, tc.want)
 		}
+		r = recordOf("a")
+		r.runs[r.self] = run{crashed: tc.crashed, began: now}
+		two := map[string]streamCopy{"S": with(own["S"], func(c *streamCopy) { c.members = ids("a", "c") })}
+		for _, at := range []time.Time{now, now.Add(tc.after)} {
+			r.look(two, whole, at)
+		}
+		r.fresh = map[string]time.Time{}
+		if got := r.unsettled(now.Add(tc.after)); got != tc.want {
+			t.Errorf("this member's own, %s: the next look comes at once: %t, want %t", name, got, tc.want)
+		}
 	}
 	r, now := recordOf("a"), time.Now()
 	r.runs[idOf("c")] = run{crashed: true}
@@ -392,6 +354,14 @@ func TestACopyIsLookedAtUntilItStaysWhole(t *testing.T) {
 	r.look(mine, never, now)
 	if before, after := r.unsettled(now.Add(settledFor-time.Second)), r.unsettled(now.Add(settledFor)); !before || after {
 		t.Errorf("where no look can tell, the next one comes at once within two minutes: %t, and after them: %t", before, after)
+	}
+	for _, mailbox := range []bool{true, false} {
+		r = recordOf("a")
+		r.groups["S"], r.own = ids("a", "b", "c"), copies(with(held("a", 990, 1, 1000), func(c *streamCopy) { c.dropsOnAcks = mailbox }), false)
+		r.weighed(pair{"S", idOf("c")}, copyLacking, lack{Missing: 1})
+		if got := r.unsettled(now); got != mailbox {
+			t.Errorf("found short, of a mailbox: %t: the next look comes at once: %t", mailbox, got)
+		}
 	}
 }
 
@@ -495,7 +465,7 @@ func TestAMemberKnowsHowItsOwnLastRunEnded(t *testing.T) {
 // didn't end.
 //
 // Mutation: go by the list's streams, of which a clean stop may leave none; take a new store for a crashed
-// one; or a stop that left a copy unwritten, or unsettled, for a clean one.
+// one; or a stop that left a copy unwritten, unproven or unlisted for a clean one.
 func TestAStartKnowsWhetherTheLastRunEndedCleanly(t *testing.T) {
 	t.Parallel()
 	refused := func(context.Context) (*nats.Conn, func(), error) { return nil, nil, errors.New("nobody there") }
@@ -512,7 +482,8 @@ func TestAStartKnowsWhetherTheLastRunEndedCleanly(t *testing.T) {
 		"a clean stop": {streams: true, list: list(true, map[string]stoppedCopy{"S": {}}), want: true},
 		"a clean stop with none of several copies":  {streams: true, list: list(true, nil), want: true},
 		"a clean stop with one that wasn't written": {streams: true, list: list(true, map[string]stoppedCopy{"S": {Unwritten: true}})},
-		"a clean stop too soon after a crash":       {streams: true, list: list(false, map[string]stoppedCopy{"S": {}})},
+		"a clean stop with one that wasn't proven":  {streams: true, list: list(true, map[string]stoppedCopy{"S": {}, "T": {Unproven: true}})},
+		"a clean stop that didn't list them all":    {streams: true, list: list(false, map[string]stoppedCopy{"S": {}})},
 	} {
 		storeDir := t.TempDir()
 		if tc.streams {
@@ -534,113 +505,158 @@ func TestAStartKnowsWhetherTheLastRunEndedCleanly(t *testing.T) {
 	}
 }
 
-// A CLEAN STOP ENDS A CRASH ONLY ONCE NOTHING CUTS A COPY ANY MORE: each has had a leader for half a minute
-// without a break, by when its server has played its log again. The next start plays that where it stops
-// before, and shows the copy whole for as long. A server lists no copy at first.
+// A LIST THAT CAN'T BE READ IS NO CLEAN STOP'S, and it goes all the same: once it can be read again a later start, after
+// a crash, would take it for its own.
 //
-// Mutation: go by the crash alone, or by the time alone that the server is up; count from the first leader
-// through a time without one, or begin anew at each later one; take no copy listed for none held; or wait for
-// a leader of the only copy there is.
-func TestACleanStopSoonAfterACrashEndsNoCrash(t *testing.T) {
+// Mutation: leave it.
+func TestAListThatCannotBeReadIsGoneToo(t *testing.T) {
 	t.Parallel()
-	led, unled, none, alone := idOf("b"), peerID(""), peerID("nothing listed"), peerID("the only copy")
-	type at struct {
-		after  time.Duration
-		leader peerID
+	storeDir := t.TempDir()
+	unreadable := filepath.Join(storeDir, listFile)
+	for _, dir := range []string{streamDir(storeDir, "S"), unreadable} { // A directory in its place, which nothing reads.
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
 	}
-	for name, tc := range map[string]struct {
-		clean bool
-		looks []at
-		want  bool
-	}{
-		"after a clean stop":                {clean: true, looks: []at{{0, led}}, want: true},
-		"at once":                           {looks: []at{{0, led}}},
-		"before half a minute is over":      {looks: []at{{0, led}, {staysFor - time.Second, led}}},
-		"after half a minute":               {looks: []at{{0, led}, {staysFor, led}}, want: true},
-		"no copy listed yet":                {looks: []at{{0, none}}},
-		"no copy listed, up for long":       {looks: []at{{0, none}, {staysFor, none}}, want: true},
-		"the only copy, up for long":        {looks: []at{{0, alone}, {staysFor, alone}}, want: true},
-		"up for long, with a leader lately": {looks: []at{{0, unled}, {10 * staysFor, led}, {11*staysFor - time.Second, led}}},
-		"up for long, with none":            {looks: []at{{0, unled}, {10 * staysFor, unled}}},
-		"the leader was gone meanwhile":     {looks: []at{{0, led}, {10 * time.Second, unled}, {20 * time.Second, led}, {staysFor, led}}},
-		"the leader is gone since":          {looks: []at{{0, led}, {staysFor, led}, {staysFor + time.Second, unled}}, want: true},
-	} {
-		synctest.Test(t, func(t *testing.T) {
-			storeDir, began := t.TempDir(), time.Now()
-			if err := os.MkdirAll(filepath.Join(streamDir(storeDir, "S"), blocksDir), 0o700); err != nil {
-				t.Fatal(err)
-			}
-			w := &Watch{storeDir: storeDir, record: recordOf("a"), stopped: writesAll}
-			w.record.runs[w.record.self] = run{crashed: !tc.clean, began: began}
-			for _, l := range tc.looks {
-				time.Sleep(l.after - time.Since(began))
-				if w.ns = (ownCopy{}); l.leader != none {
-					c := with(held("a", 266, 1, 266), func(c *streamCopy) { c.leader = l.leader })
-					if l.leader == alone {
-						c.leader, c.members = "", []peerID{idOf("a")}
-					}
-					w.ns = ownCopy{&c}
-				}
-				if _, err := w.ownCopies(); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if err := w.LeaveList()(); err != nil {
-				t.Fatal(err)
-			}
-			left, err := readList(storeDir)
-			if got := endedCleanly(storeDir, left); err != nil || got != tc.want {
-				t.Errorf("%s: the next start takes the stop for the end of it: %t (%v), want %t", name, got, err, tc.want)
-			}
-		})
+	refused := func(context.Context) (*nats.Conn, func(), error) { return nil, nil, errors.New("nobody there") }
+	if BeforeStart(t.Context(), storeDir, "a", refused) {
+		t.Error("a run that left a list nobody can read ended cleanly")
+	}
+	if _, err := os.Stat(unreadable); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("that list is still there: %v", err)
 	}
 }
 
-// WHO CRASHES AGAIN AND AGAIN IS WAITED FOR ONCE, for two minutes in all, or nobody would be told of anything
-// but to wait. One that stayed up for that long before it crashed is waited for anew, and what it was down for
-// isn't time that it was waited for.
+// A CLEAN STOP ENDS A CRASH ONLY FOR A COPY THAT WAS SHOWN TO BE WHOLE SINCE, by two looks half a minute apart
+// beside each other member's, and none between that found it short: a stop mends nothing, and a short copy of a
+// mailbox in use looks whole now and then. How long its broker has run by then says nothing of that.
 //
-// Mutation: begin the time anew with each start, or never; or count the time that it was down, or up after a
-// clean stop.
-func TestWhoKeepsCrashingIsWaitedForOnce(t *testing.T) {
+// Mutation: go by the time that the server is up; by one look, or by one other member's copy; end no proof as a
+// look finds the copy short, or as it is known to be; take no copy listed for none held; or ask for a proof
+// after a clean stop too, or of the only copy there is.
+func TestACleanStopEndsACrashOnlyForACopyShownWhole(t *testing.T) {
+	t.Parallel()
+	const whole, short, untell = 990, 980, 0
+	type look struct {
+		at   time.Duration
+		mine uint64 // Beside another's 990 letters.
+		by   string
+	}
+	twice := []look{{0, whole, "bc"}, {staysFor, whole, "bc"}}
+	for name, tc := range map[string]struct {
+		looks             []look
+		clean, alone      bool
+		unlisted, alarmed bool
+		want              bool
+	}{
+		"after a clean stop, at once":         {clean: true, want: true},
+		"after a clean stop, short":           {clean: true, looks: []look{{0, short, "bc"}}, want: true},
+		"at once":                             {},
+		"whole at one look, a day ago":        {looks: []look{{-24 * time.Hour, whole, "bc"}}},
+		"whole for less than half a minute":   {looks: []look{{0, whole, "bc"}, {staysFor - time.Second, whole, "bc"}}},
+		"whole for half a minute":             {looks: twice, want: true},
+		"beside one other alone":              {looks: []look{{0, whole, "b"}, {staysFor, whole, "b"}}},
+		"beside one after the other":          {looks: []look{{0, whole, "b"}, {time.Second, whole, "c"}, {staysFor, whole, "b"}, {staysFor + time.Second, whole, "c"}}, want: true},
+		"short between, beside one":           {looks: []look{{0, whole, "bc"}, {10 * time.Second, short, "c"}, {staysFor, whole, "bc"}}},
+		"short at first":                      {looks: []look{{0, short, "bc"}, {5 * time.Second, whole, "bc"}, {5*time.Second + staysFor, whole, "bc"}}, want: true},
+		"short since, for a moment":           {looks: append(slices.Clone(twice), look{time.Minute, short, "b"}), want: true},
+		"short since, for a minute":           {looks: append(slices.Clone(twice), slices.Repeat([]look{{time.Minute, short, "b"}}, 7)...)},
+		"none could tell between":             {looks: []look{{0, whole, "bc"}, {10 * time.Second, untell, "bc"}, {staysFor, whole, "bc"}}, want: true},
+		"none could tell":                     {looks: []look{{0, untell, "bc"}, {staysFor, untell, "bc"}}},
+		"whole, and its alarm stands":         {looks: twice, alarmed: true},
+		"whole, and another isn't listed":     {looks: twice, unlisted: true},
+		"the only copy":                       {alone: true, want: true},
+		"the only copy, another isn't listed": {alone: true, unlisted: true},
+	} {
+		storeDir, began := t.TempDir(), time.Now()
+		for stream, there := range map[string]bool{"S": true, "T": tc.unlisted} {
+			if !there {
+				continue
+			}
+			if err := os.MkdirAll(filepath.Join(streamDir(storeDir, stream), blocksDir), 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		mail := func(member string, msgs uint64) streamCopy {
+			return with(held(member, msgs, 1, 1000), func(c *streamCopy) { c.dropsOnAcks, c.leader = true, idOf("b") })
+		}
+		mine := mail("a", whole)
+		if tc.alone {
+			mine.members, mine.leader = ids("a"), idOf("a")
+		}
+		w := &Watch{ns: ownCopy{&mine}, storeDir: storeDir, record: recordOf("a"), stopped: writesAll}
+		r := w.record
+		r.runs[r.self] = run{crashed: !tc.clean, began: began}
+		for i, l := range tc.looks {
+			if i > 0 && l == tc.looks[i-1] {
+				began = began.Add(closeFor) // It goes on.
+			}
+			for _, member := range strings.Split(l.by, "") {
+				own := mail("a", l.mine)
+				if l.mine == untell {
+					own = with(mail("a", 900), func(c *streamCopy) { c.last = 910 })
+				}
+				looksLong(r, own, mail(member, whole), began.Add(l.at))
+			}
+		}
+		if tc.alarmed {
+			r.known["S"] = known{Stream: "S", Member: idOf("b"), Missing: 10}
+		}
+		if err := w.LeaveList()(); err != nil {
+			t.Fatal(err)
+		}
+		left, err := readList(storeDir)
+		if got := endedCleanly(storeDir, left); err != nil || got != tc.want {
+			t.Errorf("%s: the next start takes the stop for the end of it: %t (%v), want %t", name, got, err, tc.want)
+		}
+	}
+}
+
+// WHO CRASHES AGAIN AND AGAIN IS WAITED FOR ANEW EACH TIME, two minutes at most: every crash may have cost it
+// something, however soon it comes after the last one. How many starts those were in a row is said, for whoever
+// is told to wait each time.
+//
+// Mutation: go on with the time of the start before; count one that comes after two minutes up, or after a clean
+// stop; or none of them.
+func TestWhoKeepsCrashingIsWaitedForAnewEachTime(t *testing.T) {
 	t.Parallel()
 	mine, untell := copies(held("a", 990, 1, 1000), false), copies(held("c", 950, 1, 950), false)
 	for name, tc := range map[string]struct {
-		// crashes is after how long each run ends, down how long it is gone after the last of them, and waits
-		// whether it is waited for a quarter of a minute into the run after that. clean has them begin after a
-		// clean stop.
-		crashes []time.Duration
-		down    time.Duration
-		clean   bool
-		waits   bool
+		// runs is after how long each run before this one ended, by a crash, down how long it is gone after the last
+		// of them, and clean the ones that began after a clean stop.
+		runs   []time.Duration
+		down   time.Duration
+		clean  []int
+		starts int
 	}{
-		"its first start":                  {waits: true},
-		"the second within two minutes":    {crashes: []time.Duration{time.Minute}, waits: true},
-		"every minute":                     {crashes: []time.Duration{time.Minute, time.Minute}},
-		"every minute, for an hour":        {crashes: slices.Repeat([]time.Duration{time.Minute}, 60)},
-		"every hundred seconds":            {crashes: slices.Repeat([]time.Duration{100 * time.Second}, 3)},
-		"down for an hour after a minute":  {crashes: []time.Duration{time.Minute}, down: time.Hour, waits: true},
-		"down for an hour after two":       {crashes: []time.Duration{time.Minute, time.Minute}, down: time.Hour},
-		"the first crash after two stops":  {crashes: []time.Duration{time.Minute, time.Minute}, clean: true, waits: true},
-		"once it was up for two minutes":   {crashes: []time.Duration{settledFor}, waits: true},
-		"the same after it kept crashing":  {crashes: []time.Duration{time.Minute, time.Minute, settledFor}, waits: true},
-		"it kept crashing, for a day once": {crashes: []time.Duration{time.Minute, 24 * time.Hour, time.Minute, time.Minute}},
+		"its first start":                  {starts: 1},
+		"the second within two minutes":    {runs: []time.Duration{time.Minute}, starts: 2},
+		"five of 25 seconds":               {runs: slices.Repeat([]time.Duration{25 * time.Second}, 5), starts: 6},
+		"every minute, for an hour":        {runs: slices.Repeat([]time.Duration{time.Minute}, 60), starts: 61},
+		"down for an hour after two":       {runs: []time.Duration{time.Minute, time.Minute}, down: time.Hour, starts: 3},
+		"once it was up for two minutes":   {runs: []time.Duration{time.Minute, settledFor + relookEvery}, starts: 1},
+		"a clean stop between":             {runs: []time.Duration{time.Minute, time.Minute, time.Minute}, clean: []int{1}, starts: 2},
+		"the first crash after two stops":  {runs: []time.Duration{time.Minute, time.Minute}, clean: []int{0, 1}, starts: 1},
+		"it kept crashing, for a day once": {runs: []time.Duration{time.Minute, 24 * time.Hour, time.Minute, time.Minute}, starts: 3},
 	} {
 		r, now := recordOf("a"), time.Now()
 		looks := func(server int, lasts time.Duration) {
+			r.runs[idOf("c")] = run{crashed: !slices.Contains(tc.clean, server)}
 			for end := now.Add(lasts); now.Before(end); now = now.Add(relookEvery) { //fixedwait:stated the instants the test looks at
 				r.hears(idOf("c"), strconv.Itoa(server), untell, now)
 				r.look(mine, untell, now)
 			}
 		}
-		r.runs[idOf("c")] = run{crashed: !tc.clean}
-		for i, lasts := range tc.crashes {
+		for i, lasts := range tc.runs {
 			looks(i, lasts)
 		}
-		r.runs[idOf("c")], now = run{crashed: true}, now.Add(tc.down)
-		looks(len(tc.crashes), 15*time.Second)
-		if got := r.settling(idOf("c"), now); got != tc.waits {
-			t.Errorf("%s: it is waited for: %t, want %t", name, got, tc.waits)
+		now = now.Add(tc.down)
+		looks(len(tc.runs), settledFor)
+		if got := r.said[idOf("c")].starts; got != tc.starts {
+			t.Errorf("%s: %d starts in a row, want %d", name, got, tc.starts)
+		}
+		if until, past := r.settling(idOf("c"), now.Add(-time.Second)), r.settling(idOf("c"), now); !until || past {
+			t.Errorf("%s: it is waited for until two minutes after this start: %t, and past them: %t", name, until, past)
 		}
 	}
 }

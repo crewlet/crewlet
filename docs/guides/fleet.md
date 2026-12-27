@@ -719,11 +719,15 @@ members a restart is refused:
 - **while another member's copy of a stream lacks messages** that the node's own
   copy holds, since [a restart now could lose them](deployment.md#a-member-whose-copy-is-short).
   The member with that copy fills it by itself, and its `stream_copy_short` alarm
-  says how far that is;
+  says how far that is. One found short after a crash holds the others until it is filled
+  or has stayed whole for half a minute, however long that takes;
 - **while another member has just started after a crash**, and it can't be told yet
   whether its copies are whole: its broker may still drop messages for some seconds. They
-  count once they have stayed whole for half a minute, so ask again then. Nobody
-  waits for that longer than two minutes, also not where the member crashes again and again;
+  count once they have stayed whole for half a minute, so ask again a minute later. Nobody
+  waits for that longer than two minutes after such a start. Where the member doesn't stay up
+  for that long, each start counts anew, and from the second on the refusal says how many
+  there were and offers to force. A clean stop ends this only where the copies were
+  shown to be whole by then;
 - **while another member is about to go as well, or has [stepped
   aside](deployment.md#when-it-is-the-list-of-streams)**, and too few would be left. The
   members ask each other last of all, so of two nodes told at the same moment only as

@@ -32,6 +32,9 @@ func (c ownCopy) Jsz(*server.JSzOptions) (*server.JSInfo, error) {
 	s := server.StreamDetail{Name: "S", RaftGroup: c.group, Cluster: &server.ClusterInfo{Leader: nameOf(c.leader)},
 		Config: &server.StreamConfig{Name: "S", Replicas: c.copies},
 		State:  server.StreamState{Msgs: c.msgs, FirstSeq: c.first, LastSeq: c.last, FirstTime: c.firstAt}}
+	if c.dropsOnAcks {
+		s.Config.Retention = server.InterestPolicy
+	}
 	for _, member := range c.members {
 		if member != idOf("a") && member != c.leader {
 			s.Cluster.Replicas = append(s.Cluster.Replicas, &server.PeerInfo{Name: nameOf(member), Peer: string(member)})

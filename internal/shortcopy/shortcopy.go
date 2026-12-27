@@ -491,12 +491,18 @@ type verdict struct {
 	// hidden is a loss that only the own copy as it was before the question tells of, and lags is open
 	// because the other copy doesn't go as far as even that one yet ([compare]).
 	hidden, lags bool
+	// hides is whether a loss may show as nothing missing, since letters were dropped between the two counts
+	// ([streamCopy.holdsAll]).
+	hides bool
 }
 
 // whole is whether the look shows that the copy lacks nothing.
 func (v verdict) whole() bool {
 	return v.compared && !v.unsure && !v.open && v.missing == 0
 }
+
+// sure is whether it is whole, and no letter dropped between the counts may hide a loss.
+func (v verdict) sure() bool { return v.whole() && !v.hides }
 
 // judge compares own with other (the package doc has the rule). ONE THAT IS NO LONGER WRITTEN IS
 // COMPARED WITH NONE, whichever of the two it is.
@@ -549,6 +555,7 @@ func compare(own, before, other streamCopy) verdict {
 	case v.missing == 0 && !own.dropsOnAcks && own.last > other.last && own.last-other.last > own.msgs-other.msgs:
 		v.open, v.lags = true, true
 	}
+	v.hides = own.dropsOnAcks && !own.holdsAll(other)
 	return v
 }
 
@@ -563,6 +570,7 @@ func beside(c, fullest, before streamCopy) verdict {
 	if v.open && before.group == c.group && c.last >= before.last && c.first <= fullest.first && c.gapless() {
 		v.open = false
 	}
+	v.hides = c.dropsOnAcks && !c.holdsAll(before)
 	return v
 }
 
@@ -680,11 +688,13 @@ type record struct {
 	// copies as they were before the others were last asked ([compare], [record.madeUp]).
 	lacked map[pair]lack
 	before map[string]streamCopy
-	// proofs is since when a copy whose server started after a crash has been found whole ([record.proves]).
-	proofs map[versus]time.Time
-	// led is since when each copy here has had a leader, by which its server plays its log again
-	// ([record.playedOut]).
-	led map[string]time.Time
+	// proofs is what was found whole of a copy whose server started after a crash, this member's own
+	// among them ([record.proves]).
+	proofs map[versus]proof
+	// closer is the looks at a mailbox's copy that aren't over ([record.looksCloser]), and asCloser this
+	// member's copies as they were when the last one of those asked.
+	closer   map[versus]closeLook
+	asCloser map[string]streamCopy
 	// fresh is when a stream's lead was won, or a member of it was last away, this
 	// one's own start included: for a lookEvery after, a copy may still be catching
 	// up, its counts open.
@@ -726,10 +736,11 @@ type report struct {
 	at     time.Time
 	copies map[string]streamCopy
 	// server is the id of the start of its server that made it, came when that one was first
-	// heard, first from when on it is waited for ([record.settling]), and since how long it has answered
-	// every regular question.
-	server             string
-	came, first, since time.Time
+	// heard, starts how many of them in a row came after a crash and within settledFor of the one before,
+	// and since how long it has answered every regular question.
+	server      string
+	came, since time.Time
+	starts      int
 	// stood is since when each copy has ended where it does.
 	stood map[string]time.Time
 	// off is whether that server has switched its streams off ([record.hearsOff]).
@@ -739,18 +750,15 @@ type report struct {
 // hears keeps what a member just reported.
 func (r *record) hears(member peerID, server string, copies map[string]streamCopy, now time.Time) {
 	was, heard := r.said[member]
-	is := report{at: now, copies: copies, server: server, came: was.came, first: was.first, since: now, stood: make(map[string]time.Time, len(copies))}
+	is := report{at: now, copies: copies, server: server, came: was.came, starts: was.starts, since: now, stood: make(map[string]time.Time, len(copies))}
 	if !heard || was.server != server {
-		is.came, is.first = now, now
-		// ONE THAT CRASHES AGAIN AND AGAIN ISN'T WAITED FOR ANEW EACH TIME, or it would be without end: what it was
-		// waited for in a run that didn't last counts. The time that it was down doesn't.
-		if heard && was.at.Sub(was.came) < settledFor-relookEvery {
-			is.first = now.Add(was.first.Sub(was.at))
+		is.came, is.starts = now, 0
+		if r.runs[member].crashed {
+			if is.starts = 1; was.at.Sub(was.came) < settledFor {
+				is.starts += was.starts
+			}
 		}
 		r.startedAnew(member)
-	}
-	if !r.runs[member].crashed {
-		is.first = now // Nobody waits for it.
 	}
 	same := was.server == server && now.Sub(was.at) < 2*lookEvery
 	if same {
@@ -768,7 +776,8 @@ func (r *record) hears(member peerID, server string, copies map[string]streamCop
 // startedAnew forgets what was seen of member's copies before its server started, where that was after
 // a crash: they come back whole or short, and are looked at from the beginning.
 func (r *record) startedAnew(member peerID) {
-	maps.DeleteFunc(r.proofs, func(of versus, _ time.Time) bool { return of.member == member })
+	maps.DeleteFunc(r.proofs, func(of versus, _ proof) bool { return of.member == member })
+	maps.DeleteFunc(r.closer, func(of versus, _ closeLook) bool { return of.member == member })
 	if !r.runs[member].crashed {
 		return
 	}
@@ -785,33 +794,59 @@ type versus struct {
 	against peerID
 }
 
+// proof is the first and the last look that found a copy whole, with none between that found it short.
+type proof struct{ since, last time.Time }
+
+// stands is whether they are far enough apart ([record.proves]).
+func (p proof) stands() bool { return p.last.Sub(p.since) >= staysFor }
+
 // proves takes a look at the copy p names, v being what it says of that beside the copy of the member
 // against, and is whether the copy counts as whole by it.
 //
 // AFTER A STOP THAT WASN'T CLEAN ONE WHOLE LOOK PROVES NOTHING: the server plays its log again, and
 // cuts the copy some seconds later (staysFor). Two of them that far apart do, with none between that
-// found it short, were it for a moment and beside any other member's. One that can't tell is neither.
+// found it short, beside any other member's. One that can't tell is neither. THE SAME ENDS WHAT WAS FOUND OF A
+// MAILBOX'S COPY, a refilled one too, and one of those is as after a clean stop once it was proven: a single
+// look that finds it short is wrong too often to doubt it again ([closeFor]).
 func (r *record) proves(p pair, against peerID, v verdict, now time.Time) bool {
-	if !r.runs[p.member].crashed {
+	of := versus{p, against}
+	if mailbox := r.mailbox(p); mailbox && !r.doubted(of) || !mailbox && !r.runs[p.member].crashed {
 		return v.whole()
 	}
-	of := versus{p, against}
-	since, seen := r.proofs[of]
 	switch {
 	case v.missing > 0:
-		maps.DeleteFunc(r.proofs, func(of versus, _ time.Time) bool { return of.pair == p })
-	case v.whole() && !seen:
-		since = now
-		r.proofs[of] = now
+		r.disproves(p)
+	case v.sure():
+		is, seen := r.proofs[of]
+		if is.last = now; !seen {
+			is.since = now
+		}
+		r.proofs[of] = is
 	}
-	return v.whole() && now.Sub(since) >= staysFor
+	return v.sure() && r.proofs[of].stands()
+}
+
+// doubted is whether the copy of holds against another's may lack letters: it was found to, or its server
+// started after a crash and it isn't proven whole beside that one yet.
+func (r *record) doubted(of versus) bool {
+	return r.told(of.pair) == copyLacking || r.runs[of.member].crashed && !r.proofs[of].stands()
+}
+
+// disproves ends every proof of the copy p names.
+func (r *record) disproves(p pair) {
+	maps.DeleteFunc(r.proofs, func(of versus, _ proof) bool { return of.pair == p })
+}
+
+// mailbox is whether p names a copy of a stream that drops what was acknowledged.
+func (r *record) mailbox(p pair) bool {
+	return r.own[p.stream].dropsOnAcks || r.said[p.member].copies[p.stream].dropsOnAcks
 }
 
 // settling is whether member's server started after a crash, and so short a while ago that its copies
-// are waited for. PAST settledFor NOBODY WAITS: one that no look could tell of till then is
-// one that can't be compared, as any other is, and so is one that didn't stay up for as long.
+// are waited for. PAST settledFor NOBODY WAITS FOR ONE THAT NO LOOK COULD TELL OF: that can't be compared, as
+// any other. One that was found to lack messages does so until it is proven whole.
 func (r *record) settling(member peerID, now time.Time) bool {
-	return r.runs[member].crashed && now.Sub(r.said[member].first) < settledFor
+	return r.runs[member].crashed && now.Sub(r.said[member].came) < settledFor
 }
 
 // hearsOff keeps that member answers and has no streams on. nats-server switches them all off
@@ -843,7 +878,7 @@ func (r *record) away(member peerID, now time.Time) bool {
 type consumer struct{ stream, name string }
 
 func newRecord(self string) *record {
-	return &record{self: idOf(self), names: names{idOf(self): self}, runs: map[peerID]run{}, proofs: map[versus]time.Time{}, led: map[string]time.Time{}, differs: map[pair]difference{}, handed: map[pair]handed{}, asks: map[string]int{}, lagged: map[string]bool{},
+	return &record{self: idOf(self), names: names{idOf(self): self}, runs: map[peerID]run{}, proofs: map[versus]proof{}, closer: map[versus]closeLook{}, differs: map[pair]difference{}, handed: map[pair]handed{}, asks: map[string]int{}, lagged: map[string]bool{},
 		groups: map[string][]peerID{}, heard: map[pair]bool{}, fresh: map[string]time.Time{},
 		judged: map[pair]bool{}, full: map[string]map[peerID]fullness{}, lacked: map[pair]lack{}, moved: map[consumer]time.Time{}, kept: map[consumer]int{}, said: map[peerID]report{}, healths: map[peerID]health{}, held: map[string]string{},
 		filling: map[string]Short{}, halted: map[string]lacks{}, unled: map[string]time.Time{},
@@ -863,7 +898,7 @@ func (r *record) look(own, others map[string]streamCopy, now time.Time) (hand []
 	r.forget(own)
 	clear(r.groups)
 	r.own = own
-	defer r.weigh(others, now)
+	defer r.weigh(others, r.before, now)
 	for stream, mine := range own {
 		r.groups[stream] = mine.members
 		theirs := others[stream]
@@ -950,11 +985,12 @@ func (r *record) look(own, others map[string]streamCopy, now time.Time) (hand []
 }
 
 // fullest is who holds the most of stream as far as is known, and whether this member's copy
-// is short of it. Nobody is named where only the files tell that.
+// is short of it: of a mailbox only once that stands, as any two copies of one differ now and then.
+// Nobody is named where only the files tell that.
 func (r *record) fullest(stream string) (member peerID, short bool) {
 	most := uint64(0)
 	for p, d := range r.differs {
-		if p.stream == stream && (member == "" || d.missing > most || d.missing == most && p.member < member) {
+		if _, tell := d.told(); p.stream == stream && (tell || !r.own[stream].dropsOnAcks) && (member == "" || d.missing > most || d.missing == most && p.member < member) {
 			member, most = p.member, d.missing
 		}
 	}
@@ -973,16 +1009,20 @@ func (r *record) fullest(stream string) (member peerID, short bool) {
 // weigh notes how full the copies are that one member just reported, against the fullest one
 // there is now: that of the member this one's is short of, or this one's. Where that member is
 // away or no longer writes it, a copy no fuller than the short one here isn't whole any more.
-func (r *record) weigh(theirs map[string]streamCopy, now time.Time) {
+//
+// before is this member's copies as they were when it was asked.
+func (r *record) weigh(theirs, before map[string]streamCopy, now time.Time) {
 	for stream, c := range theirs {
 		member, short := r.fullest(stream)
-		if _, held := r.own[stream]; !held && !short {
+		mine, held := r.own[stream]
+		if !held && !short {
 			continue
 		}
+		r.itself(stream, mine, before[stream], c, now)
 		p, fullest := pair{stream, c.member}, r.said[member].copies[stream]
 		switch {
 		case !short:
-			r.weighs(p, c, r.own[stream], r.before[stream], now)
+			r.weighs(p, c, mine, before[stream], now)
 		case c.member == member:
 			r.weighs(p, c, c, c, now)
 		case !r.away(member, now) && fullest.writes != writingStopped:
@@ -999,10 +1039,21 @@ func (r *record) weigh(theirs map[string]streamCopy, now time.Time) {
 // earlier look at that one.
 func (r *record) weighs(p pair, c, fullest, before streamCopy, now time.Time) {
 	v, was := beside(c, fullest, before), r.told(p)
+	of := versus{p, fullest.member}
+	doubt := v.compared && r.inDoubt(of, c)
+	if doubt {
+		var over bool
+		if v, over = r.looksCloser(of, v, now); !over {
+			return
+		}
+	}
 	is, looks := c.fullness(v, was), v
-	if was == copyLacking && is != copyStopped && v.missing == 0 {
+	switch {
+	case doubt && v.missing > 0:
+		is = copyLacking
+	case was == copyLacking && is != copyStopped && v.missing == 0:
 		is, looks = copyLacking, verdict{}
-		if r.madeUp(p, c, fullest) || r.madeUp(p, c, before) {
+		if doubt && v.whole() || !doubt && (r.madeUp(p, c, fullest) || r.madeUp(p, c, before)) {
 			is, looks = copyWhole, verdict{compared: true}
 		}
 	}
@@ -1058,6 +1109,12 @@ func (r *record) weighAnew(stream string) {
 	for other, said := range r.said {
 		if c, holds := said.copies[stream]; holds && other != member && r.full[stream] != nil {
 			p, fullest := pair{stream, other}, r.said[member].copies[stream]
+			if r.inDoubt(versus{p, member}, c) { // By the looks from here on, but one that lacks messages still does.
+				if r.disproves(p); r.told(p) == copyWhole {
+					r.weighed(p, copyUnseen, lack{})
+				}
+				continue
+			}
 			v := judge(c, fullest)
 			is := c.fullness(v, copyUnseen)
 			if proven := r.proves(p, member, v, said.at); is == copyWhole && !proven {
@@ -1116,7 +1173,8 @@ func (r *record) forget(own map[string]streamCopy) {
 		return !held && !short || held && before && is.group != was.group // Gone, or made anew.
 	})
 	maps.DeleteFunc(r.lacked, func(p pair, _ lack) bool { return r.full[p.stream] == nil })
-	maps.DeleteFunc(r.proofs, func(of versus, _ time.Time) bool { return r.full[of.stream] == nil })
+	maps.DeleteFunc(r.proofs, func(of versus, _ proof) bool { return r.full[of.stream] == nil })
+	maps.DeleteFunc(r.closer, func(of versus, _ closeLook) bool { _, held := own[of.stream]; return !held })
 	maps.DeleteFunc(r.differs, func(p pair, _ difference) bool {
 		members := own[p.stream].members
 		return len(members) > 0 && !slices.Contains(members, p.member)
@@ -1273,18 +1331,25 @@ func (r *record) unheard(member peerID, now time.Time) bool {
 
 // unsettled is whether the next look can't wait for lookEvery: a copy here is short,
 // and may be elected or lead a consumer at any time, a stream is fresh, or it can't be
-// told yet whether another's copy stays whole.
+// told yet whether another's copy stays whole, or this one's.
 func (r *record) unsettled(now time.Time) bool {
 	for _, d := range r.differs {
 		if now.Sub(d.last) < lookEvery {
 			return true
 		}
 	}
+	self := r.runs[r.self]
 	for stream, members := range r.groups {
 		if at, ok := r.fresh[stream]; ok && now.Sub(at) < lookEvery {
 			return true
 		}
-		if slices.ContainsFunc(members, func(m peerID) bool { return r.settling(m, now) && r.full[stream][m] == copyUnseen }) {
+		if self.crashed && now.Sub(self.began) < settledFor && !r.proven(stream, members) {
+			return true
+		}
+		if slices.ContainsFunc(members, func(m peerID) bool {
+			p := pair{stream, m}
+			return r.settling(m, now) && r.told(p) != copyWhole || r.mailbox(p) && r.told(p) == copyLacking
+		}) {
 			return true
 		}
 	}

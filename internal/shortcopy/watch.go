@@ -32,6 +32,8 @@ const (
 	countsSaid = ".counts"
 	writesSaid = ".writes"
 	judgedSaid = ".judged"
+	// closerSaid ends that of the ones that a closer look asks for ([Watch.keepsLooking]).
+	closerSaid = ".closer"
 
 	// announcements is where a server says it is there: a quarter of a second
 	// after it starts, when it meets another one, and every ten seconds.
@@ -83,8 +85,8 @@ type Watch struct {
 	// storeDir is where the member keeps its streams, and beside them the blocks
 	// set aside.
 	storeDir string
-	// wake asks everyone at once, ahead of the next tick.
-	wake chan struct{}
+	// wake asks everyone at once, ahead of the next tick, and closer has [Watch.keepsLooking] go on.
+	wake, closer chan struct{}
 
 	mu     sync.Mutex
 	record *record
@@ -117,7 +119,7 @@ type Watch struct {
 // of which it closes: at [Watch.Close], or here where it fails.
 func Start(ctx context.Context, ns *server.Server, storeDir string, stopped func() ([]stoppedwrites.Stop, error), system, engine *nats.Conn) (*Watch, error) {
 	w := &Watch{ns: ns, leads: ns, storeDir: storeDir, stopped: stopped, system: system, engine: engine, answers: system.NewInbox(),
-		wake: make(chan struct{}, 1), record: newRecord(ns.Name())}
+		wake: make(chan struct{}, 1), closer: make(chan struct{}, 1), record: newRecord(ns.Name())}
 	if self, err := ns.Varz(nil); err == nil {
 		w.record.runs[w.record.self] = runOf(self.Metadata, self.Now, time.Now())
 	}
@@ -145,6 +147,7 @@ func Start(ctx context.Context, ns *server.Server, storeDir string, stopped func
 	running, stop := context.WithCancel(context.WithoutCancel(ctx))
 	w.stop = stop
 	w.looking.Go(func() { w.run(running) })
+	w.looking.Go(func() { w.keepsLooking(running) })
 	w.looking.Go(func() { w.tidy(running) })
 	return w, nil
 }
@@ -542,6 +545,13 @@ func (w *Watch) answered(m *nats.Msg) {
 	w.mu.Lock()
 	maps.Copy(w.record.names, told)
 	w.record.runs[member] = runOf(resp.Server.Metadata, resp.Server.Time, now)
+	if strings.HasSuffix(m.Subject, closerSaid) {
+		if unread == nil && !resp.Data.Disabled && w.record.said[member].server == resp.Server.ID {
+			w.answeredCloser(member, own, theirs, now)
+		}
+		w.mu.Unlock()
+		return
+	}
 	if !strings.HasSuffix(m.Subject, judgedSaid) && !resp.Data.Disabled {
 		if groups := w.record.unsaid(member, resp.Server.ID, own, theirs, unlisted); len(groups) > 0 {
 			w.mu.Unlock()
@@ -563,6 +573,7 @@ func (w *Watch) answered(m *nats.Msg) {
 		return
 	}
 	hand, again := w.record.look(own, theirs, now)
+	w.closely(now)
 	giveUp, leave := w.record.giveUp(now), w.record.leaves(member, own, theirs, unlisted, now)
 	w.mu.Unlock()
 	w.remember()

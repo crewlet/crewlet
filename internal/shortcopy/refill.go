@@ -409,7 +409,6 @@ func (w *Watch) ownCopies() (map[string]streamCopy, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	maps.Copy(w.record.names, told)
-	w.record.hasLeaders(own, time.Now())
 	return own, nil
 }
 
