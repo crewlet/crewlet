@@ -51,6 +51,14 @@ func AssistantInstructions(e *Engine) assistant.Instructions {
 	}
 }
 
+// RunsAskCrewlet reports whether the company this node runs now assigns Ask
+// Crewlet a model, so a tool may send a person to it
+// ([builtin.WorkDeps.AskCrewlet]).
+func (e *Engine) RunsAskCrewlet() bool {
+	c := e.Company()
+	return c != nil && c.Config.Assistant.On()
+}
+
 // AssistantModels is the assistant's model off the company this node runs
 // NOW, per turn.
 func AssistantModels(e *Engine) assistant.Models { return assistantModels{e: e} }

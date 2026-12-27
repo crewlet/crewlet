@@ -19,6 +19,10 @@ the company config creates the project on the next apply, on every data node,
 with no gesture from anybody, so a fresh company files its first task in its
 first minute.
 
+An administrator adds one with **New project** on Worklet's projects page, or by
+asking [Ask Crewlet](../concepts/assistant.md). An agent never does: asked for a
+new project, it says whose change that is.
+
 A project's name, purpose and unit follow the configuration **activated last**,
 whichever node applies what when. Each project is stamped with the instant its
 configuration was activated (`chart_epoch`); an earlier chart never overwrites

@@ -1556,7 +1556,8 @@ func (e *Engine) workDeps(c *Company) builtin.WorkDeps {
 		DefaultProject: func(handle string) string {
 			return ProjectOfSeat(e.Company().Org, handle)
 		},
-		Leads: liveLeads{engine: e},
+		Leads:      liveLeads{engine: e},
+		AskCrewlet: e.RunsAskCrewlet,
 		// Where an asker may promise to report a decision: a captured chart would
 		// admit a channel the company has since dropped.
 		Channels: liveChannels{engine: e},

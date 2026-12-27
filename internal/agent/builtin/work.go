@@ -187,6 +187,11 @@ type WorkDeps struct {
 	// unusable); other authority is resolved per call.
 	ProjectWriter func(actor Actor) ProjectWriter
 
+	// AskCrewlet reports whether the company runs Ask Crewlet now, so the words
+	// about a change only an administrator makes may send a person to it. Read
+	// as a tool is offered, for Seats' reason below; nil names it to nobody.
+	AskCrewlet func() bool
+
 	// Files reads a project's files, FileWriter writes them for one actor, and
 	// Objects stores their bytes. All three or no file tool: a file is a row
 	// naming an object, and one half could only record content it cannot store,

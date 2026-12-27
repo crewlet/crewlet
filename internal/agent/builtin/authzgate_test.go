@@ -245,6 +245,7 @@ func operatorDeps(t *testing.T) builtin.OperatorDeps {
 			Files:          full.Work.Files,
 			FileWriter:     full.Work.FileWriter,
 			Objects:        full.Work.Objects,
+			AskCrewlet:     full.Work.AskCrewlet,
 			Seats:          func() []colleague.Seat { return nil },
 			DefaultProject: func(string) string { return "ENG" },
 			Actor: func(context.Context, *turnctx.Turn) (builtin.Actor, error) {

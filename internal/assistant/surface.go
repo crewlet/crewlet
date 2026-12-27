@@ -80,6 +80,8 @@ var (
 func newSurface(t *turn, tools []catalog.Tool) *surface {
 	s := &surface{t: t, byName: map[string]catalog.Tool{}, reads: map[string]string{},
 		names: catalog.NewResolver(func(ctx context.Context, r exec.Request) (exec.Response, error) {
+			// A DIRECTORY is decoded for its names and never handed on.
+			r.ReadLimit = exec.PreviewMaxResponseBytes
 			return t.svc.dispatcher.Do(ctx, t.read, r)
 		})}
 	for _, tool := range tools {

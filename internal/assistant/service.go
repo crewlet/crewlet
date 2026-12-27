@@ -772,7 +772,7 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 	}
 	in := promptInput{Person: ts.Person, Apps: iam.Expand(ts.Person.Grants), Now: s.now(),
 		History: earlier, Summary: summary, Page: ts.Page, Boundary: t.boundary, Question: input,
-		Proposes: proposes(tools), Delegates: offers(tools, catalog.CreateTaskTool),
+		Proposes: proposes(tools), HandsOver: handOverTool(tools),
 		Attachments: refsOf(attached), ReadsImages: len(images) > 0,
 		Desktop: browserNowBlock(desktop, t.desktopUseTab, t.boundary)}
 	if browser != nil {
