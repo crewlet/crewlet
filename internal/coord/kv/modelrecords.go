@@ -40,6 +40,9 @@ type entryClass[T any] struct {
 	// register's leader stamped it ([coord.Stored]); nil for a class that
 	// keeps none.
 	took func(v T, at coord.Stored[coord.InPositions]) T
+	// stands is a class whose record says something by being there: one this build can't read
+	// is answered with whatever of it could be, where any other class raises.
+	stands bool
 }
 
 var (
@@ -89,7 +92,7 @@ func (c entryClass[T]) encode(entry string, v T) ([]byte, error) {
 
 func (c entryClass[T]) decode(entry string, kve jetstream.KeyValueEntry) (T, error) {
 	var v T
-	if err := json.Unmarshal(kve.Value(), &v); err != nil {
+	if err := json.Unmarshal(kve.Value(), &v); err != nil && !c.stands {
 		return v, unavailable(fmt.Sprintf("decode %s record of %s", c.name, entry), err)
 	}
 	v = c.stored(v, entry, kve.Revision())

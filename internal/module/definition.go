@@ -165,7 +165,13 @@ func (a at) definition() *Definition {
 				v.fail("must be three numbers such as 1.4.0")
 			}
 		},
-		"title":    func(v at) { d.Title = v.phrase(maxTitle) },
+		"title": func(v at) {
+			// EVERY STEP AT THE VENDOR IS PLACED BY THIS TITLE, so it can't be the
+			// name of the place that every step in Crewlet names.
+			if d.Title = v.phrase(maxTitle); strings.EqualFold(d.Title, "Crewlet") {
+				v.fail("must be the vendor's name, and Crewlet is this engine's")
+			}
+		},
 		"summary":  func(v at) { d.Summary = v.phrase(maxSummary) },
 		"category": func(v at) { d.Category = oneOf(v, Categories) },
 		"hosts": func(v at) {

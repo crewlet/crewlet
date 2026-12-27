@@ -390,10 +390,12 @@ type comparedQueue struct {
 	// node's copies lack, first whose store is to be copied before it starts, and aside who has
 	// its streams switched off.
 	unlisted, fuller, first, aside []string
-	// elsewhere are the streams of lacking that a third member holds whole, and uncompared who
-	// holds a copy that couldn't be compared.
+	// elsewhere are the streams of lacking that a third member holds whole, likely the mailboxes among them, and
+	// uncompared who holds a copy that couldn't be compared.
 	elsewhere  []string
+	likely     []string
 	uncompared map[string][]string
+	settling   []shortcopy.Settling
 	fail       error
 	stopped    []stoppedwrites.Stop
 	// during runs while the copies are compared.
@@ -421,7 +423,8 @@ func (q *comparedQueue) OthersLack(context.Context) (shortcopy.Others, error) {
 		q.during()
 	}
 	return shortcopy.Others{Lacking: q.lacking, Stopped: q.still, Unlisted: q.unlisted, Fuller: q.fuller, CopyFirst: q.first,
-		Heard: q.heard, Untold: q.untold, Aside: q.aside, Elsewhere: q.elsewhere, Uncompared: q.uncompared}, q.fail
+		Heard: q.heard, Untold: q.untold, Aside: q.aside, Elsewhere: q.elsewhere, Uncompared: q.uncompared,
+		Settling: q.settling, Likely: q.likely}, q.fail
 }
 
 func (q *comparedQueue) StoppedWrites() []stoppedwrites.Stop { return q.stopped }
@@ -441,9 +444,9 @@ var (
 //
 // Mutation: count such a copy, or hold a node that has one itself for another's; take a silent
 // member for whole, or wait for one that is down; ask an answer of every voter, or of none; go
-// past a copy whose node doesn't run; count a stream this node no longer writes; let what stopped
-// with a consumer excuse its stream; or, with the list stopped here, go past a copy that catches up.
-// Or go past one that a third holds whole from a node that is well, or for a stream that none does.
+// past a copy whose node doesn't run; count a stream this node no longer writes; let what stopped with a consumer excuse
+// its stream; or, with the list stopped here, go past a copy that catches up. Or go past one that a third holds whole
+// from a node that is well, or that just crashed; or call a mailbox's short for sure, or a log's not.
 func TestANodeStaysWhileAnothersCopyLacksMessages(t *testing.T) {
 	t.Parallel()
 	unread := errors.New("no answer")
@@ -518,6 +521,12 @@ func TestANodeStaysWhileAnothersCopyLacksMessages(t *testing.T) {
 			waits: `the copy of 1 stream on "node-c" lacks messages`},
 		"one, of three": {queue: comparedQueue{lacking: map[string][]string{"A": {"node-c"}, "B": {"node-c"}, "D": {"node-c"}}},
 			waits: `the copies of 3 streams on "node-c" lack messages`},
+		"one, of a mailbox": {queue: comparedQueue{lacking: map[string][]string{"A": {"node-c"}}, likely: []string{"A"}},
+			waits: `the copy of 1 stream on "node-c" seems to lack messages`},
+		"one, of two mailboxes": {queue: comparedQueue{lacking: map[string][]string{"A": {"node-c"}, "B": {"node-c"}}, likely: []string{"A", "B"}},
+			waits: `the copies of 2 streams on "node-c" seem to lack messages`},
+		"one, of a mailbox and of a log": {queue: comparedQueue{lacking: map[string][]string{"A": {"node-c"}, "B": {"node-c"}}, likely: []string{"A"}},
+			waits: `the copies of 2 streams on "node-c" lack messages`},
 		// A NODE WHOSE COPIES ONLY ITS OWN START MENDS ISN'T HELD BY ONE that may wait for just that, where
 		// a third holds what that one lacks. Any other is, and so is this one for what nobody else holds.
 		"one, of a stream that a third holds whole": {queue: comparedQueue{lacking: map[string][]string{"A": {"node-c"}}, elsewhere: []string{"A"}},
@@ -544,6 +553,25 @@ func TestANodeStaysWhileAnothersCopyLacksMessages(t *testing.T) {
 			waits: `the copy of 1 stream on "node-b" lacks messages`},
 		"two, of one stream": {queue: comparedQueue{lacking: map[string][]string{"A": {"node-b", "node-c"}}},
 			waits: `the copies of 1 stream on "node-b" and "node-c" lack messages`},
+		// WHETHER A COPY STAYS WHOLE AFTER A CRASH is told half a minute later. Nobody goes meanwhile.
+		"one that crashed, and can't be told of yet": {queue: comparedQueue{settling: []shortcopy.Settling{{Member: "node-c", Up: 11*time.Second + 1}}},
+			waits: `"node-c" started 12 seconds ago and may still drop messages, so it can't be told yet whether its copies are whole`},
+		"two that crashed": {queue: comparedQueue{settling: []shortcopy.Settling{{Member: "node-b", Up: 40 * time.Second}, {Member: "node-c", Up: time.Second}}},
+			waits: `"node-b" and "node-c" started within the last 40 seconds and may still drop messages, so it can't be told yet whether their copies are whole`},
+		"one that crashed before this node started": {queue: comparedQueue{settling: []shortcopy.Settling{{Member: "node-c"}}},
+			waits: `"node-c" may still drop messages after its last start, so it can't be told yet whether its copies are whole`},
+		"one that keeps crashing, beside one that did once": {queue: comparedQueue{settling: []shortcopy.Settling{{Member: "node-b", Up: 40 * time.Second, Starts: 1}, {Member: "node-c", Up: time.Second, Starts: 3}}},
+			waits: `"node-b" and "node-c" started within the last 40 seconds and may still drop messages, so it can't be told yet whether their copies are whole; ` +
+				`"node-c" has now started 3 times in a row, each time within ten minutes of the last`},
+		"two that crashed, one of them before this node started": {queue: comparedQueue{settling: []shortcopy.Settling{{Member: "node-b", Up: time.Second}, {Member: "node-c"}}},
+			waits: `"node-b" and "node-c" may still drop messages after their last start, so it can't be told yet whether their copies are whole`},
+		"one that crashed, and one filled at its start here": {queue: comparedQueue{fuller: []string{"node-b"},
+			settling: []shortcopy.Settling{{Member: "node-c", Up: time.Second}}},
+			waits: `"node-c" started 1 second ago and may still drop messages, so it can't be told yet whether its copies are whole`},
+		"one that crashed, and another that lacks some": {queue: comparedQueue{lacking: map[string][]string{"A": {"node-b"}},
+			settling: []shortcopy.Settling{{Member: "node-c", Up: time.Second}}},
+			waits: `the copy of 1 stream on "node-b" lacks messages and "node-c" started 1 second ago and may still drop messages, ` +
+				`so it can't be told yet whether its copies are whole`},
 		"one beside a member that is down": {queue: comparedQueue{lacking: map[string][]string{"A": {"node-c"}}},
 			streams: []shortcopy.Stream{atRisk}, down: []string{"node-e"}, silent: []string{"node-e"},
 			waits: `"node-e" isn't running and the copy of 1 stream on "node-c" lacks messages`},
@@ -843,6 +871,71 @@ func TestABrokerThatCannotBeAskedSaysNothing(t *testing.T) {
 			t.Errorf("after %v: %v, want the asker's own end", time.Since(began), err)
 		}
 	})
+}
+
+// WHO CRASHED A MOMENT AGO IS NAMED WHATEVER THE ORDER IS REFUSED FOR, where that was the first time in a row: its copies
+// may turn out to lack what this node's hold, and forcing isn't offered meanwhile. One that keeps crashing isn't named.
+//
+// Mutations: name it in the broker's refusal alone; name one that keeps crashing; or none where another does.
+func TestARefusalNamesWhoJustCrashed(t *testing.T) {
+	t.Parallel()
+	is := func(refusal error) func(error) bool { return func(err error) bool { return errors.Is(err, refusal) } }
+	for name, tc := range map[string]struct {
+		order NodeOrder
+		queue comparedQueue
+		// alone has nobody but the broker know of other nodes, and before makes the rest of what the order meets.
+		alone  bool
+		before func(t *testing.T, e, crashed *Engine)
+		// refused is whether it is refused for that.
+		refused func(error) bool
+	}{
+		"that one is still on its way up": {order: restart, before: func(_ *testing.T, _, crashed *Engine) {
+			crashed.away.put(coord.NodeAway{Node: "node-c", Boot: "node-c:2", Reason: coord.AwayRestart, State: coord.AwayStarting, Since: time.Now()})
+			synctest.Wait() // Until the record has it.
+		}, refused: func(err error) bool { return heldFor(err, "node-c") }},
+		"it has to be restarted first": {order: stop, queue: comparedQueue{stopped: []stoppedwrites.Stop{{Scope: stoppedwrites.Metadata}}},
+			refused: func(err error) bool { _, is := errors.AsType[*ListUnwritten](err); return is }},
+		"no other node does what it does": {order: stop, alone: true,
+			refused: func(err error) bool { _, is := errors.AsType[*RolesNeedNode](err); return is }},
+		"its next start would fail": {order: restart, before: func(t *testing.T, e, _ *Engine) { checkedBy(t, e, wouldFail("no such key")) },
+			refused: func(err error) bool { _, is := errors.AsType[*WouldNotStart](err); return is }},
+		"nobody could judge": {order: restart, queue: comparedQueue{unread: func() error { return errStoreDown }}, refused: is(ErrNodeUndecided)},
+		"the broker":         {order: restart, refused: func(err error) bool { _, is := errors.AsType[*BrokerNeedsNode](err); return is }},
+	} {
+		for says, starts := range map[string]struct {
+			of   []shortcopy.Settling
+			want []string
+		}{
+			"it crashed once":                    {of: []shortcopy.Settling{{Member: "node-c", Starts: 1}}, want: []string{"node-c"}},
+			"it keeps crashing":                  {of: []shortcopy.Settling{{Member: "node-c", Starts: 2}}},
+			"it crashed once and another keeps ": {of: []shortcopy.Settling{{Member: "node-b", Starts: 3}, {Member: "node-c", Starts: 1}}, want: []string{"node-c"}},
+		} {
+			t.Run(name+", "+says, func(t *testing.T) {
+				t.Parallel()
+				synctest.Test(t, func(t *testing.T) {
+					f, group := newToldFleet(), groupOf("node-a", "node-b", "node-c")
+					group.Peers[0].Self = true
+					e, crashed := f.started(t, "node-a", &fakeMember{group: group}), (*Engine)(nil)
+					if !tc.alone {
+						f.started(t, "node-b", nil)
+						crashed = f.started(t, "node-c", nil)
+					}
+					queue := tc.queue
+					queue.EventQueue, queue.heard = e.backends.Queue, heardFrom(group)
+					queue.uncompared, queue.settling = map[string][]string{"T": {"node-b", "node-c"}}, starts.of
+					e.backends.Queue = &queue
+					if tc.before != nil {
+						tc.before(t, e, crashed)
+					}
+					_, err := e.orderSelf(t.Context(), tc.order, "node-a")
+					more, is := errors.AsType[*HoldsMore](err)
+					if !is || !tc.refused(err) || !slices.Equal(more.FirstStart, starts.want) {
+						t.Errorf("answered %v (%+v), want it refused for what it met, and to name %v", err, more, starts.want)
+					}
+				})
+			})
+		}
+	}
 }
 
 // A REFUSED ORDER SAYS WHERE FORCING IT MAY TAKE THE ONLY WHOLE COPY AWAY, whatever it was refused for, and

@@ -2,6 +2,7 @@ package engine
 
 import (
 	"go/ast"
+	"go/types"
 	"slices"
 	"testing"
 	"time"
@@ -106,10 +107,11 @@ func TestTheDutiesStopBeforeTheirLeasesAndTheLogs(t *testing.T) {
 	}
 	// AND EVERY WRITER OF A ROW ITS DAY COUNTS IS DOWN BEFORE ITS LAST FLUSH:
 	// what one writes after it is published only by a next start, which a
-	// node that never starts again lacks. The writers: the scheduler's fires, Gitlet's fetches and git reads
+	// node that never starts again lacks. The writers: the workers of agents'
+	// email, whose checks spend, the scheduler's fires, Gitlet's fetches and git reads
 	// (a peer's on its git lane too), the ledgers' last flush, and the custody
 	// keeper settling a stateless node's rows.
-	for _, writer := range []string{"stopScheduler", "stopGitletHost",
+	for _, writer := range []string{"stopEmail", "stopScheduler", "stopGitletHost",
 		"stopLedgers", "stopKeeper"} {
 		if at(writer) > at("stopUsage") {
 			t.Errorf("the teardown runs the usage publisher's last flush before %s, "+
@@ -117,9 +119,9 @@ func TestTheDutiesStopBeforeTheirLeasesAndTheLogs(t *testing.T) {
 		}
 	}
 	// The ledgers' last flush once every producer of their records has
-	// stopped: of auxiliary spend, the sandbox's condensations; of reads,
-	// Gitlet.
-	for _, producer := range []string{"stopSandbox", "stopGitletHost"} {
+	// stopped: of auxiliary spend, the sandbox's condensations and the checks
+	// of email; of reads, Gitlet.
+	for _, producer := range []string{"stopSandbox", "stopEmail", "stopGitletHost"} {
 		if at(producer) > at("stopLedgers") {
 			t.Errorf("the teardown flushes the ledgers before %s, whose records then "+
 				"reach no flush", producer)
@@ -129,7 +131,7 @@ func TestTheDutiesStopBeforeTheirLeasesAndTheLogs(t *testing.T) {
 	// tracker's rows reference: still ticking past the release, it runs beside
 	// the peer that has just taken its lease; past the core, it judges an
 	// orphan against rows that are closing.
-	for _, duty := range []string{"stopUsage", "stopMachineHistory", "stopRetention",
+	for _, duty := range []string{"stopEmail", "stopUsage", "stopMachineHistory", "stopRetention",
 		"stopIdentityDuties", "stopObjectCollector"} {
 		for _, later := range []string{"releaseDuties", "stopNative", "stopCore"} {
 			if at(duty) > at(later) {
@@ -141,6 +143,39 @@ func TestTheDutiesStopBeforeTheirLeasesAndTheLogs(t *testing.T) {
 	if at("releaseDuties") > at("stopNative") {
 		t.Error("the teardown stops the native half before it gives the duty " +
 			"leases back")
+	}
+}
+
+// A NODE THAT DRAINS TAKES NO NEW EMAIL BEFORE ANYTHING IT WAITS FOR, and waits for what a
+// step has in hand beside the wait for turns, whose minute it is: before it, it would hold up
+// all that follows, and the teardown has no time for it.
+//
+// Mutation: move leaveEmail behind the wait for turns, awaitEmail before it or into the
+// teardown.
+func TestADrainLeavesEmailBeforeItWaitsForTurns(t *testing.T) {
+	t.Parallel()
+	var order []string
+	for _, file := range enginePackage(t) {
+		for _, decl := range file.Decls {
+			if fn, ok := decl.(*ast.FuncDecl); ok && receiverIsEngine(fn) && fn.Name.Name == "Drain" {
+				ast.Inspect(fn.Body, func(n ast.Node) bool {
+					if call, ok := n.(*ast.CallExpr); ok {
+						order = append(order, types.ExprString(call.Fun))
+					}
+					return true
+				})
+			}
+		}
+	}
+	at := -1
+	for _, call := range []string{"e.leaveEmail", "e.UntilHurried", "e.node.Drain", "awaitEmail"} {
+		next := slices.Index(order, call)
+		if next <= at {
+			t.Errorf("the drain calls %v, want e.leaveEmail before its first wait, e.UntilHurried, and awaitEmail "+
+				"after the one for turns, e.node.Drain", order)
+			break
+		}
+		at = next
 	}
 }
 

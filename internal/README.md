@@ -138,7 +138,7 @@
 | `providers/llm/llmtest` | A scripted-model provider for tests that drives the tool host through its real MCP session, as a harness does |
 | `providers/llm/wiretest` | TEST-ONLY: a stand-in model provider over HTTP, answering each API a harness asks a model in from one script, so a real harness runs with no vendor and no key. |
 | `providers/llm/harness` | The only model backend: drives a vendor's own harness as a process, with a seat home per call, the seat's tools served as one MCP server, and a spent sign-in benched on this node. |
-| `providers/llm/harness/boxrun` | One child of a harness run inside a box that has no network, all of it carried over one exec. |
+| `providers/llm/harness/boxrun` | One child of a harness run in a box closed to the network, all of it carried over one exec. |
 | `providers/llm/harness/childrun` | One child of a harness: started in a process group of its own, its output captured into files, and ended with everything that it started. |
 | `providers/llm/harness/harnessprofile` | The harness profile table (`profiles.yaml`): what each harness accepts, the merge of an entry's `overrides` and the rules a merged profile is held to; a leaf so `config` can judge entries against it. |
 | `providers/llm/harness/webgate` | The proxy a harness call's web fetch goes through, one per call: public addresses, and what the entry names. |
@@ -219,6 +219,7 @@
 | `api/configapi` | `/config`: the versioned company document, its revision history and diffs, entity routes over seats, units and charter, and the one write path onto it (`/setup`, the charter and the engine's own writers use it too). |
 | `api/setupapi` | `/setup`: connecting an integration from the dashboard, admin-only; it writes through `/secrets` and `PATCH /config`, never on its own. |
 | `api/llmapi` | The model routes Settings › Models writes through: a credential tested before it is stored, model checks run on the node's own time, retries, host-login checks and Codex device sign-ins, each audited |
+| `api/emailapi` | The stop of agents' email: `PUT` stops it on every node with a reason, `DELETE` lifts the very stop that was read, each audited |
 | `api/repoconfigapi` | Settings › Access's view of the repository configs seats trust: every seat's or one's, and a person's revoke at the version read, audited |
 | `api/mcpapi` | Settings › MCP & tools' own routes: the catalogue, a server's detail, restart, the tests, tool levels, write-only values and the OAuth sign-in, each guarded and audited |
 | `api/modulesapi` | The modules a company installed, and what one would ask for before it is: an address looked up, a file taken in. |

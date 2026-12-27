@@ -334,6 +334,20 @@ func TestAWayToSignIsNotRefused(t *testing.T) {
 	}
 }
 
+// TestWhatAServerAloneRestsOnIsUsed holds that a form may ask what decides nothing but
+// whether agents have one of the vendor's servers.
+func TestWhatAServerAloneRestsOnIsUsed(t *testing.T) {
+	const url, triage = "{url: https://mcp.tracker.example.com/v1", "    triage: {kind: agent,"
+	d := mustParse(t, tracker(t, triage, "    cloud: {kind: toggle, label: Cloud}\n"+triage, url, url+", only: {company.cloud: true}"))
+	for answer, has := range map[any]bool{true: true, false: false, nil: false} {
+		answered := func(string) (any, bool, error) { return answer, answer != nil, nil }
+		got, err := d.Served(&d.Agent.Servers[0], func(place string) (any, bool, error) { return d.Value(place, answered) })
+		if got != has || err != nil {
+			t.Errorf("an agent of a tracker whose answer is %v has the server: %v, %v", answer, got, err)
+		}
+	}
+}
+
 // TestAnAgentsAddressIsAnnouncedOnItsOwnForm holds that the steps of an address
 // per agent know that agent's answers, wherever the file says whose it is.
 func TestAnAgentsAddressIsAnnouncedOnItsOwnForm(t *testing.T) {

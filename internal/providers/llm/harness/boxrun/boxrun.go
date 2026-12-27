@@ -4,7 +4,7 @@
 //
 // # One exec is the whole tie
 //
-// [Run] is the engine's end and [Do] the box's, a program that comes over the
+// [Open] is the engine's end and [Do] the box's, a program that comes over the
 // same exec first: the box's own shell says what machine it is, takes the
 // program built for that and becomes it ([Command]). The two then speak HTTP/2
 // over the exec's stdin and stdout, the box asking and the engine answering, so
@@ -18,10 +18,16 @@
 //
 // # A box with no network
 //
-// The box has none but its loopback, and that is PROVEN before it is given
-// anything: the box's end says which other interface is up, and one that has
-// any gets no job ([ErrOpen]). A setting that says "no network" is only a claim,
-// which another argument of the container runtime's may undo.
+// The box reaches nothing, and that is PROVEN before it is given anything: its end
+// looks, and one that finds anything open gets no run ([ErrOpen]). A setting that says
+// "no network" is only a claim. Another argument of a container runtime's may undo it,
+// and a cluster's network plugin holds a pod to its policy only from a moment after the
+// pod's start, or not at all.
+//
+// So a box is opened before there is a run for it ([Open]), and may stand until there is
+// one ([Box.Run]): it looks again for as long as it is there. THE LOOKS BEFORE ITS RUN
+// ARE THE PROOF, since nothing but this program was in it by then. One during the run
+// still stops it, but what runs there might say that all is closed.
 //
 // What the child does reach is what [Job.Forward] names. The box's end listens
 // where the run was told that a proxy or a socket is, and each connection made
@@ -60,7 +66,7 @@ import (
 
 var log = logging.Get("llm.harness")
 
-// ErrOpen is a box that still has a network, and so was given no job.
+// ErrOpen is a box that has a network after all, and so was given no run, or no more of it.
 var ErrOpen = errors.New("the box's network is not closed")
 
 // Job is one child to run in a box.
@@ -140,9 +146,8 @@ const (
 	pingWithin = 60 * time.Second
 )
 
-// askWithin is how long a box has to start, take its helper and ask for its run.
-// All of it is a fraction of a second, and a runtime that hangs is not worth a
-// longer wait to whoever is waiting.
+// askWithin is how long a box that stands has to ask for the run it was given, which it
+// does as soon as it is there.
 const askWithin = 30 * time.Second
 
 // stopMargin is how long past the child's grace a box has to say how a run that

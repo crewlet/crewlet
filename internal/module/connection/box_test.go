@@ -20,6 +20,7 @@ const boxed = `  box:
       DESK_CONFIG: "{box.folder}/config.json"
       DESK_QUEUE: "{agent.queue}"
       DESK_COUNTRY: "{company.country}"
+      DESK_HOST: "{company.url.host}"
     files:
       config.json: '{{"token": "{agent.token}", "name": "{agent.name}", "home": "${{HOME}}"}}'
 `
@@ -97,6 +98,7 @@ func TestAnAgentsBoxHoldsItsOwnAnswers(t *testing.T) {
 	want := map[string]string{
 		"DESK_TOKEN": "ada-token", "DESK_CONFIG": "~/.crewlet/apps/desk/config.json", "DESK_QUEUE": "billing",
 		"DESK_COUNTRY":                   "de",
+		"DESK_HOST":                      "desk.example.com",
 		".crewlet/apps/desk/config.json": `{"token": "ada-token", "name": "Ada \"A\" L", "home": "${HOME}"}`,
 	}
 	for name, value := range want {
@@ -113,7 +115,7 @@ func TestAnAgentsBoxHoldsItsOwnAnswers(t *testing.T) {
 	token := []string{"ada-token"}
 	if got, want := secretsOf(c, "ada", sealed.read), (map[string][]string{
 		"DESK_TOKEN": token, ".crewlet/apps/desk/config.json": token,
-		"setting DESK_CONFIG": nil, "setting DESK_QUEUE": nil, "setting DESK_COUNTRY": nil,
+		"setting DESK_CONFIG": nil, "setting DESK_QUEUE": nil, "setting DESK_COUNTRY": nil, "setting DESK_HOST": nil,
 	}); !maps.EqualFunc(got, want, slices.Equal) {
 		t.Errorf("the credentials in the box are %q, want %q", got, want)
 	}

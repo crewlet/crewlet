@@ -166,11 +166,12 @@ type nodeReply struct {
 	Needs  *BrokerNeedsNode `json:"needs,omitempty"`
 	Roles  *RolesNeedNode   `json:"roles,omitempty"`
 	Fails  *WouldNotStart   `json:"fails,omitempty"`
-	// HoldsMore is whether the refusal is a [HoldsMore], and Lacking whose copies lack messages that
-	// this node's hold. Unwritten is a [ListUnwritten], of this node.
-	HoldsMore bool     `json:"holds_more,omitempty"`
-	Lacking   []string `json:"lacking,omitempty"`
-	Unwritten bool     `json:"unwritten,omitempty"`
+	// HoldsMore is whether the refusal is a [HoldsMore], and Lacking, Likely and FirstStart what that says. Unwritten is a [ListUnwritten], of this node.
+	HoldsMore  bool     `json:"holds_more,omitempty"`
+	Lacking    []string `json:"lacking,omitempty"`
+	Likely     bool     `json:"likely,omitempty"`
+	FirstStart []string `json:"first_start,omitempty"`
+	Unwritten  bool     `json:"unwritten,omitempty"`
 
 	// Unchanged, Moves and Problems are what a refusal of a change of its settings names.
 	Unchanged *SettingsRefusal     `json:"unchanged,omitempty"`
@@ -262,7 +263,7 @@ var (
 func nodeReplyFor(err error) nodeReply {
 	reply := nodeReply{Code: nodeCodeFailed, Detail: err.Error()}
 	if more, is := errors.AsType[*HoldsMore](err); is {
-		reply.HoldsMore, reply.Lacking = true, more.Lacking
+		reply.HoldsMore, reply.Lacking, reply.Likely, reply.FirstStart = true, more.Lacking, more.Likely, more.FirstStart
 	}
 	var away *OthersAway
 	var needs *BrokerNeedsNode
@@ -315,7 +316,7 @@ func (r nodeReply) result() (coord.NodeAway, error) {
 func (r nodeReply) refusal() error {
 	refused := r.refused()
 	if r.HoldsMore {
-		return &HoldsMore{Refusal: refused, Lacking: r.Lacking}
+		return &HoldsMore{Refusal: refused, Lacking: r.Lacking, Likely: r.Likely, FirstStart: r.FirstStart}
 	}
 	return refused
 }

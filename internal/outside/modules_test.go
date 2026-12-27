@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/module/asks"
 	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/outside"
 )
@@ -181,5 +182,31 @@ func TestAModulesAppIsRecognisedInWords(t *testing.T) {
 	two, _ := vendors.Vendor("desk_eu")
 	if other := vendor(t, "github"); !one.Same(two) || one.Same(other) {
 		t.Error("two connections to one app are two apps, or two apps one")
+	}
+}
+
+// A STEP OF A MODULE'S IS WORKED IN A BROWSER ONLY WHERE THE QUESTION BEFORE ITS
+// INSTALL SAID (ADR-0186): every site of every page is a host that question lists.
+// Mutation: take a site from anywhere but the module's pages, and this fails.
+func TestAModulesStepIsWorkedOnlyWhereItsInstallSaid(t *testing.T) {
+	t.Parallel()
+	pages := deskPages + "  status: {label: Status, url: \"https://status.example.net/\"}\n"
+	c := deskCompany(t, moduletest.Desk+pages, "")
+	d, ok := c.Module("desk")
+	v, listed := outside.Of(c).Vendor("desk")
+	if !ok || !listed {
+		t.Fatal("the desk is no vendor")
+	}
+	said := asks.Of(d).Links
+	seen := 0
+	for _, page := range v.Built(outside.Values{"company.country": {"nl"}, "company.plan.page": {"api"}, "args.tag": {"billing"}}) {
+		for _, site := range v.Sites(page.Host, 5) {
+			if seen++; !slices.Contains(said, site) {
+				t.Errorf("%s may be worked on %s, and the install names %q", page.URL, site, said)
+			}
+		}
+	}
+	if seen == 0 {
+		t.Error("no page was built")
 	}
 }

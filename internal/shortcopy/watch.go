@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -31,6 +32,8 @@ const (
 	countsSaid = ".counts"
 	writesSaid = ".writes"
 	judgedSaid = ".judged"
+	// closerSaid ends that of the ones that a closer look asks for ([Watch.keepsLooking]).
+	closerSaid = ".closer"
 
 	// announcements is where a server says it is there: a quarter of a second
 	// after it starts, when it meets another one, and every ten seconds.
@@ -82,8 +85,8 @@ type Watch struct {
 	// storeDir is where the member keeps its streams, and beside them the blocks
 	// set aside.
 	storeDir string
-	// wake asks everyone at once, ahead of the next tick.
-	wake chan struct{}
+	// wake asks everyone at once, ahead of the next tick, and closer has [Watch.keepsLooking] go on.
+	wake, closer chan struct{}
 
 	mu     sync.Mutex
 	record *record
@@ -116,7 +119,10 @@ type Watch struct {
 // of which it closes: at [Watch.Close], or here where it fails.
 func Start(ctx context.Context, ns *server.Server, storeDir string, stopped func() ([]stoppedwrites.Stop, error), system, engine *nats.Conn) (*Watch, error) {
 	w := &Watch{ns: ns, leads: ns, storeDir: storeDir, stopped: stopped, system: system, engine: engine, answers: system.NewInbox(),
-		wake: make(chan struct{}, 1), record: newRecord(ns.Name())}
+		wake: make(chan struct{}, 1), closer: make(chan struct{}, 1), record: newRecord(ns.Name())}
+	if self, err := ns.Varz(nil); err == nil {
+		w.record.runs[w.record.self] = runOf(self.Metadata, self.Now, time.Now())
+	}
 	if err := w.recall(); err != nil {
 		logging.Get("shortcopy").Warn("short_copies_unread", "error", err,
 			"detail", "what this member knew of its short copies can't be read; they are found again within a minute")
@@ -141,6 +147,7 @@ func Start(ctx context.Context, ns *server.Server, storeDir string, stopped func
 	running, stop := context.WithCancel(context.WithoutCancel(ctx))
 	w.stop = stop
 	w.looking.Go(func() { w.run(running) })
+	w.looking.Go(func() { w.keepsLooking(running) })
 	w.looking.Go(func() { w.tidy(running) })
 	return w, nil
 }
@@ -275,7 +282,9 @@ func (w *Watch) run(ctx context.Context) {
 			case <-ctx.Done():
 				return
 			case <-tick.C:
-				waiting = !w.due(asked)
+				if waiting = !w.due(asked); waiting {
+					w.asksCloser((*record).proving)
+				}
 			case <-w.wake:
 				waiting = false
 			}
@@ -454,27 +463,36 @@ func (w *Watch) consumerElected(m *nats.Msg) {
 }
 
 // announced asks the members when one is there whose copy of a stream this one
-// holds hasn't been compared since they were last asked: it has just joined, and
-// may hold what this member lost.
+// holds hasn't been compared since they were last asked, or whose server started
+// anew: it has just joined, and may hold what this member lost.
 func (w *Watch) announced(m *nats.Msg) {
 	var msg struct {
 		Server struct {
 			Name string `json:"name"`
+			ID   string `json:"id"`
 		} `json:"server"`
 	}
 	if json.Unmarshal(m.Data, &msg) != nil || msg.Server.Name == "" {
 		return
 	}
+	member := idOf(msg.Server.Name)
 	w.mu.Lock()
-	unheard := w.record.unheard(idOf(msg.Server.Name), time.Now())
+	said, heard := w.record.said[member]
+	anew := heard && said.server != msg.Server.ID
+	unheard := w.record.unheard(member, time.Now())
 	w.mu.Unlock()
-	if unheard {
+	if unheard || anew {
 		w.askEveryone()
 	}
 }
 
-// processKey is where a member's server names the process it runs in.
-const processKey = "process"
+// What a member's server says of the run it began with: the process it runs in ([RunBy]), when that
+// began it, and whether the store's last run had ended with a clean stop ([Begun]).
+const (
+	processKey = "process"
+	beganKey   = "began"
+	cleanKey   = "after_clean_stop"
+)
 
 // RunBy is the metadata of a member's server that process runs, which nats-server sends
 // with each of its answers: what a member says is its process's word, and one that was
@@ -483,6 +501,31 @@ func RunBy(process string) map[string]string { return map[string]string{processK
 
 // RunnerOf is the process that metadata names ([RunBy]), empty where it names none.
 func RunnerOf(metadata map[string]string) string { return metadata[processKey] }
+
+// Begun adds to metadata that its server begins at now, and whether after a clean stop ([BeforeStart]).
+func Begun(metadata map[string]string, clean bool, now time.Time) {
+	metadata[beganKey], metadata[cleanKey] = now.UTC().Format(time.RFC3339Nano), strconv.FormatBool(clean)
+}
+
+// run is one start of a member's server, by its own word.
+type run struct {
+	process string
+	// crashed is whether the store's last run ended in any way but a clean stop. One that doesn't say
+	// counts as one that did.
+	crashed bool
+	// began is when it started, zero where it doesn't say.
+	began time.Time
+}
+
+// runOf reads what a server told with an answer that came in at now. Its clock and this one's differ,
+// so it is by its own that it has been up for as long as it has.
+func runOf(metadata map[string]string, told, now time.Time) run {
+	is := run{process: RunnerOf(metadata), crashed: metadata[cleanKey] != strconv.FormatBool(true)}
+	if began, err := time.Parse(time.RFC3339Nano, metadata[beganKey]); err == nil && !told.Before(began) {
+		is.began = now.Add(-told.Sub(began))
+	}
+	return is
+}
 
 // fromAnother is whether resp is another server's answer.
 func fromAnother(resp server.ServerAPIJszResponse, self string) bool {
@@ -503,7 +546,15 @@ func (w *Watch) answered(m *nats.Msg) {
 	theirs, told := copiesIn(resp.Data, resp.Server.Name)
 	w.mu.Lock()
 	maps.Copy(w.record.names, told)
-	w.record.processes[member] = RunnerOf(resp.Server.Metadata)
+	w.record.runs[member] = runOf(resp.Server.Metadata, resp.Server.Time, now)
+	if strings.HasSuffix(m.Subject, closerSaid) {
+		if _, asked := w.record.closerAsked[member]; asked && unread == nil && !resp.Data.Disabled && w.record.said[member].server == resp.Server.ID {
+			w.answeredCloser(member, own, theirs, now)
+		}
+		w.mu.Unlock()
+		w.remember()
+		return
+	}
 	if !strings.HasSuffix(m.Subject, judgedSaid) && !resp.Data.Disabled {
 		if groups := w.record.unsaid(member, resp.Server.ID, own, theirs, unlisted); len(groups) > 0 {
 			w.mu.Unlock()
@@ -525,6 +576,7 @@ func (w *Watch) answered(m *nats.Msg) {
 		return
 	}
 	hand, again := w.record.look(own, theirs, now)
+	w.closely(now)
 	giveUp, leave := w.record.giveUp(now), w.record.leaves(member, own, theirs, unlisted, now)
 	w.mu.Unlock()
 	w.remember()
