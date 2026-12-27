@@ -77,7 +77,8 @@ type stoppedCopy struct {
 	// Files is its block files with their sizes, and Unwritten whether its server no longer wrote it.
 	Files     map[string]int64 `json:"files"`
 	Unwritten bool             `json:"unwritten,omitempty"`
-	// Unproven is whether it came back from a crash and wasn't shown to be whole since ([record.proven]).
+	// Unproven is whether it came back from a crash, or was found short, and wasn't shown to be whole since
+	// ([record.proven]).
 	Unproven bool `json:"unproven,omitempty"`
 
 	// lost is whether one of them is gone since, or shorter.
@@ -114,8 +115,9 @@ func (w *Watch) LeaveList() (stopped func() error) {
 	list.Settled = !crashed || listsAll(w.storeDir, own)
 	for stream, c := range own {
 		if len(c.members) > 1 {
+			_, short := w.record.fullest(stream)
 			list.Copies[stream] = stoppedCopy{Group: c.group, counts: *c.counts(), Members: w.record.rosterOf(stream, c.members),
-				Unwritten: c.writes == writingStopped, Unproven: crashed && !w.record.proven(stream, c.members)}
+				Unwritten: c.writes == writingStopped, Unproven: (crashed || short) && !w.record.proven(stream, c.members)}
 		}
 	}
 	w.mu.Unlock()
@@ -166,7 +168,7 @@ func readList(storeDir string) (*stopList, error) {
 // endedCleanly is whether the last run on storeDir ended with a clean stop, by the list that one left.
 // WHAT THE SERVER COULD NO LONGER WRITE ITS STOP DIDN'T WRITE EITHER: that copy comes back as one
 // does after a crash. So does one that lost a block file since ([record.mends]). AND A STOP MENDS NOTHING:
-// what came back from a crash, and was never shown to be whole since, is as it was. A store that holds no
+// what came back from a crash, or is short, and was never shown to be whole since, is as it was. A store that holds no
 // stream has nothing to lose, as a new one hasn't.
 func endedCleanly(storeDir string, list *stopList) bool {
 	if list != nil {

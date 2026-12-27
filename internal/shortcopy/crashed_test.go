@@ -556,6 +556,9 @@ func TestAListThatCannotBeReadIsGoneToo(t *testing.T) {
 // beside each other member's, and none between that found it short: a stop mends nothing, and a short copy of a
 // mailbox in use looks whole now and then. How long its broker has run by then says nothing of that.
 //
+// ONE THAT IS KNOWN TO BE SHORT IS THAT AFTER A CLEAN STOP TOO, or a member that has just started would judge it as any
+// other, by single looks.
+//
 // Mutation: go by the time that the server is up; by one look, or by one other member's copy; end no proof as a
 // look finds the copy short, or as it is known to be; take no copy listed for none held; or ask for a proof
 // after a clean stop too, or of the only copy there is.
@@ -575,7 +578,8 @@ func TestACleanStopEndsACrashOnlyForACopyShownWhole(t *testing.T) {
 		want              bool
 	}{
 		"after a clean stop, at once":         {clean: true, want: true},
-		"after a clean stop, short":           {clean: true, looks: []look{{0, short, "bc"}}, want: true},
+		"after a clean stop, short":           {clean: true, looks: slices.Repeat([]look{{time.Minute, short, "bc"}}, 7)},
+		"after a clean stop, for a moment":    {clean: true, looks: []look{{0, short, "bc"}}, want: true},
 		"at once":                             {},
 		"whole at one look, a day ago":        {looks: []look{{-24 * time.Hour, whole, "bc"}}},
 		"whole for less than half a minute":   {looks: []look{{0, whole, "bc"}, {staysFor - time.Second, whole, "bc"}}},
