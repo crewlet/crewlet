@@ -269,8 +269,6 @@
 | `origin` | records where a failure left the engine's own code: a deferred stamp names the function a failure passed through. |
 | `issuereport` | The defects the engine finds in itself, as typed records; a relay files them as GitHub issues for a company that opts in. |
 | `errorcount` | Counts the lines this node logs at error, by name, over the last hour, for the Advisor to find what keeps coming back. |
-| `email/book` | Decides what becomes of every email: which step may follow which, who may take it, how many there may be, and who still waits for a word. Pure: a store asks it. |
-| `email/book/booktest` | TEST-ONLY: the book of all emails in memory, and the suite that it and every other store of the book pass. |
 | `emaildomain` | The state log's record of every email an agent gets or sends: `email/book`'s decisions made on one node's rows and arbitrated on one subject, with what names a stranger sealed and found by keyed hashes. |
 | `email/mailproof` | Says who wrote a message and whether SPF, DKIM and DMARC prove it: yes, no, or nobody can tell. It asks the DNS through whoever calls it. |
 | `email` | Agents' email (ADR-3915): an agent's address, the names no agent may have, and the rules that bind whatever in the engine carries a message. |
