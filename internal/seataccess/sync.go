@@ -1231,8 +1231,6 @@ func firstNonEmpty(values ...string) string {
 // LaneName is a lane as its vendor names itself, for a sentence.
 func LaneName(lane Lane) string {
 	switch lane {
-	case LaneDatadog:
-		return "Datadog"
 	case LaneGitHub:
 		return "GitHub"
 	case LaneGitLab:

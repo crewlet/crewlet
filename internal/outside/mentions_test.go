@@ -18,7 +18,7 @@ func TestAnAnswerThatTellsAVendorsRouteInWordsIsAMiss(t *testing.T) {
 		"Go to the Google Cloud console and enable the API.":                             {"google_cloud"},
 		"Click Add record in Cloudflare.":                                                {"cloudflare"},
 		"Visit https://dash.cloudflare.com/profile to see it.":                           {"cloudflare"},
-		"In Datadog, Organization Settings > API Keys holds it.":                         {"datadog"},
+		"In Scaleway, Organization Settings > API Keys holds it.":                        {"scaleway"},
 		"Under Settings, Users and permissions in Search Console, add the reader.":       {"search_console"},
 		"Open the Variables tab in GitHub. Then in Play Console click Internal testing.": {"github", "google_play"},
 		"Your GitHub connection is working.":                                             nil,

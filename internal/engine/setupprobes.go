@@ -9,7 +9,6 @@ import (
 	awsint "github.com/crewlet/crewlet/internal/aws"
 	"github.com/crewlet/crewlet/internal/cloudflare"
 	"github.com/crewlet/crewlet/internal/confluence"
-	"github.com/crewlet/crewlet/internal/datadog"
 	"github.com/crewlet/crewlet/internal/digitalocean"
 	"github.com/crewlet/crewlet/internal/github"
 	"github.com/crewlet/crewlet/internal/gitlab"
@@ -44,7 +43,6 @@ func SetupProbes() map[integration.Kind]setup.Probe {
 		integration.KindAppleAds:        appleads.Probe(),
 		integration.KindCloudflare:      cloudflare.Probe(nil),
 		integration.KindConfluence:      confluence.Probe(nil),
-		integration.KindDatadog:         datadog.Probe(nil),
 		integration.KindDigitalOcean:    digitalocean.Probe(nil),
 		integration.KindAWS:             awsint.Probe(nil),
 		integration.KindGitHub:          github.Probe(nil),

@@ -11,14 +11,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/setup"
 )
 
 // signingKey is a mintable field whose value is an ES256 key.
 var signingKey = setup.Requirement{
 	Field: "signing_key", Label: "Signing key", Kind: setup.KindSecret, Mintable: true,
-	ConfigPath: "integrations.datadog.signing_key", SecretName: "DATADOG_SIGNING_KEY",
+	ConfigPath: "integrations.desk.signing_key", SecretName: "DESK_SIGNING_KEY",
 	Shape: setup.ShapeES256Key,
 }
 
@@ -56,16 +55,16 @@ func TestAnES256KeyIsMintedOnSaveAndSealed(t *testing.T) {
 	}
 	rec := &recorder{}
 	result, err := writer(rec).Write(t.Context(), []setup.Requirement{signingKey}, setup.Submission{
-		Kind: integration.KindDatadog, Values: map[string]string{"signing_key": value},
+		Kind: desk, Values: map[string]string{"signing_key": value},
 		Summary: "connect", By: founder,
 	})
 	if err != nil {
 		t.Fatalf("Write: %v", err)
 	}
-	if got := rec.secrets["DATADOG_SIGNING_KEY"]; got != strings.TrimSpace(value) {
+	if got := rec.secrets["DESK_SIGNING_KEY"]; got != strings.TrimSpace(value) {
 		t.Errorf("the store holds %d bytes under the key's name, want the minted key", len(got))
 	}
-	if len(result.Secrets) != 1 || result.Secrets[0] != "DATADOG_SIGNING_KEY" {
+	if len(result.Secrets) != 1 || result.Secrets[0] != "DESK_SIGNING_KEY" {
 		t.Errorf("Write sealed %v, want the key's name", result.Secrets)
 	}
 	for _, bad := range []string{"a single line", "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----"} {

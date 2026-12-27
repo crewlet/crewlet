@@ -95,7 +95,6 @@ func (c *Company) validateSeatBlocks() error {
 		if role.Kind == org.KindHuman {
 			continue
 		}
-		c.checkDatadog(&p, at(base, "datadog"), in.Datadog)
 		c.checkGitLab(&p, at(base, "gitlab"), in.GitLab)
 		c.checkJira(&p, at(base, "jira"), in.Jira, projects)
 		c.checkConfluence(&p, at(base, "confluence"), in.Confluence, spaces)
@@ -122,7 +121,7 @@ func (c *Company) validateSeatBlocks() error {
 // credentials are external, D4b), and the company's SSH block.
 //
 // THE OTHER LANES NEED NONE OF THEIR OWN. Where the engine provisions Slack,
-// GitHub, GitLab or Datadog the company block is there by definition
+// GitHub or GitLab the company block is there by definition
 // ([Company.SeatCredentialMode]); where it does not, an agent's app or token
 // was made outside Crewlet and is bound to its tool from the seat alone, so
 // `enabled` there needs no company block.
@@ -188,17 +187,6 @@ func withinReach(p *problems, path Path, scope, reach []string, key func(string)
 				"%q is outside the company's reach: a seat cannot widen it. Add the "+
 					"%s to %s first, or remove it here", entry, noun, where)
 		}
-	}
-}
-
-func (c *Company) checkDatadog(p *problems, path Path, b *RoleDatadog) {
-	if b == nil || !SeatAccessOn(b.Enabled) {
-		return
-	}
-	if strings.TrimSpace(b.Role) == "" && c.levelRequired("datadog") {
-		p.add(at(path, "role"), ErrMissing,
-			"required while this agent is on: the Datadog role id its service "+
-				"account holds, as GET /api/v2/roles lists it")
 	}
 }
 

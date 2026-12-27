@@ -288,7 +288,7 @@ func TestASnapshotPastItsBoundIsKeptAsItsDigest(t *testing.T) {
 }
 
 // A TURN NAMES A LEVEL AS ITS VENDOR DOES, from what the integration's last
-// writing sync recorded, with no vendor asked at dispatch: a Datadog role is
+// writing sync recorded, with no vendor asked at dispatch: a Jira project role is
 // its name, never its id; and a fixed level this build names (SSH's Operate)
 // is its name before any sync recorded one.
 //
@@ -298,13 +298,13 @@ func TestATurnNamesALevelAsItsVendorDoes(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	e := &Engine{backends: &Backends{Fleet: coordmemory.NewFleet()}}
-	const role = "90b75548-0000-4000-8000-000000000002"
+	const role = "10101"
 	on := true
 	cfg := &config.Company{Name: "Example", Mission: "Ship it.",
-		Integrations:       config.Integrations{Datadog: &config.Datadog{}},
-		SeatAccessMigrated: []string{"datadog"},
+		Integrations:       config.Integrations{Jira: &config.Jira{}},
+		SeatAccessMigrated: []string{"atlassian"},
 		Roles: []config.Role{{Name: "Site Reliability Engineer", Handle: "sre", Kind: org.KindAgent,
-			Integrations: config.RoleIntegrations{Datadog: &config.RoleDatadog{Enabled: &on, Role: role}}}}}
+			Integrations: config.RoleIntegrations{Jira: &config.RoleJira{Enabled: &on, ProjectRole: role}}}}}
 	told := func() string {
 		t.Helper()
 		in, err := e.capabilityInputOf(ctx, cfg, nil, "sre")
@@ -318,19 +318,19 @@ func TestATurnNamesALevelAsItsVendorDoes(t *testing.T) {
 		t.Fatalf("SeatAccessLedger: %v", err)
 	}
 	account := seataccess.Observed{Exists: true, Enabled: true, Level: role}
-	if err := ledger.Put(ctx, seataccess.Record{Kind: integration.KindDatadog, Handle: "sre",
-		Lanes: map[seataccess.Lane]seataccess.LaneRecord{seataccess.LaneDatadog: {Observed: account}}}); err != nil {
+	if err := ledger.Put(ctx, seataccess.Record{Kind: integration.KindAtlassian, Handle: "sre",
+		Lanes: map[seataccess.Lane]seataccess.LaneRecord{seataccess.LaneJira: {Observed: account}}}); err != nil {
 		t.Fatalf("Put: %v", err)
 	}
-	if got := told(); !strings.Contains(got, "- Datadog: "+role+".") {
+	if got := told(); !strings.Contains(got, "- Jira: "+role+".") {
 		t.Fatalf("before any sync recorded its name the seat is told\n%s", got)
 	}
-	if err := ledger.Put(ctx, seataccess.Record{Kind: integration.KindDatadog, Handle: "sre",
-		Lanes: map[seataccess.Lane]seataccess.LaneRecord{seataccess.LaneDatadog: {Observed: account,
-			Words: &seataccess.GrantWords{Levels: []seataccess.Level{{ID: role, Name: "Datadog Admin Role"}}}}}}); err != nil {
+	if err := ledger.Put(ctx, seataccess.Record{Kind: integration.KindAtlassian, Handle: "sre",
+		Lanes: map[seataccess.Lane]seataccess.LaneRecord{seataccess.LaneJira: {Observed: account,
+			Words: &seataccess.GrantWords{Levels: []seataccess.Level{{ID: role, Name: "Developers"}}}}}}); err != nil {
 		t.Fatalf("Put: %v", err)
 	}
-	if got := told(); !strings.Contains(got, "- Datadog: Datadog Admin Role.") || strings.Contains(got, role) {
+	if got := told(); !strings.Contains(got, "- Jira: Developers.") || strings.Contains(got, role) {
 		t.Errorf("once a sync recorded the role's name the seat is told\n%s", got)
 	}
 

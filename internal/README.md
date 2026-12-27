@@ -160,7 +160,7 @@
 | `flock` | The one exclusive cross-process file lock (`store`, `queue/jetstream`, `hostbox`, `gitlet/cache`), plus a pin: a lock on a file description a child inherits, held while any process holds it. |
 | `nativelib` | The native-library cache a library the binary embeds is unpacked into (Turso's, the speech recognizer's), its cross-process lock and the verified archive extraction. |
 | `sockcount` | What a TCP socket's kernel holds unacknowledged and has had acknowledged, read from the connection's own descriptor (Linux and darwin). |
-| `procgroup` | Signals a child process tree as one group, ends what left it, tells whether a recorded group is still the same one, and counts what a tree uses |
+| `procgroup` | Signals a child process tree as one group, ends what left it, tells whether a recorded group is still the same one, and says what processes use |
 | `procfs` | What Linux's `/proc` says of a process: the mounts it sees, and the control groups it is in, what they hold it to and what they use. |
 | `machine` | What this node's machine is doing: its processors, memory, volumes, network and pressure, and what of them the node may and does use. |
 | `nodememory` | The memory this node's processes may hold, the least of the machine's and every cgroup limit above the process: the one reader for every bound that is a share of it. |
@@ -189,7 +189,7 @@
 | Package | What it is for |
 |---|---|
 | `api` | REST, the sockets and the dashboard, served inside the engine's process over its own store, broker and coordination plane; every request is guarded, and each surface states its authority where it mounts. |
-| `api/webhooks` | Inbound vendor webhooks (GitHub, GitLab, Jira, Confluence, Slack, Datadog, Forge) and the OAuth landings, each verified before the delivery is recorded |
+| `api/webhooks` | Inbound vendor webhooks (GitHub, GitLab, Jira, Confluence, Slack, Forge) and the OAuth landings, each verified before the delivery is recorded |
 | `redeliver` | Webhook catch-up: asks GitHub and GitLab to redeliver what failed while the edge was away, and the edge serving record behind the Slack advisory (ADR-0193) |
 | `runtoken` | The signed, self-describing per-run credential (OTLP receiver, tool bridge, Gitlet box git, artifact view ticket) that any node of a fleet can mint and verify; its key derivation also feeds the broker credentials. |
 | `recordseal` | A record's seal under the fleet's keyring (ADR-0031): the frame, `Signer`, `Verifier` and three verdicts (`Verified`, `KeyUnknown`, `Tampered`). A leaf that imports nothing of the engine, so every sealing channel can use it. |
@@ -200,6 +200,7 @@
 | `jobsupervisor` | `crewlet job-supervisor <grace> <command...>`: what a `direct` box's job runs under, the process the kernel ties everything the job started to, which it ends when the job ends |
 | `engineparent` | `crewlet run`: the small process that starts the node's engine, stays beside it, starts it again when it asked for that or failed, with a caretaker standing in while it is down, and ends as it ended; and the engine's side of their two pipes |
 | `childpipe` | Hands a child process ends of pipes at descriptors past its standard three, named by what they are, and has the child find them and keep them from what it starts |
+| `walled` | Holds a process that reads what strangers wrote: the engine's binary started again behind Landlock, system call filters and a limit on its memory, which it puts up by itself. |
 | `nodestart` | What one start of a node leaves for the next, in files beside its store (the mode asked for, its engine id, that it has ever started), and the lock of the one process that keeps the node |
 | `nodelog` | The copy each node keeps of its own log, beside its store, and the reading of it by time, level and words |
 | `settingsfile` | A node's settings file on its machine: its text as the process read it, whether another file can take its place, and which other nodes go by it |
@@ -253,7 +254,7 @@
 | `backupschedule` | A data node backing itself up with nobody asking: when the next one is due, read off its own directory, which older ones stay, and what gives way when the disk runs short. |
 | `maintenance` | The retention sweep for short-horizon tables, state-log operation ledgers, coordination removal markers, removed seats' chat read state and Home boards, and mailbox retirement; a fleet singleton, never a replicated row |
 | `codehost` | A company's code host in words no host owns: its repositories and changes, the one rule for how a required check stands, and the company's hosts as the engine reads and merges through them. |
-| `slack`, `gitlab`, `github`, `jira`, `confluence`, `datadog`, `cloudflare`, `digitalocean`, `scaleway`, `googlecloud`, `atlassian`, `aws`, `ssh` | The vendor integrations: each vendor's client, inbound parsing, prompt, seat access and atlas read. |
+| `slack`, `gitlab`, `github`, `jira`, `confluence`, `cloudflare`, `digitalocean`, `scaleway`, `googlecloud`, `atlassian`, `aws`, `ssh` | The vendor integrations: each vendor's client, inbound parsing, prompt, seat access and atlas read. |
 | `issued` | The credentials an issuer gave out, held while each is good and dropped for every reader on its vendor's clear no. |
 | `googleauth` | Every way the engine gets a Google token: the company's Google identity by federation, impersonation by scope, the token caches and the one call path to Google. |
 | `googlegrowth` | What every Google growth product shares: a request held to its operation's resource, sent as the seat's growth identity, bound to its live target and recorded on the access log. |

@@ -121,12 +121,10 @@ const (
 	// FindingRegistrationOrphaned is something this engine registered at the
 	// third-party app that it no longer manages, because its name changed.
 	//
-	// ADVISORY, because the orphan still WORKS: a Datadog webhook is addressed
-	// by the name monitors write (`@webhook-crewlet`), so renaming
-	// `webhook_name` leaves the old definition delivering for every monitor
-	// naming it. Deleting it would silence them, and Datadog serves no listing
-	// to find it again. So it is REPORTED: somebody must repoint the monitors
-	// and remove the old definition.
+	// ADVISORY, because the orphan still WORKS: where the app's own settings
+	// name the registration, those that name the old one go on delivering
+	// through it, and deleting it would silence them. So a module's program
+	// REPORTS it: somebody must repoint them and remove the old one.
 	FindingRegistrationOrphaned FindingKind = "registration_orphaned"
 
 	// FindingCoveragePartial is an integration working exactly as it was

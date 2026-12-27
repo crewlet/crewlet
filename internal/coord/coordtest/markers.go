@@ -96,14 +96,14 @@ var markerCases = []fleetCase{{
 			h.t.Fatalf("DeleteIntegrationStatus: %v", err)
 		}
 		h.putAtlasSource("cloudflare", `{"calls":1}`)
-		h.putAtlasSource("datadog", `{"calls":1}`)
+		h.putAtlasSource("desk", `{"calls":1}`)
 		h.putAtlasMisses("cloudflare", `{"missing":[]}`)
-		h.putAtlasMisses("datadog", `{"missing":[]}`)
+		h.putAtlasMisses("desk", `{"missing":[]}`)
 		if err := h.f.DeleteAtlasSourceStatus(h.ctx, "cloudflare"); err != nil {
 			h.t.Fatalf("DeleteAtlasSourceStatus: %v", err)
 		}
 		h.putAtlasRefresh("cloudflare", `{"by":"ada"}`)
-		h.putAtlasRefresh("datadog", `{"by":"ada"}`)
+		h.putAtlasRefresh("desk", `{"by":"ada"}`)
 		if err := h.f.DeleteAtlasSourceRefresh(h.ctx, "cloudflare"); err != nil {
 			h.t.Fatalf("DeleteAtlasSourceRefresh: %v", err)
 		}
@@ -168,16 +168,16 @@ var markerCases = []fleetCase{{
 		if got := h.integrationNames(); !slices.Equal(got, []string{"jira"}) {
 			h.t.Errorf("integration statuses after the sweep = %v, want [jira]", got)
 		}
-		if got := h.atlasSourceNames(); !slices.Equal(got, []string{"datadog"}) {
-			h.t.Errorf("atlas source standings after the sweep = %v, want [datadog]", got)
+		if got := h.atlasSourceNames(); !slices.Equal(got, []string{"desk"}) {
+			h.t.Errorf("atlas source standings after the sweep = %v, want [desk]", got)
 		}
-		for kind, want := range map[string]bool{"cloudflare": false, "datadog": true} {
+		for kind, want := range map[string]bool{"cloudflare": false, "desk": true} {
 			if _, found := h.atlasMisses(kind); found != want {
 				h.t.Errorf("the %s source's misses after the sweep are found %v, want %v", kind, found, want)
 			}
 		}
-		if got := h.atlasRefreshNames(); !slices.Equal(got, []string{"datadog"}) {
-			h.t.Errorf("atlas source refresh asks after the sweep = %v, want [datadog]", got)
+		if got := h.atlasRefreshNames(); !slices.Equal(got, []string{"desk"}) {
+			h.t.Errorf("atlas source refresh asks after the sweep = %v, want [desk]", got)
 		}
 		if got := h.atlasCodeScanRepos(); !slices.Equal(got, []string{"repo-b"}) {
 			h.t.Errorf("atlas code scan standings after the sweep = %v, want [repo-b]", got)

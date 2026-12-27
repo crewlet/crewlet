@@ -4,8 +4,7 @@
 // # Why this exists before any third-party app sits on it
 //
 // Five integration packages already know how to bring their surface into line:
-// slack, jira, github, gitlab and (from this change) datadog.
-// What none of them had was a way to SAY WHERE THEY GOT TO. Each returned a
+// slack, jira, github, gitlab and confluence. What none of them had was a way to SAY WHERE THEY GOT TO. Each returned a
 // bag of its own nouns (Created, Rotated, Kept, Pending, Failed, Notes), each
 // was called once from its own CLI subcommand, and nothing anywhere turned
 // one of those bags into "this integration is waiting on you to install an
@@ -100,7 +99,6 @@ const (
 	KindConfluence Kind = "confluence"
 	KindGitHub     Kind = "github"
 	KindGitLab     Kind = "gitlab"
-	KindDatadog    Kind = "datadog"
 
 	// KindCloudflare provisions one account API token per agent and, in this
 	// build, ingests nothing.
@@ -180,7 +178,7 @@ const (
 // so a status listing does not reshuffle between two reads of the same fleet.
 var Kinds = []Kind{
 	KindSlack, KindJira, KindConfluence,
-	KindGitHub, KindGitLab, KindDatadog, KindCloudflare, KindDigitalOcean,
+	KindGitHub, KindGitLab, KindCloudflare, KindDigitalOcean,
 	KindScaleway, KindAWS, KindGoogleCloud, KindSSH, KindMetaAds, KindAppStoreConnect, KindAppleAds, KindAtlassian,
 	KindGoogleAnalytics, KindAdMob, KindAdSense, KindGoogleAds, KindSearchConsole, KindGooglePlay,
 }
@@ -201,7 +199,7 @@ var ConvergeOrder = []Kind{
 	// THE ACCOUNTS FIRST, then the products that authenticate as them.
 	KindAtlassian, KindJira, KindConfluence,
 	KindSlack,
-	KindGitHub, KindGitLab, KindDatadog, KindCloudflare, KindDigitalOcean,
+	KindGitHub, KindGitLab, KindCloudflare, KindDigitalOcean,
 	KindScaleway, KindAWS, KindGoogleCloud, KindSSH, KindMetaAds, KindAppStoreConnect, KindAppleAds, KindAdMob, KindAdSense,
 	// THE GOOGLE GROWTH PRODUCTS AFTER GOOGLE CLOUD, whose company pass makes
 	// the growth identities they sign in as (internal/googleauth).
@@ -256,18 +254,14 @@ const (
 
 // Ingress reports who maintains this surface's inbound address.
 //
-// GitHub, GitLab, Jira, Confluence and Datadog expose an API for registering
+// GitHub, GitLab, Jira and Confluence expose an API for registering
 // their delivery address, which each pass uses. Slack's Request URL is a
 // settings-page field with no write API, so it holds whatever a person last
 // typed. Atlassian, Cloudflare and the other identity-only surfaces ingest
 // nothing, so none has an inbound address to go stale.
-//
-// DATADOG IS ENGINE-OWNED: its webhook definition is writable through the
-// organization credential pair the block carries for identities, which config
-// validation requires of an enabled block.
 func (k Kind) Ingress() Ingress {
 	switch k {
-	case KindGitHub, KindGitLab, KindJira, KindConfluence, KindDatadog:
+	case KindGitHub, KindGitLab, KindJira, KindConfluence:
 		return IngressEngine
 	case KindSlack:
 		return IngressOperator

@@ -126,7 +126,7 @@ describe("placeProblems", () => {
     const { sent } = sentFixture();
     const index = placeProblems(sent, {
       problems: [
-        problem(["integrations", "datadog", "route_to"]),
+        problem(["integrations", "gitlab", "url"]),
         problem(["scheduling", "tick_seconds"]),
         problem(["providers", "llm"]),
         problem(null, { message: "yaml: line 3: could not parse" }),

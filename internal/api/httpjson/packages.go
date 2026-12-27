@@ -32,7 +32,7 @@ var goPackages = sync.OnceValue(func() map[string]bool {
 		"compact": true, "config": true, "configapi": true, "configplane": true, "crewlet": true,
 		"confluence": true, "control": true, "coord": true, "copilottrust": true,
 		"coordtest": true, "costlimit": true, "credential": true, "cron": true,
-		"dashspec": true, "datadog": true, "datasetsapi": true, "decision": true, "decltype": true, "delegated": true, "deliver": true,
+		"dashspec": true, "datasetsapi": true, "decision": true, "decltype": true, "delegated": true, "deliver": true,
 		"digitalocean": true, "docindex": true, "doclet": true, "devtoolsgate": true, "docsgate": true, "e2e": true,
 		"engine": true, "enginedocs": true, "engineparent": true, "enginesource": true, "envfile": true, "envref": true, "errorcount": true, "es256": true, "estate": true, "executordomain": true, "executordomaintest": true, "executorkeep": true, "executorread": true,
 		"eventfan": true, "eventfantest": true, "events": true, "execstate": true,
@@ -75,7 +75,7 @@ var goPackages = sync.OnceValue(func() map[string]bool {
 		"toolsession": true, "toolsessiontest": true,
 		"topics": true, "tracing": true, "turn": true, "turnctx": true, "types": true,
 		"ticket": true, "trashreap": true, "treegate": true,
-		"usage": true, "vendortext": true, "vaultkeyring": true, "vaultkeyringtest": true, "version": true, "watch": true, "webgate": true, "webhooks": true, "webpush": true, "webpushtest": true, "whsec": true, "wiregate": true,
+		"usage": true, "vendortext": true, "vaultkeyring": true, "vaultkeyringtest": true, "version": true, "walled": true, "watch": true, "webgate": true, "webhooks": true, "webpush": true, "webpushtest": true, "whsec": true, "wiregate": true,
 		"words": true, "wordsgate": true, "workapi": true, "workkey": true, "worklet": true,
 		"yamledit": true,
 	}

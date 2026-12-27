@@ -232,7 +232,6 @@ func Read(ctx context.Context, root map[string]any,
 	for _, seat := range seataccess.SeatsOf(company) {
 		seats = append(seats, seat.SeatRef)
 	}
-	sessions := map[integration.Kind]seataccess.Session{}
 	for _, kind := range Unmigrated(root) {
 		if company.SeatCredentialMode(string(kind), managed) != config.SeatCredentialEngine {
 			continue
@@ -245,31 +244,12 @@ func Read(ctx context.Context, root map[string]any,
 			if seen, err = session.Observe(readCtx, seataccess.ObserveInput{Seats: seats,
 				Records: map[string]seataccess.Record{}}); err == nil {
 				facts.Accounts[kind] = seen
-				sessions[kind] = session
 			}
 		}
 		cancel()
 		if err != nil {
 			facts.Unavailable[kind] = unread(kind, err)
 		}
-	}
-	facts.Levels = func(lane seataccess.Lane, name string) (string, bool, error) {
-		session, ok := sessions[lane.Kind()]
-		if !ok {
-			return "", false, fmt.Errorf("%s could not be read", vendorName(lane.Kind()))
-		}
-		readCtx, cancel := context.WithTimeout(ctx, vendorDeadline)
-		defer cancel()
-		opts, err := session.Options(readCtx, lane)
-		if err != nil {
-			return "", false, err
-		}
-		for _, level := range opts.Levels {
-			if level.ID == name || strings.EqualFold(level.Name, name) {
-				return level.ID, true, nil
-			}
-		}
-		return "", false, nil
 	}
 	return facts, nil
 }

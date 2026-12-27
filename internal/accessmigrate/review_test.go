@@ -1,7 +1,6 @@
 package accessmigrate_test
 
 import (
-	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -33,19 +32,13 @@ func run(t *testing.T, root map[string]any, vs *vendors, vault *fakeSecrets,
 // AN ACCOUNT KEEPS THE ROLE IT HOLDS AT THE VENDOR (D14), and only a seat with
 // no account yet takes the company role.
 //
-// The SRE's Datadog account holds the Standard Role while the company role is
-// Admin, and QA's GitLab account holds Reporter while the company's override
-// says Maintainer: both keep what they hold. The backend engineer, whose
-// GitLab account the engine has not made, takes the company default. An
-// account holding several Datadog roles is not guessed at: Datadog waits,
-// naming the agent. Mutation: write the company role over an account, or keep
-// one of several roles, and a case here fails.
+// QA's GitLab account holds Reporter while the company's override says
+// Maintainer, and keeps what it holds. The backend engineer, whose GitLab
+// account the engine has not made, takes the company default. Mutation: write
+// the company role over an account, and a case here fails.
 func TestAnAccountKeepsTheRoleItHolds(t *testing.T) {
 	t.Parallel()
 	vs := acmeVendors()
-	vs.accounts[integration.KindDatadog]["sre"] = map[seataccess.Lane]seataccess.Observed{
-		seataccess.LaneDatadog: {Exists: true, Enabled: true, AccountID: "dd-user-sre",
-			Level: "role-std"}}
 	vs.accounts[integration.KindGitLab]["qa"] = map[seataccess.Lane]seataccess.Observed{
 		seataccess.LaneGitLab: {Exists: true, Enabled: true, AccountID: "42", Level: "20"}}
 	delete(vs.accounts[integration.KindGitLab], "backend-engineer")
@@ -55,25 +48,12 @@ func TestAnAccountKeepsTheRoleItHolds(t *testing.T) {
 		lane   seataccess.Lane
 		want   string
 	}{
-		{"sre", seataccess.LaneDatadog, "role-std"},
 		{"qa", seataccess.LaneGitLab, "20"},
 		{"backend-engineer", seataccess.LaneGitLab, "30"},
 	} {
 		if got := m.Seats[tc.handle][tc.lane]; !got.Enabled || got.Level != tc.want {
 			t.Errorf("%s on %s = %+v, want on at %s", tc.handle, tc.lane, got, tc.want)
 		}
-	}
-
-	several := acmeVendors()
-	several.accounts[integration.KindDatadog]["sre"] = map[seataccess.Lane]seataccess.Observed{
-		seataccess.LaneDatadog: {Exists: true, Enabled: true, AccountID: "dd-user-sre",
-			Level: "role-std role-admin"}}
-	m = plan(t, acme(t), several)
-	why := m.Pending[integration.KindDatadog]
-	if why == nil || !errors.Is(why, seataccess.ErrSeveralRoles) || !strings.Contains(why.Error(), "SRE") ||
-		slices.Contains(m.Migrated, integration.KindDatadog) {
-		t.Errorf("several roles: migrated %v, pending %v; want Datadog waiting, naming the SRE",
-			m.Migrated, m.Pending)
 	}
 }
 
@@ -97,39 +77,39 @@ func TestOnlyASeatInTheOldPlanIsSeeded(t *testing.T) {
 		}
 	}
 	slices.Sort(seeded)
-	if !slices.Equal(seeded, []string{"backend-engineer", "qa"}) {
-		t.Errorf("GitLab seeds = %v, want the backend engineer and QA alone", seeded)
+	if !slices.Equal(seeded, []string{"backend-engineer", "qa", "sre"}) {
+		t.Errorf("GitLab seeds = %v, want the backend engineer, QA and the SRE alone", seeded)
 	}
 }
 
 // A UNIT'S SHARED KEY WAS ITS AGENTS' OWN TO THE OLD ENGINE, and is migrated.
 //
-// The passes read a seat's `mcp_env` laid over its unit's, so a Datadog key the
-// unit shares put every agent of the unit on Datadog. Each is on; the shared
+// The passes read a seat's `mcp_env` laid over its unit's, so a GitLab token the
+// unit shares put every agent of the unit on GitLab. Each is on; the shared
 // variable moves nowhere and is recorded for every one of them (D12); and the
 // unit's key is dropped, since the engine binds each agent's own credential
-// to the Datadog server itself. Mutation: read the seat's own env alone, and
+// to the GitLab server itself. Mutation: read the seat's own env alone, and
 // the agents come out off with the unit still feeding them the shared key.
 func TestAUnitsSharedKeyIsMigratedForEveryAgent(t *testing.T) {
 	t.Parallel()
 	root := acme(t)
 	unit := root["units"].([]any)[0].(map[string]any)
-	unit["mcp_env"] = map[string]any{"datadog": map[string]any{
-		"DD_APP_KEY": "${DATADOG_TEAM_KEY}"}}
+	unit["mcp_env"] = map[string]any{"gitlab": map[string]any{
+		"GITLAB_TOKEN": "${GITLAB_TEAM_TOKEN}"}}
 	delete(seat(t, root, "sre"), "mcp_env")
 	m := plan(t, root, acmeVendors())
 	for _, handle := range []string{"sre", "designer", "pm"} {
-		if got := m.Seats[handle][seataccess.LaneDatadog]; !got.Enabled {
-			t.Errorf("%s on Datadog = %+v, want on through its unit's key", handle, got)
+		if got := m.Seats[handle][seataccess.LaneGitLab]; !got.Enabled {
+			t.Errorf("%s on GitLab = %+v, want on through its unit's key", handle, got)
 		}
 	}
 	if slices.ContainsFunc(m.Moves, func(mv accessmigrate.Move) bool {
-		return mv.From == "DATADOG_TEAM_KEY"
+		return mv.From == "GITLAB_TEAM_TOKEN"
 	}) {
 		t.Error("the unit's shared key was moved into one agent's own variable")
 	}
 	i := slices.IndexFunc(m.Notices, func(n accessmigrate.Notice) bool {
-		return n.Variable == "DATADOG_TEAM_KEY"
+		return n.Variable == "GITLAB_TEAM_TOKEN"
 	})
 	if i < 0 || !slices.Contains(m.Notices[i].Seats, "sre") ||
 		!slices.Contains(m.Notices[i].Seats, "designer") {
@@ -138,7 +118,7 @@ func TestAUnitsSharedKeyIsMigratedForEveryAgent(t *testing.T) {
 	if _, err := accessmigrate.Apply(root, m); err != nil {
 		t.Fatal(err)
 	}
-	if doc := mustJSON(t, root); strings.Contains(doc, "DATADOG_TEAM_KEY") {
+	if doc := mustJSON(t, root); strings.Contains(doc, "GITLAB_TEAM_TOKEN") {
 		t.Errorf("the migrated document still names the unit's shared key: %s", doc)
 	}
 }

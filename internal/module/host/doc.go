@@ -37,28 +37,23 @@
 //     What ends it ends no other module's. But it runs as the engine's user, who can
 //     read the engine's files and that environment.
 //   - LANDLOCK, on Linux from 5.13 where it is switched on. Before the program is read
-//     it leaves a worker this binary, the libraries that is linked to, and the program's
-//     folder, to read. From 6.7 it also takes TCP, and from 6.12 signals to a process
-//     outside. A process sets it for itself, so a container needs no right for it.
+//     it leaves a worker this binary and the program's folder, to read.
 //   - SYSTEM CALL FILTERS, on every Linux. The first is set before the program is read
-//     and takes sockets, of which Landlock knows one kind, and starting programs. The
-//     second is set once it is loaded and leaves the thirty calls or so a Go program
-//     computes with: nothing is opened, connected, started or signalled, and no memory
-//     is made code. What gets past is a fault in how the kernel answers those.
+//     and takes sockets and starting programs. The second is set once it is loaded and
+//     leaves what a Go program computes with.
+//
+// The last two are internal/walled's, which says what each takes, what gets past it, and
+// why a worker has to start its binary again to be held as a whole.
 //
 // ON macOS THE LAST TWO ARE MISSING, and the host says so once
 // (module_worker_unlocked). A fault in the runtime there is one in a process that can
 // read what the engine's user can.
 //
-// A worker puts them up in this order. It gives up its descriptors, its core files and
-// new privileges, goes behind Landlock, and starts its own binary again: Landlock holds
-// the thread that asks and what that starts, Go has several threads from its first
-// moment, and this binary cannot make a call on all of them ([syscall.AllThreadsSyscall]
-// refuses one that loads C libraries), so only what is started again is held as a whole.
-// Then it sets the first filter, loads its program, sets the second, tries whether a
-// file and a socket are refused, and only then says that it has loaded. NO FILTER, NO
-// RUN. A kernel without Landlock runs programs behind the filters alone, and the host
-// says that too.
+// A worker puts them up in this order. It goes behind Landlock and starts its binary
+// again ([walled.StartAgain]). Then it sets the first filter, loads its program, sets
+// the second, tries whether a file and a socket are refused, and only then says that it
+// has loaded. NO FILTER, NO RUN. A kernel without Landlock runs programs behind the
+// filters alone, and the host says that too.
 //
 // # Compiling
 //
@@ -93,7 +88,7 @@
 // reading JSON takes three times as long. A check that costs next to nothing, and lets go
 // of the runs beside it, waits upstream (github.com/wazero/wazero/pull/2533).
 //
-// A worker's threads yield the processors to the engine's ([niceness]), so programs
+// A worker's threads yield the processors to the engine's ([walled.Niceness]), so programs
 // that compute without an end take what nobody else wants of them.
 //
 // # Memory

@@ -14,7 +14,7 @@ import (
 // later edit is judged against every rule a person's write is: a seat the
 // migration turned on with no level, or a credential it left where the rules
 // refuse one, would refuse every edit afterwards. Mutation: write the SRE's
-// Datadog account on with no role, and admission refuses it.
+// GitLab account on with no level, and admission refuses it.
 func TestTheMigratedDocumentIsRunAndAdmitted(t *testing.T) {
 	t.Parallel()
 	root := acme(t)

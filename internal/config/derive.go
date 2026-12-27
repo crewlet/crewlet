@@ -144,12 +144,11 @@ func Derive(c *Company) Derived {
 	return d
 }
 
-// seatSettings is every setting that holds an agent's handle: the engine's own
-// integrations' and what each connected module asks for an agent. That is read
-// off the definition attached to c ([Company.AttachModules]), so a module nobody
-// read has none here.
+// seatSettings is every setting that holds an agent's handle: what each
+// connected module asks for an agent. That is read off the definition attached
+// to c ([Company.AttachModules]), so a module nobody read has none here.
 func (c *Company) seatSettings() []SeatSetting {
-	out := c.Integrations.seatSettings()
+	var out []SeatSetting
 	for _, name := range c.Connections() {
 		d, ok := c.Connected(name)
 		if !ok {

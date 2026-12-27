@@ -43,14 +43,14 @@ func TestEveryFlushAfterASealOrAClearRebuilds(t *testing.T) {
 	}
 	_ = sink.Flush(ctx)
 	w.awaitReloads(t, 1)
-	if err := sink.Record(ctx, "DATADOG_APP_KEY_SRE", "value"); err != nil {
+	if err := sink.Record(ctx, "CLOUDFLARE_API_TOKEN_SRE", "value"); err != nil {
 		t.Fatalf("record: %v", err)
 	}
 	_ = sink.Flush(ctx)
 	if !armed() {
 		t.Fatal("a second flush after a seal asked for no re-activation")
 	}
-	if err := sink.Forget(ctx, "DATADOG_APP_KEY_SRE"); err != nil {
+	if err := sink.Forget(ctx, "CLOUDFLARE_API_TOKEN_SRE"); err != nil {
 		t.Fatalf("forget: %v", err)
 	}
 	if !sink.changed {
@@ -121,27 +121,27 @@ func TestAPassHasOneWriterOfASeatsCredential(t *testing.T) {
 	sink := newSealingTestSink()
 
 	mintsTheSeats := func(ctx context.Context, in setup.PassInput) ([]integration.Finding, error) {
-		return nil, in.Sink.Record(ctx, "DATADOG_APP_KEY_OPS", "minted-by-the-company-half")
+		return nil, in.Sink.Record(ctx, "GITLAB_TOKEN_SWE", "minted-by-the-company-half")
 	}
-	_, err := e.withSeatAccess(t.Context(), integration.KindDatadog, setup.PassInput{Sink: sink}, mintsTheSeats)
-	if !errors.Is(err, errSeatCredentialOwned) || !strings.Contains(err.Error(), "ops") {
+	_, err := e.withSeatAccess(t.Context(), integration.KindGitLab, setup.PassInput{Sink: sink}, mintsTheSeats)
+	if !errors.Is(err, errSeatCredentialOwned) || !strings.Contains(err.Error(), "swe") {
 		t.Fatalf("withSeatAccess = %v, want the seat's own credential refused, naming the agent", err)
 	}
-	if v, ok, _ := sink.Value(t.Context(), "DATADOG_APP_KEY_OPS"); ok || v != "" {
+	if v, ok, _ := sink.Value(t.Context(), "GITLAB_TOKEN_SWE"); ok || v != "" {
 		t.Fatal("the company half sealed the agent's credential")
 	}
 
-	guarded := e.seatCredentialGuard(integration.KindDatadog, sink)
-	if err := guarded.Record(t.Context(), "DATADOG_WEBHOOK_SECRET", "s3cret"); err != nil {
+	guarded := e.seatCredentialGuard(integration.KindGitLab, sink)
+	if err := guarded.Record(t.Context(), "GITLAB_SIGNING_SECRET", "s3cret"); err != nil {
 		t.Fatalf("a company credential was refused: %v", err)
 	}
-	if v, _, _ := sink.Value(t.Context(), "DATADOG_WEBHOOK_SECRET"); v != "s3cret" {
+	if v, _, _ := sink.Value(t.Context(), "GITLAB_SIGNING_SECRET"); v != "s3cret" {
 		t.Error("a company credential did not reach the sink")
 	}
-	if err := guarded.Forget(t.Context(), "DATADOG_APP_KEY_OPS"); !errors.Is(err, errSeatCredentialOwned) {
+	if err := guarded.Forget(t.Context(), "GITLAB_TOKEN_SWE"); !errors.Is(err, errSeatCredentialOwned) {
 		t.Errorf("Forget of a seat's credential = %v, want it refused", err)
 	}
-	if got := e.seatCredentialGuard(integration.KindDatadog, nil); got != nil {
+	if got := e.seatCredentialGuard(integration.KindGitLab, nil); got != nil {
 		t.Errorf("a dry run's nil sink became %T, which reads as permission to write", got)
 	}
 }
@@ -263,14 +263,14 @@ roles:
 	}
 	// AN INTEGRATION THE COMPANY DOES NOT CONNECT is not configured, and
 	// says nothing.
-	if _, err := managed.syncSeatAccess(t.Context(), integration.KindDatadog, seatSync{}); !errors.Is(err, integration.ErrNotConfigured) {
+	if _, err := managed.syncSeatAccess(t.Context(), integration.KindCloudflare, seatSync{}); !errors.Is(err, integration.ErrNotConfigured) {
 		t.Fatalf("an unconnected integration's sync = %v, want it not configured", err)
 	}
 }
 
 // ONLY A CONNECTED INTEGRATION WAITS ON THE MIGRATION, AND IT SAYS WHY.
 //
-// The company connects Jira (so Atlassian) and not Datadog. Datadog's pass,
+// The company connects Jira (so Atlassian) and not Cloudflare. Cloudflare's pass,
 // not configured, reports no migration. Atlassian's pass names Atlassian and
 // says its access migration has not finished, with the reason the last attempt
 // left; once an attempt moves it, the reason is forgotten. Mutation: gate on
@@ -289,12 +289,12 @@ func TestOnlyAConnectedIntegrationReportsTheUnfinishedMigration(t *testing.T) {
 		return said
 	}
 
-	report, err := e.syncSeatAccess(t.Context(), integration.KindDatadog, seatSync{})
+	report, err := e.syncSeatAccess(t.Context(), integration.KindCloudflare, seatSync{})
 	if err != nil && !errors.Is(err, integration.ErrNotConfigured) {
 		t.Fatalf("an unconnected integration's sync = %v", err)
 	}
 	if said := waiting(report); len(said) != 0 {
-		t.Errorf("Datadog, which the company does not connect, reports %q", said)
+		t.Errorf("Cloudflare, which the company does not connect, reports %q", said)
 	}
 
 	why := "Atlassian did not answer when its agents' accounts were read: 503 Service Unavailable"

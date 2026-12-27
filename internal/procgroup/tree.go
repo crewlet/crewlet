@@ -16,13 +16,6 @@ import (
 	"time"
 )
 
-// Running is one living process, named by its pid AND its start time, so a
-// signal reaches that process and never a later one given its pid.
-type Running struct {
-	PID   int
-	Start StartTime
-}
-
 // Hidden is the start of a child of this process whose record /proc keeps from
 // it: another user's, or one that forbids reading it, where /proc is mounted with
 // hidepid (a systemd unit's ProtectProc). Its pid names it alone for as long as

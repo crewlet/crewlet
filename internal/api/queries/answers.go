@@ -329,8 +329,8 @@ type Sources struct {
 	// leaves `away` out of the answer.
 	FleetNodes AwayLister
 
-	// NodeLogs is what each node logged. Nil leaves `node_log` unregistered.
-	NodeLogs NodeLogs
+	// NodeLooks is what goes on inside each node. Nil leaves `node_log` and `node_programs` unregistered.
+	NodeLooks NodeLooks
 
 	// Meets is the fleet's meet record ([MeetRecords]). Nil leaves `meets`
 	// and `meet` unregistered.
@@ -1288,11 +1288,11 @@ func Register(r *Registry, s Sources) {
 		r.Register("seat_harness_file", DecidedBy(authz.ActionSeatTrailRead), s.seatHarnessFile)
 	}
 	if s.Meets != nil {
-		// EVERY SEAT'S MEETS AND WHAT WAS SAID IN THEM: the company-wide
-		// trail, so admin's, as `events` is.
-		r.Register("meets", Requires(iam.GrantAdmin), s.meets)
+		// WHAT SEATS SAID TO EACH OTHER, a trail as their turns are: a seat's
+		// meets are its lead's to read, and every seat's an admin's.
+		r.Register("meets", DecidedBy(authz.ActionSeatTrailRead), s.meets)
 		if s.Events != nil {
-			r.Register("meet", Requires(iam.GrantAdmin), s.meetByID)
+			r.Register("meet", DecidedBy(authz.ActionSeatTrailRead), s.meetByID)
 		}
 	}
 	if s.Files != nil {
@@ -1334,9 +1334,10 @@ func Register(r *Registry, s Sources) {
 		r.Register("machine_histories", Requires(iam.GrantAdmin), s.machineHistories)
 		r.Register("machine_history", Requires(iam.GrantAdmin), s.machineHistory)
 	}
-	if s.NodeLogs != nil {
-		// WHAT ONE NODE LOGGED: admin's, as the errors of all of them are.
+	if s.NodeLooks != nil {
+		// WHAT GOES ON INSIDE ONE NODE: admin's, as the errors of all of them are.
 		r.Register("node_log", Requires(iam.GrantAdmin), s.nodeLog)
+		r.Register("node_programs", Requires(iam.GrantAdmin), s.nodePrograms)
 	}
 	if s.Config != nil {
 		// ADMIN'S, all four. Reading the config document exposes the

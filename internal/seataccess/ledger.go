@@ -36,8 +36,7 @@ func (s AccountState) Valid() bool {
 // teardown before it walked the current plan, so a seat removed from the
 // document orphaned a live account nothing would ever disable.
 type Account struct {
-	// ID is the vendor's identifier for the account (a Datadog user id, a
-	// GitLab user id, an Atlassian account id, a Slack app id, a GitHub App
+	// ID is the vendor's identifier for the account (a GitLab user id, an Atlassian account id, a Slack app id, a GitHub App
 	// id).
 	ID string `json:"vendor_account_id"`
 

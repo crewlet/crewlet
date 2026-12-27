@@ -51,9 +51,9 @@ func TestEveryWebhookRefusalIsTheEnginesEnvelope(t *testing.T) {
 			arrange: func(e *edge) { e.secrets.GitLab = "a-plain-string" },
 			status:  http.StatusServiceUnavailable, code: httpjson.CodeUnusableWebhookSecret,
 			retryAfter: "300"},
-		{name: "a shared token too short to be the check", path: "/webhooks/datadog",
-			headers: datadogDelivery("letmein"),
-			arrange: func(e *edge) { e.secrets.Datadog = "letmein" },
+		{name: "a shared token too short to be the check", path: "/webhooks/confluence/page_updated",
+			headers: map[string]string{"X-Crewlet-Token": "letmein"},
+			arrange: func(e *edge) { e.secrets.ConfluenceToken = "letmein" },
 			status:  http.StatusServiceUnavailable, code: httpjson.CodeUnusableWebhookSecret,
 			retryAfter: "300"},
 		// The broker's election timeout, not the config poll's fifteen
@@ -70,11 +70,7 @@ func TestEveryWebhookRefusalIsTheEnginesEnvelope(t *testing.T) {
 			if tc.arrange != nil {
 				tc.arrange(e)
 			}
-			body := issueBody
-			if tc.path == "/webhooks/datadog" {
-				body = []byte(`{"id":"n-1","title":"CPU high","alert_transition":"Triggered"}`)
-			}
-			res := e.post(t, tc.path, body, tc.headers)
+			res := e.post(t, tc.path, issueBody, tc.headers)
 			if res.Code != tc.status {
 				t.Fatalf("status = %d, want %d: %s", res.Code, tc.status, res.Body)
 			}

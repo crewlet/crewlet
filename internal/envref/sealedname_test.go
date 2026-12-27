@@ -7,11 +7,11 @@ import "testing"
 func TestSealedNameIsReferenceableAndDistinct(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ vendor, field, seat, want string }{
-		{"datadog", "APP_KEY", "sre", "DATADOG_APP_KEY_SRE"},
+		{"github", "APP_KEY", "sre", "GITHUB_APP_KEY_SRE"},
 		{"github", "APP_KEY", "senior-engineer", "GITHUB_APP_KEY_SENIOR_ENGINEER"},
 		{"slack", "BOT_TOKEN", "nova.1", "SLACK_BOT_TOKEN_NOVA_1"},
 		{"gitlab", "TOKEN", "7th", "GITLAB_TOKEN_7TH"},
-		{"datadog", "API_KEY", "", "DATADOG_API_KEY"},
+		{"cloudflare", "API_TOKEN", "", "CLOUDFLARE_API_TOKEN"},
 	} {
 		got := SealedName(tc.vendor, tc.field, tc.seat)
 		if got != tc.want {

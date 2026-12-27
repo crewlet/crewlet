@@ -32,7 +32,7 @@ var githubWords = capability.Words{Permissions: []seataccess.PermissionSpec{
 	{Key: "statuses", Name: "Commit statuses"}, {Key: "workflows", Name: "Workflows", WriteOnly: true},
 }}
 
-// company is one with GitHub, Cloudflare and Datadog connected and an SRE seat
+// company is one with GitHub, Cloudflare and DigitalOcean connected and an SRE seat
 // on at the first two.
 func company() *config.Company {
 	return &config.Company{
@@ -40,9 +40,9 @@ func company() *config.Company {
 		Mission:  "Ship it.",
 		Policies: []string{"Only the SRE operates production.", "Every change is reviewed."},
 		Integrations: config.Integrations{
-			GitHub: &config.GitHub{}, Cloudflare: &config.Cloudflare{}, Datadog: &config.Datadog{},
+			GitHub: &config.GitHub{}, Cloudflare: &config.Cloudflare{}, DigitalOcean: &config.DigitalOcean{},
 		},
-		SeatAccessMigrated: []string{"github", "cloudflare", "datadog"},
+		SeatAccessMigrated: []string{"github", "cloudflare", "digitalocean"},
 		Roles: []config.Role{{
 			Name: "Site Reliability Engineer", Handle: "sre", Kind: org.KindAgent,
 			Integrations: config.RoleIntegrations{
@@ -91,7 +91,7 @@ func TestASnapshotReadsWhatTheSeatReaches(t *testing.T) {
 	if !slices.Equal(gh.Scope, []string{"acme/api", "acme/web"}) {
 		t.Errorf("github scope = %v, want sorted", gh.Scope)
 	}
-	if !slices.Equal(s.NotGranted, []string{"datadog"}) {
+	if !slices.Equal(s.NotGranted, []string{"digitalocean"}) {
 		t.Errorf("not granted = %v", s.NotGranted)
 	}
 	text := capability.YourAccess(s, nil)
@@ -105,7 +105,7 @@ func TestASnapshotReadsWhatTheSeatReaches(t *testing.T) {
 			"accepts the app's new permissions at GitHub: Commit statuses Read-only.",
 		"Not in your Crewlet grant: Workflows. Your Crewlet grant sets this; an administrator " +
 			"changes it under Settings, Integrations, GitHub, Agents.",
-		"- Not in your Crewlet grant: Datadog. An administrator grants an integration under " +
+		"- Not in your Crewlet grant: DigitalOcean. An administrator grants an integration under " +
 			"Settings, Integrations, then its Agents tab.",
 	} {
 		if !strings.Contains(text, want) {
@@ -389,7 +389,7 @@ func TestEveryKindOfChangeIsTold(t *testing.T) {
 	}
 	want := []string{
 		"Cloudflare: no longer in your Crewlet grant.",
-		"Datadog: you now have your own account at r1.",
+		"DigitalOcean: you now have your own account at read.",
 		"GitHub: your Crewlet grant no longer gives Checks (was Read-only).",
 		"GitHub: your Crewlet grant now gives Contents Read-only (was Read and write).",
 		"GitHub: your Crewlet grant now lets you work in acme/docs.",
@@ -414,7 +414,7 @@ func everyKind() (before, after capability.Snapshot) {
 	before = capability.Take(input(company()))
 	c := company()
 	c.Roles[0].Integrations.Cloudflare.Enabled = nil
-	c.Roles[0].Integrations.Datadog = &config.RoleDatadog{Enabled: on(), Role: "r1"}
+	c.Roles[0].Integrations.DigitalOcean = &config.RoleDigitalOcean{Enabled: on(), Level: "read"}
 	c.Roles[0].Integrations.GitHub.Repos = []string{"acme/api", "acme/docs"}
 	c.Roles[0].Integrations.GitHub.Permissions["contents"] = config.GitHubRead
 	delete(c.Roles[0].Integrations.GitHub.Permissions, "checks")
@@ -426,7 +426,7 @@ func everyKind() (before, after capability.Snapshot) {
 	gh.Ceiling = seataccess.Permissions{"contents": config.GitHubWrite, "checks": config.GitHubRead,
 		"statuses": config.GitHubRead}
 	in.Observed[seataccess.LaneGitHub] = gh
-	in.Observed[seataccess.LaneDatadog] = seataccess.Observed{Exists: true, Enabled: true}
+	in.Observed[seataccess.LaneDigitalOcean] = seataccess.Observed{Exists: true, Enabled: true}
 	in.Tools = []capability.ToolServer{{Server: "sentry", Approve: []string{"list_issues", "resolve_issue"}},
 		{Server: "linear", Allow: []string{"search"}}}
 	return before, capability.Take(in)

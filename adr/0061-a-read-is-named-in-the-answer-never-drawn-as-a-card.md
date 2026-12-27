@@ -27,7 +27,6 @@
   - `internal/assistant.TestAPlaceOutsideTheClosedSetIsRefused`
   - the dashboard's `outsideCard.test.tsx`
   - `internal/assistant.TestAPlaceWithADefaultReadsTheCompanysValue`
-  - `internal/outside.TestADatadogPageOpensOnlyAtTheCompanysSite`
   - `internal/assistant.TestARepositoryTheAtlasHoldsOpensAsItsEntrySpellsIt`
   - for the second amendment, `internal/outside.TestAPathCannotLeaveTheCompanysRoot`
   - `internal/outside.TestEveryVendorRefusesItsSignInAndDownloadPaths`
@@ -266,7 +265,7 @@ still writes no address, and nothing it wrote is opened.
 - **A closed set.** Each integration's places are declared once
   (`internal/outside`): the vendor's home, then the places people work in
   (Play Console's app list, the Google Cloud console's API library, a GitHub
-  repository's settings, Datadog's monitors), each with its words in the
+  repository's settings), each with its words in the
   vendor's own terms and its address. The integrations' setup steps link
   the same constants. The model names an integration and a place from this
   set (`open_outside`), never an address.
@@ -278,7 +277,7 @@ still writes no address, and nothing it wrote is opened.
   answers it under the configured organization, spelled as that entry
   spells it. The model may say which of those values it means, and that
   word is only matched against them, never written into an address. A
-  vendor's default (Datadog's site) builds its home alone. Every value is
+  vendor's default (a site) builds its home alone. Every value is
   held to its vendor's grammar and escaped where it stands.
 - **The vendor's own hosts.** The address is https, with no user name or
   fragment, on a host the vendor declares, checked as it is built and again

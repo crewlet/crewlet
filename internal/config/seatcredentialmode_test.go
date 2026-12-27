@@ -29,16 +29,10 @@ func TestSeatCredentialModeIsReadPerIntegration(t *testing.T) {
 		managed bool
 		want    config.SeatCredentialMode
 	}{
-		"datadog provisioned": {in: config.Integrations{Datadog: &config.Datadog{
-			Enabled: true, Provisioning: &config.DatadogProvisioning{}}}, kind: "datadog", want: engine},
-		"datadog alerts only": {in: config.Integrations{Datadog: &config.Datadog{}},
-			kind: "datadog", want: external},
-		// SWITCHED OFF, its pass does not run: the authority is held and
-		// not used.
-		"datadog switched off": {in: config.Integrations{Datadog: &config.Datadog{
-			Provisioning: &config.DatadogProvisioning{}}}, kind: "datadog", want: external},
 		"gitlab provisioned": {in: config.Integrations{GitLab: &config.GitLab{Enabled: true,
 			Provisioning: &config.GitLabProvisioning{}}}, kind: "gitlab", want: engine},
+		// SWITCHED OFF, its pass does not run: the authority is held and
+		// not used.
 		"gitlab off": {in: config.Integrations{GitLab: &config.GitLab{
 			Provisioning: &config.GitLabProvisioning{}}}, kind: "gitlab", want: external},
 		"gitlab without provisioning": {in: config.Integrations{GitLab: &config.GitLab{
@@ -64,7 +58,7 @@ func TestSeatCredentialModeIsReadPerIntegration(t *testing.T) {
 		// outside Crewlet, on a document only it writes. A GitHub block's
 		// provisioning gives the engine no app it can record there, and a
 		// Slack block without the token no app it can create; a Slack block
-		// the operator renders with the token, and a Datadog provisioning
+		// the operator renders with the token, and a GitLab provisioning
 		// block, are the engine's as anywhere else.
 		"operator github": {in: config.Integrations{GitHub: githubProvisioned},
 			kind: "github", managed: true, want: external},
@@ -72,8 +66,8 @@ func TestSeatCredentialModeIsReadPerIntegration(t *testing.T) {
 			kind: "slack", managed: true, want: external},
 		"operator slack with its token": {in: config.Integrations{Slack: slackToken},
 			kind: "slack", managed: true, want: engine},
-		"operator datadog": {in: config.Integrations{Datadog: &config.Datadog{
-			Enabled: true, Provisioning: &config.DatadogProvisioning{}}}, kind: "datadog", managed: true,
+		"operator gitlab": {in: config.Integrations{GitLab: &config.GitLab{
+			Enabled: true, Provisioning: &config.GitLabProvisioning{}}}, kind: "gitlab", managed: true,
 			want: engine},
 	} {
 		c := &config.Company{Integrations: tc.in}
@@ -81,7 +75,7 @@ func TestSeatCredentialModeIsReadPerIntegration(t *testing.T) {
 			t.Errorf("%s: %s, want %s", name, got, tc.want)
 		}
 	}
-	if got := (*config.Company)(nil).SeatCredentialMode("datadog", false); got != external {
+	if got := (*config.Company)(nil).SeatCredentialMode("gitlab", false); got != external {
 		t.Errorf("no company: %s, want external", got)
 	}
 }
