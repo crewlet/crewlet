@@ -1953,6 +1953,7 @@ roles:
 - **The engine looks after the connection** as it does for its own integrations: it signs in on the [reconcile loop's](../concepts/integration-reconcile.md) cadence, and says in **Settings → Integrations** what is missing, refused or about to expire. A secret the app needs and nobody has, such as the one its events are signed with, the engine makes once and never replaces.
 - **What the engine keeps for a connection** isn't in the settings. It is sealed under a name of its own: `MODULE_STRIPE__SIGNING_SECRET` for the company's, `MODULE_STRIPE__TOKEN__ADA` for one agent's, and `CONNECTION_STRIPE_EU__STRIPE__TOKEN__ADA` at a second connection called `stripe_eu`. Disconnecting deletes all of it. A secret the settings name stays.
 - **An app in another's place starts afresh.** The name holds the module's, so a connection you point at another `module` never hands it what was given to the first: every agent is asked again.
+- **Its events arrive at `/webhooks/<connection>`**, or at `/webhooks/<connection>/<agent>` for a module with an address per agent, and wake [whom the module's file says](../concepts/event-system.md#a-modules-event-wakes-agents). A connection taken out of the settings takes none from then on: its address answers `404`.
 - **A name under `integrations`** that is neither an integration of the engine's own nor an installed module's is refused. A second connection to one module takes a name of its own and says which `module` it is.
 
 ## Knowledge

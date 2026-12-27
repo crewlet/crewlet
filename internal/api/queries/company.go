@@ -22,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/growth"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/schedule"
@@ -546,7 +547,15 @@ func (s Sources) integrations(ctx context.Context, _ Params) (any, error) {
 		if c != nil {
 			detail["title"], detail["version"] = c.Module.Title, c.Module.Version
 		}
-		add(name, true, nil, detail)
+		var secret *bool
+		if c != nil && c.Module.Webhook != nil {
+			if written, inDocument := deliverySecretWritten(c); inDocument {
+				secret = boolPtr(written)
+			} else if verifiableKnown {
+				secret = boolPtr(slices.Contains(verifiable, name))
+			}
+		}
+		add(name, true, secret, detail)
 	}
 	slices.SortFunc(out, func(a, b map[string]any) int {
 		return cmp.Compare(a["key"].(string), b["key"].(string))
@@ -604,6 +613,20 @@ func (s Sources) integrations(ctx context.Context, _ Params) (any, error) {
 		body["traffic_since"] = seen.since.UTC().Format(time.RFC3339Nano)
 	}
 	return body, nil
+}
+
+// deliverySecretWritten reports whether the document has an answer for the
+// secret c's deliveries are proven with. inDocument is false where that secret
+// never stands there: one the engine makes or a vendor brings, and an agent's
+// own, are sealed, so only the node can say whether it holds one.
+func deliverySecretWritten(c *connection.Connection) (written, inDocument bool) {
+	place, _ := c.Module.Webhook.Proof.Secret.Only()
+	if setting, _ := c.Module.Find(place); setting == nil || c.Module.Webhook.Address == module.AddressAgent {
+		return false, false
+	}
+	anything := func(string) (string, bool) { return "set", true }
+	_, written, err := c.Text(anything, "", place)
+	return written && err == nil, true
 }
 
 // deliversAs names the sources a verified delivery at this surface arrives
