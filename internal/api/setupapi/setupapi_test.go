@@ -304,6 +304,7 @@ func newConfigSurface(t *testing.T, writers ...string) configFixture {
 		},
 		CompanyWriters: writers, Node: thisNode,
 		Modules: moduletest.Packages{moduletest.Digest: moduletest.Desk, postedDigest: posted, companysOnlyDigest: companysOnly,
+			robotsDigest: moduletest.Robots, levelledDigest: levelled,
 			programmedDigest: programmed, registeredDigest: registered},
 		Now: func() time.Time { return pinned },
 	})

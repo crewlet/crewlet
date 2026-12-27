@@ -1052,9 +1052,9 @@ func checkDraft(w http.ResponseWriter, kind integration.Kind, company *config.Co
 					})
 				return false
 			}
-			refusal := notOffered(kind, lane, offers[lane], within(company, lane), draft.Seats[handle][lane])
+			refusal := notOffered(company, lane, current.LaneName(lane), offers[lane], draft.Seats[handle][lane])
 			if refusal == nil {
-				refusal = grantRefusal(offers[lane], seat.Lanes[lane].Desired, draft.Seats[handle][lane], fleet)
+				refusal = grantRefusal(current.LaneName(lane), offers[lane], seat.Lanes[lane].Desired, draft.Seats[handle][lane], fleet)
 			}
 			if refusal != nil {
 				refusal.Seat, refusal.Lane = handle, lane
@@ -1067,41 +1067,39 @@ func checkDraft(w http.ResponseWriter, kind integration.Kind, company *config.Co
 	return true
 }
 
-// notOffered is why want is not something o offers on lane, as a refusal naming
-// the part of the setting it is about, or nil where it is. under is the path
-// every scope entry must sit under where the connection does not list its
-// reach, empty where any entry the vendor accepts is within it ([within]).
+// notOffered is why want is not something o offers on company's lane, called
+// name, as a refusal naming the part of the setting it is about, or nil where it is.
 //
 // A LEVEL IS JUDGED ON WHAT IS LISTED: a fixed set always, and a live-listed
 // one only where it was read just now, since one the vendor did not answer for
 // is the sync's finding and no refusal on a guess. So is a scope entry
 // ([seataccess.Options.ScopeLive]), and an empty scope where the lane requires
-// one is always refused. AT A CONNECTED MODULE an agent is only on or off, and
-// anything else a draft sets there would be saved nowhere.
-func notOffered(kind integration.Kind, lane seataccess.Lane, o seataccess.Options,
-	under string, want seataccess.Desired) *seataccess.OfferRefusal {
+// one is always refused. A CONNECTED MODULE HAS ONLY THE PARTS ITS FILE NAMES,
+// and a draft that sets another is refused: nothing there could mean it.
+func notOffered(company *config.Company, lane seataccess.Lane, name string, o seataccess.Options,
+	want seataccess.Desired) *seataccess.OfferRefusal {
 
 	refuse := func(field seataccess.RefusalField, detail string) *seataccess.OfferRefusal {
 		return &seataccess.OfferRefusal{Field: field, Detail: detail}
 	}
-
-	if !kind.Valid() {
-		for _, set := range []struct {
-			field seataccess.RefusalField
-			is    bool
+	spec := laneSpec(company, lane)
+	if !lane.Valid() {
+		for _, part := range []struct {
+			field    seataccess.RefusalField
+			set, has bool
+			called   string
 		}{
-			{seataccess.FieldLevel, want.Level != ""},
-			{seataccess.FieldPermissions, len(want.Permissions) > 0},
-			{seataccess.FieldScope, len(want.Scope) > 0},
-			{seataccess.FieldGrants, len(want.Grants) > 0},
+			{seataccess.FieldLevel, want.Level != "", spec.Levels, "levels"},
+			{seataccess.FieldPermissions, len(want.Permissions) > 0, false, "permissions to set by their name"},
+			{seataccess.FieldScope, len(want.Scope) > 0, spec.Scoped, "scope to choose"},
+			{seataccess.FieldGrants, len(want.Grants) > 0, spec.Grants, "permissions to give beside a level"},
 		} {
-			if set.is {
-				return refuse(set.field, "an agent is on or off at a connected module, and nothing else is set there")
+			if part.set && !part.has {
+				return refuse(part.field, name+" has no "+part.called)
 			}
 		}
-		return nil
 	}
-	if want.Level != "" && len(o.Levels) > 0 && (o.Live || !liveLevels(kind, lane)) {
+	if want.Level != "" && len(o.Levels) > 0 && (o.Live || !spec.LiveLevels) {
 		// A SET OF LEVELS where the lane takes one (Confluence's space
 		// permissions by operation): every one of them must be offered.
 		if _, listed := o.LevelsOf(want.Level); !listed {
@@ -1116,7 +1114,7 @@ func notOffered(kind integration.Kind, lane seataccess.Lane, o seataccess.Option
 	}
 	if required, missing := o.MissingRequired(want.Level); missing {
 		r := refuse(seataccess.FieldLevel, fmt.Sprintf("%s grants nothing else without %s "+
-			"(%s); add it to the set", seataccess.LaneName(lane), required.Name, required.ID))
+			"(%s); add it to the set", name, required.Name, required.ID))
 		r.Required = required.ID
 		return r
 	}
@@ -1144,7 +1142,7 @@ func notOffered(kind integration.Kind, lane seataccess.Lane, o seataccess.Option
 	}
 	if o.ScopeRequired && want.Enabled && len(want.Scope) == 0 {
 		return refuse(seataccess.FieldScope, fmt.Sprintf("an agent turned on at %s must have at least "+
-			"one scope entry chosen, since one with none can reach nothing", seataccess.LaneName(lane)))
+			"one scope entry chosen, since one with none can reach nothing", name))
 	}
 	if o.ScopeLive {
 		// A SCOPE IS JUDGED ON WHAT WAS READ, as a live-listed level is: an
@@ -1159,7 +1157,7 @@ func notOffered(kind integration.Kind, lane seataccess.Lane, o seataccess.Option
 			}
 		}
 	}
-	if o.ScopeOpen && under != "" {
+	if under := within(company, lane); o.ScopeOpen && under != "" {
 		prefix := strings.ToLower(strings.Trim(under, "/")) + "/"
 		for _, entry := range want.Scope {
 			if !strings.HasPrefix(strings.ToLower(strings.TrimSpace(entry)), prefix) {
@@ -1196,15 +1194,15 @@ func within(company *config.Company, lane seataccess.Lane) string {
 	return strings.TrimSpace(company.Integrations.GitLab.Provisioning.Group)
 }
 
-// liveLevels reports a lane whose levels the vendor lists live rather than
-// from a fixed set ([seataccess.LaneSpec.LiveLevels]).
-func liveLevels(kind integration.Kind, lane seataccess.Lane) bool {
-	vendor, ok := seataccess.Lookup(kind)
+// laneSpec is what company's lane can hold, as its vendor says; empty for one that
+// nothing in this build answers for.
+func laneSpec(company *config.Company, lane seataccess.Lane) seataccess.LaneSpec {
+	vendor, ok := seataccess.VendorOf(company, lane.Kind())
 	if !ok {
-		return false
+		return seataccess.LaneSpec{}
 	}
-	spec, ok := vendor.Catalog().Lane(lane)
-	return ok && spec.LiveLevels
+	spec, _ := vendor.Catalog().Lane(lane)
+	return spec
 }
 
 // refusedOutside refuses a remove or a turn back on of an account managed
