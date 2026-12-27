@@ -3,8 +3,12 @@
 package walled
 
 // StartAgain gives nothing up here, and starts nothing again: every wall is Linux's. It
-// yields the processors, and returns nil.
-func StartAgain(Keep, func(wall string) []string) error {
+// yields the processors and returns nil, or [ErrNoLock] where there is to be no process
+// without Landlock.
+func StartAgain(keep Keep, _ func(wall string) []string) error {
+	if keep.Must {
+		return ErrNoLock
+	}
 	yield()
 	return nil
 }

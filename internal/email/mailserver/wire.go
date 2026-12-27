@@ -74,7 +74,8 @@ type kind string
 const (
 	kindTXT kind = "txt"
 	kindMX  kind = "mx"
-	kindIP  kind = "ip"
+	kindIP4 kind = "ip4" // the addresses of a name, of one family
+	kindIP6 kind = "ip6"
 	kindPTR kind = "ptr" // the names of an address
 )
 

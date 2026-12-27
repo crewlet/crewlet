@@ -18,7 +18,7 @@ func TestAPathRendersAsTheAuthoredSpelling(t *testing.T) {
 	}{
 		{nil, ""},
 		{field("name"), "name"},
-		{field("integrations.datadog.route_to"), "integrations.datadog.route_to"},
+		{field("integrations.gitlab.url"), "integrations.gitlab.url"},
 		{at(idx(field("units"), 0), "roles"), "units[0].roles"},
 		{at(idx(at(idx(field("units"), 2), "children"), 1), "lead"), "units[2].children[1].lead"},
 		{at(entry(field("providers.llm"), "claude-3.5"), "model"), "providers.llm.claude-3.5.model"},

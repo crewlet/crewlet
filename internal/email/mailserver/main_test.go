@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/netip"
 	"os"
 	"slices"
 	"strings"
@@ -46,8 +47,8 @@ const standInCommand = "email-stand-in"
 const client = "93.184.215.14"
 
 // zone is a DNS that is a map, by kind and name: `TXT example.com.`, `A mail.example.com.`,
-// `MX example.com.`, `PTR 93.184.215.14`. What is not in it there is not, and what is there
-// without a record is silent. It writes down what it is asked.
+// `AAAA mail.example.com.`, `MX example.com.`, `PTR 93.184.215.14`. What is not in it there is
+// not, and what is there without a record is silent. It writes down what it is asked.
 type zone struct {
 	records map[string][]string
 
@@ -92,10 +93,10 @@ func (z *zone) LookupMX(_ context.Context, name string) (records []*net.MX, err 
 	return records, err
 }
 
-func (z *zone) LookupIPAddr(_ context.Context, name string) (records []net.IPAddr, err error) {
-	ips, err := z.ask("A " + name)
+func (z *zone) LookupNetIP(_ context.Context, network, name string) (records []netip.Addr, err error) {
+	ips, err := z.ask(map[string]string{"ip4": "A ", "ip6": "AAAA "}[network] + name)
 	for _, ip := range ips {
-		records = append(records, net.IPAddr{IP: net.ParseIP(ip)})
+		records = append(records, netip.MustParseAddr(ip))
 	}
 	return records, err
 }

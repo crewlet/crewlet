@@ -27,7 +27,8 @@ type Keep struct {
 	Must bool
 
 	// Room is how many bytes of addresses it may map beside those it has, and Good
-	// whether that holds for good or until it is held again ([Hold]).
+	// whether that holds for good or until it is held again ([Hold]). With no room
+	// it is not held to any: that is left to whoever started it.
 	Room int64
 	Good bool
 }

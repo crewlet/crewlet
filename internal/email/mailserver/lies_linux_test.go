@@ -172,7 +172,7 @@ func TestALieAboutADelivery(t *testing.T) {
 // be or a refusal, and the server goes on.
 func TestWhateverAProcessSays(t *testing.T) {
 	things := []string{
-		`say {"ask":{"kind":"txt","name":"example.com."}}` + "\nhear", `say {"ask":{"kind":"ip","name":"db.internal."}}` + "\nhear",
+		`say {"ask":{"kind":"txt","name":"example.com."}}` + "\nhear", `say {"ask":{"kind":"ip4","name":"db.internal."}}` + "\nhear",
 		`say {"ask":{"kind":"mx","name":"x."},"received":1}`, `say {"ask":null}`, `say {"received":7}`, "say " + aProof, "say " + aReading,
 		`say {}`, `say []`, `say null`, `say 0`, `say {"result":{}}`, `say {"result":{"proven":"unknown","both":"unknown","reason":"private_client"}}`,
 		`say {"broken":"header"}`, `say {"text":""}`, `say {"text":"x","signs":[{"kind":"tag_letters","count":1}]}`, `say {"wants":true}`,

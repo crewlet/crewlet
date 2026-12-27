@@ -114,7 +114,7 @@ func (q *questions) answer(ctx context.Context, said proving) (answer, error) {
 			return answer{}, lie("it asked for the names of an address that is not the client's")
 		}
 		a.Text, err = q.names.LookupAddr(ctx, name)
-	case kindTXT, kindMX, kindIP:
+	case kindTXT, kindMX, kindIP4, kindIP6:
 		if !isAsked(name) {
 			return answer{}, lie("it asked for what is no name")
 		}
@@ -127,11 +127,11 @@ func (q *questions) answer(ctx context.Context, said proving) (answer, error) {
 			for _, r := range records {
 				a.Hosts = append(a.Hosts, host{Name: r.Host, First: r.Pref})
 			}
-		case kindIP:
-			var records []net.IPAddr
-			records, err = q.names.LookupIPAddr(ctx, name)
-			for _, r := range records {
-				if ip, is := shown(r); is {
+		case kindIP4, kindIP6:
+			var records []netip.Addr
+			records, err = q.names.LookupNetIP(ctx, string(said.Ask.Kind), name)
+			for _, ip := range records {
+				if ip, is := shown(ip); is {
 					a.IPs = append(a.IPs, ip)
 				}
 			}
@@ -181,10 +181,9 @@ func isAsked(name string) bool {
 // the internet, so no such address could prove it. BUT THIS MACHINE'S OWN ARE SHOWN: what an
 // SPF record's `exists` is made of answers with one, 127.0.0.2 by RFC 7208's own examples,
 // and says yes by that. Salesforce's do, and its mail would else be nobody's.
-func shown(record net.IPAddr) (netip.Addr, bool) {
-	ip, ok := netip.AddrFromSlice(record.IP)
+func shown(ip netip.Addr) (netip.Addr, bool) {
 	ip = ip.Unmap()
-	return ip, ok && (ip.IsLoopback() || httpx.Public(ip))
+	return ip, ip.IsLoopback() || httpx.Public(ip)
 }
 
 // prove is a proof inside its process.
@@ -237,10 +236,7 @@ func (a asks) LookupMX(ctx context.Context, name string) (records []*net.MX, err
 	return records, err
 }
 
-func (a asks) LookupIPAddr(ctx context.Context, name string) (records []net.IPAddr, err error) {
-	said, err := a.ask(ctx, kindIP, name)
-	for _, ip := range said.IPs {
-		records = append(records, net.IPAddr{IP: ip.AsSlice()})
-	}
-	return records, err
+func (a asks) LookupNetIP(ctx context.Context, network, name string) ([]netip.Addr, error) {
+	said, err := a.ask(ctx, kind(network), name)
+	return said.IPs, err
 }

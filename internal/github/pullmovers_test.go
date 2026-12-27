@@ -6,6 +6,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/codehost"
 	"github.com/crewlet/crewlet/internal/github"
 )
 
@@ -27,11 +28,11 @@ func TestAPullRequestNobodyMovesReadsSo(t *testing.T) {
 			reviewJSON("reviewer", "APPROVED", factsOlder), reviewJSON("reviewer", "PENDING", factsHead),
 			reviewJSON("other", "DISMISSED", factsHead))),
 	})
-	got, err := client.PullMovers(t.Context(), "acme", "web", 41)
+	got, err := client.Change(t.Context(), "acme", "web", 41, codehost.Want{Reviews: true})
 	if err != nil {
-		t.Fatalf("PullMovers: %v", err)
+		t.Fatalf("Change: %v", err)
 	}
-	if !got.Open() || got.Moving() || got.Head != factsHead || got.Author != "builder[bot]" {
+	if got.State != codehost.Open || got.Moving() || got.Head != factsHead || got.Author != "builder[bot]" {
 		t.Errorf("an unreviewed pull request read as %+v, want open, at its head, moved by nobody", got)
 	}
 }
@@ -42,23 +43,23 @@ func TestEveryMoverOfAPullRequestIsSeen(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name, pull, reviews string
-		check               func(github.PullMovers) bool
+		check               func(codehost.Facts) bool
 	}{
 		{"a reviewer asked", moversPull("builder", `[{"login":"Reviewer"}]`, "[]", "null"), "[]",
-			func(m github.PullMovers) bool { return slices.Equal(m.Requested, []string{"reviewer"}) }},
+			func(f codehost.Facts) bool { return slices.Equal(f.WaitsFor, []string{"reviewer"}) }},
 		{"a team asked", moversPull("builder", "[]", `[{"slug":"Web"}]`, "null"), "[]",
-			func(m github.PullMovers) bool { return slices.Equal(m.Requested, []string{"team:web"}) }},
+			func(f codehost.Facts) bool { return slices.Equal(f.WaitsFor, []string{"team:web"}) }},
 		{"a review of the head", moversPull("builder", "[]", "[]", "null"),
 			jsonList(reviewJSON("Reviewer", "CHANGES_REQUESTED", factsHead)),
-			func(m github.PullMovers) bool { return slices.Equal(m.Reviewed, []string{"reviewer"}) }},
+			func(f codehost.Facts) bool { return slices.Equal(f.Reviewed, []string{"reviewer"}) }},
 		{"a merge armed", moversPull("builder", "[]", "[]", `{"merge_method":"squash"}`), "[]",
-			func(m github.PullMovers) bool { return m.AutoMerge }},
+			func(f codehost.Facts) bool { return f.MergesItself }},
 	} {
 		client, _ := newFactsAPI(t, map[string]http.HandlerFunc{
 			factsPull: answer(tc.pull), factsReviews: answer(tc.reviews)})
-		got, err := client.PullMovers(t.Context(), "acme", "web", 41)
+		got, err := client.Change(t.Context(), "acme", "web", 41, codehost.Want{Reviews: true})
 		if err != nil {
-			t.Fatalf("%s: PullMovers: %v", tc.name, err)
+			t.Fatalf("%s: Change: %v", tc.name, err)
 		}
 		if !got.Moving() || !tc.check(got) {
 			t.Errorf("%s: read as %+v, want it moving", tc.name, got)
@@ -73,8 +74,8 @@ func TestASettledPullRequestReadsNoReviewsAndAnUnreadOneFails(t *testing.T) {
 	client, api := newFactsAPI(t, map[string]http.HandlerFunc{
 		factsPull: answer(`{"state":"closed","merged":true,"merged_at":"2026-03-06T09:00:00Z",` +
 			`"head":{"sha":"` + factsHead + `"},"user":{"login":"builder"}}`)})
-	got, err := client.PullMovers(t.Context(), "acme", "web", 41)
-	if err != nil || got.Open() || !got.Merged || got.MergedAt == nil {
+	got, err := client.Change(t.Context(), "acme", "web", 41, codehost.Want{Reviews: true})
+	if err != nil || got.State != codehost.Merged || got.At.IsZero() {
 		t.Fatalf("a merged pull request read as %+v (%v)", got, err)
 	}
 	if n := api.count(factsReviews); n != 0 {
@@ -84,7 +85,7 @@ func TestASettledPullRequestReadsNoReviewsAndAnUnreadOneFails(t *testing.T) {
 		factsPull:    answer(moversPull("builder", "[]", "[]", "null")),
 		factsReviews: refuse(http.StatusForbidden)})
 	var refused *github.APIError
-	if _, err := client.PullMovers(t.Context(), "acme", "web", 41); !errors.As(err, &refused) {
+	if _, err := client.Change(t.Context(), "acme", "web", 41, codehost.Want{Reviews: true}); !errors.As(err, &refused) {
 		t.Errorf("reviews the host refused read as %v, want the refusal", err)
 	}
 }

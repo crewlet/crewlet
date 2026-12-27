@@ -26,9 +26,9 @@ func emailInstruments() []Instrument {
 			Name: EmailDNSQuestions, Kind: KindCounter, Unit: UnitCount,
 			Attributes: []string{"kind", "outcome"},
 			Shows: "The DNS questions that it took to prove who wrote an email, by what was asked for " +
-				"(`txt`, `mx`, `ip`, `ptr`) and what came of it: `records`, `none`, or `silence` where " +
-				"nobody said. An email that hangs on a silent answer is asked to come again later, so " +
-				"a run of `silence` is email that does not arrive: look at this machine's DNS servers.",
+				"(`txt`, `mx`, `ip4`, `ip6`, `ptr`) and what came of it: `records`, `none`, or `silence` " +
+				"where nobody said. An email that hangs on a silent answer is asked to come again later, " +
+				"so a run of `silence` is email that does not arrive: look at this machine's DNS servers.",
 		},
 	}
 }

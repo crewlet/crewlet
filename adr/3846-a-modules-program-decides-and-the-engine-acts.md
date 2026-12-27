@@ -7,6 +7,7 @@
   - `internal/module/ask.TestWhatOnlyLooksChangesNothing`
   - `internal/module/ask.TestASecretIsSealedBeforeTheProgramReadsOn`
   - `internal/module/ask.TestARunThatWroteAndHasNoAnswerSaysSo`
+  - `internal/module/ask.TestAPlanChangesNothing`
   - `internal/module/call.TestWhatAProgramMayNotSendStaysHere`
   - `internal/module/host.TestAStandInIsAskedAsAProgramIs`
   - `internal/engine.TestAModuleWhoseProgramCannotRunIsNotInstalled`
@@ -34,6 +35,11 @@ loses nothing the app made.
 send what reads, and any other request is refused before it leaves. A preview can then be
 asked at any time, by anybody who may see the page.
 
+**A change that somebody has to allow is planned, not made.** The program looks, and
+answers what the call would change and the requests that change it. The engine shows
+those, and sends them itself once they are allowed (ADR-0171), so what a person read is
+what is sent.
+
 **A run without an answer says whether something may have changed.** The engine knows,
 since each request passes it. Whoever asked looks at the app before asking again, and an
 agent is told the same.
@@ -55,7 +61,7 @@ the program says of itself.
 
 **An answer that lists the requests to send**, so that a program needs no conversation,
 does for one request and not for the next that depends on it: a list with pages, an
-account and then its key.
+account and then its key. It is right only where a person reads the requests first.
 
 **Refusing to start on a node too small for its modules**, as a node does for Gitlet's
 transfers, would let an install made on one node stop another for good.

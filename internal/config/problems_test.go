@@ -223,7 +223,6 @@ var humanSeatKeys = []humanSeatKey{
 	{"code", "{access: review}", codeAccessOnHuman},
 	{"integrations.github", "{enabled: false}", githubAppOnHuman},
 	{"health_tools", "true", healthOnHuman},
-	{"integrations.datadog", "{enabled: false}", seatAccessOnHumanSeat},
 	{"integrations.gitlab", "{enabled: false}", seatAccessOnHumanSeat},
 	{"integrations.jira", "{enabled: false}", seatAccessOnHumanSeat},
 	{"integrations.confluence", "{enabled: false}", seatAccessOnHumanSeat},

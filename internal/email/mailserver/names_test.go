@@ -8,8 +8,6 @@ import (
 	"io"
 	"net"
 	"net/netip"
-	"reflect"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -47,12 +45,38 @@ func (n *noted) LookupAddr(_ context.Context, a string) ([]string, error) {
 	return nil, n.note("ptr", a)
 }
 
+// ways are the ones there are to ask a resolver, by the type of what it is asked for. Each
+// says how many records came.
+var ways = map[dnsmessage.Type]func(context.Context, mailproof.Resolver) (int, error){
+	dnsmessage.TypeTXT: func(ctx context.Context, r mailproof.Resolver) (int, error) {
+		records, err := r.LookupTXT(ctx, "example.com")
+		return len(records), err
+	},
+	dnsmessage.TypeMX: func(ctx context.Context, r mailproof.Resolver) (int, error) {
+		records, err := r.LookupMX(ctx, "example.com")
+		return len(records), err
+	},
+	dnsmessage.TypeA: func(ctx context.Context, r mailproof.Resolver) (int, error) {
+		records, err := r.LookupNetIP(ctx, "ip4", "example.com")
+		return len(records), err
+	},
+	dnsmessage.TypeAAAA: func(ctx context.Context, r mailproof.Resolver) (int, error) {
+		records, err := r.LookupNetIP(ctx, "ip6", "example.com")
+		return len(records), err
+	},
+	dnsmessage.TypePTR: func(ctx context.Context, r mailproof.Resolver) (int, error) {
+		records, err := r.LookupAddr(ctx, client)
+		return len(records), err
+	},
+}
+
 // all asks a resolver for name in every way there is one to be asked for.
 func all(ctx context.Context, r mailproof.Resolver, name string) []error {
 	_, txt := r.LookupTXT(ctx, name)
 	_, mx := r.LookupMX(ctx, name)
-	_, ip := r.LookupIPAddr(ctx, name)
-	return []error{txt, mx, ip}
+	_, four := r.LookupNetIP(ctx, "ip4", name)
+	_, six := r.LookupNetIP(ctx, "ip6", name)
+	return []error{txt, mx, four, six}
 }
 
 // A NAME WITHOUT A DOT AT ITS END IS TRIED IN THE SEARCH DOMAINS OF THIS MACHINE FIRST, and
@@ -62,19 +86,16 @@ func TestEveryNameEndsWithADot(t *testing.T) {
 		n := &noted{}
 		all(t.Context(), names{n}, name)
 		want := strings.TrimSuffix(name, ".") + "."
-		slices.Sort(n.asked)
-		if got := strings.Join(n.asked, "\n"); got != fmt.Sprintf("ip4 %[1]s\nip6 %[1]s\nmx %[1]s\ntxt %[1]s", want) {
+		if got := strings.Join(n.asked, "\n"); got != fmt.Sprintf("txt %[1]s\nmx %[1]s\nip4 %[1]s\nip6 %[1]s", want) {
 			t.Errorf("for %q the DNS is asked %q", name, n.asked)
 		}
 	}
-	// And the ones that the engine asks with by itself do so through these names.
-	if real, is := Names().(names); !is || real.dns == nil {
-		t.Errorf("Names is %T", Names())
-	} else if r, is := real.dns.(*net.Resolver); !is || !r.PreferGo || !r.StrictErrors {
-		t.Errorf("they are asked for with %+v", real.dns)
-	}
-	if s := New(Options{}); s.names != Names() && !reflect.DeepEqual(s.names, Names()) {
-		t.Errorf("a server asks with %T", s.names)
+	// And a server asks through these names where nobody says otherwise, which are Go's own.
+	for _, r := range []mailproof.Resolver{Names(), New(Options{}).names} {
+		of, is := r.(names)
+		if dns, own := of.dns.(*net.Resolver); !is || !own || !dns.PreferGo || !dns.StrictErrors {
+			t.Errorf("the names are %T over %+v", r, of.dns)
+		}
 	}
 }
 
@@ -107,18 +128,19 @@ func TestANameInsideANetworkIsNotAskedFor(t *testing.T) {
 // records are what a DNS server of these cases has, by type.
 type records map[dnsmessage.Type][]dnsmessage.ResourceBody
 
-// server is a DNS server that a case plays: what it answers to one question, or nil for one
-// that it is silent about.
-type server func(q dnsmessage.Question) (dnsmessage.RCode, records, bool)
+// server is a DNS server that a case plays: what it answers to one question, or that it is
+// silent.
+type server func(q dnsmessage.Question) (code dnsmessage.RCode, has records, speaks bool)
 
-// asked is Go's own resolver over that server. It is asked over pipes, so that a silence costs
+// asked is who [Names] asks, over that server. It is asked over pipes, so that a silence costs
 // a case no time.
 func (s server) asked() names {
-	return names{&net.Resolver{PreferGo: true, StrictErrors: true, Dial: func(context.Context, string, string) (net.Conn, error) {
+	return names{resolver(func(context.Context, string, string) (net.Conn, error) {
 		near, far := net.Pipe()
 		go func() {
 			defer func() { _ = far.Close() }()
 			for {
+				// To Go a pipe is a TCP connection, on which each message has its length ahead.
 				var size [2]byte
 				if _, err := io.ReadFull(far, size[:]); err != nil {
 					return
@@ -135,7 +157,7 @@ func (s server) asked() names {
 			}
 		}()
 		return near, nil
-	}}}
+	})}
 }
 
 func (s server) reply(text []byte) []byte {
@@ -169,7 +191,7 @@ func (s server) reply(text []byte) []byte {
 	return reply
 }
 
-// full is a server with a record of each type for any name.
+// full is a server's records, one of each type for any name.
 var full = records{
 	dnsmessage.TypeA:    {&dnsmessage.AResource{A: netip.MustParseAddr(client).As4()}},
 	dnsmessage.TypeAAAA: {&dnsmessage.AAAAResource{AAAA: netip.MustParseAddr("2606:4700::1").As16()}},
@@ -178,8 +200,20 @@ var full = records{
 	dnsmessage.TypePTR:  {&dnsmessage.PTRResource{PTR: dnsmessage.MustNewName("server.example.com.")}},
 }
 
-// faults are the ways a DNS server has to give no answer, each of them for every question or
-// for one type alone.
+// answers is a server that has them all. Go reads how to ask at its first question, and
+// keeps that for whoever asks next: so each case that has a clock of its own asks once before.
+var answers = server(func(dnsmessage.Question) (dnsmessage.RCode, records, bool) { return 0, full, true })
+
+func askOnce(t *testing.T) {
+	t.Helper()
+	for _, err := range all(t.Context(), answers.asked(), "example.com") {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// faults are the ways a DNS server has to give no answer.
 var faults = map[string]struct {
 	code   dnsmessage.RCode
 	speaks bool
@@ -197,58 +231,33 @@ var faults = map[string]struct {
 // not ask others and does not know.
 const nonsense, elsewhere = dnsmessage.RCode(1000), dnsmessage.RCode(1001)
 
+// Every error of the names is one of two, and nothing is wrapped around it: the libraries that
+// ask through them look at the error's own type, and take any other for a no.
+func isSilent(err error) bool {
+	said, is := err.(*net.DNSError) //nolint:errorlint // that nothing is around it is what is asked
+	return is && said.IsTemporary && !said.IsNotFound && said.Name == ""
+}
+
+func isNone(err error) bool {
+	said, is := err.(*net.DNSError) //nolint:errorlint // as above
+	return is && said.IsNotFound && !said.Temporary() && said.Name == ""
+}
+
 // NO FAULT OF THE DNS IS AN ANSWER: whatever goes wrong there, what comes of it is that nobody
 // said, and never that there is no such record.
 func TestNoFaultOfDNSBecomesANo(t *testing.T) {
-	kinds := map[dnsmessage.Type]func(context.Context, names) (int, error){
-		dnsmessage.TypeTXT: func(ctx context.Context, n names) (int, error) {
-			r, err := n.LookupTXT(ctx, "example.com")
-			return len(r), err
-		},
-		dnsmessage.TypeMX: func(ctx context.Context, n names) (int, error) {
-			r, err := n.LookupMX(ctx, "example.com")
-			return len(r), err
-		},
-		dnsmessage.TypeA: func(ctx context.Context, n names) (int, error) {
-			r, err := n.LookupIPAddr(ctx, "example.com")
-			return len(r), err
-		},
-		dnsmessage.TypeAAAA: func(ctx context.Context, n names) (int, error) {
-			r, err := n.LookupIPAddr(ctx, "example.com")
-			return len(r), err
-		},
-		dnsmessage.TypePTR: func(ctx context.Context, n names) (int, error) {
-			r, err := n.LookupAddr(ctx, client)
-			return len(r), err
-		},
-	}
-	silence := func(err error) bool {
-		var said *net.DNSError
-		return errors.As(err, &said) && said.Temporary() && !said.IsNotFound && said.Name == "" && err == error(said)
-	}
-	none := func(err error) bool {
-		var said *net.DNSError
-		return errors.As(err, &said) && said.IsNotFound && !said.Temporary() && err == error(said)
-	}
-	// Go reads how to ask at the first question of a kind, and keeps that for all bubbles.
-	answers := server(func(dnsmessage.Question) (dnsmessage.RCode, records, bool) { return 0, full, true })
-	for _, err := range all(t.Context(), answers.asked(), "example.com") {
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	for kind, ask := range kinds {
-		both := kind == dnsmessage.TypeA || kind == dnsmessage.TypeAAAA
+	askOnce(t)
+	for kind, ask := range ways {
 		for name, c := range map[string]struct {
 			server server
 			many   int
 			right  func(error) bool
 		}{
-			"records": {answers, map[bool]int{false: 1, true: 2}[both], func(err error) bool { return err == nil }},
+			"records": {answers, 1, func(err error) bool { return err == nil }},
 			"no such name": {func(dnsmessage.Question) (dnsmessage.RCode, records, bool) {
 				return dnsmessage.RCodeNameError, nil, true
-			}, 0, none},
-			"no such record": {func(dnsmessage.Question) (dnsmessage.RCode, records, bool) { return 0, nil, true }, 0, none},
+			}, 0, isNone},
+			"no such record": {func(dnsmessage.Question) (dnsmessage.RCode, records, bool) { return 0, nil, true }, 0, isNone},
 		} {
 			synctest.Test(t, func(t *testing.T) {
 				if many, err := ask(t.Context(), c.server.asked()); many != c.many || !c.right(err) {
@@ -259,47 +268,112 @@ func TestNoFaultOfDNSBecomesANo(t *testing.T) {
 		for name, fault := range faults {
 			synctest.Test(t, func(t *testing.T) {
 				every := server(func(dnsmessage.Question) (dnsmessage.RCode, records, bool) { return fault.code, nil, fault.speaks })
-				if many, err := ask(t.Context(), every.asked()); many != 0 || !silence(err) {
+				if many, err := ask(t.Context(), every.asked()); many != 0 || !isSilent(err) {
 					t.Errorf("%v, %s: %d records and %#v", kind, name, many, err)
-				}
-				// Half an answer is one of the two families of addresses. The other half
-				// is beside the error, for whoever needs no more.
-				one := server(func(q dnsmessage.Question) (dnsmessage.RCode, records, bool) {
-					if q.Type == kind {
-						return fault.code, nil, fault.speaks
-					}
-					return 0, full, true
-				})
-				if many, err := ask(t.Context(), one.asked()); both && many != 1 || !both && many != 0 || !silence(err) {
-					t.Errorf("%v alone, %s: %d records and %#v", kind, name, many, err)
 				}
 			})
 		}
 	}
 }
 
-// ONE FAMILY OF ADDRESSES IS A WHOLE ANSWER where there is none of the other.
-func TestAHostWithOneFamilyOfAddresses(t *testing.T) {
-	for _, has := range []dnsmessage.Type{dnsmessage.TypeA, dnsmessage.TypeAAAA} {
-		for _, code := range []dnsmessage.RCode{dnsmessage.RCodeSuccess, dnsmessage.RCodeNameError} {
-			s := server(func(q dnsmessage.Question) (dnsmessage.RCode, records, bool) {
-				if q.Type == has {
-					return 0, full, true
-				}
-				return code, nil, true
-			})
-			if all, err := s.asked().LookupIPAddr(t.Context(), "example.com"); err != nil || len(all) != 1 || (all[0].IP.To4() != nil) != (has == dnsmessage.TypeA) {
-				t.Errorf("with %v alone and %v for the other it is %v, %v", has, code, all, err)
-			}
+// HALF AN ANSWER LOOKS LIKE A WHOLE ONE: of a name's two families of addresses Go shows the
+// one there is, though a server refused to say what there is of the other. So nobody asks for
+// both at once, and what is wrong with one is nothing to the other.
+func TestOneFamilyOfAddressesAtATime(t *testing.T) {
+	askOnce(t)
+	n := &noted{}
+	for _, network := range []string{"ip", "", "tcp4", "IP4"} {
+		if ips, err := (names{n}).LookupNetIP(t.Context(), network, "example.com"); len(ips) > 0 || !isSilent(err) || len(n.asked) > 0 {
+			t.Errorf("asked for %q it says %v, %v, and asks %q", network, ips, err, n.asked)
 		}
+	}
+	for has, other := range map[dnsmessage.Type]dnsmessage.Type{dnsmessage.TypeA: dnsmessage.TypeAAAA, dnsmessage.TypeAAAA: dnsmessage.TypeA} {
+		for name, fault := range faults {
+			synctest.Test(t, func(t *testing.T) {
+				half := server(func(q dnsmessage.Question) (dnsmessage.RCode, records, bool) {
+					if q.Type == has {
+						return 0, full, true
+					}
+					return fault.code, nil, fault.speaks
+				}).asked()
+				if many, err := ways[has](t.Context(), half); many != 1 || err != nil {
+					t.Errorf("%v, and of the other %s: %d records and %v", has, name, many, err)
+				}
+				if many, err := ways[other](t.Context(), half); many != 0 || !isSilent(err) {
+					t.Errorf("%v, of which %s: %d records and %v", other, name, many, err)
+				}
+			})
+		}
+	}
+}
+
+// A NAME THAT IS NONE IS ITS OWNER'S DOING AND NO SILENCE: a server whose reverse name is
+// broken would else be asked to come back for ever.
+func TestANameThatIsNoneIsLeftOut(t *testing.T) {
+	const good, bad = "mx.example.com.", "my server.example.com."
+	mx := func(host string) dnsmessage.ResourceBody {
+		return &dnsmessage.MXResource{MX: dnsmessage.MustNewName(host)}
+	}
+	ptr := func(name string) dnsmessage.ResourceBody {
+		return &dnsmessage.PTRResource{PTR: dnsmessage.MustNewName(name)}
+	}
+	for kind, of := range map[dnsmessage.Type]func(string) dnsmessage.ResourceBody{dnsmessage.TypeMX: mx, dnsmessage.TypePTR: ptr} {
+		has := func(names ...string) server {
+			var bodies []dnsmessage.ResourceBody
+			for _, name := range names {
+				bodies = append(bodies, of(name))
+			}
+			return func(dnsmessage.Question) (dnsmessage.RCode, records, bool) { return 0, records{kind: bodies}, true }
+		}
+		if many, err := ways[kind](t.Context(), has(bad, good).asked()); many != 1 || err != nil {
+			t.Errorf("%v: beside a good one it comes to %d records and %v", kind, many, err)
+		}
+		if many, err := ways[kind](t.Context(), has(bad).asked()); many != 0 || !isNone(err) {
+			t.Errorf("%v: alone it comes to %d records and %v", kind, many, err)
+		}
+	}
+}
+
+// NOBODY WAITS FOR AN ANSWER THAT NOBODY WANTS ANY MORE. Go would, for as long as a DNS server
+// may take, and an email whose sender has left would keep the place of another.
+func TestACallerThatHasGoneWaitsForNoDNSServer(t *testing.T) {
+	askOnce(t)
+	silent := server(func(dnsmessage.Question) (dnsmessage.RCode, records, bool) { return 0, nil, false })
+	for kind, ask := range ways {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, leave := context.WithCancel(t.Context())
+			came := make(chan error, 1)
+			go func() {
+				_, err := ask(ctx, silent.asked())
+				came <- err
+			}()
+			synctest.Wait()
+			leave()
+			synctest.Wait()
+			select {
+			case err := <-came:
+				if !isSilent(err) {
+					t.Errorf("%v: it comes to %v", kind, err)
+				}
+			default:
+				t.Errorf("%v: the question goes on", kind)
+			}
+		})
+	}
+}
+
+// The hosts file may have a name with addresses of the other family alone, which Go says in
+// words of its own.
+func TestANameWithTheOtherFamilyOfAddressesAloneHasNone(t *testing.T) {
+	other := &net.AddrError{Err: "no suitable address found", Addr: "mail.example.com."}
+	if records, err := settled[netip.Addr](nil, &net.OpError{Op: "lookup", Err: other}); len(records) > 0 || !isNone(err) {
+		t.Errorf("it comes to %v, %v", records, err)
 	}
 }
 
 // AN ERROR HOLDS NOTHING A STRANGER CHOSE, and says of the DNS server what there is to say.
 func TestAnErrorOfTheDNSNamesNobody(t *testing.T) {
-	refused := names{&net.Resolver{PreferGo: true, StrictErrors: true, Dial: func(context.Context, string, string) (net.Conn, error) {
-		return nil, errors.New("connection refused")
-	}}}
+	refused := names{resolver(func(context.Context, string, string) (net.Conn, error) { return nil, errors.New("connection refused") })}
 	for _, err := range all(t.Context(), refused, "a-stranger-chose-this.example.com") {
 		if err == nil || strings.Contains(err.Error(), "stranger") || !strings.Contains(err.Error(), "connection refused") {
 			t.Errorf("it is %v", err)
@@ -313,9 +387,11 @@ func TestAnAddressIsNoName(t *testing.T) {
 		t.Errorf("the DNS is asked for %v", q)
 		return 0, full, true
 	})
-	for _, name := range []string{"10.0.0.1", client} {
-		if all, err := s.asked().LookupIPAddr(t.Context(), name); len(all) > 0 || !errors.Is(err, errNone) {
-			t.Errorf("%s has %v, %v", name, all, err)
+	for _, name := range []string{"10.0.0.1", client, "2606:4700::1", "::ffff:10.0.0.1"} {
+		for _, err := range all(t.Context(), s.asked(), name) {
+			if !isNone(err) {
+				t.Errorf("%s comes to %v", name, err)
+			}
 		}
 	}
 }
@@ -334,9 +410,9 @@ func (s aSlowOne) wait(ctx context.Context) error {
 
 func (s aSlowOne) LookupTXT(ctx context.Context, _ string) ([]string, error) { return nil, s.wait(ctx) }
 func (s aSlowOne) LookupMX(ctx context.Context, _ string) ([]*net.MX, error) { return nil, s.wait(ctx) }
-func (s aSlowOne) LookupIPAddr(ctx context.Context, _ string) ([]net.IPAddr, error) {
+func (s aSlowOne) LookupAddr(ctx context.Context, _ string) ([]string, error) {
 	return nil, s.wait(ctx)
 }
-func (s aSlowOne) LookupAddr(ctx context.Context, _ string) ([]string, error) {
+func (s aSlowOne) LookupNetIP(ctx context.Context, _, _ string) ([]netip.Addr, error) {
 	return nil, s.wait(ctx)
 }

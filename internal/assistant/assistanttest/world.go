@@ -137,16 +137,16 @@ func World() map[string]any {
 					"needs": "google_cloud", "connected": true, "done": true},
 				map[string]any{"id": "turn-google-play-on", "title": "Turn Google Play on", "where": "Crewlet", "asks": []any{"enabled"},
 					"text": []any{map[string]any{"text": "Press Connect here."}}, "done": false}}}),
-		// DATADOG'S AGENTS TAB: the QA engineer off, and the roles the
-		// organization lists, under the company revision's tag.
-		"/setup/integrations/datadog/access": Entity(`"rev-4"`, map[string]any{
-			"kind": "datadog", "revision": "rev-4", "syncing": false,
-			"options": []any{map[string]any{"lane": "datadog", "live": true, "levels": []any{
-				map[string]any{"id": "role-ro", "name": "Datadog Read Only Role"},
-				map[string]any{"id": "role-admin", "name": "Datadog Admin Role",
+		// GITLAB'S AGENTS TAB: the QA engineer off, and the roles it
+		// offers, under the company revision's tag.
+		"/setup/integrations/gitlab/access": Entity(`"rev-4"`, map[string]any{
+			"kind": "gitlab", "revision": "rev-4", "syncing": false,
+			"options": []any{map[string]any{"lane": "gitlab", "live": true, "levels": []any{
+				map[string]any{"id": "20", "name": "Reporter"},
+				map[string]any{"id": "40", "name": "Maintainer",
 					"administers": true}}}},
 			"seats": []any{map[string]any{"handle": "qa", "name": "QA Engineer",
-				"lanes": map[string]any{"datadog": map[string]any{
+				"lanes": map[string]any{"gitlab": map[string]any{
 					"desired": map[string]any{"enabled": false}, "observed": map[string]any{
 						"exists": false, "enabled": false}, "plan": []any{}, "tool": "off"}}}}}),
 	}
@@ -216,8 +216,8 @@ var ProposalArgs = map[string]map[string]any{
 		"removes": []any{"ada"}},
 	"leave_chat_room":  {"channel": RecordID},
 	"set_token_budget": {"seat": "qa", "window": "day", "tokens": float64(1500000)},
-	"set_seat_access": {"handle": "qa", "integration": "datadog", "enabled": true,
-		"access": "Datadog Read Only Role"},
+	"set_seat_access": {"handle": "qa", "integration": "gitlab", "enabled": true,
+		"access": "Reporter"},
 	"do_setup_step":          {"integration": "google_play", "step": "enabled"},
 	"add_atlas_entry":        {"kind": "service", "key": "billing", "name": "Billing"},
 	"correct_atlas_fact":     {"atlas_entry": AtlasServiceID, "fact": "environment", "value": "staging"},

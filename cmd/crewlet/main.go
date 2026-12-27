@@ -350,6 +350,10 @@ Usage:
                               other node takes requests
   crewlet fleet log <node>    What a node logged, the last hour unless -since says
                               otherwise, for whoever has no account on its machine
+  crewlet fleet programs <node>  What runs on a node's machine and how much of it each
+                              program takes, watched for two seconds
+  crewlet fleet profile <node>  What a node's engine is busy with and what it waits
+                              for, by places in the code, watched for five seconds
   crewlet fleet broker <cmd>  The fleet broker's members, as the nodes advertise them
                               and as its metadata group counts them: list, and
                               remove a member that is gone for good
@@ -1343,14 +1347,6 @@ func runEngine(args []string, stderr io.Writer, bind bindFunc, parent enginepare
 	// rather than tearing down at the third-party app and leaving the block.
 	if configSurface != nil {
 		e.UseConfigWriter(engineConfigWriter{surface: configSurface})
-		// The company moves onto per-seat access before seats start, on
-		// every estate node (the first writer wins the revision's
-		// compare-and-set). Safe because of the revision's gate, not this
-		// order: no seat is acted on until the document marks the
-		// integration migrated, so an early pass or an unanswering vendor
-		// changes nothing.
-		migrateSeatAccessOnce(ctx, e, configSurface,
-			fleetsecrets.New(e.Backends().Fleet, cipher), log)
 	}
 
 	// One process is engine and API, sharing one broker and store; every
@@ -1383,11 +1379,7 @@ func runEngine(args []string, stderr io.Writer, bind bindFunc, parent enginepare
 	// a node that has claimed nothing.
 	go reconciler.Run(ctx)
 
-	// Keeps looking: an integration left gated because its vendor did not
-	// answer, or connected since, is migrated by a later attempt.
 	if configSurface != nil {
-		go keepMigratingSeatAccess(ctx, e, configSurface,
-			fleetsecrets.New(e.Backends().Fleet, cipher), log)
 		// Lapsed agent grants leave the document once no credential holds
 		// them, with the requests nobody answered.
 		go keepSweepingGrants(ctx, e, configSurface, log)

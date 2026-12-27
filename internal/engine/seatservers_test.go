@@ -186,7 +186,6 @@ func TestASeatChildWhoseCredentialIsSealedAfterTheClaimStartsOnceItIs(t *testing
 func provisioningCompany(starts string) string {
 	return fmt.Sprintf(`
 name: Acme
-seat_access_migrated: [atlassian]
 providers:
   sandbox: {fake: true}
   llm:

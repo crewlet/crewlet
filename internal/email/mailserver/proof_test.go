@@ -2,13 +2,11 @@ package mailserver
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
-	"net"
 	"net/netip"
 	"slices"
 	"strings"
@@ -37,13 +35,14 @@ func TestWhatAProofMayAsk(t *testing.T) {
 		"no name":                      asks1(kindTXT, ""),
 		"a name without its dot":       asks1(kindTXT, "example.com"),
 		"a name in capitals":           asks1(kindMX, "Example.com."),
-		"a name with a part missing":   asks1(kindIP, "example..com."),
-		"a name that begins with one":  asks1(kindIP, ".example.com."),
-		"a dot alone":                  asks1(kindIP, "."),
-		"a name with other signs":      asks1(kindIP, "a b.example.com."),
+		"a name with a part missing":   asks1(kindIP4, "example..com."),
+		"a name that begins with one":  asks1(kindIP4, ".example.com."),
+		"a dot alone":                  asks1(kindIP4, "."),
+		"a name with other signs":      asks1(kindIP4, "a b.example.com."),
 		"a name with a line in it":     asks1(kindTXT, "example.com.\nevil."),
 		"a name that is too long":      asks1(kindTXT, strings.Repeat("abcdefg.", 32)),
 		"a record there is not":        asks1("any", "example.com."),
+		"both families at once":        asks1("ip", "example.com."),
 		"nothing":                      asks1("", ""),
 		"an answer beside it":          {Ask: &question{Kind: kindTXT, Name: "example.com."}, Result: &mailproof.Result{}},
 		"a number beside it":           {Ask: &question{Kind: kindTXT, Name: "example.com."}, Received: 1},
@@ -83,18 +82,27 @@ func TestWhatAProofMayAsk(t *testing.T) {
 // NOBODY LEARNS FROM A PROOF WHAT IS IN THE COMPANY'S NETWORK. An SPF record is a stranger's
 // text, and says yes or no to him by what an address is or that there is one at all.
 func TestAProofShowsNothingOfTheNetwork(t *testing.T) {
-	z := dns(map[string][]string{"A inside.example.com.": {"10.0.0.5", "172.16.3.4", "192.168.1.1", "100.64.0.1", "169.254.169.254", "fd00::1", "fe80::1", "::ffff:10.0.0.6"},
-		"A both.example.com.": {"10.0.0.5", client, "2606:4700::1"}, "A listed.example.com.": {"127.0.0.9"}, "A silent.example.com.": {}})
-	for name, want := range map[string]answer{
-		"inside.example.com.": {},
-		"both.example.com.":   {IPs: []netip.Addr{netip.MustParseAddr(client), netip.MustParseAddr("2606:4700::1")}},
+	four, six, listed := netip.MustParseAddr(client), netip.MustParseAddr("2606:4700::1"), netip.MustParseAddr("127.0.0.9")
+	z := dns(map[string][]string{
+		"A inside.example.com.":    {"10.0.0.5", "172.16.3.4", "192.168.1.1", "100.64.0.1", "169.254.169.254", "0.0.0.0", "168.63.129.16"},
+		"AAAA inside.example.com.": {"fd00::1", "fe80::1", "fe80::1%eth0", "::ffff:10.0.0.6", "::", "ff02::1"},
+		"A both.example.com.":      {"10.0.0.5", client},
+		"AAAA both.example.com.":   {"fd00::1", six.String()},
+		"A listed.example.com.":    {listed.String()},
+		"A silent.example.com.":    {},
+	})
+	for question, want := range map[question]answer{
+		{kindIP4, "inside.example.com."}: {},
+		{kindIP6, "inside.example.com."}: {},
+		{kindIP4, "both.example.com."}:   {IPs: []netip.Addr{four}},
+		{kindIP6, "both.example.com."}:   {IPs: []netip.Addr{six}},
 		// What an `exists` is made of, by which Salesforce lists its servers.
-		"listed.example.com.":  {IPs: []netip.Addr{netip.MustParseAddr("127.0.0.9")}},
-		"nowhere.example.com.": {},
-		"silent.example.com.":  {Silent: true},
+		{kindIP4, "listed.example.com."}:  {IPs: []netip.Addr{listed}},
+		{kindIP4, "nowhere.example.com."}: {},
+		{kindIP4, "silent.example.com."}:  {Silent: true},
 	} {
-		if got, err := asking(z).answer(t.Context(), asks1(kindIP, name)); err != nil || got.Silent != want.Silent || !slices.Equal(got.IPs, want.IPs) {
-			t.Errorf("%s is answered with %+v (%v), want %+v", name, got, err, want)
+		if got, err := asking(z).answer(t.Context(), proving{Ask: &question}); err != nil || got.Silent != want.Silent || !slices.Equal(got.IPs, want.IPs) {
+			t.Errorf("%+v is answered with %+v (%v), want %+v", question, got, err, want)
 		}
 	}
 }
@@ -150,7 +158,7 @@ func strictly(text []byte, v any) error {
 // Whatever the process of a proof says, one line after the other: the engine asks the DNS
 // for no more than a proof may, and what it takes for a result can be one.
 func FuzzWhatAProofSays(f *testing.F) {
-	f.Add([]byte(`{"ask":{"kind":"txt","name":"example.com."}}` + "\n" + `{"ask":{"kind":"ip","name":"db.internal."}}` + "\n" + `{"result":{"proven":"no","both":"no","reason":"no_from"},"received":3}`))
+	f.Add([]byte(`{"ask":{"kind":"txt","name":"example.com."}}` + "\n" + `{"ask":{"kind":"ip4","name":"db.internal."}}` + "\n" + `{"result":{"proven":"no","both":"no","reason":"no_from"},"received":3}`))
 	f.Add([]byte(`{"ask":{"kind":"ptr","name":"93.184.215.14"}}` + "\n" + `{"ask":{"kind":"mx","name":"example.com."},"received":1}`))
 	f.Add([]byte(`{"result":{"writer":"ada@example.com","proven":"yes","domain":"example.com","both":"no","spf":{"domain":"example.com","verdict":"pass","aligned":"yes"}},"received":101}`))
 	f.Add([]byte(`{"ask":{"kind":"ptr","name":"10.0.0.1"}}`))
@@ -188,23 +196,3 @@ func FuzzWhatAProofSays(f *testing.F) {
 
 // The type that answers inside the process is what the libraries ask.
 var _ mailproof.Resolver = asks{}
-
-// silentFor is a DNS that is silent about one question, and else as another.
-type silentFor struct {
-	mailproof.Resolver
-	what string
-}
-
-func (s silentFor) LookupTXT(ctx context.Context, name string) ([]string, error) {
-	if s.what == "TXT "+name {
-		return nil, errSilent
-	}
-	return s.Resolver.LookupTXT(ctx, name)
-}
-
-func (s silentFor) LookupIPAddr(ctx context.Context, name string) ([]net.IPAddr, error) {
-	if s.what == "A "+name {
-		return nil, errSilent
-	}
-	return s.Resolver.LookupIPAddr(ctx, name)
-}

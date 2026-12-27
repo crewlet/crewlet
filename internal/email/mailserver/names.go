@@ -7,7 +7,6 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
-	"sync"
 
 	"github.com/crewlet/crewlet/internal/email/mailproof"
 )
@@ -17,26 +16,30 @@ import (
 //
 //   - NOBODY SAID IS NOT NO. An answer is records, or an error that is a *[net.DNSError]:
 //     with IsNotFound where there are none, and with IsTemporary where nobody said, which
-//     every other failure is. Half an answer is the second, and what there is of it stands
-//     beside the error.
+//     every other failure is.
 //   - Every name is asked for with a dot at its end, so that no search domain of this
 //     machine's is tried, whose catch-all entry would answer for the whole internet.
 //   - Only names on the internet are asked for ([inside]). Any other is not found.
 //
-// No error holds the name that was asked for, since a stranger may have chosen it.
-func Names() mailproof.Resolver {
-	return names{&net.Resolver{PreferGo: true, StrictErrors: true}}
+// The hosts file of this machine comes before the DNS for an address, and for the names of
+// one. No error holds the name that was asked for, since a stranger may have chosen it.
+func Names() mailproof.Resolver { return names{resolver(new(net.Dialer).DialContext)} }
+
+// resolver is Go's own, which reaches its DNS servers by dial.
+func resolver(dial func(ctx context.Context, network, address string) (net.Conn, error)) *net.Resolver {
+	return &net.Resolver{PreferGo: true, StrictErrors: true, Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
+		c, err := dial(ctx, network, address)
+		if err == nil {
+			// It would wait for a silent server to the end of its time, though nobody
+			// waits for the answer any more.
+			context.AfterFunc(ctx, func() { _ = c.Close() })
+		}
+		return c, err
+	}}
 }
 
-// names is [Names] over whoever does the asking, a *[net.Resolver].
-type names struct {
-	dns interface {
-		LookupTXT(ctx context.Context, name string) ([]string, error)
-		LookupMX(ctx context.Context, name string) ([]*net.MX, error)
-		LookupNetIP(ctx context.Context, network, host string) ([]netip.Addr, error)
-		LookupAddr(ctx context.Context, addr string) ([]string, error)
-	}
-}
+// names is [Names] over whoever does the asking.
+type names struct{ dns mailproof.Resolver }
 
 // errNone is that there is no such record.
 var errNone error = &net.DNSError{Err: "there is no such record", IsNotFound: true}
@@ -61,51 +64,45 @@ func (n names) LookupAddr(ctx context.Context, addr string) ([]string, error) {
 	return settled(n.dns.LookupAddr(ctx, addr))
 }
 
-// LookupIPAddr asks for each of the two families by itself. Go's own lookup of both passes
-// over a server that refuses to say what there is of one, and the other then looks like all.
-func (n names) LookupIPAddr(ctx context.Context, name string) ([]net.IPAddr, error) {
+// LookupNetIP asks for one family of addresses, ip4 or ip6. Go would ask for both at once,
+// but passes over a server that refuses to say what there is of one, and what there is of
+// the other then looks like all.
+func (n names) LookupNetIP(ctx context.Context, network, name string) ([]netip.Addr, error) {
 	name, ok := absolute(name)
-	if !ok {
+	switch {
+	case network != "ip4" && network != "ip6":
+		return nil, &net.DNSError{Err: "nobody was asked: ask for ip4 or ip6, and never for both at once", IsTemporary: true}
+	case !ok:
 		return nil, errNone
 	}
-	var six []netip.Addr
-	var errSix error
-	var asked sync.WaitGroup
-	asked.Go(func() { six, errSix = settled(n.dns.LookupNetIP(ctx, "ip6", name)) })
-	four, err := settled(n.dns.LookupNetIP(ctx, "ip4", name))
-	asked.Wait()
-
-	var records []net.IPAddr
-	for _, ip := range slices.Concat(four, six) {
-		records = append(records, net.IPAddr{IP: ip.AsSlice(), Zone: ip.Zone()})
-	}
-	switch {
-	case isSilence(err):
-	case isSilence(errSix):
-		err = errSix
-	case len(records) > 0:
-		err = nil
-	}
-	return records, err
+	return settled(n.dns.LookupNetIP(ctx, network, name))
 }
 
-// settled is what an answer comes to for whoever asks [Names].
+// brokenNames is what Go says beside an answer out of which it left the names that are none.
+// It has no better sign for that.
+const brokenNames = "DNS response contained records which contain invalid names"
+
+// settled is what an answer comes to for whoever asks [Names]. Names that are none are the
+// doing of whoever has the record: what is left without them is the answer, also where that
+// is nothing. Else a server whose reverse name is no name would be asked to come back for
+// ever.
 func settled[T any](records []T, err error) ([]T, error) {
 	var said *net.DNSError
 	var other *net.AddrError // the hosts file has the name, with addresses of the other family
-	known := err == nil || errors.As(err, &said) && !said.Temporary()
+	if errors.As(err, &said) && said.Err == brokenNames {
+		err = nil
+	}
 	switch {
-	case known && len(records) > 0:
-		// Beside an error too: Go leaves out the names in an answer that are none.
+	case err == nil && len(records) > 0:
 		return records, nil
-	case known && (err == nil || said.IsNotFound), errors.As(err, &other):
+	case err == nil, said != nil && said.IsNotFound && !said.Temporary(), errors.As(err, &other):
 		return nil, errNone
 	}
 	silence := &net.DNSError{Err: "no DNS server answered", IsTemporary: true}
 	if said != nil {
 		silence.Err, silence.Server = said.Err, said.Server
 	}
-	return records, silence
+	return nil, silence
 }
 
 func isSilence(err error) bool { return err != nil && !errors.Is(err, errNone) }

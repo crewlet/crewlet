@@ -31,7 +31,7 @@ roles:
     llm: zulu
     integrations:
       slack:
-        enabled: false
+        enabled: true
         bot_token: "${SLACK_BOT_TOKEN_CEO}"
         signing_secret: "${SLACK_SIGNING_SECRET_CEO}"
 units:
@@ -122,7 +122,8 @@ func (w *seatWriter) block(handle, kind string) (map[string]any, bool) {
 	return got, ok
 }
 
-// A SLACK DISCONNECT THAT REMOVES THE ACCOUNTS CLEARS EVERY SEAT'S BLOCK: one
+// A SLACK DISCONNECT THAT REMOVES THE ACCOUNTS CLEARS EVERY SEAT'S BLOCK, that
+// of a seat that is off (sre-lead) too, whose app was kept until then: one
 // naming a deleted app would have the next connect create one nobody chose.
 // The apps and their sealed values are the access sync's; the credentials
 // these seats name came from outside Crewlet, so the teardown deletes none.

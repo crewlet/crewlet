@@ -2,7 +2,11 @@ package types
 
 import (
 	"encoding/json"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"slices"
+	"strconv"
 	"testing"
 )
 
@@ -32,8 +36,11 @@ func TestAnAuxiliaryRecordCarriesNoFailureMark(t *testing.T) {
 	}
 }
 
-// EVERY PURPOSE AND STAGE THIS BUILD PUBLISHES IS ONE IT KNOWS, and an unknown
-// one off the wire is a value rather than a match.
+// EVERY PURPOSE AND STAGE THIS BUILD PUBLISHES IS ONE IT KNOWS, every purpose there is a
+// name for is published, since the ledger refuses the spend of one that is not, and an
+// unknown one off the wire is a value rather than a match.
+//
+// Mutation: leave one out of auxPurposes.
 func TestAuxiliaryPurposesAndStagesAreClosedSets(t *testing.T) {
 	t.Parallel()
 	for _, p := range AuxPurposes() {
@@ -41,10 +48,8 @@ func TestAuxiliaryPurposesAndStagesAreClosedSets(t *testing.T) {
 			t.Errorf("purpose %q is published and not valid", p)
 		}
 	}
-	for _, p := range []AuxPurpose{AuxEmailCheck, AuxEmailSecondCheck} {
-		if !slices.Contains(AuxPurposes(), p) {
-			t.Errorf("a check of email spends on %q, which is no purpose this build publishes", p)
-		}
+	if named := namedPurposes(t); !slices.Equal(named, slices.Sorted(slices.Values(AuxPurposes()))) {
+		t.Errorf("the purposes there is a name for are %q, and this build publishes %q", named, AuxPurposes())
 	}
 	for _, s := range AuxStages {
 		if !s.Valid() {
@@ -93,4 +98,37 @@ func TestAnAuxiliarySummaryNamesTheSpendAndWhoItWasFor(t *testing.T) {
 			}
 		})
 	}
+}
+
+// namedPurposes is every purpose auxiliary.go has a constant for, sorted.
+func namedPurposes(t *testing.T) []AuxPurpose {
+	t.Helper()
+	file, err := parser.ParseFile(token.NewFileSet(), "auxiliary.go", nil, parser.SkipObjectResolution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []AuxPurpose
+	ast.Inspect(file, func(n ast.Node) bool {
+		spec, ok := n.(*ast.ValueSpec)
+		if !ok {
+			return true
+		}
+		if of, typed := spec.Type.(*ast.Ident); !typed || of.Name != "AuxPurpose" {
+			return false
+		}
+		for _, value := range spec.Values {
+			literal, ok := value.(*ast.BasicLit)
+			if !ok {
+				t.Fatalf("a purpose is named by %T, want its text", value)
+			}
+			name, err := strconv.Unquote(literal.Value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, AuxPurpose(name))
+		}
+		return false
+	})
+	slices.Sort(out)
+	return out
 }

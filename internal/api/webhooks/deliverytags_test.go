@@ -66,7 +66,7 @@ func TestADeliveryAddressedToNobodyCarriesNoEmptyTag(t *testing.T) {
 	}
 }
 
-// A HASH THIS EDGE DERIVED IS NOT THE PROVIDER'S ID. The Forge relay, Datadog
+// A HASH THIS EDGE DERIVED IS NOT THE PROVIDER'S ID. The Forge relay
 // and an Atlassian build without the identifier header send no id, and the edge
 // dedupes on a hash of the bytes instead; tagged as the provider's id, that
 // hash drew under "Provider id" on the deliveries panel as though the provider
