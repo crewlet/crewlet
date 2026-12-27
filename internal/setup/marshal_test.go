@@ -87,3 +87,52 @@ func TestMarshallingKeepsTheRestOfTheRequirement(t *testing.T) {
 		}
 	}
 }
+
+// WHAT IS READ OFF THE WIRE ASKS WHAT THE SERVER'S OWN FORM ASKS. A reader of
+// the setup's answer (Ask Crewlet's plans) judges which questions stand by the
+// answers in it, so an answer the wire carries and its reader drops leaves every
+// question under another answer than the default unasked.
+func TestARequirementReadOffTheWireAsksTheSameQuestions(t *testing.T) {
+	t.Parallel()
+	form := []setup.Requirement{
+		{Field: "plan", Label: "Plan", Kind: setup.KindChoice, Default: "team", Stored: "pro", Present: true,
+			Hint: vendortext.Plain("The plan you pay for.")},
+		{Field: "audit_key", Label: "Audit key", Kind: setup.KindSecret, Required: true,
+			AskedWhen: &setup.Gate{Field: "plan", In: []string{"pro"}}},
+		{Field: "team_name", Label: "Team name", Kind: setup.KindText, Required: true,
+			AskedWhen: &setup.Gate{Field: "plan", In: []string{"team"}}},
+	}
+	raw, err := json.Marshal(form)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var read []setup.Requirement
+	if err := json.Unmarshal(raw, &read); err != nil {
+		t.Fatal(err)
+	}
+	if len(read) != len(form) || read[0].Stored != "pro" || read[0].Hint.String() != "The plan you pay for." {
+		t.Fatalf("the form read off the wire is %+v", read)
+	}
+	for i := range form {
+		if got, want := read[i].Asked(read, nil), form[i].Asked(form, nil); got != want {
+			t.Errorf("%s is asked: %v, and off the wire: %v", form[i].Field, want, got)
+		}
+	}
+}
+
+// AND A SECRET READ OFF THE WIRE HOLDS NO VALUE, whatever the document has in its
+// place: the reader is told that it is there and no more.
+func TestASecretReadOffTheWireHoldsNoValue(t *testing.T) {
+	t.Parallel()
+	raw, err := json.Marshal(setup.Requirement{Field: "api_key", Kind: setup.KindSecret, Stored: "a-literal-key", Present: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var read setup.Requirement
+	if err := json.Unmarshal(raw, &read); err != nil {
+		t.Fatal(err)
+	}
+	if read.Stored != "" || !read.Present {
+		t.Errorf("read off the wire, it holds %q and is present: %v", read.Stored, read.Present)
+	}
+}

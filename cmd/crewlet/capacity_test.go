@@ -209,7 +209,7 @@ func newFakeCapacityNode(t *testing.T) *fakeCapacityNode {
 			answer["discarded"] = discardedRecord()
 		}
 		if n.reanchorEvicted > 0 {
-			answer["void_of_evicted"] = n.reanchorEvicted
+			answer["void_of_evicted"], answer["newest_void"] = n.reanchorEvicted, discardedRecord()
 		}
 		maps.Copy(answer, n.reanchorMore)
 		if n.reanchorOver > 0 {
@@ -1255,7 +1255,7 @@ func TestAReanchorDoneAgainSaysWhereItGoesOn(t *testing.T) {
 // A REANCHOR THAT SKIPS A GENERATION SAYS WHAT WENT WITH IT: what the operator gave up, in no
 // words of a restore, and how much the evicted nodes had written there.
 //
-// Mutations: call it written after the restore; leave the evicted ones' count out.
+// Mutations: call it written after the restore; leave the evicted ones' count out, or their newest.
 func TestAReanchorSaysWhatItSkipped(t *testing.T) {
 	t.Parallel()
 	for _, which := range []string{"abandoned", "recreated"} {
@@ -1269,7 +1269,7 @@ func TestAReanchorSaysWhatItSkipped(t *testing.T) {
 		stdout, _, err = cli(t, "retention", "reanchor", base,
 			"-stream", "CREWLET_TRACKER_LOG", "-confirm", "2031-04-02T03:00:00Z", "-discard")
 		if err != nil || !strings.Contains(stdout, "in the generations it skips are applied on no node, as you accepted") ||
-			!strings.Contains(stdout, "op-b-1") || !strings.Contains(stdout, "It also skips 3 records by evicted nodes") ||
+			!strings.Contains(stdout, "op-b-1") || !strings.Contains(stdout, "It also skips 3 records by evicted nodes, which evicting them gave up; the newest was ") ||
 			strings.Contains(stdout, "after the restore") {
 			t.Errorf("%s: the reanchor answered %v:\n%s", which, err, stdout)
 		}
@@ -1302,10 +1302,13 @@ func TestAReanchorOfAReplacedDatabaseSaysWhoLosesByComingBack(t *testing.T) {
 			says: []string{"hold records that the ones of generation 2 never had"}, not: "A trim had removed"},
 		"in the next one, past one whose beginning is trimmed": {over: 2, more: map[string]any{"opener_gone": 3},
 			says: []string{"A trim had removed the record that opened generation 3"}, not: "open already"},
+		"in the open one, without what its last database had read": {more: map[string]any{"read_before": statelog.HeldRecord{
+			StreamCreatedAt: time.Unix(1_700_000_000, 0).UTC(), Seq: 40}},
+			says: []string{"had read up to record 40 of generation 0 before its database was replaced"}, not: "comes back"},
 		"in the open one, which keeps a node out": {
 			more: map[string]any{"evicted": []statelog.EvictedThere{{Node: "node-b", By: "node-a", Seq: 7}},
 				"discarded": statelog.TailRecord{Seq: 9, Kind: "task", Writer: "node-b"}},
-			says: []string{"node-a evicted node-b in that generation, at sequence 7", "crewlet retention readmit node-b -confirm node-b",
+			says: []string{"node-a evicted node-b at sequence 7 of the log", "crewlet retention readmit node-b -confirm node-b",
 				"no node of that generation applies are given up"}, not: "comes back"},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -198,7 +198,7 @@ func TestAReanchorCountsWhatLandedSince(t *testing.T) {
 // the reanchor commits nothing, and the next one's question holds it. What this one gives up none of only moves
 // its record on, past an evicted node's say.
 //
-// Mutations: take the word for what landed since; stop at whatever landed; try at the old end again.
+// Mutations: take the word for what landed since; stop at whatever landed; try at the old end again; leave its newest record out.
 func TestWhatLandsMeanwhileIsNamedBeforeItIsGivenUp(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -234,8 +234,9 @@ func TestWhatLandsMeanwhileIsNamedBeforeItIsGivenUp(t *testing.T) {
 				}
 				return
 			}
-			if err != nil || plan.Generation != 3 || plan.Discarded != nil || plan.VoidOfEvicted != 2 || f.log.seq != 7 {
-				t.Fatalf("Reanchor = %+v (%v) on a log that ends at %d, want it open at 7 over two records of node-x's",
+			if err != nil || plan.Generation != 3 || plan.Discarded != nil || plan.VoidOfEvicted != 2 ||
+				plan.NewestVoid == nil || plan.NewestVoid.Seq != 6 || f.log.seq != 7 {
+				t.Fatalf("Reanchor = %+v (%v) on a log that ends at %d, want it open at 7 over two records of node-x's, the newest at 6",
 					plan, err, f.log.seq)
 			}
 		})
@@ -380,14 +381,14 @@ func TestRowsOlderThanTheNodesOwnReanchorAreToldSo(t *testing.T) {
 		t.Errorf("on a trimmed log Case = %v, want an empty database named as the way on, and what it costs", err)
 	}
 	in.ReanchoredPeers = []string{"node-c"}
-	for first, evicts := range map[uint64]bool{2: false, 1: true} {
-		in.FirstSeq = first
-		if _, _, err = in.Case(); err == nil || !strings.Contains(err.Error(), "Adopt its snapshot") ||
-			!strings.Contains(err.Error(), "this node opened generation 2 itself") ||
-			strings.Contains(err.Error(), "or evict a peer") != evicts {
-			t.Errorf("beside a peer that re-anchored it, on a log from %d, Case = %v, want its snapshot named, whose "+
-				"generation it is, and an eviction where the log takes one: %t", first, err, evicts)
-		}
+	if which, at, passed := in.Case(); which != statelog.ReanchorPassed || at != 1 || passed != nil {
+		t.Errorf("beside a peer that re-anchored it, on a log from 2, Case = %q at %d (%v), want the trim's, which the peers "+
+			"are weighed over", which, at, passed)
+	}
+	in.FirstSeq = 1
+	if _, _, err = in.Case(); err == nil || !strings.Contains(err.Error(), "Adopt its snapshot") ||
+		!strings.Contains(err.Error(), "this node opened generation 2 itself") || !strings.Contains(err.Error(), "or evict a peer") {
+		t.Errorf("beside a peer that re-anchored it, Case = %v, want its snapshot named, whose generation it is, and an eviction", err)
 	}
 }
 

@@ -105,7 +105,8 @@ func TestAConnectionReadsTheSameInBothEncodings(t *testing.T) {
 }
 
 // EVERY WRONG ANSWER IS NAMED AT ITS PLACE, and a name that is neither an
-// integration of the engine's nor an installed module's.
+// integration of the engine's nor an installed module's. One that says where its
+// value is kept is not wrong: the value is judged when it is read.
 func TestAConnectionIsHeldToItsModulesForm(t *testing.T) {
 	t.Parallel()
 	c := connected(t, `integrations:
@@ -114,6 +115,9 @@ func TestAConnectionIsHeldToItsModulesForm(t *testing.T) {
   gone: {module: linear}
   stripe:
     settings: {account: 12, regions: [eu, 7], owner: carol, acount: x}
+  stripe_eu:
+    module: stripe
+    settings: {account: "${STRIPE_EU}", owner: "${STRIPE_EU_OWNER}"}
 roles:
   - name: Ada
     integrations:
@@ -746,6 +750,22 @@ func TestAConnectionsNameIsJudgedBeforeItsForm(t *testing.T) {
 		}
 		if at != tc.at || !strings.Contains(says, tc.says) || (says == "") != (tc.says == "") {
 			t.Errorf("connecting %s as %s is refused at %q: %q, want %q: %q", tc.installed, tc.name, at, says, tc.at, tc.says)
+		}
+	}
+}
+
+// A CONNECTION'S NAME IS NO OTHER PAGE'S: one a company could connect a module
+// under, so none of the engine's own integrations' and nothing that is no name.
+func TestAConnectionsNameIsNoOtherPages(t *testing.T) {
+	t.Parallel()
+	c := connected(t, "", true)
+	for name, want := range map[string]bool{"stripe": true, "stripe_eu": true, "slack": false, "google_cloud": false,
+		"check_interval_seconds": false, "google": false, "store": false, "stripe-eu": false, "Stripe": false, "../secrets": false, "": false} {
+		if got := config.IsConnectionName(name); got != want {
+			t.Errorf("%q is a connection's name: %v, want %v", name, got, want)
+		}
+		if err := c.CanConnect(name, "stripe"); (err == nil) != want {
+			t.Errorf("a module is connected as %q: %v, want that to be %v", name, err, want)
 		}
 	}
 }

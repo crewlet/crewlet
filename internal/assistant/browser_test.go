@@ -96,9 +96,6 @@ func browserRigWith(t *testing.T, extra []string, rounds ...evals.Round) (*assis
 		Rounds: append([]evals.Round{evals.Call("p1", catalog.StartSetupPlanTool,
 			map[string]any{"integration": "app_store_connect"}), evals.Say("First, generate a key.")},
 			rounds...)})
-	// A TITLED CONVERSATION asks the model for no title, which would take a
-	// round of the script from whichever turn runs beside it.
-	f.Store.Seed(f.Person.ID, f.Conversation, "Connect App Store Connect")
 	accepted, err := f.Ask("plan", "Help me connect App Store Connect", nil)
 	if err != nil {
 		t.Fatal(err)

@@ -140,7 +140,7 @@ func rowOf(answer Answer, handle string, lane Lane) (LaneView, Options, LaneAnsw
 		}
 	}
 	la := seat.Lanes[lane]
-	title := answer.laneName(lane)
+	title := answer.LaneName(lane)
 	want, have := la.Desired, la.Observed
 	out := LaneView{Kind: answer.Kind, Lane: lane, Integration: title, Handle: seat.Handle,
 		Name:   SeatRef{Handle: seat.Handle, Name: seat.Name}.Label(),

@@ -173,7 +173,7 @@ func (e *Engine) syncSeatAccess(
 	if in.reads == nil {
 		// A SYNC NO PASS STARTED (a change on the Agents tab) offers what
 		// this node's product last read, as the access routes do.
-		in.reads = e.seatReads(ctx, kind)
+		in.reads = e.seatReads(ctx, kind, company.Config)
 	}
 	report, err := seataccess.Sync(ctx, seataccess.SyncInput{
 		Vendor: vendor,

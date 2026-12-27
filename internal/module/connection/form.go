@@ -111,7 +111,7 @@ func (c *Connection) hidden(agent string) setup.Requirement {
 	}
 	r := setup.Requirement{
 		Field: ModuleField, Label: "Module", Kind: setup.KindText, ConfigPath: c.path("module"),
-		Hidden: true, Default: c.Installed,
+		Connect: true, Hidden: true, Default: c.Installed,
 		Judge: func(value string) string {
 			if value != c.Installed {
 				return "It has to be " + c.Installed + ", the module this form is of."
@@ -195,14 +195,14 @@ func (c *Connection) checked(agent string) []*module.Setting {
 
 // needs is every setting and kept value a check is made with, as a place names
 // it: what its request names, what signs it, and what decides whether one of
-// them is asked at all.
+// them is asked at all. A program is told every answer and may sign with any, so
+// that is all but what only proves a delivery.
 func (c *Connection) needs(check *module.Check) map[string]bool {
 	needs := map[string]bool{}
 	if check == nil {
 		return needs
 	}
 	if check.Asks() {
-		// A PROGRAM IS TOLD EVERY ANSWER and may sign with any.
 		half, party := "company.", &c.Module.Company
 		if check != party.Check {
 			half, party = "agent.", vendor{c}.forAgents()

@@ -240,6 +240,10 @@ func describe(w io.Writer, offer modulesapi.Offer, name string) {
 	section("Holds these secrets", secrets)
 	section("Puts in each agent's box", now.Box)
 	section("Connects agents to its own tool servers", now.Servers)
+	if now.Program {
+		section("Runs a program of its own on your nodes", []string{"It sees no files and none of your secrets there, " +
+			"and reaches nothing but the hosts this integration sends requests to."})
+	}
 	section("Lets agents change things with", writes)
 	section("Lets agents read with", reads)
 	for _, e := range now.Events {

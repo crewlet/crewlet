@@ -72,7 +72,7 @@ func (c Candidate) carrying(field statelog.VersionedField) ([]byte, error) {
 	facts := suiteGeneration(statelog.DecidedGates{Through: []uint32{1}})
 	if field.Name == statelog.RowsField("").Name {
 		facts = suiteGeneration(statelog.DecidedGates{})
-		facts.Rows = []statelog.ReanchoredRows{{Opened: 2, From: 1}}
+		facts.Rows = []statelog.ReanchoredRows{{Opened: 2, From: 1, Missed: []statelog.MissedRecords{{From: 1, To: 2, May: true, Held: 1}}}}
 	}
 	record, _, err := probe.Generations().GenerationRecord(facts)
 	return record.Payload, err

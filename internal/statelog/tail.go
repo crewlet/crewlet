@@ -354,8 +354,10 @@ type SkippedRecords struct {
 	// Newest, or at the error beside it.
 	AtLeast bool
 
-	// Evicted is how many evicted nodes wrote there. Each eviction gave them up already.
-	Evicted int
+	// Evicted is how many evicted nodes wrote there, and NewestEvicted the newest. Each eviction gave them
+	// up already, so nobody is asked: the answer names them.
+	Evicted       int
+	NewestEvicted *TailRecord
 
 	// Through is where the count began, the newest record it looked at.
 	Through uint64
@@ -370,6 +372,14 @@ type SkippedRecords struct {
 	Unstood uint32
 }
 
+// newerOf is the later record of the two, either of which can be none.
+func newerOf(a, b *TailRecord) *TailRecord {
+	if a == nil || b != nil && b.Seq > a.Seq {
+		return b
+	}
+	return a
+}
+
 // count is how many records Records says, as a sentence does.
 func (s SkippedRecords) count() string {
 	least := ""
@@ -381,9 +391,7 @@ func (s SkippedRecords) count() string {
 
 // with is s and other counted together, of records that no two of them count.
 func (s SkippedRecords) with(other SkippedRecords) SkippedRecords {
-	if s.Newest == nil || other.Newest != nil && other.Newest.Seq > s.Newest.Seq {
-		s.Newest = other.Newest
-	}
+	s.Newest, s.NewestEvicted = newerOf(s.Newest, other.Newest), newerOf(s.NewestEvicted, other.NewestEvicted)
 	s.Records, s.Evicted = s.Records+other.Records, s.Evicted+other.Evicted
 	s.Writers = slices.Compact(slices.Sorted(slices.Values(slices.Concat(s.Writers, other.Writers))))
 	s.AtLeast, s.Through = s.AtLeast || other.AtLeast, max(s.Through, other.Through)
@@ -486,7 +494,8 @@ func SkippedMeanwhile(ctx context.Context, d Domain, spec StreamSpec, enc Genera
 func (in ReanchorInputs) skips(opens uint32) (RepeatVoids, bool) {
 	which, after, err := in.Case()
 	over := which == ReanchorReplaced && in.Followed.Differs()
-	if err != nil || !in.ClaimsIdentity || which != ReanchorRecreated && which != ReanchorAbandoned && !over {
+	if err != nil || !in.ClaimsIdentity || which != ReanchorRecreated &&
+		which != ReanchorAbandoned && which != ReanchorPassed && !over {
 		return RepeatVoids{}, false // [PermitReanchor] reports Case's refusal
 	}
 	v := RepeatVoids{From: in.Generation, Opens: opens, After: after, Last: in.LastSeq, Node: in.Node}
@@ -524,7 +533,9 @@ func countSkipped(ctx context.Context, log VerifiedReader, last, after uint64,
 		case rec == nil:
 			return false, nil
 		case evicted:
-			out.Evicted++
+			if out.Evicted++; out.NewestEvicted == nil {
+				out.NewestEvicted = rec
+			}
 			return false, nil
 		case out.Newest == nil:
 			out.Newest = rec

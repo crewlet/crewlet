@@ -146,7 +146,7 @@ type Binder interface {
 	// InApp is the screen in Crewlet open names, which the person may open.
 	InApp(ctx context.Context, open map[string]any) (*wire.Link, error)
 	// Setup is the setup page of an integration the person may set up.
-	Setup(ctx context.Context, integration string) (*wire.Link, error)
+	Setup(ctx context.Context, named string) (integration string, page *wire.Link, err error)
 	// Bound reports whether value is one integration's company holds: an
 	// address of one of its pages.
 	Bound(ctx context.Context, integration, value string) bool
@@ -522,11 +522,11 @@ func bind(ctx context.Context, g Goal, s GoalStep) (wire.PlanStep, []string) {
 		}
 		out.Open = link
 	case wire.PlanSetup:
-		link, err := g.Binder.Setup(ctx, s.Integration)
+		kind, link, err := g.Binder.Setup(ctx, s.Integration)
 		if err != nil {
 			faults = append(faults, "integration: "+err.Error())
 		}
-		out.Open, out.Integration = link, s.Integration
+		out.Open, out.Integration = link, kind
 	case wire.PlanCheckStep:
 		if len(s.Check) == 0 {
 			faults = append(faults, "check: name the check")

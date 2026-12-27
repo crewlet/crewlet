@@ -633,11 +633,17 @@ SUPERVISOR_CASES := ^(TestAJobsOwnTeardownRunsToItsEnd|TestWhatAJobDetached.*|Te
 # as Linux does, which a rebuild past its room is told by.
 REBUILD_CASES := ^(TestABombInAStoresSchemaEndsTheChildNotTheEngine|TestARebuildPastItsCPUTimeDiesByKillAndIsRefusedForIt|TestARebuildKillsItselfOnItsCPULimitsSignal|TestAWritePastTheFileSizeLimitLeavesItsFileAtTheLimit)$$
 
-test-capture: ## run the cases that are macOS's own: flock's pins, the harness capture, socket counts, a node's machine, a direct job's supervisor, a store's rebuild, a module's program in its worker (ci: macOS)
+# THE NOTE HELPER'S RENAMES ON MACOS (internal/notehelper's rename_darwin.go): the move
+# that replaces nothing, by which a checkout's skills land, and the exchange of two
+# files, by which Copilot's trusted folders are set. Each is a call of darwin's own.
+RENAME_CASES := ^(TestAMoveThatReplacesNothing|TestTwoNamesChangePlaces|TestACopyNeverReplacesWhatCameToItsPlace)$$
+
+test-capture: ## run the cases that are macOS's own: flock's pins, the harness capture, socket counts, a node's machine, a direct job's supervisor, a store's rebuild, the note helper's renames, a module's program in its worker (ci: macOS)
 	$(REQUIRED) $(SKIPGATE) -- $(GOTEST) -json -run '$(CAPTURE_CASES)' ./internal/flock/ ./internal/providers/llm/harness/
 	$(REQUIRED) $(SKIPGATE) -- $(GOTEST) -json ./internal/sockcount/ ./internal/machine/ ./internal/procgroup/ ./internal/jobsupervisor/
 	$(REQUIRED) $(SKIPGATE) -- $(GOTEST) -json -run '$(SUPERVISOR_CASES)' ./internal/sandbox/
 	$(REQUIRED) $(SKIPGATE) -- $(GOTEST) -json -run '$(REBUILD_CASES)' ./internal/sandbox/executor/
+	$(REQUIRED) $(SKIPGATE) -- $(GOTEST) -json -run '$(RENAME_CASES)' ./internal/notehelper/
 	$(REQUIRED) $(SKIPGATE) -- $(GOTEST) -json ./internal/module/host/
 
 # THE REAL DICTATION RECOGNIZER on a fixture WAV: the pinned library and model

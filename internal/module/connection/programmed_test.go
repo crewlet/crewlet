@@ -25,6 +25,7 @@ import (
 	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/seataccess/seataccesstest"
+	"github.com/crewlet/crewlet/internal/setup"
 )
 
 // robot is one account at the robots' vendor, which is marked with whom it is for.
@@ -598,14 +599,73 @@ func TestAProgramsCredentialIsRenewedInTime(t *testing.T) {
 	}
 }
 
+// pasted is the robots' definition where a person makes each account, and the program
+// only looks at it.
+func pasted() string {
+	head, rest, _ := strings.Cut(moduletest.Robots, "\nagent:\n")
+	_, access, _ := strings.Cut(rest, "    levels:\n")
+	access, _, _ = strings.Cut(access, "    rotates: true\n")
+	_, auth, _ := strings.Cut(rest, "\nauth:\n")
+	return head + "\nagent:\n  settings:\n    token: {kind: secret, label: Token}\n  check: {by: program}\n  access:\n    levels:\n" +
+		access + "\nauth:\n" + auth
+}
+
+// THE TEST ON AN AGENT'S OWN FORM is the program's look at the account that what is typed
+// signs in to, before it is saved.
+func TestAProgramTestsAnAgentsForm(t *testing.T) {
+	t.Parallel()
+	soon := time.Now().Add(48 * time.Hour)
+	day := soon.UTC().Format(time.DateOnly)
+	for name, c := range map[string]struct {
+		seen *ask.Seen
+		err  error
+		want string
+	}{
+		"its account": {seen: &ask.Seen{There: true, On: true, ID: "rob-7", Name: "ada-bot"},
+			want: "works: Works. Acme Robots accepts it. | Signs in as: ada-bot"},
+		"one without a name": {seen: &ask.Seen{There: true, On: true, ID: "rob-7"},
+			want: "works: Works. Acme Robots accepts it. | Signs in as: rob-7"},
+		"one that ends": {seen: &ask.Seen{There: true, On: true, ID: "rob-7", Ends: soon},
+			want: "works: Works. Acme Robots accepts it. | Signs in as: rob-7 | Expires: " + day + " | ! It expires soon. Create its replacement before " + day + "."},
+		"none":    {seen: &ask.Seen{}, want: "refused: Acme Robots has no account for this."},
+		"one off": {seen: &ask.Seen{There: true, ID: "rob-7"}, want: "refused: Acme Robots has turned this account off. | ! Turn it on there, then test again."},
+		"refused": {seen: &ask.Seen{Refused: &ask.Refused{Said: "It is a person's.", Remedy: "Paste a robot's."}},
+			want: "refused: Acme Robots does not work with this. | The module said: It is a person's | ! Paste a robot's."},
+		"unread":   {seen: &ask.Seen{Failed: "It answered 500."}, want: "unreachable: The Acme Robots module could not say whether this works. | The module said: It answered 500"},
+		"unasked":  {want: "unreachable: The Acme Robots module could not say whether this works. | The module said: the integration's program said nothing about its account"},
+		"a broken": {err: errors.New("no such host"), want: "unreachable: The Acme Robots module could not say whether this works. | The module said: no such host"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var asked ask.AccountsQuestion
+			seen, fails := c.seen, c.err
+			asks := func(c *connection.Connection, sender *call.Caller, stored connection.Stored) (*ask.Asker, error) {
+				return ask.New(ask.Options{Definition: c.Module, Connection: c.Name, Program: host.Program{Module: "robots"}, Sender: sender, Stored: stored,
+					Runner: asktest.Program{"accounts": func(_ context.Context, q asktest.Question) (any, error) {
+						return ask.AccountsAnswer{Agents: map[string]*ask.Seen{"ada": seen}}, errors.Join(q.Into(&asked), fails)
+					}}})
+			}
+			of := connected(t, pasted(), "integrations: {desk: {settings: {key: \"${KEY}\"}}}\nroles: [{name: Ada}]\n")
+			verdict, err := of.Probe("ada", variables{"KEY": "k"}.read, asks)(t.Context(), setup.Check{
+				Field: "token", Value: func(field string) string { return map[string]string{"token": "typed-token"}[field] }})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := shown(verdict); got != c.want {
+				t.Errorf("it says\n %s\nwant\n %s", got, c.want)
+			}
+			if len(asked.Agents) != 1 || asked.Agents[0].Handle != "ada" || asked.Agents[0].Settings["token"] != true {
+				t.Errorf("the program was asked about %+v", asked.Agents)
+			}
+		})
+	}
+}
+
 // AN ACCOUNT A PERSON MADE IS READ BY THE PROGRAM and changed by the person.
 func TestAProgramReadsAnAccountAPersonMade(t *testing.T) {
 	t.Parallel()
 	w := newWorks(t)
-	from, to := strings.Index(w.definition, "\nagent:\n"), strings.Index(w.definition, "    levels:\n")
-	w.definition = w.definition[:from] + "\nagent:\n  settings:\n    token: {kind: secret, label: Token}\n  check: {by: program}\n  access:\n" + w.definition[to:]
-	from = strings.Index(w.definition, "    rotates: true\n")
-	w.definition = w.definition[:from] + w.definition[strings.Index(w.definition, "\nauth:\n"):]
+	w.definition = pasted()
 	w.robots = []*robot{{ID: "rob-7", For: "ada", On: true, Tokens: []string{"t"}, Access: ask.Access{Level: "build", Scope: []string{"p2"}}}}
 
 	w.sync("Ada, integrations: {desk: {enabled: true, level: build, scope: [p1]}}")

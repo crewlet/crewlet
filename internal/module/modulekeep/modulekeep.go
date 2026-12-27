@@ -136,6 +136,23 @@ func (p *Packages) Page(ctx context.Context, m config.Module) (Page, error) {
 	return k.page, err
 }
 
+// Program opens the file of the program one module the settings name brings
+// ([module.Program.SHA256]).
+func (p *Packages) Program(ctx context.Context, m config.Module) (io.ReadCloser, error) {
+	archive, err := p.archive(ctx, m)
+	if err != nil {
+		return nil, err
+	}
+	files, err := pack.Read(archive)
+	if err != nil {
+		return nil, err
+	}
+	if files.Program == nil {
+		return nil, errors.New("its package holds no program")
+	}
+	return io.NopCloser(bytes.NewReader(files.Program)), nil
+}
+
 func (p *Packages) known(ctx context.Context, m config.Module) (known, error) {
 	if k, ok := p.read.Load(m.Digest); ok {
 		return k.(known), nil //nolint:forcetypeassert,errcheck // Only this method stores one.

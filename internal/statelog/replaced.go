@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -87,6 +88,11 @@ type ReanchoredRows struct {
 	// up to its generation record is void for everybody, a node gate excepted.
 	Lacked uint64 `json:"lacked,omitempty"`
 
+	// Missed is the records they went on without because a trim had taken them, those of every reanchor
+	// before included, so the newest record alone says it. Void for everybody too, should a restore bring
+	// them back.
+	Missed []MissedRecords `json:"missed,omitempty"`
+
 	// Seq and StoredAt name its generation record, zero in that record itself. StoredAt alone is zero for one
 	// that a trim took, which then lay at Seq or below ([ReanchoredRows.trimmed]).
 	Seq      uint64    `json:"seq,omitempty"`
@@ -112,12 +118,12 @@ func RowsField(op string) VersionedField {
 // said is r as a generation record says it.
 func (r reanchorRow) said() ReanchoredRows {
 	return ReanchoredRows{Opened: r.opened, From: r.from, Restored: r.staleAfter > 0, Held: r.held, Lacked: r.lacked,
-		Seq: r.openerSeq, StoredAt: r.openerAt}
+		Missed: r.missed, Seq: r.openerSeq, StoredAt: r.openerAt}
 }
 
 // row is s as the rows that stand after it keep it.
 func (s ReanchoredRows) row() reanchorRow {
-	row := reanchorRow{opened: s.Opened, from: s.From, held: s.Held, lacked: s.Lacked, openerSeq: s.Seq,
+	row := reanchorRow{opened: s.Opened, from: s.From, held: s.Held, lacked: s.Lacked, missed: s.Missed, openerSeq: s.Seq,
 		openerAt: s.StoredAt}
 	if s.Restored {
 		row.staleAfter = s.Seq
@@ -127,11 +133,13 @@ func (s ReanchoredRows) row() reanchorRow {
 
 // saysRows is what the generation record of plan says of the rows it re-anchors: this reanchor
 // first, then each they stand after that it leaves in force ([ReanchorPlan.keeps]).
-func saysRows(cp Checkpoint, before reanchorRows, in ReanchorInputs, plan ReanchorPlan, lacked uint64) []ReanchoredRows {
+func saysRows(cp Checkpoint, before reanchorRows, in ReanchorInputs, plan ReanchorPlan, lacked uint64,
+	missed missedRecords) []ReanchoredRows {
 	says := []ReanchoredRows{{Opened: plan.Generation, From: plan.From, Restored: plan.Case == ReanchorRestored,
-		Held: heldBy(cp, in.StreamCreatedAt), Lacked: lacked}}
+		Held: heldBy(cp, in.StreamCreatedAt), Lacked: lacked, Missed: missed}}
 	for _, r := range before {
 		if r.opened <= plan.keeps() {
+			r.missed = nil // the first says it, but for what a better copy than theirs holds
 			says = append(says, r.said())
 		}
 	}
@@ -151,13 +159,40 @@ func lackedFrom(ctx context.Context, d Domain, spec StreamSpec, db ReadEstate, l
 	return lacked, err
 }
 
-// HoldsNone is whether rows at generation gen hold no record of a log from first to last that writes rows. On a
-// trimmed one what they lack then begins somewhere below first, and nothing says where.
-func HoldsNone(ctx context.Context, d Domain, spec StreamSpec, db ReadEstate, log VerifiedReader, gen uint32,
-	first, last uint64) (bool, error) {
+// LackedBelow is the first record below the log's first that the rows of in may lack, 0 for none: where they hold no
+// record that writes rows, up to last, of what a trim left. Then they went another way somewhere below, and nothing
+// says where BUT THE OLDEST GENERATION RECORD THAT IS LEFT, for rows of the generation it was opened over: nodes in one
+// generation hold the same, so these hold what the rows it re-anchored kept of the log.
+func LackedBelow(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncoder, db ReadEstate, log StandingLog,
+	in ReanchorInputs, last uint64) (uint64, error) {
 
-	lacked, held, err := lackedTo(ctx, d, spec, db, log, gen, first, last)
-	return err == nil && !held && lacked <= last, err
+	if in.FirstSeq <= 1 {
+		return 0, nil
+	}
+	lacked, held, err := lackedTo(ctx, d, spec, db, log, in.Generation, in.FirstSeq, last)
+	if err != nil || held || lacked > last {
+		return 0, err
+	}
+	records, err := openersOn(ctx, d, spec, enc, log, 0)
+	if err != nil || len(records) == 0 {
+		return 1, err
+	}
+	says, err := enc.GenerationDecided(records[0].payload)
+	if err != nil {
+		return 0, fmt.Errorf("statelog: decode over which rows %s's generation %d was opened: %w", spec.Name, records[0].gen, err)
+	}
+	if len(says.Rows) == 0 || says.Rows[0].Held.Generation != in.Generation ||
+		!SameRecord(says.Rows[0].Held.StreamCreatedAt, in.StreamCreatedAt) {
+		return 1, nil
+	}
+	kept := min(in.Position, says.Rows[0].Held.Seq, records[0].seq-1)
+	if says.Rows[0].Lacked > 0 {
+		kept = min(kept, says.Rows[0].Lacked-1)
+	}
+	if kept+1 >= in.FirstSeq {
+		return 0, nil
+	}
+	return kept + 1, nil
 }
 
 // lackedTo is [lackedFrom], and whether a record they hold ended the walk.
@@ -214,8 +249,10 @@ type Followed struct {
 
 	// Cursor is where these rows go on: at their own checkpoint, below the record that
 	// re-anchored a restored log they stand off (Off), or below the log's first (Anew).
-	Cursor    uint64
-	Off, Anew bool
+	// Parted is that these rows had read past the oldest reanchor of a restored log that they don't know, and a trim
+	// took its record: what the log still holds comes after it, so they go on from the log's first record.
+	Cursor            uint64
+	Off, Anew, Parted bool
 
 	// Lost is the reanchors these rows don't know whose own had read what the log doesn't hold,
 	// the newest first, and Gone the records after these rows that a trim took off the log, nil
@@ -223,9 +260,9 @@ type Followed struct {
 	Lost []ReanchoredRows
 	Gone *GoneRecords
 
-	// without is, below the log's first record, what these rows never read of it and the rows of a reanchor they don't
-	// know may have ([reanchorRows.without]). It takes that flag too.
-	without wentWithout
+	// without is, below the log's first record, what these rows went on without and the rows of a reanchor they don't
+	// know had read. It takes that flag too.
+	without missedRecords
 
 	// More is that these rows hold, or may hold, records that the ones it was opened over never
 	// had: of a log deleted, of a tail lost, or that a database replaced before them had given up.
@@ -250,10 +287,18 @@ type Followed struct {
 	// too, and the peers it went past are asked about again.
 	Unseen bool
 
+	// Unread is that these rows differ and whether this node ever stood in it isn't known
+	// ([FollowFacts.Unread]), so nothing says that its database was replaced.
+	Unread bool
+
 	// Lacks is, where Off, the first record below Cursor that writes rows and these don't hold. THE
 	// LOG'S COPY NEED NOT BE A PREFIX OF THEIR HISTORY: that generation's rows may have read it from the
 	// start, after these had gone another way. [SkippedBy] counts what lies from there on.
 	Lacks uint64
+
+	// Regained is what the log holds again of the records these rows went on without and that generation's
+	// didn't ([regained]).
+	Regained SkippedRecords
 
 	// Trimmed is that a trim took its record ([trimmedOpener]), and Unsure what isn't known of it for that,
 	// empty where nothing is in doubt: going on over it then takes [ReanchorGuard.Discard] too.
@@ -282,9 +327,9 @@ func (f *Followed) Asks() bool { return f != nil && (len(f.Lost) > 0 || f.gone()
 // gone is every record that is gone from the log and that these rows lack, or may lack.
 func (f *Followed) gone() *GoneRecords { return f.Gone.with(f.without.all()) }
 
-// mayHold is whether these rows can hold some of what [Followed.gone] says.
+// mayHold is whether these rows can hold some of what [Followed.gone] says: nothing names what a trim took them from.
 func (f *Followed) mayHold(in ReanchorInputs) bool {
-	return f != nil && (f.Trimmed && !f.Anew && in.Position > 0 || f.without.maybe != nil)
+	return f != nil && f.Trimmed && !f.Anew && in.Position > 0
 }
 
 // Differs is whether these rows end up other than every node's in that generation. Two nodes never
@@ -309,6 +354,12 @@ type FollowFacts struct {
 	// In is every node seen in it, by a record or by its row: none is before the reanchor that
 	// opened it is done, and a record alone says that of none.
 	In func(gen uint32) []string
+
+	// Stood is the newest generation this node ever stood in by its row in the register, which outlives
+	// its database, and Unread that the row couldn't be read: whether it stood in one isn't known then,
+	// which is not that it never did.
+	Stood  coord.StoodIn
+	Unread bool
 
 	// Evictions is who stands evicted by this node's rows.
 	Evictions func(ctx context.Context) ([]EvictionRow, error)
@@ -337,10 +388,10 @@ type TrimmedAt struct {
 	Floor uint64
 }
 
-// evicts is whether rows of the log that begins at first, which read it up to seq in generation gen, can write an
+// Evicts is whether rows of the log that begins at first, which read it up to seq in generation gen, can write an
 // eviction there, AS THE WRITE'S OWN FENCE JUDGES IT ([ZeroFence.ClearForZero]): by the floor of their own
 // generation too, which a restore from before that trim leaves past the log's end.
-func (t TrimmedAt) evicts(gen uint32, seq, first uint64) bool {
+func (t TrimmedAt) Evicts(gen uint32, seq, first uint64) bool {
 	if t.Known && t.Generation == gen {
 		first = max(first, t.Floor)
 	}
@@ -391,13 +442,18 @@ func FollowOf(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEnco
 	mine := heldBy(cp, in.StreamCreatedAt)
 	// The newest one this node had a part in, and the newest any evicted node opened past it.
 	var part, newest followable
+	unread := false // that part is one only because the register can't say otherwise
 	for _, r := range records {
 		// BY THE NUMBER THESE ROWS HAVE ON THIS LOG: one they carry from a deleted log is past nothing
 		// here. Where that is no lower they hold more, so the next they open is past both.
 		if _, out := gates.dropped[r.gen]; out || r.gen <= max(at, newest.rec.gen) {
 			continue // a dropped one applies nowhere
 		}
-		unseen := len(facts.In(r.gen)) == 0
+		stood, stoodErr := stoodAt(ctx, log, facts.Stood, r, in.StreamCreatedAt)
+		if stoodErr != nil {
+			return nil, stoodErr
+		}
+		unseen := len(facts.In(r.gen)) == 0 && !stood
 		if r.writer != in.Node {
 			gone, goneErr := facts.Gone(ctx, r.writer)
 			if goneErr != nil {
@@ -418,15 +474,18 @@ func FollowOf(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEnco
 			continue
 		}
 		newest = followable{r, says}
-		if r.writer == in.Node || facts.belongs(gates, subject, r.gen) {
-			part = newest
+		switch {
+		case r.writer == in.Node || facts.belongs(gates, subject, r.gen) || stood:
+			part, unread = newest, false
+		case facts.Unread:
+			part, unread = newest, true
 		}
 	}
 	if part.rec.gen == 0 {
 		// NONE THAT THE LOG STILL HOLDS THE RECORD OF.
 		if f := trimmedOpener(in, facts, records, at, anew, own); f != nil {
 			f.weigh(gates, at)
-			return f, nil
+			return f, nil // which always asks, by what the trim took
 		}
 	}
 	if len(records) == 0 {
@@ -449,11 +508,16 @@ func FollowOf(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEnco
 		if goErr == nil && f != nil && f.Off {
 			f.Lacks, goErr = lackedFrom(ctx, d, spec, db, log, at, in.FirstSeq, f.Cursor)
 		}
+		if goErr == nil && f != nil {
+			f.Regained, goErr = regained(ctx, d, spec, enc, log, in, own, f.Rows[0].Missed)
+			f.More = f.More || f.heldMissed(own, mine, in)
+		}
 		return f, goErr
 	}
-	if newest.rec.gen > part.rec.gen {
-		// ONE THIS NODE HAD NO PART IN, by the records themselves: gone on in only where its rows end up as
-		// every node's there. Otherwise it is an evicted peer's, whose eviction gave it up.
+	if newest.rec.gen > part.rec.gen || unread {
+		// ONE THIS NODE HAD NO PART IN, by the records and by its row: gone on in only where its rows end up
+		// as every node's there. Otherwise it is an evicted peer's. EVICTING A PEER IS THE CONSENT to lose what
+		// only that peer had, never what this node had read there and the log still holds.
 		if f, goErr := follow(newest); goErr != nil || f != nil && !f.Differs() {
 			if f != nil && goErr == nil {
 				f.weigh(gates, at)
@@ -465,6 +529,7 @@ func FollowOf(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEnco
 	f, err := follow(part)
 	if f != nil {
 		f.weigh(gates, at)
+		f.Unread = unread && f.Differs()
 	}
 	return f, err
 }
@@ -535,7 +600,11 @@ func followInto(ctx context.Context, log StandingLog, cp Checkpoint, own reancho
 	rows[0].Seq, rows[0].StoredAt = rec.seq, AppliedInstant(rec.stored)
 	f := &Followed{Opener: rows[0].row().openerOf(), Writer: rec.writer, Rows: rows, Anew: anew}
 	seen := facts.In(rec.gen)
-	f.Unseen = len(seen) == 0
+	stood, err := stoodAt(ctx, log, facts.Stood, rec, in.StreamCreatedAt)
+	if err != nil {
+		return nil, err
+	}
+	f.Unseen = len(seen) == 0 && !stood
 	if !f.knows(own, at) {
 		return nil, nil
 	}
@@ -725,6 +794,12 @@ func (f *Followed) knows(own reanchorRows, at uint32) bool {
 	return true
 }
 
+// trimmedOff is whether s re-anchored the log of in as restored, and a trim took its record since. NO OTHER CASE: only a
+// restored log holds nothing below that record but what the rows before it had read, so that what they lack begins there.
+func (s ReanchoredRows) trimmedOff(in ReanchorInputs) bool {
+	return s.Restored && s.Seq > 0 && s.Seq < in.FirstSeq && SameRecord(s.Held.StreamCreatedAt, in.StreamCreatedAt)
+}
+
 // trimmedOff is whether rows at seq of generation at stand off the log though it no longer holds their
 // record to compare: they are at or past a record that reads on into a later generation, and rows of the
 // log's own history stop at that one.
@@ -742,16 +817,25 @@ func (f *Followed) place(ctx context.Context, log StandingLog, cp Checkpoint, in
 	case onLog && !pastEnd(cp.At.Seq, in.LastSeq) && !f.trimmedOff(cp.At.Seq, at, in):
 		f.Cursor = cp.At.Seq
 		for _, r := range f.stands() {
-			if r.opened > at && r.lacks(cp.At.Seq) {
+			if r.opened <= at || !r.lacks(cp.At.Seq) {
+				continue
+			}
+			if cp.At.Seq >= in.FirstSeq {
 				return false, nil // they took what everybody else went on without
 			}
+			f.Parted = true // and a trim took that since, so the log says no more of it
 		}
 	default:
 		// THE OLDEST THEY DON'T KNOW THAT THE LOG STILL HOLDS: a copy of the log is a prefix of
 		// their history, and that reanchor went on from the copy's end.
-		f.Off = true
 		unknown := f.unknown(at)
 		slices.Reverse(unknown)
+		if len(unknown) > 0 && unknown[0].trimmedOff(in) {
+			f.Parted, f.Cursor = true, in.FirstSeq-1
+			f.Gone = &GoneRecords{From: min(cp.At.Seq+1, unknown[0].Seq), To: f.Cursor}
+			return f.Cursor < f.Seq, nil
+		}
+		f.Off = true
 		for _, r := range unknown {
 			onIt, err := HoldsRecord(ctx, log, r.Seq, r.StoredAt)
 			if err != nil {
@@ -835,7 +919,7 @@ func (f *Followed) loses(ctx context.Context, log StandingLog, mine HeldRecord, 
 
 	// OFF THE LOG only the very record says that both hold the same. That takes back this guess, and
 	// nothing that a later reanchor's rows show: those had less than these.
-	guess, shown := f.Off || f.Anew && !mine.nothing(), false
+	guess, shown := f.Off || f.Parted || f.Anew && !mine.nothing(), false
 	defer func() { f.More = shown || guess }()
 	for _, r := range f.Rows {
 		if r.Opened == at && r.StoredAt.IsZero() {
@@ -853,15 +937,15 @@ func (f *Followed) loses(ctx context.Context, log StandingLog, mine HeldRecord, 
 			lower, shown = true, shown || r.Held.Generation < at
 		}
 		if live {
-			lack := own.without(at, r.Held, in.StreamCreatedAt, in.FirstSeq)
-			f.without.sure, f.without.maybe = f.without.sure.with(lack.sure), f.without.maybe.with(lack.maybe)
+			last := min(r.Held.Seq, max(in.FirstSeq, 1)-1)
+			for _, g := range own.without(r) {
+				g.To = min(g.To, last)
+				f.without = f.without.with(math.MaxUint64, g)
+			}
 		}
 		switch {
 		case !r.Held.StreamCreatedAt.IsZero() && r.Held.nothing():
-			// THEY HELD NOTHING, and read the log from where it began then. Once a trim took its first records, that
-			// may be after what these rows had read of it.
-			shown = shown || in.FirstSeq > 1 && !mine.nothing()
-			continue
+			continue // they read the log from where it began then, which [Followed.heldMissed] weighs
 		case !r.Restored && live:
 			onIt, err := HoldsRecord(ctx, log, r.Held.Seq, r.Held.StoredAt)
 			if err != nil {
@@ -892,6 +976,13 @@ const putBack = "If you still have the replaced database, stop this node, put th
 // asks is the refusal of a reanchor that follows f over rows that had read up to mine, unless
 // the operator accepts what is lost for good; nil where the log holds all of it.
 func (f *Followed) asks(in ReanchorInputs) error {
+	if f.Unread {
+		return refuseReanchor("the positions register couldn't be read, so whether this node stood in generation %d of "+
+			"%s, which %s opened, isn't known. If it did, its database was replaced since, and going past that "+
+			"generation drops what it had read there. Re-run in a minute. If the register stays unreadable, re-run "+
+			"with the force flag: that opens the next generation over that one, and keeps what the log holds of it",
+			f.Generation, in.Stream, f.Writer)
+	}
 	if !f.Asks() {
 		return nil
 	}
@@ -914,12 +1005,10 @@ func (f *Followed) held() string {
 		return "No other node was seen in that generation, so none is known to hold it."
 	case 1:
 		return fmt.Sprintf("%s stood in that generation, so its rows may still hold it. If it can come back, start it "+
-			"FIRST, and readmit it where it's evicted (`crewlet retention readmit %s -confirm %s`): this node then "+
-			"takes its rows.", words.And(f.Holders), f.Holders[0], f.Holders[0])
+			"FIRST. Where it's evicted, %s. This node then takes its rows.", words.And(f.Holders), thenReadmit(f.Holders[0]))
 	}
 	return fmt.Sprintf("%s stood in that generation, so their rows may still hold it. If one can come back, start it "+
-		"FIRST, and readmit it where it's evicted (`crewlet retention readmit <node> -confirm <node>`): this node "+
-		"then takes its rows.", words.And(f.Holders))
+		"FIRST. Where it's evicted, %s. This node then takes its rows.", words.And(f.Holders), thenReadmit("<node>"))
 }
 
 // missing says what the log lacks of the rows f was opened over.
@@ -942,14 +1031,15 @@ func (f *Followed) missing(in ReanchorInputs) string {
 		missing += fmt.Sprintf(" The log begins at %d now, so what stood between them and that is gone from it.",
 			in.FirstSeq)
 	}
-	if sure := f.without.sure; sure != nil {
-		missing += fmt.Sprintf(" Records %d to %d are gone from the log, and the rows this node has now went on without them "+
-			"in an earlier generation. The rows it was opened over had read further.", sure.From, sure.To)
-	}
-	if maybe := f.without.maybe; maybe != nil {
-		missing += fmt.Sprintf(" The rows it was opened over had read records of %d to %d, which are gone from the log. The "+
-			"rows this node has now went on without some of them, or may have: nothing says which they hold. An eviction of "+
-			"this node can be among them.", maybe.From, maybe.To)
+	for _, may := range []bool{false, true} {
+		lacked, them := f.without.only(may), "them in an earlier generation"
+		if may {
+			them = "some of them in an earlier generation, or may have"
+		}
+		if len(lacked) > 0 {
+			missing += fmt.Sprintf(" The trim removed records %s from the log, and the rows this node has now went on without "+
+				"%s. The rows it was opened over had read them.", lacked, them)
+		}
 	}
 	return missing
 }

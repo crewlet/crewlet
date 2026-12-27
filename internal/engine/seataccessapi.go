@@ -514,7 +514,7 @@ func (e *Engine) seatOffers(ctx context.Context, kind integration.Kind,
 	defer cancel()
 	open := e.offerInput(company, roster)
 	if registered && provisioned {
-		open.Reads = e.seatReads(openCtx, kind)
+		open.Reads = e.seatReads(openCtx, kind, company)
 		var err error
 		if session, err = vendor.Open(openCtx, open); err != nil {
 			session = nil

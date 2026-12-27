@@ -1037,13 +1037,13 @@ server opens its own page: see [The MCP & tools page](#the-mcp--tools-page).
 
 ### A connected module's tools
 
-A [module](../getting-started/configuration.md#connecting-an-installed-module) can bring tools of its own, written down in its `module.yaml`. No server runs for them: each call is one request, which the engine fills in, signs and sends itself.
+A [module](../getting-started/configuration.md#connecting-an-installed-module) can bring tools of its own, written down in its `module.yaml`. No server runs for them: each call is one request, which the engine fills in, signs and sends itself, or a question to the [program](../getting-started/configuration.md#a-modules-program) the module brings, which has the engine send as many as it takes.
 
 - **Its name is `<connection>_<tool>`**: `find` of the connection `stripe` is `stripe_find`, and a second connection to the same app has `stripe_eu_find`. A connection whose name leaves a tool no room, or gives it the name another connection's tool has, is refused as it is made. A tool that would take a built-in's name is left out, and the connection's row in **Settings → Integrations** names it.
 - **An agent has them where it is turned on** at the connection, all of them. [`mcp_limits`](#setting-each-tools-level) takes the connection's name as it takes a server's, and the module's own name for a tool.
 - **Each call goes out as the module's file says**: with the agent's own sign-in, or with the company's where the tool or the whole module has none for an agent.
 - **What comes back is somebody else's words**, so it stands in a [fence](../concepts/agent-runtime.md). Where the file names the parts of the answer that matter, the agent reads those alone. An answer over 64 KiB is refused, and the agent is told how to ask for less.
-- **A write that got no answer may have been done.** The agent is told so, and told to look before it asks again. The engine never sends one twice.
+- **A write that got no answer may have been done.** The agent is told so, and told to look before it asks again. The engine never sends one twice. A program that ends without an answer after it asked for a change is one too.
 - **A missing or refused key is a person's to fix.** The agent is told which one and where it is filled in, and to pass that on.
 - **A call is held to what the module says now.** An agent turned off, or a module updated, while a run is going has its next call refused and nothing sent.
 

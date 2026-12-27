@@ -72,15 +72,21 @@ func TestAMessageIsHiddenFromAReaderWhoLostItsApps(t *testing.T) {
 	}
 
 	f.Person = lost
+	before := len(f.Model.Requests())
 	next, err := f.Ask("next", "Remind me?", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	f.Follow(next.TurnID, 0)
-	requests := f.Model.Requests()
-	for _, m := range requests[len(requests)-1].Messages {
-		if strings.Contains(m.Content, "signing keys") {
-			t.Errorf("the next turn's model was handed the hidden answer: %q", m.Content)
+	asked := f.Model.Requests()[before:]
+	if len(asked) == 0 {
+		t.Fatal("the next turn asked its model nothing")
+	}
+	for _, request := range asked {
+		for _, m := range request.Messages {
+			if strings.Contains(m.Content, "signing keys") {
+				t.Errorf("the next turn's model was handed the hidden answer: %q", m.Content)
+			}
 		}
 	}
 }

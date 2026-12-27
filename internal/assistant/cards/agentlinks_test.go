@@ -8,6 +8,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/assistant/cards"
 	"github.com/crewlet/crewlet/internal/clientsource"
+	"github.com/crewlet/crewlet/internal/integration"
 )
 
 // ONE AGENT ON AN INTEGRATION'S AGENTS TAB IS ADDRESSABLE, and so is each of
@@ -39,7 +40,8 @@ func TestAnAgentOnTheAgentsTabIsAddressable(t *testing.T) {
 		if link.Href != tc.href || link.Label != tc.unnamed {
 			t.Errorf("%s = %q %q, want %q %q", tc.screen, link.Href, link.Label, tc.href, tc.unnamed)
 		}
-		if got := cards.RecordLabel(tc.screen, tc.params, "Site Reliability Engineer"); got != tc.named {
+		called := cards.Called{Record: "Site Reliability Engineer"}
+		if got := cards.RecordLabel(tc.screen, tc.params, called); got != tc.named {
 			t.Errorf("%s named by its seat reads %q, want %q", tc.screen, got, tc.named)
 		}
 		screen, params, ok := cards.ScreenOf(link.Href)
@@ -48,13 +50,14 @@ func TestAnAgentOnTheAgentsTabIsAddressable(t *testing.T) {
 		}
 	}
 	for name, params := range map[string]map[string]string{
-		"a handle with capitals":   {"kind": "github", "handle": "SRE", "action": "identity"},
-		"no seat's handle":         {"kind": "github", "handle": "site_reliability", "action": "identity"},
-		"a path as a handle":       {"kind": "github", "handle": "../org", "action": "identity"},
-		"no handle":                {"kind": "github", "handle": "", "action": "identity"},
-		"an unknown action":        {"kind": "github", "handle": "sre", "action": "delete"},
-		"a removal":                {"kind": "github", "handle": "sre", "action": "remove"},
-		"an integration not known": {"kind": "gcp", "handle": "sre", "action": "identity"},
+		"a handle with capitals": {"kind": "github", "handle": "SRE", "action": "identity"},
+		"no seat's handle":       {"kind": "github", "handle": "site_reliability", "action": "identity"},
+		"a path as a handle":     {"kind": "github", "handle": "../org", "action": "identity"},
+		"no handle":              {"kind": "github", "handle": "", "action": "identity"},
+		"an unknown action":      {"kind": "github", "handle": "sre", "action": "delete"},
+		"a removal":              {"kind": "github", "handle": "sre", "action": "remove"},
+		"no integration's name":  {"kind": "Git Hub", "handle": "sre", "action": "identity"},
+		"another page's name":    {"kind": "store", "handle": "sre", "action": "identity"},
 	} {
 		if _, err := cards.Link("integration-agent-action", params, ""); !errors.Is(err, cards.ErrNoLink) {
 			t.Errorf("%s: Link = %v, want ErrNoLink", name, err)
@@ -70,6 +73,76 @@ func TestAnAgentOnTheAgentsTabIsAddressable(t *testing.T) {
 	}
 }
 
+// A CONNECTION TO A MODULE HAS THE PAGES OF ANY INTEGRATION, by the name its
+// owner gave it, and one more: the form of what the module asks of one agent.
+// Until the company's own setup is read a link says that name, and then what the
+// connection is called. The two forms are where a person who asks to connect it is
+// taken. Mutation: hold `{kind}` to this build's own keys, name a module by its
+// connection once it is read, or give the agent's form to an integration of this
+// build's own, and this fails.
+func TestAConnectionToAModuleHasTheIntegrationsPages(t *testing.T) {
+	t.Parallel()
+	at := map[string]string{"kind": "stripe_eu"}
+	ada := map[string]string{"kind": "stripe_eu", "handle": "ada"}
+	for _, tc := range []struct {
+		screen, href, unread, read string
+		params                     map[string]string
+		setup                      bool
+	}{
+		{"integration", "#/company/integrations/stripe_eu", "stripe_eu", "Stripe (stripe_eu)", at, false},
+		{"integration-setup", "#/company/integrations/stripe_eu?edit=settings", "stripe_eu setup",
+			"Stripe (stripe_eu) setup", at, true},
+		{"integration-settings", "#/company/integrations/stripe_eu?tab=settings", "stripe_eu's settings",
+			"Stripe (stripe_eu)'s settings", at, false},
+		{"integration-agent", "#/company/integrations/stripe_eu?seat=ada&tab=agents", "the agent on stripe_eu",
+			"Ada on Stripe (stripe_eu)", ada, false},
+		{"integration-agent-form", "#/company/integrations/stripe_eu?edit=agent&seat=ada&tab=agents",
+			"the agent's stripe_eu setup", "Ada's Stripe (stripe_eu) setup", ada, true},
+	} {
+		link, err := cards.Link(tc.screen, tc.params, "")
+		if err != nil {
+			t.Fatalf("%s: %v", tc.screen, err)
+		}
+		if link.Href != tc.href || link.Label != tc.unread {
+			t.Errorf("%s = %q %q, want %q %q", tc.screen, link.Href, link.Label, tc.href, tc.unread)
+		}
+		called := cards.Called{Record: "Ada", Integration: "Stripe (stripe_eu)"}
+		if got := cards.RecordLabel(tc.screen, tc.params, called); got != tc.read {
+			t.Errorf("%s once read is %q, want %q", tc.screen, got, tc.read)
+		}
+		if _, setup := cards.Names(tc.screen, tc.params); setup != tc.setup {
+			t.Errorf("%s is where it is set up: %v, want %v", tc.screen, setup, tc.setup)
+		}
+		if screen, params, ok := cards.ScreenOf(link.Href); !ok || screen != tc.screen || !mapsEqual(params, tc.params) {
+			t.Errorf("%s read back as %s %v (%v), want itself", link.Href, screen, params, ok)
+		}
+	}
+	for _, kind := range []string{"github", "google", "store", ""} {
+		params := map[string]string{"kind": kind, "handle": "ada"}
+		if link, err := cards.Link("integration-agent-form", params, ""); !errors.Is(err, cards.ErrNoLink) {
+			t.Errorf("%q, which is no module's connection, has an agent's form at %q (%v)", kind, link.Href, err)
+		}
+	}
+	const either = ", or a connected module's name, and \"Git Hub\" is not one"
+	if _, err := cards.Link("integration", map[string]string{"kind": "Git Hub"}, ""); err == nil || !strings.Contains(err.Error(), either) {
+		t.Errorf("a key that names nothing is refused with %v, want it to say %q", err, either)
+	}
+}
+
+// AN INTEGRATION'S PAGES GO BY EVERY NAME A PERSON MAY SAY: its own as this build
+// writes it, its key, and the key as the words it is made of.
+func TestAnIntegrationsPagesGoByItsOwnName(t *testing.T) {
+	t.Parallel()
+	for _, tool := range integration.Tools {
+		names, _ := cards.Names("integration-agents", map[string]string{"kind": tool.Key})
+		for _, said := range []string{tool.Name, tool.Key, strings.ReplaceAll(tool.Key, "_", " ")} {
+			if !slices.Contains(names, said) {
+				t.Errorf("%s's agents go by %q, and not by %q", tool.Name, names, said)
+			}
+		}
+	}
+}
+
 // A LINK'S TEXT NAMES THE PLACE AND SAYS NO VERB, for every screen of the
 // table, unnamed and named by its record: whoever draws a link says its own
 // verb ("Open", "Open in"), so a label that opened with one read "Open Open
@@ -81,10 +154,7 @@ func TestALinkNamesItsPlaceAndSaysNoVerb(t *testing.T) {
 		"remove", "grant", "choose", "check", "find", "read"}
 	walked := 0
 	for _, screen := range cards.Screens() {
-		params := map[string]string{}
-		for _, p := range cards.ScreenParams(screen) {
-			params[p] = linkSamples[p]
-		}
+		params := sampleParams(screen)
 		if screen == "item" {
 			params["id"] = "ENG-12"
 		}
@@ -93,7 +163,7 @@ func TestALinkNamesItsPlaceAndSaysNoVerb(t *testing.T) {
 			t.Fatalf("%s: %v", screen, err)
 		}
 		walked++
-		for _, label := range []string{link.Label, cards.RecordLabel(screen, params, "Ada")} {
+		for _, label := range []string{link.Label, cards.RecordLabel(screen, params, cards.Called{Record: "Ada"})} {
 			first, _, _ := strings.Cut(strings.ToLower(label), " ")
 			if label == "" || slices.Contains(verbs, first) {
 				t.Errorf("%s reads %q: a link names the place, and its drawer says the verb", screen, label)

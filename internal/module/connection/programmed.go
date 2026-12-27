@@ -512,7 +512,7 @@ func (s *session) refusal(r *ask.Refused) *seataccess.Refusal {
 	if remedy == "" {
 		remedy = "Check it at " + s.Module.Title
 	}
-	return &seataccess.Refusal{Said: r.Said, Remedy: remedy, ActionURL: r.URL, Actor: seataccess.ByYou}
+	return &seataccess.Refusal{Said: unstopped(r.Said), Remedy: unstopped(remedy), ActionURL: r.URL, Actor: seataccess.ByYou}
 }
 
 // change has the program take one step.

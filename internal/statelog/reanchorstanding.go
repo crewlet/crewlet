@@ -19,29 +19,29 @@ import (
 // the log will be read once this node's record is on it, which makes some gates void, and on
 // a log built again as it stands too.
 //
-// reopen is whether an earlier attempt's record stands under the plan's number and this node was
+// stays is who of those it goes past as counted is evicted once it is done. reopen is whether an earlier attempt's record stands under the plan's number and this node was
 // evicted since, on a log over which this run says that it counts.
 func reanchorStanding(ctx context.Context, d ReanchorDeps, spec StreamSpec, in ReanchorInputs, plan ReanchorPlan,
-	guard ReanchorGuard) (says DecidedGates, reopen bool, err error) {
+	guard ReanchorGuard) (says DecidedGates, stays []EvictedThere, reopen bool, err error) {
 
 	g, gated := d.gates(spec)
 	if !gated {
-		return says, false, d.rowsStand(ctx)
+		return says, nil, false, d.rowsStand(ctx)
 	}
 	gates, err := g.fold(ctx, nil)
 	if err != nil {
-		return says, false, unreadStanding(err, d, spec.Name)
+		return says, nil, false, unreadStanding(err, d, spec.Name)
 	}
 	if plan.Case == ReanchorRecreated || plan.Opens {
 		// FORCED OVER A LOG NOBODY CAN PUT IN ORDER, only what its record leaves counts: no
 		// node at the new generation is left to readmit this one.
 		self := gates.standing[g.subject(d.NodeID)]
 		if self.evicts && (!guard.Force || !in.goesOn() || !in.Trimmed) {
-			return says, false, evictedOnLog(d.NodeID, spec.Name, self, "", "")
+			return says, nil, false, evictedOnLog(d.NodeID, spec.Name, self, "", "")
 		}
 		if !gates.whole && !guard.Force {
 			_, evicts := gates.unplaced[d.NodeID]
-			return says, false, in.lostBeginning(d.NodeID, evicts)
+			return says, nil, false, in.lostBeginning(d.NodeID, evicts)
 		}
 		if plan.Opens {
 			says = in.Followed.gatesOf(gates)
@@ -53,10 +53,10 @@ func reanchorStanding(ctx context.Context, d ReanchorDeps, spec StreamSpec, in R
 		says, err = d.stood(ctx, gates, in, plan)
 		// ALONE PAST A LOG NOBODY CAN PUT IN ORDER, as on one built again: a restore can take
 		// the record by which this node counted, and leave the eviction it answered.
-		says.Back = guard.Force && in.goesOn() && in.offLog() && !gates.whole
+		says.Back = guard.Force && in.goesOn() && (in.offLog() || plan.Case == ReanchorPassed) && !gates.whole
 	}
 	if err != nil {
-		return says, false, err
+		return says, nil, false, err
 	}
 	if says.Back {
 		says.Evicted = slices.DeleteFunc(says.Evicted, func(c CarriedEviction) bool { return c.Node == d.NodeID })
@@ -69,6 +69,7 @@ func reanchorStanding(ctx context.Context, d ReanchorDeps, spec StreamSpec, in R
 		events = append(events[:len(events):len(events)], opening(d.NodeID, in, plan, says))
 	}
 	after := gates.replay(events, false)
+	stays = after.keepOut(g, plan.GivenUp)
 	self, out := after.dropped[plan.Generation]
 	if !out {
 		self = after.standing[g.subject(d.NodeID)]
@@ -76,22 +77,38 @@ func reanchorStanding(ctx context.Context, d ReanchorDeps, spec StreamSpec, in R
 	// UNTOLD, an eviction the trimmed log can't place, is for a trim that lands between the two reads: normally
 	// the rule for a generation nobody finished ([Followed]) has opened the next number by then.
 	if _, untold := after.unplaced[d.NodeID]; held && back && (self.evicts || untold) {
-		return says, true, nil // evicted since that record, which these rows would apply after it
+		return says, nil, true, nil // evicted since that record, which these rows would apply after it
 	}
 	if !self.evicts {
-		return says, false, nil
+		return says, stays, false, nil
 	}
 	if self.listed && self.writer == d.NodeID {
 		// ITS OWN ROWS SAY SO, and name who did it.
 		if err = d.rowsStand(ctx); err != nil {
-			return says, false, err
+			return says, nil, false, err
 		}
 	}
 	alone := ""
 	if in.offLog() && !gates.whole {
 		alone = "If no node that counts is left to do that, re-run with the force flag"
 	}
-	return says, false, evictedOnLog(d.NodeID, spec.Name, self, "", alone)
+	return says, nil, false, evictedOnLog(d.NodeID, spec.Name, self, "", alone)
+}
+
+// keepOut is which of peers an eviction in v keeps out. NOBODY EVICTED THEM FOR THIS REANCHOR, which passes them by a flag:
+// a restore can take the readmission and leave the eviction it answered, for rows that read the log from there. THE ROWS
+// TAKE ONE THAT A TRIMMED LOG CAN'T PLACE as well, though it releases nobody.
+func (v gateView) keepOut(g gateReader, peers []GivenUp) (out []EvictedThere) {
+	for _, peer := range peers {
+		word, untold := v.unplaced[peer.Node]
+		if !untold {
+			word = v.standing[g.subject(peer.Node)]
+		}
+		if word.evicts {
+			out = append(out, EvictedThere{Node: word.node, By: word.writer, Seq: word.seq})
+		}
+	}
+	return out
 }
 
 // gates reads the node gates off d's log, and is false for a domain that keeps none, or no
@@ -354,18 +371,20 @@ func (d ReanchorDeps) readable(ctx context.Context, in ReanchorInputs, record []
 		return stoppedReanchor(err, "whether every other node can read this reanchor's record couldn't be read, "+
 			"and one that can't stops there. Nothing was committed. Re-run in a minute, or with the force flag")
 	}
-	gone := "or evict it if it's gone for good. Then re-run. The force flag goes on without waiting for it"
-	if in.evictsNobody() {
-		gone = "then re-run. If it's gone for good, re-run with the force flag, which goes on without it, and evict " +
-			"it afterwards: until this log is re-anchored, this node can evict nobody on it"
+	gone := func(node string) string {
+		if in.evicts(node) {
+			return "or evict it if it's gone for good. Then re-run. The force flag goes on without waiting for it"
+		}
+		return "then re-run. If it's gone for good, re-run with the force flag, which goes on without it, and evict " +
+			"it afterwards: until this log is re-anchored, this node can't evict it"
 	}
 	if node, lacks, short := readers.Short(env.Needs...); short {
 		return refuseReanchor("%s runs an older build, which can't read this reanchor's record (%s) and would stop "+
-			"there. Upgrade it first, "+gone, node, words.And(lacks))
+			"there. Upgrade it first, %s", node, words.And(lacks), gone(node))
 	}
 	if node, unsaid := readers.Unsaid(); unsaid {
 		return refuseReanchor("%s hasn't said whether its build can read this reanchor's record, and one that can't "+
-			"would stop there. Start it on this node's build, "+gone, node)
+			"would stop there. Start it on this node's build, %s", node, gone(node))
 	}
 	return nil
 }

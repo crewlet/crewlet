@@ -33,7 +33,15 @@ afterEach(() => {
   location.hash = "";
 });
 
-const NOTHING: ModuleAsks = { hosts: [], secrets: [], box: [], events: [], tools: [], servers: [] };
+const NOTHING: ModuleAsks = {
+  hosts: [],
+  secrets: [],
+  box: [],
+  events: [],
+  tools: [],
+  servers: [],
+  program: false,
+};
 
 const ASKS: ModuleAsks = {
   hosts: ["api.stripe.com"],
@@ -45,6 +53,7 @@ const ASKS: ModuleAsks = {
     { name: "find", about: "Look a customer up.", writes: false },
   ],
   servers: ["stripe-docs"],
+  program: true,
 };
 
 const digest = (c: string) => `sha256:${c.repeat(64)}`;
@@ -236,6 +245,7 @@ test("an install says all it asks for, then writes the one entry", async () => {
     "Give a payment back. Makes changes.",
     "Look a customer up.",
     "“A payment failed” “Find out why.”",
+    "Runs a program of its own",
   ]) {
     expect(asked.textContent, words).toContain(words);
   }
@@ -277,7 +287,7 @@ test("an update asks only for what the installed version didn't", async () => {
     offer: {
       module: STRIPE,
       installed: OLD,
-      new: { ...NOTHING, hosts: ["files.stripe.com"] },
+      new: { ...NOTHING, hosts: ["files.stripe.com"], program: true },
       reworded: [{ of: "find", was: ["Find a customer."], now: ["Look a customer up."] }],
       stale: [],
       needed: [],
@@ -287,6 +297,7 @@ test("an update asks only for what the installed version didn't", async () => {
   const asked = await dialog();
   expect(asked.textContent).toContain("Update Stripe from 2.0.0 to 2.1.0?");
   expect(asked.textContent).toContain("Also talks to");
+  expect(asked.textContent).toContain("Also runs a program of its own");
   expect(asked.textContent).toContain("files.stripe.com");
   expect(asked.textContent).not.toContain("api.stripe.com");
   fireEvent.click(within(asked).getByRole("button", { name: /Words that changed/ }));

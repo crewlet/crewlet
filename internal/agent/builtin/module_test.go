@@ -2,7 +2,9 @@ package builtin_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -11,18 +13,32 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/module"
+	"github.com/crewlet/crewlet/internal/module/ask"
 	modulecall "github.com/crewlet/crewlet/internal/module/call"
+	"github.com/crewlet/crewlet/internal/module/host"
 	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/tools"
 )
 
-// oneConnection is a connection to the desk whose every request ends the same.
+// oneConnection is a connection to the desk whose every request, and every question to
+// its program, ends the same.
 type oneConnection struct {
 	desk   *module.Definition
 	answer *modulecall.Answer
 	err    error
 	sent   int
+
+	said  ask.ToolAnswer
+	asked []string // which tool, by whom and with what
+}
+
+func (o *oneConnection) Ask(_ context.Context, _, agent string, t *module.Tool, args map[string]any) (*ask.ToolAnswer, error) {
+	o.asked = append(o.asked, fmt.Sprint(t.Name, " ", agent, " ", args))
+	if o.err != nil {
+		return nil, o.err
+	}
+	return &o.said, nil
 }
 
 func (o *oneConnection) Uses(string, string) (*module.Definition, bool, error) {
@@ -90,6 +106,88 @@ func TestAModulesAnswerIsFencedWhole(t *testing.T) {
 	res, err := all["desk_eu_find"].CallForTurn(t.Context(), turn, map[string]any{"words": "x"})
 	if err != nil || !res.Failed || !strings.Contains(res.Output, "Ask for less with its arguments") {
 		t.Errorf("a read too long to show: %v, failed %v: %.200s", err, res.Failed, res.Output)
+	}
+}
+
+// programmedDesk is the desk with two tools its program answers, of which close writes.
+func programmedDesk(t *testing.T) (*oneConnection, map[string]*builtin.ModuleTool) {
+	t.Helper()
+	desk, err := module.Parse([]byte(strings.Replace(moduletest.Desk, "\nhosts:", "\nprogram: {protocol: 1}\nhosts:", 1) + `  waiting:
+    about: Who waits longest.
+    args:
+      most: {about: How many, kind: number, optional: true}
+    by: program
+    writes: false
+  close:
+    about: Close what nobody answers.
+    by: program
+    writes: true
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	o, out := &oneConnection{desk: desk}, map[string]*builtin.ModuleTool{}
+	for _, tool := range builtin.ModuleTools(o, "desk_eu", desk) {
+		out[tool.Name()] = tool
+	}
+	return o, out
+}
+
+// WHAT A PROGRAM ANSWERS IS SOMEBODY ELSE'S WORDS, as an app's are: an answer stands in
+// a fence, and what it says of a failure in quotes.
+func TestAProgramsToolIsAnsweredByIt(t *testing.T) {
+	t.Parallel()
+	o, all := programmedDesk(t)
+	turn := asked(t)
+	o.said = ask.ToolAnswer{Output: json.RawMessage(`{"ana":"3 days"}`)}
+	res, err := all["desk_eu_waiting"].CallForTurn(t.Context(), turn, map[string]any{"most": 1.0})
+	if err != nil || res.Failed {
+		t.Fatalf("%v %+v", err, res)
+	}
+	said, _ := decode(t, res)["answer"].(string)
+	if inside := provenance.Unfence(turn.Boundary, said); inside == said || inside != `{"ana":"3 days"}` {
+		t.Errorf("it answers %q", said)
+	}
+	if got := strings.Join(o.asked, "; "); got != "waiting "+turn.Handle()+" map[most:1]" || o.sent != 0 {
+		t.Errorf("the program was asked %q, and %d requests of the file were sent", got, o.sent)
+	}
+	o.said = ask.ToolAnswer{}
+	if res, err := all["desk_eu_close"].CallForTurn(t.Context(), turn, map[string]any{}); err != nil || res.Failed ||
+		decode(t, res)["note"] != "Acme Desk did it, and said nothing more." {
+		t.Errorf("an answer of nothing says %+v, %v", res, err)
+	}
+}
+
+// WHAT A PROGRAM DOES NOT DO IS SAID AS WHAT TO DO ABOUT IT: whether anything may have
+// changed, who can clear it, and that its words are its own.
+func TestAProgramsFailureSaysWhatToDo(t *testing.T) {
+	t.Parallel()
+	o, all := programmedDesk(t)
+	broke := &host.RunError{Module: "desk", Reason: host.Failed, Why: "the desk\nis closed"}
+	for name, tc := range map[string]struct {
+		said    ask.ToolAnswer
+		err     error
+		class   tools.Refusal
+		unknown bool
+		says    string
+	}{
+		"it says no": {ask.ToolAnswer{Refused: &ask.Refused{Said: "Two tickets are\nstill open.", Remedy: "Answer them", URL: "https://desk.example.com/t"}},
+			nil, tools.RefusalConflict, false, `wasn't done. The Acme Desk integration says: "Two tickets are still open.". ` +
+				`What helps, it says: "Answer them https://desk.example.com/t". Trying again`},
+		"it says no and nothing more": {ask.ToolAnswer{Refused: &ask.Refused{Said: "Two are open"}}, nil, tools.RefusalConflict, false,
+			`says: "Two are open". Trying again changes nothing.`},
+		"it fails": {ask.ToolAnswer{}, broke, tools.RefusalUnavailable, false,
+			`wasn't done: the Acme Desk integration failed. The Acme Desk integration says: "the desk is closed". Try again later.`},
+		"it fails after a change": {ask.ToolAnswer{}, &ask.Unfinished{Err: broke}, tools.RefusalUnavailable, true,
+			"may have been done: it had asked Acme Desk for a change, and ended without an answer."},
+		"the node stops after a change": {ask.ToolAnswer{}, &ask.Unfinished{Err: host.ErrClosed}, tools.RefusalUnavailable, true, "before you call it again"},
+		"the node stops":                {ask.ToolAnswer{}, host.ErrClosed, tools.RefusalInvalid, false, "Nothing was sent"},
+	} {
+		o.said, o.err = tc.said, tc.err
+		res, err := all["desk_eu_close"].CallForTurn(t.Context(), asked(t), map[string]any{})
+		if err != nil || !res.Failed || tools.RefusalOf(res) != tc.class || tools.UnknownOf(res) != tc.unknown || !strings.Contains(res.Output, tc.says) {
+			t.Errorf("%s: %v, %s, unknown %v: %s", name, err, tools.RefusalOf(res), tools.UnknownOf(res), res.Output)
+		}
 	}
 }
 

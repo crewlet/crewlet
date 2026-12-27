@@ -275,7 +275,7 @@ func (a at) level() Level {
 	var l Level
 	a.object(keys{
 		"value": func(v at) {
-			if l.Value = v.phrase(maxName); l.Value != "" && !isName(l.Value) {
+			if l.Value = v.phrase(MaxName); l.Value != "" && !IsName(l.Value) {
 				v.fail("must be small letters, digits and single underscores, beginning with a letter")
 			}
 		},

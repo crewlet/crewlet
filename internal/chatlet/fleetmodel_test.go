@@ -16,15 +16,14 @@ import (
 // fleetSeeds are the histories every run lives: ones that failed once, each for what is said
 // beside it, and some that are here for what they reach.
 //
-// MORE BY THE VARIABLE, CREWLET_FLEET_SEEDS=0-500, for a change to these rules. From 1000000 up,
-// a node with an empty database joins, from 2000000 up a node's database is replaced, and from
-// 3000000 up, where it is too, the broker stops answering while a node re-anchors, a heartbeat
-// stays away and a trim publishes its floor. From 5000000 up a node writes on that the one which
-// re-anchored has evicted, and the third goes on. From 6000000 up a re-anchor is stopped after its
-// record, over a room that landed below it, or a node is given a copy of a deleted log's rows,
-// or one is left alone that an evicted peer evicted. From
-// 7000000 up one node's copies are put back at will, and from 8000000 up two nodes' ([fleetCopies]). From
-// 10000000 up a node of either loses its database once a trim took the record that opened its generation.
+// MORE BY THE VARIABLE, CREWLET_FLEET_SEEDS=0-500, for a change to these rules. From 1000000 up, a node with an empty
+// database joins, from 2000000 up a node's database is replaced, and from 3000000 up, where it is too, the broker
+// stops answering while a node re-anchors, a heartbeat stays away and a trim publishes its floor. From 5000000 up a
+// node writes on that the one which re-anchored has evicted, and the third goes on. From 6000000 up a re-anchor is
+// stopped after its record, over a room that landed below it, or a node is given a copy of a deleted log's rows, or
+// one is left alone that an evicted peer evicted. From 7000000 up one node's copies are put back at will, and from
+// 8000000 up two nodes' ([fleetCopies]), one of whom, from 9000000 up, leaves the other beside the generation it
+// opened. From 10000000 up a node of either loses its database once a trim took the record that opened its generation.
 func fleetSeeds(t *testing.T) (seeds []int) {
 	more := os.Getenv("CREWLET_FLEET_SEEDS")
 	if more == "" {
@@ -148,8 +147,8 @@ func (n *fleetNode) stuck() bool { return n.stands().stopped || n.pastEnd() }
 // fleetLives is one history.
 func fleetLives(t *testing.T, seed int64) *fleetWorld {
 	if seed >= 7_000_000 {
-		alone := seed >= 10_000_000
-		fleetCopiesLive(t, seed, seed >= 8_000_000 && (!alone || seed%2 == 0), alone)
+		alone, parts := seed >= 10_000_000, seed >= 9_000_000 && seed < 10_000_000
+		fleetCopiesLive(t, seed, seed >= 8_000_000 && (!alone || seed%2 == 0), alone, parts)
 		return nil
 	}
 	r := rand.New(rand.NewSource(seed))

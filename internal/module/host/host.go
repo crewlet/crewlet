@@ -254,6 +254,13 @@ func (h *Host) installed(p Program) *installed {
 	return i
 }
 
+// Holds is what its processes may take of the node's memory now, zero while none runs.
+func (h *Host) Holds() int64 {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.charged
+}
+
 // Close ends every worker and refuses every later run. It returns once nothing of the
 // host's is left.
 func (h *Host) Close() {

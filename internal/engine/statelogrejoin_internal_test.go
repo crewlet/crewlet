@@ -295,6 +295,7 @@ var errHoldRefused = errors.New("the coordination store refused this node's writ
 type refusingPositions struct {
 	fleetRegister
 	armed atomic.Bool
+	own   atomic.Bool // refuses one node's row
 }
 
 // errPositionsRefused is what an armed [refusingPositions] answers, so a case
@@ -306,6 +307,13 @@ func (r *refusingPositions) Positions(ctx context.Context) ([]coord.NodePosition
 		return nil, errPositionsRefused
 	}
 	return r.fleetRegister.Positions(ctx)
+}
+
+func (r *refusingPositions) PositionsOf(ctx context.Context, nodeID string) (coord.NodePositions, bool, error) {
+	if r.own.Load() {
+		return coord.NodePositions{}, false, errPositionsRefused
+	}
+	return r.fleetRegister.PositionsOf(ctx, nodeID)
 }
 
 // refuseInstalled is a driver wrapper ([store.Options.WrapDriver]) that, once

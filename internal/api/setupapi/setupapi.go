@@ -250,6 +250,10 @@ type Options struct {
 	// fails on that form.
 	Probes map[integration.Kind]setup.Probe
 
+	// Asks makes what asks the program of a module, for the form of one whose check
+	// its program makes.
+	Asks connection.Asks
+
 	// Drawers redraw a live view from what a form holds, for the kinds whose
 	// requirements carry one: what answers POST
 	// /setup/integrations/{kind}/draw. Nil draws none.
@@ -330,6 +334,7 @@ type Service struct {
 	// access is the engine's per-seat access. See [Options.Access].
 	access  Access
 	probes  map[integration.Kind]setup.Probe
+	asks    connection.Asks
 	drawers map[integration.Kind]setup.Drawer
 	sink    sinkFactory
 	status  Status
@@ -362,6 +367,7 @@ func New(opts Options) (*Service, error) {
 		{"CloudIDs", opts.CloudIDs == nil},
 		{"Passes", opts.Passes == nil},
 		{"Probes", opts.Probes == nil},
+		{"Asks", opts.Asks == nil},
 		{"Sink", opts.Sink == nil},
 		{"Status", opts.Status == nil},
 		{"SlackApps", opts.SlackApps == nil},
@@ -406,6 +412,7 @@ func New(opts Options) (*Service, error) {
 		sshTests:       opts.SSHTests,
 		ssh:            opts.SSH,
 		probes:         maps.Clone(opts.Probes),
+		asks:           opts.Asks,
 		drawers:        maps.Clone(opts.Drawers),
 		sink:           opts.Sink,
 		status:         opts.Status,

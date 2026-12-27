@@ -153,6 +153,71 @@ func TestAReanchorIsRefusedWhileAPeerReanchoredAnotherLog(t *testing.T) {
 	}
 }
 
+// NOR WHERE THIS NODE NEVER READ A RECORD OF THAT OTHER LOG: each of the two would have re-anchored one, and neither
+// could adopt from the other. ONLY A LOG THAT A PEER RE-ANCHORED COUNTS, so one that nobody did, as a release adds it,
+// refuses nothing. Nor does one whose peer is evicted. And where that log takes no eviction from this node, whose next
+// record a trim may take, the force flag goes on, or a last node would have no way left: unless the log holds a word on
+// the peer, by which an eviction does count.
+//
+// Mutations: leave out a log on which this node has no checkpoint; leave the trim's floor out; leave the word out.
+func TestALogThatThisNodeNeverReadCountsOnceAPeerReanchoredIt(t *testing.T) {
+	t.Parallel()
+	e, _ := aRunningNode(t)
+	quietRetention(t, e)
+	s := e.core.Load().log
+	quietHeartbeat(s)
+	tracker, pages := s.Domain(worklet.Domain{}.Name()), s.Domain(doclet.Domain{}.Name())
+	if _, _, err := e.native.Load().pages.EnsureContainer(t.Context(), testActivation, "ENG", "Engineering", "here"); err != nil {
+		t.Fatalf("a page write: %v", err)
+	}
+	s.haltApplier(tracker.domain.Name()) // so that what is appended stays unread
+	appendEvictionOf(t, s, tracker, "op-1", "node-x")
+	if _, found, err := statelog.CheckpointOf(t.Context(), s.estate().Reader(), tracker.spec.Name); err != nil || found {
+		t.Fatalf("this node has a checkpoint on the tracker's log: %v (%v), want none", found, err)
+	}
+	stats, err := tracker.log.Stats(t.Context())
+	if err != nil {
+		t.Fatalf("read the tracker's log: %v", err)
+	}
+	stands := func(gen uint32) func() {
+		return func() {
+			if err := e.backends.Fleet.PutPositions(t.Context(), coord.NodePositions{NodeID: "node-b", At: time.Now().UTC(),
+				Domains: map[string]coord.DomainPosition{tracker.domain.Name(): {Generation: gen, Seq: 1, AppliedThrough: 1,
+					StreamCreatedAt: stats.CreatedAt}}}); err != nil {
+				t.Fatalf("publish node-b's row: %v", err)
+			}
+		}
+	}
+	const named, force = "node-b already re-anchored ", "a trim may take the next record they would read"
+	for _, step := range []struct {
+		what       string
+		do         func()
+		says, past bool
+	}{
+		{"node-b re-anchored nothing", stands(0), false, false},
+		{"node-b re-anchored the tracker's log", stands(1), true, false},
+		{"a trim may take that log's first record", func() {
+			if err := e.backends.Fleet.PutFloor(t.Context(), coord.TrimFloor{Domain: tracker.domain.Name(), TrimTo: 2, Floor: 2,
+				RemovedFrom: stats.CreatedAt, At: time.Now().UTC(), By: "node-b"}); err != nil {
+				t.Fatalf("publish the floor: %v", err)
+			}
+		}, true, true},
+		{"the log holds a word on node-b", func() {
+			appendEvictionOf(t, s, tracker, "op-2", "node-b")
+			appendReadmission(t, tracker, "op-3", "node-b")
+		}, true, false},
+		{"node-b is evicted", func() { appendEvictionOf(t, s, tracker, "op-4", "node-b") }, false, false},
+	} {
+		step.do()
+		view, err := e.ReanchorStatus(t.Context(), pages.spec.Name)
+		if err != nil || strings.Contains(view.Splitting, named+tracker.spec.Name) != step.says ||
+			strings.Contains(view.Splitting, force) != step.past || !step.says && view.Splitting != "" {
+			t.Errorf("once %s the status of the pages' log says %q (%v), want node-b named: %v, and the force flag: %v",
+				step.what, view.Splitting, err, step.says, step.past)
+		}
+	}
+}
+
 // A LOG THAT TAKES NO EVICTION FROM THIS NODE is one a restore left behind its rows, by where
 // they end, by the generation record they have yet to consume, or by what stands at their
 // checkpoint. One built again is another log, whatever its sequences.

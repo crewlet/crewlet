@@ -167,8 +167,14 @@ func serves(t *testing.T, h *Host, module string) {
 
 func TestAProgramAnswersItsQuestion(t *testing.T) {
 	h := node(t)
+	if held := h.Holds(); held != 0 {
+		t.Errorf("a host that has started nothing holds %d bytes", held)
+	}
 	serves(t, h, "tracker")
 	serves(t, h, "tracker")
+	if h.Holds() == 0 {
+		t.Error("a host whose worker waits for the next run holds nothing")
+	}
 }
 
 // TWENTY REQUESTS ARE UNDER WAY AT ONCE. None is let through before the last has come,

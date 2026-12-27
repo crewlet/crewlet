@@ -110,6 +110,11 @@
     "href": "#/company/integrations/google_cloud?do=identity\u0026seat=pm\u0026tab=agents"
   },
   {
+    "label": "the agent's stripe setup",
+    "screen": "integration-agent-form",
+    "href": "#/company/integrations/stripe?edit=agent\u0026seat=pm\u0026tab=agents"
+  },
+  {
     "label": "Google Cloud's agents",
     "screen": "integration-agents",
     "href": "#/company/integrations/google_cloud?tab=agents"

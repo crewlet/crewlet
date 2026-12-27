@@ -37,6 +37,12 @@ func connectedEngine(t *testing.T, integrations string) *Engine {
 // desk's package holding definition.
 func runs(t *testing.T, e *Engine, integrations, definition string) {
 	t.Helper()
+	e.epoch.current.Store(revised(t, e, integrations, definition))
+}
+
+// revised is the revision [runs] puts the node on.
+func revised(t *testing.T, e *Engine, integrations, definition string) *Company {
+	t.Helper()
 	cfg, err := config.ParseCompanyDocument([]byte("name: Acme\n" + moduletest.Installed + integrations))
 	if err != nil {
 		t.Fatal(err)
@@ -48,7 +54,7 @@ func runs(t *testing.T, e *Engine, integrations, definition string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.epoch.current.Store(company)
+	return company
 }
 
 // deskServer is a support desk that lets in whoever has the key, and an agent by
@@ -221,7 +227,7 @@ func TestAConnectionsSenderOutlivesARevision(t *testing.T) {
 		if again, _ := e.connection("desk"); again != c {
 			t.Error("one revision has the connection twice")
 		}
-		sends, err := e.moduleCaller(c)
+		sends, err := e.moduleSender(c)
 		if err != nil {
 			t.Fatal(err)
 		}
