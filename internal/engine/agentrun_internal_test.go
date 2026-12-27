@@ -1056,9 +1056,9 @@ func TestALaunchHandsTheJobItsBoxFilesPathsInItsBox(t *testing.T) {
 	e.environ = config.MapSource{"VENDOR_TOKEN": "a-token"}
 	e.boxSupply = func(*config.Company, string) []seataccess.BoxDefault {
 		return []seataccess.BoxDefault{
-			{Kind: fakeCloud, File: &seataccess.BoxFile{Path: ".config/crewlet/token", Ref: "${VENDOR_TOKEN}",
+			{Kind: fakeCloud, File: &seataccess.BoxFile{Path: ".config/crewlet/token", Content: seataccess.BoxContent("${VENDOR_TOKEN}"),
 				PathEnv: "CLI_TOKEN_FILE"}},
-			{Kind: fakeCloud, File: &seataccess.BoxFile{Path: ".config/crewlet/own", Ref: "${VENDOR_TOKEN}",
+			{Kind: fakeCloud, File: &seataccess.BoxFile{Path: ".config/crewlet/own", Content: seataccess.BoxContent("${VENDOR_TOKEN}"),
 				PathEnv: "CLI_OWN_FILE"}},
 		}
 	}

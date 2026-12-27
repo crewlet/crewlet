@@ -217,7 +217,10 @@ func bootCompanyIn(t *testing.T, doc string, model *scriptedModel, dbPath, strea
 	env map[string]string, host *sameHost) *node {
 	t.Helper()
 	logs.attribute(t)
-	cfg, err := config.ParseCompany([]byte(doc))
+	cfg, err := config.ParseCompanyDocument([]byte(doc))
+	if err == nil {
+		err = cfg.JudgeModules(t.Context(), codingPackages, (*config.Company).Validate)
+	}
 	if err != nil {
 		t.Fatalf("company config: %v", err)
 	}

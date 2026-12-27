@@ -1818,7 +1818,9 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 		return giveBack(ctx, own, req.handed.read, found, box.ID(), err)
 	}
 	if err == nil {
-		err = setUpTakenAnew(ctx, box, req.Spec, steps, rest, prefix)
+		if err = clearOwnFolder(ctx, box, req.given.OwnFolder); err == nil {
+			err = setUpTakenAnew(ctx, box, req.Spec, steps, rest, prefix)
+		}
 	}
 	if own != nil && errors.Is(err, ErrBoxGone) && homeWaits(ctx, store, r) {
 		return homeOutlived(ctx, r, err)

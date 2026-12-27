@@ -628,7 +628,7 @@ A suspension is ONE record on the identity log (`crewlet iam suspend`, or a `PAT
 | Signing in | refused from the apply on | the stage is read from the row, and only `active` may act |
 | Every session and machine token they hold | ended, and refused at the next request, `401 session_revoked` | the record moves their revocation epoch as a `crewlet iam revoke` does, so reactivating them revives none: they sign in again and mint new tokens; a browser told `401` has dropped its cookie |
 | An open dashboard tab | closed `4401` as the record applies, or `1013` on a node that cannot read the record yet, whose reconnect answers that person `503` until it can | each node's identity applier says whose credentials a committed batch moved (the person, their login, the session it ended) and the node decides again exactly the sockets opened with one; a node whose identity copy is [out of service](#a-node-whose-identity-copy-is-out-of-service-asks-another) checks every open tab again on a clock; a move that can name nobody (the company's session generation, a record the node retains instead of applying, its identity log passing the stall grace) closes every open tab `1013` without reading anything, and each reconnect's handshake decides |
-| Their seat's contact identities — the Slack member, the Jira account, the GitHub login | withdrawn within one apply on a data node, with a 30-second re-read behind it; within that 30-second re-read on a node holding no data | a data node's identity applier signals after the commit and the node rebuilds its party registry for the same company from a fresh directory read; a node without `data` has no applier, so it re-reads the directory through a data node every thirty seconds and rebuilds from that |
+| Their seat's contact identities — the Slack member, the Jira account, the GitHub login | withdrawn within one apply on a data node, with a 30-second re-read behind it; within that 30-second re-read on a node holding no data, or whose identity copy is [out of service](#a-node-whose-identity-copy-is-out-of-service-asks-another) | a data node's identity applier signals after the commit and the node rebuilds its party registry for the same company from a fresh directory read; a node without `data` has no applier, so it re-reads the directory through a data node every thirty seconds and rebuilds from that |
 | What agents are shown of them — a lead's roster, `lookup_colleague` | their accounts left out from the next turn once the node's registry has moved | every turn pins the registry's reading beside its org, so the prompt and the tools leave out the same people |
 | Their `inbox_changed` watch | gone with the socket | a watch needs a resolved caller |
 
@@ -1887,6 +1887,17 @@ to. The first verdict that finds the copy sound again ends it.
   and the log says so: who may answer is decided again on the answer. A node
   without `data` holds no copy and reads them from a data node, also from one
   whose rows are older when no other answers.
+- **Who a chat message comes from is read from a healthy node too** while this
+  node's copy is out: as it goes out, every thirty seconds, and as it comes back.
+  A copy that holds a record its version can't read counts as out here from the
+  start, this node's and any other's. With no node answering, the last reading
+  stands, and a node started meanwhile matches no message to a person until one
+  answers; one whose copy has stopped moving goes by its own rows for the minute
+  and a half it may take to find that out. This node's own rows are read again
+  once they stand as far as that reading. Where the company has no other data
+  node, not even one that is down, the copy is read all along, and the log says
+  so once as that begins (`party_directory_own_rows`) and once as it ends
+  (`party_directory_own_rows_ended`).
 
 - **Taking somebody's access away is written by another data node too**: signing
   out one person or everybody, suspending or removing a person, revoking a

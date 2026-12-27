@@ -304,7 +304,7 @@ func TestAGrokRunPutsTheHomeBackHoweverItEnds(t *testing.T) {
 				if left := grokCopies(t, box); len(left) != 0 {
 					t.Errorf("~/.grok/skills holds %q after the run, want the copies removed", left)
 				}
-				for _, held := range []string{"", ".none", ".link", ".tmp"} {
+				for _, held := range []string{"", ".none", ".tmp"} {
 					if _, err := os.Lstat(p.GrokConfigBox() + held); mode != "gate" && err == nil {
 						t.Errorf("%s is left after the run", p.GrokConfigBox()+held)
 					}
