@@ -45,6 +45,9 @@ func TestWhatIsQuotedStandsBehindWhatIsNew(t *testing.T) {
 			"quotes in a quote", "Yes.\r\n>> one\r\n> > two\r\n> three", "Yes." + heading + "> > one\n> > two\n> three",
 		},
 		{
+			"a sign that quotes nothing", "Yes.\r\n > one", "Yes.\n > one",
+		},
+		{
 			"a long paragraph before a quote", "one\r\ntwo\r\nthree\r\nfour\r\nand Sam wrote:\r\n> Lunch?",
 			"one\ntwo\nthree\nfour" + heading + "and Sam wrote:\n> Lunch?",
 		},

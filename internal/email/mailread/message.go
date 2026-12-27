@@ -13,8 +13,8 @@ import (
 	"github.com/crewlet/crewlet/internal/kept"
 )
 
-// The limits of what [Read] takes and returns. A message that passes one of the first
-// four is [Broken] for it, and what is longer than a later one is cut or left out.
+// The limits of what [Read] takes and returns. A message past one of the first four is
+// broken ([Message.Broken]), and what is longer than a later one is cut or left out.
 const (
 	// MaxMessage is how long a message may be, and so what its parts come to at most when
 	// they are decoded: 25 MB, the most that Gmail lets a person send.
@@ -118,10 +118,11 @@ type File struct {
 	// Size is how many bytes it has.
 	Size int  `json:"size"`
 	Kind Kind `json:"kind"`
-	// Holds is the name of the file inside an archive that gave the archive its kind.
+	// Holds is the name of the file inside it that it has its kind from, where it is an
+	// archive or an office file.
 	Holds string `json:"holds,omitempty" untrusted:"name"`
-	// Closed is whether it is an archive that could not be looked through: one that is
-	// no zip, one past a limit, or one that is damaged.
+	// Closed is whether it could not be looked through: an archive that is no zip, is past
+	// a limit or is damaged, or a message that can't be read.
 	Closed bool `json:"closed,omitempty"`
 	// In is the nested message that it is a file of, as its place in [Message.Files]
 	// counted from 1. It is 0 for a file of the message itself.

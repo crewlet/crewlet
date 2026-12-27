@@ -199,7 +199,7 @@ func TestMailThatProgramsReadAlikeIsRead(t *testing.T) {
 		{
 			name: "text whose lines are to be joined",
 			message: lines("Content-Type: text/plain; format=flowed; delsp=yes", "", "one wo ", "rd", " > not quoted", "> quo ",
-				"> ted ", ">> deeper", "-- ", "me"),
+				"> ted ", ">> dee ", "> > per", "-- ", "me"),
 			text: "one word\n> not quoted\n> quoted\n> > deeper\n--\nme",
 		},
 	}

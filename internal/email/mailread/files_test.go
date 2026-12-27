@@ -89,7 +89,7 @@ func TestWhatAFileIs(t *testing.T) {
 		{"a drawing that declares a script", "a.svg", `<!DOCTYPE svg [<!ENTITY x "&#60;script>x&#60;/script>">]><svg>&x;</svg>`, mailread.File{Kind: mailread.KindScript, Shown: "image/svg+xml"}},
 		{"a page with a script and a sign that no text has", "a.html", "<p>\x00<script>", mailread.File{Kind: mailread.KindScript, Shown: "text/html"}},
 		{"a page in UTF-16 with a script", "a.html", "\xff\xfe<\x00s\x00c\x00r\x00i\x00p\x00t\x00>\x00", mailread.File{Kind: mailread.KindScript, Shown: "text/html"}},
-		{"a page by its content", "a.txt", "\xef\xbb\xbf \r\n<HTML><script>", mailread.File{Kind: mailread.KindScript, Shown: "text/html"}},
+		{"a page by its content", "a.txt", "\xef\xbb\xbf \r\n<Script>x", mailread.File{Kind: mailread.KindScript, Shown: "text/html"}},
 		{"a drawing by its content", "a.xml", "<?xml?><svg onload=x>", mailread.File{Kind: mailread.KindScript, Shown: "image/svg+xml"}},
 		{"a page in XML", "a.xml", `<?xml?><h:html xmlns:h="http://www.w3.org/1999/xhtml"><h:script>`, mailread.File{Kind: mailread.KindScript, Shown: "text/html"}},
 		{"other XML", "a.xml", `<?xml?><note onload="x"/>`, mailread.File{Kind: mailread.KindText, Shown: "text/plain"}},
@@ -312,6 +312,8 @@ func TestTheCopyHasTheTextOfFiles(t *testing.T) {
 			"\n\n\u27e6text\u27e7\nSee the file.\n\n\u27e6text of file 1\u27e7\ngr\u00fcn"},
 		{"a text in UTF-16", "a.txt", "\xfe\xff\x00h\x00i", "\u27e6file 1, 6 bytes, a text, which stands below\u27e7 a.txt (application/octet-stream)" +
 			"\n\n\u27e6text\u27e7\nSee the file.\n\n\u27e6text of file 1\u27e7\nhi"},
+		{"a text that ends in letters nobody sees", "a.txt", "one\n" + tags("x"), "\u27e6file 1, 8 bytes, a text, which stands below\u27e7 a.txt (application/octet-stream)" +
+			"\n\n\u27e6text\u27e7\nSee the file.\n\n\u27e6text of file 1\u27e7\none\n\n\u27e6hidden, invisible tag letters: x\u27e7"},
 		{"a document", "a.pdf", "%PDF-1.7", "\u27e6file 1, 8 bytes, a document, by its content application/pdf, not read\u27e7 a.pdf (application/octet-stream)" +
 			"\n\n\u27e6text\u27e7\nSee the file."},
 		{"an archive", "a.zip", string(zipOf(t, map[string]string{"b.exe": "x"})),
@@ -390,6 +392,7 @@ func TestTheNameOfAFileIsTheWorstItHas(t *testing.T) {
 		{"a name", `Content-Type: image/x; name="a b.txt"`, "a b.txt", mailread.KindText},
 		{"one without quotes", "Content-Type: image/x; name=a b.txt; x=y", "a b.txt", mailread.KindText},
 		{"one with quotes in it", `Content-Type: image/x; name="a \"b\" c.txt"`, `a "b" c.txt`, mailread.KindText},
+		{"one with a path, as some programs send it", `Content-Type: image/x; name="C:\dir\a.txt"`, "a.txt", mailread.KindText},
 		{"the one of the disposition", "Content-Type: image/x; name=a.txt\r\nContent-Disposition: attachment; filename=b.txt", "b.txt", mailread.KindText},
 		{
 			"two, one of them a program", "Content-Type: image/x; name=a.exe\r\nContent-Disposition: attachment; filename=b.txt",
