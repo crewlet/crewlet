@@ -154,7 +154,9 @@ func (on terms) serve(line *os.File, job Job) error {
 	go func() { jobs.Wait(); close(over) }()
 	select {
 	case <-over:
-	case <-time.After(on.settling / 5 * 4): // before its engine loses patience
+	case <-time.After(2 * on.settling):
+		// Its engine has ended it by now, and knows of the jobs that were cut
+		// ([Process.Stop]). So there is none any more.
 	}
 	if errors.Is(err, io.EOF) {
 		return nil

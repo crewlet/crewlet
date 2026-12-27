@@ -29,6 +29,10 @@ import (
 // alone, which [TestAProcessBehindItsWalls] says, and every other case goes on as it would.
 var here = terms{must: landlocked, starting: time.Minute, settling: 5 * time.Second}
 
+// hurried are those of the cases that wait for an end to be forced. The process that they start
+// as "hurried" goes by them too, and does what "many" does.
+var hurried = terms{must: landlocked, starting: time.Minute, settling: time.Second}
+
 var landlocked = func() bool { _, err := landlockVersion(); return err == nil }()
 
 // jobs are what the processes of this package's cases do, by the names they start under.
@@ -51,14 +55,18 @@ var jobs = map[string]Job{
 }
 
 func init() {
-	for name, job := range jobs {
-		standIns[name] = func() {
-			if err := here.run(name, os.Args[2:], job); err != nil {
+	runs := func(on terms, name string, job Job) func() {
+		return func() {
+			if err := on.run(name, os.Args[2:], job); err != nil {
 				fmt.Fprintln(os.Stderr, err)
 				os.Exit(1)
 			}
 		}
 	}
+	for name, job := range jobs {
+		standIns[name] = runs(here, name, job)
+	}
+	standIns["hurried"] = runs(hurried, "hurried", jobs["many"])
 }
 
 // theirs is what a job of a stranger's email would hold, and no error may.
@@ -685,9 +693,7 @@ func TestAProcessIsToldToEnd(t *testing.T) {
 		// Nobody has to say how long: what was taken over would be waited for for ever.
 		context.DeadlineExceeded: t.Context(),
 	} {
-		on := here
-		on.settling = 50 * time.Millisecond
-		p, err := on.start(t.Context(), Command{Name: "many", Memory: 256 << 20})
+		p, err := hurried.start(t.Context(), Command{Name: "hurried", Memory: 256 << 20})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -911,7 +917,7 @@ func TestAProcessHasOnlySoManyChannels(t *testing.T) {
 
 // engine is an engine that starts a process, says which it is, and stays.
 func engine() {
-	p, err := here.start(context.Background(), Command{Name: "many", Memory: 256 << 20, CPU: 2 * time.Second})
+	p, err := hurried.start(context.Background(), Command{Name: "hurried", Memory: 256 << 20, CPU: 2 * time.Second})
 	if err != nil {
 		panic(err)
 	}

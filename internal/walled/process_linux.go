@@ -416,8 +416,8 @@ func (p *Process) told(ctx context.Context, err error) error {
 }
 
 // Stop tells the process to end, and waits until it has. Its jobs are told by their
-// contexts, and have a moment to say so to whoever they talk with. What has not ended by
-// then, or when ctx is over, is killed, and that is the error.
+// contexts, and have five seconds to say so to whoever they talk with. A process with a job
+// that goes on after that, or when ctx is over, is killed, and that is the error.
 func (p *Process) Stop(ctx context.Context) error {
 	p.because(ErrStopped)
 	if raw, err := p.line.sock.SyscallConn(); err == nil {
