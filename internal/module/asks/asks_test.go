@@ -72,7 +72,7 @@ func TestEverythingAModuleAsksForIsNamed(t *testing.T) {
 			{Name: "attach", About: "Attach a text file to an issue.", Writes: true}},
 		Checks: []asks.Check{{Name: "issue_state", About: "The state of an issue.", Said: "Issue {args.issue} is {state}."}},
 		Atlas:  []asks.AtlasPart{}, Owns: []string{},
-		Servers: []string{"tracker", "regional"},
+		Servers: []string{"tracker", "regional"}, Jobs: []asks.Job{},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("asks for\n %+v\nwant\n %+v", got, want)
@@ -146,6 +146,39 @@ func TestAProgramThatMakesAccountsIsAgreedToForIt(t *testing.T) {
 		t.Errorf("an update that begins to make them asks for %+v", got)
 	}
 	for name, was := range map[string]asks.Asks{"makes them as before": now, "no longer makes them": before} {
+		if got := was.Beyond(now); !got.None() {
+			t.Errorf("an update that %s asks for %+v", name, got)
+		}
+	}
+}
+
+// WHAT A MODULE'S WORD IS TAKEN FOR IS AGREED TO: one that hosts the company's code decides
+// what a merge waits on. What it tells the engine of there is part of that and wakes nobody,
+// so it stands under no event.
+func TestThePartsAModuleAnswersForAreAgreedTo(t *testing.T) {
+	t.Parallel()
+	version := func(text string) asks.Asks {
+		t.Helper()
+		d, err := module.Parse([]byte(text))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return asks.Of(d)
+	}
+	now := version(moduletest.Forge)
+	var events []string
+	for _, e := range now.Events {
+		events = append(events, e.Did)
+	}
+	if !slices.Equal(now.Jobs, []asks.Job{asks.JobCodeHost}) || !slices.Equal(events, []string{"Somebody commented"}) {
+		t.Errorf("it answers for %q and wakes agents when %q", now.Jobs, events)
+	}
+	before := now
+	before.Jobs = nil
+	if got := now.Beyond(before); !slices.Equal(got.Jobs, now.Jobs) || got.None() {
+		t.Errorf("an update that begins to asks for %+v", got)
+	}
+	for name, was := range map[string]asks.Asks{"answers for it as before": now, "no longer does": before} {
 		if got := was.Beyond(now); !got.None() {
 			t.Errorf("an update that %s asks for %+v", name, got)
 		}

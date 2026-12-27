@@ -5,13 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
-	"slices"
-
 	"strings"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/cloudflare"
 	"github.com/crewlet/crewlet/internal/confluence"
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
 	"github.com/crewlet/crewlet/internal/github"
@@ -20,7 +16,6 @@ import (
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/jira"
 	"github.com/crewlet/crewlet/internal/provision"
-	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/setup"
 
@@ -44,7 +39,7 @@ import (
 // ([gitlab.AdminCredential]) and the pass never deletes: decommissioning is
 // the command line's, since a company mid-edit looks exactly like one that
 // removed a seat. The per-agent identities of Slack (app
-// manifest, D11; the install stays a person's click), Cloudflare, Scaleway,
+// manifest, D11; the install stays a person's click), Scaleway,
 // Google Cloud and SSH are the access sync's alone.
 func (e *Engine) setupPasses() []setup.Pass {
 	return []setup.Pass{
@@ -53,7 +48,6 @@ func (e *Engine) setupPasses() []setup.Pass {
 		&jiraPass{engine: e},
 		&confluencePass{engine: e},
 		&gitlabPass{engine: e},
-		&cloudflarePass{engine: e},
 		&scalewayPass{engine: e},
 		&digitaloceanPass{engine: e},
 		&awsPass{engine: e},
@@ -362,77 +356,6 @@ func (p *githubPass) Teardown(ctx context.Context, in setup.TeardownInput) (prov
 			errors.Join(failures...))
 	}
 	return provision.Removed{}, nil
-}
-
-// cloudflarePass adapts cloudflare.Reconcile to the pass contract: the
-// provisioner token and the account it mints in, then each agent's own token.
-//
-// NO TEARDOWN: the engine puts nothing company-wide at Cloudflare. Every
-// agent's token is deleted by the disconnect's access sync
-// ([Engine.tearDownSeatAccess]), from the ledger.
-type cloudflarePass struct{ engine *Engine }
-
-func (*cloudflarePass) Kind() integration.Kind { return integration.KindCloudflare }
-
-// Needs is nil: the provisioner token is held in the company document.
-func (*cloudflarePass) Needs() *setup.Requirement { return nil }
-
-// Run is the company-level pass, then the agents' own access
-// ([Engine.withSeatAccessReads]): the inspection the company half made is
-// handed to the agents' session, so the account's zones and permission
-// groups are read once a pass.
-func (p *cloudflarePass) Run(ctx context.Context, in setup.PassInput) ([]integration.Finding, error) {
-	return p.engine.withSeatAccessReads(ctx, p.Kind(), in, p.run)
-}
-
-func (p *cloudflarePass) run(ctx context.Context, _ setup.PassInput) ([]integration.Finding, seataccess.PassReads, error) {
-	company := p.engine.Company()
-	cfg := company.Config.Integrations.Cloudflare
-	if cfg == nil || !cfg.Enabled {
-		return nil, nil, integration.ErrNotConfigured
-	}
-	if cfg.Provisioning == nil {
-		// Config validation refuses this shape; a document that reached
-		// here anyway is reported as the finding it is.
-		return []integration.Finding{{
-			Kind: integration.FindingCredentialMissing, Subject: "integrations.cloudflare.provisioning",
-			Detail: "integrations.cloudflare.provisioning is unset, so no agent's token can be minted",
-		}}, nil, nil
-	}
-	env := p.engine.resolver()
-	token := strings.TrimSpace(env.Value(cfg.Provisioning.APIToken))
-	if token == "" {
-		return []integration.Finding{{
-			Kind: integration.FindingCredentialMissing, Subject: "integrations.cloudflare.provisioning.api_token",
-			Detail: "the Cloudflare provisioner token did not resolve, so no agent's token can be minted",
-		}}, nil, nil
-	}
-	client, err := cloudflare.NewClient(cloudflare.ClientOptions{
-		AccountID: env.Value(cfg.Provisioning.AccountID), Token: token,
-	})
-	if err != nil {
-		// THE ACCOUNT ID, the one input left that NewClient refuses: a
-		// fact about the document, not a pass that failed to look.
-		//nolint:nilerr // Deliberate: reported as a finding on the document.
-		return []integration.Finding{{
-			Kind: integration.FindingCredentialMissing, Subject: "integrations.cloudflare.provisioning.account_id",
-			Detail: "integrations.cloudflare.provisioning.account_id does not resolve to a Cloudflare account ID",
-		}}, nil, nil
-	}
-	// THE AGENTS' TOKENS, which the orphan advisory spares: the ledger's.
-	held, err := p.engine.seatAccessAccounts(ctx, integration.KindCloudflare)
-	if err != nil {
-		return nil, nil, fmt.Errorf("engine: cloudflare pass: %w", err)
-	}
-	res, err := cloudflare.Reconcile(ctx, cloudflare.Options{
-		Client: client, Config: cfg, Company: company.Config.Name,
-		Managed: slices.Collect(maps.Values(held)),
-		InUse:   seataccess.LevelsInUse(company.Config, seataccess.LaneCloudflare),
-	})
-	if err != nil {
-		return nil, nil, fmt.Errorf("engine: cloudflare pass: %w", err)
-	}
-	return res.Findings(), res.Inspection, nil
 }
 
 // SetupSink is the recorder a pass writes minted credentials through: the

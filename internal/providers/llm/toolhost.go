@@ -89,6 +89,13 @@ type ServeOptions struct {
 	// counts the whole run as one request.
 	ObservesRequests bool
 
+	// RecordsAnswers says that the record shows what the harness's own tools
+	// answered ([TurnCall.Answer]). The host then keeps a call to one as it keeps
+	// a call to a tool of its own: on the record, and in the conversation that the
+	// next run is handed. Without it such a call is known by its name alone, and
+	// neither holds it.
+	RecordsAnswers bool
+
 	// Concurrency is which of one response's calls the harness makes without
 	// waiting for the one before it to be answered. The host holds a call
 	// that must run alone — one that ends or parks the phase — until the
@@ -226,6 +233,22 @@ type TurnCall struct {
 	// harness's own — its web search, its fetch — which it runs itself and the
 	// host never sees.
 	Host bool
+
+	// Answer is what a call of the harness's own was answered, nil until its
+	// record shows it ([ServeOptions.RecordsAnswers]). Never set on a call of the
+	// host's, which gave the answer itself.
+	Answer *CallAnswer
+}
+
+// CallAnswer is what one of the harness's own tools answered its model.
+type CallAnswer struct {
+	// Text is the answer, cut to what the backend keeps of one, and Bytes the size
+	// of the whole.
+	Text  string
+	Bytes int
+
+	// Failed marks a tool that reported failure.
+	Failed bool
 }
 
 // Usage is tokens spent, on the [Completion] rule: Input is the WHOLE prompt,

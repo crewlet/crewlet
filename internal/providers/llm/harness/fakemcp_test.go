@@ -154,6 +154,9 @@ type fakeCall struct {
 	// Own marks a call to one of the harness's own tools, which never reaches
 	// the server.
 	Own bool `json:"own,omitempty"`
+	// Answer is what one of its own tools answered, which its record shows and
+	// nobody else hears of.
+	Answer string `json:"answer,omitempty"`
 	// Asked is the name the model wrote, where the harness repaired it to Name
 	// before making the call — Hermes Agent's fuzzy repair of an unknown
 	// name. A recorder that shows what the model asked writes it.
@@ -311,6 +314,13 @@ func playFake(script fakeScript, prompt []byte, stdout io.Writer, cs *sdk.Client
 			_ = os.WriteFile(path, []byte(r.RefreshLogin), 0o600)
 		}
 		for j, c := range r.Calls {
+			answered := func(result string) {
+				emit(map[string]any{"type": "user", "message": map[string]any{"role": "user",
+					"content": []any{map[string]any{"type": "tool_result", "tool_use_id": ids[j], "content": result}}}})
+			}
+			if c.Own && c.Answer != "" {
+				answered(c.Answer)
+			}
 			if c.Own || cs == nil {
 				continue
 			}
@@ -323,8 +333,7 @@ func playFake(script fakeScript, prompt []byte, stdout io.Writer, cs *sdk.Client
 			if err == nil {
 				result = resultText(res)
 			}
-			emit(map[string]any{"type": "user", "message": map[string]any{"role": "user",
-				"content": []any{map[string]any{"type": "tool_result", "tool_use_id": ids[j], "content": result}}}})
+			answered(result)
 		}
 	}
 	if script.Stderr != "" {

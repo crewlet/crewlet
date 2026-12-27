@@ -302,13 +302,14 @@ func TestWorkOrHomesARowCouldNotNameAreCountedAndNeverGuessed(t *testing.T) {
 }
 
 // A HELPER THAT IS OFF RUNS ON NOTHING, so it is no line of who runs on what, whatever
-// its setting names: the checks of email, while no agent has any.
+// its setting names: the checks of email, while no agent has any. Every other is one.
 //
-// Mutation: list every helper there is a setting for.
+// Mutation: list every helper there is a setting for, or leave one out that is on.
 func TestAHelperThatIsOffIsNoAssignment(t *testing.T) {
 	t.Parallel()
 	var on, listed []string
 	got := llmFleetsOf(t, llmFleetSources(t, queries.StillLeases(), func(c *config.Company) {
+		c.Email.Enabled = true
 		for _, h := range c.HelperModels() {
 			c.SetHelperModel(h.Job, config.FleetRef("opus"))
 			if !h.Off {

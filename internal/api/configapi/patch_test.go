@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/secrets"
 )
 
@@ -134,6 +136,33 @@ func TestAPatchRemovesASectionWithNull(t *testing.T) {
 
 	if document := s.activeDocument(t); strings.Contains(document, "gitlab.example.com") {
 		t.Fatalf("the section survived a null: %s", document)
+	}
+}
+
+// A LIMIT ON EMAILS THAT A PATCH TAKES AWAY GIVES ITS DEFAULT BACK, whether a figure stood
+// there or none: null is how a merge patch gives a setting back, and a company that writes
+// no figure is held to the default, never to nothing.
+//
+// Mutation: let config read a direction with no window as a budget without a limit.
+func TestAPatchThatTakesAnEmailLimitAwayGivesItsDefaultBack(t *testing.T) {
+	t.Parallel()
+	const plain = "name: Acme\nroles: [{name: Dev, handle: dev}]\n"
+	aDay := func(n int) map[period.Period]int { return map[period.Period]int{period.Day: n} }
+	wantAll, wantOne := config.EmailCeilings{Received: aDay(200), Sent: aDay(1000)}, config.EmailCeilings{Sent: aDay(100)}
+	const patch = `{"email": {"budget": {"sent": {"day": null}}, "seat_budget": {"sent": {"day": null}}}}`
+	for name, doc := range map[string]string{
+		"over a figure": plain + "email: {budget: {sent: {day: 5}}, seat_budget: {sent: {day: 3}}}\n",
+		"over none":     plain,
+	} {
+		s := newSurface(t)
+		s.seed(t, doc)
+		after := activeCompany(t, patchOnly(t, s, patch, summaryHeader))
+		if got := after.EmailCeilings(); !reflect.DeepEqual(got, wantAll) {
+			t.Errorf("%s, the company is held to %v after the patch, want the default %v", name, got, wantAll)
+		}
+		if got := after.SeatEmailCeilings("dev"); !reflect.DeepEqual(got, wantOne) {
+			t.Errorf("%s, an agent is held to %v after the patch, want the default %v", name, got, wantOne)
+		}
 	}
 }
 

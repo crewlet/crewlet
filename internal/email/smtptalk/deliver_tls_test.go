@@ -86,6 +86,35 @@ func TestDeliverEncrypts(t *testing.T) {
 	}
 }
 
+// TestAnOldEncryptionIsTakenRatherThanNone: a server that has no other one would get the
+// message in the clear at the next try. One that can do better is talked to in the best way.
+func TestAnOldEncryptionIsTakenRatherThanNone(t *testing.T) {
+	for want, change := range map[string]func(*tls.Config){
+		"TLS 1.0 TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA": func(c *tls.Config) { c.MinVersion, c.MaxVersion = tls.VersionTLS10, tls.VersionTLS10 },
+		"TLS 1.2 TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA256": func(c *tls.Config) {
+			c.MaxVersion, c.CipherSuites = tls.VersionTLS12, []uint16{tls.TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA256}
+		},
+		"TLS 1.3 ": func(*tls.Config) {},
+	} {
+		t.Run(want, func(t *testing.T) {
+			config, _ := withKeyElsewhere(t)
+			change(config)
+			client, conn := loopback(t)
+			door := &record{}
+			done := make(chan error, 1)
+			go func() { done <- (&Server{Name: "mx.example.com", TLS: config}).Serve(t.Context(), conn, here, door) }()
+			got, err := Deliver(t.Context(), client, hello(t))
+			if err != nil || got.Outcome != Delivered || !got.Encrypted {
+				t.Fatalf("Deliver gives %+v and %v, want it delivered and encrypted", got, err)
+			}
+			<-done // well or not: Deliver waits for no answer to its QUIT
+			if got := door.mails[0].envelope.Encryption; !strings.HasPrefix(got, want) {
+				t.Errorf("it came encrypted by %q, want %q", got, want)
+			}
+		})
+	}
+}
+
 // encrypting is a delivery under way in a bubble, to a server that encrypts, seen from
 // there behind the handshake. The go-ahead comes with whatever goAhead says.
 func encrypting(t *testing.T, goAhead ...string) (server *dialog, stop context.CancelFunc, done <-chan Result) {
@@ -133,22 +162,30 @@ func TestNothingComesAlongWithTheGoAhead(t *testing.T) {
 }
 
 // TestANoBehindTheHandshakeIsNoFailureToEncrypt, and neither is a caller without time: a
-// new connection in the clear would have the same end.
+// new connection in the clear would have the same end, and show the message to everybody on
+// the way. Nothing is asked with HELO, since a server that offers STARTTLS knows EHLO.
 func TestANoBehindTheHandshakeIsNoFailureToEncrypt(t *testing.T) {
-	t.Run("a no", func(t *testing.T) {
-		synctest.Test(t, func(t *testing.T) {
-			d, _, done := encrypting(t, "220 Go ahead")
-			d.hears("EHLO ")
-			d.says("550 5.7.1 No")
-			d.hears("HELO ")
-			d.says("550 5.7.1 No")
-			d.hears("QUIT")
-			_ = d.conn.Close()
-			if got, want := <-done, (Result{Outcome: Refused, Step: StepHello, Code: 550, Enhanced: "5.7.1", Text: "No", Encrypted: true}); got != want {
-				t.Errorf("Deliver gives %+v, want %+v", got, want)
-			}
-		})
-	})
+	for no, want := range map[string]Result{
+		"550 5.7.1 No": {Outcome: Refused, Step: StepHello, Code: 550, Enhanced: "5.7.1", Text: "No", Encrypted: true},
+		"500 What":     {Outcome: Refused, Step: StepHello, Code: 500, Text: "What", Encrypted: true},
+	} {
+		for name, stays := range map[string]bool{no: true, no + ", and the end": false} {
+			t.Run(name, func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					d, _, done := encrypting(t, "220 Go ahead")
+					d.hears("EHLO ")
+					d.says(no)
+					if stays {
+						d.hears("QUIT")
+					}
+					_ = d.conn.Close()
+					if got := <-done; got != want {
+						t.Errorf("Deliver gives %+v, want %+v", got, want)
+					}
+				})
+			})
+		}
+	}
 	t.Run("no more time", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			d, stop, done := encrypting(t, "220 Go ahead")

@@ -173,18 +173,18 @@ func grantKeys(grants []Grant) []string {
 type GrantScopeKind string
 
 // GrantScopeAccount is a permission granted on the company's connection as a
-// whole: a Cloudflare account permission, which names no zone.
+// whole, which names no project.
 const GrantScopeAccount GrantScopeKind = "account"
 
 // GrantEntry is one permission a vendor's live catalogue offers a seat beside
 // its level on a lane, as the company's connection can grant it now.
 type GrantEntry struct {
 	// ID is the vendor's own name for the permission, which a [Grant]
-	// stores (a Cloudflare permission group's API name, "Origin Write").
+	// stores (a Google Cloud role, `roles/pubsub.editor`).
 	ID string `json:"id"`
 
-	// Name is how a person finds it at the vendor (Cloudflare's token
-	// builder: "Origin Rules: Edit"), the ID where Crewlet knows no other.
+	// Name is how a person finds it at the vendor ("Pub/Sub
+	// Editor"), the ID where Crewlet knows no other.
 	Name string `json:"name"`
 
 	// Group is the heading a picker lists it under ("Zone", "Account").

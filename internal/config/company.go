@@ -93,9 +93,9 @@ type Company struct {
 	Atlas Atlas `yaml:"atlas,omitempty" json:"atlas,omitzero"`
 
 	// PublicHosts are the company's own sites on no integrated DNS, which a
-	// public URL check may read besides its Cloudflare zones and the atlas's
-	// addresses. See [Company.validatePublicHosts].
-	PublicHosts []string `yaml:"public_hosts,omitempty" json:"public_hosts,omitempty" desc:"The company's own public hosts on no integrated DNS (www.acme.example), which a check may read anonymously over https. Its Cloudflare zones and the atlas's public addresses are read without listing them."`
+	// public URL check may read besides the zones and addresses its atlas
+	// holds. See [Company.validatePublicHosts].
+	PublicHosts []string `yaml:"public_hosts,omitempty" json:"public_hosts,omitempty" desc:"The company's own public hosts on no integrated DNS (www.acme.example), which a check may read anonymously over https. The zones and the public addresses its atlas holds are read without listing them."`
 
 	// Diagnostics is what this engine may say about its own defects outside
 	// the company. See [Diagnostics].
@@ -1143,8 +1143,6 @@ func (c *Company) DeclaresIntegration(surface string) bool {
 		return in.GitHub != nil
 	case "gitlab":
 		return in.GitLab != nil
-	case "cloudflare":
-		return in.Cloudflare != nil
 	case "digitalocean":
 		return in.DigitalOcean != nil
 	case "scaleway":

@@ -9,8 +9,8 @@
 //
 // # Whose repository, and which change
 //
-// A company names the owners its code is under at each host, and nothing is read
-// of a repository under another ([Repository.Under]): an address in a chat or a
+// A company names the owners its code is under at each host, or a repository by
+// its whole path, and nothing is read of any other ([Repository.Under]): an address in a chat or a
 // task would else have the company's credentials read somebody else's code. No
 // host tells two repositories apart by case, so names are compared without it,
 // and the tracker keeps a change under its page in lower case ([Change.Ref]).
@@ -43,6 +43,10 @@ type Host struct {
 
 	// Noun is what its people call a change: pull request, or merge request.
 	Noun string
+
+	// Tells is whether a delivery of its says that a change was merged or closed, which
+	// is learned by asking otherwise.
+	Tells bool
 }
 
 // Repository is a repository on a code host.
@@ -61,12 +65,13 @@ func (r Repository) Owner() string {
 	return ""
 }
 
-// Under reports whether r is under one of owners, or under a group of one.
+// Under reports whether r is under one of owners, or under a group of one, or is itself
+// one of them by its whole path. An owner's own name alone is no repository's path.
 func (r Repository) Under(owners []string) bool {
 	path := strings.ToLower(r.Path)
 	return slices.ContainsFunc(owners, func(owner string) bool {
 		owner = strings.ToLower(strings.TrimSpace(owner))
-		return owner != "" && strings.HasPrefix(path, owner+"/")
+		return owner != "" && (strings.HasPrefix(path, owner+"/") || path == owner && strings.Contains(path, "/"))
 	})
 }
 
@@ -136,7 +141,8 @@ type Facts struct {
 	Title string `json:"title" untrusted:"name"`
 	State State  `json:"state"`
 
-	// At is when it was merged or closed, and zero where the host does not say.
+	// At is when it was merged or closed, and zero while it is open: what waits for it
+	// goes on by it.
 	At time.Time `json:"at,omitzero"`
 
 	Author string `json:"author"`
@@ -225,14 +231,19 @@ var (
 	ErrHeld = errors.New("codehost: the code host does not merge the change as it stands")
 )
 
-// Forbidden is what the host lets no account do that was asked for it. Remedy is what
-// would let it, an instruction without a full stop at its end.
+// Forbidden is what the host lets no account do that was asked for it. Said is the host's
+// own word on it, or that of whoever asked it, and Remedy what would let it: an instruction.
+// Either is empty where nobody says one, and neither ends in a full stop.
 type Forbidden struct {
-	Remedy string
+	Said   string `untrusted:"fence"`
+	Remedy string `untrusted:"fence"`
 	Err    error
 }
 
 func (f *Forbidden) Error() string {
+	if f.Remedy == "" {
+		return "codehost: the code host forbids this: " + f.Err.Error()
+	}
 	return "codehost: the code host forbids this (" + f.Remedy + "): " + f.Err.Error()
 }
 

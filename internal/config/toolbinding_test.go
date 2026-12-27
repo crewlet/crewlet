@@ -30,15 +30,13 @@ func TestRecognisedServersReadTheirOwnKeys(t *testing.T) {
 		server config.MCPServer
 		want   []config.BoundSeatKey
 	}{
-		"Cloudflare's remote server": {remote("cf", "https://mcp.cloudflare.com/mcp"),
-			[]config.BoundSeatKey{bound("cloudflare", "API_TOKEN", "Authorization", "Bearer ")}},
-		// A SEAT'S TOKEN GOES ONLY TO THE VENDOR'S OWN HOST: one that merely
-		// contains its name is somebody else's server.
-		"a host that ends in the vendor's name":  {remote("cf", "https://mcp.cloudflare.com.example.net/mcp"), nil},
-		"a host that contains the vendor's name": {remote("cf", "https://evil-cloudflare.com/mcp"), nil},
-		"the vendor's name as a subdomain":       {remote("cf", "https://cloudflare.evil.example/mcp"), nil},
 		"GitHub's remote server": {remote("gh", "https://api.githubcopilot.com/mcp/"),
 			[]config.BoundSeatKey{bound("github", "APP_TOKEN", "Authorization", "Bearer ")}},
+		// A SEAT'S TOKEN GOES ONLY TO THE VENDOR'S OWN HOST: one that merely
+		// contains its name is somebody else's server.
+		"a host that ends in the vendor's name":  {remote("gh", "https://api.githubcopilot.com.example.net/mcp"), nil},
+		"a host that contains the vendor's name": {remote("gh", "https://evil-api.githubcopilot.com/mcp"), nil},
+		"the vendor's name as a subdomain":       {remote("gh", "https://api.githubcopilot.com.evil.example/mcp"), nil},
 		"GitHub's local server": {stdio("gh", "docker", "run", "-i", "ghcr.io/github/github-mcp-server"),
 			[]config.BoundSeatKey{bound("github", "APP_TOKEN", "GITHUB_PERSONAL_ACCESS_TOKEN", "")}},
 		"glab": {stdio("gl", "glab", "mcp", "serve"),
@@ -60,7 +58,7 @@ func TestRecognisedServersReadTheirOwnKeys(t *testing.T) {
 			t.Errorf("%s: bindings %+v, want %+v", name, got, tc.want)
 		}
 	}
-	shared := remote("cf", "https://mcp.cloudflare.com/mcp")
+	shared := stdio("code", "glab", "mcp", "serve")
 	shared.Shared = org.On()
 	if got := shared.SeatBindings(); got != nil {
 		t.Errorf("a shared server reads a seat's credential: %+v", got)
@@ -167,8 +165,8 @@ func TestTheSeatsCredentialIsBoundToEveryServerThatReadsIt(t *testing.T) {
 // one it recognises, one that declares, and a shared one are not.
 func TestUnboundSeatServersAreTheOnesThatActAsNobody(t *testing.T) {
 	t.Parallel()
-	declared := stdio("cloudflare", "my-cf")
-	declared.SeatCredentials = []config.SeatCredential{{Kind: "cloudflare", Key: "CF_KEY"}}
+	declared := stdio("github", "my-github")
+	declared.SeatCredentials = []config.SeatCredential{{Kind: "github", Key: "GH_KEY"}}
 	shared := stdio("jira", "my-jira")
 	shared.Shared = org.On()
 	cfg := &config.Company{MCPServers: []config.MCPServer{
@@ -176,7 +174,7 @@ func TestUnboundSeatServersAreTheOnesThatActAsNobody(t *testing.T) {
 		stdio("slack", "npx", "slack-mcp-server"),
 	}}
 	for kind, want := range map[string][]string{
-		"gitlab": {"gitlab"}, "atlassian": {"confluence"}, "cloudflare": nil, "slack": nil,
+		"gitlab": {"gitlab"}, "atlassian": {"confluence"}, "github": nil, "slack": nil,
 	} {
 		if got := cfg.UnboundSeatServers(kind); !reflect.DeepEqual(got, want) {
 			t.Errorf("%s: unbound %v, want %v", kind, got, want)
@@ -195,19 +193,19 @@ func TestAnExternalCredentialIsBoundFromWhereTheSeatNamesIt(t *testing.T) {
 	cfg := &config.Company{
 		Name: "acme",
 		Integrations: config.Integrations{
-			Slack:      &config.Slack{},
-			Cloudflare: &config.Cloudflare{},
+			Slack:  &config.Slack{},
+			GitLab: &config.GitLab{},
 		},
 		MCPServers: []config.MCPServer{
 			stdio("chat", "npx", "-y", "slack-mcp-server@latest", "--transport", "stdio"),
-			remote("cf", "https://mcp.cloudflare.com/mcp"),
+			stdio("code", "glab", "mcp", "serve"),
 		},
 		Roles: []config.Role{{
 			Name: "SRE", Handle: "sre",
-			MCPEnv: map[string]map[string]string{"cf": {"Authorization": "Bearer ${SRE_OWN_CF_TOKEN}"}},
+			MCPEnv: map[string]map[string]string{"code": {"GITLAB_TOKEN": "${SRE_OWN_GITLAB_TOKEN}"}},
 			Integrations: config.RoleIntegrations{
-				Slack:      &config.RoleSlack{Enabled: &on, BotToken: "${SRE_SLACK_TOKEN}"},
-				Cloudflare: &config.RoleCloudflare{Enabled: &on},
+				Slack:  &config.RoleSlack{Enabled: &on, BotToken: "${SRE_SLACK_TOKEN}"},
+				GitLab: &config.RoleGitLab{Enabled: &on},
 			},
 		}},
 	}
@@ -222,8 +220,8 @@ func TestAnExternalCredentialIsBoundFromWhereTheSeatNamesIt(t *testing.T) {
 	if got := sre.MCPEnv["chat"]["SLACK_MCP_XOXB_TOKEN"]; got != "${SRE_SLACK_TOKEN}" {
 		t.Errorf("the Slack server reads %q, want the seat's own bot token", got)
 	}
-	if got := sre.MCPEnv["cf"]["Authorization"]; got != "Bearer ${SRE_OWN_CF_TOKEN}" {
-		t.Errorf("the Cloudflare server reads %q, want the seat's own value left alone", got)
+	if got := sre.MCPEnv["code"]["GITLAB_TOKEN"]; got != "${SRE_OWN_GITLAB_TOKEN}" {
+		t.Errorf("the GitLab server reads %q, want the seat's own value left alone", got)
 	}
 }
 
@@ -240,25 +238,25 @@ func TestASeatsBlockForAnUnsavedEntryIsTheOneItsSaveBinds(t *testing.T) {
 	cfg := &config.Company{
 		Name: "acme",
 		Integrations: config.Integrations{
-			Cloudflare: &config.Cloudflare{Enabled: true, Provisioning: &config.CloudflareProvisioning{
-				AccountID: "0123456789abcdef0123456789abcdef", APIToken: "${CLOUDFLARE_API_TOKEN}"}},
+			DigitalOcean: &config.DigitalOcean{Enabled: true, Provisioning: &config.DigitalOceanProvisioning{
+				Team: "acme"}},
 			GitLab: &config.GitLab{Enabled: true, URL: "https://gitlab.example.com",
 				Provisioning: &config.GitLabProvisioning{Group: "acme"}},
 		},
 		Roles: []config.Role{
-			{Name: "SRE", Handle: "sre", MCPEnv: map[string]map[string]string{"cloudflare": {"X-Team": "edge"}},
+			{Name: "SRE", Handle: "sre", MCPEnv: map[string]map[string]string{"digitalocean": {"X-Team": "edge"}},
 				Integrations: config.RoleIntegrations{
-					Cloudflare: &config.RoleCloudflare{Enabled: &on}, GitLab: &config.RoleGitLab{Enabled: &on}}},
+					DigitalOcean: &config.RoleDigitalOcean{Enabled: &on}, GitLab: &config.RoleGitLab{Enabled: &on}}},
 			{Name: "Designer", Handle: "designer", Integrations: config.RoleIntegrations{
-				Cloudflare: &config.RoleCloudflare{Enabled: &off}, GitLab: &config.RoleGitLab{Enabled: &off}}},
+				DigitalOcean: &config.RoleDigitalOcean{Enabled: &off}, GitLab: &config.RoleGitLab{Enabled: &off}}},
 		},
 	}
 	for _, tc := range []struct {
 		entry      config.MCPServer
 		key, bound string
 	}{
-		{remote("cloudflare", "https://mcp.cloudflare.com/mcp"), "Authorization",
-			"Bearer ${" + envref.SealedName("cloudflare", "API_TOKEN", "sre") + "}"},
+		{remote("digitalocean", "https://mcp.digitalocean.com/mcp"), "Authorization",
+			"Bearer ${" + envref.SealedName("digitalocean", "TOKEN", "sre") + "}"},
 		{declared, "GL_TOKEN", "${" + envref.SealedName("gitlab", "TOKEN", "sre") + "}"},
 	} {
 		got := cfg.SeatToolEnv(&tc.entry, "sre")
@@ -278,7 +276,7 @@ func TestASeatsBlockForAnUnsavedEntryIsTheOneItsSaveBinds(t *testing.T) {
 			t.Errorf("%s: a seat that is off was bound: %v", tc.entry.Name, got)
 		}
 	}
-	if got := cfg.SeatToolEnv(new(remote("cloudflare", "https://mcp.cloudflare.com/mcp")), "sre"); got["X-Team"] != "edge" {
+	if got := cfg.SeatToolEnv(new(remote("digitalocean", "https://mcp.digitalocean.com/mcp")), "sre"); got["X-Team"] != "edge" {
 		t.Errorf("the seat's own value was dropped: %v", got)
 	}
 	if len(cfg.MCPServers) != 0 {

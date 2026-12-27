@@ -177,11 +177,11 @@ func (r *Registry) SetAccounts(all Accounts) {
 	}
 }
 
-// agentsOn is every agent of the company as the vendor of a connection knows
+// AgentsOn is every agent of the company as the vendor of a connection knows
 // it, in the company's order, and false until [Registry.SetAccounts] has said
 // who they are. One with no account there is among them: a module may name an
 // agent by its handle.
-func (r *Registry) agentsOn(connection string) ([]deliver.Agent, bool) {
+func (r *Registry) AgentsOn(connection string) ([]deliver.Agent, bool) {
 	r.mu.RLock()
 	accounts, told := r.accounts[connection], r.accounts != nil
 	r.mu.RUnlock()

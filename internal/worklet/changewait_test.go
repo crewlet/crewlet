@@ -2,6 +2,8 @@ package worklet_test
 
 import (
 	"errors"
+	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -52,7 +54,7 @@ func TestAnItemWaitingOnAPullRequestIsClearedByItsSettle(t *testing.T) {
 		}
 		at := time.Date(2026, 3, 6, 9, 0, 0, 0, time.UTC)
 		s := worklet.ChangeSettlement{Ref: waiting[0].Relations[0].Other, State: state, At: at,
-			Source: worklet.SettledByWebhook}
+			Source: worklet.SettledByWebhook, Host: map[string]string{"w": "github", "v": "forge"}[id]}
 		for range 2 {
 			if _, err := r.writer.SettleChange(t.Context(), "op-settle-"+id, waiting[0], s); err != nil {
 				t.Fatalf("settle %s: %v", id, err)
@@ -90,6 +92,18 @@ func TestAnItemWaitingOnAPullRequestIsClearedByItsSettle(t *testing.T) {
 	}
 	if open, _ := r.reader.OpenChanges(t.Context(), "", 10, statelog.ReadStale); len(open) != 0 {
 		t.Errorf("settled pull requests still read open: %v", open)
+	}
+	work, err := r.reader.WorkPatterns(t.Context(), worklet.PatternsQuery{
+		Since: time.Date(2026, 3, 6, 0, 0, 0, 0, time.UTC), Until: time.Now().UTC().Add(time.Hour), Level: statelog.ReadStale})
+	if err != nil {
+		t.Fatalf("WorkPatterns: %v", err)
+	}
+	var said []string
+	for _, s := range work.Settled {
+		said = append(said, fmt.Sprintf("%s by %s: %d", s.Host, s.Source, s.Count))
+	}
+	if want := []string{"forge by webhook: 1", "github by webhook: 1"}; !slices.Equal(said, want) {
+		t.Errorf("the settles are counted as %v, want each host's own %v", said, want)
 	}
 	if _, err := r.writer.SettleChange(t.Context(), "op-stray", r.task(t, "w").Task, worklet.ChangeSettlement{
 		Ref: other, State: worklet.ChangeMerged, At: time.Now()}); !errors.Is(err, worklet.ErrInvalid) {

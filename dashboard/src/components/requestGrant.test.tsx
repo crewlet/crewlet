@@ -53,38 +53,38 @@ const ORG = withDerived({
 
 const REQUEST = {
   id: "abcdefghij",
-  kind: "cloudflare",
-  lane: "cloudflare",
+  kind: "robots",
+  lane: "robots",
   handle: "sre",
-  permission: "Origin Write",
-  scope: ["example.com"],
+  permission: "builds.write",
+  scope: ["web"],
   hours: 4,
-  reason: "Cloudflare refused creating the origin rule with 403.",
+  reason: "Acme Robots refused creating the build with 403.",
   item: "NIM-7",
   ask: "jane",
   asked_at: "2026-11-15T09:00:00Z",
 };
 
 const ACCESS = {
-  kind: "cloudflare",
-  name: "Cloudflare",
+  kind: "robots",
+  name: "Acme Robots",
   revision: "rev-3",
   syncing: false,
   options: [
     {
-      lane: "cloudflare",
+      lane: "robots",
       live: true,
       levels: [{ id: "secure", name: "Secure" }],
       grants: [
         {
-          id: "Origin Write",
-          name: "Origin Rules: Edit",
-          group: "Zone",
-          scope_kind: "zone",
+          id: "builds.write",
+          name: "Builds: Edit",
+          group: "Project",
+          scope_kind: "project",
           write: true,
         },
       ],
-      grant_scope: ["example.com"],
+      grant_scope: ["web"],
     },
   ],
   seats: [
@@ -92,7 +92,7 @@ const ACCESS = {
       handle: "sre",
       name: "SRE",
       lanes: {
-        cloudflare: {
+        robots: {
           desired: { enabled: true, level: "secure" },
           observed: { exists: true, enabled: true },
         },
@@ -144,7 +144,7 @@ function mount() {
           comment="c-1"
           asker="SRE"
           askedBy="sre"
-          question="Grant SRE Origin Rules: Edit on example.com at Cloudflare?"
+          question="Grant SRE Builds: Edit on web at Acme Robots?"
           options={[
             { id: "grant-rabcdefghij-t", label: "Grant for this change (expires in 4 hours)" },
             { id: "grant-rabcdefghij-p", label: "Add to this agent permanently" },
@@ -164,7 +164,7 @@ function mount() {
 test("choosing a grant shows the grant built from the request and answers nothing yet", async () => {
   mount();
   fireEvent.click(screen.getByRole("button", { name: /Grant for this change/ }));
-  expect(await screen.findByText("Origin Rules: Edit (Origin Write)")).toBeTruthy();
+  expect(await screen.findByText("Builds: Edit (builds.write)")).toBeTruthy();
   expect(screen.getByText("4 hours")).toBeTruthy();
   expect(screen.getByText(/asks you to sign in again/)).toBeTruthy();
   expect(get).toHaveBeenCalledWith("/setup/access/requests/abcdefghij", expect.anything());
@@ -175,7 +175,7 @@ test("choosing a grant shows the grant built from the request and answers nothin
 test("Grant answers the question with the option chosen, in one write, and saves nothing itself", async () => {
   mount();
   fireEvent.click(screen.getByRole("button", { name: /Add to this agent permanently/ }));
-  await screen.findByText("Origin Rules: Edit (Origin Write)");
+  await screen.findByText("Builds: Edit (builds.write)");
   await act(async () => {
     fireEvent.click(screen.getByRole("button", { name: "Grant" }));
   });
@@ -198,7 +198,7 @@ test("a refused answer keeps the grant open with the refusal under it", async ()
   );
   mount();
   fireEvent.click(screen.getByRole("button", { name: /Grant for this change/ }));
-  await screen.findByText("Origin Rules: Edit (Origin Write)");
+  await screen.findByText("Builds: Edit (builds.write)");
   await act(async () => {
     fireEvent.click(screen.getByRole("button", { name: "Grant" }));
   });
@@ -226,8 +226,8 @@ test("a grant for one change shows its target, what else it allows and its bound
   access.options[0]!.grants.push({
     id: "Bucket Write",
     name: "Bucket Settings: Edit",
-    group: "Zone",
-    scope_kind: "zone",
+    group: "Project",
+    scope_kind: "project",
     write: true,
     note: "It also changes lifecycle rules, which can delete objects.",
     max_hours: 4,
@@ -269,5 +269,5 @@ test("a request the engine refused naming a wait is read again once it is out", 
   await act(() => vi.advanceTimersByTimeAsync(1));
   await afterMicrotasks();
   expect(refused).toBe(2);
-  expect(screen.getByText("Origin Rules: Edit (Origin Write)")).toBeTruthy();
+  expect(screen.getByText("Builds: Edit (builds.write)")).toBeTruthy();
 });

@@ -101,7 +101,7 @@ func TestNoSecretReachesTheAtlas(t *testing.T) {
 }
 
 // THE SETTINGS DECLARE WHAT THE COMPANY RUNS ON: the account of every
-// integration, the zones and the host names in them, the servers, the tool
+// integration, the host name the deployment answers on, the servers, the tool
 // servers and the models, each confirmed by the settings. The sandbox it
 // declares is no account: its boxes run on the engine's own nodes.
 func TestTheSettingsDeclareWhatTheCompanyRunsOn(t *testing.T) {
@@ -116,21 +116,17 @@ func TestTheSettingsDeclareWhatTheCompanyRunsOn(t *testing.T) {
 			t.Errorf("%s is %s, %s: what the settings declare is confirmed", e.Ref, e.State, e.Word)
 		}
 	}
-	if accounts != 11 {
-		t.Errorf("%d accounts, want one for each of the 10 integrations that name one (Jira and Confluence "+
+	if accounts != 10 {
+		t.Errorf("%d accounts, want one for each of the 9 integrations that name one (Jira and Confluence "+
 			"share a site) and Gitlet's, and none for the sandbox", accounts)
 	}
-	cf := find(t, v, atlas.KindAccount, "cloudflare/0123456789abcdef0123456789abcdef")
-	if got := factOf(cf, atlas.FactCapability); !slices.Equal(got, []string{"cdn", "dns"}) {
-		t.Errorf("Cloudflare's capabilities: %v", got)
-	}
-	zone := find(t, v, atlas.KindDomain, "acme-status.example")
-	if got := related(v, zone, atlas.RelationServedBy); !slices.Equal(got, []string{cf.Ref.Key}) {
-		t.Errorf("acme-status.example is served by %v", got)
+	scw := find(t, v, atlas.KindAccount, "scaleway/a1b2c3d4-0000-4000-8000-000000000001")
+	if got := factOf(scw, atlas.FactCapability); !slices.Equal(got, []string{"compute"}) {
+		t.Errorf("Scaleway's capabilities: %v", got)
 	}
 	host := find(t, v, atlas.KindHostname, "crewlet.acme.example")
-	if got := related(v, host, atlas.RelationInZone); !slices.Equal(got, []string{"acme.example"}) {
-		t.Errorf("the deployment's host name sits in %v", got)
+	if got := factOf(host, atlas.FactURL); len(got) != 1 {
+		t.Errorf("the deployment's address: %v", got)
 	}
 	site := find(t, v, atlas.KindAccount, "atlassian/acme.atlassian.net")
 	if got := factOf(site, atlas.FactCapability); !slices.Equal(got, []string{"knowledge", "tracker"}) {

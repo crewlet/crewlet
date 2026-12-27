@@ -10,7 +10,7 @@ import (
 )
 
 // accessCompany is kind's access query over a company with the SRE on it
-// (Cloudflare at Operate) and the CTO on nothing, under a case's integrations.
+// (AWS at Operate) and the CTO on nothing, under a case's integrations.
 func accessCompany(t *testing.T, kind integration.Kind, integrations string) setupapi.AccessQuery {
 	t.Helper()
 	sre := `{"enabled": true, "level": "operate"}`
@@ -37,14 +37,15 @@ func accessCompany(t *testing.T, kind integration.Kind, integrations string) set
 	return setupapi.AccessQuery{Kind: kind, Company: cfg, Roster: roster, Revision: "rev-1"}
 }
 
-// cloudflareProvisioned is Cloudflare connected and provisioned by the engine, its
-// token named but unset, so its vendor cannot be read.
-const cloudflareProvisioned = `{"cloudflare": {"enabled": true, "provisioning": {
-  "account_id": "0123456789abcdef0123456789abcdef", "api_token": "${CLOUDFLARE_API_TOKEN}"}}}`
+// awsProvisioned is AWS connected and provisioned by the engine, its
+// certificate authority named but unset, so its vendor cannot be read.
+const awsProvisioned = `{"aws": {"enabled": true, "provisioning": {
+  "slug": "acme", "home_region": "us-east-2", "certificate_authority": "${AWS_CERTIFICATE_AUTHORITY}",
+  "connection": "` + awsConnection + `"}}}`
 
 // A PLAN IS DRAWN ONLY WHERE THE SYNC TAKES STEPS (H3).
 //
-// Cloudflare provisioned: the CTO's turn-on is planned. GitLab managed outside:
+// AWS provisioned: the CTO's turn-on is planned. GitLab managed outside:
 // no plan and no step-up. Mutation: plan regardless of the mode, and a case here
 // fails.
 func TestAPlanIsDrawnOnlyWhereTheSyncTakesSteps(t *testing.T) {
@@ -70,7 +71,7 @@ func TestAPlanIsDrawnOnlyWhereTheSyncTakesSteps(t *testing.T) {
 		integrations    string
 		planned, stepUp bool
 	}{
-		"provisioned":             {seataccess.LaneCloudflare, "operate", cloudflareProvisioned, true, true},
+		"provisioned":             {seataccess.LaneAWS, "operate", awsProvisioned, true, true},
 		"managed outside Crewlet": {seataccess.LaneGitLab, "30", external, false, false},
 	} {
 		q := accessCompany(t, tc.lane.Kind(), tc.integrations)
@@ -104,7 +105,7 @@ func TestAPlanIsDrawnOnlyWhereTheSyncTakesSteps(t *testing.T) {
 
 // AN OFFER THAT COULD NOT BE READ VOUCHES FOR NOTHING, AND IS NEVER KEPT.
 //
-// Cloudflare's token is unset, so its vendor cannot be opened: the lane offers no
+// AWS's certificate authority is unset, so its vendor cannot be opened: the lane offers no
 // levels (a turn-on asks a step-up) and nothing is cached. GitLab managed
 // outside Crewlet needs no vendor, so its offer is whole and kept, its reach
 // read from the document. Mutation: cache what failed, and the first case
@@ -118,14 +119,14 @@ func TestAFailedOfferReadIsNeverKept(t *testing.T) {
 		_, ok := e.offers.byKey[string(kind)+"\x00"+revision]
 		return ok
 	}
-	q := accessCompany(t, integration.KindCloudflare, cloudflareProvisioned)
+	q := accessCompany(t, integration.KindAWS, awsProvisioned)
 	offers := e.seatOffers(t.Context(), q.Kind, q.Company, q.Roster, "rev-failed", false)
 	if len(offers) != 1 || len(offers[0].Levels) != 0 || !seataccess.AsksStepUp(offers[0],
 		seataccess.Desired{}, seataccess.Desired{Enabled: true, Level: "operate"}) {
-		t.Errorf("an unreadable Cloudflare offers %+v, want no levels, so a turn-on asks a "+
+		t.Errorf("an unreadable AWS offers %+v, want no levels, so a turn-on asks a "+
 			"step-up", offers)
 	}
-	if cached(integration.KindCloudflare, "rev-failed") {
+	if cached(integration.KindAWS, "rev-failed") {
 		t.Error("an offer that could not be read was cached")
 	}
 	q = accessCompany(t, integration.KindGitLab, `{"gitlab": {"enabled": true,
@@ -152,7 +153,7 @@ func TestALiveOfferKeepsTheCatalogsFactsAndMarksItsScopeRead(t *testing.T) {
 		len(live.Scope) != 1 || live.ScopeNames["acme/api"] != "API" {
 		t.Fatalf("live offer = %+v", live)
 	}
-	unscoped := liveOffer(seataccess.Options{Lane: seataccess.LaneCloudflare}, seataccess.Options{Lane: seataccess.LaneCloudflare, Live: true})
+	unscoped := liveOffer(seataccess.Options{Lane: seataccess.LaneAWS}, seataccess.Options{Lane: seataccess.LaneAWS, Live: true})
 	if unscoped.Scoped || unscoped.ScopeLive {
 		t.Errorf("an unscoped lane = %+v, want neither scoped nor read", unscoped)
 	}

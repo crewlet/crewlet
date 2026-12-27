@@ -100,10 +100,6 @@ const (
 	KindGitHub     Kind = "github"
 	KindGitLab     Kind = "gitlab"
 
-	// KindCloudflare provisions one account API token per agent and, in this
-	// build, ingests nothing.
-	KindCloudflare Kind = "cloudflare"
-
 	// KindScaleway provisions one IAM application, policy and API key per
 	// agent and, in this build, ingests nothing.
 	KindScaleway Kind = "scaleway"
@@ -178,7 +174,7 @@ const (
 // so a status listing does not reshuffle between two reads of the same fleet.
 var Kinds = []Kind{
 	KindSlack, KindJira, KindConfluence,
-	KindGitHub, KindGitLab, KindCloudflare, KindDigitalOcean,
+	KindGitHub, KindGitLab, KindDigitalOcean,
 	KindScaleway, KindAWS, KindGoogleCloud, KindSSH, KindMetaAds, KindAppStoreConnect, KindAppleAds, KindAtlassian,
 	KindGoogleAnalytics, KindAdMob, KindAdSense, KindGoogleAds, KindSearchConsole, KindGooglePlay,
 }
@@ -199,7 +195,7 @@ var ConvergeOrder = []Kind{
 	// THE ACCOUNTS FIRST, then the products that authenticate as them.
 	KindAtlassian, KindJira, KindConfluence,
 	KindSlack,
-	KindGitHub, KindGitLab, KindCloudflare, KindDigitalOcean,
+	KindGitHub, KindGitLab, KindDigitalOcean,
 	KindScaleway, KindAWS, KindGoogleCloud, KindSSH, KindMetaAds, KindAppStoreConnect, KindAppleAds, KindAdMob, KindAdSense,
 	// THE GOOGLE GROWTH PRODUCTS AFTER GOOGLE CLOUD, whose company pass makes
 	// the growth identities they sign in as (internal/googleauth).
@@ -257,7 +253,7 @@ const (
 // GitHub, GitLab, Jira and Confluence expose an API for registering
 // their delivery address, which each pass uses. Slack's Request URL is a
 // settings-page field with no write API, so it holds whatever a person last
-// typed. Atlassian, Cloudflare and the other identity-only surfaces ingest
+// typed. Atlassian, AWS and the other identity-only surfaces ingest
 // nothing, so none has an inbound address to go stale.
 func (k Kind) Ingress() Ingress {
 	switch k {
@@ -276,11 +272,11 @@ func (k Kind) Ingress() Ingress {
 // address current, this one whether anything a surface sends is routed to a
 // seat, which is what "no parser turns deliveries into work" is judged on.
 // Atlassian only CREATES accounts (Jira and Confluence have their own webhook
-// and parser); Cloudflare, DigitalOcean, Scaleway, AWS, Google Cloud,
+// and parser); DigitalOcean, Scaleway, AWS, Google Cloud,
 // SSH and the growth products are likewise: credentials there are minted,
 // pasted or issued, and nothing they send is routed to a seat.
 func (k Kind) Ingests() bool {
-	return k != KindAtlassian && k != KindCloudflare && k != KindDigitalOcean &&
+	return k != KindAtlassian && k != KindDigitalOcean &&
 		k != KindScaleway && k != KindAWS && k != KindGoogleCloud && k != KindSSH && k != KindMetaAds &&
 		k != KindAppStoreConnect && k != KindAppleAds && k != KindGoogleAnalytics && k != KindAdMob &&
 		k != KindAdSense && k != KindGoogleAds && k != KindSearchConsole && k != KindGooglePlay

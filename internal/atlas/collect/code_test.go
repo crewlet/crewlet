@@ -61,8 +61,8 @@ func TestAForgesRepositoriesAreReadAsAVisitOfTheirOwn(t *testing.T) {
 	}
 	company := &config.Company{Name: "acme"}
 	company.Integrations.GitHub = &config.GitHub{Enabled: true, Provisioning: &config.GitHubProvisioning{Org: "acme"}}
-	company.Integrations.Cloudflare = &config.Cloudflare{Enabled: true, Provisioning: &config.CloudflareProvisioning{
-		AccountID: "0123456789abcdef0123456789abcdef", APIToken: "${CF_TOKEN}"}}
+	company.Integrations.Scaleway = &config.Scaleway{Enabled: true, Provisioning: &config.ScalewayProvisioning{
+		OrganizationID: "11111111-1111-4111-8111-111111111111", SecretKey: "${SCW_KEY}"}}
 	host, plain, pass := &fakeHost{}, &fakeSource{}, &fakePass{due: true}
 	clock, held, claims := t0, true, 0
 	worker, err := collect.New(collect.Options{
