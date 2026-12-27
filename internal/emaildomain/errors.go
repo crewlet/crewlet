@@ -9,8 +9,9 @@ import (
 // email itself is in its standing and in internal/email's own errors, and an email that is
 // not in the book is an [email.ErrLost].
 var (
-	// ErrUnreadable reports a stored value the company's key for email does not open.
-	ErrUnreadable = errors.New("emaildomain: a stored value does not open under the company's key for email")
+	// ErrUnreadable reports what is stored of an email and can't be read: the company's key
+	// for email does not open it, or its file is gone or broken. No second try helps.
+	ErrUnreadable = errors.New("emaildomain: what is stored of an email can't be read with the company's key for email")
 
 	// ErrUnsure reports a decision whose record may be on the log and may not. Whoever
 	// asked for it asks again, and finds in the rows whether it was made.
