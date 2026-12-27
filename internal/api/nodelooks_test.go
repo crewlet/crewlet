@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/logging"
+	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/nodelog"
 )
 
@@ -111,7 +113,7 @@ func TestALogThatCantBeReadSaysWhy(t *testing.T) {
 			"Ask again, or ask the node itself", true},
 		{engine.ErrNodeUnanswered, http.StatusServiceUnavailable, "node_unanswered", "", again, true},
 		{context.DeadlineExceeded, http.StatusServiceUnavailable, "unavailable", "", "", true},
-		{errors.New("read crewlet.db.log: input/output error"), http.StatusServiceUnavailable, "node_log_unread", "", "input/output error", false},
+		{errors.New("read crewlet.db.log: input/output error"), http.StatusServiceUnavailable, "node_unread", "", "input/output error", false},
 	} {
 		err = tc.err
 		rec := send(t, a, http.MethodGet, "/fleet/log/node-b")
@@ -128,5 +130,56 @@ func TestALogThatCantBeReadSaysWhy(t *testing.T) {
 		if waits := rec.Header().Get("Retry-After") != ""; waits != tc.waits {
 			t.Errorf("%v is answered with Retry-After %q", tc.err, rec.Header().Get("Retry-After"))
 		}
+	}
+}
+
+// WHAT RUNS ON A NODE IS ANSWERED AS IT SAYS IT, under the node's name: a figure that wasn't measured is absent, never
+// nothing. A node that can't say is refused as its log is.
+//
+// Mutations: ask another node; leave a figure out, or make one up; answer a refusal with no programs.
+func TestWhatRunsOnANodeIsAnsweredAsItSaysIt(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 4, 1, 9, 0, 0, 0, time.UTC)
+	var asked []string
+	var refuse error
+	b := closedPosture()
+	a := newApp(t, api.Options{Bootstrap: &b, FleetNodes: &fakeFleetNodes{programs: func(node string) (machine.Programs, error) {
+		asked = append(asked, node)
+		return machine.Programs{At: at, Seconds: 2.1, CPU: &machine.CPU{Cores: 4, Used: new(3.5)}, Memory: &machine.Memory{Used: 7, Total: 8},
+			Programs: []machine.Program{
+				{Name: "cc1plus", Of: machine.OfBox, Box: "b1", Agent: "dana", TurnID: "t1", Count: 4, Since: at.Add(-time.Minute),
+					Share: machine.Share{Cores: new(3.2), Memory: new(int64(6))}, Swapped: new(int64(5)), Stuck: new(0),
+					Read: new(int64(0)), Written: new(int64(9))},
+				{Name: "postgres", Of: machine.OfOther, User: "postgres", Count: 1, Since: at.Add(-time.Hour)}},
+			Rest:   &machine.Rest{Programs: 80, Count: 130, Share: machine.Share{Cores: new(0.1), Memory: new(int64(1))}},
+			Unseen: []machine.Unseen{machine.UnseenOtherUsers}}, refuse
+	}}})
+	status, body := getAs(t, a, "/fleet/programs/node-b")
+	want := map[string]any{"node": "node-b", "at": "2026-04-01T09:00:00Z", "seconds": 2.1, "cpu": map[string]any{"cores": 4.0, "limited": false, "used": 3.5},
+		"memory": body["memory"], "programs": []any{
+			map[string]any{"name": "cc1plus", "of": "box", "box": "b1", "agent": "dana", "turn_id": "t1", "count": 4.0,
+				"since": "2026-04-01T08:59:00Z", "cores": 3.2, "memory_bytes": 6.0, "swapped_bytes": 5.0, "waiting_for_disk": 0.0,
+				"read_bytes_per_second": 0.0, "written_bytes_per_second": 9.0},
+			map[string]any{"name": "postgres", "of": "other", "user": "postgres", "count": 1.0, "since": "2026-04-01T08:00:00Z"}},
+		"rest": map[string]any{"programs": 80.0, "count": 130.0, "cores": 0.1, "memory_bytes": 1.0}, "unseen": []any{"other_users"}}
+	if memory, _ := body["memory"].(map[string]any); status != http.StatusOK || memory["used_bytes"] != 7.0 || !reflect.DeepEqual(body, want) {
+		t.Errorf("answered %d\n%v, want 200\n%v", status, body, want)
+	}
+	for _, tc := range []struct {
+		err    error
+		status int
+		code   string
+	}{
+		{engine.ErrNodeNotRunning, http.StatusNotFound, "not_found"},
+		{engine.ErrNodeUnanswered, http.StatusServiceUnavailable, "node_unanswered"},
+		{errors.New("read /proc: permission denied"), http.StatusServiceUnavailable, "node_unread"},
+	} {
+		refuse = tc.err
+		if status, body := getAs(t, a, "/fleet/programs/node-b"); status != tc.status || body["error"] != tc.code || body["programs"] != nil {
+			t.Errorf("%v is answered %d %v, want %d %s", tc.err, status, body, tc.status, tc.code)
+		}
+	}
+	if !slices.Equal(asked, []string{"node-b", "node-b", "node-b", "node-b"}) {
+		t.Errorf("the nodes asked are %v", asked)
 	}
 }

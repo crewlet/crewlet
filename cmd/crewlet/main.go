@@ -346,6 +346,8 @@ Usage:
                               other node takes requests
   crewlet fleet log <node>    What a node logged, the last hour unless -since says
                               otherwise, for whoever has no account on its machine
+  crewlet fleet programs <node>  What runs on a node's machine and how much of it each
+                              program takes, watched for two seconds
   crewlet fleet broker <cmd>  The fleet broker's members, as the nodes advertise them
                               and as its metadata group counts them: list, and
                               remove a member that is gone for good

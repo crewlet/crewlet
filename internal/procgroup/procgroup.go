@@ -112,6 +112,16 @@
 // for in it. Memory is what the kernel cannot have back by dropping a copy of a
 // file, by each process's share of what several hold, so a tree's is what ending
 // it would give back.
+//
+// # What runs here
+//
+// [All] is every process that the machine shows this one, for whoever asks what it
+// is busy with: what each is called and who it is, what it holds, and what it has
+// had apart from what its children had, so that a rate is between two readings
+// ([AllSpent] is the first). ONE LISTING, which doesn't settle: whoever ends
+// processes can miss none, and what somebody reads may miss one that began or
+// ended meanwhile. NEVER A COMMAND LINE, since its arguments can hold a secret.
+// [Hides] is what the machine doesn't show.
 package procgroup
 
 import (

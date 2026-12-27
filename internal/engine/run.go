@@ -63,6 +63,7 @@ import (
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/issuercheck"
 	"github.com/crewlet/crewlet/internal/issuereport"
+	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/maintenance"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/meet"
@@ -464,6 +465,9 @@ type Engine struct {
 	// machine is this node's meter of the machine it runs on (machine.go),
 	// published on its status record.
 	machine machineMeter
+
+	// runningHere is what runs on that machine, for everybody who asks at once ([Engine.ownPrograms]).
+	runningHere shared[machine.Programs]
 
 	// errorCounts is what this node logged at error, by name, over the last hour
 	// (errorcounts.go), published on its status record.

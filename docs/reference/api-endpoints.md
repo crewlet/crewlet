@@ -143,6 +143,7 @@ A node told to stop before it serves (a signal during the boot) answers a drain'
 | `POST /fleet/stop/{node}` for this node, likewise | The engine is tried no more: the node [is stopped](#while-a-node-is-stopped) |
 | `GET /fleet/settings/{node}` for this node, likewise | [The node's settings](#a-nodes-settings) |
 | `GET /fleet/log/{node}` for this node, likewise | [What the node logged](#what-a-node-logged), its failed engine's last lines among it |
+| `GET /fleet/programs/{node}` for this node, likewise | [What runs on the node's machine](#what-runs-on-a-nodes-machine) |
 | `PATCH /fleet/settings/{node}` for this node, likewise | [Changes them](#changing-a-nodes-settings) and starts the engine at once, as `POST /fleet/start/{node}` does |
 | Anything else | What [a starting node](#while-a-node-is-starting) answers |
 
@@ -301,6 +302,7 @@ The CLI and dashboard rely on it. A non-2xx answer with no code was written by s
 | `GET` | `/fleet/history` | Every node whose [machine has a history](#what-each-nodes-machine-did), the last heard of first, a node that is gone included, each with from when until when it is kept. **Takes `admin`** |
 | `GET` | `/fleet/history/{node}` | What one node's machine did over `window=` `hour`, `day` (the default), `week` or `month`, ending at `until=` or where its history ends, in at most `points=` steps (30 to 400, 180 by default). `404 machine_history` where nothing is kept of the node. **Takes `admin`** (see [What each node's machine did](#what-each-nodes-machine-did)) |
 | `GET` | `/fleet/log/{node}` | What one node logged from `since=` until `until=`, the last hour by default: how many lines have each name, and the newest `limit=` of those at least at `level=` that hold every word of `q=`. **Takes `admin`** (see [What a node logged](#what-a-node-logged)) |
+| `GET` | `/fleet/programs/{node}` | What runs on one node's machine and how much of it each program takes, watched for two seconds. **Takes `admin`** (see [What runs on a node's machine](#what-runs-on-a-nodes-machine)) |
 | `GET` | `/fleet/time` | An instant on the fleet's time, which a command installing a harness login on this host stamps it with. Waits up to 20 s for this node's clock to be measured. **Takes `admin`** (see [The fleet's time](#the-fleets-time)) |
 | `GET` | `/feeds/dead-letters` | Every wake feed's dead letters (records no node could read in the hour each was handed back), by feed, each entry by the id a discard names and what its feed kept of the record, never its frame; a feed that could not be listed is named with its error. **Takes `admin`** (see [The wake feeds' dead letters](#the-wake-feeds-dead-letters)) |
 | `POST` | `/feeds/dead-letters/{id}/discard` | Give one entry's wake up for good, whichever feed's subject holds it. `?confirm=` repeats the id; an id no wake feed holds is `404 no_dead_letter`. **Takes `admin`** and a [recent proof](#some-gestures-ask-how-recently-you-proved-who-you-are) |
@@ -4487,6 +4489,7 @@ REST route calls, so the two surfaces cannot diverge:
 | `machine_histories` | `{}` | `GET /fleet/history`: which nodes' machines have a history, a node that is gone included. **Takes `admin`**. See [below](#what-each-nodes-machine-did) |
 | `machine_history` | `{node, window, until, points}` | `GET /fleet/history/{node}`: what one node's machine did over a window. **Takes `admin`**. See [below](#what-each-nodes-machine-did) |
 | `node_log` | `{node, level, since, until, q, limit}` | `GET /fleet/log/{node}`: what one node logged in a window. **Takes `admin`**. See [below](#what-a-node-logged) |
+| `node_programs` | `{node}` | `GET /fleet/programs/{node}`: what runs on one node's machine, and how much of it each program takes. **Takes `admin`**. See [below](#what-runs-on-a-nodes-machine) |
 | `delegated_decisions` | `{day}` | `GET /delegated-decisions`: the rules, the limits, a day's digest, the week's spot-checks and flagged denials. **Takes `admin`, or a person a rule names in `escalate_to`** |
 | `delegated_repositories` | `{}` | `GET /delegated-decisions/repositories`: the company's GitHub repositories a rule's required checks can name. **Takes `admin`** |
 | `delegated_branches` | `{repo}` | `GET /delegated-decisions/branches`: one repository's branches. **Takes `admin`** |
@@ -9791,7 +9794,53 @@ What one node logged, by [the copy each keeps itself](../guides/fleet.md#what-a-
 |---|---|---|
 | `404` | `not_found`, with `reason` | `node_not_running`: no process answers for the node. `no_log`: it keeps no copy, because its store is in memory |
 | `503` | What [an order to the node](#restarting-and-draining-a-node) is refused with, and a `Retry-After` | The node couldn't be asked, or gave no answer |
-| `503` | `node_log_unread` | The node couldn't read its own copy, and `detail` says why |
+| `503` | `node_unread` | The node couldn't read its own copy, and `detail` says why |
+
+### What runs on a node's machine
+
+```
+GET /fleet/programs/{node}
+```
+
+[What runs on one node's machine](../guides/fleet.md#what-runs-on-a-nodes-machine) and how much of it each program takes, whichever node is asked: the node watches its machine for two seconds and then answers, everybody who asked meanwhile with the same. While its engine is down, what stands in for it answers, at [the node's own address](#while-a-nodes-engine-cant-run) as well. `crewlet fleet programs` is a client.
+
+```json
+{
+  "node": "node-b", "at": "2026-04-01T09:00:02.013Z", "seconds": 2,
+  "cpu": {"cores": 4, "limited": false, "used": 3.9},
+  "memory": {"total_bytes": 8589934592, "used_bytes": 7516192768, "available_bytes": 1073741824, "limited": false},
+  "pressure": {"cpu": 0.42, "memory": 0, "io": 0.1},
+  "programs": [
+    {"name": "cc1plus", "of": "box", "box": "4f1d0c9b", "agent": "eng.alice", "turn_id": "01J…",
+     "count": 4, "since": "2026-04-01T08:59:41Z", "cores": 3.2, "memory_bytes": 3221225472,
+     "swapped_bytes": 0, "waiting_for_disk": 0, "read_bytes_per_second": 0, "written_bytes_per_second": 1048576},
+    {"name": "postgres", "of": "other", "user": "postgres", "count": 9, "since": "2026-03-02T11:20:07Z",
+     "cores": 0.1, "memory_bytes": 2147483648, "swapped_bytes": 0, "waiting_for_disk": 1}
+  ],
+  "rest": {"programs": 96, "count": 141, "cores": 0.3, "memory_bytes": 1181116006}
+}
+```
+
+| Field | What it is |
+|---|---|
+| `at`, `seconds` | Until when the machine was watched, and for how long |
+| `cpu`, `memory`, `pressure` | The whole machine's figures of that time, as [`GET /fleet`](#get-fleet) has them |
+| `programs` | The 25 that took most of its processors or of its memory, whichever is the larger share. Each is all processes of one name that are one owner's |
+| `rest` | All others together, left out where there are none |
+| `unseen` | What the answer can't show, left out where that is nothing. `other_users`: the system hides other users' programs from the node's own, as macOS always does. `outside_this_container`: the node runs in one. `boxes`: what runs in its agents' containers, which is on another machine, or can't be told from other programs |
+
+| Of a program | What it is |
+|---|---|
+| `name` | The kernel's name for it, 15 bytes at most, which a program may set itself. Never the command it was started with, whose arguments can hold a secret |
+| `of` | Whose it is: `engine` (the node itself, with what it started outside any box), `box`, `kernel` or `other` |
+| `box`, `agent`, `turn_id`, `check` | The box it runs in, with the agent and the turn or the check that has it: the box alone where the node has no record of it |
+| `user` | Who an `other` program runs as |
+| `count`, `since` | How many processes those are, and since when the oldest runs |
+| `cores`, `memory_bytes` | The processors they kept busy, and the memory they hold, with what they share counted once |
+| `swapped_bytes`, `waiting_for_disk` | How much of their memory is swapped out, and how many of their threads waited for a disk: left out on macOS, where neither is read |
+| `read_bytes_per_second`, `written_bytes_per_second` | Off the machine's disks and to them: left out where the system doesn't tell the node's user, as it doesn't of another user's |
+
+**Takes `admin`.** The question is `node_programs`, so the [socket's query channel](#ws-wsstream) answers it too. A figure that wasn't measured is left out. Where the node can't be asked or can't read its machine, the answer is refused as [its log's](#what-a-node-logged) is.
 
 ### Restarting and draining a node
 
