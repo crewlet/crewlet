@@ -1,5 +1,7 @@
 package seataccess
 
+import "github.com/crewlet/crewlet/internal/config"
+
 // GrantTerms is how an agent reads one lane's grants, in the vendor's own
 // terms: what the vendor answers a call the credential lacks a permission for,
 // what a grant names, and what its scope entries are. A seat's access note and
@@ -24,10 +26,10 @@ type GrantTerms struct {
 	Whole, Account string
 }
 
-// GrantTermsOf is lane's [GrantTerms], zero for a lane that takes no grants
-// or whose vendor this build does not register.
-func GrantTermsOf(lane Lane) GrantTerms {
-	v, ok := Lookup(lane.Kind())
+// GrantTermsOf is lane's [GrantTerms] for c, whose connections have what their
+// modules say; zero for a lane that takes no grants or that has no vendor here.
+func GrantTermsOf(c *config.Company, lane Lane) GrantTerms {
+	v, ok := VendorOf(c, lane.Kind())
 	if !ok {
 		return GrantTerms{}
 	}

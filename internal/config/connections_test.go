@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -438,6 +439,90 @@ roles: [{name: Ada, integrations: {stripe: {enabled: true, level: read}}}]
 `, true)
 	if err := none.ValidateAdmission(); err == nil || !strings.Contains(err.Error(), "Stripe has no levels") {
 		t.Errorf("at a module without levels it is refused with %v", err)
+	}
+}
+
+// reaching is Stripe with a scope and permissions beside a level, and Ada there as
+// part says.
+func reaching(t *testing.T, scope *module.Scope, read bool, part string) *config.Company {
+	t.Helper()
+	c := withModules(t, stripe+`integrations: {stripe: {settings: {account: a, secret_key: "${K}", live: true}}}
+roles: [{name: Ada, integrations: {stripe: {enabled: true, `+part+`}}}]
+`)
+	if read {
+		d := stripeDefinition()
+		d.Agent.Access = &module.Access{Listed: true, Scope: scope, Grants: &module.Grants{Whole: "every account", Account: "all of it"}}
+		if err := c.AttachModules(t.Context(), packages{stripeDigest: d}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return c
+}
+
+// A WIDER SCOPE IS MORE, by what the module says one without an entry reaches, and so is
+// a permission the agent did not have. Where a program lists the levels nobody here can
+// order them, so another one is more.
+func TestAWiderScopeOfAModuleIsARaise(t *testing.T) {
+	t.Parallel()
+	open, closed := &module.Scope{Label: "Accounts", One: "account", Empty: "every account"}, &module.Scope{Label: "Accounts", One: "account", Required: true}
+	grant := `grants: [{id: gabcdefghij, permission: refunds, reason: r}]`
+	for _, c := range []struct {
+		scope   *module.Scope
+		was, is string
+		unread  bool
+		raises  config.OrgRaiseKind
+	}{
+		{scope: open, was: "scope: [eu]", is: "scope: [eu, us]", raises: config.RaiseScope},
+		{scope: open, was: "scope: [eu, us]", is: "scope: [us]"},
+		{scope: open, was: "scope: [eu]", is: "scope: [us]", raises: config.RaiseScope},
+		{scope: open, was: "scope: [eu]", is: "scope: []", raises: config.RaiseScope},
+		{scope: open, was: "scope: []", is: "scope: [eu]"},
+		{scope: closed, was: "scope: [eu]", is: "scope: []"},
+		{scope: closed, was: "scope: []", is: "scope: [eu]", raises: config.RaiseScope},
+		{unread: true, was: "scope: [eu, us]", is: "scope: [us]", raises: config.RaiseScope},
+		{unread: true, was: "scope: [eu]", is: "scope: [eu]"},
+		{scope: open, was: "scope: []", is: grant, raises: config.RaiseGrant},
+		{scope: open, was: grant, is: "scope: []"},
+		{scope: open, was: "level: one", is: "level: two", raises: config.RaiseLevel},
+	} {
+		raised := config.DiffOrg(reaching(t, c.scope, !c.unread, c.was), reaching(t, c.scope, !c.unread, c.is)).Raised
+		if (len(raised) > 0) != (c.raises != "") || len(raised) > 0 && raised[0].Kind != c.raises {
+			t.Errorf("from %s to %s (read: %v) raises %+v, want %q", c.was, c.is, !c.unread, raised, c.raises)
+		}
+	}
+}
+
+// AN AGENT IS NARROWED TO WHAT ITS MODULE HAS, each once and as the file says they look.
+func TestAnAgentsScopeAndGrantsAreItsModules(t *testing.T) {
+	t.Parallel()
+	open := &module.Scope{Label: "Accounts", One: "account", Empty: "every account",
+		Shape: &module.Shape{Pattern: regexp.MustCompile("^[a-z]+$"), Says: "small letters"}}
+	for part, want := range map[string]string{
+		"scope: [eu, us]": "",
+		"level: anything": "",
+		"scope: [eu, eu]": `"eu" is here twice`,
+		"scope: [EU]":     `"EU" is no account: small letters`,
+		`scope: [" "]`:    "must name one account, in at most 256 characters",
+		"grants: [{id: gabcdefghij, permission: refunds, granted_by: Boss, granted_at: 2026-12-01T00:00:00Z, reason: asked}]": "",
+	} {
+		err := reaching(t, open, true, part).ValidateAdmission()
+		if want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
+			t.Errorf("%s is refused with %v, want %q", part, err, want)
+		}
+	}
+	if err := reaching(t, &module.Scope{Label: "Accounts", One: "account", Required: true}, true, "level: a").ValidateAdmission(); err == nil ||
+		!strings.Contains(err.Error(), "integrations.stripe.scope") {
+		t.Errorf("an agent on without the scope it needs is refused with %v", err)
+	}
+	for part, want := range map[string]string{
+		"scope: [eu]": "Stripe has no scope", "grants: [{id: gabcdefghij, permission: refunds, reason: r}]": "Stripe gives an agent nothing beside its level",
+	} {
+		none := connected(t, `integrations: {stripe: {settings: {account: a, secret_key: "${K}", live: true}}}
+roles: [{name: Ada, integrations: {stripe: {enabled: true, `+part+`}}}]
+`, true)
+		if err := none.ValidateAdmission(); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("at a module without it %s is refused with %v", part, err)
+		}
 	}
 }
 

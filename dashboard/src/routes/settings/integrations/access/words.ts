@@ -1,3 +1,4 @@
+import type { AccessOptions } from "~/contract/access.ts";
 import type { DocSection } from "../docs.ts";
 
 /**
@@ -15,11 +16,6 @@ import type { DocSection } from "../docs.ts";
  */
 
 export interface LaneWords {
-  /**
-   * Crewlet only signs in as an account a person made there, and makes, turns
-   * off and removes none: what it holds of an agent that is off is forgotten.
-   */
-  signsIn?: boolean;
   /** The product, as the vendor names it; "" where the access answer says it. */
   name: string;
   /** What the details call the access a seat holds there, in the vendor's word. */
@@ -147,7 +143,6 @@ export const RETIRED_GENERIC = { one: "An old credential", many: "old credential
 
 const GENERIC: LaneWords = {
   name: "",
-  signsIn: true,
   access: "Access",
   turnOn: "Turning it on lets it act here, once its own setup is filled in.",
   off: "Crewlet forgets what the agent signs in with. Its account there stays as it is.",
@@ -605,8 +600,38 @@ export const LANE_WORDS: Record<string, LaneWords> = {
   },
 };
 
-export function laneWords(lane: string): LaneWords {
-  return LANE_WORDS[lane] ?? GENERIC;
+/** What is said where an installed module's own program makes the agent's account. */
+const MADE: LaneWords = {
+  ...GENERIC,
+  turnOn: "Turning it on has Crewlet make its account here.",
+  off: "Crewlet takes away what the agent signs in with. The steps say what becomes of its account.",
+  remove: "Crewlet removes what it made for the agent there and stops tracking it.",
+  rotate:
+    "Crewlet gives the agent a new credential and ends the old one. Anything still using the old one stops working.",
+};
+
+/** Whether a lane is a connection to an installed module, of which this table has no words. */
+export const ofModule = (key: string): boolean => LANE_WORDS[key] === undefined;
+
+/** The words of a lane, which an installed module's come with the engine's answer for. */
+export function laneWords(
+  lane: { key: string } & Pick<AccessOptions, "scope_words" | "signed_in">,
+): LaneWords {
+  const own = LANE_WORDS[lane.key];
+  if (own) return own;
+  const words = lane.signed_in ? GENERIC : MADE;
+  const said = lane.scope_words;
+  if (!said) return words;
+  const lower = said.label.toLowerCase();
+  return {
+    ...words,
+    scope: {
+      noun: said.label,
+      singular: said.one,
+      empty: said.empty ?? `No ${said.one}`,
+      none: `No ${lower} to choose from`,
+    },
+  };
 }
 
 /** GitHub's own words for each access a permission can hold. */

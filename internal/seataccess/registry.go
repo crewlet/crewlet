@@ -178,7 +178,11 @@ func KnownLevels(c *config.Company, kind integration.Kind, lane Lane) ([]Level, 
 	if !ok {
 		return nil, false
 	}
-	return fixed.FixedLevels(lane), true
+	levels := fixed.FixedLevels(lane)
+	if spec, _ := v.Catalog().Lane(lane); len(levels) == 0 && spec.LiveLevels {
+		return nil, false
+	}
+	return levels, true
 }
 
 // Registered is every registered vendor, in [Kinds] order.

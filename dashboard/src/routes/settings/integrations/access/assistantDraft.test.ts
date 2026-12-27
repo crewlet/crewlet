@@ -56,7 +56,7 @@ function tab(answer: AccessAnswer, draft: AccessDraft = {}) {
   const part = accessDraftPart(
     {
       kind: answer.kind,
-      name: laneWords(answer.options[0]!.lane).name,
+      name: laneWords({ key: answer.options[0]!.lane }).name,
       syncing: answer.syncing,
       lanes: lanesOf(answer),
       seats: answer.seats,

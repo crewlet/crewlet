@@ -808,7 +808,7 @@ func (s *Service) accessAct(w http.ResponseWriter, r *http.Request) {
 	case seataccess.ActionRelease:
 		// ONLY A LANE WHOSE ACCOUNT IS WORTH KEEPING, and only a step waiting
 		// for its deletion: the person's choice, recorded below.
-		if !offerOf(current, lane).Releasable {
+		if !offerOf(q.Company, current, lane).Releasable {
 			httpjson.FailWith(w, http.StatusConflict, httpjson.CodeInvalidInput, map[string]string{
 				"detail": string(lane) + " keeps nothing at the vendor a person may choose to keep",
 				"hint":   "delete the old credential at the vendor; the row clears once it stops working",
@@ -891,7 +891,7 @@ func (s *Service) keepVendorSetting(w http.ResponseWriter, r *http.Request, q Ac
 		})
 		return
 	}
-	if seataccess.AsksStepUp(offerOf(current, lane), held.Desired, kept) &&
+	if seataccess.AsksStepUp(offerOf(q.Company, current, lane), held.Desired, kept) &&
 		!authz.Admit(w, r, s.guard, authz.Policy{Action: authz.ActionSetupAccessRaise}) {
 		return
 	}
@@ -927,13 +927,13 @@ func (s *Service) keepVendorSetting(w http.ResponseWriter, r *http.Request, q Ac
 
 // offerOf is what lane offers on an access answer: an offer nobody read where
 // the answer holds none, so a judgement on it fails closed.
-func offerOf(answer seataccess.Answer, lane seataccess.Lane) seataccess.Options {
+func offerOf(c *config.Company, answer seataccess.Answer, lane seataccess.Lane) seataccess.Options {
 	for _, o := range answer.Options {
 		if o.Lane == lane {
 			return o
 		}
 	}
-	return seataccess.UnreadOffers(answer.Kind, false)[lane]
+	return seataccess.UnreadOffers(c, answer.Kind, false)[lane]
 }
 
 // startSync asks the engine to sync after a save, and logs rather than refuses

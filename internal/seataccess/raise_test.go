@@ -28,8 +28,8 @@ var datadogOffer = seataccess.Options{Lane: seataccess.LaneDatadog, Live: true,
 // lane, and a case here fails.
 func TestAStepUpFailsClosedOnAnUnreadOffer(t *testing.T) {
 	t.Parallel()
-	unread := seataccess.UnreadOffers(integration.KindDatadog, false)[seataccess.LaneDatadog]
-	external := seataccess.UnreadOffers(integration.KindDatadog, true)[seataccess.LaneDatadog]
+	unread := seataccess.UnreadOffers(nil, integration.KindDatadog, false)[seataccess.LaneDatadog]
+	external := seataccess.UnreadOffers(nil, integration.KindDatadog, true)[seataccess.LaneDatadog]
 	on := func(level string) seataccess.Desired {
 		return seataccess.Desired{Enabled: true, Level: level}
 	}
@@ -117,7 +117,7 @@ func TestLoweringAnAgentIsNoRaiseWhateverTheOffer(t *testing.T) {
 		}
 	}
 	unread := func(kind integration.Kind) map[seataccess.Lane]seataccess.Options {
-		return seataccess.UnreadOffers(kind, false)
+		return seataccess.UnreadOffers(nil, kind, false)
 	}
 	for _, to := range []int{config.GitLabRoleMaintainer, config.GitLabRoleReporter} {
 		if got := seataccess.RaisesBetween(at(config.GitLabRoleOwner), at(to), false, unread); len(got) != 0 {

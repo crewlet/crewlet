@@ -7,6 +7,7 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { useRoute } from "~/app/router.tsx";
+import type { AccessOptions } from "~/contract/access.ts";
 import { Access } from "~/routes/agents/seat/Access.tsx";
 import {
   engineAnswer,
@@ -43,7 +44,12 @@ function Routed() {
   );
 }
 
-async function open(hash: string, operator = false, levels?: typeof LEVELS): Promise<EngineCall[]> {
+async function open(
+  hash: string,
+  operator = false,
+  levels?: typeof LEVELS,
+  says?: Partial<AccessOptions>,
+): Promise<EngineCall[]> {
   const standings: Record<string, Standings[string]> = { ...STANDINGS };
   const calls = stubEngine((call) => {
     const [path] = call.path.split("?");
@@ -54,7 +60,7 @@ async function open(hash: string, operator = false, levels?: typeof LEVELS): Pro
       return engineAnswer({ tools: [staffedSetup("desk", standings)], external_url: null }, 200);
     }
     if (path === "/setup/integrations/desk/access") {
-      const answer = deskAccess("desk", standings, levels);
+      const answer = deskAccess("desk", standings, levels, says);
       return engineAnswer(operator ? { ...answer, managed_by: "operator" } : answer, 200);
     }
     if (path?.endsWith("/access/plan")) {
@@ -103,6 +109,30 @@ test("an agent's level at a module is chosen on its row and named in the review"
       '"level":"answer"',
     ),
   );
+});
+
+// WHERE THE MODULE'S PROGRAM MAKES THE ACCOUNT nobody is told that Crewlet only signs
+// in, and what an agent is narrowed to is called what the module calls it.
+test("a module that makes the accounts has its own words for them and for its scope", async () => {
+  await open(TAB, false, LEVELS, {
+    scoped: true,
+    scope_live: true,
+    scope: ["eu", "us"],
+    scope_words: { label: "Queues", one: "queue", empty: "Every queue" },
+    rotatable: true,
+  });
+  const table = await screen.findByRole("table", { name: "Agents on Acme Desk" });
+  expect(within(table).getByRole("columnheader", { name: "Queues" })).toBeTruthy();
+  expect(table.textContent).toContain("Every queue");
+  fireEvent.click(screen.getByRole("button", { name: "Show CTO's Acme Desk details" }));
+  expect(document.body.textContent).toContain("Turning it on has Crewlet make its account here.");
+  fireEvent.click(screen.getByRole("button", { name: "Show QA's Acme Desk details" }));
+  const facts = await screen.findByLabelText("QA on Acme Desk", { selector: "dl" });
+  expect(facts.textContent).toContain("Accountqa@acme-desk");
+  fireEvent.click(screen.getByRole("switch", { name: "QA on Acme Desk" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Review changes" }));
+  const review = await screen.findByRole("dialog");
+  expect(review.textContent).toContain("The steps say what becomes of its account.");
 });
 
 // SAVING THE FORM TURNS THE AGENT ON, so an agent that is off sends its switch

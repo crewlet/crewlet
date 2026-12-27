@@ -40,10 +40,19 @@ const (
 
 	// DoAtlas is one part of what the company has at the vendor ([Asker.Atlas]).
 	DoAtlas Do = "atlas"
+
+	// DoOptions is what an agent can be given now ([Asker.Offer]).
+	DoOptions Do = "options"
+
+	// DoAccounts is what each agent has at the vendor ([Asker.Accounts]).
+	DoAccounts Do = "accounts"
+
+	// DoChange is one step of a change to an agent's account ([Asker.Change]).
+	DoChange Do = "change"
 )
 
 // Dos is every question.
-var Dos = []Do{DoCompany, DoTool, DoCheck, DoHolds, DoAtlas}
+var Dos = []Do{DoCompany, DoTool, DoCheck, DoHolds, DoAtlas, DoOptions, DoAccounts, DoChange}
 
 // Valid reports whether d is one this build asks.
 func (d Do) Valid() bool { return slices.Contains(Dos, d) }

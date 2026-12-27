@@ -295,18 +295,24 @@ func TestAProgramsTestSaysWhatItFound(t *testing.T) {
 				t.Fatal(err)
 			}
 			setuptest.Said(t, "the test", verdict, "sk-typed")
-			got := string(verdict.Outcome) + ": " + verdict.Summary
-			for _, f := range verdict.Facts {
-				got += " | " + f.Label + ": " + f.Value
-			}
-			for _, w := range verdict.Warnings {
-				got += " | ! " + strings.TrimSpace(w.Title+" "+w.Action)
-			}
+			got := shown(verdict)
 			if !strings.HasPrefix(got, c.want) {
 				t.Errorf("it says\n %s\nwant\n %s", got, c.want)
 			}
 		})
 	}
+}
+
+// shown is all that a person reads of a verdict.
+func shown(verdict setup.Verdict) string {
+	got := string(verdict.Outcome) + ": " + verdict.Summary
+	for _, f := range verdict.Facts {
+		got += " | " + f.Label + ": " + f.Value
+	}
+	for _, w := range verdict.Warnings {
+		got += " | ! " + strings.TrimSpace(w.Title+" "+w.Action)
+	}
+	return got
 }
 
 // TestAProgramTestsWhatIsTyped holds that a program is told of the form as it stands
