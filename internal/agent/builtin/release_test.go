@@ -63,9 +63,9 @@ type fakePulls struct {
 }
 
 func (p *fakePulls) Change(address string) (codehost.Change, bool) {
-	number, ok := strings.CutPrefix(address, "https://github.com/acme/web/pull/")
+	path, number, ok := strings.Cut(strings.TrimPrefix(address, "https://github.com/"), "/pull/")
 	n, err := strconv.Atoi(number)
-	return p.ChangeOf(web, n), ok && err == nil
+	return p.ChangeOf(codehost.Repository{Path: path, Host: web.Host}, n), ok && err == nil && strings.EqualFold(path, web.Path)
 }
 
 func (p *fakePulls) Repository(address string) (codehost.Repository, bool) {
