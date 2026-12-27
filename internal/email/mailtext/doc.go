@@ -1,5 +1,6 @@
-// Package mailtext reads the three things of a message that every part of the engine's
-// email has to read alike: its header lines, its addresses and its character sets.
+// Package mailtext reads the four things of a message that every part of the engine's email
+// has to read alike: its header lines, its addresses, its character sets and the links in its
+// text.
 //
 // ONE READER, because two that disagree are a hole. One part proves who wrote a
 // message, another counts what that writer sent, a third answers them. A line that
@@ -33,4 +34,12 @@
 // that nobody knows is no error: what is ASCII in it stands, and each other byte is a
 // replacement character, so a message is read as far as it can be and what is missing
 // shows. UTF-7 is one of those on purpose. It writes a `<` without a `<`.
+//
+// # Links
+//
+// [Links] finds the addresses in a text that a program would open. Mail programs differ in what
+// they make a link of, so where in doubt it is one: whoever asks wants to know where a reader
+// may end up, and a link that one part of the engine passes over is one that no part looked at.
+// [Link.Key] is the same for all ways to write one address, and different where a server could
+// tell two apart.
 package mailtext
