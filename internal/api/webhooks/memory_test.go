@@ -20,12 +20,14 @@ func rememberingEdge(t *testing.T) (*edge, *coordmemory.Fleet, *time.Time) {
 	t.Helper()
 	memory := coordmemory.NewFleet()
 	clock := pinned
-	// ONE CLOCK for the edge and the memory it stamps, as a case reads both.
+	// ONE CLOCK for the edge, its claims and the memory, or a claim that never
+	// lapses would answer `duplicate` where nothing was remembered.
 	memory.Clock = func() time.Time { return clock }
 	e := newEdge(t, func(o *webhooks.Options) {
-		o.Deliveries = memory
+		o.Deliveries, o.Claims = memory, memory
 		o.Now = func() time.Time { return clock }
 	})
+	e.claims = memory
 	return e, memory, &clock
 }
 
