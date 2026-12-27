@@ -72,3 +72,32 @@ func TestAnEmailsConversationIsKnownByItsSource(t *testing.T) {
 		}
 	}
 }
+
+// WORK AN EMAIL STARTED ASKS NOBODY, WHOEVER WROTE IT, and neither does any work for an
+// outsider, in whatever conversation; every other turn may ask.
+//
+// Mutation: read the conversation alone, or whom the work is for alone.
+func TestWorkAnEmailStartedAsksNobody(t *testing.T) {
+	t.Parallel()
+	thread := uuid.New()
+	ada := &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ada"}
+	for name, tc := range map[string]struct {
+		conversation string
+		w            *types.WorkingFor
+		want         bool
+	}{
+		"an outsider's email":                 {types.EmailConversation(thread), types.OutsiderOf(thread), true},
+		"an email of one of its people":       {types.EmailConversation(thread), nil, true},
+		"an email handed on for a colleague":  {types.EmailConversation(thread), ada, true},
+		"an outsider's work, handed on":       {"worklet:t-1", types.OutsiderOf(thread), true},
+		"a person's work in chat":             {"chatlet:C1", nil, false},
+		"a person's work, handed on":          {"worklet:t-1", ada, false},
+		"a stranger's":                        {"slack:C1:1", &types.WorkingFor{Kind: types.WorkingForStranger}, false},
+		"an outsider's that names no thread":  {"worklet:t-1", &types.WorkingFor{Kind: types.WorkingForOutsider}, true},
+		"the agent's own work, of no address": {"", nil, false},
+	} {
+		if got := types.AsksNobody(tc.conversation, tc.w); got != tc.want {
+			t.Errorf("%s asks nobody: %v, want %v", name, got, tc.want)
+		}
+	}
+}

@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/agent/colleague"
+	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/artifacts"
 	"github.com/crewlet/crewlet/internal/decision"
 	"github.com/crewlet/crewlet/internal/doclet"
@@ -178,16 +179,22 @@ func (d WorkDeps) readDecision(ctx context.Context, tool string, actor Actor,
 	return &checked, nil
 }
 
-// checkAskOfPerson refuses an agent seat's question to a person that carries
-// no `decision` (ADR-0100), or returns nil. `asked` is the handle as
-// [WorkDeps.resolveHandle] returned it.
+// checkAskOfPerson refuses an agent seat's question to a person in a turn that
+// asks nobody ([nobodyAsked]), and in any other one that carries no `decision`
+// (ADR-0100), or returns nil. `asked` is the handle as [WorkDeps.resolveHandle]
+// returned it.
 //
 // Only an agent asker is held to it: a person may ask in their own words. The
 // asked is anybody the roster does not name as an agent seat: two agents may
 // talk in words, but anyone not known to be an agent is asked as a person.
-func (d WorkDeps) checkAskOfPerson(tool string, actor Actor, asked string, decided bool) *tools.Result {
-	if decided || asked == "" || actor.Kind != worklet.AuthorAgent || d.asksAgentSeat(asked) {
+func (d WorkDeps) checkAskOfPerson(tool string, turn *turnctx.Turn, actor Actor, asked string,
+	decided bool) *tools.Result {
+
+	if asked == "" || actor.Kind != worklet.AuthorAgent || d.asksAgentSeat(asked) {
 		return nil
+	}
+	if refusal := nobodyAsked(tool, turn); refusal != nil || decided {
+		return refusal
 	}
 	return refusalOf(failed(fmt.Sprintf("%s: `ask` puts a question to %s, who is "+
 		"not an agent seat, and every question an agent puts to a person carries a "+
@@ -200,11 +207,17 @@ func (d WorkDeps) checkAskOfPerson(tool string, actor Actor, asked string, decid
 
 // checkAsksOfNamed refuses an agent seat's comment that asks (`asks`) and names a
 // person it does not put the question to as an ask (ADR-0100): what an agent asks
-// a person reaches their decisions only as an ask carrying a decision.
-func (d WorkDeps) checkAsksOfNamed(tool string, actor Actor, asks bool, ask string, named []string) *tools.Result {
+// a person reaches their decisions only as an ask carrying a decision, and in a turn
+// that asks nobody it is asked not at all ([nobodyAsked]).
+func (d WorkDeps) checkAsksOfNamed(tool string, turn *turnctx.Turn, actor Actor, asks bool, ask string,
+	named []string) *tools.Result {
+
 	persons := askedInWords(actor.Kind == worklet.AuthorAgent, asks, ask, named, d.Seats)
 	if len(persons) == 0 {
 		return nil
+	}
+	if refusal := nobodyAskedInWords(tool, turn); refusal != nil {
+		return refusal
 	}
 	return refusalOf(failed(fmt.Sprintf("%s: `asks` is true and this names a person (%s) "+
 		"outside `ask`. An agent's request to a person, for their approval, a review, their "+

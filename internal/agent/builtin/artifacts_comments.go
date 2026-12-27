@@ -526,6 +526,9 @@ func (t *commentOnArtifact) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 	}
 	mentions := t.deps.Routing.Mention(body)
 	if persons := t.deps.personsAsked(turn, tg.c, asks, mentions); len(persons) > 0 {
+		if refusal := nobodyAskedInWords(t.Name(), turn); refusal != nil {
+			return *refusal, nil
+		}
 		return failed(fmt.Sprintf("%s: `asks` is true and this names a person (%s). %s If you "+
 			"only mention them here, set `asks` to false. Nothing was posted.", t.Name(),
 			words.And(persons), personAsked(tools.Offered(ctx), ""))), nil

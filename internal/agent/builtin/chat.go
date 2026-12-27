@@ -821,9 +821,12 @@ func (t *postMessage) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 	if refused != nil {
 		return *refused, nil
 	}
+	said := t.deps.message(body, argStrings(args, "links"), asks)
+	if refused = t.deps.checkAsk(ctx, PostMessageTool, turn, actor, id, "", said); refused != nil {
+		return *refused, nil
+	}
 	again := callRepeat(turn, actor.OpKey, PostMessageTool)
-	written, err := t.deps.Writer.Post(ctx, actor, id,
-		t.deps.message(body, argStrings(args, "links"), asks))
+	written, err := t.deps.Writer.Post(ctx, actor, id, said)
 	if err != nil {
 		return chatWriteFailure(ctx, PostMessageTool, err,
 			postNext(false, again, "Read the room with "+ReadChannelTool)), nil
@@ -911,9 +914,12 @@ func (t *replyInThread) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 	if refused != nil {
 		return *refused, nil
 	}
+	said := t.deps.message(body, argStrings(args, "links"), asks)
+	if refused = t.deps.checkAsk(ctx, ReplyInThreadTool, turn, actor, id, replyTo, said); refused != nil {
+		return *refused, nil
+	}
 	again := callRepeat(turn, actor.OpKey, ReplyInThreadTool)
-	written, err := t.deps.Writer.Reply(ctx, actor, id, replyTo,
-		t.deps.message(body, argStrings(args, "links"), asks))
+	written, err := t.deps.Writer.Reply(ctx, actor, id, replyTo, said)
 	if err != nil {
 		return chatWriteFailure(ctx, ReplyInThreadTool, err,
 			postNext(false, again, "Read the room with "+ReadChannelTool)), nil
@@ -996,6 +1002,9 @@ func (t *sendDM) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 	if rejected := said.Validate(); rejected != nil {
 		// A refusal of content, never unknown: nothing was sent.
 		return chatWriteFailure(ctx, SendDMTool, rejected, ""), nil
+	}
+	if refused = asksAPerson(SendDMTool, turn, actor, said, to...); refused != nil {
+		return *refused, nil
 	}
 	room, _, err := t.deps.Writer.OpenDirect(ctx, actor, to)
 	if errors.Is(err, estate.ErrOutcomeUnknown) {

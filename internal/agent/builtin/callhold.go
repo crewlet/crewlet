@@ -163,9 +163,12 @@ func actingWords(act *sandbox.HeldAct) string {
 // context quotes, a change line's bound (capability.MaxLineBytes).
 const heldActQuestionBytes = 300
 
-// Hold records call as the question the run's job parks on. See
-// [tools.Holder].
+// Hold records call as the question the run's job parks on, but in a turn that
+// asks nobody, where it is refused at once ([nobodyAsked]). See [tools.Holder].
 func (h *CallHold) Hold(ctx context.Context, turn *turnctx.Turn, call tools.HeldCall) (tools.Result, bool) {
+	if refusal := nobodyAsked(call.Name, turn); refusal != nil {
+		return *refusal, false
+	}
 	runID, launch := "", turnctx.JobOf(ctx)
 	if turn != nil {
 		runID = turn.RunID

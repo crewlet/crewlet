@@ -115,7 +115,7 @@ func (t *createWorkItem) Parameters() map[string]any {
 // askFor is the question a create is filed as, or nil when it asks nobody. The
 // title is the question and the ask's body; an ask with no text renders as
 // nothing in the thread and in `asked_of_me`.
-func (t *createWorkItem) askFor(ctx context.Context, actor Actor, task worklet.Task,
+func (t *createWorkItem) askFor(ctx context.Context, turn *turnctx.Turn, actor Actor, task worklet.Task,
 	args map[string]any) (*worklet.Comment, *tools.Result) {
 
 	asked := strings.TrimSpace(argString(args, "ask"))
@@ -132,7 +132,7 @@ func (t *createWorkItem) askFor(ctx context.Context, actor Actor, task worklet.T
 	if refusal != "" {
 		return nil, refusalOf(failed(refusal))
 	}
-	if refused := t.deps.checkAskOfPerson(CreateWorkItemTool, actor, resolved, decided); refused != nil {
+	if refused := t.deps.checkAskOfPerson(CreateWorkItemTool, turn, actor, resolved, decided); refused != nil {
 		return nil, refused
 	}
 	ask := &worklet.Comment{
@@ -301,7 +301,7 @@ func (t *createWorkItem) CallForTurn(ctx context.Context, turn *turnctx.Turn, ar
 
 	// Checked before anything is published, after the task's id (the ask's id
 	// derives from it).
-	ask, askRefusal := t.askFor(ctx, actor, task, args)
+	ask, askRefusal := t.askFor(ctx, turn, actor, task, args)
 	if askRefusal != nil {
 		return *askRefusal, nil
 	}

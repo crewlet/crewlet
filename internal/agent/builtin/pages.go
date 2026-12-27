@@ -1052,6 +1052,9 @@ func (t *commentOnPage) CallForTurn(ctx context.Context, turn *turnctx.Turn, arg
 	// A PERSON IS ASKED ON A WORK ITEM, where the question carries a decision,
 	// or where the caller holds no comment tool, in a message.
 	if persons := askedInWords(actor.Kind == doclet.AuthorAgent, asks, "", in.Mentions, t.deps.Seats); len(persons) > 0 {
+		if refusal := nobodyAskedInWords(CommentOnPageTool, turn); refusal != nil {
+			return *refusal, nil
+		}
 		return *refusalOf(failed(fmt.Sprintf("%s: `asks` is true and this names a person (%s). %s "+
 			"If you only mention them here, set `asks` to false. Nothing was posted.",
 			CommentOnPageTool, words.And(persons), personAsked(tools.Offered(ctx), ", on the item it concerns")))), nil

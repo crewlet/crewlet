@@ -202,12 +202,12 @@ func (t *commentOnWorkItem) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 		if refusal != "" {
 			return failed(refusal), nil
 		}
-		if refused := t.deps.checkAskOfPerson(CommentOnWorkTool, actor, resolved, decided); refused != nil {
+		if refused := t.deps.checkAskOfPerson(CommentOnWorkTool, turn, actor, resolved, decided); refused != nil {
 			return *refused, nil
 		}
 		ask = resolved
 	}
-	if refused := t.deps.checkAsksOfNamed(CommentOnWorkTool, actor, asks, ask, comment.Mentions); refused != nil {
+	if refused := t.deps.checkAsksOfNamed(CommentOnWorkTool, turn, actor, asks, ask, comment.Mentions); refused != nil {
 		return *refused, nil
 	}
 	query := worklet.ThreadQuery{

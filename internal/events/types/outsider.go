@@ -37,6 +37,15 @@ func EmailConversation(thread uuid.UUID) string { return EmailSource + ":" + thr
 // the company's people, a system or an outsider.
 func InEmail(conversation string) bool { return strings.HasPrefix(conversation, EmailSource+":") }
 
+// AsksNobody reports whether work in conversation, for whom w names, puts no question to a
+// person, an approval and a request for access among them: work an email started, WHOEVER
+// WROTE IT, and any for an outsider, however far it was handed on, one its carrier does not
+// name included. Nothing in an email may have the company's people answer, and a run that
+// waits for one would hold its machine, for days perhaps, for somebody outside.
+func AsksNobody(conversation string, w *WorkingFor) bool {
+	return InEmail(conversation) || w != nil && w.Kind == WorkingForOutsider
+}
+
 // OutsiderOf is the outsider who wrote in thread, as somebody work is for.
 func OutsiderOf(thread uuid.UUID) *WorkingFor {
 	return &WorkingFor{Kind: WorkingForOutsider, Login: EmailConversation(thread)}

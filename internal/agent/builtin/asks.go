@@ -3,6 +3,7 @@ package builtin
 import (
 	"slices"
 
+	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/tools"
 	"github.com/crewlet/crewlet/internal/tools/argval"
 )
@@ -68,6 +69,29 @@ func inAMessage(offered []string) string {
 		return "in a message, or with `" + AskAndWaitTool + "` for an answer your run cannot go on without"
 	}
 	return "in a message"
+}
+
+// nobodyAsked is the refusal of a call to name that would ask a person, in a turn that
+// asks nobody ([turnctx.Turn.AsksNobody]), and nil in any other. AT ONCE, where the tool
+// would ask: held for an answer nobody is to give, the call would keep the run's box and
+// tell its agent nothing. What it was to do is not done either.
+func nobodyAsked(name string, turn *turnctx.Turn) *tools.Result {
+	if !turn.AsksNobody() {
+		return nil
+	}
+	return refusalOf(refused(tools.RefusalForbidden, name+" did nothing: it would ask a person, and "+
+		turnctx.NobodyAsked+". No other tool asks one either. Do what needs nobody's word, leave this "+
+		"undone, and say in your report what you left and whose decision it is."))
+}
+
+// nobodyAskedInWords is [nobodyAsked] for a tool that posts an agent's words, which may
+// still tell a person something.
+func nobodyAskedInWords(name string, turn *turnctx.Turn) *tools.Result {
+	refusal := nobodyAsked(name, turn)
+	if refusal != nil {
+		refusal.Output += " Words that only tell them something go with `asks` set to false."
+	}
+	return refusal
 }
 
 // asksOf is the call's `asks`, or, for an agent, the refusal of a call that

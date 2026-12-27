@@ -249,7 +249,7 @@ func (t *updateWorkItem) CallForTurn(ctx context.Context, turn *turnctx.Turn, ar
 	if patch.Verified, refusal = readVerified(args, actor, before, t.deps.now()); refusal != "" {
 		return failed(refusal), nil
 	}
-	if refused := t.deps.checkWaitOnPerson(ctx, actor, before, patch); refused != nil {
+	if refused := t.deps.checkWaitOnPerson(ctx, turn, actor, before, patch); refused != nil {
 		return *refused, nil
 	}
 	if patch.Body != nil {
