@@ -1420,8 +1420,8 @@ type Stream struct {
 	// writes and its seats' reads take a day. Before the first boot neither log
 	// exists, so it sets this field from the reference company's day: twice the
 	// mutation log's ceiling, that day's least. Every company pays its ask: below
-	// about 472 GiB free it comes out of the other logs' share (at 100 GiB the
-	// mutation log is created at 12.0 GiB rather than 15.7; docs/guides/replication.md).
+	// about 474 GiB free it comes out of the other logs' share (at 100 GiB the
+	// mutation log is created at 11.9 GiB rather than 15.6; docs/guides/replication.md).
 	CodeLogMaxBytes int64 `yaml:"code_log_max_bytes,omitempty" json:"code_log_max_bytes,omitempty" js:"min=1073741824;max=1099511627776" desc:"Byte ceiling on the code log, the ordered stream a repository's refs, packs and settings move on; unset derives two thirds of the mutation log's ceiling, set or derived, 1 GiB..1 TiB. Reserved whether or not the company hosts code: one that hosts none and is short of broker room sets 1073741824 before the first boot."`
 
 	// AssistantLogMaxBytes is the byte ceiling on the Dashboard Assistant's log.

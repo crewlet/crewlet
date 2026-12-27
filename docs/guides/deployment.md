@@ -508,8 +508,8 @@ buckets keep 768 MiB beside it. So a fresh node has one of two sizes:
 
 | Free on the stream's volume | With the objects in S3 | The queue |
 |---|---|---|
-| less than about 15.7 GiB | less than about 11.8 GiB | none: that memory is lost, and its run names it (`unapplied`) |
-| 15.7 GiB or more, a 17Gi volume | 11.8 GiB or more, a 13Gi volume | 256 MiB |
+| less than about 15.8 GiB | less than about 11.8 GiB | none: that memory is lost, and its run names it (`unapplied`) |
+| 15.8 GiB or more, a 17Gi volume | 11.8 GiB or more, a 13Gi volume | 256 MiB |
 
 A node that makes none logs `harness_memory_keeps_no_queue` with the room it
 found. Give the volume more room, or raise `stream.store_max_bytes`, and the next
@@ -590,29 +590,24 @@ figure up.
   whenever they ask for more than the logs' share — five eighths of what the
   broker's limit leaves once the `nats` bucket has taken its quarter of it,
   about 35 % of the free space on a first boot — which is every volume with
-  less than about 472 GiB free (with the mutation log at its 64 GiB clamp the
+  less than about 474 GiB free (with the mutation log at its 64 GiB clamp the
   fourteen ask for 166.4 GiB: 64 + 16 + 16 + 16 + 42⅔ + 1 + ½ + ½ + 8 + ½ +
   0.1 + 0.1 + ½ + ½); from there up each log gets what it asked for. With the
   objects in S3 no bucket is reserved and the share is five eighths of three
   quarters of the broker's limit, about 47 % of the free space, so from about
-  354 GiB free.
+  356 GiB free.
 - **The code log's ask is paid whether or not anything pushes.** Below about
-  472 GiB free it comes out of the other logs' share: at 100 GiB free
-  the mutation log is created at 12.0 GiB rather than 15.7, at 256 GiB at 34.4
-  rather than 46.5 — windows about a quarter shorter for a blocked trim — and
+  474 GiB free it comes out of the other logs' share: at 100 GiB free
+  the mutation log is created at 11.9 GiB rather than 15.6, at 256 GiB at 34.3
+  rather than 46.3 — windows about a quarter shorter for a blocked trim — and
   the knowledge base's, the artifacts and the artifact datastore's logs by the
   same proportion. A company that hosts no code and is short of room sets
   `stream.code_log_max_bytes: 1073741824` before the first boot; the
   [replication guide](replication.md#what-the-code-logs-reservation-costs) has
   the table and what to do once the streams exist.
 - **The ceilings are fixed when the streams are created.** Moving the node to
-  a bigger volume, or setting `stream.tracker_log_max_bytes`,
-  `stream.pages_log_max_bytes`, `stream.code_log_max_bytes`,
-  `stream.artifacts_log_max_bytes`, `stream.artifact_data_log_max_bytes`,
-  `stream.iam_log_max_bytes`, `stream.usage_log_max_bytes`,
-  `stream.assistant_log_max_bytes`, `stream.chat_log_max_bytes` or
-  `stream.executor_log_max_bytes` later, changes nothing about streams that
-  already exist; `crewlet retention set-capacity` is what changes a running
+  a bigger volume, or setting one of these fields later, changes nothing about
+  streams that already exist; `crewlet retention set-capacity` is what changes a running
   log's ceiling. A log derived from the disk that is created later (one a new
   version adds) is sized from what the existing logs' ceilings leave of that
   share, so logs that already hold all of it leave it the 1 GiB floor.

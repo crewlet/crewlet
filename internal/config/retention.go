@@ -334,7 +334,7 @@ const (
 	// DerivedCodeLogNumerator and DerivedCodeLogDenominator: an unset CodeLogMaxBytes is TWO THIRDS of
 	// the mutation log's ceiling, set or derived. THE SHARE IS A RESERVATION EVERY NODE MAKES, codeless companies included: a node sizes its
 	// logs on its first boot, before the company says whether it hosts code, so the share is
-	// weighed against what it costs the logs beside it. Below about 472 GiB free it is room the
+	// weighed against what it costs the logs beside it. Below about 474 GiB free it is room the
 	// other logs give up in the fit (docs/guides/replication.md; internal/engine's
 	// TestThePagesPrintTheCeilingsAFirstBootCreates computes it): two thirds makes a first boot's
 	// mutation log about a quarter shorter. A share at the code log's byte rate would cost every
@@ -364,11 +364,11 @@ const (
 	// at their least, are more than the mutation log's whole day. HALF IS OF THE CEILING THE MUTATION
 	// LOG IS CREATED WITH, never of its ask: a ceiling set in stream.code_log_max_bytes comes off the
 	// logs' share whole and is never scaled, while the derived ones are scaled into what it leaves, so
-	// on a first boot below about 442 GiB free half the mutation log's ask is more than half of what
+	// on a first boot below about 444 GiB free half the mutation log's ask is more than half of what
 	// that log is created with beside it — at 100 GiB free, 12½ GiB beside a mutation log created at
-	// 9.9 GiB. Before the first boot the half is about 54 % of what the mutation log is created with
-	// beside a derived code log, and no more than 32 GiB, half its 64 GiB clamp: at 100 GiB free 6.4
-	// GiB, beside which the mutation log is created at 12.7 GiB rather than 12.0. Once the streams
+	// 9.8 GiB. Before the first boot the half is about 54 % of what the mutation log is created with
+	// beside a derived code log, and no more than 32 GiB, half its 64 GiB clamp: at 100 GiB free 6.3
+	// GiB, beside which the mutation log is created at 12.7 GiB rather than 11.9. Once the streams
 	// exist it is half the ceiling in crewlet.statelog.log.max_bytes.
 
 	// DerivedArtifactsLogDivisor is how much smaller an unset
