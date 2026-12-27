@@ -114,7 +114,7 @@ func TestNothingIsTakenForASenderWhoLeft(t *testing.T) {
 	bringNothing(t, talk, letterTo("maya"))
 	ctx, leave := context.WithCancel(t.Context())
 	defer leave()
-	w.now = func() smtptalk.Answer { leave(); return yesNow } // asked for the last time, behind the word
+	w.now = func() error { leave(); return nil } // asked for the last time, behind the word
 	w.hears(talk.Message(ctx, smtptalk.Envelope{}, strings.NewReader(question)), Unfinished)
 	if has := w.has(); len(has) != 1 || has[0].State != email.StateChecked {
 		t.Fatalf("the book has %+v, want the word alone", has)

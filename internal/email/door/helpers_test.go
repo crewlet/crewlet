@@ -55,7 +55,7 @@ func address(text string) mailtext.Address {
 type world struct {
 	t *testing.T
 
-	now    func() smtptalk.Answer
+	now    func() error
 	keep   func(context.Context) error
 	proof  mailproof.Result
 	prove  func(context.Context) error
@@ -140,14 +140,12 @@ func (w *world) last() string {
 	return w.asked[len(w.asked)-1]
 }
 
-func (w *world) Now(ctx context.Context) smtptalk.Answer {
-	if w.ask(ctx, "now") != nil {
-		return smtptalk.Answer{}
-	}
+func (w *world) Now(ctx context.Context) error {
+	err := w.ask(ctx, "now")
 	if w.now != nil {
-		return w.now()
+		err = errors.Join(err, w.now())
 	}
-	return smtptalk.Answer{Code: yes}
+	return err
 }
 
 func (w *world) Target(ctx context.Context, to mailtext.Address) (email.Target, error) {

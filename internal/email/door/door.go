@@ -11,7 +11,6 @@ import (
 	"github.com/crewlet/crewlet/internal/email/mailproof"
 	"github.com/crewlet/crewlet/internal/email/mailread"
 	"github.com/crewlet/crewlet/internal/email/mailtext"
-	"github.com/crewlet/crewlet/internal/email/smtptalk"
 	"github.com/crewlet/crewlet/internal/logging"
 )
 
@@ -46,9 +45,9 @@ type Checks interface {
 
 // Company knows who is who, and whether email may come.
 type Company interface {
-	// Now is whether an email may come at this moment. A 250 is a yes, and nothing else is:
-	// the other server then hears [Closed], whatever stands in the answer.
-	Now(ctx context.Context) smtptalk.Answer
+	// Now is whether an email may come at this moment, and the error why not. The other server
+	// hears [Closed], and nothing of the reason.
+	Now(ctx context.Context) error
 	// Target is whom an address of the company's stands for. [email.ErrNobody] is nobody,
 	// for good. Any other error is that nobody can say now.
 	Target(ctx context.Context, to mailtext.Address) (email.Target, error)

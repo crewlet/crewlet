@@ -17,7 +17,6 @@ import (
 	"github.com/crewlet/crewlet/internal/email/book"
 	"github.com/crewlet/crewlet/internal/email/mailproof"
 	"github.com/crewlet/crewlet/internal/email/mailread"
-	"github.com/crewlet/crewlet/internal/email/smtptalk"
 )
 
 // step is one question of the order that the package doc has.
@@ -32,24 +31,23 @@ type step struct {
 
 var (
 	errSilent = errors.New("no answer")
-	yesNow    = smtptalk.Answer{Code: yes}
-	off       = smtptalk.Answer{Code: 421, Text: "Email is off."}
+	errOff    = errors.New("email is off")
 )
 
 func silence(context.Context) error { return errSilent }
 
 // nowIs answers the first questions whether an email may come with these, and each later
 // one with the last of them.
-func nowIs(w *world, answers ...smtptalk.Answer) {
-	w.now = func() smtptalk.Answer { return answers[min(w.times("now"), len(answers))-1] }
+func nowIs(w *world, answers ...error) {
+	w.now = func() error { return answers[min(w.times("now"), len(answers))-1] }
 }
 
 // steps are the questions in their order.
 var steps = []step{
-	{"open", func(w *world, _ *Door, _ *visit) { nowIs(w, off) }, Closed, "now"},
+	{"open", func(w *world, _ *Door, _ *visit) { nowIs(w, errOff) }, Closed, "now"},
 	{"client", func(_ *world, _ *Door, v *visit) { v.client = netip.MustParseAddr("10.0.0.5") }, PrivateClient, "now"},
 	{"connections", func(_ *world, d *Door, v *visit) { fill(d.connections, v.client) }, NetworkBusy, "now"},
-	{"still open", func(w *world, _ *Door, _ *visit) { nowIs(w, yesNow, off) }, Closed, "now"},
+	{"still open", func(w *world, _ *Door, _ *visit) { nowIs(w, nil, errOff) }, Closed, "now"},
 	{"address", func(_ *world, _ *Door, v *visit) { v.to = []string{"nobody@" + domain} }, NoSuchAddress, "target"},
 	{"alone", func(*world, *Door, *visit) {}, Alone, "target"},
 	{"models", func(w *world, _ *Door, _ *visit) { w.ready = func() error { return errSilent } }, LaterChecks, "ready"},
@@ -92,7 +90,7 @@ var steps = []step{
 			return email.WordFine, nil, errSilent
 		}
 	}, LaterWord, "take"},
-	{"open at the end", func(w *world, _ *Door, _ *visit) { nowIs(w, yesNow, yesNow, off) }, Closed, "take"},
+	{"open at the end", func(w *world, _ *Door, _ *visit) { nowIs(w, nil, nil, errOff) }, Closed, "take"},
 	{"book", func(w *world, _ *Door, _ *visit) {
 		w.take = func(context.Context, email.Arrival) (email.Standing, error) {
 			return email.Standing{State: email.StateAccepted}, errSilent

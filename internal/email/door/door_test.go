@@ -291,7 +291,7 @@ func TestCantTellIsLater(t *testing.T) {
 		{"a second proof that nobody can tell", func(w *world) {
 			w.proof.Writer, w.proof.Both = address("jane@example.com"), mailproof.Unknown
 		}, LaterDNS},
-		{"a company that says neither yes nor no", func(w *world) { nowIs(w, yesNow, yesNow, smtptalk.Answer{Code: 200}) }, Closed},
+		{"whether email is on, which nobody can say", func(w *world) { nowIs(w, nil, nil, errSilent) }, Closed},
 		{"a word that goes out", func(w *world) { w.word(email.WordSend) }, LaterWord},
 		{"a word that nobody knows", func(w *world) { w.word("ok") }, LaterWord},
 		{"no word", func(w *world) { w.word("") }, LaterWord},
@@ -848,7 +848,7 @@ func TestANewWriterNeverHasTheLastPlace(t *testing.T) {
 func TestWhoTurnsEmailOffHearsNoMoreYes(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	nowIs(w, yesNow, yesNow, off, yesNow)
+	nowIs(w, nil, nil, errOff, nil)
 	d := w.door()
 	w.hears(brings(d, letterTo("maya")), Closed)
 	if has := w.has(); len(has) != 1 || has[0].State != email.StateChecked {
@@ -857,21 +857,6 @@ func TestWhoTurnsEmailOffHearsNoMoreYes(t *testing.T) {
 	w.hears(brings(d, letterTo("maya")), Accepted)
 	if n := w.times("in"); n != 1 {
 		t.Errorf("the models were asked %d times", n)
-	}
-}
-
-// TestOnlyAYesOpensTheDoor: a company that says something else, or nothing, is not open,
-// and what the other server hears of it is "later" in the door's own words.
-func TestOnlyAYesOpensTheDoor(t *testing.T) {
-	t.Parallel()
-	for _, now := range []smtptalk.Answer{{}, {Code: 200}, {Code: 550, Enhanced: "5.7.1", Text: "Never."}, off} {
-		w := newWorld(t)
-		nowIs(w, now)
-		said := brings(w.door(), letterTo("maya"))
-		w.hears(said, Closed)
-		if said != answerOf(Closed) {
-			t.Errorf("the company says %+v, and the client hears %+v", now, said)
-		}
 	}
 }
 
