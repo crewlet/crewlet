@@ -33,7 +33,9 @@ func (h *history) watch() {
 			changed = true
 			if !was && m.Kind == email.KindSentence {
 				sentence = m
+				h.went[h.today()]++
 			}
+			//fixedwait:stated the clock of the book, which the history sets
 			if m.Due.After(h.time().Add(working[m.State])) && h.verb != book.VerbDelete { // of an agent that has gone
 				h.breaks("a %s that is %s now is only due at %s", kindOf(m), m.State, m.Due)
 			}
@@ -57,6 +59,13 @@ func (h *history) watch() {
 	if k := h.taken[sentence.Answers]; k != nil {
 		k.word = sentence.ID // one to postmaster was held, and never promised an answer
 	}
+	late := map[uuid.UUID]bool{} // threads in which somebody has waited for a day, or nobody knows how long
+	for _, old := range h.before {
+		//fixedwait:stated the clock of the book, which the history sets
+		if !old.AnswerBy.IsZero() && (!old.AnswerBy.After(h.time()) || old.AnswerBy.After(h.time().Add(25*time.Hour))) {
+			late[old.Thread] = true
+		}
+	}
 	for _, old := range slices.SortedFunc(maps.Values(h.before), byAge) {
 		m, there := now[old.ID]
 		if !there {
@@ -67,8 +76,7 @@ func (h *history) watch() {
 			h.promiseEnds(old, m, sentence)
 		}
 		underWay := old.State == email.StateChecking || old.State == email.StateWaiting
-		if in := h.before[old.Answers]; underWay && m.State == email.StateDropped && m.Reason == book.ReasonSentence &&
-			in.AnswerBy.After(h.time()) && !in.AnswerBy.After(h.time().Add(25*time.Hour)) {
+		if underWay && m.State == email.StateDropped && m.Reason == book.ReasonSentence && !late[old.Thread] {
 			h.breaks("a %s that was under way is given up, and nobody had waited too long", kindOf(old))
 		}
 	}
@@ -76,17 +84,38 @@ func (h *history) watch() {
 	if !changed || h.wrong && h.ahead == 0 {
 		return // set back into a day that was over, a clock brings back what that had used up
 	}
+	h.everyLimitHolds(all)
+}
+
+// everyLimitHolds is what is true of the numbers after each step: no budget is passed, what
+// went out is what was counted, and nobody has more emails taken in a day than he may write.
+func (h *history) everyLimitHolds(all []email.Message) {
 	used, err := h.book.Used(h.Context())
 	h.mine(err, "used")
 	for _, u := range used {
-		if u.Counter != book.CounterBytes && u.Counter != book.CounterBytesNew && u.Used+u.Held > u.Ceiling {
+		switch {
+		case u.Counter == book.CounterBytes || u.Counter == book.CounterBytesNew:
+		case u.Used+u.Held > u.Ceiling:
 			h.breaks("of %d emails %s a day %d are used up and %d held", u.Ceiling, u.Counter, u.Used, u.Held)
+		case u.Agent == "" && u.Counter == book.CounterSent && !h.wrong && u.Used != h.went[h.today()]:
+			h.breaks("%d emails went out today, and %d count", h.went[h.today()], u.Used)
+		}
+	}
+	today := map[string]int{}
+	for _, m := range all {
+		isTaken := slices.Contains([]email.State{email.StateAccepted, email.StateHeld, email.StateHanded, email.StateAnswered, email.StateClosed}, m.State)
+		isOld := m.At.Before(h.current().Windows[0].Start) //fixedwait:stated the clock of the book, which the history sets
+		if !isTaken || isOld || m.Reason == book.ReasonCopy || m.Party.Who != email.WhoOutsider {
+			continue
+		}
+		if today[m.Party.Address.Key()]++; today[m.Party.Address.Key()] > 5 && !h.wrong {
+			h.breaks("more than five emails of one outsider are taken in a day")
 		}
 	}
 }
 
 func byAge(a, b email.Message) int {
-	return cmp.Or(compare(a.At, b.At), bytes.Compare(a.ID[:], b.ID[:]))
+	return cmp.Or(a.At.Compare(b.At), bytes.Compare(a.ID[:], b.ID[:])) //fixedwait:stated the clock of the book, which the history sets
 }
 
 // moved is what a step can change of an email.
@@ -118,11 +147,13 @@ func (h *history) promiseEnds(old, m, sentence email.Message) {
 			h.breaks("email %d needs no answer, says an agent that never had it", k.letter.n)
 		}
 	case sentence.ID != uuid.Nil:
-		if k.word = sentence.ID; k.answered {
+		if k.word, k.sentence = sentence.ID, true; k.answered {
 			h.breaks("a run that had email %d has answered, and whoever wrote it gets the sentence as well", k.letter.n)
 		}
 	case h.verb == book.VerbClaim:
-		k.word = h.at
+		if k.word = h.at; !slices.Contains(h.sentRow(h.at).handed, old.ID) {
+			h.breaks("email %d is answered by words that were written before its agent had it", k.letter.n)
+		}
 	default:
 		h.breaks("the promise to answer email %d ends, and nobody says why", k.letter.n)
 	}
@@ -164,14 +195,15 @@ func (h *history) rest() {
 			continue
 		}
 		for _, name := range []string{"maya", "ben"} {
-			if since, gone := h.removed[name]; gone && h.time().Unix() >= since.Unix()+24*3600 {
+			//fixedwait:stated the clock of the book, which the history sets
+			if since, gone := h.removed[name]; gone && h.time().Sub(since) >= 24*time.Hour {
 				h.forget(name)
 				h.watch()
 			}
 		}
 		next, stuck := h.upcoming()
 		switch {
-		case !isOver && !h.time().Before(day):
+		case !isOver && !h.time().Before(day): //fixedwait:stated the clock of the book, which the history sets
 			for _, m := range h.list(email.Filter{}) {
 				if !m.AnswerBy.IsZero() {
 					h.breaks("whoever wrote a %s waits for a word for longer than a day", kindOf(m))
@@ -215,9 +247,9 @@ func (h *history) upcoming() (next time.Time, stuck bool) {
 	for _, m := range h.list(email.Filter{}) {
 		switch {
 		case m.Due.IsZero():
-		case !m.Due.After(h.time()):
+		case !m.Due.After(h.time()): //fixedwait:stated the clock of the book, which the history sets
 			stuck = true
-		case next.IsZero() || m.Due.Before(next):
+		case next.IsZero() || m.Due.Before(next): //fixedwait:stated the clock of the book, which the history sets
 			next = m.Due
 		}
 	}
@@ -226,10 +258,10 @@ func (h *history) upcoming() (next time.Time, stuck bool) {
 
 // passTo moves the clock to the earlier of two times, of which the second may be none.
 func (h *history) passTo(t, or time.Time) {
-	if !or.IsZero() && or.Before(t) {
+	if !or.IsZero() && or.Before(t) { //fixedwait:stated the clock of the book, which the history sets
 		t = or
 	}
-	h.pass(max(time.Second, time.Duration(t.UnixNano()-h.time().UnixNano())))
+	h.pass(max(time.Second, t.Sub(h.time()))) //fixedwait:stated the clock of the book, which the history sets
 }
 
 // atRest is what holds once nothing is due any more.

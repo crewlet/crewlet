@@ -85,12 +85,15 @@ func anErasedAddressIsNowhere(w *world) {
 		w.pass(5 * time.Minute)
 	}
 	w.taken(tom, "ben")
+	needless := w.taken(tom, "ben")
+	w.check(w.written(w.draft(needless)), email.WordRewriteSecret)
+	w.must(w.book.Close(w.Context(), needless.ID, false), "close, which drops the draft")
 	w.take(says(w.mail(tom, "ben"), email.WordSpam))
 	w.take(ruled(w.mail(tom, "ben"), "macros"))
 	other := w.taken(outsider("tim@customer.example"), "maya")
 	used, bytes := w.used("", book.CounterReceived, "day").Used, w.used("", book.CounterBytes, "").Used
 	n, err := w.book.Delete(w.Context(), email.Filter{Address: tom.Address})
-	if err != nil || n != 7 {
+	if err != nil || n != 9 {
 		w.Fatalf("%d emails went: %v", n, err)
 	}
 	if left := w.list(email.Filter{}); len(left) != 1 || left[0].ID != other.ID {

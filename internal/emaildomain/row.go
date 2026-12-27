@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -61,13 +62,15 @@ type Step struct {
 // Row is one email whole, as the log and the table hold it.
 type Row struct {
 	Step
-	Thread  string     `json:"thread,omitempty"`
-	Answers string     `json:"answers,omitempty"`
-	Agent   string     `json:"agent,omitempty"`
-	Out     bool       `json:"out,omitempty"`
-	Kind    email.Kind `json:"kind"`
-	Who     email.Who  `json:"who,omitempty"`
-	At      int64      `json:"at"`
+	Thread  string `json:"thread,omitempty"`
+	Answers string `json:"answers,omitempty"`
+	// Also are the ids of the other emails that an answer is for, with a space between two.
+	Also  string     `json:"also,omitempty"`
+	Agent string     `json:"agent,omitempty"`
+	Out   bool       `json:"out,omitempty"`
+	Kind  email.Kind `json:"kind"`
+	Who   email.Who  `json:"who,omitempty"`
+	At    int64      `json:"at"`
 	// New is a writer whom no agent had answered, and SPF whether their domain lists the
 	// address that brought the email.
 	New bool `json:"new,omitempty"`
@@ -193,7 +196,7 @@ func split(r book.Row) (Row, private) {
 			Shuts: r.Shuts, HandedAt: micros(r.Handed), Told: r.Told, ClaimedBy: r.By, Claims: r.Claims,
 			Copies: r.Copies, Leaving: r.Leaving,
 		},
-		Thread: idText(r.Thread), Answers: idText(r.Answers), Agent: r.Agent, Out: r.Out, Kind: r.Kind,
+		Thread: idText(r.Thread), Answers: idText(r.Answers), Also: idsText(r.Also), Agent: r.Agent, Out: r.Out, Kind: r.Kind,
 		Who: r.Party.Who, At: micros(r.At), New: r.New, SPF: r.SPF,
 		SameKey: r.Keys.Same, WordKey: r.Keys.Word, MessageKey: r.Keys.Message, ReturnKey: r.Keys.Return,
 		AddressKey: r.Keys.Address, WriterKey: r.Keys.Writer, DomainKey: r.Keys.Domain, Ref: r.Keys.Ref,
@@ -231,6 +234,13 @@ func joined(r Row, p private) (book.Row, error) {
 			return book.Row{}, fmt.Errorf("emaildomain: email %s holds an id that is none: %w", r.ID, err)
 		}
 	}
+	for _, text := range strings.Fields(r.Also) {
+		id, err := uuid.Parse(text)
+		if err != nil {
+			return book.Row{}, fmt.Errorf("emaildomain: email %s is an answer to an id that is none: %w", r.ID, err)
+		}
+		out.Also = append(out.Also, id)
+	}
 	return out, nil
 }
 
@@ -257,6 +267,14 @@ func idText(id uuid.UUID) string {
 		return ""
 	}
 	return id.String()
+}
+
+func idsText(ids []uuid.UUID) string {
+	texts := make([]string, len(ids))
+	for i, id := range ids {
+		texts[i] = id.String()
+	}
+	return strings.Join(texts, " ")
 }
 
 // micros is an instant as a record and the table hold it. [store.EncodeTime] would write

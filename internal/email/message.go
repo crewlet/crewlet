@@ -243,7 +243,8 @@ type Arrival struct {
 	Size     int64
 	// Rule is the fixed rule that refused it, if one did.
 	Rule string
-	// Word is what the check says, and Looks what each model did.
+	// Word is what the check says, and Looks what each model did that was asked about this
+	// very arrival: none where the book had the word already.
 	Word  Word
 	Looks []Look
 	// Gone is a sender that left before it was answered. Nothing is taken then, and only

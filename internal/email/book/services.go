@@ -41,13 +41,12 @@ func owner(domain string) string {
 }
 
 // sharedNames are the domains below which each customer of a service has a name that his
-// email comes from, as far as the list at publicsuffix.org does not have them: of Microsoft
-// 365, for a company without a domain of its own, of help desks and of other office programs.
-// Without this list three stopped emails of three tenants would shut out all of them.
+// email comes from until he brings his own, where the list at publicsuffix.org lacks them:
+// those of Microsoft 365, of help desks and of Jira. It is closed and kept by hand. Without it
+// three stopped emails of three customers would shut out all of them.
 const sharedNames = `
-onmicrosoft.com mail.onmicrosoft.com onmicrosoft.us onmschina.cn partner.onmschina.cn
-zendesk.com freshdesk.com freshservice.com zohodesk.com zohodesk.eu zohodesk.in atlassian.net intercom-mail.com
-odoo.com bitrix24.com bitrix24.eu bitrix24.de
+onmicrosoft.com mail.onmicrosoft.com onmicrosoft.de onmicrosoft.us onmschina.cn partner.onmschina.cn
+zendesk.com freshdesk.com zohodesk.com zohodesk.eu intercom-mail.com atlassian.net
 `
 
 // serviceNames are the large mail services of the world, those of internet providers that

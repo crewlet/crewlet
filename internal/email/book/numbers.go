@@ -76,7 +76,7 @@ func scopeOf(agent string) string {
 
 func domainScope(domain string) string { return "domain:" + domain }
 
-// company is whose budget the whole company's is, where that alone is meant.
+// company is the whole company alone, among those whose an email is ([numbers.add]).
 var company = []string{""}
 
 type counter struct{ scope, name string }

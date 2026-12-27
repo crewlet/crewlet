@@ -62,8 +62,9 @@ CREATE TABLE email_messages (
     leaving     INTEGER NOT NULL,
 
     thread      TEXT    NOT NULL,
-    -- The email this one is an answer to, or ''.
+    -- The email this one is an answer to, or '', and the ids of the others that it is for.
     answers     TEXT    NOT NULL,
+    also        TEXT    NOT NULL,
     agent       TEXT    NOT NULL,
     -- 1 for one that goes out.
     out         INTEGER NOT NULL,

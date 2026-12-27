@@ -231,12 +231,6 @@ func whatOneAnswerIsForHearsOneWord(w *world) {
 		w.deliver(both)
 		hear("one of two answers was stopped", first, second, 0, email.StateAnswered)
 	}
-	first, second := twice()
-	own, both := w.written(w.draft(first)), w.written(w.draft(second))
-	w.check(own, email.WordStop)
-	w.check(both, email.WordStop)
-	hear("both answers were stopped", first, second, 1, email.StateClosed)
-
 	// The first one's day is over, and the answer that is for both has not gone: it is dropped.
 	for _, checked := range []bool{false, true} {
 		first, second := twice()
@@ -250,6 +244,11 @@ func whatOneAnswerIsForHearsOneWord(w *world) {
 		w.is(both, email.StateDropped)
 		hear("an answer came too late for the first of two", first, second, 1, email.StateClosed)
 	}
+	first, second := twice()
+	own, both := w.written(w.draft(first)), w.written(w.draft(second))
+	w.check(own, email.WordStop)
+	w.check(both, email.WordStop)
+	hear("both answers were stopped", first, second, 1, email.StateClosed)
 	// One whose agent has still to write other words is no answer yet. What it writes after the
 	// sentence is for the second email alone.
 	first, second = twice()
@@ -283,34 +282,34 @@ func closingLosesNoAnswerUnderWay(w *world) {
 	w.pass(time.Minute)
 	after := w.accepted(w.take(fine(named(w.mail(tom, "maya"), first))))
 	w.must(w.book.Close(w.Context(), in.ID, false), "close")
-	for _, m := range []email.Message{first, in} {
-		if m := w.message(m.ID); m.State != email.StateClosed || m.Reason != book.ReasonNoAnswer || !m.AnswerBy.IsZero() || !m.Due.IsZero() {
+	for _, closed := range []uuid.UUID{first.ID, in.ID} {
+		if m := w.message(closed); m.State != email.StateClosed || m.Reason != book.ReasonNoAnswer || !m.AnswerBy.IsZero() || !m.Due.IsZero() {
 			w.Errorf("closed, an email is %q for %q", m.State, m.Reason)
 		}
 	}
-	for _, m := range []email.Message{after, other} {
-		if m := w.message(m.ID); m.AnswerBy.IsZero() {
+	for _, open := range []uuid.UUID{after.ID, other.ID} {
+		if m := w.message(open); m.AnswerBy.IsZero() {
 			w.Errorf("an email that came later, or in another thread, is closed too: %q", m.State)
 		}
 	}
 	w.must(w.book.Close(w.Context(), in.ID, false), "close it twice")
 
 	for from, word := range map[string]email.Word{"a@third.example": "", "b@third.example": email.WordSend} {
-		in := w.taken(outsider(from), "ben")
-		id := w.written(w.draft(in))
+		asked := w.taken(outsider(from), "ben")
+		id := w.written(w.draft(asked))
 		if word != "" {
 			w.check(id, word)
 		}
-		w.must(w.book.Close(w.Context(), in.ID, true), "close")
-		if m := w.message(in.ID); m.AnswerBy.IsZero() || m.State == email.StateClosed {
+		w.must(w.book.Close(w.Context(), asked.ID, true), "close")
+		if m := w.message(asked.ID); m.AnswerBy.IsZero() || m.State == email.StateClosed {
 			w.Errorf("with an answer under way it is %q, and nobody owes one", m.State)
 		}
 		if word == "" {
 			w.check(id, email.WordSend)
 		}
 		w.deliver(id)
-		w.is(in.ID, email.StateAnswered)
-		if s := w.write(w.unasked("ben", in.Party)); s.State != "" || s.Reason != book.ReasonNoMail {
+		w.is(asked.ID, email.StateAnswered)
+		if s := w.write(w.unasked("ben", asked.Party)); s.State != "" || s.Reason != book.ReasonNoMail {
 			w.Errorf("somebody who wants no mail is written to first: %s", words(s))
 		}
 		// Nor under an address of his that only has another tag.
@@ -529,8 +528,8 @@ func aStoppedAnswerIsTheSentence(w *world) {
 	if n, before := len(w.sentences(in.ID)), len(w.sentences(first.ID)); n != 1 || before != 0 {
 		w.Errorf("one run that read two emails was stopped, and %d and %d sentences go out", n, before)
 	}
-	for _, m := range []email.Message{first, in} {
-		if m := w.message(m.ID); m.State != email.StateClosed || m.Reason != book.ReasonSentence {
+	for _, closed := range []uuid.UUID{first.ID, in.ID} {
+		if m := w.message(closed); m.State != email.StateClosed || m.Reason != book.ReasonSentence {
 			w.Errorf("an email of that run is %q for %q", m.State, m.Reason)
 		}
 	}

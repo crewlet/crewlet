@@ -39,6 +39,9 @@ type Row struct {
 	// one that is to have other words was told so.
 	Handed time.Time
 	Told   bool
+	// Also are the emails that an answer is for beside the one it was written to
+	// ([email.Message.Answers]): those of its thread that its agent had when it wrote.
+	Also []uuid.UUID
 
 	// By is who has claimed it, as long as Due is ahead, and Claims how many claims in a
 	// row nobody ended.

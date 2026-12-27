@@ -30,7 +30,7 @@ func (s *Step) moving() []column {
 // columns are all of a row's.
 func (r *Row) columns() []column {
 	return append(append([]column{{"id", &r.ID}}, r.moving()...), []column{
-		{"thread", &r.Thread}, {"answers", &r.Answers}, {"agent", &r.Agent}, {"out", &r.Out},
+		{"thread", &r.Thread}, {"answers", &r.Answers}, {"also", &r.Also}, {"agent", &r.Agent}, {"out", &r.Out},
 		{"kind", &r.Kind}, {"who", &r.Who}, {"at", &r.At}, {"new", &r.New}, {"spf", &r.SPF},
 		{"same_key", &r.SameKey}, {"word_key", &r.WordKey},
 		{"message_key", &r.MessageKey}, {"return_key", &r.ReturnKey}, {"address_key", &r.AddressKey},

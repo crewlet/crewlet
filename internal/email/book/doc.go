@@ -14,6 +14,10 @@
 // it changes a row, so a verb that is wrong ends in an error and not in a row that nobody
 // knows what to do with.
 //
+// One that was checked and not taken has a row for each question that was asked about it, and
+// what no model has read, such as an automatic reply, is a row of its own beside those. So
+// nobody makes the book forget what it knows of an email by bringing it another way.
+//
 // A ROW THAT IS NOT AT REST SAYS WHEN SOMEBODY HAS TO LOOK AT IT AGAIN (Due), and [Due]
 // finds it then. So a server that dies leaves nothing to repair, and nobody has to notice
 // that it did. A step that costs money or reaches somebody outside is claimed before it is
@@ -35,16 +39,25 @@
 // and the sentence ends every answer that nobody has claimed yet.
 //
 // One answer is for the email it was written to and for the earlier ones of its thread that
-// the agent has, whether an email woke the run that wrote it or work that came back. One
-// that came later wakes the agent by itself.
+// the agent had when it wrote, whether an email woke the run that wrote it or work that came
+// back. One that came later wakes the agent by itself. What one answer is for hears one word:
+// if that answer can't go any more, one sentence is for all of them.
+//
+// A place is good for one answer. An agent may write more, and each of those needs room of its
+// own.
 //
 // # The word
 //
 // NOTHING IS WOKEN OR SENT WITHOUT THE WORD OF ITS CHECK, and none is never a yes. A word is
 // about exactly what the models were asked ([Prints]), and the first one stands: an email
 // that is brought again costs no second check, and neither do the copies of one. Whether a
-// model gave no word or could not be asked is told apart. The first is counted, or an email
+// model gave no word or could not be asked is told apart. The first is noted, or an email
 // that no model can read would cost a check each time. The second is waited for.
+//
+// A CHECK IS NEVER FREE. It costs the company money and a stranger nothing, so an email counts
+// as received once for each question that is asked about it, and none is asked where the
+// budgets or the day of its writer have no room. Whoever changes a name, or hangs up before
+// he hears no, only uses up what is his.
 //
 // # Copies
 //
@@ -56,9 +69,9 @@
 //
 // AN OUTSIDER WHOM NO AGENT HAS ANSWERED NEVER GETS THE LAST OF ANYTHING. Everybody can
 // write, and with as many addresses as he likes, so what new writers use together has a
-// ceiling of its own: half of what may be received, half of the space, three wakes at a time
-// for an agent. The company's own people, its systems and whoever was answered before have
-// the rest.
+// ceiling of its own: half of what may be received, half of the places for an answer, half of
+// the space, three wakes at a time for an agent. The company's own people, its systems and
+// whoever was answered before have the rest.
 //
 // # Threads
 //
