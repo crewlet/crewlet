@@ -519,12 +519,13 @@ func (s *Service) prepare(ctx context.Context, d draft) (*prepared, error) {
 	if err := s.admitWithheld(company, b.prior); err != nil {
 		return nil, err
 	}
-	derived := config.Derive(company)
 	// ITS MODULES ARE READ HERE, by a dry run too, once the caller may make
 	// the change: a package that can't be had is one of the document's faults.
 	invalid := company.JudgeModules(ctx, s.modules, func(next *config.Company) error {
 		return d.rules(next, b.prior)
 	})
+	// ONCE ITS MODULES ARE READ, which say which of their settings name an agent.
+	derived := config.Derive(company)
 	// A SIGN-IN VALUE PAST THIS NODE'S LIMITS is refused where it is written;
 	// a reload or an import is held to the limits by every node's sign-ins.
 	if d.authored {

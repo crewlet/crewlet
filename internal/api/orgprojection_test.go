@@ -3,25 +3,34 @@ package api_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"reflect"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/phase"
 	"github.com/crewlet/crewlet/internal/api"
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/api/stream"
+	"github.com/crewlet/crewlet/internal/assistant/assistanttest"
+	"github.com/crewlet/crewlet/internal/assistant/cards"
+	"github.com/crewlet/crewlet/internal/assistant/catalog"
+	"github.com/crewlet/crewlet/internal/assistant/exec"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/org"
+	"github.com/crewlet/crewlet/internal/provenance"
 )
 
 // The org projection is read by everybody a node resolves — it is the
@@ -96,13 +105,8 @@ var companyFields = map[string]classified{
 	"NotificationCoalesceMaxBatch":      {exposure: exposureGuarded, why: "an operational setting"},
 	"Assistant":                         {exposure: exposureGuarded, why: "the Dashboard Assistant's model chain and limits, an operational setting"},
 	"Advisor":                           {exposure: exposureGuarded, why: "the Advisor's model, an operational setting"},
-	// GUARDED, as Integrations is: which integrations the engine has moved
-	// onto per-seat access is the engine's own migration state about those
-	// blocks, nothing a reader of the chart draws, and the Agents tab reads
-	// each seat's access through the setup surface.
-	"SeatAccessMigrated": {exposure: exposureGuarded, why: "the engine's migration state over the integration blocks, read by the access pass and the setup surface"},
-	"Roles":              {exposure: exposurePublic, why: "the tree itself"},
-	"Units":              {exposure: exposurePublic, why: "the tree itself"},
+	"Roles":                             {exposure: exposurePublic, why: "the tree itself"},
+	"Units":                             {exposure: exposurePublic, why: "the tree itself"},
 }
 
 // projectionOnly is every OrgProjection field no authored company field
@@ -292,7 +296,13 @@ func orgReaders(t *testing.T, company *config.Company) *api.App {
 // orgBody is GET /org as the holder of token reads it.
 func orgBody(t *testing.T, a *api.App, token string) []byte {
 	t.Helper()
-	req := httptest.NewRequest(http.MethodGet, "/org", nil)
+	return orgAnswer(t, a, token, "")
+}
+
+// orgAnswer is GET /org under query, as the holder of token reads it.
+func orgAnswer(t *testing.T, a *api.App, token, query string) []byte {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, "/org?"+query, nil)
 	req.Header.Set("Authorization", "Bearer "+token)
 	rec := httptest.NewRecorder()
 	a.ServeHTTP(rec, req)
@@ -386,6 +396,120 @@ func TestTheOrgProjectionCarriesNothingGuarded(t *testing.T) {
 			}
 		})
 	}
+}
+
+// THE DIRECTORY IS WHO IS WHO, AND SAYS WHAT IT LEAVES OUT: each reader's
+// `GET /org?directory=true` is their own chart with every seat and unit still in
+// it and every field it drops named in `left_out`, and only those, so an absent
+// field never reads as an empty one. The chart it is taken from stays whole.
+//
+// Mutations: empty a field without naming it, and it is a gap nobody named;
+// narrow the seats in place, and the chart it was taken from lost them.
+func TestTheDirectoryNamesEveryFieldItLeavesOut(t *testing.T) {
+	t.Parallel()
+	a := orgReaders(t, (&filler{mode: fillLiteral}).company())
+	for reader, token := range map[string]string{"the overview reader": orgReaderToken, "the admin": orgOpsToken} {
+		whole := orgBody(t, a, token)
+		var chart, directory map[string]any
+		if err := json.Unmarshal(whole, &chart); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(orgAnswer(t, a, token, "directory=true"), &directory); err != nil {
+			t.Fatal(err)
+		}
+		named := map[string]bool{}
+		for _, field := range directory["left_out"].([]any) {
+			named[field.(string)] = true
+		}
+		delete(directory, "left_out")
+		dropped := map[string]bool{}
+		var compare func(at string, whole, part any)
+		compare = func(at string, whole, part any) {
+			switch whole := whole.(type) {
+			case map[string]any:
+				part, _ := part.(map[string]any)
+				for field, held := range whole {
+					if kept, here := part[field]; here {
+						compare(at+"."+field, held, kept)
+					} else {
+						dropped[field] = true
+					}
+				}
+			case []any:
+				part, _ := part.([]any)
+				if len(part) != len(whole) {
+					t.Fatalf("%s: %s holds %d entries of the chart's %d", reader, at, len(part), len(whole))
+				}
+				for i := range whole {
+					compare(at, whole[i], part[i])
+				}
+			default:
+				if whole != part {
+					t.Errorf("%s: %s is %v, and the chart says %v", reader, at, part, whole)
+				}
+			}
+		}
+		compare("org", chart, directory)
+		if !maps.Equal(dropped, named) || len(named) == 0 {
+			t.Errorf("%s: the directory drops %v and names %v", reader, dropped, named)
+		}
+		for _, kept := range []string{"name", "handle", "title", "goal", "purpose", "lead", "manages"} {
+			if dropped[kept] {
+				t.Errorf("%s: the directory leaves out %s, which says who somebody is", reader, kept)
+			}
+		}
+		var from, untouched api.OrgProjection
+		if err := errors.Join(json.Unmarshal(whole, &from), json.Unmarshal(whole, &untouched)); err != nil {
+			t.Fatal(err)
+		}
+		if from.Directory(); !reflect.DeepEqual(from, untouched) {
+			t.Errorf("%s: taking the directory changed the chart it was taken from to %+v", reader, from)
+		}
+	}
+}
+
+// THE EXAMPLE COMPANY'S CHART REACHES THE ASSISTANT WHOLE: what its generic read
+// asks `GET /org` for, answered by the shipped company and shaped as a model is
+// handed it, names every seat and is not cut. The whole chart was cut half way
+// through this company's eight seats, so the assistant never read of the rest.
+//
+// Mutation: drop the chart's own query from the generic read, and it is cut.
+func TestTheAssistantReadsTheExampleCompanyWhole(t *testing.T) {
+	t.Parallel()
+	document, err := os.ReadFile("../../examples/nimbus.company.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	company, err := config.ParseCompany(document)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chart, err := company.Organization()
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := assistanttest.ReadAPI(t, "GET /org")
+	args := map[string]any{"route": "GET /org"}
+	req, err := read.Request(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := orgAnswer(t, orgReaders(t, company), orgOpsToken, req.Query.Encode())
+	b := provenance.NewBoundary()
+	got, err := catalog.Shape(read, args, exec.Response{Status: http.StatusOK, Body: body}, b,
+		time.Date(2031, 5, 6, 7, 8, 0, 0, time.UTC), cards.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(body) > exec.MaxResponseBytes || strings.Contains(got.Model, "[cut here") {
+		t.Errorf("the chart read is %d bytes and reaches the model cut", len(body))
+	}
+	for seat := range chart.AllRoles() {
+		if !strings.Contains(got.Model, seat.Handle()) {
+			t.Errorf("the model reads nothing of %s", seat.Handle())
+		}
+	}
+	t.Logf("the directory of the example company is %d bytes", len(body))
 }
 
 // publicKeys is every JSON key the public shape may contain.

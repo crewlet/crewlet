@@ -26,7 +26,6 @@ func TestTheDashboardReadsAccessAsTheEngineWritesIt(t *testing.T) {
 		engine reflect.Type
 	}{
 		{"AccessAnswer", reflect.TypeFor[seataccess.Answer]()},
-		{"AccessNotice", reflect.TypeFor[seataccess.Notice]()},
 		{"AccessOptions", reflect.TypeFor[seataccess.Options]()},
 		{"AccessLevel", reflect.TypeFor[seataccess.Level]()},
 		{"AccessPermission", reflect.TypeFor[seataccess.PermissionSpec]()},
@@ -136,7 +135,6 @@ func TestTheDashboardKnowsExactlyTheAccessValues(t *testing.T) {
 			string(seataccess.ActionRotate), string(seataccess.ActionRemove),
 			string(seataccess.ActionKeep), string(seataccess.ActionRestore),
 			string(seataccess.ActionRetry), string(seataccess.ActionDone),
-			string(seataccess.ActionRelease),
 		), func(v string) bool { return seataccess.SeatAction(v).Valid() }},
 		{"AccessToolState", strs(
 			string(seataccess.ToolLive), string(seataccess.ToolBuiltin),

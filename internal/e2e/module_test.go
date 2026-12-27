@@ -104,7 +104,7 @@ roles:
 	}
 	agents := n.engine.SeatAccessAPI(func(context.Context) (*config.Company, string, error) {
 		return n.engine.Company().Config, "", nil
-	}, nil, func() bool { return false })
+	}, func() bool { return false })
 	if err := agents.Sync(t.Context(), setupapi.AccessSync{
 		Kind: connection, Handles: []string{"ceo"}, AfterSave: true, By: by,
 	}); err != nil {

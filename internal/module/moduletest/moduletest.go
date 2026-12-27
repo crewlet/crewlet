@@ -25,6 +25,39 @@ var Desk string
 //go:embed robots.yaml
 var Robots string
 
+// Refunds is the desk whose agents have the levels read and operate, with a tool from
+// the second on, refund, whose every call an administrator allows.
+func Refunds() string {
+	file := strings.Replace(Desk, "\nagent:\n", `
+agent:
+  access:
+    levels:
+      - {value: read, label: Read, is: viewer}
+      - {value: operate, label: Operate, is: editor}
+`, 1)
+	file = strings.Replace(file, "    account: {id: id}\n", "    account: {id: id}\n    level: roles[].name\n", 1)
+	return file + `  refund:
+    about: Give a customer their money back.
+    from: operate
+    args: {ticket: {about: The ticket}, note: {about: What the customer reads, optional: true}}
+    asks: {for: spend, to: "refund ticket {args.ticket}", final: true}
+    post: "{company.url}/api/tickets/{args.ticket}/refunds"
+    json: {note: "{args.note}"}
+`
+}
+
+// Moves is the desk that gives refunds, and whose program plans how tickets move to
+// another desk: what an administrator is asked about each time is the program's to say.
+func Moves() string {
+	return strings.Replace(Refunds(), "\nhosts:", "\nprogram: {protocol: 1}\nhosts:", 1) + `  move:
+    about: Move tickets to another desk.
+    args: {tickets: {about: Which, kind: list}}
+    from: operate
+    by: program
+    asks: {for: admin}
+`
+}
+
 // Silent is the desk without its webhook, and without what only that uses.
 func Silent() string {
 	before, rest, _ := strings.Cut(Desk, "\nwebhook:\n")

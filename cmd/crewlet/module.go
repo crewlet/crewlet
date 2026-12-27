@@ -223,6 +223,7 @@ func describe(w io.Writer, offer modulesapi.Offer, name string) {
 		}
 	}
 	section("Sends requests to", now.Hosts)
+	section("Links people to pages at", now.Links)
 	var secrets, writes, reads, checks, parts, events, reworded []string
 	for _, s := range now.Secrets {
 		whose := "the company's"
@@ -232,7 +233,14 @@ func describe(w io.Writer, offer modulesapi.Offer, name string) {
 		secrets = append(secrets, s.Label+", "+whose)
 	}
 	for _, t := range now.Tools {
-		if line := t.Name + ": " + t.About; t.Writes {
+		line := t.Name + ": " + t.About
+		if said := t.Asks.Said(); said != "" {
+			line += " " + said
+		}
+		if t.From != "" {
+			line += " Only from the access " + t.From + " up."
+		}
+		if t.Writes {
 			writes = append(writes, line)
 		} else {
 			reads = append(reads, line)
@@ -244,6 +252,10 @@ func describe(w io.Writer, offer modulesapi.Offer, name string) {
 	if now.Program {
 		section("Runs a program of its own on your nodes", []string{"It sees no files and none of your secrets there, " +
 			"and reaches nothing but the hosts this integration sends requests to."})
+	}
+	if now.Accounts {
+		section("Makes an account for each agent", []string{"It changes what the account may do as you choose for " +
+			"the agent, and turns it off or deletes it with the agent."})
 	}
 	section("Lets agents change things with", writes)
 	section("Lets agents read with", reads)

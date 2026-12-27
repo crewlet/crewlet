@@ -256,7 +256,6 @@ func (e *Engine) Apply(ctx context.Context, cfg *config.Company,
 		// boot-time parser routes the revision's work by the old org chart
 		// (TestEveryVendorReconcilerRunsOnApply).
 		e.reconcileConfluence(next)
-		e.reconcileDatadog(ctx, next)
 		e.reconcileJira(ctx, next)
 		e.reconcileGitLab(ctx, next)
 		e.reconcileGitHub(ctx, next)

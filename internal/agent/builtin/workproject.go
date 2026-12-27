@@ -57,10 +57,18 @@ func (t *writeProject) Description() string { return t.DescriptionAmong(nil) }
 // DescriptionAmong is the tool for a reader offered the tools named in offered:
 // the read a field set is sent back from, named where the reader holds it
 // (ADR-0214).
+//
+// WHO MAKES A PROJECT IS SAID HERE: no tool of an agent's does, so one asked for
+// a project has nothing else to tell the person by.
 func (t *writeProject) DescriptionAmong(offered []string) string {
-	return "Change a project's settings. Any seat may add tags; the rest is the project lead's. Its name, " +
-		"purpose and unit come from the org chart." + ifOffered(offered, worklet.DescribeProjectTool,
-		" Read its fields with "+worklet.DescribeProjectTool+" before sending `fields`.")
+	made := "."
+	if t.deps.AskCrewlet != nil && t.deps.AskCrewlet() {
+		made = ", which Ask Crewlet prepares for a person who asks it."
+	}
+	return "Change a project's settings. Any seat may add tags; the rest is the project lead's. A new " +
+		"project, like a project's name, purpose and unit, is an administrator's change to the org chart" +
+		made + ifOffered(offered, worklet.DescribeProjectTool,
+		" Read a project's fields with "+worklet.DescribeProjectTool+" before sending `fields`.")
 }
 
 func (t *writeProject) Parameters() map[string]any {

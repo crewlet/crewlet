@@ -2,8 +2,8 @@
  * The marks a builder node carries, on a chart node and in a table cell.
  *
  * NEUTRAL, EXCEPT WHERE A MARK IS A STATE. A seat's kind, its placement by a
- * unit reference and its Datadog fallback role are facts about identity and
- * wiring, so they are drawn in the neutral ink like every other identity on
+ * unit reference and the integrations' settings that name it are facts about
+ * identity and wiring, so they are drawn in the neutral ink like every other identity on
  * the dashboard (design rule 1). A reference that names no unit is a caution,
  * and a seat's live state is the `StateBadge` every other screen uses.
  *
@@ -88,6 +88,9 @@ export function unitMarkNotes(view: UnitView): string[] {
   return [view.danglingNote ?? "Lead names no seat"];
 }
 
+/** Which integrations' settings name the seat. */
+const namedNote = (view: SeatView) => `Named in ${view.namedBy.join("; ")}`;
+
 /** What a seat's marks say, as sentences: one list, drawn two ways. */
 export function seatMarkNotes(view: SeatView): string[] {
   const notes: string[] = [];
@@ -95,7 +98,7 @@ export function seatMarkNotes(view: SeatView): string[] {
   if (view.danglingUnitRef) {
     notes.push(view.danglingNote ?? `No unit named ${view.danglingUnitRef}`);
   }
-  if (view.datadogFallback) notes.push("Alerts that name no seat wake this seat");
+  if (view.namedBy.length > 0) notes.push(namedNote(view));
   return notes;
 }
 
@@ -118,7 +121,7 @@ export function UnitMarks({ view }: { view: UnitView }) {
 /** The wiring marks of a seat, as glyphs: see [UnitMarks]. */
 export function SeatMarks({ view }: { view: SeatView }) {
   const dangling = view.danglingUnitRef;
-  if (!view.placedByRef && !dangling && !view.datadogFallback) return null;
+  if (!view.placedByRef && !dangling && view.namedBy.length === 0) return null;
   return (
     <>
       {view.placedByRef && (
@@ -127,9 +130,7 @@ export function SeatMarks({ view }: { view: SeatView }) {
       {dangling && (
         <Mark note={view.danglingNote ?? `No unit named ${dangling}`} glyph={TriangleAlertGlyph} />
       )}
-      {view.datadogFallback && (
-        <Mark note="Alerts that name no seat wake this seat" glyph={BellGlyph} />
-      )}
+      {view.namedBy.length > 0 && <Mark note={namedNote(view)} glyph={BellGlyph} />}
     </>
   );
 }

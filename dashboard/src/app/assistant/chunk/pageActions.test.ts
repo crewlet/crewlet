@@ -333,7 +333,7 @@ describe("a page action", () => {
   // Mutation: report the reason or the receipt as the screen wrote it, and its
   // report is past the line.
   test("reports a long reason or receipt within the engine's line, and draws it whole", async () => {
-    const sentence = `Datadog offers SRE no level called “${"設".repeat(120)}”.`;
+    const sentence = `Pager offers SRE no level called “${"設".repeat(120)}”.`;
     registerPage({
       actions: {
         "work.filter.apply": { ...spec, parse: () => ({ ok: false, reason: sentence }) },
@@ -344,7 +344,7 @@ describe("a page action", () => {
     const reason = refused.reports[1]?.reason ?? "";
     expect(bytesOf(sentence)).toBeGreaterThan(ASSISTANT_ACTION_REPORT_LINE_MAX_BYTES);
     expect(bytesOf(reason)).toBeLessThanOrEqual(ASSISTANT_ACTION_REPORT_LINE_MAX_BYTES);
-    expect(reason).toMatch(/^Datadog offers SRE no level called “設+…$/);
+    expect(reason).toMatch(/^Pager offers SRE no level called “設+…$/);
     expect(refused.settled[0]).toMatchObject({ state: "invalid", words: sentence });
 
     resetPageActionsForTest();

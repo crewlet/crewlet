@@ -511,14 +511,22 @@ func AccessRead(kind string) exec.Request {
 	return req
 }
 
-// PlacesRead is the places route for kind, nil where its vendor has none.
-func PlacesRead(kind string) *exec.Request {
-	if _, ok := outside.VendorOf(kind); !ok {
+// PlacesRead is the places route for kind, nil where none of among is its vendor.
+func PlacesRead(among outside.Set, kind string) *exec.Request {
+	if _, ok := among.Vendor(kind); !ok {
 		return nil
 	}
-	req, err := get(PlacesRoute, map[string]string{"kind": kind}, nil)
+	req, err := placesRead(kind)
 	if err != nil {
 		return nil
 	}
 	return &req
+}
+
+// placesRead is kind's places, TO THE LARGER BOUND: a module's page may be one for
+// each of the zones or the hosts its connection has.
+func placesRead(kind string) (exec.Request, error) {
+	req, err := get(PlacesRoute, map[string]string{"kind": kind}, nil)
+	req.ReadLimit = exec.PreviewMaxResponseBytes
+	return req, err
 }

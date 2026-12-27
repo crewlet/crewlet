@@ -64,6 +64,8 @@ func TestEveryWriteNamesTheObjectItWrites(t *testing.T) {
 			"— a run is no object of the company's records",
 		builtin.SteerTurnTool: "hands a note to a running turn, named by its turn — " +
 			"nothing is written to the company's records",
+		builtin.SteerMeetTool: "says something in a meet between agents, named by its " +
+			"meet: nothing is written to the company's records",
 		chatlet.MarkChatReadTool: "records the caller's own read state in the " +
 			"coordination store — no record of any domain's, and the caller is " +
 			"its only object",
@@ -150,7 +152,8 @@ func operatorArguments(t *testing.T) map[string]map[string]any {
 		Runs: builtin.RunDeps{Desk: &deskFake{}, Actor: actor},
 		Pauses: builtin.SeatPauseDeps{Pauses: coordmem.NewFleet(), Announce: &announced{},
 			Org: func() *org.Organization { return company }, Actor: actor},
-		Steer: builtin.SteerDeps{Asker: &fleetAsker{}, Wire: steerWire, Actor: actor},
+		Steer:     builtin.SteerDeps{Asker: &fleetAsker{}, Wire: steerWire, Actor: actor},
+		SteerMeet: builtin.SteerMeetDeps{Meets: &steeredMeets{}, Actor: actor},
 		PlanResets: builtin.SessionPlanResetDeps{Resetter: &resetter{},
 			Org: func() *org.Organization { return company }, Actor: builtin.PrincipalActor},
 		SeatMemory: builtin.SeatMemoryDeleteDeps{Remover: &remover{},

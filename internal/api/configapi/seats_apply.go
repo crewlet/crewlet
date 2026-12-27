@@ -12,18 +12,13 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
-// Writing SEVERAL SEATS AS ONE REVISION, and rewriting the stored document
-// itself: what an in-process caller needs beyond a merge patch or an entity.
+// Writing SEVERAL SEATS AS ONE REVISION: what an in-process caller needs beyond
+// a merge patch or an entity.
 //
 // AN AGENTS TAB SAVE CHANGES MANY SEATS AT ONCE, as one decision. One write
 // per seat would be many activations, and a failure part way would leave half
 // the save. So every seat is changed on one decoded copy of the fleet's
 // revision, spliced into the stored bytes, and activated once.
-//
-// A MIGRATION READS WHAT THIS BUILD CANNOT REPRESENT: a retired key is dropped
-// from the struct and carried back on every write ([config.CarryUnknown]), so
-// a migration reads a retired value from the stored tree and removes the key
-// there, or the next write restores it.
 
 // SeatEdit is one seat's change in a [Service.ApplySeats] write.
 type SeatEdit struct {
@@ -141,89 +136,8 @@ func (s *Service) prepareSeats(ctx context.Context, req ApplySeatsRequest) (*pre
 	return s.prepare(ctx, d)
 }
 
-// MigrateRequest rewrites the stored document of the fleet's revision.
-type MigrateRequest struct {
-	// Transform rewrites the stored document, decoded as a tree (objects,
-	// lists and scalars, every number as the text it was stored as), in
-	// place. It reports whether it changed anything: a migration that has
-	// already run reports false, and nothing is written.
-	Transform func(root map[string]any) (changed bool, err error)
-
-	// Summary is the audit sentence stored on the revision.
-	Summary string
-
-	// By is the revision's author: the engine's own name for a migration
-	// the engine runs.
-	By iam.Actor
-
-	// Expect is the revision the migration was planned on
-	// ([Service.StoredDocument]), so what it moved before writing is what
-	// the document it writes over names. A later revision is refused
-	// [*RacedError], and the migration plans again.
-	Expect string
-}
-
-// ErrNothingToMigrate reports a migration whose transform changed nothing,
-// which is the answer every start after the first gets.
-var ErrNothingToMigrate = errors.New("configapi: the document needs no migration")
-
-// Migrate rewrites the fleet's revision through req.Transform and activates
-// the result as one revision, held to req.Expect and built on the revision it
-// read (a compare-and-set, so two nodes migrating at once store one revision
-// and the other is refused [*RacedError]). [ErrNothingToMigrate] when the transform changed nothing, and
-// [ErrNoActiveRevision] when the fleet runs no company.
-//
-// HELD TO THE RULES A RUNNING COMPANY DEPENDS ON, not to every rule an author
-// is: the document is the company's own, migrated for it, and a migration
-// refused over an unrelated advisory the company already carried would leave it
-// on the shape this build no longer reads at all.
-func (s *Service) Migrate(ctx context.Context, req MigrateRequest) (Applied, error) {
-	if req.Transform == nil {
-		return Applied{}, fmt.Errorf("configapi: a migration needs a transform")
-	}
-	d := draft{
-		expect: req.Expect, requireActive: true, by: req.By,
-		rules: runnableRules,
-		build: func(b base) (*config.Company, []byte, error) {
-			tree, err := decodeTree(b.document)
-			if err != nil {
-				return nil, nil, fmt.Errorf("configapi: decode the active revision: %w", err)
-			}
-			root, _ := tree.(map[string]any)
-			if root == nil {
-				return nil, nil, fmt.Errorf("configapi: the active revision is not a document")
-			}
-			changed, err := req.Transform(root)
-			if err != nil {
-				return nil, nil, err
-			}
-			if !changed {
-				return nil, nil, ErrNothingToMigrate
-			}
-			document, err := json.Marshal(root)
-			if err != nil {
-				return nil, nil, fmt.Errorf("configapi: encode the migrated config: %w", err)
-			}
-			company, err := config.DecodeCompany(document)
-			if err != nil {
-				return nil, nil, fmt.Errorf("configapi: decode the migrated config: %w", err)
-			}
-			return company, document, nil
-		},
-	}
-	// THE BASE IS THE REVISION THE TRANSFORM READ, whatever the pointer
-	// names by the time it is stored: [Service.prepare] reads it, and
-	// [Service.commit] names it in the compare-and-set.
-	prepared, err := s.prepare(ctx, d)
-	if err != nil {
-		return Applied{}, err
-	}
-	return s.commit(ctx, prepared, req.Summary)
-}
-
 // StoredDocument is the fleet's revision as stored, decoded as a tree (every
-// number as the text it was stored as), UNREDACTED, and the revision it is:
-// what a migration plans from before it writes ([Service.Migrate]).
+// number as the text it was stored as), UNREDACTED, and the revision it is.
 // [ErrNoActiveRevision] when the fleet runs no company. For an in-process
 // caller; never answered to a request.
 func (s *Service) StoredDocument(ctx context.Context) (map[string]any, string, error) {

@@ -619,6 +619,23 @@ var Relations = []Relation{RelationSelf, RelationEngine, RelationOwnRun, Relatio
 // Valid reports whether r is one of [Relations].
 func (r Relation) Valid() bool { return slices.Contains(Relations, r) }
 
+// Said is r as the engine says it of a seat, person or credential, writer being how it
+// names them: "" for a record of the seat's own or the engine's and another run of the
+// seat, whom its reader names otherwise.
+func (r Relation) Said(writer string) string {
+	switch r {
+	case RelationRequester:
+		return writer + " is whom this turn works for."
+	case RelationLead:
+		return writer + " leads this seat, and is not whom this turn works for."
+	case RelationColleague:
+		return writer + " is a colleague, and not whom this turn works for."
+	case RelationOutside:
+		return writer + " is outside the company."
+	}
+	return ""
+}
+
 // Principal is somebody work is done for, as a wake's header names them: by
 // identity ([types.ActsAsKind] and ID, a seat's handle or a credential's
 // login), a seat shown by the chart's label and a credential by its login.

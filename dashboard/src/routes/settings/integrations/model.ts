@@ -161,14 +161,6 @@ export const STORIES: Record<string, ToolStory> = {
     ],
     identity: "Crewlet makes an Atlassian account for each agent.",
   },
-  datadog: {
-    does: [
-      "Wake the agent a monitor is tagged for",
-      "Send untagged alerts to a fallback seat",
-      "Give each agent its own Datadog account",
-    ],
-    identity: "Crewlet makes a service account for each agent.",
-  },
   cloudflare: {
     does: [
       "Read zone analytics, cache status and DNS",
@@ -199,19 +191,6 @@ export const STORIES: Record<string, ToolStory> = {
       { ui: ["ProjectReadOnly"] },
       {
         text: " on your Organization. That key is equivalent to an Organization administrator for IAM applications and policies, so give it a short expiry and rotate it.",
-      },
-    ],
-  },
-  expo: {
-    does: [
-      "Read EAS builds, their logs and submissions",
-      "Start builds and publish updates, where you allow it",
-      "Use the EAS CLI as themselves, with no login",
-    ],
-    identity: "Each agent acts at Expo as its own robot, with its own access token.",
-    byHand: [
-      {
-        text: "Add a robot for each agent at Expo with the role chosen here, and paste its token. Expo has no API for it.",
       },
     ],
   },
@@ -351,7 +330,7 @@ export const STORIES: Record<string, ToolStory> = {
     does: [
       "Read reviews, listings, releases, products, vitals and the monthly reports for the apps you choose",
       "Draft releases, halt rollouts and manage testers and draft products where you allow operate",
-      "Ask you before any reply, listing, image, release, price or refund: building and uploading stays with Expo",
+      "Ask you before any reply, listing, image, release, price or refund: building and uploading stay with your own pipeline",
     ],
     identity:
       "Each agent has its own Google identity in your Google identity project; you invite it in Play Console with the app permissions it may act with. Its tokens never leave Crewlet.",
@@ -611,7 +590,6 @@ const KIND_WORDS: Record<string, string> = {
   identity_failed: "An agent's account could not be made",
   grant_pending: "A permission is waiting on approval",
   grant_short: "An agent has less access than it needs",
-  credential_shared: "Agents share one key",
 };
 
 /**

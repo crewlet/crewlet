@@ -26,7 +26,7 @@ func agentsWaiting(t *testing.T, state map[string]any) []string {
 
 // A connected GitHub: organization and webhook secret answered, one agent
 // working, one turned on with no app of its own, one whose app nothing
-// installed, and two off, one with the block the seat access migration writes.
+// installed, and two off, one by a block that says so.
 const connectedGitHubDoc = `{
   "name": "Acme",
   "providers": {"sandbox": {"fake": true}, "llm": {"zulu": {"model": "claude-sonnet-5"}}},

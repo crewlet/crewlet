@@ -137,7 +137,7 @@ func GrowthParked(t *testing.T, s sandbox.PendingStore, turnID string, heldAt ti
 	held := sandbox.HeldCall{ID: "0190f3a8-0000-7000-8000-0000000000e1", LaunchID: launch,
 		Server: "crewlet", Tool: "ads_raise_budget", Raw: "ads_raise_budget", Digest: "sha256:ads", HeldAt: heldAt,
 		LapsesAt: sandbox.HeldLapseIn(fleettime.New(func() time.Time { return heldAt }, nil)), Fixed: true,
-		Approvers: sandbox.HeldApproversAdmin, Act: string(delegated.KindAdSpend), Binding: strings.Repeat("cd", 32)}
+		Approvers: sandbox.HeldApproversAdmin, Act: string(delegated.KindSpend), Binding: strings.Repeat("cd", 32)}
 	sealed, err := heldSeal(t).SealArguments(turnID, held, map[string]any{"campaign": "c1", "daily_budget": "60.00"})
 	if err != nil {
 		t.Fatal(err)

@@ -572,7 +572,7 @@ export function onTurnDone(listener: () => void): () => void {
 /** The turns this tab asked, so a page action answering one of them is this tab's to apply. */
 const asked = new Set<string>();
 
-/** The open in app cards whose place this tab opened: pressed, or asked for. */
+/** The cards whose place this tab opened: pressed, asked for, or approved. */
 let opened: ReadonlySet<string> = new Set();
 const openedListeners = new Set<() => void>();
 
@@ -600,17 +600,31 @@ export function useOpenedCards(): ReadonlySet<string> {
 }
 
 /**
- * Open, once, a place the person's own question asked for: a card the engine
- * marked `asked`, on a turn this tab asked, permitted and one of this
- * dashboard's own pages. Any other card waits for the person's press, and a
- * card read again (a reload, another tab) never opens.
+ * Where a card takes the person with no press of its own, or null: a place
+ * their own question asked for (a card the engine marked `asked`, permitted, on
+ * a turn this tab asked), or the one a change they approved in this tab leads to
+ * (its receipt's `open`, which its approve button named).
  */
-function openAsked(frame: AssistantNarrowFrame): void {
-  if (frame.kind !== "card" || !asked.has(frame.turn_id)) return;
-  const card = narrowCard(frame.card.card);
-  if (card?.type !== "open_in_app" || opened.has(frame.card.card_id)) return;
-  const { link, permitted, asked: wanted } = card.open_in_app;
-  const target = permitted && wanted ? openInApp(link.href) : null;
+function leadsTo(turnId: string, card: ReturnType<typeof narrowCard>): string | null {
+  if (card?.type === "open_in_app") {
+    const { link, permitted, asked: wanted } = card.open_in_app;
+    return permitted && wanted && asked.has(turnId) ? link.href : null;
+  }
+  if (card?.type === "proposal" && approvals.has(card.proposal.proposal_id)) {
+    return card.proposal.receipt?.open?.href ?? null;
+  }
+  return null;
+}
+
+/**
+ * Take the person, once, where a card leads ([leadsTo]), one of this
+ * dashboard's own pages. Any other card waits for their press, and a card read
+ * again (a reload, another tab) never opens.
+ */
+function goWhereItLeads(frame: AssistantNarrowFrame): void {
+  if (frame.kind !== "card" || opened.has(frame.card.card_id)) return;
+  const href = leadsTo(frame.turn_id, narrowCard(frame.card.card));
+  const target = href === null ? null : openInApp(href);
   if (!target) return;
   markOpened(frame.card.card_id);
   emit("assistant.navigation.open", { path: target.path, query: target.query, mode: "here" });
@@ -788,7 +802,7 @@ function read(
         dispatch({ type: "frame", frame });
         movedOn();
         pageAction(frame);
-        openAsked(frame);
+        goWhereItLeads(frame);
         modelFailed(frame);
         if (frame.kind === "done") for (const l of doneListeners) l();
         // THE APP'S BROWSER STOPS WITH THE TURN, however it ended: answered,

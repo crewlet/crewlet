@@ -608,12 +608,12 @@ func (h HeldCall) validate(decided *decision.Decision) []error {
 		found = append(found, fieldRefusal("held_call.approvers", "names approvers this build does "+
 			"not know, or names them on a call that may be allowed always"))
 	}
-	growthAct := slices.Contains([]delegated.Kind{delegated.KindAdSpend, delegated.KindPublicPost,
+	growthAct := slices.Contains([]delegated.Kind{delegated.KindSpend, delegated.KindPublicPost,
 		delegated.KindAccountAdmin}, delegated.Kind(h.Act))
 	switch {
 	case growthAct != (h.Approvers == HeldApproversAdmin):
 		found = append(found, fieldRefusal("held_call.approvers", "is admin exactly for a growth act "+
-			"(ad_spend, public_post, account_admin), which an administrator alone answers"))
+			"(spend, public_post, account_admin), which an administrator alone answers"))
 	case growthAct && !heldLapseShaped(h.HeldAt, h.LapsesAt.Shown()):
 		found = append(found, fieldRefusal("held_call.lapses_at", "is not a day after held_at, and a "+
 			"growth act lapses a day after it is held"))

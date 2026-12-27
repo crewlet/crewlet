@@ -2,6 +2,8 @@
 
 Ask Crewlet is a dashboard page and panel where you ask questions about your company in plain language and have changes prepared for you to approve. It answers from the screens and records you can already open and prepares the changes you could already make.
 
+Crewlet itself is its job: the settings, agents, access, servers and costs. Work that takes knowing your product, your code or your customers belongs to one of your agents or colleagues, and it [hands the chat over to them](#handing-work-over).
+
 It is not an agent or a seat. It has no identity, permissions or credentials of its own: **it acts as you**, with exactly your access, and changes nothing until you approve the change it shows you.
 
 Administrators turning it on, choosing its model and answering compliance requests read [Running Ask Crewlet](../guides/assistant.md); configuration fields are in the [Configuration Reference](../getting-started/configuration.md#ask-crewlet).
@@ -67,7 +69,7 @@ What a step read is drawn from the answer's own shape and named for what it read
 | Chatlet (needs `chatlet`) | Your rooms and unread, a room and its members, what was said in a room or thread, where you were named, a search of every room you may read |
 | Atlas (needs `atlas`) | The company's [atlas](atlas.md): entries by name, kind, lane, vendor, confidence or health, one entry with every fact and its source, and what depends on an entry or what it depends on |
 | Everyone | Agents and activity, the org chart, turns you may read (with why a failed one failed), executors, token spend and budgets, the company feed, artifacts shared with you, the Advisor's findings, and Crewlet's own documentation and decision records as the running version ships them |
-| Administrators (needs `admin`) | Integrations and an agent's access at each, fleet health, each node's settings, company settings and limits, configuration change history, the audit log and identity trail |
+| Administrators (needs `admin`) | Integrations and an agent's access at each, fleet health, each node's settings, what it logged, what runs on its machine and what its engine is busy with, company settings and limits, configuration change history, the audit log and identity trail |
 
 **Answer in words.** Every part of a question is answered with the facts asked for; the records and tables read support the answer rather than replace it. Seats are named by name, times on the company's clock.
 
@@ -101,15 +103,52 @@ Each step's state is read again whenever the card is: done, next, waiting, check
 - Agents or Access tab: it reads each agent's access as the tab holds it, your unsaved changes first, and proposes only what the tab's controls offer: turning an agent on or off, a level from the integration's list, a GitHub permission's own values, and scope entries the connection reaches (or typed where the tab takes typed ones). An approved change lands in the tab's unsaved changes; nothing changes at the vendor until you review and save there.
 - A node's settings: it reads the changes you haven't made yet and what the node runs with, and adds a change to yours; nothing changes on the node until you review and make them there. It never sets a credential, names a variable, or sets what [only a person may change](../guides/node-settings.md#changing-a-setting).
 
-**Hand a big task to an agent** that needs scripts, generated files or many hours ("look through last month's work and propose how to redefine our teams and roles", "redesign our brand assets"). It has no shell or files, so it proposes a task for one of your agent seats that can do the work, with a brief of what to deliver and the assignee. You approve it like any change.
-
 **Attach images** (a screenshot, sketch, current logo) by picking, dropping on the panel or pasting: up to four PNG, JPEG, WebP or GIF images of at most 5 MiB each. The model reads them where it can take images; where it cannot, Attach image is disabled with that reason and a pasted or dropped image is refused: paste the text the image shows, or ask an administrator to assign a model that reads images. A question reaching the engine with images anyway gets the same advice.
 
 **Take you somewhere:** an **Open in app** card links to the dashboard page a record lives on, or to a screen such as one integration's own setup page ("Google Cloud setup"), or one agent's row on an integration's **Agents** tab, opened at a sheet of that row ("Site Reliability Engineer's App Store Connect identity"), or one agent's own form at an installed module, or one of a node's settings ("api.external_url on node-b"). Links and their words come only from the engine: the screen's own name, or the record's name as your own read of it returned it, never text the model wrote, so a card cannot name a place its link does not open. A link's words name the place and never say what to do there: the drawer says its own verb ("Open", "Open in"). **Open here** moves the page and the card then reads **Opened**; a card for the page you are already on says it is open already. When your own question asks to go there ("open the Google Cloud setup", "help me connect Google Cloud"), naming the place, the drawer you asked in opens it at once, once per answer; a card offered for any other reason, or one that text Ask Crewlet read asks for, waits for your press.
 
-**Link a page at a vendor:** a page at an integration's vendor (a repository's Actions variables, a Play Console app's internal testing, a Cloudflare zone's DNS records) is a card the engine builds, never an address the model writes (`open_outside`). The model names an integration and either a shortcut (`place`) or a root and a path (`root`, `which`, `path`); the vendor's home is the root `home`. A root is a host the vendor declares plus leading segments filled only from your company's own values: the GitHub organization, its repositories and seats' apps, Play developer accounts and console apps (`google_play.console_apps`), the Expo account and projects, Cloudflare's account and zones, the Datadog site, Google Cloud projects. `which` only picks among those values. A path is at most 8 segments and 160 bytes of letters, digits and `. _ ~ -`, no segment starting with a dot and nothing shaped like a credential; it never carries a host, a query or a fragment. Each vendor refuses its sign-in, consent, install and download pages wherever they fall in the path. A host your company configures (a self-hosted GitHub or GitLab, a Jira or Confluence site, the AWS home region's console) is a vendor host for your company alone. The card shows the vendor's mark, the page's label and its host and path, and opens in a new tab; a shortcut reads by its name, and a composed page reads "Page at github.com", so you can tell a declared page from a composed one. A path the vendor does not have opens the vendor's own not-found page; the engine never fetches a console page. An answer that sends you to a vendor's page without a card is handed back to the model once to add the link or say none exists; a miss that remains is recorded on the turn (`outside_unlinked`) and counted, so a gap shows up in the [Advisor](../guides/advisor.md) rather than as prose directions.
+**Link a page at a vendor:** a page at an integration's vendor (a repository's Actions variables, a Play Console app's internal testing, a Cloudflare zone's DNS records) is a card the engine builds, never an address the model writes (`open_outside`). The model names an integration and either a shortcut (`place`) or a root and a path (`root`, `which`, `path`); the vendor's home is the root `home`. A root is a host the vendor declares plus leading segments filled only from your company's own values: the GitHub organization, its repositories and seats' apps, Play developer accounts and console apps (`google_play.console_apps`), Cloudflare's account and zones, Google Cloud projects. `which` only picks among those values. A path is at most 8 segments and 160 bytes of letters, digits and `. _ ~ -`, no segment starting with a dot and nothing shaped like a credential; it never carries a host, a query or a fragment. Each vendor refuses its sign-in, consent, install and download pages wherever they fall in the path. A host your company configures (a self-hosted GitHub or GitLab, a Jira or Confluence site, the AWS home region's console) is a vendor host for your company alone. A connection to an installed module has [the pages its module names](#an-installed-modules-pages), under the connection's own name. The card shows the vendor's mark, the page's label and its host and path, and opens in a new tab; a shortcut reads by its name, and a composed page reads "Page at github.com", so you can tell a declared page from a composed one. A path the vendor does not have opens the vendor's own not-found page; the engine never fetches a console page. An answer that sends you to a vendor's page without a card is handed back to the model once to add the link or say none exists; a miss that remains is recorded on the turn (`outside_unlinked`) and counted, so a gap shows up in the [Advisor](../guides/advisor.md) rather than as prose directions.
 
 **Take you through an integration's setup:** asked to connect one, the engine's own or an installed module, Ask Crewlet answers with the setup's own plan card ([guide](../guides/assistant.md)): its steps and which are done, each vendor step with its page. It proposes the form's fields that are not credentials as a change you approve, never a key or token, and saving stays yours. Once the last step is saved it reads the integration's status and tells you whether it works.
+
+### An installed module's pages
+
+A module's `module.yaml` names the pages of its vendor that a person can be sent to:
+
+```yaml
+pages:
+  home: {label: Overview, url: "https://dash.example.com/"}
+  tokens: {label: API tokens, url: "https://dash.example.com/{company.account}/api-tokens"}
+  zone:
+    label: "{args.zone}"
+    url: "https://dash.example.com/{company.account}/{args.zone}"
+    args: {zone: {from: {setting: zones, atlas: domain}}}
+    paths: true
+    except: [settings/export]
+```
+
+- **The key is the page's name**, and `label` its words at the vendor: one part or a list of them, outermost first, shown under the module's title.
+- **`url`** is https. Its host follows the rules of the module's `hosts`, but need not be one of them, since the engine sends nothing there. Whoever installs the module is shown the hosts of its pages.
+- **A place** (`{company.account}`) is filled from the connection's settings and kept values, never a secret, and is escaped. A page whose value is missing isn't offered.
+- **`args`** makes the page one for each of something the company has: the answers to a setting, the connection's own entries of a kind [on the atlas](atlas.md#what-a-modules-program-reads), or both. A page takes one argument at most. Where there are several values, `which` picks one.
+- **`paths: true`** lets a path follow the address, under the rules above. `except` lists the paths this vendor's pages may not lead through, a `*` standing for any one part. Signing in or out, consent, installing and downloading are refused at every module's vendor.
+- **The first page is where a person lands when another can't be opened**, so nothing but its host may be filled in.
+
+## Handing work over
+
+For each request Ask Crewlet asks who knows enough to do it well, and says whose work it is before it does anything. For example:
+
+| The request | Whose work it is |
+|---|---|
+| "Why is seats-2 slow?", "What did we spend this week?", "Give the QA Engineer access to GitHub" | Ask Crewlet's: Crewlet itself, and what your company's records say |
+| "Close ENG-42, we shipped it" | Ask Crewlet's: a change you have described in full, prepared for you to approve |
+| "Plan our new mobile app", "Load-test staging and find the slow endpoints" | The agent's or colleague's who does that work: it takes knowing your product, your code or your customers, or a shell, files or hours |
+
+When it is somebody else's, it prepares a message to them with your request in your own words and what it found so far, and leaves the plan to them. **Approve and continue there** sends it as you and takes you to your conversation with them, where they answer and ask you for whatever is missing. The conversation you had with Ask Crewlet stays under **Conversations**. If the work could be two people's, it asks you whose; if it is nobody's, it says what seat your company is missing.
+
+What only an administrator can change comes back the same way. An agent that needs a new project, for example, says what to add, and **Ask Crewlet about this** in the menu of its message brings that here, as one change for you to approve.
+
+Handing over is a direct message in Crewlet's own [chat](chatlet.md). Where your company has none, or you don't hold Chatlet, Ask Crewlet proposes a task instead, assigned to them and asking them, and the answer reaches your Inbox.
 
 ## Approving a change
 
@@ -123,7 +162,7 @@ Ask Crewlet never writes by itself. A requested change becomes a **proposal card
 - If the record **changed since the preview**, approval is refused as stale and nothing is sent; it can prepare a new proposal against the current version. A change that creates something follows the same rule: if something by that name appears first, the change is refused rather than replacing it.
 - **One card per change.** Asked again for a change whose card still waits in the conversation, Ask Crewlet points to that card rather than drawing a second; a card that expired unanswered holds nothing back. A change the record already holds draws no card and is said to be already so: the record holds exactly what it would write, or a card creating the same record was approved earlier in the conversation, within its lifetime. An action approved before, such as running a schedule now, can be asked for again and draws a new card.
 - A change the engine can tell will not apply (the record does not exist, you may not read it, or it adds something at an address that cannot add one, such as a role, which is added to its unit) is never shown as a card. The step says why, and Ask Crewlet is told the same reason so it can prepare one that applies.
-- A task card handed to someone says what happens next, only what the engine can stand behind: a person is notified; an agent taking work picks it up on its next turn; an agent that is paused, out of budget, not running on any node or whose model is down is said to wait, and for what; one whose last turn failed is flagged so you check it first.
+- A card that hands somebody a task, a question or a chat says what happens next, only what the engine can stand behind: a person is told; an agent taking work picks it up or answers on its next turn; an agent that is paused, out of budget, not running on any node or whose model is down is said to wait, and for what; one whose last turn failed is flagged so you check it first.
 - Some changes ask you to **confirm your identity** first (a step-up), as on the change's own screen. Sharing an artifact with the whole company always does. The card says so beside **Approve**.
 - If the outcome cannot be confirmed (for example the connection dropped), the card says so and offers **Retry**, which sends the same request under the same operation, so it never applies twice.
 

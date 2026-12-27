@@ -248,11 +248,10 @@ func (o LeadHeldOutcome) Valid() bool { return slices.Contains(LeadHeldOutcomes,
 // LeadHeld is a held-call lead: the call, the person's choice, and what became of
 // it.
 type LeadHeld struct {
-	// Tool is the tool as the run called it, Server its MCP server, HeldID the
-	// held call's id, which a list of the round's calls leaves out where the
-	// lead tells that call ([BridgeCall.HeldID]).
+	// Tool is the tool as the run called it, HeldID the held call's id, which a
+	// list of the round's calls leaves out where the lead tells that call
+	// ([BridgeCall.HeldID]).
 	Tool   string `json:"tool"`
-	Server string `json:"server"`
 	HeldID string `json:"held_id"`
 
 	// Choice is the person's answer ([HeldOnce], [HeldAlways], [HeldDeny]).

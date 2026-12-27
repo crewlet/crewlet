@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
-	"github.com/crewlet/crewlet/internal/datadog"
 	"github.com/crewlet/crewlet/internal/github"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
@@ -87,7 +86,7 @@ func (e *Engine) startIntegrations(ctx context.Context) {
 		Registrations: regs,
 		Connections:   e.connectionPasses,
 		Store:         store,
-		// Endpoint, Registration, SettledInterval and Configured read the
+		// Endpoint, SettledInterval and Configured read the
 		// applied revision per pass, never a value captured now: an apply can
 		// change it.
 		Endpoint: func() string {
@@ -95,19 +94,6 @@ func (e *Engine) startIntegrations(ctx context.Context) {
 			// missing. The VENDORS' address, never the one a person reaches:
 			// behind a public listener they differ ([config.API.WebhookBase]).
 			return e.webhookBase
-		},
-		// The name a registration is held under, for the one surface whose
-		// address cannot find it again; a change to it is what this notices.
-		Registration: func(kind integration.Kind) string {
-			company := e.Company()
-			if company == nil || kind != integration.KindDatadog {
-				return ""
-			}
-			cfg := company.Config.Integrations.Datadog
-			if cfg == nil {
-				return ""
-			}
-			return datadog.WebhookNameOf(cfg)
 		},
 		// How long a converged surface is trusted: the only thing that finds
 		// access revoked by hand at the vendor, so a shortened interval must

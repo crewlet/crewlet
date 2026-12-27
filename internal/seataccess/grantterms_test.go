@@ -8,7 +8,6 @@ import (
 	_ "github.com/crewlet/crewlet/internal/aws"
 	_ "github.com/crewlet/crewlet/internal/cloudflare"
 	_ "github.com/crewlet/crewlet/internal/digitalocean"
-	_ "github.com/crewlet/crewlet/internal/expo"
 	_ "github.com/crewlet/crewlet/internal/googlecloud"
 	_ "github.com/crewlet/crewlet/internal/scaleway"
 )

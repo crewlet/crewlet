@@ -387,6 +387,17 @@ export const ACTIONS = {
     refreshes: ["turn"],
     scope: "person",
   },
+  steer_meet: {
+    // THE BOX UNDER A MEET'S CONVERSATION: what a person says to every agent in
+    // it. The meet's record numbers it in the coordination store and the message
+    // is a row of the event log, neither a log a question reads at a floor, so it
+    // raises none; the meet is asked again.
+    args: ["meet_id", "message"],
+    domain: null,
+    apps: [],
+    refreshes: ["meet"],
+    scope: "person",
+  },
   write_page: {
     // "SAVE AS A PAGE" in the Inbox's composer: what the person wrote becomes
     // a new page in the knowledge base, which is then attached to the item

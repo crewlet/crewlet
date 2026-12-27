@@ -11,8 +11,10 @@ import (
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/config"
+	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/meet"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/store"
 )
@@ -56,23 +58,24 @@ func trailFixture(t *testing.T) queries.Sources {
 		Events:  fleetOf(log),
 		Company: companySource(t, company),
 		Chart:   leadsChart{lead: "lead", report: "eng-payments"},
+		Meets:   meet.NewStore(coordmemory.NewFleet()),
 	}
 }
 
-// ONE SEAT'S TURNS AND PHASES ARE ITS TRAIL, AND EVERY SEAT'S ARE ADMIN'S
-// (ADR-0033).
+// ONE SEAT'S TURNS, PHASES AND MEETS ARE ITS TRAIL, AND EVERY SEAT'S ARE
+// ADMIN'S (ADR-0033).
 //
 // A listing naming no seat is the company-wide trail, read only by an admin
 // whatever apps anybody holds. One naming a seat is that seat's trail, read by
 // its lead with no permission, refused (naming admin) for a seat they do not
 // lead; a chart this node cannot read is unavailable, not a refusal.
 //
-// Mutation: drop [queries.Sources.trailOf]'s company-wide decision and the
+// Mutation: drop [queries.Sources.listedSeat]'s company-wide decision and the
 // lead reads every seat's turns; decide `seat=` on the caller instead of the
 // seat named, and the lead is refused their own agent.
 func TestTurnsWithoutASeatAreAdmins(t *testing.T) {
 	t.Parallel()
-	for _, what := range []string{"turns", "phases"} {
+	for _, what := range []string{"turns", "phases", "meets"} {
 		for _, c := range []struct {
 			name    string
 			ctx     context.Context

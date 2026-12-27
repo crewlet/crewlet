@@ -202,6 +202,7 @@ func TestACharacterSetNobodyKnowsLosesOnlyWhatItAloneCouldRead(t *testing.T) {
 	for _, c := range []struct{ set, text, want string }{
 		{"", "caf\xc3\xa9", "caf\u00e9"},
 		{"us-ascii", "caf\xe9", "caf\u00e9"},
+		{" US-ASCII ", "caf\xc3\xa9", "caf\u00e9"},
 		{"UTF-8", "a\xffb", "a\ufffdb"},
 		{" Windows-1252 ", "\x80", "\u20ac"},
 		{"ibm850", "\x84", "\u00e4"},

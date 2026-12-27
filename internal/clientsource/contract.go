@@ -186,6 +186,8 @@ var contract = []Entry{
 	{"MEET_CLOSE_REASONS", ReadLiteral, "internal/meet.TestTheDashboardKnowsEveryMeetCode"},
 	{"MEET_PARTICIPANT_STATES", ReadLiteral, "internal/meet.TestTheDashboardKnowsEveryMeetCode"},
 	{"MEET_MESSAGE_KINDS", ReadLiteral, "internal/meet.TestTheDashboardKnowsEveryMeetCode"},
+	{"MEET_MESSAGE_MAX_RUNES", ReadScalar,
+		"internal/agent/steer.TestTheDashboardBoundsWhatAPersonSendsAtTheEnginesCap"},
 
 	// named.ts
 	{"NAMED_REF_KINDS", ReadLiteral, "internal/api/queries.TestTheDashboardNamesWhatTheEngineNames"},
@@ -372,6 +374,7 @@ var contract = []Entry{
 	{"ModuleSecret", ReadInterface, "internal/api/modulesapi.TestThePageReadsWhatTheRoutesSend"},
 	{"ModuleEvent", ReadInterface, "internal/api/modulesapi.TestThePageReadsWhatTheRoutesSend"},
 	{"ModuleTool", ReadInterface, "internal/api/modulesapi.TestThePageReadsWhatTheRoutesSend"},
+	{"ModuleAsking", ReadUnion, "internal/api/modulesapi.TestThePageReadsWhatTheRoutesSend"},
 	{"ModuleAsks", ReadInterface, "internal/api/modulesapi.TestThePageReadsWhatTheRoutesSend"},
 	{"ModuleRow", ReadInterface, "internal/api/modulesapi.TestThePageReadsWhatTheRoutesSend"},
 	{"ModulesAnswer", ReadInterface, "internal/api/modulesapi.TestThePageReadsWhatTheRoutesSend"},
@@ -745,7 +748,8 @@ var contract = []Entry{
 	{"ACTIVITY_TAGS", ReadLiteral, "internal/activityline.TestTheDashboardReadsEveryTag"},
 
 	// steer.ts
-	{"STEER_NOTE_MAX_RUNES", ReadScalar, "internal/agent/steer.TestTheDashboardBoundsANoteAtTheEnginesCap"},
+	{"STEER_NOTE_MAX_RUNES", ReadScalar,
+		"internal/agent/steer.TestTheDashboardBoundsWhatAPersonSendsAtTheEnginesCap"},
 	{"STEER_READS", ReadLiteral, "internal/agent/steer.TestTheDashboardKnowsWhenANoteIsRead"},
 	{"STEER_BOUNDARIES", ReadLiteral, "internal/events/types.TestTheDashboardNamesEverySteerBoundary"},
 	{"STEER_OUTCOMES", ReadLiteral, "internal/events/types.TestTheDashboardNamesEverySteerOutcome"},
@@ -1270,7 +1274,6 @@ var contract = []Entry{
 
 	// access.ts
 	{"AccessAnswer", ReadInterface, "internal/seataccess.TestTheDashboardReadsAccessAsTheEngineWritesIt"},
-	{"AccessNotice", ReadInterface, "internal/seataccess.TestTheDashboardReadsAccessAsTheEngineWritesIt"},
 	{"AccessOptions", ReadInterface, "internal/seataccess.TestTheDashboardReadsAccessAsTheEngineWritesIt"},
 	{"AccessLevel", ReadInterface, "internal/seataccess.TestTheDashboardReadsAccessAsTheEngineWritesIt"},
 	{"AccessPermission", ReadInterface, "internal/seataccess.TestTheDashboardReadsAccessAsTheEngineWritesIt"},
@@ -1433,6 +1436,7 @@ var contract = []Entry{
 	{"GrowthCardChange", ReadInterface, "internal/growth.TestTheDashboardReadsTheGrowthWire"},
 	{"GrowthCardAct", ReadInterface, "internal/growth.TestTheDashboardReadsTheGrowthWire"},
 	{"GrowthCardMoney", ReadInterface, "internal/growth.TestTheDashboardReadsTheGrowthWire"},
+	{"GrowthCardRequest", ReadInterface, "internal/growth.TestTheDashboardReadsTheGrowthWire"},
 	{"GrowthCard", ReadInterface, "internal/growth.TestTheDashboardReadsTheGrowthWire"},
 	{"GrowthSpend", ReadInterface, "internal/growth.TestTheDashboardReadsTheGrowthWire"},
 	{"GrowthSpendAccount", ReadInterface, "internal/growth.TestTheDashboardReadsTheGrowthWire"},
@@ -1443,10 +1447,10 @@ var contract = []Entry{
 	{"GrowthChangeRow", ReadInterface, "internal/api/queries.TestTheRecentAgentChangesReadWhatTheQuerySends"},
 	{"GrowthChangesAnswer", ReadInterface, "internal/api/queries.TestTheRecentAgentChangesReadWhatTheQuerySends"},
 	{"DelegatedRepositoriesAnswer", ReadInterface,
-		"internal/api/queries.TestTheRuleFormReadsWhatItsGitHubAnswersSend"},
-	{"DelegatedRepository", ReadInterface, "internal/api/queries.TestTheRuleFormReadsWhatItsGitHubAnswersSend"},
-	{"DelegatedBranchesAnswer", ReadInterface, "internal/api/queries.TestTheRuleFormReadsWhatItsGitHubAnswersSend"},
-	{"DelegatedChecksAnswer", ReadInterface, "internal/api/queries.TestTheRuleFormReadsWhatItsGitHubAnswersSend"},
+		"internal/api/queries.TestTheRuleFormReadsWhatItsAnswersAboutCodeSend"},
+	{"DelegatedRepository", ReadInterface, "internal/api/queries.TestTheRuleFormReadsWhatItsAnswersAboutCodeSend"},
+	{"DelegatedBranchesAnswer", ReadInterface, "internal/api/queries.TestTheRuleFormReadsWhatItsAnswersAboutCodeSend"},
+	{"DelegatedChecksAnswer", ReadInterface, "internal/api/queries.TestTheRuleFormReadsWhatItsAnswersAboutCodeSend"},
 	{"HeldDelegation", ReadInterface, "internal/api/queries.TestAHeldCallsCardReadsWhatItsDelegationSends"},
 	{"HeldDelegateAnswer", ReadInterface, "internal/api/queries.TestAHeldCallsCardReadsWhatItsDelegationSends"},
 	{"HeldEscalation", ReadInterface, "internal/api/queries.TestAHeldCallsCardReadsWhatItsDelegationSends"},

@@ -18,6 +18,7 @@ import (
 	modulecall "github.com/crewlet/crewlet/internal/module/call"
 	"github.com/crewlet/crewlet/internal/module/host"
 	"github.com/crewlet/crewlet/internal/module/moduletest"
+	"github.com/crewlet/crewlet/internal/module/plan"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/tools"
 )
@@ -29,6 +30,16 @@ type oneConnection struct {
 	answer *modulecall.Answer
 	err    error
 	sent   int
+
+	off      bool             // whether the agent is off there
+	level    string           // the agent's
+	drawn    modulecall.Drawn // what a call would send now
+	undrawn  error            // why it can't be planned
+	unusable error            // why the connection can't be used
+
+	plans  func(*plan.Plan) error // what the module's program says of a call, in place of the file
+	leases []string               // what happened to the account's lease
+	busy   error                  // why there is none
 
 	said  ask.ToolAnswer
 	asked []string // which tool, by whom and with what
@@ -42,13 +53,37 @@ func (o *oneConnection) Ask(_ context.Context, _, agent string, t *module.Tool, 
 	return &o.said, nil
 }
 
-func (o *oneConnection) Uses(string, string) (*module.Definition, bool, error) {
-	return o.desk, true, nil
+func (o *oneConnection) Uses(string, string) (builtin.ModuleUse, error) {
+	return builtin.ModuleUse{Of: o.desk, On: !o.off, Level: o.level}, o.unusable
 }
 
-func (o *oneConnection) Send(context.Context, string, *module.Request, modulecall.For) (*modulecall.Answer, error) {
+func (o *oneConnection) Plan(_ context.Context, p *plan.Plan, t *module.Tool, _ modulecall.For) error {
+	if o.undrawn != nil {
+		return o.undrawn
+	}
+	if o.plans != nil {
+		return o.plans(p)
+	}
+	p.Account.Name = "Acme GmbH"
+	p.Sends = []plan.Send{{Drawn: o.drawn, Reads: t.Answer, Whole: len(t.Answer) == 0, Now: o.make}}
+	return nil
+}
+
+func (o *oneConnection) Hold(_ context.Context, p *plan.Plan) (func(), error) {
+	if o.busy != nil {
+		return nil, o.busy
+	}
+	o.leases = append(o.leases, "hold "+p.Account.ID)
+	return func() { o.leases = append(o.leases, "release") }, nil
+}
+
+func (o *oneConnection) make(context.Context) (*modulecall.Answer, error) {
 	o.sent++
 	return o.answer, o.err
+}
+
+func (o *oneConnection) Send(ctx context.Context, _ string, _ *module.Request, _ modulecall.For) (*modulecall.Answer, error) {
+	return o.make(ctx)
 }
 
 // toolsOf is a connection to the module this file defines, and its tools by name.
@@ -59,7 +94,7 @@ func toolsOf(t *testing.T, file string) (*oneConnection, map[string]*builtin.Mod
 		t.Fatal(err)
 	}
 	o, out := &oneConnection{desk: desk}, map[string]*builtin.ModuleTool{}
-	for _, tool := range builtin.ModuleTools(o, "desk_eu", desk) {
+	for _, tool := range builtin.ModuleTools(o, nil, "desk_eu", desk) {
 		out[tool.Name()] = tool
 	}
 	return o, out
@@ -285,7 +320,7 @@ func TestAModulesToolIsAllowedAsItWasRead(t *testing.T) {
 		o, _ := deskTools(t)
 		change(o.desk)
 		at := slices.IndexFunc(o.desk.Tools, func(t module.Tool) bool { return t.Name == "find" })
-		return builtin.ModuleTools(o, "desk", o.desk)[at].Digest()
+		return builtin.ModuleTools(o, nil, "desk", o.desk)[at].Digest()
 	}
 	read := digest(func(*module.Definition) {})
 	if again := digest(func(*module.Definition) {}); again != read {

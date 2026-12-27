@@ -21,6 +21,7 @@ import (
 	wasys "github.com/tetratelabs/wazero/sys"
 
 	"github.com/crewlet/crewlet/internal/version"
+	"github.com/crewlet/crewlet/internal/walled"
 )
 
 // WorkerCommand is the subcommand a worker runs as: `crewlet module-worker`. One name
@@ -34,7 +35,7 @@ type settings struct {
 	// version is the engine's, for a worker to know that it is the same program.
 	version string
 
-	// again is whether it has started itself again behind [confine]'s walls, and
+	// again is whether it has started itself again behind its walls ([confine]), and
 	// wall the name of the one that is not on every kernel.
 	again bool
 	wall  string
@@ -45,7 +46,7 @@ type settings struct {
 	dir     string
 	digest  string
 
-	// memory is an instance's cap, and room what loading may take ([hold]).
+	// memory is an instance's cap, and room what loading may take ([walled.Hold]).
 	memory, room int64
 
 	// cpus is how many processors it uses at once.
@@ -95,11 +96,11 @@ func RunWorker(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 			"restart the engine", s.version, is))
 	}
 	if !s.again {
-		if err := confine(s); err != nil { //nolint:staticcheck // it returns nil where a platform has no walls
-			return w.fail(err)
+		if err := w.fail(confine(s)); err != nil {
+			return err
 		}
 	}
-	if err := refuseStarts(); err != nil {
+	if err := walled.RefuseStarts(); err != nil {
 		return w.fail(err)
 	}
 	runtime.GOMAXPROCS(s.cpus)
@@ -125,17 +126,17 @@ func RunWorker(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 // service and a terminal, and a run under way is the engine's to finish.
 func ignoreSignals() { signal.Ignore(syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP) }
 
-// yield has the engine, and whatever else serves on this machine, go before the thread
-// that calls it and all it starts wherever there are too few processors: a program
-// that computes without an end has them only while nobody else wants them.
-func yield() {
-	// It fails for an engine that yields more than this already, whose workers do too.
-	_ = syscall.Setpriority(syscall.PRIO_PROCESS, 0, niceness)
+// confine starts this binary again as the same worker, with no file but those a worker
+// still reads. It returns where that failed, and nil where the platform has no walls. What
+// it may map is for good where it only compiles, and else until its engine knows what the
+// program holds.
+func confine(s settings) error {
+	keep := walled.Keep{Dir: s.dir, Writes: s.compile, Room: s.room, Good: s.compile}
+	return walled.StartAgain(keep, func(wall string) []string {
+		s.again, s.wall = true, wall
+		return append([]string{WorkerCommand}, s.args()...)
+	})
 }
-
-// niceness gives a worker's thread a tenth of what the engine's gets where both want
-// one processor.
-const niceness = 10
 
 // DispatchIfWorker runs this process as a worker where it was started as one, and ends
 // it. For test binaries that stand in for the engine's.
@@ -175,7 +176,7 @@ func (w *worker) load(s settings) (err error) {
 		return err
 	}
 	debug.FreeOSMemory() // what loading took and the program does not hold
-	filter, err := giveUp()
+	filter, err := walled.GiveUp()
 	if err != nil {
 		return err
 	}

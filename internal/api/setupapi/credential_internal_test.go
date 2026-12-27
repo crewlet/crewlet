@@ -19,11 +19,11 @@ func TestAPasteIsRefusedACallerWithoutSecretsWriteBeforeItsBody(t *testing.T) {
 		return authz.Decision{Allowed: p.Action != authz.ActionSecretWrite, Reason: authz.ReasonEverybody}
 	}}
 	huge := `{"value": "` + strings.Repeat("x", MaxBody+1) + `"}`
-	r := httptest.NewRequest(http.MethodPost, "/setup/integrations/expo/access/seats/qa/expo/credential",
+	r := httptest.NewRequest(http.MethodPost, "/setup/integrations/digitalocean/access/seats/qa/digitalocean/credential",
 		strings.NewReader(huge))
-	r.SetPathValue("kind", "expo")
+	r.SetPathValue("kind", "digitalocean")
 	r.SetPathValue("handle", "qa")
-	r.SetPathValue("lane", "expo")
+	r.SetPathValue("lane", "digitalocean")
 	w := httptest.NewRecorder()
 	s.accessCredential(w, r)
 	if w.Code != http.StatusForbidden {

@@ -330,14 +330,16 @@ const (
 	// --- whether a seat works, and what its turn is doing ------------ //
 	//
 	// A PERSON'S DECISION ABOUT A SEAT, never a seat's: pause, resume, a note
-	// to its running turn, an answer to a parked executor. Each is decided on
-	// the SEAT by the owner-or-lead class (holder, whoever leads it, or admin)
-	// INSIDE its tool, because the seat is not what the arguments state: a
-	// handle resolves through the org (`@sre`), a turn names the seat only the
-	// node running it can say, a run names the seat its row recorded.
+	// to its running turn, a message to a meet it is in, an answer to a parked
+	// executor. Each is decided on the SEAT by the owner-or-lead class (holder,
+	// whoever leads it, or admin) INSIDE its tool, because the seat is not what
+	// the arguments state: a handle resolves through the org (`@sre`), a turn
+	// names the seat only the node running it can say, a meet the seats in it,
+	// a run the seat its row recorded.
 	ActionSeatPause      Action = "pause_seat"
 	ActionSeatResume     Action = "resume_seat"
 	ActionTurnSteer      Action = "steer_turn"
+	ActionMeetSteer      Action = "steer_meet"
 	ActionExecutorAnswer Action = "answer_executor"
 	// ActionScheduleRun is the tool `run_schedule`: a person running a schedule
 	// now. It wakes the runner seats, so it is decided on each, as a pause is.
@@ -411,7 +413,7 @@ const (
 	// so a person's assistant may prepare it for their approval.
 	ActionSetupAccessWrite Action = "setup.access.write"
 	// ActionSetupAccessRaise is that save when it raises a seat to an
-	// administration role at a vendor (Datadog Admin Role, GitLab Maintainer
+	// administration role at a vendor (GitLab Maintainer
 	// or Owner, Jira Administrators, Confluence Admin, GitHub write on
 	// Contents or Workflows). Asked ON TOP of
 	// [ActionSetupAccessWrite] and refused to a machine token: making an agent
@@ -1589,6 +1591,10 @@ var rules = map[Action]rule{
 		assist: AssistApprove},
 	ActionTurnSteer: {class: ClassOwnOrLead, humanOnly: true, recency: iam.RecencyAny,
 		assist: AssistApprove},
+	// A MESSAGE TO A MEET reaches a run of every seat in it, as a note reaches one
+	// seat's: the tool asks this row about each, and one that admits is enough.
+	ActionMeetSteer: {class: ClassOwnOrLead, humanOnly: true, recency: iam.RecencyAny,
+		assist: AssistApprove},
 	// RUNNING A SCHEDULE NOW starts a turn on every seat it wakes, the
 	// decision a pause is the other half of: its lead's too. The tool asks this
 	// row about each of those seats.
@@ -2314,7 +2320,7 @@ var assistantNever = sync.OnceValue(func() map[Action]neverEntry {
 			"and the assistant deciding it would be a model approving a model's call", tellApproval},
 		ActionSSHOperateApprove: {"an agent's command on a production server runs only as a person " +
 			"approved it, and the assistant approving it would be a model approving a model's command", tellApproval},
-		ActionGrowthSpendApprove: {"ad spend an agent asked for starts only as an administrator approved " +
+		ActionGrowthSpendApprove: {"what an agent asked to spend is spent only as an administrator approved " +
 			"it, and the assistant approving it would be a model approving a model's spend", tellApproval},
 		ActionGrowthPublicApprove: {"what an agent asked to publish goes out only as an administrator " +
 			"approved it, and the assistant approving it would be a model approving a model's words", tellApproval},

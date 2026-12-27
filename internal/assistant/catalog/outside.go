@@ -23,10 +23,14 @@ const OpenOutsideTool = "open_outside"
 const PlacesRoute = "GET /setup/integrations/{kind}/places"
 
 // outsideTools is the outside link tool. It names no host, value or query:
-// the integration, the root and the shortcut are this build's closed set,
-// which is only ever matched against the values the places route answers,
-// and the path is held to [outside.CheckPath].
+// the integration, the root and the shortcut are of a closed set, this build's
+// and the company's modules', which is only ever matched against the values the
+// places route answers, and the path is held to [outside.CheckPath].
+//
+// ITS SCHEMA LISTS THIS BUILD'S ALONE: it is in every round of a turn, and which
+// modules there are is the company's own. A refusal names those ([OutsideCall]).
 func outsideTools() []Tool {
+	builtIn := outside.BuiltIn()
 	return []Tool{{
 		Name: OpenOutsideTool, Kind: KindOutside, Tier: TierRead, Phrase: "open a vendor's page",
 		Description: "Offer the person a page at an integration's vendor, as a card they open in " +
@@ -34,35 +38,37 @@ func outsideTools() []Tool {
 			"(place), or a root and the page's path under it, never an address. A wrong one is " +
 			"refused with the vendor's own list.",
 		schema: object([]string{"integration"}, map[string]*schema{
-			"integration": oneOf("", outside.Kinds()...),
-			"place":       oneOf("A shortcut.", outside.PlaceIDs()...),
-			"root": oneOf("Where the path starts; home takes none.",
-				outside.RootIDs()...),
+			"integration": knownOf("One of these, or the name of a connection to an installed module.",
+				builtIn.Kinds()...),
+			"place": knownOf("A shortcut: one of these, or a module's own page, which "+PlacesRoute+" lists.",
+				builtIn.PlaceIDs()...),
+			"root": knownOf("Where the path starts, or a module's own page; home takes none.",
+				builtIn.RootIDs()...),
 			"path": text("The page's path under root: settings/variables/actions/new.", outside.MaxPathBytes),
 			"which": text("Which repository, account, app, zone or project, where the company "+
 				"has several.", nameBytes),
 		}),
 		Routes: []string{PlacesRoute},
 		Build: func(a map[string]any) (exec.Request, error) {
-			v, _, _, err := OutsideCall(Args(a))
+			kind, err := SetupKind(Args(a).String("integration"))
 			if err != nil {
 				return exec.Request{}, err
 			}
-			return get(PlacesRoute, map[string]string{"kind": v.Kind}, nil)
+			return placesRead(kind)
 		},
 	}}
 }
 
-// OutsideCall is the vendor, target and pick an open_outside call names, held
-// to the closed set and the tail grammar before anything is read.
-func OutsideCall(a Args) (outside.Vendor, outside.Target, string, error) {
-	kind := a.String("integration")
+// OutsideCall is the vendor of among, target and pick an open_outside call names,
+// held to the closed set and the tail grammar before anything is read.
+func OutsideCall(among outside.Set, a Args) (outside.Vendor, outside.Target, string, error) {
+	kind := integrationKey(a.String("integration"))
 	t := outside.Target{Place: a.String("place"), Root: a.String("root"),
 		Path: strings.Trim(strings.TrimSpace(a.String("path")), "/")}
-	v, ok := outside.VendorOf(kind)
+	v, ok := among.Vendor(kind)
 	if !ok {
 		return outside.Vendor{}, outside.Target{}, "", fmt.Errorf("%w: %q names no vendor's pages; "+
-			"the integrations are %s", ErrInvalidArguments, kind, words.Or(outside.Kinds()))
+			"the integrations are %s", ErrInvalidArguments, kind, words.Or(among.Kinds()))
 	}
 	switch {
 	case t.Place != "" && (t.Root != "" || t.Path != ""):
@@ -168,7 +174,7 @@ func BuildOutside(v outside.Vendor, t outside.Target, values outside.Values, whi
 		}
 		link, fallback = home, "the company's settings hold nothing that page takes"
 	}
-	if !outside.AllowedFor(v.Kind, link.URL, values) {
+	if !v.Allows(link.URL, values) {
 		return outside.Link{}, "", fmt.Errorf("%w: %s is not at %s's hosts", outside.ErrRefused,
 			link.Host, v.Kind)
 	}

@@ -46,7 +46,7 @@ func TestADelegateIsAnAgentThatCannotRequestWhatItDecides(t *testing.T) {
 			"delegated_decisions.rules[0].delegates[0]", "unknown_value"},
 		{"other is never delegated", "    - {kinds: [other], delegates: [security-a], escalate_to: [ops-lead]}\n",
 			"delegated_decisions.rules[0].kinds[0]", "unknown_value"},
-		{"ad spend is never delegated", "    - {kinds: [ad_spend], delegates: [security-a], escalate_to: [ops-lead]}\n",
+		{"spending is never delegated", "    - {kinds: [spend], delegates: [security-a], escalate_to: [ops-lead]}\n",
 			"delegated_decisions.rules[0].kinds[0]", "conflict"},
 		{"a public post is never delegated", "    - {kinds: [public_post], delegates: [security-a], escalate_to: [ops-lead]}\n",
 			"delegated_decisions.rules[0].kinds[0]", "conflict"},

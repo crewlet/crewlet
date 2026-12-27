@@ -5,8 +5,6 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf8"
-
-	"github.com/crewlet/crewlet/internal/api/webhooks"
 )
 
 // The summary is the line the activity feed shows, and it is the only part of
@@ -225,35 +223,5 @@ func TestASummaryHasNoGapsWhereAFieldWasAbsent(t *testing.T) {
 	}
 	if summary != strings.TrimSpace(summary) {
 		t.Errorf("summary %q is padded at one end", summary)
-	}
-}
-
-// A PRIORITY IS PREFIXED ONCE. The template sends `$PRIORITY`, which Datadog
-// expands to P1..P5, so the summary added a second P and every high-priority
-// alert read "PP1" in the feed. datadog.decode is the only other reader of
-// this field and it strips the prefix; the two agree now.
-func TestADatadogPriorityIsPrefixedOnce(t *testing.T) {
-	t.Parallel()
-	for wire, want := range map[string]string{
-		"P1": "P1", // what the shipped template produces
-		"1":  "P1", // a hand-edited bare digit still reads right
-	} {
-		got := webhooks.DatadogSummaryForTest(map[string]any{
-			"alert_transition": "Triggered", "title": "disk full", "priority": wire,
-		})
-		if !strings.Contains(got, "· "+want) || strings.Contains(got, "PP") {
-			t.Errorf("priority %q rendered as %q, want one %q", wire, got, want)
-		}
-	}
-}
-
-// AND A MONITOR TITLE IS QUOTED WHOLE, like every other summary here: the
-// feed row is the renderer's to fit, and it elides the line and shows all of
-// it on hover.
-func TestADatadogTitleIsQuotedWhole(t *testing.T) {
-	t.Parallel()
-	title := strings.Repeat("x", 500) + " on db-1"
-	if got := webhooks.DatadogSummaryForTest(map[string]any{"title": title}); !strings.Contains(got, `"`+title+`"`) {
-		t.Errorf("the monitor title was not quoted whole: %q", got)
 	}
 }
