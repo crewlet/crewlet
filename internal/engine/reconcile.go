@@ -869,7 +869,7 @@ func (r *Reconciler) applyRevision(ctx context.Context, target coord.Activation)
 // node per applied epoch with no record of what was said, since Tick never
 // re-applies a reached epoch; a refused revision is reported by its refusal.
 //
-// One line per violation, saying what to do: the next write keeping it is
+// One line per violation, saying what to do: the next write keeping it may be
 // refused. The violations are [config.Company.AdmissionWarnings], the list a
 // reload's or revert's answer carries, which holds one warning per entity;
 // the lines group them back into one per violation with every path it names.
@@ -878,8 +878,8 @@ func (r *Reconciler) warnAdmission(ctx context.Context, target coord.Activation,
 		r.log.WarnContext(ctx, "org_admission_warning",
 			"revision", target.RevisionID, "epoch", target.Epoch,
 			"detail", violation.message, "paths", violation.paths,
-			"hint", "the revision is applied as it stands, and any configuration "+
-				"write that keeps this is refused; correct it with PUT /config "+
+			"hint", "the revision is applied as it stands, and a configuration "+
+				"write that keeps this may be refused; correct it with PUT /config "+
 				"or PATCH /config")
 	}
 }

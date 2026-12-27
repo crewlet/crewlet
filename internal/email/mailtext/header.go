@@ -52,21 +52,30 @@ func (h Header) First(name string) (string, bool) {
 // bytes they take with the empty line behind them: the body is what follows. Its error
 // is an [ErrHeader].
 func ReadHeader(message []byte) (Header, int, error) {
-	var (
-		h     Header
-		value []byte // of the last field, as far as it goes
-	)
-	// done puts the last field's value where it belongs. It is gathered beside the
-	// fields because one may be folded over thirty thousand lines.
-	done := func() Header {
-		if len(h) > 0 {
-			h[len(h)-1].Value = string(bytes.Trim(value, " \t"))
-		}
-		return h
+	lines, body, err := SplitHeader(message)
+	if err != nil {
+		return nil, 0, err
 	}
+	h := make(Header, len(lines))
+	for i, line := range lines {
+		name, value, _ := bytes.Cut(line, []byte(":"))
+		h[i] = Field{Name: string(name), Value: string(bytes.Trim(bytes.ReplaceAll(value, []byte("\r\n"), nil), " \t"))}
+	}
+	return h, body, nil
+}
+
+// SplitHeader cuts the header lines at the beginning of message apart, each as it came:
+// with its folds, its spaces and the CRLF at its end. It is for a reader to whom every
+// byte of a line counts, such as the check of a signature. The lines are the ones that
+// [ReadHeader] reads, in the same order, and the length and the error are its own.
+func SplitHeader(message []byte) ([][]byte, int, error) {
+	var (
+		lines [][]byte
+		begin int // of the last line
+	)
 	for at := 0; ; {
 		if at == len(message) {
-			return done(), at, nil // a message without a body
+			return lines, at, nil // a message without a body
 		}
 		// A line that ends past the limit is as good as one that does not end.
 		end := bytes.Index(message[at:min(len(message), MaxHeader)], []byte("\r\n"))
@@ -77,27 +86,26 @@ func ReadHeader(message []byte) (Header, int, error) {
 			return nil, 0, fmt.Errorf("%w: the last one does not end", ErrHeader)
 		}
 		line := message[at : at+end]
-		at += end + 2
+		next := at + end + 2
 		if len(line) == 0 {
-			return done(), at, nil
+			return lines, next, nil
 		}
 		if bytes.ContainsAny(line, "\r\n\x00") {
-			return nil, 0, fmt.Errorf("%w: line %d holds a lone CR or LF, or a NUL", ErrHeader, len(h)+1)
+			return nil, 0, fmt.Errorf("%w: line %d holds a lone CR or LF, or a NUL", ErrHeader, len(lines)+1)
 		}
 		if line[0] == ' ' || line[0] == '\t' {
-			if len(h) == 0 {
+			if len(lines) == 0 {
 				return nil, 0, fmt.Errorf("%w: the first one goes on, and none is before it", ErrHeader)
 			}
-			value = append(value, line...)
-			continue
+			lines[len(lines)-1] = message[begin:next:next]
+		} else {
+			if name, _, ok := bytes.Cut(line, []byte(":")); !ok || !isFieldName(name) {
+				return nil, 0, fmt.Errorf("%w: line %d is no field", ErrHeader, len(lines)+1)
+			}
+			begin = at
+			lines = append(lines, message[begin:next:next])
 		}
-		name, rest, ok := bytes.Cut(line, []byte(":"))
-		if !ok || !isFieldName(name) {
-			return nil, 0, fmt.Errorf("%w: line %d is no field", ErrHeader, len(h)+1)
-		}
-		done()
-		h = append(h, Field{Name: string(name)})
-		value = append(value[:0], rest...)
+		at = next
 	}
 }
 

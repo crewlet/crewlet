@@ -60,6 +60,10 @@ import type {
   AwayNode,
   MACHINE_HOLDINGS,
   MACHINE_WINDOWS,
+  MachineCPU,
+  MachineMemory,
+  MachinePressure,
+  MachineShare,
   OBJECT_FINDINGS,
   OBJECTS_STATES,
 } from "../contract/fleet.ts";
@@ -1731,8 +1735,7 @@ export interface ConfigRole {
   llm?: PhaseLLM;
   llm_review?: ProviderKeys;
   llm_intake?: ProviderKeys;
-  /** A human seat's identities: one per surface, keyed by [HumanContactKey]. */
-  contact?: Record<string, string>;
+  contact?: HumanContact;
   availability?: string;
   /**
    * How an agent seat is drawn: a Crewlet character and a colour, each
@@ -1767,12 +1770,18 @@ export interface ConfigRole {
 }
 
 /**
- * The identities a human seat's `contact` holds, as `org.HumanContact` names
- * them: a Slack member ID, an Atlassian account ID, a GitHub login and a
- * GitLab username. The engine refuses a human seat with none.
+ * The accounts a human seat's `contact` has a field for, as `org.HumanContact`
+ * names them: a Slack member ID, an Atlassian account ID, a GitHub login and a
+ * GitLab username.
  */
 export type HumanContactKey =
   "slack_user_id" | "atlassian_account_id" | "github_login" | "gitlab_username";
+
+/** A human seat's accounts elsewhere. A person with none is reached through the dashboard alone. */
+export type HumanContact = { [K in HumanContactKey]?: string } & {
+  /** The account at each connection to an installed module, by the connection. */
+  accounts?: Record<string, string>;
+};
 
 /**
  * A seat's own integration blocks, as `config.RoleIntegrations` writes them:
@@ -2483,34 +2492,6 @@ export interface MachineReading {
   system?: MachineSystem;
 }
 
-/** The processors the node may use, and how many of them were busy. */
-export interface MachineCPU {
-  /** A fraction where a quota on the node makes it one. */
-  cores: number;
-  /** Whether that is less than what the machine has. */
-  limited: boolean;
-  used?: number;
-  /** Shares of their time, 0 to 1: idle for a disk, and taken by their host. None under a quota. */
-  iowait?: number;
-  steal?: number;
-  /** Over 1, 5 and 15 minutes. The machine's alone. */
-  load_average?: [number, number, number];
-}
-
-/** The memory the node may use, in bytes. */
-export interface MachineMemory {
-  total_bytes: number;
-  /** A file cache the kernel can drop is not in it. */
-  used_bytes: number;
-  /** What the node may still take: less than the rest where others have taken some of its limit. */
-  available_bytes: number;
-  /** Whether the total is a limit rather than what the machine has. */
-  limited: boolean;
-  /** 0 on a machine with no swap. */
-  swap_total_bytes?: number;
-  swap_used_bytes?: number;
-}
-
 /** What a node keeps on a volume. */
 export type MachineHolding = (typeof MACHINE_HOLDINGS)[number];
 
@@ -2533,21 +2514,6 @@ export interface MachineVolume {
 export interface MachineNetwork {
   in_bytes_per_second: number;
   out_bytes_per_second: number;
-}
-
-/** The share of the time, 0 to 1, some work stood waiting for each. */
-export interface MachinePressure {
-  cpu?: number;
-  memory?: number;
-  io?: number;
-}
-
-/** How much of the machine something uses. */
-export interface MachineShare {
-  /** How many processors it kept busy. */
-  cores?: number;
-  /** The memory it alone holds, file cache not in it. */
-  memory_bytes?: number;
 }
 
 /** What Crewlet itself uses of the machine. */

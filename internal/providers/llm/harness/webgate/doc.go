@@ -38,6 +38,14 @@
 // gateway is another's. It sets no idle limit: a model may think for longer than
 // any that would be worth having, and the run's own deadline ends it.
 //
+// A CLOSED RUN REACHES ITS ENTRY'S ADDRESSES ALONE ([Config.Closed]): one in a box
+// with no network, whose only way out this is, and where the model runs commands of
+// its own. A command can say anything, so nothing is taken at its word: no header
+// opens the metadata address, a name that is not the entry's is not even looked up,
+// and a tunnel's greeting must ask for the host that it was opened to. What stays
+// open is the service itself, to whoever's account a command shows there, and what
+// its front answers inside a tunnel, which nothing here can read.
+//
 // THE OPERATOR'S PROXY IS BEHIND IT. The run is told this proxy and an empty
 // NO_PROXY, since an entry in one naming loopback would send a fetch there past
 // the gate; what the operator set (HTTPS_PROXY, HTTP_PROXY, ALL_PROXY, NO_PROXY)

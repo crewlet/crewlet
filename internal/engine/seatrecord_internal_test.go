@@ -38,7 +38,7 @@ func TestOneSeatsAccessRecordIsReadByItsKey(t *testing.T) {
 	c := googleCloudCompany(t)
 	e := googleCloudEngine(t, c, g, time.Now().Add(-time.Hour))
 	e.backends.Fleet = unlisted{wholeFleet: e.backends.Fleet}
-	issue := e.seatIssuers()[0].issuing(c, c.Org.AgentSeatByHandle("builder"), e.resolver())
+	issue := e.seatIssuers(nil)[0].issuing(c, c.Org.AgentSeatByHandle("builder"), e.resolver())
 	if issue == nil {
 		t.Fatal("premise: builder is on and issued nothing")
 	}

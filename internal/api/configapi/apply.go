@@ -918,12 +918,12 @@ func (s *Service) commit(ctx context.Context, p *prepared, summary string) (Appl
 }
 
 // authoredRules is what a document a caller WROTE is held to: every rule
-// [config.Company.Validate] holds, and the charter's on what the write
-// changes, judged against the revision it replaces
-// ([config.Company.ValidateCharterChange]), so a charter fault the write did
-// not touch is a warning on the answer rather than a refusal of the write.
+// [config.Company.Validate] holds, and those on what the write changes, judged
+// against the revision it replaces ([config.Company.ValidateChange]), so a
+// charter or a person's account that was at fault before is a warning on the
+// answer rather than a refusal of the write.
 func authoredRules(next, prior *config.Company) error {
-	return errors.Join(next.Validate(), next.ValidateHost(processEUID()), next.ValidateCharterChange(prior))
+	return errors.Join(next.Validate(), next.ValidateHost(processEUID()), next.ValidateChange(prior))
 }
 
 // processEUID is the user this node runs as, which a launch's rules depend
@@ -940,9 +940,9 @@ func runnableRules(next, _ *config.Company) error {
 }
 
 // importRules is what an import is held to ([Service.mayImport]): every rule
-// [config.Company.Validate] holds, and the charter's as warnings only, which
-// the answer carries, because a restored file must import whatever its charter
-// says.
+// [config.Company.Validate] holds, and those of [config.Company.ValidateChange]
+// as warnings only, which the answer carries, because a restored file must
+// import whatever its charter or its people's accounts say.
 func importRules(next, _ *config.Company) error {
 	return errors.Join(next.Validate(), next.ValidateHost(processEUID()))
 }

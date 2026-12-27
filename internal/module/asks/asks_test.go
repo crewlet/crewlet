@@ -10,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/module/asks"
 	"github.com/crewlet/crewlet/internal/module/moduletest"
+	"github.com/crewlet/crewlet/internal/vendortext"
 )
 
 // tracker is the made-up module that uses every part of the format, with each
@@ -48,9 +49,10 @@ func TestEverythingAModuleAsksForIsNamed(t *testing.T) {
 		}
 	}
 	if want := []string{"Somebody commented: Answer the comment if it asks you something.|You were named|The issue is labelled with you",
-		"An issue was opened or changed: You were assigned|Nobody owns it",
+		"An issue was opened or changed: You were assigned|Nobody owns it|It is in your unit's project",
 		"A build you started failed: Find out why it failed and fix it.",
-		"The workspace's settings changed: "}; !slices.Equal(events, want) {
+		"The workspace's settings changed: ",
+		"A page changed: It is in your unit's space"}; !slices.Equal(events, want) {
 		t.Errorf("events\n %q\nwant\n %q", events, want)
 	}
 	got.Events = nil
@@ -62,13 +64,15 @@ func TestEverythingAModuleAsksForIsNamed(t *testing.T) {
 		Links: []string{},
 		Secrets: []asks.Secret{{Name: "api_key", Label: "API key"},
 			{Name: "audit_key", Label: "Audit key"}, {Name: "token", Label: "Personal token", Agents: true}},
+		People: &asks.People{Label: "Tracker user ID", Mention: "@[{id}]",
+			Hint: vendortext.Of(vendortext.W("Open "), vendortext.UI("Profile"), vendortext.W(" in the tracker and copy the ID."))},
 		Box: []string{"TRACKER_TOKEN", "TRACKER_CONFIG", "config.json"},
 		Tools: []asks.Tool{{Name: "comment", About: "Comment on an issue.", Writes: true},
 			{Name: "find_issues", About: "Search issues by their words."},
 			{Name: "attach", About: "Attach a text file to an issue.", Writes: true}},
 		Checks: []asks.Check{{Name: "issue_state", About: "The state of an issue.", Said: "Issue {args.issue} is {state}."}},
 		Atlas:  []asks.AtlasPart{}, Owns: []string{},
-		Servers: []string{"tracker", "regional"},
+		Servers: []string{"tracker", "regional"}, Jobs: []asks.Job{},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("asks for\n %+v\nwant\n %+v", got, want)
@@ -148,6 +152,39 @@ func TestAProgramThatMakesAccountsIsAgreedToForIt(t *testing.T) {
 	}
 }
 
+// WHAT A MODULE'S WORD IS TAKEN FOR IS AGREED TO: one that hosts the company's code decides
+// what a merge waits on. What it tells the engine of there is part of that and wakes nobody,
+// so it stands under no event.
+func TestThePartsAModuleAnswersForAreAgreedTo(t *testing.T) {
+	t.Parallel()
+	version := func(text string) asks.Asks {
+		t.Helper()
+		d, err := module.Parse([]byte(text))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return asks.Of(d)
+	}
+	now := version(moduletest.Forge)
+	var events []string
+	for _, e := range now.Events {
+		events = append(events, e.Did)
+	}
+	if !slices.Equal(now.Jobs, []asks.Job{asks.JobCodeHost}) || !slices.Equal(events, []string{"Somebody commented"}) {
+		t.Errorf("it answers for %q and wakes agents when %q", now.Jobs, events)
+	}
+	before := now
+	before.Jobs = nil
+	if got := now.Beyond(before); !slices.Equal(got.Jobs, now.Jobs) || got.None() {
+		t.Errorf("an update that begins to asks for %+v", got)
+	}
+	for name, was := range map[string]asks.Asks{"answers for it as before": now, "no longer does": before} {
+		if got := was.Beyond(now); !got.None() {
+			t.Errorf("an update that %s asks for %+v", name, got)
+		}
+	}
+}
+
 // AN UPDATE IS AGREED TO FOR WHAT IT CAN NEWLY DO OR REACH, and never for how
 // it is worded, which is shown instead.
 func TestAnUpdateAsksOnlyForWhatIsNew(t *testing.T) {
@@ -168,12 +205,16 @@ func TestAnUpdateAsksOnlyForWhatIsNew(t *testing.T) {
 		"a tool that writes": {[]string{"    writes: false\n", ""}, []string{"find_issues"}, nil},
 		"a wider event":      {[]string{"action: [opened, edited]", "action: [opened, edited, moved]"}, []string{"An issue was opened or changed"}, nil},
 		"somebody it wakes":  {[]string{"      for: build.started_by.id\n", "      for: [build.started_by.id, build.owner.id]\n"}, []string{"A build you started failed"}, nil},
+		"another project":    {[]string{"{project: project.key, because", "{project: issue.team.key, because"}, []string{"An issue was opened or changed"}, nil},
+		"another space":      {[]string{"{space: page.space.key", "{space: page.home.key"}, []string{"A page changed"}, nil},
 		"nobody more":        {[]string{"        - {followers: true}\n", ""}, nil, nil},
 		"a tool's words":     {[]string{"Comment on an issue.", "Say something on an issue."}, nil, []string{"comment"}},
 		"a check":            {[]string{"  issue_state:", "  issue_status:"}, []string{"issue_status"}, nil},
 		"a check's words":    {[]string{"The state of an issue.", "What an issue has come to."}, nil, []string{"issue_state"}},
 		"a check's sentence": {[]string{"is {state}.", "stands at {state}."}, nil, []string{"issue_state"}},
 		"an event's words":   {[]string{"You were named", "You were asked"}, nil, []string{"Somebody commented"}},
+		"a mention":          {[]string{`mention: "@[{id}]"`, `mention: "@{id}"`}, nil, []string{"Tracker user ID"}},
+		"a person's words":   {[]string{"label: Tracker user ID", "label: Tracker ID", "Open **Profile**", "Go to **Profile**"}, nil, nil},
 		"a program": {[]string{"\nhosts:", "\nprogram: {protocol: 1}\nhosts:", trackersCheck, "  check: {by: program}\n",
 			"    team: {label: Team}\n", ""}, []string{"a program"}, nil},
 	} {
@@ -212,9 +253,43 @@ func TestAnUpdateAsksOnlyForWhatIsNew(t *testing.T) {
 	if more := tracker(t, append(programmed, "version: 1.4.0", "version: 1.5.0")...).Beyond(tracker(t, programmed...)); !more.None() {
 		t.Errorf("a program in the place of another asks for %+v", more)
 	}
+	// AN ACCOUNT OF EACH PERSON'S is asked for by the first version that has a use for it.
+	file, err := os.ReadFile("../testdata/tracker.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rest, _ := strings.Cut(string(file), "\npeople:\n")
+	block, _, _ := strings.Cut(rest, "\nauth:\n")
+	nobody := tracker(t, "people:\n"+block+"\n", "")
+	if more := before.Beyond(nobody); more.People == nil || more.None() || len(before.Reworded(nobody)) != 0 {
+		t.Errorf("the first version to ask each person for their account asks for %+v", more)
+	}
+	if more := nobody.Beyond(before); !more.None() {
+		t.Errorf("one that asks nobody any more asks for %+v", more)
+	}
 	// AND BACK: a tool that stops writing asks for nothing.
 	if more := before.Beyond(tracker(t, "    writes: false\n", "")); !more.None() {
 		t.Errorf("a tool that only reads now asks for %+v", more)
+	}
+}
+
+// A MODULE THAT ENDS WHAT A PERSON PASTED IS AGREED TO FOR IT, since a token that also
+// works somewhere else stops there too.
+func TestAModuleThatEndsTokensIsAgreedToForIt(t *testing.T) {
+	t.Parallel()
+	d, err := module.Parse([]byte(strings.Replace(moduletest.Desk, "\nauth:\n",
+		"\n  revoke: {post: \"{company.url}/api/tokens/end\", as: ending}\nauth:\n  ending: {form: {token: \"{agent.token}\"}}\n", 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := asks.Of(d)
+	before := now
+	before.Ends = false
+	if got := now.Beyond(before); !got.Ends || got.None() {
+		t.Errorf("an update that begins to end them asks for %+v", got)
+	}
+	if got := before.Beyond(now); !got.None() {
+		t.Errorf("an update that no longer does asks for %+v", got)
 	}
 }
 

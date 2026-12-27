@@ -1,0 +1,204 @@
+package childrun
+
+import (
+	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// standInSpec is a stand-in that plays role, both its streams kept, its output
+// and its working directory of the case's.
+func standInSpec(t *testing.T, role string) Spec {
+	t.Helper()
+	keep := Stream{Kind: ReadToEnd, Keep: MaxOutput}
+	return Spec{
+		Binary: os.Args[0], Args: []string{"-test.run=NoSuchTest"}, Dir: t.TempDir(), Env: standInEnv(role),
+		OutDir: t.TempDir(), Setting: testSetting, Out: keep, Err: keep, Grace: 100 * time.Millisecond,
+	}
+}
+
+// next is the next line a child writes.
+func next(t *testing.T, lines <-chan string) string {
+	t.Helper()
+	select {
+	case line := <-lines:
+		return line
+	case <-time.After(30 * time.Second): //fixedwait:liveness
+		t.Fatal("the child wrote no line")
+		return ""
+	}
+}
+
+// A CHILD MISSING WHAT IT NEEDS IS NOT STARTED, and the refusal names it. A nil
+// environment is this process's own to os/exec: a caller that forgot to build
+// one would hand a harness the engine's keyring, its Tier A tokens and every
+// provider key. A zero WaitDelay is no bound at all, so a child that ignored
+// SIGTERM would hold its call open for ever. And a file made in no directory
+// named is made in whichever one this process stands. Each refusal has to come
+// before the fork, so the proof is that the child never ran.
+//
+// Mutation: drop one of the three refusals.
+func TestAChildMissingWhatItNeedsIsNotStarted(t *testing.T) {
+	t.Parallel()
+	for missing, tc := range map[string]struct {
+		without func(*Spec)
+		said    string
+	}{
+		"its environment":       {func(s *Spec) { s.Env = nil }, "no environment"},
+		"its grace":             {func(s *Spec) { s.Grace = 0 }, "termination grace"},
+		"where its output goes": {func(s *Spec) { s.OutDir = "" }, "no directory"},
+	} {
+		t.Run(missing, func(t *testing.T) {
+			t.Parallel()
+			ran := filepath.Join(t.TempDir(), "ran")
+			spec := Spec{
+				Binary: "/bin/sh", Args: []string{"-c", `: > "$0"`, ran}, Dir: t.TempDir(), Env: []string{},
+				OutDir: t.TempDir(), Setting: testSetting, Grace: 100 * time.Millisecond,
+			}
+			if _, err := Run(t.Context(), spec); err != nil {
+				t.Fatalf("with nothing missing it did not run: %v", err)
+			}
+			if err := os.Remove(ran); err != nil {
+				t.Fatalf("with nothing missing it left no trace: %v", err)
+			}
+			tc.without(&spec)
+			if _, err := Run(t.Context(), spec); err == nil || !strings.Contains(err.Error(), tc.said) {
+				t.Errorf("err = %v, want a refusal that says %q", err, tc.said)
+			}
+			if _, err := os.Stat(ran); err == nil {
+				t.Error("the child ran before the refusal")
+			}
+		})
+	}
+}
+
+// WHAT ENDED A RUN IS SAID, so a caller tells a harness that finished from one
+// that was stopped, and a stop from a deadline. One that exited by itself has
+// no cause, and its exit code and both its streams are its own. One whose
+// context ended carries that context's cause, or that its deadline passed.
+//
+// Mutation: take a child that was ended for one that exited, or say of every
+// context that ended that it overran.
+func TestWhatEndedARunIsSaid(t *testing.T) {
+	t.Parallel()
+	t.Run("it exited", func(t *testing.T) {
+		t.Parallel()
+		spec := standInSpec(t, "fail")
+		res, err := Run(t.Context(), spec)
+		if err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+		if !res.Exited || res.Cause != nil || res.Overran || res.ExitCode != 3 || res.Unfinished() != "" {
+			t.Errorf("exited %v, cause %v, overran %v, code %d, unfinished %q: want one that exited 3 by itself",
+				res.Exited, res.Cause, res.Overran, res.ExitCode, res.Unfinished())
+		}
+		dir, err := filepath.EvalSymlinks(spec.Dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Stdout != dir+"\n" || res.Stderr != "it went wrong\n" {
+			t.Errorf("stdout %q and stderr %q, want what it wrote on each, from %s", res.Stdout, res.Stderr, dir)
+		}
+	})
+	stopped := errors.New("the case stopped it")
+	for name, tc := range map[string]struct {
+		// ending is a context, and what ends it.
+		ending  func(context.Context) (context.Context, func())
+		cause   error
+		overran bool
+	}{
+		"it was stopped": {func(ctx context.Context) (context.Context, func()) {
+			ctx, stop := context.WithCancelCause(ctx)
+			return ctx, func() { stop(stopped) }
+		}, stopped, false},
+		"its deadline passed": {func(ctx context.Context) (context.Context, func()) {
+			late := &lateContext{Context: ctx, passed: make(chan struct{})}
+			return late, func() { close(late.passed) }
+		}, context.DeadlineExceeded, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx, end := tc.ending(t.Context())
+			end = sync.OnceFunc(end)
+			defer end()
+			spec := standInSpec(t, "stay")
+			spec.Err.OnLine = func(string) { end() }
+			res, err := Run(ctx, spec)
+			if err != nil {
+				t.Fatalf("Run: %v", err)
+			}
+			if res.Exited || !errors.Is(res.Cause, tc.cause) || res.Overran != tc.overran || res.ExitCode != -1 {
+				t.Errorf("exited %v, cause %v, overran %v, code %d: want one ended by %v (overran %v)",
+					res.Exited, res.Cause, res.Overran, res.ExitCode, tc.cause, tc.overran)
+			}
+		})
+	}
+}
+
+// A CHILD THAT STAYS IS READ AND STOPPED BY HAND, as a harness's server is.
+// What it has written on stderr is there while it runs; being asked to stop
+// reaches it, and does not end one that will not go; killing it does; and its
+// end has all that it wrote, with how waiting for it went.
+//
+// Mutation: ask it with SIGKILL, or kill it with SIGTERM.
+func TestAChildThatStaysIsReadAndStoppedByHand(t *testing.T) {
+	t.Parallel()
+	lines := make(chan string, 4)
+	spec := standInSpec(t, "stay")
+	spec.Err.OnLine = func(line string) { lines <- line }
+	child, err := Start(t.Context(), spec)
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	up := next(t, lines)
+	if got := child.StderrSoFar(); got != up+"\n" {
+		t.Errorf("its stderr so far = %q, want %q", got, up+"\n")
+	}
+	child.Terminate("the case asked it")
+	if said := next(t, lines); said != "asked to stop" {
+		t.Errorf("on being asked to stop it said %q", said)
+	}
+	select {
+	case <-child.Exited():
+		t.Fatalf("it was ended by being asked to stop: %v", child.Waited())
+	default:
+	}
+	child.Kill("the case killed it")
+	select {
+	case <-child.Exited():
+	case <-time.After(30 * time.Second): //fixedwait:liveness
+		t.Fatal("it outlived its kill")
+	}
+	res := child.End(time.Now().Add(spec.Grace))
+	child.Close()
+	var exit *exec.ExitError
+	if !errors.As(child.Waited(), &exit) || res.ExitCode != -1 || res.WaitErr != nil {
+		t.Errorf("waited %v, code %d, wait error %v: want one a signal ended", child.Waited(), res.ExitCode, res.WaitErr)
+	}
+	if want := up + "\nasked to stop\n"; res.Stderr != want {
+		t.Errorf("its stderr = %q, want %q", res.Stderr, want)
+	}
+}
+
+// lateContext is a context whose own deadline passes when passed closes.
+type lateContext struct {
+	context.Context
+	passed chan struct{}
+}
+
+func (c *lateContext) Done() <-chan struct{} { return c.passed }
+
+func (c *lateContext) Err() error {
+	select {
+	case <-c.passed:
+		return context.DeadlineExceeded
+	default:
+		return nil
+	}
+}

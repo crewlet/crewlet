@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/providers/llm"
+	"github.com/crewlet/crewlet/internal/providers/llm/harness/childrun"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/toolsession"
 )
@@ -545,7 +546,7 @@ func TestAVersionProbeWithNoRoomNamesTheStateDir(t *testing.T) {
 	t.Parallel()
 	p := fakeProvider(t, map[string]string{"FAKE_STDOUT": "fake-cli 1.2.3"},
 		map[string]any{"version_args": []any{"-test.run=TestFakeHarness"}})
-	p.hooks = &captureHooks{reserve: func(*os.File, int64, int64) error { return syscall.ENOSPC }}
+	p.hooks = &runHooks{Hooks: childrun.Hooks{Reserve: func(*os.File, int64, int64) error { return syscall.ENOSPC }}}
 	d := p.Diagnose(t.Context(), DiagnoseOptions{})
 	for _, c := range d.Checks {
 		if c.Name != CheckVersion {

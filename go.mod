@@ -9,6 +9,7 @@ go 1.27.5
 ignore node_modules
 
 require (
+	blitiri.com.ar/go/spf v1.6.0
 	github.com/BurntSushi/toml v1.6.0
 	github.com/aws/aws-sdk-go-v2 v1.51.1
 	github.com/aws/aws-sdk-go-v2/config v1.34.2
@@ -19,6 +20,7 @@ require (
 	github.com/aws/smithy-go v1.31.2
 	github.com/coder/websocket v1.8.17
 	github.com/ebitengine/purego v0.11.3
+	github.com/emersion/go-msgauth v0.7.3
 	github.com/golang-jwt/jwt/v5 v5.3.1
 	github.com/google/uuid v1.6.0
 	github.com/klauspost/compress v1.21.0

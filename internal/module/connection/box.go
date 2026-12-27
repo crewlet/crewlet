@@ -46,8 +46,9 @@ func (v vendor) BoxDefaults(_ *config.Company, role *config.Role) seataccess.Box
 		if strings.HasSuffix(file.Path, ".json") {
 			escape = inJSON
 		}
+		content := value(file.Content, escape)
 		set.Files = append(set.Files, seataccess.BoxFile{
-			Path: v.boxFolder() + "/" + file.Path, Content: value(file.Content, escape),
+			Path: v.boxFolder() + "/" + file.Path, Content: content, Rewritten: len(content.issued()) > 0,
 		})
 	}
 	return set
@@ -78,10 +79,29 @@ const home = "\x00"
 // Secret implements [seataccess.BoxValue].
 func (b *boxValue) Secret() bool { return slices.ContainsFunc(b.text.Places(), b.of.Module.Secret) }
 
+// issued is the variable of each credential in it that the vendor issues, which ends
+// while the box may still run.
+func (b *boxValue) issued() []string {
+	var out []string
+	for _, place := range b.text.Places() {
+		if i, _, _ := b.of.Module.Issued(place); i != nil {
+			out = append(out, b.of.sealedAs(place, b.agent))
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
 // String implements [seataccess.BoxValue]: each secret by the name it is sealed
-// under, and the folder from the box's home.
+// under, with the part of it that stands there, and the folder from the box's home.
 func (b *boxValue) String() string {
-	text, there, err := b.fill(func(name string) (string, bool) { return "${" + name + "}", true }, nil)
+	named := func(name string) (string, bool) { return "${" + name + "}", true }
+	text, there, err := b.fill(func(place string) (string, bool, error) {
+		if i, _, part := b.of.Module.Issued(place); i != nil && part != "" {
+			return "${" + b.of.sealedAs(place, b.agent) + "}." + part, true, nil
+		}
+		return b.of.Text(named, b.agent, place)
+	}, nil)
 	if err != nil || !there {
 		return b.text.String()
 	}
@@ -92,15 +112,29 @@ func (b *boxValue) String() string {
 //
 // AN AGENT THAT IS NOT SET UP YET GETS NOTHING OF THE CONNECTION, not the half it
 // has: a tool that finds one of two values fails in words that name neither.
+//
+// A CREDENTIAL THE VENDOR ISSUES IS READ FOR THE VALUE IT STANDS IN and no other, since
+// reading it asks the vendor: a box is given none that nothing in it uses.
 func (b *boxValue) Fill(read func(name string) (string, bool)) seataccess.BoxFill {
 	for _, name := range b.of.boxReads(b.agent) {
 		read(name)
 	}
+	var unissued []string
+	for _, name := range b.issued() {
+		if v, _ := read(name); v == "" {
+			unissued = append(unissued, name)
+		}
+	}
 	if left := b.of.ToFillIn(b.agent, read); left != "" {
 		return seataccess.BoxFill{Left: left}
 	}
+	if len(unissued) > 0 {
+		return seataccess.BoxFill{Missing: unissued}
+	}
 	var secrets []string
-	text, there, err := b.fill(read, &secrets)
+	text, there, err := b.fill(func(place string) (string, bool, error) {
+		return b.of.Text(read, b.agent, place)
+	}, &secrets)
 	if missing, ok := errors.AsType[*module.Missing](err); ok && b.of.Module.Secret(missing.Place) {
 		return seataccess.BoxFill{Missing: []string{b.of.sealedAs(missing.Place, b.agent)}}
 	}
@@ -113,9 +147,11 @@ func (b *boxValue) Fill(read func(name string) (string, bool)) seataccess.BoxFil
 	return seataccess.BoxFill{Text: strings.Split(text, home), Secrets: secrets}
 }
 
-// fill is the value over read, and false for one that is a single place with
-// nothing in it. Each secret in it is added to secrets.
-func (b *boxValue) fill(read Lookup, secrets *[]string) (string, bool, error) {
+// fill is the value with text in its places, and false for one that is a single
+// place with nothing in it. Each secret in it is added to secrets.
+func (b *boxValue) fill(
+	text func(place string) (string, bool, error), secrets *[]string,
+) (string, bool, error) {
 	return b.text.Text(func(place string) (any, bool, error) {
 		if place == "box.folder" {
 			return home + "/" + b.of.boxFolder(), true, nil
@@ -126,29 +162,31 @@ func (b *boxValue) fill(read Lookup, secrets *[]string) (string, bool, error) {
 			// depend on that.
 			return nil, false, fmt.Errorf("{%s} is the company's secret, and none enters an agent's box", place)
 		}
-		text, there, err := b.of.Text(read, b.agent, place)
+		in, there, err := text(place)
 		if err != nil {
 			return nil, false, err
 		}
 		if secret && !there {
 			return nil, false, &module.Missing{Place: place}
 		}
-		if strings.Contains(text, home) {
+		if strings.Contains(in, home) {
 			return nil, false, fmt.Errorf("{%s} holds a character no variable can", place)
 		}
 		if secret && secrets != nil {
-			*secrets = append(*secrets, text)
+			*secrets = append(*secrets, in)
 		}
 		if b.escape != nil {
-			text = b.escape(text)
+			in = b.escape(in)
 		}
-		return text, there, nil
+		return in, there, nil
 	})
 }
 
-// sealedAs is the name a secret's place is sealed under for agent.
+// sealedAs is the name a secret's place is sealed under for agent. A place that names a
+// part of a credential is of the credential, which has the one name.
 func (c *Connection) sealedAs(place, agent string) string {
 	_, name, _ := strings.Cut(place, ".")
+	name, _, _ = strings.Cut(name, ".")
 	return c.SecretName(name, agent)
 }
 

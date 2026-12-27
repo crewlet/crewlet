@@ -288,7 +288,7 @@ func TestClockSkewNamesTheClockThatMovedOnARunningNode(t *testing.T) {
 		register.ahead.Store(int64(c.ahead))
 		for peer, clock := range c.peers {
 			if err := register.wrappedFleet.PutPositions(ctx, coord.NodePositions{
-				NodeID: peer, At: time.Now().UTC().Add(clock)}); err != nil {
+				NodeID: peer, At: time.Now().UTC().Add(clock), AckWithin: time.Millisecond}); err != nil {
 				t.Fatalf("%s: write %s's row: %v", c.name, peer, err)
 			}
 		}
@@ -321,18 +321,24 @@ func TestClockSkewNamesTheClockThatMovedOnARunningNode(t *testing.T) {
 //
 // Mutation: measure each node against the member alone, take the mean for the
 // median, read a row the broker stored far from this node's own, or judge
-// whose row counts by the writer's stamp rather than the broker's instants,
-// and a case below fails.
+// whose row counts by the writer's stamp rather than the broker's instants, or
+// count a row that a restore put back, and a case below fails.
 func TestClockSkewNamesTheClockThatMoved(t *testing.T) {
 	t.Parallel()
 	base := time.Date(2026, 10, 26, 12, 0, 0, 0, time.UTC)
 	// row is node's row written at the true instant `at`, stamped by node's
 	// clock (`clock` off true time) and stored by the member's (`member` off).
 	row := func(node string, clock, member, at time.Duration) coord.NodePositions {
-		return coord.NodePositions{NodeID: node,
+		return coord.NodePositions{NodeID: node, AckWithin: time.Millisecond,
 			At: base.Add(at + clock), StoredAt: coord.StoredOn[coord.InPositions](base.Add(at + member))}
 	}
 	const drift = 90 * time.Minute
+	// restored is node's row as a restore puts it back, drift after node stamped it.
+	restored := func(node string, at time.Duration) coord.NodePositions {
+		back := row(node, -drift, 0, at)
+		back.AckWithin = 0
+		return back
+	}
 	const thisNode, member = "this node's clock", "the clock of the broker member"
 	type view struct {
 		says  []string // what the node's alarm says; none: it raises nothing
@@ -380,6 +386,10 @@ func TestClockSkewNamesTheClockThatMoved(t *testing.T) {
 					"(the median of 4 data nodes')"}, never: []string{member}},
 				"d": {},
 			},
+		},
+		"right after a restore, the other nodes not back yet": {
+			rows:  []coord.NodePositions{row("a", 0, 0, 0), restored("b", -3*time.Second), restored("c", -3*time.Second)},
+			views: map[string]view{"a": {}},
 		},
 		"an external member, its clock behind, every node in time": {
 			rows: []coord.NodePositions{

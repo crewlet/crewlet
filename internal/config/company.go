@@ -291,9 +291,9 @@ var skillVariableKey = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 // and human-seat violations surface only when the hierarchy is built. A
 // revision being APPLIED gets [Company.ValidateRunnable] only.
 //
-// The CHARTER's rules judge a write against the revision it replaces, so an old
-// fault never refuses an unrelated write; every writer also asks
-// [Company.ValidateCharterChange].
+// The rules of [Company.ValidateChange] judge a write against the revision it
+// replaces, so an old fault never refuses an unrelated write; every writer also
+// asks those.
 func (c *Company) Validate() error {
 	o, index := c.organization()
 	return index.locate(errors.Join(c.validateRunnable(o), c.validateAdmission(o)))

@@ -15,6 +15,7 @@
 // CR or LF, a NUL, a line that is no field, and a space before the colon: each is read
 // one way by one program and another way by the next. The lines take at most
 // [MaxHeader] bytes, since checking a signature takes time that grows with them.
+// [SplitHeader] hands out the same lines byte for byte, which is what a signature is over.
 //
 // # Addresses
 //

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/codehost"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/integration"
@@ -39,7 +40,7 @@ const (
 	// recommendation on almost every decision it asked of them.
 	ClassApprovalRubberStamp Class = "approval.rubber_stamp"
 	// ClassInboundSilent is the owner's: the pull requests work waited on
-	// reached it only through the engine's poll, so GitHub's webhook is not
+	// reached it only through the engine's poll, so their host's webhook is not
 	// reaching the company (ADR-0121).
 	ClassInboundSilent Class = "integration.inbound_silent"
 )
@@ -78,6 +79,8 @@ const LedgerDays = 7
 type Evidence struct {
 	Until time.Time
 	Work  worklet.WorkPatterns
+	// CodeHosts are the company's.
+	CodeHosts []codehost.Host
 	// Ledger is every seat's turns by wake and outcome over [LedgerDays].
 	Ledger []usage.TurnLedgerRow
 	// Backup is the node's backup alarm as its latest evaluation stands.
@@ -927,35 +930,39 @@ func tokensSaid(n int64) string {
 	return fmt.Sprint(n)
 }
 
-// inboundSilent raises when the poll settled a change in the window and the
-// webhook settled none after it: deliveries have not resumed since.
+// inboundSilent raises for a code host whose changes the poll settled one of in
+// the window and its webhook none after it: deliveries have not resumed since.
+// One that never tells by itself is not silent.
 func inboundSilent(ev Evidence, _ func(string) SeatKind) []Finding {
-	var polled, delivered worklet.ChangeSettles
-	for _, s := range ev.Work.Settled {
-		switch s.Source {
-		case worklet.SettledByPoll:
-			polled = s
-		case worklet.SettledByWebhook:
-			delivered = s
+	out := []Finding{}
+	for _, host := range ev.CodeHosts {
+		var polled, delivered worklet.ChangeSettles
+		for _, s := range ev.Work.Settled {
+			switch {
+			case s.Host != host.Connection:
+			case s.Source == worklet.SettledByPoll:
+				polled = s
+			case s.Source == worklet.SettledByWebhook:
+				delivered = s
+			}
 		}
+		if !host.Tells || polled.Count == 0 || !polled.Newest.After(delivered.Newest) {
+			continue
+		}
+		out = append(out, Finding{
+			Class: ClassInboundSilent, Severity: SeverityCosts, Actor: ActorOwner, Source: SourceEvidence,
+			Area: AreaIntegrations, Subject: Subject{Kind: SubjectIntegration, Name: host.Title},
+			Path:  IntegrationPath(integration.Kind(host.Connection)),
+			Title: "Pull requests reached your work only through the engine's poll.",
+			Why: "Work waiting on a merge or a close hears of it ten minutes or more late. The webhook " +
+				"would tell it within a minute, and no delivery has settled one since the poll did, so " +
+				"the webhook is not reaching this company.",
+			Item:     words.Count(polled.Count, "pull request", "pull requests"),
+			Evidence: []Fact{{Key: "polled", Value: int64(polled.Count)}, {Key: "delivered", Value: int64(delivered.Count)}},
+			Fix: Fix{Kind: FixExternalStep, Options: []Option{}, Setting: host.Connection,
+				Sentence:  "Open " + host.Title + "'s settings and check that its webhook reaches the engine.",
+				Unchanged: "The poll keeps settling what the webhook misses, ten minutes or more late."},
+		})
 	}
-	if polled.Count == 0 || !polled.Newest.After(delivered.Newest) {
-		return nil
-	}
-	kind := integration.KindGitHub
-	name := SurfaceName(kind)
-	return []Finding{{
-		Class: ClassInboundSilent, Severity: SeverityCosts, Actor: ActorOwner, Source: SourceEvidence,
-		Area: AreaIntegrations, Subject: Subject{Kind: SubjectIntegration, Name: name},
-		Path:  "integrations." + string(kind),
-		Title: "Pull requests reached your work only through the engine's poll.",
-		Why: "Work waiting on a merge or a close hears of it ten minutes or more late. The webhook " +
-			"would tell it within a minute, and no delivery has settled one since the poll did, so " +
-			"the webhook is not reaching this company.",
-		Item:     words.Count(polled.Count, "pull request", "pull requests"),
-		Evidence: []Fact{{Key: "polled", Value: int64(polled.Count)}, {Key: "delivered", Value: int64(delivered.Count)}},
-		Fix: Fix{Kind: FixExternalStep, Options: []Option{}, Setting: string(kind),
-			Sentence:  "Open " + name + "'s settings and check that its webhook reaches the engine.",
-			Unchanged: "The poll keeps settling what the webhook misses, ten minutes or more late."},
-	}}
+	return out
 }
