@@ -111,6 +111,30 @@ func TestAnEmailThatEndsItsProcessIsRefused(t *testing.T) {
 	}
 }
 
+// THE LOG IS NOT FILLED BY WHO SENDS THE SAME AGAIN AND AGAIN, and what it left out it says once
+// the server closes.
+func TestManySuchEmailsAreALine(t *testing.T) {
+	said := logged(t)
+	s := played(t, Options{Names: dns(nil)})
+	want := func(when string, lost, untold int) {
+		t.Helper()
+		lines := said.String()
+		if n := strings.Count(lines, "msg=email_worker_lost "); n != lost || !strings.HasSuffix(lines, fmt.Sprintf(" untold=%d\n", untold)) {
+			t.Errorf("%s the log has %d such lines, want %d and %d untold: %s", when, n, lost, untold, lines)
+		}
+	}
+	for range 4 {
+		if _, err := opens(t, s, JobReading, "exit"); err == nil {
+			t.Error("it is read")
+		}
+	}
+	want("after four emails", 1, 0)
+	_ = s.Close()
+	want("once it is closed", 2, 2)
+	_ = s.Close()
+	want("closed again", 2, 2)
+}
+
 // What an email may take it may have.
 func TestAnEmailMayTakeItsRoom(t *testing.T) {
 	s := played(t, Options{})

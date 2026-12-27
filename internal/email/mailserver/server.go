@@ -91,7 +91,9 @@ func New(o Options) *Server {
 }
 
 // Close ends every process with what goes on in it, and refuses every later call. It returns
-// once nothing of the server's is left. Its error is always nil.
+// once nothing of the server's is left, and so not before the reader of each email that was on
+// its way has come back: whoever closes a server ends the contexts of its calls first. Its error
+// is always nil.
 func (s *Server) Close() error {
 	s.mu.Lock()
 	s.closed = true
@@ -100,6 +102,7 @@ func (s *Server) Close() error {
 	}
 	s.mu.Unlock()
 	s.ended.Wait()
+	s.lines.rest()
 	return nil
 }
 
@@ -207,7 +210,7 @@ func (s *Server) run(ctx context.Context, do order, email io.Reader, conn *net.T
 	case outcomeStopped:
 		return how, context.Cause(ctx)
 	}
-	s.tell(do.Job, how, why)
+	s.tell(event{do.Job, how}, why)
 	return how, fmt.Errorf("mailserver: %s: %w", do.Job, err)
 }
 

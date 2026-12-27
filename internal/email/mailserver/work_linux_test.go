@@ -280,9 +280,10 @@ func TestADeliveryThatBreaksOff(t *testing.T) {
 		})
 	}
 	t.Run("it is none that can be sent", func(t *testing.T) {
+		// Its next try would come to the same, so it is no error like the others.
 		for _, message := range []string{"Hello\n", "Hello", "H\u00e9llo\r\n"} {
 			there, end := begin(t, t.Context(), nil, strings.NewReader(message))
-			if got, err := end(); !errors.Is(err, errUnfit) || got != (smtptalk.Result{}) {
+			if got, err := end(); !errors.Is(err, smtptalk.ErrUnfit) || got != (smtptalk.Result{}) {
 				t.Errorf("%q comes to %+v, %v", message, got, err)
 			}
 			if heard := there.hears(); strings.Contains(heard, "\r\n.\r\n") {
@@ -290,13 +291,17 @@ func TestADeliveryThatBreaksOff(t *testing.T) {
 			}
 		}
 		s := opened(t, Options{})
-		its, _ := connected(t)
-		if _, err := s.Deliver(t.Context(), its, smtptalk.Delivery{Name: "out.example.com", To: address(t, "ann@example.org")}); !errors.Is(err, errUnfit) {
-			t.Errorf("no email is %v", err)
-		}
-		its, _ = connected(t)
-		if _, err := s.Deliver(t.Context(), its, smtptalk.Delivery{Name: "out.example.com", Message: strings.NewReader(letter)}); !errors.Is(err, errUnfit) {
-			t.Errorf("an email to nobody is %v", err)
+		for what, d := range map[string]smtptalk.Delivery{
+			"no email": {Name: "out.example.com", To: address(t, "ann@example.org")}, "an email to nobody": {Name: "out.example.com", Message: strings.NewReader(letter)},
+			"one by nobody": {Name: "no name", To: address(t, "ann@example.org"), Message: strings.NewReader(letter)},
+		} {
+			its, mine := connected(t)
+			if _, err := s.Deliver(t.Context(), its, d); !errors.Is(err, smtptalk.ErrUnfit) {
+				t.Errorf("%s is %v", what, err)
+			}
+			if n, err := mine.Read(make([]byte, 1)); n > 0 || err == nil {
+				t.Errorf("%s: the connection is still open (%d bytes, %v)", what, n, err)
+			}
 		}
 	})
 	t.Run("its time is over before its end", func(t *testing.T) {
@@ -406,7 +411,7 @@ func TestAHelloBehindTheWalls(t *testing.T) {
 		}
 	}
 	its, _ := connected(t)
-	if got, err := s.Greet(t.Context(), its, "no name"); !errors.Is(err, errUnfit) || got != (smtptalk.Result{}) {
+	if got, err := s.Greet(t.Context(), its, "no name"); !errors.Is(err, smtptalk.ErrUnfit) || !strings.Contains(err.Error(), "the name to say hello with") || got != (smtptalk.Result{}) {
 		t.Errorf("with a name that is none it comes to %+v, %v", got, err)
 	}
 }

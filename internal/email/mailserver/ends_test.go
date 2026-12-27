@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"strings"
 	"testing"
 	"time"
 
@@ -53,6 +54,8 @@ func TestWhatAnEndSaysOfTheEmail(t *testing.T) {
 		{"a wall that does not hold", t.Context(), fmt.Errorf("%w: %w: it could read a file", errNotStarted, walled.ErrNotHeld),
 			outcomeNotHeld, "there is no process for it: the lock on this process does not hold: it could read a file"},
 		{"an email that cannot be read", t.Context(), &unread{fs.ErrClosed}, outcomeFailed, ""},
+		{"an email that can't be sent", t.Context(), fmt.Errorf("it: %w", errUnfit), outcomeUnfit, ""},
+		{"a name that can't be said", t.Context(), errNoName, outcomeUnfit, ""},
 		{"anything else", t.Context(), errors.New("no descriptor is left"), outcomeFailed, ""},
 	} {
 		how, why := judged(c.ctx, c.err)
@@ -116,7 +119,7 @@ func TestAProofRestsWhileItWaits(t *testing.T) {
 
 // Only what is an email's own fault has the name of one.
 func TestTheSetsAreClosed(t *testing.T) {
-	for _, how := range []outcome{outcomeDone, outcomeStopped, outcomeKilled, outcomeNotStarted, outcomeNotHeld, outcomeFailed, ""} {
+	for _, how := range []outcome{outcomeDone, outcomeStopped, outcomeKilled, outcomeNotStarted, outcomeNotHeld, outcomeFailed, outcomeUnfit, ""} {
 		if Why(how).Valid() {
 			t.Errorf("%q is a fault of the email's", how)
 		}
@@ -136,28 +139,50 @@ func TestTheSetsAreClosed(t *testing.T) {
 	}
 }
 
+// EACH END THAT NOBODY WANTED HAS ITS LINE, by whose name an alarm knows it, and at the level
+// that an admin hears of.
+func TestWhatTheLogSaysOfAnEnd(t *testing.T) {
+	for how, want := range map[outcome]string{
+		outcome(WhyLied): "level=ERROR msg=email_worker_lied", outcome(WhyCrashed): "level=ERROR msg=email_worker_lost", outcomeKilled: "level=ERROR msg=email_worker_lost",
+		outcome(WhyOutOfRoom): "level=WARN msg=email_worker_ended", outcome(WhyOutOfTime): "level=WARN msg=email_worker_ended",
+		outcomeNotStarted: "level=ERROR msg=email_worker_not_started", outcomeNotHeld: "level=ERROR msg=email_lock_open",
+		outcomeStopped: "", outcomeFailed: "", outcomeUnfit: "",
+	} {
+		said := logged(t)
+		New(Options{}).tell(event{JobReading, how}, "io_uring worked")
+		got := said.String()
+		if want == "" && got == "" {
+			continue
+		}
+		if !strings.Contains(got, want+" ") || !strings.HasSuffix(got, " job=reading why=\"io_uring worked\" untold=0\n") {
+			t.Errorf("of %q the log says %q, want %s", how, got, want)
+		}
+	}
+}
+
 // A stranger can bring a line about with each email he sends, so each stands for all that are
 // like it for a minute, and says how many those were.
 func TestALineStandsForAMinute(t *testing.T) {
 	var l lines
 	at := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
+	a, b := event{JobProof, outcomeKilled}, event{JobReading, outcomeKilled}
 	for _, c := range []struct {
-		about  string
+		about  event
 		after  time.Duration
 		say    bool
 		untold int
 	}{
-		{"a", 0, true, 0},
-		{"a", time.Second, false, 0},
-		{"b", time.Second, true, 0},
-		{"a", often - time.Nanosecond, false, 0},
-		{"a", often, true, 2},
-		{"a", often + time.Second, false, 0},
-		{"b", often + time.Second, true, 0},
-		{"a", 3 * often, true, 1},
-		{"a", 5 * often, true, 0},
+		{a, 0, true, 0},
+		{a, time.Second, false, 0},
+		{b, time.Second, true, 0},
+		{a, often - time.Nanosecond, false, 0},
+		{a, often, true, 2},
+		{a, often + time.Second, false, 0},
+		{b, often + time.Second, true, 0},
+		{a, 3 * often, true, 1},
+		{a, 5 * often, true, 0},
 	} {
-		if untold, say := l.now(c.about, at.Add(c.after)); untold != c.untold || say != c.say {
+		if untold, say := l.now(c.about, "", at.Add(c.after)); untold != c.untold || say != c.say {
 			t.Errorf("%s after %s: %t with %d untold, want %t with %d", c.about, c.after, say, untold, c.say, c.untold)
 		}
 	}

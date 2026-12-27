@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/email/smtptalk"
 	"github.com/crewlet/crewlet/internal/walled"
 )
 
@@ -76,6 +77,7 @@ const (
 	outcomeNotStarted outcome = "not_started" // or it fell before it had its email whole
 	outcomeNotHeld    outcome = "not_held"    // it got past a wall when it tried
 	outcomeFailed     outcome = "failed"      // on the engine's side, as where the email cannot be read
+	outcomeUnfit      outcome = "unfit"       // an email of our own that can't be sent as it is written
 )
 
 // judged is how a process ended whose work came to err, and what more there is to say to
@@ -90,6 +92,8 @@ func judged(ctx context.Context, err error) (outcome, string) {
 		return outcomeDone, ""
 	case errors.As(err, &ours):
 		return outcomeFailed, ""
+	case errors.Is(err, smtptalk.ErrUnfit):
+		return outcomeUnfit, ""
 	case errors.Is(err, walled.ErrNotHeld):
 		return outcomeNotHeld, err.Error()
 	case errors.Is(err, errNotStarted) && context.Cause(ctx) == nil:
@@ -124,55 +128,77 @@ func judged(ctx context.Context, err error) (outcome, string) {
 	return outcomeFailed, ""
 }
 
-// tell has the log say how a process ended that nobody told to. Each line comes once a
-// minute at most, since a stranger can bring one about as often as he sends an email.
-func (s *Server) tell(job Job, how outcome, why string) {
-	untold, now := s.lines.now(string(job)+" "+string(how), time.Now())
-	if !now {
-		return
-	}
-	switch how {
-	case outcome(WhyLied):
-		log.Error("email_worker_lied", "job", job, "why", why, "untold", untold)
-	case outcome(WhyCrashed), outcomeKilled:
-		log.Error("email_worker_lost", "job", job, "why", why, "untold", untold)
-	case outcome(WhyOutOfRoom), outcome(WhyOutOfTime):
-		// Which is what the limits are there for.
-		log.Warn("email_worker_ended", "job", job, "why", why, "untold", untold)
-	case outcomeNotStarted:
-		log.Error("email_worker_not_started", "job", job, "why", why, "untold", untold)
-	case outcomeNotHeld:
-		log.Error("email_lock_open", "job", job, "why", why, "untold", untold)
+// event is what a line of the log is about: a job, and how its process ended.
+type event struct {
+	job Job
+	how outcome
+}
+
+// tell has the log say how a process ended that nobody told to, where it is time for that.
+func (s *Server) tell(what event, why string) {
+	if untold, now := s.lines.now(what, why, time.Now()); now {
+		what.tell(why, untold)
 	}
 }
 
-// often is how long a line stands for all that are like it.
+// tell writes the line, which stands for as many as were untold beside it.
+func (e event) tell(why string, untold int) {
+	switch e.how {
+	case outcome(WhyLied):
+		log.Error("email_worker_lied", "job", e.job, "why", why, "untold", untold)
+	case outcome(WhyCrashed), outcomeKilled:
+		log.Error("email_worker_lost", "job", e.job, "why", why, "untold", untold)
+	case outcome(WhyOutOfRoom), outcome(WhyOutOfTime):
+		// Which is what the limits are there for.
+		log.Warn("email_worker_ended", "job", e.job, "why", why, "untold", untold)
+	case outcomeNotStarted:
+		log.Error("email_worker_not_started", "job", e.job, "why", why, "untold", untold)
+	case outcomeNotHeld:
+		log.Error("email_lock_open", "job", e.job, "why", why, "untold", untold)
+	}
+}
+
+// often is how long a line stands for all that are like it, since a stranger can bring one
+// about as often as he sends an email. It is a minute, so what goes on has the five lines
+// within five minutes that an admin hears of (internal/errorcount).
 const often = time.Minute
 
-// lines are the ones that were said, by what they are about.
+// lines are the ones that were said.
 type lines struct {
 	mu   sync.Mutex
-	said map[string]line
+	said map[event]line
 }
 
 type line struct {
 	at     time.Time
-	untold int // how often it was not, since then
+	untold int    // how many were not, since then
+	why    string // of the last of those
 }
 
-// now is whether it is time to say a line, and how often it was not said since the last time.
-func (l *lines) now(about string, at time.Time) (untold int, say bool) {
+// now is whether it is time to say a line, and how many were not said since the last time.
+func (l *lines) now(what event, why string, at time.Time) (untold int, say bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	was, before := l.said[about]
+	was, before := l.said[what]
 	if before && at.Sub(was.at) < often {
-		was.untold++
-		l.said[about] = was
+		l.said[what] = line{at: was.at, untold: was.untold + 1, why: why}
 		return 0, false
 	}
 	if l.said == nil {
-		l.said = map[string]line{}
+		l.said = map[event]line{}
 	}
-	l.said[about] = line{at: at}
+	l.said[what] = line{at: at}
 	return was.untold, true
+}
+
+// rest says of each kind what was not said yet, once nothing more can come.
+func (l *lines) rest() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for what, was := range l.said {
+		if was.untold > 0 {
+			what.tell(was.why, was.untold-1)
+		}
+	}
+	l.said = nil
 }
