@@ -55,7 +55,7 @@ func load(ctx context.Context, s settings) (*program, error) {
 		WithCloseOnContextDone(true).
 		// Go's own reader of it is not made for one somebody wrote to harm it.
 		WithDebugInfoEnabled(false))
-	if _, err = wasi_snapshot_preview1.Instantiate(ctx, runtime); err != nil {
+	if err = provide(ctx, runtime); err != nil {
 		return nil, fmt.Errorf("loading WASI: %w", err)
 	}
 	compiled, err := runtime.CompileModule(experimental.WithCompilationWorkers(ctx, s.cpus), wasm)
@@ -96,6 +96,7 @@ func (p *program) run(ctx context.Context, in *input, out output) (end ending) {
 	config := wazero.NewModuleConfig().WithName("").WithArgs("module").
 		WithStdin(in).WithStdout(out).WithStderr(&said).
 		WithRandSource(rand.Reader).WithSysWalltime().WithSysNanotime().WithNanosleep(in.nap)
+	ctx = context.WithValue(ctx, inputKey{}, in)
 	instance, err := p.runtime.InstantiateModule(
 		experimental.WithMemoryAllocator(ctx, experimental.MemoryAllocatorFunc(allocate)), p.compiled, config)
 	if instance != nil {

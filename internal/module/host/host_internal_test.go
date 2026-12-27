@@ -419,6 +419,60 @@ func TestAProgramWaitsForInputUntilATimeOfItsOwn(t *testing.T) {
 	}
 }
 
+// AN INPUT NEED NOT BLOCK. Go asks for that as a program starts, and tries to read
+// before it waits: refused, or made to wait there, it stops every goroutine and timer
+// beside the one that reads an answer.
+func TestAnInputThatDoesNotBlock(t *testing.T) {
+	h, v := node(t), newVendor()
+	const append, sync = 1, 1 << 4
+	flags := func(fd, are int64) []byte { return join(number(fd), number(are), call(setFlags)) }
+	stat := func(fd, at int64) []byte { return join(number(fd), number(at), call(statOf)) }
+	has := func(at int64) []byte { return join(number(statAt+at), load8) }
+	steps := []struct {
+		does step
+		want string
+	}{
+		{tell(stat(0, statAt)), "00"},
+		{tell(has(0)), "02"},  // a character device
+		{tell(has(2)), "00"},  // and it blocks
+		{tell(has(8)), "74"},  // it can be read, written to and told to change that
+		{tell(has(11)), "08"}, // and waited for
+		{tell(flags(0, nonBlocking)), "00"},
+		{tell(stat(0, statAt)), "00"},
+		{tell(has(2)), "04"},
+		{tell(reading()), "06"}, // nothing has come: try again
+		{watch(1), "1"},
+		{tell(stat(1, statAt)), "00"},
+		{tell(has(2)), "00"},
+		{tell(flags(1, nonBlocking)), "52"}, // no such thing for its output
+		{tell(flags(1, append)), "00"},
+		{tell(flags(0, sync)), "28"},
+		{tell(flags(3, 0)), "08"}, // there is no such descriptor
+		{tell(stat(3, statAt)), "08"},
+		{tell(stat(0, 1<<30)), "21"}, // nor such a place in its memory
+	}
+	does, want := []step{hear(1), say(request(1))}, []string{}
+	for _, s := range steps {
+		does, want = slices.Concat(does, []step{s.does}), slices.Concat(want, []string{s.want})
+	}
+	p := shipped("tracker", built(slices.Concat(does, []step{
+		watch(3_600_000), hear(1), tell(reading()), tell(flags(0, 0)), tell(stat(0, statAt)), tell(has(2)), answerHeard,
+	})...))
+	run := begun(t, h, p, `{}`, v)
+	eventually(t, "all it does before its request is answered", func() bool { return len(v.logged()) == len(want) })
+	close(v.pass)
+	wantAnswer(t, <-run, `{"result":1,"status":204}`)
+	if got, want := v.logged(), slices.Concat(want, []string{"2", "06", "00", "00", "00"}); !slices.Equal(got, want) {
+		t.Errorf("it was told %q\nwant           %q", got, want)
+	}
+
+	// One that never waits, and reads until something comes, has its answer too.
+	spins := code(loop, reading(), number(0), differ, again(0), end, number(countAt), load32, set(got))
+	p = shipped("tracker", built(hear(1), code(number(0), number(nonBlocking), call(setFlags), drop), say(request(1)), spins, answerHeard))
+	answer, err := h.Run(t.Context(), p, json.RawMessage(`{}`), v)
+	wantAnswer(t, outcome{answer, err}, `{"result":1,"status":204}`)
+}
+
 // A run's memory is the machine's again once it ends: a worker that has had a hundred
 // of the largest holds what it did before them.
 func TestAWorkerKeepsNothingOfARun(t *testing.T) {

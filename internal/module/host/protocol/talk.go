@@ -313,12 +313,12 @@ func quoted(text []byte) string {
 }
 
 // unread is how many calls have a result the program has not read, those it gave up
-// aside.
+// aside. Nor does a piece of an answer count: it says nothing of what was done.
 func (t *Talk) unread() (n int) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	for _, c := range t.open {
-		if !c.told && !c.closed {
+		if !c.told && !c.closed && !c.more {
 			n++
 		}
 	}
@@ -446,11 +446,17 @@ func (t *Talk) more(ctx context.Context, id, of uint64) error {
 
 // close gives a request up. Its result still comes where the program has not read it
 // yet, so a number never means two calls.
+//
+// ONE THAT IS OVER IS NO MISTAKE. A program gives up when a time of its own is up, and
+// the end of the answer can be on its way to it by then.
 func (t *Talk) close(id uint64) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	c := t.open[id]
-	if c == nil || !c.request || c.closed {
+	switch {
+	case c == nil:
+		return nil
+	case !c.request, c.closed:
 		return broken("it closed call %d, which is no open request", id)
 	}
 	c.closed = true
