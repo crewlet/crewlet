@@ -5065,7 +5065,7 @@ When the audience names nobody the chart has (no requester recorded, no manager,
 
 ### What the harness itself asks
 
-Claude Code asks the person at its terminal before some steps, even with every permission: one that a setting's `permissions.ask` names, a deletion of its home directory, and leaving plan mode, with its plan (measured on 2.1.163 to 2.1.358). In a run it hands each to the [tool bridge](#the-tool-bridge--a-seats-own-tools-from-inside-a-box) instead (`permission_prompt`, which no agent is offered), and the run **parks on it as on a question of its own**: the harness is told no at once, its agent ends its turn, and whoever the work is for (`requester`, above) reads the step or the plan whole beside the question and answers with a press or in words.
+Claude Code asks the person at its terminal before some steps, even with every permission: one that a setting's `permissions.ask` names, a deletion of its home directory, and leaving plan mode, with its plan (measured on 2.1.163 to 2.1.358). In a run it hands each to the [tool bridge](#the-tool-bridge--a-seats-own-tools-from-inside-a-box) instead (`permission_prompt`, which no agent is offered), and the run **parks on it as on a question of its own** ([ADR-3964](../../adr/3964-what-a-harness-would-ask-at-its-terminal-becomes-its-runs-question.md)): the harness is told no at once, its agent ends its turn, and whoever the work is for (`requester`, above) reads the step or the plan whole beside the question and answers with a press or in words.
 
 | It asks for | The answers | What the run may do then |
 |---|---|---|

@@ -1,7 +1,7 @@
 // Package harnessprompt answers what a run's harness would ask the person at its
 // terminal: before a step its settings hold for one, and to have a plan approved.
 //
-// # The run parks on it, as on a question of its own
+// # The run parks on it, as on a question of its own (ADR-3964)
 //
 // Nobody is at a box's terminal, and a person's answer can take a day. So the
 // harness is told no at once, with what happens next, and the question goes on the
