@@ -54,10 +54,11 @@
 // stranger's in it, and such words can be a whole talk. The message would come from that
 // server, which SPF lets speak for its domains. But whoever has written a talk down waits
 // for nobody. So a talk ends where the client says something before the greeting, or behind
-// EHLO, HELO, STARTTLS or DATA before that has its answer, as with Exim (smtp_enforce_sync)
-// and mostly with Postfix (smtpd_forbid_unauth_pipelining). It is watched for a moment each
-// time, and what a slow network brings later is not noticed. What comes along with STARTTLS
-// may also have been put there by somebody between the two servers (CVE-2011-0411).
+// EHLO, HELO, STARTTLS or DATA before that has its answer. An honest one does not: Postfix
+// refuses it by itself since 3.9 (smtpd_forbid_unauth_pipelining), and only a server that
+// offers PIPECONNECT, as Exim does, lets a client begin early. It is watched for a moment
+// each time, and what a slow network brings later is not noticed. What comes along with
+// STARTTLS may also have been put there by somebody between the two servers (CVE-2011-0411).
 //
 // A client that waits for the greeting alone, as one of FTP does, says a word of its own
 // first. A first line that is no command of SMTP ends the talk too, as those of HTTP do with
