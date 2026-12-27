@@ -59,8 +59,8 @@ func (accessVendor) BoxDefaults(c *config.Company, role *config.Role) seataccess
 		return seataccess.BoxSet{}
 	}
 	return seataccess.BoxSet{Files: []seataccess.BoxFile{
-		{Path: BoxConfigPath, Ref: BoxConfig(c.Integrations.AWS.Provisioning.HomeRegion)},
-		{Path: BoxCredentialsPath, Ref: "${" + SeatVariable(role.IdentityKey()) + "}", Rewritten: true},
+		{Path: BoxConfigPath, Content: seataccess.BoxContent(BoxConfig(c.Integrations.AWS.Provisioning.HomeRegion))},
+		{Path: BoxCredentialsPath, Content: seataccess.BoxContent("${" + SeatVariable(role.IdentityKey()) + "}"), Rewritten: true},
 	}}
 }
 

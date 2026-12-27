@@ -142,8 +142,8 @@ func TestAClaudeRunIsAskedInItsStopHook(t *testing.T) {
 			t.Errorf("the hook answered %q (stderr %q), want %q, known as the run's own", out, b.errs, want)
 		}
 		for _, try := range e.all() {
-			if !reflect.DeepEqual(try.report.Work, claudeBoth) || !try.report.Tells || try.report.Working {
-				t.Errorf("reported %+v, want both pieces at rest, tells true", try.report)
+			if !reflect.DeepEqual(try.report, holdReport{Work: claudeBoth, Tells: true}) {
+				t.Errorf("reported %+v, want both pieces at rest, tells true, and nothing else", try.report)
 			}
 		}
 		if readSaid(b.f.say) != 1 || !reflect.DeepEqual(rig.beats, []int{0}) {

@@ -111,8 +111,29 @@ func (d directory) SignInByIssuer(ctx context.Context, blind string, end uint64)
 	return out, err
 }
 
-func (d directory) SeatHoldersHeld(ctx context.Context) ([]iamdomain.SeatHolder, error) {
-	return d.SeatHolders(ctx)
+// seats is a data node's people rows whose seats are held as from says.
+type seats struct {
+	*peopleRows
+	from directory
+}
+
+func seatsOf(from directory) seats {
+	return seats{peopleRows: &peopleRows{through: peopleAt(50)}, from: from}
+}
+
+func (s seats) SeatHoldersHeld(ctx context.Context) ([]iamdomain.SeatHolder, error) {
+	return s.from.SeatHolders(ctx)
+}
+
+// countedSeats is [seats] counting how often who holds them was read.
+type countedSeats struct {
+	seats
+	read atomic.Int64
+}
+
+func (s *countedSeats) SeatHoldersHeld(ctx context.Context) ([]iamdomain.SeatHolder, error) {
+	s.read.Add(1)
+	return s.seats.SeatHoldersHeld(ctx)
 }
 
 func (d directory) SeatHolders(context.Context) ([]iamdomain.SeatHolder, error) {
@@ -290,8 +311,9 @@ func TestACallersFactsNeverComeFromRowsOlderThanTheAskers(t *testing.T) {
 // A SILENT NODE COSTS A PERSON'S PAGE THREE SECONDS ONCE: the first request
 // waits its [CallerAttempt] there and the next node answers it, and those after
 // ask that node first. With every node silent a request has its answer, none,
-// after one attempt on each. Mutation: give these reads a whole read's attempt,
-// and the first page waits fifteen seconds.
+// after one attempt on each. So does the reading of who holds each seat, which an
+// apply waits for. Mutation: give these reads a whole read's attempt, and the first
+// page waits fifteen seconds.
 func TestASilentNodeCostsACallersCheckOneShortWait(t *testing.T) {
 	t.Parallel()
 	inBubble(t, func(t *testing.T) {
@@ -319,6 +341,11 @@ func TestASilentNodeCostsACallersCheckOneShortWait(t *testing.T) {
 		var unserved *ErrUnserved
 		if waited, err := took(); !errors.As(err, &unserved) || waited != 2*CallerAttempt {
 			t.Errorf("with both silent: %v after %v, want no answer after %v", err, waited, 2*CallerAttempt)
+		}
+		begun := time.Now()
+		_, err := r.AnyPeople(nil).SeatHolders(t.Context())
+		if waited := time.Since(begun); !errors.As(err, &unserved) || waited != 2*CallerAttempt {
+			t.Errorf("who holds each seat, with both silent: %v after %v, want no answer after %v", err, waited, 2*CallerAttempt)
 		}
 	})
 }
@@ -471,14 +498,53 @@ func TestSeatHoldersCrossWhole(t *testing.T) {
 	t.Parallel()
 	inBubble(t, func(t *testing.T) {
 		f := newFleet(t, "data-a")
-		f.nodes["data-a"].set(func(n *fakeNode) { n.directory = directory{} })
-		holders, err := f.client.Identity().SeatHolders(t.Context())
+		f.nodes["data-a"].set(func(n *fakeNode) { n.people = seatsOf(directory{}) })
+		holders, err := f.client.AnyPeople(nil).SeatHolders(t.Context())
 		if err != nil {
 			t.Fatalf("seat holders: %v", err)
 		}
 		want, _ := directory{}.SeatHolders(t.Context())
 		if !reflect.DeepEqual(holders, want) {
 			t.Fatalf("seat holders = %+v, want %+v", holders, want)
+		}
+	})
+}
+
+// WHO HOLDS EACH SEAT COMES FROM NO ROWS THAT LACK A RECORD, the asking node's own
+// or another's, and every other people read still comes from them, right after too.
+// With no whole rows to ask there is no answer. Mutations: answer it from such rows;
+// answer it from the asking node's own; take the node for one out of service.
+func TestSeatHoldersComeFromNoRowsThatLackARecord(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		f := newFleet(t, "data-a", "data-b")
+		held := func(name string) *countedSeats {
+			return &countedSeats{seats: seats{peopleRows: &peopleRows{name: name, through: peopleAt(50)}}}
+		}
+		own, a, b := held("data-self"), held("data-a"), held("data-b")
+		self := &fakeNode{name: "data-self", units: chartOf("self"), people: own, peopleLack: true}
+		f.nodes["data-a"].set(func(n *fakeNode) { n.people, n.peopleLack = a, true })
+		f.nodes["data-b"].set(func(n *fakeNode) { n.people = b })
+		r := f.router(t, "data-self", self)
+		if holders, err := r.AnyPeople(nil).SeatHolders(t.Context()); err != nil || len(holders) == 0 {
+			t.Errorf("with one node's rows whole: %+v, %v", holders, err)
+		}
+		if own.read.Load()+a.read.Load() != 0 || b.read.Load() != 1 {
+			t.Errorf("read from the own rows %d times, from another node's that lack a record %d, from the whole ones %d",
+				own.read.Load(), a.read.Load(), b.read.Load())
+		}
+		f.nodes["data-b"].set(func(n *fakeNode) { n.peopleLack = true })
+		var refused *statelog.Refused
+		if holders, err := r.AnyPeople(nil).SeatHolders(t.Context()); !errors.As(err, &refused) ||
+			refused.Code != statelog.RefuseDeferred || holders != nil {
+			t.Errorf("with nobody's rows whole: %+v, %v, want the refusal", holders, err)
+		}
+		// ANOTHER READ RIGHT AFTER IT: the node is passed over for nothing else.
+		self.set(func(n *fakeNode) { n.outOfService = true })
+		f.nodes["data-b"].set(func(n *fakeNode) { n.outOfService = true })
+		page, err := r.AnyPeople(nil).People(t.Context(), iamdomain.PeopleQuery{Limit: 1})
+		if err != nil || len(page.People) != 1 || page.People[0].Login != "data-a" {
+			t.Errorf("another people read, asked of a node that refused who holds the seats: %+v, %v", page, err)
 		}
 	})
 }
@@ -721,9 +787,9 @@ func TestAnUnreadableDirectoryIsUnknownAndNeverEmpty(t *testing.T) {
 	inBubble(t, func(t *testing.T) {
 		f := newFleet(t, "data-a")
 		f.nodes["data-a"].set(func(n *fakeNode) {
-			n.directory = directory{err: store.ErrNoEstate}
+			n.people = seatsOf(directory{err: store.ErrNoEstate})
 		})
-		holders, err := f.client.Identity().SeatHolders(t.Context())
+		holders, err := f.client.AnyPeople(nil).SeatHolders(t.Context())
 		if !errors.Is(err, store.ErrNoEstate) || holders != nil {
 			t.Fatalf("an unreadable directory = (%+v, %v), want its error", holders, err)
 		}
@@ -745,12 +811,12 @@ func TestADirectoryReadIsFlooredOnTheIdentityLog(t *testing.T) {
 	inBubble(t, func(t *testing.T) {
 		f := newFleet(t, "data-a")
 		node := f.nodes["data-a"]
-		node.set(func(n *fakeNode) { n.directory = directory{} })
+		node.set(func(n *fakeNode) { n.people = seatsOf(directory{}) })
 		identity := statelog.Position{Stream: identityStream, Generation: 1, Seq: 12}
 		f.client.Observe(identity)
 		f.client.Observe(statelog.Position{Stream: trackerStream, Generation: 1, Seq: 40})
 
-		if _, err := f.client.Identity().SeatHolders(t.Context()); err != nil {
+		if _, err := f.client.AnyPeople(nil).SeatHolders(t.Context()); err != nil {
 			t.Fatalf("seat holders: %v", err)
 		}
 		node.mu.Lock()

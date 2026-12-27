@@ -57,6 +57,18 @@ func (a *applier) SignInByIssuer(ctx context.Context, blind string, end uint64) 
 	return now.SignInByIssuer(ctx, blind, end)
 }
 
+// appliedSeats is who holds each seat on an applier's rows, and no other people page.
+type appliedSeats struct {
+	PeopleReader
+	rows *applier
+}
+
+func (s appliedSeats) Through() iamdomain.Through { return s.rows.Through() }
+
+func (s appliedSeats) SeatHoldersHeld(ctx context.Context) ([]iamdomain.SeatHolder, error) {
+	return s.rows.SeatHolders(ctx)
+}
+
 func (a *applier) move(to iamdomain.Through) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -150,8 +162,8 @@ var whoMayAct = map[string]func(context.Context, *Router) error{
 		_, err := r.Callers(iamdomain.Through{}).SignInByIssuer(ctx, "blind-of-the-issuers-account", 0)
 		return err
 	},
-	"identity.seat_holders": func(ctx context.Context, r *Router) error {
-		_, err := r.Identity().SeatHolders(ctx)
+	"identity.held_seats": func(ctx context.Context, r *Router) error {
+		_, err := r.AnyPeople(nil).SeatHolders(ctx)
 		return err
 	},
 }

@@ -617,10 +617,10 @@ func TestTheBoxDefaultsFollowTheSeat(t *testing.T) {
 			t.Errorf("default %+v names another integration", d)
 		}
 		if d.Credential {
-			credentials[d.Env] = d.Value
+			credentials[d.Env] = d.Value.String()
 			continue
 		}
-		settings[d.Env] = d.Value
+		settings[d.Env] = d.Value.String()
 	}
 	want := map[string]string{
 		scaleway.OrganizationEnv: "${SCW_ORG}", scaleway.ProjectEnv: projectWeb, scaleway.CheckVersionEnv: "true",

@@ -44,13 +44,8 @@ func runCodexHold(ctx context.Context, f flags, _ io.Reader, stdout, stderr io.W
 	if err != nil {
 		return fail(exitUsage, err)
 	}
-	src := newHoldSource()
 	if f.working {
-		beat, cancel := context.WithCancel(ctx)
-		defer cancel()
-		go whileParent(beat, cancel, os.Getppid, h.pace.waitMost)
-		src.set(&holdReport{Work: []heldWork{}, Said: f.said, Working: true})
-		_, _ = h.hold(beat, src, false, nil)
+		beatWorking(ctx, h, f.said)
 		return exitDone
 	}
 	thread, err := readThread(f.threadFile)
@@ -80,6 +75,7 @@ func runCodexHold(ctx context.Context, f flags, _ io.Reader, stdout, stderr io.W
 	}
 	looks, stop := context.WithCancel(ctx)
 	defer stop()
+	src := newHoldSource()
 	go watchCodex(looks, a, thread, f.said, src, h.pace)
 	word, err := h.hold(ctx, src, true, nil)
 	if err != nil {
@@ -89,6 +85,17 @@ func runCodexHold(ctx context.Context, f flags, _ io.Reader, stdout, stderr io.W
 		return fail(exitError, err)
 	}
 	return exitDone
+}
+
+// beatWorking says each beat that the run's agent has a turn, its last note said,
+// till ctx ends or the script that started this process is gone.
+func beatWorking(ctx context.Context, h *holder, said int) {
+	beat, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go whileParent(beat, cancel, os.Getppid, h.pace.waitMost)
+	src := newHoldSource()
+	src.set(&holdReport{Work: []heldWork{}, Said: said, Working: true})
+	_, _ = h.hold(beat, src, false, nil)
 }
 
 // whileParent ends ctx (cancel) once the process that started this one is

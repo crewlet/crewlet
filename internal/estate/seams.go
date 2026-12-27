@@ -1089,13 +1089,6 @@ func (s ChatSearch) Search(ctx context.Context, q ChatQuery) (ChatSearchAnswer, 
 	return call(ctx, s.r, opChatSearch, nil, q)
 }
 
-// Identity is the identity directory's read side, answered by a data node for
-// a node holding no data ([IdentityReader]).
-type Identity struct{ r *Router }
-
-// Identity answers the identity directory's reads.
-func (r *Router) Identity() Identity { return Identity{r: r} }
-
 // Callers is what a request's caller is checked against, asked of the data
 // nodes whose identity rows hold everything notBefore's did
 // ([callerDirectory]).
@@ -1137,25 +1130,13 @@ func (c Callers) ServiceAccount(ctx context.Context, login string) (iamdomain.Se
 
 // Requester answers who holds one seat, with the holder's grants, and whether
 // anybody does, read in one snapshot on the node that answered:
-// [Identity.SeatHolders]' answer for that seat alone, as two seeks. A seat's
+// [People.SeatHolders]' answer for that seat alone, as two seeks. A seat's
 // turn composes the person it acts for from it. An error is UNKNOWN, never a
 // seat nobody holds; a node that can't vouch, or does not know the question,
 // leaves it unserved, and none answering is an error.
 func (c Callers) Requester(ctx context.Context, seat string) (iamdomain.Requester, bool, error) {
 	out, err := call(ctx, c.r, opRequester, nil, seatArgs{Seat: seat, NotBefore: c.notBefore})
 	return out.Requester, out.Held, err
-}
-
-// SeatHolders answers every seat binding the directory holds, read in one
-// snapshot on the node that answered. An error is UNKNOWN, never an empty
-// directory.
-func (i Identity) SeatHolders(ctx context.Context) ([]iamdomain.SeatHolder, error) {
-	return call(ctx, i.r, opSeatHolders, nil, struct{}{})
-}
-
-// SeatHoldersHeld is [Identity.SeatHolders]: the routed answer is the held one.
-func (i Identity) SeatHoldersHeld(ctx context.Context) ([]iamdomain.SeatHolder, error) {
-	return i.SeatHolders(ctx)
 }
 
 // MachineToken answers the row a presented machine token is checked against

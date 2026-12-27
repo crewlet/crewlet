@@ -23,7 +23,8 @@
 // another box, remembered there, sent whole just short of the point its box says
 // it compacts at and compacted first at that point; where its session is what shows a
 // note was read, one it compacts right after the note came is read by what the next
-// request held; an account its provider says
+// request held; where its harness waits itself for a shell it left running, a held one
+// asks of it at once; an account its provider says
 // is spent, read as one; and, on the engine's host, the doctor's own probes
 // and every kind of call a phase makes, offered only the tools of its harness's
 // own that its profile states (harnessprofile.HostTools), whose web fetch reaches

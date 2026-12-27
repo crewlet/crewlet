@@ -209,6 +209,17 @@ test("a module's logo is drawn as an image and never put into the page", async (
   expect(screen.getByText("It watches payments.")).toBeTruthy();
 });
 
+// WHAT IT WAS INSTALLED TO DO, not what the newest version would: an update asks for that.
+// Mutation: read the offered version's list while an older one is installed.
+test("an installed module's page says what that version may do", async () => {
+  await open(PAGE, {
+    installed: [{ ...OLD, asks: { ...ASKS, hosts: ["old.stripe.example"] } }],
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "What it may do" }));
+  expect(await screen.findByText("old.stripe.example")).toBeTruthy();
+  for (const host of ASKS.hosts) expect(screen.queryByText(host)).toBeNull();
+});
+
 // NOTHING IS SAVED BEFORE IT IS AGREED TO, and everything it asks for is on
 // screen when it is. Mutation: leave a kind out of `Asks` and this is red.
 test("an install says all it asks for, then writes the one entry", async () => {

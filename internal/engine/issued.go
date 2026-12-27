@@ -456,7 +456,7 @@ func (e *Engine) issuedFiles(c *Company, seat *org.Role, steps []sandbox.SetupSt
 		}
 		paths := tokenFiles(steps, name)
 		for _, d := range supplied {
-			if ref, whole := envref.Whole(d.File.Ref); d.File.Rewritten && whole && ref == name {
+			if ref, whole := envref.Whole(d.File.Content.String()); d.File.Rewritten && whole && ref == name {
 				paths = append(paths, d.File.Path)
 			}
 		}

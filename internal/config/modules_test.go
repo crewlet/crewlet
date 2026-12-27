@@ -104,16 +104,17 @@ func TestEveryFaultOfAModuleIsNamedAtOnce(t *testing.T) {
 
 // A LATER BUILD'S OWN INTEGRATION never stops a company that connected a module
 // under its name first: the name is judged when it is written, not when it runs.
-// The store's own page takes the name `store`.
+// A page of the dashboard's own takes its name too.
 func TestAModulesNameIsJudgedOnlyWhenItIsWritten(t *testing.T) {
 	t.Parallel()
 	c := withModules(t, `  datadog: {version: 1.0.0, digest: `+otherDigest+`}
+  google: {version: 1.0.0, digest: `+otherDigest+`}
   store: {version: 1.0.0, digest: `+otherDigest+"}\n")
 	if err := c.JudgeModules(t.Context(), packages{otherDigest: {Version: "1.0.0"}},
 		(*config.Company).ValidateRunnable); err != nil {
 		t.Errorf("a stored company does not run: %v", err)
 	}
-	if err := c.Validate(); !slices.Equal(moduleFaults(err), []string{"modules.datadog", "modules.store"}) {
+	if err := c.Validate(); !slices.Equal(moduleFaults(err), []string{"modules.datadog", "modules.google", "modules.store"}) {
 		t.Errorf("a written one says %v", err)
 	}
 }

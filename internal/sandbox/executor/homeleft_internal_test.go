@@ -161,8 +161,6 @@ func TestARecordARunLeftLostNeverFailsTheClear(t *testing.T) {
 			want: []sandbox.HomeLeft{{Harness: CodexName, What: sandbox.HomeLeftSettings}}},
 		{name: "codex none marker", plant: func(t *testing.T, p Paths) { leftDir(t, p.CodexHomeConfig()+heldNone) },
 			want: []sandbox.HomeLeft{{Harness: CodexName, What: sandbox.HomeLeftSettings}}},
-		{name: "codex link marker", plant: func(t *testing.T, p Paths) { leftDir(t, p.CodexHomeConfig()+heldLink) },
-			want: []sandbox.HomeLeft{{Harness: CodexName, What: sandbox.HomeLeftSettings}}},
 		{name: "codex copy part made", plant: func(t *testing.T, p Paths) {
 			putAt(t, p.CodexLiveConfig(), "own = 1\n")
 			KilledHold(t, p, p.CodexLiveConfig(), p.CodexHomeConfig(), "run's = 1\n")

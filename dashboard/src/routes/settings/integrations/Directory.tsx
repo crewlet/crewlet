@@ -64,7 +64,7 @@ import {
 import { ObjectHeader } from "~/app/frame/ObjectHeader.tsx";
 import { VendorMark } from "@crewlethq/icons";
 import { ChevronLeftGlyph, KeyGlyph, PlusGlyph } from "@crewlethq/icons/glyphs";
-import { href } from "~/app/router.tsx";
+import { href, useRoute } from "~/app/router.tsx";
 import { useFillScreen } from "~/app/fill.tsx";
 import { PHONE_BREAKPOINT } from "~/app/layout.ts";
 import { usePageLabels } from "~/app/Shell.tsx";
@@ -82,7 +82,9 @@ import {
   toolFor,
   type BuiltInService,
   type Model,
+  type Tool,
 } from "./model.ts";
+import { NewConnection } from "./Another.tsx";
 import { AppPane } from "./AppPane.tsx";
 import { SHOWN, entryOf, type Group, type Line } from "./categories.ts";
 import { active, Landing } from "./Landing.tsx";
@@ -92,8 +94,8 @@ import { GOOGLE } from "./address.ts";
 import { googlePlace } from "./google.ts";
 import { GooglePane, googleWords } from "./GooglePane.tsx";
 import { MODULE_CATEGORIES } from "./store/categories.ts";
-import { STORE, storeHref, useInstalled } from "./store/modules.ts";
-import { ModuleLogo } from "./store/parts.tsx";
+import { STORE, storeHref } from "./store/modules.ts";
+import { EntryMark, ModuleLogo } from "./EntryMark.tsx";
 import { Store } from "./store/Store.tsx";
 import type { ModuleRow } from "~/contract/modules.ts";
 
@@ -165,7 +167,7 @@ export function directoryGroups(
         key: line.key,
         href: itemHref,
         selected,
-        mark: <VendorMark vendor={app.vendor} size="md" />,
+        mark: <EntryMark entry={app} size="md" />,
         label: line.kind === "product" ? line.name : app.name,
         ...(line.kind === "product" ? { hint: app.name } : {}),
         ...(words ? { status: <StatusDot tone={words.tone}>{words.label}</StatusDot> } : {}),
@@ -192,24 +194,50 @@ export function groupsInUse(
     .filter((group) => group.lines.length > 0);
 }
 
-/** `groups` with the modules installed, each last under its category. */
+/**
+ * `groups` with the modules installed, last under their category: each
+ * connection to one, and one nobody has connected at the store's page of it.
+ */
 export function withModules(
   groups: readonly DirectoryGroup[],
   modules: readonly ModuleRow[],
-  open: string | undefined,
+  tools: readonly Tool[],
+  { kind, module }: { kind: string | undefined; module: string | undefined },
 ): DirectoryGroup[] {
   const known = new Set(MODULE_CATEGORIES.map((c) => c.key));
-  return MODULE_CATEGORIES.flatMap(({ key, heading }) => {
-    const items = modules
-      .filter((m) => (known.has(m.category) ? m.category : "other") === key)
+  const connected = tools.filter((t) => t.entry.module && t.configured);
+  const all = [
+    ...connected.map((t) => ({
+      category: t.entry.module!.category,
+      item: {
+        key: `module:${t.entry.key}`,
+        href: href(["company", "integrations", t.entry.key]),
+        selected: t.entry.key === kind,
+        mark: <EntryMark entry={t.entry} size="md" />,
+        label: t.entry.name,
+        status: (
+          <StatusDot tone={BUCKET_WORDS[t.bucket].tone}>{BUCKET_WORDS[t.bucket].label}</StatusDot>
+        ),
+      },
+    })),
+    ...modules
+      .filter((m) => !connected.some((t) => t.entry.module!.name === m.name))
       .map((m) => ({
-        key: `module:${m.name}`,
-        href: storeHref(m.name),
-        selected: m.name === open,
-        mark: <ModuleLogo logo={m.logo} size={16} />,
-        label: m.title,
-        status: <StatusDot tone="neutral">Not set up</StatusDot>,
-      }));
+        category: m.category,
+        item: {
+          key: `module:${m.name}`,
+          href: storeHref(m.name),
+          selected: m.name === module || m.name === kind,
+          mark: <ModuleLogo logo={m.logo} size={16} />,
+          label: m.title,
+          status: <StatusDot tone="neutral">Not set up</StatusDot>,
+        },
+      })),
+  ];
+  return MODULE_CATEGORIES.flatMap(({ key, heading }) => {
+    const items = all
+      .filter((x) => (known.has(x.category) ? x.category : "other") === key)
+      .map((x) => x.item);
     const group = groups.find((g) => g.key === key);
     if (!group && items.length === 0) return [];
     return [{ key, label: group?.label ?? heading, items: [...(group?.items ?? []), ...items] }];
@@ -273,9 +301,10 @@ function Directory({
   model: Model | null;
 }) {
   const services = useBuiltIns();
-  const modules = useInstalled(model !== null);
-  const installed = modules.data?.modules;
+  const installed = model?.modules.data?.modules;
   const store = kind === STORE;
+  // A CONNECTION NOBODY HAS MADE YET, named by its address with the module it is to.
+  const ofModule = useRoute().query.get("module");
   const service = services.find((s) => s.key === kind);
   const tool = model ? toolFor(model, kind) : undefined;
   const entry = CATALOG.find((e) => e.key === kind || e.surfaces.some((s) => s.key === kind));
@@ -288,7 +317,7 @@ function Directory({
     ? "Google"
     : store
       ? "Store"
-      : (service?.name ?? product?.name ?? entry?.name);
+      : (service?.name ?? product?.name ?? entry?.name ?? tool?.entry.name);
   const title = installed?.find((m) => m.name === module)?.title;
   usePageLabels(
     useMemo(
@@ -306,14 +335,14 @@ function Directory({
   const groups = useMemo(() => {
     if (!model) return directoryGroups(SHOWN, { kind, model, services });
     const inUse = directoryGroups(groupsInUse(SHOWN, model, services), { kind, model, services });
-    return withModules(inUse, installed ?? [], module);
+    return withModules(inUse, installed ?? [], model.tools, { kind, module });
   }, [kind, model, services, installed, module]);
 
   let pane: ReactNode;
   const cloud = model?.byKey.get("google_cloud");
   if (store) {
     pane = model ? (
-      <Store name={module} model={model} services={services} modules={modules} />
+      <Store name={module} model={model} services={services} modules={model.modules} />
     ) : (
       <AdminNote />
     );
@@ -332,6 +361,8 @@ function Directory({
         onDisconnect={() => disconnect(tool)}
       />
     );
+  } else if (kind && model && ofModule) {
+    pane = <NewConnection key={kind} name={kind} module={ofModule} model={model} />;
   } else if (entry) {
     pane = <HeldPane key={entry.key} entry={entry} />;
   } else if (kind) {

@@ -760,9 +760,9 @@ test("a tool waiting with the engine's reason says the reason", () => {
   const waiting = { ...sre, tool: "waiting" as const };
   expect(
     toolWords(NEUTRAL_LANE, { ...waiting, tool_reason: "the vendor is still applying the grant" }),
-  ).toBe("Waiting: the vendor is still applying the grant, Its tool server, one per agent");
+  ).toBe("Waiting: the vendor is still applying the grant, Called by Crewlet itself");
   expect(toolWords(NEUTRAL_LANE, waiting)).toBe(
-    "Waiting for the credential, Its tool server, one per agent",
+    "Waiting for the credential, Called by Crewlet itself",
   );
   expect(statusOf(NEUTRAL_LANE, waiting, false).label).toBe("In sync");
 });
@@ -930,4 +930,17 @@ test("a grant is part of a seat's draft, with its length from now and its words"
   expect(grantReach(lane, { ...g, scope: undefined })).toBe(
     "Every zone the company's agents reach",
   );
+});
+
+// CREWLET ONLY SIGNS IN AT A MODULE, so an agent off there has no account of
+// Crewlet's to keep, disable or remove: what it signed in with is forgotten.
+test("an agent off at a module is forgotten, never an account to remove", () => {
+  const sre = neutralAnswer().seats[1]!.lanes[NEUTRAL_LANE.key]!;
+  const off = { ...sre, desired: { enabled: false } };
+  expect(availableActions(NEUTRAL_LANE, off, false, false)).toEqual([]);
+  expect(offSentence(NEUTRAL_LANE, off)).toBe("Off. The next sync forgets what it signed in with.");
+  expect(offSentence(NEUTRAL_LANE, off, true)).toBe(
+    "This agent left the company. The next sync forgets what it signed in with.",
+  );
+  expect(offSentence(NEUTRAL_LANE, offLane())).toMatch(/^Off\. Turning it on lets it act here/);
 });

@@ -57,6 +57,8 @@ const (
 	cutBrief     = "check-brief-cut: answer at once, in more words than you may"
 	halfAnswer   = "check-ans" // how firstAnswer begins, all of it a reply cut short says
 	learnBrief   = "check-brief-learn: our deployments always finish at noon, answer at once"
+	leaveBrief   = "check-brief-leave: start a long command beside you, then answer"
+	leaveAnswer  = "check-answer-leave"
 	hostBrief    = "check-brief-host: answer at once"
 	hostAnswer   = "check-answer-host"
 
@@ -64,6 +66,10 @@ const (
 	// model's first command clones a repository before it ([script.source]).
 	shellWord    = "teal-42"
 	shellCommand = "echo teal-$((40+2))"
+
+	// leftCommand outlives the answer of the run that leaves it by far, and a harness
+	// that waits for it all the same costs the check a minute ([fact.asksAtOnce]).
+	leftCommand = "sleep 60"
 
 	// noteSteps is how many commands of a second each the model works while the
 	// note has not come: one harness is handed it beside its steps, by a helper
@@ -177,6 +183,11 @@ func (s *script) reply(r wiretest.Request) wiretest.Reply {
 			"subagent_type": "general-purpose", "run_in_background": false}))
 	case r.Prompted(learnBrief):
 		return answered(firstAnswer)
+	case r.Prompted(leaveBrief):
+		if shell, ok := r.Shell(); ok && len(r.Results) == 0 {
+			return called(shell.Call(map[string]any{"command": leftCommand, "background": true, "notify_on_complete": true}))
+		}
+		return answered(leaveAnswer)
 	case r.Prompted(hostBrief):
 		return answered(hostAnswer)
 	case r.Prompted(goOnBrief), r.Prompted(freshBrief):

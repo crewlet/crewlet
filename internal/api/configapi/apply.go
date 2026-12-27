@@ -436,12 +436,18 @@ func (s *Service) prepare(ctx context.Context, d draft) (*prepared, error) {
 		return nil, err
 	}
 	active := cur.revision
+	stands := true
+	if d.expect != "" && found {
+		if stands, err = s.stillStands(ctx, d.expect, cur); err != nil {
+			return nil, err
+		}
+	}
 	switch {
 	case d.requireActive && !found:
 		return nil, ErrNoActiveRevision
 	case d.expectAbsent && found:
 		return nil, &RacedError{Current: active.ID}
-	case d.expect != "" && (!found || !matchesTag(d.expect, etagOf(active))):
+	case d.expect != "" && (!found || !stands):
 		// THE SAME RULE THE HTTP GUARD USES, because callers hand this the
 		// same strings. `/setup`'s force-disconnect passes the raw
 		// `If-Match` header straight through, and a correctly-formed

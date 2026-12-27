@@ -805,6 +805,7 @@ func TestEveryFieldALaunchHandsItsBoxIsAccountedFor(t *testing.T) {
 		prose   = "text for the model, no credential position"
 		scrubed = "scrubbed as it was taken"
 		paths   = "paths and rules, no value"
+		homed   = "paths, and what a credential beside one is made of is in the set"
 		url     = "holds the opening's token, which is in the set"
 		inner   = "never written into a box"
 	)
@@ -816,7 +817,7 @@ func TestEveryFieldALaunchHandsItsBoxIsAccountedFor(t *testing.T) {
 			"SkillLoads": url, "Browser": url, "Fresh": inSet}},
 		{Given{}, map[string]string{"Env": inSet, "Setup": inSet, "MCPServers": inSet, "Secrets": inSet, "Issued": inner, "Minted": inner,
 			"IssuedFiles": paths, "SignInID": ids,
-			"EntryVars": ids, "HomePaths": paths}},
+			"EntryVars": ids, "HomePaths": homed, "OwnFolder": paths}},
 		{MCPServer{}, map[string]string{"Name": ids, "Transport": ids, "Command": ids, "Args": ids, "Env": inSet,
 			"URL": inSet, "Headers": inSet, "Secrets": inSet, "Description": prose, "Tools": ids}},
 		{Wiring{}, map[string]string{"MCPServers": inSet, "Steer": url, "Hold": url, "SkillLoads": url, "Browser": url,

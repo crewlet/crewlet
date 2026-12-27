@@ -59,7 +59,7 @@ type codexEvent struct {
 	Item     *codexItem      `json:"item"`
 	Line     json.RawMessage `json:"line"`
 	Rounds   int             `json:"rounds"`
-	// Said is a [codexNoteEvent]'s note number, 0 on any other.
+	// Said is a [noteTurnEvent]'s note number, 0 on any other.
 	Said int `json:"said"`
 	// Spawned, Active and Undelivered are a [codexSubagentsEvent]'s.
 	Spawned     *int `json:"spawned"`
@@ -134,9 +134,9 @@ type codexEvents struct {
 	subagentsWorking     int
 	subagentsUndelivered int
 	// beforeFurther is how the run stood before its newest further turn
-	// ([codexFurtherEvent]) or note turn ([codexNoteEvent]); furtherFailed and
+	// ([codexFurtherEvent]) or note turn ([noteTurnEvent]); furtherFailed and
 	// noteFailed say one failed, which leaves the run as it stood then; holdLost
-	// that the app-server went with the work the run held ([codexHoldLostEvent]).
+	// that the app-server went with the work the run held ([holdLostEvent]).
 	beforeFurther codexEnding
 	furtherFailed bool
 	noteFailed    bool
@@ -259,17 +259,17 @@ func (d *codexEvents) Line(line []byte) {
 		d.capped = max(ev.Rounds, 1)
 	case codexFurtherEvent:
 		d.beforeFurther, d.noteOwed = d.ending(), 0
-	case codexNoteEvent:
+	case noteTurnEvent:
 		d.beforeFurther, d.noteOwed, d.saidBefore = d.ending(), max(ev.Said, 0), d.holdSaid
 	case codexFurtherFailedEvent:
 		d.restore(d.beforeFurther)
 		d.furtherFailed = true
-	case codexNoteFailedEvent:
+	case noteTurnFailedEvent:
 		d.restore(d.beforeFurther)
 		d.noteFailed, d.holdSaid, d.noteOwed = true, d.saidBefore, 0
 	case codexServerUnknownEvent:
 		d.transcript.add(activityline.Words(activityline.TagNote, codexServerUnknownWords+ev.Message))
-	case codexHoldLostEvent:
+	case holdLostEvent:
 		d.holdLost = true
 		d.transcript.add(activityline.Words(activityline.TagError, codexHoldLostWords))
 	case codexSubagentsEvent:
@@ -583,8 +583,8 @@ func (d *codexEvents) restore(e codexEnding) {
 const codexDeliveryFailedWords = "(the turn that was to hand the main agent its sub-agents' results failed, " +
 	"so this answer is the one it gave before them)"
 
-// codexNoteFailedWords is what a run whose note turn failed adds to its answer.
-const codexNoteFailedWords = "(the turn that was to give the main agent the engine's note failed, so this " +
+// noteTurnFailedWords is what a run whose note turn failed adds to its answer.
+const noteTurnFailedWords = "(the turn that was to give the main agent the engine's note failed, so this " +
 	"answer is the one it gave before it)"
 
 // codexServerUnknownWords begins what a held run's record says where a turn
@@ -855,7 +855,7 @@ func (d *codexEvents) Result() sandbox.Result {
 		res.Text = withNote(res.Text, codexDeliveryFailedWords)
 	}
 	if d.noteFailed {
-		res.Text = withNote(res.Text, codexNoteFailedWords)
+		res.Text = withNote(res.Text, noteTurnFailedWords)
 	}
 	if d.answerDropped > 0 {
 		res.Text = withNote(res.Text, fmt.Sprintf("(%s more of the answer not kept: past the %s a run's "+
