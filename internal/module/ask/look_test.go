@@ -129,6 +129,9 @@ func TestAPartIsInTheAtlasesWords(t *testing.T) {
 	}{
 		"an entry":            {entry(func(map[string]any) {}), ""},
 		"none":                {map[string]any{"entries": []any{}}, ""},
+		"over":                {map[string]any{"over": 20000}, "there are more than 20000"},
+		"over, and entries":   {map[string]any{"over": 20000, "entries": []any{}}, "stands in place of the entries"},
+		"over less than none": {map[string]any{"over": -1}, "is over -1"},
 		"nothing said":        {map[string]any{}, "has no entries"},
 		"a kind of its own":   {entry(func(e map[string]any) { e["kind"] = "gadget" }), `the kind "gadget"`},
 		"a fact of its own":   {entry(func(e map[string]any) { e["says"] = map[string]string{"colour": "red"} }), `says "colour"`},
@@ -148,6 +151,12 @@ func TestAPartIsInTheAtlasesWords(t *testing.T) {
 				return c.answer, nil
 			}
 			got, err := b.Atlas(t.Context(), &b.Definition.Atlas.Parts[0])
+			if over, ok := errors.AsType[*Over](err); ok {
+				if over.Than != 20000 || over.Error() != c.want {
+					t.Errorf("is over %d: %v, want %q", over.Than, over, c.want)
+				}
+				return
+			}
 			if c.want != "" {
 				if run := failed(t, err); run.Reason != host.Broke || !strings.Contains(run.Why, c.want) {
 					t.Errorf("says %v, want %q", run, c.want)

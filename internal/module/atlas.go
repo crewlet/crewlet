@@ -45,6 +45,9 @@ type AtlasPart struct {
 	Needs    string
 	Optional bool
 
+	// Does is what the vendor does for the company where the part has an entry.
+	Does []atlas.Capability
+
 	// Holds is what an answer may be about, and so what stays as it was where the
 	// vendor refuses the part.
 	Holds []AtlasHeld
@@ -52,8 +55,13 @@ type AtlasPart struct {
 
 // AtlasHeld is every claim about the entries of one kind, or one relation of
 // the entries of the kinds in From, to those of the kinds in To or to any.
+//
+// Under narrows Kind to the entries whose key has it after the vendor
+// (`cloudflare/workers/shop`): one kind is often several listings, each behind a
+// permission of its own.
 type AtlasHeld struct {
 	Kind     atlas.Kind
+	Under    string
 	Relation atlas.Relation
 	From     []atlas.Kind
 	To       []atlas.Kind
@@ -65,8 +73,20 @@ func (h AtlasHeld) relates(relation atlas.Relation, from, to atlas.Kind) bool {
 	return h.Relation == relation && slices.Contains(h.From, from) && (len(h.To) == 0 || slices.Contains(h.To, to))
 }
 
-// meets reports whether h and o name one relation between the same two kinds.
+// has reports whether r is an entry of the kind h holds, where h holds it.
+func (h AtlasHeld) has(r atlas.Ref) bool {
+	if h.Kind != r.Kind || h.Under == "" {
+		return h.Kind == r.Kind
+	}
+	_, own, _ := strings.Cut(r.Key, "/")
+	return strings.HasPrefix(own, h.Under+"/")
+}
+
+// meets reports whether an entry or a relation can be both h's and o's.
 func (h AtlasHeld) meets(o AtlasHeld) bool {
+	if h.Kind != "" {
+		return h.Kind == o.Kind && (h.Under == "" || o.Under == "" || h.Under == o.Under)
+	}
 	return h.Relation != "" && h.Relation == o.Relation &&
 		slices.ContainsFunc(h.From, func(k atlas.Kind) bool { return slices.Contains(o.From, k) }) &&
 		(len(h.To) == 0 || len(o.To) == 0 || slices.ContainsFunc(h.To, func(k atlas.Kind) bool { return slices.Contains(o.To, k) }))
@@ -74,28 +94,40 @@ func (h AtlasHeld) meets(o AtlasHeld) bool {
 
 // PartOf is the part c came from, and nil where none holds such a claim. A
 // relation a part names is that part's, and any other claim that of the part its
-// entry's kind is.
+// entry is.
 func (a Atlas) PartOf(c atlas.Claim) *AtlasPart {
-	return a.partOf(c.Subject.Kind, c.Facet.Relation, c.Facet.Target.Entry.Kind)
-}
-
-func (a Atlas) partOf(of atlas.Kind, relation atlas.Relation, to atlas.Kind) *AtlasPart {
 	holds := func(fits func(AtlasHeld) bool) *AtlasPart {
 		if i := slices.IndexFunc(a.Parts, func(p AtlasPart) bool { return slices.ContainsFunc(p.Holds, fits) }); i >= 0 {
 			return &a.Parts[i]
 		}
 		return nil
 	}
-	if relation != "" {
-		if p := holds(func(h AtlasHeld) bool { return h.relates(relation, of, to) }); p != nil {
+	if relation := c.Facet.Relation; relation != "" {
+		if p := holds(func(h AtlasHeld) bool { return h.relates(relation, c.Subject.Kind, c.Facet.Target.Entry.Kind) }); p != nil {
 			return p
 		}
 	}
-	return holds(func(h AtlasHeld) bool { return h.Kind == of })
+	return holds(func(h AtlasHeld) bool { return h.has(c.Subject) })
 }
 
-// claims reports whether a part holds the entries of kind k.
-func (a Atlas) claims(k atlas.Kind) bool { return a.partOf(k, "", "") != nil }
+// Holds reports whether part p is one c came from, and so whether c stays while p is
+// not read. What the vendor does for the company is said by every part that does it.
+func (a Atlas) Holds(p *AtlasPart, c atlas.Claim) bool {
+	if c.Subject.Kind == atlas.KindAccount && c.Facet.Fact == atlas.FactCapability {
+		does := atlas.Capability(c.Value.Text)
+		if slices.ContainsFunc(a.Parts, func(p AtlasPart) bool { return slices.Contains(p.Does, does) }) {
+			return slices.Contains(p.Does, does)
+		}
+	}
+	return a.PartOf(c) == p
+}
+
+// claims reports whether a part holds entries of kind k.
+func (a Atlas) claims(k atlas.Kind) bool {
+	return slices.ContainsFunc(a.Parts, func(p AtlasPart) bool {
+		return slices.ContainsFunc(p.Holds, func(h AtlasHeld) bool { return h.Kind == k })
+	})
+}
 
 const maxAtlasParts = 16
 
@@ -104,6 +136,12 @@ const maxAtlasParts = 16
 var partKinds = slices.DeleteFunc(slices.Clone(atlas.Kinds), func(k atlas.Kind) bool {
 	return k == atlas.KindModel || k == atlas.KindToolServer
 })
+
+// sharedKinds are the kinds without a vendor in their key: what two vendors say of a
+// name, an address, a service or a repository is said of one entry.
+var sharedKinds = []atlas.Kind{
+	atlas.KindDomain, atlas.KindHostname, atlas.KindEndpoint, atlas.KindService, atlas.KindRepository, atlas.KindPipeline,
+}
 
 func (a at) atlas() Atlas {
 	var out Atlas
@@ -119,15 +157,7 @@ func (a at) atlas() Atlas {
 			out.Account = v.template(maxLabel, spot{half: companyHalf, optional: true})
 			v.r.account = v
 		},
-		"does": func(v at) {
-			v.oneOrMore(len(atlas.Capabilities), func(v at) {
-				does := oneOf(v, atlas.Capabilities)
-				if does != "" && slices.Contains(out.Does, does) {
-					v.fail("is here twice")
-				}
-				out.Does = append(out.Does, does)
-			})
-		},
+		"does": func(v at) { out.Does = v.capabilities() },
 		"parts": func(v at) {
 			v.named(maxAtlasParts, func(name string, v at) { out.Parts = append(out.Parts, v.atlasPart(name, out)) })
 		},
@@ -144,6 +174,18 @@ func (a at) atlas() Atlas {
 	return out
 }
 
+func (a at) capabilities() []atlas.Capability {
+	var out []atlas.Capability
+	a.oneOrMore(len(atlas.Capabilities), func(v at) {
+		does := oneOf(v, atlas.Capabilities)
+		if does != "" && slices.Contains(out, does) {
+			v.fail("is here twice")
+		}
+		out = append(out, does)
+	})
+	return out
+}
+
 // ownable are the kinds of name a vendor can say is the company's.
 var ownable = []atlas.Kind{atlas.KindDomain, atlas.KindHostname}
 
@@ -157,15 +199,13 @@ func (a at) atlasPart(name string, before Atlas) AtlasPart {
 		"label":    func(v at) { p.Label = v.phrase(maxLabel) },
 		"needs":    func(v at) { p.Needs = v.phrase(maxArgAbout) },
 		"optional": func(v at) { p.Optional = v.flag() },
+		"does":     func(v at) { p.Does = v.capabilities() },
 		"holds": func(v at) {
 			v.oneOrMore(len(atlas.Kinds)+len(atlas.Relations), func(v at) {
 				h := v.atlasHeld()
 				all := Atlas{Parts: append(slices.Clone(before.Parts), p)}
-				switch {
-				case h.Kind != "" && all.claims(h.Kind):
-					v.fail("holds %s a second time: what is told of an entry comes from one part", h.Kind)
-				case h.Relation != "" && all.names(h):
-					v.fail("holds %s a second time: what is told of an entry comes from one part", h.Relation)
+				if (h.Kind != "" || h.Relation != "") && all.names(h) {
+					v.fail("holds %s a second time: what is told of an entry comes from one part", cmp.Or(string(h.Kind), string(h.Relation)))
 				}
 				p.Holds = append(p.Holds, h)
 			})
@@ -175,7 +215,7 @@ func (a at) atlasPart(name string, before Atlas) AtlasPart {
 	return p
 }
 
-// names reports whether a part holds, by its name, a relation that h does.
+// names reports whether a part holds, by its name, something that h does.
 func (a Atlas) names(h AtlasHeld) bool {
 	return slices.ContainsFunc(a.Parts, func(p AtlasPart) bool { return slices.ContainsFunc(p.Holds, h.meets) })
 }
@@ -183,7 +223,13 @@ func (a Atlas) names(h AtlasHeld) bool {
 func (a at) atlasHeld() AtlasHeld {
 	var h AtlasHeld
 	a.object(keys{
-		"kind":     func(v at) { h.Kind = oneOf(v, partKinds) },
+		"kind": func(v at) { h.Kind = oneOf(v, partKinds) },
+		"under": func(v at) {
+			h.Under = v.phrase(maxLabel)
+			if _, err := atlas.NewRef(atlas.KindWorkload, "vendor/"+h.Under+"/name"); h.Under != "" && (err != nil || strings.Contains(h.Under, "/")) {
+				v.fail("must be the part of a key after the vendor's name: letters, digits and . _ ~ : + -")
+			}
+		},
 		"relation": func(v at) { h.Relation = oneOf(v, atlas.Relations) },
 		"from": func(v at) {
 			v.oneOrMore(len(partKinds), func(v at) { h.From = append(h.From, oneOf(v, partKinds)) })
@@ -199,20 +245,19 @@ func (a at) atlasHeld() AtlasHeld {
 		a.fail("holds a kind, or a relation and what it is from, not both")
 	case h.Kind == "" && ((h.Relation != "") != (h.From != nil) || h.To != nil && h.From == nil):
 		a.fail("needs a relation together with what it is from")
+	case h.Under != "" && (h.Kind == "" || h.Kind == atlas.KindAccount || slices.Contains(sharedKinds, h.Kind)):
+		a.fail("has an under, which only a kind with the vendor's name in its key can have")
 	}
 	return h
 }
 
 // Tells refuses an entry the module's program may say nothing of: one the engine
-// names itself, and one whose key begins with another vendor's name. A name, an
-// address, a service and a repository have no vendor in their key, and what two
-// vendors say of one is one entry on the atlas.
+// names itself, and one whose key begins with another vendor's name.
 func (d *Definition) Tells(r atlas.Ref) error {
 	if _, engines := r.EngineNamed(); engines {
 		return errors.New("an entry the engine names itself")
 	}
-	switch r.Kind {
-	case atlas.KindDomain, atlas.KindHostname, atlas.KindEndpoint, atlas.KindService, atlas.KindRepository, atlas.KindPipeline:
+	if slices.Contains(sharedKinds, r.Kind) {
 		return nil
 	}
 	first, _, _ := strings.Cut(r.Key, "/")

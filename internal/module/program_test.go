@@ -137,6 +137,14 @@ func TestAWrongProgramIsRefusedWithItsLine(t *testing.T) {
 		"a target alone":                    {[]string{"{relation: monitored_by, from: service, to: monitor}", "{to: monitor}"}, "needs a relation together with what it is from"},
 		"a relation from nothing":           {[]string{"{relation: monitored_by, from: service, to: monitor}", "{relation: monitored_by}"}, "needs a relation together with what it is from"},
 		"a kind and a relation":             {[]string{"{relation: monitored_by, from: service, to: monitor}", "{kind: host, relation: monitored_by, from: service}"}, "not both"},
+		"one kind, under and whole":         {[]string{"{kind: domain}]", "{kind: domain}, {kind: monitor, under: alert}]"}, "atlas.parts.alerts.holds[0] holds monitor a second time"},
+		"one kind, under one name twice":    {[]string{"{kind: domain}]", "{kind: domain}, {kind: host, under: vm}, {kind: host, under: vm}]"}, "atlas.parts.projects.holds[3] holds host a second time"},
+		"under two names":                   {[]string{"{kind: monitor}", "{kind: monitor, under: alert/eu}"}, "under must be the part of a key after the vendor's name"},
+		"under, without a vendor's key":     {[]string{"{kind: domain}]", "{kind: domain, under: eu}]"}, "has an under, which only a kind with the vendor's name in its key"},
+		"an account under a name":           {[]string{"{kind: domain}]", "{kind: vendor_account, under: eu}]"}, "has an under, which only a kind with the vendor's name in its key"},
+		"a relation under a name":           {[]string{"from: service, to: monitor}", "from: service, under: alert}"}, "has an under, which only a kind with the vendor's name in its key"},
+		"a part that does one thing twice":  {[]string{"      optional: true\n", "      optional: true\n      does: [monitoring, monitoring]\n"}, "atlas.parts.alerts.does[1] is here twice"},
+		"a part that does what nobody does": {[]string{"      optional: true\n", "      optional: true\n      does: alarms\n"}, "atlas.parts.alerts.does is \"alarms\": choose"},
 		"what the engine declares":          {[]string{"{kind: monitor}", "{kind: model_provider}"}, "is \"model_provider\": choose"},
 		"a name nobody holds":               {[]string{"owns: domain", "owns: hostname"}, "atlas.owns has hostname, and no part holds any"},
 		"a thing nobody owns by a name":     {[]string{"owns: domain", "owns: service"}, "atlas.owns is \"service\": choose"},
@@ -251,6 +259,24 @@ func TestAProgramReachesTheDefinitionsHostsAlone(t *testing.T) {
 	u, _ := url.Parse("https://meter.internal:8443/api")
 	if _, _, err := d.Reaches(u, func(string) (any, bool, error) { return nil, false, away }); !errors.Is(err, away) {
 		t.Errorf("a store that gives no answer reads as %v", err)
+	}
+}
+
+// TestPartsShareAKind holds that parts with one kind each hold the entries under their
+// own name, and that nothing else of the kind is anybody's.
+func TestPartsShareAKind(t *testing.T) {
+	a := mustParse(t, meter(t, "{kind: domain}]", "{kind: domain}, {kind: workload, under: jobs}]", "{kind: monitor}", "{kind: monitor}, {kind: workload, under: sites}")).Atlas
+	for key, want := range map[string]string{
+		"meter/jobs/shop": "projects", "meter/jobs/eu/shop": "projects", "meter/sites/shop": "alerts",
+		"meter/jobs": "", "meter/jobsite/shop": "", "meter/shop/jobs": "",
+	} {
+		got := ""
+		if p := a.PartOf(atlas.Claim{Subject: atlas.MustRef(atlas.KindWorkload, key)}); p != nil {
+			got = p.Name
+		}
+		if got != want {
+			t.Errorf("%s is part %q's, want %q", key, got, want)
+		}
 	}
 }
 
