@@ -36,6 +36,12 @@ var oddities = map[mailread.SignKind]string{
 	mailread.SignBrokenLine:    "a header line that can't be read",
 }
 
+// leftOpen is said of an email that its signature alone proves, and that one without being
+// over the lines that say how to read the text. Whoever has such an email can send it on
+// with other ones, and show of the words that were signed what he likes: of an answer to
+// him, only what it quotes of his. Many an honest signature is like that, so it is no no.
+const leftOpen = "a signature that leaves open how the text is divided and encoded, so whoever sent it on could choose which words show"
+
 // facts are what is odd about an email, in the engine's words and with an example of the
 // email's own. None decides anything here: they are for the check.
 //
@@ -65,6 +71,9 @@ func facts(p mailproof.Result, helo string, m mailread.Message, domain string, o
 		return within(r.Address.Domain(), append(slices.Clip(own), domain))
 	}) {
 		say("To and Cc name nobody at the company", "")
+	}
+	if slices.Contains(p.Unproven, mailproof.LineContentType) || slices.Contains(p.Unproven, mailproof.LineContentTransferEncoding) {
+		say(leftOpen, "")
 	}
 	if _, err := mailtext.ParseDomain(helo); err != nil {
 		say("a mail server that gives itself no proper name", "")

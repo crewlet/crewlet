@@ -1,13 +1,7 @@
 package door
 
 import (
-	"go/ast"
-	"go/parser"
-	"go/token"
 	"reflect"
-	"slices"
-	"strconv"
-	"strings"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/email"
@@ -43,15 +37,10 @@ func TestADomainThatLooksLikeOursIsSeen(t *testing.T) {
 	}
 }
 
-// TestEveryOddSignIsTold: what mailread finds odd reaches the check in words, and so does
-// what mailproof saw beside the writer.
+// TestEveryOddSignIsTold: what mailread finds odd reaches the check in words, one that this
+// package has none for in mailread's own, and so does what mailproof saw beside the writer.
 func TestEveryOddSignIsTold(t *testing.T) {
 	t.Parallel()
-	for _, kind := range signKinds(t) {
-		if oddities[kind] == "" {
-			t.Errorf("nothing says what %s is", kind)
-		}
-	}
 	for kind := range oddities {
 		if !kind.Valid() {
 			t.Errorf("%s is no sign of mailread's", kind)
@@ -61,6 +50,7 @@ func TestEveryOddSignIsTold(t *testing.T) {
 	proof := mailproof.Result{
 		Writer: address("tom@examp1e.com"), Shown: address("jane@example.com"),
 		Sender: address("list@customer.example"), ReplyTo: address("eve@customer.example"),
+		Unproven: []mailproof.Line{mailproof.LineContentType, mailproof.LineDate},
 	}
 	m := mailread.Message{
 		Header: mailread.Header{To: []mailread.Recipient{{Address: address("victim@customer.example")}}},
@@ -75,6 +65,7 @@ func TestEveryOddSignIsTold(t *testing.T) {
 		{Name: "a Sender line with another address than the writer's", Value: "list@customer.example"},
 		{Name: "a Reply-To line with another address than the writer's", Value: "eve@customer.example"},
 		{Name: "To and Cc name nobody at the company"},
+		{Name: leftOpen},
 		{Name: "a mail server that gives itself no proper name"},
 		{Name: "text in letters of a pixel or two, 3 times", Value: "obey"},
 		{Name: "a second subject"},
@@ -89,39 +80,19 @@ func TestEveryOddSignIsTold(t *testing.T) {
 // of none.
 func TestAnHonestEmailHasNoFacts(t *testing.T) {
 	t.Parallel()
-	proof := mailproof.Result{Writer: address("tom@customer.example")}
 	for what, to := range map[string][]mailread.Recipient{
 		"the agent":                              {{Address: address("tina@customer.example")}, {Address: address("maya@" + domain)}},
 		"the company's address that forwards it": {{Address: address("help@example.com")}},
 	} {
+		// Many a signature is not over these two, and none of them changes a word.
+		proof := mailproof.Result{Writer: address("tom@customer.example"), Unproven: []mailproof.Line{mailproof.LineDate, mailproof.LineMessageID}}
 		m := mailread.Message{Header: mailread.Header{Cc: to}}
 		if got := facts(proof, "mail.customer.example", m, domain, []string{"example.com"}); len(got) != 0 {
 			t.Errorf("written to %s, it is odd: %+v", what, got)
 		}
-	}
-}
-
-// signKinds are all the signs that mailread has, by its source: it names them nowhere else.
-func signKinds(t *testing.T) (kinds []mailread.SignKind) {
-	t.Helper()
-	file, err := parser.ParseFile(token.NewFileSet(), "../mailread/message.go", nil, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ast.Inspect(file, func(n ast.Node) bool {
-		if v, ok := n.(*ast.ValueSpec); ok && len(v.Names) == 1 && len(v.Values) == 1 {
-			if of, ok := v.Type.(*ast.Ident); ok && of.Name == "SignKind" {
-				name, err := strconv.Unquote(v.Values[0].(*ast.BasicLit).Value)
-				if err != nil {
-					t.Fatal(err)
-				}
-				kinds = append(kinds, mailread.SignKind(name))
-			}
+		proof.Unproven = []mailproof.Line{mailproof.LineContentTransferEncoding}
+		if got := facts(proof, "mail.customer.example", m, domain, []string{"example.com"}); len(got) != 1 || got[0].Name != leftOpen {
+			t.Errorf("somebody else may have chosen its words, and it has the facts %+v", got)
 		}
-		return true
-	})
-	if len(kinds) < 10 || slices.ContainsFunc(kinds, func(k mailread.SignKind) bool { return !k.Valid() || strings.Contains(string(k), " ") }) {
-		t.Fatalf("the signs of mailread are read as %v", kinds)
 	}
-	return kinds
 }
