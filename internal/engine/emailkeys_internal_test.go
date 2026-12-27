@@ -115,6 +115,11 @@ func TestTheSigningKeyIsMadeWithTheMailDomain(t *testing.T) {
 		if made == nil || !same(made, storedEmailKey(t, e)) {
 			t.Fatal("a mail domain was named, email is off, and there is no key to publish")
 		}
+		time.Sleep(10 * time.Minute)
+		synctest.Wait()
+		if e.emailKey() != made { // the signer itself, since a second read makes another one
+			t.Error("the node reads the key again while it holds it")
+		}
 		for _, domain := range []string{"", "agents.example.net"} {
 			if !same(apply(domain), made) || !same(storedEmailKey(t, e), made) {
 				t.Errorf("with the mail domain %q the company has another key", domain)
