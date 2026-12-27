@@ -36,6 +36,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/httpx"
@@ -74,12 +75,22 @@ type Reference struct {
 	Version    string
 }
 
+// Each compiled at its first use: every push's hook starts the binary and reads
+// no address.
 var (
-	hostShape = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+(:[0-9]{1,5})?$`)
+	hostShape = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+(:[0-9]{1,5})?$`)
+	})
 	// The two shapes the distribution protocol gives a name and a tag.
-	repositoryShape = regexp.MustCompile(`^[a-z0-9]+((\.|_|__|-+)[a-z0-9]+)*(/[a-z0-9]+((\.|_|__|-+)[a-z0-9]+)*)*$`)
-	versionShape    = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$`)
-	digestShape     = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)
+	repositoryShape = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^[a-z0-9]+((\.|_|__|-+)[a-z0-9]+)*(/[a-z0-9]+((\.|_|__|-+)[a-z0-9]+)*)*$`)
+	})
+	versionShape = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$`)
+	})
+	digestShape = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)
+	})
 )
 
 // maxRepository is the protocol's bound on a name.
@@ -95,11 +106,11 @@ func ParseReference(s string) (Reference, error) {
 		return Reference{}, fmt.Errorf("%q must be written without %s", s, s[:strings.Index(s, "://")+3])
 	case strings.Contains(s, "@"):
 		return Reference{}, fmt.Errorf("%q holds a digest; write the address and its version, and the digest apart", s)
-	case !hostShape.MatchString(host):
+	case !hostShape().MatchString(host):
 		return Reference{}, fmt.Errorf("%q must begin with a registry's host, such as ghcr.io/acme/crewlet-stripe", s)
-	case !repositoryShape.MatchString(repository) || len(repository) > maxRepository:
+	case !repositoryShape().MatchString(repository) || len(repository) > maxRepository:
 		return Reference{}, fmt.Errorf("%q must name a repository after the host, in small letters, such as ghcr.io/acme/crewlet-stripe", s)
-	case versioned && !versionShape.MatchString(version):
+	case versioned && !versionShape().MatchString(version):
 		return Reference{}, fmt.Errorf("%q must end with a version, such as :2.1.0", s)
 	}
 	return Reference{Host: host, Repository: repository, Version: version}, nil
@@ -187,7 +198,7 @@ func (c *Client) resolve(ctx context.Context, r Reference) (string, error) {
 		return "", fmt.Errorf("it is an image of %d layers, not a module, which has one", len(manifest.Layers))
 	}
 	layer := manifest.Layers[0]
-	if !digestShape.MatchString(layer.Digest) {
+	if !digestShape().MatchString(layer.Digest) {
 		return "", fmt.Errorf("its layer is named %.80q, and a module's is named by its SHA-256", layer.Digest)
 	}
 	if layer.Size > pack.MaxArchive {
@@ -253,7 +264,7 @@ func (c *Client) Fetch(ctx context.Context, r Reference, digest string) ([]byte,
 }
 
 func (c *Client) fetch(ctx context.Context, r Reference, digest string) ([]byte, error) {
-	if !digestShape.MatchString(digest) {
+	if !digestShape().MatchString(digest) {
 		return nil, fmt.Errorf("the digest %.80q must be sha256: and 64 hex digits", digest)
 	}
 	ctx, cancel := context.WithTimeoutCause(ctx, fetchWithin, errSlow)
@@ -383,11 +394,13 @@ func (c *Client) token(ctx context.Context, challenge string, r Reference, actio
 
 // parameter is one `name="value"` of a challenge; a quoted value may hold a
 // comma, as a scope of two actions does.
-var parameter = regexp.MustCompile(`([A-Za-z_]+)=(?:"([^"]*)"|([^",\s]+))`)
+var parameter = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`([A-Za-z_]+)=(?:"([^"]*)"|([^",\s]+))`)
+})
 
 func parameters(s string) map[string]string {
 	out := map[string]string{}
-	for _, m := range parameter.FindAllStringSubmatch(s, -1) {
+	for _, m := range parameter().FindAllStringSubmatch(s, -1) {
 		out[strings.ToLower(m[1])] = m[2] + m[3]
 	}
 	return out
