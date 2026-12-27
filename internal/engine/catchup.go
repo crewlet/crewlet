@@ -21,8 +21,8 @@ import (
 
 // StartWebhookEdge begins what a node owes its vendors while its edge
 // serves: the edge's heartbeat at once, and, once ready reports the node's
-// own readiness verdict true, one catch-up asking GitHub and GitLab to
-// redeliver what failed while it was away (ADR-0193). Call it once the
+// own readiness verdict true, one catch-up asking each vendor that can to
+// send again what failed while it was away (ADR-0193). Call it once the
 // listeners serve; [Engine.Drain] ends it first. Once, and never on a
 // draining node.
 func (e *Engine) StartWebhookEdge(ctx context.Context, ready func(context.Context) bool) {
@@ -155,19 +155,25 @@ func (e *Engine) githubCatchUp(ctx context.Context, company *Company, cfg *confi
 			log.Warn("webhook_catchup_unreadable", "vendor", "github", "error", err)
 		}
 		for _, hook := range hooks {
-			out = append(out, &githubHook{
-				name: hook.String(), credential: githubTokenCredential,
-				list: func(ctx context.Context, since time.Time) ([]github.Delivery, error) {
-					return client.HookDeliveries(ctx, hook, since)
-				},
-				ask: func(ctx context.Context, id int64) error {
-					return client.RedeliverHook(ctx, hook, id)
-				},
-			})
+			out = append(out, githubTokenHook(client, hook))
 		}
 	}
 	apiBase, _ := cfg.Bases(env.LookupOK)
 	return append(out, githubAppHooks(ctx, e.githubSeatApps(company, env), apiBase, e.webhookBase)...)
+}
+
+// githubTokenHook is an organization's or a repository's hook, read and asked
+// with the org token.
+func githubTokenHook(client *github.Client, hook github.HookRef) *githubHook {
+	return &githubHook{
+		name: hook.String(), credential: githubTokenCredential,
+		list: func(ctx context.Context, since time.Time) ([]github.Delivery, error) {
+			return client.HookDeliveries(ctx, hook, since)
+		},
+		ask: func(ctx context.Context, id string) error {
+			return client.RedeliverHook(ctx, hook, id)
+		},
+	}
 }
 
 // githubAppHooks is each seat's own app hook that delivers to base, each app
@@ -207,7 +213,7 @@ func githubAppHooks(ctx context.Context, seats []github.SeatApp, apiBase, base s
 type githubHook struct {
 	name, credential string
 	list             func(ctx context.Context, since time.Time) ([]github.Delivery, error)
-	ask              func(ctx context.Context, id int64) error
+	ask              func(ctx context.Context, id string) error
 }
 
 func (h *githubHook) Name() string        { return "github " + h.name }
@@ -228,11 +234,13 @@ func (h *githubHook) Failed(ctx context.Context) ([]redeliver.Failure, error) {
 	attempts := make([]redeliver.Attempt, 0, len(deliveries))
 	for _, d := range deliveries {
 		attempts = append(attempts, redeliver.Attempt{
-			ID: d.GUID, Attempt: d.ID, At: d.DeliveredAt,
+			ID: d.GUID, Attempt: strconv.FormatInt(d.ID, 10), At: d.DeliveredAt,
 			Status: d.StatusCode, Redelivery: d.Redelivery,
 		})
 	}
-	return redeliver.Pending("github", attempts), nil
+	// UNDER NO AGENT'S ADDRESS, an app's too: GitHub gives an event one GUID at every
+	// hook, and the edge takes it once, by whichever copy comes first.
+	return redeliver.Pending("github", "", attempts), nil
 }
 
 func (h *githubHook) Redeliver(ctx context.Context, f redeliver.Failure) error {
@@ -306,7 +314,7 @@ func (h *gitlabHook) Failed(ctx context.Context) ([]redeliver.Failure, error) {
 	if err != nil {
 		return nil, vendorLimited(err)
 	}
-	return redeliver.Pending("gitlab", gitlabAttempts(events)), nil
+	return redeliver.Pending("gitlab", "", gitlabAttempts(events)), nil
 }
 
 func (h *gitlabHook) Redeliver(ctx context.Context, f redeliver.Failure) error {
@@ -324,7 +332,7 @@ func gitlabAttempts(events []gitlab.HookEvent) []redeliver.Attempt {
 	for _, e := range sorted {
 		id := e.DeliveryID()
 		out = append(out, redeliver.Attempt{
-			ID: id, Attempt: e.ID, At: e.CreatedAt,
+			ID: id, Attempt: strconv.FormatInt(e.ID, 10), At: e.CreatedAt,
 			Status: redeliver.ParseStatus(e.ResponseStatus), Redelivery: seen[id],
 		})
 		seen[id] = true
