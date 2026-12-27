@@ -284,6 +284,10 @@ func (e *Engine) reanchorInputs(ctx context.Context, running *runningLog) (state
 // ([Engine.ReanchorStatusWithin]).
 var errTimeUp = errors.New("engine: the time was up before the log was read")
 
+// errRemovedUnstated is a trim's row that can be read and doesn't say what the trim removed of the live log
+// ([statelog.Removed.Unstated]). The next trim writes one that does.
+var errRemovedUnstated = errors.New("engine: the trim's row doesn't say what it removed of this log")
+
 // walkUntil runs walk, whose time goes with a log's length, until by, zero for as long as it
 // takes: [errTimeUp] where that was too short.
 func walkUntil(ctx context.Context, by time.Time, walk func(context.Context) error) error {
@@ -330,7 +334,8 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 	// stream differs at every sequence too, but [statelog.ReanchorInputs.Case]
 	// decides that case by the instant first.
 	s := e.core.Load().log
-	_, in.Diverged, err = statelog.CheckpointDiverged(ctx, running.log, checkpoint, s.removedOf(running.domain))
+	trim := s.trimWord(running.domain)
+	_, in.Diverged, err = statelog.CheckpointDiverged(ctx, running.log, checkpoint, trim)
 	if err != nil {
 		return statelog.ReanchorInputs{}, reanchorUnread(err, "whether %s still "+
 			"holds the record at this node's checkpoint couldn't be read, and it "+
@@ -347,7 +352,7 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 		// above it: whether they can go on from there ([statelog.RepeatOf]).
 		stands := checkpoint
 		stands.Opener = statelog.Opener{}
-		_, another, standsErr := statelog.CheckpointDiverged(ctx, running.log, stands, s.removedOf(running.domain))
+		_, another, standsErr := statelog.CheckpointDiverged(ctx, running.log, stands, trim)
 		if standsErr != nil {
 			return statelog.ReanchorInputs{}, reanchorUnread(standsErr, "whether %s still holds the record "+
 				"this node's rows stand on couldn't be read, and it decides whether they can go on from "+
@@ -357,8 +362,7 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 		var with []statelog.Opener
 		earlier, lostErr := statelog.EarlierOpeners(ctx, s.estate().Reader(), checkpoint)
 		if lostErr == nil {
-			with, lostErr = statelog.LostWith(ctx, running.log, checkpoint, earlier, stats.LastSeq,
-				s.removedOf(running.domain))
+			with, lostErr = statelog.LostWith(ctx, running.log, checkpoint, earlier, stats.LastSeq, trim)
 		}
 		if lostErr != nil {
 			return statelog.ReanchorInputs{}, reanchorUnread(lostErr, "which of this node's earlier "+
@@ -375,8 +379,13 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 		case which == statelog.ReanchorRecreated && !in.KeyedTo.IsZero():
 			name := running.domain.Name()
 			gone, floorErr := readFloorsOf(ctx, s.fleet, []string{name}).removed(name, stats.CreatedAt, stats.LastSeq)
-			in.LacksUnread = stats.FirstSeq > 1 && (floorErr != nil || gone.Unstated)
-			in.Lacks = !in.LacksUnread && lacksRemoved(running.domain, rowsOn(checkpoint, stats),
+			if floorErr == nil && gone.Unstated {
+				floorErr = errRemovedUnstated
+			}
+			if stats.FirstSeq > 1 {
+				in.LacksUnread = floorErr
+			}
+			in.Lacks = in.LacksUnread == nil && lacksRemoved(running.domain, rowsOn(checkpoint, stats),
 				stats.FirstSeq, gone, time.Now())
 			in.RemovedAt = gone.NewestAt
 			in.LacksSince = stats.CreatedAt
@@ -388,7 +397,7 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 					"from there", stream)
 			}
 			in.Start, in.LacksSince = from.start, checkpoint.NewestAt
-			in.Lacks, in.LacksUnread, in.RemovedAt = from.lacks, fromErr != nil, from.removedAt
+			in.Lacks, in.LacksUnread, in.RemovedAt = from.lacks, fromErr, from.removedAt
 		}
 		return in, nil
 	}
@@ -404,7 +413,7 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 	// A FLOOR SHOWS A GENERATION WHOSE RECORD THE TRIM REMOVED, so one that can't be read
 	// leaves open whether the next number is free.
 	floor, published, floorErr := readFloorsOf(ctx, c.log.fleet, []string{domain}).row(domain)
-	in.FloorUnread = floorErr != nil
+	in.FloorUnread = floorErr
 	if floorErr == nil && published {
 		in.Trim = trimOf(floor, stats, self)
 	}
@@ -1021,8 +1030,13 @@ func (e *Engine) ReanchorStatusWithin(ctx context.Context, stream string, within
 			"`crewlet retention reanchor -stream %s` reads all of it before it asks for a confirmation", stream, stream)
 		return view, nil
 	}
+	if in.ClaimsIdentity { // BEFORE ANY REFUSAL IS WORDED, as for the verb: one says what isn't known of the other logs
+		if in.Elsewhere, err = e.reanchoredElsewhere(ctx, running); err != nil {
+			return ReanchorView{}, fmt.Errorf("engine: read who re-anchored the other logs: %w", err)
+		}
+	}
 	if view.Case, view.Cursor, err = in.Case(); err != nil {
-		view.Refusal = toldOrError(err)
+		view.Refusal = toldOrError(in.Refused(err))
 	}
 	if discarding := in.Discarding(); discarding != nil {
 		view.Discards, view.Gone, view.Discarding = in.Unheld, in.Gone(), toldOrError(discarding)
@@ -1040,11 +1054,6 @@ func (e *Engine) ReanchorStatusWithin(ctx context.Context, stream string, within
 	}
 	if lacking := in.Lacking(); lacking != nil {
 		view.Lacking = toldOrError(lacking)
-	}
-	if in.ClaimsIdentity {
-		if in.Elsewhere, err = e.reanchoredElsewhere(ctx, running); err != nil {
-			return ReanchorView{}, fmt.Errorf("engine: read who re-anchored the other logs: %w", err)
-		}
 	}
 	if splitting := in.Splitting(); splitting != nil {
 		view.Splitting = toldOrError(splitting)

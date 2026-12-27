@@ -308,7 +308,8 @@ func (in TrimInputs) unplaced(generation uint32, seq uint64) string {
 func (in TrimInputs) elsewhere(n NodePosition) string {
 	switch {
 	case n.LogDiverged:
-		return fmt.Sprintf("is at %d, where this log holds another record than the one it applied", n.Seq)
+		return fmt.Sprintf("is at %d, where this log holds, or held until it was trimmed, another record than the one "+
+			"it applied", n.Seq)
 	case IdentityOf(n.StreamCreatedAt, in.StreamCreatedAt, true) == StreamRecreated:
 		return fmt.Sprintf("is at %d of a stream created %s, and this log's was created %s", n.Seq,
 			ConfirmationOf(n.StreamCreatedAt), ConfirmationOf(in.StreamCreatedAt))

@@ -1520,18 +1520,23 @@ func (p publishedFloors) removed(domain string, created time.Time, last uint64) 
 	return statelog.Removed{Below: row.Removed, NewestAt: row.RemovedAt}, nil
 }
 
-// removedOf reads it for whoever compares rows with domain's log, nil where the domain
-// claims an identity.
+// trimWord is what the trim says of domain's log, for whoever compares rows with it.
+func (s *stateLog) trimWord(domain statelog.Domain) statelog.TrimWord {
+	return statelog.TrimWord{Of: s.removedOf(domain), Exact: domain.ClaimsIdentity()}
+}
+
+// removedOf reads it. On a log that claims an identity the row's instant is the last removed
+// record's, not the newest one's ([lastRemoved]).
 //
 // A ROW THAT DOES NOT DECODE IS ONE THAT HAS NOT SAID, and no error: its remedy is
 // somebody's ([coord.ErrFloorUnreadable]), and until then an applier would apply nothing.
 func (s *stateLog) removedOf(domain statelog.Domain) statelog.RemovedOf {
-	if domain.ClaimsIdentity() {
-		return nil
-	}
 	name := domain.Name()
 	return func(ctx context.Context, created time.Time, last uint64) (statelog.Removed, error) {
 		gone, err := readFloorsOf(ctx, s.fleet, []string{name}).removed(name, created, last)
+		if domain.ClaimsIdentity() {
+			gone.LastAt, gone.NewestAt = gone.NewestAt, time.Time{}
+		}
 		if errors.Is(err, coord.ErrFloorUnreadable) {
 			return statelog.Removed{Unstated: true}, nil
 		}
@@ -1834,6 +1839,7 @@ func (s *stateLog) verifyCheckpoint(ctx context.Context, domain string, v checkp
 		log.WarnContext(ctx, "statelog_checkpoint_unverified",
 			"node", s.nodeID, "domain", domain, "error", err.Error(),
 			"detail", "the record at this node's checkpoint could not be read, "+
+				"or, where a trim removed it, what the trim's row says of it, "+
 				"or a divergence found there could not be recorded in this "+
 				"node's database; the applier asks again before it applies "+
 				"past the checkpoint, and so does every heartbeat")
@@ -3255,13 +3261,13 @@ func weighOnLog(ctx context.Context, domain statelog.Domain, l *jetstream.Domain
 	from, consumed := at.Seq, at.CheckpointStoredAt
 	if domain.ClaimsIdentity() {
 		diverged, readErr := statelog.CopyDiverged(ctx, l, at,
-			statelog.LogEnds{First: stats.FirstSeq, Last: stats.LastSeq})
+			statelog.LogEnds{First: stats.FirstSeq, Last: stats.LastSeq}, removed)
 		switch {
 		case readErr != nil:
 			return logWeighed{unread: readErr}
 		case diverged:
 			return logWeighed{refused: fmt.Errorf("%s's log holds another record at %d than the "+
-				"artefact's rows applied there, so it was restored from an older copy since "+
+				"artefact's rows applied there, or held one until it was trimmed, so it was restored from an older copy since "+
 				"and adopting them would install a history it does not have", name, at.Seq)}
 		}
 	} else {

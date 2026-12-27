@@ -403,6 +403,10 @@ func TestAPositionOnAnotherHistoryBlocksTheTrim(t *testing.T) {
 			if applied.Known != tc.knows || !tc.knows && !strings.Contains(applied.Detail, "down's last reported position is at 300") {
 				t.Errorf("%s (each node's own copy: %t): %+v, want known: %t", name, own, applied, tc.knows)
 			}
+			if tc.node.LogDiverged && !strings.Contains(applied.Detail, "holds, or held until it was trimmed, another record") {
+				t.Errorf("%s (each node's own copy: %t): it says %q, and a trim can have taken that record", name, own,
+					applied.Detail)
+			}
 			if d := statelog.Trim(terms); !tc.knows && !d.Blocked() {
 				t.Errorf("%s (each node's own copy: %t): the trim goes to %d, want it blocked", name, own, d.To)
 			}
