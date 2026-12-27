@@ -1,9 +1,9 @@
 package api_test
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -406,11 +406,10 @@ func TestTheOrgProjectionCarriesNothingGuarded(t *testing.T) {
 // THE DIRECTORY IS WHO IS WHO, AND SAYS WHAT IT LEAVES OUT: each reader's
 // `GET /org?directory=true` is their own chart with every seat and unit still in
 // it and every field it drops named in `left_out`, and only those, so an absent
-// field never reads as an empty one. Asking for it takes nothing from the chart
-// the next reader is answered with.
+// field never reads as an empty one. The chart it is taken from stays whole.
 //
 // Mutations: empty a field without naming it, and it is a gap nobody named;
-// narrow the seats in place, and the whole chart read after it lost them.
+// narrow the seats in place, and the chart it was taken from lost them.
 func TestTheDirectoryNamesEveryFieldItLeavesOut(t *testing.T) {
 	t.Parallel()
 	a := orgReaders(t, (&filler{mode: fillLiteral}).company())
@@ -464,8 +463,12 @@ func TestTheDirectoryNamesEveryFieldItLeavesOut(t *testing.T) {
 				t.Errorf("%s: the directory leaves out %s, which says who somebody is", reader, kept)
 			}
 		}
-		if again := orgBody(t, a, token); !bytes.Equal(again, whole) {
-			t.Errorf("%s: reading the directory changed the whole chart to %s", reader, again)
+		var from, untouched api.OrgProjection
+		if err := errors.Join(json.Unmarshal(whole, &from), json.Unmarshal(whole, &untouched)); err != nil {
+			t.Fatal(err)
+		}
+		if from.Directory(); !reflect.DeepEqual(from, untouched) {
+			t.Errorf("%s: taking the directory changed the chart it was taken from to %+v", reader, from)
 		}
 	}
 }
