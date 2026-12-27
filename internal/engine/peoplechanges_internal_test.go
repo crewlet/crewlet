@@ -988,8 +988,7 @@ func TestWhatTwoServersGiveAtOnceIsGivenOnce(t *testing.T) {
 // A NAME, A LOGIN AND A SEAT CHANGED THROUGH ANOTHER NODE ARE WHAT THE DIRECTORY THEN
 // HOLDS, by an administrator who changes their own login on the way. The name crosses
 // sealed. THE SEAT IS CHECKED IN THE ORGANISATION RUNNING HERE, and one the other node's
-// doesn't have yet is taken from here; one somebody holds is refused naming them. An
-// edit that changes nothing leaves nothing to wait for.
+// doesn't have yet is taken from here; one somebody holds is refused naming them.
 //
 // Mutations: send the name in the clear; ask the other node's organisation; ask none;
 // hold none.
@@ -1035,12 +1034,6 @@ func TestANameALoginAndASeatChangedElsewhere(t *testing.T) {
 		t.Error("the name crossed in the clear, or the questions can't be read off the bus")
 	}
 
-	held := w.engine.endedThrough.held.seats[d.colleague]
-	if same, err := untilAnswered(move(iamdomain.IdentityEdit{PersonID: d.colleague, Login: &login})); err != nil ||
-		!durable(same) || w.engine.endedThrough.held.seats[d.colleague] != held {
-		t.Errorf("the login they hold = %+v, %v, held until %v, want it to change nothing", same, err,
-			w.engine.endedThrough.held.seats[d.colleague])
-	}
 	var holder *iamdomain.ErrTaken
 	if _, err := untilAnswered(move(iamdomain.IdentityEdit{PersonID: d.colleague, Seat: &taken})); !errors.As(err, &holder) ||
 		holder.Person != d.admin {
@@ -1056,6 +1049,46 @@ func TestANameALoginAndASeatChangedElsewhere(t *testing.T) {
 	}
 	if row, err = d.node.IAM().Person(ctx, d.colleague); err != nil || row.Seat != unheard {
 		t.Errorf("the colleague is on %q (%v), want %q", row.Seat, err, unheard)
+	}
+}
+
+// A CHANGE OF LOGIN OR SEAT SENT AGAIN AFTER A LOST ANSWER HOLDS HERE AS THE FIRST
+// WOULD HAVE: under the same key until this node's own rows hold the first's record,
+// under a new one, which writes none, until they hold what the rows that showed it did.
+// Until then the own rows say nothing about that person's login or seat. A node that
+// wrote nothing and doesn't say where its rows stood leaves nothing to hold, so its
+// answer is unknown.
+//
+// Mutations: hold nothing for one with no position; take that answer as done.
+func TestAMoveSentAgainHoldsHere(t *testing.T) {
+	t.Parallel()
+	d := newDirectoryOfTwo(t)
+	w := d.pages(false, nil)
+	login := "priya.kowalski"
+	in := iamdomain.IdentityEdit{PersonID: d.colleague, Login: &login, OpID: caseOp(), Reason: "a case"}
+	first, err := untilAnswered(func() (statelog.Result, error) { return w.SetIdentity(t.Context(), in) })
+	if err != nil || first.Position.IsZero() {
+		t.Fatalf("the login = %+v, %v, want its record", first, err)
+	}
+	for what, op := range map[string]string{"the same key": in.OpID, "a new key": caseOp()} {
+		w.engine.endedThrough.held = endedView{} // the first's answer never came
+		in.OpID = op
+		again, err := untilAnswered(func() (statelog.Result, error) { return w.SetIdentity(t.Context(), in) })
+		if err != nil || !durable(again) || again.Position.IsZero() != (what == "a new key") {
+			t.Errorf("%s: %+v, %v, want it to land, with a record only under the first's key", what, again, err)
+		}
+		held := w.engine.endedThrough.held
+		if at := held.seats[d.colleague]; !at.Known() || at.At.Packed() < first.Position.Packed() {
+			t.Errorf("%s: held here until %+v, want at least the first's record, %v", what, at, first.Position)
+		}
+		if err := held.seated(d.colleague); !errors.Is(err, errMovedSince) {
+			t.Errorf("%s: the own rows alone say their seat (%v), want them not to", what, err)
+		}
+	}
+	unsaid := d.pagesOver(made{iamdomain.Ended{Result: statelog.Result{Outcome: statelog.OutcomeApplied}}},
+		func(q estate.Asker) estate.Asker { return q }, nil)
+	if got, err := unsaid.SetIdentity(t.Context(), in); err != nil || got.Outcome != statelog.OutcomeUnknown || got.OpID != in.OpID {
+		t.Errorf("a node that doesn't say where its rows stood = %+v, %v, want it unknown", got, err)
 	}
 }
 

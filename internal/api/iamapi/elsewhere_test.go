@@ -59,6 +59,23 @@ func TestAnEditWithAStepNobodyElseMakesIsRefusedWhole(t *testing.T) {
 	}
 }
 
+// WHILE THE OWN COPY IS OUT, A LOGIN AND A SEAT THE DIRECTORY SHOWS ALREADY ARE SENT
+// TOO, since the edit may be one sent again after a lost answer; in service nothing is
+// written for them. Mutation: send only what differs.
+func TestAnEditTheDirectoryShowsAlreadyIsSentWhileTheCopyIsOut(t *testing.T) {
+	t.Parallel()
+	for _, out := range []bool{true, false} {
+		r := newRig(t, func(o *iamapi.Options) { o.Elsewhere = func(context.Context) bool { return out } })
+		held := r.directory.people[bob.String()]
+		got := r.as(administrator(), http.MethodPatch, "/iam/people/"+bob.String(),
+			map[string]any{"login": held.Login, "seat": held.Seat})
+		sent := len(r.writer.identity) == 1 && r.writer.identity[0].Login != nil && r.writer.identity[0].Seat != nil
+		if got.status != http.StatusOK || sent != out || !out && len(r.writer.calls) != 0 {
+			t.Errorf("out %v: answered %d %v, sent %+v", out, got.status, got.body, r.writer.identity)
+		}
+	}
+}
+
 // A CHANGE REFUSED ON ANOTHER NODE'S ROWS IS ANSWERED AS THE ROUTE'S OWN REFUSAL,
 // with the reason that is true there; on newer rows than the caller's it is asked
 // again, with the operation it was asked under; and one no other node makes

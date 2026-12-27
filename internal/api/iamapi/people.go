@@ -555,10 +555,14 @@ func (s *Service) PatchPerson(w http.ResponseWriter, r *http.Request) {
 	}
 	edit := iamdomain.IdentityEdit{PersonID: id,
 		OpID: statelog.StepOpID(op.id, "identity"), Reason: reason}
-	if in.Login != nil && *in.Login != held.Login {
+	// ONE THE DIRECTORY SHOWS ALREADY IS SENT TOO while this server's own copy is out:
+	// it may be this edit's own, its answer lost, and only the step's answer says how far
+	// the own rows must get before they may say whose the login and the seat are.
+	away := s.elsewhere(r.Context())
+	if in.Login != nil && (away || *in.Login != held.Login) {
 		edit.Login = in.Login
 	}
-	if in.Seat != nil && *in.Seat != held.Seat {
+	if in.Seat != nil && (away || *in.Seat != held.Seat) {
 		edit.Seat = in.Seat
 	}
 	if edit.Login != nil || edit.Seat != nil {

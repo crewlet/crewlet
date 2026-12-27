@@ -299,7 +299,11 @@ func (c peopleChanges) SetIdentity(ctx context.Context, by estate.ChangeAuthor, 
 		return iamdomain.Ended{}, err
 	}
 	result, err := w.SetPlacedIdentity(ctx, in)
-	return iamdomain.Ended{Result: result}, err
+	ended := iamdomain.Ended{Result: result}
+	if err == nil && durable(result) && result.Position.IsZero() {
+		ended.Stood = c.rows.Through()
+	}
+	return ended, err
 }
 
 // ResetSecondFactor is the first record of `POST /iam/people/{id}/mfa/reset`,
@@ -736,7 +740,17 @@ func (w PeopleWriter) SetIdentity(ctx context.Context, in iamdomain.IdentityEdit
 		},
 		unknownEnd)
 	if err == nil && durable(ended.Result) {
-		w.engine.endedThrough.moved(in.PersonID, w.on(ended.Result.Position))
+		at := w.on(ended.Result.Position)
+		if ended.Result.Position.IsZero() {
+			// WHAT THEY HOLD ALREADY, as after a lost answer: this node's own rows
+			// may not, so it waits for what those that do held. Every node that
+			// makes this change says where they stood; unsaid, nothing could be
+			// held here, so it is not told as done.
+			if at = ended.Stood; !at.Known() {
+				return statelog.Result{Outcome: statelog.OutcomeUnknown, OpID: in.OpID}, nil
+			}
+		}
+		w.engine.endedThrough.moved(in.PersonID, at)
 		w.given(ended.Result, iamdomain.Moved{Seats: true, People: []string{in.PersonID}, Recheck: true})
 	}
 	return ended.Result, err
