@@ -47,6 +47,7 @@ type Definition struct {
 	Webhook *Webhook
 	Tools   []Tool
 	Checks  []Probe
+	Atlas   Atlas
 
 	// Program is nil for a module that is its definition alone.
 	Program *Program
@@ -114,6 +115,7 @@ func Parse(file []byte) (*Definition, error) {
 	}
 	r := &reader{named: map[string]at{}}
 	root := at{r: r, node: doc.Content[0]}
+	r.root = root
 	// Before anything else, since both make a short file stand for a long
 	// one, and a value for one written elsewhere.
 	if line := aliased(root.node); line > 0 {
@@ -170,6 +172,7 @@ func (a at) definition() *Definition {
 		"auth": func(v at) {
 			v.named(maxAuths, func(name string, v at) { d.Auths = append(d.Auths, v.auth(name)); v.r.auths = append(v.r.auths, v) })
 		},
+		"atlas":   func(v at) { d.Atlas = v.atlas() },
 		"answers": func(v at) { d.Answers = v.answers() },
 		"webhook": func(v at) { d.Webhook = v.webhook() },
 		"program": func(v at) { d.Program = v.program() },

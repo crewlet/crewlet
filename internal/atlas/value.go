@@ -16,8 +16,8 @@ import (
 
 	"golang.org/x/net/idna"
 
-	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/gitref"
+	"github.com/crewlet/crewlet/internal/httpx"
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -142,22 +142,22 @@ func Parse(t ValueType, raw string, set []string) (Value, error) {
 		if err != nil {
 			return Value{}, err
 		}
-		return Value{Type: t, Text: host, Private: config.MCPPrivateHost(host)}, nil
+		return Value{Type: t, Text: host, Private: httpx.PrivateHost(host)}, nil
 	case TypeIP:
 		ip, err := address(raw)
 		if err != nil {
 			return Value{}, err
 		}
-		return Value{Type: t, Text: ip.String(), Private: config.MCPPrivateHost(ip.String())}, nil
+		return Value{Type: t, Text: ip.String(), Private: httpx.PrivateHost(ip.String())}, nil
 	case TypeAddress:
 		if ip, err := address(raw); err == nil {
-			return Value{Type: t, Text: ip.String(), Private: config.MCPPrivateHost(ip.String())}, nil
+			return Value{Type: t, Text: ip.String(), Private: httpx.PrivateHost(ip.String())}, nil
 		}
 		host, err := hostname(raw)
 		if err != nil {
 			return Value{}, fmt.Errorf("%w: an address is a host name or an IP address", ErrInvalid)
 		}
-		return Value{Type: t, Text: host, Private: config.MCPPrivateHost(host)}, nil
+		return Value{Type: t, Text: host, Private: httpx.PrivateHost(host)}, nil
 	case TypeURL:
 		return parseURL(raw)
 	case TypeVersion:
@@ -252,7 +252,7 @@ func parseURL(raw string) (Value, error) {
 	var host string
 	var private bool
 	if ip, err := address(strings.Trim(u.Hostname(), "[]")); err == nil {
-		host, private = ip.String(), config.MCPPrivateHost(ip.String())
+		host, private = ip.String(), httpx.PrivateHost(ip.String())
 		if ip.Is6() {
 			host = "[" + host + "]"
 		}
@@ -260,7 +260,7 @@ func parseURL(raw string) (Value, error) {
 		if host, err = hostname(u.Hostname()); err != nil || strings.HasPrefix(host, "*.") {
 			return Value{}, fmt.Errorf("%w: an address names one host", ErrInvalid)
 		}
-		private = config.MCPPrivateHost(host)
+		private = httpx.PrivateHost(host)
 	}
 	if p := u.Port(); p != "" {
 		if _, err := Parse(TypePort, p, nil); err != nil {

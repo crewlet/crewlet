@@ -19,6 +19,7 @@ import {
 import { href } from "~/app/router.tsx";
 import type {
   AtlasCoverage,
+  AtlasFacetsAnswer,
   AtlasHealth,
   AtlasRead,
   AtlasSource,
@@ -37,9 +38,11 @@ import {
   HEALTH,
   RECORDS,
   VENDORS,
+  vendorFace,
   WORDS,
   entries,
   valueWord,
+  type VendorWord,
 } from "./words.ts";
 import { KindGlyph } from "./glyph.tsx";
 // THE ATLAS'S OWN SHEET, with the chunk: every atlas screen draws these parts.
@@ -49,17 +52,23 @@ import { seatBadge } from "~/ui/SeatAvatar.tsx";
 export { KindGlyph };
 
 /** A vendor's mark, where the kit draws one: decorative, its name is beside it. */
-export function VendorLead({ vendor }: { vendor: AtlasVendor | undefined }) {
-  const mark = vendor ? VENDORS[vendor].mark : undefined;
+export function VendorLead({ vendor }: { vendor: VendorWord | undefined }) {
+  const mark = vendor ? vendorFace(vendor).mark : undefined;
   return mark ? <VendorMark vendor={mark} size="sm" /> : null;
 }
 
 /** A vendor's mark and its name. */
-export function VendorName({ vendor }: { vendor: AtlasVendor }) {
+export function VendorName({
+  vendor,
+  titles,
+}: {
+  vendor: VendorWord;
+  titles: AtlasRead["vendor_titles"];
+}) {
   return (
     <span className="atlas-vendor">
       <VendorLead vendor={vendor} />
-      <span>{VENDORS[vendor].name}</span>
+      <span>{vendorFace(vendor, titles).name}</span>
     </span>
   );
 }
@@ -73,7 +82,7 @@ export type EntryFace = Pick<AtlasSummary, "kind" | "vendor" | "health" | "word"
  * confirmed it. Decorative: the words are always said beside it.
  */
 export function EntryDisc({ entry, size = "md" }: { entry: EntryFace; size?: "sm" | "md" | "lg" }) {
-  const mark = entry.vendor ? VENDORS[entry.vendor].mark : undefined;
+  const mark = entry.vendor ? vendorFace(entry.vendor).mark : undefined;
   const tone = HEALTH[entry.health].dot;
   return (
     <IconTile
@@ -276,11 +285,15 @@ const COVERAGE_NAMES = 4;
  * The coverage line: how many entries, and which vendors they come from, most
  * entries first. It never says the atlas is complete, because it never is.
  */
-export function coverageLine(total: number, vendors: Partial<Record<AtlasVendor, number>>): string {
-  const named = (Object.entries(vendors) as [AtlasVendor, number][])
-    .filter(([vendor, count]) => vendor !== "other" && count > 0)
-    .sort((a, b) => b[1] - a[1] || VENDORS[a[0]].name.localeCompare(VENDORS[b[0]].name))
-    .map(([vendor]) => VENDORS[vendor].name);
+export function coverageLine(
+  total: number,
+  { vendors, vendor_titles: titles }: Pick<AtlasFacetsAnswer, "vendors" | "vendor_titles">,
+): string {
+  const named = Object.entries(vendors)
+    .filter(([vendor, count = 0]) => vendor !== "other" && count > 0)
+    .map(([vendor, count = 0]) => ({ name: vendorFace(vendor, titles).name, count }))
+    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
+    .map(({ name }) => name);
   if (named.length === 0) return entries(total);
   const shown = named.length > COVERAGE_NAMES + 1 ? named.slice(0, COVERAGE_NAMES) : named;
   const rest = named.length - shown.length;
