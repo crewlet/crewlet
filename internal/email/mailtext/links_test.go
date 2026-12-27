@@ -23,6 +23,7 @@ func TestALinkIsFoundWhateverTouchesIt(t *testing.T) {
 		{"See (|https://example.com/a_(b)|).", []string{"example.com/a_(b)"}},
 		{"See [our page](|https://example.com/a|).", []string{"example.com/a"}},
 		{"See |http://localhost/x| or |https://192.0.2.1|", []string{"localhost/x", "192.0.2.1"}},
+		{"See |example.pages.dev|, where anybody can have a page", []string{"example.pages.dev"}},
 		{"See |example.com:8080/x?a=1&b=2#c|, please", []string{"example.com:8080/x?a=1&b=2#c"}},
 		{"It is |example.com:8080|: a port", []string{"example.com:8080"}},
 		// What stands beside a host is none of it.
