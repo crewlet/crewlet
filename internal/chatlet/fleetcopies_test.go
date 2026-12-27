@@ -505,7 +505,8 @@ func (p *fleetCopies) refusals(n *fleetNode, knew map[uint32]uint64, plan statel
 // counted holds the numbers in what n's operator was asked to the rooms that the log holds and n goes on without from now
 // on. NOT WHERE ONLY THE NEWEST IS NAMED, with everything before it.
 func (p *fleetCopies) counted(n *fleetNode) {
-	in, said := p.w.facts, 0
+	in := p.w.facts
+	said := in.Skipped.Evicted
 	if !n.up() || in.Unheld != nil || in.Followed != nil || in.Skipped.Newest != nil {
 		return
 	}
@@ -1621,6 +1622,7 @@ func TestCopiesPutBackKeepTheRules(t *testing.T) {
 		"the same, and taken again":                        14000355,
 		"written onto a log that shows no opener":          14000323,
 		"a generation gone past is back":                   14000134,
+		"what an evicted node wrote counts as asked about": 11700007,
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
