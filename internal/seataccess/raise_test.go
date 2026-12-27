@@ -1,7 +1,6 @@
 package seataccess_test
 
 import (
-	"errors"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/config"
@@ -152,18 +151,6 @@ func TestKeepingTheVendorsSettingWritesItsOwnTerms(t *testing.T) {
 		seataccess.Observed{Exists: true, Enabled: true, Level: "bot", Scope: []string{"x"}})
 	if err != nil || !got.Enabled || got.Level != "" || len(got.Scope) != 0 {
 		t.Errorf("Slack kept = %+v, %v; want on and nothing else", got, err)
-	}
-	// A DIGITALOCEAN TOKEN KEEPS A LEVEL IT HOLDS, and scopes matching none
-	// are refused rather than kept as a level no seat can name.
-	tokenWant := seataccess.Desired{Enabled: true, Level: "read"}
-	got, err = seataccess.KeptAccess(seataccess.LaneDigitalOcean, tokenWant,
-		seataccess.Observed{Exists: true, Enabled: true, Level: "operate"})
-	if err != nil || !got.Enabled || got.Level != "operate" {
-		t.Errorf("DigitalOcean kept = %+v, %v; want on at operate", got, err)
-	}
-	if _, err = seataccess.KeptAccess(seataccess.LaneDigitalOcean, tokenWant,
-		seataccess.Observed{Exists: true, Enabled: true}); !errors.Is(err, seataccess.ErrNoDigitalOceanLevel) {
-		t.Errorf("no level = %v, want ErrNoDigitalOceanLevel", err)
 	}
 }
 

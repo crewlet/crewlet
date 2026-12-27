@@ -119,6 +119,27 @@ var standInRoles = map[string]func(){
 			}
 		}
 	},
+	// asks has the socket put a file for it, waits to hear that it is there, and prints
+	// it, twice.
+	"asks": func() {
+		conn := standInCall()
+		for range 2 {
+			if _, err := conn.Write([]byte{1}); err != nil {
+				fmt.Println(err)
+				os.Exit(6)
+			}
+			if _, err := io.ReadFull(conn, make([]byte, 1)); err != nil {
+				fmt.Println("nobody answered:", err)
+				os.Exit(5)
+			}
+			answer, err := os.ReadFile("answers/one.json")
+			if err != nil {
+				fmt.Println(err)
+				os.Exit(6)
+			}
+			_, _ = os.Stdout.Write(answer)
+		}
+	},
 	// notes adds a line to the notes of its directory and prints them all, and
 	// leaves beside them what is awkward to carry.
 	"notes": func() {

@@ -123,7 +123,7 @@ type Tells struct {
 type Settled struct {
 	Address Value
 	State   SettledState
-	At      Path
+	At      Value
 }
 
 // SettledState is how a change ends.
@@ -226,7 +226,7 @@ func (a at) tells() Tells {
 		v.object(keys{
 			"address": func(v at) { t.Change.Address = v.value() },
 			"state":   func(v at) { t.Change.State = oneOf(v, SettledStates) },
-			"at":      func(v at) { t.Change.At = v.pathInto() },
+			"at":      func(v at) { t.Change.At = v.value() },
 		}, "address", "state")
 		a.r.told = append(a.r.told, v)
 		if t.Change.At.IsZero() {

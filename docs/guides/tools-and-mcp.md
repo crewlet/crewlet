@@ -2039,7 +2039,7 @@ Adding a server starts from the **curated catalogue**: the MCP servers this buil
 | `sentry` | Sentry's remote server | OAuth |
 | `stripe` | Stripe's remote server | OAuth, or an agent API key header |
 | `cloudflare` | The Cloudflare API server | OAuth, or an API token header |
-| `digitalocean` | DigitalOcean's MCP router | the DigitalOcean integration (each agent's own token), OAuth, or a token header |
+| `digitalocean` | DigitalOcean's MCP router | OAuth, or a token header |
 | `google-cloud-monitoring` | Google's Cloud Monitoring server | Google Cloud integration (own hour-long token per agent), or bearer header |
 | `google-cloud-logging` | Google's Cloud Logging server | Google Cloud integration (own hour-long token per agent), or bearer header |
 | `google-cloud-compute` | Google's Compute Engine server | Google Cloud integration (own hour-long token per agent), or bearer header |
@@ -2051,7 +2051,7 @@ Adding a server starts from the **curated catalogue**: the MCP servers this buil
 | `expo` | Expo's hosted server | OAuth, as the person who signs it in. With the [Expo module](https://github.com/crewlet/integrations/tree/main/modules/expo) connected, the EAS CLI in an agent's box signs in as the agent itself |
 | `aws` | AWS's MCP Server, one per agent | the AWS integration: the engine signs each request as the agent's own IAM role, so no credential is entered or sent (see [AWS](../integrations/aws.md#the-agents-tools)) |
 | `gitlab` | `glab mcp serve`, one per agent | the GitLab integration |
-| `scaleway` | `scw mcp server serve`, one per agent, serving the products the agent levels reach | the Scaleway integration (each agent's own API key). scw 2.65.2 must be installed on every engine host that runs agent seats (see [Scaleway](../integrations/scaleway.md#the-agents-scaleway-tools)) |
+| `scaleway` | `scw mcp server serve`, one per agent | an API key's access key and secret, each agent's own in its `mcp_env`. scw 2.65.2 must be installed on every engine host that runs agent seats |
 | `slack` | `slack-mcp-server` 1.3.0, one per agent | the Slack integration |
 | `atlassian` | `mcp-atlassian` 0.23.1 for Jira and Confluence, one per agent | the Atlassian integration |
 | `tavily` | `tavily-mcp` 0.2.22 | its API key variable |
@@ -2161,7 +2161,7 @@ Crewlet ships as one binary, and nothing under `internal/` is importable from ou
 
 Two things they do not cover, and what to do instead:
 
-- **A new tracker, knowledge or chat backend.** What a company keeps its work, pages and messages in is an in-tree Go interface, so another one is a pull request, not a config entry. The integrations below are the engine's own, in its code. Those whose events it routes are [Slack](../integrations/slack.md), [Jira](../integrations/jira.md), [Confluence](../integrations/confluence.md), [GitLab](../integrations/gitlab.md) and [GitHub](../integrations/github.md), plus Atlassian's own Forge relay, and every one routes end to end. [DigitalOcean](../integrations/digitalocean.md), [Google Cloud](../integrations/google-cloud.md) and [SSH](../integrations/ssh.md) receive nothing yet: they provision each agent's credential and its tool only. A config block the engine cannot honour is refused rather than ignored, because a silently dropped integration block looks like a working one until somebody notices the messages never arrived.
+- **A new tracker, knowledge or chat backend.** What a company keeps its work, pages and messages in is an in-tree Go interface, so another one is a pull request, not a config entry. The integrations below are the engine's own, in its code. Those whose events it routes are [Slack](../integrations/slack.md), [Jira](../integrations/jira.md), [Confluence](../integrations/confluence.md), [GitLab](../integrations/gitlab.md) and [GitHub](../integrations/github.md), plus Atlassian's own Forge relay, and every one routes end to end. [Google Cloud](../integrations/google-cloud.md) and [SSH](../integrations/ssh.md) receive nothing yet: they provision each agent's credential and its tool only. A config block the engine cannot honour is refused rather than ignored, because a silently dropped integration block looks like a working one until somebody notices the messages never arrived.
 - **Company-wide periodic work.** An MCP server is called by an agent; it gets no tick of its own. Schedule it as [cron work](../concepts/scheduling.md) against a seat, which gives it an agent, a turn, and the engine's at-most-once delivery across a fleet, rather than a loop that would run once per node.
 
 ---
@@ -2415,7 +2415,7 @@ A per-role instance is launched with the base server config merged with the role
 
 ### Seat credentials the engine binds
 
-For an integration the engine manages an account or credential on (Atlassian, AWS, DigitalOcean, GitHub, GitLab, Google Cloud, Scaleway, Slack), a seat's own credential is never named in `mcp_env`. The engine seals it under a name derived from the handle and binds it to every per-seat server (`shared: false`) that reads that integration's credential, whatever the server is called, for each seat on at that integration. The binding wins over any value a unit or seat wrote for the same key.
+For an integration the engine manages an account or credential on (Atlassian, AWS, GitHub, GitLab, Google Cloud, Slack), a seat's own credential is never named in `mcp_env`. The engine seals it under a name derived from the handle and binds it to every per-seat server (`shared: false`) that reads that integration's credential, whatever the server is called, for each seat on at that integration. The binding wins over any value a unit or seat wrote for the same key.
 
 The `mcp_servers` entry says which variable or header a server reads, under `seat_credentials`:
 
@@ -2426,8 +2426,8 @@ mcp_servers:
     shared: false
     url: "https://mcp.example.com/"
     seat_credentials:
-      - kind: atlassian          # atlassian | digitalocean | github | gitlab | google_cloud | scaleway | slack
-        field: EMAIL             # optional: Atlassian's TOKEN or EMAIL, Scaleway's SECRET_KEY or ACCESS_KEY; empty is the credential itself
+      - kind: atlassian          # atlassian | github | gitlab | google_cloud | slack
+        field: EMAIL             # optional: Atlassian's TOKEN or EMAIL; empty is the credential itself
         key: X-Atlassian-User    # the variable (stdio) or header (http) the server reads
       - kind: atlassian
         key: Authorization
@@ -2439,7 +2439,6 @@ An entry that declares nothing is bound by what the engine recognises it as, by 
 
 | Server | Recognised by | Reads |
 |---|---|---|
-| DigitalOcean's MCP router and services | `mcp.digitalocean.com` or a host under it | `Authorization: Bearer <seat token>` |
 | Google's managed Google Cloud servers | the host of each: `monitoring`, `logging`, `compute`, `container`, `run`, `sqladmin`, `storage` and `cloudresourcemanager`, each `.googleapis.com` | `Authorization: Bearer <the agent's issued access token>` |
 | GitHub's remote server | `api.githubcopilot.com` | `Authorization: Bearer <installation token>` |
 | GitHub's local server | a `github-mcp-server` command or image | `GITHUB_PERSONAL_ACCESS_TOKEN` |
@@ -2500,7 +2499,7 @@ A per-role child is reconciled just *after* the apply, by the node holding its s
 
 | The variable | The server | Where it shows |
 |---|---|---|
-| Is one a [provisioning pass](../concepts/integration-reconcile.md) mints for this seat, a GitLab account's token, a Scaleway seat's secret key or access key, a DigitalOcean seat's token once a person pastes it, or an Atlassian account's token or address, and nothing that pass last reported stops it or leaves it unable to say | **Waiting**, not failed. It starts once the seal reaches the node: the pass that sealed it asks its node for a pass over its seats at once, and re-activates the revision so every other node's apply does the same | `mcp_server_awaiting_credential` (info), naming the variable and the minting integration; on **Settings › MCP & tools** the row counts it as *waiting*, the server reads *Waiting* where nothing else is wrong, and its page lists each waiting instance |
+| Is one a [provisioning pass](../concepts/integration-reconcile.md) mints for this seat, a GitLab account's token, or an Atlassian account's token or address, and nothing that pass last reported stops it or leaves it unable to say | **Waiting**, not failed. It starts once the seal reaches the node: the pass that sealed it asks its node for a pass over its seats at once, and re-activates the revision so every other node's apply does the same | `mcp_server_awaiting_credential` (info), naming the variable and the minting integration; on **Settings › MCP & tools** the row counts it as *waiting*, the server reads *Waiting* where nothing else is wrong, and its page lists each waiting instance |
 | Is one such a pass mints, and its last report says it cannot until a person acts — its own credential is missing or refused, an administrator has an app or a setting to switch on, or this seat's account could not be made or was switched off by somebody else — or the integration is being disconnected | **Failed**, with the finding that pass recorded, the same one the integration's card shows. The wait would have no end until somebody acts, so it is not reported as one | `mcp_server_credential_missing` (error) when the seat's pass meets it; the row counts it as failed from the first heartbeat after the integration reports it, and as waiting again from the first after it clears |
 | Is one such a pass mints, and what that pass last reported cannot say whether it holds this seat up: a person owes one of its last pass's findings and one names something, and this node has not read those findings yet, could not read them, or the integration's [findings record](../concepts/integration-reconcile.md#what-a-surfaces-records-keep) was cut where it may have named this seat | **Failed** (held, never waiting), saying `whether the <kind> integration will mint ${…} cannot be read: ` and why. A stop the engine judged before stands. Findings not read yet are read off the heartbeat's path and judged by the next heartbeat | `mcp_server_credential_unsure`: info while the findings are only being read, warn for a read that failed or a cut record; the row counts it as failed, with the same sentence |
 | Is one nothing this engine runs mints — a secret nobody stored, a reference to a name nobody holds, or a variable set to an empty value; for a shared server, every variable is this | **Failed**, naming the variable and the remedies: seal it (`crewlet secrets set`, or for a seat's credential the integration's own `provision` command where it has one), which a running node re-activates the company for as it stores it (`POST /config/reload` for a value stored with the engine stopped), or set it in the engine's own environment and restart the engine — a running engine never reads an `export` made after it started; for an empty value, seal a value; and, where the server can run without it, list the key under the server's `optional_keys` — offered for the server's own settings, never for a seat's own credential (the identity its child acts as) nor a variable the `url` needs | `mcp_server_credential_missing` (error); the row counts it as failed, with the same sentence |
