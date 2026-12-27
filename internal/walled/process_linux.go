@@ -230,10 +230,11 @@ func (p *Process) limit(c Command) error {
 		return err
 	}
 	if c.CPU > 0 {
-		// The kernel counts whole seconds, and what it took to start. A soft limit by
-		// itself would only have it send a signal, which Go passes over.
+		// The kernel counts whole seconds, and what it took to start. At the first of the
+		// two it sends a signal that ends the process and says why ([endOnTime]), and a
+		// second later one that nobody can pass over.
 		seconds := uint64((c.CPU + 2*time.Second - 1) / time.Second)
-		if err := unix.Prlimit(pid, unix.RLIMIT_CPU, &unix.Rlimit{Cur: seconds, Max: seconds}, nil); err != nil {
+		if err := unix.Prlimit(pid, unix.RLIMIT_CPU, &unix.Rlimit{Cur: seconds, Max: seconds + 1}, nil); err != nil {
 			return fmt.Errorf("holding process %d to its time of computing: %w", pid, err)
 		}
 		p.cpu = time.Duration(seconds) * time.Second //nolint:gosec // it was one a moment ago
@@ -289,12 +290,13 @@ func (p *Process) reap(ctx context.Context) error {
 	state, said := p.cmd.ProcessState, p.said.String()
 	// A fault of its own is told as that, whatever it was told at the time.
 	switch status, _ := state.Sys().(syscall.WaitStatus); {
-	case status.Signaled() && status.Signal() == unix.SIGKILL:
+	case status.Signaled() && (status.Signal() == unix.SIGXCPU || status.Signal() == unix.SIGKILL):
 		if why != nil {
 			return why
 		}
-		// The kernel's clock and its account of the process differ by a little.
-		if spent := state.UserTime() + state.SystemTime(); p.cpu > 0 && spent >= p.cpu/10*9 {
+		// The second is the kernel's too for one that passed over the first, which nothing
+		// here does but whoever took it over. It has had a second more than that.
+		if status.Signal() == unix.SIGXCPU || p.cpu > 0 && state.UserTime()+state.SystemTime() >= p.cpu {
 			return &EndError{Reason: OutOfTime}
 		}
 		return &EndError{Reason: Killed}

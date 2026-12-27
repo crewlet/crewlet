@@ -15,6 +15,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/unix"
 )
@@ -85,6 +86,9 @@ func (on terms) run(name string, args []string, job Job) error {
 			return append([]string{name}, s.args()...)
 		}))
 	}
+	if err := endOnTime(); err != nil {
+		return failed(err)
+	}
 	runtime.GOMAXPROCS(s.cpus)
 	collectBefore(s.memory)
 	var at targets
@@ -118,6 +122,18 @@ func holdStacks() error {
 	long := min(threadStack, was.Max)
 	if err := unix.Setrlimit(unix.RLIMIT_STACK, &unix.Rlimit{Cur: long, Max: long}); err != nil {
 		return fmt.Errorf("holding its stacks to %d KiB: %w", long>>10, err)
+	}
+	return nil
+}
+
+// endOnTime has SIGXCPU end this process, as it does where nobody asks for it. The kernel
+// sends it to one that has computed for as long as it may ([Command.CPU]), and Go takes it
+// and goes on. Its engine then sees what ended it, and need not guess ([Process.limit]).
+func endOnTime() error {
+	var plain [4]uint64 // the kernel's struct sigaction: no handler, flags, restorer or mask
+	if _, _, errno := unix.RawSyscall6(unix.SYS_RT_SIGACTION, uintptr(unix.SIGXCPU),
+		uintptr(unsafe.Pointer(&plain)), 0, unsafe.Sizeof(plain[3]), 0, 0); errno != 0 {
+		return fmt.Errorf("having its end told once its time of computing is over: %w", errno)
 	}
 	return nil
 }
