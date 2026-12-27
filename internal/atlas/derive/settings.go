@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/atlas"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/module/connection"
 )
 
 // Settings is the company settings as the atlas reads them: ALWAYS the
@@ -21,8 +22,35 @@ import (
 // bug in a derivation that reads the wrong field.
 type Settings struct {
 	company    *config.Company
+	connected  []connected
 	revision   string
 	deployment Deployment
+}
+
+// connected is one connection to an installed module, and the account it is. It
+// is read off the live document, since the redacted copy holds no definition, by
+// a method that reaches no secret ([connection.Connection.AtlasAccount]).
+type connected struct {
+	name    string
+	module  string
+	title   string
+	account connection.AtlasAccount
+}
+
+// connections are c's to installed modules. One whose definition this node has not
+// read is left out until it has.
+func connections(c *config.Company) []connected {
+	if c == nil {
+		return nil
+	}
+	var out []connected
+	for _, name := range connection.Names(c) {
+		if conn, err := connection.Of(c, name); err == nil && conn.Made {
+			out = append(out, connected{name: name, module: conn.Installed, title: conn.Module.Title,
+				account: conn.AtlasAccount()})
+		}
+	}
+	return out
 }
 
 // Deployment is the node settings the atlas reads beside the company's: the
@@ -39,7 +67,7 @@ type Deployment struct {
 // FromSettings is the settings the atlas reads from c at revision, redacted
 // here and nowhere else.
 func FromSettings(c *config.Company, revision string, d Deployment) Settings {
-	return Settings{company: c.Redact(), revision: revision, deployment: d}
+	return Settings{company: c.Redact(), connected: connections(c), revision: revision, deployment: d}
 }
 
 // Revision is the settings revision the claims are read from.
@@ -100,6 +128,10 @@ func (s Settings) derive(at time.Time) *builder {
 			b.kind = kind
 			derive(b, c, zones)
 		}
+	}
+	for _, of := range s.connected {
+		b.kind = integration.Kind(of.name)
+		b.connection(of)
 	}
 	b.kind = ""
 	for _, address := range []struct{ where, raw, name string }{
@@ -175,6 +207,30 @@ func (b *builder) account(where string, vendor atlas.Vendor, name, id, label str
 		b.says(where, r, atlas.FactCapability, string(capability))
 	}
 	return r, true
+}
+
+// connection claims the account a connection to an installed module is. One whose
+// settings name no account goes by the connection's own name where the module's
+// already stands for another, so a second connection is a second account.
+func (b *builder) connection(of connected) {
+	a := of.account
+	where, name := "integrations."+of.name, a.Name
+	if name == "" && of.name != of.module {
+		name = of.name
+	}
+	b.account(where, a.Vendor, name, a.Name, a.Title, true, a.Does...)
+}
+
+// VendorTitles is how people call each vendor the engine does not know, by its
+// word: the title of the installed module that goes by it.
+func (s Settings) VendorTitles() map[atlas.Vendor]string {
+	out := map[atlas.Vendor]string{}
+	for _, of := range s.connected {
+		if v := of.account.Vendor; !v.Known() && string(v) == of.module {
+			out[v] = of.title
+		}
+	}
+	return out
 }
 
 // hostOf is the host an address names, "" where it names none.

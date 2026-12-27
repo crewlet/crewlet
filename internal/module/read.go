@@ -63,6 +63,10 @@ type reader struct {
 	answers  []answered
 	probes   []probing
 
+	// root is the whole file, and account the atlas's name for the connection's.
+	root    at
+	account at
+
 	// hosts, auths and tools stand beside the definition's own, in its order.
 	hosts []at
 	auths []at

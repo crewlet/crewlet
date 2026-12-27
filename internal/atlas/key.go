@@ -132,6 +132,20 @@ func (r Ref) EngineNamed() (Source, bool) {
 	return Source{}, false
 }
 
+// AddedAt is where an entry nobody adds by hand enters the atlas from, and false
+// for one a person may add: what [Ref.EngineNamed] says, and what is a vendor's
+// the engine does not know ([Vendor.Known]), which only a connection brings.
+// Unlike the first, such an entry outlives the connection, so a person may
+// still purge it.
+func (r Ref) AddedAt() (Source, bool) {
+	if r.Kind == KindAccount || r.Kind == KindCertificate {
+		if vendor, _, _ := strings.Cut(r.Key, "/"); !Vendor(vendor).Known() {
+			return Source{Kind: SourceSettings}, true
+		}
+	}
+	return r.EngineNamed()
+}
+
 // Claims reports whether the engine's record family r can state a fact of the
 // entry ref names: Gitlet of its own repositories, checks and account, the
 // integrations' status of an account, the tool servers' listings of a tool

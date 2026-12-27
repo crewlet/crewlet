@@ -185,3 +185,8 @@ checks:
     pending: {issue.state: [new, waiting]}
     holds:
       head: https://{company.workspace}.tracker.example.com/api/issues
+
+atlas:
+  vendor: acme
+  account: "{company.workspace}"
+  does: [tracker, alerting]
