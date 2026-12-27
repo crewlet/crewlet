@@ -102,6 +102,8 @@ type dialog struct {
 	in   *bufio.Reader
 }
 
+func newDialog(conn net.Conn) *dialog { return &dialog{conn, bufio.NewReader(conn)} }
+
 // hung is what a dialog hears where nothing comes any more.
 const hung = "(nothing more)"
 
@@ -130,7 +132,7 @@ func (d *dialog) encrypts(with *tls.Config) (tls.ConnectionState, error) {
 	if err := c.Handshake(); err != nil {
 		return tls.ConnectionState{}, err
 	}
-	d.conn, d.in = c, bufio.NewReader(c)
+	*d = *newDialog(c)
 	return c.ConnectionState(), nil
 }
 
@@ -146,7 +148,7 @@ func speaks(ctx context.Context, t testing.TB, s *Server, name string, door smtp
 	its, mine := connected(t)
 	over := make(chan error, 1)
 	go func() { over <- s.serve(ctx, its, caller{Client: netip.MustParseAddr(client), Name: name}, door) }()
-	return &dialog{mine, bufio.NewReader(mine)}, over
+	return newDialog(mine), over
 }
 
 // says is all that a mail server hears that says some lines, one after each answer.
@@ -207,7 +209,7 @@ func TestATalkBehindTheWalls(t *testing.T) {
 			go func() {
 				_ = (&smtptalk.Server{Name: here, TLS: new(encryption).of(here)}).Serve(t.Context(), its, netip.MustParseAddr(client), inFront)
 			}()
-			want := (&dialog{mine, bufio.NewReader(mine)}).script(t, c.says...)
+			want := newDialog(mine).script(t, c.says...)
 
 			d, over := speaks(t.Context(), t, opened(t, Options{Folder: t.TempDir()}), here, c.door)
 			got := d.script(t, c.says...)

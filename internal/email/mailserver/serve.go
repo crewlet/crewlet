@@ -199,6 +199,9 @@ func (t *conversation) listen(ctx, talk context.Context, questions chan<- func()
 		var into *io.PipeWriter
 		if said.What == askedMessage {
 			text, into = io.Pipe()
+			// Or the door would wait for the rest of it, and the talk could not end. It is no
+			// io.EOF, whatever ctx ended for.
+			context.AfterFunc(open, func() { _ = into.CloseWithError(fmt.Errorf("%w: %w", errCut, context.Cause(open))) })
 		}
 		select {
 		case questions <- func() smtptalk.Answer { return t.ask(open, said, envelope, text) }:
