@@ -78,7 +78,9 @@ const skewMissesDropped = 2
 // data nodes' rows), own among them where joins; nil where there is no fleet
 // clock to stand against. A row's offset is the member's clock less its node's;
 // the median offset is the member against the fleet. A peer row with no
-// instant, or stored further than [skewRowFresh] from own, is left out.
+// instant, or stored further than [skewRowFresh] from own, is left out, and so
+// is one with no stamp-to-ack, as in fleet time's measure: a restore puts a
+// peer's row back as old as the backup, and the store takes it now.
 //
 // Off by each beat's own work between its stamp and its write, seconds,
 // always toward the member reading later: nothing beside the hour.
@@ -88,7 +90,7 @@ func measureSkew(own clockRow, peers []clockRow, joins bool) *skewMeasure {
 		offsets = append(offsets, offsetOf(own))
 	}
 	for _, row := range peers {
-		if row.node == own.node || row.at.IsZero() || row.stored.IsZero() {
+		if row.node == own.node || row.at.IsZero() || row.stored.IsZero() || row.ack <= 0 {
 			continue
 		}
 		if apart := row.stored.Sub(own.stored); apart > skewRowFresh || apart < -skewRowFresh {

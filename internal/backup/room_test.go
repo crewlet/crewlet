@@ -37,7 +37,7 @@ func roomy(t *testing.T, db *store.DB, nc *nats.Conn, objs *backup.Objects, shar
 	opts := backup.Options{Store: db, Estate: backup.HoldsReplicated, NodeID: "node-0", Holds: held,
 		Backups: fleet, Objects: objs, Now: func() time.Time { return clock }}
 	if nc != nil {
-		opts.Conn, opts.API, opts.Timing = nc, jsapi.Embedded(), soloTiming
+		opts.Conn, opts.API, opts.Timing, opts.Register = nc, jsapi.Embedded(), soloTiming, fleet
 	}
 	s := build(t, opts)
 	backup.SetSameVolume(s, func(string, string) bool { return shared })
