@@ -158,7 +158,7 @@ func (c *Connection) stored(read Lookup, agent, place string) (any, bool) {
 
 // Text is what stands in a place, worked out as a request would have it: a
 // default where nobody answered, and nothing where no answer asks for it. A list
-// is no one text, and so is nothing either.
+// is no one text.
 func (c *Connection) Text(read Lookup, agent, place string) (string, bool, error) {
 	v, ok, err := c.Module.Value(place, func(place string) (any, bool, error) {
 		v, ok := c.stored(read, agent, place)
@@ -166,7 +166,7 @@ func (c *Connection) Text(read Lookup, agent, place string) (string, bool, error
 	})
 	switch v := v.(type) {
 	case string:
-		return v, ok && v != "", err
+		return v, ok, err
 	case bool:
 		return strconv.FormatBool(v), ok, err
 	}

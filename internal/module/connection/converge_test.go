@@ -6,13 +6,14 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
-	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/module/call"
 	"github.com/crewlet/crewlet/internal/module/connection"
@@ -25,7 +26,8 @@ type kept struct {
 	values  variables
 	wrote   []string
 	flushed int
-	fails   error
+	fails   error // reading it
+	refuses error // writing to it
 }
 
 func (k *kept) read(name string) (string, bool) {
@@ -49,6 +51,9 @@ func (k *kept) Create(ctx context.Context, name, value string) (bool, error) {
 func (k *kept) Record(_ context.Context, name, value string) error {
 	k.mu.Lock()
 	defer k.mu.Unlock()
+	if k.refuses != nil {
+		return k.refuses
+	}
 	k.values[name] = value
 	k.wrote = append(k.wrote, name)
 	return nil
@@ -69,16 +74,22 @@ type look struct {
 
 func newLook(t *testing.T, settings string, sealed variables, h http.HandlerFunc) *look {
 	t.Helper()
+	return lookAt(t, moduletest.Desk, settings, sealed, h)
+}
+
+func lookAt(t *testing.T, definition, settings string, sealed variables, h http.HandlerFunc) *look {
+	t.Helper()
 	l := &look{kept: &kept{values: variables{}}}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	vendor := httpxtest.InProcess(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		l.asked++
 		h(w, r)
 	}))
-	t.Cleanup(srv.Close)
 	maps.Copy(l.kept.values, sealed)
-	l.kept.values["DESK"] = srv.URL
-	l.Connection = connected(t, moduletest.Desk, "integrations:\n  desk: {settings: {"+settings+"}}\nroles:\n  - {name: Ada}\n")
-	sender, err := call.New(call.Options{Definition: l.Module, Connection: l.Name, Stored: l.Stored(l.kept.read)})
+	l.kept.values["DESK"] = "https://desk.example.com"
+	l.Connection = connected(t, definition, "integrations:\n  desk: {settings: {"+settings+"}}\nroles:\n  - {name: Ada}\n")
+	sender, err := call.New(call.Options{
+		Definition: l.Module, Connection: l.Name, Stored: l.Stored(l.kept.read), HTTP: vendor,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,10 +180,14 @@ func TestCheckNowWritesNothing(t *testing.T) {
 // and no request is made with a wrong one.
 func TestAWrongAnswerIsNotSent(t *testing.T) {
 	t.Parallel()
-	l := newLook(t, ready+`, country: "${COUNTRY}", audit_key: "${GONE}", plan: pro`, variables{"KEY": "k", "COUNTRY": "Germany"}, fine)
-	want := []string{"credential_missing integrations.desk", "credential_missing integrations.desk.settings.country"}
-	if got := l.found(t); !slices.Equal(got, want) || l.asked != 0 {
-		t.Errorf("it says %q and asked %d times, want %q", got, l.asked, want)
+	const wrong, missing = "credential_missing integrations.desk.settings.country", "credential_missing integrations.desk"
+	for more, want := range map[string][]string{
+		"": {wrong}, `, audit_key: "${GONE}", plan: pro`: {missing, wrong},
+	} {
+		l := newLook(t, ready+`, country: "${COUNTRY}"`+more, variables{"KEY": "k", "COUNTRY": "Germany"}, fine)
+		if got := l.found(t); !slices.Equal(got, want) || l.asked != 0 {
+			t.Errorf("it says %q and asked %d times, want %q", got, l.asked, want)
+		}
 	}
 }
 
@@ -184,26 +199,33 @@ func TestAConnectionWithoutAnAddressSaysSo(t *testing.T) {
 	if got, want := l.found(t), []string{"ingress_blocked server.public_url"}; !slices.Equal(got, want) || l.asked != 1 {
 		t.Errorf("it says %q and asked %d times, want %q", got, l.asked, want)
 	}
+	l = lookAt(t, moduletest.Silent(), ready, variables{"KEY": "k"}, fine)
+	l.pass.PublicURL = ""
+	if got := l.found(t); got != nil {
+		t.Errorf("a module that sends no events says %q", got)
+	}
 }
 
 // WHAT THE VENDOR ANSWERS IS A PERSON'S TO REPAIR ONLY WHERE IT SAID NO: one
 // that is down or asks to wait is asked again.
 func TestWhatALookFinds(t *testing.T) {
 	t.Parallel()
-	soon := time.Now().UTC().AddDate(0, 0, 2)
+	ends := func(days int) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) {
+			fmt.Fprintf(w, `{"team": {"name": "Acme"}, "key": {"ends_at": %q}}`, time.Now().AddDate(0, 0, days).Format(time.RFC3339))
+		}
+	}
 	for name, tc := range map[string]struct {
 		h    http.HandlerFunc
 		want []string
 		fail bool
 	}{
-		"refused":   {answers(http.StatusUnauthorized, `{"error": "No such key."}`), []string{"credential_rejected integrations.desk"}, false},
-		"forbidden": {answers(http.StatusForbidden, `{}`), []string{"credential_rejected integrations.desk"}, false},
-		"unknown":   {answers(http.StatusNotFound, `{}`), []string{"credential_rejected integrations.desk"}, false},
-		"ends soon": {
-			answers(http.StatusOK, fmt.Sprintf(`{"team": {"name": "Acme"}, "key": {"ends_at": %d}}`, soon.Unix())),
-			[]string{"credential_expiring integrations.desk"}, false,
-		},
-		"down": {answers(http.StatusBadGateway, ``), nil, true},
+		"refused":        {answers(http.StatusUnauthorized, `{"error": "No such key."}`), []string{"credential_rejected integrations.desk"}, false},
+		"forbidden":      {answers(http.StatusForbidden, `{}`), []string{"credential_rejected integrations.desk"}, false},
+		"unknown":        {answers(http.StatusNotFound, `{}`), []string{"credential_rejected integrations.desk"}, false},
+		"ends soon":      {ends(2), []string{"credential_expiring integrations.desk"}, false},
+		"ends in a year": {ends(365), nil, false},
+		"down":           {answers(http.StatusBadGateway, ``), nil, true},
 		"busy": {func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Retry-After", "3600")
 			w.WriteHeader(http.StatusTooManyRequests)
@@ -213,19 +235,23 @@ func TestWhatALookFinds(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			l := newLook(t, ready, variables{"KEY": "sk-secret"}, tc.h)
-			if !tc.fail {
-				if got := l.found(t); !slices.Equal(got, tc.want) {
-					t.Errorf("it says %q, want %q", got, tc.want)
+			synctest.Test(t, func(t *testing.T) {
+				l := newLook(t, ready, variables{"KEY": "sk-secret"}, tc.h)
+				if !tc.fail {
+					if got := l.found(t); !slices.Equal(got, tc.want) {
+						t.Errorf("it says %q, want %q", got, tc.want)
+					}
 				}
-			}
-			findings, err := l.Converge(t.Context(), l.pass)
-			if (err != nil) != tc.fail {
-				t.Errorf("it failed with %v", err)
-			}
-			if said := fmt.Sprintf("%+v %v", findings, err); strings.Contains(said, "sk-secret") {
-				t.Errorf("it says the key: %s", said)
-			}
+				findings, err := l.Converge(t.Context(), l.pass)
+				if (err != nil) != tc.fail {
+					t.Errorf("it failed with %v", err)
+				}
+				if said := fmt.Sprintf("%+v %v", findings, err); strings.Contains(said, "sk-secret") {
+					t.Errorf("it says the key: %s", said)
+				} else if name == "refused" && !strings.Contains(said, "It said: No such key ") {
+					t.Errorf("the vendor's own words are not in %s", said)
+				}
+			})
 		})
 	}
 }
@@ -241,6 +267,19 @@ func TestNoSecretIsMadeWhileTheStoreIsSilent(t *testing.T) {
 	}
 	if len(l.kept.wrote) != 0 {
 		t.Errorf("it wrote %q", l.kept.wrote)
+	}
+}
+
+// NOR IS ONE THAT TAKES NOTHING: the look failed, whichever value it could not
+// keep.
+func TestWhatCannotBeKeptFailsTheLook(t *testing.T) {
+	t.Parallel()
+	for name, sealed := range map[string]variables{signer: {"KEY": "k"}, team: {"KEY": "k", signer: "s"}} {
+		l := newLook(t, ready, sealed, fine)
+		l.kept.refuses = errors.New("the store takes nothing")
+		if _, err := l.Converge(t.Context(), l.pass); !errors.Is(err, l.kept.refuses) || !strings.Contains(err.Error(), name) {
+			t.Errorf("it could not keep %s, and answered %v", name, err)
+		}
 	}
 }
 

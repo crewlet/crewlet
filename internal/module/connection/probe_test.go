@@ -101,6 +101,33 @@ func TestATestAsksForWhatIsNotTyped(t *testing.T) {
 	}
 }
 
+// WHAT CREWLET MAKES IS THERE FROM THE FIRST SAVE ON, so a test that needs it
+// waits for that and finds no fault.
+func TestATestWaitsForWhatTheEngineMakes(t *testing.T) {
+	t.Parallel()
+	c := connected(t, desk(t, `X-Api-Key: "{company.key}"`, `X-Api-Key: "{company.key}", X-Signer: "{company.signing_secret}"`), "")
+	typed := map[string]string{"url": "https://desk.example.com", "plan": "team", "key": "sk-typed"}
+	verdict, err := c.Probe("", variables{}.read)(t.Context(), setup.Check{
+		Field: "key", Value: func(field string) string { return typed[field] },
+	})
+	if err != nil || verdict.Outcome != setup.VerifyUnchecked {
+		t.Errorf("it says %+v, %v", verdict, err)
+	}
+	setuptest.Said(t, "the test", verdict, "sk-typed")
+}
+
+// AN ADDRESS WHERE NOBODY ANSWERS is told from a vendor that answered with a
+// fault: the first is the person's to correct.
+func TestATestSaysThatNobodyAnswers(t *testing.T) {
+	t.Parallel()
+	gone := httptest.NewServer(nil)
+	gone.Close()
+	verdict, err := try(t, nil, map[string]string{"url": gone.URL})
+	if err != nil || verdict.Outcome != setup.VerifyUnreachable || !strings.Contains(setuptest.Spoken(verdict), "the connection was refused") {
+		t.Errorf("it says %+v, %v", verdict, err)
+	}
+}
+
 // WHAT THE VENDOR SAID DECIDES WHAT A PERSON IS TOLD: a key that may too little
 // is no wrong key, and a vendor that asks to wait said nothing about it.
 func TestATestSaysWhatTheVendorDid(t *testing.T) {

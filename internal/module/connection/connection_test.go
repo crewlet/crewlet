@@ -143,7 +143,7 @@ func TestAModuleNobodyReadYetIsNotGone(t *testing.T) {
 
 // WHAT IS STORED IS WHAT A REQUEST IS MADE WITH: a variable by its value, a
 // kept value and an agent's secret by the name each is sealed under, and
-// nothing for what names a variable nobody set.
+// nothing for what names a variable nobody set, or is of an agent who left.
 func TestAStoredValueIsReadByItsPlace(t *testing.T) {
 	t.Parallel()
 	c := connected(t, moduletest.Desk, `integrations:
@@ -156,7 +156,7 @@ roles:
 	stored := c.Stored(variables{
 		"DESK_URL": "https://desk.example.com", "DESK_KEY": " key-1 ", "TAG": "a",
 		"MODULE_DESK__SIGNING_SECRET": "signs", "MODULE_DESK__TOKEN__ADA": "adas", "MODULE_DESK__TOKEN": "nobodys",
-		"MODULE_DESK__TEAM": "",
+		"MODULE_DESK__TEAM": "", "MODULE_DESK__TOKEN__BEA": "beas", "MODULE_DESK__TOKEN__CLEO": "cleos",
 	}.read)
 	for _, tc := range []struct {
 		agent, place string
@@ -177,6 +177,8 @@ roles:
 		{"", "agent.token", nil},
 		{"bea", "agent.token", nil},
 		{"bea", "agent.handle", nil},
+		{"cleo", "agent.token", nil},
+		{"cleo", "agent.handle", nil},
 	} {
 		got, ok, err := stored(t.Context(), tc.agent, tc.place)
 		if err != nil {
@@ -188,6 +190,24 @@ roles:
 	}
 	if got, ok, _ := stored(t.Context(), "", "company.tags"); !ok || !slices.Equal(got.([]any), []any{"a", "b"}) {
 		t.Errorf("the tags are %v (%v)", got, ok)
+	}
+	c = connected(t, moduletest.Desk, "integrations: {desk: {settings: {tags: [\"${UNSET}\", b]}}}\n")
+	if got, ok, _ := c.Stored(variables{}.read)(t.Context(), "", "company.tags"); ok {
+		t.Errorf("with one of them unset, the tags are %v", got)
+	}
+}
+
+// A PLACE READ AS ONE TEXT holds what a request would have there.
+func TestAPlaceAsOneText(t *testing.T) {
+	t.Parallel()
+	c := connected(t, moduletest.Desk, "integrations: {desk: {settings: {country: de, tags: [a], quiet: true}}}\n")
+	for place, want := range map[string]string{
+		"company.country": "de", "company.quiet": "true", "company.plan": "team", "company.plan.page": "api",
+		"company.owner": "", "company.audit_key": "", "company.tags": "",
+	} {
+		if got, ok, err := c.Text(variables{}.read, "", place); err != nil || got != want || ok != (want != "") {
+			t.Errorf("%s is %q (%v, %v), want %q", place, got, ok, err, want)
+		}
 	}
 }
 

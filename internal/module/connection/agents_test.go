@@ -10,10 +10,12 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/module/call"
 	"github.com/crewlet/crewlet/internal/module/connection"
@@ -95,6 +97,7 @@ type staff struct {
 	sealed     store
 	ledger     *seataccesstest.Ledger
 
+	desk  http.Handler
 	mu    sync.Mutex
 	users map[string]http.HandlerFunc
 	asked []string
@@ -104,7 +107,7 @@ func newStaff(t *testing.T) *staff {
 	t.Helper()
 	s := &staff{t: t, definition: staffed, sealed: store{Sink: seataccesstest.NewSink()}, ledger: seataccesstest.NewLedger(),
 		users: map[string]http.HandlerFunc{}}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	s.desk = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 		s.mu.Lock()
 		user := s.users[token]
@@ -114,9 +117,8 @@ func newStaff(t *testing.T) *staff {
 			user = answers(http.StatusUnauthorized, `{"error": "No such token."}`)
 		}
 		user(w, r)
-	}))
-	t.Cleanup(srv.Close)
-	s.seal("DESK", srv.URL)
+	})
+	s.seal("DESK", "https://desk.example.com")
 	s.seal("KEY", "k")
 	return s
 }
@@ -170,7 +172,9 @@ func (s *staff) input(c *config.Company) seataccess.SyncInput {
 	if err != nil {
 		s.t.Fatal(err)
 	}
-	sender, err := call.New(call.Options{Definition: of.Module, Connection: of.Name, Stored: of.Stored(s.sealed.Held)})
+	sender, err := call.New(call.Options{
+		Definition: of.Module, Connection: of.Name, Stored: of.Stored(s.sealed.Held), HTTP: httpxtest.InProcess(s.t, s.desk),
+	})
 	if err != nil {
 		s.t.Fatal(err)
 	}
@@ -417,24 +421,26 @@ func TestWhatTheVendorSaysOfAnAgent(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			s := newStaff(t)
-			s.users["pat-1"] = tc.h
-			s.user("pat-2", "U2", "")
-			s.seal(adasToken, "pat-1")
-			s.seal(bobsToken, "pat-2")
-			s.sync(ada, bob)
-			rec, _ := s.ledger.Record("desk", "ada")
-			last := rec.Lanes["desk"].Sync
-			if last == nil || last.Error == nil || !strings.HasPrefix(s.is("ada"), tc.want) || last.Error.Actor != tc.by || last.Error.Remedy == "" {
-				t.Errorf("ada is %q, by %+v", s.is("ada"), last)
-			}
-			if strings.Contains(s.is("ada"), "pat-1") {
-				t.Errorf("it says the token: %s", s.is("ada"))
-			}
-			s.want("bob", "ok as U2 ")
-			if len(s.has(adasToken)) != 1 {
-				t.Error("the token is gone")
-			}
+			synctest.Test(t, func(t *testing.T) {
+				s := newStaff(t)
+				s.users["pat-1"] = tc.h
+				s.user("pat-2", "U2", "")
+				s.seal(adasToken, "pat-1")
+				s.seal(bobsToken, "pat-2")
+				s.sync(ada, bob)
+				rec, _ := s.ledger.Record("desk", "ada")
+				last := rec.Lanes["desk"].Sync
+				if last == nil || last.Error == nil || !strings.HasPrefix(s.is("ada"), tc.want) || last.Error.Actor != tc.by || last.Error.Remedy == "" {
+					t.Errorf("ada is %q, by %+v", s.is("ada"), last)
+				}
+				if strings.Contains(s.is("ada"), "pat-1") {
+					t.Errorf("it says the token: %s", s.is("ada"))
+				}
+				s.want("bob", "ok as U2 ")
+				if len(s.has(adasToken)) != 1 {
+					t.Error("the token is gone")
+				}
+			})
 		})
 	}
 }
@@ -509,33 +515,35 @@ func TestAPassCutShortIsNoAgentsFault(t *testing.T) {
 // request's whole time, and the pass has a deadline.
 func TestAVendorThatIsDownIsNotAskedForEveryAgent(t *testing.T) {
 	t.Parallel()
-	s := newStaff(t)
-	down := answers(http.StatusBadGateway, ``)
-	for i, handle := range []string{"ADA", "BOB", "CLEO", "DAN"} {
-		token := fmt.Sprintf("pat-%d", i)
-		s.users[token] = down
-		s.seal("MODULE_DESK__TOKEN__"+handle, token)
-	}
-	s.sync(ada, bob, cleo, dan)
-	if slices.Contains(s.asked, "pat-2") || slices.Contains(s.asked, "pat-3") || !slices.Contains(s.asked, "pat-1") {
-		t.Errorf("it asked as %q", s.asked)
-	}
-	for _, handle := range []string{"cleo", "dan"} {
-		if got := s.is(handle); !strings.HasPrefix(got, "failed: Acme Desk gave no answer") {
-			t.Errorf("%s is %q", handle, got)
+	synctest.Test(t, func(t *testing.T) {
+		s := newStaff(t)
+		down := answers(http.StatusBadGateway, ``)
+		for i, handle := range []string{"ADA", "BOB", "CLEO", "DAN"} {
+			token := fmt.Sprintf("pat-%d", i)
+			s.users[token] = down
+			s.seal("MODULE_DESK__TOKEN__"+handle, token)
 		}
-	}
-
-	// ONE THE DESK DOES ANSWER FOR ends the row, whatever it says.
-	for says, answer := range map[string]http.HandlerFunc{
-		"no": nil, "yes": answers(http.StatusOK, `{"id": "U2", "mailbox": "u2@example.com"}`),
-	} {
-		s.asked, s.users["pat-1"] = nil, answer
 		s.sync(ada, bob, cleo, dan)
-		if !slices.Contains(s.asked, "pat-3") {
-			t.Errorf("after a %s it asked as %q", says, s.asked)
+		if slices.Contains(s.asked, "pat-2") || slices.Contains(s.asked, "pat-3") || !slices.Contains(s.asked, "pat-1") {
+			t.Errorf("it asked as %q", s.asked)
 		}
-	}
+		for _, handle := range []string{"cleo", "dan"} {
+			if got := s.is(handle); !strings.HasPrefix(got, "failed: Acme Desk gave no answer") {
+				t.Errorf("%s is %q", handle, got)
+			}
+		}
+
+		// ONE THE DESK DOES ANSWER FOR ends the row, whatever it says.
+		for says, answer := range map[string]http.HandlerFunc{
+			"no": nil, "yes": answers(http.StatusOK, `{"id": "U2", "mailbox": "u2@example.com"}`),
+		} {
+			s.asked, s.users["pat-1"] = nil, answer
+			s.sync(ada, bob, cleo, dan)
+			if !slices.Contains(s.asked, "pat-3") {
+				t.Errorf("after a %s it asked as %q", says, s.asked)
+			}
+		}
+	})
 }
 
 // ONE ACCOUNT IS ONE AGENT'S: what arrives for it would wake both, and what one
@@ -806,9 +814,10 @@ func TestASessionOnItsOwn(t *testing.T) {
 	s.user("pat-1", "U1", "")
 	s.seal(adasToken, "pat-1")
 	in := s.input(s.company(ada))
-	desk, _ := s.sealed.Held("DESK")
+	desk := httptest.NewServer(s.desk)
+	t.Cleanup(desk.Close)
 	in.Open.Reads = nil
-	in.Open.Env = config.NewResolver(config.MapSource{"DESK": desk, "KEY": "k", adasToken: "pat-1", adasHook: "h"})
+	in.Open.Env = config.NewResolver(config.MapSource{"DESK": desk.URL, "KEY": "k", adasToken: "pat-1", adasHook: "h"})
 	s.run(in)
 	s.want("ada", "ok as U1 ")
 
