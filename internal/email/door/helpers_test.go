@@ -265,6 +265,24 @@ func (w *world) word(word email.Word) {
 	}
 }
 
+// learns has the book keep a word about an email to maya: its sender leaves while the models
+// read, so nothing is taken.
+func (w *world) learns(d *Door, word email.Word) {
+	w.t.Helper()
+	talk := d.Talk()
+	defer talk.End()
+	bringNothing(w.t, talk, letterTo("maya"))
+	ctx, leave := context.WithCancel(w.t.Context())
+	defer leave()
+	w.in = func(context.Context, email.Case) (email.Word, []email.Look, error) {
+		leave()
+		return word, []email.Look{{Entry: "strong", Word: word}}, nil
+	}
+	w.hears(talk.Message(ctx, smtptalk.Envelope{}, strings.NewReader(question)), Unfinished)
+	d.checks.running.Wait()
+	w.in = nil
+}
+
 // standing changes what the book says of an email before its check.
 func (w *world) standing(change func(*email.Standing)) { w.stands = append(w.stands, change) }
 

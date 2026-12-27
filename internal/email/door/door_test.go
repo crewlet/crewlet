@@ -783,10 +783,11 @@ func TestAWordThatIsKeptAsksNobody(t *testing.T) {
 	t.Parallel()
 	for word, want := range map[email.Word]Outcome{email.WordFine: Accepted, email.WordSpam: Stopped} {
 		w := newWorld(t)
-		w.standing(func(s *email.Standing) { s.State, s.Word = email.StateChecked, word })
-		w.hears(brings(w.door(), letterTo("maya")), want)
-		if w.times("in") != 0 || w.taken()[0].Word != word {
-			t.Errorf("the models were asked %d times, and the book was told %+v", w.times("in"), w.taken())
+		d := w.door()
+		w.learns(d, word)
+		w.hears(brings(d, letterTo("maya")), want)
+		if a := w.taken()[1]; w.times("in") != 1 || a.Word != word || len(a.Looks) != 0 {
+			t.Errorf("the models were asked %d times, and the book was told %+v", w.times("in"), a)
 		}
 	}
 	w := newWorld(t)
@@ -811,8 +812,11 @@ func TestANewWriterNeverHasTheLastPlace(t *testing.T) {
 		{"new, and its word is known", true, email.WordFine, 1, Accepted},
 	} {
 		w := newWorld(t)
-		w.standing(func(s *email.Standing) { s.New, s.Word = c.new, c.word })
 		d := w.door()
+		if c.word != "" {
+			w.learns(d, c.word)
+		}
+		w.standing(func(s *email.Standing) { s.New = c.new })
 		fillBut(d.places, tom, c.free)
 		w.hears(brings(d, letterTo("maya")), c.heard)
 	}

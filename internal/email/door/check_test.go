@@ -19,7 +19,7 @@ import (
 func (w *world) takes(long time.Duration, word email.Word) {
 	w.in = func(ctx context.Context, _ email.Case) (email.Word, []email.Look, error) {
 		select {
-		case <-time.After(long):
+		case <-time.After(long): //fixedwait:simulated a model that takes its time
 			return word, []email.Look{{Entry: "strong", Word: word}}, nil
 		case <-ctx.Done():
 			return "", nil, ctx.Err()
@@ -176,7 +176,10 @@ func TestOneThatLeftTakesNoWordFromAnother(t *testing.T) {
 func TestTheClockRunsFromTheLastByte(t *testing.T) {
 	hangs := func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }
 	takes := func(long time.Duration) func(context.Context) error {
-		return func(context.Context) error { time.Sleep(long); return nil }
+		return func(context.Context) error {
+			time.Sleep(long) //fixedwait:simulated a process that takes its time
+			return nil
+		}
 	}
 	takeHangs := func(ctx context.Context, _ email.Arrival) (email.Standing, error) {
 		return email.Standing{State: email.StateAccepted}, hangs(ctx)
@@ -369,7 +372,7 @@ func TestCloseEndsTheChecks(t *testing.T) {
 		time.Sleep(time.Second)
 		start := time.Now()
 		d.Close()
-		if took := time.Since(start); took != time.Second { //fixedwait:stated inside a bubble
+		if took := time.Since(start); took != time.Second {
 			t.Errorf("the checks ended after a second, and Close after %v", took)
 		}
 		w.hears((<-waits).Answer, LaterWord)
