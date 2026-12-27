@@ -104,6 +104,14 @@ look)
 one)
 	model
 	for t in "$@"; do CREWLET_FLEET_SEEDS=0-1 run "^$t\$" 5m; echo "== ONE $t $(grep -c '^--- PASS' /tmp/m.log)"; clean | tail -n 60; done ;;
+vets)
+	bad=0
+	for c in "$@"; do
+		rm -rf /tmp/step; mkdir /tmp/step; git fetch -q --depth 1 origin "$c" && git archive FETCH_HEAD | tar x -C /tmp/step || exit 4
+		(cd /tmp/step && go build ./... && go vet ./internal/chatlet ./internal/statelog/... ./internal/engine ./internal/coord/... ./cmd/crewlet) > /tmp/m.log 2>&1; rc=$?
+		echo "== VETS $c rc $rc"; [ $rc = 0 ] || bad=1; grep -E '^#|\.go:[0-9]+:' /tmp/m.log | cut -c1-260 | head -20
+	done
+	exit $bad ;;
 step)
 	bad=0
 	for c in "$@"; do

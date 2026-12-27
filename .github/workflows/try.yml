@@ -14,8 +14,14 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'step f714d8520823dc93d543920657fd199b320657b3'
-          - 'step 82baeb32dd8de423f29712fe8c4fbc750cf7a11c'
+          - 'vets 545b2b50d1023b2f9454eaa594b445538db3787d f4ae46f07e0fab3fb87bd5b70a9438c9e557d174'
+          - 'vets 9cdcddb708872e13590b592824988862da875f1c bb27e61c2c4aa822b42d78813304dccb6dfe7f5a'
+          - 'vets c5426b4d347a9e28c6c98cd2219f4f98b2988066 a1e358c3e14687da87db90e9a7a75467b19f83e7'
+          - 'cases'
+          - 'suite ./internal/statelog ./internal/coord/... ./internal/docsgate ./internal/commentgate'
+          - 'look ./internal/engine TestANodeWritesOverARowOfItsOwn|TestANodesRowSaysWhereItStood 40'
+          - 'brkset s5-own-row-stays s5-row-is-a-silent-store'
+          - 'brkset s5-no-wait-named s5-gate-refused-once-seen s5-register-unread-unsaid s5-shortened-from-its-beginning'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -24,7 +30,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 0b4673a394b8156a4d23368c9e83a5832787567a
+          ref: 6da2b869765cd2874de524930444f0617817c2d8
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:

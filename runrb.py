@@ -490,4 +490,10 @@ B('zv-ledger-any-generation','internal/statelog/reanchorparted.go','MAX(position
 B('zv-later-is-no-sign','internal/statelog/reanchorparted.go','position % ? <= ? AND stored_at > ? OR','position % ? <= ? AND stored_at > ? + (1<<62) OR','./internal/chatlet ./internal/statelog','AnotherLine|ThreeAnswers|LostRecordIsAsked'),
 B('zv-earlier-is-no-sign','internal/statelog/reanchorparted.go','position % ? >= ? AND stored_at < ?','position % ? >= ? AND stored_at < 0 * ?','./internal/chatlet ./internal/statelog','AnotherLine|ThreeAnswers|LostRecordIsAsked'),
 B('zv-unshown-is-held','internal/statelog/reanchorparted.go','	return HeldUntold, nil\n}','	return HeldThere, nil\n}','./internal/chatlet ./internal/statelog','AnotherLine|ThreeAnswers|LostRecordIsAsked'),
+B('s5-own-row-stays','internal/engine/statelog.go','	case errors.Is(err, coord.ErrPositionsUnreadable):','	case false:','./internal/engine','TestANodeWritesOverARowOfItsOwn'),
+B('s5-row-is-a-silent-store','internal/coord/kv/positions.go','coord.ErrPositionsUnreadable, key, err)','coord.ErrUnavailable, key, err)','./internal/engine','TestANodeWritesOverARowOfItsOwn'),
+B('s5-no-wait-named','internal/statelog/stoodin.go','wait a minute, so that this node has seen it, and readmit it','readmit it','./internal/chatlet','TestAnEvictedPeersRowsComeBack'),
+B('s5-gate-refused-once-seen','internal/statelog/publish.go','	if err == nil || p.leftBehind(req) {','	if err == nil {','./internal/chatlet','TestAnEvictedPeersRowsComeBack'),
+B('s5-register-unread-unsaid','internal/statelog/reanchor.go','the fleet loses. " + unasked + ". Re-run','the fleet loses. Re-run','./internal/statelog','TestAReanchor|TestTheReanchor|Refus'),
+B('s5-shortened-from-its-beginning','internal/statelog/rowsmissed.go','	if in.FirstSeq > 1 {\n		keep','	if false {\n		keep','./internal/chatlet','TestWhatATrimHadTakenIsAskedAbout'),
 ]
