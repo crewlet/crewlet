@@ -290,8 +290,8 @@ type limits struct {
 	// is charged, and line what all that is charged may come to.
 	memory, program, compile, spare, line int64
 
-	// own is a run's own time, and grace what one that is over has for its next call,
-	// after that, before its process is ended.
+	// own is the least that a run has of its own time ([limits.ownTime]), and grace what
+	// one that is over has for its next call, after that, before its process is ended.
 	own, grace time.Duration
 
 	// compilers is how many processors a compile uses at once.
@@ -305,6 +305,15 @@ type limits struct {
 
 	// again is how long a program that did not compile is not tried again.
 	again time.Duration
+}
+
+// ownTime is what a run may compute for a caller who waits until ctx ends: a tenth of
+// that, so ten minutes of reading have one, and no less than own.
+func (l limits) ownTime(ctx context.Context) time.Duration {
+	if ends, bounded := ctx.Deadline(); bounded {
+		return max(l.own, (time.Until(ends) / 10).Round(time.Second))
+	}
+	return l.own
 }
 
 // processors is how many a worker uses: one for each run its module may have and one for

@@ -77,9 +77,10 @@
 //
 // # Time
 //
-// A run has ten seconds of its own ([limits].own): from when it has its worker, less
-// what it spends waiting for a call, so a program that asks a slow vendor thirty times is
-// not slow. The whole is the caller's to bound, with its context.
+// A run has a time of its own ([limits.ownTime]): from when it has its worker, less what
+// it spends waiting for a call, so a program that asks a slow vendor thirty times is not
+// slow. It is ten seconds, or a tenth of what its caller waits where that is more. The
+// whole is the caller's to bound, with its context.
 //
 // A RUN THAT IS OVER ENDS AT ITS PROGRAM'S NEXT CALL: to read, write, wait or look at the
 // clock ([input.endIfOver]). One that computes on without any has the rest of its own time

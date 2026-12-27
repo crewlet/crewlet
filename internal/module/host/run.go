@@ -25,11 +25,11 @@ type run struct {
 	waits waiting // what the program waits for
 	given uint64  // how many frames of input it was sent
 
-	// left is what the run has of its own time, as of since, which is zero while its
-	// clock stands still. clock ends the run when none is left.
-	left  time.Duration
-	since time.Time
-	clock *time.Timer
+	// own is the run's own time, and left what it has of that as of since, which is zero
+	// while its clock stands still. clock ends the run when none is left.
+	own, left time.Duration
+	since     time.Time
+	clock     *time.Timer
 
 	// over is closed once the run has its answer, or the reason it has none.
 	over   chan struct{}
@@ -71,7 +71,7 @@ func (r *run) tooSlow() {
 	defer r.mu.Unlock()
 	// It may have stood still since the clock went off.
 	if !r.since.IsZero() && time.Since(r.since) >= r.left {
-		r.fail(TooSlow, fmt.Sprintf("it took more than %s, its calls' time aside", r.in.h.limits.own))
+		r.fail(TooSlow, fmt.Sprintf("it took more than %s, its calls' time aside", r.own))
 	}
 }
 

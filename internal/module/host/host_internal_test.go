@@ -248,6 +248,23 @@ func TestAProgramEndsOnlyItsOwnRun(t *testing.T) {
 	}
 }
 
+// WHO WAITS LONGER LETS IT COMPUTE LONGER, as for a long read.
+func TestALongQuestionHasMoreTimeOfItsOwn(t *testing.T) {
+	h := node(t, func(l *limits) { l.own = time.Millisecond })
+	p := shipped("tracker", built(nap(50), say(`{"answer":1}`)))
+	_, err := h.Run(t.Context(), p, json.RawMessage(`{}`), newVendor())
+	wantReason(t, err, TooSlow, "more than 1ms")
+	for within, own := range map[time.Duration]time.Duration{time.Minute: 10 * time.Second, 10 * time.Minute: time.Minute} {
+		ctx, done := context.WithTimeout(t.Context(), within)
+		defer done()
+		answer, err := h.Run(ctx, p, json.RawMessage(`{}`), newVendor())
+		wantAnswer(t, outcome{answer, err}, `1`)
+		if got := standard.ownTime(ctx); got != own {
+			t.Errorf("a question that is waited for %s has %s of its own, want %s", within, got, own)
+		}
+	}
+}
+
 // A PROGRAM HAS THE MACHINE'S TIME, and beside it a clock that goes on as that does.
 func TestAProgramsClocks(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
