@@ -41,6 +41,10 @@ type Asks struct {
 	// Servers are the vendor's own MCP servers an agent is connected to,
 	// whose tools and words are the vendor's to change.
 	Servers []string `json:"servers"`
+
+	// Program is whether it brings one, which runs on the company's nodes and
+	// decides what is sent to the hosts.
+	Program bool `json:"program"`
 }
 
 // Secret is one credential a person hands over.
@@ -73,7 +77,7 @@ type Tool struct {
 
 // Of is what d asks for.
 func Of(d *module.Definition) Asks {
-	a := Asks{Hosts: hosts(d), Secrets: secrets(d.Company, false)}.Beyond(Asks{})
+	a := Asks{Hosts: hosts(d), Secrets: secrets(d.Company, false), Program: d.Program != nil}.Beyond(Asks{})
 	if d.Agent != nil {
 		a.Secrets = append(a.Secrets, secrets(d.Agent.Party, true)...)
 		for _, v := range d.Agent.Box.Env {
@@ -136,12 +140,14 @@ func (a Asks) Beyond(before Asks) Asks {
 			return slices.ContainsFunc(before.Tools, func(b Tool) bool { return b.Name == t.Name && (b.Writes || !t.Writes) })
 		}),
 		Servers: without(a.Servers, before.Servers, itself),
+		// ANOTHER PROGRAM CAN DO WHAT THE LAST ONE COULD: send to its hosts.
+		Program: a.Program && !before.Program,
 	}
 }
 
 // None reports that nothing is asked for.
 func (a Asks) None() bool {
-	return len(a.Hosts)+len(a.Secrets)+len(a.Box)+len(a.Events)+len(a.Tools)+len(a.Servers) == 0
+	return !a.Program && len(a.Hosts)+len(a.Secrets)+len(a.Box)+len(a.Events)+len(a.Tools)+len(a.Servers) == 0
 }
 
 func itself(s string) string { return s }

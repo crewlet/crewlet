@@ -69,6 +69,13 @@ func TestEverythingAModuleAsksForIsNamed(t *testing.T) {
 	}
 }
 
+// trackersCheck is what the company's answers are tried with.
+const trackersCheck = `  check:
+    get: https://{company.workspace}.tracker.example.com/api/team
+    headers: {X-Region: "{company.region}"}
+    keeps: {team: team.name}
+`
+
 // AN UPDATE IS AGREED TO FOR WHAT IT CAN NEWLY DO OR REACH, and never for how
 // it is worded, which is shown instead.
 func TestAnUpdateAsksOnlyForWhatIsNew(t *testing.T) {
@@ -92,6 +99,8 @@ func TestAnUpdateAsksOnlyForWhatIsNew(t *testing.T) {
 		"nobody more":        {[]string{"        - {followers: true}\n", ""}, nil, nil},
 		"a tool's words":     {[]string{"Comment on an issue.", "Say something on an issue."}, nil, []string{"comment"}},
 		"an event's words":   {[]string{"You were named", "You were asked"}, nil, []string{"Somebody commented"}},
+		"a program": {[]string{"\nhosts:", "\nprogram: {protocol: 1}\nhosts:", trackersCheck, "  check: {by: program}\n",
+			"    team: {label: Team}\n", ""}, []string{"a program"}, nil},
 	} {
 		after := tracker(t, tc.edits...)
 		got := after.Beyond(before)
@@ -106,6 +115,12 @@ func TestAnUpdateAsksOnlyForWhatIsNew(t *testing.T) {
 		}
 		for _, e := range got.Events {
 			more = append(more, e.Did)
+		}
+		if got.Program {
+			more = append(more, "a program")
+		}
+		if got.None() != (len(more) == 0) {
+			t.Errorf("%s: asking for %q is said to be nothing: %v", name, more, got.None())
 		}
 		for _, r := range after.Reworded(before) {
 			words = append(words, r.Of)

@@ -29,6 +29,7 @@ const ASKS: ModuleAsks = {
     { name: "find_customer", about: "Look a customer up.", writes: false },
   ],
   servers: ["payments-docs"],
+  program: true,
 };
 
 const listed = (
