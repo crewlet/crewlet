@@ -1220,7 +1220,7 @@ jobs:
   macos:
     name: macOS
     runs-on: macos-latest
-    timeout-minutes: 55 # TEST_TIMEOUT 45 + slowest green 3.7, and 2.3 for internal/module/host
+    timeout-minutes: 55 # TEST_TIMEOUT 45 + slowest green 6.8
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - *setup-go
