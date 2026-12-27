@@ -1288,11 +1288,11 @@ func Register(r *Registry, s Sources) {
 		r.Register("seat_harness_file", DecidedBy(authz.ActionSeatTrailRead), s.seatHarnessFile)
 	}
 	if s.Meets != nil {
-		// EVERY SEAT'S MEETS AND WHAT WAS SAID IN THEM: the company-wide
-		// trail, so admin's, as `events` is.
-		r.Register("meets", Requires(iam.GrantAdmin), s.meets)
+		// WHAT SEATS SAID TO EACH OTHER, a trail as their turns are: a seat's
+		// meets are its lead's to read, and every seat's an admin's.
+		r.Register("meets", DecidedBy(authz.ActionSeatTrailRead), s.meets)
 		if s.Events != nil {
-			r.Register("meet", Requires(iam.GrantAdmin), s.meetByID)
+			r.Register("meet", DecidedBy(authz.ActionSeatTrailRead), s.meetByID)
 		}
 	}
 	if s.Files != nil {
