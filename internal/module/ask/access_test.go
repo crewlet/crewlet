@@ -296,7 +296,7 @@ func TestOnlyAChangeChangesAnAccount(t *testing.T) {
 
 // TestACredentialTheVendorDoesNotGiveIsItsNo holds what a program hears of a request whose
 // credential the vendor gives out for a while, and now says no to: one that is not taken, with
-// the vendor's words, and no failure that would end its run. WHILE A CHANGE OF THE AGENT IS
+// the vendor's words but for the secrets in them, and no failure that would end its run. WHILE A CHANGE OF THE AGENT IS
 // STILL BEING APPLIED the no says nothing yet, and nothing of its account is written down by it.
 func TestACredentialTheVendorDoesNotGiveIsItsNo(t *testing.T) {
 	const kept, own = "secret: true, by: program}\n", "  agent:\n    headers: {Authorization: \"Bearer {agent.token}\"}\n"
@@ -316,10 +316,10 @@ func TestACredentialTheVendorDoesNotGiveIsItsNo(t *testing.T) {
 	} {
 		for _, settling := range []bool{false, true} {
 			b := benchOf(t, file)
-			b.settling = settling
+			b.settling, b.stored["company.key"] = settling, "the-key-of-the-company"
 			b.answer = func(w http.ResponseWriter, r *http.Request) {
 				w.WriteHeader(http.StatusForbidden)
-				fmt.Fprintf(w, `{"message":"suspended: %s"}`, r.Header.Get("Authorization"))
+				fmt.Fprintf(w, `{"message":"suspended: %s, as is the-key-of-the-company"}`, r.Header.Get("Authorization"))
 			}
 			var got asktest.Reply
 			var none error
@@ -337,7 +337,7 @@ func TestACredentialTheVendorDoesNotGiveIsItsNo(t *testing.T) {
 				}
 				continue
 			}
-			want := asktest.Reply{Status: http.StatusUnauthorized, Outcome: "refused", Body: `{"message":"suspended: Bearer ` + call.Withheld + `"}`}
+			want := asktest.Reply{Status: http.StatusUnauthorized, Outcome: "refused", Body: `{"message":"suspended: Bearer ` + call.Withheld + `, as is ` + call.Withheld + `"}`}
 			if none != nil || got != want {
 				t.Errorf("%s, a change still being applied %t: the no is heard as %+v, %v", do, settling, got, none)
 			}

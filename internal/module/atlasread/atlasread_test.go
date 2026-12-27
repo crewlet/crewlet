@@ -433,32 +433,40 @@ func TestWhatAReadDidNotReachStays(t *testing.T) {
 		want   []string
 		detail string
 		had    []entry // beside what stood there before
+		others []entry // what the other part tells now, and nil for the same as before
 	}{
 		"all of it": {answer(false, "", runs("shop#ci"), runs("desk#ci")),
-			[]string{shopLess, deskLess, bothLess, gone("shop#web"), gone("shop-old#ci"), gone("desk#web")}, "", nil},
+			[]string{shopLess, deskLess, bothLess, gone("shop#web"), gone("shop-old#ci"), gone("desk#web")}, "", nil, nil},
 		"one that was not read": {answer(false, "shop", runs("desk#ci")),
 			[]string{deskLess, less("both.example.com", "desk#web"), gone("shop-old#ci"), gone("desk#web")},
-			"1 entry was not read: no account there is allowed Read alerts, or Acme Meter refused. What the atlas has of that stays.", nil},
+			"1 entry was not read: no account there is allowed Read alerts, or Acme Meter refused. What the atlas has of that stays.", nil, nil},
 		// WHAT THE VENDOR DOES FOR THE COMPANY is no longer said then, and stays as well.
 		"nothing but one that was not read": {answer(false, "shop"),
 			[]string{deskLess, less("both.example.com", "desk#web"), gone("shop-old#ci"), gone("desk#ci"), gone("desk#web")},
-			"1 entry was not read: no account there is allowed Read alerts, or Acme Meter refused. What the atlas has of that stays.", nil},
-		"with more than it tells": {answer(true, "", runs("shop#ci")), nil, partly, nil},
+			"1 entry was not read: no account there is allowed Read alerts, or Acme Meter refused. What the atlas has of that stays.", nil, nil},
+		"with more than it tells": {answer(true, "", runs("shop#ci")), nil, partly, nil, nil},
+		// THE OTHER PART was read whole, and what it no longer tells is gone.
+		"with more, and less of the other part": {answer(true, "", runs("shop#ci")), []string{"repository:" + at + "shop-old retires"}, partly, nil,
+			[]entry{{"kind": "repository", "key": at + "shop"}, {"kind": "repository", "key": at + "desk"}}},
 		"with more than it tells, and one read whole": {answer(true, "", repo("shop"), runs("shop#ci")),
-			[]string{shopLess, less("both.example.com", "shop#web"), gone("shop#web")}, partly, nil},
+			[]string{shopLess, less("both.example.com", "shop#web"), gone("shop#web")}, partly, nil, nil},
 		"with more, and nothing left of one": {answer(true, "", repo("shop")),
-			[]string{shopLess, less("both.example.com", "shop#web"), gone("shop#ci"), gone("shop#web")}, partly, nil},
+			[]string{shopLess, less("both.example.com", "shop#web"), gone("shop#ci"), gone("shop#web")}, partly, nil, nil},
 		"with more, and another pipeline at an address": {answer(true, "", repo("shop"), runs("shop#next"), serves("both.example.com", "shop#next")),
-			[]string{shopLess, less("both.example.com", "shop#web"), gone("shop#ci"), gone("shop#web")}, partly, nil},
+			[]string{shopLess, less("both.example.com", "shop#web"), gone("shop#ci"), gone("shop#web")}, partly, nil, nil},
 		"with more, and less of what it tells": {answer(true, "", monitor(entry{"monitor_state": "ok"})), []string{"monitor:meter/m-1 without name"}, partly,
-			[]entry{monitor(entry{"monitor_state": "ok", "name": "Shop is up"})}},
+			[]entry{monitor(entry{"monitor_state": "ok", "name": "Shop is up"})}, nil},
 	} {
 		first, err := parts{"projects": projects, "alerts": entries(slices.Concat(before, c.had)...)}.sourceOf(t, definition...).
 			Collect(t.Context(), collect.Input{Now: start})
 		if err != nil || len(first.Withheld) != 0 {
 			t.Fatalf("%s: the premise is that all of it is told: %+v, %v", name, first.Withheld, err)
 		}
-		src := parts{"projects": projects, "alerts": c.alerts}.sourceOf(t, definition...)
+		others := projects
+		if c.others != nil {
+			others = entries(c.others...)
+		}
+		src := parts{"projects": others, "alerts": c.alerts}.sourceOf(t, definition...)
 		status := collect.Status{Kind: "meter_eu"}
 		var plan collect.Plan
 		for day := 1; day <= 2; day++ {

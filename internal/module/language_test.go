@@ -624,6 +624,33 @@ func TestACredentialIsReadWhole(t *testing.T) {
 	}
 }
 
+// TestABodyIsReadForWhatStandsInIt holds that what an answer comes to waits for its body
+// where the file looks at something in there, the wait of a busy one included.
+func TestABodyIsReadForWhatStandsInIt(t *testing.T) {
+	on := func(path string) Condition {
+		p, err := ParsePath(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return Condition{{Path: p, Is: []string{"0"}}}
+	}
+	left := on("header.X-Left")
+	for name, c := range map[string]struct {
+		answers Answers
+		want    bool
+	}{
+		"nothing": {Answers{}, false},
+		"headers": {Answers{OK: left, Rules: []Rule{{Means: Busy, When: left}}, Waits: []WaitIn{{Header: "X-Reset", When: left}}}, false},
+		"a yes":   {Answers{OK: on("error.code")}, true},
+		"a rule":  {Answers{Rules: []Rule{{Means: Busy, When: left}, {Means: Gone, When: on("error.code")}}}, true},
+		"a wait":  {Answers{Waits: []WaitIn{{Header: "X-Reset"}, {Header: "X-Month", When: on("error.code")}}}, true},
+	} {
+		if got := c.answers.ReadsBody(); got != c.want {
+			t.Errorf("%s: the body is read: %v", name, got)
+		}
+	}
+}
+
 // TestABusyAnswerSaysHowLong holds which header counts: the standard one, then
 // the vendor's own in the definition's order.
 func TestABusyAnswerSaysHowLong(t *testing.T) {

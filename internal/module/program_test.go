@@ -149,6 +149,7 @@ func TestAWrongProgramIsRefusedWithItsLine(t *testing.T) {
 		"one kind, under one name twice":    {[]string{"{kind: domain}]", "{kind: domain}, {kind: host, under: vm}, {kind: host, under: vm}]"}, "atlas.parts.projects.holds[3] holds host a second time"},
 		"under two names":                   {[]string{"{kind: monitor}", "{kind: monitor, under: alert/eu}"}, "under must be the part of a key after the vendor's name"},
 		"under, without a vendor's key":     {[]string{"{kind: domain}]", "{kind: domain, under: eu}]"}, "has an under, which only a pipeline can have, and a kind with the vendor's name in its key"},
+		"a repository under a name":         {[]string{"{kind: domain}]", "{kind: repository, under: eu}]"}, "has an under, which only a pipeline can have"},
 		"an account under a name":           {[]string{"{kind: domain}]", "{kind: vendor_account, under: eu}]"}, "has an under, which only a pipeline can have"},
 		"a relation under a name":           {[]string{"from: service, to: monitor}", "from: service, under: alert}"}, "has an under, which only a pipeline can have"},
 		"a pipeline under more than a word": {[]string{"{kind: domain}]", "{kind: pipeline, under: \"workflow:ci\"}]"}, "has an under with a colon"},
