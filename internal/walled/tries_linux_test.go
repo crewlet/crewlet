@@ -107,8 +107,19 @@ func TestEveryTryWorksWithoutTheWalls(t *testing.T) {
 func missing(name string) string {
 	switch name {
 	case numberTry:
-		if _, _, errno := unix.Syscall(otherNumbers|unix.SYS_GETPID, 0, 0, 0); errno != 0 {
-			return errno.Error()
+		// Asked as [tryAll] does: a filter around this machine can end whoever asks.
+		asks, there := trying{came: make(chan string, 1)}, make(chan struct{})
+		go apart(func() {
+			asks.id = unix.Gettid()
+			close(there)
+			_, _, errno := unix.Syscall(otherNumbers|unix.SYS_GETPID, 0, 0, 0)
+			asks.came <- errno.Error()
+		})
+		<-there
+		if is, said := asks.next(); !said {
+			return "a filter ends the thread that tries"
+		} else if is != unix.Errno(0).Error() {
+			return is
 		}
 	case ringTry:
 		if _, _, errno := unix.Syscall(unix.SYS_IO_URING_SETUP, 0, 0, 0); errno == unix.EPERM || errno == unix.ENOSYS {
