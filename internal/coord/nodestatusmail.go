@@ -38,7 +38,7 @@ type MailState string
 
 // The states of a door.
 const (
-	// MailOff: email isn't on, or the node is no mail server.
+	// MailOff: email isn't on, or the node is no mail server, or is going.
 	MailOff MailState = "off"
 	// MailShut: its tests haven't all said yes, or one that must hold said no since.
 	MailShut MailState = "shut"
@@ -77,11 +77,10 @@ var MailAnswers = []MailAnswer{MailYes, MailNo, MailCantTell}
 // Valid reports one of [MailAnswers].
 func (a MailAnswer) Valid() bool { return slices.Contains(MailAnswers, a) }
 
-// Bounds on a node's mail row. MaxMailTests leaves room beside the twelve tests of a mail
-// server, MaxMailWordBytes is past the longest name of a test, a state or an answer (18),
-// MaxMailAddressBytes holds an address of either kind, and MaxMailSaidBytes a few
-// sentences, as [MaxMCPErrorBytes] does for a server's failure. At their widest they store
-// 11,408 bytes.
+// Bounds on a node's mail row. MaxMailTests of them, each with MaxMailSaidBytes, a few
+// sentences as [MaxMCPErrorBytes] gives a server's failure, are 11,408 bytes at their widest,
+// within [MaxNodeStatusRowBytes]. MaxMailWordBytes holds every state and answer with room for
+// a test's name, and MaxMailAddressBytes an address of either kind.
 const (
 	MaxMailTests        = 16
 	MaxMailWordBytes    = 32

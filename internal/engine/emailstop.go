@@ -37,13 +37,13 @@ func (e *Engine) emailStopped() (*coord.EmailStop, bool) {
 
 // watchEmailStop keeps this node's copy current until [Engine.leaveEmailStop].
 func (e *Engine) watchEmailStop(ctx context.Context) {
-	failed := 0
+	attempt := 0
 	e.email.stop.watch = startLoop(ctx, sleep, func(ctx context.Context) time.Duration {
+		attempt++
 		if e.hearEmailStop(ctx) {
-			failed = 0
+			attempt = 1
 		}
-		failed++
-		return backoff.Doubling(failed-1, seatPauseRewatchBase, seatPauseRewatchCeiling)
+		return backoff.Doubling(attempt, seatPauseRewatchBase, seatPauseRewatchCeiling)
 	})
 }
 

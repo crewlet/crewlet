@@ -45,15 +45,18 @@ type emailWorker struct {
 
 	// run starts what is due and comes back. It is called as soon as its need holds, at
 	// every kick ([Engine.kickEmail]) and every minute, never while the call before is still
-	// in it. ctx outlives the call: it ends once the worker is over for good, so what run
-	// started may go on under it. Its error is logged, so it says nothing out of an email.
-	run func(ctx context.Context) error
+	// in it. Its error is logged, so it says nothing out of an email.
+	//
+	// ctx ENDS THE MOMENT THE NEED DOES or the node leaves, in the middle of a run too, and
+	// nothing begins after it. What it started and can't end at any moment, as a delivery
+	// whose last bytes are out, goes on under work, which ends [emailStopTime] later, or
+	// with the node.
+	run func(ctx, work context.Context) error
 
-	// stop ends what run started, once the need holds no more or the node leaves: it takes
-	// nothing new, ends at once what can end at once, gives the rest until ctx ends, and
-	// comes back with nothing left. run is not called until it has. Nil for a worker that
-	// starts nothing.
-	stop func(ctx context.Context)
+	// stop comes back once nothing is left of what run started. It is called when the need
+	// is over and run has come back, with run's work, and run is not called until it has.
+	// Nil for a worker that starts nothing.
+	stop func(work context.Context)
 }
 
 // emailTest is one thing that has to be so before a mail server takes email.

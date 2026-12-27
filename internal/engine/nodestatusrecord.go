@@ -79,8 +79,9 @@ type statusRecordWriter struct {
 }
 
 // statusRowsMoved asks the writer for a pass now, where it runs: what a
-// model row carries moved (the work in flight on an entry), or this node read its
-// machine or the boxes on Kubernetes for the first time, or those no longer.
+// model row carries moved (the work in flight on an entry), this node read its
+// machine or the boxes on Kubernetes for the first time, or those no longer, or its
+// door for email moved.
 func (e *Engine) statusRowsMoved() {
 	e.statusRecords.mu.Lock()
 	w := e.statusRecords.writer

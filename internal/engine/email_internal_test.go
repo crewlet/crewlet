@@ -5,6 +5,8 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -16,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/panics"
 	"github.com/crewlet/crewlet/internal/seat/placement"
+	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // emailDoc is a company with email on and everything it runs with, and nothing else.
@@ -76,7 +79,7 @@ func readyEmailNode(t *testing.T, fleet *coordmem.Fleet, id string, c *Company) 
 func offBecause(t *testing.T, e *Engine, when string, want ...EmailOffWhy) {
 	t.Helper()
 	var got []EmailOffWhy
-	for _, off := range e.EmailState().Off {
+	for _, off := range e.emailOffs() {
 		got = append(got, off.Why)
 		if off.Said == "" {
 			t.Errorf("%s: %s is told to nobody in words", when, off.Why)
@@ -138,9 +141,11 @@ func TestWhatIsNotReadYetIsANo(t *testing.T) {
 
 // THE STOP WINS OVER THE SWITCH ON EVERY NODE UNTIL SOMEBODY LIFTS IT: no revision that
 // has email on changes that, nor a store that stops telling the nodes, which keep what
-// they read and hear the lift once they can.
+// they read and hear the lift once they can. A watch that answered and ended is begun
+// again at once, however often that happened before.
 //
-// Mutation: let an applied revision, or a watch that ended, drop the copy of the stop.
+// Mutation: let an applied revision, or a watch that ended, drop the copy of the stop, or
+// wait longer after each watch that ended.
 func TestTheStopWinsUntilItIsLifted(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -155,18 +160,20 @@ func TestTheStopWinsUntilItIsLifted(t *testing.T) {
 		synctest.Wait()
 		offBecause(t, one, "before the stop")
 		offBecause(t, two, "before the stop")
+		for range 6 {
+			deaf.fall(false)
+			time.Sleep(seatPauseRewatchBase)
+			synctest.Wait()
+		}
 
 		stop := stopEmailOf(t, fleet)
 		offBecause(t, one, "stopped", EmailOffStopped)
 		offBecause(t, two, "stopped", EmailOffStopped)
-		if got := one.EmailState(); got.Stop == nil || *got.Stop != stop || !got.Enabled {
-			t.Errorf("a stopped company's state = %+v, want the switch on and jane's stop", got)
-		}
 		one.epoch.current.Store(emailCompany(t, emailDoc))
 		one.kickEmail()
 		offBecause(t, one, "with the settings applied again", EmailOffStopped)
 
-		deaf.fall()
+		deaf.fall(true)
 		synctest.Wait()
 		offBecause(t, two, "with the store away", EmailOffStopped)
 		liftEmailStop(t, fleet, stop)
@@ -179,14 +186,18 @@ func TestTheStopWinsUntilItIsLifted(t *testing.T) {
 	})
 }
 
-// deafFleet is a fleet store whose watch of the stop can end, and stay refused.
+// deafFleet is a fleet store whose watch of the stop can end, and stay refused. The case
+// says so while the node watches, so what it says has a lock.
 type deafFleet struct {
 	*memoryFleet
+	mu   sync.Mutex
 	away bool
 	end  context.CancelFunc
 }
 
 func (f *deafFleet) WatchEmailStop(ctx context.Context) (<-chan coord.EmailStopUpdate, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	if f.away {
 		return nil, errors.New("the store is away")
 	}
@@ -194,8 +205,19 @@ func (f *deafFleet) WatchEmailStop(ctx context.Context) (<-chan coord.EmailStopU
 	return f.memoryFleet.WatchEmailStop(ctx)
 }
 
-func (f *deafFleet) fall() { f.away = true; f.end() }
-func (f *deafFleet) rise() { f.away = false }
+// fall ends the watch that runs, and with away refuses the next until the store rises.
+func (f *deafFleet) fall(away bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.away = away
+	f.end()
+}
+
+func (f *deafFleet) rise() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.away = false
+}
 
 // LIFTING A STOP TURNS NOTHING ON: a company whose switch is off can be stopped, and has
 // no email after the stop as before it.
@@ -231,7 +253,7 @@ func TestARevisionThatBreaksARuleOfEmailRunsWithoutIt(t *testing.T) {
 	e.adoptCompanyHold(t.Context(), nil)
 	offBecause(t, e, "with two rules broken", EmailOffSettings, EmailOffSettings)
 	var said string
-	for _, off := range e.EmailState().Off {
+	for _, off := range e.emailOffs() {
 		said += off.Said + "\n"
 	}
 	for _, setting := range []string{"email.postmaster", "providers.llm.big.run_in"} {
@@ -256,18 +278,34 @@ func TestARuleOfEmailThatBreaksOffIsANo(t *testing.T) {
 	offBecause(t, e, "with a rule that breaks off", EmailOffSettings)
 }
 
-// ran is what a worker did, by the moment it was called, from the start of its bubble.
+// ran is how often a worker was run and stopped since the case last looked, and whether it
+// is at work. The worker says so while the case looks, so it has a lock.
 type ran struct {
-	at    []time.Duration
-	stops []time.Duration
+	mu          sync.Mutex
+	runs, stops int
+	working     bool
+}
+
+// since is what the worker did since the last call, once all there is to do now is done.
+func (r *ran) since() (runs, stops int, working bool) {
+	synctest.Wait()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	runs, stops, r.runs, r.stops = r.runs, r.stops, 0, 0
+	return runs, stops, r.working
 }
 
 // noted is a worker that notes when it is run and stopped.
 func noted(name string, need emailNeed) (*ran, emailWorker) {
-	r, began := &ran{}, time.Now()
+	r := &ran{}
+	note := func(runs, stops int) {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		r.runs, r.stops, r.working = r.runs+runs, r.stops+stops, runs > 0
+	}
 	return r, emailWorker{name: name, need: need,
-		run:  func(context.Context) error { r.at = append(r.at, time.Since(began)); return nil },
-		stop: func(context.Context) { r.stops = append(r.stops, time.Since(began)) }}
+		run:  func(context.Context, context.Context) error { note(1, 0); return nil },
+		stop: func(context.Context) { note(0, 1) }}
 }
 
 // A COMPANY WITHOUT EMAIL STARTS NOTHING OF IT: nothing that needs email runs, no test is
@@ -283,21 +321,23 @@ func TestACompanyWithoutEmailStartsNothingOfIt(t *testing.T) {
 		always, a := noted("key", emailNeedsNothing)
 		on, b := noted("lane", emailNeedsOn)
 		open, c := noted("door", emailNeedsOpen)
-		asked := 0
-		e.email.tests = []emailTest{{name: "builds", run: func(context.Context) coord.MailTest {
-			asked++
-			return coord.MailTest{Answer: coord.MailYes}
-		}}}
-		e.email.workers = append(e.emailWorkers(), a, b, c)
+		lost, d := noted("lost", "nobody knows it")
+		builds := &scriptedTest{answer: coord.MailYes}
+		e.email.tests = []emailTest{builds.test("builds", true, true)}
+		e.email.workers = append(e.emailWorkers(), a, b, c, d)
 		e.startEmail(t.Context())
 		defer e.stopEmail()
 		time.Sleep(10 * time.Minute)
-		synctest.Wait()
-		if len(on.at)+len(open.at)+len(on.stops)+len(open.stops)+asked > 0 {
-			t.Errorf("in a company without email its lanes ran %v and %v, and %d tests were asked", on.at, open.at, asked)
+		for name, r := range map[string]*ran{"what needs email": on, "what needs an open door": open, "what needs nobody knows what": lost} {
+			if runs, stops, _ := r.since(); runs+stops > 0 {
+				t.Errorf("in a company without email %s ran %d times and was stopped %d", name, runs, stops)
+			}
 		}
-		if len(always.at) != 11 {
-			t.Errorf("what needs nothing ran %d times in ten minutes, want at the start and every minute", len(always.at))
+		if asked := builds.since(); asked > 0 {
+			t.Errorf("in a company without email a test was asked %d times", asked)
+		}
+		if runs, _, _ := always.since(); runs != 11 {
+			t.Errorf("what needs nothing ran %d times in ten minutes, want at the start and every minute", runs)
 		}
 		if got := statusRecordOf(t, e).Mail; got == nil || got.Carries != 1 || got.State != coord.MailOff ||
 			!got.Since.IsZero() || len(got.Tests) > 0 {
@@ -308,10 +348,10 @@ func TestACompanyWithoutEmailStartsNothingOfIt(t *testing.T) {
 
 // WHAT A WORKER DOES FOLLOWS THE COMPANY: it runs as soon as email is on, every minute and
 // whenever something moved, and is stopped the moment email is off, by the settings, the
-// stop or the hold, once each time, under a context of its own that ends with it.
+// stop or the hold, once each time.
 //
-// Mutation: leave the kick out of the apply, the stop's watch or the hold's, stop a worker
-// twice, or end what it has in hand before it was stopped.
+// Mutation: leave the kick out of the apply, the stop's watch or the hold's, or stop a worker
+// twice.
 func TestAWorkerFollowsTheSwitchTheStopAndTheHold(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -320,37 +360,15 @@ func TestAWorkerFollowsTheSwitchTheStopAndTheHold(t *testing.T) {
 		on := emailCompany(t, emailDoc)
 		e := readyEmailNode(t, fleet, "node-a", off)
 		r, w := noted("lane", emailNeedsOn)
-		var under context.Context
-		note, stop := w.run, w.stop
-		w.run = func(ctx context.Context) error {
-			if under != nil && under != ctx && under.Err() == nil {
-				t.Error("a worker that was stopped is run again while its former work goes on")
-			}
-			under = ctx
-			return note(ctx)
-		}
-		w.stop = func(ctx context.Context) {
-			if under.Err() != nil {
-				t.Error("what a worker has in hand ended before it was stopped")
-			}
-			stop(ctx)
-		}
 		e.email.workers = []emailWorker{w}
 		e.startEmail(t.Context())
 		defer e.stopEmail()
-		apply := func(c *Company) { e.epoch.current.Store(c); e.kickEmail(); synctest.Wait() }
-		// expect holds what was seen since the last call to having begun now, and to
-		// having been stopped now or not at all.
+		apply := func(c *Company) { e.epoch.current.Store(c); e.kickEmail() }
 		expect := func(when string, runs, stops int) {
 			t.Helper()
-			synctest.Wait()
-			if len(r.at) != runs || len(r.stops) != stops {
-				t.Errorf("%s: ran %d times and stopped %d, want %d and %d", when, len(r.at), len(r.stops), runs, stops)
+			if gotRuns, gotStops, _ := r.since(); gotRuns != runs || gotStops != stops {
+				t.Errorf("%s: ran %d times and stopped %d, want %d and %d", when, gotRuns, gotStops, runs, stops)
 			}
-			if stops > 0 && len(r.at) == 0 && under != nil && under.Err() == nil {
-				t.Errorf("%s: what the stopped worker had in hand goes on", when)
-			}
-			r.at, r.stops = nil, nil
 		}
 		time.Sleep(time.Hour)
 		expect("while email is off", 0, 0)
@@ -375,6 +393,116 @@ func TestAWorkerFollowsTheSwitchTheStopAndTheHold(t *testing.T) {
 	})
 }
 
+// A RUN HEARS IN THE MIDDLE OF IT THAT ITS NEED IS OVER: from the first moment of a drain, a
+// stop or a hold it begins nothing more, though it has more to do. What it had begun has a
+// minute to end by itself and is cut then, or at once by the teardown, and none of that is
+// a worker that failed. What started the node may end, and the worker goes on.
+//
+// Mutation: end run's ctx only once run is back, cut its work with it or never, let the
+// context that started the node end either, or log what was cut as failing.
+func TestARunBeginsNothingOnceItsNeedIsOver(t *testing.T) {
+	logs := captureLogs(t)
+	for name, tc := range map[string]struct {
+		end   func(t *testing.T, e *Engine, fleet *coordmem.Fleet)
+		takes time.Duration // what the run began needs, once its need is over
+		has   time.Duration // and gets
+	}{
+		"a drain": {func(_ *testing.T, e *Engine, _ *coordmem.Fleet) { e.leaveEmail() }, 5 * time.Second, 5 * time.Second},
+		"a stop":  {func(t *testing.T, _ *Engine, fleet *coordmem.Fleet) { stopEmailOf(t, fleet) }, time.Hour, emailStopTime},
+		"a hold": {func(t *testing.T, e *Engine, _ *coordmem.Fleet) { e.adoptCompanyHold(t.Context(), billingHold()) },
+			time.Hour, emailStopTime},
+		"a teardown": {func(_ *testing.T, e *Engine, _ *coordmem.Fleet) { e.stopEmail() }, time.Hour, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				fleet := coordmem.NewFleet()
+				e := readyEmailNode(t, fleet, "node-a", emailCompany(t, emailDoc))
+				var begun atomic.Int64
+				var delivery sync.WaitGroup
+				over := make(chan time.Time, 1)
+				e.email.workers = []emailWorker{{name: "lane", need: emailNeedsOn,
+					run: func(ctx, work context.Context) error {
+						delivery.Go(func() {
+							<-ctx.Done()
+							select {
+							case <-work.Done():
+							case <-time.After(tc.takes):
+							}
+							over <- time.Now()
+						})
+						for ctx.Err() == nil {
+							begun.Add(1)
+							select {
+							case <-ctx.Done():
+							case <-time.After(time.Second):
+							}
+						}
+						return ctx.Err()
+					},
+					stop: func(context.Context) { delivery.Wait() }}}
+				started, gone := context.WithCancel(t.Context())
+				e.startEmail(started)
+				gone()
+				time.Sleep(5500 * time.Millisecond)
+				ended := time.Now()
+				tc.end(t, e, fleet)
+				time.Sleep(10 * time.Minute)
+				synctest.Wait()
+				if got := begun.Load(); got != 6 {
+					t.Errorf("in five and a half seconds and after its need was over a run began %d of the things "+
+						"it begins each second, want the 6 before it", got)
+				}
+				select {
+				case at := <-over:
+					if had := at.Sub(ended); had != tc.has {
+						t.Errorf("what the run had begun went on for %s, want %s", had, tc.has)
+					}
+				default:
+					t.Error("what the run had begun goes on")
+				}
+				e.stopEmail()
+			})
+		})
+	}
+	for _, line := range logs.records(t) {
+		if line["msg"] == "email_worker_failing" {
+			t.Errorf("a run that was told to end is logged as one that failed: %v", line)
+		}
+	}
+}
+
+// A WORKER THAT FAILS SAYS SO ONCE, and once that it has passed: what fails a run fails the
+// next, and a line every minute would bury the rest of the log.
+//
+// Mutation: forget what was said, or say nothing when it passes.
+func TestAWorkerThatFailsSaysSoOnce(t *testing.T) {
+	logs := captureLogs(t)
+	synctest.Test(t, func(t *testing.T) {
+		e := readyEmailNode(t, coordmem.NewFleet(), "node-a", emailCompany(t, emailDoc))
+		began := time.Now()
+		e.email.workers = []emailWorker{{name: "lane", need: emailNeedsOn, run: func(context.Context, context.Context) error {
+			if time.Since(began) < 5*time.Minute {
+				return errors.New("the store is away")
+			}
+			return nil
+		}}}
+		e.startEmail(t.Context())
+		defer e.stopEmail()
+		time.Sleep(10 * time.Minute)
+	})
+	said := map[any]int{}
+	for _, line := range logs.records(t) {
+		said[line["msg"]]++
+		if line["msg"] == "email_worker_failing" && line["error"] != "lane: the store is away" {
+			t.Errorf("a worker that fails says %v, want its name and why", line["error"])
+		}
+	}
+	if said["email_worker_failing"] != 1 || said["email_worker_passing"] != 1 {
+		t.Errorf("a worker that failed for five minutes said so %d times, and %d times that it passed, want once each",
+			said["email_worker_failing"], said["email_worker_passing"])
+	}
+}
+
 // AN APPLIED REVISION TELLS WHAT RUNS BECAUSE OF EMAIL, and has the rules of email asked of
 // it.
 //
@@ -390,16 +518,14 @@ func TestAnAppliedRevisionTurnsEmailOnAtOnce(t *testing.T) {
 		e.email.workers = []emailWorker{w}
 		e.startEmail(t.Context())
 		defer e.stopEmail()
-		synctest.Wait()
 		config.RunEmailInTests()
 		next, err := NewCompany(parseCompany(t, emailDoc))
 		if err != nil {
 			t.Fatal(err)
 		}
 		e.installEpoch(t.Context(), next)
-		synctest.Wait()
-		if len(r.at) != 1 {
-			t.Errorf("an applied revision that turns email on ran the lane %d times at once, want once", len(r.at))
+		if runs, _, _ := r.since(); runs != 1 {
+			t.Errorf("an applied revision that turns email on ran the lane %d times at once, want once", runs)
 		}
 	})
 }
@@ -420,7 +546,7 @@ func TestAWorkerIsNeverRunTwiceAtOnce(t *testing.T) {
 			inside--
 		}
 		e.email.workers = []emailWorker{{name: "slow", need: emailNeedsOn,
-			run:  func(context.Context) error { runs++; busy(3*time.Minute + time.Second); return nil },
+			run:  func(context.Context, context.Context) error { runs++; busy(3*time.Minute + time.Second); return nil },
 			stop: func(context.Context) { busy(30 * time.Second) }}}
 		e.startEmail(t.Context())
 		for range 20 {
@@ -432,6 +558,7 @@ func TestAWorkerIsNeverRunTwiceAtOnce(t *testing.T) {
 			t.Errorf("in 200 seconds a worker that takes 181 was run %d times, want twice", runs)
 		}
 		e.adoptEmailStop(t.Context(), &coord.EmailStop{By: "jane-doe", Version: 1})
+		synctest.Wait()
 		e.adoptEmailStop(t.Context(), nil)
 		time.Sleep(10 * time.Minute)
 		<-e.leaveEmail()
@@ -451,8 +578,11 @@ func TestAWorkerIsNeverRunTwiceAtOnce(t *testing.T) {
 func TestAStepThatPanicsEndsAlone(t *testing.T) {
 	const strangers = "Dear Maya, please"
 	logs := captureLogs(t)
+	var mu sync.Mutex // the workers tell of theirs side by side
 	var told []*panics.Panic
 	defer panics.Observe(func(p *panics.Panic) {
+		mu.Lock()
+		defer mu.Unlock()
 		if p.Scope == panics.ScopeEmail {
 			told = append(told, p)
 		}
@@ -463,20 +593,20 @@ func TestAStepThatPanicsEndsAlone(t *testing.T) {
 		beside, w := noted("beside", emailNeedsOn)
 		e.email.tests = []emailTest{{name: "broken", run: func(context.Context) coord.MailTest { panic(strangers) }}}
 		e.email.workers = append(e.emailWorkers(), w, emailWorker{name: "breaks", need: emailNeedsOn,
-			run: func(context.Context) error { broke++; panic(strangers) }})
+			run: func(context.Context, context.Context) error { broke++; panic(strangers) }})
 		e.startEmail(t.Context())
 		defer e.stopEmail()
 		time.Sleep(5*time.Minute + time.Second)
-		synctest.Wait()
-		if len(beside.at) != 6 || broke != 6 {
-			t.Errorf("in five minutes the worker beside one that breaks ran %d times, and that one %d, want 6 and 6",
-				len(beside.at), broke)
+		if runs, _, _ := beside.since(); runs != 6 || broke != 6 {
+			t.Errorf("in five minutes the worker beside one that breaks ran %d times, and that one %d, want 6 and 6", runs, broke)
 		}
 		if got := e.mailStatus(); got.State != coord.MailShut || len(got.Tests) != 1 ||
 			got.Tests[0].Answer != coord.MailCantTell || got.Tests[0].Name != "broken" {
 			t.Errorf("a mail server whose only test breaks says %+v, want a shut door and a test that can't tell", got)
 		}
 	})
+	mu.Lock()
+	defer mu.Unlock()
 	if len(told) == 0 || slices.ContainsFunc(told, func(p *panics.Panic) bool { return !p.Unauthenticated }) {
 		t.Errorf("%d panics of email were told, and not each as one a stranger may cause", len(told))
 	}
@@ -488,17 +618,37 @@ func TestAStepThatPanicsEndsAlone(t *testing.T) {
 	}
 }
 
-// scriptedTest is a test that answers what it is told to, and counts how often it was asked.
+// scriptedTest is a test that answers what the case last told it to, and counts how often it
+// was asked since the case last looked. It answers on the node's goroutines, so it has a lock.
 type scriptedTest struct {
+	mu     sync.Mutex
 	answer coord.MailAnswer
 	asked  int
 }
 
 func (a *scriptedTest) test(name string, always, shuts bool) emailTest {
 	return emailTest{name: name, always: always, shuts: shuts, run: func(context.Context) coord.MailTest {
+		a.mu.Lock()
+		defer a.mu.Unlock()
 		a.asked++
 		return coord.MailTest{Answer: a.answer, Said: "as told"}
 	}}
+}
+
+// says has the test answer so from now on.
+func (a *scriptedTest) says(answer coord.MailAnswer) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.answer = answer
+}
+
+// since is how often it was asked since the last call, once all there is to do now is done.
+func (a *scriptedTest) since() (asked int) {
+	synctest.Wait()
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	asked, a.asked = a.asked, 0
+	return asked
 }
 
 // THE DOOR OPENS ONCE EVERY TEST HAS SAID YES, AND SHUTS AT THE NO OF ONE THAT SHUTS. Until
@@ -506,10 +656,11 @@ func (a *scriptedTest) test(name string, always, shuts bool) emailTest {
 // "Can't tell" keeps a shut door shut and an open one open, and so does the no of a test
 // that only has to say yes at the opening. What needs an open door runs at once and is
 // stopped at once. New settings have every test asked again, and only answers under the
-// same settings open a door.
+// same settings open a door. The node writes its record as the door moves, since whoever
+// stopped email looks there next, and for no answer that moves none.
 //
-// Mutation: open at the first yes, shut at any no, read "can't tell" as either, or take
-// yeses from two revisions together.
+// Mutation: open at the first yes, shut at any no, read "can't tell" as either, take yeses
+// from two revisions together, or wake the record's writer for every answer or for no door.
 func TestADoorOpensOnceEveryTestSaysYesAndShutsAtOneThatShuts(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -518,60 +669,75 @@ func TestADoorOpensOnceEveryTestSaysYesAndShutsAtOneThatShuts(t *testing.T) {
 			&scriptedTest{answer: coord.MailYes}
 		e.email.tests = []emailTest{builds.test("builds", true, true), lock.test("lock", false, true),
 			dns.test("dns", false, false)}
-		runs, stops, behind := 0, 0, false
-		e.email.workers = append(e.emailWorkers(), emailWorker{name: "lane", need: emailNeedsOpen,
-			run:  func(context.Context) error { runs++; behind = true; return nil },
-			stop: func(context.Context) { stops++; behind = false }})
+		lane, w := noted("lane", emailNeedsOpen)
+		e.email.workers = append(e.emailWorkers(), w)
+		// The record's writer, which doesn't run here: what wakes it stays in its one place.
+		e.statusRecords.writer = newStatusRecordWriter(nil, "node-a", nil, nil, time.Minute, nil)
+		stood := coord.MailOff
 		e.startEmail(t.Context())
 		defer e.stopEmail()
 		// after lets d pass, then holds the door to state, what needs it open to running or
-		// not, and the tests to how often each was asked meanwhile, where asked says: of
-		// tests that are asked in the moment the door opens, which comes first is nobody's.
-		after := func(d time.Duration, what string, state coord.MailState, asked ...int) {
+		// not, the writer to having been woken where the door moved, and the tests to how
+		// often each was asked meanwhile, where asked says: of tests that are asked in the
+		// moment the door opens, which comes first is nobody's. It returns how often the
+		// lane was run and stopped meanwhile.
+		after := func(d time.Duration, what string, state coord.MailState, asked ...int) (runs, stops int) {
 			t.Helper()
-			builds.asked, lock.asked, dns.asked, runs, stops = 0, 0, 0, 0, 0
 			time.Sleep(d)
-			synctest.Wait()
-			if got := []int{builds.asked, lock.asked, dns.asked}; len(asked) > 0 && !slices.Equal(got, asked) {
+			if got := []int{builds.since(), lock.since(), dns.since()}; len(asked) > 0 && !slices.Equal(got, asked) {
 				t.Errorf("%s: builds, lock and dns were asked %v times, want %v", what, got, asked)
 			}
 			got := e.mailStatus()
 			if got.State != state || e.emailDoorOpen() != (state == coord.MailOpen) || len(got.Tests) != 3 {
 				t.Errorf("%s: the node says %+v, want its door %s and three tests", what, got, state)
 			}
+			woken := false
+			select {
+			case <-e.statusRecords.writer.wake:
+				woken = true
+			default:
+			}
+			if woken != (state != stood) {
+				t.Errorf("%s: with a door that was %s and is %s the record's writer was woken: %t", what, stood, state, woken)
+			}
+			stood = state
+			runs, stops, behind := lane.since()
 			if behind != (state == coord.MailOpen) {
 				t.Errorf("%s: what needs an open door runs: %t", what, behind)
 			}
+			return runs, stops
 		}
 		after(time.Second, "at the start", coord.MailShut, 1, 1, 1)
 		after(5*time.Minute, "while one can't tell", coord.MailShut, 5, 5, 5)
-		lock.answer = coord.MailYes
+		lock.says(coord.MailYes)
 		after(time.Minute, "once each says yes", coord.MailOpen)
 		opened := e.mailStatus().Since
-		after(30*time.Minute, "while the door is open", coord.MailOpen, 30, 0, 0)
-		if runs != 30 || stops != 0 {
+		if runs, stops := after(30*time.Minute, "while the door is open", coord.MailOpen, 30, 0, 0); runs != 30 || stops != 0 {
 			t.Errorf("behind an open door the lane ran %d times in half an hour and was stopped %d", runs, stops)
 		}
-		lock.answer, dns.answer = coord.MailCantTell, coord.MailNo
+		lock.says(coord.MailCantTell)
+		dns.says(coord.MailNo)
 		after(30*time.Minute, "once one can't tell and one that shuts nothing says no", coord.MailOpen, 30, 1, 1)
 		if since := e.mailStatus().Since; !since.Equal(opened) {
 			t.Errorf("the door says it is open since %s, want since %s: it never moved", since, opened)
 		}
-		builds.answer = coord.MailNo
-		after(time.Minute, "at the no of one that shuts", coord.MailShut, 1, 1, 1)
-		if stops != 1 {
+		builds.says(coord.MailNo)
+		if _, stops := after(time.Minute, "at the no of one that shuts", coord.MailShut, 1, 1, 1); stops != 1 {
 			t.Errorf("what needs an open door was stopped %d times as it shut, want once", stops)
 		}
-		builds.answer, lock.answer, dns.answer = coord.MailYes, coord.MailYes, coord.MailYes
+		for _, test := range []*scriptedTest{builds, lock, dns} {
+			test.says(coord.MailYes)
+		}
 		after(time.Minute, "with every yes back", coord.MailOpen)
 
-		builds.answer = coord.MailNo
+		builds.says(coord.MailNo)
 		after(time.Minute, "shut again", coord.MailShut, 1, 1, 1)
-		builds.answer, lock.answer = coord.MailYes, coord.MailCantTell
+		builds.says(coord.MailYes)
+		lock.says(coord.MailCantTell)
 		e.epoch.current.Store(emailCompany(t, emailDoc))
 		e.kickEmail()
 		after(time.Second, "with new settings and one that can't tell of them", coord.MailShut, 1, 1, 1)
-		lock.answer = coord.MailYes
+		lock.says(coord.MailYes)
 		after(time.Minute, "with every yes of the new settings", coord.MailOpen)
 		e.epoch.current.Store(emailCompany(t, emailDoc))
 		e.kickEmail()
@@ -582,10 +748,205 @@ func TestADoorOpensOnceEveryTestSaysYesAndShutsAtOneThatShuts(t *testing.T) {
 		if got := e.mailStatus(); got.State != coord.MailOff || len(got.Tests) > 0 {
 			t.Errorf("a stopped company's mail server says %+v, want its door off and no answer kept", got)
 		}
-		builds.answer = coord.MailCantTell
+		builds.says(coord.MailCantTell)
 		e.adoptEmailStop(t.Context(), nil)
 		after(time.Second, "on again", coord.MailShut, 1, 1, 1)
 	})
+}
+
+// slowTest is a test that answers once takes has passed, or as soon as its ctx is over where
+// it heeds that, and counts how often it was asked and how many of it ran at once.
+type slowTest struct {
+	takes  time.Duration
+	deaf   bool
+	answer func() coord.MailAnswer
+
+	mu                  sync.Mutex
+	asked, inside, most int
+}
+
+func (s *slowTest) run(ctx context.Context) coord.MailTest {
+	s.mu.Lock()
+	s.asked, s.inside = s.asked+1, s.inside+1
+	s.most = max(s.most, s.inside)
+	s.mu.Unlock()
+	if s.deaf {
+		ctx = context.WithoutCancel(ctx)
+	}
+	sleep(ctx, s.takes)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.inside--
+	return coord.MailTest{Answer: s.answer()}
+}
+
+// found is how often it was asked, how many of it run now, and how many ever did at once.
+func (s *slowTest) found() (asked, inside, most int) {
+	synctest.Wait()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.asked, s.inside, s.most
+}
+
+// A TEST THAT HANGS ENDS AT ITS TIME AND IS ASKED AGAIN, never twice at once, and one under way
+// is cut the moment email is off: the door is off then, and what it answers late, though it
+// be a yes, is no answer any more.
+//
+// Mutation: give a test no time, or take its answer after email went off.
+func TestATestThatHangsEndsAtItsTimeOrWithEmail(t *testing.T) {
+	logs := captureLogs(t)
+	synctest.Test(t, func(t *testing.T) {
+		fleet := coordmem.NewFleet()
+		e := readyEmailNode(t, fleet, "node-a", emailCompany(t, emailDoc))
+		ended := 0
+		hangs := &slowTest{takes: time.Hour, answer: func() coord.MailAnswer {
+			ended++
+			if ended == 1 {
+				return coord.MailCantTell
+			}
+			return coord.MailYes
+		}}
+		e.email.tests = []emailTest{{name: "dns", run: hangs.run}}
+		e.startEmail(t.Context())
+		defer e.stopEmail()
+		time.Sleep(emailTestTime - time.Second)
+		if asked, inside, _ := hangs.found(); asked != 1 || inside != 1 || len(e.mailStatus().Tests) != 0 {
+			t.Errorf("a second before its time is over a test that hangs was asked %d times, %d of it run and the node says %+v",
+				asked, inside, e.mailStatus())
+		}
+		time.Sleep(emailEvery)
+		if asked, inside, most := hangs.found(); asked != 2 || inside != 1 || most != 1 {
+			t.Errorf("a minute later it was asked %d times, %d of it run and %d ever did at once, want it asked again, one at a time",
+				asked, inside, most)
+		}
+		if got := e.mailStatus(); got.State != coord.MailShut || len(got.Tests) != 1 || got.Tests[0].Answer != coord.MailCantTell {
+			t.Errorf("a server whose test hung says %+v, want a shut door and that it can't tell", got)
+		}
+		stopEmailOf(t, fleet)
+		if asked, inside, _ := hangs.found(); asked != 2 || inside != 0 {
+			t.Errorf("as email is stopped %d of the test run, after %d were asked, want the one under way cut", inside, asked)
+		}
+		if got := e.mailStatus(); got.State != coord.MailOff || len(got.Tests) > 0 {
+			t.Errorf("a stopped company's server says %+v, want its door off and no answer kept", got)
+		}
+	})
+	for _, line := range logs.records(t) {
+		if line["msg"] == "email_door_moved" && line["state"] == string(coord.MailOpen) {
+			t.Errorf("the door opened on what a test said after email was stopped: %v", line)
+		}
+	}
+}
+
+// NO DOOR OPENS ON ANSWERS TO SETTINGS THAT ARE GONE: a test still under way as others are
+// applied completes no set of yeses for them, and is asked again at once under those the
+// node runs. An open door outlives the no of a test that shuts none, so one opened so would
+// stay open against it.
+//
+// Mutation: judge a test's answer under the settings it was asked under.
+func TestALateYesToFormerSettingsOpensNoDoor(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		former := emailCompany(t, emailDoc)
+		e := readyEmailNode(t, coordmem.NewFleet(), "node-a", former)
+		dns := &slowTest{takes: time.Second, answer: func() coord.MailAnswer {
+			if e.Company() == former {
+				return coord.MailYes
+			}
+			return coord.MailNo
+		}}
+		lock := &slowTest{takes: 10 * time.Second, answer: func() coord.MailAnswer { return coord.MailYes }}
+		e.email.tests = []emailTest{{name: "dns", run: dns.run}, {name: "lock", run: lock.run}}
+		e.startEmail(t.Context())
+		defer e.stopEmail()
+		time.Sleep(9500 * time.Millisecond)
+		e.epoch.current.Store(emailCompany(t, emailDoc))
+		e.kickEmail()
+		time.Sleep(time.Second)
+		if asked, _, _ := lock.found(); e.emailDoorOpen() || asked != 2 {
+			t.Errorf("after a late yes to former settings the server says %+v and asked that test %d times, "+
+				"want its door shut and the test asked again", e.mailStatus(), asked)
+		}
+		time.Sleep(10 * time.Minute)
+		synctest.Wait()
+		if e.emailDoorOpen() {
+			t.Errorf("the door is open under settings that a test says no to: %+v", e.mailStatus())
+		}
+	})
+}
+
+// WHAT NEEDS AN OPEN DOOR ENDS THE MOMENT EMAIL DOES, though the door's own state comes a
+// moment later: it shuts once its tests have ended, and one of them may heed nothing.
+//
+// Mutation: ask only the door whether it is open.
+func TestWhatNeedsAnOpenDoorEndsWithEmail(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		fleet := coordmem.NewFleet()
+		e := readyEmailNode(t, fleet, "node-a", emailCompany(t, emailDoc))
+		deaf := &slowTest{takes: 10 * time.Second, deaf: true, answer: func() coord.MailAnswer { return coord.MailYes }}
+		lane, w := noted("lane", emailNeedsOpen)
+		e.email.tests = []emailTest{{name: "lock", always: true, run: deaf.run}}
+		e.email.workers = append(e.emailWorkers(), w)
+		e.startEmail(t.Context())
+		defer e.stopEmail()
+		time.Sleep(emailEvery + 5*time.Second) // it is asked again, and has five seconds to go
+		if runs, _, behind := lane.since(); runs == 0 || !behind {
+			t.Fatalf("premise: behind an open door the lane ran %d times", runs)
+		}
+		stopEmailOf(t, fleet)
+		if _, stops, behind := lane.since(); stops != 1 || behind || !e.emailDoorOpen() {
+			t.Errorf("as email is stopped the lane was stopped %d times and goes on: %t, with the door's own state open: %t",
+				stops, behind, e.emailDoorOpen())
+		}
+		time.Sleep(5 * time.Second)
+		synctest.Wait()
+		if got := e.mailStatus().State; got != coord.MailOff {
+			t.Errorf("once the test under way was over the door is %s, want off", got)
+		}
+	})
+}
+
+// A NODE FOLLOWS THE COMPANY'S EMAIL FROM ITS START TO ITS END, as [New] and [Engine.Stop] wire
+// it: with email on it opens its door, a stop in the store shuts it, one this build can't
+// read too, and nothing of email goes on once the node is gone.
+//
+// Mutation: leave watchEmailStop or startEmail out of New, or leaveEmailStop out of the
+// teardown, or raise a stop that doesn't decode.
+func TestANodeFollowsTheCompanysEmailFromStartToEnd(t *testing.T) {
+	t.Parallel()
+	config.RunEmailInTests()
+	e, js := aNodeOf(t, emailDoc, statelog.ModeNormal)
+	shut := func() bool { return e.mailStatus().State == coord.MailOff }
+	waitFor(t, "a node whose company has email to open its door", e.emailDoorOpen)
+	fleet := e.backends.Fleet
+	stop, stopped, err := fleet.CreateEmailStop(t.Context(), coord.EmailStop{By: "jane-doe", ByKind: iam.ActorHuman,
+		Reason: "a customer complained", At: time.Now()})
+	if err != nil || !stopped {
+		t.Fatalf("CreateEmailStop = (%t, %v)", stopped, err)
+	}
+	waitFor(t, "a stop to shut it", shut)
+	offBecause(t, e, "stopped", EmailOffStopped)
+	if lifted, err := fleet.DeleteEmailStop(t.Context(), stop.Version); err != nil || !lifted {
+		t.Fatalf("DeleteEmailStop = (%t, %v)", lifted, err)
+	}
+	waitFor(t, "the lift to open it again", e.emailDoorOpen)
+	register, err := js.KeyValue(t.Context(), "crewlet_statelog_positions")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := register.Put(t.Context(), coord.EmailStopKey(), []byte(`{"by":"omar-ali","reason":{"text":"the bill"}}`)); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "a stop that a later build wrote to shut it", shut)
+	offBecause(t, e, "stopped by a later build", EmailOffStopped)
+	e.Stop(context.Background())
+	for what, over := range map[string]<-chan struct{}{"its workers": e.email.loop.done, "its watch of the stop": e.email.stop.watch.done} {
+		select {
+		case <-over:
+		default:
+			t.Errorf("once the node is gone %s go on", what)
+		}
+	}
 }
 
 // NO TEST OF A NODE THAT CAN'T BE A MAIL SERVER IS ASKED: one that holds none of the
@@ -602,9 +963,8 @@ func TestANodeWithoutTheCompanysRecordsIsNoMailServer(t *testing.T) {
 		e.startEmail(t.Context())
 		defer e.stopEmail()
 		time.Sleep(5 * time.Minute)
-		synctest.Wait()
-		if got := e.mailStatus(); dns.asked > 0 || got.State != coord.MailOff {
-			t.Errorf("a node without the company's records asked its tests %d times and says %+v", dns.asked, got)
+		if asked, got := dns.since(), e.mailStatus(); asked > 0 || got.State != coord.MailOff {
+			t.Errorf("a node without the company's records asked its tests %d times and says %+v", asked, got)
 		}
 	})
 }
@@ -722,7 +1082,7 @@ func TestADrainLetsAStepInHandEndAndStartsNoOther(t *testing.T) {
 		t.Helper()
 		n := &in{e: readyEmailNode(t, coordmem.NewFleet(), "node-a", emailCompany(t, emailDoc)), ended: -1}
 		n.e.email.workers = []emailWorker{{name: "delivery", need: emailNeedsOn,
-			run: func(context.Context) error { n.runs++; return nil },
+			run: func(context.Context, context.Context) error { n.runs++; return nil },
 			stop: func(ctx context.Context) {
 				began, step := time.Now(), time.NewTimer(takes)
 				if deaf {
