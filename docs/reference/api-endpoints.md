@@ -1274,9 +1274,9 @@ landed would hand back the first attempt's record (whose secret was shown to
 nobody) beside this attempt's value, a token that verifies against nothing. A
 mint answered `unknown` is retried as a new mint, and the one that may have
 landed is a token nobody holds, which expires. So its `503` carries
-`"outcome": "unknown"` and the `op_id` (which finds the attempt in the trail),
-and its `detail` says to mint again, not to send the `op_id` back as every other
-unknown here does.
+`"outcome": "unknown"`, the `op_id` (which finds the attempt in the trail) and
+the `credential` to revoke should the token be listed, and its `detail` says to
+mint again, not to send the `op_id` back as every other unknown here does.
 
 Presented as `Authorization: Bearer cwl_pat_…`, the token acts as its owner (a
 person's seat, or a service account's where bound to one) carrying the grants it

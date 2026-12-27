@@ -15,13 +15,11 @@ import (
 )
 
 // A NODE WHOSE OWN COPY IS OUT TAKES AN EDIT EVERY STEP OF WHICH ANOTHER NODE
-// MAKES, a stage and permissions together too, and refuses one with a name, a login,
-// a seat or another stage whole, before a first record: the suspension beside it
-// would land and the rest not. A login or a seat they hold already is no step. In
-// service it takes them all.
+// MAKES, a name, a login, a seat, a stage and permissions together too, and refuses
+// one with another stage whole, before a first record: the change of login beside it
+// would land and the stage not. In service it takes them all.
 //
-// Mutations: refuse at the step that needs the copy; ask whether a login is named
-// and not whether it moves; leave any one arm out.
+// Mutation: refuse at the step that needs the copy.
 func TestAnEditWithAStepNobodyElseMakesIsRefusedWhole(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -34,11 +32,13 @@ func TestAnEditWithAStepNobodyElseMakesIsRefusedWhole(t *testing.T) {
 		"a permission":               {map[string]any{"add_grants": []string{"doclet"}}, true},
 		"a suspension and no grants": {map[string]any{"stage": "suspended", "grants": []string{}}, true},
 		"the login they hold":        {map[string]any{"stage": "active", "login": "bob.sre"}, true},
+		"a name":                     {map[string]any{"name": "Bob"}, true},
+		"a suspension and a login":   {map[string]any{"stage": "suspended", "login": "bob.gone"}, true},
+		"a suspension and a seat":    {map[string]any{"stage": "suspended", "seat": "founder"}, true},
+		"a suspension and a name":    {map[string]any{"stage": "suspended", "name": "Bob"}, true},
 		"another stage":              {map[string]any{"stage": "retired"}, false},
-		"a name":                     {map[string]any{"name": "Bob"}, false},
-		"a suspension and a login":   {map[string]any{"stage": "suspended", "login": "bob.gone"}, false},
-		"a suspension and a seat":    {map[string]any{"stage": "suspended", "seat": "founder"}, false},
-		"a suspension and a name":    {map[string]any{"stage": "suspended", "name": "Bob"}, false},
+		"another stage and a login":  {map[string]any{"stage": "retired", "login": "bob.gone"}, false},
+		"another stage and a name":   {map[string]any{"stage": "retired", "name": "Bob"}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -56,6 +56,23 @@ func TestAnEditWithAStepNobodyElseMakesIsRefusedWhole(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// WHILE THE OWN COPY IS OUT, A LOGIN AND A SEAT THE DIRECTORY SHOWS ALREADY ARE SENT
+// TOO, since the edit may be one sent again after a lost answer; in service nothing is
+// written for them. Mutation: send only what differs.
+func TestAnEditTheDirectoryShowsAlreadyIsSentWhileTheCopyIsOut(t *testing.T) {
+	t.Parallel()
+	for _, out := range []bool{true, false} {
+		r := newRig(t, func(o *iamapi.Options) { o.Elsewhere = func(context.Context) bool { return out } })
+		held := r.directory.people[bob.String()]
+		got := r.as(administrator(), http.MethodPatch, "/iam/people/"+bob.String(),
+			map[string]any{"login": held.Login, "seat": held.Seat})
+		sent := len(r.writer.identity) == 1 && r.writer.identity[0].Login != nil && r.writer.identity[0].Seat != nil
+		if got.status != http.StatusOK || sent != out || !out && len(r.writer.calls) != 0 {
+			t.Errorf("out %v: answered %d %v, sent %+v", out, got.status, got.body, r.writer.identity)
+		}
 	}
 }
 
