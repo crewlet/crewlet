@@ -165,6 +165,9 @@ func TestAnUnknownMintSaysToMintAgain(t *testing.T) {
 	if _, shown := got.body["token"]; shown {
 		t.Error("a token value was handed out on a mint nobody can confirm")
 	}
+	if id, _ := got.body["credential"].(string); id == "" || !strings.HasPrefix(got.body["op_id"].(string), id) {
+		t.Errorf("the answer names the credential %v, want the one a token that landed is revoked by", got.body["credential"])
+	}
 	detail, _ := got.body["detail"].(string)
 	if !strings.Contains(detail, "Create another one") || strings.Contains(detail, opkey.Header) {
 		t.Errorf("an unknown mint says %q, want it to say create another and name "+

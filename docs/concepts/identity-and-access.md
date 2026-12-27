@@ -1890,6 +1890,9 @@ to. The first verdict that finds the copy sound again ends it.
 - **A password link for somebody is issued the same way.** This node makes the link
   and shows it; the other gets only a hash of its secret, and decides on its own
   rows whether you hold everything the person does.
+- **A service account and its tokens are made the same way.** This node makes the
+  token and shows it; the other gets a hash of its secret, and gives it no more than
+  the account holds there.
 - **You change your own account the same way**: your password, your authenticator
   app, your recovery codes, your own access tokens, and the link to your single
   sign-on account. This node checks what you typed and makes the codes and the
@@ -1901,12 +1904,14 @@ to. The first verdict that finds the copy sound again ends it.
   answer says the password was changed and to sign in with it.
 - **This node never makes such a change on its own copy.** With no other node to
   make it, it is `503` and nothing is changed; one whose answer was lost is
-  `503` with `outcome: unknown`, and is sent again under its operation's id.
+  `503` with `outcome: unknown`, and is sent again under its operation's id. A
+  password link or a token is made anew instead: the next link ends the first, and
+  the answer names the `credential` to revoke should the token be listed.
 - **What still needs this node's own copy** is a stage other than suspended and
-  active, a service account and its tokens, revoking an authenticator app or
-  recovery codes, and any change the Dashboard Assistant makes to people. An edit
-  with one of them in it is refused whole, before its first record. The answer says
-  to sign in to another server or to try again later.
+  active, revoking an authenticator app or recovery codes, and any change the
+  Dashboard Assistant makes to people. An edit with one of them in it is refused
+  whole, before its first record. The answer says to sign in to another server or
+  to try again later.
 
 Redeeming invitations and password links still needs this node's own copy.
 

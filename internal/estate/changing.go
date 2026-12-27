@@ -90,7 +90,8 @@ type PeopleChanger interface {
 	ResetSecondFactor(ctx context.Context, by ChangeAuthor, c PeopleChange) (iamdomain.Ended, error)
 	IssuePasswordLink(ctx context.Context, by ChangeAuthor, c iamdomain.PasswordLinkIssue) (iamdomain.Ended, error)
 	Invite(ctx context.Context, by ChangeAuthor, c iamdomain.SealedInvitation) (iamdomain.InvitedSealed, error)
-	CreatePerson(ctx context.Context, by ChangeAuthor, c iamdomain.SealedCreation) (iamdomain.CreatedSealed, error)
+	Create(ctx context.Context, by ChangeAuthor, c iamdomain.SealedCreation) (iamdomain.CreatedSealed, error)
+	MintToken(ctx context.Context, by ChangeAuthor, c iamdomain.TokenMint) (iamdomain.TokenMinted, error)
 
 	OwnChanger
 }
@@ -144,7 +145,8 @@ var (
 	opPeopleResetFactor  = defineChange("identity.reset_second_factor", PeopleChanger.ResetSecondFactor)
 	opPeoplePasswordLink = defineChange("identity.issue_password_link", PeopleChanger.IssuePasswordLink)
 	opPeopleInvite       = defineChange("identity.invite", PeopleChanger.Invite)
-	opPeopleCreate       = defineChange("identity.create_person", PeopleChanger.CreatePerson)
+	opPeopleCreate       = defineChange("identity.create", PeopleChanger.Create)
+	opPeopleMintToken    = defineChange("identity.mint_token", PeopleChanger.MintToken)
 )
 
 // refusedOnRows is a change one node's rows refuse and another's may not
@@ -267,8 +269,14 @@ func (x Changes) Invite(ctx context.Context, c iamdomain.SealedInvitation) (iamd
 		func(i iamdomain.InvitedSealed) statelog.Position { return i.Position })
 }
 
-// CreatePerson adds a person this node sealed.
-func (x Changes) CreatePerson(ctx context.Context, c iamdomain.SealedCreation) (iamdomain.CreatedSealed, error) {
+// Create adds a person or a service account this node sealed.
+func (x Changes) Create(ctx context.Context, c iamdomain.SealedCreation) (iamdomain.CreatedSealed, error) {
 	return askChange(ctx, x, opPeopleCreate, c,
 		func(i iamdomain.CreatedSealed) statelog.Position { return i.Position })
+}
+
+// MintToken adds a machine token of its author's, or of a service account's.
+func (x Changes) MintToken(ctx context.Context, c iamdomain.TokenMint) (iamdomain.TokenMinted, error) {
+	return askChange(ctx, x, opPeopleMintToken, c,
+		func(m iamdomain.TokenMinted) statelog.Position { return m.Result.Position })
 }

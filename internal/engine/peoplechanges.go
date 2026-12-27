@@ -345,11 +345,12 @@ func (c peopleChanges) Invite(ctx context.Context, by estate.ChangeAuthor, in ia
 	return w.InviteSealed(ctx, in)
 }
 
-// CreatePerson is `POST /iam/people` for a person.
-func (c peopleChanges) CreatePerson(ctx context.Context, by estate.ChangeAuthor, in iamdomain.SealedCreation) (
+// Create is `POST /iam/people`, whose first password link a person has and a service
+// account doesn't.
+func (c peopleChanges) Create(ctx context.Context, by estate.ChangeAuthor, in iamdomain.SealedCreation) (
 	iamdomain.CreatedSealed, error) {
 
-	if in.Kind != iam.KindPerson || in.Link == nil {
+	if !in.Kind.Valid() || (in.Kind == iam.KindPerson) != (in.Link != nil) {
 		return iamdomain.CreatedSealed{}, iamdomain.ErrOwnCopyNeeded
 	}
 	w, err := c.as(ctx, by, gesture{action: authz.ActionSignInWrite}, nil)
@@ -357,6 +358,18 @@ func (c peopleChanges) CreatePerson(ctx context.Context, by estate.ChangeAuthor,
 		return iamdomain.CreatedSealed{}, err
 	}
 	return w.CreateSealed(ctx, in)
+}
+
+// MintToken is `POST /iam/credentials`. WHOSE ACCOUNT IT MAY BE FOR is asked where the
+// record is formed: the author's own, or a service account's ([iamdomain.Writer.MintToken]).
+func (c peopleChanges) MintToken(ctx context.Context, by estate.ChangeAuthor, in iamdomain.TokenMint) (
+	iamdomain.TokenMinted, error) {
+
+	w, err := c.as(ctx, by, onPerson(authz.ActionCredentialWrite, in.PersonID), nil)
+	if err != nil {
+		return iamdomain.TokenMinted{}, err
+	}
+	return w.MintToken(ctx, in)
 }
 
 // PeopleWriter is one caller's authority to change people, as the people pages
@@ -600,14 +613,11 @@ func (w PeopleWriter) Invite(ctx context.Context, in iamdomain.InviteMint) (iamd
 	return issued.With(secret), err
 }
 
-// Create adds a person ([iamdomain.Writer.Create]), sealed here as an invitation
-// is; a service account needs this node's own copy.
+// Create adds a person or a service account ([iamdomain.Writer.Create]), sealed here
+// as an invitation is.
 func (w PeopleWriter) Create(ctx context.Context, in iamdomain.Creation) (iamdomain.Created, error) {
-	switch {
-	case !w.out(ctx):
+	if !w.out(ctx) {
 		return w.Writer.Create(ctx, in)
-	case in.Kind != iam.KindPerson:
-		return iamdomain.Created{}, iamdomain.ErrOwnCopyNeeded
 	}
 	sealed, link, err := w.SealCreation(ctx, in)
 	if err != nil {
@@ -615,13 +625,29 @@ func (w PeopleWriter) Create(ctx context.Context, in iamdomain.Creation) (iamdom
 	}
 	created, err := changeElsewhere(ctx, w, in.OpID,
 		func(ctx context.Context, x estate.Changes) (iamdomain.CreatedSealed, error) {
-			return x.CreatePerson(ctx, sealed)
+			return x.Create(ctx, sealed)
 		},
 		func(r statelog.Result) iamdomain.CreatedSealed { return iamdomain.CreatedSealed{Result: r} })
 	if err == nil && durable(created.Result) {
 		w.given(created.Result, iamdomain.Moved{Seats: true, People: []string{in.PersonID}})
 	}
 	return created.With(link), err
+}
+
+// MintToken adds a machine token ([iamdomain.Writer.MintToken]), whose secret stays here.
+func (w PeopleWriter) MintToken(ctx context.Context, in iamdomain.TokenMint) (iamdomain.TokenMinted, error) {
+	if !w.out(ctx) {
+		return w.Writer.MintToken(ctx, in)
+	}
+	minted, err := changeElsewhere(ctx, w, in.OpID,
+		func(ctx context.Context, x estate.Changes) (iamdomain.TokenMinted, error) {
+			return x.MintToken(ctx, in)
+		},
+		func(r statelog.Result) iamdomain.TokenMinted { return iamdomain.TokenMinted{Result: r} })
+	if err == nil && durable(minted.Result) {
+		w.given(minted.Result, iamdomain.Moved{People: []string{in.PersonID}})
+	}
+	return minted, err
 }
 
 // Remove removes a person ([iamdomain.Writer.Remove]).

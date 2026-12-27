@@ -247,7 +247,7 @@ func (s *Service) PostCredentials(w http.ResponseWriter, r *http.Request) {
 			log.WarnContext(r.Context(), "api_iam_write_unresolved", "op_id", opID,
 				"unvouched", minted.Result.Unvouched)
 			httpjson.UnknownOutcome(w, auth.RetryIdentity(nil), opID,
-				minted.Result.Unvouched, httpjson.Detail{"detail": mintUnknown})
+				minted.Result.Unvouched, httpjson.Detail{"detail": mintUnknown, "credential": id})
 			return
 		}
 		if s.answerUnshown(w, r, err, id, mintEnded, mintUnshown) {
@@ -290,9 +290,10 @@ func (s *Service) PostCredentials(w http.ResponseWriter, r *http.Request) {
 }
 
 // mintUnknown is what an unknown mint's 503 says to do: mint again. The
-// operation it names finds the attempt in the trail, and is no retry.
+// operation it names finds the attempt in the trail, and is no retry; the
+// credential is what a token that landed is listed and revoked by.
 const mintUnknown = "Couldn't confirm the token was created. Create another " +
-	"one."
+	"one, and revoke this one if it is listed."
 
 // What a mint is answered whose token was created and can't be shown: it has ended
 // since, or this node can't read it back.
