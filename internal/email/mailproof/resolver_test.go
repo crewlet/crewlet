@@ -114,6 +114,7 @@ func TestNoneAndSilenceStayApartWithGosOwnResolver(t *testing.T) {
 		"an IPv6 address":          {six, "a:" + mail, map[string][]string{"AAAA " + mail: {six}, "A " + mail: {client}}, yes},
 		"an IPv6 address alone":    {six, "a:" + mail, map[string][]string{"AAAA " + mail: {six}}, yes},
 		"half of what IPv6 takes":  {six, "a:" + mail, map[string][]string{"A " + mail: {client}, "AAAA " + mail: {"REFUSED"}}, unknown},
+		"half of what refuses it":  {six, "-a:" + mail + " +all", map[string][]string{"A " + mail: {client}, "AAAA " + mail: {"REFUSED"}}, unknown},
 		"the other half":           {six, "exists:" + mail, map[string][]string{"A " + mail: {"REFUSED"}, "AAAA " + mail: {six}}, unknown},
 		"what exists for IPv6":     {six, "exists:" + mail, map[string][]string{"A " + mail: {"127.0.0.2"}}, yes},
 		"a mail server":            {client, "mx", map[string][]string{"MX example.com": {mail + "."}, "A " + mail: {client}}, yes},

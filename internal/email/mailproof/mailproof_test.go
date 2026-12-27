@@ -321,6 +321,25 @@ func TestSPFEndsAfterTenLookupsAndTwoEmptyOnes(t *testing.T) {
 	}
 }
 
+// RFC 7208 section 5.5: a client whose reverse name nobody can say has none, and the terms
+// behind `ptr` go on. Each record lists the client. But a name that a term refuses may
+// have been there, and then it is no pass.
+func TestASilentReverseNameHidesNoOtherTerm(t *testing.T) {
+	for record, want := range map[string]mailproof.Answer{
+		"ptr": mailproof.Yes, "+PTR": mailproof.Yes, "+ptr:example.org ptr": mailproof.Yes, "+include:i.example.com": mailproof.Yes,
+		"-ptr": mailproof.Unknown, "~ptr": mailproof.Unknown, "?ptr": mailproof.Unknown, "ptr -PTR:example.org": mailproof.Unknown,
+		"-include:i.example.com": mailproof.Unknown, "~Include:i.example.com": mailproof.Unknown, "?include:i.example.com": mailproof.Unknown,
+	} {
+		z := dns(map[string][]string{"TXT example.com": {"v=spf1 " + record + " ip4:" + client + " -all"}, "TXT i.example.com": {"v=spf1 ptr -all"}})
+		z.answer = func(_ int, question string) ([]string, error, bool) {
+			return nil, errTimeout, question == "PTR "+client
+		}
+		if r := check(t, z, from("ada@example.com"), letter); r.Proven != want {
+			t.Errorf("%s: proven %q with %+v, want %q", record, r.Proven, r.SPF, want)
+		}
+	}
+}
+
 // "- all" is a common slip for "-all". Read as an "all" of its own, it would let everybody
 // write for the domain.
 func TestAMistakeInAnSPFRecordOpensItToNobody(t *testing.T) {

@@ -4,17 +4,12 @@ import (
 	"context"
 	"errors"
 	"net"
+	"regexp"
+	"slices"
 
 	"blitiri.com.ar/go/spf"
 
 	"github.com/crewlet/crewlet/internal/email/mailtext"
-)
-
-// The questions SPF may take, by RFC 7208 section 4.6.4: terms that ask the DNS, and
-// answers that there is nothing.
-const (
-	maxSPFLookups = 10
-	maxSPFVoid    = 2
 )
 
 // maxHelo is how long the name of a server may be (RFC 5321 section 4.5.3.1.2). A record
@@ -43,15 +38,27 @@ func (q *questions) spf(ctx context.Context, e Envelope) Proof {
 	}
 	silent := q.silent
 	// Its error says how it came to the result, in words of the record.
-	result, _ := spf.CheckHostWithSender(e.Client.AsSlice(), helo, sender, spf.WithContext(ctx), spf.WithResolver(dns),
-		spf.OverrideLookupLimit(maxSPFLookups), spf.OverrideVoidLookupLimit(maxSPFVoid))
-	if q.silent > silent {
-		// The library goes on past a silence about the client's own name (section 5.5),
-		// and what it comes to then may be a pass or a fail that the answer would have
-		// turned around.
+	result, _ := spf.CheckHostWithSender(e.Client.AsSlice(), helo, sender, spf.WithContext(ctx), spf.WithResolver(dns))
+	if q.silent > silent && (result != spf.Pass || q.turned()) {
+		// The library goes on past a silence about the client's own name (section 5.5).
+		// A term behind it may still list the client, and then a name could only have
+		// been one more. Whatever else it comes to, a name might have made it a pass.
 		result = spf.TempError
 	}
 	return Proof{Domain: domain, Verdict: Verdict(result)}
+}
+
+// turning is a term that makes something else than a pass of the client's own name.
+var turning = regexp.MustCompile(`(?i) [-~?](ptr|include:)`)
+
+// turned is whether there is such a term in what was read.
+func (q *questions) turned() bool {
+	for _, r := range q.txt {
+		if slices.ContainsFunc(r.records, turning.MatchString) {
+			return true
+		}
+	}
+	return false
 }
 
 // asker is questions as the SPF library asks them.
@@ -75,4 +82,12 @@ func (a asker) LookupIPAddr(ctx context.Context, host string) ([]net.IPAddr, err
 		}
 	}
 	return all, nil
+}
+
+// LookupAddr has a silence be an empty answer: to the library both are no name, but only
+// the second counts towards the empty ones that a record may have (section 4.6.4), and it
+// may have been one.
+func (a asker) LookupAddr(ctx context.Context, addr string) ([]string, error) {
+	names, _ := a.questions.LookupAddr(ctx, addr) // which counted the silence
+	return names, nil
 }

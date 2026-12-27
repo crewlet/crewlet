@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -44,10 +45,20 @@ func others(question string) [][]string {
 	return [][]string{{"v=spf1 +all"}, {"v=spf1 -all"}, {"v=spf1 ?all"}, {"v=spf1 nonsense"}, {"v=spf1 +all", "v=spf1 +all"}, {"something else"}}
 }
 
+var (
+	// goesOn are the questions past which a check goes on without an answer. Where another
+	// term of SPF has none, the standard ends there, whatever the terms behind it say (RFC
+	// 7208 section 5). Only `ptr` goes on (section 5.5): the names are the ones it finds.
+	goesOn = regexp.MustCompile(`_dmarc\.|\._domainkey\.|^PTR |^A (server\.example\.com|(here|elsewhere)\.example\.org)\.$`)
+	// refuses are the terms for which a name can be a no. Which name is not looked at, so
+	// there each silence about one counts as a doubt.
+	refuses = regexp.MustCompile(` [-?](ptr|include:)`)
+)
+
 // A DNS server that does not answer hides what is so, and never changes it. This goes
 // through each question of each case. What is found without its answer is held against what
 // every answer to it leads to: a yes and a no have to be one whatever the answer is, and
-// "nobody can tell" is right only where one of them makes it a yes.
+// "nobody can tell" is right only where the answers differ.
 func TestSilenceNeverMakesAYesOrANo(t *testing.T) {
 	const relaxed = "v=DMARC1; p=reject"
 	key := edKey().record
@@ -79,6 +90,14 @@ func TestSilenceNeverMakesAYesOrANo(t *testing.T) {
 			"TXT ip4._spf.example.com": {"v=spf1 -ip4:93.184.215.0/24 +all"},
 			"TXT ptr._spf.example.com": {"v=spf1 -ptr:example.com +all"}, "PTR " + client: {"server.example.com."},
 		}},
+		"a name, or the address": {from("ada@example.com"), letter, map[string][]string{"TXT example.com": {"v=spf1 ptr ip4:" + client + " -all"},
+			"PTR " + client: {"server.example.com."}}},
+		"a name in another record, or the address": {from("ada@example.com"), letter, map[string][]string{"TXT example.com": {"v=spf1 include:i.example.com ip4:" + client + " -all"},
+			"TXT i.example.com": {"v=spf1 ptr:example.com -all"}, "PTR " + client: {"elsewhere.example.org."}}},
+		"a name in a record nobody vouches for": {from("ada@example.com"), letter, map[string][]string{"TXT example.com": {"v=spf1 ?include:i.example.com ip4:" + client + " -all"},
+			"TXT i.example.com": {"v=spf1 ptr:example.org -all"}, "PTR " + client: {"server.example.com."}}},
+		"as many empty answers as may be": {from("ada@example.com"), letter, map[string][]string{"TXT example.com": {"v=spf1 ptr a:a.example.com a:b.example.com ip4:" + client + " -all"},
+			"PTR " + client: {"elsewhere.example.org."}}},
 		"a server that says hello": {envelope(client, "mail.example.com", ""), letter, map[string][]string{"TXT mail.example.com": {"v=spf1 a -all"},
 			"A mail.example.com": {client}, "TXT _dmarc.example.com": {relaxed}}},
 		"DKIM alone":           {from(""), signed("example.com"), map[string][]string{"TXT s1._domainkey.example.com": {key}}},
@@ -87,12 +106,18 @@ func TestSilenceNeverMakesAYesOrANo(t *testing.T) {
 		"both, of its owner":   {from("x@bounce.example.com"), signed("mail.example.com"), map[string][]string{"TXT s1._domainkey.mail.example.com": {key}, "TXT bounce.example.com": {"v=spf1 +all"}, "TXT _dmarc.example.com": {relaxed}}},
 		"a name far below": {from("x@bounce.mail.example.com"), signature{domain: "mail.example.com"}.on(below), map[string][]string{"TXT s1._domainkey.mail.example.com": {key},
 			"TXT bounce.mail.example.com": {"v=spf1 +all"}, "TXT _dmarc.mail.example.com": {relaxed + "; psd=n"}, "TXT _dmarc.example.com": {relaxed}}},
+		"an owner of two records": {from("x@bounce.example.com"), signature{domain: "mail.example.com"}.on(strings.Replace(letter, "example.com", "news.example.com", 1)), map[string][]string{
+			"TXT s1._domainkey.mail.example.com": {key}, "TXT bounce.example.com": {"v=spf1 +all"}, "TXT _dmarc.news.example.com": {relaxed}, "TXT _dmarc.example.com": {relaxed}}},
 		"an owner without DMARC": {from("x@bounce.example.com"), signed("mail.example.com"), map[string][]string{"TXT s1._domainkey.mail.example.com": {key}, "TXT bounce.example.com": {"v=spf1 +all"}}},
 		"a suffix that has it":   {from("x@bounce.example.com"), letter, map[string][]string{"TXT bounce.example.com": {"v=spf1 +all"}, "TXT _dmarc.com": {relaxed + "; psd=y"}}},
 		"a forged writer":        {from("eve@example.net"), signed("example.net"), map[string][]string{"TXT example.net": {"v=spf1 a ptr mx +all"}, "A example.net": {"192.0.2.1"}, "MX example.net": {"elsewhere.example.org"}, "TXT s1._domainkey.example.net": {key}, "TXT _dmarc.example.com": {relaxed}}},
 	} {
 		c.records["A here.example.org"], c.records["A elsewhere.example.org"] = []string{client}, []string{"192.0.2.99"}
 		c.records["A server.example.com"] = []string{client}
+		doubted := false
+		for _, texts := range c.records {
+			doubted = doubted || refuses.MatchString(texts[0])
+		}
 		z := dns(c.records)
 		truth := check(t, z, c.e, c.message)
 		questions := z.asked
@@ -126,7 +151,7 @@ func TestSilenceNeverMakesAYesOrANo(t *testing.T) {
 							t.Fatalf("%s: nobody can tell though all were answered: %+v", name, c)
 						}
 					}
-					if got := of(r); got == mailproof.Yes && no > 0 || got == mailproof.No && yes > 0 || got == mailproof.Unknown && yes == 0 {
+					if got := of(r); got == mailproof.Yes && no > 0 || got == mailproof.No && yes > 0 || got == mailproof.Unknown && (yes == 0 || no == 0 && goesOn.MatchString(question) && !doubted) {
 						t.Errorf("%s: %s is %q after %s for %q, where %d answers make it a yes and %d a no: %+v", name, sum, got, how, question, yes, no, r)
 					}
 				}
