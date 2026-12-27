@@ -15,15 +15,15 @@ jobs:
       matrix:
         what:
           - 'look ./internal/engine Trim|Remov|Reanchor|Retention|Parted|Restored|Floor|Tick|BehindATrimmed 200'
-          - 'lint ./internal/engine'
-          - 'lint ./internal/statelog ./internal/chatlet ./internal/coord/... ./internal/api ./cmd/crewlet'
+          - 'lint ./internal/engine ./internal/statelog ./internal/chatlet ./internal/coord/... ./internal/api ./cmd/crewlet'
           - 'suite ./internal/statelog ./internal/chatlet'
           - 'brkset v1-row-never-ends v2-held-past-unread v4-record-says-no-end v5-table-keeps-no-end v6-missed-not-merged v7-missed-uncut v8-from-the-opener-alone v9-left-not-asked-model v10-shown-by-any-row v11-shown-by-the-number v12-first-record-unread v13-opener-of-another-history v14-behind-unasked'
-          - 'brkset v3-abandonment-ends-too v22-said-end-forgotten v27-lacked-past-the-end v15-refused-unsaid v16-groups-swapped v25-ended-row-says-no-missed v26-over-in-place v28-held-still-lacking v9-left-not-asked v17-row-names-no-opener v18-reanchor-reads-no-opener v19-engine-asks-nothing v20-status-names-nothing v21-newest-goes v23-next-row-forgets-left v24-next-row-forgets-opener'
+          - 'brkset v3-abandonment-ends-too v22-said-end-forgotten v27-lacked-past-the-end v15-refused-unsaid v16-groups-swapped v9-left-not-asked v17-row-names-no-opener v18-reanchor-reads-no-opener v19-engine-asks-nothing v20-status-names-nothing v21-newest-goes v23-next-row-forgets-left v24-next-row-forgets-opener'
+          - 'brkset v25-ended-row-says-no-missed v26-over-in-place v28-held-still-lacking v29-written-anew-unread v30-ends-without-the-older v31-trimmed-one-ends-with-them v32-old-end-stays-past-its-record v33-by-the-instants-alone v34-by-the-generations-alone v35-regained-by-no-generation zm-by-the-sequence-alone'
           - 'seeds 11000000-11000250'
           - 'seeds 11000250-11000500'
           - 'seeds 12000000-12000250'
-          - 'vets e2e6e6a41a2083aac9a4ae6ad0d99aa70f0488e9 c17f7d42a17f52c3f039a77eaf9ab35c0f809aca'
+          - 'vets 2225ef9419a610f0eec08f800a6f882c564dfed9 2dbfa1537a91b4ee831f3b1b16b8cb6c47c13b20'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -32,7 +32,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 0fba7e5209d2cdb071113fc37d8b48783284ec8b
+          ref: 5fdbf70267b173f563ddc7d25a14c72ae45e71bd
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
