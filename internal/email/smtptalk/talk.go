@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/netip"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -326,6 +327,8 @@ func (t *talk) rcpt(ctx context.Context, rest string) error {
 		return t.bye("4.5.3", "Far too many recipients")
 	case t.rcpts > maxRecipients:
 		return t.say(452, "4.5.3", "Too many recipients, send the rest in another message")
+	case slices.ContainsFunc(t.envelope.To, func(taken mailtext.Address) bool { return taken.Key() == to.Key() }):
+		return t.say(yes, "2.1.5", "This recipient is taken already")
 	}
 	answer := t.door.Rcpt(ctx, to).fair()
 	if answer.Code == yes {

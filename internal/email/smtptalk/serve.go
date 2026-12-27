@@ -33,8 +33,10 @@ type Door interface {
 	Connect(ctx context.Context, client netip.Addr) Answer
 	// Mail is asked at MAIL FROM, with an envelope that has no recipient yet.
 	Mail(ctx context.Context, envelope Envelope) Answer
-	// Rcpt is asked at each RCPT TO. The zero address is <postmaster>, which RFC 5321
-	// section 4.5.1 has every server take without a domain.
+	// Rcpt is asked at each of the first 100 RCPT TO of a message whose address can be read,
+	// and not again about one it has taken, in whatever case ([mailtext.Address.Key]). The
+	// zero address is <postmaster>, which RFC 5321 section 4.5.1 has every server take
+	// without a domain.
 	Rcpt(ctx context.Context, to mailtext.Address) Answer
 	// Message is handed the message, which is good until it returns. ONLY AN [io.EOF]
 	// SAYS THAT IT IS WHOLE: at any other error, drop what came. A yes to a message that
@@ -58,8 +60,8 @@ type Envelope struct {
 	Encryption string
 	// From is the return address, and zero for the empty one that failure notices have.
 	From mailtext.Address
-	// To are the recipients the door took, in the client's order. One of them may stand
-	// there twice, and a zero one is <postmaster>.
+	// To are the recipients the door took, each once, in the client's order. A zero one is
+	// <postmaster>.
 	To []mailtext.Address
 }
 

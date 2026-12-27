@@ -114,6 +114,34 @@ func TestAHundredRecipients(t *testing.T) {
 	}
 }
 
+// TestARecipientIsAskedAboutOnce for each message, however often it is named and in whatever
+// case, since each question may cost the door several looks into a store. All the same each
+// naming is one of the hundred.
+func TestARecipientIsAskedAboutOnce(t *testing.T) {
+	door := &record{rcpt: func(to mailtext.Address) Answer {
+		if to.Local() == "nobody" {
+			return Answer{Code: 550, Enhanced: "5.1.1"}
+		}
+		return taken
+	}}
+	converse(t, mx, door, after(slices.Concat([]string{"C: MAIL FROM:<>", "S: 250 "},
+		slices.Repeat([]string{"C: RCPT TO:<Maya@mx.example.com>", "S: 250 ", "C: RCPT TO:<maya@MX.example.com>", "S: 250 "}, 48),
+		slices.Repeat([]string{"C: RCPT TO:<postmaster>", "S: 250 "}, 2),
+		slices.Repeat([]string{"C: RCPT TO:<nobody@mx.example.com>", "S: 550 "}, 2),
+		[]string{"C: RCPT TO:<maya@mx.example.com>", "S: 452 ", "C: DATA", "S: 354 ", "C: .", "S: 250 "},
+		[]string{"C: MAIL FROM:<>", "S: 250 ", "C: RCPT TO:<maya@mx.example.com>", "S: 250 "})...)...)
+	want := []string{
+		"connect 192.0.2.7", "mail ", "rcpt Maya@mx.example.com", "rcpt ", "rcpt nobody@mx.example.com", "rcpt nobody@mx.example.com",
+		"message", "mail ", "rcpt maya@mx.example.com",
+	}
+	if !slices.Equal(door.asked, want) {
+		t.Errorf("the door was asked %q, want %q", door.asked, want)
+	}
+	if to := door.mails[0].envelope.To; !slices.Equal(to, []mailtext.Address{address(t, "Maya@mx.example.com"), {}}) {
+		t.Errorf("the message is for %q, want each recipient once", to)
+	}
+}
+
 // TestEachMessageHasRecipientsOfItsOwn: a second one begins to count anew, and does not
 // write over the list of the first, which the door may still have.
 func TestEachMessageHasRecipientsOfItsOwn(t *testing.T) {
