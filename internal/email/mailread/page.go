@@ -309,6 +309,9 @@ func (p *page) start(z *html.Tokenizer, closed, full bool) (raw *start) {
 	}
 	switch name {
 	case "html", "body":
+		if p.drawn() { // where it is an element like any other
+			break
+		}
 		if p.find(isTemplate, nil) >= 0 {
 			return nil // where they say nothing about the page
 		}
@@ -692,9 +695,7 @@ func (p *page) gather(tree *html.Node) {
 	for _, sheet := range sheets {
 		p.styles.read(sheet)
 	}
-	if !p.styles.end() {
-		p.broken = "a page with more style rules than are read"
-	}
+	p.styles.end()
 }
 
 // sheet is what stands in a <style>, if it is one for this page. Of those with a title only
@@ -713,11 +714,12 @@ func (p *page) sheet(n *html.Node, first *string) string {
 	if !forScreen(media) || title != "" && title != *first {
 		return ""
 	}
-	text := s.text
+	var text strings.Builder
+	text.WriteString(s.text)
 	for c := range n.ChildNodes() { // of one in a drawing
 		if c.Type == html.TextNode {
-			text += c.Data
+			text.WriteString(c.Data)
 		}
 	}
-	return text
+	return text.String()
 }

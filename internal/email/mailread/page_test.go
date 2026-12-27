@@ -149,17 +149,39 @@ func TestAPageThatIsTooMuchSaysSo(t *testing.T) {
 	if m := readPage(t, rules); !strings.Contains(m.Text, "before") || !strings.Contains(m.Text, cut) {
 		t.Errorf("a page with too many comparisons reads as\n%s", m.Text)
 	}
-	// The rule behind the last one that is read hides nothing.
-	for count, hides := range map[int]bool{9_999: true, 10_000: false} {
-		m := readPage(t, "<style>"+strings.Repeat("b{color:red}", count)+"p{display:none}</style><p>the words</p>")
-		if hidden := strings.Contains(m.Text, "\u27e6hidden, not shown: the words\u27e7"); hidden != hides || (signOf(m, mailread.SignBrokenPart).Count == 0) != hides {
-			t.Errorf("behind %d rules one more counts: %t, with the signs %+v", count, hidden, m.Signs)
+	// Behind the last rule that is read, or the last thing of another kind that a style can have
+	// many of, one more hides nothing.
+	for name, c := range map[string]struct {
+		most   int
+		before func(count int) string
+		last   string
+	}{
+		"rules":  {9_999, func(n int) string { return "<style>" + strings.Repeat("b{color:red}", n) }, "p{display:none}"},
+		"styles": {999, func(n int) string { return strings.Repeat("<style></style>", n) + "<style>" }, "p{display:none}"},
+		// A rule in another one has a selector for each of those of that one.
+		"rules in a list of selectors": {4_999, func(n int) string { return "<style>b" + strings.Repeat(",b", n-1) + "{i{color:red}}" }, "p{display:none}"},
+		"words of variables": {99_998, func(n int) string { // each variable is one word more, and the last one two
+			return "<style>:root{" + strings.Repeat("--a:"+strings.Repeat(",", 999)+";", n/1_000) + "--b:" + strings.Repeat(",", n%1_000-1) + "}"
+		}, ":root{--c:none}p{display:var(--c)}"},
+		"places with a variable": {9_999, func(n int) string {
+			return "<style>:root{--a:a;--c:none}" + strings.Repeat("b{content:"+strings.Repeat("var(--a)", 99)+"}", n/99)
+		}, "p{display:var(--c)}"},
+	} {
+		for count, hides := range map[int]bool{c.most: true, c.most + 1: false} {
+			if name == "places with a variable" && !hides {
+				count += 98
+			}
+			m := readPage(t, c.before(count)+c.last+"</style><p>the words</p>")
+			if hidden := strings.Contains(m.Text, "\u27e6hidden, not shown: the words\u27e7"); hidden != hides || (signOf(m, mailread.SignBrokenPart).Count == 0) != hides {
+				t.Errorf("behind %d %s one more counts: %t, with the signs %+v", count, name, hidden, m.Signs)
+			}
 		}
 	}
-	for count, hides := range map[int]bool{999: true, 1_000: false} {
-		m := readPage(t, strings.Repeat("<style></style>", count)+"<style>p{display:none}</style><p>the words</p>")
-		if hidden := strings.Contains(m.Text, "\u27e6hidden, not shown: the words\u27e7"); hidden != hides || (signOf(m, mailread.SignBrokenPart).Count == 0) != hides {
-			t.Errorf("behind %d styles one more counts: %t, with the signs %+v", count, hidden, m.Signs)
+	// A layer that is one too many is left out, and what stands in it counts as if it stood in none.
+	for names, whole := range map[int]bool{2_000: true, 2_001: false} {
+		m := readPage(t, "<style>"+strings.Repeat("@layer a"+strings.Repeat(".a", names-1)+";", 5)+"</style><p>the words</p>")
+		if got := signOf(m, mailread.SignBrokenPart).Count == 0; got != whole {
+			t.Errorf("a page with %d names of layers has the signs %+v", 5*names, m.Signs)
 		}
 	}
 	// What nobody writes in a selector, a rule or a value is passed over.

@@ -452,7 +452,7 @@ var hiding = []struct {
 	},
 	{
 		"a matrix that leaves no width", mailread.SignNoRoom,
-		`<p style="transform:matrix(0,0,0,1,0,0)">SECRET</p>`, `<p style="transform:matrix(0,1,-1,0,0,300)">SECRET</p>`,
+		`<p style="transform:matrix(0,0,0,1,0,0)">SECRET</p>`, `<p style="transform:matrix(0,1,-1,0,0,600)">SECRET</p>`,
 	},
 	{
 		"white on white", mailread.SignSameColor,

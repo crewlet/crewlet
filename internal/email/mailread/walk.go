@@ -35,11 +35,15 @@ func (s *sheet) showPage(source string) {
 		s.mark("which of these words a person sees could not be worked out")
 		s.showWords(p)
 	default:
-		if p.gather(tree); p.broken != "" {
-			s.r.sign(SignBrokenPart, 1, p.broken)
-		}
+		p.gather(tree)
 		w := &walk{sheet: s, page: p, ink: black}
 		w.children(tree, &firstLook)
+		if p.styles.isCut() {
+			p.broken = "a page with more style rules than are read"
+		}
+		if p.broken != "" {
+			s.r.sign(SignBrokenPart, 1, p.broken)
+		}
 	}
 	s.end()
 	s.left += p.left

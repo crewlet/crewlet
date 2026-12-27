@@ -65,9 +65,10 @@ func (r *reader) judge(names []string, stated string, data []byte, depth int) ve
 
 // worstOf is which of the names of a file says the worst of it, or the first of them.
 func worstOf(names []string) (worst string) {
-	for i, name := range names {
-		if i == 0 || rank(byEnding(ending(name))) > rank(byEnding(ending(worst))) {
-			worst = name
+	most := -1
+	for _, name := range names {
+		if bad := rank(byEnding(ending(name))); bad > most {
+			worst, most = name, bad
 		}
 	}
 	return worst

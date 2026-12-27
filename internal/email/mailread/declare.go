@@ -201,7 +201,7 @@ func (s *styles) declare(name string, ts []token) (sets []declaration) {
 		return set(value{word: word}, true)
 	}
 	if slices.ContainsFunc(ts, isVariable) {
-		filled, ok := s.filled(ts, 0)
+		filled, ok := s.fill(ts, 0)
 		if !ok { // a line that comes to nothing undoes the one before it all the same
 			return set(value{word: "unset"}, true)
 		}
@@ -327,10 +327,10 @@ func (s *styles) declare(name string, ts []token) (sets []declaration) {
 // isVariable is whether a token is a function whose place something else takes.
 func isVariable(t token) bool { return t.kind == tokenFunction && (t.text == "var" || t.text == "env") }
 
-// filled is a value with what the page sets its variables to in their place (CSS Variables,
+// fill is a value with what the page sets its variables to in their place (CSS Variables,
 // section 3), or what stands behind the name of one that it sets to nothing. It returns false
 // where there is neither, and where the page sets one to several things, by where it stands.
-func (s *styles) filled(ts []token, depth int) (out []token, ok bool) {
+func (s *styles) fill(ts []token, depth int) (out []token, ok bool) {
 	for i := 0; i < len(ts); i++ {
 		if !isVariable(ts[i]) {
 			out = append(out, ts[i])
@@ -344,10 +344,10 @@ func (s *styles) filled(ts []token, depth int) (out []token, ok bool) {
 		if set, known := s.variables[name[0].text]; known {
 			value, given = set, set != nil
 		}
-		if s.fillings++; !given || depth == maxBlocks || s.fillings > maxRules {
+		if s.filled++; !given || depth == maxBlocks || s.filled > maxRules {
 			return nil, false
 		}
-		if value, ok = s.filled(value, depth+1); !ok || len(out)+len(value) > maxValue {
+		if value, ok = s.fill(value, depth+1); !ok || len(out)+len(value) > maxValue {
 			return nil, false
 		}
 		out, i = append(out, value...), end-1
@@ -380,7 +380,7 @@ func (s *styles) learn(css string) {
 		if was, known := s.variables[t.text]; len(value) > maxValue || known && !slices.Equal(was, value) {
 			value = nil
 		}
-		if len(s.variables) <= maxRules {
+		if s.learned += 1 + len(value); s.learned <= maxLearned {
 			s.variables[t.text] = value
 		}
 	}
@@ -595,16 +595,18 @@ func cutAt(ts []token, kind tokenKind) (before, behind []token, found bool) {
 // attribute, is not known.
 func contentOf(ts []token) (v value, ok bool) {
 	v.word = "text"
+	var text strings.Builder
 	ts, _, _ = cutAt(ts, '/') // behind which stands what is read aloud
 	for _, part := range inBlanks(ts) {
 		switch t := part[0]; {
 		case t.kind == tokenString:
-			v.text += t.text
+			text.WriteString(t.text)
 		case t.kind == tokenAddress || t.kind == tokenFunction || t.kind == tokenName:
 		default:
 			return v, false
 		}
 	}
+	v.text = text.String()
 	return v, len(ts) > 0
 }
 

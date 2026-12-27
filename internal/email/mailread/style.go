@@ -10,15 +10,16 @@ type styles struct {
 	of     rules // those for elements,
 	before rules // for the text that they write before what stands in one,
 	after  rules // and for the text behind it
-	count  int   // how many selectors all of them have
-	named  int   // how many layers they name
 	layers layer // what stands in no layer, with all layers in it
 	// old is whether the page is read by the rules of old (quirks mode): the case of a class
 	// does not count then, and a length needs no unit.
 	old bool
 
 	variables map[string][]token // what they are set to, or nil for one with several values
-	fillings  int                // how often one was put in its place
+
+	// What was read so far: selectors, layers that a rule names, the tokens of what variables
+	// are set to, and how often one was put in its place.
+	count, named, learned, filled int
 }
 
 // rules are found by what the last part of their selectors names.
@@ -27,9 +28,13 @@ type rules struct{ byTag, byID, byClass map[string][]*rule }
 // The work that the styles of one message may take, and what of a sheet is passed over
 // because nobody writes it.
 const (
-	// maxRules is how many selectors are read, and how many names of layers and variables.
-	// The longest sheets, which a framework writes into every newsletter, have some 2,000.
+	// maxRules is how many selectors are read, how many names of layers, and how many places
+	// with a variable. The longest sheets, which a framework writes into every newsletter,
+	// have some 2,000 selectors.
 	maxRules = 10_000
+	// maxLearned is how many tokens the values of all variables may have: ten for as many as
+	// there may be selectors.
+	maxLearned = 10 * maxRules
 	// maxSteps allows 100 comparisons for each of 100,000 elements. Real pages take one.
 	maxSteps = 10_000_000
 	// maxParts and maxNames are how many parts a selector may have, and names each part. In
@@ -143,9 +148,13 @@ func (s *styles) read(css string) {
 	c.rules(place{layer: &s.layers})
 }
 
-// end puts the rules into their order, when all sheets are read. It returns whether all of
-// their selectors were.
-func (s *styles) end() bool {
+// isCut is whether some of the rules were not read, because there are too many.
+func (s *styles) isCut() bool {
+	return max(s.count, s.named, s.filled) > maxRules || s.learned > maxLearned
+}
+
+// end puts the rules into their order, when all sheets are read.
+func (s *styles) end() {
 	s.layers.order(1)
 	for _, all := range []*rules{&s.of, &s.before, &s.after} {
 		for _, by := range []map[string][]*rule{all.byTag, all.byID, all.byClass} {
@@ -156,7 +165,6 @@ func (s *styles) end() bool {
 			}
 		}
 	}
-	return s.count <= maxRules
 }
 
 // add adds what a rule sets for each of its selectors.
@@ -182,17 +190,20 @@ func (s *styles) add(list []selector, sets []declaration, in *layer) {
 
 // layerOf is the layer in another one that a name such as a.b names.
 func (s *styles) layerOf(in *layer, name string) *layer {
-	if s.named++; s.named > maxRules {
-		return in
+	part := func(name string) {
+		if s.named++; s.named <= maxRules {
+			in = in.part(name)
+		}
 	}
 	c, found := scanner{css: name}, false
 	for t := c.solid(); t.kind != tokenEnd; t = c.solid() {
 		if t.kind == tokenName {
-			in, found = in.part(t.text), true
+			part(t.text)
+			found = true
 		}
 	}
 	if !found {
-		return in.part("")
+		part("")
 	}
 	return in
 }
@@ -244,7 +255,12 @@ func (c *styleReader) rule(in place) {
 		return
 	}
 	if in.around != nil {
-		list = within(in.around, list)
+		// Each of them is a selector for each of those around it.
+		if c.to.count += len(in.around) * len(list); c.to.count > maxRules {
+			list = nil
+		} else {
+			list = within(in.around, list)
+		}
 	}
 	if in.depth++; in.depth > maxBlocks || len(list) == 0 {
 		c.skip(token{kind: '{'})
