@@ -124,25 +124,36 @@ func TestStrangersNeverHaveAllPlaces(t *testing.T) {
 
 // TestWhoeverHoldsPlacesForNothingPays: two messages at once whose DNS server is silent are let
 // pass. Behind them their network has a place for ten seconds in a minute, whichever way it
-// divides them, and one that a model was asked about costs nothing.
+// divides them, and a customer with a /48 as much as two have. One that a model was asked about
+// costs nothing.
 func TestWhoeverHoldsPlacesForNothingPays(t *testing.T) {
-	for _, long := range []time.Duration{500 * time.Millisecond, 5 * time.Second, 10 * time.Second} {
+	for _, c := range []struct {
+		from  string // with the number of the message in it
+		long  time.Duration
+		share int
+	}{
+		{"94.1.2.%d", 500 * time.Millisecond, 1},
+		{"94.1.2.%d", 5 * time.Second, 1},
+		{"94.1.2.%d", 10 * time.Second, 1},
+		{"2606:4700:0:%x::1", time.Second, 2},
+		{"2606:4700:0:%x::1", 10 * time.Second, 2},
+	} {
 		synctest.Test(t, func(t *testing.T) {
-			c := newCrowd(maxPlaces, placesOfNetwork, keptPlaces)
+			places := newCrowd(maxPlaces, placesOfNetwork, keptPlaces)
 			var held time.Duration
-			for start := time.Now(); time.Since(start) < time.Hour; { // from addresses of one customer
-				p, _ := c.enter(ip(fmt.Sprintf("2606:4700:0:%x::1", int(time.Since(start).Seconds())%1000)))
+			for start, i := time.Now(), 0; time.Since(start) < time.Hour; i++ {
+				p, _ := places.enter(ip(fmt.Sprintf(c.from, i%200)))
 				if p == nil {
 					time.Sleep(time.Second)
 					continue
 				}
-				time.Sleep(long)
-				held += long
+				time.Sleep(c.long)
+				held += c.long
 				p.pay()
 				p.leave()
 			}
-			if held < 9*time.Minute || held > 11*time.Minute {
-				t.Errorf("messages of %v each held a place for %v of an hour", long, held)
+			if share := time.Duration(c.share); held < share*9*time.Minute || held > share*11*time.Minute {
+				t.Errorf("messages of %v each from %s held a place for %v of an hour", c.long, c.from, held)
 			}
 		})
 	}
@@ -163,6 +174,25 @@ func TestWhoeverHoldsPlacesForNothingPays(t *testing.T) {
 		}
 		if !c.room(n) || len(c.owes) != 0 {
 			t.Errorf("a network pays for what a model was asked about: %v", c.owes)
+		}
+	})
+}
+
+// TestNobodyPaysForHisNeighbour: a hoster gives each customer a /64, and many of those are in one
+// /48. One customer who holds places for nothing uses up no more than half of what that has.
+func TestNobodyPaysForHisNeighbour(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, eve, honest := newCrowd(maxPlaces, placesOfNetwork, keptPlaces), ip("2606:4700:0:1::1"), ip("2606:4700:0:2::1")
+		for range 100 {
+			if p, _ := c.enter(eve); p != nil {
+				time.Sleep(10 * time.Second)
+				p.pay()
+				p.leave()
+			}
+			if !c.room(honest) {
+				t.Fatal("a customer pays for his neighbour's messages")
+			}
+			time.Sleep(time.Second)
 		}
 	})
 }

@@ -217,11 +217,11 @@ func (p *place) pay() {
 			delete(c.owes, n)
 		}
 	}
-	for part := range p.network.parts() {
+	for part, share := range p.network.parts() {
 		if c.owes[part].Before(now) {
 			c.owes[part] = now
 		}
-		c.owes[part] = c.owes[part].Add(payback * now.Sub(p.since))
+		c.owes[part] = c.owes[part].Add(payback * now.Sub(p.since) / time.Duration(share))
 	}
 }
 
