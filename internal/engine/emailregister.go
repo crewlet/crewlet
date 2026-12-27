@@ -101,19 +101,26 @@ func (e *Engine) EmailLogReader() *statelog.Reader {
 	return running.reader
 }
 
-// EmailBook is the book of all the company's emails over this node's email log. files keep
-// what emails say, and space answers how many bytes of it the company may keep. A process
-// builds ONE: it decides its emails one after another, and two would race each other.
+// EmailBook is the book of all the company's emails over this node's email log, THE SAME ONE
+// AT EVERY CALL: it decides its emails one after another, and two would race each other at
+// the broker. The first call says where the files of emails are kept, and how many bytes of
+// them there may be.
 func (e *Engine) EmailBook(files emaildomain.Files, space func(context.Context) (int64, error)) (*emaildomain.Book, error) {
 	running, err := e.runningEmailLog()
 	if err != nil {
 		return nil, err
 	}
-	return emaildomain.NewBook(emaildomain.Options{
+	e.emailBookMu.Lock()
+	defer e.emailBookMu.Unlock()
+	if e.emailBook != nil {
+		return e.emailBook, nil
+	}
+	e.emailBook, err = emaildomain.NewBook(emaildomain.Options{
 		Publisher: running.publisher, Reader: running.reader, Moves: &e.emailMoves,
 		Keys: e.emailKeys, Files: files,
 		Limits: func(ctx context.Context) (book.Limits, error) { return e.emailLimits(ctx, running, space) },
 	})
+	return e.emailBook, err
 }
 
 // emailLimits are the limits one decision about an email is held to, read anew for each:
@@ -148,8 +155,9 @@ func (e *Engine) emailLimits(ctx context.Context, running *runningLog,
 	return limits, nil
 }
 
-// emailKeys are the company's two keys for email, made when the first email needs them and
-// kept once they were read: they never change while a company runs. A failure is not kept.
+// emailKeys are the company's two keys for email, made when the book is first asked for
+// anything and kept once they were read: they never change while a company runs. A failure
+// is not kept.
 func (e *Engine) emailKeys(ctx context.Context) (*emaildomain.Keys, error) {
 	if keys := e.emailKeysHeld.Load(); keys != nil {
 		return keys, nil

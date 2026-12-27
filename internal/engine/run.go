@@ -277,10 +277,13 @@ type Engine struct {
 	keyMint      ctxGate
 	personBlinds personBlinds
 
-	// emailKeysHeld are the company's keys for email once they were read, and emailMoves
-	// what the email applier tells of every commit. See emailregister.go.
+	// emailKeysHeld are the company's keys for email once they were read, emailMoves what the
+	// email applier tells of every commit, and emailBook the one book of this process. See
+	// emailregister.go.
 	emailKeysHeld atomic.Pointer[emaildomain.Keys]
 	emailMoves    emaildomain.Moves
+	emailBookMu   sync.Mutex
+	emailBook     *emaildomain.Book
 
 	// startedAt is when THIS engine was built, i.e. the node started; the API
 	// reports the same instant. Carried on the presence heartbeat so a peer
