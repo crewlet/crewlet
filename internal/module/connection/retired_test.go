@@ -199,3 +199,72 @@ func TestADisconnectSaysWhatItCouldNotEnd(t *testing.T) {
 		t.Errorf("%q is left", left)
 	}
 }
+
+// WHAT IS ENDED IS NOT ASKED FOR AGAIN because of one that is not.
+func TestOnlyWhatIsNotEndedIsAskedForAgain(t *testing.T) {
+	t.Parallel()
+	s := newEnding(t)
+	s.seal(adasPast, `[{"token":"pat-0"},{"token":"pat-1"}]`)
+	s.seal(adasToken, "pat-2")
+	s.no = func(w http.ResponseWriter, r *http.Request) {
+		if r.FormValue("token") == "pat-0" {
+			w.WriteHeader(http.StatusForbidden)
+		}
+		fmt.Fprint(w, `{}`)
+	}
+	s.sync(ada)
+	s.asks("pat-0", "pat-1")
+	if left, _ := s.sealed.Held(adasPast); left != `[{"token":"pat-0"}]` {
+		t.Errorf("%s is left", left)
+	}
+	s.sync(ada)
+	s.asks("pat-0")
+}
+
+// A REFUSAL THAT MAY BE THE COMPANY'S OWN ENDS NOTHING: where the company signs the request
+// too, the vendor may not have looked at the agent's.
+func TestARefusedCompanyEndsNothing(t *testing.T) {
+	t.Parallel()
+	s := newEnding(t)
+	const alone = `ending: {form: {token: "{agent.token}"}}`
+	for _, change := range [][2]string{{alone, `ending: {form: {token: "{agent.token}"}, headers: {X-Desk-Key: "{company.key}"}}`}, {", only: {plan: pro}}", "}"}} {
+		if strings.Count(s.definition, change[0]) != 1 {
+			t.Fatalf("the desk does not have %s once", change[0])
+		}
+		s.definition = strings.Replace(s.definition, change[0], change[1], 1)
+	}
+	s.no = answers(http.StatusUnauthorized, `{}`)
+	s.paste("pat-2")
+	s.sync(ada)
+	s.asks("pat-1")
+	if len(s.has(adasPast)) != 1 {
+		t.Error("what the desk may still take is forgotten")
+	}
+}
+
+// ONLY SO MANY WAIT for a vendor that ends none, and a person is told what to do.
+func TestOnlySoManyWaitForTheirEnd(t *testing.T) {
+	t.Parallel()
+	s := newEnding(t)
+	of, err := connection.Of(s.company(ada), "desk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for waiting, want := range map[int]string{
+		7: "",
+		8: "Acme Desk has not ended 8 credentials this agent had before: delete them there, turn the agent off and on again, then paste the new one",
+	} {
+		var all []string
+		for i := range waiting {
+			all = append(all, fmt.Sprintf(`{"token":"old-%d"}`, i))
+		}
+		s.seal(adasPast, "["+strings.Join(all, ",")+"]")
+		said := ""
+		if _, _, err := of.SetAside("ada", map[string]string{"token": "pat-2"}, s.sealed.Held); err != nil {
+			said = err.Error()
+		}
+		if said != want {
+			t.Errorf("with %d waiting it says %q, want %q", waiting, said, want)
+		}
+	}
+}
