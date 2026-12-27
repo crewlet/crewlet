@@ -219,6 +219,12 @@ func (t *Talk) letter(ctx context.Context, file *os.File, place *place) verdict 
 		return d.take(ctx, a, Automatic)
 	}
 	a.Facts = facts(proof, t.helo, m, own)
+	if a.MessageID != "" && slices.Contains(proof.Unproven, mailproof.LineMessageID) {
+		// Whoever sends a signed email on could give it another ID each time, and it would be a
+		// new email each time. So it is known by its date and text. An answer still names the ID, as
+		// the last of those that it goes on from.
+		a.Refers, a.MessageID = append(a.Refers, a.MessageID), ""
+	}
 	if a.Original, a.Size, err = whole(file); err != nil {
 		return d.failed(ctx, LaterServer, err)
 	}

@@ -258,6 +258,25 @@ func TestTheCheckHearsOfACopy(t *testing.T) {
 	}
 }
 
+// TestANewIDMakesNoNewEmail: many a signature is not over the Message-ID, so whoever has a signed
+// email can bring it again and again with another one. It wakes its agent once that way, and
+// what the agent answers names the ID that the email came with.
+func TestANewIDMakesNoNewEmail(t *testing.T) {
+	t.Parallel()
+	w := realWorld(t)
+	d, text := w.door(), w.signs("From", "To", "Subject", "Date")(letterText())
+	for i, want := range []Outcome{Accepted, Again, Again} {
+		copied := strings.Replace(text, "Message-ID: <1@", fmt.Sprintf("Message-ID: <copy%d@", i), 1)
+		result := deliver(t, d, eve, smtptalk.Delivery{
+			Name: "mail.evil.example", From: address("eve@evil.example"), To: address("maya@" + domain), Message: strings.NewReader(copied),
+		})
+		w.hears(smtptalk.Answer{Code: result.Code, Text: result.Text}, want)
+	}
+	if ours := w.answers(); !slices.Equal(ours.Refers, []string{"copy0@customer.example"}) {
+		t.Errorf("the answer goes on from %q", ours.Refers)
+	}
+}
+
 // TestAnAlteredCopyDecidesNothingForTheEmail: whoever got the same email can put lines on top
 // that no signature is over, or bring it without a return address. What becomes of his copy is
 // for his copy: the email that its writer's server brings behind it goes its own way.
