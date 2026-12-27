@@ -8,6 +8,8 @@ import (
 	"slices"
 	"time"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/crewlet/crewlet/internal/vendortext"
 	"github.com/crewlet/crewlet/internal/whsec"
 )
@@ -247,6 +249,10 @@ type Account struct {
 
 	// Also are other ids the same account acts under.
 	Also []Path
+
+	// Shared says that several agents may have one account, each with a credential of
+	// its own: a personal token, say, is the person's who made it.
+	Shared bool
 }
 
 // Kept is where a kept value stands in an answer.
@@ -453,9 +459,12 @@ func (a at) check(half half) Check {
 	}
 	known["by"] = func(v at) { c.By = oneOf(v, Bys) }
 	a.object(known)
+	if c.Account != nil {
+		a.r.accountOf(c)
+	}
 	if c.By == ByProgram {
-		if c.Request.written() || c.Keeps != nil || !c.Expires.IsZero() || c.Account != nil || !c.Level.IsZero() {
-			a.fail("is the program's, which makes its own requests and says what came of them: leave out all but by")
+		if c.Request.written() || c.Keeps != nil || !c.Expires.IsZero() || !c.Level.IsZero() {
+			a.fail("is the program's, which makes its own requests and says what came of them: leave out all but by, and shared under account")
 		}
 		if half == companyHalf {
 			a.asks(companyHalf)
@@ -473,10 +482,34 @@ func (a at) check(half half) Check {
 
 func (a at) account() *Account {
 	var acc Account
+	a.r.accountKeys = map[string]at{"": a}
+	is := func(name string, read func(at)) func(at) {
+		return func(v at) { a.r.accountKeys[name] = v; read(v) }
+	}
 	a.object(keys{
-		"id":   func(v at) { acc.ID = v.pathInto() },
-		"name": func(v at) { acc.Name = v.pathInto() },
-		"also": func(v at) { v.oneOrMore(8, func(v at) { acc.Also = append(acc.Also, v.pathInto()) }) },
-	}, "id")
+		"id":     is("id", func(v at) { acc.ID = v.pathInto() }),
+		"name":   is("name", func(v at) { acc.Name = v.pathInto() }),
+		"also":   is("also", func(v at) { v.oneOrMore(8, func(v at) { acc.Also = append(acc.Also, v.pathInto()) }) }),
+		"shared": is("shared", func(v at) { acc.Shared = v.flag() }),
+	})
 	return &acc
+}
+
+// accountOf holds what c says of an account to who looks: the file says where the
+// answer has it, and a program says that itself.
+func (r *reader) accountOf(c Check) {
+	_, id := r.accountKeys["id"]
+	if c.By == "" && !id && r.accountKeys[""].node.Kind == yaml.MappingNode {
+		r.accountKeys[""].fail("needs %q", "id")
+	}
+	for _, name := range []string{"id", "name", "also"} {
+		if v, there := r.accountKeys[name]; there && c.By == ByProgram {
+			v.fail("is the program's to say: leave it out")
+		}
+	}
+}
+
+// SharedAccounts reports whether several agents may have one account at the vendor.
+func (d *Definition) SharedAccounts() bool {
+	return d.Agent != nil && d.Agent.Check != nil && d.Agent.Check.Account != nil && d.Agent.Check.Account.Shared
 }

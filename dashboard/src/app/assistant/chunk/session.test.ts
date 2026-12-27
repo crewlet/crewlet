@@ -18,6 +18,7 @@ import {
 import { EVERY_QUESTION, session as floors } from "~/protocol/session.ts";
 import { repoRoot } from "~/test/engineFiles.ts";
 import { ENGINE_HEADERS } from "~/test/engineAnswer.ts";
+import { on as onBus } from "../bus.ts";
 
 const { call, openTurnStream, streams, refuseApproval } = vi.hoisted(() => {
   const streams: {
@@ -156,6 +157,90 @@ test("after a page action this tab applied, the turn is read again from its last
   await eventually(() => expect(streams).toHaveLength(2));
   expect(streams[1]!.url).toBe("/assistant/conversations/c1/stream?turn=t1");
   expect(streams[1]!.lastEventId).toMatch(/^t1/);
+});
+
+const CONVERSATION_WITH_THEM = "0199c0de-0000-7000-8000-0000000000aa";
+
+/** The card of `proposal` once applied, its receipt taking the person to `href` where it has one. */
+function appliedFrame(href: string | undefined, seq = 5): AssistantNarrowFrame {
+  return {
+    v: 1,
+    conversation_id: "c1",
+    turn_id: "t1",
+    seq,
+    at: "2026-10-25T09:00:42Z",
+    kind: "card",
+    card: {
+      card_id: "card-p1",
+      message_id: "m1",
+      card: {
+        type: "proposal",
+        proposal: {
+          ...proposal,
+          scope: "server",
+          tool: "hand_over_chat",
+          title: "Continue with Backend engineer",
+          approve_label: "Approve and continue there",
+          expires_at: "2026-10-25T09:15:00Z",
+          changes: [{ kind: "added", field: "body", label: "Message", to: [{ text: "Why?" }] }],
+          state: "applied",
+          receipt: {
+            summary: [{ text: "Continues with Backend engineer" }],
+            ...(href === undefined
+              ? {}
+              : { open: { label: "Backend engineer", screen: "chatlet", href } }),
+          },
+        },
+      },
+    },
+  } as unknown as AssistantNarrowFrame;
+}
+
+/** Every page the assistant moved this tab to while `run` ran. */
+async function movesOf(run: () => Promise<void>): Promise<string[][]> {
+  const moves: string[][] = [];
+  const off = onBus("assistant.navigation.open", ({ path }) => moves.push([...path]));
+  try {
+    await run();
+  } finally {
+    off();
+  }
+  return moves;
+}
+
+// A CHAT THE PERSON HANDED OVER GOES ON WHERE THE CARD SAID: the tab that
+// approved it opens the conversation as the applied card comes back, with no
+// second press, and once, however often the card is read again. Mutation: drop
+// the once check, and the page moves twice.
+test("a hand-over approved in this tab opens its conversation, once", async () => {
+  const moves = await movesOf(async () => {
+    await send("Why is checkout slow?", null);
+    await approve(proposal);
+    streams.at(-1)!.frame(appliedFrame(`#/chatlet/${CONVERSATION_WITH_THEM}`));
+    streams.at(-1)!.frame(appliedFrame(`#/chatlet/${CONVERSATION_WITH_THEM}`, 6));
+  });
+  expect(moves).toEqual([["chatlet", CONVERSATION_WITH_THEM]]);
+});
+
+// AND NOTHING ELSE MOVES THE PAGE: a change approved in another tab, one whose
+// receipt leads nowhere, or an address that is not one of this dashboard's own.
+// Mutation: open the receipt's place whichever tab approved it.
+test("an applied change moves the page only in the tab that approved it, and only where it leads", async () => {
+  const elsewhere = await movesOf(async () => {
+    await send("Why is checkout slow?", null);
+    streams.at(-1)!.frame(appliedFrame(`#/chatlet/${CONVERSATION_WITH_THEM}`));
+  });
+  expect(elsewhere).toEqual([]);
+  resetSessionForTest();
+  for (const href of [undefined, "https://example.com/", "#/no-such-page"]) {
+    const moves = await movesOf(async () => {
+      await send("Why is checkout slow?", null);
+      await approve(proposal);
+      streams.at(-1)!.frame(appliedFrame(href));
+    });
+    expect(moves, String(href)).toEqual([]);
+    resetSessionForTest();
+  }
 });
 
 // A BROWSER CALL IS THE DESKTOP APP'S TO RUN, never the screen's (ADR-0186):

@@ -17,9 +17,16 @@ import { fromDocument, toDocument } from "./document.ts";
 import { EMPTY_DRAFT, type Draft } from "./draft.ts";
 import { apply, record, type ApplyReport, type Intent, type Operation } from "./operations.ts";
 import { deriveChanges, type ChangeInputs } from "./changes.ts";
-import { fixtureCompany, fixtureDerived, type DerivedOverrides } from "./testkit.ts";
+import {
+  countingKeys,
+  fixtureCompany,
+  fixtureDerived,
+  fixtureSeatSettings,
+  TRIAGE,
+  type DerivedOverrides,
+} from "./testkit.ts";
 import { templateIntent } from "./templates.ts";
-import { countingKeys } from "./testkit.ts";
+import { COMPANY_KEY } from "./keys.ts";
 
 interface Scenario {
   base: Draft;
@@ -35,7 +42,7 @@ function scenario(
   overrides: DerivedOverrides = {},
 ): Scenario {
   const baseDerived = fixtureDerived(doc, overrides);
-  const base = fromDocument(doc);
+  const base = fromDocument(doc, fixtureSeatSettings(doc));
   let draft = base;
   const ops: Operation[] = [];
   const reports: ApplyReport[] = [];
@@ -389,10 +396,21 @@ describe("what only the log says", () => {
     expect(plain.acknowledgements).toEqual([]);
   });
 
-  test("a removal that hands the Datadog fallback on says both seats", () => {
-    const s = scenario([{ type: "remove", target: "seat:sre", routeTo: "dev" }]);
-    const changes = changesOf(s);
-    expect(changes.datadogFallback).toEqual({ before: "sre", after: "dev" });
+  test("a removal that hands a setting on says both seats, and nobody as nobody", () => {
+    const handed = (handle: string) =>
+      changesOf(
+        scenario([
+          {
+            type: "remove",
+            target: "seat:sre",
+            reassign: [{ holder: COMPANY_KEY, path: TRIAGE, handle }],
+          },
+        ]),
+      ).seatSettings;
+    const subject = "Desk: Who gets a ticket nobody owns";
+    expect(handed("dev")).toEqual([{ subject, before: "sre", after: "dev" }]);
+    expect(handed("none")).toEqual([{ subject, before: "sre", after: null }]);
+    expect(changesOf(scenario([])).seatSettings).toEqual([]);
   });
 });
 

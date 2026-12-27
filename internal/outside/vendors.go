@@ -180,16 +180,16 @@ func hostOf(deref func(string) string, base, def string) string {
 	return strings.ToLower(host)
 }
 
-// Vendors are every integration with pages, in the integrations
+// BuiltIn is every integration of this build with pages, in the integrations
 // catalogue's order.
-func Vendors() []Vendor { return vendors() }
+func BuiltIn() Set { return vendors() }
 
 // vendors are built at first use, as the grammars are.
-var vendors = sync.OnceValue(func() []Vendor {
+var vendors = sync.OnceValue(func() Set {
 	g := compileGrammars()
 	ddHosts := datadogHosts()
 	host := Param{Pattern: g.hostname, Host: true}
-	return []Vendor{
+	return Set{
 		{
 			Kind: "github", Hosts: []string{"github.com"},
 			Params: map[string]Param{"host": host, "org": {Pattern: g.ghLogin},

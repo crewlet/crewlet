@@ -676,6 +676,22 @@ const LostUnreadMark = lostUnreadMark
 // LostHeardMark is the line that says a run's record told of a request sent again.
 const LostHeardMark = lostHeardMark
 
+// HermesHooksStandIn is the Python a probe of the plugin loads it under: every
+// function a hook was given is kept, and call runs them all in the order they came,
+// answering with the first that says something, as Hermes does (0.23.3 and 1.1.1,
+// hermes_cli/plugins_dispatch.py and model_tools.py).
+const HermesHooksStandIn = `hooks = {}
+class Ctx:
+    def register_hook(self, name, fn, **kw):
+        hooks.setdefault(name, []).append(fn)
+def call(name, **kw):
+    said = [fn(**kw) for fn in hooks[name]]
+    return next((r for r in said if r is not None), None)
+`
+
+// NoneSentMark is the line that says a run sent its model no request.
+const NoneSentMark = noneSentMark
+
 // DroppedMark is the line that says a reply was dropped for a newer message.
 const DroppedMark = droppedMark
 

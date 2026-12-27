@@ -68,6 +68,7 @@ import (
 	"github.com/crewlet/crewlet/internal/meet"
 	"github.com/crewlet/crewlet/internal/module/modulekeep"
 	"github.com/crewlet/crewlet/internal/node"
+	"github.com/crewlet/crewlet/internal/nodelog"
 	"github.com/crewlet/crewlet/internal/nodememory"
 	"github.com/crewlet/crewlet/internal/nodestart"
 	"github.com/crewlet/crewlet/internal/notify"
@@ -888,6 +889,8 @@ type Engine struct {
 	// settingsFile is [Options.SettingsFile], and askedMode [Options.AskedMode].
 	settingsFile *SettingsFile
 	askedMode    statelog.MaintenanceMode
+	// nodeLog is [Options.Log].
+	nodeLog *nodelog.Log
 
 	// stopEstate withdraws this data node as an estate server, nil where it
 	// serves none ([Engine.serveEstate]).
@@ -1500,6 +1503,9 @@ type Options struct {
 	// start is judged. Nil for an engine that was started with none, as a test's is.
 	SettingsFile *SettingsFile
 
+	// Log is the copy this node keeps of its log, for whoever asks what it logged ([FleetNodes.Log]). Nil keeps none.
+	Log *nodelog.Log
+
 	// Recovered is called once from New between the two halves of a boot, on
 	// every boot that gets that far. Nil calls nothing.
 	//
@@ -2080,7 +2086,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	}
 	e.nextStart, e.hasParent = opts.NextStart, opts.HasParent
 	e.goesDown, e.closes = opts.GoesDown, opts.Closes
-	e.settingsFile, e.askedMode = opts.SettingsFile, opts.AskedMode
+	e.settingsFile, e.askedMode, e.nodeLog = opts.SettingsFile, opts.AskedMode, opts.Log
 	// On the engine's clock, which a test may pin after New.
 	e.ledger = fleet.NewLedger(e.now)
 	e.ledger.OnRunning(e.statusRowsMoved)

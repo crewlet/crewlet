@@ -18,6 +18,11 @@
   - `internal/accessdomain.TestAGrowthActHoldsOneAnswerAndOneOutcome`
   - `internal/googlegrowth.TestTwoAppliesOnOneTargetMakeOneCall`
   - `internal/googlegrowth.TestAHeldCallsAnswerIsRecordedBeforeItActs`
+  - `internal/agent/builtin.TestAModulesCallIsHeldForAnAdministrator`
+  - `internal/agent/builtin.TestAnAllowedCallIsMadeAsItWasRead`
+  - `internal/agent/builtin.TestAnAllowedCallThatChangedIsNotMade`
+  - `internal/module/plan.TestAnAllowedCallIsKnownByWhatItSends`
+  - `internal/module/call.TestWhatIsDrawnIsWhatIsSent`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -28,7 +33,7 @@ setup and policies, or an irreversible change) is a held call, answered Allow
 once or Deny by a person holding admin, present, at a fresh step-up.** It is
 the ssh_operate held call (ADR-0077) with approvers `admin`: never the seat's
 lead, a person a list names, a delegate, a machine credential or the
-assistant. Its acts, `ad_spend`, `public_post` and `account_admin`, are never
+assistant. Its acts, `spend`, `public_post` and `account_admin`, are never
 delegable, and the document refuses a delegated-decisions rule naming one. A
 block's `approvers` only route the question. The approval binds the digest of
 the exact vendor operation and of the target's before-state; the call is made
@@ -42,6 +47,14 @@ hold (Google Analytics' BigQuery exports), is admin rather than spend. Pausing a
 recorded, since a brake must not wait on a step-up and its undo is a decision.
 The access log records every step: an operate call made, and a held call's
 ask, its one answer and its one outcome.
+
+**So is a call of an installed module's tool whose definition says `asks`**,
+with one of the three acts. Nothing reads its target beforehand, so its
+approval binds the exact requests instead: they are drawn as the agent asks,
+which is what the administrator reads, and again once they allowed it, and
+where the two differ, or the module's version does, nothing is sent. Which of
+its tools ask is the module's own word, and whoever installs it is told of
+each, as they are of one that an update makes ask nobody.
 
 ## Why the obvious alternative is wrong
 

@@ -509,6 +509,73 @@ func chatRefs(p proposal.Preview) []wire.Ref {
 	return out
 }
 
+// A CHAT IS HANDED OVER TO ONE SEAT, BY NAME, AND NEVER TO THE PERSON
+// THEMSELVES. The card says who it goes on with, in its title, its rows and who
+// can read it, shows the whole message, and its button says approving takes the
+// person there; the write is the direct message that opens the conversation, its
+// recipients the one seat. Mutation: send `to` as the bare handle, drop the
+// refusal of the person's own seat, or name the target by its handle.
+func TestAChatIsHandedOverToOneSeat(t *testing.T) {
+	t.Parallel()
+	handOver, _ := catalog.Lookup(catalog.HandOverTool)
+	preview := func(to string) (proposal.Preview, error) {
+		return handOver.Preview(t.Context(), reader(assistanttest.World()), wednesday,
+			map[string]any{"to": to, "body": "Find out why checkout is slow."})
+	}
+	p, err := preview("engineer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Title != "Continue with Backend engineer" || p.Target != "Backend engineer" ||
+		p.ApproveLabel != "Approve and continue there" ||
+		rows(p)["to"].To.Text() != "Backend engineer" ||
+		rows(p)["body"].To.Text() != "Find out why checkout is slow." ||
+		!slices.Equal(chatTexts(p.Audience), []string{"Product manager", "Backend engineer"}) {
+		t.Errorf("handing a chat over previews %+v", p)
+	}
+	if p.Request.Path != "/operator/act/send_dm" || !reflect.DeepEqual(sentArgs(t, p),
+		map[string]any{"to": []any{"engineer"}, "body": "Find out why checkout is slow."}) {
+		t.Errorf("handing a chat over sends %s %s", p.Request.Path, p.Request.Body)
+	}
+	if _, err := preview("pm"); !errors.Is(err, catalog.ErrInvalidArguments) ||
+		!strings.Contains(err.Error(), "Product manager (pm) is this person's own seat") {
+		t.Errorf("a chat handed over to the person themselves answered %v", err)
+	}
+}
+
+// A DIRECT MESSAGE'S RECEIPT NAMES ITS CONVERSATION, AND ONLY A CHAT HANDED OVER
+// TAKES THE PERSON THERE: the card links whom it was said to at the conversation
+// the write opened, and the one the person was told would take them there
+// carries its address to open. An answer naming no conversation names the people
+// alone and opens nothing. Mutation: open the conversation of an ordinary direct
+// message, or link the name to the seat.
+func TestAReceiptTakesThePersonWhereAHandOverSaid(t *testing.T) {
+	t.Parallel()
+	const conversation = "0199c0de-0000-7000-8000-0000000000aa"
+	for tool, want := range map[string]struct {
+		said  string
+		opens bool
+	}{
+		"send_direct_message": {"Sent to Backend engineer", false},
+		catalog.HandOverTool:  {"Continues with Backend engineer", true},
+	} {
+		write, _ := catalog.Lookup(tool)
+		got := write.Receipt("Backend engineer", map[string]any{"channel": conversation})
+		refs := got.Summary.Refs()
+		if got.Summary.Text() != want.said || len(refs) != 1 || refs[0].Open == nil ||
+			refs[0].Kind != wire.ResourceRoom || refs[0].Open.Href != "#/chatlet/"+conversation {
+			t.Errorf("%s's receipt is %q naming %+v", tool, got.Summary.Text(), refs)
+		}
+		if (got.Open != nil) != want.opens || got.Open != nil && *got.Open != *refs[0].Open {
+			t.Errorf("%s's receipt opens %+v, want %v", tool, got.Open, want.opens)
+		}
+		bare := write.Receipt("Backend engineer", map[string]any{})
+		if bare.Summary.Text() != want.said || len(bare.Summary.Refs()) != 0 || bare.Open != nil {
+			t.Errorf("%s's receipt with no conversation is %+v", tool, bare)
+		}
+	}
+}
+
 // A CHAT CARD NAMES ITS ROOM AND ITS PEOPLE AS RECORDS: the room by its id,
 // every author, member, recipient and reader a seat by its chart name, linked.
 // Mutation: name a seat by its handle, or write it into a sentence's words.
@@ -525,6 +592,7 @@ func TestAChatCardNamesItsRoomAndItsPeopleAsRecords(t *testing.T) {
 		"post_chat_message":     {1, []string{"pm", "pm", "ada"}},
 		"reply_in_chat_thread":  {1, []string{"pm", "pm", "pm", "ada"}},
 		"send_direct_message":   {0, []string{"ada", "ada", "pm", "ada"}},
+		"hand_over_chat":        {0, []string{"engineer", "engineer", "pm", "engineer"}},
 		"edit_chat_message":     {1, []string{"pm", "pm", "ada"}},
 		"delete_chat_message":   {2, []string{"pm", "pm", "pm", "ada"}},
 		"update_chat_room":      {2, []string{"pm", "ada"}},

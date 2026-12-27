@@ -1,9 +1,10 @@
 /**
- * Recent agent changes: every step of the agents' growth acts on one product,
- * newest first, as the access log keeps it. A change made at operate (a pause,
- * a lowered budget) is listed here rather than asked; an act held for a
- * decision shows who answered it and what came of it. An administrator's read,
- * since the access log is (`growth_changes`).
+ * Recent agent changes: every step of the agents' growth acts on one product, or
+ * of what they asked an administrator for at an installed app, newest first, as
+ * the access log keeps it. A change made at operate (a pause, a lowered budget)
+ * is listed here rather than asked; an act held for a decision shows who answered
+ * it and what came of it. An administrator's read, since the access log is
+ * (`growth_changes`).
  *
  * EVERY ROW READ HERE IS KEPT, BY RECORD. The newest page is read again each
  * minute and each older page once, on request; a step is one record (its act
@@ -40,7 +41,7 @@ const STEP_WORDS: Readonly<Record<GrowthStep, string>> = {
   denied: "Denied",
   lapsed: "Lapsed unanswered",
   applied: "Applied",
-  void: "Not run: what it changes moved",
+  void: "Not run: something had changed since the ask",
   failed: "Failed",
 };
 
@@ -66,13 +67,18 @@ export function stepWords(row: GrowthChangeRow, nameOf: (handle: string) => stri
   return step;
 }
 
-/** A changed field's value: money in its currency, published text by its size, else as written. */
-function value(change: GrowthChangeField, side: "before" | "after", currency: string | undefined) {
+/** A changed field's value: money in its currency, a text (`text`, as it is called here) by its size, else as written. */
+function value(
+  change: GrowthChangeField,
+  side: "before" | "after",
+  currency: string | undefined,
+  text = "published text",
+) {
   if (change.text) {
     // THE WIRE SENDS A SIZE FOR EVERY TEXT FIELD, 0 where there was none.
     const bytes = (side === "before" ? change.before_bytes : change.after_bytes) ?? 0;
     return bytes > 0
-      ? `published text, ${bytes.toLocaleString()} byte${bytes === 1 ? "" : "s"}`
+      ? `${text}, ${bytes.toLocaleString()} byte${bytes === 1 ? "" : "s"}`
       : "nothing";
   }
   const written = change[side] ?? "";
@@ -105,6 +111,8 @@ export function accountWords(id: string, accounts: ReadonlyMap<string, CapAccoun
   const name = accounts.get(id)?.name.trim() ?? "";
   return name && name !== id ? `${name} (${id})` : id;
 }
+
+const NO_ACCOUNTS: ReadonlyMap<string, CapAccount> = new Map();
 
 /** One record of the log: an act's step. */
 const recordOf = (row: GrowthChangeRow) => `${row.act}/${row.step}`;
@@ -156,12 +164,15 @@ function PageRead({
 
 export function RecentChanges({
   product,
-  accounts,
+  accounts = NO_ACCOUNTS,
+  said = false,
 }: {
-  /** The product whose changes are listed (`google_ads`). */
+  /** The product whose changes are listed (`google_ads`), or the connection to an installed app. */
   product: string;
   /** Each account the product reaches, by ID: its name and currency. */
-  accounts: ReadonlyMap<string, CapAccount>;
+  accounts?: ReadonlyMap<string, CapAccount>;
+  /** An installed app's: every row is a call that asked an administrator, and its fields what the agent said in it. */
+  said?: boolean;
 }) {
   const index = useOrgIndex();
   // A seat by the name the chart gives it, or its handle for a seat no longer there.
@@ -250,8 +261,8 @@ export function RecentChanges({
                 {row.changes.map((change) => (
                   <li key={change.field}>
                     {change.label || change.field}:{" "}
-                    {value(change, "before", currencyOf(row, accounts))} →{" "}
-                    {value(change, "after", currencyOf(row, accounts))}
+                    {!said && <>{value(change, "before", currencyOf(row, accounts))} → </>}
+                    {value(change, "after", currencyOf(row, accounts), said ? "a text" : undefined)}
                   </li>
                 ))}
               </ul>

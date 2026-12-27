@@ -559,6 +559,7 @@ func (s *Service) LogoutOne(w http.ResponseWriter, r *http.Request) {
 	r = r.WithContext(ctx)
 	owner, live, err := s.directory.SessionStanding(ctx, lineage, s.signer.Clock())
 	if err != nil {
+		log.Log(ctx, auth.UnreadLevel(ctx), "api_sign_out_one_unread", "lineage", lineage, "error", err)
 		auth.UnavailableIdentity(w, err)
 		return
 	}

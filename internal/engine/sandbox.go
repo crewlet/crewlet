@@ -4795,7 +4795,7 @@ func underlay(env, defaults map[string]string) map[string]string {
 // sessionRefused decides whether a collected run is carried on because the
 // session it CONTINUED was refused before the model did any work: its provider
 // refused the request it made (sandbox.RunEnding.Refused), its harness refused
-// to resume it (sandbox.RunEnding.ResumeRefused), two runs in a row could not
+// to resume it (sandbox.RunEnding.ResumeRefused), no run could
 // start in it (sandbox.RunEnding.Unstarted), or it no longer fits its model's
 // context (sandbox.RunEnding.ContextExhausted). The collection retired it or set
 // it aside, so the round is relaunched once in a session of its own.

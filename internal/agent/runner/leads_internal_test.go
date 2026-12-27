@@ -57,7 +57,7 @@ func TestEveryFormOfAnAnswerIsToldAgainInItsOwnWords(t *testing.T) {
 			asked: Asked{Question: question, Answer: "the issue was closed by hand", Withdrawn: true,
 				Held: held("", &ledgerCommit{})},
 			says: []string{"### A call this work's seat withdrew",
-				"A run of this work called `tr_close_issue` on the `tracker` MCP server",
+				"A run of this work called `tr_close_issue`, which asks a person before each call.",
 				"The seat withdrew it before anybody answered: the issue was closed by hand", "The call was not made."},
 			never: []string{"### A call a person answered", "denied it"}},
 		"a call denied": {asked: Asked{Question: question, By: "founder", Held: held(sandbox.HeldDeny, &ledgerCommit{})},
@@ -145,7 +145,7 @@ func TestAnAnswerPointsOnlyToARoundItsBriefListsCallByCall(t *testing.T) {
 	t.Parallel()
 	answer := ResumeLead{Lead: sandbox.Lead{Kind: sandbox.LeadKindAnswer, Job: "job-2", Seq: 2, Round: 2,
 		Answer: &sandbox.LeadAnswer{Question: "May swe call vendor_post?", By: "founder",
-			Held: &sandbox.LeadHeld{Tool: "vendor_post", Server: "vendor", HeldID: "held-1", Choice: sandbox.HeldOnce,
+			Held: &sandbox.LeadHeld{Tool: "vendor_post", HeldID: "held-1", Choice: sandbox.HeldOnce,
 				Outcome: sandbox.LeadHeldMade}}},
 		Result: &sandbox.HeldResult{Output: "posted to #eng"}}
 	// approved is round 2's call a person let be made, its arguments sealed on

@@ -40,9 +40,9 @@ func TestAStepsLinkOpensTheCompanysOwnPage(t *testing.T) {
 			"org": {"acme"}, "repo": {"acme/web"}}, "https://github.com/acme/web"},
 	}
 	for _, c := range cases {
-		v, _ := outside.VendorOf(c.kind)
+		v, _ := outside.BuiltIn().Vendor(c.kind)
 		got, ok := v.Parse(c.address, c.values)
-		if !ok || got.URL != c.want || !outside.Allowed(c.kind, got.URL) {
+		if !ok || got.URL != c.want || !v.Allows(got.URL, nil) {
 			t.Errorf("%s %s = %q, %v, want %s", c.kind, c.address, got.URL, ok, c.want)
 		}
 	}
@@ -55,7 +55,7 @@ func TestAStepsLinkOpensTheCompanysOwnPage(t *testing.T) {
 // by suffix, and this fails.
 func TestAnAddressNeverOpensWhatTheCompanyDoesNotHold(t *testing.T) {
 	t.Parallel()
-	expo, _ := outside.VendorOf("expo")
+	expo, _ := outside.BuiltIn().Vendor("expo")
 	acme := outside.Values{"account_name": {"acme"}}
 	if got, ok := expo.Parse("https://expo.dev/accounts/evil/settings/access-tokens", acme); !ok ||
 		got.URL != outside.ExpoDashboardURL {
@@ -72,7 +72,7 @@ func TestAnAddressNeverOpensWhatTheCompanyDoesNotHold(t *testing.T) {
 			t.Errorf("%s opened %q, want nothing", address, got.URL)
 		}
 	}
-	cloud, _ := outside.VendorOf("google_cloud")
+	cloud, _ := outside.BuiltIn().Vendor("google_cloud")
 	if got, ok := cloud.Parse(outside.GoogleCloudCredentialURL+"?project=other-project",
 		outside.Values{"project": {"acme-crewlet-id"}}); ok || strings.Contains(got.URL, "other-project") {
 		t.Errorf("another project's credentials = %q, %v, want nothing", got.URL, ok)

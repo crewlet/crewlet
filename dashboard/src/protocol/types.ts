@@ -2119,6 +2119,26 @@ export interface Derived {
   seats: DerivedSeat[] | null;
   /** Depth first, parents before children: the authored unit tree's order. */
   units: DerivedUnit[] | null;
+  /**
+   * Every setting of the company's integrations that holds a seat's handle.
+   * Carried by the guarded config answers alone, and absent when there is none.
+   */
+  seat_settings?: SeatSetting[];
+}
+
+/** One setting that holds a seat's handle: where it is written, never what it holds. */
+export interface SeatSetting {
+  /** The keys down to the answer: from the company, or from each seat with `per_seat`. */
+  path: string[];
+  /** Every seat has an answer of its own. */
+  per_seat: boolean;
+  /** The integration, as a person reads it: `Desk (desk_eu)` for a second account. */
+  integration: string;
+  label: string;
+  /** It may be left without an answer. */
+  optional: boolean;
+  /** The words for the answer `none`, where the setting takes it. */
+  none?: string;
 }
 
 export interface DerivedSeat {

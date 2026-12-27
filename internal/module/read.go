@@ -62,10 +62,14 @@ type reader struct {
 	fills    []fill
 	answers  []answered
 	probes   []probing
+	pages    []paging
 
 	// root is the whole file, and account the atlas's name for the connection's.
 	root    at
 	account at
+
+	// accountKeys is what the file says of an agent's account, by key, and the whole of it.
+	accountKeys map[string]at
 
 	// hosts, auths and tools stand beside the definition's own, in its order.
 	hosts []at

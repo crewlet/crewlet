@@ -332,6 +332,35 @@ func TestCancelFollowUpNamesTheOtherFollowUpToolsOnlyToAReaderOfferedThem(t *tes
 	}
 }
 
+// AN AGENT ASKED FOR A NEW PROJECT KNOWS WHO MAKES ONE: no tool of its own does,
+// so its one project write says it is an administrator's change to the org
+// chart, and that Ask Crewlet prepares it only while the company runs Ask
+// Crewlet, asked again each time the tool is offered.
+//
+// Mutation: name Ask Crewlet whatever the company runs, or ask once and keep the
+// answer, and this goes red.
+func TestTheProjectToolSaysWhoMakesAProject(t *testing.T) {
+	t.Parallel()
+	const byAnAdministrator = "A new project, like a project's name, purpose and unit, is an " +
+		"administrator's change to the org chart"
+	runs, deps := false, fullDeps(t)
+	deps.Work.AskCrewlet = func() bool { return runs }
+	tool := registered(t, deps, worklet.WriteProjectTool)
+	says := func(who string, tool tools.Callable, prepares bool) {
+		t.Helper()
+		described := tools.DescriptionAmong(tool, nil)
+		if !strings.Contains(described, byAnAdministrator) || strings.Contains(described, "Ask Crewlet") != prepares {
+			t.Errorf("%s reads %q, want an administrator's change, Ask Crewlet preparing it %t",
+				who, described, prepares)
+		}
+	}
+	for _, runs = range []bool{false, true, false} {
+		says(fmt.Sprintf("a company running Ask Crewlet %t", runs), tool, runs)
+	}
+	deps.Work.AskCrewlet = nil
+	says("a reader told nothing of Ask Crewlet", registered(t, deps, worklet.WriteProjectTool), false)
+}
+
 // SCHEDULE_FOLLOWUP SAYS WHAT A HARNESS'S OWN SCHEDULING IS: on in some
 // harnesses' runs, as Kimi Code's cron tools are, and no way to come back,
 // since only the engine starts a turn; so never that those tools are off, or

@@ -20,8 +20,9 @@ const later = () => new Date(Date.now() + 23 * 3_600_000).toISOString();
 
 function spend(extra: Partial<GrowthCard> = {}): GrowthCard {
   return {
-    act: "ad_spend",
+    act: "spend",
     product: "google_ads",
+    app: "Google Ads",
     tool: "google_ads_raise_budget",
     account: {
       product: "google_ads",
@@ -62,6 +63,7 @@ function spend(extra: Partial<GrowthCard> = {}): GrowthCard {
     lapses_at: later(),
     moved: false,
     other_open_asks: 0,
+    sends: [],
     ...extra,
   };
 }
@@ -158,6 +160,7 @@ test("a batch of ten replies shows every reply whole, under the review it answer
     ...spend(),
     act: "public_post",
     product: "google_play",
+    app: "Google Play",
     tool: "google_play_reply_to_reviews",
     account: {
       product: "google_ads",
@@ -186,7 +189,7 @@ test("a batch of ten replies shows every reply whole, under the review it answer
   expect(screen.getAllByRole("img", { name: "Rated 3 out of 5" })).toHaveLength(2);
   expect(screen.getByText("Reader 9")).toBeTruthy();
   expect(screen.getByText("Reply to a review, 10 of 10")).toBeTruthy();
-  expect(screen.getByText(/All 10 are published on/)).toBeTruthy();
+  expect(screen.getByText(/All 10 are published on Google Play,/)).toBeTruthy();
 });
 
 test("an irreversible admin act is drawn in danger and held until the person confirms it", () => {
@@ -301,6 +304,7 @@ test("a public act without text is drawn as the fields it changes, and a live de
     ...spend(),
     act: "public_post",
     product: "app_store_connect",
+    app: "App Store Connect",
     money: null,
     acts: [
       {
@@ -332,7 +336,7 @@ test("a public act without text is drawn as the fields it changes, and a live de
   draw(live);
   expect(screen.getByText("Notes that sync")).toBeTruthy();
   expect(screen.getByText("Notes for teams")).toBeTruthy();
-  expect(screen.getByText(/Customers see all 2 on/)).toBeTruthy();
+  expect(screen.getByText(/Customers see all 2 on App Store Connect/)).toBeTruthy();
   expect(screen.queryByText(/where anyone can read/)).toBeNull();
   expect(screen.getByText("What will change (2)")).toBeTruthy();
   expect(screen.getByRole("checkbox", { name: /cannot be undone/ })).toBeTruthy();
@@ -369,4 +373,95 @@ test("a reply that replaces one shows the words it takes down", () => {
   expect(screen.getByText("Fixed in 4.2, thank you.")).toBeTruthy();
   // A REPLY TO NOTHING RATED draws no stars: the engine sends 0 for none, never no key.
   expect(screen.queryByRole("img", { name: /^Rated / })).toBeNull();
+});
+
+/** A call of an installed module's tool: what the agent said, and the request it comes to. */
+function refund(extra: Partial<GrowthCard> = {}): GrowthCard {
+  return {
+    ...spend(),
+    product: "desk",
+    app: "Acme Desk",
+    tool: "desk_eu_refund",
+    account: {
+      product: "desk",
+      connection: "desk_eu",
+      account: "desk_eu",
+      account_name: "Acme GmbH",
+    },
+    acts: [
+      {
+        target: "",
+        summary: "Refund ticket T-12",
+        danger: true,
+        text_limit: 0,
+        target_rating: 0,
+        changes: [
+          { field: "ticket", label: "Ticket", before: "", after: "T-12", money: false },
+          { field: "note", label: "Note", before: "", after: "Sorry,\n**twice**", money: false },
+        ],
+      },
+    ],
+    money: null,
+    reason: "Charged twice.",
+    sends: [
+      {
+        method: "POST",
+        address: "https://desk.example.com/api/tickets/T-12/refunds",
+        as: "agent",
+        own: true,
+        header: { "X-Region": "eu" },
+        body: '{"note":"Sorry"}',
+      },
+    ],
+    ...extra,
+  };
+}
+
+test("a module's call is read whole: whose app it is, what the agent said, and the request itself", () => {
+  draw(refund(), { question: "May ops refund ticket T-12 at Acme Desk?" });
+  expect(screen.getByText("Refund ticket T-12")).toBeTruthy();
+  expect(screen.getByText("Acme Desk")).toBeTruthy();
+  expect(screen.getByText("Acme GmbH (desk_eu)")).toBeTruthy();
+  expect(
+    screen.getByRole("checkbox", { name: "I understand this cannot be undone in Acme Desk." }),
+  ).toBeTruthy();
+  // WHAT IT SAYS IS NO CHANGE OF A VALUE, and names no target of its own.
+  const rows = growthCardRows(refund());
+  expect(rows.map((row) => `${row.kind} ${String(row.label)}`)).toEqual([
+    "fact Account",
+    "fact Ticket",
+    "fact Note",
+    "fact The agent's reason",
+    "fact What is sent",
+  ]);
+  expect(screen.getByText(/\*\*twice\*\*/).textContent).toBe("Sorry,\n**twice**");
+  fireEvent.click(screen.getByText("The whole request"));
+  const request = screen.getByText(/^POST https:/).textContent;
+  expect(request).toBe(
+    'POST https://desk.example.com/api/tickets/T-12/refunds\nX-Region: eu\n\n{"note":"Sorry"}',
+  );
+  expect(
+    screen.getByText("Sent in the agent's own name, with a credential that isn't shown."),
+  ).toBeTruthy();
+});
+
+test("a module's call says in whose name each of its requests goes", () => {
+  const [one] = refund().sends;
+  draw(
+    refund({
+      sends: [
+        { ...one!, as: "company", own: false, header: {}, body: "" },
+        { ...one!, method: "DELETE", as: "nobody", own: false },
+      ],
+    }),
+  );
+  fireEvent.click(screen.getByText("All 2 requests"));
+  expect(screen.getByText(/^POST https:/).textContent).toBe(
+    "POST https://desk.example.com/api/tickets/T-12/refunds",
+  );
+  expect(screen.getByText(/^DELETE https:/)).toBeTruthy();
+  expect(
+    screen.getByText("Sent in the company's name, with a credential that isn't shown."),
+  ).toBeTruthy();
+  expect(screen.getByText("Sent without a credential.")).toBeTruthy();
 });

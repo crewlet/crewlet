@@ -254,6 +254,10 @@ type Options struct {
 	// its program makes.
 	Asks connection.Asks
 
+	// OnAtlas is what a connection to a module has on the atlas, for the pages its
+	// module names one of for each. Nil where the atlas is not there to read.
+	OnAtlas func(ctx context.Context, c *connection.Connection) (connection.OnAtlas, error)
+
 	// Drawers redraw a live view from what a form holds, for the kinds whose
 	// requirements carry one: what answers POST
 	// /setup/integrations/{kind}/draw. Nil draws none.
@@ -335,6 +339,7 @@ type Service struct {
 	access  Access
 	probes  map[integration.Kind]setup.Probe
 	asks    connection.Asks
+	onAtlas func(context.Context, *connection.Connection) (connection.OnAtlas, error)
 	drawers map[integration.Kind]setup.Drawer
 	sink    sinkFactory
 	status  Status
@@ -413,6 +418,7 @@ func New(opts Options) (*Service, error) {
 		ssh:            opts.SSH,
 		probes:         maps.Clone(opts.Probes),
 		asks:           opts.Asks,
+		onAtlas:        opts.OnAtlas,
 		drawers:        maps.Clone(opts.Drawers),
 		sink:           opts.Sink,
 		status:         opts.Status,
@@ -2132,6 +2138,10 @@ func (s *Service) writeInputs(w http.ResponseWriter, r *http.Request, fc fleetCo
 	// A credential in the submission is `secrets.write` on top of the route's
 	// `setup.connect`, decided before anything is sealed.
 	if carriesCredential(values, against) && !s.mayWriteCredentials(w, r) {
+		return
+	}
+
+	if !s.vetted(w, r, state, req.Seat, values, against) {
 		return
 	}
 

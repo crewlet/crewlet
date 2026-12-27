@@ -110,7 +110,8 @@ assistant:
 }
 
 // A HELPER'S MODEL FOLLOWS THE REVISION THE NODE RUNS, never the one it booted
-// on: each applied revision assigns or unassigns both helpers with no restart.
+// on: each applied revision assigns or unassigns both helpers with no restart,
+// and an agent's tools send a person to Ask Crewlet exactly while it runs.
 // Mutation: resolve a helper once and keep it, and later epochs read the first.
 func TestAHelpersModelFollowsTheRevisionTheNodeRuns(t *testing.T) {
 	t.Parallel()
@@ -137,6 +138,9 @@ providers:
 		key := run.key
 		if err != nil {
 			key = ""
+		}
+		if e.RunsAskCrewlet() != (key != "") {
+			t.Errorf("Ask Crewlet runs on %q, and the tools are told it runs: %v", key, e.RunsAskCrewlet())
 		}
 		return key, AdvisorModels(e).Assigned()
 	}

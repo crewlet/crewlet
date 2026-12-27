@@ -641,7 +641,8 @@ func (s *Service) planInput(ctx context.Context, read exec.Grant, id uuid.UUID, 
 	}
 	in := catalog.PlanInput(setup)
 	in.ID, in.State = id, state
-	if places := catalog.PlacesRead(kind); places != nil {
+	in.Vendors = s.vendors()
+	if places := catalog.PlacesRead(in.Vendors, kind); places != nil {
 		if got, err := s.dispatcher.Do(ctx, read, *places); err == nil && cards.Permitted(got.Status) {
 			in.Values, _ = catalog.PlacesValues(got.Body)
 		}
