@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -84,4 +85,47 @@ func TestANodesRowSaysWhereItStoodAfterItsDatabaseWasReplaced(t *testing.T) {
 		t.Errorf("a reanchor asks about %q (%v), want what the replaced database had read", view.Discarding, err)
 	}
 	stopNode(e, back)
+}
+
+// A NODE WRITES OVER A LAST ROW OF ITS OWN THAT DOESN'T DECODE, and says so once: it would stay for good, and while
+// it stands no node can list the register, so no log is trimmed and no verb that asks it answers. What the row said
+// is lost with it, so the node says where its rows stand.
+//
+// Mutation: take a row that doesn't decode for a register that doesn't answer, and it is never written again.
+func TestANodeWritesOverARowOfItsOwnThatDoesNotDecode(t *testing.T) {
+	logs := captureLogs(t)
+	e, js := aRunningNodeWith(t, nativeCleanupCompany, Options{})
+	ctx, s := t.Context(), e.core.Load().log
+	s.publishPositions(ctx)
+	bucket, err := js.KeyValue(ctx, "crewlet_statelog_positions")
+	if err != nil {
+		t.Fatalf("open the register's bucket: %v", err)
+	}
+	s.publishing.Lock() // the heartbeat's own beat waits
+	_, err = bucket.Put(ctx, coord.PositionKey(s.nodeID), []byte(`{"domains": 7}`))
+	_, unread := s.fleet.Positions(ctx)
+	s.stood = nil // as if it had just started
+	s.publishing.Unlock()
+	if err != nil || !errors.Is(unread, coord.ErrPositionsUnreadable) || errors.Is(unread, coord.ErrUnavailable) {
+		t.Fatalf("the premise: the damaged register (%v) answers %v, want a row that doesn't decode", err, unread)
+	}
+	s.publishPositions(ctx)
+	s.publishPositions(ctx)
+	row, found, err := s.fleet.PositionsOf(ctx, s.nodeID)
+	stands := false
+	for _, at := range row.Domains {
+		stands = stands || at.Seq > 0 && at.Stood.Seq == at.Seq
+	}
+	if err != nil || !found || !stands {
+		t.Errorf("the node's row is %+v (%v, %v), want it written again with where its rows stand", row, found, err)
+	}
+	said := 0
+	for _, line := range logs.records(t) {
+		if line["msg"] == "statelog_own_row_unreadable" {
+			said++
+		}
+	}
+	if said != 1 {
+		t.Errorf("the log says it %d times, want once", said)
+	}
 }

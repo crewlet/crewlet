@@ -4127,13 +4127,21 @@ func (s *stateLog) beat(ctx context.Context, interval time.Duration,
 }
 
 // readStood takes over what this node's last row says it stood in, once, before its first write. ITS OWN ROW
-// ALONE: another's that this build can't read keeps no node from writing its own.
+// ALONE: another's that this build can't read keeps no node from writing its own. NOR DOES ITS OWN, which it
+// writes over: until then no node can list the register, and what that row said is lost either way.
 func (s *stateLog) readStood(ctx context.Context) error {
 	if s.stood != nil {
 		return nil
 	}
 	row, _, err := s.fleet.PositionsOf(ctx, s.nodeID)
-	if err != nil {
+	switch {
+	case errors.Is(err, coord.ErrPositionsUnreadable):
+		row = coord.NodePositions{}
+		log.WarnContext(ctx, "statelog_own_row_unreadable", "node", s.nodeID, "error", err.Error(),
+			"detail", "this node's last row in the positions register doesn't decode, so what it had read before its "+
+				"database is what its rows say now; it writes the row again. If its database was replaced since, a "+
+				"reanchor can't ask about what the replaced one had read")
+	case err != nil:
 		return err
 	}
 	s.stood = make(map[string]coord.StoodIn, len(row.Domains))

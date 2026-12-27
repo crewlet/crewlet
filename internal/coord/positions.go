@@ -3,6 +3,7 @@ package coord
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 )
@@ -242,9 +243,15 @@ type PositionRegister interface {
 	Positions(ctx context.Context) ([]NodePositions, error)
 
 	// PositionsOf reads one node's row, false where the register has none: what a write
-	// that names one node asks, which may not wait on a listing.
+	// that names one node asks, which may not wait on a listing. A row that doesn't decode
+	// matches [ErrPositionsUnreadable], here and in Positions; a silent store, [ErrUnavailable].
 	PositionsOf(ctx context.Context, nodeID string) (NodePositions, bool, error)
 }
+
+// ErrPositionsUnreadable is a node's row that the register holds and this build can't decode. A FAULT
+// OF THE ROW, NEVER OF THE STORE: asking again answers the same, and only its own node's next write,
+// which replaces it whole, ends it.
+var ErrPositionsUnreadable = errors.New("coord: the positions row does not decode")
 
 // MaxEngineVersionBytes bounds the engine version a row names: a release's
 // tag or a pseudo-version (internal/version), a few dozen bytes.
