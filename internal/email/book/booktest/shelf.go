@@ -26,10 +26,12 @@ type Shelf struct {
 	Book
 	t testing.TB
 
-	mu        sync.Mutex
-	now       time.Time
-	count     int
-	originals map[uuid.UUID]string
+	mu    sync.Mutex
+	now   time.Time
+	count int
+	// originals are what came, by the ids of the messages: the rows of an email to several
+	// agents have one.
+	originals map[string]string
 }
 
 // Letter is an email as somebody sends it.
@@ -45,7 +47,7 @@ type Letter struct {
 
 // NewShelf is an empty one, on a Monday morning.
 func NewShelf(t testing.TB) *Shelf {
-	s := &Shelf{t: t, now: monday, originals: map[uuid.UUID]string{}}
+	s := &Shelf{t: t, now: monday, originals: map[string]string{}}
 	s.Book = New(func() book.Limits {
 		l := book.Limits{Now: s.Now(), Domain: domain, Received: day(1000), Sent: day(1000), Space: space,
 			Agent:  func(string) (received, sent coord.Caps) { return nil, nil },
@@ -105,7 +107,7 @@ func (s *Shelf) Bring(l Letter) email.Message {
 		s.t.Fatalf("bring a letter: %v", err)
 	}
 	s.mu.Lock()
-	s.originals[stands.ID] = l.Raw()
+	s.originals[a.MessageID] = l.Raw()
 	s.mu.Unlock()
 	return s.Find(stands.ID)
 }
@@ -166,5 +168,5 @@ func (s *Shelf) Original(ctx context.Context, id uuid.UUID) (io.ReadCloser, erro
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return io.NopCloser(strings.NewReader(s.originals[id])), nil
+	return io.NopCloser(strings.NewReader(s.originals[shown[0].MessageID])), nil
 }
