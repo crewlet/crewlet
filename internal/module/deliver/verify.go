@@ -37,8 +37,8 @@ const standardWindow = 5 * time.Minute
 // [ErrUnproven] with the reason. A reason is for the log: a caller told which
 // check failed is told how to pass it.
 func Verify(p module.Proof, d Delivery, secret string, now time.Time) error {
-	if secret == "" {
-		return ErrNoSecret
+	if err := Usable(p, secret); err != nil {
+		return err
 	}
 	switch p.Kind {
 	case module.ProofHMAC:
@@ -51,16 +51,33 @@ func Verify(p module.Proof, d Delivery, secret string, now time.Time) error {
 	return unproven("this engine has no check called %q", p.Kind)
 }
 
+// Usable reports whether secret can check deliveries proven as p says: nil, or
+// one of [ErrNoSecret] and [ErrUnusableSecret].
+func Usable(p module.Proof, secret string) error {
+	if secret == "" {
+		return ErrNoSecret
+	}
+	switch p.Kind {
+	case module.ProofToken:
+		// The token is the whole of the check, so one short enough to guess
+		// is none.
+		if err := secrets.CheckSharedToken(secret); err != nil {
+			return fmt.Errorf("%w: %w", ErrUnusableSecret, err)
+		}
+	case module.ProofStandard:
+		if _, ok := whsec.VendorKey(secret); !ok {
+			return fmt.Errorf("%w: it is no Standard Webhooks secret, which is %s and the base64 of %d to %d bytes",
+				ErrUnusableSecret, whsec.Prefix, whsec.MinVendorKeyBytes, whsec.MaxVendorKeyBytes)
+		}
+	}
+	return nil
+}
+
 func unproven(format string, args ...any) error {
 	return fmt.Errorf("%w: "+format, append([]any{ErrUnproven}, args...)...)
 }
 
 func verifyToken(p module.Proof, d Delivery, secret string) error {
-	// The token is the whole of the check, so one short enough to guess is
-	// none.
-	if err := secrets.CheckSharedToken(secret); err != nil {
-		return fmt.Errorf("%w: %w", ErrUnusableSecret, err)
-	}
 	got, where := d.Header.Get(p.Header), "header "+p.Header
 	if p.Query != "" {
 		got, where = d.Query.Get(p.Query), "query value "+p.Query
@@ -189,11 +206,7 @@ func written(value module.Template) (func(string) ([]byte, bool), error) {
 // under the key a `whsec_` secret stands for, sent as `v1,<base64>`, several
 // with spaces between.
 func verifyStandard(d Delivery, secret string, now time.Time) error {
-	key, ok := whsec.VendorKey(secret)
-	if !ok {
-		return fmt.Errorf("%w: it is no Standard Webhooks secret, which is %s and the base64 of %d to %d bytes",
-			ErrUnusableSecret, whsec.Prefix, whsec.MinVendorKeyBytes, whsec.MaxVendorKeyBytes)
-	}
+	key, _ := whsec.VendorKey(secret) // [Verify] has refused one that is none.
 	id, at := d.Header.Get("webhook-id"), d.Header.Get("webhook-timestamp")
 	if id == "" || at == "" {
 		return unproven("it has no webhook-id or no webhook-timestamp")

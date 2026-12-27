@@ -2,11 +2,13 @@ package connection_test
 
 import (
 	"encoding/json"
+	"errors"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/setup"
@@ -16,7 +18,7 @@ import (
 func asked(t *testing.T, c *connection.Connection, read connection.Lookup) map[string]setup.Requirement {
 	t.Helper()
 	out := map[string]setup.Requirement{}
-	for _, r := range c.Requirements(read) {
+	for _, r := range c.Requirements("", read) {
 		if _, twice := out[r.Field]; twice {
 			t.Errorf("the form asks %s twice", r.Field)
 		}
@@ -58,6 +60,10 @@ func TestTheFormAsksWhatTheModuleDoes(t *testing.T) {
 	if r := form["key"]; r.SecretName != "MODULE_DESK__KEY" || r.Label != "API key" || r.Hint.String() != "Shown once." {
 		t.Errorf("the key is asked as %+v", r)
 	}
+	if form["key"].Blocks != integration.FindingCredentialMissing || form["plan"].Blocks != "" || form["owner"].Blocks != "" {
+		t.Errorf("without its key it %q, without a plan %q, without an owner %q",
+			form["key"].Blocks, form["plan"].Blocks, form["owner"].Blocks)
+	}
 	if r := form["url"]; r.Example != "https://desk.example.com" {
 		t.Errorf("the address has the example %q", r.Example)
 	}
@@ -82,6 +88,39 @@ func TestTheFormAsksWhatTheModuleDoes(t *testing.T) {
 	}
 	if r := form[connection.ModuleField]; !r.Hidden || r.Default != "desk" || r.Present || r.ConfigPath != "integrations.desk.module" {
 		t.Errorf("which module it is, is asked as %+v", r)
+	}
+}
+
+// WHAT A SECRET IS FOR DECIDES HOW IT IS ASKED: one that signs a token is a key
+// file of several lines, and one the vendor signs its events with is proven by
+// the first of them.
+func TestTheFormKnowsWhatASecretIsFor(t *testing.T) {
+	t.Parallel()
+	form := asked(t, connected(t, desk(t,
+		"    signing_secret: {secret: true, make: token}\n", "",
+		"    key: {kind: secret, label: API key, hint: Shown once.}\n",
+		"    key: {kind: secret, label: Private key}\n    hook: {kind: secret, label: Webhook secret}\n",
+		"{company.signing_secret}", "{company.hook}",
+		`{X-Api-Key: "{company.key}", X-Audit-Key: "{company.audit_key}"}}`,
+		`{Authorization: "Bearer {jwt}", X-Audit-Key: "{company.audit_key}"}, jwt: {algorithm: ES256, key: "{company.key}", issuer: desk, lasts: 10m}}`,
+	), ""), nil)
+	if key, audit := form["key"].Shape, form["audit_key"].Shape; key != setup.ShapePEM || audit != "" {
+		t.Errorf("the key that signs is typed as %q, one that is only sent as %q", key, audit)
+	}
+	if note := form["hook"].CheckNote; note != "Acme Desk proves it with the first event it sends." {
+		t.Errorf("the webhook's secret says %q", note)
+	}
+}
+
+// A SWITCH THE MODULE HAS ON stands on where nobody touched it, as it is read.
+func TestASwitchOpensAsItIsRead(t *testing.T) {
+	t.Parallel()
+	c := connected(t, desk(t, "quiet: {kind: toggle, label: Quiet hours}", "quiet: {kind: toggle, label: Quiet hours, default: true}"), "")
+	if r := asked(t, c, nil)["quiet"]; r.Default != "true" || r.Stored != "true" {
+		t.Errorf("it opens as %q and shows %q", r.Default, r.Stored)
+	}
+	if got, ok, err := c.Text(variables{}.read, "", "company.quiet"); err != nil || !ok || got != "true" {
+		t.Errorf("a request reads it as %q (%v, %v)", got, ok, err)
 	}
 }
 
@@ -143,6 +182,7 @@ func TestTheFormJudgesWhatIsTyped(t *testing.T) {
 		{"triage", "bea", "the company has no agent with that handle"},
 		{"tags", "a\n b \n", ""},
 		{"plan", "free", "team"},
+		{"quiet", "true", ""},
 		{connection.ModuleField, "desk", ""},
 		{connection.ModuleField, "linear", "has to be desk"},
 	} {
@@ -152,6 +192,13 @@ func TestTheFormJudgesWhatIsTyped(t *testing.T) {
 		}
 	}
 }
+
+// pass is a token the desk issues to the company for an hour, and trade what it
+// is fetched with.
+const (
+	pass  = "    pass: {secret: true, issued: {post: \"{company.url}/api/pass\", as: trade, value: pass, expires: ends_in}}\n"
+	trade = "  trade: {headers: {X-Token: \"{company.key}\"}}\n"
+)
 
 // THERE IS ONE TEST TO PRESS, whatever is chosen: on the last secret that is
 // always asked, or on each choice's own where none is. It names what has to be
@@ -182,6 +229,25 @@ func TestTheFormHasOneTest(t *testing.T) {
 			map[string][]string{"key": {"url", "plan"}, "audit_key": {"url", "plan"}},
 			nil,
 		},
+		"two of one choice's own": {
+			desk(t, key, "    key: {kind: secret, label: API key, only: {plan: team}}\n",
+				audit, audit+"    audit_pass: {kind: secret, label: Audit pass, only: {plan: pro}}\n",
+				`"{company.audit_key}"`, `"{company.audit_key}", X-Audit-Pass: "{company.audit_pass}"`),
+			map[string][]string{"key": {"url", "plan"}, "audit_pass": {"url", "plan", "audit_key"}},
+			map[string]string{"audit_key": "It is tested with the audit pass."},
+		},
+		"one a token is fetched with": {
+			desk(t, "    team: {label: Team}\n", "    team: {label: Team}\n"+pass,
+				`X-Api-Key: "{company.key}"`, `X-Api-Key: "{company.pass}"`, "\nauth:\n", "\nauth:\n"+trade),
+			map[string][]string{"key": {"url", "plan"}},
+			map[string]string{"audit_key": "It is tested with the API key."},
+		},
+		"answers that may be left out": {
+			desk(t, "    get: \"{company.url}/api/team\"\n",
+				"    get: \"{company.url}/api/team\"\n    query: {country: \"{company.country}\", quiet: \"{company.quiet}\"}\n"),
+			map[string][]string{"key": {"url", "plan"}},
+			nil,
+		},
 		"none in the check": {
 			strings.NewReplacer("    get: \"{company.url}/api/team\"\n", "    get: \"{company.url}/api/status\"\n    as: nobody\n").Replace(moduletest.Desk),
 			map[string][]string{"url": nil},
@@ -192,11 +258,17 @@ func TestTheFormHasOneTest(t *testing.T) {
 			map[string]string{"key": "Nothing proves it before it is used."},
 		},
 	} {
-		form := asked(t, connected(t, tc.definition, ""), nil)
+		c := connected(t, tc.definition, "")
+		form := asked(t, c, nil)
 		got := map[string][]string{}
 		for field, r := range form {
 			if r.Checkable {
 				got[field] = r.CheckWith
+			}
+			// A field with no Test on the form is refused one.
+			_, err := c.Probe("", variables{}.read)(t.Context(), setup.Check{Field: field, Value: func(string) string { return "" }})
+			if errors.Is(err, setup.ErrNotCheckable) == r.Checkable {
+				t.Errorf("%s: asked to test %s (%v on the form), it answers %v", name, field, r.Checkable, err)
 			}
 		}
 		if !reflect.DeepEqual(got, tc.with) {
@@ -215,8 +287,8 @@ func TestTheStepsAreFilledByTheForm(t *testing.T) {
 	t.Parallel()
 	c := connected(t, moduletest.Desk, "integrations:\n  desk: {settings: {url: \"https://desk.example.com\"}}\n")
 	guide := c.Guide()
-	if guide.Summary != "A support desk nobody runs." || len(guide.Prepare) != 1 || len(c.Announce()) != 1 {
-		t.Fatalf("the form begins with %+v and ends with %+v", guide, c.Announce())
+	if guide.Summary != "A support desk nobody runs." || len(guide.Prepare) != 1 || len(c.Announce("", nil)) != 1 {
+		t.Fatalf("the form begins with %+v and ends with %+v", guide, c.Announce("", nil))
 	}
 	var links []string
 	for _, part := range guide.Prepare[0].Text {
@@ -234,7 +306,7 @@ func TestTheStepsAreFilledByTheForm(t *testing.T) {
 func TestAKeptSecretIsNeverSaid(t *testing.T) {
 	t.Parallel()
 	c := connected(t, moduletest.Desk, "integrations:\n  desk: {}\n")
-	got := c.Kept(variables{"MODULE_DESK__SIGNING_SECRET": "signs-everything", "MODULE_DESK__TEAM": "Acme"}.read)
+	got := c.Kept("", variables{"MODULE_DESK__SIGNING_SECRET": "signs-everything", "MODULE_DESK__TEAM": "Acme"}.read)
 	want := []connection.Kept{
 		{Label: "Team", Value: "Acme", SecretName: "MODULE_DESK__TEAM", Present: true},
 		{Label: "Signing secret", Made: true, SecretName: "MODULE_DESK__SIGNING_SECRET", Present: true},
@@ -242,9 +314,23 @@ func TestAKeptSecretIsNeverSaid(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("it keeps\n%+v\nwant\n%+v", got, want)
 	}
-	for _, k := range c.Kept(variables{}.read) {
+	for _, k := range c.Kept("", variables{}.read) {
 		if k.Present || k.Value != "" {
 			t.Errorf("before there is one, it says %+v", k)
 		}
+	}
+
+	// ONE THE VENDOR SENT is as little said, and one it issues for an hour is
+	// kept nowhere.
+	c = connected(t, desk(t, "signing_secret: {secret: true, make: token}\n", "signing_secret: {secret: true}\n"+pass,
+		"  id: header.X-Desk-Delivery\n", "  handshakes: {when: {type: ping}, echo: secret, unsigned: true, keep: signing_secret}\n  id: header.X-Desk-Delivery\n",
+		`X-Api-Key: "{company.key}"`, `X-Api-Key: "{company.pass}"`, "\nauth:\n", "\nauth:\n"+trade), "")
+	got = c.Kept("", variables{"MODULE_DESK__SIGNING_SECRET": "signs-everything", "MODULE_DESK__PASS": "passes"}.read)
+	want = []connection.Kept{
+		{Label: "Team", SecretName: "MODULE_DESK__TEAM"},
+		{Label: "Signing secret", SecretName: "MODULE_DESK__SIGNING_SECRET", Present: true},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("of what the vendor sent it keeps\n%+v\nwant\n%+v", got, want)
 	}
 }

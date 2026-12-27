@@ -194,6 +194,9 @@ func Sync(ctx context.Context, in SyncInput) (SyncReport, error) {
 		}
 	}
 	s.report.Findings = append(s.report.Findings, unboundTools(in.Open.Config, kind)...)
+	if r, ok := sess.(Reporter); ok {
+		s.report.Findings = append(s.report.Findings, r.Findings()...)
+	}
 	return s.report, nil
 }
 
@@ -456,7 +459,7 @@ func (s *syncer) unread(ctx context.Context, h string, seat Seat, inDoc bool, re
 	if rec.Lanes == nil {
 		rec.Lanes = map[Lane]LaneRecord{}
 	}
-	f := failureOf(Step{Verb: VerbObserve}, "", err)
+	f := s.failureOf(Step{Verb: VerbObserve}, "", err)
 	if s.in.Sink == nil {
 		// A DRY RUN keeps the last sync's result, and still says the seat
 		// could not be read: on the integration, since the seat's record
@@ -477,6 +480,8 @@ func (s *syncer) unread(ctx context.Context, h string, seat Seat, inDoc bool, re
 // (one made before the ledger existed), where the seat is on; and a
 // credential sealed outside the sync (a GitHub App's key from the manifest
 // route, a Slack bot token from the install landing), wherever it is found.
+// Where the account is whoever the credential signs in as, the record follows
+// it ([Catalog.SignedIn]).
 func (s *syncer) adopt(rec *Record, want map[Lane]Desired, have map[Lane]Observed) {
 	on := false
 	for _, d := range want {
@@ -487,20 +492,26 @@ func (s *syncer) adopt(rec *Record, want map[Lane]Desired, have map[Lane]Observe
 		if !o.Exists {
 			continue
 		}
-		if on && !rec.Held() && o.AccountID != "" {
+		switch {
+		case !on || o.AccountID == "":
+		case !rec.Held():
 			created := o.CreatedAt
 			if created.IsZero() {
 				created = s.now
 			}
 			rec.Account = &Account{
-				ID: o.AccountID, Name: o.Account, CreatedAt: created,
+				ID: o.AccountID, Name: o.Account, Also: o.Also, CreatedAt: created,
 				CreatedByPass: s.in.Pass, State: AccountActive, Adopted: true,
 			}
+		case s.cat.SignedIn:
+			account := *rec.Account
+			account.ID, account.Name, account.Also = o.AccountID, o.Account, o.Also
+			rec.Account = &account
 		}
 		if rec.Credential == nil && o.Credential != nil && (o.Credential.Variable != "" || len(s.cat.Credentials) > 0) {
 			cred := *o.Credential
 			if cred.Variable == "" {
-				cred.Variable = SinkName(s.kind, s.cat.Credentials[0], rec.Handle)
+				cred.Variable = s.cat.SinkName(s.cat.Credentials[0], rec.Handle)
 			}
 			if cred.Source == "" {
 				// SEALED OUTSIDE THE SYNC, BY THE ENGINE all the same (a
@@ -531,7 +542,7 @@ func (s *syncer) put(ctx context.Context, rec Record) error {
 		}
 		s.failAll(&kept, LanesOf(s.kind), &Failure{Step: VerbScope, Actor: ByYou,
 			Said: fmt.Sprintf("%s's record of its %s access outgrew what its ledger holds, so this "+
-				"sync's changes to it are not recorded", rec.Handle, KindName(s.kind)),
+				"sync's changes to it are not recorded", rec.Handle, KindNameIn(s.in.Open.Config, s.kind)),
 			Remedy: "Narrow its access on the integration's Agents tab"})
 		rec = kept.bounded()
 		if err = s.in.Ledger.Put(ctx, rec); errors.Is(err, coord.ErrValueTooLarge) {
@@ -709,7 +720,7 @@ func (s *syncer) take(
 		if err != nil {
 			result.Steps = append(result.Steps, StepOutcome{Step: step})
 			result.Outcome = OutcomeFailed
-			result.Error = failureOf(step, lane, err)
+			result.Error = s.failureOf(step, lane, err)
 			break
 		}
 		prior = append(prior, res)
@@ -801,7 +812,7 @@ func (s *syncer) seal(ctx context.Context, handle string, minted []Minted) (*Cre
 			err = fmt.Errorf("seataccess: %s minted %q, which is not one of its credential fields", s.kind, m.Field)
 			break
 		}
-		name := SinkName(s.kind, m.Field, handle)
+		name := s.cat.SinkName(m.Field, handle)
 		if err = s.in.Sink.Record(ctx, name, m.Value); err != nil {
 			err = fmt.Errorf("seal %s: %w", name, err)
 			break
@@ -851,7 +862,7 @@ func (s *syncer) forget(ctx context.Context, rec *Record, fields []string) error
 	}
 	names := make([]string, 0, len(fields))
 	for _, field := range fields {
-		names = append(names, SinkName(s.kind, field, rec.Handle))
+		names = append(names, s.cat.SinkName(field, rec.Handle))
 	}
 	names = Forgettable(names, rec.Handle, s.refs)
 	if len(names) > 0 {
@@ -1007,7 +1018,7 @@ func (s *syncer) failAll(rec *Record, lanes []Lane, f *Failure) {
 
 // faultAll is failAll for a fault rather than a refusal.
 func (s *syncer) faultAll(rec *Record, lanes []Lane, verb StepVerb, err error) {
-	s.failAll(rec, lanes, failureOf(Step{Verb: verb}, "", err))
+	s.failAll(rec, lanes, s.failureOf(Step{Verb: verb}, "", err))
 }
 
 // finding adds one seat's finding to the report.
@@ -1042,7 +1053,7 @@ func (s *syncer) seatFinding(kind integration.FindingKind, h string, lane Lane, 
 
 // failureOf is the failure a step's error reports: the vendor's own refusal,
 // or a fault the next pass retries.
-func failureOf(step Step, lane Lane, err error) *Failure {
+func (s *syncer) failureOf(step Step, lane Lane, err error) *Failure {
 	if r, ok := RefusalOf(err); ok {
 		actor := r.Actor
 		if !actor.Valid() {
@@ -1052,7 +1063,7 @@ func failureOf(step Step, lane Lane, err error) *Failure {
 	}
 	where := "the vendor"
 	if lane != "" {
-		where = LaneName(lane)
+		where = LaneNameIn(s.in.Open.Config, lane)
 	}
 	return &Failure{
 		Step: step.Verb, Actor: ByCrewlet,
@@ -1075,7 +1086,9 @@ func observedFor(lanes []Lane, got map[Lane]Observed, rec Record, now time.Time)
 		}
 		if rec.Account != nil {
 			o.AccountID = firstNonEmpty(o.AccountID, rec.Account.ID)
-			o.Account = firstNonEmpty(o.Account, rec.Account.Name)
+			if o.AccountID == rec.Account.ID {
+				o.Account = firstNonEmpty(o.Account, rec.Account.Name)
+			}
 			if o.CreatedAt.IsZero() {
 				o.CreatedAt = rec.Account.CreatedAt
 			}

@@ -686,6 +686,8 @@ interface AccessNotice {
 /** `GET /setup/integrations/{kind}/access`, and the answer to every write below. */
 export interface AccessAnswer {
   kind: string;
+  /** What it is called, for a sentence: an installed module's own title. */
+  name: string;
   /** The company document's entity tag; a save sends it back as If-Match. */
   revision: string;
   syncing: boolean;

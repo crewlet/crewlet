@@ -532,7 +532,7 @@ func (r *reader) settleWebhook(d *Definition, values map[half]map[string]*held) 
 	}
 	proof := at{r: r, node: &yaml.Node{Line: r.proof.node.Line}, path: r.proof.path}
 	scope, name, _ := strings.Cut(place, ".")
-	of := map[Address]half{AddressCompany: companyHalf, AddressAgent: agentHalf}[d.Webhook.Address]
+	of := d.Webhook.Address.half()
 	v := values[of][name]
 	switch {
 	case scope != of.String():
@@ -547,7 +547,7 @@ func (r *reader) settleFills(d *Definition, values map[half]map[string]*held) {
 	for _, f := range r.fills {
 		of := f.half
 		if of == noHalf && d.Webhook != nil {
-			of = map[Address]half{AddressCompany: companyHalf, AddressAgent: agentHalf}[d.Webhook.Address]
+			of = d.Webhook.Address.half()
 		}
 		v := values[of][f.name]
 		switch {

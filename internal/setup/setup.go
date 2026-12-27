@@ -255,6 +255,12 @@ type Requirement struct {
 	// a KindSecret. Empty means derive it; see [SecretNameFor].
 	SecretName string `json:"secret_name,omitempty"`
 
+	// SealedOnly marks a credential the document never names: it is sealed
+	// under SecretName, and what uses it looks there by itself. An agent's at a
+	// connected module is one, so no line of the document can hand it to
+	// another agent, and a submission replaces it without changing the document.
+	SealedOnly bool `json:"sealed_only,omitempty"` //wiregate:absent-is-false named in the document, as every other credential is
+
 	// AskedWhen gates this requirement on another field's answer: until that
 	// field holds one of those values, the form neither shows it nor waits
 	// for it. Nil is always asked.
@@ -701,19 +707,22 @@ func (e *ErrLiteralInConfig) Error() string {
 	return fmt.Sprintf("setup: %s holds a value that is not a whole ${VAR} reference", e.Path)
 }
 
-// PointerFor decides what a secret requirement's config slot should hold.
+// PointerFor decides what a secret requirement's config slot should hold, by
+// which of four situations it is in:
 //
-// Three outcomes, and they are three different situations:
-//
-//   - the slot is empty, so it is given a `${NAME}` pointing at the derived
-//     or declared name, and that pointer is written to the config;
-//   - the slot already holds a whole `${VAR}`, so the value goes to THAT
-//     name and the config is left alone, which is what makes rotating a
-//     credential a change to the store and not to the company;
+//   - the document has no slot for it ([Requirement.SealedOnly]), so the value
+//     goes to its declared name and the config is left alone;
+//   - the slot is empty, so a `${NAME}` pointing at the derived or declared name
+//     is written to it;
+//   - the slot already holds a whole `${VAR}`, so the value goes to THAT name:
+//     rotating a credential is a change to the store and not to the company;
 //   - the slot holds anything else, which is refused.
 //
 // The name it returns is where the value must be written, never a value.
 func PointerFor(kind integration.Kind, r Requirement, current string) (name string, writePointer bool, err error) {
+	if r.SealedOnly {
+		return r.SecretName, false, nil
+	}
 	current = strings.TrimSpace(current)
 	if current == "" {
 		derived := SecretNameFor(kind, r)
@@ -774,6 +783,10 @@ func (r Requirement) ValueProblem(value string) string {
 			"answers it from its public address.", r.Noun())
 	}
 	if _, isRef := envref.Whole(value); isRef {
+		if r.SealedOnly {
+			return fmt.Sprintf("The %s is kept for this agent alone, so paste it here instead of naming a "+
+				"stored secret.", r.Noun())
+		}
 		return ""
 	}
 	switch {
