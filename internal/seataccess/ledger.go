@@ -145,6 +145,11 @@ type Record struct {
 	// Account is the ledger row; nil where no account exists.
 	Account *Account `json:"account,omitempty"`
 
+	// Tried is when a create went out whose end nobody knows, zero where every
+	// one was answered ([Catalog.Looks]). It is written BEFORE the vendor is asked,
+	// so it stands after a node that died, and until the vendor was read again.
+	Tried time.Time `json:"tried,omitzero"`
+
 	// Credential is the seat's sealed credential for this kind; nil where
 	// nothing is sealed.
 	Credential *Credential `json:"credential,omitempty"`

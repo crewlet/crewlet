@@ -394,7 +394,7 @@ func (s *syncer) seat(
 		// change made by hand. A lane going off is never held, since taking
 		// access away is what a person asked for.
 		if w.Enabled && !s.fits(rec, lane, w, hv, steps, GrantWordsOf(s.options[lane], want[lane])) {
-			f := outgrown(h, lane, want[lane])
+			f := s.outgrown(h, lane, want[lane])
 			s.finish(&rec, lane, w, hv, SyncResult{At: s.now, Outcome: OutcomeFailed, Steps: []StepOutcome{}, Error: f})
 			s.finding(integration.FindingIdentityFailed, h, lane, f)
 			held[lane] = true
@@ -481,7 +481,8 @@ func (s *syncer) unread(ctx context.Context, h string, seat Seat, inDoc bool, re
 // credential sealed outside the sync (a GitHub App's key from the manifest
 // route, a Slack bot token from the install landing), wherever it is found.
 // Where the account is whoever the credential signs in as, the record follows
-// it ([Catalog.SignedIn]).
+// it ([Catalog.SignedIn]). One a create left behind unanswered is the engine's own,
+// so it is recorded for a seat that is off by now as well, which takes it away.
 func (s *syncer) adopt(rec *Record, want map[Lane]Desired, have map[Lane]Observed) {
 	on := false
 	for _, d := range want {
@@ -493,7 +494,7 @@ func (s *syncer) adopt(rec *Record, want map[Lane]Desired, have map[Lane]Observe
 			continue
 		}
 		switch {
-		case !on || o.AccountID == "":
+		case !on && rec.Tried.IsZero() || o.AccountID == "":
 		case !rec.Held():
 			created := o.CreatedAt
 			if created.IsZero() {
@@ -501,11 +502,15 @@ func (s *syncer) adopt(rec *Record, want map[Lane]Desired, have map[Lane]Observe
 			}
 			rec.Account = &Account{
 				ID: o.AccountID, Name: o.Account, Also: o.Also, CreatedAt: created,
-				CreatedByPass: s.in.Pass, State: AccountActive, Adopted: true,
+				CreatedByPass: s.in.Pass, State: AccountActive, Adopted: rec.Tried.IsZero(),
 			}
 		case s.cat.SignedIn:
 			account := *rec.Account
 			account.ID, account.Name, account.Also = o.AccountID, o.Account, o.Also
+			rec.Account = &account
+		case s.cat.Looks && o.AccountID == rec.Account.ID:
+			account := *rec.Account
+			account.Name, account.Also = firstNonEmpty(o.Account, account.Name), o.Also
 			rec.Account = &account
 		}
 		if rec.Credential == nil && o.Credential != nil && (o.Credential.Variable != "" || len(s.cat.Credentials) > 0) {
@@ -521,6 +526,8 @@ func (s *syncer) adopt(rec *Record, want map[Lane]Desired, have map[Lane]Observe
 			rec.Credential = &cred
 		}
 	}
+	// THE VENDOR WAS READ, so whatever came of a create is known now.
+	rec.Tried = time.Time{}
 }
 
 // put records the seat's record, each word in it held to its bound
@@ -567,7 +574,7 @@ func (s *syncer) offered(ctx context.Context, lane Lane, d Desired) (*Failure, e
 		// NOTHING TO REACH, judged before the vendor is asked anything.
 		return &Failure{
 			Step: VerbScope, Actor: ByYou,
-			Said:   fmt.Sprintf("no %s scope is chosen for this agent, so it can reach nothing", LaneName(lane)),
+			Said:   fmt.Sprintf("no %s scope is chosen for this agent, so it can reach nothing", LaneNameIn(s.in.Open.Config, lane)),
 			Remedy: "Choose at least one on the integration's Agents tab",
 		}, nil
 	}
@@ -575,7 +582,7 @@ func (s *syncer) offered(ctx context.Context, lane Lane, d Desired) (*Failure, e
 	if !ok {
 		var err error
 		if opts, err = ReadOptions(ctx, s.in.Vendor, s.sess, s.in.Open, lane); err != nil {
-			return nil, fmt.Errorf("seataccess: read what %s offers: %w", LaneName(lane), err)
+			return nil, fmt.Errorf("seataccess: read what %s offers: %w", LaneNameIn(s.in.Open.Config, lane), err)
 		}
 		s.options[lane] = opts
 	}
@@ -587,13 +594,13 @@ func (s *syncer) offered(ctx context.Context, lane Lane, d Desired) (*Failure, e
 			// a level of its own (product access only).
 			return &Failure{
 				Step: VerbGrant, Actor: ByYou,
-				Said:   fmt.Sprintf("no %s access is set for this agent", LaneName(lane)),
+				Said:   fmt.Sprintf("no %s access is set for this agent", LaneNameIn(s.in.Open.Config, lane)),
 				Remedy: "Choose its access on the integration's Agents tab",
 			}, nil
 		case !offered:
 			return &Failure{
 				Step: VerbGrant, Actor: ByYou,
-				Said:   fmt.Sprintf("%s does not offer the access %q any more", LaneName(lane), d.Level),
+				Said:   fmt.Sprintf("%s does not offer the access %q any more", LaneNameIn(s.in.Open.Config, lane), d.Level),
 				Remedy: "Choose one it offers on the integration's Agents tab",
 			}, nil
 		case d.Level == "" && len(d.Scope) > 0:
@@ -603,7 +610,7 @@ func (s *syncer) offered(ctx context.Context, lane Lane, d Desired) (*Failure, e
 			return &Failure{
 				Step: VerbScope, Actor: ByYou,
 				Said: fmt.Sprintf("%s's product access only holds no role, so the list %s "+
-					"has nothing to apply", LaneName(lane), strings.Join(d.Scope, ", ")),
+					"has nothing to apply", LaneNameIn(s.in.Open.Config, lane), strings.Join(d.Scope, ", ")),
 				Remedy: "Choose a role for that list on the integration's Agents tab, or clear the list",
 			}, nil
 		}
@@ -611,7 +618,7 @@ func (s *syncer) offered(ctx context.Context, lane Lane, d Desired) (*Failure, e
 			return &Failure{
 				Step: VerbGrant, Actor: ByYou,
 				Said: fmt.Sprintf("%s grants nothing else without %s, and this agent's "+
-					"access leaves it out", LaneName(lane), required.Name),
+					"access leaves it out", LaneNameIn(s.in.Open.Config, lane), required.Name),
 				Remedy: fmt.Sprintf("Add %s to its access on the integration's Agents tab", required.Name),
 			}, nil
 		}
@@ -621,7 +628,7 @@ func (s *syncer) offered(ctx context.Context, lane Lane, d Desired) (*Failure, e
 			if !opts.Reaches(entry) {
 				return &Failure{
 					Step: VerbScope, Actor: ByYou,
-					Said:   fmt.Sprintf("%s is outside what the company's %s connection reaches", entry, LaneName(lane)),
+					Said:   fmt.Sprintf("%s is outside what the company's %s connection reaches", entry, LaneNameIn(s.in.Open.Config, lane)),
 					Remedy: "Add it to the company's connection, or remove it from this agent",
 				}, nil
 			}
@@ -678,7 +685,7 @@ func (s *syncer) take(
 		// D3, REPORTED: the plan leaves it off, and a person decides.
 		f := &Failure{
 			Step: VerbEnable, Actor: ByYou,
-			Said: fmt.Sprintf("the account was turned off at %s by somebody else", LaneName(lane)),
+			Said: fmt.Sprintf("the account was turned off at %s by somebody else", LaneNameIn(s.in.Open.Config, lane)),
 			Remedy: "Turn it back on from the integration's Agents tab, or keep it off, " +
 				"which turns the agent off there",
 		}
@@ -694,12 +701,17 @@ func (s *syncer) take(
 		if i == 0 || steps[i-1].Op != step.Op {
 			prior = nil
 		}
-		res, err := s.sess.Apply(ctx, ApplyInput{
+		res, err := s.apply(ctx, ApplyInput{
 			Seat: ref, Lane: lane, Step: step, Want: want, Have: have, Record: rec, Sinks: sinks,
 			Prior: slices.Clone(prior), HandIn: s.in.Asks[ref.Handle].HandIn, Disconnect: s.in.Disconnect,
 			Release: s.in.Asks[ref.Handle].Release,
 		})
 		if err == nil && res.Waiting != nil {
+			if err := s.made(ctx, rec, res, &eff); err != nil {
+				result.Steps = append(result.Steps, StepOutcome{Step: step})
+				result.Outcome, result.Error = OutcomeFailed, s.failureOf(step, lane, err)
+				break
+			}
 			result.Steps = append(result.Steps, StepOutcome{Step: step})
 			result.Outcome = OutcomeWaiting
 			// NO REMEDY: the sentence IS what to do, the action URL is
@@ -714,6 +726,8 @@ func (s *syncer) take(
 		}
 		if err == nil {
 			err = s.absorb(ctx, rec, step, res, &eff)
+		} else if merr := s.made(ctx, rec, res, &eff); merr != nil {
+			err = errors.Join(err, merr)
 		}
 		// A WRITE THE STEP MADE SETTLES whether or not the step then failed.
 		settling = settling.later(s.settlingOf(res.Settling))
@@ -751,13 +765,39 @@ func (s *syncer) take(
 	return eff
 }
 
+// apply takes one step. Of a create that may go unanswered it first records that it
+// was tried, which only an answer clears.
+func (s *syncer) apply(ctx context.Context, in ApplyInput) (StepResult, error) {
+	if in.Step.Op != OpCreate || !s.cat.Looks || in.Record.Held() {
+		return s.sess.Apply(ctx, in)
+	}
+	in.Record.Tried = s.now
+	if err := s.in.Ledger.Put(ctx, in.Record.bounded()); err != nil {
+		in.Record.Tried = time.Time{}
+		return StepResult{}, fmt.Errorf("record that the account is made: %w", err)
+	}
+	res, err := s.sess.Apply(ctx, in)
+	if !errors.Is(err, ErrUnanswered) {
+		in.Record.Tried = time.Time{}
+	}
+	return res, err
+}
+
+// made records what a step made before it failed or came to wait for a person: that is
+// there, so the next pass goes on from it. Nothing else of the step is taken for done.
+func (s *syncer) made(ctx context.Context, rec *Record, res StepResult, eff *laneEffect) error {
+	return s.absorb(ctx, rec, Step{Op: OpMint}, StepResult{
+		AccountID: res.AccountID, Account: res.Account, Also: res.Also, Kept: res.Kept, CredentialID: res.CredentialID,
+	}, eff)
+}
+
 // absorb records what one step did: the account it created, the credentials
 // it minted (sealed here, and revoked if they cannot be), the values it made
 // dead, and the account's state.
 func (s *syncer) absorb(ctx context.Context, rec *Record, step Step, res StepResult, eff *laneEffect) error {
 	if res.AccountID != "" {
 		rec.Account = &Account{
-			ID: res.AccountID, Name: res.Account, CreatedAt: s.now,
+			ID: res.AccountID, Name: res.Account, Also: res.Also, CreatedAt: s.now,
 			CreatedByPass: s.in.Pass, State: AccountActive,
 		}
 		eff.created = true
@@ -771,6 +811,11 @@ func (s *syncer) absorb(ctx context.Context, rec *Record, step Step, res StepRes
 			rec.Credential = cred
 			eff.credential = cred
 		}
+	}
+	if slices.ContainsFunc(res.Kept, s.cat.isCredential) {
+		cred := s.minted(rec.Handle)
+		cred.ID = res.CredentialID
+		rec.Credential, eff.credential = cred, cred
 	}
 	if len(res.Revoked) > 0 {
 		if err := s.forget(ctx, rec, res.Revoked); err != nil {
@@ -843,6 +888,11 @@ func (s *syncer) seal(ctx context.Context, handle string, minted []Minted) (*Cre
 	if !slices.ContainsFunc(minted, func(m Minted) bool { return m.Field == s.cat.Credentials[0] }) {
 		return nil, nil
 	}
+	return s.minted(handle), nil
+}
+
+// minted is the credential a seat has once its fields are sealed.
+func (s *syncer) minted(handle string) *Credential {
 	sinks := SinkNames(s.cat, handle)
 	cred := &Credential{
 		Variable: sinks[s.cat.Credentials[0]], MintedAt: s.now, By: s.in.By, Source: CredentialMinted,
@@ -850,7 +900,7 @@ func (s *syncer) seal(ctx context.Context, handle string, minted []Minted) (*Cre
 	for _, field := range s.cat.Credentials[1:] {
 		cred.Others = append(cred.Others, sinks[field])
 	}
-	return cred, nil
+	return cred
 }
 
 // forget clears the sealed values for fields, never one something outside the
@@ -995,14 +1045,14 @@ func (s *syncer) fits(rec Record, lane Lane, want Desired, have Observed, steps 
 
 // outgrown is the failure of h's lane whose access would take its record past
 // its class: a person narrows the scope, or the grants where they weigh more.
-func outgrown(h string, lane Lane, want Desired) *Failure {
+func (s *syncer) outgrown(h string, lane Lane, want Desired) *Failure {
 	remedy := "Narrow its scope on the integration's Agents tab"
 	if encodedLen(want.Grants) > encodedLen(want.Scope) {
 		remedy = "Remove the grants it no longer needs on the integration's Agents tab, or shorten their reasons"
 	}
 	return &Failure{Step: VerbScope, Actor: ByYou, Remedy: remedy,
 		Said: fmt.Sprintf("%s's access on %s names %d scope entries and %d grants, more than its ledger "+
-			"record holds", h, LaneName(lane), len(want.Scope), len(want.Grants))}
+			"record holds", h, LaneNameIn(s.in.Open.Config, lane), len(want.Scope), len(want.Grants))}
 }
 
 // failAll records one failure on every lane of a seat that cannot be synced
@@ -1043,7 +1093,7 @@ func (s *syncer) seatFinding(kind integration.FindingKind, h string, lane Lane, 
 
 	detail := f.Said
 	if lane != "" && len(LanesOf(s.kind)) > 1 {
-		detail = LaneName(lane) + ": " + f.Said
+		detail = LaneNameIn(s.in.Open.Config, lane) + ": " + f.Said
 	}
 	return integration.Finding{
 		Kind: kind, Subject: h, Detail: detail, Remedy: f.Remedy, ActionURL: f.ActionURL,

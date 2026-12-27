@@ -91,20 +91,20 @@ func RaisesBetween(prior, next *config.Company, managed bool, offers Offers) []R
 
 // UnreadOffers is every lane of kind as an offer nobody could read: no levels,
 // so none is vouched for, and the static facts its vendor's catalog holds
-// where this build registers one (GitHub's permissions, whether a lane is
+// where c has one (GitHub's permissions, whether a lane is
 // scoped and requires a scope). What [RaisesBetween]
 // judges by when no vendor is asked, failing closed.
 // external is a company whose credentials for kind are handed in from outside
 // Crewlet ([config.Company.SeatCredentialMode]).
-func UnreadOffers(kind integration.Kind, external bool) map[Lane]Options {
-	vendor, registered := Lookup(kind)
+func UnreadOffers(c *config.Company, kind integration.Kind, external bool) map[Lane]Options {
+	vendor, registered := VendorOf(c, kind)
 	out := map[Lane]Options{}
 	for _, lane := range LanesOf(kind) {
 		o := Options{Lane: lane}
 		if registered {
+			o = vendor.Catalog().fixed(o)
 			if spec, ok := vendor.Catalog().Lane(lane); ok {
 				o.Permissions = spec.Permissions
-				o.Scoped, o.ScopeRequired = spec.Scoped, spec.ScopeRequired
 			}
 		}
 		if external {

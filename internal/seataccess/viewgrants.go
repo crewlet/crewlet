@@ -48,7 +48,7 @@ func wordGrants(out *LaneView, offer Options, la LaneAnswer, q ViewQuery) {
 	if offer.Grants == nil {
 		if lookup != "" {
 			out.LookupNote = out.Integration + "'s catalogue of single permissions could not be read just now"
-			if GrantTermsOf(out.Lane) == (GrantTerms{}) {
+			if GrantTermsOf(q.Company, out.Lane) == (GrantTerms{}) {
 				out.LookupNote = out.Integration + " grants no single permissions beside a level"
 			}
 		}

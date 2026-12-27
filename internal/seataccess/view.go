@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/words"
@@ -87,6 +88,10 @@ type LaneView struct {
 
 // ViewQuery is what [ViewOf] words beside the answer.
 type ViewQuery struct {
+	// Company is the document the answer is of, whose connections say what they
+	// grant. Without it only the engine's own integrations are known.
+	Company *config.Company
+
 	// Requests are the store's open requests, oldest first
 	// ([CoordRequests.Open]); the view keeps the seat's own, in that order.
 	Requests []GrantRequest

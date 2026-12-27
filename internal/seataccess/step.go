@@ -285,6 +285,10 @@ func (r *Refusal) Error() string {
 	return fmt.Sprintf("%s (%s)", r.Said, r.Remedy)
 }
 
+// ErrUnanswered is wrapped by the error of a step that may have changed the vendor
+// and was never answered. A create that ends so leaves its [Record.Tried].
+var ErrUnanswered = errors.New("nobody knows whether the change was made")
+
 // vendorRefused is a vendor client's error that may be the vendor's definite
 // answer refusing a call (a 4xx about the account, never a 5xx or a rate
 // limit), declared by each vendor's own type as it declares VendorUnavailable.

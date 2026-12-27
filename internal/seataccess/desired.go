@@ -157,11 +157,11 @@ func DesiredOf(c *config.Company, role *config.Role, lane Lane) (Desired, bool) 
 		}
 	default:
 		if part, ok := in.Connections[string(lane)]; ok {
-			d = Desired{Enabled: config.SeatAccessOn(part.Enabled), Level: strings.TrimSpace(part.Level)}
+			d = Desired{Enabled: config.SeatAccessOn(part.Enabled), Level: strings.TrimSpace(part.Level), Scope: part.Scope, Grants: part.Grants}
 			if of, read := c.Connected(string(lane)); read && d.Level == "" && len(of.Levels()) > 0 {
 				d.Level = of.Levels()[0].Value
 			}
-			return d, true
+			return d.NormalizedFor(lane), true
 		}
 		// A growth product's seat block, read through config's one shape.
 		a, ok := role.GrowthSeatAccess(string(lane))
@@ -276,7 +276,7 @@ func SetDesired(role *config.Role, lane Lane, d Desired) error {
 				parts = map[string]config.RoleConnection{}
 			}
 			part := parts[string(lane)]
-			part.Enabled, part.Level = &on, d.Level
+			part.Enabled, part.Level, part.Scope, part.Grants = &on, d.Level, d.Scope, d.Grants
 			parts[string(lane)], in.Connections = part, parts
 			return nil
 		}
