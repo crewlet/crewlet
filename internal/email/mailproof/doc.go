@@ -31,9 +31,9 @@
 // A signature need not be over any of those other lines, and many honest ones leave some
 // out. What such a line says may be somebody else's, so [Result.Unproven] names it: where
 // an answer goes (Reply-To), or how the body is read (Content-Type), and with that which of
-// the words in it. A signature also holds on a copy that somebody sends on, to anybody and
-// as often as he likes (RFC 6376 section 8.6): a proof says who wrote a message, and not
-// to whom.
+// the words in it. A line that somebody took out leaves no trace. A signature also holds on
+// a copy that is sent on, to anybody and as often as somebody likes (RFC 6376 section 8.6):
+// a proof says who wrote a message, and not to whom.
 //
 // In places more counts than the standards allow: a key that is marked as a test (`t=y`),
 // or one that may sign for no name below its domain and does (`t=s`, RFC 6376 section

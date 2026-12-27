@@ -9,9 +9,10 @@ import (
 )
 
 // MaxQuestions is how many DNS questions one message may take. An honest one is far below
-// it: measured over 59 well-known domains, SPF and DMARC take seven on average and 13 at
-// most, and each signature one more. A stranger's can ask for 111 within SPF's own limits,
-// by ten `mx` with ten hosts each, and each costs the engine more than it costs him.
+// it: measured over 62 well-known domains, SPF and DMARC take seven on average and 12 at
+// most, or eight and 18 where the client's address is an IPv6 one, and each signature one
+// more. A stranger's can ask for 111 within SPF's own limits, by ten `mx` with ten hosts
+// each, and each costs the engine more than it costs him.
 const MaxQuestions = 40
 
 // maxRecord is how many bytes a TXT record may take. A longer one is none. The time that
