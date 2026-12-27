@@ -244,6 +244,18 @@ func TestFreeTextIsReadAsAPersonSeesIt(t *testing.T) {
 	}
 }
 
+// TestANameKeepsTheSignThatEndsIt holds that a NUL in an encoded word is there for whoever
+// has to know what other programs make of a file's name, and gone from what a person reads.
+func TestANameKeepsTheSignThatEndsIt(t *testing.T) {
+	const line = "=?utf-8?q?invoice.js=00.txt?="
+	if got := mailtext.Decoded(line); got != "invoice.js\x00.txt" {
+		t.Errorf("Decoded gives %q", got)
+	}
+	if got := mailtext.Words(line); got != "invoice.js .txt" {
+		t.Errorf("Words gives %q", got)
+	}
+}
+
 func TestACharacterSetNobodyKnowsLosesOnlyWhatItAloneCouldRead(t *testing.T) {
 	for _, c := range []struct{ set, text, want string }{
 		{"", "caf\xc3\xa9", "caf\u00e9"},

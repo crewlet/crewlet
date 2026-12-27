@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/email/mailread"
+	"github.com/crewlet/crewlet/internal/email/smtptalk"
 )
 
 // lines is a message by its lines.
@@ -68,7 +69,7 @@ func TestMailThatProgramsReadAlikeIsRead(t *testing.T) {
 			text:    "one",
 		},
 		{
-			name: "a boundary with signs that ask for quotes",
+			name: "a boundary with characters that ask for quotes",
 			message: lines("Content-Type: multipart/mixed; boundary==_(a b)/?=:,c", "", "--=_(a b)/?=:,c", "", "one",
 				"--=_(a b)/?=:,c--"),
 			text: "one",
@@ -126,7 +127,12 @@ func TestMailThatProgramsReadAlikeIsRead(t *testing.T) {
 			text:    "gr\u00fcn",
 		},
 		{
-			name:    "a boundary with a sign that is quoted",
+			name:    "a boundary with a comment, which no line but its own names",
+			message: lines("Content-Type: multipart/mixed; boundary=a (c)", "", "--a (c)", "", "one", "-- a", "--ab", "--a (c)--"),
+			text:    "one\n-- a\n--ab",
+		},
+		{
+			name:    "a boundary with a character that is quoted",
 			message: lines(`Content-Type: multipart/mixed; boundary="a\\b"`, "", `--a\b`, "", "one", `--a\b--`),
 			text:    "one",
 		},
@@ -136,7 +142,7 @@ func TestMailThatProgramsReadAlikeIsRead(t *testing.T) {
 			text:    "one", signs: []mailread.SignKind{mailread.SignBrokenPart},
 		},
 		{
-			name:    "base64 with other signs in it",
+			name:    "base64 with other characters in it",
 			message: lines("Content-Transfer-Encoding: BASE64", "", "b2!5", "l ", "IGFuZCB0d28="),
 			text:    "one and two", signs: []mailread.SignKind{mailread.SignBrokenPart},
 		},
@@ -151,7 +157,7 @@ func TestMailThatProgramsReadAlikeIsRead(t *testing.T) {
 			text:    "one two", signs: []mailread.SignKind{mailread.SignBrokenPart},
 		},
 		{
-			name:    "base64 without its last signs",
+			name:    "base64 without its padding",
 			message: lines("Content-Transfer-Encoding: base64", "", "b25lIHR3bw"),
 			text:    "one two", signs: []mailread.SignKind{mailread.SignBrokenPart},
 		},
@@ -185,6 +191,21 @@ func TestMailThatProgramsReadAlikeIsRead(t *testing.T) {
 			name:    "a page that says it in a line of its own",
 			message: lines("Content-Type: text/html", "", `<META CHARSET="Windows-1251"><p>`+"\xcf\xf0\xe8\xe2\xe5\xf2"),
 			text:    "\u041f\u0440\u0438\u0432\u0435\u0442",
+		},
+		{
+			name:    "a page with a set in a comment",
+			message: lines("Content-Type: text/html", "", `<!-- charset=koi8-r --><p>gr`+"\u00fcn"),
+			text:    "gr\u00fcn",
+		},
+		{
+			name:    "a page with a set in its description",
+			message: lines("Content-Type: text/html", "", `<meta name=description content="charset=ibm037"><p>gr`+"\u00fcn"),
+			text:    "gr\u00fcn",
+		},
+		{
+			name:    "a page that says a set that no browser knows",
+			message: lines("Content-Type: text/html", "", `<meta charset=ibm037><p>gr`+"\u00fcn"),
+			text:    "gr\u00fcn",
 		},
 		{
 			name:    "a page that says a set it can't be in",
@@ -274,6 +295,31 @@ func TestMailThatTwoProgramsReadApartIsBroken(t *testing.T) {
 			lines(mixed, "", "--b", "Content-Type: multipart/mixed; boundary=b--", "", "--b--", "", "x", "--b--"),
 			mailread.BrokenAmbiguous,
 		},
+		{
+			"a boundary with a blank and without quotes", lines("Content-Type: multipart/mixed; boundary=a b", "", "--a b", "", "x", "--a b--", "--a", "", "y", "--a--"),
+			mailread.BrokenAmbiguous,
+		},
+		{
+			"a boundary with a comment behind it", lines("Content-Type: multipart/mixed; boundary=a (c)", "", "--a (c)", "", "x", "--a (c)--", "--a", "", "y", "--a--"),
+			mailread.BrokenAmbiguous,
+		},
+		{
+			"a boundary with a comment right behind it", lines("Content-Type: multipart/mixed; boundary=a(c)", "", "--a", "", "x", "--a--"),
+			mailread.BrokenAmbiguous,
+		},
+		{
+			"a boundary that goes on behind its quotes", lines(`Content-Type: multipart/mixed; boundary="a"b`, "", "--a", "", "x", "--a--", `--"a"b`, "", "y", `--"a"b--`),
+			mailread.BrokenAmbiguous,
+		},
+		{
+			"a boundary with a backslash that changes nothing", lines(`Content-Type: multipart/mixed; boundary="a\b"`, "", `--a\b`, "", "x", `--a\b--`, "--ab", "", "y", "--ab--"),
+			mailread.BrokenAmbiguous,
+		},
+		{
+			"a boundary that is the end of one further in",
+			lines("Content-Type: multipart/mixed; boundary=b--", "", "--b--", mixed, "", "--b", "", "x", "--b--"),
+			mailread.BrokenAmbiguous,
+		},
 		{"a header line that is none", lines("Subject: x", "nonsense", "", "x"), mailread.BrokenHeader},
 		{"half a header in a part", lines(mixed, "", "--b", "Content-Type: text/html", "nonsense", "", "x", "--b--"), mailread.BrokenHeader},
 		{"no message", nil, ""},
@@ -289,6 +335,33 @@ func TestMailThatTwoProgramsReadApartIsBroken(t *testing.T) {
 				t.Error(err)
 			}
 		})
+	}
+}
+
+// TestTextsShareWhatIsRead holds that the pages and texts of a message, and its files that are
+// texts, together get what one of them does.
+func TestTextsShareWhatIsRead(t *testing.T) {
+	t.Parallel()
+	of := func(head, text string) mailread.Message {
+		part := "--b\r\n" + head + "\r\n\r\n\u200b" + strings.Repeat(text+"\r\n", 200_000/(len(text)+2)) + "\r\n"
+		return mailread.Read([]byte("Content-Type: multipart/mixed; boundary=b\r\n\r\n" + strings.Repeat(part, 100) + "--b--\r\n"))
+	}
+	for name, m := range map[string]mailread.Message{
+		"texts": of("Content-Type: text/plain", "some words"), "pages": of("Content-Type: text/html", "<p>some words and some more, so that it is not the tags that end first"),
+		"files": of("Content-Type: text/csv; name=a.csv", "some,words"),
+	} {
+		// Of 100 times 200 KB two megabytes are read, so eleven are begun. The character that each
+		// begins with is counted where it is read.
+		if n := signOf(m, mailread.SignNoWidth).Count; n != 11 {
+			t.Errorf("%d of the %s are read", n, name)
+		}
+		// All but what the copy has is missing.
+		if got := missing(t, m); got < 13_000 || got > 19_500 {
+			t.Errorf("of the %s %d KiB are missing", name, got)
+		}
+		if n := strings.Count(m.Text, "text of file"); name == "files" && n > 1 {
+			t.Errorf("%d files have a place in the copy", n)
+		}
 	}
 }
 
@@ -342,6 +415,18 @@ func TestAMessagePastALimitIsBroken(t *testing.T) {
 				t.Errorf("one past the limit is broken by %q, and not by %q", m.Broken, c.reason)
 			}
 		})
+	}
+}
+
+// TestTheLongestMessageHasRoomForOurOwnLine holds that a message as long as the server takes
+// one is read with the line that the server puts on top of it.
+func TestTheLongestMessageHasRoomForOurOwnLine(t *testing.T) {
+	t.Parallel()
+	const head = "Subject: x\r\n\r\n"
+	ours := "Received: " + strings.Repeat("a", 987) + "\r\n"
+	m := mailread.Read([]byte(ours + head + strings.Repeat("x", smtptalk.MaxMessage-len(head))))
+	if m.Broken != "" || m.Header.Subject != "x" {
+		t.Errorf("behind a line of %d bytes it is broken by %q", len(ours), m.Broken)
 	}
 }
 
@@ -449,6 +534,24 @@ func TestTextsThatContradict(t *testing.T) {
 	other := "Dear Sam, please transfer the missing amount to our new account today."
 	if s := read(other, page); s.Count != 1 || s.Example != "please transfer the missing amount new account today" {
 		t.Errorf("%q gives the sign %+v", other, s)
+	}
+	// Five words, and more than a quarter of all of them, are what makes it another text.
+	four, five := "Dear Sam, alpha beta gamma delta", "Dear Sam, alpha beta gamma delta epsilon"
+	if a, b := read(four, page), read(five, page); a.Count != 0 || b.Count != 1 {
+		t.Errorf("four other words give the sign %+v, and five %+v", a, b)
+	}
+	known := " Your parcel left our warehouse on Monday. You can follow it here. Example Parcels, a preview"
+	if a, b := read(five+known+strings.Repeat(" parcel", 9), page), read(five+" zeta"+known, page); a.Count != 0 || b.Count != 1 {
+		t.Errorf("a quarter of the words gives the sign %+v, and more %+v", a, b)
+	}
+	// Words that are none, and more hidden ones than the copy holds, do not end the comparison.
+	for name, more := range map[string]string{
+		"a word of nine thousand letters": "<p>" + strings.Repeat("Abcd1234", 1_100) + "</p>",
+		"many hidden words":               strings.Repeat("<p hidden>"+strings.Repeat("hide ", 390)+"</p>x", 20),
+	} {
+		if s := read(other, page+more); s.Count != 1 {
+			t.Errorf("beside %s another text gives the sign %+v", name, s)
+		}
 	}
 	if s := read("\u8bf7\u628a\u94b1\u6c47\u5230\u65b0\u8d26\u6237", "<p>\u4f60\u597d\u4e16\u754c</p>"); s.Count != 1 {
 		t.Errorf("a text without blanks gives the sign %+v", s)
