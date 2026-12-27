@@ -205,6 +205,7 @@ var ProposalArgs = map[string]map[string]any{
 	"post_chat_message":         {"channel": RecordID, "body": "Ship it on Friday."},
 	"reply_in_chat_thread":      {"channel": RecordID, "reply_to": RecordID, "body": "Agreed."},
 	"send_direct_message":       {"to": []any{"ada"}, "body": "Can you review the plan?"},
+	"hand_over_chat":            {"to": "engineer", "body": "Find out why checkout is slow."},
 	"edit_chat_message":         {"channel": RecordID, "message_id": RecordID, "body": "The new words."},
 	"delete_chat_message":       {"channel": RecordID, "message_id": RecordID},
 	"update_chat_room":          {"channel": RecordID, "topic": "Monday's release"},

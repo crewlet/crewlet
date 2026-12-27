@@ -20,7 +20,7 @@
   - `internal/engine.TestAHelpersRunHasNoWebToolWhateverItsEntrySays`
   - `internal/api/queries.TestEveryModelEntrySaysWhetherAHelperCanRunOnIt`
   - `internal/assistant.TestATurnRunsUnderTheFixedBounds`
-  - `internal/assistant.TestABigTaskBecomesATaskForAnAgentSeat`
+  - `internal/assistant.TestWorkThatIsNotAskCrewletsIsHandedOver`
   - `internal/assistant.TestAQuestionsImagesAreHandedToItsModel`
   - `internal/api.TestEveryScreenReadIsAnAssistantRead`
   - `internal/api.TestAGenericReadIsTaggedWithTheAppsItDrewOn`

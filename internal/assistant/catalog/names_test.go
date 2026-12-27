@@ -43,6 +43,7 @@ func TestANameResolvesToItsKeyOrIsRefusedWithTheChoices(t *testing.T) {
 	t.Parallel()
 	page, _ := catalog.Lookup("create_page")
 	tasks, _ := catalog.Lookup("create_task")
+	handOver, _ := catalog.Lookup(catalog.HandOverTool)
 	for name, tc := range map[string]struct {
 		tool       catalog.Tool
 		args       map[string]any
@@ -54,6 +55,7 @@ func TestANameResolvesToItsKeyOrIsRefusedWithTheChoices(t *testing.T) {
 		"a project by its name":             {tasks, map[string]any{"project": "marketing"}, "project", "MKT", ""},
 		"a seat by its name":                {tasks, map[string]any{"assignee": "Product Manager"}, "assignee", "pm", ""},
 		"a seat by its handle":              {tasks, map[string]any{"assignee": "pm"}, "assignee", "pm", ""},
+		"whom a chat goes on with":          {handOver, map[string]any{"to": "backend engineer"}, "to", "engineer", ""},
 		"a key guessed from a space's name": {page, map[string]any{"container": "COMPANY"}, "container", "HOME", ""},
 		"a write to a space nobody declares": {page, map[string]any{"container": "WIKI"}, "", "",
 			"The spaces are: Company (HOME), Acme (FAIR)."},

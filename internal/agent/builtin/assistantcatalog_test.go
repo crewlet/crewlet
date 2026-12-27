@@ -124,6 +124,7 @@ func TestACuratedChatWriteTakesWhatTheRoomTakes(t *testing.T) {
 		{"post_chat_message", "body", "maxLength", chatlet.MaxBody},
 		{"reply_in_chat_thread", "body", "maxLength", chatlet.MaxBody},
 		{"send_direct_message", "body", "maxLength", chatlet.MaxBody},
+		{"hand_over_chat", "body", "maxLength", chatlet.MaxBody},
 		{"edit_chat_message", "body", "maxLength", chatlet.MaxBody},
 		{"post_chat_message", "links", "maxItems", chatlet.MaxLinks},
 		{"edit_chat_message", "links", "maxItems", chatlet.MaxLinks},

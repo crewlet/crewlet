@@ -309,7 +309,10 @@ type Receipt struct {
 	Summary Phrase `json:"summary"`
 	// Position is where the write landed, for a server write.
 	Position string `json:"position,omitempty"`
-	Open     *Link  `json:"open,omitempty"`
+	// Open is where the change takes the person who approved it, which the tab
+	// they approved it in opens at once, as the approve button said it would.
+	// Absent for a change that leaves them where they are.
+	Open *Link `json:"open,omitempty"`
 }
 
 // Failure is a proposal that did not apply.
@@ -574,6 +577,9 @@ func (p *ProposalCard) validate() error {
 		}
 	}
 	if p.Receipt != nil {
+		if open := p.Receipt.Open; open != nil && open.Href == "" {
+			return fmt.Errorf("%w: a receipt takes the person to a place with no address", ErrInvalid)
+		}
 		return p.Receipt.Summary.validate("a receipt")
 	}
 	return nil
