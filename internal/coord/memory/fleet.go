@@ -177,12 +177,14 @@ type Fleet struct {
 
 	// pauseWatchers are the open seat-pause watches, runWatchers the open
 	// watches of each executor's row by its turn id, partWatchers those of a
-	// part beside one, and chatReadWatchers the open watches of the chat read
-	// state, each told of every change under the lock that made it.
-	pauseWatchers    map[*watcher[coord.SeatPauseUpdate]]struct{}
-	runWatchers      map[string]map[*watcher[coord.SandboxRunUpdate]]struct{}
-	partWatchers     map[runPartKey]map[*watcher[coord.SandboxRunUpdate]]struct{}
-	chatReadWatchers map[*watcher[coord.ChatReadUpdate]]struct{}
+	// part beside one, chatReadWatchers the open watches of the chat read
+	// state and seatAccessWatchers those of the seat access ledger, each told
+	// of every change under the lock that made it.
+	pauseWatchers      map[*watcher[coord.SeatPauseUpdate]]struct{}
+	runWatchers        map[string]map[*watcher[coord.SandboxRunUpdate]]struct{}
+	partWatchers       map[runPartKey]map[*watcher[coord.SandboxRunUpdate]]struct{}
+	chatReadWatchers   map[*watcher[coord.ChatReadUpdate]]struct{}
+	seatAccessWatchers map[*watcher[coord.SeatAccessUpdate]]struct{}
 
 	// retries and signIns are two classes keyed by a model entry, each with
 	// its own open watches, and modelChecks the third, which nothing

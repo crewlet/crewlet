@@ -45,15 +45,24 @@ func (l *CoordLedger) Records(ctx context.Context, kind integration.Kind) (map[s
 func decodeRecords(kind integration.Kind, raw map[string][]byte) (map[string]Record, error) {
 	out := make(map[string]Record, len(raw))
 	for handle, value := range raw {
-		var rec Record
-		if err := json.Unmarshal(value, &rec); err != nil {
-			return nil, fmt.Errorf("seataccess: %s's %s ledger record is unreadable: %w", handle, kind, err)
+		rec, err := DecodeRecord(kind, handle, value)
+		if err != nil {
+			return nil, err
 		}
-		// THE KEY IS AUTHORITATIVE, as it is for an integration status.
-		rec.Kind, rec.Handle = kind, handle
 		out[handle] = rec
 	}
 	return out, nil
+}
+
+// DecodeRecord is the record a seat has at an integration, as stored.
+func DecodeRecord(kind integration.Kind, handle string, value []byte) (Record, error) {
+	var rec Record
+	if err := json.Unmarshal(value, &rec); err != nil {
+		return Record{}, fmt.Errorf("seataccess: %s's %s ledger record is unreadable: %w", handle, kind, err)
+	}
+	// THE KEY IS AUTHORITATIVE, as it is for an integration status.
+	rec.Kind, rec.Handle = kind, handle
+	return rec, nil
 }
 
 // AllRecords is every integration's records, by integration then handle, read
@@ -90,13 +99,8 @@ func (l *CoordLedger) SeatRecord(ctx context.Context, kind integration.Kind, han
 	if !found {
 		return Record{}, false, nil
 	}
-	var rec Record
-	if err := json.Unmarshal(value, &rec); err != nil {
-		return Record{}, false, fmt.Errorf("seataccess: %s's %s ledger record is unreadable: %w",
-			handle, kind, err)
-	}
-	rec.Kind, rec.Handle = kind, handle
-	return rec, true, nil
+	rec, err := DecodeRecord(kind, handle, value)
+	return rec, err == nil, err
 }
 
 // Put implements [Ledger].

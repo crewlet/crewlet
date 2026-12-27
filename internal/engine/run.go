@@ -435,6 +435,10 @@ type Engine struct {
 	// ([mcpRestarts]).
 	restarts mcpRestarts
 
+	// accounts is this node's watch of who each agent is at the apps the
+	// company connected ([moduleAccounts]).
+	accounts moduleAccounts
+
 	// oauth is this node's part in its MCP servers' OAuth sign-ins: the state
 	// signer and each server's access token source ([oauthState]).
 	oauth oauthState
@@ -2738,6 +2742,9 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	e.startMCPRestarts(ctx)
 	// The tests people ask for, of the servers this node runs.
 	e.startMCPChecks(ctx)
+	// Who each agent is at the apps the company connected, for the events of
+	// those apps that this node takes.
+	e.startModuleAccounts(ctx)
 	// Last, because its fleet-singleton duty is claimed under the node's own
 	// incarnation.
 	if err := e.startSandboxWaiter(ctx); err != nil {
@@ -3589,6 +3596,7 @@ func (e *Engine) teardown(ctx context.Context) {
 	e.stopMCPInstances(ctx)
 	e.stopMCPChecks(ctx)
 	e.stopMCPRestarts()
+	e.stopModuleAccounts()
 	// A sign-in session this node runs ends as failed, its record saying why, so
 	// the person starts again on a node that is up.
 	e.stopDeviceSignIns()

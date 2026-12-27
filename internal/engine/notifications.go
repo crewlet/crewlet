@@ -79,6 +79,11 @@ type notifications struct {
 	readAt          statelog.Position
 	directoryFailed bool
 
+	// accounts is who each agent is at the apps the company connected, nil
+	// until the ledger was read ([Engine.watchModuleAccounts]). Guarded by
+	// [notifications.rebuilding].
+	accounts notify.Accounts
+
 	admits notify.Admitter
 
 	service *notify.Service
@@ -359,6 +364,11 @@ func (e *Engine) rebuildPartiesLocked(c *Company, standing notify.Standing) {
 	// connecting meanwhile registers into the registry about to be published.
 	if hosted != nil {
 		hosted.Reregister(reg)
+	}
+	// And who each agent is at the apps the company connected, for the same
+	// reason: a fact of the ledger, not of this revision.
+	if e.notify.accounts != nil {
+		reg.SetAccounts(e.notify.accounts)
 	}
 
 	e.notify.mu.Lock()

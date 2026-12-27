@@ -72,6 +72,7 @@ func (f *Fleet) PutSeatAccessRecord(_ context.Context, kind, handle string, valu
 		f.seatAccess[kind] = map[string][]byte{}
 	}
 	f.seatAccess[kind][handle] = bytes.Clone(value)
+	f.tellSeatAccessLocked(kind, handle)
 	return nil
 }
 
@@ -83,6 +84,39 @@ func (f *Fleet) DeleteSeatAccessRecord(_ context.Context, kind, handle string) e
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if _, there := f.seatAccess[kind][handle]; !there {
+		return nil
+	}
 	delete(f.seatAccess[kind], handle)
+	f.tellSeatAccessLocked(kind, handle)
 	return nil
+}
+
+// WatchSeatAccess streams every record, the marker, then every change.
+func (f *Fleet) WatchSeatAccess(ctx context.Context) (<-chan coord.SeatAccessUpdate, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var there []coord.SeatAccessUpdate
+	for kind, records := range f.seatAccess {
+		for handle, value := range records {
+			there = append(there, coord.SeatAccessUpdate{Kind: kind, Handle: handle, Value: bytes.Clone(value)})
+		}
+	}
+	w := newWatcher(append(there, coord.SeatAccessUpdate{Current: true})...)
+	if f.seatAccessWatchers == nil {
+		f.seatAccessWatchers = map[*watcher[coord.SeatAccessUpdate]]struct{}{}
+	}
+	f.seatAccessWatchers[w] = struct{}{}
+	return w.serve(ctx, func() {
+		f.mu.Lock()
+		delete(f.seatAccessWatchers, w)
+		f.mu.Unlock()
+	}), nil
+}
+
+// tellSeatAccessLocked tells every watch what one record is now, a copy each.
+func (f *Fleet) tellSeatAccessLocked(kind, handle string) {
+	for w := range f.seatAccessWatchers {
+		w.push(coord.SeatAccessUpdate{Kind: kind, Handle: handle, Value: bytes.Clone(f.seatAccess[kind][handle])})
+	}
 }
