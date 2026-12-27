@@ -590,7 +590,8 @@ func (e *Engine) SeatAccessRaises(ctx context.Context, prior *config.Company,
 // another sync is told so rather than queued. A SAVE'S SYNC waits until this
 // node applies the saved revision, since the sync reads the company this node
 // runs; one not applied in time is left to the reconcile loop, which sweeps
-// every integration when a revision applies.
+// every integration when a revision applies. The one after a trip waits as a
+// save's does, since nobody can come back a second time.
 func (a *SeatAccessAPI) Sync(ctx context.Context, req setupapi.AccessSync) error {
 	asks := map[string]seataccess.Ask{}
 	var handles []string
