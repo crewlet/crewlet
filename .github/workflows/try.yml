@@ -14,14 +14,12 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'vets c1fe4bb8ad1fddc87dd5f418e87a304fa9437b0e 34e763534d3b0c4fd02272c5b19f01202650f4b6 b981ee1a11b27ab76f767ada6a64cb009f6a7044 '
+          - 'vets 8507334636fb32a5d0b98f8ae1d591af0132643e fdae45fbabdab0d5ab261b565ee04aa0d035ce35 5a5a072d3de3bd2e8e6c4e694387a5075d379379 '
           - 'lint ./internal/engine ./internal/statelog'
-          - 'say ./internal/engine TestAHealthyNodeDoesNotGoBack|TestANodeGoesBackToItsOwn|TestANodeAsksWhereItLogWas|TestANodeAsksNothing 2'
-          - 'suite ./internal/statelog'
-          - 'gates'
-          - 'digest internal/engine/statelog.go (*Engine).join (*Engine).startStateLog (*stateLog).start'
-          - 'brkset q26-no-rows-fits q40-ahead-behind-it q44-nothing-more-to-hold'
+          - 'say ./internal/engine TestNoBeatAnswers|TestAHealthyNode 3'
+          - 'brkset q46-refusal-unsaid-in-status'
           - 'brkset q47-taken-back-too-soon'
+          - 'digest internal/engine/statelog.go (*Engine).join (*Engine).startStateLog (*stateLog).start'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -30,7 +28,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 60f5b8040f2984a92da3dd92135ca81e1293082b
+          ref: 1aad8b4c13463d7fa429327f4a43d8a7380b5354
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
