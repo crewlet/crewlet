@@ -79,10 +79,10 @@ func (l *look) hides(along float64) SignKind {
 		return l.way
 	case l.unseen || l.list:
 		return SignNotShown
+	case x >= l.edge && l.edge < screen && !l.left:
+		return SignNoRoom
 	case x < offPage || x >= screen && !l.left || l.y < offPage || l.y > farDown || l.fixed && l.y >= screenHigh:
 		return SignOffPage
-	case x >= l.edge && !l.left:
-		return SignNoRoom
 	case l.cover <= faint:
 		return SignTransparent
 	}
@@ -357,7 +357,7 @@ func (w *walk) look(e *start, s *sets, up *look) (look, box) {
 	l := *up
 	b := box{display: w.display(e, s, up)}
 	l.display = b.display
-	if l.way == "" && (isEmpty(e) || slices.Contains([]string{"none", "table-column", "table-column-group"}, b.display)) {
+	if l.way == "" && isAmong(b.display, " none table-column table-column-group ") {
 		l.way = SignNotShown
 	}
 	if w.page.styles.old && e.tag == "table" { // which takes little from around it in a page of old

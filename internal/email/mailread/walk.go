@@ -141,6 +141,10 @@ func (w *walk) element(n *html.Node, up *look) {
 	if n.Namespace == "" && isDropped(e.tag) && l.hides(0) != "" {
 		return
 	}
+	own := l.hides(w.along) == "" && !b.narrow && !b.low // whether the element itself is seen, whatever is in it
+	if l.way == "" && isEmpty(e) {
+		l.way = SignNotShown
+	}
 	if l.way != "" { // nothing in it takes room, whatever it says of itself
 		b = box{display: "inline", narrow: b.narrow, low: b.low}
 	}
@@ -194,7 +198,7 @@ func (w *walk) element(n *html.Node, up *look) {
 	case "tr":
 		w.row(n, &l)
 	case "iframe":
-		if l.hides(w.along) == "" && !b.narrow && !b.low {
+		if own {
 			w.mark("a page in a frame, which was not read")
 		}
 		w.inside(n, e, &l)
