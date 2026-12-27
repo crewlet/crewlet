@@ -448,6 +448,30 @@ func TestAnAccountOfACreateWithoutAnAnswerIsFound(t *testing.T) {
 	}
 }
 
+// AN ACCOUNT FOUND THERE AND OFF WAITS FOR A PERSON where the engine has no record of it:
+// somebody may have turned it off for a reason. One its own create left behind does not.
+func TestAnAccountFoundOffIsNotTurnedOn(t *testing.T) {
+	t.Parallel()
+	w := newWorks(t)
+	w.robots = []*robot{{ID: "rob-9", For: "ada"}}
+	w.sync(robotAda)
+	w.did("ada", "waiting: the account was turned off at Acme Robots by somebody else")
+	in := w.input(w.company(robotAda))
+	in.Asks = map[string]seataccess.Ask{"ada": {Reenable: true}}
+	w.run(in)
+	w.did("ada", "ok", "ada enable 1/1")
+	if !w.robots[0].On {
+		t.Error("a person turned it on again, and it is off")
+	}
+
+	own := newWorks(t)
+	own.cut = true
+	own.sync(robotAda)
+	own.cut, own.robots[0].On, own.changes = false, false, nil
+	own.sync(robotAda)
+	own.did("ada", "ok", "ada enable 1/1")
+}
+
 // ONE AGENT'S TROUBLE IS ITS OWN, and nothing is changed for an agent nobody could read.
 func TestAnAgentTheProgramCannotReadIsLeftAlone(t *testing.T) {
 	t.Parallel()
@@ -650,10 +674,23 @@ func TestAProgramsCredentialIsRenewedInTime(t *testing.T) {
 				}
 				return all, err
 			}
+			var had *ask.Seen
+			w.program["change"] = func(ctx context.Context, q asktest.Question) (any, error) {
+				var asked ask.ChangeQuestion
+				if err := q.Into(&asked); err != nil {
+					return nil, err
+				}
+				had = asked.Have
+				return w.change(ctx, q)
+			}
 			found := w.sync(robotAda)
 			var want []string
 			if c.renewed {
 				want = []string{"ada mint 1/1"}
+				// THE OLD ONE STILL WORKS, so the program is not told that it is gone.
+				if had == nil || had.Credential != ask.Good || had.Ends.IsZero() {
+					t.Errorf("the mint is told that the account has %+v", had)
+				}
 			}
 			w.did("ada", "ok", want...)
 			if len(found) != 0 {

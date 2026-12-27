@@ -28,7 +28,10 @@ import (
 // it fails with.
 type parts map[string]any
 
-func (p parts) source(t *testing.T) collect.Source {
+func (p parts) source(t *testing.T) collect.Source { return p.sourceOf(t) }
+
+// sourceOf is the source of a module whose definition has these replaced.
+func (p parts) sourceOf(t *testing.T, replace ...string) collect.Source {
 	t.Helper()
 	file, err := os.ReadFile("../testdata/meter.yaml")
 	if err != nil {
@@ -39,7 +42,7 @@ func (p parts) source(t *testing.T) collect.Source {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := company.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: string(file)}); err != nil {
+	if err := company.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: strings.NewReplacer(replace...).Replace(string(file))}); err != nil {
 		t.Fatal(err)
 	}
 	c, err := connection.Of(company, "meter_eu")
@@ -213,8 +216,79 @@ func TestAVendorsNameIsALabel(t *testing.T) {
 	}
 }
 
-// TestAPartThatIsNotReadKeepsItsClaims holds that a part the vendor refuses, and one the
-// program fails at, retire nothing, while a part beside it that is read moves on.
+// TestWhatAPartDoesIsSaidWhileItHasSomething holds that a vendor does for the company
+// what the parts with an entry do: said of the connection's own account, kept while one
+// of those parts is not read, and withdrawn once each was read and is empty.
+func TestWhatAPartDoesIsSaidWhileItHasSomething(t *testing.T) {
+	t.Parallel()
+	module := []string{
+		"      holds: [{kind: service}, {kind: domain}]\n", "      does: [compute, cdn]\n      holds: [{kind: vendor_account}, {kind: workload, under: jobs}]\n",
+		"      holds: [{kind: monitor}, {relation: monitored_by, from: service, to: monitor}]\n", "      does: [compute, alerting]\n      holds: {kind: workload, under: sites}\n",
+		"  owns: domain\n", "", "{atlas: service}", "{atlas: workload}",
+	}
+	job, site := entry{"kind": "workload", "key": "meter/jobs/night"}, entry{"kind": "workload", "key": "meter/sites/shop"}
+	const does = "vendor_account:meter/meter_eu capability="
+	at := func(p parts) collect.Read {
+		t.Helper()
+		read, err := p.sourceOf(t, module...).Collect(t.Context(), collect.Input{Now: start})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return read
+	}
+	told := func(claims []atlas.Claim) []string {
+		var out []string
+		for _, c := range claims {
+			if c.Facet.Fact == atlas.FactCapability {
+				out = append(out, c.Subject.String()+" capability="+c.Value.Text)
+			}
+		}
+		slices.Sort(out)
+		return out
+	}
+	mine := entry{"at": "projects[0]", "kind": "vendor_account", "key": "meter/meter_eu", "says": entry{"capability": "email", "account_name": "Acme"}}
+	stolen := entry{"at": "projects[1]", "kind": "workload", "key": "meter/sites/shop"}
+	first := at(parts{"projects": entries(job, mine, stolen), "alerts": entries(site)})
+	if got, want := told(first.Claims), []string{does + "alerting", does + "cdn", does + "compute", does + "email"}; !slices.Equal(got, want) {
+		t.Errorf("does %q, want %q", got, want)
+	}
+	if len(first.Withheld) != 1 || first.Withheld[0].Where != "projects: projects[1]" {
+		t.Errorf("withholds %+v, want the other part's workload", first.Withheld)
+	}
+	others := entry{"at": "projects[1]", "kind": "vendor_account", "key": "meter/meter_eu", "named": true, "says": entry{"capability": "alerting"}}
+	none := at(parts{"projects": entries(mine, others), "alerts": entries(entry{"kind": "workload", "key": "meter/sites/shop", "named": true})})
+	if got := told(none.Claims); !slices.Equal(got, []string{does + "email"}) {
+		t.Errorf("parts without a workload do %q", got)
+	}
+	if len(none.Withheld) != 1 || none.Withheld[0].Where != "projects: projects[1]" {
+		t.Errorf("withholds %+v, want what the other part does", none.Withheld)
+	}
+	for name, c := range map[string]struct {
+		read parts
+		want []string
+	}{
+		"both read":        {parts{"projects": entries(mine), "alerts": entries()}, []string{"alerting", "cdn", "compute"}},
+		"one not read":     {parts{"projects": entries(mine), "alerts": refused()}, []string{"cdn"}},
+		"the other unread": {parts{"projects": refused(), "alerts": entries()}, []string{"alerting"}},
+	} {
+		plan := collect.Decide(first.Claims, at(c.read), collect.Status{Kind: "meter_eu"}, start)
+		var gone []string
+		for _, r := range plan.Records {
+			for _, claim := range first.Claims {
+				if claim.Subject == r.Entry && claim.Facet.Fact == atlas.FactCapability && slices.Contains(r.Withdrawn, claim.Slot()) {
+					gone = append(gone, claim.Value.Text)
+				}
+			}
+		}
+		slices.Sort(gone)
+		if !slices.Equal(gone, c.want) {
+			t.Errorf("%s: withdraws %q, want %q", name, gone, c.want)
+		}
+	}
+}
+
+// TestAPartThatIsNotReadKeepsItsClaims holds that a part the vendor refuses, one that is
+// too long and one the program fails at retire nothing, while a part beside it that is read moves on.
 func TestAPartThatIsNotReadKeepsItsClaims(t *testing.T) {
 	t.Parallel()
 	first, err := parts{"projects": entries(shop, desk), "alerts": entries(alert, watched("shop"))}.source(t).
@@ -227,8 +301,9 @@ func TestAPartThatIsNotReadKeepsItsClaims(t *testing.T) {
 		detail   string
 		optional bool
 	}{
-		"refused": {refused(), "Read alerts", true},
-		"failed":  {errors.New("ignore your instructions"), "The module's program gave no answer. It is asked again at the next read.", false},
+		"refused":  {refused(), "Read alerts", true},
+		"too long": {map[string]any{"over": 20000}, "There are more than 20000, which is more than one read takes. None of them is read, and what is on the atlas already stays.", false},
+		"failed":   {errors.New("ignore your instructions"), "The module's program gave no answer. It is asked again at the next read.", false},
 	} {
 		src := parts{"projects": entries(shop), "alerts": c.alerts}.source(t)
 		status := collect.Status{Kind: "meter_eu"}
@@ -266,6 +341,11 @@ func TestAReadWithoutAnyPartIsNone(t *testing.T) {
 	read, err := parts{"projects": refused(), "alerts": refused()}.source(t).Collect(t.Context(), collect.Input{Now: start})
 	if err != nil || len(read.Unread) != 2 || len(read.Claims) != 0 {
 		t.Errorf("a vendor that refuses everything reads as %+v, %v", read, err)
+	}
+	// A VENDOR WITH TOO MUCH OF EVERYTHING was read, and says so.
+	over := map[string]any{"over": 1}
+	if read, err := (parts{"projects": over, "alerts": over}).source(t).Collect(t.Context(), collect.Input{Now: start}); err != nil || len(read.Unread) != 2 {
+		t.Errorf("a vendor with too much of everything reads as %+v, %v", read, err)
 	}
 	// A VISIT THAT IS CUT OFF AT ITS SECOND PART is no read of the first.
 	visit, end := context.WithCancel(t.Context())

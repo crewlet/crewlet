@@ -637,14 +637,17 @@ func TestWhatAProgramMayNotKeepIsRefusedBeforeItIsSent(t *testing.T) {
 // TestARequestTheEngineCannotReadIsRefused holds the parts of a request that no
 // question has yet, and a header whose value nobody could tell.
 func TestARequestTheEngineCannotReadIsRefused(t *testing.T) {
+	const key, signers = "    admin_key: {kind: secret, label: Admin key}\n", "\nauth:\n"
 	for want, r := range map[string]protocol.Request{
 		`the question "tool" has no file to send`:                 {Body: []protocol.Piece{{Text: "a"}, {File: &protocol.File{Name: "a"}}}},
 		`the question "tool" has no secret to write into a body`:  {Body: []protocol.Piece{{Secret: &protocol.Secret{Place: "company.admin_key", In: protocol.InJSON}}}},
 		"the header X-Note is there twice":                        {Headers: map[string]string{"X-Note": "a", "x-note": "b"}},
 		`the request goes out as "admin", and may go out as`:      {As: "admin"},
 		"{company.session} has no value yet, and the request can": {As: "session"},
+		"{company.read_key} has no value yet, and the request ca": {As: "reader"},
 	} {
-		b := newBench(t)
+		b := newBench(t, key, key+"    read_key: {kind: secret, label: Read key, optional: true}\n",
+			signers, signers+"  reader: {headers: {Authorization: \"Bearer {company.read_key}\"}}\n")
 		r.Method, r.URL = "GET", api+"/v1/me"
 		if r.As == "" {
 			r.As = "company"

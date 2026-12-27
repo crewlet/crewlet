@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/phase"
+	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
@@ -524,10 +525,10 @@ func (c *Company) validateRunnable(o *org.Organization) error {
 	p.wrap(c.Artifacts.validate(field("artifacts")))
 	p.wrap(c.Diagnostics.Insights.validate(field("diagnostics.insights")))
 
-	// A SEAT MAY NOT BE CALLED WHAT "NOBODY" IS CALLED. Datadog's fallback
-	// takes a seat handle or DatadogIgnore, so a seat of that name would be
-	// silenced by its own name; only here is it caught, as the parser sees the
-	// two as one string.
+	// A SEAT MAY NOT BE CALLED WHAT "NOBODY" IS CALLED. An integration's setting
+	// takes a seat handle or module.NoAgent, so a seat of that name would be
+	// silenced by its own name; only here is it caught, as whoever reads the
+	// setting sees the two as one string.
 	//
 	// AND THE FALLBACK MUST NAME SOMEBODY WHO CAN BE WOKEN. `route_to` is the
 	// only routing floor, and it fails silently on a handle no seat has (one
@@ -544,12 +545,12 @@ func (c *Company) validateRunnable(o *org.Organization) error {
 	routed := false
 	for role, path := range c.EachRole() {
 		seat := role.Seat()
-		if seat.Handle() == DatadogIgnore {
+		if seat.Handle() == module.NoAgent {
 			p.add(at(path, "handle"), ErrUnknownValue,
-				"a seat cannot be called %q: it is what integrations.datadog.route_to "+
-					"means by nobody, so a seat of that name would be silenced by "+
+				"a seat cannot be called %q: it is what an integration's settings "+
+					"mean by nobody, so a seat of that name would be silenced by "+
 					"its own handle. %q derives that handle from its name",
-				DatadogIgnore, role.Name)
+				module.NoAgent, role.Name)
 		}
 		if !seat.IsAgent() {
 			continue

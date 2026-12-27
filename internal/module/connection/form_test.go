@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/setup"
@@ -163,6 +164,24 @@ func TestTheFormShowsWhatIsAnswered(t *testing.T) {
 	}
 	if strings.Contains(string(said), "sk-very-secret") {
 		t.Errorf("the form says the key:\n%s", said)
+	}
+}
+
+// NOBODY IS AN ANSWER where the module has a word for it: the form asks with the other
+// connect fields, offers it above the agents, and has it chosen at first.
+func TestTheFormOffersNobody(t *testing.T) {
+	t.Parallel()
+	const triage = "triage: {kind: agent, label: Who gets a ticket nobody owns, "
+	definition := strings.Replace(moduletest.Desk, triage+"optional: true}", triage+`none: "None: leave it"}`, 1)
+	r := asked(t, connected(t, definition, "roles:\n  - {name: Ada}\n"), nil)["triage"]
+	if want := []setup.Choice{{Value: module.NoAgent, Label: "None: leave it"}}; !reflect.DeepEqual(r.Choices, want) ||
+		r.Default != module.NoAgent || !r.Connect || r.Required {
+		t.Errorf("it is asked as %+v, want the choices %+v", r, want)
+	}
+	for value, right := range map[string]bool{module.NoAgent: true, "ada": true, "bea": false} {
+		if says := r.ValueProblem(value); (says == "") != right {
+			t.Errorf("%q says %q", value, says)
+		}
 	}
 }
 

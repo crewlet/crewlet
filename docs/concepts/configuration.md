@@ -551,7 +551,7 @@ Five more are **whole-document** rules: each compares one part of the document a
 - **Two seats may not declare one email.** The party registry keys on the address and the first seat wins, so the rest silently stop being findable and mail meant for one person resolves to another. The same rule covers every [external account id](humans-in-the-org.md).
 - **`lead:`, `unit:` and `manages:` must be shaped like what they name**: a seat's handle, a unit's key, or (for `manages:`) either. `lead: QA Lead` can never resolve. Only the *shape* is refused: a well-formed reference that resolves to nothing stays a warning, because an organization is assembled in pieces and a lead naming a seat nobody has hired yet must still apply.
 
-A seat may not be called `none` either (what `integrations.datadog.route_to` means by nobody, so it would be silenced by its own handle). That one is a runnable rule.
+A seat may not be called `none` either (what an integration's settings, such as `integrations.datadog.route_to`, mean by nobody, so it would be silenced by its own handle). That one is a runnable rule.
 
 A written document is refused for breaking an admission rule. A revision being applied that breaks one is applied, booted on, reloaded and reverted to like any other, and each node logs `org_admission_warning` once per violation when it applies the epoch. Every other rule is a **runnable** rule, and nothing applies a revision that breaks one.
 

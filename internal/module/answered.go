@@ -147,7 +147,8 @@ func (s *Setting) judgeText(text string, a Answered) string {
 			return fmt.Sprintf("has to be %s, and not %q", words.Or(offered), text)
 		}
 	case SettingAgent:
-		if a.Agent != nil && !a.Agent(text) {
+		nobody := s.None != "" && text == NoAgent
+		if !nobody && a.Agent != nil && !a.Agent(text) {
 			return fmt.Sprintf("names %q, and the company has no agent with that handle", text)
 		}
 	}
