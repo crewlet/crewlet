@@ -148,7 +148,6 @@ var named = map[string]string{
 	"internal/accessmigrate/accessmigrate.go":                             "confluence datadog github gitlab jira slack",
 	"internal/accessmigrate/positions.go":                                 "admob adsense appleads appstoreconnect atlassian cloudflare confluence datadog digitalocean expo github gitlab googleads googleanalytics googlecloud googleplay jira metaads scaleway searchconsole slack",
 	"internal/advisor/access.go":                                          "github",
-	"internal/advisor/evidence.go":                                        "github",
 	"internal/advisor/schedules.go":                                       "confluence github gitlab jira",
 	"internal/advisor/stalls.go":                                          "github",
 	"internal/agent/builtin/atlasrefresh.go":                              "cloudflare",
