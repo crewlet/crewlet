@@ -690,7 +690,7 @@ var (
 // logged by every node applying it.
 //
 // It gathers [Company.peoplelessWarnings], [Company.executorWarnings],
-// [Company.budgetWarnings], [Company.codeWarnings],
+// [Company.budgetWarnings], [Company.emailBudgetWarnings], [Company.codeWarnings],
 // [Company.connectionWarnings], [Company.delegatedAdvisories], [Company.playwrightWarnings],
 // [Company.channelAdvisories] and the setup advisor's two
 // ([AdvisoryClass]): [Company.healthWarnings] and [Company.scheduleWarnings]. A unit with no id is an ADMISSION rule, a
@@ -718,6 +718,7 @@ func (c *Company) AdvisoryWarnings() []Warning {
 	out = append(out, c.executorWarnings()...)
 	out = append(out, c.emptyFleetWarnings()...)
 	out = append(out, c.budgetWarnings()...)
+	out = append(out, c.emailBudgetWarnings()...)
 	out = append(out, c.codeWarnings()...)
 	out = append(out, c.sshAdvisories()...)
 	out = append(out, c.connectionWarnings()...)

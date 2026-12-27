@@ -78,10 +78,13 @@ type counts struct {
 	day, month int
 	// refused is what a ceiling that is reached refuses.
 	refused string
+	// limit is one of its ceilings as a warning's Item names it ([limitItem]).
+	limit string
 }
 
 // countsTokens is a token budget's words.
-var countsTokens = counts{Counted: org.CountedTokens, day: 2_000_000, month: 40_000_000, refused: "a turn"}
+var countsTokens = counts{Counted: org.CountedTokens, day: 2_000_000, month: 40_000_000,
+	refused: "a turn", limit: "limit"}
 
 // shape is the refusal of a budget that is neither a mapping nor a number, in
 // both encodings.
@@ -275,7 +278,7 @@ func (w windowCeilings) warnings(path Path, whose string, of counts) []Warning {
 					"hold one %s to a share of the %s",
 				of.Key, pair.short, short, of.Key, pair.long, long, of.refused,
 				pair.short, pair.long, long, pair.short, pair.long))
-			found.Item = limitItem(whose, pair.short)
+			found.Item = limitItem(whose, pair.short, of.limit)
 		case short >= long:
 			found = idleStraddleAdvice.raise(at(path, string(pair.short)), fmt.Sprintf(
 				"%s.%s (%d) is at or above %s.%s (%d), so it "+
@@ -284,7 +287,7 @@ func (w windowCeilings) warnings(path Path, whose string, of counts) []Warning {
 					"below %d, or check the two are not swapped",
 				of.Key, pair.short, short, of.Key, pair.long, long, of.refused,
 				pair.short, pair.long, pair.long, pair.long, long))
-			found.Item = limitItem(whose, pair.short)
+			found.Item = limitItem(whose, pair.short, of.limit)
 		// Divided rather than multiplied, so a ceiling near the int
 		// range cannot overflow into a warning that is not true:
 		// most × short <= long exactly when short <= long / most.
@@ -296,7 +299,7 @@ func (w windowCeilings) warnings(path Path, whose string, of counts) []Warning {
 					"it, or lower it below %d to hold a %s to less than %d full %ss",
 				of.Key, pair.long, long, of.refused, pair.spans, pair.most, of.Key,
 				pair.short, short, full, full, pair.long, pair.most, pair.short))
-			found.Item = limitItem(whose, pair.long)
+			found.Item = limitItem(whose, pair.long, of.limit)
 		default:
 			continue
 		}
@@ -320,14 +323,15 @@ var (
 )
 
 // limitItem is a ceiling as a warning's Item names it: whose it is, where the
-// warning does not name that apart, and its window ("company daily limit").
-func limitItem(whose string, window period.Period) string {
+// warning does not name that apart, its window, and what it is a limit of ("company
+// daily limit").
+func limitItem(whose string, window period.Period, limit string) string {
 	adjective := map[period.Period]string{period.Day: "daily", period.Week: "weekly",
 		period.Month: "monthly"}[window]
 	if whose == "" {
-		return adjective + " limit"
+		return adjective + " " + limit
 	}
-	return whose + " " + adjective + " limit"
+	return whose + " " + adjective + " " + limit
 }
 
 // holds reports whether every window of period inner lies wholly inside one
@@ -464,7 +468,7 @@ func (c *Company) budgetWarnings() []Warning {
 	out = append(out, c.Assistant.TokenBudget.warnings(assistant, "Ask Crewlet")...)
 	for _, idle := range c.TokenBudget.IdleUnder(c.Assistant.TokenBudget.Ceilings()) {
 		w := assistantUnderCompanyAdvice.raise(at(assistant, string(idle.Window)), idle.AssistantSentence())
-		w.Item = limitItem("", idle.Window)
+		w.Item = limitItem("", idle.Window, countsTokens.limit)
 		out = append(out, w)
 	}
 	for role, path := range c.EachRole() {
@@ -476,7 +480,7 @@ func (c *Company) budgetWarnings() []Warning {
 		own := role.TokenBudget.warnings(here, "")
 		for _, idle := range c.TokenBudget.IdleUnder(role.TokenBudget.Ceilings()) {
 			w := seatUnderCompanyAdvice.raise(at(here, string(idle.Window)), idle.Sentence(seat.Handle()))
-			w.Item = limitItem("", idle.Window)
+			w.Item = limitItem("", idle.Window, countsTokens.limit)
 			own = append(own, w)
 		}
 		for i := range own {

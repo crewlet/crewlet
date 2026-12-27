@@ -145,6 +145,8 @@ func everyRule(t *testing.T) []config.Warning {
 			"assistant:\n  token_budget: {day: 10, week: 5000}\n" +
 			"roles:\n  - name: Dev\n    token_budget: {day: 5000}\n" +
 			"  - {name: Founder, handle: founder, kind: human}\n",
+		// An agent's limit on emails above the company's.
+		"name: Acme\nemail: {budget: {sent: {day: 50}}, seat_budget: {sent: {day: 60}}}\n",
 		// A variable nothing supplies, an executor chain with a member that
 		// never runs it, a code tier with no code hosted, and a server granted
 		// to nobody.

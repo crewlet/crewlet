@@ -2036,6 +2036,10 @@
     "Email": {
       "additionalProperties": false,
       "properties": {
+        "budget": {
+          "$ref": "#/$defs/EmailBudget",
+          "description": "How many emails the whole company may receive and send, per calendar window on the company clock. A direction left out keeps its default: 200 received and 1000 sent a day. One that is written replaces its default whole, and {} is no limit."
+        },
         "contact": {
           "description": "Where somebody who wrote to an agent can turn when that went wrong: an https address, such as https://example.com/contact, or an email address outside the agents' domain. Every refusal names it. At most 254 characters.",
           "maxLength": 254,
@@ -2074,6 +2078,10 @@
             "null"
           ]
         },
+        "seat_budget": {
+          "$ref": "#/$defs/EmailBudget",
+          "description": "How many emails each agent may receive and send, per calendar window on the company clock, unless its role's email_budget says otherwise. The company's budget holds as well. A direction left out keeps its default: 100 sent a day, and no limit on what an agent receives. One that is written replaces its default whole, and {} is no limit."
+        },
         "server_name": {
           "description": "The mail server's own name, such as mx.agents.example.com: the one the domain's MX entry names, that it greets other mail servers with, and that its certificate is for. Not the domain itself.",
           "maxLength": 253,
@@ -2081,6 +2089,89 @@
             "string",
             "number",
             "boolean",
+            "null"
+          ]
+        }
+      },
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "EmailBudget": {
+      "additionalProperties": false,
+      "properties": {
+        "received": {
+          "$ref": "#/$defs/EmailsReceived",
+          "description": "The emails that may come in, counted once they have passed the spam rules. Absent = the default, which for one agent is email.seat_budget's; {} = no limit."
+        },
+        "sent": {
+          "$ref": "#/$defs/EmailsSent",
+          "description": "The emails that may go out, each counted once however often its delivery is tried. Absent = the default, which for one agent is email.seat_budget's; {} = no limit."
+        }
+      },
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "EmailsReceived": {
+      "additionalProperties": false,
+      "properties": {
+        "day": {
+          "description": "Most emails one day may bring, local midnight to midnight on the company clock. Absent = no daily ceiling; 0 is refused.",
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "month": {
+          "description": "Most emails one calendar month (on the company clock) may bring. Absent = no monthly ceiling; 0 is refused.",
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "week": {
+          "description": "Most emails one ISO week (from Monday, on the company clock) may bring. Absent = no weekly ceiling; 0 is refused.",
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "EmailsSent": {
+      "additionalProperties": false,
+      "properties": {
+        "day": {
+          "description": "Most emails sent in one day, local midnight to midnight on the company clock. Absent = no daily ceiling; 0 is refused.",
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "month": {
+          "description": "Most emails sent in one calendar month (on the company clock). Absent = no monthly ceiling; 0 is refused.",
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "week": {
+          "description": "Most emails sent in one ISO week (from Monday, on the company clock). Absent = no weekly ceiling; 0 is refused.",
+          "minimum": 1,
+          "type": [
+            "integer",
             "null"
           ]
         }
@@ -4371,6 +4462,10 @@
             "boolean",
             "null"
           ]
+        },
+        "email_budget": {
+          "$ref": "#/$defs/EmailBudget",
+          "description": "Agent seats only. How many emails this agent may receive and send, per calendar window on the company clock, on top of the company's email.budget. A direction left out is held to email.seat_budget. One that is written replaces it whole, and {} is no limit of the agent's own."
         },
         "goal": {
           "description": "What this seat is for; reaches its prompt.",

@@ -98,6 +98,10 @@ type Role struct {
 	// company. See [TokenBudget].
 	TokenBudget TokenBudget `yaml:"token_budget,omitempty" json:"token_budget,omitzero" desc:"This seat's own token ceilings per calendar window on the company clock: day, week and month, each optional. Absent = only the company's ceilings apply."`
 
+	// EmailBudget is how many emails this agent may receive and send, instead of
+	// `email.seat_budget`. See [EmailBudget].
+	EmailBudget EmailBudget `yaml:"email_budget,omitempty" json:"email_budget,omitzero" desc:"Agent seats only. How many emails this agent may receive and send, per calendar window on the company clock, on top of the company's email.budget. A direction left out is held to email.seat_budget. One that is written replaces it whole, and {} is no limit of the agent's own."`
+
 	// LLM points the seat at providers.llm — one key, a fallback chain, or
 	// a per-phase mapping.
 	LLM PhaseLLM `yaml:"llm,omitempty" json:"llm,omitzero" desc:"Provider key, chain, or per-phase mapping."`

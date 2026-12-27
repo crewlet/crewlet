@@ -28,7 +28,8 @@ import (
 // document it was read in (where an object was: the revision replaced; where
 // it lands and what its new references name: the one proposed). Settings,
 // credentials, a `${VAR}`, a key another system finds a seat or unit by and a
-// seat role's grants (`health_tools`, deployment reads) are `config.write`.
+// seat role's grants (`health_tools`, deployment reads; `email_budget`, the
+// company's emails) are `config.write`.
 
 // WIDENING AN MCP SERVER IS ADMIN'S TOO. A lead writes `mcp_limits` only to
 // hold a server back from their teams: every limit a write lifts or loosens
@@ -351,8 +352,8 @@ func refuseAdmission(w http.ResponseWriter, err *AdmissionError) {
 			"the agent may do there; turning one on or raising it is an " +
 			"administrator's, on the integration's Agents tab. Settings, " +
 			"credentials, ${VAR} references, projects, spaces, channels, " +
-			"addresses, contact ids, a seat's health_tools grant and lifting " +
-			"an MCP limit need admin."
+			"addresses, contact ids, a seat's health_tools grant, its email " +
+			"budget and lifting an MCP limit need admin."
 	}
 	httpjson.FailWithFields(w, status, code, detail)
 }

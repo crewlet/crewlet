@@ -303,8 +303,12 @@ var keyed = map[OrgKind][]string{
 // (internal/authz's seat grant), so a lead setting it on a team seat would read
 // fleet health through it. Clearing is listed too: whether a seat watches the
 // deployment is admin's decision either way.
+//
+// `email_budget` is how much an agent may take of what every agent shares: the
+// company's emails, and the standing of its one mail domain with other mail
+// servers.
 var granting = map[OrgKind][]string{
-	OrgSeat: {"health_tools"},
+	OrgSeat: {"email_budget", "health_tools"},
 }
 
 // surveyed is one document, read for a diff.

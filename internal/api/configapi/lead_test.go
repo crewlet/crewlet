@@ -381,6 +381,12 @@ func TestALeadWritesInsideTheirSubtreeAndOnlyThere(t *testing.T) {
 					"name": "Watcher", "handle": "watcher", "llm": "zulu",
 					"health_tools": true})
 			}, false, "seat/watcher///grant/no_grant"},
+		// HOW MANY EMAILS AN AGENT MAY SEND IS ADMIN'S TOO: they go out under the
+		// company's one mail domain, whose good name every agent's email rests on.
+		{"more emails for a seat in their team", configapi.EntityRoles, "sre",
+			func(_ *testing.T, e map[string]any) {
+				e["email_budget"] = map[string]any{"sent": map[string]any{"day": 5000}}
+			}, false, "seat/sre///grant/no_grant"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()

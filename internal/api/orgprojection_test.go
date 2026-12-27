@@ -143,6 +143,7 @@ var roleFields = map[string]classified{
 	"Manages":              {exposurePublic, "the reporting structure the chart draws", ""},
 	"BehavioralGuidelines": {exposurePublic, "founder prose", ""},
 	"TokenBudget":          {exposurePublic, "the seat's own ceilings, beside the /budgets meter spending against them", ""},
+	"EmailBudget":          {exposureGuarded, "how many emails the seat may receive and send: an administrator's setting, as the company's `email:` block is", ""},
 	"LLM":                  {exposureResolved, "provider keys, labels for the company's model entries, resolved per phase as a turn resolves them", "llm"},
 	"LLMReview":            {exposureResolved, "provider keys, resolved into the reviewer's chain", "llm"},
 	"LLMIntake":            {exposureResolved, "provider keys, resolved into the busy seat's intake chain", "llm"},
