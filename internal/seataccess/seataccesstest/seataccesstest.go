@@ -191,9 +191,6 @@ type Vendor struct {
 	// vendor names them apart from their ids ([seataccess.Options.ScopeNames]).
 	ScopeNames map[seataccess.Lane]map[string]string
 
-	// BoxEnv is each lane's box variables ([seataccess.LaneSpec.BoxEnv]).
-	BoxEnv map[seataccess.Lane][]seataccess.BoxVar
-
 	// ScopeRequired is each lane whose agents must name a scope entry
 	// ([seataccess.LaneSpec.ScopeRequired]).
 	ScopeRequired map[seataccess.Lane]bool
@@ -282,7 +279,7 @@ func (v *Vendor) Catalog() seataccess.Catalog {
 		cat.Lanes = append(cat.Lanes, seataccess.LaneSpec{
 			Lane: lane, Levels: len(v.Levels[lane]) > 0, Scoped: true,
 			CreatedBy: seataccess.ByCrewlet, EnabledBy: seataccess.ByCrewlet, Rotatable: true,
-			BoxEnv: v.BoxEnv[lane], ScopeRequired: v.ScopeRequired[lane],
+			ScopeRequired: v.ScopeRequired[lane],
 		})
 	}
 	return cat

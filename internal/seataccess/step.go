@@ -62,9 +62,9 @@ const (
 	// request.
 	OpRotate Op = "rotate"
 
-	// OpRetire is a person deleting the credentials an account still holds
-	// besides the sealed one ([Observed.Retired]), planned on every pass
-	// until the vendor no longer shows them.
+	// OpRetire ends the credentials an account still holds besides the sealed
+	// one ([Observed.Retired]), by a person or by the engine, planned on every
+	// pass until there are none.
 	OpRetire Op = "retire"
 )
 
@@ -196,10 +196,6 @@ type Ask struct {
 	// and to every lane where it is empty. Rotate and Remove act on the
 	// ACCOUNT, which every lane of a kind shares, so they are taken once.
 	Lane Lane
-
-	// HandIn is a credential a person pasted for the seat ([HandsIn]),
-	// which the step that checks it seals. Never logged or marshalled.
-	HandIn string `json:"-"`
 
 	// Identity is a person keeping or giving up the seat's own identity on
 	// Lane ([IdentityAsk]); nil where they asked nothing of it.

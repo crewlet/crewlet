@@ -12,8 +12,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/gitref"
-	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/words"
@@ -289,10 +289,9 @@ const (
 	DefaultCodeIdentityDomain = "seats.invalid"
 
 	// CodeMaxIdentityDomainBytes bounds code.identity_domain: 189 bytes, the most
-	// that keeps every `<handle>@<domain>` (a handle at most iam.MaxLogin's 64)
-	// within the 254 bytes RFC 5321 lets an address be. Stricter than DNS's 253,
+	// that keeps every `<handle>@<domain>` an address. Stricter than DNS's 253,
 	// which would put an address no mail system takes into every commit.
-	CodeMaxIdentityDomainBytes = 254 - len("@") - iam.MaxLogin
+	CodeMaxIdentityDomainBytes = email.MaxDomain
 )
 
 // Code is the company's code: which git host it runs (Gitlet or none) and on

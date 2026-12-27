@@ -44,14 +44,16 @@
 //     ([Minted.Revoke]).
 //
 //   - A seat's own credential reaches its box from the integration, never a
-//     line a person copies, while the seat is on (ADR-0102): its lanes'
-//     [LaneSpec.BoxEnv] and its vendor's [BoxSet] ([BoxDefaults]).
+//     line a person copies, while the seat is on (ADR-0102): its vendor's
+//     [BoxSet] ([BoxDefaults]).
 //
 //   - A seat's access is its level plus its live grants (ADR-0150): one
 //     vendor permission each beside the level, stored in the seat's block
 //     and saved as the level is, never applied past its expiry on the
 //     fleet's time, at the latest edge (ADR-0203, fleettime.WindowClockErr),
-//     and off the credential [LapseLead] before it ([Grant]).
+//     and off the credential [LapseLead] before it ([Grant]). One a vendor
+//     marks for one change (ADR-0158) lasts hours, for the target it names
+//     ([GrantEntry.MaxHours]).
 //
 //   - On a lane whose vendor offers it, a seat may hold its own identity
 //     (ADR-0179): checked before it is kept and on every pass, the
@@ -97,17 +99,14 @@ type Lane string
 
 // The lanes this build manages.
 const (
-	LaneGitHub       Lane = "github"
-	LaneGitLab       Lane = "gitlab"
-	LaneJira         Lane = "jira"
-	LaneConfluence   Lane = "confluence"
-	LaneSlack        Lane = "slack"
-	LaneCloudflare   Lane = "cloudflare"
-	LaneDigitalOcean Lane = "digitalocean"
-	LaneScaleway     Lane = "scaleway"
-	LaneAWS          Lane = "aws"
-	LaneGoogleCloud  Lane = "google_cloud"
-	LaneSSH          Lane = "ssh"
+	LaneGitHub      Lane = "github"
+	LaneGitLab      Lane = "gitlab"
+	LaneJira        Lane = "jira"
+	LaneConfluence  Lane = "confluence"
+	LaneSlack       Lane = "slack"
+	LaneAWS         Lane = "aws"
+	LaneGoogleCloud Lane = "google_cloud"
+	LaneSSH         Lane = "ssh"
 	// LaneMetaAds is a seat's level and ad accounts at Meta Ads, which the
 	// engine reaches for it with the company's system user.
 	LaneMetaAds Lane = "meta_ads"
@@ -149,7 +148,7 @@ const (
 func Lanes() []Lane {
 	return []Lane{
 		LaneSlack, LaneJira, LaneConfluence,
-		LaneGitHub, LaneGitLab, LaneCloudflare, LaneDigitalOcean, LaneScaleway, LaneAWS, LaneGoogleCloud,
+		LaneGitHub, LaneGitLab, LaneAWS, LaneGoogleCloud,
 		LaneSSH, LaneMetaAds, LaneAppStoreConnect, LaneAppleAds, LaneGoogleAnalytics, LaneAdMob, LaneAdSense,
 		LaneGoogleAds, LaneSearchConsole, LaneGooglePlay,
 	}
@@ -293,8 +292,7 @@ type Desired struct {
 	//   - gitlab: the access level integer (`30`), or `member_role:<id>` (Ultimate).
 	//   - confluence: the space role id, else the space permissions as sorted,
 	//     space-separated `<operation>:<target>` (`create:page read:space`).
-	//   - cloudflare `read`..`secure`; scaleway and aws `read`, `operate`,
-	//     `administer`; google_cloud `viewer`, `operator`, `administer`; ssh
+	//   - aws `read`, `operate`, `administer`; google_cloud `viewer`, `operator`, `administer`; ssh
 	//     `read`, `operate`. Unset reads as the first.
 	Level string `json:"level,omitempty"`
 
@@ -489,8 +487,8 @@ type Observed struct {
 	CredentialGone bool `json:"credential_gone,omitempty"`
 
 	// Retired is every credential the account still holds besides the sealed
-	// one, which a person deletes at the vendor ([OpRetire]). Nil where the
-	// vendor cannot tell.
+	// one, which a person deletes at the vendor or a step of the engine's ends there
+	// ([OpRetire]). Nil where nobody can tell.
 	Retired []Retired `json:"retired,omitempty"`
 
 	// CreatedAt is when this engine created the account.

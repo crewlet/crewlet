@@ -22,12 +22,6 @@ const (
 	GoogleCloudCredentialURL = GoogleCloudConsoleURL + "apis/credentials"
 	GoogleCloudAudienceURL   = GoogleCloudConsoleURL + "auth/audience"
 
-	CloudflareDashboardURL = "https://dash.cloudflare.com/"
-	CloudflareAPITokensURL = "https://dash.cloudflare.com/?to=/:account/api-tokens"
-
-	DigitalOceanURL     = "https://cloud.digitalocean.com/"
-	DigitalOceanTeamURL = DigitalOceanURL + "account/team"
-
 	AppStoreConnectURL = "https://appstoreconnect.apple.com/"
 
 	AWSConsoleURL = "https://console.aws.amazon.com/"
@@ -53,15 +47,6 @@ const (
 	GoogleAnalyticsURL    = "https://analytics.google.com/analytics/web/"
 	GoogleAdsAccessURL    = "https://ads.google.com/aw/accountaccess/users"
 	SearchConsoleUsersURL = "https://search.google.com/search-console/users"
-
-	ScalewayConsoleURL      = "https://console.scaleway.com/"
-	ScalewayApplicationsURL = ScalewayConsoleURL + "iam/applications"
-	ScalewayPoliciesURL     = ScalewayConsoleURL + "iam/policies"
-	ScalewayAPIKeysURL      = ScalewayConsoleURL + "iam/api-keys"
-	ScalewayProjectsURL     = ScalewayConsoleURL + "organization/projects"
-	ScalewayOrganizationURL = ScalewayConsoleURL + "organization/settings"
-	ScalewaySecurityURL     = ScalewayConsoleURL + "settings/organization/security"
-	ScalewayQuotasURL       = ScalewayConsoleURL + "organization/quotas"
 )
 
 // grammars are the parameter grammars, each a vendor's own rule for the
@@ -272,76 +257,6 @@ var vendors = sync.OnceValue(func() Set {
 				}
 				return out
 			},
-		},
-		{
-			Kind: "cloudflare", Hosts: []string{"dash.cloudflare.com"},
-			Params: map[string]Param{"account_id": {Pattern: g.hex32}, "zone": {Pattern: g.hostname}},
-			Roots: []Root{
-				{ID: "home", Label: []string{"Cloudflare dashboard"}, URL: CloudflareDashboardURL},
-				{ID: "account", Label: []string{"Cloudflare", "Account home"},
-					URL: "https://dash.cloudflare.com/{account_id}", Tail: true},
-				{ID: "zone", Label: []string{"Cloudflare", "{zone}"}, Which: "zone", Tail: true,
-					URL: "https://dash.cloudflare.com/{account_id}/{zone}"},
-				{ID: "profile", Label: []string{"Cloudflare", "My Profile"}, URL: "https://dash.cloudflare.com/profile",
-					Tail: true},
-			},
-			Places: []Place{
-				{ID: "account", Root: "account", Label: []string{"Cloudflare", "Account home"}},
-				{ID: "zone", Root: "zone", Label: []string{"Cloudflare", "{zone}"}},
-				{ID: "dns_records", Root: "zone", Tail: "dns/records", Label: []string{"Cloudflare", "{zone}", "DNS", "Records"}},
-				{ID: "api_tokens", Root: "home", Tail: "?to=/:account/api-tokens",
-					Label: []string{"Cloudflare", "Account API tokens"}},
-				{ID: "user_api_tokens", Root: "profile", Tail: "api-tokens",
-					Label: []string{"Cloudflare", "My Profile", "API Tokens"}},
-			},
-			Deny: []string{"sign-up", "login", "oauth"},
-			Values: func(c *config.Company, deref func(string) string) Values {
-				if c == nil || c.Integrations.Cloudflare == nil || c.Integrations.Cloudflare.Provisioning == nil {
-					return Values{}
-				}
-				p := c.Integrations.Cloudflare.Provisioning
-				return Values{"account_id": one(deref, p.AccountID), "zone": each(deref, p.Zones)}
-			},
-		},
-		{
-			Kind: "digitalocean", Hosts: []string{"cloud.digitalocean.com"}, Values: none,
-			Roots: []Root{
-				{ID: "home", Label: []string{"DigitalOcean"}, URL: DigitalOceanURL},
-				{ID: "console", Label: []string{"DigitalOcean"}, URL: DigitalOceanURL, Tail: true},
-			},
-			Places: []Place{
-				{ID: "projects", Root: "console", Tail: "projects", Label: []string{"DigitalOcean", "Projects"}},
-				{ID: "team", Root: "console", Tail: "account/team", Label: []string{"DigitalOcean", "Team"}},
-				{ID: "api_tokens", Root: "console", Tail: "account/api/tokens",
-					Label: []string{"DigitalOcean", "API", "Tokens"}},
-				{ID: "new_api_token", Root: "console", Tail: "account/api/tokens/new",
-					Label: []string{"DigitalOcean", "API", "Tokens", "Generate New Token"}},
-				{ID: "security", Root: "console", Tail: "account/security",
-					Label: []string{"DigitalOcean", "Account", "Security"}},
-			},
-			Deny: []string{"login", "logout", "registrations", "sso", "oauth"},
-		},
-		{
-			Kind: "scaleway", Hosts: []string{"console.scaleway.com"}, Values: none,
-			Roots: []Root{
-				{ID: "home", Label: []string{"Scaleway console"}, URL: ScalewayConsoleURL},
-				{ID: "console", Label: []string{"Scaleway console"}, URL: ScalewayConsoleURL, Tail: true},
-			},
-			Places: []Place{
-				{ID: "organization", Root: "console", Tail: "organization/settings",
-					Label: []string{"Scaleway", "Organization", "Settings"}},
-				{ID: "applications", Root: "console", Tail: "iam/applications",
-					Label: []string{"Scaleway", "IAM", "Applications"}},
-				{ID: "policies", Root: "console", Tail: "iam/policies", Label: []string{"Scaleway", "IAM", "Policies"}},
-				{ID: "api_keys", Root: "console", Tail: "iam/api-keys", Label: []string{"Scaleway", "IAM", "API keys"}},
-				{ID: "projects", Root: "console", Tail: "organization/projects",
-					Label: []string{"Scaleway", "Organization", "Projects"}},
-				{ID: "security", Root: "console", Tail: "settings/organization/security",
-					Label: []string{"Scaleway", "Organization", "Security"}},
-				{ID: "quotas", Root: "console", Tail: "organization/quotas",
-					Label: []string{"Scaleway", "Organization", "Quotas"}},
-			},
-			Deny: []string{"login", "register", "logout", "oauth"},
 		},
 		{
 			Kind: "aws", Hosts: []string{"console.aws.amazon.com"},

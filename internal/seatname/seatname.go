@@ -77,21 +77,8 @@ var (
 	// MetaAds is a system user's name: Meta publishes no rule.
 	MetaAds = with(Crewlet, "System user name")
 
-	// DigitalOcean is a token's name: DigitalOcean publishes no rule.
-	DigitalOcean = with(Crewlet, "Token name")
-
 	// GitLab is a personal access token's name: GitLab publishes no rule.
 	GitLab = with(Crewlet, "Token name")
-
-	// Cloudflare is an account API token's name: at most 120
-	// (developers.cloudflare.com/api/resources/accounts/subresources/tokens/methods/create/).
-	Cloudflare = Rule{What: "Token name", Min: 1, Max: 120, LetterFirst: true,
-		Words: "Cloudflare's rule: at most 120 characters."}
-
-	// Scaleway is an IAM application's name, which its policy shares: at most
-	// 64 (scaleway-sdk-go api/iam/v1alpha1, CreateApplicationRequest.Name).
-	Scaleway = Rule{What: "Application name", Min: 1, Max: 64, LetterFirst: true,
-		Words: "Scaleway's rule: at most 64 characters."}
 
 	// Google is a service account's ID: 6 to 30 lowercase letters, digits and
 	// hyphens, a letter first and no hyphen last, unique in an identity

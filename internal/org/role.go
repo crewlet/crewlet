@@ -3,6 +3,7 @@ package org
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -35,10 +36,12 @@ const (
 	KindHuman RoleKind = "human"
 )
 
-// Transport is an external surface a human seat can be reached on.
+// Transport is an external surface a human seat can be reached on: one of the
+// engine's own integrations below, or the name of a connection to an app
+// ([PeopleApp]).
 type Transport string
 
-// The transports a contact identity can name. Jira and Confluence are two
+// The transports a typed contact identity can name. Jira and Confluence are two
 // transports over one Atlassian account id.
 const (
 	TransportSlack      Transport = "slack"
@@ -97,6 +100,37 @@ type HumanContact struct {
 	// GitLabUsername is a GitLab username — assignment, review requests and
 	// sender attribution. Lowercased for the same reason as GitHubLogin.
 	GitLabUsername string `yaml:"gitlab_username,omitempty" json:"gitlab_username,omitempty"`
+
+	// Accounts are the person's accounts at the company's connected apps, by the
+	// connection's name. One at a connection that is gone, or whose module says
+	// nothing of people or was not read, stands for nobody and is kept.
+	Accounts map[string]string `yaml:"accounts,omitempty" json:"accounts,omitempty" desc:"The person's accounts at connected apps, each under the connection's name in integrations: an app whose module says how it knows a person."`
+
+	// apps is [Organization.PeopleApps], which [Organization.Normalize] hands every
+	// contact: what an account stands for is its app's to say.
+	apps map[string]PeopleApp
+}
+
+// PeopleApp is a connected app that a person can have an account at, as its module
+// says.
+type PeopleApp struct {
+	// Title is how people name the connection.
+	Title string
+
+	// IgnoreCase says that accounts which differ in case alone are one.
+	IgnoreCase bool
+
+	// Mention is the text around the account where an agent names a person there:
+	// joined by it, that is what the agent writes. Nil for an app with no way to.
+	Mention []string
+}
+
+// Fold is the one spelling of an account at this app.
+func (a PeopleApp) Fold(account string) string {
+	if !a.IgnoreCase {
+		return account
+	}
+	return strings.ToLower(account)
 }
 
 // contactField describes one identity field: what an operator writes, how
@@ -145,24 +179,119 @@ var contactFields = []contactField{
 // contactTransports is THE transport-to-field table: which field carries a
 // given transport's external id, in the order identities are enumerated.
 //
-// Single source of truth — registration, party resolution and identity
-// rendering all derive from it, so a new surface reaches every consumer at
-// once. Jira and Confluence deliberately share one field.
+// Single source of truth beside [HumanContact.Accounts] — registration, party
+// resolution and identity rendering all derive from the two, so a new surface
+// reaches every consumer at once. Jira and Confluence deliberately share one
+// field.
 var contactTransports = []struct {
 	transport Transport
 	field     int
+	title     string
 }{
-	{TransportSlack, fieldSlackUserID},
-	{TransportJira, fieldAtlassianAccountID},
-	{TransportConfluence, fieldAtlassianAccountID},
-	{TransportGitHub, fieldGitHubLogin},
-	{TransportGitLab, fieldGitLabUsername},
+	{TransportSlack, fieldSlackUserID, "Slack"},
+	{TransportJira, fieldAtlassianAccountID, "Jira"},
+	{TransportConfluence, fieldAtlassianAccountID, "Confluence"},
+	{TransportGitHub, fieldGitHubLogin, "GitHub"},
+	{TransportGitLab, fieldGitLabUsername, "GitLab"},
 }
+
+// accountsKey begins the [Identity.Key] of an account at a connection.
+const accountsKey = "accounts."
+
+// AccountKey is where a contact has the person's account at a connection, as
+// [Identity.Key] says it.
+func AccountKey(connection string) string { return accountsKey + connection }
 
 // Identity is one external account a human seat can be reached at.
 type Identity struct {
 	Transport  Transport
 	ExternalID string
+
+	// Key is where the contact has the account: `github_login`, `accounts.<name>`.
+	// Two surfaces that know a person by one account share it, and two accounts
+	// that only read alike do not.
+	Key string
+
+	// Title is how people name the surface.
+	Title string
+
+	// Mention is how an agent names the person in what it writes there, for a
+	// surface whose module says how. Empty elsewhere.
+	Mention string
+}
+
+// Mentionable reports whether agents can name the person there: on a typed surface,
+// whose way of naming people they know, and at an app whose module says how. At
+// any other app the person is known and not reached.
+func (i Identity) Mentionable() bool {
+	return i.Mention != "" || !strings.HasPrefix(i.Key, accountsKey)
+}
+
+// contactAccount is one account a contact has a value for, a typed field's or a
+// connection's, with what every reader of a contact asks of it.
+type contactAccount struct {
+	key  string // under `contact`, dotted
+	path []any  // the same, from the seat
+
+	value string
+	set   func(value string)
+
+	// lowercase is [contactField.lowercase], or what the app says of its accounts.
+	lowercase bool
+
+	// as are the identities the account stands for, each still without the
+	// account: none for a connection nobody can say anything of.
+	as []Identity
+	// mention is [PeopleApp.Mention].
+	mention []string
+}
+
+// identities is what the account stands for as id, in the table's order.
+func (a contactAccount) identities(id string) []Identity {
+	out := slices.Clone(a.as)
+	for i := range out {
+		out[i].ExternalID, out[i].Key = id, a.key
+		if a.mention != nil {
+			out[i].Mention = strings.Join(a.mention, id)
+		}
+	}
+	return out
+}
+
+// all is every account the contact has a value for: the typed fields in the table's
+// order, then the connections' by name.
+func (c *HumanContact) all() []contactAccount {
+	if c == nil {
+		return nil
+	}
+	var out []contactAccount
+	for i, f := range contactFields {
+		at := f.value(c)
+		if *at == "" {
+			continue
+		}
+		a := contactAccount{key: f.key, path: []any{"contact", f.key}, lowercase: f.lowercase,
+			value: *at, set: func(v string) { *at = v }}
+		for _, t := range contactTransports {
+			if t.field == i {
+				a.as = append(a.as, Identity{Transport: t.transport, Title: t.title})
+			}
+		}
+		out = append(out, a)
+	}
+	for _, name := range slices.Sorted(maps.Keys(c.Accounts)) {
+		if c.Accounts[name] == "" {
+			continue
+		}
+		a := contactAccount{key: AccountKey(name), path: []any{"contact", "accounts", name},
+			value: c.Accounts[name], set: func(v string) { c.Accounts[name] = v }}
+		if app, known := c.apps[name]; known {
+			a.lowercase, a.mention = app.IgnoreCase, app.Mention
+			a.as = []Identity{{Transport: Transport(name), Title: app.Title}}
+		}
+		out = append(out, a)
+	}
+	return out
 }
 
 // Clone returns a copy the caller may normalise without touching the original,
@@ -177,6 +306,7 @@ func (c *HumanContact) Clone() *HumanContact {
 		return nil
 	}
 	dup := *c
+	dup.Accounts = maps.Clone(c.Accounts)
 	return &dup
 }
 
@@ -187,18 +317,14 @@ func (c *HumanContact) Clone() *HumanContact {
 // reference (" ${VAR} ") would otherwise fail the whole-value test and be
 // silently case-mangled into something that can never resolve.
 func (c *HumanContact) Normalize() {
-	if c == nil {
-		return
-	}
-	for _, f := range contactFields {
-		p := f.value(c)
-		v := strings.TrimSpace(*p)
-		if v != "" && f.lowercase {
+	for _, a := range c.all() {
+		v := strings.TrimSpace(a.value)
+		if a.lowercase {
 			if _, isRef := envref.Whole(v); !isRef {
 				v = strings.ToLower(v)
 			}
 		}
-		*p = v
+		a.set(v)
 	}
 }
 
@@ -219,19 +345,16 @@ func (c *HumanContact) Validate() error {
 // faults is [HumanContact.Validate] with each failure attached to the
 // identity field it is about, relative to the seat that carries the contact.
 func (c *HumanContact) faults() []fieldError {
-	if c == nil {
-		return nil
-	}
 	var out []fieldError
-	for _, f := range contactFields {
-		v := strings.TrimSpace(*f.value(c))
+	for _, a := range c.all() {
+		v := strings.TrimSpace(a.value)
 		if !strings.Contains(v, "${") {
 			continue
 		}
 		if _, isRef := envref.Whole(v); !isRef {
 			out = append(out, fieldError{
-				field: []any{"contact", f.key},
-				err:   fmt.Errorf("contact.%s: %w: %q", f.key, ErrEmbeddedEnvRef, v),
+				field: a.path,
+				err:   fmt.Errorf("contact.%s: %w: %q", a.key, ErrEmbeddedEnvRef, v),
 			})
 		}
 	}
@@ -242,33 +365,25 @@ func (c *HumanContact) faults() []fieldError {
 // counts as declared — it is an identity the operator has committed to,
 // resolved at use time — so a seat whose ids all live in the environment is
 // still reachable.
-func (c *HumanContact) IsEmpty() bool {
-	if c == nil {
-		return true
-	}
-	for _, f := range contactFields {
-		if *f.value(c) != "" {
-			return false
-		}
-	}
-	return true
+func (c *HumanContact) IsEmpty() bool { return len(c.all()) == 0 }
+
+// Has reports whether the contact has an account under key ([Identity.Key]), one
+// that is still a ${VAR} reference among them.
+func (c *HumanContact) Has(key string) bool {
+	return slices.ContainsFunc(c.all(), func(a contactAccount) bool { return a.key == key })
 }
 
 // Identities returns the declared (transport, external id) pairs exactly as
-// configured — values may still be unresolved ${VAR} references.
+// configured — values may still be unresolved ${VAR} references. An account at a
+// connection nobody can say anything of is none ([HumanContact.Accounts]).
 //
 // Anything feeding routing, registration, prompts or mention markup wants
 // [HumanContact.ResolvedIdentities] instead; this is for showing an
 // operator what their config says.
 func (c *HumanContact) Identities() []Identity {
-	if c == nil {
-		return nil
-	}
 	var out []Identity
-	for _, t := range contactTransports {
-		if v := *contactFields[t.field].value(c); v != "" {
-			out = append(out, Identity{Transport: t.transport, ExternalID: v})
-		}
+	for _, a := range c.all() {
+		out = append(out, a.identities(a.value)...)
 	}
 	return out
 }
@@ -285,34 +400,26 @@ func (c *HumanContact) Identities() []Identity {
 // The lookup is a parameter because the environment is this model's one
 // ambient input, and ambient inputs make a test suite serial.
 func (c *HumanContact) ResolvedIdentities(lookup EnvLookup) []Identity {
-	if c == nil {
-		return nil
-	}
 	if lookup == nil {
 		lookup = os.LookupEnv
 	}
 	var out []Identity
-	for _, t := range contactTransports {
-		f := contactFields[t.field]
-		raw := strings.TrimSpace(*f.value(c))
-		if raw == "" {
-			continue
-		}
-		resolved := raw
-		if name, isRef := envref.Whole(raw); isRef {
+	for _, a := range c.all() {
+		resolved := strings.TrimSpace(a.value)
+		if name, isRef := envref.Whole(resolved); isRef {
 			v, ok := lookup(name)
 			if !ok {
 				continue
 			}
 			resolved = strings.TrimSpace(v)
-			if resolved == "" {
-				continue
-			}
 		}
-		if f.lowercase {
+		if resolved == "" {
+			continue
+		}
+		if a.lowercase {
 			resolved = strings.ToLower(resolved)
 		}
-		out = append(out, Identity{Transport: t.transport, ExternalID: resolved})
+		out = append(out, a.identities(resolved)...)
 	}
 	return out
 }

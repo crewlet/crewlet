@@ -86,9 +86,6 @@ const SURFACE_NAMES: Record<string, string> = {
   forge: "Forge relay",
   github: "GitHub",
   gitlab: "GitLab",
-  cloudflare: "Cloudflare",
-  digitalocean: "DigitalOcean",
-  scaleway: "Scaleway",
   aws: "AWS",
   google_cloud: "Google Cloud",
   ssh: "SSH",
@@ -152,22 +149,6 @@ export const CATALOG: Entry[] = [
     doc: "gitlab",
   },
   {
-    key: "cloudflare",
-    name: "Cloudflare",
-    description: "Zones, cache and DNS.",
-    vendor: INTEGRATION_VENDORS.cloudflare,
-    surfaces: surfacesOf("cloudflare"),
-    doc: "cloudflare",
-  },
-  {
-    key: "scaleway",
-    name: "Scaleway",
-    description: "Projects, servers, networks and storage.",
-    vendor: INTEGRATION_VENDORS.scaleway,
-    surfaces: surfacesOf("scaleway"),
-    doc: "scaleway",
-  },
-  {
     key: "meta_ads",
     name: "Meta Ads Manager",
     description:
@@ -200,14 +181,6 @@ export const CATALOG: Entry[] = [
     vendor: INTEGRATION_VENDORS.google_play,
     surfaces: surfacesOf("google_play"),
     doc: "google-play",
-  },
-  {
-    key: "digitalocean",
-    name: "DigitalOcean",
-    description: "Droplets, Kubernetes, databases and DNS.",
-    vendor: INTEGRATION_VENDORS.digitalocean,
-    surfaces: surfacesOf("digitalocean"),
-    doc: "digitalocean",
   },
   {
     key: "aws",

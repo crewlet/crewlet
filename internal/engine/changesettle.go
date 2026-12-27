@@ -66,7 +66,7 @@ func (e *Engine) observeInbound(ctx context.Context, source string, w types.RawW
 		}
 		return
 	}
-	s, ok := settledAs(said.State, said.At, worklet.SettledByWebhook)
+	s, ok := settledAs(said.State, said.At, source, worklet.SettledByWebhook)
 	if !ok {
 		return
 	}
@@ -183,7 +183,7 @@ func (e *Engine) pollChanges(ctx context.Context, now, _ time.Time) (int64, erro
 		if !read {
 			continue
 		}
-		s, done := settledAs(f.State, f.At, worklet.SettledByPoll)
+		s, done := settledAs(f.State, f.At, change.Host.Connection, worklet.SettledByPoll)
 		if !done {
 			if askedRead {
 				if err := e.judgeWaits(ctx, ref, f, asked[ref], now); err != nil {
@@ -354,9 +354,9 @@ func (e *Engine) heldMergeAsks(ctx context.Context) (map[string]bool, error) {
 func (e *Engine) CodeHosts() *codehost.Hosts { return &e.codeHosts }
 
 // settledAs is what a task keeps of a change that was merged or closed at an
-// instant its host names, and whether this one was.
-func settledAs(state codehost.State, at time.Time, source string) (worklet.ChangeSettlement, bool) {
-	s := worklet.ChangeSettlement{At: at.UTC(), Source: source}
+// instant its host names, and whether this one was. host is the connection to it.
+func settledAs(state codehost.State, at time.Time, host, source string) (worklet.ChangeSettlement, bool) {
+	s := worklet.ChangeSettlement{At: at.UTC(), Source: source, Host: host}
 	switch state {
 	case codehost.Merged:
 		s.State = worklet.ChangeMerged

@@ -101,7 +101,7 @@ func TestNoSecretReachesTheAtlas(t *testing.T) {
 }
 
 // THE SETTINGS DECLARE WHAT THE COMPANY RUNS ON: the account of every
-// integration, the zones and the host names in them, the servers, the tool
+// integration, the host name the deployment answers on, the servers, the tool
 // servers and the models, each confirmed by the settings. The sandbox it
 // declares is no account: its boxes run on the engine's own nodes.
 func TestTheSettingsDeclareWhatTheCompanyRunsOn(t *testing.T) {
@@ -116,21 +116,13 @@ func TestTheSettingsDeclareWhatTheCompanyRunsOn(t *testing.T) {
 			t.Errorf("%s is %s, %s: what the settings declare is confirmed", e.Ref, e.State, e.Word)
 		}
 	}
-	if accounts != 11 {
-		t.Errorf("%d accounts, want one for each of the 10 integrations that name one (Jira and Confluence "+
+	if accounts != 8 {
+		t.Errorf("%d accounts, want one for each of the 7 integrations that name one (Jira and Confluence "+
 			"share a site) and Gitlet's, and none for the sandbox", accounts)
 	}
-	cf := find(t, v, atlas.KindAccount, "cloudflare/0123456789abcdef0123456789abcdef")
-	if got := factOf(cf, atlas.FactCapability); !slices.Equal(got, []string{"cdn", "dns"}) {
-		t.Errorf("Cloudflare's capabilities: %v", got)
-	}
-	zone := find(t, v, atlas.KindDomain, "acme-status.example")
-	if got := related(v, zone, atlas.RelationServedBy); !slices.Equal(got, []string{cf.Ref.Key}) {
-		t.Errorf("acme-status.example is served by %v", got)
-	}
 	host := find(t, v, atlas.KindHostname, "crewlet.acme.example")
-	if got := related(v, host, atlas.RelationInZone); !slices.Equal(got, []string{"acme.example"}) {
-		t.Errorf("the deployment's host name sits in %v", got)
+	if got := factOf(host, atlas.FactURL); len(got) != 1 {
+		t.Errorf("the deployment's address: %v", got)
 	}
 	site := find(t, v, atlas.KindAccount, "atlassian/acme.atlassian.net")
 	if got := factOf(site, atlas.FactCapability); !slices.Equal(got, []string{"knowledge", "tracker"}) {
@@ -174,23 +166,6 @@ func TestANamedRepositoryIsKeyedByItsForgesAddress(t *testing.T) {
 		if got := related(v, find(t, v, atlas.KindRepository, key), atlas.RelationBelongsTo); !slices.Equal(got, []string{account.Ref.Key}) {
 			t.Errorf("%s belongs to %v", key, got)
 		}
-	}
-}
-
-// A DIGITALOCEAN TEAM IS KEYED BY ITS NAME'S SLUG: a team's name may hold a
-// space, which an account's key may not, and the read of the team keys it
-// the same way, so the two name one entry.
-//
-// Mutation: key the account by the name lowercased, and a team named with a
-// space is withheld, so the company's DigitalOcean account is no entry.
-func TestADigitalOceanTeamWithASpaceIsAnAccount(t *testing.T) {
-	t.Parallel()
-	c := derive.AcmeCompany()
-	c.Integrations.DigitalOcean.Provisioning.Team = "Acme Labs"
-	v := read(c)
-	account := find(t, v, atlas.KindAccount, "digitalocean/acme-labs")
-	if account.Name != "DigitalOcean" {
-		t.Errorf("the team's account is named %q", account.Name)
 	}
 }
 

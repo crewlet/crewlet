@@ -1,12 +1,8 @@
 # ADR-0158: A bucket's settings are granted for one change, never by a level
 
 - **Status:** accepted
-- **Authority:** `internal/scaleway`
+- **Authority:** `internal/seataccess`
 - **Enforced-by:**
-  - `internal/scaleway.TestTheNeverGrantedListIsPinned`
-  - `internal/scaleway.TestABucketsSettingsAreGrantedForOneChange`
-  - `internal/scaleway.TestABucketGrantRidesThePolicyForItsHoursAndLeaves`
-  - `internal/scaleway.TestTheScalewayPageStatesWhatIsNeverGranted`
   - `internal/seataccess.TestAGrantForOneChangeIsNeverPermanentNorPastItsBound`
   - `internal/agent/builtin.TestAOneChangePermissionIsAskedForItsTargetAlone`
   - `internal/capability.TestASeatIsToldTheGrantsItsCredentialHolds`

@@ -16,7 +16,7 @@ The atlas draws what the engine already knows plus what people holding Atlas add
 
 | Lane | What fills it in this version |
 |---|---|
-| Entry | the zones the Cloudflare integration declares, the host names the engine answers at (`api.external_url`, `api.public.external_url`), and from the Cloudflare account every zone, every name an A, AAAA or CNAME record gives and what it points at, and every certificate pack ([what integrations read](../concepts/atlas.md#what-integrations-read)) |
+| Entry | the host names the engine answers at (`api.external_url`, `api.public.external_url`), the names in the DNS of AWS and what each points at, and the domains, names and certificates a connected module reads ([what integrations read](../concepts/atlas.md#what-integrations-read)) |
 | Services | Crewlet itself on its nodes, the containers on each server you [let the atlas read](#reading-inside-a-server), the services a Gitlet repository's deploy files declare (shown as likely; [what a repository's files declare](../concepts/atlas.md#what-a-repositorys-files-declare)), and what people add |
 | Runtime | each node of the engine's fleet (address for administrators only, marked internal), and the servers the SSH integration declares with the open ports of each one you let the atlas read |
 | Data | the engine's own event stream and object store as its nodes say them, the databases, queues and buckets a Gitlet repository's compose files, manifests and charts name (likely), and what people add |
@@ -72,7 +72,7 @@ The search takes a name or a key. The catalogue lists matches, and the map keeps
 
 ## The coverage line
 
-Under the toolbar, one line says how many entries the filters leave and which vendors they come from: "48 entries, from GitHub, Cloudflare, Gitlet and Anthropic". It never says the atlas is complete. When a read could not read a source in full it says which and why (Gitlet, for a person who does not use it), and it counts the values left out for looking like a credential, which are never shown.
+Under the toolbar, one line says how many entries the filters leave and which vendors they come from: "48 entries, from GitHub, AWS, Gitlet and Anthropic". It never says the atlas is complete. When a read could not read a source in full it says which and why (Gitlet, for a person who does not use it), and it counts the values left out for looking like a credential, which are never shown.
 
 ## The catalogue
 
@@ -87,7 +87,7 @@ A row whose entry an open Worklet task names says so beside its health ("2 open 
 - its name, key, health, owner and confidence, and the one line a person gave it;
 - what is wrong with it, in sentences;
 - **What it touches**: how many entries rely on it, how many it relies on and how many stand around it, counted off the small diagram under the sentence, which draws the entry among its neighbours in the map's look (what uses it, depends on, runs on, stands around it);
-- its facts, each with its source, how far it is trusted and when last seen ("seen by Cloudflare · confirmed · 4 min ago", "observed by sre · likely · turn");
+- its facts, each with its source, how far it is trusted and when last seen ("seen by AWS · confirmed · 4 min ago", "observed by sre · likely · turn");
 - **Work**: the first five open tasks that name it, the rest on its page;
 - **Recent changes**: the atlas's log for this entry, newest first, each line with who recorded it.
 
@@ -161,7 +161,7 @@ Pick several with their boxes to decide them together: **Accept as shown** confi
 
 ## Sources and Refresh now
 
-**Sources** (from the band, `#/company/atlas/sources`) lists each integration the atlas reads for the company: Cloudflare, GitHub, GitLab and the company's servers among them, once connected. DigitalOcean is read only once you give the atlas an optional [read-only token of its own](../integrations/digitalocean.md#let-the-atlas-read-the-team) there; until then its card says Not read yet, and nothing else is affected. Each is read whole on a timer (every hour unless [`atlas.refresh_interval_seconds`](../getting-started/configuration.md) says otherwise; an administrator changes it at the top of **Sources**, in place, no shorter than five minutes), and its card says how the last read went:
+**Sources** (from the band, `#/company/atlas/sources`) lists each integration the atlas reads for the company: GitHub, GitLab and the company's servers among them, once connected. Each is read whole on a timer (every hour unless [`atlas.refresh_interval_seconds`](../getting-started/configuration.md) says otherwise; an administrator changes it at the top of **Sources**, in place, no shorter than five minutes), and its card says how the last read went:
 
 - **Its state**: Read, Partly read (the read finished and was refused some part), Last read failed, or Not read yet, with when it was read and when next. A failed read is retried five minutes later, and the atlas keeps what the last whole read found.
 - **Its last whole read in figures**: entries held, calls made at the vendor (for servers, commands run), changes recorded, and **Values withheld**: how many values it left out for being shaped like a credential. They are counted and never shown anywhere.

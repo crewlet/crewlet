@@ -3,14 +3,10 @@
  * from Set up to its connection. Nothing outside this file names it.
  */
 
-import type {
-  AccessAnswer,
-  AccessLaneKey,
-  AccessOptions,
-  AccessSeatLane,
-} from "~/contract/access.ts";
+import type { AccessAnswer, AccessOptions, AccessSeatLane } from "~/contract/access.ts";
 import type { IntegrationsAnswer } from "~/contract/integrations.ts";
 import type { ModuleRow } from "~/contract/modules.ts";
+import type { CompanyDocument } from "~/protocol/index.ts";
 import type { SetupRequirement, SetupSeatState, SetupToolState } from "~/contract/setup.ts";
 
 export const DESK: ModuleRow = {
@@ -25,6 +21,7 @@ export const DESK: ModuleRow = {
     hosts: [],
     links: [],
     secrets: [],
+    people: null,
     box: [],
     events: [],
     tools: [],
@@ -34,12 +31,43 @@ export const DESK: ModuleRow = {
     servers: [],
     program: false,
     accounts: false,
+    ends: false,
+    jobs: [],
   },
   connections: [],
   logo: "",
   readme: "",
   licence: "",
 };
+
+/** The module as one that asks each person for their account there. */
+export const PEOPLED_DESK: ModuleRow = {
+  ...DESK,
+  logo: "<svg/>",
+  asks: {
+    ...DESK.asks,
+    people: {
+      label: "Desk member ID",
+      hint: [{ text: "Copy it from " }, { ui: ["Profile"] }],
+      mention: "@{id}",
+    },
+  },
+};
+
+/** `company` with the module connected twice, and a second module once. */
+export function withDesks(company: CompanyDocument): CompanyDocument {
+  const entry = { version: "1.0.0", digest: DESK.digest };
+  return {
+    ...company,
+    modules: { desk: entry, meter: entry },
+    integrations: {
+      ...company.integrations,
+      desk: { settings: {} },
+      desk_eu: { module: "desk", settings: {} },
+      meter: { settings: {} },
+    },
+  } as CompanyDocument;
+}
 
 const field = (name: string, over: Partial<SetupRequirement>): SetupRequirement =>
   ({
@@ -219,7 +247,7 @@ export function deskAccess(
   levels?: typeof LEVELS,
   says: Partial<AccessOptions> = SIGNED_IN,
 ): AccessAnswer {
-  const lane = key as AccessLaneKey;
+  const lane = key;
   return {
     kind: key,
     name: "Acme Desk",

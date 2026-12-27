@@ -207,6 +207,7 @@ var fieldsRead = map[string][]string{
 		"WorkingFor.Grants: working_for.grants",
 	},
 	"tracker": {
+		"ChangeSettlement.Host: mutation.change_settled.host",
 		"Comment.Act: mutation.comment.act",
 		"Comment.Deferral: mutation.comment.deferral",
 		"Comment.Removed: mutation.comment.removed",

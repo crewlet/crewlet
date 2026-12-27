@@ -42,23 +42,27 @@
 
 import { Children, createContext, useContext, useMemo, type ReactNode } from "react";
 import { ColorChip, Highlight, InlineCode, InlineRef, peelPunctuation } from "@crewlethq/ui";
-import { VendorMark } from "@crewlethq/icons";
 import { GlobeGlyph, MessageSquareGlyph, type GlyphSize } from "@crewlethq/icons/glyphs";
 import { href } from "~/app/router.tsx";
+import { AppMark } from "./AppMark.tsx";
 import { ArtifactLink, artifactAddress, artifactHref } from "./ArtifactLink.tsx";
 import { CutLine, NamedRef } from "./NamedRef.tsx";
 import { appRoute } from "~/lib/appRoute.ts";
 import {
-  checksLinks,
   codeHostOwners,
+  codeHosts,
+  referenceTarget,
+  repositoryTarget,
+  type ReferenceTarget,
+} from "~/lib/codeHosts.ts";
+import {
+  checksLinks,
   codeRoom,
   describeLink,
   inlineTokens,
   linkTarget,
   messageScope,
   NO_SCOPE,
-  referenceTarget,
-  repositoryTarget,
   type InlineToken as Token,
   type LinkDescription,
   type LinkMode,
@@ -344,7 +348,7 @@ function AddressAsWritten({
     <InlineRef
       mark={addressMark(said)}
       href={to}
-      kind={said.kind ?? undefined}
+      kind={said.app?.name}
       title={address}
       code={said.code}
       wrap
@@ -361,11 +365,7 @@ function AddressAsWritten({
  * evidence button); in a sentence the mark takes `InlineRef`'s square.
  */
 export function addressMark(said: LinkDescription, size?: GlyphSize): ReactNode {
-  return said.vendor ? (
-    <VendorMark vendor={said.vendor} size={size} data-vendor={said.vendor} />
-  ) : (
-    <GlobeGlyph size={size} />
-  );
+  return said.app ? <AppMark app={said.app} size={size} /> : <GlobeGlyph size={size} />;
 }
 
 /**
@@ -387,7 +387,7 @@ export function InertAddress({
   written: string;
 } & Edges) {
   return (
-    <InlineRef mark={addressMark(said)} kind={said.kind ?? undefined} title={raw} wrap {...edges}>
+    <InlineRef mark={addressMark(said)} kind={said.app?.name} title={raw} wrap {...edges}>
       {addressWords(written)}
     </InlineRef>
   );
@@ -416,8 +416,8 @@ function CodeHostToken({
   if (target === null) return asWords(token.text, edges);
   return (
     <InlineRef
-      mark={<VendorMark vendor={target.vendor} data-vendor={target.vendor} />}
-      kind={CODE_HOST_NAMES[target.vendor]}
+      mark={<AppMark app={target.app} />}
+      kind={target.app.name}
       href={links !== "text" && target.href !== null ? target.href : undefined}
       title={target.href ?? undefined}
       code
@@ -431,8 +431,8 @@ function CodeHostToken({
 /** Where a reference, a commit or a repository points, or null for words. */
 function codeHostTarget(
   token: Extract<Token, { kind: "reference" | "commit" | "repository" }>,
-  hosts: ReturnType<typeof useLinkHosts>,
-) {
+  hosts: readonly LinkHost[],
+): ReferenceTarget | null {
   switch (token.kind) {
     case "repository":
       return repositoryTarget(token.owner, token.repo, hosts);
@@ -447,14 +447,10 @@ function codeHostTarget(
   }
 }
 
-/** What a code host's mark says, read before its reference. */
-const CODE_HOST_NAMES = { github: "GitHub", gitlab: "GitLab" } as const;
-
 /** The company's one code host, as a commit with no repository is drawn with; null for none or two. */
-function soleCodeHost(hosts: ReturnType<typeof useLinkHosts>) {
-  const code = hosts.filter((h) => h.kind === "github" || h.kind === "gitlab");
-  const only = code.length === 1 ? code[0] : undefined;
-  return only ? { vendor: only.kind as "github" | "gitlab", href: null } : null;
+function soleCodeHost(hosts: readonly LinkHost[]): ReferenceTarget | null {
+  const [only, ...more] = codeHosts(hosts);
+  return only && more.length === 0 ? { app: only.app, href: null } : null;
 }
 
 function KeyToken({
@@ -616,7 +612,7 @@ function LabelledAsWritten({
 } & Edges) {
   const hosts = useLinkHosts();
   const said = describeLink(href, hosts);
-  const vendor = said?.vendor ?? null;
+  const app = said?.app ?? null;
   // A LINK TO ONE OF THIS DASHBOARD'S OWN PAGES (a page link a writer
   // inserted, `#/doclet/pages/…`) opens in place under `own`, rebuilt from its
   // path alone (`lib/appRoute.ts`); it was drawn inert, because the host rules
@@ -627,8 +623,8 @@ function LabelledAsWritten({
   return (
     <>
       <InlineRef
-        mark={vendor ? <VendorMark vendor={vendor} data-vendor={vendor} /> : undefined}
-        kind={vendor ? (said?.kind ?? undefined) : undefined}
+        mark={app ? <AppMark app={app} /> : undefined}
+        kind={app?.name}
         href={to ?? undefined}
         title={to === null ? href : undefined}
         wrap

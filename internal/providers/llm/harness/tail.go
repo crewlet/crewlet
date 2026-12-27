@@ -8,20 +8,9 @@ import (
 	"path/filepath"
 	"slices"
 	"time"
-)
 
-// tailPoll is how often every file a child's run is followed through is read
-// once its reader has caught up: a record file the harness keeps, and each of
-// the child's own output captures ([childRun.read]). It is also the tick of the
-// watcher that bounds the captures ([childRun.watch]) and of the [janitor].
-//
-// A tenth of a second: far under a model request's latency, so a request is
-// reported long before its calls need it (the host waits two seconds for a
-// call's request record), and a stat and read at that rate cost nothing. On
-// every harness probed a line reaches a file within milliseconds of a pipe, so
-// this is the one latency the captures add. As the watcher's tick, it bounds how
-// far past a bound a runaway writer gets (its rate times this).
-const tailPoll = 100 * time.Millisecond
+	"github.com/crewlet/crewlet/internal/providers/llm/harness/childrun"
+)
 
 // recordTail follows the file a harness keeps its record in, for a profile whose
 // record is not its stdout ([harnessprofile.SourceFile]).
@@ -37,7 +26,7 @@ type recordTail struct {
 	before  []string
 	owns    func(line string) (decided, owned bool)
 	foreign []string
-	split   *lineSplitter
+	split   *childrun.LineSplitter
 	done    chan struct{}
 }
 
@@ -52,7 +41,7 @@ func tailRecord(pattern string, owns func(string) (bool, bool), line func(string
 		pattern: pattern, before: before, owns: owns, done: make(chan struct{}),
 		// The same bound a stdout record's lines have: one line past the
 		// cap is skipped rather than held.
-		split: &lineSplitter{on: line},
+		split: &childrun.LineSplitter{On: line},
 	}
 	go t.follow(stop)
 	return func() { <-t.done }
@@ -60,7 +49,7 @@ func tailRecord(pattern string, owns func(string) (bool, bool), line func(string
 
 func (t *recordTail) follow(stop <-chan struct{}) {
 	defer close(t.done)
-	ticker := time.NewTicker(tailPoll)
+	ticker := time.NewTicker(childrun.Poll)
 	defer ticker.Stop()
 	var f *os.File
 	defer func() {
@@ -79,7 +68,7 @@ func (t *recordTail) follow(stop <-chan struct{}) {
 		for {
 			n, err := f.Read(chunk)
 			if n > 0 {
-				t.split.write(chunk[:n])
+				t.split.Feed(chunk[:n])
 			}
 			if err != nil || n == 0 {
 				return
@@ -92,7 +81,7 @@ func (t *recordTail) follow(stop <-chan struct{}) {
 			read()
 			// The last line, if the harness ended it without a newline.
 			if f != nil {
-				t.split.write([]byte("\n"))
+				t.split.Feed([]byte("\n"))
 			}
 			return
 		case <-ticker.C:

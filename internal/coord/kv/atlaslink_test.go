@@ -44,24 +44,24 @@ func TestEveryAtlasClassAtItsBoundIsReadAcrossALeafsLinkAtItsFirstAsk(t *testing
 	}{
 		{"a source's misses, by its key", atlasSourcesStream, 256 << 10, 1,
 			func(ctx context.Context, member *kv.FleetStore, value []byte) error {
-				return member.PutAtlasSourceMisses(ctx, "cloudflare", value)
+				return member.PutAtlasSourceMisses(ctx, "aws", value)
 			}, coord.MaxAtlasSourceMissesBytes, func(ctx context.Context, leaf *kv.FleetStore) (int, error) {
-				value, found, err := leaf.AtlasSourceMisses(ctx, "cloudflare")
+				value, found, err := leaf.AtlasSourceMisses(ctx, "aws")
 				return len(value), found1(found, err)
 			}},
 		{"the sources' standings", atlasSourcesStream, 36 << 10, 0,
 			func(ctx context.Context, member *kv.FleetStore, value []byte) error {
-				return member.PutAtlasSourceStatus(ctx, "cloudflare", value)
+				return member.PutAtlasSourceStatus(ctx, "aws", value)
 			}, coord.MaxAtlasSourceStandingBytes, func(ctx context.Context, leaf *kv.FleetStore) (int, error) {
 				all, err := leaf.AtlasSourceStatuses(ctx)
-				return len(all["cloudflare"]), found1(len(all) == 1, err)
+				return len(all["aws"]), found1(len(all) == 1, err)
 			}},
 		{"the refresh asks", atlasRefreshStream, 36 << 10, 0,
 			func(ctx context.Context, member *kv.FleetStore, value []byte) error {
-				return member.PutAtlasSourceRefresh(ctx, "cloudflare", value)
+				return member.PutAtlasSourceRefresh(ctx, "aws", value)
 			}, coord.SmallValueBytes, func(ctx context.Context, leaf *kv.FleetStore) (int, error) {
 				all, err := leaf.AtlasSourceRefreshes(ctx)
-				return len(all["cloudflare"]), found1(len(all) == 1, err)
+				return len(all["aws"]), found1(len(all) == 1, err)
 			}},
 		{"a host's code scans", atlasCodeStream, 36 << 10, 0,
 			func(ctx context.Context, member *kv.FleetStore, value []byte) error {

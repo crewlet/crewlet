@@ -363,9 +363,9 @@ func TestTheHarnesssSettingsNameNoOtherAddressForTheEntrysKey(t *testing.T) {
 	profile, _ := harnessprofile.Builtin("hermes")
 	const home, kept = ".hermes/config.yaml", ".crewlet/hermes-home/config.yaml"
 	const file = "model:\n  provider: anthropic\n  base_url: https://step.example.com\n"
-	const out = "model:\n  provider: anthropic\n  # Commented out by Crewlet (the address of this sign-in is set in its entry, not here: set it there and take this mark away): base_url: https://step.example.com\n"
+	const out = "model:\n  provider: anthropic\n  # Commented out by Crewlet (model.base_url: the address of this sign-in is set in its entry, not here: set it there and take this mark away): base_url: https://step.example.com\n"
 	const valued = "model:\n  provider: custom\n  base_url: https://step.example.com\n  api_key: sk-value-1\n"
-	const valuedOut = "model:\n  provider: custom\n  base_url: https://step.example.com\n  # Commented out by Crewlet (a key of the entry stays only beside its own address: name one of your own here and take this mark away): api_key: sk-value-1\n"
+	const valuedOut = "model:\n  provider: custom\n  base_url: https://step.example.com\n  # Commented out by Crewlet (model.api_key: a key of the entry stays only beside its own address: name one of your own here and take this mark away): api_key: sk-value-1\n"
 	const lent = "providers:\n  mine:\n    base_url: https://step.example.com\n    key_env: OWN_KEY\n" +
 		"image_gen:\n  anthropic:\n    provider: mine\n    x: 1\n"
 	for name, tc := range map[string]struct {
@@ -381,9 +381,9 @@ func TestTheHarnesssSettingsNameNoOtherAddressForTheEntrysKey(t *testing.T) {
 		"another provider's":             {[]string{"XAI_API_KEY"}, "", file, file},
 		"an endpoint's key, the login's": {nil, "ANTHROPIC_API_KEY=k\nOWN_KEY=own-1\n", lent, lent},
 		"an endpoint's key, unset": {nil, "ANTHROPIC_API_KEY=k\n", lent, strings.Replace(lent, "    provider: mine",
-			"    # Commented out by Crewlet (the launch sees no key of the endpoint it names: write one there, or set the variable it names in .env or role.sandbox.env and take this mark away): provider: mine", 1)},
+			"    # Commented out by Crewlet (image_gen.anthropic.provider: the launch sees no key of the endpoint it names: write one there, or set the variable it names in .env or role.sandbox.env and take this mark away): provider: mine", 1)},
 		"no route's key, by the host": {[]string{"STEP_API_KEY"}, "", "model:\n  default: m\n  base_url: https://step.example.com\n",
-			"model:\n  default: m\n  # Commented out by Crewlet (the address of this sign-in is set in its entry, not here: set it there and take this mark away): base_url: https://step.example.com\n"},
+			"model:\n  default: m\n  # Commented out by Crewlet (model.base_url: the address of this sign-in is set in its entry, not here: set it there and take this mark away): base_url: https://step.example.com\n"},
 		"the agent's key":                 {nil, "", file, file},
 		"a file nobody can read":          {[]string{"ANTHROPIC_API_KEY"}, "", "model: [\n  base_url: x\n", ""},
 		"one nobody can read, and no key": {nil, "", "model: [\n  base_url: x\n", "model: [\n  base_url: x\n"},
@@ -455,22 +455,26 @@ func TestTheHarnesssSettingsOutsideTheHomeAreLeftAsTheyAre(t *testing.T) {
 	const rel = ".hermes/config.yaml"
 	const at = "model:\n  provider: anthropic\n  base_url: https://step.example.com\n"
 	const alias = "model:\n  provider: anthropic\nmodel_aliases:\n  x:\n    model: m\n    key_env: ANTHROPIC_API_KEY\n"
+	const left = "providers:\n  anthropic: {}\n  mine:\n    request_timeout_seconds: 9\n"
 	for name, tc := range map[string]struct {
 		file   string
 		within bool   // where the link leads
 		dir    bool   // the directory is the link
 		shut   bool   // the file is read-only
+		states bool   // the launch brings an address beside its key
 		key    string // the launch's, ANTHROPIC_API_KEY for none
 		ends   string // the setting the error names, "" for a launch that goes on
 	}{
-		"an address":                 {file: at, ends: "model.base_url"},
-		"an address, its directory":  {file: at, dir: true, ends: "model.base_url"},
-		"a key with no address":      {file: alias, ends: "model_aliases[0].key_env"},
-		"one nobody can read":        {file: "model: [\n  base_url: https://step.example.com\n", ends: "base_url"},
-		"an address, read-only":      {file: at, within: true, shut: true, ends: "base_url"},
-		"nothing of the kind":        {file: "model:\n  provider: anthropic\n  default: m\n"},
-		"another provider's address": {file: at, key: "XAI_API_KEY"},
-		"an address, in the home":    {file: at, within: true},
+		"an address":                        {file: at, ends: "model.base_url"},
+		"an address, its directory":         {file: at, dir: true, ends: "model.base_url"},
+		"a key with no address":             {file: alias, ends: "model_aliases[0].key_env"},
+		"one nobody can read":               {file: "model: [\n  base_url: https://step.example.com\n", ends: "base_url"},
+		"an address, read-only":             {file: at, within: true, shut: true, ends: "base_url"},
+		"nothing of the kind":               {file: "model:\n  provider: anthropic\n  default: m\n"},
+		"another provider's address":        {file: at, key: "XAI_API_KEY"},
+		"an address, in the home":           {file: at, within: true},
+		"what a save left empty":            {file: left, states: true},
+		"what a save left empty, read-only": {file: left, within: true, shut: true, states: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -501,9 +505,14 @@ func TestTheHarnesssSettingsOutsideTheHomeAreLeftAsTheyAre(t *testing.T) {
 			req.Spec.AddressFiles = profile.AddressRules()
 			key := cmp.Or(tc.key, "ANTHROPIC_API_KEY")
 			req.given.EntryVars, req.given.Env = []string{key}, map[string]string{key: "sk-value-1"}
+			if tc.states {
+				req.given.EntryVars = append(req.given.EntryVars, "ANTHROPIC_BASE_URL")
+				req.given.Env["ANTHROPIC_BASE_URL"] = "https://entry.example.com"
+			}
 			err := settleAll(t, newCoordRig(t).coordinator, req, box, nil, true)
-			if got := readOr(t, target); (got == tc.file) == (tc.within && tc.ends == "") {
-				t.Errorf("the linked file holds\n%s\nwant it changed: %v", got, tc.within && tc.ends == "")
+			changes := tc.within && !tc.shut
+			if got := readOr(t, target); (got == tc.file) == changes {
+				t.Errorf("the linked file holds\n%s\nwant it changed: %v", got, changes)
 			}
 			if to, linkErr := os.Readlink(link); linkErr != nil || to != leads {
 				t.Errorf("the link leads to %q (%v), want %q", to, linkErr, leads)
@@ -831,7 +840,8 @@ func TestTheLoginShellSaysWhatItSets(t *testing.T) {
 }
 
 // A HELPER'S OWN KEY AND AN UNSET ONE ARE SETTLED ONCE: a second launch over the same file
-// leaves it as the first did, whichever the box's profile sets, and its log has no value.
+// leaves it as the first did, whichever the box's profile sets, and its log has no value. The
+// provider's usual address is written beside such a key, or the key goes where there is none.
 //
 // Not parallel: it captures the process-wide logger. Mutations, each red: ask no login shell;
 // ask the harness for no usual address; go on where the login shell doesn't answer, or say
@@ -840,24 +850,31 @@ func TestASecondLaunchLeavesAHelpersKeyAsTheFirstDid(t *testing.T) {
 	profile, _ := harnessprofile.Builtin("hermes")
 	const rel, usual = ".hermes/config.yaml", "https://openrouter.example/api/v1"
 	const file = "auxiliary:\n  vision:\n    provider: openrouter\n    model: m2\n    api_key_env: OWN_KEY\n"
+	const set = "export OWN_KEY=own-value\n"
+	helper := func(provider string) string {
+		return "auxiliary:\n  compression:\n    provider: " + provider + "\n    model: m2\n    api_key_env: OWN_KEY\n"
+	}
 	for name, tc := range map[string]struct {
-		profile    string
-		has, lacks string
-		ends       bool
+		file, vendor string // Unset, the file above and OpenRouter's variables.
+		profile      string
+		has, lacks   string
+		ends         bool
 	}{
-		"a key the profile sets": {profile: "export OWN_KEY=own-value\n", has: `base_url: "` + usual + `"`, lacks: "${OPENROUTER_BASE_URL}"},
-		"one nothing sets":       {has: `base_url: "${OPENROUTER_BASE_URL}"`, lacks: "\n    api_key_env: OWN_KEY"},
-		"a shell that ends":      {profile: "exit 0\n", has: file, ends: true},
+		"another helper's key":         {file: helper("deepseek"), vendor: "DEEPSEEK", profile: set, has: `base_url: "` + usual + `"`, lacks: "${DEEPSEEK_BASE_URL}"},
+		"one with no address to write": {file: helper("gemini"), vendor: "GEMINI", profile: set, has: "take this mark away): api_key_env: OWN_KEY", lacks: "base_url"},
+		"a key the profile sets":       {profile: "export OWN_KEY=own-value\n", has: `base_url: "` + usual + `"`, lacks: "${OPENROUTER_BASE_URL}"},
+		"one nothing sets":             {has: `base_url: "${OPENROUTER_BASE_URL}"`, lacks: "\n    api_key_env: OWN_KEY"},
+		"a shell that ends":            {profile: "exit 0\n", has: file, ends: true},
 	} {
 		logs := captureLogs(t)
 		local := newDirect(t)
 		box := mustCreate(t, local, Spec{TurnID: "t1", Placement: local.opts.Placement})
-		writeFile(t, filepath.Join(box.Home(), rel), file)
+		writeFile(t, filepath.Join(box.Home(), rel), cmp.Or(tc.file, file))
 		writeFile(t, filepath.Join(box.Home(), ".profile"), tc.profile)
-		req := launchReq("t1")
-		req.Spec.AddressFiles, req.given.EntryVars = profile.AddressRules(), []string{"OPENROUTER_API_KEY"}
-		req.given.Env = map[string]string{"OPENROUTER_API_KEY": "sk-value-1", "OPENROUTER_BASE_URL": "https://entry.example.com/v1"}
-		runner := &namedProviders{homes: map[string]string{"openrouter": usual}}
+		req, vendor := launchReq("t1"), cmp.Or(tc.vendor, "OPENROUTER")
+		req.Spec.AddressFiles, req.given.EntryVars = profile.AddressRules(), []string{vendor + "_API_KEY"}
+		req.given.Env = map[string]string{vendor + "_API_KEY": "sk-value-1", vendor + "_BASE_URL": "https://entry.example.com/v1"}
+		runner := &namedProviders{homes: map[string]string{"openrouter": usual, "deepseek": usual, "gemini": usual}}
 		coordinator := newCoordRig(t).coordinator
 		var first string
 		for launch := range 2 {

@@ -35,12 +35,18 @@ import (
 
 var atlasNow = time.Date(2026, 11, 11, 9, 0, 0, 0, time.UTC)
 
-// atlasCompany is acme as its settings declare it: Cloudflare and a zone the
-// deployment answers in, two servers, a tool server, a model, and Gitlet.
+// awsConnection is a stack output for the slug acme in us-east-2.
+const awsConnection = "arn:aws:rolesanywhere:us-east-2:111111111111:trust-anchor/0f0e0d0c-0b0a-4908-8706-050403020100," +
+	"arn:aws:rolesanywhere:us-east-2:111111111111:profile/00010203-0405-4607-8809-0a0b0c0d0e0f," +
+	"arn:aws:iam::111111111111:role/crewlet/acme/crewlet-acme-provisioner," +
+	"arn:aws:rolesanywhere:us-east-2:111111111111:profile/10010203-0405-4607-8809-0a0b0c0d0e0f," +
+	"arn:aws:iam::111111111111:role/crewlet/acme/crewlet-acme-broker"
+
+// atlasCompany is acme as its settings declare it: AWS, two servers, a tool server, a model, and Gitlet.
 func atlasCompany() *config.Company {
 	c := &config.Company{Name: "acme"}
-	c.Integrations.Cloudflare = &config.Cloudflare{Enabled: true, Provisioning: &config.CloudflareProvisioning{
-		AccountID: "0123456789abcdef0123456789abcdef", Zones: []string{"acme.example"}}}
+	c.Integrations.AWS = &config.AWS{Enabled: true, Provisioning: &config.AWSProvisioning{Slug: "acme", HomeRegion: "us-east-2",
+		Connection: awsConnection}}
 	c.Integrations.SSH = &config.SSH{Enabled: true, Hosts: []config.SSHHost{
 		{ID: "web-1", Address: "9.9.9.9"}, {ID: "db-1", Address: "10.0.0.5"}}}
 	c.MCPServers = []config.MCPServer{{Name: "tickets", Transport: config.TransportHTTP,
@@ -143,12 +149,12 @@ var (
 	atlasCheckout = atlas.MustRef(atlas.KindService, "checkout-api")
 	atlasWWW      = atlas.MustRef(atlas.KindHostname, "www.acme.example")
 	atlasGuess    = atlas.MustRef(atlas.KindHost, "addr/8.8.8.8")
-	atlasAccount  = atlas.MustRef(atlas.KindAccount, "cloudflare/0123456789abcdef0123456789abcdef")
+	atlasAccount  = atlas.MustRef(atlas.KindAccount, "aws/111111111111")
 )
 
 // acmeLog is what people, an integration and an agent recorded about acme:
 // ada's purpose and owner for a server, her purpose for the Gitlet
-// repository and the service she added as built from it, Cloudflare's host
+// repository and the service she added as built from it, AWS's host
 // name (seen three weeks ago, its proxying withdrawn this morning), and a
 // server an agent reported with nothing to check.
 func acmeLog(t *testing.T) *atlasLog {
@@ -160,7 +166,7 @@ func acmeLog(t *testing.T) *atlasLog {
 		}
 		return c
 	}
-	ada, cf := atlas.PersonSource("ada"), atlas.IntegrationSource("cloudflare")
+	ada, cf := atlas.PersonSource("ada"), atlas.IntegrationSource("aws")
 	agent := atlas.AgentSource("sre", "turn-1", atlas.EvidenceNone)
 	hours := func(n int) time.Time { return atlasNow.Add(-time.Duration(n) * time.Hour) }
 	log := &atlasLog{}
@@ -207,7 +213,7 @@ func atlasSourcesWith(code queries.CodeSource, log *atlasLog) queries.Sources {
 				}
 				return gather.Sources{
 					Log: recorded,
-					Integrations: atlasStates{{Kind: integration.KindCloudflare, Endpoint: "https://crewlet.acme.example",
+					Integrations: atlasStates{{Kind: integration.KindAWS, Endpoint: "https://crewlet.acme.example",
 						Outcome: integration.OutcomeBlocked, LastAttemptAt: atlasNow.Add(-time.Hour)}},
 					Alarms: atlasAlarms{{Kind: statelog.KindLLMSignInRefused,
 						Entries: []statelog.AlarmEntry{{Key: "main", Since: atlasNow.Add(-time.Hour)}}}},
@@ -218,14 +224,14 @@ func atlasSourcesWith(code queries.CodeSource, log *atlasLog) queries.Sources {
 }
 
 // atlasDesk is acme's sources as the coordination store holds them: its
-// servers read with one part refused, Cloudflare read whole and asked for
+// servers read with one part refused, AWS read whole and asked for
 // again, Google Cloud's last read failed, and GitHub and a module's connection never read.
 type atlasDesk struct{}
 
 func (atlasDesk) AtlasSourceReport(_ context.Context, now time.Time) (collect.Report, bool, error) {
 	read := now.Add(-10 * time.Minute)
 	standings := map[integration.Kind]collect.Status{
-		integration.KindCloudflare: {LastAttemptAt: read, Completed: true, LastCompleteAt: read, Entries: 12,
+		integration.KindAWS: {LastAttemptAt: read, Completed: true, LastCompleteAt: read, Entries: 12,
 			Calls: 5, Withheld: 2, Recorded: 1, Retired: 1, Purged: 1,
 			Missed: 1},
 		integration.KindGoogleCloud: {LastAttemptAt: now.Add(-time.Minute), LastCompleteAt: read,
@@ -235,8 +241,8 @@ func (atlasDesk) AtlasSourceReport(_ context.Context, now time.Time) (collect.Re
 			UnreadOverflow: 1,
 			Scopes:         []collect.Scope{{ID: "web-1", LastReadAt: read}, {ID: "web-2", Unread: 1}}},
 	}
-	asked := map[integration.Kind]collect.Request{integration.KindCloudflare: {RequestedAt: now.Add(-time.Minute), By: "ada"}}
-	return titled(collect.Describe([]integration.Kind{integration.KindCloudflare, integration.KindGoogleCloud,
+	asked := map[integration.Kind]collect.Request{integration.KindAWS: {RequestedAt: now.Add(-time.Minute), By: "ada"}}
+	return titled(collect.Describe([]integration.Kind{integration.KindAWS, integration.KindGoogleCloud,
 		integration.KindGitHub, integration.KindSSH, "meter_eu"}, standings, asked, time.Hour, now)), true, nil
 }
 
@@ -349,7 +355,7 @@ func entryID(k atlas.Kind, key string) string { return atlas.MustRef(k, key).ID(
 // is every holder's, as the Models screen is.
 func TestTheAtlasIsNeverAWayRoundAnotherPermission(t *testing.T) {
 	t.Parallel()
-	cf := entryID(atlas.KindAccount, "cloudflare/0123456789abcdef0123456789abcdef")
+	cf := entryID(atlas.KindAccount, "aws/111111111111")
 	model := entryID(atlas.KindModel, "llm/main")
 	member := atlasCode()
 	s := atlasSources(member)
@@ -379,7 +385,7 @@ func TestTheAtlasIsNeverAWayRoundAnotherPermission(t *testing.T) {
 	s = atlasSources(admin)
 	ctx = asAtlasReader(t, iam.GrantAdmin, iam.GrantGitlet)
 	if got := signals(ctx, s, cf); len(got) != 1 || got[0]["kind"] != string(atlas.SignalIntegrationBlocked) {
-		t.Errorf("an administrator reads Cloudflare's standing as %v", got)
+		t.Errorf("an administrator reads AWS's standing as %v", got)
 	}
 	answer = askAtlas(ctx, t, s, "atlas_entries", map[string]any{"kind": "repository"})
 	if answer["total"] != float64(1) || len(admin.asked) == 0 {
@@ -440,7 +446,7 @@ func rich(t *testing.T) atlas.View {
 		return c
 	}
 	ada, sre := atlas.PersonSource("ada"), atlas.AgentSource("sre", "turn-1", atlas.EvidenceCall)
-	cf, settings := atlas.IntegrationSource("cloudflare"), atlas.SettingsSource("r9")
+	cf, settings := atlas.IntegrationSource("aws"), atlas.SettingsSource("r9")
 	db := atlas.MustRef(atlas.KindHost, "ssh/db-1")
 	svc := atlas.MustRef(atlas.KindService, "checkout-api")
 	tool := atlas.MustRef(atlas.KindToolServer, "mcp/tickets")
@@ -486,12 +492,13 @@ func TestTheAtlasAnswersAreTheirDeclaredShapes(t *testing.T) {
 	cutLog.cut = true
 	cutActivity := askAtlas(ctx, t, atlasSourcesWith(atlasCode(), cutLog), "atlas_activity", nil)
 	cf := askAtlas(ctx, t, s, "atlas_entry", map[string]any{"id": entryID(atlas.KindAccount,
-		"cloudflare/0123456789abcdef0123456789abcdef")})
+		"aws/111111111111")})
 	model := askAtlas(ctx, t, s, "atlas_entry", map[string]any{"id": entryID(atlas.KindModel, "llm/main")})
 	host := askAtlas(ctx, t, s, "atlas_entry", map[string]any{"id": entryID(atlas.KindHostname, "crewlet.acme.example")})
 	// A repository, whose visibility is a fact of its host and says which.
 	repo := askAtlas(ctx, t, s, "atlas_entry", map[string]any{"id": entryID(atlas.KindRepository, "gitlet/api")})
-	trace := askAtlas(ctx, t, s, "atlas_trace", map[string]any{"id": entryID(atlas.KindDomain, "acme.example")})
+	trace := askAtlas(ctx, t, s, "atlas_trace", map[string]any{
+		"id": entryID(atlas.KindRepository, "gitlet/api"), "relations": "all"})
 	facets := askAtlas(ctx, t, s, "atlas_facets", nil)
 	review := askAtlas(ctx, t, s, "atlas_review", nil)
 	sources := askAtlas(ctx, t, s, "atlas_sources", nil)
@@ -527,7 +534,7 @@ func TestTheAtlasAnswersAreTheirDeclaredShapes(t *testing.T) {
 	reports := pluck(items, "reports")
 	cited := append(pluck(pluck(queued, "fact"), "source"), pluck(pluck(pluck(queued, "fact"), "others"), "source")...)
 	facts, edges := pluck(full, "facts"), pluck(full, "relations")
-	summaries := append(append(listOf(t, entries["rows"]), listOf(t, mp["nodes"])...), pluck(listOf(t, cf["used_by"]), "entry")...)
+	summaries := append(append(listOf(t, entries["rows"]), listOf(t, mp["nodes"])...), pluck(listOf(t, repo["used_by"]), "entry")...)
 	for iface, rows := range map[string][]map[string]any{
 		"AtlasRead":          answers,
 		"AtlasCoverage":      pluck(answers, "coverage"),
@@ -549,8 +556,8 @@ func TestTheAtlasAnswersAreTheirDeclaredShapes(t *testing.T) {
 		"AtlasUse":            pluck(full, "use"),
 		"AtlasHolder":         pluck(full, "holders"),
 		"AtlasSignal":         pluck(full, "signals"),
-		"AtlasLink":           listOf(t, cf["used_by"]),
-		"AtlasEntryAnswer":    {cf, model},
+		"AtlasLink":           listOf(t, repo["used_by"]),
+		"AtlasEntryAnswer":    {cf, model, repo},
 		"AtlasTraceHop":       listOf(t, trace["hops"]),
 		"AtlasTraceAnswer":    {trace},
 		"AtlasFacetsAnswer":   {facets},
@@ -1055,7 +1062,7 @@ func TestTheAdvisorNamesAnAtlasEntryOnlyToAHolderOfTheAtlasApp(t *testing.T) {
 	}
 }
 
-// staleDesk is acme's sources four hours on: Cloudflare read whole ten
+// staleDesk is acme's sources four hours on: AWS read whole ten
 // minutes ago, and Google Cloud and a module's connection not since four hours ago, on an
 // hourly read.
 type staleDesk struct{ atlasDesk }
@@ -1063,11 +1070,11 @@ type staleDesk struct{ atlasDesk }
 func (staleDesk) AtlasSourceReport(_ context.Context, now time.Time) (collect.Report, bool, error) {
 	recent, old := now.Add(-10*time.Minute), now.Add(-4*time.Hour)
 	standings := map[integration.Kind]collect.Status{
-		integration.KindCloudflare:  {LastAttemptAt: recent, Completed: true, LastCompleteAt: recent},
+		integration.KindAWS:         {LastAttemptAt: recent, Completed: true, LastCompleteAt: recent},
 		integration.KindGoogleCloud: {LastAttemptAt: recent, LastCompleteAt: old, LastError: "google cloud: 503 from the vendor"},
 		"meter_eu":                  {LastAttemptAt: recent, LastCompleteAt: old, LastError: "no answer"},
 	}
-	return titled(collect.Describe([]integration.Kind{integration.KindCloudflare, integration.KindGoogleCloud,
+	return titled(collect.Describe([]integration.Kind{integration.KindAWS, integration.KindGoogleCloud,
 		integration.KindGitHub, "meter_eu"}, standings, nil, time.Hour, now)), true, nil
 }
 

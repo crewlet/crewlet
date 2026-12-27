@@ -254,7 +254,12 @@ func (r *reader) settleProbes(d *Definition, values map[half]map[string]*held) {
 		if !own {
 			c.at.fail("asks about nothing the company named: one argument that is not optional needs from")
 		}
-		if c.probe.Holds == nil && c.probe.HoldsBy == "" && d.Company.Check == nil {
+		switch {
+		// WHETHER THE AGENTS' ACCOUNTS MAY MAKE IT is nothing a request of the company's says.
+		case d.Program != nil && d.Program.AsAgents && (c.probe.By == ByProgram) != (c.probe.HoldsBy == ByProgram):
+			c.at.fail("is made by the program or has its holds by it, and the other is a request of the company's: " +
+				"the program looks as the agents (program.looks_as)")
+		case c.probe.Holds == nil && c.probe.HoldsBy == "" && d.Company.Check == nil:
 			c.at.fail("needs holds, a request that says whether the credential may make it: there is no company.check that would")
 		}
 	}

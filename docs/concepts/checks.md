@@ -26,7 +26,7 @@ A check is a typed spec. A model fills it in; the engine validates every field a
 
 - **Bound targets.** A repository, app, zone, project, monitor, seat or host must be one of the company's: from its config, or a record the engine wrote from the vendor's own API. Other parameters (a workflow file, a branch, a track) are held to a strict pattern under a bound one. A value a model read somewhere, such as another organisation's repository or a lookalike host, is refused. A plan and a watch bind the same values and hosts; in a plan, an integration's probes and values are offered only where the person may read its setup.
 - **Conditions.** `equals`, `not_equals`, `exists`, `absent`, `contains`, `at_least`, `at_most` (numbers) and `changed` (against the first reading). A value is at most 200 bytes and never shaped like a credential. A `requirement` or `agent` check is decided by its own outcome and takes no condition.
-- **Results.** `passed`, `failed`, `unknown` (a first reading kept to compare with, or a requirement the engine cannot see), `pending` (a vendor probe read something still in progress that does not meet the condition yet) or `error` (the read was refused or failed, a requirement whose route answers `unread` among them, which a plan records as `unread` in the route's words), with the engine's own sentence. A plan's card says it in a person's words, built from the check's own fields and never from a step's text: an agent's row at an integration by the agent, the vendor and the Agents tab's word for its status ("Site Reliability Engineer's App Store Connect row is not Refused"), any other read by what its route reaches and its field, a value the model wrote quoted and kept to letters, marks, digits, spaces and a key's punctuation, and a name it wrote put in words only where the engine knows it (a lane, an integration, a field the answer or probe declares) and quoted otherwise; a watch names the route's path, which the agent acting on it reads. Only a settled reading fails: a run queued or running, check runs not all finished with none failed, a deployment queued, in progress or not reported on yet, a Play release still rolling out (`inProgress`) and a Cloudflare zone initializing or pending are each `pending`, and so is what [a module's own check](#an-installed-modules-checks) says is. A reading that already meets the condition passes, and a `changed` check compares only a settled reading.
+- **Results.** `passed`, `failed`, `unknown` (a first reading kept to compare with, or a requirement the engine cannot see), `pending` (a vendor probe read something still in progress that does not meet the condition yet) or `error` (the read was refused or failed, a requirement whose route answers `unread` among them, which a plan records as `unread` in the route's words), with the engine's own sentence. A plan's card says it in a person's words, built from the check's own fields and never from a step's text: an agent's row at an integration by the agent, the vendor and the Agents tab's word for its status ("Site Reliability Engineer's App Store Connect row is not Refused"), any other read by what its route reaches and its field, a value the model wrote quoted and kept to letters, marks, digits, spaces and a key's punctuation, and a name it wrote put in words only where the engine knows it (a lane, an integration, a field the answer or probe declares) and quoted otherwise; a watch names the route's path, which the agent acting on it reads. Only a settled reading fails: a run queued or running, check runs not all finished with none failed, a deployment queued, in progress or not reported on yet, and a Play release still rolling out (`inProgress`) are each `pending`, and so is what [a module's own check](#an-installed-modules-checks) says is. A reading that already meets the condition passes, and a `changed` check compares only a settled reading.
 
 ## No one's words reach the model through a check
 
@@ -44,13 +44,11 @@ Each built-in probe is declared in its integration's package and runs on that in
 | GitHub | `deployment` | repo, environment | the newest deployment's newest state | the same; Deployments (Read) |
 | Google Play | `track` | app, track | the newest release on a track: its status and version codes, in an edit that is discarded | the watching agent's own Google identity in a watch; the company reader in a plan; View app information |
 | Google Play | `app_reachable` | app | whether the Android Publisher API answers for the app, and why not (`not_found`, `permission_denied`) | the same |
-| Cloudflare | `dns_record` | zone, name, type | whether the record exists, and its address for A, AAAA and CNAME (never a TXT record's words) | the provisioner token; Zone Read and DNS Read |
-| Cloudflare | `zone_status` | zone | the zone's activation | the provisioner token; Zone Read |
 | Google Cloud | `api_enabled` | project, service | whether a service is `ENABLED` or `DISABLED` | the company's Google identity, only on projects where it holds `serviceusage.services.get` |
 
 ### An installed module's checks
 
-A module's definition can write checks down, and each connection to it has them as `vendor_probe`s under the connection's name (`desk_eu.queue`). They are held to every rule on this page: a check only reads, with the company's own credentials, and goes the moment the connection does.
+A module's definition can write checks down, and each connection to it has them as `vendor_probe`s under the connection's name (`desk_eu.queue`). They are held to every rule on this page: a check only reads, with the company's own credentials, and goes the moment the connection does. Where the module's program [looks as the agents](atlas.md#what-a-modules-program-reads), a check it makes reads with the accounts of those that are on there.
 
 ```yaml
 checks:
@@ -71,7 +69,7 @@ checks:
 - **Arguments.** Each is one of the company's own values (`from`), or a text of a `shape`. At least one that is not optional is the company's own, and the request uses every one.
 - **`said`** is the reading in a sentence. It takes only a status, an id, a version, a number or a time. Where a field holds anything else, or nothing, the engine's own sentence stands alone.
 - **`pending`** is an answer about something not settled yet, in the conditions the rest of the definition uses.
-- **`holds`** is a request the vendor says yes to where the credential may make the check. Without it the check is offered where `company.check` passes.
+- **`holds`** is a request the vendor says yes to where the credential may make the check. Without it the check is offered where `company.check` passes. A program that looks as the agents answers it itself, for the checks it makes and for no other.
 - Something the vendor doesn't have is a reading with no value, so `absent` passes.
 
 An argument can also be one of what the connection has [on the atlas](atlas.md#what-a-modules-program-reads): `from: {atlas: service}` takes the services the vendor reported, by the name the vendor gives them. With a setting beside it, it is one of either.
@@ -96,7 +94,6 @@ The program gets the check's name and arguments and gives a value for each field
 
 An engine fetch of any address a model names would carry what the model read to whoever runs that address, with no click. So a `public_url` check reads only:
 
-- the company's Cloudflare zones and every name under them;
 - the public addresses of atlas entries;
 - the domains or host names a connected module's program reported, where its definition [says they are the company's](atlas.md#what-a-modules-program-reads);
 - a Google Play app's store listing (`play.google.com/store/apps/details?id=<app>`);

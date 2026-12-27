@@ -18,6 +18,7 @@ import (
 // coord.AtlasCodeGitlet and a forge's under its kind.
 type Scans interface {
 	AtlasCodeScans(ctx context.Context, host string) (map[string][]byte, error)
+	AtlasCodeHosts(ctx context.Context) ([]string, error)
 	AtlasCodeScan(ctx context.Context, host, repo string) ([]byte, bool, error)
 	PutAtlasCodeScan(ctx context.Context, host, repo string, value []byte) error
 	DeleteAtlasCodeScan(ctx context.Context, host, repo string) error

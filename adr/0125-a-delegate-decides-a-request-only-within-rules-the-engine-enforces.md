@@ -36,7 +36,7 @@
   - `internal/github.TestADeclaredCheckPassesOnlyAsASuccessfulRunOnTheHead`
   - `internal/github.TestAPlanWithoutProtectionRequiresNothingOfGitHub`
   - `internal/github.TestAFreePlansBranchStandsOnTheChecksARuleDeclares`
-  - `internal/config.TestARuleRequiresChecksOnlyOfAGitHubBranchItReleases`
+  - `internal/config.TestARuleRequiresChecksOnlyOfABranchItReleases`
   - `internal/agent/builtin.TestAFreePlanReleaseStandsOnTheChecksItsRuleDeclares`
   - `internal/codehost.TestADeclaredCheckPassesOnlyAsOneSomebodyRan`
   - `internal/delegated.TestASubjectIsWhatARequestDecidesNeverItsWording`

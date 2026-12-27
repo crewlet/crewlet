@@ -41,22 +41,19 @@ import {
   useGatheredAccessDraft,
 } from "./assistantDraft.ts";
 import {
-  DO_TOKENS_PAGE,
   NEUTRAL_LANE,
+  ago,
   metaAdsIdentityAnswer,
   appleAdsAnswer,
   appStoreConnectAnswer,
   appStoreConnectIdentityAnswer,
   awsAnswer,
-  cloudflareAnswer,
-  cloudflareGrantsAnswer,
-  scalewayGrantsAnswer,
+  robotsAnswer,
+  robotsGrantsAnswer,
+  cloudGrantsAnswer,
   confluenceAnswer,
   PAGER,
   pagerAnswer,
-  digitaloceanAnswer,
-  digitaloceanRetiredAnswer,
-  digitaloceanWaitingAnswer,
   githubAnswer,
   gitlabAnswer,
   googleCloudAnswer,
@@ -64,7 +61,8 @@ import {
   neutralAnswer,
   offLane,
   onLane,
-  scalewayAnswer,
+  CLOUD_PROD,
+  cloudAnswer,
   seat,
   gaEntry,
   googleAnalyticsAnswer,
@@ -80,7 +78,6 @@ const calls = vi.hoisted(() => ({
   save: [] as unknown[],
   act: [] as unknown[],
   install: [] as unknown[],
-  credential: [] as unknown[],
   identity: [] as unknown[],
   useCompany: [] as unknown[],
   stepUp: false,
@@ -149,22 +146,6 @@ vi.mock("~/lib/seatAccess/api.ts", async (actual) => {
         calls.install.push({ kind, handle, lane });
         return { url: "https://slack.com/oauth/v2/authorize?state=one-use" };
       }),
-      credential: vi.fn(async (kind: string, handle: string, lane: string, value: string) => {
-        calls.credential.push({ kind, handle, lane, value });
-        return {
-          verdict: {
-            outcome: "works",
-            summary: "Works. The token is sealed for this agent.",
-            facts: [
-              { label: "Account", value: "Alex" },
-              { label: "Team", value: "acme" },
-              { label: "Level", value: "Operate" },
-              { label: "Sealed as", value: "DIGITALOCEAN_TOKEN_PM" },
-            ],
-          },
-          access: { ...digitaloceanAnswer(), revision: "rev-8" },
-        };
-      }),
       identity: vi.fn(async (kind: string, handle: string, lane: string, body: unknown) => {
         calls.identity.push({ kind, handle, lane, body });
         if (identityFails.on) throw new Error("the engine did not answer");
@@ -201,7 +182,6 @@ beforeEach(() => {
   calls.save = [];
   calls.act = [];
   calls.install = [];
-  calls.credential = [];
   calls.identity = [];
   calls.useCompany = [];
   calls.stepUp = false;
@@ -250,7 +230,7 @@ function draw(
         <AppAnnouncer />
         <AgentsAccess
           kind={answer.kind}
-          name={laneWords({ key: answer.options[0]!.lane }).name || answer.name}
+          name={answer.name}
           data={answer}
           reload={reload}
           onAnswer={onAnswer}
@@ -510,26 +490,12 @@ test("a plan drawn from a newer revision reads the tab again before Save is offe
   expect(screen.queryByText(/Somebody changed these agents/)).toBeNull();
 });
 
-// CLOUDFLARE'S ACCOUNT IS THE TOKEN ITSELF: the details name it, the level it
-// holds in the tab's own words, and the variable it is sealed in, never a value.
-test("a Cloudflare seat's details name its token, its permissions and its tool", () => {
-  draw(cloudflareAnswer());
-  details("SRE", "Cloudflare");
-  const facts = within(document.querySelector<HTMLElement>('dl[aria-label="SRE on Cloudflare"]')!);
-  expect(facts.getByText("crewlet-acme-sre")).toBeTruthy();
-  expect(facts.getByText("Token permissions")).toBeTruthy();
-  expect(facts.getByText("Operate")).toBeTruthy();
-  expect(facts.getByText("CLOUDFLARE_API_TOKEN_SRE")).toBeTruthy();
-  expect(facts.getByText("Live, Cloudflare MCP server, one per agent")).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Rotate credential" })).toBeTruthy();
-});
-
 // A LEVEL THE CONNECTION CANNOT GRANT YET is offered, never as a choice that
 // would only fail: disabled, with the engine's reason as its second line in
 // place of its note. Every other level carries the engine's note.
-test("a Cloudflare level the provisioner cannot grant is offered disabled, saying why", () => {
-  draw(cloudflareAnswer());
-  fireEvent.click(screen.getByRole("combobox", { name: "SRE's Cloudflare access" }));
+test("a level a module cannot give is offered disabled, saying why", () => {
+  draw(robotsAnswer());
+  fireEvent.click(screen.getByRole("combobox", { name: "SRE's Acme Robots access" }));
   const levels = ["Read", "Operate", "Configure", "Secure"];
   const options = screen.getAllByRole("option");
   expect(options.map((o) => levels.find((l) => o.textContent?.startsWith(l)))).toEqual(levels);
@@ -537,48 +503,11 @@ test("a Cloudflare level the provisioner cannot grant is offered disabled, sayin
   const [read, configure, secure] = [option("Read"), option("Configure"), option("Secure")];
   expect(secure.getAttribute("aria-disabled")).toBe("true");
   expect(secure.textContent).toContain(
-    "The Secure level is unavailable until the provisioner token holds Zone WAF: Edit and Account Filter Lists: Edit",
+    "The Secure level is unavailable until the admin key may manage members and shared secrets",
   );
   expect(secure.textContent).not.toContain("Everything Configure does");
-  expect(read.textContent).toContain("firewall and WAF rules, IP lists");
+  expect(read.textContent).toContain("projects, builds and their logs");
   expect(configure.getAttribute("aria-disabled")).not.toBe("true");
-});
-
-test("an off Cloudflare seat says turning it on mints a token limited to the company's zones", () => {
-  draw(cloudflareAnswer());
-  fireEvent.click(screen.getByRole("button", { name: "Show PM's Cloudflare details" }));
-  expect(
-    screen.getByText(
-      /Turning (it|one) on mints an account API token for the agent with the chosen permissions, limited to the company's zones\./,
-    ),
-  ).toBeTruthy();
-});
-
-// A CLOUDFLARE TOKEN IS DELETED, NOT DISABLED: nothing is left at Cloudflare
-// to turn back on, so the review says a new token is minted instead.
-test("turning a Cloudflare seat off says the token is deleted and a new one minted on return", async () => {
-  draw(cloudflareAnswer());
-  fireEvent.click(screen.getByRole("switch", { name: "SRE on Cloudflare" }));
-  fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
-  expect(
-    await screen.findByText(
-      /Crewlet disables the agent's API token, so it stops working at once, then deletes it/,
-    ),
-  ).toBeTruthy();
-});
-
-test("rotating a Cloudflare token says it is rolled, and the old value stops working", async () => {
-  draw(cloudflareAnswer());
-  details("SRE", "Cloudflare");
-  fireEvent.click(screen.getByRole("button", { name: "Rotate credential" }));
-  const dialog = screen.getByRole("alertdialog", { name: "Rotate SRE's Cloudflare credential?" });
-  expect(within(dialog).getByText(/rolls the token to a new value/)).toBeTruthy();
-  fireEvent.click(within(dialog).getByRole("button", { name: "Rotate credential" }));
-  await waitFor(() =>
-    expect(calls.act).toEqual([
-      { kind: "cloudflare", handle: "sre", lane: "cloudflare", action: "rotate" },
-    ]),
-  );
 });
 
 // WHAT CREWLET PUTS IN THE BOX IS ITS OWN TO SET: a seat with no tool on a lane
@@ -590,27 +519,6 @@ test("an agent with no tool is never told to add a sandbox env line", () => {
   expect(advice.textContent).toContain("declares no tool server for it. Add one");
   expect(advice.textContent).not.toMatch(/sandbox/);
   expect(advice.textContent).not.toContain("VENDOR_TOKEN");
-});
-
-// A DIGITALOCEAN ROTATE IS A PASTE: the sheet opens at "Paste it here", and the
-// engine takes the paste as the rotate, so the rotate seat action is never
-// called. Mutation: route rotate to the dialog again.
-test("rotating a DigitalOcean token opens the sheet at the paste and never calls the rotate action", async () => {
-  draw(digitaloceanAnswer());
-  details("SRE", "DigitalOcean");
-  fireEvent.click(screen.getByRole("button", { name: "Rotate credential" }));
-  expect(screen.queryByRole("alertdialog")).toBeNull();
-  const sheet = screen.getByRole("dialog", { name: "New token for SRE" });
-  fireEvent.change(within(sheet).getByLabelText("Token"), {
-    target: { value: "token-for-tests" },
-  });
-  fireEvent.click(within(sheet).getByRole("button", { name: "Check and save" }));
-  await waitFor(() =>
-    expect(calls.credential).toEqual([
-      { kind: "digitalocean", handle: "sre", lane: "digitalocean", value: "token-for-tests" },
-    ]),
-  );
-  expect(calls.act).toEqual([]);
 });
 
 test("turning a seat off says in the review what that does at the vendor", async () => {
@@ -1164,181 +1072,78 @@ test("the agents are the product's data grid, sortable by agent and status", () 
   expect(screen.getByRole("button", { name: "Show SRE's Pager details" })).toBeTruthy();
 });
 
-// A DIGITALOCEAN TOKEN ACTS AS THE PERSON WHO MADE IT: the details say whose
-// it is and never the engine's fingerprint of it, and its tool is either the
-// MCP server or doctl in the box. Mutation: draw `account_id` as the account.
-test("a DigitalOcean seat's details say whose token it is, its level and both routes to its tool", () => {
-  draw(digitaloceanAnswer());
-  details("SRE", "DigitalOcean");
-  const facts = within(
-    document.querySelector<HTMLElement>('dl[aria-label="SRE on DigitalOcean"]')!,
-  );
-  expect(facts.getByText("Alex on acme")).toBeTruthy();
-  expect(facts.getByText("Token scopes")).toBeTruthy();
-  expect(facts.getByText("Operate")).toBeTruthy();
-  expect(facts.getByText("DIGITALOCEAN_TOKEN_SRE")).toBeTruthy();
-  expect(
-    facts.getByText(
-      "Live, the DigitalOcean MCP server, or doctl in its box, as DIGITALOCEAN_ACCESS_TOKEN",
-    ),
-  ).toBeTruthy();
-  expect(document.body.textContent).not.toContain("hmac-sre");
-});
-
-// NO TOOL IS A MISSING SERVER: doctl's token is Crewlet's to set, so the MCP
-// server is the one remedy. Mutation: drop tool_server and the server goes unsaid.
-test("a DigitalOcean agent with no tool is offered the MCP server", () => {
-  draw(digitaloceanAnswer({ tool: "no_server" }));
-  expect(screen.getByText("No DigitalOcean tool for its agents")).toBeTruthy();
-  const advice = screen.getByText(/SRE has an account at DigitalOcean and nothing to use it with/);
-  expect(advice.textContent).toContain("declares no digitalocean tool server. Add it");
-  expect(advice.textContent).not.toMatch(/sandbox/);
-});
-
-// CREWLET REVOKES A DIGITALOCEAN TOKEN ITSELF, so turning an agent off asks
-// the person for nothing. Mutation: say in the lane's words that the token is
-// theirs to delete.
-test("turning a DigitalOcean seat off says Crewlet revokes its token at once", async () => {
-  draw(digitaloceanAnswer());
-  fireEvent.click(screen.getByRole("switch", { name: "SRE on DigitalOcean" }));
-  fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
-  expect(
-    await screen.findByText(
-      /Crewlet revokes the agent's token at DigitalOcean, so it stops working at once/,
-    ),
-  ).toBeTruthy();
-});
-
-// A DIGITALOCEAN AGENT WAITS ON A PERSON FOR ITS TOKEN: the row says Needs you,
-// and its one control opens the Set up sheet, which holds DigitalOcean's page
-// and the paste, so the row offers no "Done, check again" a paste would make
-// pointless. Mutation: drop the lane's handoff words and the row falls back to
-// Open DigitalOcean.
-test("a DigitalOcean agent waiting on its token reads Needs you, with Set up opening the sheet", () => {
-  draw(digitaloceanWaitingAnswer());
-  expect(screen.getByText("Needs you")).toBeTruthy();
-  expect(screen.getByText("Waiting on a person")).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "Done, check again" })).toBeNull();
-  expect(screen.queryByRole("link", { name: /Open DigitalOcean/ })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Set up" }));
-  expect(screen.getByRole("dialog", { name: "Set up PM on DigitalOcean" })).toBeTruthy();
-});
-
-// THE PASTE GOES TO THE ENGINE FOR THAT SEAT, and the tab draws the answer it
-// returns, which is the seat in sync. Mutation: adopt nothing and the row
-// still reads Needs you behind the sheet.
-test("a pasted token is checked for its seat and the tab draws the engine's answer", async () => {
-  const { onAnswer } = draw(digitaloceanWaitingAnswer("mint"));
-  fireEvent.click(screen.getByRole("button", { name: "Paste a new token" }));
-  const sheet = screen.getByRole("dialog", { name: "New token for PM" });
-  fireEvent.click(within(sheet).getByRole("button", { name: "Continue" }));
-  fireEvent.change(within(sheet).getByLabelText("Token"), {
-    target: { value: "token-for-tests" },
-  });
-  fireEvent.click(within(sheet).getByRole("button", { name: "Check and save" }));
-  await waitFor(() =>
-    expect(calls.credential).toEqual([
-      { kind: "digitalocean", handle: "pm", lane: "digitalocean", value: "token-for-tests" },
-    ]),
-  );
-  await waitFor(() => expect(onAnswer).toHaveBeenCalled());
-  const adopted = onAnswer.mock.calls[0]![0] as AccessAnswer;
-  expect(adopted.revision).toBe("rev-8");
-  expect(adopted.kind).toBe("digitalocean");
-  expect(within(sheet).getByText("Works. The token is sealed for this agent.")).toBeTruthy();
-  expect(within(sheet).getByText("DIGITALOCEAN_TOKEN_PM")).toBeTruthy();
-});
-
-// A TOKEN DIGITALOCEAN REFUSED TO REVOKE IS THE PERSON'S TO DELETE, and nothing
-// is pasted for it: the row of an agent that is off names the step, links to
-// DigitalOcean and checks again when it is done.
-test("a token to delete at DigitalOcean is a plain wait with Open DigitalOcean, not the sheet", () => {
-  const answer = digitaloceanWaitingAnswer("mint");
-  const pm = answer.seats[0]!.lanes.digitalocean!;
+// A CREDENTIAL ONLY A PERSON CAN DELETE leaves the row of an agent that is off
+// naming the step, with the page it is done on and a check once it is.
+test("a credential to delete at the vendor is a wait with its page and a check", () => {
+  const answer = cloudAnswer();
+  const pm = answer.seats[0]!.lanes.cloud!;
   pm.desired = { enabled: false };
-  pm.sync!.error = {
-    ...pm.sync!.error!,
-    step: "revoke",
-    said: "Delete crewlet-acme-pm-… in the control panel",
-    action_url: DO_TOKENS_PAGE,
+  const page = "https://cloud.example.com/tokens";
+  pm.status = "needs_you";
+  pm.sync = {
+    at: ago(60_000),
+    outcome: "waiting",
+    steps: [],
+    error: {
+      step: "revoke",
+      said: "Delete crewlet-acme-pm-… in the control panel",
+      remedy: "",
+      actor: "you",
+      action_url: page,
+    },
   };
   draw(answer);
   expect(screen.getByText("Delete crewlet-acme-pm-… in the control panel.")).toBeTruthy();
-  expect(screen.getByRole("link", { name: /Open DigitalOcean/ }).getAttribute("href")).toBe(
-    DO_TOKENS_PAGE,
-  );
+  expect(screen.getByRole("link", { name: /Open Acme Cloud/ }).getAttribute("href")).toBe(page);
   expect(screen.getByRole("button", { name: "Done, check again" })).toBeTruthy();
-  expect(screen.queryByRole("button", { name: /Set up|Paste/ })).toBeNull();
 });
 
-// DIGITALOCEAN'S TURN-ON IS MOSTLY A PERSON'S, and the review says so step by
-// step: two steps tagged You, Crewlet's check last with no tag, and the footer
-// saying what the tag means. Mutation: drop the tag and the steps read as Crewlet's.
-test("turning a DigitalOcean agent on reviews making and pasting its token as a person's steps", async () => {
+// A TURN-ON MOSTLY A PERSON'S is said so step by step in the review: two steps
+// tagged You, Crewlet's check last with no tag, and the footer saying what the
+// tag means. Mutation: drop the tag and the steps read as Crewlet's.
+test("turning an agent on reviews making and pasting its token as a person's steps", async () => {
   calls.plans = [
     {
       handle: "pm",
-      lane: "digitalocean",
+      lane: "cloud",
       steps: [
         {
           op: "create",
           verb: "create",
           by: "you",
           text: "In the team menu, switch to acme. Then create a personal access token named `crewlet-acme-pm-read` with Custom Scopes for the Read level",
-          action_url: DO_TOKENS_PAGE,
+          action_url: "https://cloud.example.com/tokens",
         },
         { op: "create", verb: "mint", by: "you", text: "Paste the token here" },
         {
           op: "create",
           verb: "mint",
           by: "crewlet",
-          text: "Check the token and seal it as `DIGITALOCEAN_TOKEN_PM`",
+          text: "Check the token and seal it as `CLOUD_TOKEN_PM`",
         },
       ],
     },
   ];
-  draw(digitaloceanAnswer());
-  fireEvent.click(screen.getByRole("switch", { name: "PM on DigitalOcean" }));
+  const data = cloudAnswer();
+  data.seats[0]!.lanes.cloud!.desired.scope = [CLOUD_PROD];
+  draw(data);
+  fireEvent.click(screen.getByRole("switch", { name: "PM on Acme Cloud" }));
   fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
-  const dialog = await screen.findByRole("dialog", { name: "Review changes to DigitalOcean" });
+  const dialog = await screen.findByRole("dialog", { name: "Review changes to Acme Cloud" });
   const steps = await within(dialog).findAllByRole("listitem");
   const words = (li: HTMLElement) => li.querySelector(".agent-access-step")?.textContent;
   expect(steps.map(words)).toEqual([
     "In the team menu, switch to acme. Then create a personal access token named crewlet-acme-pm-read with Custom Scopes for the Read level" +
       "You",
     "Paste the token here" + "You",
-    "Check the token and seal it as DIGITALOCEAN_TOKEN_PM",
+    "Check the token and seal it as CLOUD_TOKEN_PM",
   ]);
   expect(within(steps[0]!).getByText("You").closest(".crewlet-tag")).toBeTruthy();
-  expect(within(steps[2]!).getByText("DIGITALOCEAN_TOKEN_PM").tagName).toBe("CODE");
-  expect(within(dialog).getByText("Steps marked You need somebody at DigitalOcean.")).toBeTruthy();
+  expect(within(steps[2]!).getByText("CLOUD_TOKEN_PM").tagName).toBe("CODE");
+  expect(within(dialog).getByText("Steps marked You need somebody at Acme Cloud.")).toBeTruthy();
 });
 
-// AN OLD TOKEN THAT STILL WORKS IS ONE LINE ON THE ROW: what the vendor shows
-// for it, Open DigitalOcean, and a check that reads it again; the wait that
-// repeats it every pass is not said a second time. Mutation: drop the branch
-// and the row falls back to the wait's sentence alone.
-test("a token DigitalOcean refused to revoke reads as one line with its label", () => {
-  draw(digitaloceanRetiredAnswer());
-  const under = within(
-    screen
-      .getByText("An old token still works at DigitalOcean")
-      .closest<HTMLElement>(".agent-access-under")!,
-  );
-  const line = under.getByText("crewlet-acme-sre-…");
-  expect(line.tagName).toBe("CODE");
-  expect(line.parentElement!.textContent).toBe("crewlet-acme-sre-…");
-  expect(
-    under.getByText("Delete it at DigitalOcean. Crewlet notices once it is gone."),
-  ).toBeTruthy();
-  expect(under.getByRole("link", { name: /Open DigitalOcean/ }).getAttribute("href")).toBe(
-    DO_TOKENS_PAGE,
-  );
-  expect(under.getByRole("button", { name: "Done, check again" })).toBeTruthy();
-  expect(screen.queryByText(/DigitalOcean refused to revoke/)).toBeNull();
-});
-
-test("several old credentials are counted, each with its date, on a lane with no words of its own", () => {
+test("several old credentials are counted, each with its date, and one is said by itself", () => {
   const neutral = neutralAnswer();
   neutral.seats[1]!.lanes[NEUTRAL_LANE.key]!.observed.retired = [
     { label: "9f3c1a…", since: "2026-11-01T09:30:00Z" },
@@ -1501,10 +1306,10 @@ test("the repositories control is held for an agent that is gone and on a held t
 
 // WHERE NO ENTRY REACHES NOTHING the empty list is no choice to offer, so the
 // dialog is the list alone, named by the lane's word, and says what is needed.
-test("a Scaleway agent's projects are the list alone, with no empty choice", async () => {
-  draw(scalewayAnswer());
-  fireEvent.click(screen.getByRole("button", { name: "Edit SRE's Scaleway projects" }));
-  const dialog = await screen.findByRole("dialog", { name: "SRE's Scaleway projects" });
+test("a cloud agent's projects are the list alone, with no empty choice", async () => {
+  draw(cloudAnswer());
+  fireEvent.click(screen.getByRole("button", { name: "Edit SRE's Acme Cloud projects" }));
+  const dialog = await screen.findByRole("dialog", { name: "SRE's Acme Cloud projects" });
   expect(within(dialog).queryByRole("radio")).toBeNull();
   const list = within(dialog).getByRole("group", { name: "Projects" });
   expect(within(list).getAllByRole("checkbox").length).toBeGreaterThan(0);
@@ -1796,29 +1601,22 @@ test("a refusal naming no control stays in the review", async () => {
   expect(await within(review).findByText("Atlassian grants no lane forge.")).toBeTruthy();
 });
 
-// WHAT ELSE CREWLET PUTS IN AN AGENT'S BOX is named in its details, beside the
-// credentials its tool reads, and only where it puts something there.
-test("an agent's details name the settings Crewlet puts in its box, and only those", () => {
-  const data = digitaloceanAnswer();
-  const sre = data.seats.find((s) => s.handle === "sre")!.lanes.digitalocean!;
-  sre.box = {
+// WHAT CREWLET PUTS IN AN AGENT'S BOX is named in its details, a setting and a
+// credential alike, and only where it puts something there.
+test("an agent's details name what Crewlet puts in its box, and only where it does", () => {
+  const box = {
     env: [
-      ...sre.box!.env,
-      { name: "DIGITALOCEAN_CONTEXT", value: "acme" },
-      { name: "DIGITALOCEAN_OUTPUT", value: "json" },
+      { name: "GITLAB_HOST", value: "gitlab.example.com" },
+      { name: "GITLAB_TOKEN", value: "${GITLAB_TOKEN_SRE}" },
     ],
   };
-  draw(data);
-  details("SRE", "DigitalOcean");
-  const facts = within(
-    document.querySelector<HTMLElement>('dl[aria-label="SRE on DigitalOcean"]')!,
-  );
-  expect(facts.getByText("Set by Crewlet")).toBeTruthy();
-  expect(facts.getByText("DIGITALOCEAN_CONTEXT and DIGITALOCEAN_OUTPUT")).toBeTruthy();
-  expect(facts.getByText(/^Live, .*, as DIGITALOCEAN_ACCESS_TOKEN$/)).toBeTruthy();
+  draw(cloudAnswer({ box }));
+  details("SRE", "Acme Cloud");
+  expect(screen.getByText("Set by Crewlet")).toBeTruthy();
+  expect(screen.getByText("GITLAB_HOST and GITLAB_TOKEN")).toBeTruthy();
   cleanup();
-  draw(digitaloceanAnswer());
-  details("SRE", "DigitalOcean");
+  draw(cloudAnswer());
+  details("SRE", "Acme Cloud");
   expect(screen.queryByText("Set by Crewlet")).toBeNull();
 });
 
@@ -1840,70 +1638,24 @@ test("an agent's details read an issued token, the engine's wait and the files C
   expect(facts.getByText("VENDOR_TOKEN_FILE and .config/crewlet/token")).toBeTruthy();
 });
 
-// A SCALEWAY SEAT IS AN IAM APPLICATION: the details name it, its level under
-// Scaleway's word for what it holds, the key it is sealed in, its tool by both
-// routes, and the settings Crewlet puts in its box.
-test("a Scaleway seat's details name its application, its permission sets, its key and its tools", () => {
-  draw(scalewayAnswer());
-  details("SRE", "Scaleway");
-  const facts = within(document.querySelector<HTMLElement>('dl[aria-label="SRE on Scaleway"]')!);
-  expect(facts.getByText("crewlet-acme-sre")).toBeTruthy();
-  expect(facts.getByText("Permission sets")).toBeTruthy();
-  expect(facts.getByText("Operate")).toBeTruthy();
-  expect(facts.getByText("SCALEWAY_SECRET_KEY_SRE")).toBeTruthy();
-  expect(
-    facts.getByText(
-      "Live, the Scaleway MCP server, or scw in its box, as SCW_ACCESS_KEY and SCW_SECRET_KEY",
-    ),
-  ).toBeTruthy();
-  expect(
-    facts.getByText(
-      "SCW_DEFAULT_ORGANIZATION_ID, SCW_DEFAULT_PROJECT_ID and SCW_DISABLE_CHECK_VERSION",
-    ),
-  ).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Rotate credential" })).toBeTruthy();
-});
-
 // A SEAT'S PROJECTS ARE PICKED BY NAME, stored by ID: the picker reads the
 // project's name, never its UUID.
-test("a Scaleway seat's projects read by name", () => {
-  draw(scalewayAnswer());
+test("a cloud seat's projects read by name", () => {
+  draw(cloudAnswer());
   const chips = cellWith("acme-prod");
   expect(chips.textContent).not.toContain("11111111");
 });
 
-// NO PROJECT REACHES NOTHING: turning a Scaleway agent on with none holds the
+// NO PROJECT REACHES NOTHING: turning a cloud agent on with none holds the
 // review, in the engine's words, and says under its row what to choose.
-test("a Scaleway agent turned on with no project is held at the review", () => {
-  draw(scalewayAnswer());
-  fireEvent.click(screen.getByRole("switch", { name: "PM on Scaleway" }));
+test("a cloud agent turned on with no project is held at the review", () => {
+  draw(cloudAnswer());
+  fireEvent.click(screen.getByRole("switch", { name: "PM on Acme Cloud" }));
   expect(
     screen.getByText("Not in any project yet, so it can reach nothing. Choose its projects."),
   ).toBeTruthy();
   const review = screen.getByRole("button", { name: "Review changes" });
   expect(review.getAttribute("aria-disabled")).toBe("true");
-});
-
-// A SCALEWAY AGENT WITH NO TOOL is told about the server alone, never the key
-// or the settings Crewlet sets in its box.
-test("a Scaleway agent with no tool is told the server alone", () => {
-  draw(scalewayAnswer({ tool: "no_server" }));
-  const advice = screen.getByText(/SRE has an account at Scaleway and nothing to use it with/);
-  expect(advice.textContent).toContain("the company declares no scaleway tool server");
-  expect(advice.textContent).not.toMatch(/SCW_/);
-});
-
-// TURNING A SCALEWAY AGENT OFF deletes its key at once, then its policy and
-// application, and the review says so before the save.
-test("turning a Scaleway seat off says the key goes at once, then its policy and application", async () => {
-  draw(scalewayAnswer());
-  fireEvent.click(screen.getByRole("switch", { name: "SRE on Scaleway" }));
-  fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
-  expect(
-    await screen.findByText(
-      "Crewlet deletes the agent's API key, so it stops working at once, then its policy and IAM application. Turning it back on creates new ones.",
-    ),
-  ).toBeTruthy();
 });
 
 // AN AWS SEAT IS AN IAM ROLE WITH CREDENTIALS NOBODY HOLDS: the details name
@@ -2182,7 +1934,7 @@ test("an agent's own page tells Ask Crewlet every tab's draft as one", () => {
         <AccessDraftPartsContext.Provider value={parts}>
           <Gathered />
           {tabFor(pager, "Pager")}
-          {tabFor(cloudflareAnswer(), "Cloudflare")}
+          {tabFor(robotsAnswer(), "Acme Robots")}
         </AccessDraftPartsContext.Provider>
       </LayerHost>
     </Router>
@@ -2192,18 +1944,18 @@ test("an agent's own page tells Ask Crewlet every tab's draft as one", () => {
   const both = [
     "agent_1.pager.enabled",
     "agent_1.pager.level",
-    "agent_1.cloudflare.enabled",
-    "agent_1.cloudflare.level",
+    "agent_1.robots.enabled",
+    "agent_1.robots.level",
   ];
   expect(pageSnapshot()!.context.draft?.fields.map((f) => f.path)).toEqual(both);
   rerender(page({ ...pagerAnswer(), revision: "rev-8" }));
   expect(pageSnapshot()!.context.draft?.fields.map((f) => f.path)).toEqual(both);
-  expect(propose({ "agent_1.cloudflare.level": "Configure" })).toMatchObject({
+  expect(propose({ "agent_1.robots.level": "Configure" })).toMatchObject({
     outcome: "applied",
   });
   expect(screen.getAllByText("Not saved")).toHaveLength(1);
   expect(
-    within(screen.getByRole("table", { name: "Access on Cloudflare" })).getByText("Not saved"),
+    within(screen.getByRole("table", { name: "Access on Acme Robots" })).getByText("Not saved"),
   ).toBeTruthy();
 });
 
@@ -2212,34 +1964,34 @@ test("an agent's own page tells Ask Crewlet every tab's draft as one", () => {
 // draft, which the review saves. Mutation: drop the grants column and no tag
 // is drawn.
 test("an agent's grants show beside its level, and removing one is a change the review saves", async () => {
-  draw(cloudflareGrantsAnswer());
-  const tag = screen.getByText("Origin Rules: Edit · example.com · Permanent");
+  draw(robotsGrantsAnswer());
+  const tag = screen.getByText("Builds: Edit · web · Permanent");
   expect(tag.closest("[title]")?.getAttribute("title")).toContain(
-    "Granted by Ada: an origin rule for the new backend",
+    "Granted by Ada: a build for the new backend",
   );
-  fireEvent.click(screen.getByRole("button", { name: "Remove SRE's grant of Origin Rules: Edit" }));
+  fireEvent.click(screen.getByRole("button", { name: "Remove SRE's grant of Builds: Edit" }));
   fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
-  await screen.findByRole("dialog", { name: "Review changes to Cloudflare" });
+  await screen.findByRole("dialog", { name: "Review changes to Acme Robots" });
   expect(calls.plan).toEqual([
     {
-      kind: "cloudflare",
-      seats: { sre: { cloudflare: { enabled: true, level: "operate", grants: [] } } },
+      kind: "robots",
+      seats: { sre: { robots: { enabled: true, level: "operate", grants: [] } } },
     },
   ]);
 });
 
-// A GRANT SPEAKS ITS LANE'S WORDS: on Scaleway a grant naming no project is
+// A GRANT SPEAKS ITS LANE'S WORDS: on Acme Cloud a grant naming no project is
 // the agent's own projects, the picker labels its entries Projects by the names
-// Scaleway gives them, and says where none chosen applies. Mutation: word the
-// dialog for zones and the Scaleway picker asks for zones.
-test("a Scaleway grant is worded by projects, by name, and its whole reach is the agent's own", async () => {
-  draw(scalewayGrantsAnswer());
+// the module gives them, and says where none chosen applies. Mutation: word the
+// dialog for zones and the the module picker asks for zones.
+test("a cloud grant is worded by projects, by name, and its whole reach is the agent's own", async () => {
+  draw(cloudGrantsAnswer());
   expect(
     screen.getByText("KubernetesFullAccess · The agent's own projects · Permanent"),
   ).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Add grant" }));
   const dialog = screen.getByRole("dialog", { name: "Add a grant for SRE" });
-  fireEvent.click(within(dialog).getByRole("button", { name: "SRE's new Scaleway permission" }));
+  fireEvent.click(within(dialog).getByRole("button", { name: "SRE's new Acme Cloud permission" }));
   fireEvent.mouseDown(
     screen.getAllByRole("option").find((o) => o.textContent?.startsWith("KubernetesFullAccess"))!,
   );
@@ -2252,11 +2004,11 @@ test("a Scaleway grant is worded by projects, by name, and its whole reach is th
   });
   fireEvent.click(within(dialog).getByRole("button", { name: "Add grant" }));
   fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
-  await screen.findByRole("dialog", { name: "Review changes to Scaleway" });
+  await screen.findByRole("dialog", { name: "Review changes to Acme Cloud" });
   const seats = calls.plan[0] as {
-    seats: { sre: { scaleway: { grants: Record<string, unknown>[] } } };
+    seats: { sre: { cloud: { grants: Record<string, unknown>[] } } };
   };
-  expect(seats.seats.sre.scaleway.grants[1]).toMatchObject({
+  expect(seats.seats.sre.cloud.grants[1]).toMatchObject({
     permission: "KubernetesFullAccess",
     scope: ["22222222-2222-4222-8222-222222222222"],
   });
@@ -2265,9 +2017,9 @@ test("a Scaleway grant is worded by projects, by name, and its whole reach is th
 // A PERMISSION GRANTED FOR ONE CHANGE IS OFFERED FOR IT ALONE: what else it
 // allows, an hour or four and never Permanent, and a held grant's target.
 // Mutation: offer GRANT_HOURS for it and Permanent is a choice.
-test("a Scaleway bucket grant is offered for one change, an hour up to four, saying what else it allows", async () => {
-  const answer = scalewayGrantsAnswer();
-  const lane = answer.seats.find((s) => s.handle === "sre")!.lanes.scaleway!;
+test("a cloud bucket grant is offered for one change, an hour up to four, saying what else it allows", async () => {
+  const answer = cloudGrantsAnswer();
+  const lane = answer.seats.find((s) => s.handle === "sre")!.lanes.cloud!;
   lane.desired.grants = [
     ...(lane.desired.grants ?? []),
     {
@@ -2287,7 +2039,7 @@ test("a Scaleway bucket grant is offered for one change, an hour up to four, say
   ).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Add grant" }));
   const dialog = screen.getByRole("dialog", { name: "Add a grant for SRE" });
-  fireEvent.click(within(dialog).getByRole("button", { name: "SRE's new Scaleway permission" }));
+  fireEvent.click(within(dialog).getByRole("button", { name: "SRE's new Acme Cloud permission" }));
   const bucket = screen
     .getAllByRole("option")
     .find((o) => o.textContent?.startsWith("ObjectStorageBucketsWrite"))!;
@@ -2308,11 +2060,11 @@ test("a Scaleway bucket grant is offered for one change, an hour up to four, say
   });
   fireEvent.click(within(dialog).getByRole("button", { name: "Add grant" }));
   fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
-  await screen.findByRole("dialog", { name: "Review changes to Scaleway" });
+  await screen.findByRole("dialog", { name: "Review changes to Acme Cloud" });
   const seats = calls.plan[0] as {
-    seats: { sre: { scaleway: { grants: Record<string, unknown>[] } } };
+    seats: { sre: { cloud: { grants: Record<string, unknown>[] } } };
   };
-  const added = seats.seats.sre.scaleway.grants.at(-1)!;
+  const added = seats.seats.sre.cloud.grants.at(-1)!;
   expect(added).toMatchObject({
     permission: "ObjectStorageBucketsWrite",
     reason: "close the public listing",
@@ -2324,37 +2076,39 @@ test("a Scaleway bucket grant is offered for one change, an hour up to four, say
 
 // ADD GRANT PICKS ONE PERMISSION FROM THE LIVE CATALOGUE, a write marked as
 // asking a fresh sign-in and an unavailable one offered disabled with why,
-// and drafts it with its zones, how long and why, leaving the id and author
+// and drafts it with its projects, how long and why, leaving the id and author
 // for the engine to write. Mutation: offer an unavailable entry enabled and
-// the case picks a permission the provisioner cannot mint.
-test("Add grant drafts one permission from the live catalogue with its zones, length and reason", async () => {
-  draw(cloudflareGrantsAnswer());
+// the case picks a permission the module cannot give.
+test("Add grant drafts one permission from the live catalogue with its projects, length and reason", async () => {
+  draw(robotsGrantsAnswer());
   fireEvent.click(screen.getByRole("button", { name: "Add grant" }));
   const dialog = screen.getByRole("dialog", { name: "Add a grant for SRE" });
-  fireEvent.click(within(dialog).getByRole("button", { name: "SRE's new Cloudflare permission" }));
-  const dns = screen.getAllByRole("option").find((o) => o.textContent?.startsWith("DNS Write"))!;
+  fireEvent.click(within(dialog).getByRole("button", { name: "SRE's new Acme Robots permission" }));
+  const dns = screen
+    .getAllByRole("option")
+    .find((o) => o.textContent?.startsWith("members.write"))!;
   expect(dns.getAttribute("aria-disabled")).toBe("true");
-  expect(dns.textContent).toContain("The provisioner token does not hold DNS Write");
+  expect(dns.textContent).toContain("The admin key does not hold members.write");
   fireEvent.mouseDown(
-    screen.getAllByRole("option").find((o) => o.textContent?.startsWith("Origin Rules: Edit"))!,
+    screen.getAllByRole("option").find((o) => o.textContent?.startsWith("Builds: Edit"))!,
   );
   expect(within(dialog).getByText(/asks you to sign in again/)).toBeTruthy();
-  fireEvent.click(within(dialog).getByRole("checkbox", { name: "example.com" }));
+  fireEvent.click(within(dialog).getByRole("checkbox", { name: "web" }));
   fireEvent.click(within(dialog).getByRole("radio", { name: "1 day" }));
   fireEvent.change(within(dialog).getByRole("textbox", { name: "Why SRE needs it" }), {
-    target: { value: "a second origin rule" },
+    target: { value: "a second build" },
   });
   fireEvent.click(within(dialog).getByRole("button", { name: "Add grant" }));
   fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
-  await screen.findByRole("dialog", { name: "Review changes to Cloudflare" });
+  await screen.findByRole("dialog", { name: "Review changes to Acme Robots" });
   const seats = calls.plan[0] as {
-    seats: { sre: { cloudflare: { grants: Record<string, unknown>[] } } };
+    seats: { sre: { robots: { grants: Record<string, unknown>[] } } };
   };
-  const added = seats.seats.sre.cloudflare.grants[1]!;
+  const added = seats.seats.sre.robots.grants[1]!;
   expect(added).toMatchObject({
-    permission: "Origin Write",
-    scope: ["example.com"],
-    reason: "a second origin rule",
+    permission: "builds.write",
+    scope: ["web"],
+    reason: "a second build",
   });
   expect(added.id).toBeUndefined();
   expect(added.granted_by).toBeUndefined();
@@ -2792,7 +2546,7 @@ test.each([
     "Growth",
     "App Store Connect",
   ],
-  ["grant", cloudflareGrantsAnswer, "sre", "SRE", "Cloudflare"],
+  ["grant", robotsGrantsAnswer, "sre", "SRE", "Acme Robots"],
   ["permissions", githubAnswer, "qa", "QA", "GitHub"],
   ["scope", githubAnswer, "qa", "QA", "GitHub"],
   ["rotate", () => pagerAnswer(), "sre", "SRE", "Pager"],

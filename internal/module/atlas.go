@@ -40,8 +40,8 @@ type AtlasPart struct {
 	Name  string
 	Label string
 
-	// Needs is what the company's credential must be allowed for it, in the
-	// vendor's words, and Optional says that a company need not allow it.
+	// Needs is what the credential must be allowed for it, in the vendor's words,
+	// and Optional says that a company need not allow it.
 	Needs    string
 	Optional bool
 
@@ -58,7 +58,9 @@ type AtlasPart struct {
 //
 // Under narrows Kind to the entries whose key has it after the vendor
 // (`cloudflare/workers/shop`): one kind is often several listings, each behind a
-// permission of its own.
+// permission of its own. `addr` is the hosts that only their address names. A pipeline
+// has no vendor in its key, and there it is what its name begins with, before a colon
+// (`github.com/acme/shop#workflow:ci.yml`), or the whole of it.
 type AtlasHeld struct {
 	Kind     atlas.Kind
 	Under    string
@@ -78,7 +80,15 @@ func (h AtlasHeld) has(r atlas.Ref) bool {
 	if h.Kind != r.Kind || h.Under == "" {
 		return h.Kind == r.Kind
 	}
-	_, own, _ := strings.Cut(r.Key, "/")
+	if r.Kind == atlas.KindPipeline {
+		_, name, _ := strings.Cut(r.Key, "#")
+		begins, _, _ := strings.Cut(name, ":")
+		return begins == h.Under
+	}
+	first, own, _ := strings.Cut(r.Key, "/")
+	if r.Kind == atlas.KindHost && first == atlas.HostAddrPrefix {
+		own = r.Key
+	}
 	return strings.HasPrefix(own, h.Under+"/")
 }
 
@@ -227,7 +237,7 @@ func (a at) atlasHeld() AtlasHeld {
 		"under": func(v at) {
 			h.Under = v.phrase(maxLabel)
 			if _, err := atlas.NewRef(atlas.KindWorkload, "vendor/"+h.Under+"/name"); h.Under != "" && (err != nil || strings.Contains(h.Under, "/")) {
-				v.fail("must be the part of a key after the vendor's name: letters, digits and . _ ~ : + -")
+				v.fail("must be the part of a key after the vendor's name, or what a pipeline's name begins with: letters, digits and . _ ~ : + -")
 			}
 		},
 		"relation": func(v at) { h.Relation = oneOf(v, atlas.Relations) },
@@ -245,8 +255,11 @@ func (a at) atlasHeld() AtlasHeld {
 		a.fail("holds a kind, or a relation and what it is from, not both")
 	case h.Kind == "" && ((h.Relation != "") != (h.From != nil) || h.To != nil && h.From == nil):
 		a.fail("needs a relation together with what it is from")
-	case h.Under != "" && (h.Kind == "" || h.Kind == atlas.KindAccount || slices.Contains(sharedKinds, h.Kind)):
-		a.fail("has an under, which only a kind with the vendor's name in its key can have")
+	case h.Kind == atlas.KindPipeline && strings.Contains(h.Under, ":"):
+		a.fail("has an under with a colon: it is what a pipeline's name begins with, before that")
+	case h.Under != "" && h.Kind != atlas.KindPipeline &&
+		(h.Kind == "" || h.Kind == atlas.KindAccount || slices.Contains(sharedKinds, h.Kind)):
+		a.fail("has an under, which only a pipeline can have, and a kind with the vendor's name in its key")
 	}
 	return h
 }

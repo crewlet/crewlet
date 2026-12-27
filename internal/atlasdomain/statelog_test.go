@@ -223,7 +223,7 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 // readOf is an integration's read of the hostname id: it exists, and the
 // voice's earlier claim on one slot is withdrawn.
 func readOf(id, opID string) atlasdomain.Read {
-	src := atlasdomain.Source{Kind: atlas.SourceIntegration, Name: "cloudflare"}
+	src := atlasdomain.Source{Kind: atlas.SourceIntegration, Name: "aws"}
 	slot := string(atlas.FacetExists)
 	return atlasdomain.Read{Source: src, ObservedAt: suiteStamped,
 		Claims: []atlasdomain.Claim{{ID: atlasdomain.ReadClaimID(opID, slot),

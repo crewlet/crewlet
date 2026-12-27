@@ -43,7 +43,7 @@ var ErrAdvisorModelOff = errors.New("advisor.model names no model, so the Adviso
 	"assign a providers.llm entry, e.g. model: assistant")
 
 // AdvisorModel is the one place `advisor.model` is handed out: the entry, held
-// to the rule both helpers' models are held to, or why there is none.
+// to the rule every helper's model is held to, or why there is none.
 func (c *Company) AdvisorModel() (string, error) {
 	key := c.Advisor.Model
 	if key == "" {
@@ -55,8 +55,8 @@ func (c *Company) AdvisorModel() (string, error) {
 	return key, nil
 }
 
-// validateAdvisor holds `advisor.model` to the one rule both helpers' models
-// are held to ([Company.HelperModelProblem]): an admission rule, since no seat
+// validateAdvisor holds `advisor.model` to the one rule every helper's model is
+// held to ([Company.HelperModelProblem]): an admission rule, since no seat
 // depends on it and the entry is judged again where it is handed out.
 func (c *Company) validateAdvisor() error {
 	if t := c.Advisor.Deep.Ceiling; t != 0 && (t < MinAdvisorDeepTokens || t > MaxAdvisorDeepTokens) {

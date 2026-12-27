@@ -88,6 +88,7 @@ func runBackup(environ config.Source, args []string, stdout, stderr io.Writer) e
 			Migrations []string `json:"migrations"`
 		} `json:"stores"`
 		Streams []streamRow `json:"streams"`
+		Unread  []string    `json:"positions_unread"`
 		Objects *struct {
 			Dir      string `json:"dir"`
 			Stream   string `json:"stream"`
@@ -169,6 +170,11 @@ func runBackup(environ config.Source, args []string, stdout, stderr io.Writer) e
 			"its stream estate lives on the external NATS cluster it dialled. "+
 			"Back that up there, from the same moment as this copy "+
 			"(`nats account backup`).")
+	}
+	if len(manifest.Unread) > 0 {
+		fmt.Fprintf(stdout, "\nThe positions register's row of %s can't be read, so the backup doesn't say where "+
+			"it stood, and the logs aren't trimmed. A node writes its row again when it starts.\n",
+			strings.Join(manifest.Unread, ", "))
 	}
 	// LOST FILES ARE SAID, not left in the manifest: the backup completed
 	// and restores everything else, and the one thing an operator can do

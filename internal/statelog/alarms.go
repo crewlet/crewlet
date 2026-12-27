@@ -993,9 +993,9 @@ type ModelCondition struct {
 	RefusedAt              time.Time
 	RefusedOn, RefusedSaid string
 
-	// NoSignInOn is each live node nothing signs the entry in on where an agent,
-	// Ask Crewlet or the Advisor would run it there, sorted. A node nobody runs
-	// it on is no alarm.
+	// NoSignInOn is each live node nothing signs the entry in on where an agent
+	// or a helper (Ask Crewlet, the Advisor, a check of email) would run it there,
+	// sorted. A node nobody runs it on is no alarm.
 	NoSignInOn []string
 
 	// SittingOut is the window with the most left across live nodes, nil if
@@ -2198,7 +2198,8 @@ var table = []rule{
 			"Leave alone above all one that holds the stream whole, which the alarm names: a " +
 			"whole copy that was away, however briefly, can come back as short as this node's, and nothing is left " +
 			"to refill it from. Where such a one has to be restarted, or is stopped, and no other holds the stream " +
-			"whole, copy its stream.store_dir before it starts. " +
+			"whole, what only it holds can be lost as soon as it starts. To be able to read it afterwards, " +
+			"copy its stream.store_dir before it starts; the copy can't be put back. " +
 			"A file of this node's stream store went missing or could not be read, so " +
 			"look at the volume under stream.store_dir and at the node's log around its last start. The node " +
 			"refills the copy from the stream's leader by itself (stream_copy_set_aside, then " +
@@ -2768,7 +2769,7 @@ var table = []rule{
 					m.ExpiresAt.UTC().Format("2 Jan 2006")), Since: m.ExpiresAt}, true
 			case len(m.NoSignInOn) > 0:
 				return AlarmEntry{Detail: fmt.Sprintf("nothing signs %s in on %s, where an agent, "+
-					"Ask Crewlet or the Advisor runs on it", m.Key,
+					"Ask Crewlet, the Advisor or a check of email runs on it", m.Key,
 					words.AndMore(m.NoSignInOn, signInNodesNamed))}, true
 			}
 			return AlarmEntry{}, false

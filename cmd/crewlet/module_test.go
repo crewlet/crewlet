@@ -74,7 +74,7 @@ const trackerDigest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 func offeredTracker() modulesapi.Offer {
 	a := moduleasks.Asks{Hosts: []string{"api.example.com"}, Secrets: []moduleasks.Secret{{Name: "key", Label: "API key"}, {Name: "token", Label: "Token", Agents: true}},
 		Box: []string{"TRACKER_TOKEN"}, Events: []moduleasks.Event{{Did: "Somebody commented", Told: []string{"Answer the comment."}, Wakes: []string{"a"}}}, Servers: []string{"tracker"},
-		Program: true, Accounts: true,
+		Program: true, Accounts: true, Ends: true, Jobs: moduleasks.AllJobs, People: &moduleasks.People{Label: "Tracker user ID", Mention: "@[{id}]"},
 		Tools: []moduleasks.Tool{{Name: "comment", About: "Comment on an issue.", Writes: true}, {Name: "find", About: "Search."},
 			{Name: "drop", About: "Delete a space.", Writes: true, Asks: moduleasks.AsksEach, From: "Admin"}},
 		Checks: []moduleasks.Check{{Name: "issue_state", About: "The state of an issue."}},
@@ -95,9 +95,11 @@ func TestAModuleIsInstalledOnlyOnAYes(t *testing.T) {
 		for _, want := range []string{"api.example.com", "API key, the company's", "Token, each agent's own", "TRACKER_TOKEN",
 			"comment: Comment on an issue.\n", "find: Search.\n",
 			"drop: Delete a space. An administrator allows each call. Only from the access Admin up.\n",
-			"issue_state: The state of an issue.", "Sites, as acme",
+			"issue_state: The state of an issue.", "Sites, as acme", "the deploy and dependency files of your repositories",
 			"the company's own", "domain", "Answer the comment.",
-			"Runs a program of its own on your nodes", "Makes an account for each agent", trackerDigest, "Install Acme Tracker as tracker?"} {
+			"Runs a program of its own on your nodes", "Makes an account for each agent", "Ends what an agent signs in with",
+			"Answers for the company's code", trackerDigest,
+			"Asks each of your people for\n  Tracker user ID\n  Agents name them there as @[{id}]\n", "Install Acme Tracker as tracker?"} {
 			if !strings.Contains(out, want) {
 				t.Errorf("it never shows %q:\n%s", want, out)
 			}

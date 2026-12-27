@@ -12,9 +12,6 @@ import (
 var consoleNames = map[string][]string{
 	"github":            {"GitHub"},
 	"gitlab":            {"GitLab"},
-	"cloudflare":        {"Cloudflare"},
-	"digitalocean":      {"DigitalOcean"},
-	"scaleway":          {"Scaleway"},
 	"aws":               {"AWS", "CloudFormation"},
 	"google_cloud":      {"Google Cloud", "Cloud Console", "Cloud console"},
 	"meta_ads":          {"Meta Ads Manager", "Meta Business Suite", "Meta for Developers", "Business Manager"},

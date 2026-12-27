@@ -310,10 +310,10 @@
 // release archives carry the builds beside the binary, the image under
 // /usr/local/share/crewlet, and the engine reads the one for a box's arch at
 // each launch (./helperbuild has the recipe, internal/sandbox/executor where
-// it looks). Beyond the standard library it links three modules, since #1818's
-// ruling forbids hand-rolling what they read: golang.org/x/net/websocket (RFC
-// 6455), github.com/klauspost/compress/zstd (RFC 8878, which std does not
-// decode) and gopkg.in/yaml.v3 (a rule's frontmatter).
+// it looks). Beyond the standard library it links what #1818's ruling forbids
+// hand-rolling: golang.org/x/net/websocket, github.com/klauspost/compress/zstd
+// and gopkg.in/yaml.v3; and what runs a harness for the engine, which a box
+// with no network does here (boxrun.go).
 package main
 
 import (

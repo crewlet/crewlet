@@ -91,9 +91,6 @@ var seatListAbsence = map[string]absence{
 	// Product access only, the least the lane gives.
 	"confluence.operations": reachesNothing,
 
-	"cloudflare.grants":     reachesNothing,
-	"scaleway.projects":     reachesNothing,
-	"scaleway.grants":       reachesNothing,
 	"aws.grants":            reachesNothing,
 	"google_cloud.projects": reachesNothing,
 	"google_cloud.grants":   reachesNothing,
@@ -370,12 +367,6 @@ func levelRaised(was, is *Role, lane string) bool {
 // them; nil for a lane whose levels the document knows no order for.
 func seatLevels(lane string) []string {
 	switch lane {
-	case "cloudflare":
-		return CloudflareLevels()
-	case "digitalocean":
-		return DigitalOceanLevels()
-	case "scaleway":
-		return ScalewayLevels()
 	case "aws":
 		return AWSLevels()
 	case "google_cloud":

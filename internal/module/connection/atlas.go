@@ -1,10 +1,12 @@
 package connection
 
 import (
+	"errors"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/atlas"
 	"github.com/crewlet/crewlet/internal/module"
+	"github.com/crewlet/crewlet/internal/org"
 )
 
 // AtlasAccount is the account a connection is on the company's atlas.
@@ -24,12 +26,20 @@ type AtlasAccount struct {
 	Does  []atlas.Capability
 }
 
-// Key is the key of the account's entry.
+// Key is the key of the account's entry. A NAME THAT IS NO KEY, as a team's with a space in
+// it, is one with a hyphen for what does not fit. One that looks like a credential stays
+// as it is, for the atlas to refuse.
 func (a AtlasAccount) Key() string {
-	if called := strings.TrimSpace(a.Called); called != "" {
-		return string(a.Vendor) + "/" + called
+	called := strings.TrimSpace(a.Called)
+	key := string(a.Vendor) + "/" + called
+	if _, err := atlas.NewRef(atlas.KindAccount, key); errors.Is(err, atlas.ErrInvalid) {
+		called = org.Slugify(called)
+		key = string(a.Vendor) + "/" + called
 	}
-	return string(a.Vendor)
+	if called == "" {
+		return string(a.Vendor)
+	}
+	return key
 }
 
 // AtlasAccount is what the settings alone say of the account the connection is.
