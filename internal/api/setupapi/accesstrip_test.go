@@ -124,12 +124,13 @@ func TestATripBeginsWhereAnAgentWaitsForIt(t *testing.T) {
 			leadsTrip, `{"trip": "create"}`, http.StatusForbidden, httpjson.CodeUnauthorized},
 		"a proof that is old": {func(_ *surface, who *iam.Principal) { who.ReauthAt = fleettime.Lapse{} },
 			leadsTrip, `{"trip": "create"}`, http.StatusForbidden, httpjson.CodeStepUpRequired},
-		"another trip":           {nothing, leadsTrip, `{"trip": "approve"}`, http.StatusConflict, httpjson.CodeInvalidInput},
-		"no trip":                {nothing, leadsTrip, `{}`, http.StatusConflict, httpjson.CodeInvalidInput},
-		"more than a trip":       {nothing, leadsTrip, `{"trip": "create", "to": "https://example.com"}`, http.StatusBadRequest, httpjson.CodeInvalidBody},
-		"nothing":                {nothing, leadsTrip, ``, http.StatusBadRequest, httpjson.CodeInvalidBody},
-		"an agent nobody has":    {nothing, strings.Replace(leadsTrip, "sre-lead", "nobody", 1), `{"trip": "create"}`, http.StatusNotFound, httpjson.CodeNoSuchSeat},
-		"an agent that has left": {func(s *surface, _ *iam.Principal) { s.access.ghost = "dev" }, strings.Replace(leadsTrip, "sre-lead", "dev", 1), `{"trip": "create"}`, http.StatusConflict, httpjson.CodeInvalidInput},
+		"another trip":        {nothing, leadsTrip, `{"trip": "approve"}`, http.StatusConflict, httpjson.CodeInvalidInput},
+		"no trip":             {nothing, leadsTrip, `{}`, http.StatusConflict, httpjson.CodeInvalidInput},
+		"more than a trip":    {nothing, leadsTrip, `{"trip": "create", "to": "https://example.com"}`, http.StatusBadRequest, httpjson.CodeInvalidBody},
+		"nothing":             {nothing, leadsTrip, ``, http.StatusBadRequest, httpjson.CodeInvalidBody},
+		"an agent nobody has": {nothing, strings.Replace(leadsTrip, "sre-lead", "nobody", 1), `{"trip": "create"}`, http.StatusNotFound, httpjson.CodeNoSuchSeat},
+		"an agent that has left": {func(s *surface, _ *iam.Principal) { s.access.ghost, s.access.departed = "dev", true },
+			strings.Replace(leadsTrip, "sre-lead", "dev", 1), `{"trip": "create"}`, http.StatusNotFound, httpjson.CodeNoSuchSeat},
 		"an agent that waits for nobody": {func(s *surface, _ *iam.Principal) { s.access.waitingOn = nil },
 			leadsTrip, `{"trip": "create"}`, http.StatusConflict, httpjson.CodeInvalidInput},
 		"an agent that waits for something else": {func(s *surface, _ *iam.Principal) { s.access.trip = nil },
@@ -170,14 +171,16 @@ func TestATripIsOfTheCompanyAsItIsNow(t *testing.T) {
 		t.Fatal("the robots have no agents")
 	}
 	token := seataccess.SinkNames(vendor.Catalog(), "sre-lead")[vendor.Catalog().Credentials[0]]
-	for name, c := range map[string]struct{ company, says string }{
-		"no connection": {strings.NewReplacer(`"integrations": {"robots": {"settings": {"key": "${MODULE_ROBOTS__KEY}"}}},`, "",
-			`,
+	unconnected := strings.NewReplacer(`"integrations": {"robots": {"settings": {"key": "${MODULE_ROBOTS__KEY}"}}},`, "",
+		`,
      "integrations": {"robots": {"enabled": true, "level": "build"}}`, "",
-			`,
-     "integrations": {"robots": {"enabled": false}}`, "").Replace(visitsCompany), "The company is not connected to it any more."},
-		"no such trip": {robotsCompany, "Acme Robots sends nobody there any more."},
-		"no agent":     {strings.Replace(visitsCompany, `"handle": "sre-lead"`, `"handle": "lead"`, 1), "The company has no agent sre-lead any more."},
+		`,
+     "integrations": {"robots": {"enabled": false}}`, "").Replace(visitsCompany)
+	for name, c := range map[string]struct{ company, says string }{
+		"no connection": {unconnected, "The company is not connected to it any more."},
+		"no module":     {strings.Replace(unconnected, `"robots": {"source"`, `"others": {"source"`, 1), "The company is not connected to it any more."},
+		"no such trip":  {robotsCompany, "Acme Robots sends nobody there any more."},
+		"no agent":      {strings.Replace(visitsCompany, `"handle": "sre-lead"`, `"handle": "lead"`, 1), "The company has no agent sre-lead any more."},
 		"a name that something else reads": {strings.Replace(visitsCompany, "MODULE_ROBOTS__KEY", token, 1),
 			token + " is named elsewhere in the company document"},
 	} {

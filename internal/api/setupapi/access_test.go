@@ -59,8 +59,10 @@ type fakeAccess struct {
 	// syncErr is what Sync answers.
 	syncErr error
 	// ghost is a seat the answer lists that the document does not hold, as
-	// one removed between the tab's read and its save.
-	ghost string
+	// one removed between the tab's read and its save, or with departed one
+	// that left with an account the ledger still has.
+	ghost    string
+	departed bool
 	// unreadAfterSync fails every answer once a sync was asked, as a store
 	// that stops answering after a save landed; answerErr fails every one.
 	unreadAfterSync bool
@@ -125,7 +127,7 @@ func (f *fakeAccess) Answer(_ context.Context, q setupapi.AccessQuery) (seatacce
 	answer := seataccess.Answer{Kind: q.Kind, Name: seataccess.KindNameIn(q.Company, q.Kind), Revision: q.Revision, Options: f.options}
 	if f.ghost != "" {
 		answer.Seats = append(answer.Seats, seataccess.SeatAnswer{Handle: f.ghost,
-			Name: f.ghost, Lanes: map[seataccess.Lane]seataccess.LaneAnswer{}})
+			Name: f.ghost, Departed: f.departed, Lanes: map[seataccess.Lane]seataccess.LaneAnswer{}})
 	}
 	for r := range q.Company.EachRole() {
 		if r.Seat().IsHuman() {
