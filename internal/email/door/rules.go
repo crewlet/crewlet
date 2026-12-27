@@ -60,9 +60,9 @@ func within(domain string, list []string) bool {
 }
 
 // unlocked are the archives that go on where mailread couldn't look into them, which the check and
-// the agent read: those that can have no password, and a zip, whose password it sees. OF ANY OTHER
-// NOBODY CAN TELL whether it has one. That is a RAR, a 7z, and whatever is an archive by its name
-// alone, since what opens a RAR looks for its beginning further in.
+// the agent read. They can have no password, or are a zip, of which mailread says itself that it
+// has one. OF ANY OTHER NOBODY CAN TELL, such as a RAR, a 7z, and whatever is an archive by its
+// name alone: what opens a RAR looks for its beginning further in.
 var unlocked = []string{
 	"application/zip", "application/gzip", "application/x-bzip2", "application/x-xz", "application/zstd", "application/x-tar",
 	"application/x-lzh-compressed", "application/vnd.ms-cab-compressed", "application/x-iso9660-image", "application/ms-tnef",

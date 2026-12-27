@@ -105,16 +105,23 @@ func TestAnArchiveThatMayBeLockedIsRefused(t *testing.T) {
 		{"invoice.txt", "7z\xbc\xaf\x27\x1c\x00\x04", SealedArchive},
 		{"invoice.rar", "one line on top\nRar!\x1a\x07\x01\x00\x21\x04\x00\x00", SealedArchive},
 		{"disk.vhdx", "vhdxfile", SealedArchive}, // BitLocker locks one
-		{"log.gz", "\x1f\x8b\x08\x00", ""},
-		{"offer.zip", "PK\x03\x04", ""}, // which is damaged
 		{"winmail.dat", "\x78\x9f\x3e\x22", ""},
+		{"offer.zip", "PK\x03\x04", ""}, // which is damaged
+		{"log.gz", "\x1f\x8b\x08\x00", ""},
+		{"log.bz2", "BZh91AY&SY", ""},
+		{"log.xz", "\xfd7zXZ\x00", ""},
+		{"log.zst", "\x28\xb5\x2f\xfd", ""},
+		{"log.tar", strings.Repeat("a", 257) + "ustar", ""},
+		{"log.lzh", "\x20\x00-lh5-", ""},
+		{"log.cab", "MSCF", ""},
+		{"disk.iso", strings.Repeat("\x00", 0x8001) + "CD001", ""},
 	} {
 		m := mailread.Read([]byte(strings.Join([]string{"From: tom@customer.example", "MIME-Version: 1.0",
 			`Content-Type: multipart/mixed; boundary="b"`, "", "--b", "", "The password is 1234.", "--b",
 			`Content-Type: application/octet-stream; name="` + c.name + `"`, "Content-Transfer-Encoding: base64", "",
 			base64.StdEncoding.EncodeToString([]byte(c.begins + strings.Repeat("\x00\xff", 50))), "--b--", ""}, "\r\n")))
-		if len(m.Files) != 1 {
-			t.Fatalf("%s: the email has %d files, and is broken: %q", c.name, len(m.Files), m.Broken)
+		if len(m.Files) != 1 || m.Files[0].Kind != mailread.KindArchive || !m.Files[0].Closed {
+			t.Fatalf("%s: the email is broken: %q, or has no archive that nobody can look into: %+v", c.name, m.Broken, m.Files)
 		}
 		if got := files(m.Files); got != c.want {
 			t.Errorf("%s that begins with %q is a %+v: %q, want %q", c.name, c.begins, m.Files[0], got, c.want)
