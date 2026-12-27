@@ -75,6 +75,7 @@ var oneShots = map[string]oneShot{
 	"copilot-untrust":   {run: runCopilotUntrust, config: true},
 	"copilot-held":      {run: runCopilotHeld, config: true},
 	"settings-back":     {run: runSettingsBack},
+	"settings-kept":     {run: runSettingsKept},
 	"muse-approved":     {run: runMuseApproved},
 }
 

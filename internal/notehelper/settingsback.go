@@ -21,12 +21,13 @@ const (
 	exitSettingsOut   = 10 // the copy is to be what -out holds
 	exitSettingsGone  = 11 // it is to be none
 	exitSettingsStood = 12 // it stands, the file saying nothing for sure, which is said
+	exitSettingsOver  = 13 // as exitSettingsOut, by a file saved over a link alone: -now said nothing for sure
 )
 
 // The records of a held settings file beside its copy at -base, which the executor's script
 // writes (homeSettings.settle): settingsRan, a directory, what the last run's launch left there,
 // in it settingsFirst, the copy as that launch left it, or settingsNoFirst, that there was none,
-// once a look has changed it, settingsLast, the file as that look read it, and by settingsOver a
+// once a look has changed it, settingsLast, the file as that look read it where it told something, and by settingsOver a
 // directory for each file saved over a link to it: its text, its path, and what the last launch
 // through that link wrote; and settingsRuns, the homes of the runs that held it, a line each.
 const (
@@ -63,6 +64,40 @@ func runSettingsBack(_ context.Context, f flags, _ io.Reader, _, stderr io.Write
 		fmt.Fprintf(stderr, "notehelper: working out the home's %s settings: %v\n", f.harness, err)
 	}
 	return code
+}
+
+// runSettingsKept is the settings-kept adapter, for a settings file a put-back set aside: it writes -now
+// to -out without what was the run's ([homesettings.Kept]), -base being the file as the run's launch wrote it
+// and -kept the home's own. It answers [exitDone] where nothing of the run's is in it, [exitSettingsOut] with
+// -out written, and [exitSettingsStood] where that can't be told or done for sure.
+func runSettingsKept(_ context.Context, f flags, _ io.Reader, _, stderr io.Writer, _ func(string) string) int {
+	run, ok := homesettings.For(f.harness, f.home)
+	if !ok || f.home == "" || f.base == "" || f.kept == "" || f.now == "" || f.out == "" {
+		fmt.Fprintln(stderr, "notehelper: it takes -harness, -home, -base, -kept, -now and -out")
+		return exitUsage
+	}
+	launched, err := settingsText(f.base)
+	home, homeErr := settingsText(f.kept)
+	now, nowErr := settingsText(f.now)
+	if err = errors.Join(err, homeErr, nowErr); err != nil {
+		fmt.Fprintf(stderr, "notehelper: taking the run's own out of a %s settings file: %v\n", f.harness, err)
+		return exitError
+	}
+	if !launched.Exists || !home.Exists || !now.Exists {
+		return exitSettingsStood
+	}
+	text, sure := homesettings.Kept(home, now, launched, run)
+	switch {
+	case !sure:
+		return exitSettingsStood
+	case bytes.Equal(text, now.Bytes):
+		return exitDone
+	}
+	if err = os.WriteFile(f.out, text, 0o600); err != nil {
+		fmt.Fprintf(stderr, "notehelper: taking the run's own out of a %s settings file: %v\n", f.harness, err)
+		return exitError
+	}
+	return exitSettingsOut
 }
 
 // ranTexts is the record of a run's launch: the file as it wrote it, the home's own it wrote it
@@ -141,7 +176,7 @@ func settingsBack(f flags) (code int, said []string, err error) {
 	if err != nil {
 		return exitError, nil, err
 	}
-	stood := exitDone // or exitSettingsStood, where a text told nothing for sure
+	stood, out := exitDone, exitSettingsOut // or exitSettingsStood and exitSettingsOver, where a text told nothing for sure
 	var changes []homesettings.Change
 	if f.now != "" {
 		texts := homesettings.Texts{Home: home, From: ran.from, Launched: ran.launched, Now: now}
@@ -151,7 +186,7 @@ func settingsBack(f flags) (code int, said []string, err error) {
 		}
 		if why != "" {
 			// WHAT AN EARLIER LOOK TOOK UP STAYS, where this one finds nothing to go by.
-			said, stood = append(said, why), exitSettingsStood
+			said, stood, out = append(said, why), exitSettingsStood, exitSettingsOver
 			if texts.Now = copied; ran.last.Exists {
 				texts.Now = ran.last
 			}
@@ -204,9 +239,6 @@ func settingsBack(f flags) (code int, said []string, err error) {
 	case back.Exists == copied.Exists && bytes.Equal(back.Bytes, copied.Bytes):
 		return stood, said, nil
 	case !back.Exists:
-		if home.Exists && len(overs) > 0 {
-			said = append(said, f.say+" was deleted during the run, and stays so")
-		}
 		return exitSettingsGone, said, nil
 	}
 	if back.CommentsLost {
@@ -215,7 +247,7 @@ func settingsBack(f flags) (code int, said []string, err error) {
 	if err = os.WriteFile(f.out, back.Bytes, 0o600); err != nil {
 		return exitError, nil, err
 	}
-	return exitSettingsOut, said, nil
+	return out, said, nil
 }
 
 // settingsChange is what the text t.Now, of the file at path called say, tells of the home's own,

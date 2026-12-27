@@ -189,7 +189,8 @@ func (r Run) Changed(t Texts) (Change, error) {
 
 // Apply is home with changes, each of which [Run.Changed] told of that same home: an entry
 // one of them changed is as that one has it, and one that two changed as the later has it, named
-// ([Result.Outdone]). A deletion counts only where no other text says anything.
+// ([Result.Outdone]). A DELETION COUNTS ONLY WHERE EVERY TEXT IS GONE: one that stands and says
+// nothing new still says that the settings are there.
 func (r Run) Apply(home Text, changes ...Change) (Result, error) {
 	back, err := r.apply(home, changes)
 	for _, c := range changes {
@@ -201,12 +202,12 @@ func (r Run) Apply(home Text, changes ...Change) (Result, error) {
 func (r Run) apply(home Text, changes []Change) (Result, error) {
 	var back Result
 	var want map[string]any
-	deleted := false
+	deleted := len(changes) > 0
 	m := &merging{Run: r}
 	h, err := r.Form.values(home.Bytes)
 	for _, c := range changes {
 		back.Dropped = append(back.Dropped, c.dropped...)
-		deleted = deleted || c.deleted
+		deleted = deleted && c.deleted
 		switch {
 		case c.want == nil:
 			continue

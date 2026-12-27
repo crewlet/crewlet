@@ -1,9 +1,11 @@
 package executor
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -20,11 +22,16 @@ const runsLine = "run\n"
 // record of a launch, the copy is what the file held.
 const linesHelper = `#!/bin/sh
 umask 077
-while [ $# -gt 0 ]; do case $1 in -now) n=$2;; -out) o=$2;; -kept) k=$2;; -none) x=$2;; -base) r=$2.ran;; esac; shift; done
+while [ $# -gt 0 ]; do case $1 in -adapter) a=$2;; -base) c=$2;; esac; case $1 in -now) n=$2;; -out) o=$2;; -kept) k=$2;; -none) x=$2;; -base) r=$2.ran;; esac; shift; done
+if [ "$a" = settings-kept ]; then grep -q "^run" "$n" || exit 0; grep -v "^run" "$n" > "$o"; exit 10; fi
 l=$r/launched b=$k; [ ! -e "$x" ] || b=
 if [ -e "$r/first" ]; then b=$r/first; elif [ -e "$r/nofirst" ]; then b=; fi
 [ -d "$r" ] || l=${b:-/dev/null}
-if [ -n "$n" ] && [ ! -s "$n" ] && [ -n "$b" ]; then echo "crewlet: it was left empty" >&2; exit 12; fi
+w=10; [ -z "$n" ] || [ -e "$n" ] || n=
+if [ -n "$n" ] && [ ! -s "$n" ] && [ -n "$b" ]; then
+  echo "crewlet: it was left empty" >&2; w=13 n=$r/last; [ -e "$n" ] || n=
+  s=12; for v in "$r"/over.*; do [ ! -d "$v" ] || s=; done; [ -z "$s" ] || exit 12
+fi
 tells() { # TEXT LAUNCHED: the lines of TEXT that are no launch's, and the copy's that LAUNCHED did not know
   while IFS= read -r line; do
     if { [ -n "$b" ] && grep -qxF -- "$line" "$b"; } || ! grep -qxF -- "$line" "$2"; then printf '%s\n' "$line"; fi 2> /dev/null
@@ -45,7 +52,7 @@ for v in "$r"/over.*; do
     done < "$o.2"
   } > "$o.3" 2> /dev/null; mv -f "$o.3" "$o"; rm -f "$o.2"
 done
-[ ! -s "$o" ] || [ ! -e "$x" ] && [ "$(cat "$o")" = "$(cat "$k" 2> /dev/null)" ] || exit 10
+[ ! -s "$o" ] || [ ! -e "$x" ] && [ "$(cat "$o")" = "$(cat "$k" 2> /dev/null)" ] || exit "$w"
 rm -f "$o"
 `
 
@@ -71,7 +78,8 @@ func launchedHome(t *testing.T, argv []string, layout string) (h *placedHome, la
 
 // settingsOf is the home's settings file as box holds it at held.
 func (h *placedHome) settingsOf(box, held string) homeSettings {
-	return homeSettings{harness: "muse-code", live: h.live, held: held, helper: h.root + "/helper", home: h.root, box: box}
+	return homeSettings{harness: "muse-code", live: h.live, held: held, helper: h.root + "/helper", home: h.root, box: box,
+		launched: Paths{Home: h.root + "/" + box, Box: box}.LaunchedSettings()}
 }
 
 // launches runs launch, which has the file hold what the run's launch wrote.
@@ -125,6 +133,8 @@ func TestAChangeIsTakenUpWhereverAPutBackIsKilled(t *testing.T) {
 		"where there was no file":    {[]string{"mksh"}, "no file", "mine\nrun\n", "mine\n", ""},
 		"the file deleted":           {[]string{"dash"}, "a file", "", "", ""},
 		"nothing changed":            {[]string{"mksh"}, "a file", "own\nrun\n", "own\n", ""},
+		"nothing, through a link":    {[]string{"dash"}, "a link", "own\nrun\n", "own\n", ""},
+		"nothing, saved over a link": {[]string{"busybox", "sh"}, "a link", "own\nrun\n", "own\n", "own\nrun\n"},
 		"nothing, with no file then": {[]string{"bash"}, "no file", "run\n", "", ""},
 		"over the link":              {[]string{"dash"}, "a link", "own\nrun\n", "own\nmine\n", "own\nmine\nrun\n"},
 		"over the link and behind":   {[]string{"mksh"}, "a link to a link", "own\nmine\nrun\n", "own\nmine\nlate\n", "own\nlate\nrun\n"},
@@ -155,6 +165,9 @@ func TestAChangeIsTakenUpWhereverAPutBackIsKilled(t *testing.T) {
 				h.do(os.RemoveAll(h.holds + heldShared + ".lock"))
 				if h.isBack(false, "", step.said+said); code != 0 || t.Failed() {
 					t.Fatalf("killed as it started %s, the next put-back exited %d saying %q; it had left\n%s", step.program, code, said, left)
+				}
+				if strings.HasPrefix(name, "nothing") && step.said+said != "" {
+					t.Errorf("killed as it started %s, two looks at what nobody changed say %q", step.program, step.said+said)
 				}
 			}
 		})
@@ -228,6 +241,14 @@ func TestADeadRunsLaunchIsForgottenByTheNextHold(t *testing.T) {
 	})
 }
 
+// isSetAside reports whether a file beside the home's path reads text, and said names it.
+func isSetAside(h *placedHome, text, said string) bool {
+	h.t.Helper()
+	aside, err := filepath.Glob(h.live + heldAside + "*")
+	h.do(err)
+	return slices.ContainsFunc(aside, func(at string) bool { return strings.Contains(said, at) && readAt(at) == text })
+}
+
 // A SAVE WITHIN A LAUNCH OR A PUT-BACK STAYS, at whatever program it comes, beside what was changed
 // before it or in place of it, an earlier look having taken that up. Between the last look at the file
 // and the write behind it, it is past help.
@@ -259,6 +280,9 @@ func TestASaveWithinALaunchOrItsEndStays(t *testing.T) {
 		"the end, writing what was left empty": {"", saves("own", "mine"), "own\nmine\n"},
 		"the end, making a deleted file anew":  {"gone", saves("own", "mine"), "own\nmine\n"},
 		"the end, making it as it was before":  {"gone", saves("own"), "own\n"},
+		// The change it takes back was itself saved over the link.
+		"the end, over the link, taking back what was saved there":               {"mine\nown\nrun\n", saves("own"), "own\n"},
+		"the end, over the link, taking back what was saved there, its end gone": {"mine\nown\nrun\n", saves("own"), "own\n"},
 	} {
 		t.Run(within, func(t *testing.T) {
 			t.Parallel()
@@ -270,14 +294,21 @@ func TestASaveWithinALaunchOrItsEndStays(t *testing.T) {
 			cmd := launch
 			if c.before != "-" {
 				h.launches(launch)
-				if cmd = back; c.before == "gone" {
+				cmd = back
+				switch {
+				case c.before == "gone":
 					h.do(os.Remove(h.target))
-				} else {
+				case strings.Contains(within, "saved there"):
+					h.savedOver(h.live, c.before)
+					if strings.Contains(within, "gone") {
+						h.do(os.Remove(h.target))
+					}
+				default:
 					putAt(t, h.target, c.before)
 				}
 			}
 			anew := h.startsAnew()
-			lost, met, linked := []int{}, 0, 0
+			lost, met, linked, aside := []int{}, 0, 0, 0
 			for n, steps := 1, 1; n <= steps; n++ {
 				anew()
 				h.argv = shells[n%len(shells)]
@@ -293,11 +324,18 @@ func TestASaveWithinALaunchOrItsEndStays(t *testing.T) {
 					linked++
 				}
 				code, heard := h.runs(back)
-				if codes[0] != 0 || code != 0 {
+				// Saved as the link was being made, that is left to the next look.
+				notYet := strings.Contains(within, "saved there") && strings.Contains(said[0], "was not made the link")
+				if codes[0] != 0 && !notYet || code != 0 {
 					t.Fatalf("saved as program %d of %d started, it exited %d saying %q, and the put-back past it %d saying %q", n, steps, codes[0], said[0], code, heard)
 				}
 				// Saved over the link once the file was given back, it is the person's own file there.
-				if got := readAt(h.live); got != c.want {
+				got := readAt(h.live)
+				if got != c.want && isSetAside(h, c.want, said[0]+heard) {
+					aside++
+					continue
+				}
+				if got != c.want {
 					lost = append(lost, n)
 					t.Logf("saved as program %d of %d started, the file ends as %q", n, steps, strings.TrimSpace(got))
 				}
@@ -305,8 +343,12 @@ func TestASaveWithinALaunchOrItsEndStays(t *testing.T) {
 			if met == 0 || len(lost) > pastHelp {
 				t.Errorf("of %d saves those at programs %v are not there as made, want that of %d of them at most", met, lost, pastHelp)
 			}
+			// Past the file's return a save over the link is set aside, for only what takes a change back.
+			if t.Logf("of %d saves %d are set aside", met, aside); aside > met*2/5 || aside != 0 && !strings.Contains(within, "saved there") {
+				t.Errorf("of %d saves %d are set aside, want two in five at most, and none that adds something", met, aside)
+			}
 			// The next run at that path is to find the link.
-			if strings.Contains(within, "over the link") && linked < met/2 {
+			if strings.Contains(within, "over the link") && !strings.Contains(within, "gone") && linked < met/2 {
 				t.Errorf("of %d saves over the link %d found it made again, want half of them", met, linked)
 			}
 		})
@@ -320,13 +362,22 @@ func TestASaveWithinALaunchOrItsEndStays(t *testing.T) {
 // Mutation: have a look start at the copy an earlier one changed.
 func TestASaveAfterAKilledPutBackCounts(t *testing.T) {
 	t.Parallel()
-	for _, between := range []bool{false, true} {
-		t.Run(map[bool]string{false: "the next end", true: "another run first"}[between], func(t *testing.T) {
+	for _, name := range []string{"the next end", "another run first", "over the link", "over the link, its end gone", "over the link, its end edited"} {
+		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			h, launch, back := launchedHome(t, []string{"dash"}, "a file")
+			between, over := name == "another run first", strings.HasPrefix(name, "over the link")
+			layout := map[bool]string{false: "a file", true: "a link"}[over]
+			h, launch, back := launchedHome(t, []string{"dash"}, layout)
 			h.launches(launch)
-			putAt(t, h.target, "mine\nown\nrun\n")
-			finished := map[string]bool{}
+			h.savedOver(h.live, "mine\nown\nrun\n")
+			want := "own\n"
+			if strings.HasSuffix(name, "gone") {
+				h.do(os.Remove(h.target))
+			} else if strings.HasSuffix(name, "edited") {
+				putAt(t, h.target, "own\nend\n"+runsLine)
+				want += "end\n"
+			}
+			finished, named := map[string]bool{}, 0
 			for _, step := range h.steps(back) {
 				h.do(os.RemoveAll(h.root))
 				h.do(os.Rename(step.tree, h.root))
@@ -355,12 +406,96 @@ func TestASaveAfterAKilledPutBackCounts(t *testing.T) {
 					ends = next.putBack()
 				}
 				save := "own\n"
-				if strings.HasSuffix(readAt(h.target), runsLine) {
+				if stands := readAt(h.live); over && stands != "" {
+					save = strings.Replace(stands, "mine\n", "", 1)
+				} else if strings.HasSuffix(stands, runsLine) {
 					save += runsLine
 				}
-				putAt(t, h.target, save)
-				if code, said := h.runs(ends); code != 0 || readAt(h.target) != "own\n" {
-					t.Fatalf("killed as it started %s and saved again, the next end exited %d saying %q, the file reading %q", step.program, code, said, readAt(h.target))
+				h.savedOver(h.live, save)
+				code, said := h.runs(ends)
+				if over && code == 0 && readAt(h.live) != want && isSetAside(h, strings.TrimSuffix(save, runsLine), said) {
+					named++
+					continue
+				}
+				if code != 0 || readAt(h.live) != want {
+					t.Errorf("killed as it started %s and saved again, the next end exited %d saying %q, the file reading %q", step.program, code, said, readAt(h.live))
+				}
+			}
+			if t.Logf("of %d states a kill leaves, a save in %d is set aside", len(finished), named); named > len(finished)/3 {
+				t.Errorf("a save past %d of %d kills is set aside, want that of a third at most", named, len(finished))
+			}
+		})
+	}
+}
+
+// A FILE LEFT EMPTY TAKES BACK NOTHING AN EARLIER LOOK TOOK UP, though a file saved over the link has
+// the copy change meanwhile, and wherever that look is killed too.
+//
+// Mutation, red: have a look that the file told nothing drop what the one before it read.
+func TestWhatALookTookUpOutlastsAnEmptyFile(t *testing.T) {
+	t.Parallel()
+	h, launch, back := launchedHome(t, []string{"dash"}, "a link")
+	h.launches(launch)
+	putAt(t, h.target, "own\nmine\n"+runsLine)
+	first := h.steps(back)
+	at := slices.IndexFunc(first, func(step homeStep) bool {
+		return strings.Contains(readAt(strings.Replace(h.holds+heldShared, h.root, step.tree, 1)), "mine")
+	})
+	if at < 0 {
+		t.Fatal("no kill left the change taken up, so nothing is shown")
+	}
+	h.do(os.RemoveAll(h.root))
+	h.do(os.Rename(first[at].tree, h.root))
+	h.do(os.RemoveAll(h.holds + heldShared + ".lock"))
+	putAt(t, h.target, "")
+	h.savedOver(h.live, "own\nlate\n"+runsLine)
+	for _, step := range h.steps("che=1 chl=1; " + back) {
+		h.do(os.RemoveAll(h.root))
+		h.do(os.Rename(step.tree, h.root))
+		h.do(os.RemoveAll(h.holds + heldShared + ".lock"))
+		code, said := h.runs("che=1 chl=1; " + back)
+		if got := strings.Fields(readAt(h.target)); code != 0 || len(got) != 3 || !slices.Contains(got, "mine") || !slices.Contains(got, "late") {
+			t.Errorf("killed as it started %s, the next clear exited %d saying %q, the file reading %q, want own, mine and late", step.program, code, said, got)
+		}
+	}
+}
+
+// A CHANGE THE LINKED FILE TOOK BACK AFTER A KILLED PUT-BACK STAYS TAKEN BACK, wherever the next one is
+// killed too, and what was saved over the link counts all the same.
+//
+// Mutations, each red: keep what an earlier look read once the file tells nothing; keep it where nothing
+// is changed by then.
+func TestAChangeTakenBackBetweenTwoKillsStaysSo(t *testing.T) {
+	t.Parallel()
+	for name, over := range map[string]string{"a change over the link": "late\n", "none over the link": ""} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h, launch, back := launchedHome(t, []string{"dash"}, "a link")
+			h.launches(launch)
+			const changed = "own\nmine\n" + runsLine
+			putAt(t, h.target, changed)
+			h.savedOver(h.live, "own\n"+over+runsLine)
+			first := h.steps(back)
+			at := slices.IndexFunc(first, func(step homeStep) bool {
+				in := func(path string) string { return readAt(strings.Replace(path, h.root, step.tree, 1)) }
+				return in(h.holds+heldShared+heldRan+"/last") == changed && in(h.target) == changed
+			})
+			if at < 0 {
+				t.Fatal("no kill left the change read and the file as it was, so nothing is shown")
+			}
+			h.do(os.RemoveAll(h.root))
+			h.do(os.Rename(first[at].tree, h.root))
+			h.do(os.RemoveAll(h.holds + heldShared + ".lock"))
+			putAt(t, h.target, "own\n"+runsLine)
+			for _, step := range h.steps("che=1 chl=1; " + back) {
+				h.do(os.RemoveAll(h.root))
+				h.do(os.Rename(step.tree, h.root))
+				h.do(os.RemoveAll(h.holds + heldShared + ".lock"))
+				code, said := h.runs("che=1 chl=1; " + back)
+				got := strings.Fields(readAt(h.live))
+				slices.Sort(got)
+				if want := strings.Fields(over + "own"); code != 0 || !slices.Equal(got, want) {
+					t.Errorf("killed as it started %s, the next clear exited %d saying %q, the file reading %q, want %q", step.program, code, said, got, want)
 				}
 			}
 		})
@@ -461,14 +596,7 @@ func TestAFileMadePrivateStaysPrivate(t *testing.T) {
 			}
 		})
 	})
-	inode := func(t *testing.T, at string) string {
-		t.Helper()
-		out, err := exec.CommandContext(t.Context(), "ls", "-di", at).Output() //nolint:gosec // the test's own file
-		if err != nil || len(strings.Fields(string(out))) != 2 {
-			t.Fatalf("ls -di: %v, %q", err, out)
-		}
-		return strings.Fields(string(out))[0]
-	}
+
 	t.Run("its launch killed", func(t *testing.T) {
 		t.Parallel()
 		shells := [][]string{{"dash"}, {"bash"}, {"busybox", "sh"}, {"mksh"}}
@@ -478,14 +606,14 @@ func TestAFileMadePrivateStaysPrivate(t *testing.T) {
 			if i%2 == 1 {
 				h.launches(closing(h, 0)) // the one killed is then the second
 			}
-			was, note := inode(t, h.target), h.holds+heldShared+heldShut
+			was, note := inodeOf(t, h.target), h.holds+heldShared+heldShut
 			for _, step := range h.steps(closing(h, 1)) {
 				h.do(os.RemoveAll(h.root))
 				h.do(os.Rename(step.tree, h.root))
 				h.do(os.RemoveAll(h.holds + heldShared + ".lock"))
 				// The tree is a copy, so the file is another there.
 				if of, is := strings.CutPrefix(readAt(note), was+"\n"); is {
-					putAt(t, note, inode(t, h.target)+"\n"+of)
+					putAt(t, note, inodeOf(t, h.target)+"\n"+of)
 				}
 				if mode(t, h.target) == 0o600 {
 					closed++
@@ -576,14 +704,14 @@ func TestAFileMadePrivateStaysPrivate(t *testing.T) {
 			h.do(os.Chmod(h.target, left))
 			// killed is what a kill at each step of the put-back leaves, the file closed for its write or not.
 			killed := func(then func(step homeStep, shut bool)) {
-				was, note := inode(t, h.target), h.holds+heldShared+heldShut
+				was, note := inodeOf(t, h.target), h.holds+heldShared+heldShut
 				for _, step := range h.steps("che=1 chl=1; " + back) {
 					h.do(os.RemoveAll(h.root))
 					h.do(os.Rename(step.tree, h.root))
 					h.do(os.RemoveAll(h.holds + heldShared + ".lock"))
 					// The tree is a copy, so the file is another there.
 					if of, is := strings.CutPrefix(readAt(note), was+"\n"); is {
-						putAt(t, note, inode(t, h.target)+"\n"+of)
+						putAt(t, note, inodeOf(t, h.target)+"\n"+of)
 					}
 					then(step, mode(t, h.target) == 0o600)
 				}
@@ -620,6 +748,121 @@ func TestAFileMadePrivateStaysPrivate(t *testing.T) {
 			t.Errorf("%d kills left the file closed and %d a copy with the change, so the rest tells nothing", closed, copied)
 		}
 	})
+}
+
+// inodeOf is the number of the file at, which a tree a kill left, a copy, has another of.
+func inodeOf(t *testing.T, at string) string {
+	t.Helper()
+	out, err := exec.CommandContext(t.Context(), "ls", "-di", at).Output() //nolint:gosec // the test's own file
+	if err != nil || len(strings.Fields(string(out))) != 2 {
+		t.Fatalf("ls -di: %v, %q", err, out)
+	}
+	return strings.Fields(string(out))[0]
+}
+
+// TWO RUNS THAT CLOSE THE FILE WHILE THEY GO LEAVE IT AS OPEN AS IT WAS, whichever ends first and
+// whichever is killed, the second launch coming after the first's end was killed at any step too; and it
+// is closed for as long as one of them holds it.
+//
+// Mutations, each red: have the second launch forget that the first closed the file; note its mode as it
+// stands.
+func TestTwoLaunchesThatCloseTheFileLeaveItOpenAgain(t *testing.T) {
+	t.Parallel()
+	isAt := func(h *linkedRuns, when string, want os.FileMode) {
+		h.t.Helper()
+		info, err := os.Stat(h.end)
+		h.do(err)
+		if info.Mode().Perm() != want {
+			h.t.Errorf("%s: the file is %v, want %v", when, info.Mode().Perm(), want)
+		}
+	}
+	closing := func(t *testing.T, argv []string) *linkedRuns {
+		h := newLinkedRuns(t, argv, [3]string{"one", "one"})
+		h.closes = true
+		h.do(os.Chmod(h.end, 0o644))
+		h.starts(0)
+		return h
+	}
+	const killed = "che=1 chl=1; "
+	for first := range 2 {
+		for name, by := range map[string][2]string{"both end": {}, "the first to end killed": {killed}, "the last to end killed": {"", killed}} {
+			t.Run(fmt.Sprintf("run %d first, %s", first+1, name), func(t *testing.T) {
+				t.Parallel()
+				underEveryShell(t, func(t *testing.T, argv []string) {
+					h := closing(t, argv)
+					h.starts(1)
+					isAt(h, "both at work", 0o600)
+					h.must(by[0] + h.run(first).putBack())
+					isAt(h, "one at work", 0o600)
+					said := h.must(by[1] + h.run(1-first).putBack())
+					if isAt(h, "both over", 0o644); readAt(h.end) != "own\n" {
+						t.Errorf("the file reads %q, want it as it was; said %q", readAt(h.end), said)
+					}
+				})
+			})
+		}
+	}
+	t.Run("the second launched past a killed end", func(t *testing.T) {
+		t.Parallel()
+		h := closing(t, []string{"dash"})
+		was, note := inodeOf(t, h.end), h.end+heldShared+heldShut
+		for _, step := range h.steps(h.run(0).putBack()) {
+			h.do(os.RemoveAll(h.root))
+			h.do(os.Rename(step.tree, h.root))
+			h.do(os.RemoveAll(h.end + heldShared + ".lock"))
+			if of, is := strings.CutPrefix(readAt(note), was+"\n"); is {
+				putAt(t, note, inodeOf(t, h.end)+"\n"+of)
+			}
+			h.starts(1)
+			isAt(h, "launched past an end killed as it started "+step.program, 0o600)
+			h.must(h.run(1).putBack())
+			h.must(killed + h.run(0).putBack())
+			isAt(h, "both over, an end killed as it started "+step.program, 0o644)
+		}
+	})
+}
+
+// A FILE CLOSED AS A PUT-BACK IS AT WORK STAYS CLOSED, though nothing was saved in it, but where the
+// put-back has it closed itself by then: the one mode over the other can't be told.
+//
+// Mutation, red: give the file the copy's mode whatever it has by then.
+func TestAFileClosedWithinAPutBackStaysClosed(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		text     string
+		was      os.FileMode
+		pastHelp int
+	}{
+		"nothing changed":                  {"own\nrun\n", 0o644, 0},
+		"a line added":                     {"own\nmine\nrun\n", 0o644, 0},
+		"where the put-back closes it too": {"own\nmine\nrun\n", 0o664, 12},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var opened []int
+			for n, steps := 1, 1; n <= steps; n++ {
+				h, launch, back := launchedHome(t, []string{"dash"}, "a file")
+				for _, at := range []string{h.target, h.held, h.holds + heldShared} {
+					h.do(os.Chmod(at, 0o644))
+				}
+				h.launches(launch)
+				putAt(t, h.target, c.text)
+				h.do(os.Chmod(h.target, c.was))
+				var codes [2]int
+				if codes, _, steps = whileAt(t, h.argv, n, back, "chmod 600 "+shellword.Quote(h.target), false); n > steps {
+					break
+				}
+				info, err := os.Stat(h.target)
+				h.do(err)
+				if info.Mode().Perm() != 0o600 || codes[0] != 0 {
+					opened = append(opened, n)
+				}
+			}
+			if t.Logf("open again at programs %v", opened); len(opened) > c.pastHelp {
+				t.Errorf("closed as programs %v started the file is open again, want that of %d at most", opened, c.pastHelp)
+			}
+		})
+	}
 }
 
 // A LINK PUT THERE BEHIND A SAVE IS NOT FOLLOWED: the put-back that closed the file gives a save made

@@ -72,10 +72,14 @@ func TestSettingsBackAnswersWhatIsToStand(t *testing.T) {
 			code: exitSettingsOut, out: "c = 2\n", kept: none},
 		"deleted at its end, saved over a link": {home: "a = 1\n", from: "a = 1\n", launched: "a = 1\nb = 1\n", now: none, over: "a = 2\nb = 1\n",
 			code: exitSettingsOut, out: "a = 2\n", kept: none},
-		"deleted at its end, nothing over the link": {home: "a = 1\n", from: "a = 1\n", launched: "a = 1\nb = 1\n", now: none, over: "a = 1\nb = 1\n",
-			code: exitSettingsGone, out: none, said: "was deleted", kept: none},
+		"moved from its end over the link": {home: "a = 1\n", from: "a = 1\n", launched: "a = 1\nb = 1\n", now: none, over: "a = 1\nb = 1\n",
+			code: exitDone, out: none, kept: none},
+		"moved so without the run's": {home: "a = 1\n", from: "a = 1\n", launched: "a = 1\nb = 1\n", now: none, over: "a = 1\n",
+			code: exitDone, out: none, kept: none},
 		"left empty over a link": {home: "a = 1\n", from: "a = 1\n", launched: "a = 1\nb = 1\n", now: "a = 2\nb = 1\n", over: "\n",
 			code: exitSettingsOut, out: "a = 2\n", said: "/path.toml was left empty", kept: none},
+		"left empty where the link leads": {home: "a = 1\n", from: "a = 1\n", launched: "a = 1\nb = 1\n", now: "", over: "a = 2\nb = 1\n",
+			code: exitSettingsOver, out: "a = 2\n", said: "config.toml was left empty", kept: none},
 		"trust for the home of a run before it": {home: "a = 1\n", from: "a = 1\n", launched: "a = 1\n", now: "a = 1\n[projects.\"DIR/earlier/x\"]\ntrust_level = \"trusted\"\n",
 			code: exitDone, out: none, kept: none},
 		"trust for the run's home through a link": {home: "a = 1\n", from: "a = 1\n", launched: "a = 1\n", now: "a = 1\n[projects.\"DIR/link/x\"]\ntrust_level = \"trusted\"\n",
@@ -220,4 +224,35 @@ func readSettings(at string) string {
 		return "-"
 	}
 	return string(text)
+}
+
+// A SETTINGS FILE SET ASIDE KEEPS NOTHING OF THE RUN'S, or it is told that this could not be done.
+//
+// Mutations, each red: answer that nothing of the run's is in it; write it as it stands; take a launch no
+// record tells of for one that wrote nothing.
+func TestASettingsFileSetAsideKeepsNothingOfTheRuns(t *testing.T) {
+	const none, home, server = "-", "a = \"the person's own words\"\n", "[mcp_servers.crewlet]\nurl = \"http://127.0.0.1/b/run-token\"\n"
+	for name, tc := range map[string]struct {
+		launched, now, out string
+		code               int
+	}{
+		"with the run's":        {home + server, "b = 1\n" + home + server, "b = 1\n" + home + strings.Replace(server, "http://127.0.0.1/b/run-token", strings.Repeat("*", 28), 1), exitSettingsOut},
+		"without the run's":     {home + server, "b = 1\n" + home, none, exitDone},
+		"no record of a launch": {none, "b = 1\n" + home + server, none, exitSettingsStood},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			for at, text := range map[string]string{"launched": tc.launched, "own": home, "now": tc.now} {
+				if text != none {
+					writeSettings(t, dir+"/"+at, text)
+				}
+			}
+			var stderr bytes.Buffer
+			code, once := runOnce(t.Context(), []string{"-adapter", "settings-kept", "-harness", "codex", "-home", dir, "-base", dir + "/launched",
+				"-kept", dir + "/own", "-now", dir + "/now", "-out", dir + "/out"}, nil, nil, nil, &stderr)
+			if out := readSettings(dir + "/out"); !once || code != tc.code || out != tc.out {
+				t.Errorf("settings-kept = %d (%v), want %d, -out holding %q, want %q: %s", code, once, tc.code, out, tc.out, stderr.String())
+			}
+		})
+	}
 }
