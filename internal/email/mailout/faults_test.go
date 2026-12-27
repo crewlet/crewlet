@@ -45,14 +45,114 @@ func TestNoSecretWeHoldLeaves(t *testing.T) {
 		}
 	}
 	faults := mailout.Faults("Dear Tom,\nyour login is tom, password: Hunter2!x\nMaya", nil, held)
-	if len(faults) != 1 || !strings.Contains(faults[0], "your login is tom, password: [REDACTED:password]") {
+	if len(faults) != 1 || !strings.Contains(faults[0], "your login is tom, password: [REDACTED:secret]") {
 		t.Errorf("the agent can't find the place by %q", faults)
 	}
-	if faults := mailout.Faults("Dear Tom,\nI forgot your password, and it said [REDACTED:api-key] there.\nMaya", nil, held); len(faults) != 0 {
-		t.Errorf("a text without a secret has the faults %q", faults)
+	for _, text := range []string{
+		"Dear Tom,\nI forgot your password, and it said [REDACTED:api-key] there.\nMaya",
+		"Dear Tom,\nwe need this from you:\n\nName:\nPassword:\nAddress:\n\nMaya",
+	} {
+		if faults := mailout.Faults(text, nil, held); len(faults) != 0 {
+			t.Errorf("%q has no secret, and the faults %q", text, faults)
+		}
 	}
 	if faults := mailout.Faults(own, nil, nil); len(faults) != 0 {
 		t.Errorf("where Crewlet holds no secret there are the faults %q", faults)
+	}
+}
+
+// A SECRET IS LOOKED FOR IN WHAT LEAVES, which is not quite what the agent wrote: a subject has
+// one blank where there were several signs that are none, a line ends in two signs on the way,
+// and nobody sees a sign without width.
+func TestASecretIsFoundInWhatLeaves(t *testing.T) {
+	t.Parallel()
+	const spaced, lines, word, persian = "abcd efgh ijkl mnop", "alpha-9931\r\nbravo-1177", "Zebra-Quartz!77", "میخواهم"
+	held := redact.NewKnown([]string{spaced, lines, word, persian}, math.MaxInt)
+	for _, c := range []struct {
+		wrote, secret string
+		subject       bool
+	}{
+		{spaced, spaced, true},
+		{"abcd  efgh ijkl mnop", spaced, true},
+		{"abcd\tefgh ijkl mnop", spaced, true},
+		{"abcd\u00a0efgh ijkl mnop", spaced, true},
+		{"abcd\x0befgh\r\nijkl mnop", spaced, true},
+		{"Zebra-\u200bQuartz!77", word, true},
+		{lines, lines, false},
+		{"alpha-9931\nbravo-1177", lines, false},
+		{"Zebra-\u00adQuar\u2060tz!77", word, false},
+		{"می\u200cخواهم", persian, false},
+	} {
+		// It leaves indeed.
+		m, text := letter(email.KindFirst), c.wrote
+		if c.subject {
+			m.Subject, text = c.wrote, "Hello"
+		}
+		header, got := read(t, compose(t, house, m, text))
+		if got = strings.ReplaceAll(got, "\n", "\r\n"); c.subject {
+			got = header.Get("Subject")
+		}
+		if got = strings.ReplaceAll(got, "\u200c", ""); !strings.Contains(got, c.secret) {
+			t.Errorf("%q leaves as %q, without the secret", c.wrote, got)
+		}
+		faults := mailout.Faults(c.wrote+"\n\nHello", nil, held)
+		if len(faults) != 1 || !strings.Contains(faults[0], "[REDACTED:secret]") {
+			t.Errorf("%q leaves, and the agent is told %q", c.wrote, faults)
+		}
+	}
+}
+
+// NOTHING BEHIND THE BEGINNING OF A SECRET IS SHOWN, since a rule may take only a part of it:
+// the first word of a sentence, or a short secret of Crewlet's that stands in a longer one.
+func TestTheAgentIsShownNoPartOfASecret(t *testing.T) {
+	t.Parallel()
+	held := redact.NewKnown([]string{"7291"}, math.MaxInt)
+	for text, parts := range map[string][]string{
+		"It is password: correct horse battery staple":                {"correct", "horse", "staple"},
+		"It is ghp_abcdefghij7291klmnopqrstuvwxyzABCDEF, dear Tom":    {"ghp_", "abcdef", "klmnop"},
+		"It is https://tom:Hunter2-Hunter2@git.example.com/team/repo": {"Hunter", "git"},
+	} {
+		faults := mailout.Faults(text, nil, held)
+		if len(faults) != 1 || !strings.Contains(faults[0], "is: It is ") || !strings.Contains(faults[0], "[REDACTED:secret]\n") {
+			t.Fatalf("%q: the agent is told %q", text, faults)
+		}
+		for _, part := range parts {
+			if strings.Contains(faults[0], part) {
+				t.Errorf("%q: the agent is shown %q", text, faults[0])
+			}
+		}
+	}
+	// A key of many lines is one secret, and two passwords are two.
+	key := "-----BEGIN PRIVATE KEY-----\n" + strings.Repeat("MIIEowIBAAKCAQEAu1SU1LfVLPHCozMxH2Mo4lgOEePzNm0tRgeLezV6ffAt0gun\n", 20) + "-----END PRIVATE KEY-----\n"
+	if faults := mailout.Faults("Dear Tom,\n"+key+"password: Hunter2!x\nand password: Hunter3!x\nMaya", nil, nil); len(faults) != 3 {
+		t.Errorf("a key and two passwords have the faults %q", faults)
+	}
+}
+
+// A PASSWORD IN AN ADDRESS NEVER LEAVES, also where the agent has read the address. Whether a link
+// with a token in it opens what its receiver may see is for the check to judge, and no answer to
+// the agent repeats the token.
+func TestAPasswordInAnAddressNeverLeaves(t *testing.T) {
+	t.Parallel()
+	for _, link := range []string{
+		"https://tom:Hunter2-Hunter2@git.example.com/team/repo.git", "postgres://shop:Hunter2@db.example.com:5432/shop",
+		"redis://:Hunter2@cache.example.com", "https://tom:Hunter2/x@git.example.com", "https://tom:Hunter2—x@git.example.com/team",
+	} {
+		faults := mailout.Faults("See "+link+" now", []email.Source{{Text: link, Seen: true}}, nil)
+		if len(faults) != 1 || !strings.Contains(faults[0], "A password") || strings.Contains(faults[0], "Hunter2") {
+			t.Errorf("%q: the agent is told %q", link, faults)
+		}
+	}
+	for _, link := range []string{
+		"https://example.com:8443/x", "ssh://git@git.example.com:22/team", "https://tom:@git.example.com/x", "http://[2001:db8::1]:80/x",
+		"https://example.com/invoice?token=93hf83hfkq", "https://example.com/x#access_token=93hf83hfkq",
+	} {
+		if faults := mailout.Faults("See "+link+": now", []email.Source{{Text: link, Seen: true}}, nil); len(faults) != 0 {
+			t.Errorf("%q was read, and has the faults %q", link, faults)
+		}
+		if faults := mailout.Faults("See "+link+" now", nil, nil); len(faults) != 1 || strings.Contains(faults[0], "93hf83hfkq") {
+			t.Errorf("%q was not read, and the agent is told %q", link, faults)
+		}
 	}
 }
 
@@ -233,12 +333,12 @@ func TestALinkFromNoSourceIsAFault(t *testing.T) {
 func TestALinkIsToldOnlyWhereNoSecretIs(t *testing.T) {
 	t.Parallel()
 	key, held := redacttest.Shapes()[5].Sample, redact.NewKnown([]string{"Zebra-Quartz!"}, math.MaxInt)
-	faults := mailout.Faults("See https://evil.example/?k="+key+" and https://evil.example/?k=Zebra-Quartz! or https://evil.example", nil, held)
+	faults := mailout.Faults("See https://evil.example/?k="+key+"\nand https://evil.example/?k=Zebra-Quartz! or https://evil.example", nil, held)
 	if len(faults) != 2 {
-		t.Fatalf("a line with two secrets and three links has the faults %q", faults)
+		t.Fatalf("two lines with a secret and a link each have the faults %q", faults)
 	}
 	for _, fault := range faults {
-		if strings.Contains(fault, key[:20]) || strings.Contains(fault, "Zebra") {
+		if strings.Contains(fault, key[:20]) || strings.Contains(fault, "Zebra") || !strings.Contains(fault, "A password") {
 			t.Errorf("the agent is told %q", fault)
 		}
 	}

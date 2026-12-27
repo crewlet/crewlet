@@ -178,7 +178,7 @@ func isID(id string) bool {
 // oneLine is text on one line, with one blank for each line end, control character and
 // run of blanks in it.
 func oneLine(text string) string {
-	return strings.Join(strings.FieldsFunc(valid(text), func(r rune) bool {
+	return strings.Join(strings.FieldsFunc(legible(text), func(r rune) bool {
 		return unicode.IsSpace(r) || unicode.IsControl(r)
 	}), " ")
 }
@@ -191,9 +191,20 @@ func plainText(text string) string {
 			return -1
 		}
 		return r
-	}, strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(valid(text)))
+	}, strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(legible(text)))
 	return strings.TrimRightFunc(strings.TrimLeft(text, "\n"), unicode.IsSpace)
 }
 
-// valid is text with a sign that says so for what is no character in it.
-func valid(text string) string { return strings.ToValidUTF8(text, string(utf8.RuneError)) }
+// legible is text with a sign that says so for what is no character in it, and without the
+// signs that nobody sees and nothing needs: they could carry past everybody's eyes what the
+// agent knows.
+func legible(text string) string {
+	var before rune
+	return strings.Map(func(r rune) rune {
+		needless := mailtext.IsUnseen(r) && !mailtext.IsNeeded(before, r)
+		if before = r; needless {
+			return -1
+		}
+		return r
+	}, strings.ToValidUTF8(text, string(utf8.RuneError)))
+}

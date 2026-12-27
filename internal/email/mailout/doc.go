@@ -12,10 +12,17 @@
 // one that it made up leads nowhere or to somebody else, and one that it built can carry
 // what it knows to whoever owns the site. Text decides both, so they come before the check
 // and cost nothing. They are a net and no wall. A secret that somebody spelled another way
-// is one that only the check may see.
+// is one that only the check may see. So is a link that opens something for whoever has it,
+// as one with ?token= in it does: it may be made for the receiver, and no rule can tell.
+//
+// A LINK IS WHAT SOME MAIL PROGRAM OPENS, and programs differ in where one begins and ends.
+// Android and Thunderbird are the two whose code can be read. What touches a link and one of
+// them takes for a part of it has to stand in the same source, or a link that was read would
+// carry what was not.
 //
 // Each fault is a sentence for the agent: where it is, what to do, and what to do if the
-// rule is wrong. The secret is not in it, since what a tool answers is kept with the run.
+// rule is wrong. The secret is not in it, since what a tool answers is kept with the run,
+// and neither is anything that stands behind one.
 //
 // # What every email says
 //
@@ -34,6 +41,9 @@
 // THE SAME EMAIL IS THE SAME BYTES each time it is composed: its date is the email's own
 // and not the clock's, and its Message-ID is made of the email's id. So the check has read
 // what leaves, and a second copy is known for one by its Message-ID.
+//
+// The words arrive as they were written, but for control characters and the signs that nobody
+// sees and no alphabet or emoji needs, which could carry something past everybody's eyes.
 //
 // It is plain text, UTF-8 in quoted-printable, so what goes over the wire is ASCII in short
 // lines that no server on the way has a reason to change. A changed byte breaks the

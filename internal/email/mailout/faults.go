@@ -21,9 +21,11 @@ const (
 	// maxLinks is how many links an email may have. Each is looked for in all that the
 	// agent read, and a letter has a few of them.
 	maxLinks = 50
-	// beside is how much of a line is shown on each side of a secret, in bytes: some ten
-	// words, by which an agent finds the place in a text of its own.
+	// beside is how much of a line is shown before a secret, in bytes: some ten words, by
+	// which an agent finds the place in a text of its own.
 	beside = 60
+	// mark is what an agent is shown in the place of a secret.
+	mark = redact.Marker + "secret]"
 )
 
 // Faults is what keeps an email from its check, each as a sentence that tells the agent
@@ -35,40 +37,103 @@ const (
 // all that it read, the email it answers among it. held finds the secrets that Crewlet
 // holds, and nil is none. A caller that could not read them can't ask.
 func Faults(text string, given []email.Source, held *redact.Known) []string {
-	text = plainText(text) // as it leaves: what is left out may cut a secret in two
+	written := text
+	text = plainText(written)
 	if len(text) > MaxText {
 		return []string{fmt.Sprintf("The text has %d bytes, and an email holds %d. Shorten it.", len(text), MaxText)}
 	}
-	faults := secretFaults(text, held)
-	if len(faults) == 0 {
-		// Only then, since a link that is shown may have a part of a secret in it.
-		faults = linkFaults(text, given)
+	// One that Crewlet holds is looked for in every form that the words leave in, since what is
+	// left out or put in between can part a secret or make one whole.
+	ours := func(as string) int { return heldAt(as, held) }
+	for _, faults := range [][]string{
+		secretFaults(text, func(as string) int { return min(shapeAt(as), ours(as)) }),
+		secretFaults(strings.ReplaceAll(text, "\n", "\r\n"), ours), // as its lines end on the way
+		secretFaults(oneLine(allSeen(written)), ours),              // as a subject has them, and as a person reads them
+	} {
+		if len(faults) > 0 {
+			return faults
+		}
 	}
+	// Only then, since a link that is shown may have a part of a secret in it.
+	faults := linkFaults(text, given)
 	return faults[:min(len(faults), maxFaults)]
 }
 
-// secretFaults is a sentence for each secret in text. The agent finds the place by what
-// stands around it, and nobody who reads the sentence gets the secret.
-func secretFaults(text string, held *redact.Known) (faults []string) {
-	// The engine's own mark, where the agent copied one, stands for no secret of this text.
-	text = strings.ReplaceAll(text, redact.Marker, "[")
-	for line := range strings.SplitSeq(hidden(text, held), "\n") {
-		for at, next := 0, strings.Index(line, redact.Marker); next >= 0; next = strings.Index(line[at:], redact.Marker) {
-			at += next + 1
-			faults = append(faults, "A password, a key or a token stands where the mark is in this line: "+
-				strings.ToValidUTF8(line[max(at-beside, 0):min(at+2*beside, len(line))], "")+
-				"\nNobody gets one by email, so take it out. If it is none, say it in other words.")
+// allSeen is text without the signs that nobody sees, also where an alphabet needs them.
+func allSeen(text string) string {
+	return strings.Map(func(r rune) rune {
+		if mailtext.IsUnseen(r) {
+			return -1
 		}
+		return r
+	}, text)
+}
+
+// secretFaults is a sentence for each line of text that a secret begins in, as firstAt finds
+// them. The agent finds the place by what stands before it. NOTHING BEHIND IT IS SHOWN, since a
+// rule may know only the beginning of one: of "password: correct horse battery staple" it takes a
+// word.
+func secretFaults(text string, firstAt func(string) int) (faults []string) {
+	for len(faults) < maxFaults {
+		at := firstAt(text)
+		if at == len(text) {
+			break
+		}
+		// One that begins a line behind another one is most likely the rest of that.
+		if line := text[strings.LastIndexByte(text[:at], '\n')+1 : at]; at > 0 || len(faults) == 0 {
+			faults = append(faults, "A password, a key or a token stands where the mark is: "+
+				textcut.Tail(line, beside)+mark+"\nNobody gets one by email, so take it out. If it is none, say it in other words.")
+		}
+		_, text, _ = strings.Cut(text[at:], "\n")
 	}
 	return faults
 }
 
-// hidden is text with a mark in the place of each secret.
-func hidden(text string, held *redact.Known) string {
-	if held != nil {
-		text = held.Replace(text, redact.Marker+"secret]")
+// shapeAt is where the first secret in text begins that is known by its shape, or its end.
+func shapeAt(text string) int {
+	at := sameUntil(text, redact.Secrets(text))
+	for _, l := range mailtext.Links(text) {
+		if password := passwordIn(text[l.From:l.To]); password > 0 {
+			return min(at, l.From+password)
+		}
 	}
-	return redact.Secrets(text)
+	return at
+}
+
+// heldAt is where the first secret in text begins that Crewlet holds, or its end. It looks at the
+// text itself as [shapeAt] does, since what one rule takes out of a secret can hide the rest of
+// it from another.
+func heldAt(text string, held *redact.Known) int {
+	if held == nil {
+		return len(text)
+	}
+	return sameUntil(text, held.Replace(text, mark))
+}
+
+// sameUntil is how many bytes two texts begin alike with.
+func sameUntil(a, b string) int {
+	for i := range min(len(a), len(b)) {
+		if a[i] != b[i] {
+			return i
+		}
+	}
+	return min(len(a), len(b))
+}
+
+// passwordIn is where the password stands in an address such as https://tom:password@example.com,
+// or 0 where there is none. What stands behind the colon there and is no number is no port, so
+// it is one too, also where some sign in it ends the address before the @.
+func passwordIn(link string) int {
+	_, address, ok := strings.Cut(link, "://")
+	if !ok || strings.HasPrefix(address, "[") { // an address of IPv6
+		return 0
+	}
+	host := address[:strings.IndexAny(address+"/", "/?#")]
+	_, behind, _ := strings.Cut(host, ":")
+	if strings.Trim(behind, "0123456789") == "" || strings.HasPrefix(behind, "@") {
+		return 0
+	}
+	return len(link) - len(address) + len(host) - len(behind)
 }
 
 // link is one of a text, which its agent has to have read.
@@ -98,7 +163,8 @@ func linkFaults(text string, given []email.Source) (faults []string) {
 		}
 	}
 	for _, l := range links {
-		as := textcut.Ellipsis(l.as, 4*beside)
+		// What a link opens for whoever has it is not repeated.
+		as := textcut.Ellipsis(redact.URL(l.as), 4*beside)
 		switch {
 		case !l.read:
 			faults = append(faults, "The link "+as+" stands in nothing that you have read. "+

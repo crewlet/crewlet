@@ -84,6 +84,23 @@ func TestAnEmailArrivesAsItWasWritten(t *testing.T) {
 	}
 }
 
+// NOTHING LEAVES THAT NOBODY SEES, in the text, the subject or a name: a list of customers in
+// letters that no program shows would pass the receiver and everybody else.
+func TestNothingLeavesThatNobodySees(t *testing.T) {
+	t.Parallel()
+	const hidden, shown = "Pl\u200ban\U000e0054\U000e006f\U000e006d \u202eB\u202c\ufeff ❤\ufe0f", "Plan B ❤\ufe0f"
+	h, m := house, letter(email.KindFirst)
+	h.Agent = func(string) string { return hidden }
+	h.Company, h.Footer, m.Subject = hidden, hidden, hidden
+	header, got := read(t, compose(t, h, m, hidden))
+	if want := "I am an AI agent of " + shown + ".\n\n" + shown + "\n\n-- \n" + shown + "\n"; got != want {
+		t.Errorf("the text is %+q, want %+q", got, want)
+	}
+	if header.Get("Subject") != shown || header.Get("From") != shown+" <maya@agents.example.com>" {
+		t.Errorf("the subject is %+q, and the writer %+q", header.Get("Subject"), header.Get("From"))
+	}
+}
+
 // THE CHECK HAS READ WHAT LEAVES only where the email is the same bytes each time. Nothing
 // in it comes from a clock or from chance, and each thing it is made of changes it.
 func TestTheSameEmailIsTheSameBytes(t *testing.T) {
