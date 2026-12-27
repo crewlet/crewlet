@@ -324,10 +324,10 @@ func (c *client) hear(most time.Duration) bool {
 		for left -= len(line); errors.Is(err, bufio.ErrBufferFull) && left > 0; left -= len(line) {
 			line, err = c.wire.in.ReadSlice('\n')
 		}
-		if err != nil || left < 0 || len(head) < 3 || strings.Trim(head[:3], "0123456789") != "" {
+		if err != nil || left < 0 || len(head) < 3 {
 			return false
 		}
-		number, _ := strconv.Atoi(head[:3])
+		number, _ := strconv.Atoi(head[:3]) // 0 where it is none
 		if number < 200 || number > 599 || code != 0 && code != number {
 			return false
 		}
