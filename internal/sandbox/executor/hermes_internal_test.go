@@ -1764,7 +1764,7 @@ func TestAHermesRunStatesTheProviderItsEntrySignsInTo(t *testing.T) {
 		c := rows[name]
 		left := row{home: c.home, want: map[string]any{"anthropic": entry}}
 		if name == "settings and a key under another name" {
-			left.others = c.others // Its key is left empty there, beside the settings, and the run's goes over it.
+			left.others = map[string]any{"Claude": entry, "claude-code": entry} // Its settings stay there, under the name they have.
 		}
 		rows[name] = left
 		c.home, c.scope = "", c.home

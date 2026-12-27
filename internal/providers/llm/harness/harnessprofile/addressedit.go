@@ -150,11 +150,17 @@ type goneSetting struct {
 }
 
 // settingsOut is content with each of settings taken out of it, held to mean
-// what it did without them: every line of its own commented out, and the file written anew
-// for what is none.
+// what it did without them: every line of its own commented out, one within another's line once the
+// file is written in lines, and the file written anew with an empty one for what still is none.
 func settingsOut(content []byte, settings []goneSetting) ([]byte, error) {
 	if rest, err := linesCommented(content, settings); err == nil {
 		return rest, nil
+	}
+	if lines, err := blockwise(content, settings); err == nil {
+		content = lines
+		if rest, err := linesCommented(content, settings); err == nil {
+			return rest, nil
+		}
 	}
 	_, root, err := parseYAML(content)
 	if err != nil {
@@ -293,9 +299,9 @@ func lastLineOf(lines [][]byte, key, value *yaml.Node) int {
 	return last
 }
 
-// settingsEmptied is content written anew with each of settings empty and what
-// it was in a comment above it. WHAT IS SHARED IS WRITTEN OUT at each place that refers to
-// it, since a setting of one may stay where another's goes.
+// settingsEmptied is content written anew with each of settings empty and what it was in a comment
+// above it: for one that is all its section holds, or is shared. WHAT IS SHARED IS WRITTEN OUT at each
+// place that refers to it, since a setting of one may stay where another's goes.
 func settingsEmptied(content []byte, settings []goneSetting) ([]byte, error) {
 	doc, root, err := parseYAML(content) // Which refuses a file whose shared parts grow past its bounds.
 	if err != nil {
@@ -375,19 +381,18 @@ func (n nodesOf) opened(root *yaml.Node, path []any) {
 	}
 }
 
-// noteOf is the comment that says why the setting name went and what it was, a list's or a mapping's text
-// line by line.
+// noteOf is the comment that says why the setting name went and what it was, as what sets it again once
+// the mark is away: in its own notation, and one of several lines line by line.
 func noteOf(why, name string, value *yaml.Node) (string, error) {
-	if value.Kind == yaml.ScalarNode {
-		return markOf(why) + name + ": " + strings.Join(strings.Fields(value.Value), " "), nil
+	was := *value
+	if was.Kind == yaml.ScalarNode {
+		was.HeadComment, was.LineComment, was.FootComment = "", "", ""
 	}
-	var text bytes.Buffer
-	enc := yaml.NewEncoder(&text)
-	enc.SetIndent(2)
-	if err := enc.Encode(map[string]*yaml.Node{name: value}); err != nil {
+	text, err := encoded(&yaml.Node{Kind: yaml.MappingNode, Content: []*yaml.Node{{Kind: yaml.ScalarNode, Tag: "!!str", Value: name}, &was}})
+	if err != nil {
 		return "", err
 	}
-	return markOf(why) + strings.ReplaceAll(strings.TrimSpace(text.String()), "\n", "\n# "), nil
+	return markOfEmptied(why) + strings.ReplaceAll(strings.TrimSpace(string(text)), "\n", "\n#"), nil
 }
 
 // unflowed makes node, a mapping or a list in one line, one of lines, since such a line

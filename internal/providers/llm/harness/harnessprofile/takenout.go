@@ -104,6 +104,12 @@ func markOf(why string) string { return commentMark + why + markEnd }
 
 const markEnd = " and take this mark away): "
 
+// markOfEmptied is [markOf] above a setting that is left empty below it ([settingsEmptied]): a file
+// with two lines of one name is refused, by Hermes as a whole (measured on 0.23.3 and 1.1.1).
+func markOfEmptied(why string) string {
+	return commentMark + why + " and take this mark and the empty line below it away): "
+}
+
 // takenOutOf is each variable that a line of lines sets which a launch commented out.
 func takenOutOf(lines []envLine) []string {
 	var names []string

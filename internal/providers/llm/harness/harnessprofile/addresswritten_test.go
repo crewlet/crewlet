@@ -66,7 +66,7 @@ func TestAnEntryWithNoAddressIsGivenTheLaunchs(t *testing.T) {
 		"another address before": {by: router, file: "fallback_model:\n  provider: openrouter\n  base_url: https://old.example.com/v1\n",
 			want: "fallback_model:\n  provider: openrouter\n  " + or + "  " + markOf(whyAddress) + "base_url: https://old.example.com/v1\n"},
 		"another address before, in one line": {by: router, file: "fallback_model: {provider: openrouter, base_url: \"https://old.example.com/v1\"}\n",
-			want: "fallback_model:\n  provider: openrouter\n  " + markOf(whyAddress) + "base_url: https://old.example.com/v1\n  " + or},
+			want: "fallback_model:\n  provider: openrouter\n  " + or + "  " + markOf(whyAddress) + "base_url: \"https://old.example.com/v1\"\n"},
 		"one entry of two that share": {by: router, file: "fallback_model: &f\n  provider: openrouter\nz: *f\n",
 			want: "fallback_model:\n  provider: openrouter\n  " + or + "z:\n  provider: openrouter\n"},
 		"the launch's address there":    {by: router, file: "fallback_model:\n  provider: openrouter\n  base_url: https://entry.example.com/v1\n"},
@@ -604,6 +604,94 @@ func TestAnEntryLeftWithNothingGoesWhole(t *testing.T) {
 			t.Errorf("%s: a second launch leaves\n%s\nafter\n%s", name, again, got)
 		}
 	}
+}
+
+// A SETTING COMMENTED OUT IS THERE AGAIN ONCE A PERSON DOES WHAT ITS MARK SAYS, whatever the file's notation was,
+// and all else in the file reads as before, now and at the next launch.
+//
+// Mutations, each red: leave an empty line of the setting below a mark that names none; write what it was without
+// its quotes, or the later lines of a text of several with no # of their own.
+func TestWhatAMarkSaysPutsTheSettingBack(t *testing.T) {
+	t.Parallel()
+	p, _ := Builtin("hermes")
+	by := Launched{Keys: []string{"ANTHROPIC_API_KEY"}, Env: map[string]string{"OWN_KEY": "own-key-0123",
+		"ANTHROPIC_API_KEY": "sk-launch-1", "ANTHROPIC_BASE_URL": "https://entry.example.com"}}
+	const others = "n: \"0123\"\nu: no\nd: 2026-12-27\nz: 05 # behind\n\"a:b\": 'x: y # z'\nw: ~\nv: \"no\"\n"
+	const inOne = `, "n": "0123", u: no, d: 2026-12-27, z: 05, "a:b": 'x: y # z', w: ~, v: "no"}` + "\n"
+	for name, file := range map[string]string{
+		"a key in its own line":              "providers:\n  claude:\n    request_timeout_seconds: 9\n    api_key: own-key-0123\n" + others,
+		"a key within one line":              "providers:\n  claude: {request_timeout_seconds: 9, api_key: own-key-0123} # mine\n" + others,
+		"a key first within one line":        "providers: {claude: {api_key: own-key-0123, request_timeout_seconds: 9}}\n" + others,
+		"a key, all in one line":             `{providers: {claude: {request_timeout_seconds: 9, api_key: own-key-0123}}` + inOne,
+		"a key as JSON":                      `{"providers": {"Claude": {"request_timeout_seconds": 9, "api_key": "own-key-0123"}}, "x": "0123"}`,
+		"a key with a colon in it":           "providers:\n  claude: {request_timeout_seconds: 9, api_key: \"own: key #0123\"}\n" + others,
+		"a key of digits":                    "providers:\n  claude: {request_timeout_seconds: 9, api_key: \"0123456789\"}\n" + others,
+		"an address within one line":         "model: {provider: anthropic, default: m, base_url: \"https://own.example.com\"}\n" + others,
+		"an address, all in one line":        `{model: {provider: anthropic, base_url: "https://own.example.com"}` + inOne,
+		"an address that is all there":       "auxiliary:\n  vision:\n    base_url: https://own.example.com\nmodel: {provider: anthropic}\n" + others,
+		"one that is all there, in one line": "auxiliary: {vision: {base_url: 'https://own.example.com'}}\nmodel: {provider: anthropic}\n" + others,
+		"an address over two lines":          "model:\n  provider: anthropic\n  base_url: >-\n    https://own.example.com\n" + others,
+		"a key over several lines":           "providers:\n  claude:\n    request_timeout_seconds: 9\n    api_key: |\n      own: key\n\n        # one\n      two\n" + others,
+		"an address that is shared":          "base: &b\n  base_url: https://own.example.com\nmodel:\n  provider: anthropic\n  <<: *b\n" + others,
+		"a key that is shared":               "base: &b {request_timeout_seconds: 9, api_key: \"own: key\"}\nproviders:\n  claude: *b\n" + others,
+		"a list that is shared":              "base: &b\n  request_timeout_seconds: 9\n  extra_headers:\n    - X-Team: \"01\"\n    - b\nproviders:\n  claude:\n    api_key: k\n    <<: *b\n" + others,
+		"an entry in its own lines":          "providers:\n  mine:\n    base_url: https://mine.example.com\n    key_env: OWN_KEY\n  claude:\n    base_url: https://own.example.com\n    api_key: \"0123\"\n" + others,
+		"an entry within one line":           "providers: {mine: {base_url: 'https://mine.example.com', key_env: OWN_KEY}, claude: {base_url: 'https://own.example.com', api_key: \"0123\"}}\n" + others,
+		"an entry, all in one line":          `{providers: {mine: {base_url: 'https://mine.example.com', key_env: OWN_KEY}, claude: {api_key: "0: 1"}}` + inOne,
+		"an entry that is shared":            "base: &b {api_key: \"0: 1\"}\nproviders:\n  mine: {base_url: 'https://mine.example.com', key_env: OWN_KEY}\n  claude: *b\n" + others,
+	} {
+		settle := func(content string) string {
+			var between AddressNames
+			between.Gather(p.AddressRules()[:1], [][]byte{[]byte(content)}, by)
+			ids, _ := hermesNames(between.Asks())
+			between.Answered(ids)
+			settled, err := p.AddressRules()[0].Settle([]byte(content), by, &between)
+			if err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			return string(settled.Content)
+		}
+		got := settle(file)
+		if !strings.Contains(got, commentMark) {
+			t.Errorf("%s: nothing is commented out in\n%s", name, got)
+		}
+		if again := settle(got); again != got {
+			t.Errorf("%s: a second launch leaves\n%s\nafter\n%s", name, again, got)
+		}
+		was, err := decodeYAML([]byte(file))
+		back, backErr := decodeYAML([]byte(withMarksAway(got)))
+		if err != nil || backErr != nil || !reflect.DeepEqual(back, was) {
+			t.Errorf("%s: with the marks taken away it reads %v (%v), want %v (%v), from\n%s", name, back, backErr, was, err, got)
+		}
+	}
+}
+
+// withMarksAway is content once a person did what each mark in it says: the mark away, and the one # of each line
+// below it that goes on with what it holds, and the empty line below where it names one.
+func withMarksAway(content string) string {
+	var out []string
+	below, empty := "", false // What opens a line that goes on with it; that an empty one is still to go.
+	for line := range strings.Lines(content) {
+		at := strings.Index(line, commentMark)
+		switch {
+		case at >= 0:
+			mark, was, _ := strings.Cut(line[at:], "): ")
+			below, empty = line[:at]+"#", strings.Contains(mark, "the empty line below")
+			line = line[:at] + was
+		case below != "" && strings.HasPrefix(line, below):
+			line = strings.Replace(line, "#", "", 1)
+		case empty:
+			below, empty = "", false
+			if !strings.Contains(line, ": \"\"") {
+				return "no empty line below a mark that names one: " + line
+			}
+			continue
+		default:
+			below = ""
+		}
+		out = append(out, line)
+	}
+	return strings.Join(out, "")
 }
 
 // AN ENDPOINT OF A PERSON'S OWN WITH A KEY OF ITS OWN IS NO ADDRESS OF THE PROVIDER WHOSE NAME IT HAS: listed under

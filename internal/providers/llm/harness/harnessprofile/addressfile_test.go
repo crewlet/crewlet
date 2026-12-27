@@ -68,11 +68,11 @@ func TestASettingsFileNamesNoOtherAddressForAKeyOfTheLaunchs(t *testing.T) {
 		"said before": {keys("ANTHROPIC_API_KEY"), model("  " + note + "\n  provider: anthropic\n  base_url: " + url + "\n"),
 			model("  " + note + "\n  provider: anthropic\n")},
 		"a flow mapping": {keys("ANTHROPIC_API_KEY"), "model: {provider: anthropic, base_url: \"" + url + "\"}\nx: 1\n",
-			"model:\n  provider: anthropic\n  " + note + "\n  base_url: \"\"\nx: 1\n"},
+			"model:\n  provider: anthropic\n  " + markOf(whyAddress) + "base_url: \"" + url + "\"\nx: 1\n"},
 		"no provider, a host named for the key": {keys("X_AI_API_KEY"), model("  default: m\n  base_url: https://X-AI.example:8443/v1\n"),
 			model("  default: m\n  " + markOf(whyAddress) + "base_url: https://X-AI.example:8443/v1\n")},
 		"the only setting": {keys("STEP_API_KEY"), "model:\n  base_url: " + url + "\nx: 1\n",
-			"model:\n  " + note + "\n  base_url: \"\"\nx: 1\n"},
+			"model:\n  " + markOfEmptied(whyAddress) + "base_url: " + url + "\n  base_url: \"\"\nx: 1\n"},
 		"custom, a host named for the key": {keys("GROQ_API_KEY"), model("  provider: custom\n  base_url: api.groq.example\n"),
 			model("  provider: custom\n  " + markOf(whyAddress) + "base_url: api.groq.example\n")},
 		"custom, a host nobody can read": {keys("OPENAI_API_KEY"), model("  provider: Custom\n  base_url: https://${WHERE}/v1\n"),
@@ -340,22 +340,22 @@ func TestAnAddressMergedFromElsewhereIsTakenOut(t *testing.T) {
 // beside a reference, and a list that goes is in the note line by line.
 //
 // Mutations, each red: put the note in place of the comment above; leave out the one beside
-// the value, a merge's or an alias's; write a list's note as a scalar's.
+// the value, a merge's or an alias's.
 func TestAFileWrittenAnewKeepsWhatAPersonWrote(t *testing.T) {
 	t.Parallel()
 	p, _ := Builtin("hermes")
 	const url = "https://step.example.com/v1"
 	for name, tc := range map[string]struct{ file, want string }{
 		"above and beside": {"auxiliary:\n  vision:\n    # our own proxy\n    base_url: " + url + " # since May\nmodel: {provider: anthropic}\n",
-			"auxiliary:\n  vision:\n    # our own proxy\n    " + markOf(whyAddress) + "base_url: " + url + "\n    base_url: \"\" # since May\nmodel: {provider: anthropic}\n"},
+			"auxiliary:\n  vision:\n    # our own proxy\n    " + markOfEmptied(whyAddress) + "base_url: " + url + "\n    base_url: \"\" # since May\nmodel: {provider: anthropic}\n"},
 		"beside a merge": {"base: &b\n  base_url: " + url + "\nmodel:\n  provider: anthropic\n  <<: *b # as above\n",
-			"base:\n  base_url: " + url + "\nmodel:\n  provider: anthropic\n  # as above\n  " + markOf(whyAddress) + "base_url: " + url + "\n  base_url: \"\"\n"},
+			"base:\n  base_url: " + url + "\nmodel:\n  provider: anthropic\n  # as above\n  " + markOfEmptied(whyAddress) + "base_url: " + url + "\n  base_url: \"\"\n"},
 		"beside an alias": {"x: &x {y: 1}\nz: *x # the same\nmodel: {provider: anthropic, base_url: \"" + url + "\"}\n",
-			"x: {y: 1}\nz: {y: 1} # the same\nmodel:\n  provider: anthropic\n  " + markOf(whyAddress) + "base_url: " + url + "\n  base_url: \"\"\n"},
+			"x: &x {y: 1}\nz: *x # the same\nmodel:\n  provider: anthropic\n  " + markOf(whyAddress) + "base_url: \"" + url + "\"\n"},
 		"a list": {"providers:\n  mine:\n    base_url: " + url + "\n    api_key: own-1\n    keys:\n      - own-1 # mine\n      - ${ANTHROPIC_API_KEY}\n",
 			"providers:\n  mine:\n    base_url: " + url + "\n    api_key: own-1\n    " + markOf(whyKey) + "keys:\n    #  - own-1 # mine\n    #  - ${ANTHROPIC_API_KEY}\n"},
 		"a list on one line": {"providers:\n  mine: {base_url: \"" + url + "\", api_key: own-1, keys: [own-1, \"${ANTHROPIC_API_KEY}\"]}\n",
-			"providers:\n  mine:\n    base_url: \"" + url + "\"\n    api_key: own-1\n    " + markOf(whyKey) + "keys: [own-1, \"${ANTHROPIC_API_KEY}\"]\n    keys: \"\"\n"},
+			"providers:\n  mine:\n    base_url: \"" + url + "\"\n    api_key: own-1\n    " + markOf(whyKey) + "keys: [own-1, \"${ANTHROPIC_API_KEY}\"]\n"},
 	} {
 		by := Launched{Keys: []string{"ANTHROPIC_API_KEY"}}
 		rest, names, err := lessAlone(p.AddressRules()[0], []byte(tc.file), by)
@@ -553,7 +553,7 @@ func TestAnAddressIsHeldWhereverTheFileNamesAProvider(t *testing.T) {
 		}
 		// On a line of its own, whatever the setting was in.
 		for _, out := range names {
-			setting := " and take this mark away): "
+			setting := " away): "
 			if !strings.HasSuffix(out, "]") { // One said by its number is named in the file alone.
 				setting += out[strings.LastIndex(out, ".")+1:] + ": "
 			}
