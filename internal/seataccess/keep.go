@@ -13,11 +13,6 @@ import (
 var ErrNoScalewayLevel = errors.New("the agent's policy grants what no Scaleway level grants: " +
 	"save the level it should hold here, and Crewlet sets its policy to that")
 
-// ErrNoCloudflareLevel refuses keeping a Cloudflare token whose policy is no
-// level's: a seat names a level, and none of them holds what it holds.
-var ErrNoCloudflareLevel = errors.New("the token's permissions are not those of any Cloudflare level: " +
-	"save the level it should hold here, and Crewlet narrows it to that")
-
 // ErrNoGoogleCloudLevel refuses keeping a service account's roles that are no
 // level's: different on two projects, or roles no level grants.
 var ErrNoGoogleCloudLevel = errors.New("the agent's roles are not one Google Cloud level on every project: " +
@@ -53,11 +48,6 @@ func KeptAccess(lane Lane, want Desired, have Observed) (Desired, error) {
 	switch lane {
 	case LaneGitHub:
 		kept.Permissions = maps.Clone(have.Permissions)
-	case LaneCloudflare:
-		if !slices.Contains(config.CloudflareLevels(), have.Level) {
-			return Desired{}, ErrNoCloudflareLevel
-		}
-		kept.Level = have.Level
 	case LaneDigitalOcean:
 		if !slices.Contains(config.DigitalOceanLevels(), have.Level) {
 			return Desired{}, ErrNoDigitalOceanLevel

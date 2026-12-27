@@ -55,7 +55,6 @@ import type {
   AccessAnswer,
   AccessDesired,
   AccessIdentity,
-  AccessLaneKey,
   AccessSeat,
   AccessSeatAction,
   AccessSeatLane,
@@ -377,8 +376,7 @@ export const AgentsAccess = memo(function AgentsAccess({
   // A HOLD stops everything; a read-only document stops only what writes it.
   const locked = held !== undefined || readOnly !== undefined || data.syncing;
 
-  const desiredOf = (seat: AccessSeat, lane: AccessLaneKey): AccessDesired =>
-    wantOf(draft, seat, lane);
+  const desiredOf = (seat: AccessSeat, lane: string): AccessDesired => wantOf(draft, seat, lane);
 
   let changes = 0;
   // A DRAFT THE ENGINE WOULD REFUSE is held at the review, with its reason.
@@ -420,7 +418,7 @@ export const AgentsAccess = memo(function AgentsAccess({
               setSaid("");
               // A REFUSAL ABOUT A LANE THE CHANGE MOVED goes, as it does when its
               // own control changes it. The engine names the lane by its key.
-              const at = (d: AccessDraft, r: PlacedRefusal) => d[r.seat]?.[r.lane as AccessLaneKey];
+              const at = (d: AccessDraft, r: PlacedRefusal) => d[r.seat]?.[r.lane];
               setRefusal((r) => (r && at(draft, r) !== at(next, r) ? null : r));
             },
           }),

@@ -39,8 +39,8 @@ func faultyHarness(t *testing.T) (*harness, *faultyMisses) {
 	h := newHarness(t)
 	store := &faultyMisses{CoordStore: h.store}
 	company := &config.Company{Name: "acme"}
-	company.Integrations.Cloudflare = &config.Cloudflare{Enabled: true, Provisioning: &config.CloudflareProvisioning{
-		AccountID: "0123456789abcdef0123456789abcdef", APIToken: "${CF_TOKEN}"}}
+	company.Integrations.Scaleway = &config.Scaleway{Enabled: true, Provisioning: &config.ScalewayProvisioning{
+		OrganizationID: "11111111-1111-4111-8111-111111111111", SecretKey: "${SCW_KEY}"}}
 	var err error
 	h.worker, err = collect.New(collect.Options{Sources: []collect.Source{h.source}, Store: store, Log: h.log,
 		Input:    func(context.Context) (collect.Input, bool) { return collect.Input{Config: company}, true },

@@ -30,8 +30,8 @@ const DutyName = "atlas-collect"
 const Tick = time.Minute
 
 // VisitDeadline bounds one source's visit: its read and the records it
-// publishes. Fifteen minutes: the largest read the first source makes, a
-// Cloudflare account of 10,000 records in a hundred zones, is about 300
+// publishes. Fifteen minutes: the largest read a source makes, a DNS
+// account of 10,000 records in a hundred zones, is about 300
 // calls at well under a second each, and its first recording of as many
 // entries is a few thousand records at a few milliseconds each; a visit past
 // this is waiting on a vendor or a log that does not answer, and is cut off

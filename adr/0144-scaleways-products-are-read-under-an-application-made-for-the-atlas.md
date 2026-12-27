@@ -42,7 +42,7 @@
 
 **A server, a cluster and a load balancer are hosts; a container and a function are workloads.** The vocabulary is closed, and each product is placed in the kind whose relations it needs: what a name resolves to and what something stands on is a host, a managed database or cache is a datastore that runs on its project's account, and a serverless unit is a workload that runs on its project's account. Each entry is keyed the vendor, the product and the vendor's own id, so a part is told from its neighbours and a rename moves nothing. A project is said to use what was found in it, in the atlas's capability words.
 
-**A name pointing at an address the same read holds resolves to that entry.** The fold reads one source saying an address twice as a shared address, and joins nothing on it. So an A or AAAA record whose address is a server's or a load balancer's public address in the same read is related to that entry directly, and only an address the read does not hold becomes a server known by its address alone. The record mapping is one function in `internal/atlas/collect`, which Cloudflare's read uses too.
+**A name pointing at an address the same read holds resolves to that entry.** The fold reads one source saying an address twice as a shared address, and joins nothing on it. So an A or AAAA record whose address is a server's or a load balancer's public address in the same read is related to that entry directly, and only an address the read does not hold becomes a server known by its address alone. The record mapping is one function in `internal/atlas/collect`, which AWS's and DigitalOcean's reads use too.
 
 ## Why the obvious alternative is wrong
 

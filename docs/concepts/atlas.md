@@ -20,7 +20,7 @@ An **entry** is one thing the company runs on. Its kind is from a closed set, an
 | `datastore` | Database | Data | `orders-db` |
 | `queue` | Queue | Data | `orders` |
 | `bucket` | Bucket | Data | `acme-assets` |
-| `vendor_account` | Account | Platforms | the Cloudflare account, the GitHub organisation |
+| `vendor_account` | Account | Platforms | the AWS account, the GitHub organisation |
 | `repository` | Repository | Code and delivery | `acme/api` |
 | `pipeline` | Pipeline | Code and delivery | a repository's `deploy` check, an app's iOS build |
 | `monitor` | Monitor | Observability | "API 5xx" |
@@ -80,11 +80,10 @@ The settings are read only through the same redacting copy the configuration sur
 
 | From | Entries |
 |---|---|
-| Each connected integration | its account, keyed by the account's own id where the settings carry one (Cloudflare account id, AWS account, GitHub organisation), with its capabilities and whether the integration is on. Jira and Confluence on one site are one account |
-| Cloudflare | each declared zone as a domain, served by and belonging to the account |
+| Each connected integration | its account, keyed by the account's own id where the settings carry one (AWS account, GitHub organisation), with its capabilities and whether the integration is on. Jira and Confluence on one site are one account |
 | GitHub and GitLab | each repository the settings name, belonging to the account |
 | SSH | each declared server, with its address (marked internal where no public network routes to it), port and whether it runs containers |
-| `api.external_url` and `api.public.external_url` | the host name the deployment answers at, in its zone where the settings declare it |
+| `api.external_url` and `api.public.external_url` | the host name the deployment answers at |
 | `providers.llm` | each model entry, its vendor, harness, model, sign-in mode and place in the fallback chain |
 | `mcp_servers` | each enabled tool server, its transport, its address or the base name of its command (never its arguments) |
 | Gitlet | each repository the reader may read, with default branch, visibility, status and owner, the hosts it mirrors from and to, and each check its default branch runs with its latest result |
@@ -126,7 +125,6 @@ Beyond the settings and the engine's records, the engine reads each connected in
 
 | Integration | What its read adds |
 |---|---|
-| Cloudflare | the account's name; every zone as a domain, served by and belonging to the account; every A, AAAA and CNAME record as a host name in its zone, resolving to a server known by its address (internal where no public network routes to it) or to the CNAME's target, fronted by Cloudflare where proxied; every certificate pack as a certificate in its zone (names covered, type, validity, issuer, expiry), securing each name it covers. MX and TXT records name nothing; TXT content (verification tokens) is never decoded; comments and tags never read. Where the provisioner token also holds an optional read permission ([see more in Atlas](../integrations/cloudflare.md#see-more-in-atlas)), each Workers script, Pages project and Tunnel is a workload running on the account and each R2 bucket a bucket, by name alone; without it the read is still whole, and the missing permission is a suggestion, never a refused part |
 | GitHub | every repository an agent's installation covers, belonging to the organisation's account, with default branch, archived flag and visibility; every workflow as a pipeline built from its repository, with name, whether GitHub still runs it (`active` or `disabled`) and the newest completed default-branch run's result; every lasting deployment environment as a pipeline built from its repository, with name, newest deployment's state, an environment suggested where its name spells one, and the address and host name that deployment put the code behind, each deployed by the environment by exact key. Read through the agents' installations under a token minted Read-only for the read and revoked after ([what the atlas reads](../integrations/github.md#what-the-atlas-reads)). Never decoded: logins, names, emails, deployment payloads, descriptions, log addresses, secrets, variables, protection rules |
 | GitLab | every project of the company's group and subgroups, plus each project the settings name, as a repository belonging to the group's account, with default branch, archived flag and visibility; the pipeline of each project that has finished one on its default branch, built from the repository, with its result; every available environment as a pipeline built from its repository, with name, newest deployment's state, the environment GitLab's deployment tier says, and the address and host name it serves, each deployed by the environment by exact key. `GET` alone, under the company's read credential or else the provisioning token ([what the atlas reads](../integrations/gitlab.md#what-the-atlas-reads)). Never decoded: usernames, names, emails, descriptions, runner tokens, import addresses, CI variables |
 | Google Cloud | every active project the provisioner can read, as an account, with id and Google's name; and what each project is used for, from its enabled APIs: `compute`, `database`, `dns`, `model_api`, `ci`, `code_hosting` or `identity`. An API a new project already has enabled says nothing; an API's own name is never recorded. `GET` alone as the provisioner ([what the atlas reads](../integrations/google-cloud.md#what-the-atlas-reads)). Never decoded: labels, policies, emails, anything inside a project. Where the company asks (`integrations.google_cloud.provisioning.atlas_read`), what each project runs is also searched in Cloud Asset Inventory by name and type, as the account `crewlet-atlas`: instances as servers with addresses, Cloud SQL, Memorystore, AlloyDB and Spanner as datastores, Cloud Run services and functions as workloads, buckets and Pub/Sub topics ([see more in Atlas](../integrations/google-cloud.md#see-more-in-atlas-what-each-project-runs)); no configuration, label, environment or metadata is asked for |

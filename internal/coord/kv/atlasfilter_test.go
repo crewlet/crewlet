@@ -36,10 +36,10 @@ func TestAnAtlasListingCarriesNoRecordOutsideItsFilterAcrossALink(t *testing.T) 
 	t.Parallel()
 	member, leaf, link := overASlowLeaf(t, runLinkRate)
 	ctx := t.Context()
-	if err := member.PutAtlasSourceStatus(ctx, "cloudflare", []byte(`{"calls":1}`)); err != nil {
+	if err := member.PutAtlasSourceStatus(ctx, "scaleway", []byte(`{"calls":1}`)); err != nil {
 		t.Fatal(err)
 	}
-	if err := member.PutAtlasSourceMisses(ctx, "cloudflare",
+	if err := member.PutAtlasSourceMisses(ctx, "scaleway",
 		randomValue(t, coord.MaxAtlasSourceMissesBytes)); err != nil {
 		t.Fatalf("put a source's misses at their bound: %v", err)
 	}
