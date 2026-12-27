@@ -153,8 +153,41 @@ type node struct {
 	runner    *statelog.Runner
 	signer    *recordseal.Signer
 	verifier  *recordseal.Verifier
+	// answers is the node's writing end of the log, and noLimits has nobody say what the
+	// limits are.
+	answers  *lossy
+	noLimits atomic.Bool
 	// stop ends the node's applier, so that its rows stand still.
 	stop func()
+}
+
+// lossy is a log whose answers a case can lose: from the next record on, what is written is
+// on it, and nobody says so.
+type lossy struct {
+	*js.DomainLog
+	lost, silent atomic.Bool
+}
+
+func (l *lossy) Append(ctx context.Context, subject, id string, expect *uint64, body []byte) (uint64, bool, error) {
+	seq, twice, err := l.DomainLog.Append(ctx, subject, id, expect, body)
+	if l.lost.Load() {
+		l.silent.Store(true)
+		return 0, false, context.DeadlineExceeded
+	}
+	return seq, twice, err
+}
+
+func (l *lossy) LastSeq(ctx context.Context, subject string) (uint64, bool, error) {
+	if l.silent.Load() {
+		return 0, false, context.DeadlineExceeded
+	}
+	return l.DomainLog.LastSeq(ctx, subject)
+}
+
+// lose has the answers lost, until what it returns is called.
+func (l *lossy) lose() (found func()) {
+	l.lost.Store(true)
+	return func() { l.lost.Store(false); l.silent.Store(false) }
 }
 
 // newNode is the node called id on q's log, its files shared with the others.
@@ -188,7 +221,8 @@ func newNode(t testing.TB, q *js.Queue, id string, files emaildomain.Files, limi
 	verifier, err := recordseal.NewVerifier(d.Name(), ring)
 	must("NewVerifier", err)
 	moves := &emaildomain.Moves{}
-	n := &node{t: t, estate: estate, log: log, signer: signer, verifier: verifier, held: &held{DomainConsumer: consumer}}
+	n := &node{t: t, estate: estate, log: log, signer: signer, verifier: verifier, held: &held{DomainConsumer: consumer},
+		answers: &lossy{DomainLog: log}}
 	runner, err := statelog.NewRunner(statelog.RunnerDeps{
 		Domain: d, Spec: spec, Verifier: verifier, Applier: emaildomain.NewApplier(moves), Fetch: n.held,
 		Log: log, Node: db, DB: estate, Checkpoint: statelog.Position{Stream: spec.Name},
@@ -211,7 +245,7 @@ func newNode(t testing.TB, q *js.Queue, id string, files emaildomain.Files, limi
 	must("NewReserve", err)
 	gen := func() uint32 { return runner.Committed().Generation }
 	publisher, err := statelog.NewPublisher(statelog.Deps{
-		Domain: d, Spec: spec, Log: log, Signer: signer, Rows: rows, Fence: fence,
+		Domain: d, Spec: spec, Log: n.answers, Signer: signer, Rows: rows, Fence: fence,
 		Gates: emaildomain.NewGates(estate.Reader()), Standings: log, Peers: statelogtest.NoPeers,
 		Records: statelog.VerifiedLog{Log: log, Verifier: verifier},
 		Waiter:  runner, Voids: runner, Identity: runner, Admission: reserve, NodeID: id, Generation: gen,
@@ -244,14 +278,21 @@ func newNode(t testing.TB, q *js.Queue, id string, files emaildomain.Files, limi
 	keys := testKeys(t)
 	b, err := emaildomain.NewBook(emaildomain.Options{
 		Publisher: publisher, Reader: reader, Moves: moves, Files: files,
-		Keys:   func(context.Context) (*emaildomain.Keys, error) { return keys, nil },
-		Limits: func(context.Context) (book.Limits, error) { return limits(), nil },
+		Keys: func(context.Context) (*emaildomain.Keys, error) { return keys, nil },
+		Limits: func(context.Context) (book.Limits, error) {
+			if n.noLimits.Load() {
+				return book.Limits{}, errNoLimits
+			}
+			return limits(), nil
+		},
 	})
 	must("NewBook", err)
 	n.Book, n.publisher, n.runner = b, publisher, runner
 	n.start(consumer)
 	return n
 }
+
+var errNoLimits = errors.New("nobody can say what the limits are")
 
 // start runs the node's applier until the case ends, or until it is stopped.
 func (n *node) start(consumer *js.DomainConsumer) {

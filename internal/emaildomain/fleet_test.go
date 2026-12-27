@@ -387,3 +387,115 @@ func TestAServerThatCannotReadARecordAnswersNothing(t *testing.T) {
 		t.Errorf("the log holds %d records, want the two from before", got)
 	}
 }
+
+// AN EMAIL OF WHICH NOBODY CAN SAY WHETHER IT IS ON THE LOG IS NOT TAKEN: its sender's
+// server is told to come again, and hears then that it was. Told yes, it would bring it no
+// more, and the email might be nowhere.
+//
+// Mutation: answer a decision's standing in Book.Take whatever became of the record, or
+// take statelog.OutcomeUnknown for written in Book.write.
+func TestAnEmailNobodyCanVouchForIsNotTaken(t *testing.T) {
+	t.Parallel()
+	n, _ := open(t)
+	found := n.answers.lose()
+	if s, err := n.Take(t.Context(), arrival(t, 1)); !errors.Is(err, emaildomain.ErrUnsure) || s != (email.Standing{}) {
+		t.Errorf("an email whose record nobody answered for: %+v, %v", s, err)
+	}
+	found()
+	n.caughtUp(t)
+	in := n.accepted(t, 1)
+	if got := len(n.payloads(t)); got != 1 {
+		t.Errorf("the log holds %d records, want the first one alone", got)
+	}
+	found = n.answers.lose()
+	draft := answer(in)
+	if s, err := n.Write(t.Context(), draft); !errors.Is(err, emaildomain.ErrUnsure) || s != (email.Standing{}) {
+		t.Errorf("an answer whose record nobody answered for: %+v, %v", s, err)
+	}
+	found()
+	n.caughtUp(t)
+	if s, err := n.Write(t.Context(), draft); err != nil || s.ID != draft.ID || s.State != email.StateChecking {
+		t.Errorf("the same call again: %+v, %v", s, err)
+	}
+	if sent, err := n.List(t.Context(), email.Filter{States: []email.State{email.StateChecking}}); err != nil || len(sent) != 1 {
+		t.Errorf("%d answers wait for their check, %v; want the one", len(sent), err)
+	}
+}
+
+// WHAT AN EMAIL SAYS IS READ WHERE NOBODY CAN SAY WHAT THE LIMITS ARE, since it depends on
+// none. What does depend on them is refused, and never taken for a company without any.
+//
+// Mutation: ask for the limits in Book.read, or pass over their error in Book.judge or
+// Book.write.
+func TestWhatAnEmailSaysNeedsNoLimits(t *testing.T) {
+	t.Parallel()
+	n, _ := open(t)
+	in := n.accepted(t, 1)
+	n.noLimits.Store(true)
+	if body, err := n.Body(t.Context(), in); err != nil || body.Text != "Text 1" {
+		t.Errorf("Body: %+v, %v", body, err)
+	}
+	if _, err := n.Await(t.Context(), in); err != nil {
+		t.Errorf("Await: %v", err)
+	}
+	if _, err := n.Returned(t.Context(), address(t, "engine.x@agents.example.com")); !errors.Is(err, email.ErrNobody) {
+		t.Errorf("Returned: %v", err)
+	}
+	for name, call := range map[string]func() error{
+		"Look": func() error { _, err := n.Look(t.Context(), arrival(t, 2)); return err },
+		"Take": func() error { _, err := n.Take(t.Context(), arrival(t, 2)); return err },
+		"Due":  func() error { _, err := n.Due(t.Context(), email.Ripe{States: email.States, Most: 1}); return err },
+		"Used": func() error { _, err := n.Used(t.Context()); return err },
+		"End":  func() error { return n.End(t.Context(), in, "", email.Outcome{State: email.StateHanded}) },
+	} {
+		if err := call(); !errors.Is(err, errNoLimits) {
+			t.Errorf("%s: %v, want that nobody can say what the limits are", name, err)
+		}
+	}
+	if got := len(n.payloads(t)); got != 1 {
+		t.Errorf("the log holds %d records, want the one email", got)
+	}
+}
+
+// ONE PROCESS DECIDES ONE EMAIL AFTER THE OTHER, and whoever stops waiting for his turn
+// leaves. Many at once would race each other at the broker, each round a decision made in
+// vain, and those that lose too often would lose their email.
+//
+// Mutation: decide without waiting for the turn in Book.write, or wait whatever becomes of
+// the context.
+func TestOneProcessDecidesOneAfterTheOther(t *testing.T) {
+	t.Parallel()
+	n, _ := open(t)
+	inside, goOn, first := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	go func() {
+		first <- n.Decide(t.Context(), nil, func(book.View, book.Limits) (book.Change, error) {
+			close(inside)
+			<-goOn
+			return book.Change{}, nil
+		})
+	}()
+	<-inside
+	ctx, leave := context.WithCancel(t.Context())
+	leave()
+	if err := n.Decide(ctx, nil, func(book.View, book.Limits) (book.Change, error) {
+		t.Error("it decides while another decision is made")
+		return book.Change{}, nil
+	}); !errors.Is(err, context.Canceled) {
+		t.Errorf("whoever left before his turn hears %v", err)
+	}
+	close(goOn)
+	if err := <-first; err != nil {
+		t.Fatalf("the first decision: %v", err)
+	}
+	// More than a decision that loses each time may lose, and fewer than a new domain sends.
+	const many = 40
+	var wg sync.WaitGroup
+	for i := range many {
+		wg.Go(func() {
+			if s, err := n.Take(t.Context(), arrival(t, i)); err != nil || s.State != email.StateAccepted {
+				t.Errorf("one of %d at once: %+v, %v", many, s, err)
+			}
+		})
+	}
+	wg.Wait()
+}

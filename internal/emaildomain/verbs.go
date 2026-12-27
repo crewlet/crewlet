@@ -34,9 +34,9 @@ func (b *Book) Look(ctx context.Context, a email.Arrival) (standing email.Standi
 // Take decides what becomes of an email that came in. Its original is read once, and only
 // where the email is kept.
 //
-// WHAT COMES TO NOTHING IS NOT ASKED AGAIN OF THE WHOLE LOG, as every other verb does: that
-// costs a record, and strangers bring as many emails as they like. None is harmed by it,
-// since no row that is a moment behind says that an email was accepted which was not.
+// WHAT COMES TO NOTHING IS NOT ASKED AGAIN OF THE WHOLE LOG ([Book.settle]): that costs a
+// record, and strangers bring as many emails as they like. None is harmed by it, since no
+// row that is a moment behind says that an email was accepted which was not.
 func (b *Book) Take(ctx context.Context, a email.Arrival) (email.Standing, error) {
 	body := File{Body: email.Body{Text: a.Copy}, Size: a.Size}
 	if a.Original != nil {
@@ -108,28 +108,27 @@ const awaitAgain = 10 * time.Second
 
 // Await waits until the check has said its word about an email that goes out, or until ctx
 // ends. An email that is not in the book, or no longer, is an [email.ErrLost].
-func (b *Book) Await(ctx context.Context, id uuid.UUID) (standing email.Standing, err error) {
+func (b *Book) Await(ctx context.Context, id uuid.UUID) (email.Standing, error) {
 	again := time.NewTicker(awaitAgain)
 	defer again.Stop()
 	for {
 		// BEFORE THE ROWS ARE READ, or a commit in between is missed.
 		moved := b.moves.Next()
-		var said bool
-		if err := b.certain(ctx, wholeLog, func(v *view) error {
-			row, err := v.email(id)
-			if err != nil {
-				return err
-			}
-			standing, said = book.Said(row)
-			return nil
-		}); err != nil || said {
-			return standing, err
+		var row book.Row
+		if err := b.certain(ctx, wholeLog, func(v *view) (err error) {
+			row, err = v.email(id)
+			return err
+		}); err != nil {
+			return email.Standing{}, err
+		}
+		if standing, said := book.Said(row); said {
+			return standing, nil
 		}
 		select {
 		case <-moved:
 		case <-again.C:
 		case <-ctx.Done():
-			return standing, ctx.Err()
+			return email.Standing{}, ctx.Err()
 		}
 	}
 }
