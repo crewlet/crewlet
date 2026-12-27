@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/plan"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
+	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/setup"
 )
@@ -186,6 +187,7 @@ func (s *Service) keptBy(ctx context.Context, read exec.Grant, page *wire.Link) 
 type planAsked struct {
 	desktop, bound bool
 	held           []wire.HeldFile
+	boundary       provenance.Boundary
 	reach          func(*wire.PlanCard) moveReach
 }
 
@@ -224,7 +226,7 @@ func (s *Service) planNow(ctx context.Context, read exec.Grant, t assistantdomai
 		where = " The person asks from the Crewlet desktop app."
 	}
 	return "The plan on the card as it stands now, which replaces its earlier states in this " +
-		"conversation: " + plan.Said(card) + next + where + heldSaid(card, asked.held), &card
+		"conversation: " + plan.Said(card, asked.boundary) + next + where + heldSaid(card, asked.held), &card
 }
 
 // heldSaid is where the files card's steps downloaded are now, as the

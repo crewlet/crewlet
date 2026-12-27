@@ -78,7 +78,7 @@ func TestACopyThatStandsStillIsNeitherWholeNorLacking(t *testing.T) {
 		for name, c := range map[string]struct{ is, against streamCopy }{
 			"as full": {whole, held("a", 266, 1, 266)}, "short": {short, whole}, "against one that stands still too": {whole, stopped(short)}, "against none": {whole, streamCopy{}},
 		} {
-			if got := stopped(c.is).fullness(c.against, was); got != copyStopped {
+			if got := stopped(c.is).fullness(judge(stopped(c.is), c.against), was); got != copyStopped {
 				t.Errorf("%s, taken for %q: %q, want it stopped", name, was, got)
 			}
 		}
@@ -86,7 +86,7 @@ func TestACopyThatStandsStillIsNeitherWholeNorLacking(t *testing.T) {
 		if was == copyStopped {
 			want = copyUnseen
 		}
-		if got := short.fullness(stopped(whole), was); got != want {
+		if got := short.fullness(judge(short, stopped(whole)), was); got != want {
 			t.Errorf("a short copy taken for %q, held against one that stands still: %q, want %q", was, got, want)
 		}
 	}
@@ -125,7 +125,7 @@ func TestACopyIsWholeAgainOnceItHasMadeUpForWhatItLacked(t *testing.T) {
 		r, p := recordOf("a"), pair{"S", idOf("c")}
 		r.learn("S", last.rosterOf("S", ids("a", "b", "c")))
 		r.own, r.before = copies(c.own, false), copies(before, false)
-		r.weigh(copies(c.theirs, false), noon)
+		r.weigh(copies(c.theirs, false), r.before, noon)
 		if got := r.rosterOf("S", ids("c"))[idOf("c")]; got.Copy != c.want || got.Lack != r.lacked[p] || got.Lack.Missing != c.lacks {
 			t.Errorf("%s: %q, lacking %+v; want %q, %d", name, got.Copy, got.Lack, c.want, c.lacks)
 		}
@@ -136,7 +136,7 @@ func TestACopyIsWholeAgainOnceItHasMadeUpForWhatItLacked(t *testing.T) {
 		r.weighed(p, copyLacking, lack{246, 1000, 1000})
 		upTo := func(member string, last uint64) streamCopy { return held(member, last-dropped, dropped+1, last) }
 		r.own, r.before = copies(upTo("a", 1520), false), copies(upTo("a", 1500), false)
-		if r.weigh(copies(upTo("c", 1510), false), noon); r.full["S"][p.member] != want {
+		if r.weigh(copies(upTo("c", 1510), false), r.before, noon); r.full["S"][p.member] != want {
 			t.Errorf("with %d dropped since, and ten written: %q, want %q", dropped, r.full["S"][p.member], want)
 		}
 	}
@@ -186,7 +186,7 @@ func TestACopyThatStandsStillEndsNoFinding(t *testing.T) {
 			next := recordOf("a")
 			next.learn("S", r.rosterOf("S", ids("a", "b", "c")))
 			next.own, next.before = copies(c.own, false), copies(c.before, false)
-			next.weigh(copies(theirs, false), noon)
+			next.weigh(copies(theirs, false), next.before, noon)
 			r = next
 		}
 		if got := r.rosterOf("S", ids("c"))[p.member]; got.Copy != c.want || got.Lack.Missing != c.lacks {

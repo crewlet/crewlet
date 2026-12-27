@@ -234,6 +234,7 @@ export type AssistantTaintSource =
   | "web_page"
   | "browser_page"
   | "browser_hand_back"
+  | "module_file"
   | "assistant_instructions";
 
 /** One row of a proposal's change list, in the before and after grammar. */
@@ -889,6 +890,8 @@ interface AssistantPlanChange {
 export interface AssistantPlanStep {
   id: string;
   title: string;
+  /** Whether an installed integration's file words the title, rather than the engine. */
+  authored?: boolean;
   where: string;
   kind: AssistantPlanStepKind;
   state: AssistantPlanStepState;
@@ -1042,6 +1045,8 @@ interface AssistantPlanCheck {
   outcome: AssistantPlanCheckOutcome;
   said: string;
   at: string;
+  /** Whether an installed integration's file words part of `said`. */
+  authored?: boolean;
 }
 
 export interface AssistantOpenInAppCard {

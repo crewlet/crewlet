@@ -237,8 +237,10 @@ type Provider struct {
 	// ([Provider.openGate]): the entry's, whichever of its runs met it.
 	toldUnread *sync.Map
 
-	// box is where the provider's runs go, nil for this machine ([Provider.Boxed]).
-	box *Box
+	// box is where the provider's runs go, nil for this machine ([Provider.Boxed]), and
+	// boxNeeds what it has to have for them.
+	box      *Box
+	boxNeeds BoxNeeds
 
 	// now is the clock the bench is read against — time.Now, and a fixed
 	// clock in the suite, which has to watch a window end without waiting

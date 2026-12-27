@@ -182,7 +182,7 @@ func base(s string) (string, error) {
 	case u.User != nil, u.RawQuery != "" || u.ForceQuery, u.Fragment != "":
 		return "", errors.New("is more than an address: it has a user, a query or a fragment")
 	}
-	return strings.TrimRight(u.Scheme+"://"+u.Host+u.EscapedPath(), "/"), nil
+	return strings.TrimRight(u.Scheme+"://"+strings.ToLower(u.Host)+u.EscapedPath(), "/"), nil
 }
 
 // hostIn is the host at the front of an address without its scheme.
@@ -215,8 +215,13 @@ func (d *Definition) Find(place string) (*Setting, *Keep) {
 	return nil, nil
 }
 
+// addressHost is what follows an address in a place for its host alone, with the port
+// where it has one (`{company.url.host}`): what a command line tool or a registry's file
+// calls the server it signs in to.
+const addressHost = "host"
+
 // valuePlace is a place without what may follow the value's own name: a part of
-// a credential, or what a choice's answer also stands for.
+// a credential, the host of an address, or what a choice's answer also stands for.
 func valuePlace(place string) string {
 	of, name, _ := strings.Cut(place, ".")
 	name, _, _ = strings.Cut(name, ".")
@@ -253,8 +258,8 @@ func (d *Definition) Secret(place string) bool {
 
 // Value is what stands in a place, worked out from what a person filled in and
 // what the engine keeps, which stored gives by its own name (`company.region`).
-// It gives a setting its default and its kind's own type, and a choice's
-// further value (`company.region.files`) what the answer stands for.
+// It gives a setting its default and its kind's own type, a choice's further value
+// (`company.region.files`) what the answer stands for, and [addressHost] an address's.
 //
 // A SETTING THAT IS NOT ASKED HAS NO VALUE, whatever is still stored for it: an
 // earlier answer's key would else go on signing requests.
@@ -296,6 +301,16 @@ func (p *Party) value(name string, stored Values) (any, bool, error) {
 		if s.None != "" && v == NoAgent {
 			return nil, false, nil
 		}
+	case SettingURL:
+		if isFurther {
+			text, _ := scalarText(v)
+			address, err := base(text)
+			if err != nil {
+				return nil, false, fmt.Errorf("%s %w", s.Label, err)
+			}
+			_, rest, _ := strings.Cut(address, "://")
+			return hostIn(rest), true, nil
+		}
 	case SettingChoice:
 		i := slices.IndexFunc(s.Options, func(o Option) bool { return o.Value == v })
 		if i < 0 {
@@ -331,6 +346,25 @@ func (p *Party) asked(s *Setting, stored Values) (bool, error) {
 		return false, err
 	}
 	answer, _ := scalarText(on)
+	return slices.Contains(s.Only.Is, answer), nil
+}
+
+// Served reports whether agents have the vendor's server s, by the answer that it rests on,
+// which values gives as [Definition.Value] has it.
+func (d *Definition) Served(s *Server, values Values) (bool, error) {
+	if s.Only == nil {
+		return true, nil
+	}
+	v, ok, err := values(s.Only.Setting)
+	if err != nil || !ok {
+		return false, err
+	}
+	answer, _ := scalarText(v)
+	if on, _ := d.Find(s.Only.Setting); on != nil && on.Kind == SettingURL {
+		if answer, err = base(answer); err != nil {
+			return false, err
+		}
+	}
 	return slices.Contains(s.Only.Is, answer), nil
 }
 
