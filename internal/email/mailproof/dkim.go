@@ -31,12 +31,12 @@ type signature struct {
 	signed []string // the names of the lines it is over, in lower case
 }
 
-// signatures checks a message's signatures (RFC 6376).
-func (q *questions) signatures(ctx context.Context, header mailtext.Header, lines [][]byte, body []byte) []Proof {
-	var proofs []Proof
+// signatures checks a message's signatures (RFC 6376), and has the names of the lines that
+// each is over.
+func (q *questions) signatures(ctx context.Context, header mailtext.Header, lines [][]byte, body []byte) (proofs []Proof, over [][]string) {
 	ended := sync.OnceValue(func() bool { return allEnded(body) })
 	for at, field := range header {
-		if len(proofs) == MaxSignatures || ctx.Err() != nil {
+		if len(proofs) == MaxSignatures {
 			break
 		}
 		if !strings.EqualFold(field.Name, "DKIM-Signature") {
@@ -52,9 +52,9 @@ func (q *questions) signatures(ctx context.Context, header mailtext.Header, line
 			// These readers hand over all they have at once, which costs the least.
 			verdict = q.verify(ctx, s, io.MultiReader(bytes.NewReader(s.over(header, lines, at)), bytes.NewReader(body)))
 		}
-		proofs = append(proofs, Proof{Domain: s.domain, Verdict: verdict})
+		proofs, over = append(proofs, Proof{Domain: s.domain, Verdict: verdict}), append(over, s.signed)
 	}
-	return proofs
+	return proofs, over
 }
 
 // readSignature reads a signature, and gives a verdict on one that needs no key for that.
@@ -70,34 +70,42 @@ func readSignature(text string, header mailtext.Header) (signature, Verdict) {
 	s := signature{domain: domain, signed: strings.Split(strings.ToLower(tight(tags["h"])), ":")}
 	_, part := tags["l"] // the body may go on behind what was signed (section 8.2)
 	algorithm := tight(tags["a"])
-	if part || algorithm != "rsa-sha256" && algorithm != "ed25519-sha256" || len(s.signed) > maxSigned ||
-		!s.covers(header, "from") || !s.covers(header, "subject") {
+	if part || algorithm != "rsa-sha256" && algorithm != "ed25519-sha256" || len(s.signed) > maxSigned || !s.covers(header) {
 		return s, VerdictPolicy
 	}
 	return s, ""
 }
 
-// covers is whether s is over every line called name. A signature is over the lowest ones,
-// as many as it names, so another can be put on top of them and it holds as before
-// (sections 5.4.2 and 8.15).
-func (s signature) covers(header mailtext.Header, name string) bool {
-	named := 0
-	for _, n := range s.signed {
-		if n == name {
-			named++
+// covers is whether s is over each From and each Subject line there is, and nobody can have
+// put another of the [Lines] that it is over on top of the signed one. A signature is over
+// the lowest lines of a name, as many as it says, and holds as before with one more
+// (sections 5.4.2 and 8.15). One that says the same is no harm: some mail programs write a
+// line twice.
+func (s signature) covers(header mailtext.Header) bool {
+	named := s.named()
+	for _, line := range Lines {
+		n, there := named[string(line)], header.All(string(line))
+		if n > 0 && len(there) > n && len(slices.Compact(there)) > 1 {
+			return false
 		}
 	}
-	return len(header.All(name)) <= named
+	return len(header.All("From")) <= named["from"] && len(header.All("Subject")) <= named["subject"]
+}
+
+// named is how many lines of each name s is over.
+func (s signature) named() map[string]int {
+	named := map[string]int{}
+	for _, name := range s.signed {
+		named[name]++
+	}
+	return named
 }
 
 // over is the header that s is over, which is the whole one to the library: the line at
 // which s stands, and of the others the ones it names. So what the library does for each
 // name it does with these few, and not with all that a stranger can put into a header.
 func (s signature) over(header mailtext.Header, lines [][]byte, at int) []byte {
-	named := map[string]int{}
-	for _, name := range s.signed {
-		named[name]++
-	}
+	named := s.named()
 	var signed [][]byte
 	for i := len(header) - 1; i >= 0; i-- {
 		if name := strings.ToLower(header[i].Name); i != at && named[name] > 0 {

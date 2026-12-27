@@ -1,18 +1,29 @@
 package engine
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
+	"github.com/crewlet/crewlet/internal/coord"
+	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/growth"
+	"github.com/crewlet/crewlet/internal/module/ask"
+	"github.com/crewlet/crewlet/internal/module/ask/asktest"
 	"github.com/crewlet/crewlet/internal/module/moduletest"
+	"github.com/crewlet/crewlet/internal/module/plan"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/tools"
 )
 
 // refundCompany is a company connected to the desk that gives refunds, at the address of
@@ -116,5 +127,152 @@ func TestAModulesHeldCallIsReadAsItWouldBeSent(t *testing.T) {
 		if card, err := e.GrowthCards().Card(t.Context(), run, nil); card != nil || err != nil {
 			t.Errorf("%s has the card %+v, %v", raw, card, err)
 		}
+	}
+}
+
+// WHAT A PROGRAM PLANS IS READ, ALLOWED AND SENT AS ONE. Until the yes only the program's
+// own look goes out, and after it each request in its order, signed by the engine and
+// while no other node changes the same account. The company's log has both steps.
+func TestAProgramsPlanIsSentAsItWasAllowed(t *testing.T) {
+	t.Parallel()
+	desk := &deskVendor{}
+	var e *Engine
+	var alone []bool // for each request, whether nobody else could take the account's lease
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		lease, _, err := e.backends.Coord.TryAcquire(r.Context(), growthActResource("module/desk/team_3"),
+			coord.AcquireOptions{Owner: "another", TTL: time.Minute, Ungated: true})
+		if err != nil {
+			t.Error(err)
+		}
+		if alone = append(alone, lease == nil); lease != nil {
+			if _, err := e.backends.Coord.Release(r.Context(), growthActResource("module/desk/team_3"), "another", lease.Epoch); err != nil {
+				t.Error(err)
+			}
+		}
+		desk.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	settings := refundSettings(srv.URL)
+	e = connectedEngine(t, settings)
+	e.backends.Coord = coordmem.New()
+	closed := false
+	(&standInHost{Program: asktest.Program{"plan": func(ctx context.Context, q asktest.Question) (any, error) {
+		var asked struct{ Args struct{ Tickets []string } }
+		if err := q.Into(&asked); err != nil {
+			return nil, err
+		}
+		if _, err := q.Get(ctx, srv.URL+"/api/desks", "company"); err != nil || closed {
+			return map[string]any{"refused": map[string]any{"said": "The desk in Bonn is closed."}}, err
+		}
+		ticket := srv.URL + "/api/tickets/" + asked.Args.Tickets[0]
+		return map[string]any{
+			"class": "public", "to": "move ticket 12 to the desk in Bonn",
+			"account": map[string]any{"id": "team_3", "name": "Support"}, "target": "ticket_12",
+			"changes": []any{map[string]any{"about": "Ticket 12",
+				"fields": []any{map[string]any{"name": "desk", "before": "Berlin", "after": "Bonn"}}, "text": "We moved you to Bonn."}},
+			"writes": []any{
+				map[string]any{"to": "move it", "method": "PUT", "url": ticket, "as": "agent", "body": []any{`{"desk":"Bonn"}`}},
+				map[string]any{"to": "tell the customer", "method": "POST", "url": ticket + "/notes", "as": "company",
+					"body": []any{"We moved you to Bonn."}, "answer": map[string]any{"note": "id"}},
+			},
+		}, nil
+	}}}).on(e)
+	runs(t, e, settings, moduletest.Moves())
+	sink, err := e.SetupSink(testParty)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(sink.Record(t.Context(), "MODULE_DESK__TOKEN__ADA", "pat-ada"), sink.Flush(t.Context())); err != nil {
+		t.Fatal(err)
+	}
+	c, err := e.connection("desk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := &receivedAccess{}
+	filed := builtin.ModuleTools(moduleTools{e}, routedGrowthAudit(t, log), "desk", c.Module)
+	move := filed[slices.IndexFunc(filed, func(t *builtin.ModuleTool) bool { return t.RawName() == "move" })]
+	turn := &turnctx.Turn{RunID: "run-1", Seat: e.Company().Org.AgentSeatByHandle("ada"), Org: e.Company().Org}
+	args := map[string]any{"tickets": []any{"12"}, "reason": "Bonn has them."}
+
+	asked, refusal := move.PrepareHold(t.Context(), turn, args)
+	if refusal != nil {
+		t.Fatalf("nobody is asked: %s", refusal.Output)
+	}
+	held := uuid.NewString()
+	run := sandbox.PendingRun{AgentHandle: "ada", TurnID: "t1", HeldCall: &sandbox.HeldCall{ID: held, Server: "desk",
+		Raw: "move", Tool: move.Name(), Binding: asked.Binding, LapsesAt: sandbox.HeldLapseIn(e.FleetTime())}}
+	read := func() *growth.Card {
+		t.Helper()
+		card, err := e.GrowthCards().Card(t.Context(), run, args)
+		if err != nil || card == nil {
+			t.Fatalf("no card: %+v, %v", card, err)
+		}
+		return card
+	}
+	card := read()
+	if card.Moved || len(card.Sends) != 2 || card.Sends[0].Address != srv.URL+"/api/tickets/12" || !card.Sends[0].Own ||
+		card.Sends[1].Body != "We moved you to Bonn." || card.Account.Name != "Support" || card.Acts[0].Text != "We moved you to Bonn." {
+		t.Errorf("an administrator reads %+v", card)
+	}
+	if desk.count() != 2 || strings.Contains(fmt.Sprint(card, asked), "pat-ada") {
+		t.Errorf("before the yes the desk was sent %+v", desk.sent)
+	}
+
+	yes := tools.WithApproval(t.Context(), tools.Approval{By: "founder", HeldID: held, Binding: asked.Binding})
+	res, err := move.CallForTurn(yes, turn, args)
+	if err != nil || res.Failed || !strings.Contains(res.Output, "did 2 of 2") || !strings.Contains(res.Output, "note") {
+		t.Fatalf("the agent reads %+v, %v", res, err)
+	}
+	var sent []string
+	for _, r := range desk.sent[2:] {
+		sent = append(sent, r.Request+" "+r.Agent+r.Company)
+	}
+	if want := []string{"GET /api/desks sk-1", "GET /api/desks sk-1", "PUT /api/tickets/12 Bearer pat-ada",
+		"POST /api/tickets/12/notes sk-1"}; !slices.Equal(sent, want) || !slices.Equal(alone[2:], []bool{false, true, true, true}) {
+		t.Errorf("after the yes it was sent %q, with the account's lease held at %v", sent, alone[2:])
+	}
+	if len(log.growth) != 2 || log.growth[0].Step != growth.StepAllowed || log.growth[1].Step != growth.StepApplied {
+		t.Fatalf("the log has %+v", log.growth)
+	}
+	for _, r := range log.growth {
+		if err := r.Validate(); err != nil || r.Account != "team_3" || r.Target != "ticket_12" || r.Connection != "desk" || r.HeldCall != held {
+			t.Errorf("the log would keep %+v: %v", r, err)
+		}
+	}
+
+	// BY NOW THE PROGRAM REFUSES IT, so whoever opens the call reads that, and that a yes
+	// makes nothing.
+	closed = true
+	if card = read(); !card.Moved || len(card.Sends) != 0 || !slices.Equal(card.Findings, []string{"The desk in Bonn is closed."}) {
+		t.Errorf("one that can't be made any more is read as %+v", card)
+	}
+}
+
+// TWO CONNECTIONS TO ONE ACCOUNT WAIT FOR EACH OTHER, wherever each call runs, and what
+// goes to another account doesn't.
+func TestTwoConnectionsToOneAccountWaitForEachOther(t *testing.T) {
+	t.Parallel()
+	at := time.Now()
+	e := &Engine{backends: &Backends{Coord: coordmem.New()}, clock: func() time.Time { at = at.Add(time.Hour); return at }} // Nobody has the patience.
+	hold := func(connection, account string) (func(), error) {
+		return moduleTools{e}.Hold(t.Context(), &plan.Plan{Module: "desk", Connection: connection,
+			Plan: ask.Plan{Account: ask.PlanAccount{ID: account}}})
+	}
+	release, err := hold("desk", "team_3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := hold("desk_eu", "team_3"); !errors.Is(err, growth.ErrActHeld) {
+		t.Errorf("another connection changes the same account meanwhile: %v", err)
+	}
+	for _, other := range [][2]string{{"desk", "team_4"}, {"desk", ""}, {"desk_eu", ""}} {
+		if _, err := hold(other[0], other[1]); err != nil {
+			t.Errorf("%q waits for an account it doesn't touch: %v", other, err)
+		}
+	}
+	release()
+	if _, err := hold("desk_eu", "team_3"); err != nil {
+		t.Errorf("it is still held after the change: %v", err)
 	}
 }

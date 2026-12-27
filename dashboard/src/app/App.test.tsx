@@ -796,6 +796,21 @@ describe("a section, for a reader holding none of its grants", () => {
     expect(view.container.querySelector('nav[aria-label="Your rooms"]')).toBeNull();
   });
 
+  // ONE MEET IS OPEN TO WHOEVER LEADS AN AGENT IT NAMES, where the list of every meet is
+  // an admin's: the frame mounts its page and leaves the refusal to the read, which knows
+  // who was called. Mutation: lock it with its section, and that lead is told they need
+  // Admin access.
+  test("one meet's page is mounted and its own read refuses, where the list is locked", async () => {
+    location.hash = buildHash(["live", "meets", "6f1d2c3b-0a9e-4c8d-9b7a-1e2f3a4b5c6d"]);
+    mountAs(Promise.resolve({ ...reader, grants: ["worklet"] }));
+    expect(await screen.findByText(REFUSED_UNNAMED)).toBeDefined();
+    expect(screen.queryByText("You need Admin access")).toBeNull();
+    cleanup();
+    location.hash = buildHash(["live", "meets"]);
+    mountAs(Promise.resolve({ ...reader, grants: ["worklet"] }));
+    expect(await screen.findByText("You need Admin access")).toBeDefined();
+  });
+
   // THE CHARTER IS PUBLIC, and so is MCP & tools: a member reads each
   // server's condition and its tools, which is why an agent lacks one, in a
   // reading that names no launch line or credential.

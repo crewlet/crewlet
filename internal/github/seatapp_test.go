@@ -11,7 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/github"
 )
 
-// A TIER IS A WORD IN A DOCUMENT UNTIL THE INSTALLATION IS READ BACK.
+// A PERMISSION IS A WORD IN A DOCUMENT UNTIL THE INSTALLATION IS READ BACK.
 //
 // A manifest can be edited before it is submitted and an installation widened
 // afterwards, so what the app HOLDS is compared against what the tier asks
@@ -27,7 +27,7 @@ func TestTheInstallationIsComparedAgainstTheTierInBothDirections(t *testing.T) {
 	}
 	// A review seat cannot write what it was set up to write, and GitHub
 	// would only say so by refusing its every token.
-	short := tierPerms("review", false).Short(held)
+	short := reviews().Short(held)
 	if len(short) == 0 {
 		t.Fatal("a review seat on a read-only installation reports no shortfall")
 	}

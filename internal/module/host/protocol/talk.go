@@ -407,7 +407,7 @@ func (t *Talk) write(ctx context.Context, key string, value json.RawMessage) res
 }
 
 func (t *Talk) send(ctx context.Context, r Request) (result, *body) {
-	if err := r.check(); err != nil {
+	if err := r.Check(); err != nil {
 		return refusedOrFailed(ctx, err), nil
 	}
 	got, err := t.calls.Send(ctx, r)

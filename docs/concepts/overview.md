@@ -272,10 +272,8 @@ internal/
 ├── notify/               # The backend-neutral notification spine
 ├── slack/ jira/          # The third-party apps: client, parser,
 │   confluence/ gitlab/   #   transport, prompt, provisioning reconcile — each
-│   github/ datadog/      #   contributing only what is genuinely its own,
-│   atlassian/ scaleway/  #   which is why Jira has no transport and why
-│   cloudflare/           #   Datadog routes on a monitor's TAGS: an alert is
-│                         #   addressed to nobody
+│   github/ atlassian/    #   contributing only what is genuinely its own,
+│   scaleway/ cloudflare/ #   which is why Jira has no transport
 ├── integration/          # The app-neutral reconcile spine: the finding
 │                         #   vocabulary every pass reports in, the cadence
 │                         #   derived from who has to act, the fleet singleton

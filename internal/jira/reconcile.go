@@ -47,8 +47,7 @@ const DefaultWebhookName = "crewlet"
 // whatever the base, so one that merely shares the name is left alone.
 //
 // Two DEPLOYMENTS of one company watching one instance share this document,
-// so they set `integrations.jira.webhook_name` to two values, as for
-// Datadog's.
+// so they set `integrations.jira.webhook_name` to two values.
 func ours(hook Webhook, name string) bool {
 	return hook.Name == name && strings.HasSuffix(hook.URL, webhookPath)
 }

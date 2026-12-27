@@ -36,8 +36,7 @@ func (s AccountState) Valid() bool {
 // teardown before it walked the current plan, so a seat removed from the
 // document orphaned a live account nothing would ever disable.
 type Account struct {
-	// ID is the vendor's identifier for the account (a Datadog user id, a
-	// GitLab user id, an Atlassian account id, a Slack app id, a GitHub App
+	// ID is the vendor's identifier for the account (a GitLab user id, an Atlassian account id, a Slack app id, a GitHub App
 	// id).
 	ID string `json:"vendor_account_id"`
 
@@ -156,32 +155,6 @@ type Record struct {
 
 	// Lanes are the kind's lanes the seat has a record on.
 	Lanes map[Lane]LaneRecord `json:"lanes,omitempty"`
-
-	// SharedCredential is a company credential this seat's own credential
-	// was kept in before per-seat access (the incident D12 repairs),
-	// recorded by the migration: the integration's Agents tab warns that
-	// the company credential may hold the seat's value until it is
-	// replaced. Nil for every seat that never shared one.
-	SharedCredential *SharedCredential `json:"shared_credential,omitempty"`
-}
-
-// SharedCredential is a company credential a seat once kept its own
-// credential in, by name, and when the migration found it.
-type SharedCredential struct {
-	Variable string    `json:"variable"`
-	RaisedAt time.Time `json:"raised_at"`
-}
-
-// Written answers when the sealed store last wrote a variable, and whether it
-// holds one at all. Never the value.
-type Written func(ctx context.Context, name string) (at time.Time, held bool, err error)
-
-// Replaced reports whether the company credential was written after the
-// migration found the seat's value in it: somebody replaced it, so it no
-// longer holds the seat's credential. The one test the shared credential's
-// finding ([accessmigrate.SharedFindings]) and the sync's hold both read.
-func (c *SharedCredential) Replaced(at time.Time, held bool) bool {
-	return held && at.After(c.RaisedAt)
 }
 
 // Held reports a record whose account exists and has not been closed.

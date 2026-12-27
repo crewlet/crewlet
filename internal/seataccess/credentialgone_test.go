@@ -4,7 +4,6 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/seataccess/seataccesstest"
 )
@@ -24,12 +23,12 @@ func opsOf(plan map[seataccess.Lane][]seataccess.Step, lane seataccess.Lane) []s
 // being reported in sync over a credential every call refuses.
 func TestACredentialGoneAtTheVendorIsReMinted(t *testing.T) {
 	t.Parallel()
-	vendor := seataccesstest.NewVendor(integration.KindDatadog, "APP_KEY")
-	lane := seataccess.LaneDatadog
+	vendor := seataccesstest.NewVendor(robotsKind, "APP_KEY")
+	lane := robots
 	record := &seataccess.Record{
-		Kind: integration.KindDatadog, Handle: "sre",
+		Kind: robotsKind, Handle: "sre",
 		Account:    &seataccess.Account{ID: "u-1", State: seataccess.AccountActive},
-		Credential: &seataccess.Credential{Variable: "DATADOG_APP_KEY_SRE"},
+		Credential: &seataccess.Credential{Variable: "ROBOTS_APP_KEY_SRE"},
 	}
 	on := seataccess.Desired{Enabled: true, Level: "a"}
 	held := seataccess.Observed{Exists: true, Enabled: true, Level: "a", AccountID: "u-1"}

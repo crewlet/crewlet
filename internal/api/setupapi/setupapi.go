@@ -150,7 +150,6 @@ import (
 	"github.com/crewlet/crewlet/internal/confluence"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/costlimit"
-	"github.com/crewlet/crewlet/internal/datadog"
 	"github.com/crewlet/crewlet/internal/digitalocean"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/github"
@@ -687,8 +686,7 @@ type ToolState struct {
 
 	// SeatsRequired is whether an agent acts here only through its own app,
 	// so one turned on without it is waiting (Slack, GitHub).
-	// Elsewhere a seat credential upgrades a working app (Datadog routes alerts
-	// with no agent accounts), so an empty roster is a choice.
+	// Elsewhere a seat credential upgrades a working app, so an empty roster is a choice.
 	SeatsRequired bool `json:"seats_required,omitempty"`
 
 	// ManagePath is what a person clicks at the app to delete one agent's app,
@@ -952,23 +950,6 @@ func (s *Service) stateOf(company *config.Company, roster *org.Organization, kin
 	var of *ModuleState
 	inbound := inboundPath(kind)
 	switch kind {
-	case integration.KindDatadog:
-		block := company.Integrations.Datadog
-		guide = datadog.Guide()
-		reqs = datadog.Requirements(block, s.resolve)
-		at := mcpEnvAt([]string{datadog.SeatEnv}, datadog.CredentialKeys)
-		at.Identity = derivedIdentity(func(handle string) string {
-			if block == nil {
-				return ""
-			}
-			return datadog.AccountEmail(block.Provisioning, handle)
-		})
-		at.Configured = block != nil
-		// No role on the row: each seat names its own Datadog role by id,
-		// shown on the Agents tab from the organization's live list.
-		seats = credentialSeats(roster, s.resolve, at, "Datadog", s.passes.Serves(kind))
-		configured = block != nil
-		enabled = block != nil && block.Enabled
 	case integration.KindCloudflare:
 		block := company.Integrations.Cloudflare
 		guide = cloudflare.Guide()
@@ -1455,7 +1436,7 @@ type seatCredentialAt struct {
 
 	// Configured reports whether the company declares this app at all. Without
 	// it a seat whose `${VAR}` resolved was satisfied on a surface the company
-	// does not have (every agent ready on a disconnected Datadog). Per call
+	// does not have (every agent ready on a disconnected app). Per call
 	// site: the Atlassian blocks have no `enabled` field, so presence is the
 	// switch.
 	Configured bool
@@ -1799,7 +1780,7 @@ func seatChoices(roster *org.Organization, reqs []setup.Requirement) {
 		return
 	}
 	// Appended: a handle field may declare a non-seat choice of its own
-	// (Datadog's fallback offers "None"), which the roster follows.
+	// ("None" for a module's setting), which the roster follows.
 	for i := range reqs {
 		if reqs[i].Kind == setup.KindHandle {
 			reqs[i].Choices = append(slices.Clone(reqs[i].Choices), choices...)
@@ -1930,8 +1911,8 @@ func githubSeats(company *config.Company, roster *org.Organization,
 		app := role.GitHub
 		state := SeatState{
 			Handle: seat.Handle(), Name: role.Name,
-			// Turned on is the opt-in, as the access sync reads it: the seat
-			// access migration writes an off block on every seat.
+			// Turned on is the opt-in, as the access sync reads it: a
+			// block may say off.
 			Enrolled: app != nil && app.Enabled,
 			// No requirements, deliberately: the engine writes the app id, slug
 			// and key from GitHub's answer, so a field would be a box nobody
@@ -2009,8 +1990,6 @@ func githubSeats(company *config.Company, roster *org.Organization,
 // this build serves setup for; a test holds it to the integrations answer's.
 func inboundPath(kind integration.Kind) string {
 	switch kind {
-	case integration.KindDatadog:
-		return "/webhooks/datadog"
 	case integration.KindGitHub:
 		return "/webhooks/github"
 	case integration.KindJira:

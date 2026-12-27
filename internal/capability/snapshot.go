@@ -283,7 +283,7 @@ func Take(in Input) Snapshot {
 	role := roleOf(c, in.Handle)
 	for _, lane := range seataccess.LanesIn(c) {
 		kind := lane.Kind()
-		if !laneConnected(c, lane) || c.SeatAccessPending(string(kind)) {
+		if !laneConnected(c, lane) {
 			continue
 		}
 		if !lane.Valid() {
