@@ -34,6 +34,9 @@ const (
 	pathCopy  = "/copy/"
 	nameParam = "name"
 	fromParam = "from"
+	// pathPut says what became of the last file that the child was given, "" for one
+	// that is there, and is answered with the next ([Puts]).
+	pathPut = "/put"
 	// What the child left: what its streams keep, by their name, and the kept
 	// directory.
 	pathOutput = "/output/"
@@ -57,6 +60,7 @@ type jobMessage struct {
 	Trees     []string      `json:"trees"`
 	Listen    []Address     `json:"listen"`
 	Copies    []copyMessage `json:"copies"`
+	Puts      bool          `json:"puts"`
 	Keep      string        `json:"keep"`
 	KeepBytes int64         `json:"keep_bytes"`
 }
@@ -84,7 +88,7 @@ func messageOf(j *Job) (jobMessage, error) {
 	}
 	m := jobMessage{
 		Binary: c.Binary, Args: c.Args, Dir: c.Dir, Env: c.Env, Out: stream(c.Out), Err: stream(c.Err),
-		Grace: c.Grace, Dirs: j.Dirs, Keep: j.Keep, KeepBytes: j.KeepBytes,
+		Grace: c.Grace, Dirs: j.Dirs, Keep: j.Keep, KeepBytes: j.KeepBytes, Puts: j.Puts != nil,
 	}
 	for _, tree := range j.Trees {
 		m.Trees = append(m.Trees, tree.Dir)
