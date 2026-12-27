@@ -89,31 +89,34 @@ func TestATripLeadsWhereItsDefinitionSays(t *testing.T) {
 	for i := range maxFormFields {
 		many += fmt.Sprintf(`,"f%d":""`, i)
 	}
-	for name, said := range map[string]string{
-		"nothing":                 `{}`,
-		"two ways":                `{"open":"` + console + `?state=` + tripState + `","send":{"url":"` + console + `","form":{"a":"b"}}}`,
-		"a way and a no":          `{"open":"` + console + `?state=` + tripState + `","refused":{"said":"No."}}`,
-		"another's page":          `{"open":"https://evil.example/?state=` + tripState + `"}`,
-		"another's form":          sends("https://evil.example/", `"state":"`+tripState+`"`),
-		"a name that looks alike": `{"open":"https://console.robots.example.com.evil.example/?state=` + tripState + `"}`,
-		"a name before another":   `{"open":"` + console + `@evil.example/?state=` + tripState + `"}`,
-		"a name and a password":   `{"open":"https://me:secret@console.robots.example.com/?state=` + tripState + `"}`,
-		"no TLS":                  `{"open":"http://console.robots.example.com/?state=` + tripState + `"}`,
-		"a script":                `{"open":"javascript:alert('` + tripState + `')"}`,
-		"a path":                  `{"open":"/apps?state=` + tripState + `"}`,
-		"an endless address":      `{"open":"` + console + `?state=` + tripState + `&a=` + strings.Repeat("a", maxTripAddress) + `"}`,
-		"no way back":             `{"open":"` + console + `/approve"}`,
-		"a form without the way":  sends(console+"/apps/new", `"manifest":"{}"`),
-		"a form with nothing":     sends(console+"/apps/new?state="+tripState, ``),
-		"a form to a part":        sends(console+"/apps/new?state="+tripState+"#a", `"manifest":"{}"`),
-		"a field without a name":  sends(console+"/apps/new?state="+tripState, `"":"{}"`),
-		"too many fields":         sends(console+"/apps/new", many),
-		"too long a form":         sends(console+"/apps/new?state="+tripState, `"manifest":"`+strings.Repeat("a", maxForm)+`"`),
-		"a no without a word":     `{"refused":{"said":""}}`,
+	const one, noPage, none = "must say one of open, send and refused", "leads to no address of a page", ", which is none of the definition's hosts and no page's"
+	const noWay, noForm = "leaves out the state, without which nobody comes back", "must have 1 to 32 fields in its form, of 64 KB at most"
+	for name, c := range map[string]struct{ said, why string }{
+		"nothing": {`{}`, one},
+		"two ways": {`{"open":"` + console + `?state=` + tripState + `","send":{"url":"` + console + `/apps/new?state=` + tripState +
+			`","form":{"manifest":"{}"}}}`, one},
+		"a way and a no":          {`{"open":"` + console + `?state=` + tripState + `","refused":{"said":"No."}}`, one},
+		"another's page":          {`{"open":"https://evil.example/?state=` + tripState + `"}`, "leads to https://evil.example" + none},
+		"another's form":          {sends("https://evil.example/", `"state":"`+tripState+`"`), "leads to https://evil.example" + none},
+		"a name that looks alike": {`{"open":"https://console.robots.example.com.evil.example/?state=` + tripState + `"}`, "leads to https://console.robots.example.com.evil.example" + none},
+		"a name before another":   {`{"open":"` + console + `@evil.example/?state=` + tripState + `"}`, noPage},
+		"a name and a password":   {`{"open":"https://me:secret@console.robots.example.com/?state=` + tripState + `"}`, noPage},
+		"no TLS":                  {`{"open":"http://console.robots.example.com/?state=` + tripState + `"}`, "leads to http://console.robots.example.com" + none},
+		"a script":                {`{"open":"javascript:alert('` + tripState + `')"}`, noPage},
+		"a path":                  {`{"open":"/apps?state=` + tripState + `"}`, noPage},
+		"an endless address":      {`{"open":"` + console + `?state=` + tripState + `&a=` + strings.Repeat("a", maxTripAddress) + `"}`, noPage},
+		"no way back":             {`{"open":"` + console + `/approve"}`, noWay},
+		"a form without the way":  {sends(console+"/apps/new", `"manifest":"{}"`), noWay},
+		"a form with nothing":     {sends(console+"/apps/new?state="+tripState, ``), noForm},
+		"a form to a part":        {sends(console+"/apps/new?state="+tripState+"#a", `"manifest":"{}"`), noPage},
+		"a field without a name":  {sends(console+"/apps/new?state="+tripState, `"":"{}"`), "has a field without a name in its form"},
+		"too many fields":         {sends(console+"/apps/new", many), noForm},
+		"too long a form":         {sends(console+"/apps/new?state="+tripState, `"manifest":"`+strings.Repeat("a", maxForm)+`"`), noForm},
+		"a no without a word":     {`{"refused":{"said":""}}`, "refuses without a word about why"},
 	} {
-		_, err := visits(t).setOut(t, says(said, nil))
-		if run := failed(t, err); run.Reason != host.Broke {
-			t.Errorf("%s says %v", name, err)
+		_, err := visits(t).setOut(t, says(c.said, nil))
+		if run := failed(t, err); run.Reason != host.Broke || !strings.Contains(err.Error(), c.why) {
+			t.Errorf("%s says %v, want that it %s", name, err, c.why)
 		}
 		if strings.Contains(err.Error(), tripState) {
 			t.Errorf("%s says the state: %v", name, err)

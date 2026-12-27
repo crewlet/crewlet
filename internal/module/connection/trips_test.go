@@ -265,6 +265,71 @@ func TestATripThatIsRefusedLeavesWhatStood(t *testing.T) {
 	}
 }
 
+// flushes is the store where the engine reads anew only what a flush ends. read is ada's
+// token at each.
+type flushes struct {
+	store
+	read  []string
+	fails error
+}
+
+func (f *flushes) Flush(context.Context) error {
+	held, _ := f.Held(robotToken)
+	f.read = append(f.read, held)
+	return f.fails
+}
+
+// THE ENGINE READS WHAT A TRIP BROUGHT ONCE IT IS SETTLED, and never a token that is put back
+// again: until then it goes on with the one before. That it reads on is no matter of course
+// either, and where it can't the trip ends with a fault, refused or not.
+func TestTheEngineReadsWhatATripBroughtOnceItIsSettled(t *testing.T) {
+	t.Parallel()
+	const mine, bobs = "secret-of-tok-1", "That is Bob's robot"
+	for name, c := range map[string]struct {
+		refused, brings bool
+		fails           error
+		read            []string
+		says            string
+	}{
+		"brought":                 {brings: true, read: []string{mine}},
+		"nothing brought":         {},
+		"refused":                 {brings: true, refused: true, read: []string{"the-one-before"}, says: bobs},
+		"brought, and unread":     {brings: true, fails: errors.New("the store is away"), read: []string{mine}, says: "Acme Robots: the store is away"},
+		"refused, and still read": {brings: true, refused: true, fails: errors.New("the store is away"), read: []string{"the-one-before"}, says: "Acme Robots: " + bobs + ", and the store is away"},
+	} {
+		w := newApprovals(t)
+		seal := &flushes{store: w.sealed, fails: c.fails}
+		if err := w.sealed.Record(t.Context(), robotToken, "the-one-before"); err != nil {
+			t.Fatal(err)
+		}
+		w.robots = append(w.robots, &robot{ID: "rob-8", For: "bob"})
+		w.program["trip_back"] = func(ctx context.Context, q asktest.Question) (any, error) {
+			answer := &ask.TripBackAnswer{}
+			if c.brings {
+				if _, err := w.lands(ctx, q); err != nil {
+					return nil, err
+				}
+			}
+			if c.refused {
+				answer.Refused = &ask.Refused{Said: bobs}
+			}
+			return answer, nil
+		}
+		at, reads, trip := w.trip("create", robotAda)
+		_, err := at.CameBack(t.Context(), reads, seal, trip, url.Values{"robot": {"rob-8"}})
+		if !slices.Equal(seal.read, c.read) {
+			t.Errorf("%s: the engine reads %q, want %q", name, seal.read, c.read)
+		}
+		refusal, refused := seataccess.RefusalOf(err)
+		if refused {
+			err = errors.New(refusal.Said)
+		}
+		if refused != (c.refused && c.fails == nil) || (err == nil) != (c.says == "") || err != nil && err.Error() != c.says {
+			t.Errorf("%s: it ends with %v, refused %t, want %s", name, err, refused, c.says)
+		}
+	}
+}
+
 // WHAT COULD NOT BE PUT BACK IS A FAULT, with the program's own words in it: another agent's
 // token is still sealed as this one's, so the sync after it looks at it as brought.
 func TestATripSaysWhatItCouldNotPutBack(t *testing.T) {

@@ -139,7 +139,7 @@ func (a *Asker) leads(ctx context.Context, t *TripAnswer, state string) error {
 		return fmt.Errorf("%s: the hosts: %w", a.Connection, err)
 	case !leads:
 		return a.fault(host.Broke, "its answer to %q leads to %s, which is none of the definition's hosts and no page's",
-			DoTrip, said(t.to.Host, maxTitle))
+			DoTrip, said(t.to.Scheme+"://"+t.to.Host, maxTitle))
 	case !t.holds(state):
 		return a.fault(host.Broke, "its answer to %q leaves out the state, without which nobody comes back", DoTrip)
 	}
