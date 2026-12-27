@@ -15,6 +15,12 @@ jobs:
       matrix:
         what:
           - 'say ./internal/chatlet TestALongerCopyThatBegins|TestATrimOfTheOpenerAlone 1'
+          - 'suite ./internal/statelog'
+          - 'suite ./internal/chatlet'
+          - 'seeds 14000494-14000494 13000164-13000164 14000000-14000600'
+          - 'seeds 11000000-11000500'
+          - 'seeds 12000000-12000500'
+          - 'say ./internal/engine Parted|Reanchor|Restored|Diverged|Verify|Unverified|Trim|LongerCopy 1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -23,7 +29,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 238c25a9637730fa2ef2b79d7657b5d69db93125
+          ref: 2b8262462824440b741d02487f371bf71ff8c130
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
