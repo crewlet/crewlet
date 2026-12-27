@@ -416,7 +416,7 @@ func (d *dispatcher) running() []RunningCall {
 			if own.open() {
 				c := t.calls[i]
 				out = append(out, RunningCall{
-					ID: c.ID, Round: t.round, Name: c.Name, Args: c.Arguments, StartedAt: own.asked.UTC(),
+					ID: c.ID, Round: t.round, Name: c.Name, Args: c.Arguments, Own: true, StartedAt: own.asked.UTC(),
 				})
 			}
 		}
