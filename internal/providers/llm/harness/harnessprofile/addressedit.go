@@ -142,7 +142,8 @@ func textOf(value any) string {
 	return strings.TrimSpace(fmt.Sprint(value))
 }
 
-// goneSetting is a setting to comment out: its path, and why.
+// goneSetting is a setting to comment out: its path, and why, or, with no why, to take out
+// ([linesCommented]).
 type goneSetting struct {
 	path []any
 	why  string
@@ -201,7 +202,8 @@ func settingsOut(content []byte, settings []goneSetting) ([]byte, error) {
 var errNoLine = errors.New("the setting is not a line of its own")
 
 // linesCommented is content with each line that sets one of settings commented out, and each line
-// of the mapping or list it holds below that one.
+// of the mapping or list it holds below that one. ONE WITH NO WHY LEAVES NO LINE, but the comments
+// among its own.
 func linesCommented(content []byte, settings []goneSetting) ([]byte, error) {
 	doc, root, err := parseYAML(content)
 	if err != nil {
@@ -216,6 +218,7 @@ func linesCommented(content []byte, settings []goneSetting) ([]byte, error) {
 	}
 	out := map[int]string{} // the note each line leaves
 	within := map[int]int{} // where the mark goes in each line below one of those
+	no := map[int]bool{}    // the lines that go
 	nodes := nodesOf{}
 	for _, one := range settings {
 		dropValue(doc, one.path)
@@ -224,6 +227,13 @@ func linesCommented(content []byte, settings []goneSetting) ([]byte, error) {
 			return nil, errNoLine
 		}
 		first, last := key.Line-1, lastLineOf(lines, key, nodes.at(root, one.path))
+		if one.why == "" {
+			for i := first; i <= last; i++ {
+				text := bytes.TrimSpace(lines[i])
+				no[i] = len(text) > 0 && text[0] != '#'
+			}
+			continue
+		}
 		out[first] = markOf(one.why) + string(bytes.TrimSpace(lines[first]))
 		for i := first + 1; i <= last; i++ {
 			// AT THE SETTING'S OWN DEPTH, so taking the marks away gives back what stood there; and
@@ -233,6 +243,9 @@ func linesCommented(content []byte, settings []goneSetting) ([]byte, error) {
 	}
 	var rest []byte
 	for i, line := range lines {
+		if no[i] {
+			continue
+		}
 		if at, below := within[i]; below {
 			rest = append(append(append(rest, line[:at]...), '#'), line[at:]...)
 			continue
@@ -297,7 +310,7 @@ func settingsEmptied(content []byte, settings []goneSetting) ([]byte, error) {
 			return nil, errNotRight
 		}
 		in = bodyOf(in)
-		unflowed(in)
+		nodes.opened(whole, path)
 		note, noteErr := noteOf(one.why, name, in.Content[at+1])
 		if noteErr != nil {
 			return nil, noteErr
@@ -306,22 +319,60 @@ func settingsEmptied(content []byte, settings []goneSetting) ([]byte, error) {
 		in.Content[at+1] = &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Style: yaml.DoubleQuotedStyle, LineComment: in.Content[at+1].LineComment}
 		dropValue(doc, path)
 	}
-	var out bytes.Buffer
-	enc := yaml.NewEncoder(&out)
-	enc.SetIndent(2)
-	if err = enc.Encode(whole); err != nil {
+	out, err := encoded(whole)
+	if err != nil {
 		return nil, err
 	}
-	now, err := decodeYAML(out.Bytes())
+	now, err := decodeYAML(out)
 	if err == nil {
 		for _, one := range settings {
 			dropValue(now, one.path)
 		}
 		if reflect.DeepEqual(now, doc) {
-			return out.Bytes(), nil
+			return out, nil
 		}
 	}
 	return nil, errors.Join(errors.New("it could not be taken out of the file and all else left as it is"), err)
+}
+
+// blockwise is content written anew with each mapping and list that settings are in one of lines, so
+// that each may be a line of its own ([linesCommented]).
+func blockwise(content []byte, settings []goneSetting) ([]byte, error) {
+	doc, root, err := parseYAML(content)
+	if err != nil {
+		return nil, err
+	}
+	nodes := nodesOf{}
+	for _, one := range settings {
+		nodes.opened(root, one.path)
+	}
+	out, err := encoded(root)
+	if err != nil {
+		return nil, err
+	}
+	if now, err := decodeYAML(out); err != nil || !reflect.DeepEqual(now, doc) {
+		return nil, errNoLine
+	}
+	return out, nil
+}
+
+// encoded is the text of root, two spaces a step.
+func encoded(root *yaml.Node) ([]byte, error) {
+	var out bytes.Buffer
+	enc := yaml.NewEncoder(&out)
+	enc.SetIndent(2)
+	err := enc.Encode(root)
+	return out.Bytes(), err
+}
+
+// opened makes each mapping and list of root on the way to the setting at path one of lines
+// ([unflowed]): a harness's own save drops a comment that stands anywhere within one line's.
+func (n nodesOf) opened(root *yaml.Node, path []any) {
+	for i := range path {
+		if in := n.at(root, path[:i]); in != nil {
+			unflowed(bodyOf(in))
+		}
+	}
 }
 
 // noteOf is the comment that says why the setting name went and what it was, a list's or a mapping's text

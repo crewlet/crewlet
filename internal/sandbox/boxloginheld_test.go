@@ -455,22 +455,26 @@ func TestTheHarnesssSettingsOutsideTheHomeAreLeftAsTheyAre(t *testing.T) {
 	const rel = ".hermes/config.yaml"
 	const at = "model:\n  provider: anthropic\n  base_url: https://step.example.com\n"
 	const alias = "model:\n  provider: anthropic\nmodel_aliases:\n  x:\n    model: m\n    key_env: ANTHROPIC_API_KEY\n"
+	const left = "providers:\n  anthropic: {}\n  mine:\n    request_timeout_seconds: 9\n"
 	for name, tc := range map[string]struct {
 		file   string
 		within bool   // where the link leads
 		dir    bool   // the directory is the link
 		shut   bool   // the file is read-only
+		states bool   // the launch brings an address beside its key
 		key    string // the launch's, ANTHROPIC_API_KEY for none
 		ends   string // the setting the error names, "" for a launch that goes on
 	}{
-		"an address":                 {file: at, ends: "model.base_url"},
-		"an address, its directory":  {file: at, dir: true, ends: "model.base_url"},
-		"a key with no address":      {file: alias, ends: "model_aliases[0].key_env"},
-		"one nobody can read":        {file: "model: [\n  base_url: https://step.example.com\n", ends: "base_url"},
-		"an address, read-only":      {file: at, within: true, shut: true, ends: "base_url"},
-		"nothing of the kind":        {file: "model:\n  provider: anthropic\n  default: m\n"},
-		"another provider's address": {file: at, key: "XAI_API_KEY"},
-		"an address, in the home":    {file: at, within: true},
+		"an address":                        {file: at, ends: "model.base_url"},
+		"an address, its directory":         {file: at, dir: true, ends: "model.base_url"},
+		"a key with no address":             {file: alias, ends: "model_aliases[0].key_env"},
+		"one nobody can read":               {file: "model: [\n  base_url: https://step.example.com\n", ends: "base_url"},
+		"an address, read-only":             {file: at, within: true, shut: true, ends: "base_url"},
+		"nothing of the kind":               {file: "model:\n  provider: anthropic\n  default: m\n"},
+		"another provider's address":        {file: at, key: "XAI_API_KEY"},
+		"an address, in the home":           {file: at, within: true},
+		"what a save left empty":            {file: left, states: true},
+		"what a save left empty, read-only": {file: left, within: true, shut: true, states: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -501,9 +505,14 @@ func TestTheHarnesssSettingsOutsideTheHomeAreLeftAsTheyAre(t *testing.T) {
 			req.Spec.AddressFiles = profile.AddressRules()
 			key := cmp.Or(tc.key, "ANTHROPIC_API_KEY")
 			req.given.EntryVars, req.given.Env = []string{key}, map[string]string{key: "sk-value-1"}
+			if tc.states {
+				req.given.EntryVars = append(req.given.EntryVars, "ANTHROPIC_BASE_URL")
+				req.given.Env["ANTHROPIC_BASE_URL"] = "https://entry.example.com"
+			}
 			err := settleAll(t, newCoordRig(t).coordinator, req, box, nil, true)
-			if got := readOr(t, target); (got == tc.file) == (tc.within && tc.ends == "") {
-				t.Errorf("the linked file holds\n%s\nwant it changed: %v", got, tc.within && tc.ends == "")
+			changes := tc.within && !tc.shut
+			if got := readOr(t, target); (got == tc.file) == changes {
+				t.Errorf("the linked file holds\n%s\nwant it changed: %v", got, changes)
 			}
 			if to, linkErr := os.Readlink(link); linkErr != nil || to != leads {
 				t.Errorf("the link leads to %q (%v), want %q", to, linkErr, leads)

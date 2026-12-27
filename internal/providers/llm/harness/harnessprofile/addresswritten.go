@@ -35,6 +35,10 @@ type Settled struct {
 	// Written is each address written in, `setting: "${VARIABLE}"`, or a provider's usual
 	// one as it is.
 	Written []string
+
+	// LeftOnly reports that Content differs only by entries a save during a run before left
+	// empty ([AddressRule.lessLeftOver]), which may stay where the file can't be changed.
+	LeftOnly bool
 }
 
 // Settle is content held to the address of each sign-in by brings: what names another is
@@ -48,6 +52,66 @@ type Settled struct {
 // when that changes. A line an earlier launch wrote is taken back first where this one
 // would not write it ([AddressRule.LessWritten]).
 func (r AddressRule) Settle(content []byte, by Launched, between *AddressNames) (Settled, error) {
+	less := r.lessLeftOver(content, by, between)
+	out, err := r.settled(less, by, between)
+	out.LeftOnly = err == nil && !bytes.Equal(less, content) && bytes.Equal(out.Content, less)
+	return out, err
+}
+
+// lessLeftOver is content without each entry for a provider the launch states that is a mapping of
+// nothing: WHAT A RUN'S SAVE LEFT EMPTY OF ITS OWN SETTINGS, AND NO CLEAR TOOK OUT, since the run was
+// killed. It goes before the rest is judged, or a mark would keep what is the engine's own in a
+// person's file for good. A file it can't be taken out of as lines is as it was.
+func (r AddressRule) lessLeftOver(content []byte, by Launched, between *AddressNames) []byte {
+	if r.dotenv() || len(r.Stated(by)) == 0 {
+		return content
+	}
+	doc, err := between.parsed(content)
+	if err != nil {
+		return content // The judging says so.
+	}
+	var left []goneSetting
+	for _, part := range r.Parts {
+		section, _ := doc[part.Part].(map[string]any)
+		if part.Entries != EntriesEndpoint || len(section) == 0 {
+			continue
+		}
+		var entries []goneSetting
+		for name, entry := range section {
+			if hollow(entry) && r.statedAs(name, by, between) {
+				entries = append(entries, goneSetting{path: []any{part.Part, name}})
+			}
+		}
+		if len(entries) == len(section) {
+			entries = []goneSetting{{path: []any{part.Part}}}
+		}
+		left = append(left, entries...)
+	}
+	if len(left) == 0 {
+		return content
+	}
+	if rest, err := linesCommented(content, left); err == nil {
+		return rest
+	}
+	if lines, err := blockwise(content, left); err == nil {
+		if rest, err := linesCommented(lines, left); err == nil {
+			return rest
+		}
+	}
+	return content
+}
+
+// hollow reports whether value is a mapping that says nothing, as the box's script asks it.
+func hollow(value any) bool {
+	held, is := value.(map[string]any)
+	for _, v := range held {
+		is = is && hollow(v)
+	}
+	return is
+}
+
+// settled is [AddressRule.Settle] of a file with nothing left over in it.
+func (r AddressRule) settled(content []byte, by Launched, between *AddressNames) (Settled, error) {
 	content, err := r.LessWritten(content, by, between)
 	if err != nil {
 		return Settled{}, err
@@ -188,6 +252,11 @@ func entriesOut(content []byte, settings []goneSetting, entries []goneEntry, pla
 	}
 	if rest, err := linesCommented(content, out); err == nil {
 		return rest, nil
+	}
+	if lines, err := blockwise(content, out); err == nil {
+		if rest, err := linesCommented(lines, out); err == nil {
+			return rest, nil
+		}
 	}
 	return settingsOut(content, settings)
 }

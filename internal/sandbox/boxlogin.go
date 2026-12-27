@@ -365,6 +365,7 @@ func (c *Coordinator) settleFiles(ctx context.Context, req LaunchRequest, box Sa
 		})
 		var outside *outsideHomeError
 		switch {
+		case err != nil && settled.LeftOnly: // The run's own start takes that out, or says that it stays.
 		case errors.As(err, &outside):
 			return false, Because(WhySignInAddress, fmt.Errorf("sandbox: %q in box %s is a link to a file outside the "+
 				"box's home, which the engine leaves as it is, and %s: %w", rule.Path, box.ID(), outsideNeeds(settled), err))

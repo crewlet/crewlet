@@ -547,7 +547,12 @@ func TestAnEntryLeftWithNothingGoesWhole(t *testing.T) {
 	for name, tc := range map[string]struct {
 		file, say string
 		left      any
+		lines     string // What a file with the entry within another's line is written out as.
 	}{
+		"within one line": {file: "providers: {other: {request_timeout_seconds: 60}, anthropic: {api_key: own-key-0123}} # mine\nx: 1\n", say: under, left: []string{"other"},
+			lines: "providers:\n  # mine\n  other: {request_timeout_seconds: 60}\n  anthropic: {api_key: own-key-0123}\nx: 1\n"},
+		"as JSON": {file: `{"providers": {"other": {"request_timeout_seconds": 60}, "claude": {"api_key": "own-key-0123"}}, "x": 1}`, say: under, left: []string{"other"},
+			lines: "\"providers\":\n  \"other\": {\"request_timeout_seconds\": 60}\n  \"claude\": {\"api_key\": \"own-key-0123\"}\n\"x\": 1\n"},
 		"alone":              {file: "providers:\n  anthropic:\n    api_key: own-key-0123\nx: 1\n", say: "of providers.anthropic.api_key: "},
 		"in one line":        {file: "providers:\n  anthropic: {api_key: own-key-0123}\nx: 1\n", say: "of providers.anthropic.api_key: "},
 		"a comment above":    {file: "providers:\n  anthropic:\n    # mine\n    api_key: own-key-0123\nx: 1\n", say: "of providers.anthropic.api_key: "},
@@ -569,7 +574,7 @@ func TestAnEntryLeftWithNothingGoesWhole(t *testing.T) {
 			}
 			return string(settled.Content)
 		}
-		got := settle(tc.file)
+		got, was := settle(tc.file), cmp.Or(tc.lines, tc.file)
 		doc, err := decodeYAML([]byte(got))
 		var left any
 		if section, there := doc["providers"]; there {
@@ -587,16 +592,50 @@ func TestAnEntryLeftWithNothingGoesWhole(t *testing.T) {
 			if at := strings.Index(line, commentMark); at >= 0 {
 				_, was, _ := strings.Cut(line, markEnd)
 				line = line[:at] + was
-			} else if !strings.Contains(tc.file, line) {
+			} else if !strings.Contains(was, line) {
 				line = strings.Replace(line, "#", "", 1)
 			}
 			back.WriteString(line)
 		}
-		if back.String() != tc.file {
-			t.Errorf("%s: with the marks taken away it is\n%s\nwant\n%s", name, back.String(), tc.file)
+		if back.String() != was {
+			t.Errorf("%s: with the marks taken away it is\n%s\nwant\n%s", name, back.String(), was)
 		}
 		if again := settle(got); again != got {
 			t.Errorf("%s: a second launch leaves\n%s\nafter\n%s", name, again, got)
+		}
+	}
+}
+
+// WHAT A KILLED RUN'S SAVE LEFT EMPTY OF THE LAUNCH'S PROVIDER GOES BEFORE A PERSON'S SETTINGS ARE JUDGED, with
+// no mark of it left, and nothing else does; alone it is said to be all, since a file that can't be changed may keep it.
+//
+// Mutations, each red: judge the file with it; take an entry that is no mapping, or one of another provider;
+// leave a part with nothing in it; take a comment along; say that it is all where more changed.
+func TestWhatASaveLeftEmptyGoesWithNoMark(t *testing.T) {
+	t.Parallel()
+	p, _ := Builtin("hermes")
+	by := Launched{Keys: []string{"ANTHROPIC_API_KEY"}, Env: map[string]string{"OWN_KEY": "own-key-0123",
+		"ANTHROPIC_API_KEY": "sk-launch-1", "ANTHROPIC_BASE_URL": "https://entry.example.com"}}
+	const mine = "  mine:\n    base_url: https://own.example.com\n    key_env: OWN_KEY\n"
+	for name, tc := range map[string]struct {
+		file, want string
+		all        bool
+	}{
+		"alone":             {"providers:\n  anthropic: {}\n  claude: {}\nx: 1\n", "x: 1\n", true},
+		"beside a person's": {"providers:\n  anthropic: {}\n" + mine + "  claude: {}\nx: 1\n", "providers:\n" + mine + "x: 1\n", true},
+		"in lines":          {"providers:\n  claude:\n    # mine\n    extra_headers: {}\n" + mine, "providers:\n    # mine\n" + mine, true},
+		"within one line":   {"providers: {anthropic: {}, other: {request_timeout_seconds: 60}}\nx: 1\n", "providers:\n  other: {request_timeout_seconds: 60}\nx: 1\n", true},
+		"another's":         {"providers:\n  openrouter: {}\nx: 1\n", "providers:\n  openrouter: {}\nx: 1\n", false},
+		"beside one that goes": {"providers:\n  anthropic: {}\n" + mine + "  claude:\n    api_key: own-key-0123\n",
+			"providers:\n" + mine + "  " + markOf(whyEntry([]string{"providers[1].api_key"}, "providers")) + "claude:\n  #  api_key: own-key-0123\n", false},
+	} {
+		var between AddressNames
+		between.Gather(p.AddressRules()[:1], [][]byte{[]byte(tc.file)}, by)
+		ids, _ := hermesNames(between.Asks())
+		between.Answered(ids)
+		got, err := p.AddressRules()[0].Settle([]byte(tc.file), by, &between)
+		if err != nil || string(got.Content) != tc.want || got.LeftOnly != tc.all {
+			t.Errorf("%s: (all of it: %v, %v)\n%s\nwant (%v)\n%s", name, got.LeftOnly, err, got.Content, tc.all, tc.want)
 		}
 	}
 }

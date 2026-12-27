@@ -68,7 +68,7 @@ func TestWhatASaveOfHermessLeftEmptyOfTheRunsSettingsGoes(t *testing.T) {
 			want: "providers:\n  claude:\n    context_length: 9\n"},
 		"an entry that said something at the launch": {launch: `{"mcp_servers": {"crewlet": {"headers": {"A": "b"}}}}`,
 			saved: save, want: "model:\n  default: a-model\nmcp_servers:\n  crewlet:\n    headers: {}\n# mine\ntoolsets: all\n"},
-		"entries a run beside it left empty": {launch: `{"providers": {"claude": {}}, "mcp_servers": {"crewlet": {"headers": {}}}}`,
+		"entries a run beside it left empty": {launch: "providers:\n  claude: {}\nmcp_servers:\n  crewlet:\n    headers: {}\n",
 			saved: save, want: own},
 		"what a person says of a model": {launch: `{"providers": {"claude": {"models": {"m-1.5": {"prompt_caching": false}}}}}`,
 			saved: "providers:\n  anthropic: {}\n  claude:\n    models:\n      m-1.5:\n        prompt_caching: false\n  claude-code: {}\n",
@@ -116,15 +116,21 @@ func TestWhatASaveOfHermessLeftEmptyOfTheRunsSettingsGoes(t *testing.T) {
 // Mutations, each red: keep what is empty at the launch for the person's; leave it there.
 func TestTheLastOfTwoHermesRunsOnOneFileLeavesItClean(t *testing.T) {
 	t.Parallel()
-	const own = "toolsets: all\n"
-	const save = own + "providers:\n  anthropic: {}\n  claude: {}\n  claude-code: {}\nmcp_servers:\n  crewlet:\n    headers: {}\n"
-	for name, steps := range map[string][]string{
-		"the first ends first":  {"launch 1", "save", "launch 2", "end 1", "save", "end 2"},
-		"the first ends last":   {"launch 1", "save", "launch 2", "end 2", "save", "end 1"},
-		"saved before both end": {"launch 1", "launch 2", "save", "end 2", "end 1"},
-		"the first was killed":  {"launch 1", "save", "launch 2", "end 2"},
+	const all, mine = "toolsets: all\n", "providers:\n  mine:\n    base_url: https://mine.example.com\n    api_key: a-persons-key\n"
+	const empty, bridge = "  anthropic: {}\n  claude: {}\n  claude-code: {}\n", "mcp_servers:\n  crewlet:\n    headers: {}\n"
+	for name, tc := range map[string]struct {
+		own, save string
+		steps     []string
+	}{
+		"the first ends first":  {all, all + "providers:\n" + empty + bridge, []string{"launch 1", "save", "launch 2", "end 1", "save", "end 2"}},
+		"the first ends last":   {all, all + "providers:\n" + empty + bridge, []string{"launch 1", "save", "launch 2", "end 2", "save", "end 1"}},
+		"saved before both end": {all, all + "providers:\n" + empty + bridge, []string{"launch 1", "launch 2", "save", "end 2", "end 1"}},
+		"the first was killed":  {all, all + "providers:\n" + empty + bridge, []string{"launch 1", "save", "launch 2", "end 2"}},
+		"the first was killed, an entry of the person's beside it": {mine + all, mine + empty + bridge + all,
+			[]string{"launch 1", "save", "launch 2", "end 2"}},
 	} {
 		t.Run(name, func(t *testing.T) {
+			own, save, steps := tc.own, tc.save, tc.steps
 			t.Parallel()
 			shared, clock := filepath.Join(t.TempDir(), "config.yaml"), time.Now().Add(time.Minute)
 			write := func(content string) {
