@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/emaildomain"
 	"github.com/crewlet/crewlet/internal/engine"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -26,10 +27,9 @@ const (
 	// and the braces around it.
 	maxEraseBody = 4 << 10
 
-	// countedPages is how many pages of the book an erase counts, 10,000 emails at most: they
-	// take about a second, and for anybody who is asked whether they may go that is as good as
-	// the exact number.
-	countedPages = 20
+	// counted is how many emails an erase counts at most: that takes about a second, and for
+	// anybody who is asked whether they may go it is as good as the exact number.
+	counted = 10_000
 
 	// eraseTime is how long one request erases: well within the 60 seconds that a proxy waits for
 	// an answer by default (nginx's proxy_read_timeout). What is left then the next one takes.
@@ -113,7 +113,8 @@ func (s *Service) serveErase(w http.ResponseWriter, r *http.Request, c *call) {
 	confirm := strings.TrimSpace(r.URL.Query().Get("confirm"))
 	// WHAT ASK CREWLET CHECKS IS THE VERY REQUEST that a person will approve, so it has to be whole:
 	// one without the number would be refused only after that.
-	_, assisted := auth.AssistOf(ctx)
+	principal, _ := iam.From(ctx)
+	_, assisted := principal.Assisted()
 	if looks := c.asks && confirm == "" && !assisted; !looks && confirm != strconv.Itoa(found.Emails) {
 		httpjson.FailWithFields(w, http.StatusUnprocessableEntity, httpjson.CodeInvalid, httpjson.Detail{
 			"detail": found.unconfirmed(confirm)})
@@ -123,11 +124,13 @@ func (s *Service) serveErase(w http.ResponseWriter, r *http.Request, c *call) {
 		httpjson.Write(w, http.StatusOK, found)
 		return
 	}
-	erasing, stop := context.WithTimeout(ctx, eraseTime)
+	bounded, stop := context.WithTimeout(ctx, s.eraseFor)
 	defer stop()
-	gone, err := s.book.Delete(erasing, what.filter)
+	gone, err := s.book.Delete(bounded, what.filter)
 	c.count = gone
-	more := err != nil && ctx.Err() == nil && erasing.Err() != nil
+	// ITS TIME WAS OVER, and it got somewhere. One that got nowhere has failed, or whoever goes on
+	// until nothing is left would never come to an end.
+	more := err != nil && gone > 0 && ctx.Err() == nil && bounded.Err() != nil
 	if err != nil && !more {
 		s.failedErase(w, r, c, gone, err)
 		return
@@ -225,13 +228,16 @@ func (s *Service) isOff(w http.ResponseWriter, r *http.Request) bool {
 	return false
 }
 
-// count says what f names, at most so many pages of it.
+// count says what f names, [counted] at most, so that every node answers the same number.
 func (s *Service) count(ctx context.Context, f email.Filter) (EraseCheck, error) {
-	found := EraseCheck{Agents: []string{}}
-	for range countedPages {
+	found := EraseCheck{Agents: []string{}, More: true}
+	for found.More && found.Emails < counted {
 		shown, more, err := s.book.List(ctx, f)
 		if err != nil {
 			return EraseCheck{}, err
+		}
+		if room := counted - found.Emails; len(shown) > room {
+			shown, more = shown[:room], true
 		}
 		for _, m := range shown {
 			if !slices.Contains(found.Agents, m.Agent) {
@@ -246,9 +252,7 @@ func (s *Service) count(ctx context.Context, f email.Filter) (EraseCheck, error)
 			f.Before, f.BeforeID = last.At, last.ID
 		}
 		found.Emails += len(shown)
-		if found.More = more; !more {
-			break
-		}
+		found.More = more
 	}
 	slices.Sort(found.Agents)
 	return found, nil
@@ -258,7 +262,7 @@ func (s *Service) count(ctx context.Context, f email.Filter) (EraseCheck, error)
 func (s *Service) failedErase(w http.ResponseWriter, r *http.Request, c *call, gone int, err error) {
 	// WHAT WAS WRITTEN IS NOT TAKEN BACK, and of the last write nobody may know.
 	c.unanswered = gone > 0 || errors.Is(err, emaildomain.ErrUnsure)
-	detail := "the emails could not be read or erased at the moment, and nothing was: ask again"
+	detail := "the emails can't be read or erased at the moment, so nothing was erased: ask again"
 	switch {
 	case gone > 0:
 		detail = fmt.Sprintf("%s went, and then the erase broke off: ask again for the rest", words.Count(gone, "email", "emails"))

@@ -308,6 +308,16 @@ func TestOnlyAdministratorsErase(t *testing.T) {
 		if got := ask(t, h, tc.as, "?dry_run=true&confirm=1", toms); got.status != tc.look {
 			t.Errorf("%s looks and is answered %+v, want %d", name, got, tc.look)
 		}
+		// Whoever asks how many go doesn't know it yet. A request that a person is to approve has
+		// to say it, or it is refused after that.
+		_, _, assisted := strings.Cut(name, "Ask Crewlet")
+		want := tc.look
+		if assisted {
+			want = http.StatusUnprocessableEntity
+		}
+		if got := ask(t, h, tc.as, "?dry_run=true", toms); got.status != want {
+			t.Errorf("%s asks how many go and is answered %+v, want %d", name, got, want)
+		}
 		if got := ask(t, h, tc.as, "?confirm=1", toms); got.status != tc.erase {
 			t.Errorf("%s erases and is answered %+v, want %d", name, got, tc.erase)
 		}
@@ -364,6 +374,69 @@ func TestAnEraseThatBreaksOffSaysWhatWent(t *testing.T) {
 		}
 		if acts := audit.last(t, 1); acts.Outcome != tc.outcome || acts.Count != tc.over.gone {
 			t.Errorf("one that breaks off %s is audited as %+v, want %s", name, acts, tc.outcome)
+		}
+	}
+}
+
+// slow is a book whose deletion takes until its time is over, by when some emails have gone, and
+// that lists as many emails as somebody says.
+type slow struct {
+	*booktest.Shelf
+	gone, holds int
+}
+
+func (b slow) Delete(ctx context.Context, _ email.Filter) (int, error) {
+	<-ctx.Done()
+	return b.gone, ctx.Err()
+}
+
+func (b slow) List(_ context.Context, f email.Filter) ([]email.Message, bool, error) {
+	from := 0
+	if f.BeforeID != uuid.Nil {
+		from = int(f.BeforeID[15]) | int(f.BeforeID[14])<<8 | int(f.BeforeID[13])<<16
+	}
+	const page = 499
+	var shown []email.Message
+	for i := from + 1; i <= b.holds && len(shown) < page; i++ {
+		shown = append(shown, email.Message{ID: uuid.UUID{13: byte(i >> 16), 14: byte(i >> 8), 15: byte(i)}, Agent: "maya", At: monday})
+	}
+	return shown, from+len(shown) < b.holds, nil
+}
+
+// A LARGE ERASE GOES IN ROUNDS. One whose time is over says how many went and that there are more, so
+// whoever asked goes on; one that got nowhere has failed, or he would go on for ever. Emails are
+// counted up to a number that is the same on every node, however long its pages are.
+//
+// Mutation: say that there are more after a round that took none.
+func TestAnEraseThatRunsOutOfTimeGoesOnInRounds(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		over   slow
+		status int
+		emails int
+		more   bool
+	}{
+		"that got somewhere":   {slow{gone: 4000, holds: 9000}, http.StatusOK, 9000, false},
+		"that got nowhere":     {slow{holds: 9000}, http.StatusServiceUnavailable, 9000, false},
+		"of more than counted": {slow{gone: 4000, holds: 12_000}, http.StatusOK, emailapi.Counted, true},
+	} {
+		clock := fleettime.New(nil, nil)
+		svc, err := emailapi.New(emailapi.Options{Audit: &audits{}, Clock: clock, Book: tc.over, State: halted, Readable: queries.Sources{}.ReadableEmail,
+			Failed: failed})
+		if err != nil {
+			t.Fatal(err)
+		}
+		svc.EraseFor(time.Millisecond)
+		h := http.NewServeMux()
+		if err := svc.Routes(h); err != nil {
+			t.Fatal(err)
+		}
+		if look := erase(t, h, "?dry_run=true", `{"all": true}`); look.body["emails"] != float64(tc.emails) || look.body["more"] != tc.more {
+			t.Errorf("a look before a round %s answers %+v, want %d", name, look, tc.emails)
+		}
+		got := erase(t, h, "?confirm="+strconv.Itoa(tc.emails), `{"all": true}`)
+		if got.status != tc.status || got.body["erased"] != float64(tc.over.gone) || tc.status == http.StatusOK && got.body["more"] != true {
+			t.Errorf("a round %s is answered %+v, want %d", name, got, tc.status)
 		}
 	}
 }

@@ -38,9 +38,10 @@
 //
 // # Who decides
 //
-// Both routes are `email.stop`, decided as a change of the settings is: an administrator's,
-// at the step-up. No agent takes it, nor does Ask Crewlet with anybody's approval, since it
-// holds back what Crewlet's own AI does.
+// A stop and its lift are `email.stop`, decided as a change of the settings is: an
+// administrator's, at the step-up. No agent takes it, nor does Ask Crewlet with anybody's
+// approval, since it holds back what Crewlet's own AI does. An erase is `email.erase`, decided
+// as one of the chat's messages is, and an original `email.read`, as the question is.
 //
 // # The first stop stands
 //
@@ -171,6 +172,8 @@ type Service struct {
 	guard authz.Guard
 	clock fleettime.Clock
 	now   func() time.Time
+	// eraseFor is [eraseTime], but in a test.
+	eraseFor time.Duration
 }
 
 // New builds the surface, refusing a missing dependency by name.
@@ -185,7 +188,8 @@ func New(opts Options) (*Service, error) {
 		return nil, errors.New("emailapi: Options.State, Readable and Failed are required with Options.Book: they say " +
 			"whether email is off and who may read an email")
 	}
-	s := &Service{reading: reading{book: opts.Book, state: opts.State, readable: opts.Readable, failed: opts.Failed}, store: opts.Store, audit: opts.Audit, guard: opts.Guard, clock: opts.Clock, now: opts.Now}
+	s := &Service{reading: reading{book: opts.Book, state: opts.State, readable: opts.Readable, failed: opts.Failed}, store: opts.Store, audit: opts.Audit, guard: opts.Guard, clock: opts.Clock, now: opts.Now,
+		eraseFor: eraseTime}
 	if s.guard == nil {
 		s.guard = authz.ContextGuard(authz.NoChart{}, opts.Clock)
 	}

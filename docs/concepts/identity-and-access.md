@@ -440,8 +440,8 @@ everybody did:
   broker's membership;
 - **the company-wide trail**: every event, turn, phase and meet, the `event`
   push and `/iam/audit`;
-- **the purges** and **chat's destructions** (erasing messages, pruning a
-  room, setting its horizon), and the **admin path** of every relation rule:
+- **the purges**, **chat's destructions** (erasing messages, pruning a
+  room, setting its horizon) and **erasing agents' [email](email.md#erasing)**, and the **admin path** of every relation rule:
   an administrator reaches a departed person's inbox, any project's policy and
   anybody's saved view.
 
@@ -452,7 +452,9 @@ steers, pauses and answers for their agents. It is `audit.seat.read`, decided
 per seat and limited to questions about **one seat** (its turns, phases and
 meets, the executor it launched, and that executor's sessions). One meet is the
 trail of every seat that called it or was called, each of which reads all of it,
-so the lead of any of them does too. An
+so the lead of any of them does too. A lead reads their agents'
+[email](email.md#who-can-read-it) as well, by a right of its own (`email.read`),
+since an email is a stranger's words and not the agent's. An
 executor session holds **more** than the live output showed (a tool call's
 subject, whole only within 8 KiB, and a failed result's first line): its
 transcript holds every call's whole input, each result's text to an entry's

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/api/emailapi"
+	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/email"
@@ -193,7 +194,7 @@ func TestEmailEraseSaysWhatGoesAsksAndSaysWhatStays(t *testing.T) {
 	n.shelf.Pass(time.Hour)
 	n.shelf.Bring(booktest.Letter{From: eve, To: []string{"maya"}, Subject: "Hello", Text: "Hello."})
 
-	const goes = "This erases 3 emails to and from tom@customer.example, from 2026-12-07T09:00:00Z to 2026-12-07T09:00:00Z, of ben and maya."
+	const goes = "This erases 3 emails to and from tom@customer.example, from 2026-12-07T09:00:00Z to 2026-12-07T09:00:00Z, of ben, maya."
 	for _, said := range []string{"", "n\n"} {
 		if out, err := n.run(t, said, "erase", "-address", "tom@customer.example"); !errors.Is(err, errNotAgreed) || !strings.Contains(out, goes) {
 			t.Errorf("an erase answered %q printed %q and ended with %v, want it told and nothing done", said, out, err)
@@ -205,7 +206,7 @@ func TestEmailEraseSaysWhatGoesAsksAndSaysWhatStays(t *testing.T) {
 		}
 	}
 	n.calls = nil
-	if _, err := n.run(t, "y\n", "erase", "-address", "tom@customer.example"); err == nil || !strings.Contains(err.Error(), "Run this again") {
+	if _, err := n.run(t, "y\n", "erase", "-address", "tom@customer.example"); err == nil || !strings.Contains(err.Error(), "came or went since you were asked") {
 		t.Errorf("a yes to other emails than were shown ended with %v", err)
 	}
 	if n.before = nil; n.left(t) != 5 {
@@ -231,11 +232,11 @@ func TestEmailEraseSaysWhatGoesAsksAndSaysWhatStays(t *testing.T) {
 		if _, err := n.run(t, "", append(args, "-yes")...); err == nil {
 			t.Errorf("%v is a command", args)
 		}
-		if _, err := n.run(t, "", append([]string{"erase", "-yes"}, args...)...); err == nil || !strings.Contains(err.Error(), "email is on") {
+		if _, err := n.run(t, "", append([]string{"erase", "-yes"}, args...)...); err == nil || !strings.Contains(err.Error(), "Email is on") {
 			t.Errorf("erase %v while email is on ended with %v", args, err)
 		}
 	}
-	if _, _, err := n.store.CreateEmailStop(t.Context(), coord.EmailStop{By: "omar.ali", ByKind: iam.ActorOperator, Reason: "the bill"}); err != nil {
+	if _, _, err := n.store.CreateEmailStop(t.Context(), coord.EmailStop{By: "omar.ali", ByKind: iam.ActorOperator, Reason: "the bill", At: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	if out, err := n.run(t, "", "erase", "-older-than", "2026-12-08", "-yes"); err != nil || !strings.Contains(out, "This erases 1 email from before 2026-12-08T00:00:00Z") {
@@ -261,6 +262,7 @@ func TestEmailEraseGoesOnUntilNothingIsLeft(t *testing.T) {
 	left, away := 5, false
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set(httpjson.EngineHeader, httpjson.EngineHeaderValue)
 		if r.URL.Query().Get("dry_run") == "true" {
 			_ = json.NewEncoder(w).Encode(emailapi.EraseCheck{Emails: left, Agents: []string{"maya"}})
 			return

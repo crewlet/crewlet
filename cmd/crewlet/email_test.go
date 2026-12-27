@@ -97,6 +97,7 @@ func newEmailNode(t *testing.T) *emailNode {
 	})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		n.calls = append(n.calls, r.Method+" "+r.URL.Path)
+		w.Header().Set(httpjson.EngineHeader, httpjson.EngineHeaderValue) // as every node's answers have
 		if n.before != nil && r.Method != http.MethodGet {
 			n.before()
 		}

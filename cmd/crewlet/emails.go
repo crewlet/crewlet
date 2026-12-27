@@ -373,7 +373,7 @@ func emailErase(environ config.Source, args []string, stdin io.Reader, stdout, s
 				count = "more than " + count
 			}
 			fmt.Fprintf(stdout, "This erases %s%s, from %s to %s, of %s.\n", count, what, stampOrDash(found.Oldest),
-				stampOrDash(found.Newest), printed(words.And(found.Agents)))
+				stampOrDash(found.Newest), printed(strings.Join(found.Agents, ", ")))
 			if err := agree(stdin, stdout, "Nothing brings them back. Erase them?", *yes); err != nil {
 				return err
 			}

@@ -824,7 +824,7 @@ func TestAnEraseOfEmailSaysWhatGoes(t *testing.T) {
 		}
 	}
 	var refused *catalog.PreviewRefusal
-	if _, err := preview(map[string]any{"all": true}, "13"); !errors.As(err, &refused) || !strings.Contains(refused.Refusal.Hint, "14 emails would go") {
+	if _, err := preview(map[string]any{"all": true}, "13"); !errors.As(err, &refused) || !strings.Contains(err.Error(), "14 emails would go") {
 		t.Errorf("an erase with another number is previewed: %v", err)
 	}
 }
