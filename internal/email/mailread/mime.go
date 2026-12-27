@@ -106,9 +106,11 @@ func (s *stream) part(levels int, kind string) (p *part, level int, last bool) {
 
 // multipart reads the parts of p. It returns what [stream.part] does.
 func (s *stream) multipart(p *part, levels int) (level int, last bool) {
-	if slices.ContainsFunc(s.open, func(o *part) bool {
-		return o.bound == p.bound || o.bound+"--" == p.bound || o.bound == p.bound+"--"
-	}) {
+	ends := func(a, b string) bool { // whether the line that ends a part for b does so for a
+		rest, ok := strings.CutPrefix(a, b)
+		return ok && (rest == "" || rest == "--")
+	}
+	if slices.ContainsFunc(s.open, func(o *part) bool { return ends(o.bound, p.bound) || ends(p.bound, o.bound) }) {
 		s.r.fail(BrokenAmbiguous) // one line would end two parts
 		return -1, false
 	}

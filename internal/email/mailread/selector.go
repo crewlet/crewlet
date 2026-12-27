@@ -34,7 +34,7 @@ func within(around, list []selector) (all []selector) {
 	}
 	for _, out := range around {
 		for _, one := range list {
-			if parts, ok := one.in(out.parts); ok && out.pseudo == "" && len(all) <= maxRules {
+			if parts, ok := one.in(out.parts); ok && out.pseudo == "" {
 				all = append(all, selector{parts: parts, weight: one.weight + heaviest, pseudo: one.pseudo})
 			}
 		}
