@@ -325,6 +325,11 @@ func (r *rule) compound(text string) (c compound, rest string, ok bool) {
 	return c, "", ok
 }
 
+// nameSign is whether c may stand in a name as it is.
+func nameSign(c byte) bool {
+	return 'a' <= c|0x20 && c|0x20 <= 'z' || '0' <= c && c <= '9' || c == '-' || c == '_' || c >= utf8.RuneSelf
+}
+
 // identifier is the name that css begins with, in lower case and its escapes read, and
 // what follows it. Case tells no class from another in a page without a doctype.
 func identifier(css string) (name, rest string) {
@@ -337,7 +342,7 @@ func identifier(css string) (name, rest string) {
 			b.WriteRune(sign)
 			continue
 		}
-		if !('a' <= c|0x20 && c|0x20 <= 'z' || '0' <= c && c <= '9' || c == '-' || c == '_' || c >= utf8.RuneSelf) {
+		if !nameSign(c) {
 			break
 		}
 		b.WriteByte(c)

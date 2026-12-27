@@ -389,9 +389,13 @@ func spelled(page []byte) []byte {
 	return out
 }
 
+// onWords are the words that begin like the name of an attribute that runs a script, and
+// are none. The longest is "online".
+var onWords = []string{"on", "once", "one", "ones", "online", "only", "onto"}
+
 // hasEvent is whether a page in lower case has an attribute that runs a script. The names of
 // those begin with "on". Browsers get new ones every year, so they are told by the few words
-// that begin so and are none.
+// that begin so and are none ([onWords]).
 func hasEvent(page []byte) bool {
 	const blanks = " \t\r\n\f"
 	for at := 0; ; {
@@ -407,7 +411,7 @@ func hasEvent(page []byte) bool {
 			!bytes.HasPrefix(bytes.TrimLeft(page[at:min(len(page), at+32)], blanks), []byte("=")) {
 			continue
 		}
-		if at-from > len("online") || !strings.Contains(" on once one ones online only onto ", " "+string(page[from:at])+" ") {
+		if at-from > len("online") || !slices.Contains(onWords, string(page[from:at])) {
 			return true
 		}
 	}

@@ -35,7 +35,8 @@ func somePage(random *rand.Rand, tags int) string {
 	return b.String()
 }
 
-// newPage is source as it is read, and the tree of it.
+// newPage is source as it is read, and the tree of it: nil where the parser refuses one so
+// deep.
 func newPage(t testing.TB, source string) (*page, *html.Node) {
 	t.Helper()
 	p := &page{
@@ -44,7 +45,7 @@ func newPage(t testing.TB, source string) (*page, *html.Node) {
 	p.read(source)
 	tree, err := html.Parse(strings.NewReader(p.out.String()))
 	if err != nil {
-		t.Skip("it is too deep")
+		return p, nil
 	}
 	return p, tree
 }
@@ -82,6 +83,9 @@ func TestAPageIsReadAsTheParserReadsIt(t *testing.T) {
 			return n.Data + "#"
 		})
 		p, tree := newPage(t, source)
+		if tree == nil {
+			t.Fatalf("%s\nis written too deep for the parser, which reads the page itself", source)
+		}
 		got := texts(tree, "", func(n *html.Node) string {
 			s := p.startOf(n)
 			return s.tag + "#" + s.id
@@ -108,6 +112,7 @@ func nodes(n *html.Node) (count, depth int) {
 func TestATreeStaysSmall(t *testing.T) {
 	t.Parallel()
 	random := rand.New(rand.NewPCG(3, 4))
+	grown := 0
 	for range 300 {
 		// A piece that may leave elements for the parser to open anew, many times, and
 		// then as many paragraphs in which it would.
@@ -118,8 +123,15 @@ func TestATreeStaysSmall(t *testing.T) {
 		}
 		b.WriteString(strings.Repeat("<p>x", 2_000))
 		p, tree := newPage(t, b.String())
+		if tree == nil {
+			continue // the parser makes none of one so deep
+		}
+		grown++
 		if count, depth := nodes(tree); count > 2*maxNodes || depth > 2_000 {
 			t.Fatalf("300 times %s\nand 2,000 paragraphs make %d nodes, %d deep, with room for %d", piece, count, depth, p.room)
 		}
+	}
+	if grown < 150 {
+		t.Errorf("only %d of 300 pages had a tree to look at", grown)
 	}
 }

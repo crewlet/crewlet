@@ -308,7 +308,7 @@ func (r *reader) file(p *part, in int, shown bool) {
 // about is what the copy says about a file whose text does not stand below. shown is
 // whether it is part of the text of its message.
 func (f *File) about(shown bool) string {
-	what := ""
+	var what string
 	switch f.Kind {
 	case KindText:
 		what = "a text"

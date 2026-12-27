@@ -25,8 +25,8 @@ func (s *sheet) showText(text string) {
 // Where delsp is said too, the space that a line ends with is none of the text.
 func (s *sheet) showLetter(text string, flowed, delsp bool) {
 	open := false // whether the line goes on
-	for line := range linesOf(text) {
-		depth, line := quoted(line)
+	for whole := range linesOf(text) {
+		depth, line := quoted(whole)
 		if open && depth != s.quote {
 			s.lineEnd()
 		}

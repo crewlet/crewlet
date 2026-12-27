@@ -116,9 +116,10 @@ func (s *sets) put(d declaration, weight uint64) {
 	}
 }
 
-// px is the length that a property is set to, and whether it is one.
-func (s *sets) px(of property, em, whole float64) (float64, bool) {
-	return length(s[of].value, em, whole)
+// px is the length that a property is set to, and whether it is one. A share is one of the
+// whole screen.
+func (s *sets) px(of property, em float64) (float64, bool) {
+	return length(s[of].value, em, screen)
 }
 
 // styled is what the attributes of an element and the rules of its page set for it. The
@@ -307,7 +308,7 @@ func (w *walk) paint(s *sets, l *look) {
 // place reads where an element stands and how large it is.
 func (w *walk) place(s *sets, l *look, b *box) {
 	px := func(of property) float64 {
-		n, _ := s.px(of, l.size, screen)
+		n, _ := s.px(of, l.size)
 		return n
 	}
 	position, float := s[cssPosition].value, s[cssFloat].value
@@ -316,7 +317,7 @@ func (w *walk) place(s *sets, l *look, b *box) {
 		b.display = "block" // which it becomes when it leaves its line
 	}
 	if free || position == "relative" || position == "sticky" {
-		if left, ok := s.px(cssLeft, l.size, screen); ok {
+		if left, ok := s.px(cssLeft, l.size); ok {
 			l.x += left
 		} else {
 			l.x -= px(cssRight)
@@ -328,7 +329,7 @@ func (w *walk) place(s *sets, l *look, b *box) {
 	if !strings.HasSuffix(s[cssMarginLeft].value, "%") && !strings.HasPrefix(b.display, "table-") {
 		b.margin = px(cssMarginLeft)
 	}
-	if indent, ok := s.px(cssIndent, l.size, screen); ok {
+	if indent, ok := s.px(cssIndent, l.size); ok {
 		l.indent = indent
 	}
 	gone := false
@@ -341,7 +342,7 @@ func (w *walk) place(s *sets, l *look, b *box) {
 	b.above = px(cssMarginTop) >= halfLine
 	b.below = px(cssMarginBottom) >= halfLine
 	for _, of := range []property{cssWidth, cssHeight, cssMaxWidth, cssMaxHeight} {
-		if size, ok := s.px(of, l.size, screen); ok && size <= tiny {
+		if size, ok := s.px(of, l.size); ok && size <= tiny {
 			b.small = true
 		}
 	}
