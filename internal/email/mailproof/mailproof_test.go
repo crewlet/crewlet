@@ -77,6 +77,13 @@ func TestAProofForAnotherDomainProvesNothing(t *testing.T) {
 	if r.Writer.String() != "ada@example.com" || r.Sender.String() != "eve@example.net" || r.ReplyTo.String() != "eve@example.net" {
 		t.Errorf("the writer is %q, the sender %q, answers go to %q", r.Writer, r.Sender, r.ReplyTo)
 	}
+	for name, r := range map[string]mailproof.Result{
+		"SPF alone": check(t, z, from("eve@example.net"), letter), "a signature alone": check(t, z, from(""), signature{domain: "example.net"}.on(letter)),
+	} {
+		if r.Proven != mailproof.No || r.Reason != mailproof.ReasonOtherDomain {
+			t.Errorf("%s: %+v", name, r)
+		}
+	}
 }
 
 func TestOneProofIsEnoughAndBothAreToldApart(t *testing.T) {
@@ -109,6 +116,31 @@ func TestASignatureThatHoldsProvesItsDomain(t *testing.T) {
 			if want := (mailproof.Proof{Domain: "example.com", Verdict: mailproof.VerdictPass, Aligned: mailproof.Yes}); len(r.Signatures) != 1 ||
 				r.Signatures[0] != want || r.Proven != mailproof.Yes || r.Domain != "example.com" {
 				t.Errorf("%s, %s: %+v", name, form, r)
+			}
+		}
+	}
+}
+
+// RFC 6376 section 3.2 lets spaces, tabs and folds stand around each part of a tag, and a
+// header line's name is the same in any case. Signers use both.
+func TestASignatureIsReadHoweverItIsWritten(t *testing.T) {
+	z := dns(map[string][]string{"TXT s1._domainkey.example.com": {edKey().record}})
+	for name, change := range map[string][]string{
+		"folded with tabs":      {"\r\n ", "\r\n\t"},
+		"tabs in it":            {"d=example.com;", "\td\t=\texample.com\t;", "h=From:To:", "h=\r\n\tFrom\t:\tTo :"},
+		"its name in small":     {"DKIM-Signature", "dkim-signature"},
+		"its name as Go has it": {"DKIM-Signature", "Dkim-Signature"},
+	} {
+		for _, form := range []string{"simple", "relaxed"} {
+			message := signature{form: form, write: func(line string) string {
+				changed := strings.NewReplacer(change...).Replace(line)
+				if changed == line {
+					t.Fatalf("%s: there is nothing to change in %q", name, line)
+				}
+				return changed
+			}}.on(letter)
+			if r := check(t, z, from(""), message); r.Proven != mailproof.Yes {
+				t.Errorf("%s, %s: %+v", name, form, r.Signatures)
 			}
 		}
 	}
@@ -150,8 +182,12 @@ func TestASignatureHoldsOnlyOverWhatIsRead(t *testing.T) {
 		"half a line end":         {altered("Maya,\r\n", "Maya,\n"), "", mailproof.VerdictPolicy},
 		"the other half":          {altered("Maya,\r\n", "Maya,\r"), "", mailproof.VerdictPolicy},
 		"one at the end":          {altered("you?\r\n", "you?\r\n\r"), "", mailproof.VerdictPolicy},
+		"one at the beginning": {strings.Replace(signature{}.on(strings.Replace(letter, "\r\nHello M", "\r\n\r\nHello M", 1)), "\r\n\r\nHello M", "\r\n\nHello M", 1),
+			"", mailproof.VerdictPolicy},
 		"a subject nobody signed": {signature{names: "From:To:Date"}.on(letter), "", mailproof.VerdictPolicy},
 		"a writer nobody signed":  {signature{names: "To:Subject:Date"}.on(letter), "", mailproof.VerdictPolicy},
+		"a name that begins so":   {signature{names: "From:Subject-X:Subjec"}.on(letter), "", mailproof.VerdictPolicy},
+		"a writer's like that":    {signature{names: "From-X:Fro:Subject"}.on(letter), "", mailproof.VerdictPolicy},
 		"a part of the body":      {signature{more: "l=12;"}.on(letter), "", mailproof.VerdictPolicy},
 		"all of the body for now": {signature{more: "l=32;"}.on(letter), "", mailproof.VerdictPolicy},
 		"SHA-1":                   {signature{key: r, hash: "sha1"}.on(letter), r.record, mailproof.VerdictPolicy},
@@ -173,6 +209,8 @@ func TestASignatureHoldsOnlyOverWhatIsRead(t *testing.T) {
 		"a key for other things":  {signature{}.on(letter), k.record + "; s=other", mailproof.VerdictPermError},
 		"somebody else's key":     {signature{key: newRSAKey(1024)}.on(letter), r.record, mailproof.VerdictFail},
 		"a key that is tried out": {signature{}.on(letter), k.record + "; t=y", mailproof.VerdictPass},
+		// It holds, and the library cannot say so: the package's doc has it.
+		"another b= than its own": {signature{more: "z=Date:=20Mon,=2002=20Feb=202026;"}.on(letter), "", mailproof.VerdictFail},
 	} {
 		record := c.record
 		if record == "" {
@@ -430,6 +468,7 @@ func TestAMistakeInAnSPFRecordOpensItToNobody(t *testing.T) {
 // Names go to the DNS as they come out of a record and of a stranger's words.
 func TestOnlyWhatCanBeANameIsAskedFor(t *testing.T) {
 	long := strings.Repeat("a", 63)
+	longest := strings.Repeat(long+".", 3) + strings.Repeat("a", 61) // 253 characters
 	for spec, asked := range map[string]string{
 		"a:Mail.Example.COM":      "A mail.example.com.",
 		"a:mail.example.com.":     "A mail.example.com.",
@@ -440,7 +479,8 @@ func TestOnlyWhatCanBeANameIsAskedFor(t *testing.T) {
 		"a:a%_b.example.com":      "",
 		"a:\u212aelvin.example":   "", // in lower case it is an ASCII k
 		"a:a" + long + ".example": "",
-		"a:" + long + "." + long + "." + long + "." + long: "",
+		"a:" + longest:            "A " + longest + ".",
+		"a:" + longest + "a":      "",
 	} {
 		z := dns(map[string][]string{"TXT example.com": {"v=spf1 " + spec + " -all"}, "A " + client: {client}})
 		check(t, z, envelope(client, "["+client+"]", "ada@example.com"), letter)
@@ -534,8 +574,9 @@ func TestAWritersNameIsShortAndHidesNothing(t *testing.T) {
 	for name, want := range map[string]string{
 		"Ada Lovelace":                        "Ada Lovelace",
 		"=?utf-8?q?Ad=C3=A4?=":                "Ad\u00e4",
-		"\"Ada\u200b\u202e\U000e0041\ufe0f\"": "Ada",          // no width, a turn of direction, a tag letter, a variant
-		"\"Ada\u2028Lovelace\"":               "Ada Lovelace", // a line's end
+		"\"Ada\u200b\u202e\U000e0041\ufe0f\"": "Ada",           // no width, a turn of direction, a tag letter, a variant
+		"\"Ada\u3164\u115f\u034f\"":           "Ada",           // three more that Unicode has nobody see
+		"\"Ada\u2028Love\u2029lace\"":         "Ada Love lace", // a line's end, and a paragraph's
 		strings.Repeat("\u00e4", 200):         strings.Repeat("\u00e4", 125) + "\u2026",
 	} {
 		if r := check(t, dns(nil), from(""), "From: "+name+" <ada@example.com>\r\n\r\n"); r.Name != want {
@@ -581,10 +622,24 @@ func TestNoQuestionIsAskedThatCannotMatter(t *testing.T) {
 			t.Errorf("%s: %q was asked for nothing", name, c.not)
 		}
 	}
-	// Nor for the record of a proof that failed.
+	// Nor for the record of a proof that failed. Worthless signatures would else use up the
+	// questions that SPF needs.
 	z := dns(map[string][]string{"TXT _dmarc.example.com": {"v=DMARC1; p=none"}, "TXT mail.example.com": {"v=spf1 -all"}})
-	if r := check(t, z, from("x@mail.example.com"), letter); r.SPF.Aligned != mailproof.Unknown || r.Proven != mailproof.No || slices.Contains(z.asked, "TXT _dmarc.mail.example.com.") {
-		t.Errorf("a failed proof: %+v after %q", r, z.asked)
+	r := check(t, z, from("x@mail.example.com"), signature{domain: "www.example.com"}.on(letter))
+	if r.Proven != mailproof.No || r.SPF.Aligned != mailproof.Unknown || r.Signatures[0].Aligned != mailproof.Unknown ||
+		slices.Contains(z.asked, "TXT _dmarc.mail.example.com.") || slices.Contains(z.asked, "TXT _dmarc.www.example.com.") {
+		t.Errorf("two failed proofs: %+v after %q", r, z.asked)
+	}
+}
+
+// Each question costs whoever answers it, and a record may ask for the same as often as its
+// owner likes.
+func TestNoQuestionIsAskedTwice(t *testing.T) {
+	z := dns(map[string][]string{"TXT example.com": {"v=spf1 a a/24 mx mx/24 ptr ptr include:i.example.com include:i.example.com -all"}, "TXT i.example.com": {"v=spf1 a:example.com -all"},
+		"A example.com": {"192.0.2.1"}, "MX example.com": {"example.com"}, "PTR " + client: {"here.example.org."}, "A here.example.org": {client}})
+	want := []string{"TXT _dmarc.example.com.", "TXT _dmarc.com.", "TXT example.com.", "A example.com.", "MX example.com.", "PTR " + client, "A here.example.org.", "TXT i.example.com."}
+	if r := check(t, z, from("ada@example.com"), letter); r.SPF.Verdict != mailproof.VerdictFail || !slices.Equal(z.asked, want) {
+		t.Errorf("%+v after %q, want %q", r.SPF, z.asked, want)
 	}
 }
 
