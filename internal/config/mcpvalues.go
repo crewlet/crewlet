@@ -352,8 +352,8 @@ type MCPValueKey struct {
 	Reads    []string
 	// Optional is [MCPServer.OptionalKey].
 	Optional bool
-	// BoundBy is the integration handing the key to each agent, its own
-	// credential or the integration's own value, "" for none.
+	// BoundBy is the integration handing each agent its own credential under
+	// the key, "" for none.
 	BoundBy string
 }
 

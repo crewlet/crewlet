@@ -218,31 +218,19 @@ func Plan(root map[string]any, facts Facts) (Migration, error) {
 		provisioned := company.SeatCredentialMode(string(kind), facts.Managed) ==
 			config.SeatCredentialEngine
 		lanes := map[string]map[seataccess.Lane]seataccess.Desired{}
-		var laneErr error
 		for _, row := range seats {
 			for _, lane := range seataccess.LanesOf(kind) {
 				if !connected(integrations, lane) ||
 					has(object(object(row.seat["integrations"])[string(lane)]), "enabled") {
 					continue
 				}
-				want, err := access.desired(lane, row.seat, row.handle, row.found,
+				want := access.desired(lane, row.seat, row.handle, row.found,
 					facts.Accounts[kind][row.handle][lane], provisioned)
-				if err != nil {
-					laneErr = err
-					break
-				}
 				if lanes[row.handle] == nil {
 					lanes[row.handle] = map[seataccess.Lane]seataccess.Desired{}
 				}
 				lanes[row.handle][lane] = want
 			}
-			if laneErr != nil {
-				break
-			}
-		}
-		if laneErr != nil {
-			m.Pending[kind] = laneErr
-			continue
 		}
 		m.Migrated = append(m.Migrated, kind)
 		for handle, ls := range lanes {
@@ -418,21 +406,18 @@ func readCompanyAccess(integrations map[string]any) *companyAccess {
 // not provision says only whether the seat is on: its access was set outside
 // Crewlet, and the engine never changes it.
 func (c *companyAccess) desired(lane seataccess.Lane, seat map[string]any, handle string,
-	found []position, have seataccess.Observed, provisioned bool) (seataccess.Desired, error) {
+	found []position, have seataccess.Observed, provisioned bool) seataccess.Desired {
 
 	block := object(object(seat["integrations"])[string(lane)])
 	d := seataccess.Desired{Enabled: wasOn(lane, block, found)}
 	if !d.Enabled || !provisioned {
-		return d, nil
+		return d
 	}
 	// WHAT THE ACCOUNT HOLDS AT THE VENDOR, where it exists and says (D14):
 	// an agent somebody gave more than the company role at the vendor keeps
 	// it, rather than being moved to the company role by a migration. The
 	// company role is only for a seat with no account yet.
-	observed, held, err := observedAccess(lane, have, text(seat["name"]))
-	if err != nil {
-		return seataccess.Desired{}, err
-	}
+	observed, held := observedAccess(lane, have)
 	switch lane {
 	case seataccess.LaneGitLab:
 		if held {
@@ -457,23 +442,21 @@ func (c *companyAccess) desired(lane seataccess.Lane, seat map[string]any, handl
 			d.Level = observed.Level
 		}
 	}
-	return d.Normalized(), nil
+	return d.Normalized()
 }
 
 // observedAccess is what one seat's existing account holds at the vendor, in
 // the terms its document setting takes, and whether there is one to keep: an
 // account the vendor shows, with a level (or GitHub permissions) it reports.
-func observedAccess(lane seataccess.Lane, have seataccess.Observed,
-	name string) (seataccess.Desired, bool, error) {
-
+func observedAccess(lane seataccess.Lane, have seataccess.Observed) (seataccess.Desired, bool) {
 	if !have.Exists {
-		return seataccess.Desired{}, false, nil
+		return seataccess.Desired{}, false
 	}
 	if lane == seataccess.LaneGitHub {
-		return have.Access(), len(have.Permissions) > 0, nil
+		return have.Access(), len(have.Permissions) > 0
 	}
 	level := strings.TrimSpace(have.Level)
-	return seataccess.Desired{Level: level}, level != "", nil
+	return seataccess.Desired{Level: level}, level != ""
 }
 
 // issuedAtUse reports a position naming a token the engine issues when a tool
@@ -494,13 +477,6 @@ func onBefore(kind integration.Kind, seat map[string]any, found []position) bool
 		}
 		return wasOn(lane, block, found)
 	})
-}
-
-func cmpOr(a, b string) string {
-	if strings.TrimSpace(a) != "" {
-		return a
-	}
-	return b
 }
 
 // wasOn is the old rule for whether a seat was in a vendor's plan: its own

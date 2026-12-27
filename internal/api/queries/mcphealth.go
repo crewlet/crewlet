@@ -184,7 +184,7 @@ func resolvedOf(company *config.Company, roster *org.Organization, server *confi
 	out := MCPResolved{
 		Auth:     authOf(server),
 		Timeouts: timeoutsOf(server),
-		Binding:  bindingOf(company, server),
+		Binding:  bindingOf(server),
 		BoxSeats: []MCPBoxSeat{},
 		Warnings: []MCPPlacementWarning{},
 	}
@@ -275,10 +275,9 @@ func timeoutsOf(server *config.MCPServer) MCPTimeouts {
 	return out
 }
 
-// bindingOf is the integration server reads each agent's credential from, and
-// the integration's own values company hands it beside, nil for one that reads
-// none.
-func bindingOf(company *config.Company, server *config.MCPServer) *MCPBinding {
+// bindingOf is the integration server reads each agent's credential from,
+// nil for one that reads none.
+func bindingOf(server *config.MCPServer) *MCPBinding {
 	bound := server.SeatBindings()
 	if len(bound) == 0 {
 		return nil
