@@ -1,0 +1,257 @@
+package emaildomain_test
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"errors"
+	"io"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/email"
+	"github.com/crewlet/crewlet/internal/email/book"
+	"github.com/crewlet/crewlet/internal/emaildomain"
+	"github.com/crewlet/crewlet/internal/objstore"
+	js "github.com/crewlet/crewlet/internal/queue/jetstream"
+	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
+	"github.com/crewlet/crewlet/internal/recordseal"
+	"github.com/crewlet/crewlet/internal/secrets"
+	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/statelog/statelogtest"
+	"github.com/crewlet/crewlet/internal/store"
+	"github.com/crewlet/crewlet/internal/store/storetest"
+)
+
+// THE WHOLE PATH: a decision reaches a real embedded broker, the framework's own applier
+// and the shipped reader, with nothing between them mocked. Only the files are in memory,
+// and the clock is the case's.
+
+// harnessCeiling is what every harness provisions its log at: the least a node may give
+// it, since the broker reserves a stream's whole ceiling on disk as it makes it.
+const harnessCeiling = 64 << 20
+
+// testKeys are the company's keys for email in every harness.
+func testKeys(t testing.TB) *emaildomain.Keys {
+	t.Helper()
+	key := func(from byte) string {
+		out := make([]byte, 32)
+		for i := range out {
+			out[i] = from + byte(i)
+		}
+		return secrets.EncodeKey(out)
+	}
+	keys, err := emaildomain.NewKeys(key(1), key(101))
+	if err != nil {
+		t.Fatalf("NewKeys: %v", err)
+	}
+	return keys
+}
+
+// memFiles keeps files in memory, as the shipped ones keep them sealed in the object store.
+type memFiles struct {
+	mu    sync.Mutex
+	kept  map[objstore.Key]kept
+	fails error
+}
+
+type kept struct {
+	body     email.Body
+	original []byte
+}
+
+func (m *memFiles) Keep(_ context.Context, f emaildomain.File) (objstore.Object, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.fails != nil {
+		return objstore.Object{}, m.fails
+	}
+	k := kept{body: f.Body}
+	if f.Original != nil {
+		var err error
+		if k.original, err = io.ReadAll(f.Original); err != nil {
+			return objstore.Object{}, err
+		}
+	}
+	size := int64(len(f.Body.Text) + len(f.Body.Order) + len(f.Body.Bytes) + len(k.original))
+	o := objstore.Object{Key: objstore.KeyAt(time.Now()), Hash: objstore.HashOf(k.original), Size: size}
+	if m.kept == nil {
+		m.kept = map[objstore.Key]kept{}
+	}
+	m.kept[o.Key] = k
+	return o, nil
+}
+
+func (m *memFiles) at(o objstore.Object) (kept, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	k, ok := m.kept[o.Key]
+	if !ok {
+		return kept{}, errors.New("no such file")
+	}
+	return k, nil
+}
+
+func (m *memFiles) Body(_ context.Context, o objstore.Object) (email.Body, error) {
+	k, err := m.at(o)
+	return k.body, err
+}
+
+func (m *memFiles) Original(_ context.Context, o objstore.Object) (io.ReadCloser, error) {
+	k, err := m.at(o)
+	return io.NopCloser(bytes.NewReader(k.original)), err
+}
+
+// count is how many files were ever kept.
+func (m *memFiles) count() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.kept)
+}
+
+// broker is an embedded broker with the email log on it, for as many nodes as a case has.
+func broker(t testing.TB) *js.Queue {
+	t.Helper()
+	q, err := js.Open(t.Context(), js.Config{StoreDir: brokertest.TempDir(t),
+		StoreMaxBytes: brokertest.StoreMaxBytes})
+	if err != nil {
+		t.Fatalf("open a broker: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := q.Stop(context.WithoutCancel(t.Context())); err != nil {
+			t.Errorf("stop the broker: %v", err)
+		}
+	})
+	spec := emaildomain.Domain{}.Stream()
+	if err := q.EnsureDomainStream(t.Context(), js.DomainStream{
+		Name: spec.Name, Subjects: spec.Subjects, MaxBytes: harnessCeiling,
+		MaxMessageBytes: spec.MaxAppendBytes(), Duplicates: spec.Duplicates,
+	}); err != nil {
+		t.Fatalf("provision the log: %v", err)
+	}
+	return q
+}
+
+// node is one data node of a harness: its own rows, applier and book over a log it may
+// share with others.
+type node struct {
+	*emaildomain.Book
+	t         testing.TB
+	estate    store.ReplicatedHandle
+	log       *js.DomainLog
+	publisher *statelog.Publisher
+	runner    *statelog.Runner
+	verifier  *recordseal.Verifier
+	// stop ends the node's applier, so that its rows stand still.
+	stop func()
+}
+
+// newNode is the node called id on q's log, its files shared with the others.
+func newNode(t testing.TB, q *js.Queue, id string, files emaildomain.Files, limits func() book.Limits) *node {
+	t.Helper()
+	d := emaildomain.Domain{}
+	spec := d.Stream()
+	spec.MaxBytes = harnessCeiling
+	ring := recordseal.OneKey("k1", "test-material")
+	must := func(what string, err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+	}
+	log, err := q.DomainLog(t.Context(), spec.Name)
+	must("open the log", err)
+	stats, err := log.Stats(t.Context())
+	must("read the log", err)
+	consumer, err := q.DomainConsumer(t.Context(), spec.Name, id, 0)
+	must("open the consumer", err)
+	t.Cleanup(consumer.Close)
+	db, estate := storetest.OpenEstate(t, filepath.Join(t.TempDir(), id+".db"), store.Options{}, 1)
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Errorf("close the store: %v", err)
+		}
+	})
+	signer, err := recordseal.NewSigner(d.Name(), ring)
+	must("NewSigner", err)
+	verifier, err := recordseal.NewVerifier(d.Name(), ring)
+	must("NewVerifier", err)
+	moves := &emaildomain.Moves{}
+	runner, err := statelog.NewRunner(statelog.RunnerDeps{
+		Domain: d, Spec: spec, Verifier: verifier, Applier: emaildomain.NewApplier(moves), Fetch: consumer,
+		Log: log, Node: db, DB: estate, Checkpoint: statelog.Position{Stream: spec.Name},
+		StreamCreatedAt: stats.CreatedAt.UTC(), NodeID: id,
+	})
+	must("NewRunner", err)
+	rows, err := emaildomain.NewRows(estate.Reader(), spec)
+	must("NewRows", err)
+	fence := emaildomain.NewFence(estate.Reader(), id)
+	fence.Floor = func(context.Context, uint32) (uint64, error) { return 0, nil }
+	fence.Ends = func(ctx context.Context) (statelog.LogEnds, error) {
+		first, last, err := log.Bounds(ctx)
+		return statelog.LogEnds{First: first, Last: last}, err
+	}
+	fence.Committed = runner.Committed
+	reserve, err := statelog.NewReserve(spec, func(ctx context.Context) (statelog.Usage, error) {
+		stats, err := log.Stats(ctx)
+		return statelog.Usage{Bytes: stats.Bytes, MaxBytes: stats.MaxBytes}, err
+	})
+	must("NewReserve", err)
+	gen := func() uint32 { return runner.Committed().Generation }
+	publisher, err := statelog.NewPublisher(statelog.Deps{
+		Domain: d, Spec: spec, Log: log, Signer: signer, Rows: rows, Fence: fence,
+		Gates: emaildomain.NewGates(estate.Reader()), Standings: log, Peers: statelogtest.NoPeers,
+		Records: statelog.VerifiedLog{Log: log, Verifier: verifier},
+		Waiter:  runner, Voids: runner, Identity: runner, Admission: reserve, NodeID: id, Generation: gen,
+	})
+	must("NewPublisher", err)
+	index, err := statelog.NewReadIndex(d, spec, log, log.Members, signer, reserve, emaildomain.EncodeBarrier, gen, nil)
+	must("NewReadIndex", err)
+	reader, err := statelog.NewReader(statelog.ReaderDeps{
+		Domain: d, Spec: spec, Mode: statelog.ModeNormal, DB: estate, Index: index, Waiter: runner,
+		Health: func() (statelog.Health, error) {
+			at, behind, first, floor := runner.Reached(), uint64(0), uint64(1), uint64(0)
+			return statelog.Health{Position: at, AppliedThrough: at.Seq, Drained: true,
+				Floor: statelog.Floor{State: statelog.FloorOK, ReadAt: time.Now()},
+				Lag:   &behind, FirstSeq: &first, TrimFloor: &floor}, nil
+		},
+		Drain: func() float64 { return 2000 },
+	})
+	must("NewReader", err)
+	keys := testKeys(t)
+	b, err := emaildomain.NewBook(emaildomain.Options{
+		Publisher: publisher, Reader: reader, Moves: moves, Files: files,
+		Keys:   func(context.Context) (*emaildomain.Keys, error) { return keys, nil },
+		Limits: func(context.Context) (book.Limits, error) { return limits(), nil },
+	})
+	must("NewBook", err)
+	n := &node{Book: b, t: t, estate: estate, log: log, publisher: publisher, runner: runner, verifier: verifier}
+	n.start(consumer)
+	return n
+}
+
+// start runs the node's applier until the case ends, or until it is stopped.
+func (n *node) start(consumer *js.DomainConsumer) {
+	// NOT ON THE CASE'S CONTEXT, whose end would hide a stop for any other reason.
+	ctx, cancel := context.WithCancel(context.WithoutCancel(n.t.Context()))
+	stopped := make(chan error, 1)
+	go func() { stopped <- n.runner.Run(ctx) }()
+	n.stop = sync.OnceFunc(func() {
+		cancel()
+		if err := <-stopped; err != nil && !errors.Is(err, context.Canceled) {
+			n.t.Errorf("the applier stopped with %v", err)
+		}
+		consumer.Close()
+	})
+	n.t.Cleanup(n.stop)
+}
+
+// read runs fn over the node's rows as they stand.
+func (n *node) read(fn func(tx *sql.Tx) error) {
+	n.t.Helper()
+	if err := n.estate.Read(n.t.Context(), fn); err != nil {
+		n.t.Fatalf("read the rows: %v", err)
+	}
+}

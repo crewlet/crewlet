@@ -121,6 +121,7 @@ package references
 import (
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
+	"github.com/crewlet/crewlet/internal/emaildomain"
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/objstore"
@@ -134,8 +135,8 @@ import (
 // kept, an artifact's version files and assets, the files of the company's
 // adopted brand, the packages of its modules, the files a person's assistant conversations keep, and the
 // sealed sessions a seat's executor runs continue from, with the media and
-// the newest summary each keeps apart, the harness files a seat keeps, and the
-// sealed boxes their turns left.
+// the newest summary each keeps apart, the harness files a seat keeps, the
+// sealed boxes their turns left, and the sealed files of agents' emails.
 var All = []objstore.ReferenceTable{
 	worklet.FileObjectReferences,
 	gitlet.PackReferences,
@@ -152,6 +153,7 @@ var All = []objstore.ReferenceTable{
 	executordomain.SummaryObjectReferences,
 	executordomain.HarnessFileReferences,
 	executordomain.BoxArchiveReferences,
+	emaildomain.ObjectReferences,
 }
 
 // ObjectColumn is the name every referencing table gives its key column, and

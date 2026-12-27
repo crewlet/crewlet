@@ -1,0 +1,263 @@
+package emaildomain
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+
+	"github.com/google/uuid"
+
+	"github.com/crewlet/crewlet/internal/email/book"
+	"github.com/crewlet/crewlet/internal/objstore"
+)
+
+// view is the book as one transaction's rows hold it: what every decision reads
+// ([book.View]).
+type view struct {
+	ctx  context.Context
+	tx   *sql.Tx
+	keys *Keys
+
+	// read is every row this decision read, as the table holds it and with its words
+	// opened: what a change of it is told from ([view.change]).
+	read map[string]readRow
+}
+
+type readRow struct {
+	row   Row
+	words private
+}
+
+func newView(ctx context.Context, tx *sql.Tx, keys *Keys) *view {
+	return &view{ctx: ctx, tx: tx, keys: keys, read: map[string]readRow{}}
+}
+
+var _ book.View = (*view)(nil)
+
+// Key is the keyed hash of a text.
+func (v *view) Key(text string) string { return v.keys.Hash(text) }
+
+// selectRows reads whole rows, and every statement below is it with a place to look.
+var selectRows = `SELECT ` + names(new(Row).columns(), itself) + ` FROM email_messages `
+
+// picked are the statements [view.Rows] reads by, one for each column. Each names its
+// index and repeats its condition, without which the planner walks another.
+var picked = func() map[book.Column]string {
+	const narrowed = ` AND at >= ? AND (? = '[]' OR state IN (SELECT value FROM json_each(?)))
+		AND (? = '[]' OR who IN (SELECT value FROM json_each(?))) ORDER BY at DESC, id LIMIT ?`
+	out := map[book.Column]string{
+		book.ColumnID: selectRows + `WHERE id = ?` + narrowed,
+	}
+	for column, at := range map[book.Column]struct{ name, index string }{
+		book.ColumnThread:  {"thread", "email_messages_thread_idx"},
+		book.ColumnAnswers: {"answers", "email_messages_answers_idx"},
+		book.ColumnAgent:   {"agent_key", "email_messages_agent_idx"},
+		book.ColumnSame:    {"same_key", "email_messages_same_idx"},
+		book.ColumnWord:    {"word_key", "email_messages_word_idx"},
+		book.ColumnMessage: {"message_key", "email_messages_message_idx"},
+		book.ColumnReturn:  {"return_key", "email_messages_return_idx"},
+		book.ColumnAddress: {"address_key", "email_messages_address_idx"},
+		book.ColumnWriter:  {"writer_key", "email_messages_writer_idx"},
+		book.ColumnDomain:  {"domain_key", "email_messages_domain_idx"},
+		book.ColumnRef:     {"ref", "email_messages_ref_idx"},
+	} {
+		out[column] = selectRows + `INDEXED BY ` + at.index + ` WHERE ` + at.name + ` = ? AND ` + at.name + ` != ''` + narrowed
+	}
+	return out
+}()
+
+// Rows are the rows p asks for, the newest first.
+func (v *view) Rows(p book.Pick) ([]book.Row, error) {
+	statement, ok := picked[p.Column]
+	if !ok {
+		return nil, fmt.Errorf("emaildomain: rows are not found by %q", p.Column)
+	}
+	if p.Key == "" {
+		return nil, nil
+	}
+	states, err := list(p.States)
+	if err != nil {
+		return nil, err
+	}
+	whos, err := list(p.Whos)
+	if err != nil {
+		return nil, err
+	}
+	return v.query(statement, p.Key, micros(p.Since), states, states, whos, whos, atMost(p.Most))
+}
+
+const dueRows = `INDEXED BY email_messages_due_idx WHERE due_at != 0 AND due_at > ? AND due_at <= ?
+	AND state IN (SELECT value FROM json_each(?)) ORDER BY due_at, id LIMIT ? OFFSET ?`
+
+// Due are the rows s asks for, the longest due first.
+func (v *view) Due(s book.Span) ([]book.Row, error) {
+	states, err := list(s.States)
+	if err != nil {
+		return nil, err
+	}
+	return v.query(selectRows+dueRows, micros(s.After), micros(s.Until), states, atMost(s.Most), s.Skip)
+}
+
+const heldRows = `SELECT COUNT(*), COALESCE(SUM(agent_key = ?), 0)
+	FROM email_messages INDEXED BY email_messages_held_idx WHERE answer_by != 0`
+
+// Held is how many rows hold a place: all of them, and those of one agent.
+func (v *view) Held(agent string) (company, its int, err error) {
+	if err := v.tx.QueryRowContext(v.ctx, heldRows, agent).Scan(&company, &its); err != nil {
+		return 0, 0, fmt.Errorf("emaildomain: count the places held: %w", err)
+	}
+	return company, its, nil
+}
+
+const countRows = `SELECT period, label, used FROM email_counts WHERE scope = ? AND counter = ? ORDER BY period`
+
+// Counts are the numbers of one counter of one scope.
+func (v *view) Counts(scope, counter string) ([]book.Count, error) {
+	rows, err := v.tx.QueryContext(v.ctx, countRows, scope, counter)
+	if err != nil {
+		return nil, fmt.Errorf("emaildomain: read a count: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []book.Count
+	for rows.Next() {
+		n := book.Count{Scope: scope, Counter: counter}
+		if err := rows.Scan(&n.Period, &n.Label, &n.Used); err != nil {
+			return nil, fmt.Errorf("emaildomain: read a count: %w", err)
+		}
+		out = append(out, n)
+	}
+	return out, rows.Err()
+}
+
+const blockedRow = `SELECT why FROM email_blocked WHERE address_key = ?`
+
+// Blocked is why nobody writes first to the address with this key.
+func (v *view) Blocked(address string) (why string, err error) {
+	err = v.tx.QueryRowContext(v.ctx, blockedRow, address).Scan(&why)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", fmt.Errorf("emaildomain: read whom nobody writes to: %w", err)
+	}
+	return why, nil
+}
+
+// query reads rows, keeps them for [view.change] and opens their words.
+func (v *view) query(statement string, args ...any) ([]book.Row, error) {
+	found, err := v.stored(statement, args...)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]book.Row, len(found))
+	for i, row := range found {
+		words, err := v.keys.opened(row)
+		if err != nil {
+			return nil, err
+		}
+		v.read[row.ID] = readRow{row: row, words: words}
+		if out[i], err = joined(row, words); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// stored reads rows as the table holds them.
+func (v *view) stored(statement string, args ...any) ([]Row, error) {
+	rows, err := v.tx.QueryContext(v.ctx, statement, args...)
+	if err != nil {
+		return nil, fmt.Errorf("emaildomain: read emails: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []Row
+	for rows.Next() {
+		var row Row
+		if err := rows.Scan(places(row.columns())...); err != nil {
+			return nil, fmt.Errorf("emaildomain: read an email: %w", err)
+		}
+		out = append(out, row)
+	}
+	return out, rows.Err()
+}
+
+// change is c as a record carries it, with file as the file of the rows it names one for.
+//
+// WHAT DID NOT MOVE STAYS OUT: a row whose words, keys and file are what this decision read
+// goes as a step, and one that is no different goes not at all.
+func (v *view) change(c book.Change, file *objstore.Object) (Change, error) {
+	filed := make(map[uuid.UUID]bool, len(c.Files))
+	for _, id := range c.Files {
+		if file == nil {
+			return Change{}, errNeedsFile
+		}
+		filed[id] = true
+	}
+	var out Change
+	for _, r := range c.Rows {
+		next, words := split(r)
+		before, known := v.read[next.ID]
+		switch {
+		case filed[r.ID]:
+			next.name(*file)
+		case known && next.Size != 0:
+			next.Object, next.ObjectHash, next.ObjectSize = before.row.Object, before.row.ObjectHash, before.row.ObjectSize
+		}
+		if known && words.equal(before.words) {
+			next.Sealed = before.row.Sealed
+		} else {
+			var err error
+			if next.Sealed, err = v.keys.sealed(next.ID, words); err != nil {
+				return Change{}, err
+			}
+		}
+		moved := before.row
+		moved.Step = next.Step
+		switch {
+		case known && next == before.row:
+		case known && next == moved:
+			out.Steps = append(out.Steps, next.Step)
+		default:
+			out.Rows = append(out.Rows, next)
+		}
+	}
+	for _, n := range c.Counts {
+		out.Counts = append(out.Counts, Count{Scope: n.Scope, Counter: n.Counter, Period: string(n.Period),
+			Label: n.Label, Used: n.Used})
+	}
+	for _, b := range c.Blocks {
+		out.Blocks = append(out.Blocks, Block{AddressKey: b.Address, Why: b.Why})
+	}
+	for _, id := range c.Gone {
+		out.Gone = append(out.Gone, id.String())
+	}
+	return out, nil
+}
+
+// empty is whether there is nothing to write.
+func (c Change) empty() bool {
+	return len(c.Rows)+len(c.Steps)+len(c.Counts)+len(c.Blocks)+len(c.Gone) == 0
+}
+
+// errNeedsFile is a decision that keeps a body nobody has stored yet.
+var errNeedsFile = errors.New("emaildomain: the body has to be stored first")
+
+// list is a set of words as one bound value, `[]` for none.
+func list[T ~string](of []T) (string, error) {
+	if len(of) == 0 {
+		return "[]", nil
+	}
+	text, err := json.Marshal(of)
+	if err != nil {
+		return "", fmt.Errorf("emaildomain: encode what is asked for: %w", err)
+	}
+	return string(text), nil
+}
+
+// atMost is how many rows a statement reads at most, where 0 is all of them.
+func atMost(n int) int {
+	if n <= 0 {
+		return math.MaxInt32
+	}
+	return n
+}
