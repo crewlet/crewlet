@@ -404,7 +404,7 @@ func (e *Engine) refreshRunTokens(
 // refreshTokenFiles is [Engine.refreshRunTokens] over the provider-wide setup
 // steps defaults, read off the manager that reached the box. A file whose
 // credential cannot be issued now, or that lacks something else it needs, stays as
-// it is, and the job's story names it.
+// it is, and the job's story, or its own, says so.
 //
 // ISSUED WITHIN [launchReadBound]: the poll asks only after this whether the job has
 // ended, and gives both one bound of its own, which a vendor that never answers would
@@ -437,59 +437,47 @@ func (e *Engine) refreshTokenFiles(
 	tokens.issueAll(func(name string) bool { return named[name] })
 
 	var (
-		story          tokenWait
-		unissued       []string
-		waiting, among []string // the variables, and the files that go without them
-		reasons        []string
+		story                 tokenWait
+		waiting, waitingFiles []string
+		refusals              []string
 	)
 	for t := tokens; t != nil; t = t.next {
 		if !named[t.name] {
 			continue
 		}
 		if _, ok := t.Lookup(t.name); !ok {
-			unissued = append(unissued, t.name)
+			waiting = append(waiting, t.name)
 			if reason := t.unissued(t.name); reason != "" {
-				reasons = append(reasons, reason)
+				refusals = append(refusals, reason)
 			}
 		}
 	}
-	waiting = slices.Clone(unissued)
 	job := run.TurnID + "/" + run.LaunchID
 	for _, f := range files {
-		if !slices.ContainsFunc(f.names, func(name string) bool { return slices.Contains(unissued, name) }) {
-			fill := f.content.Fill(env.LookupOK)
-			lacks := lacking(fill)
-			if lacks == "" {
-				e.writeTokenFiles(ctx, box, seat.Handle(), run, job, f, fill, tokens, record)
-				continue
-			}
-			waiting = append(waiting, f.names...)
-			reasons = append(reasons, lacks)
+		if slices.ContainsFunc(f.names, func(name string) bool { return slices.Contains(waiting, name) }) {
+			waitingFiles = append(waitingFiles, f.paths...)
+			story.held = story.held || tokenFilesHold(ctx, box, f.paths)
+			continue
 		}
-		among = append(among, f.paths...)
-		story.held = story.held || tokenFilesHold(ctx, box, f.paths)
+		e.writeTokenFiles(ctx, box, seat.Handle(), run, job, f, f.content.Fill(env.LookupOK), tokens, record)
 	}
 	if len(waiting) == 0 {
 		e.tokenWaits.settle(job)
 		return
 	}
-	slices.Sort(among)
-	story.refused = strings.Join(reasons, "; ")
-	attrs := []any{"seat", seat.Handle(), "turn_id", run.TurnID, "variables", waiting, "files", among}
+	slices.Sort(waitingFiles)
+	story.refused = strings.Join(refusals, "; ")
+	attrs := []any{"seat", seat.Handle(), "turn_id", run.TurnID, "variables", waiting, "files", waitingFiles}
 	e.tokenWaits.tell(ctx, job, story, e.tokenWaitForget(), attrs)
 }
 
-// lacking is what a file with an issued credential in it needs beside that and does
-// not have, "" for nothing.
+// lacking is what a file waits for beside the credentials issued into it, "" for
+// nothing: what else its integration needs for the seat.
 func lacking(fill seataccess.BoxFill) string {
-	lacks := fill.Left
-	if lacks == "" {
-		lacks = strings.Join(fill.Missing, ", ")
+	if fill.Left != "" {
+		return fill.Left
 	}
-	if lacks == "" {
-		return ""
-	}
-	return "its file needs more, which is not there (" + lacks + ")"
+	return strings.Join(fill.Missing, ", ")
 }
 
 // issuedFile is what a box keeps of a credential issued at use: every file that a
@@ -552,18 +540,27 @@ func (e *Engine) boxDefaults(c *config.Company, handle string) []seataccess.BoxD
 }
 
 // writeTokenFiles writes fill, what f holds by now, into each of its files that
-// does not already hold it, telling a file no write reaches once — what of it is a
-// credential recorded first, through record, before the first of them is written, and
-// none of them written where record refuses it (see [Engine.refreshRunTokens]).
+// does not already hold it, telling once of a file that waits for more or that no
+// write reaches — what of it is a credential recorded first, through record, before
+// the first of them is written, and none of them written where record refuses it (see
+// [Engine.refreshRunTokens]).
 func (e *Engine) writeTokenFiles(
 	ctx context.Context, box sandbox.Sandbox, seat string, run sandbox.PendingRun, job string,
 	f issuedFile, fill seataccess.BoxFill, tokens *seatToken, record sandbox.RecordHanded,
 ) {
 	content, variable := []byte(fill.Whole()), strings.Join(f.names, ", ")
-	recorded := false
+	tell := func(path string, story tokenWait) {
+		e.tokenWaits.tell(ctx, tokenFileJob(job, path), story, e.tokenWaitForget(),
+			[]any{"seat", seat, "turn_id", run.TurnID, "variable", variable, "file", path})
+	}
+	lacks, recorded := lacking(fill), false
 	for _, path := range f.paths {
 		file := tokenFileJob(job, path)
 		held, err := sandbox.ReadHomeFile(ctx, box, path)
+		if lacks != "" {
+			tell(path, tokenWait{held: len(held) > 0, lacks: lacks})
+			continue
+		}
 		if err == nil && subtle.ConstantTimeCompare(held, content) == 1 {
 			e.tokenWaits.settle(file)
 			continue
@@ -578,9 +575,7 @@ func (e *Engine) writeTokenFiles(
 			// Told ONCE FOR THE FILE: a directory in its place, a link whose
 			// target cannot be written, a read-only directory or a full disk
 			// fails the same way on every poll and nudge for the job's life.
-			story := tokenWait{held: len(held) > 0, unwritable: err.Error()}
-			e.tokenWaits.tell(ctx, file, story, e.tokenWaitForget(),
-				[]any{"seat", seat, "turn_id", run.TurnID, "variable", variable, "file", path})
+			tell(path, tokenWait{held: len(held) > 0, unwritable: err.Error()})
 			continue
 		}
 		e.tokenWaits.settle(file)
@@ -659,9 +654,9 @@ func (f issuedFile) record(
 }
 
 // tokenFileJob is the key [tokenWaits] holds what was said of one of job's
-// token files under: a file the poll cannot write is a story of its own,
-// beside the job's story of a token that could not be issued, and each of a
-// job's files is told apart.
+// token files under: a file the poll cannot write, or that waits for more, is a
+// story of its own, beside the job's story of a token that could not be issued, and
+// each of a job's files is told apart.
 func tokenFileJob(job, path string) string { return job + "\x00" + path }
 
 // tokenRecordJob is the key [tokenWaits] holds what was said of a token of
@@ -673,22 +668,25 @@ func tokenRecordJob(job, key string) string { return job + "\x01" + key }
 // tokenWait is the story a poll tells of a running job: tokens its seat
 // could not be issued now, read off whether the job's files hold a token and
 // why the issues failed (four stories, each a different thing to say:
-// [tokenWait.detail]); a token file the poll could not write (one the job
-// replaced with a directory, a link whose target cannot be written, a
-// read-only directory around it, a full disk; a read-only file is no
-// obstacle, since it is replaced by one written beside it); or a token it
-// could not record for the scrub ([Engine.recordToken]), so none of the
-// variable's files is written. Comparable, so a story is told again only when
-// an answer, the refusal's reason included, changes; its words are
-// kind-agnostic, the variables beside them in the line.
+// [tokenWait.detail]); a token file that waits for what else its integration
+// needs for the seat, or that the poll could not write (one the job replaced with
+// a directory, a link whose target cannot be written, a read-only directory
+// around it, a full disk; a read-only file is no obstacle, since it is replaced by
+// one written beside it); or a token it could not record for the scrub
+// ([Engine.recordToken]), so none of the variable's files is written. Comparable,
+// so a story is told again only when an answer, the refusal's reason included,
+// changes; its words are kind-agnostic, the variables beside them in the line.
 type tokenWait struct {
 	// held is whether any of the job's files for the tokens not issued holds
-	// a token; for a file the poll cannot write, whether that file does.
+	// a token; for a story of one file, whether that file does.
 	held bool
 	// refused is why the issues that were attempted failed
 	// ([seatToken.unissued]), or "" where the integrations cannot issue at
 	// all yet.
 	refused string
+	// lacks is what the file's integration still needs for the seat beside the issued
+	// token, or "": a step of a person's, or the names of what is not sealed.
+	lacks string
 	// unwritable is why the issued token could not be written into the
 	// file, or "": the box's error, which never names what was written.
 	unwritable string
@@ -720,6 +718,13 @@ func (w tokenWait) failure() bool {
 // issuer's error, which carries neither it nor the vendor's response body.
 func (w tokenWait) detail() string {
 	switch {
+	case w.lacks != "" && w.held:
+		return "this file waits for what else its integration needs for the seat: " + w.lacks +
+			"; it keeps the token it holds, which its vendor refuses once it expires, and the " +
+			"first poll that has the rest writes it"
+	case w.lacks != "":
+		return "this file waits for what else its integration needs for the seat: " + w.lacks +
+			"; the first poll that has the rest writes it"
 	case w.unwritable != "" && w.held:
 		return "the seat's issued token was renewed and could not be written into this " +
 			"file: " + w.unwritable + "; the token the file holds is no longer renewed, and " +

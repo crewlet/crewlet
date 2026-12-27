@@ -24,7 +24,8 @@ import (
 
 // issuingDesk is a made-up desk that issues each agent what it works with, in two
 // steps: a passport for the key somebody gave the agent, and for that a session, and a
-// grant of two values. Its answer to the agent's check says who the agent is.
+// grant of two values, which a file has beside another secret of the agent's. Its answer
+// to the agent's check says who the agent is.
 const issuingDesk = `format: 1
 name: desk
 version: 1.0.0
@@ -35,6 +36,7 @@ hosts: [sign.desk.example, api.desk.example]
 agent:
   settings:
     key: {kind: secret, label: Key}
+    hook: {kind: secret, label: Hook key}
   keeps:
     grant:
       secret: true
@@ -51,7 +53,7 @@ agent:
   box:
     env: {DESK_ID: "{agent.grant.id}", DESK_FILES: "{box.folder}"}
     files:
-      config.json: '{{"id": "{agent.grant.id}", "secret": "{agent.grant.secret}", "key": "{agent.key}"}}'
+      config.json: '{{"id": "{agent.grant.id}", "secret": "{agent.grant.secret}", "hook": "{agent.hook}"}}'
       session: "{agent.session}"
 auth:
   own: {headers: {X-Key: "{agent.key}"}}
@@ -66,12 +68,23 @@ tools:
 `
 
 const (
-	deskName     = "desk"
-	buildersDesk = "MODULE_DESK__SESSION__BUILDER"
+	deskName      = "desk"
+	buildersDesk  = "MODULE_DESK__SESSION__BUILDER"
+	buildersGrant = "MODULE_DESK__GRANT__BUILDER"
 
 	deskSession = ".crewlet/apps/desk/session"
 	deskConfig  = ".crewlet/apps/desk/config.json"
 )
+
+// sealedForBuilder is what is sealed for the builder at the desk, without a hook key where
+// hook is "".
+func sealedForBuilder(hook string) config.MapSource {
+	sealed := config.MapSource{"MODULE_DESK__KEY__BUILDER": "key-of-the-builder", "MODULE_DESK__TOKEN__BUILDER": "token-of-the-builder"}
+	if hook != "" {
+		sealed["MODULE_DESK__HOOK__BUILDER"] = hook
+	}
+	return sealed
+}
 
 // deskIssues is the desk's vendor, whose sessions and grants last what lasts says, and a
 // passport a minute, so that each ask signs in again.
@@ -92,8 +105,8 @@ func deskIssues(lasts time.Duration) *turnedVendor {
 		}}
 }
 
-// deskDocument is a company connected to a desk: its builder is on, with a key, its
-// planner is on without one, and its idle is off.
+// deskDocument is a company connected to a desk: its builder is on, with its keys, its
+// planner is on without them, and its idle is off.
 const deskDocument = "name: Acme\n" + moduletest.Installed + `
 providers:
   llm:
@@ -117,9 +130,7 @@ func deskEngine(t *testing.T, v http.Handler) (*Engine, *Company) {
 // engineAt is [deskEngine] with what file defines in the desk's place.
 func engineAt(t *testing.T, v http.Handler, file string) (*Engine, *Company) {
 	t.Helper()
-	e := &Engine{environ: config.MapSource{
-		"MODULE_DESK__KEY__BUILDER": "key-of-the-builder", "MODULE_DESK__TOKEN__BUILDER": "token-of-the-builder",
-	}, backends: &Backends{Fleet: coordmemory.NewFleet()}}
+	e := &Engine{environ: sealedForBuilder("hook-of-the-builder"), backends: &Backends{Fleet: coordmemory.NewFleet()}}
 	e.connections.http = &http.Client{Transport: vendorHere{v}}
 	(&standInHost{}).on(e)
 	c := companyAt(t, e, deskDocument, file)
@@ -300,22 +311,23 @@ func TestABoxAndAToolCallShareOneCredential(t *testing.T) {
 
 // A FILE THAT HOLDS MORE THAN A CREDENTIAL IS KEPT WHOLE: the poll writes all of it as
 // the launch did, what else is in it as it is by now, and each value that is a credential is
-// recorded first, one that was issued with its end. A file that lacks the rest stays as
-// it is and is told. So does the launch know what of its environment is issued, by the
-// part that stands there.
+// recorded first, one that was issued with its end. While the agent lacks an answer it is
+// given nothing of the connection, so its files stay as they are. So does the launch know
+// what of its environment is issued, by the part that stands there.
 //
-// Mutations, each red: write the credential alone; keep only files that are one; record
-// what is issued for good, or not the rest; name the file with a value that is not all of
-// it; go by the whole credential where a variable holds a part.
+// Mutations, each red: write the credential alone; write what there is of the file; keep
+// only files that are one; record what is issued for good, or not the rest; name the file
+// with a value that is not all of it; go by the whole credential where a variable holds a
+// part.
 func TestAFileWithMoreThanACredentialIsKept(t *testing.T) {
-	logs := captureEngineLogs(t)
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		e, c := deskEngine(t, deskIssues(time.Hour))
 		seat := c.Org.AgentSeatByHandle("builder")
 		given := givenNow(t, e, c, seat, launchable(t, c, seat))
 		first := given.Setup[0].Files[deskConfig]
 		if id := given.Env["DESK_ID"]; !strings.HasPrefix(id, "id-") || !slices.Contains(given.Issued, id) ||
-			!strings.Contains(first, `"id": "`+id+`"`) || !strings.Contains(first, `"key": "key-of-the-builder"`) {
+			!strings.Contains(first, `"id": "`+id+`"`) || !strings.Contains(first, `"hook": "hook-of-the-builder"`) {
 			t.Fatalf("the box is given DESK_ID %q (issued: %q) and the file %s", id, given.Issued, first)
 		}
 		if !maps.Equal(given.IssuedFiles, map[string]bool{deskSession: true, deskConfig: true}) {
@@ -330,11 +342,12 @@ func TestAFileWithMoreThanACredentialIsKept(t *testing.T) {
 			files []string
 		}
 		var records map[string]recorded
+		var before []byte
 		record := func(ctx context.Context, value string, ends time.Time, files ...string) error {
 			held, _ := box.ReadFile(ctx, deskConfig)
 			for _, part := range redact.HandedValue(value)[1:] {
-				if redact.NewKnown([]string{part}, len(held)).Within(held) {
-					t.Errorf("the file held %q when that was recorded", part)
+				if known := redact.NewKnown([]string{part}, len(held)); known.Within(held) && !known.Within(before) {
+					t.Errorf("the file was written with %q before that was recorded", part)
 				}
 			}
 			records[value] = recorded{ends, files}
@@ -342,6 +355,7 @@ func TestAFileWithMoreThanACredentialIsKept(t *testing.T) {
 		}
 		poll := func() string {
 			records = map[string]recorded{}
+			before, _ = box.ReadFile(t.Context(), deskConfig)
 			e.refreshTokenFiles(t.Context(), nil, sandbox.PendingRun{TurnID: "t", LaunchID: "l", AgentHandle: "builder"}, box, record)
 			held, _ := box.ReadFile(t.Context(), deskConfig)
 			return string(held)
@@ -353,7 +367,7 @@ func TestAFileWithMoreThanACredentialIsKept(t *testing.T) {
 		time.Sleep(51 * time.Minute)
 		ends := time.Now().Add(time.Hour)
 		second := poll()
-		if second == first || !strings.Contains(second, `"key": "key-of-the-builder"`) {
+		if second == first || !strings.Contains(second, `"hook": "hook-of-the-builder"`) {
 			t.Fatalf("once its credential is renewed the file is %s", second)
 		}
 		var grants int
@@ -369,33 +383,81 @@ func TestAFileWithMoreThanACredentialIsKept(t *testing.T) {
 				if !r.ends.Equal(ends) || r.files != nil {
 					t.Errorf("the grant is recorded until %v in %q, want its end, %v, and no file", r.ends, r.files, ends)
 				}
-			case value == "key-of-the-builder":
+			case value == "hook-of-the-builder":
 				if !r.ends.IsZero() || r.files != nil {
-					t.Errorf("the key is recorded until %v in %q, want for good and in no file", r.ends, r.files)
+					t.Errorf("the hook key is recorded until %v in %q, want for good and in no file", r.ends, r.files)
 				}
 			case !strings.HasPrefix(value, "session-") || !slices.Equal(r.files, []string{deskSession}):
 				t.Errorf("%q is recorded, in %q", value, r.files)
 			}
 		}
 		if grants != 1 || len(records) != 3 {
-			t.Errorf("recorded are %d grants in %v, want the grant, the key and the session", grants, records)
+			t.Errorf("recorded are %d grants in %v, want the grant, the hook key and the session", grants, records)
 		}
 
-		e.environ = config.MapSource{"MODULE_DESK__KEY__BUILDER": "key-replaced"}
-		if got := poll(); !strings.Contains(got, `"key": "key-replaced"`) {
-			t.Errorf("once the key beside it is replaced the file is %s", got)
+		e.environ = sealedForBuilder("hook-replaced")
+		third := poll()
+		if !strings.Contains(third, `"hook": "hook-replaced"`) {
+			t.Errorf("once the hook key beside it is replaced the file is %s", third)
 		}
-		e.environ = config.MapSource{}
+		e.environ = sealedForBuilder("")
 		time.Sleep(51 * time.Minute)
-		before := poll()
-		if !strings.Contains(before, `"key": "key-replaced"`) || len(records) != 0 {
-			t.Errorf("without the rest the file is %s, and %v was recorded", before, records)
+		if got := poll(); got != third || len(records) != 0 {
+			t.Errorf("without an answer the file is %s, want it as it was, and %v was recorded", got, records)
 		}
 	})
-	told := logs.records("sandbox_token_waiting", "builder")
-	told = append(told, logs.records("sandbox_token_refresh_failed", "builder")...)
-	if len(told) != 1 {
-		t.Fatalf("a file that lacks the rest is told as %v, want one line", told)
+}
+
+// A FILE THAT WAITS FOR MORE THAN ITS CREDENTIAL SAYS FOR WHAT, once: in a line of its own,
+// since the credential was issued, and as a warning once it holds one that ends. The first
+// poll that has the rest writes it, and none before. Without an answer that is every file
+// of the connection, and else the one that needs what is missing.
+//
+// Not parallel: it reads the process-wide logger. Mutations, each red: tell it as a
+// credential that was not issued; say it at every poll; never warn of it; pass over what
+// is not a person's to give.
+func TestAFileThatLacksTheRestSaysSo(t *testing.T) {
+	const asked, made = "    hook: {kind: secret, label: Hook key}\n  keeps:\n", "  keeps:\n    hook: {secret: true, make: token}\n"
+	issued := map[string]string{deskConfig: buildersGrant, deskSession: buildersDesk}
+	for name, tc := range map[string]struct {
+		file, lacks string
+		waits       []string
+	}{
+		"an answer":             {issuingDesk, `Fill in its "Hook key"`, []string{deskConfig, deskSession}},
+		"what the engine makes": {strings.Replace(issuingDesk, asked, made, 1), "MODULE_DESK__HOOK__BUILDER", []string{deskConfig}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			logs := captureEngineLogs(t)
+			synctest.Test(t, func(t *testing.T) {
+				e, _ := engineAt(t, deskIssues(time.Hour), tc.file)
+				box := sandbox.NewFakeSandbox("box-1")
+				for i, hook := range []string{"", "hook-of-the-builder", ""} {
+					e.environ = sealedForBuilder(hook)
+					for range 2 {
+						e.refreshTokenFiles(t.Context(), nil, sandbox.PendingRun{TurnID: "t", LaunchID: "l", AgentHandle: "builder"}, box, takesEveryToken)
+					}
+					held, _ := box.ReadFile(t.Context(), deskConfig)
+					if whole := strings.Contains(string(held), "hook-of-the-builder"); whole != (i > 0) {
+						t.Errorf("the hook key is sealed as %q, and the file holds %q", hook, held)
+					}
+				}
+			})
+			for msg, keeps := range map[string]bool{"sandbox_token_waiting": false, "sandbox_token_refresh_failed": true} {
+				var paths []string
+				for _, told := range logs.records(msg, "builder") {
+					path, _ := told["file"].(string)
+					detail, _ := told["detail"].(string)
+					if told["variable"] != issued[path] || !strings.Contains(detail, tc.lacks) ||
+						strings.Contains(detail, "it keeps the token it holds") != keeps {
+						t.Errorf("%s: the line is %v", msg, told)
+					}
+					paths = append(paths, path)
+				}
+				if !slices.Equal(paths, tc.waits) {
+					t.Errorf("%s: it is told of %q, want of %q, once each", msg, paths, tc.waits)
+				}
+			}
+		})
 	}
 }
 
@@ -603,7 +665,7 @@ func TestAStepsFileAtAnIntegrationsPathIsNotKept(t *testing.T) {
 		for poll, writes := range []bool{true, false} {
 			before := recorded
 			e.refreshTokenFiles(t.Context(), steps, sandbox.PendingRun{TurnID: "t", AgentHandle: "builder"}, box, record)
-			if held, _ := box.ReadFile(t.Context(), deskConfig); !strings.Contains(string(held), `"key": "key-of-the-builder"`) {
+			if held, _ := box.ReadFile(t.Context(), deskConfig); !strings.Contains(string(held), `"hook": "hook-of-the-builder"`) {
 				t.Errorf("after poll %d the integration's file holds %s", poll+1, held)
 			}
 			if wrote := recorded > before; wrote != writes {
