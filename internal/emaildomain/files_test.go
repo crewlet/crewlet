@@ -84,6 +84,9 @@ func TestARecordNamesTheFilesOfItsRows(t *testing.T) {
 			}
 		}
 	}
+	if file, named := said[gone.String()]; !named || file != "" {
+		t.Errorf("of an email that was erased the records name the file %q", file)
+	}
 	delete(said, gone.String())
 	if stands := n.named(t); !maps.Equal(said, stands) || len(stands) != 2 {
 		t.Errorf("the records name the files\n%v\nand the rows\n%v", said, stands)
@@ -206,7 +209,7 @@ func TestTheLargestRecordFitsWhatTheLogAdmits(t *testing.T) {
 			emaildomain.ListMost, statelog.AnswerBytes)
 	}
 
-	const most = 200
+	const most = 400
 	leaves := func(from, to int) {
 		t.Helper()
 		if err := n.Decide(t.Context(), nil, func(v book.View, _ book.Limits) (book.Change, error) {

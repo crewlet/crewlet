@@ -439,8 +439,8 @@ func TestALateRecordBringsNoErasedEmailBack(t *testing.T) {
 // small enough for the log. One that finds nothing writes nothing, however often it is
 // asked: what a removed agent leaves is deleted by a pass that comes again and again.
 //
-// Mutation: end Book.Delete after its first record, or write a count that did not move in
-// view.change.
+// Mutation: end Book.Delete after its first record, list more than ListMost, or have the
+// book write an agent's numbers that are nothing already.
 func TestADeletionTakesAsManyRecordsAsItNeeds(t *testing.T) {
 	t.Parallel()
 	n, _ := open(t)

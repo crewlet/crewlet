@@ -23,9 +23,8 @@ type view struct {
 	keys *Keys
 
 	// read is every row this decision read, as the table holds it and with its words
-	// opened, and counted every number: what a change of them is told from ([view.change]).
-	read    map[string]readRow
-	counted map[Count]bool
+	// opened: what a change of it is told from ([view.change]).
+	read map[string]readRow
 }
 
 type readRow struct {
@@ -34,7 +33,7 @@ type readRow struct {
 }
 
 func newView(ctx context.Context, tx *sql.Tx, keys *Keys) *view {
-	return &view{ctx: ctx, tx: tx, keys: keys, read: map[string]readRow{}, counted: map[Count]bool{}}
+	return &view{ctx: ctx, tx: tx, keys: keys, read: map[string]readRow{}}
 }
 
 var _ book.View = (*view)(nil)
@@ -130,15 +129,9 @@ func (v *view) Counts(scope, counter string) ([]book.Count, error) {
 		if err := rows.Scan(&n.Period, &n.Label, &n.Used); err != nil {
 			return nil, fmt.Errorf("emaildomain: read a count: %w", err)
 		}
-		v.counted[count(n)] = true
 		out = append(out, n)
 	}
 	return out, rows.Err()
-}
-
-// count is a number of the book as a record carries it.
-func count(n book.Count) Count {
-	return Count{Scope: n.Scope, Counter: n.Counter, Period: string(n.Period), Label: n.Label, Used: n.Used}
 }
 
 const blockedRow = `SELECT why FROM email_blocked WHERE address_key = ?`
@@ -193,7 +186,7 @@ func (v *view) stored(statement string, args ...any) ([]Row, error) {
 // change is c as a record carries it, with file as the file of the rows it names one for.
 //
 // WHAT DID NOT MOVE STAYS OUT: a row whose words, keys and file are what this decision read
-// goes as a step, and a row or a number that is no different goes not at all.
+// goes as a step, and one that is no different goes not at all.
 func (v *view) change(c book.Change, file *objstore.Object) (Change, error) {
 	filed := make(map[uuid.UUID]bool, len(c.Files))
 	for _, id := range c.Files {
@@ -236,9 +229,8 @@ func (v *view) change(c book.Change, file *objstore.Object) (Change, error) {
 		}
 	}
 	for _, n := range c.Counts {
-		if next := count(n); !v.counted[next] {
-			out.Counts = append(out.Counts, next)
-		}
+		out.Counts = append(out.Counts, Count{Scope: n.Scope, Counter: n.Counter, Period: string(n.Period),
+			Label: n.Label, Used: n.Used})
 	}
 	for _, b := range c.Blocks {
 		out.Blocks = append(out.Blocks, Block{AddressKey: b.Address, Why: b.Why})
