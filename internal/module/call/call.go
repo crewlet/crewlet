@@ -424,11 +424,14 @@ func (p *prepared) withholdHeader(h http.Header) http.Header {
 	return out
 }
 
+// Withheld stands in an answer for a secret the engine holds.
+const Withheld = "[withheld]"
+
 // withhold is an answer without the secrets the request carried.
 func (p *prepared) withhold(raw []byte) string {
 	known := redact.NewKnown(p.secrets, len(raw))
 	if !known.Within(raw) {
 		return string(raw)
 	}
-	return known.Replace(string(raw), "[withheld]")
+	return known.Replace(string(raw), Withheld)
 }

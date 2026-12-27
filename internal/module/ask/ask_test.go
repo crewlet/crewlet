@@ -1,6 +1,7 @@
 package ask
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -57,11 +58,18 @@ func (l line) RoundTrip(r *http.Request) (*http.Response, error) {
 	return l.to.RoundTrip(r)
 }
 
-func newBench(t *testing.T) *bench {
+// newBench is a bench whose definition has some passages replaced.
+func newBench(t *testing.T, replace ...string) *bench {
 	t.Helper()
 	file, err := os.ReadFile("../testdata/meter.yaml")
 	if err != nil {
 		t.Fatal(err)
+	}
+	for i := 0; i < len(replace); i += 2 {
+		if !bytes.Contains(file, []byte(replace[i])) {
+			t.Fatalf("the definition has no %q", replace[i])
+		}
+		file = bytes.Replace(file, []byte(replace[i]), []byte(replace[i+1]), 1)
 	}
 	d, err := module.Parse(file)
 	if err != nil {
@@ -205,6 +213,19 @@ func TestAQuestionSaysEveryAnswerAndNoSecret(t *testing.T) {
 		t.Fatal(err)
 	}
 	same(t, "a pass's question", asked, `{"do":"company",`+two+base+`,"test":false}`)
+	const place = `"address":"https://crewlet.example.com/webhooks/meter_eu"`
+	if _, err := b.hook(t, new(vault).keep, note(WebhookAnswer{})); err != nil {
+		t.Fatal(err)
+	}
+	same(t, "a webhook's question", asked, `{"do":"webhook",`+minute+base+`,"want":"kept",`+place+`,"test":false}`)
+	if _, err := b.hook(t, nil, note(WebhookAnswer{})); err != nil {
+		t.Fatal(err)
+	}
+	same(t, "a look at the webhook", asked, `{"do":"webhook",`+minute+base+`,"want":"kept",`+place+`,"test":true}`)
+	if _, err := b.RemoveWebhook(t.Context(), address); err != nil {
+		t.Fatal(err)
+	}
+	same(t, "a webhook that is to go", asked, `{"do":"webhook",`+minute+base+`,"want":"gone",`+place+`,"test":false}`)
 
 	b.stored = map[string]any{"agent.name of ada": "Ada"}
 	if _, err := b.tool(t, "usage", note(ToolAnswer{})); err != nil {
@@ -230,6 +251,9 @@ func TestAStoreThatIsAwayAsksNothing(t *testing.T) {
 	}
 	if _, err := b.company(t, nil, never); !errors.Is(err, away) {
 		t.Errorf("a test says %v", err)
+	}
+	if _, err := b.hook(t, nil, never); !errors.Is(err, away) {
+		t.Errorf("a webhook says %v", err)
 	}
 }
 
@@ -512,7 +536,7 @@ func TestASecretIsSealedBeforeTheProgramReadsOn(t *testing.T) {
 		}
 		body, err := io.ReadAll(answer.Body)
 		if got := string(body); err != nil || answer.Unkept != "" || strings.Contains(got, "the-new-session") ||
-			got != `{"data":{"token":"[kept]","org":"acme inc"},"also":"[kept]"}` || answer.Header.Get("X-Token") != kept {
+			got != `{"data":{"token":"[withheld]","org":"acme inc"},"also":"[withheld]"}` || answer.Header.Get("X-Token") != call.Withheld {
 			t.Errorf("the program reads %s, %q, %v", got, answer.Header.Get("X-Token"), err)
 		}
 		if want := map[string]string{"/session": "the-new-session", "/org": "acme inc"}; !maps.Equal(sealed.what, want) {
