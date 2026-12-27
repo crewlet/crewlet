@@ -142,6 +142,8 @@ So an older Crewlet that joins the fleet shuts email everywhere until it is upgr
 
 An administrator stops email with [`crewlet email stop`](../reference/cli.md#crewlet-email) or [`PUT /email/stop`](../reference/api-endpoints.md#agents-email), and says why. The stop is one record in the [coordination store](coordination.md) that every node watches, so it is in force everywhere a moment later. A change of the switch has to be written and applied instead, which a node can miss and which can't be made here at all where [another system writes the settings](configuration.md#managed-configuration).
 
+**A restore stops it too.** [`crewlet restore`](../guides/backup.md#restoring) stops email where the backup holds any, since the restored company knows nothing of what its emails did after the backup: an answer that arrived long ago would go out once more, and an email that was erased since is back. An administrator looks at both, and lifts the stop.
+
 **It wins over the switch until an administrator lifts it**, and lifting it turns nothing on. The first stop stands: a second one changes nothing and is told who stopped email and why. A lift names the stop it lifts, so nobody lifts one they never saw. A node cut off from the coordination store keeps what it last read.
 
 The right is that of every change of the settings: an administrator's, with a recent proof, or a machine token's. No agent has it, and [Ask Crewlet](assistant.md) can't take it with anybody's approval, since the stop holds back what Crewlet's own AI does.

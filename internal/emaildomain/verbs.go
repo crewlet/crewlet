@@ -259,3 +259,18 @@ func Holds(ctx context.Context, log *statelog.Reader) (held bool, err error) {
 	}
 	return held, nil
 }
+
+// theTable is whether a copy of the estate has a table.
+const theTable = `SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?)`
+
+// HeldIn is [Holds] of a copy of the estate that no node runs on. One that an earlier Crewlet
+// took has no table for it.
+func HeldIn(ctx context.Context, db *sql.DB) (held bool, err error) {
+	if err = db.QueryRowContext(ctx, theTable, ObjectReferences.Table).Scan(&held); err == nil && held {
+		err = db.QueryRowContext(ctx, anything).Scan(&held)
+	}
+	if err != nil {
+		return false, fmt.Errorf("emaildomain: look for an email in a copy: %w", err)
+	}
+	return held, nil
+}

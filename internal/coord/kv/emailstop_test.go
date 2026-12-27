@@ -2,6 +2,10 @@ package kv
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
 	"testing"
 	"time"
 
@@ -65,5 +69,34 @@ func TestAStopNobodyCanReadStopsEmail(t *testing.T) {
 				t.Errorf("after the lift the first watch heard %+v (open: %t), want that none stands", u.Stop, open)
 			}
 		})
+	}
+}
+
+// THE STOP THAT A RESTORE BY HAND SETS IS ONE EVERY NODE READS, with who set it and why. The
+// guide gives it as a command, and nobody tries that before the day it is needed.
+//
+// Mutation: change the record's key or one of its fields, and not the guide.
+func TestTheStopOfARestoreByHandIsRead(t *testing.T) {
+	t.Parallel()
+	ctx, store := t.Context(), openFleetForTest(t, embeddedNATS(t), fmt.Sprintf("f%d", bucketSeq.Add(1)))
+	guide, err := os.ReadFile(filepath.Join("..", "..", "..", "docs", "guides", "backup.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	command := regexp.MustCompile(`nats kv put crewlet` + positionsSuffix + ` (\S+) "((?s:\\.|[^"\\])*)"`).FindStringSubmatch(string(guide))
+	if command == nil || command[1] != coord.EmailStopKey() {
+		t.Fatalf("docs/guides/backup.md puts no stop at %s: %q", coord.EmailStopKey(), command)
+	}
+	now := time.Now().UTC().Format("2006-01-02T15:04:05Z")
+	value := strings.NewReplacer(`\"`, `"`, `$(date -u +%FT%TZ)`, now).Replace(command[2]) // as a shell hands it over
+	if _, err := store.positions.Put(ctx, command[1], []byte(value)); err != nil {
+		t.Fatal(err)
+	}
+	stop, found, err := store.EmailStop(ctx)
+	if err != nil || !found || stop.ByKind != iam.ActorSystem || stop.At.Format(time.RFC3339) != now {
+		t.Fatalf("the command's stop reads as %+v, %v, %v", stop, found, err)
+	}
+	if err := stop.Validate(); err != nil {
+		t.Errorf("the command's stop lacks something: %v", err)
 	}
 }
