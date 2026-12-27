@@ -20,18 +20,10 @@ type LogReach func(coord.Position) coord.Position
 // Copied after the logs, they would count records that are written after the restore. IT ANSWERS HOW MANY IT CHANGED.
 // No node may be running: every other write only raises these.
 //
-// A claim that doesn't decode stays as it is, since each of its readers raises it.
+// A claim that doesn't decode stays as it is, since each of its readers raises it, and so does one that another key than its
+// own holds.
 func (f *FleetStore) HoldToLogs(ctx context.Context, reach LogReach, chat func(cursor int64) int64) (int, error) {
-	changed := map[string][]byte{} // nil for one that says nothing any more
-	collect := func(key string, value any, says bool) error {
-		if !says {
-			changed[key] = nil
-			return nil
-		}
-		body, err := json.Marshal(value)
-		changed[key] = body
-		return err
-	}
+	var marks []coord.FeedMark
 	err := f.eachPositionKey(ctx, coord.FeedMarkClass, "the restored feed marks",
 		func(key string, value []byte, _ coord.Stored[coord.InPositions]) error {
 			var mark coord.FeedMark
@@ -39,40 +31,58 @@ func (f *FleetStore) HoldToLogs(ctx context.Context, reach LogReach, chat func(c
 				return nil //nolint:nilerr // its readers raise it
 			}
 			at := coord.Position{Stream: mark.Stream, Generation: mark.Generation, Seq: mark.Floor}
-			held := reach(at)
-			if held == at {
-				return nil
+			if held := reach(at); held != at && key == coord.FeedMarkKey(mark.Stream, mark.Group) {
+				mark.Generation, mark.Floor = held.Generation, held.Seq
+				marks = append(marks, mark)
 			}
-			mark.Generation, mark.Floor = held.Generation, held.Seq
-			return collect(key, mark, mark.Floor > 0)
+			return nil
 		})
-	if err == nil {
-		err = f.eachPositionKey(ctx, coord.BackupPointClass, "the restored backup points",
-			func(key string, value []byte, _ coord.Stored[coord.InPositions]) error {
-				var point coord.BackupPoint
-				if unread := json.Unmarshal(value, &point); unread != nil {
-					return nil //nolint:nilerr // its readers raise it
-				}
-				moved := false
-				for name, at := range point.Streams {
-					held := reach(at)
-					moved = moved || held != at
-					point.Streams[name] = held
-				}
-				if !moved {
-					return nil
-				}
-				return collect(key, point, true)
-			})
+	if err != nil {
+		return 0, err
 	}
+	var points []coord.BackupPoint
+	err = f.eachPositionKey(ctx, coord.BackupPointClass, "the restored backup points",
+		func(key string, value []byte, _ coord.Stored[coord.InPositions]) error {
+			var point coord.BackupPoint
+			if unread := json.Unmarshal(value, &point); unread != nil {
+				return nil //nolint:nilerr // its readers raise it
+			}
+			moved := false
+			for name, at := range point.Streams {
+				held := reach(at)
+				moved = moved || held != at
+				point.Streams[name] = held
+			}
+			if moved && key == coord.BackupPointKey(point) {
+				points = append(points, point)
+			}
+			return nil
+		})
 	if err != nil {
 		return 0, err
 	}
 	done := 0
-	for key, body := range changed {
-		if body == nil {
-			err = f.positions.Purge(ctx, key)
-		} else {
+	for _, mark := range marks {
+		key := coord.FeedMarkKey(mark.Stream, mark.Group)
+		var body []byte
+		body, err = json.Marshal(mark)
+		switch {
+		case err != nil:
+		case mark.Floor == 0:
+			err = f.positions.Purge(ctx, key) // it says nothing any more
+		default:
+			_, err = f.positions.Put(ctx, key, body)
+		}
+		if err != nil {
+			return done, unavailable("hold "+key+" to its restored log", err)
+		}
+		done++
+	}
+	for _, point := range points {
+		key := coord.BackupPointKey(point)
+		var body []byte
+		body, err = json.Marshal(point)
+		if err == nil {
 			_, err = f.positions.Put(ctx, key, body)
 		}
 		if err != nil {
