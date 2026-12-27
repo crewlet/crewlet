@@ -17,6 +17,12 @@ import (
 // run out, a tick, and the rest for asking about every sign-in that fell due meanwhile.
 const firstPassWithin = 15 * time.Minute
 
+// sleptFor is how long after its last look a node has been asleep, or its clock was set:
+// it starts over ([firstPassWithin]). Far above what a look takes, which comes every
+// [Tick], and far enough below the hour that a pass which was young when a shorter sleep
+// began is not an hour old after it.
+const sleptFor = 10 * time.Minute
+
 // answersFrom is how old the last pass is when a node starts to read whom the issuer has
 // confirmed since: half of the hour, so it knows before the first session is judged.
 const answersFrom = coord.IssuerCheckEvery / 2
@@ -36,6 +42,11 @@ type WatchOptions struct {
 	Sessions func(ctx context.Context) ([]iamdomain.IssuerCheckedSession, bool, error)
 	Grace    func() time.Duration
 
+	// Recheck decides every open connection again. Called after each look while no pass
+	// has finished for the hour and the grace, since nothing else asks about a
+	// connection that is open already.
+	Recheck func()
+
 	// Fleet is the fleet's time, which ages a pass.
 	Fleet fleettime.Clock
 
@@ -48,10 +59,13 @@ type WatchOptions struct {
 // finished, and by what the issuer has answered since. [Watch.Serve] is one caller's, the
 // rest anybody's.
 type Watch struct {
-	o     WatchOptions
-	began time.Time
+	o WatchOptions
 
 	mu sync.Mutex
+	// began is when this node started, or woke, and stepped when it last looked. BY THE
+	// WALL CLOCK, without the monotonic reading, which stands still while a machine
+	// sleeps.
+	began, stepped time.Time
 	// last is the last pass read, zero for none.
 	last fleettime.Proved
 	// judges is whether an old pass counts: once one was read that was recent, or that
@@ -65,14 +79,15 @@ type Watch struct {
 
 // NewWatch builds the watch, whose [firstPassWithin] counts from here.
 func NewWatch(o WatchOptions) (*Watch, error) {
-	if o.Passes == nil || o.Sessions == nil || o.Grace == nil || o.Fleet.IsZero() {
+	if o.Passes == nil || o.Sessions == nil || o.Grace == nil || o.Recheck == nil || o.Fleet.IsZero() {
 		return nil, errors.New("issuercheck: watching the passes over the sign-ins needs where they are kept, " +
-			"the sessions, the grace and the fleet's time")
+			"the sessions, the grace, what decides the open connections again and the fleet's time")
 	}
 	if o.Now == nil {
 		o.Now = time.Now
 	}
-	return &Watch{o: o, began: o.Now()}, nil
+	now := o.Now().Round(0)
+	return &Watch{o: o, began: now, stepped: now}, nil
 }
 
 // Serve reads the last pass every [Tick] until ctx ends.
@@ -91,11 +106,31 @@ func (w *Watch) Serve(ctx context.Context) {
 	}
 }
 
-// Step is one tick: read the last pass and, where it is late, whom the issuer has
-// confirmed since, and count who waits.
+// Step is one tick: a look at the last pass, and the open connections decided again
+// where it is older than the hour and the grace.
+func (w *Watch) Step(ctx context.Context) error {
+	err := w.look(ctx)
+	left := w.o.Grace() + coord.IssuerCheckEvery
+	w.mu.Lock()
+	late := w.late(left)
+	w.mu.Unlock()
+	if late {
+		w.o.Recheck()
+	}
+	return err
+}
+
+// look reads the last pass and, where it is late, whom the issuer has confirmed since,
+// and counts who waits.
 //
 // A READ THAT FAILS LEAVES THE LAST ONE COUNTING, and never makes this node judge.
-func (w *Watch) Step(ctx context.Context) error {
+func (w *Watch) look(ctx context.Context) error {
+	w.mu.Lock()
+	if w.slept() {
+		w.began, w.judges = w.o.Now().Round(0), false
+	}
+	w.stepped = w.o.Now().Round(0)
+	w.mu.Unlock()
 	pass, _, err := w.o.Passes.IssuerPass(ctx)
 	var answered map[string]fleettime.Proved
 	if err == nil && !pass.Finished.Fresh(w.o.Fleet, answersFrom) {
@@ -105,7 +140,7 @@ func (w *Watch) Step(ctx context.Context) error {
 	if err == nil {
 		w.last, w.answered = pass.Finished, answered
 		w.judges = w.judges || pass.Finished.Fresh(w.o.Fleet, coord.IssuerCheckEvery) ||
-			w.o.Now().Sub(w.began) >= firstPassWithin
+			w.o.Now().Round(0).Sub(w.began) >= firstPassWithin
 	}
 	late := w.late(coord.IssuerCheckEvery)
 	if !late {
@@ -131,10 +166,17 @@ func (w *Watch) Step(ctx context.Context) error {
 	return err
 }
 
-// late is whether no pass has finished within that long, as far as this node may judge.
-// Under the lock.
+// late is whether no pass has finished within that long, as far as this node may judge:
+// not from its waking to its next look. Under the lock.
 func (w *Watch) late(within time.Duration) bool {
-	return w.judges && !w.last.Fresh(w.o.Fleet, within)
+	return w.judges && !w.slept() && !w.last.Fresh(w.o.Fleet, within)
+}
+
+// slept is whether this node's last look is [sleptFor] ago, or still to come: its clock
+// was set back. Under the lock.
+func (w *Watch) slept() bool {
+	ago := w.o.Now().Round(0).Sub(w.stepped)
+	return ago >= sleptFor || ago < 0
 }
 
 // answers is when the issuer last confirmed each sign-in, by its id.

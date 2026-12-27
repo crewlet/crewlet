@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -156,9 +157,11 @@ func TestASignInTheIssuerCantBeAskedAboutIsToldAndEndsAfterTheGrace(t *testing.T
 
 // A SIGN-IN NOBODY ASKS ABOUT IS UNKNOWN WHERE ITS COOKIE IS CHECKED, neither served nor
 // signed out, and raises the alarm on a node that holds no duty; a session a password
-// opened is served as ever, and a finished pass brings the sign-in back.
+// opened is served as ever, and a finished pass brings the sign-in back. While it lasts
+// each look has the open connections decided again.
 //
-// Mutation: leave the reading off the rows a cookie is checked against.
+// Mutations: leave the reading off the rows a cookie is checked against; tell the open
+// connections nothing.
 func TestASignInNobodyAsksAboutIsUnknownAtTheCookiesCheck(t *testing.T) {
 	t.Parallel()
 	r := newIssuerDutyRig(t, false)
@@ -181,11 +184,20 @@ func TestASignInNobodyAsksAboutIsUnknownAtTheCookiesCheck(t *testing.T) {
 	}
 	watch, err := r.node.IssuerWatch(grace)
 	r.must("build the watch", err)
+	var rechecks atomic.Int32
+	r.node.SetOnIdentityMoved(func(moved iamdomain.Moved) {
+		if moved.Recheck && len(moved.People) == 0 {
+			rechecks.Add(1)
+		}
+	})
 	// A PASS LONG AGO, after one just now, which ends the wait a starting node grants.
-	for _, ago := range []time.Duration{0, 6 * time.Hour} {
+	for i, ago := range []time.Duration{0, 6 * time.Hour} {
 		at := fleettime.New(func() time.Time { return time.Now().Add(-ago) }, nil).Proved()
 		r.must("write a pass down", r.node.backends.Fleet.PutIssuerPass(ctx, coord.IssuerPass{Finished: at}))
 		r.must("look for the last pass", watch.Step(ctx))
+		if got := int(rechecks.Load()); got != i {
+			t.Errorf("a pass %s ago had the open connections decided again %d times, want %d", ago, got, i)
+		}
 	}
 
 	if got := row(old, r.admin); got != session.RowStalled {

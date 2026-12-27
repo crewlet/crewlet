@@ -18,10 +18,12 @@ import (
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/stream"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/iamdomain"
+	"github.com/crewlet/crewlet/internal/issuercheck"
 	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/speech"
 )
@@ -60,6 +62,10 @@ type liveRows struct {
 	mu    sync.Mutex
 	rows  map[string]session.Identity
 	reads map[string]int
+
+	// unknown is whether nobody can say that a sign-in stands, as the engine reads it
+	// beside the rows; nil says so of none.
+	unknown func(session.IssuerCheck) bool
 }
 
 func (l *liveRows) Resolve(_ context.Context, _, person string) (session.Identity, error) {
@@ -67,6 +73,7 @@ func (l *liveRows) Resolve(_ context.Context, _, person string) (session.Identit
 	defer l.mu.Unlock()
 	l.reads[person]++
 	if identity, ok := l.rows[person]; ok {
+		identity.Unasked = l.unknown != nil && l.unknown(identity.Session.IssuerCheck)
 		return identity, nil
 	}
 	return session.Identity{Applied: cookieApplied}, nil
@@ -389,6 +396,72 @@ func closeOf(t *testing.T, conn *websocket.Conn) websocket.StatusCode {
 		if _, _, err := conn.Read(ctx); err != nil {
 			return websocket.CloseStatus(err)
 		}
+	}
+}
+
+// oldPasses is where a watch reads that no node has gone through the sign-ins since pass,
+// and that the issuer has confirmed one of them just now.
+type oldPasses struct {
+	pass      fleettime.Proved
+	confirmed coord.IssuerCheck
+}
+
+func (p *oldPasses) IssuerPass(context.Context) (coord.IssuerPass, bool, error) {
+	return coord.IssuerPass{Finished: p.pass}, true, nil
+}
+
+func (p *oldPasses) ListIssuerChecks(context.Context) ([]coord.IssuerCheck, error) {
+	return []coord.IssuerCheck{p.confirmed}, nil
+}
+
+// A TAB THAT IS OPEN WHEN NOBODY CAN VOUCH FOR ITS SIGN-IN ANY MORE IS CLOSED as one to
+// try again, and its next handshake is 503. The tab of a sign-in the issuer has confirmed
+// stays, and so does a password's.
+//
+// Mutation: don't have the watch decide the open connections again.
+func TestATabWhoseSignInNobodyAsksAboutIsClosed(t *testing.T) {
+	t.Parallel()
+	node := newSocketNode(t, func() time.Time { return clock })
+	old := fleettime.New(func() time.Time { return clock.Add(-6 * time.Hour) }, nil).Proved()
+	young := fleettime.New(node.now, nil).Proved()
+	passes := &oldPasses{pass: young, confirmed: coord.IssuerCheck{ID: uuid.New(), Answered: young}}
+	watch, err := issuercheck.NewWatch(issuercheck.WatchOptions{
+		Passes: passes, Fleet: fleettime.New(node.now, nil), Now: node.now,
+		Sessions: func(context.Context) ([]iamdomain.IssuerCheckedSession, bool, error) { return nil, true, nil },
+		Grace:    func() time.Duration { return 4 * time.Hour },
+		Recheck:  func() { node.feed.fire(t, iamdomain.Moved{Recheck: true}) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	unasked, confirmed, password := node.tab(t, "jane.doe", clock.Add(8*time.Hour)),
+		node.tab(t, "john.roe", clock.Add(8*time.Hour)), node.tab(t, "ann.poe", clock.Add(8*time.Hour))
+	node.rows.mu.Lock()
+	node.rows.unknown = watch.Unknown
+	for person, id := range map[string]string{unasked.person: uuid.NewString(), confirmed.person: passes.confirmed.ID.String()} {
+		identity := node.rows.rows[person]
+		identity.Session.IssuerCheck = session.IssuerCheck{ID: id, Since: old}
+		node.rows.rows[person] = identity
+	}
+	node.rows.mu.Unlock()
+
+	// A PASS JUST NOW ends the wait a starting node grants, and closes nothing.
+	for _, pass := range []fleettime.Proved{young, old} {
+		stillOpen(t, unasked.conn)
+		passes.pass = pass
+		if err := watch.Step(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := closeOf(t, unasked.conn); got != websocket.StatusTryAgainLater {
+		t.Errorf("the tab nobody can vouch for closed with %d, want %d", got, websocket.StatusTryAgainLater)
+	}
+	if got := node.probe(t, unasked.cookie); got != http.StatusServiceUnavailable {
+		t.Errorf("its next handshake is answered %d, want 503", got)
+	}
+	for _, tab := range []signedInTab{confirmed, password} {
+		node.rows.readAtLeast(t, tab.person, 3)
+		stillOpen(t, tab.conn)
 	}
 }
 

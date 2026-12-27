@@ -451,8 +451,8 @@ func (d *Duty) pass(ctx context.Context, taken bool) error {
 			continue
 		}
 		if !d.given(s) {
-			// NOT FOR A TROUBLE OF ITS OWN, or one person's would have every sign-in
-			// answered `503` ([Watch]).
+			// NOT FOR A TROUBLE OF ITS OWN, or one person's would raise the alarm, and
+			// cost each other sign-in the issuer hasn't confirmed a `503` ([Watch]).
 			undecided = undecided || bad == wordNone || !answers
 			continue
 		}

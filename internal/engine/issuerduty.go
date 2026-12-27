@@ -85,7 +85,8 @@ func (e *Engine) IssuerWatch(grace func() time.Duration) (*issuercheck.Watch, er
 		return nil, errNoIssuerChecks
 	}
 	watch, err := issuercheck.NewWatch(issuercheck.WatchOptions{Passes: e.backends.Fleet,
-		Sessions: e.issuerCheckedSessions, Grace: grace, Fleet: e.FleetTime(), Now: e.now})
+		Sessions: e.issuerCheckedSessions, Grace: grace, Fleet: e.FleetTime(), Now: e.now,
+		Recheck: func() { e.identityMoved(iamdomain.Moved{Recheck: true}) }})
 	if err != nil {
 		return nil, err
 	}

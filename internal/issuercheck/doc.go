@@ -45,8 +45,8 @@
 // can so go unconfirmed for twice that time: up to one before the last pass, and one
 // after it.
 //
-// ONE PERSON'S TROUBLE HOLDS NO PASS UP, nor does one session this build can't read, or
-// every sign-in would be answered 503 for it: a pass counts where the issuer has
+// ONE PERSON'S TROUBLE HOLDS NO PASS UP, nor does one session this build can't read, or it
+// would raise the alarm and cost each other unconfirmed sign-in a 503: a pass counts where the issuer has
 // confirmed anybody within the hour and everybody past their time was asked about.
 //
 // # A silent issuer, and one that refuses

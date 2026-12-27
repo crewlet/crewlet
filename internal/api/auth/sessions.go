@@ -213,7 +213,7 @@ func RetryIdentity(cause error) int {
 // again: a node looks for a new pass once a minute.
 const (
 	issuerUnaskedSentence = "Single sign-on can't be confirmed right now. Wait a few minutes, or sign out and " +
-		"sign in with your password."
+		"sign in again, with single sign-on or your password."
 	retryIssuerSeconds = 60
 )
 

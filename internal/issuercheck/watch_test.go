@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -19,8 +20,15 @@ import (
 // watch is a node's watch over r's store, started now.
 func (r *rig) watch() *Watch {
 	r.t.Helper()
-	w, err := NewWatch(WatchOptions{Passes: r, Fleet: fleettime.New(nil, nil),
-		Sessions: r.duty.o.Sessions, Grace: func() time.Duration { return r.grace }})
+	return r.watchBy(time.Now)
+}
+
+// watchBy is [rig.watch] on a machine whose clock is now.
+func (r *rig) watchBy(now func() time.Time) *Watch {
+	r.t.Helper()
+	w, err := NewWatch(WatchOptions{Passes: r, Fleet: fleettime.New(now, nil), Now: now,
+		Sessions: r.duty.o.Sessions, Grace: func() time.Duration { return r.grace },
+		Recheck: func() { r.rechecks++ }})
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -50,7 +58,8 @@ func (r *rig) watchFor(d *Duty, long time.Duration, watches ...*Watch) {
 // WHERE NOBODY ASKS ANY MORE, a sign-in is unknown an hour and the grace after the last
 // finished pass and not before, told of from the first hour, and known again with the
 // next one. A session a password opened is never unknown, nor a sign-in younger than
-// that. Mutations: judge at the hour, or leave out the sign-in's own age.
+// that. The open connections are decided again with every look while it lasts. Mutations:
+// judge at the hour, leave out the sign-in's own age, or never decide those again.
 func TestASignInNobodyAsksAboutIsUnknownAfterTheGrace(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -73,8 +82,8 @@ func TestASignInNobodyAsksAboutIsUnknownAfterTheGrace(t *testing.T) {
 			t.Errorf("past the hour: %d waiting, unknown %v; want one told of and still served", w.Waiting(), w.Unknown(jane))
 		}
 		r.watchFor(nil, r.grace-passEvery-3*Tick, w)
-		if w.Unknown(jane) {
-			t.Error("inside the grace the sign-in is unknown")
+		if w.Unknown(jane) || r.rechecks != 0 {
+			t.Errorf("inside the grace: unknown %v, the open connections decided again %d times", w.Unknown(jane), r.rechecks)
 		}
 		r.watchFor(nil, passEvery+3*Tick, w)
 		young := session.IssuerCheck{ID: uuid.NewString(), Since: fleettime.New(nil, nil).Proved()}
@@ -83,9 +92,17 @@ func TestASignInNobodyAsksAboutIsUnknownAfterTheGrace(t *testing.T) {
 				w.Unknown(jane), w.Unknown(session.IssuerCheck{}), w.Unknown(young))
 		}
 
+		before := r.rechecks
+		r.watchFor(nil, 5*Tick, w)
+		if r.rechecks != before+5 {
+			t.Errorf("past the grace five looks had the open connections decided again %d times", r.rechecks-before)
+		}
+
+		before = r.rechecks
 		r.watchFor(r.duty, Tick, w)
-		if w.Unknown(jane) || w.Waiting() != 0 || len(r.ended) != 0 {
-			t.Errorf("after the next pass: unknown %v, %d waiting, ended %v", w.Unknown(jane), w.Waiting(), r.ended)
+		if w.Unknown(jane) || w.Waiting() != 0 || len(r.ended) != 0 || r.rechecks != before {
+			t.Errorf("after the next pass: unknown %v, %d waiting, ended %v, %d times decided again", w.Unknown(jane),
+				w.Waiting(), r.ended, r.rechecks-before)
 		}
 	})
 }
@@ -134,6 +151,70 @@ func TestANodeThatStartsWaitsForTheFirstPass(t *testing.T) {
 		r.watchFor(nil, Tick, w)
 		if !w.Unknown(jane) || w.Waiting() != 1 {
 			t.Errorf("no pass came: unknown %v, %d waiting", w.Unknown(jane), w.Waiting())
+		}
+	})
+}
+
+// A NODE THAT SLEPT STARTS OVER AS IT WAKES, before its first look too: the pass it knows
+// is old because it slept. A sleep too short to age one changes nothing. Mutations: start
+// over only at the look, never, or after any pause.
+func TestANodeThatSleptWaitsForTheFirstPass(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		r := newRig(t)
+		r.signIn("jane", "rt")
+		jane := r.sessions["jane"].Check
+		w := r.watch()
+		r.watchFor(r.duty, 2*time.Hour, w)
+		time.Sleep(12 * time.Hour)
+		if w.Unknown(jane) {
+			t.Error("a node that has just woken judges by the pass it knew")
+		}
+		r.watchFor(nil, firstPassWithin, w)
+		if w.Unknown(jane) || w.Waiting() != 0 || r.rechecks != 0 {
+			t.Fatalf("before a first pass could come: unknown %v, %d waiting, %d times decided again",
+				w.Unknown(jane), w.Waiting(), r.rechecks)
+		}
+		r.watchFor(nil, Tick, w)
+		if !w.Unknown(jane) || w.Waiting() != 1 {
+			t.Errorf("no pass came: unknown %v, %d waiting", w.Unknown(jane), w.Waiting())
+		}
+
+		time.Sleep(sleptFor - 2*Tick)
+		r.watchFor(nil, Tick, w)
+		if !w.Unknown(jane) {
+			t.Error("a sleep shorter than that made the node start over")
+		}
+		// THE MONOTONIC READING STANDS STILL WHILE A MACHINE SLEEPS, which no test's
+		// clock does, so neither instant may hold one.
+		for _, at := range []time.Time{w.began, w.stepped} {
+			if strings.Contains(at.String(), " m=") {
+				t.Errorf("the watch holds a monotonic reading: %s", at)
+			}
+		}
+	})
+}
+
+// A CLOCK SET BACK IS A START TOO, or the node would judge nobody until it had caught up
+// with the instant it began at. Mutation: count a long pause alone.
+func TestANodeWhoseClockIsSetBackStillJudges(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		r := newRig(t)
+		back := time.Duration(0)
+		now := func() time.Time { return time.Now().Add(-back) }
+		old := session.IssuerCheck{ID: uuid.NewString(),
+			Since: fleettime.New(func() time.Time { return now().Add(-12 * time.Hour) }, nil).Proved()}
+		w := r.watchBy(now)
+		r.watchFor(nil, Tick, w)
+		back = 3 * time.Hour
+		r.watchFor(nil, firstPassWithin, w)
+		if w.Unknown(old) {
+			t.Fatal("the node judges before a first pass could come")
+		}
+		r.watchFor(nil, Tick, w)
+		if !w.Unknown(old) {
+			t.Error("the node judges nobody once its clock was set back")
 		}
 	})
 }

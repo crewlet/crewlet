@@ -126,6 +126,9 @@ type rig struct {
 	readErr       error
 	listErr       error
 	noWritesUntil time.Time
+
+	// rechecks is how often a watch had the open connections decided again.
+	rechecks int
 }
 
 func newRig(t *testing.T) *rig {
