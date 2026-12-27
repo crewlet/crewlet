@@ -14,10 +14,10 @@
 // takes the message over (RFC 5321 section 4.2.5), and the other one forgets it. So an
 // [Answer] that is none becomes "try again later", and so does a yes to a message that
 // was not read to its end. The [Door] is told where the client did not hear what it said:
-// the client left while the door thought, the answer could not be sent, or the message
-// was not whole and the server said so itself. It is not told where the answer went out
-// and the connection broke behind it, because then nobody knows; a message that comes a
-// second time can be told by its Message-ID.
+// the client left while the door thought, the answer could not be sent, or something was
+// wrong with the message and the server said so itself. It is not told where the answer
+// went out and the connection broke behind it, because then nobody knows; a message that
+// comes a second time can be told by its Message-ID.
 //
 // # Where a message ends
 //
