@@ -186,13 +186,8 @@ func (c *Caller) ask(ctx context.Context, agent, place string, i *module.Issued)
 
 // basis is the key for what r fetches with the values as they stand.
 func (c *Caller) basis(ctx context.Context, agent, place string, r *module.Request) (fetchKey, error) {
-	places := r.Places()
-	if a := c.auths[r.As]; a != nil {
-		places = append(places, a.Places()...)
-	}
-	slices.Sort(places)
 	h := sha256.New()
-	for _, of := range slices.Compact(places) {
+	for _, of := range c.filledWith(r.Places(), r.As) {
 		v, ok, err := c.value(ctx, nil, For{Agent: agent}, of)
 		if err != nil {
 			return fetchKey{}, err
@@ -200,4 +195,14 @@ func (c *Caller) basis(ctx context.Context, agent, place string, r *module.Reque
 		fmt.Fprintf(h, "%q %t %q\n", of, ok, fmt.Sprint(v))
 	}
 	return fetchKey{agent: agent, place: place, from: [sha256.Size]byte(h.Sum(nil))}, nil
+}
+
+// filledWith is every place that something with places of its own, which goes
+// out as as, is filled with.
+func (c *Caller) filledWith(places []string, as string) []string {
+	if a := c.auths[as]; a != nil {
+		places = slices.Concat(places, a.Places())
+	}
+	slices.Sort(places)
+	return slices.Compact(places)
 }

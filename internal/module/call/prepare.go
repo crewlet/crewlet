@@ -253,6 +253,11 @@ func (c *Caller) sign(a *module.Auth, p *prepared, values module.Values, query, 
 // request: one sent unsigned is not the one that was asked for.
 func (c *Caller) absent(t module.Template, values module.Values) error {
 	place, _ := t.Only()
+	return c.absentAt(place, values)
+}
+
+// absentAt is [Caller.absent] for one place.
+func (c *Caller) absentAt(place string, values module.Values) error {
 	if s, _ := c.def.Find(place); s != nil && s.Optional {
 		return nil
 	}
