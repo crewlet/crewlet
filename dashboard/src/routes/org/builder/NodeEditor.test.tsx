@@ -33,9 +33,15 @@ import {
 import { Callout } from "@crewlethq/ui";
 import { AVATAR_CHARACTERS } from "~/contract/avatar.ts";
 import { drawnClasses, isDrawnAs } from "~/testing.tsx";
+import { PEOPLED_DESK, withDesks } from "~/routes/settings/integrations/moduleFixtures.ts";
+import { engineAnswer, stubEngine } from "~/test/settingsScreen.tsx";
 import { afterMicrotasks } from "~/test/settle.ts";
+import { ADMIN_VIEWER } from "~/test/viewer.ts";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 function edit(
   state: BuilderState,
@@ -1125,6 +1131,41 @@ describe("seat fields", () => {
       tab(label);
       expect(screen.queryByLabelText(labelled("Code access")), label).toBeNull();
     }
+  });
+
+  // AN APP THAT ASKS PEOPLE FOR THEIR ACCOUNT asks here in its own words, with what the
+  // engine said of one under its box; and an account at a connection that is gone stays
+  // until somebody takes it away.
+  test("a person's accounts at connected apps are asked for, and a stale one is there to clear", async () => {
+    stubEngine((call) =>
+      call.path === "/modules"
+        ? engineAnswer({ modules: [PEOPLED_DESK] }, 200)
+        : engineAnswer({}, 404),
+    );
+    const doc = withDesks(fixtureCompany());
+    const contact = { github_login: "dev", accounts: { desk: "jane", old: "o-1" } };
+    doc.units![0]!.roles![1] = { name: "Dev", kind: "human", contact };
+    const said = "no member is called that";
+    const state = checkWithProblems(keyedState(doc), [
+      problemAt(["units", 0, "roles", 1, "contact", "accounts", "desk"], said),
+    ]);
+    const view = edit(state, "seat:dev", {
+      viewer: ADMIN_VIEWER as unknown as NonNullable<HarnessOptions["viewer"]>,
+    });
+    tab("Contact");
+    expect((field("Account at old") as HTMLInputElement).value).toBe("o-1");
+    const desk = (await screen.findByLabelText(labelled("Desk member ID"))) as HTMLInputElement;
+    expect(desk.value).toBe("jane");
+    expect(errorOf(desk)?.textContent).toContain(said);
+    type("Desk member ID", "d-1");
+    type("Desk member ID (desk_eu)", "d-2");
+    type("Account at old", "");
+    expect(field("Account at old")).toBeDefined();
+    apply();
+    expect(seatData(view.state(), "seat:dev").contact).toEqual({
+      github_login: "dev",
+      accounts: { desk: "d-1", desk_eu: "d-2" },
+    });
   });
 });
 

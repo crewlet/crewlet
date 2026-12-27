@@ -38,6 +38,8 @@ import { emptyDay } from "~/test/myWork.ts";
 import { ZERO_VERSIONS } from "~/test/liveCall.ts";
 import { settled } from "~/test/settle.ts";
 import { ENGINE_HEADERS } from "~/test/engineAnswer.ts";
+import { PEOPLED_DESK, withDesks } from "~/routes/settings/integrations/moduleFixtures.ts";
+import { engineAnswer, stubEngine } from "~/test/settingsScreen.tsx";
 import { TRANSCRIPT_QUERY_TIMEOUT_MS } from "~/contract/wire.ts";
 
 // EVERY ROW A LIST KEEPS IN ITS VIEW, recorded: jsdom lays nothing out, so
@@ -1590,6 +1592,29 @@ test("a turn on a task whose key another claimed names and opens that task, not 
   expect(card.textContent).not.toContain("The claimant");
   expect(card.querySelector("a.work-key")?.getAttribute("href")).toBe("#/worklet/t-dup");
   expect(askedFor("work_item_turns").map((q) => q.params)).toEqual([{ id: "t-dup", limit: 1 }]);
+});
+
+// ANOTHER TRACKER'S ITEM IS NAMED, AND WORKLET IS ASKED NOTHING ABOUT IT: a task
+// of the same key would give it that task's title, and its link opens no page of it.
+// Mutation: address it by its key, and this fails.
+test("a turn on another tracker's item names it, and opens and asks for no task", async () => {
+  const elsewhere = structuredClone(WORKING);
+  const ref = { backend: "jira", id: "10042", key: "ENG-412", project: "ENG" };
+  elsewhere.turns![0]!.work_item = ref;
+  elsewhere.live_calls![0]!.work_item = ref;
+  mount("#/company/org/seats/swe", {
+    agents: [elsewhere],
+    answers: {
+      work_item: { task: { id: "t-1", key: "ENG-412", title: "Worklet's own" } },
+      work_item_turns: { item: "t-1", key: "ENG-412", turns: [], complete: true },
+      turns: { turns: [], next: null },
+    },
+  });
+  await settle();
+  const card = document.querySelector(".prof-turn") as HTMLElement;
+  expect(card.querySelector(".prof-turn-about")?.textContent).toBe("On ENG-412");
+  expect(card.querySelector("a.work-key")).toBeNull();
+  expect([...askedFor("work_item"), ...askedFor("work_item_turns")]).toEqual([]);
 });
 
 test("the current turn names its round against the granted cap, its calls and the one running", async () => {
@@ -3272,6 +3297,26 @@ test("a person's settings carry their contacts and no model, budget or credentia
   // underscores swapped for spaces.
   expect(screen.getByText("Slack member id")).toBeTruthy();
   expect(screen.queryByText("slack user id")).toBeNull();
+});
+
+// AN ACCOUNT AT A CONNECTED APP IS A CONTACT LIKE ANY OTHER, called what the app calls
+// it, and one at a connection that is gone is called after that.
+test("a person's accounts at connected apps are among their contacts", async () => {
+  stubEngine((call) =>
+    call.path === "/modules"
+      ? engineAnswer({ modules: [PEOPLED_DESK] }, 200)
+      : engineAnswer({}, 404),
+  );
+  const document = withDesks(structuredClone(DOCUMENT));
+  document.roles![1]!.contact = { accounts: { desk: "d-1", old: "o-1" } };
+  mount("#/company/org/seats/jane?tab=settings", {
+    answers: { viewer: OPERATOR, config: document },
+  });
+  expect(await screen.findByText("Desk member ID")).toBeTruthy();
+  for (const shown of ["d-1", "Account at old", "o-1"]) {
+    expect(screen.getByText(shown), shown).toBeTruthy();
+  }
+  expect(screen.queryByText(/^Reached only through the dashboard/)).toBeNull();
 });
 
 // A CONTACT IS OPTIONAL: a person with none is reached through the dashboard,

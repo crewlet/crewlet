@@ -85,6 +85,9 @@ type reader struct {
 	addressed []at
 	proof     at
 
+	// people is where the file says how the vendor knows a person.
+	people at
+
 	// access and level are the agent's levels, and where its check reads one.
 	access, level at
 

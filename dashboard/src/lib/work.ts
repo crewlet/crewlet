@@ -84,6 +84,9 @@ export interface ItemRef {
   key_collision?: boolean;
 }
 
+/** What a turn's record says of its item, as far as addressing it goes ([turnItem]). */
+export type TurnItemRef = Pick<WorkItemRef, "backend" | "id" | "key">;
+
 /**
  * The address that opens a task: its KEY, unless another task claimed that
  * key first, and then its ID.
@@ -223,17 +226,25 @@ export function movedAddress(opened: string, detail: WorkItemDetail): string | n
 export const WORKLET_ITEM_BACKEND = "native";
 
 /**
- * The task a TURN is charged to. A turn's work item is the turn's own record,
- * not a tracker row, so it carries no `key_collision`: its key may be one
- * another task claimed first, and asked for or opened by that key the claimant
- * answers. So a Worklet task is addressed by its id, which every route and
- * question about a task takes, and a vendor item — whose id is the vendor's,
- * which none of them takes — by its key. The key is still what a turn SHOWS.
+ * The task a TURN is charged to, or null where its item is another tracker's:
+ * Worklet has no page of that one, answers no question about it, and may have a
+ * task of the same key.
+ *
+ * A turn's work item is the turn's own record, not a tracker row, so it carries
+ * no `key_collision`: its key may be one another task claimed first, and asked
+ * for or opened by that key the claimant answers. So a task is addressed by its
+ * id, which every route and question about a task takes. The key is still what
+ * a turn SHOWS.
  */
-export function turnItem(ref: WorkItemRef): ItemRef {
-  return ref.backend === WORKLET_ITEM_BACKEND && ref.id
-    ? { id: ref.id }
-    : { id: ref.id, key: ref.key };
+export function turnItem(ref: TurnItemRef | null | undefined): ItemRef | null {
+  if (ref?.backend !== WORKLET_ITEM_BACKEND) return null;
+  return ref.id ? { id: ref.id } : { id: ref.id, key: ref.key };
+}
+
+/** The address of a turn's task ([turnItem]), or "" where there is none to open or ask about. */
+export function turnAddress(ref: TurnItemRef | null | undefined): string {
+  const task = turnItem(ref);
+  return task ? itemAddress(task) : "";
 }
 
 /**

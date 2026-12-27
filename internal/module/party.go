@@ -421,7 +421,11 @@ func (a at) only() *Only {
 	return o
 }
 
-func (a at) shape() *Shape {
+func (a at) shape() *Shape { return a.shapeIn("") }
+
+// shapeIn is a shape whose pattern is read with flags, as a pattern begins with
+// them: `(?i)`.
+func (a at) shapeIn(flags string) *Shape {
 	var s Shape
 	a.object(keys{
 		"pattern": func(v at) {
@@ -431,7 +435,7 @@ func (a at) shape() *Shape {
 			}
 			// Held whole, so an author who leaves out the anchors has not
 			// let a value through that only contains a good one.
-			re, err := regexp.Compile(`\A(?:` + p + `)\z`)
+			re, err := regexp.Compile(flags + `\A(?:` + p + `)\z`)
 			if err != nil {
 				v.fail("is no pattern: %s", err)
 				return

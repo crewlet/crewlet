@@ -88,11 +88,18 @@ func TestADefinitionSaysWhatItsFileSays(t *testing.T) {
 	if w.Address != AddressCompany || w.Proof.Kind != ProofHMAC || w.Proof.Part != "v1" || w.Proof.Time.Within != 5*time.Minute {
 		t.Errorf("the webhook is %+v", w)
 	}
-	if len(w.Events) != 4 || !w.Events[1].Whole || !w.Events[2].TellAuthor || !w.Events[3].By.IsZero() {
+	if len(w.Events) != 5 || !w.Events[1].Whole || !w.Events[2].TellAuthor || !w.Events[3].By.IsZero() {
 		t.Errorf("the events are %+v", w.Events)
 	}
-	if a := w.Events[1].For; len(a) != 2 || a[0].Except.IsZero() || !a[0].Waits || !a[1].Otherwise {
+	if a := w.Events[1].For; len(a) != 3 || a[0].Except.IsZero() || !a[0].Waits || !a[1].Otherwise || a[2].Project.String() != "project.key" {
 		t.Errorf("a changed issue wakes %+v", a)
+	}
+	if a := w.Events[4].For; len(a) != 1 || a[0].Space.String() != "page.space.key" {
+		t.Errorf("a changed page wakes %+v", a)
+	}
+	if work := w.Events[1].Work; work.ID.String() != "issue.id" || work.Key.String() != "{project.key}-{issue.number}" ||
+		work.Project.String() != "project.key" || !w.Events[3].Work.ID.IsZero() {
+		t.Errorf("a changed issue is about the item %+v", work)
 	}
 
 	if len(d.Answers.Waits) != 1 || d.Answers.Waits[0] != "X-Reset" {
@@ -232,6 +239,16 @@ func TestAWrongDefinitionIsRefusedWithItsLine(t *testing.T) {
 		"an answer by no tool":        {[]string{"answer: {with: comment,", "answer: {with: reply,"}, "none of the module's tools"},
 		"an answer to no argument":    {[]string{"args: {issue: issue.id}", "args: {number: issue.id}"}, "which comment does not take"},
 		"a path that is none":         {[]string{"about: audit.id", "about: audit..id"}, "is no path into the message"},
+		"a project beside another":    {[]string{"- {followers: true}", "- {followers: true, project: project.key}"}, "names agents in one way"},
+		"a space beside another":      {[]string{"for: {space: page.space.key,", "for: {space: page.space.key, account: page.owner,"}, "names agents in one way"},
+		"an item with no id":          {[]string{"work: {id: issue.id, key: \"{project.key}-{issue.number}\", project: project.key}\n      answer", "work: {key: issue.number}\n      answer"}, `needs "id"`},
+
+		// People.
+		"an account with no name":  {[]string{"  label: Tracker user ID\n", ""}, `people needs "label"`},
+		"a mention of no person":   {[]string{`mention: "@[{id}]"`, `mention: "@everyone"`}, "names nobody: it needs {id}"},
+		"a mention of an agent":    {[]string{`mention: "@[{id}]"`, `mention: "@{account}"`}, `names {account}, which nothing here fills: "id"`},
+		"a mention over two lines": {[]string{`mention: "@[{id}]"`, `mention: "@[{id}]\n"`}, "holds a character nobody can see"},
+		"a hint of one company's":  {[]string{"Open **Profile** in the tracker", "Open **Profile** in {company.workspace}"}, "names {company.workspace}, which nothing here fills"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := Parse(tracker(t, c.replace...))

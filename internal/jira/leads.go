@@ -8,13 +8,9 @@ import (
 //
 // The walk itself is [org.Organization.LeadsBy] — which seat owns a scope is
 // a question about the org chart, and the tracker's only contribution is
-// naming the field and reporting what the walk found in Jira's own
-// vocabulary.
+// reporting what the walk found in Jira's own vocabulary.
 func LeadsFrom(o *org.Organization) map[string]string {
-	leads, report := o.LeadsBy(org.Scope{
-		OfUnit: func(u *org.Unit) string { return u.Project },
-		OfRole: func(r *org.Role) string { return r.Project },
-	})
+	leads, report := o.LeadsBy(org.ProjectScope)
 	for _, unled := range report.Unled {
 		// A unit that owns a project and has nobody leading it. LOUD,
 		// because the consequence is invisible: every issue in that

@@ -2619,6 +2619,21 @@
     "HumanContact": {
       "additionalProperties": false,
       "properties": {
+        "accounts": {
+          "additionalProperties": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null"
+            ]
+          },
+          "description": "The person's accounts at connected apps, each under the connection's name in integrations: an app whose module says how it knows a person.",
+          "type": [
+            "object",
+            "null"
+          ]
+        },
         "atlassian_account_id": {
           "type": [
             "string",
