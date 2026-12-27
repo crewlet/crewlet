@@ -285,7 +285,7 @@ func (c *client) send(ctx context.Context, message io.Reader) error {
 			}
 			last = char
 		}
-		if errors.Is(readErr, io.EOF) {
+		if readErr == io.EOF { // itself: an error with one in it is a stream that broke off
 			break
 		}
 		if readErr != nil {
