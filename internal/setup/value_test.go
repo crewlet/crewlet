@@ -86,8 +86,7 @@ func TestAFieldJudgesItsValue(t *testing.T) {
 }
 
 // A VENDOR-ISSUED IDENTIFIER IS HELD TO ITS SHAPE AND NEVER MINTED: a
-// Scaleway Organization ID or secret key is a UUID, an access key SCW and 17
-// capital letters or digits, and a value Crewlet made up would name nothing.
+// value Crewlet made up would name nothing at the vendor.
 func TestAnIdentifierShapeHoldsAPasteAndRefusesAMint(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -98,9 +97,6 @@ func TestAnIdentifierShapeHoldsAPasteAndRefusesAMint(t *testing.T) {
 		{setup.ShapeUUID, "11111111-2222-4333-8444-555555555555", true},
 		{setup.ShapeUUID, "11111111-2222-4333-8444-55555555555", false},
 		{setup.ShapeUUID, "11111111222243338444555555555555", false},
-		{setup.ShapeScalewayAccessKey, "SCWABCDEFGHIJ0123456", true},
-		{setup.ShapeScalewayAccessKey, "SCWABCDEFGHIJ012345", false},
-		{setup.ShapeScalewayAccessKey, "scwabcdefghij0123456", false},
 		{setup.ShapeMetaToken, "EAAGm0PX4ZCpsBA" + strings.Repeat("Zx9", 12), true},
 		{setup.ShapeMetaToken, "EAAGm0PX4Z", false},
 		{setup.ShapeMetaToken, "eaaGm0PX4ZCpsBA" + strings.Repeat("Zx9", 12), false},
@@ -118,7 +114,7 @@ func TestAnIdentifierShapeHoldsAPasteAndRefusesAMint(t *testing.T) {
 			t.Errorf("%s: the refusal quotes the value", tc.shape)
 		}
 	}
-	for _, shape := range []setup.Shape{setup.ShapeUUID, setup.ShapeScalewayAccessKey, setup.ShapeAppleAdsKey,
+	for _, shape := range []setup.Shape{setup.ShapeUUID, setup.ShapeAppleAdsKey,
 		setup.ShapeAppleAdsID} {
 		if value, err := shape.Mint(func() string { return "minted" }); err == nil || value != "" {
 			t.Errorf("%s minted %q", shape, value)

@@ -158,9 +158,9 @@ func TestALiveOfferKeepsTheCatalogsFactsAndMarksItsScopeRead(t *testing.T) {
 		t.Errorf("an unscoped lane = %+v, want neither scoped nor read", unscoped)
 	}
 	// THE VENDOR'S PAGE IS THE VENDOR'S, beside what the catalog keeps.
-	const page = "https://cloud.digitalocean.com/account/api/tokens"
-	paged := liveOffer(seataccess.Options{Lane: seataccess.LaneDigitalOcean, Rotatable: true},
-		seataccess.Options{Lane: seataccess.LaneDigitalOcean, ActionURL: page})
+	const page = "https://gitlab.com/-/user_settings/personal_access_tokens"
+	paged := liveOffer(seataccess.Options{Lane: seataccess.LaneGitLab, Rotatable: true},
+		seataccess.Options{Lane: seataccess.LaneGitLab, ActionURL: page})
 	if !paged.Rotatable || paged.ActionURL != page {
 		t.Errorf("a live offer with a page = %+v, want it rotatable with its page", paged)
 	}

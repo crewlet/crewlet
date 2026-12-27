@@ -295,6 +295,7 @@ var namedRoutes = map[string]map[string]namedRoute{
 		"xiaomi-token-plan-ams":         {signs: "XIAOMI_TOKEN_PLAN_AMS_API_KEY"},
 		"xiaomi-token-plan-sgp":         {signs: "XIAOMI_TOKEN_PLAN_SGP_API_KEY"},
 		"llama.cpp":                     {address: "LLAMA_BASE_URL", signs: "LLAMA_API_KEY"},
+		"openai-codex":                  {}, // a kept sign-in alone
 	},
 	// 1.5.30, measured.
 	"antigravity-cli": {
