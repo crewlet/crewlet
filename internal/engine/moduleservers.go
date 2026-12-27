@@ -45,8 +45,7 @@ func (e *Engine) moduleServers(ctx context.Context, c *Company, seat *org.Role) 
 	for _, name := range slices.Sorted(maps.Keys(c.connections)) {
 		conn := c.connections[name]
 		agent := conn.Module.Agent
-		if agent == nil || len(agent.Servers) == 0 || !conn.On(seat.Handle()) || seat.LimitOn(name).Off ||
-			conn.ToFillIn(seat.Handle(), e.LookupSecret) != "" {
+		if agent == nil || len(agent.Servers) == 0 || !conn.On(seat.Handle()) || seat.LimitOn(name).Off {
 			continue
 		}
 		caller, err := e.moduleCaller(conn)
@@ -60,7 +59,7 @@ func (e *Engine) moduleServers(ctx context.Context, c *Company, seat *org.Role) 
 			if err != nil {
 				report := log.ErrorContext
 				if _, missing := errors.AsType[*module.Missing](err); missing {
-					report = log.InfoContext
+					report = log.DebugContext // said on the connection's page, and found on every pass
 				}
 				report(ctx, "module_server_unconfigured", "connection", name, "server", server.Name,
 					"seat", seat.Handle(), "error", err)

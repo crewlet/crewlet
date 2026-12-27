@@ -211,6 +211,11 @@ func TestWhoHasTheVendorsOwnServers(t *testing.T) {
 	if got := vendor.askedWith(); len(got) != 0 {
 		t.Errorf("the desk's servers were asked with %q for agents that have none", got)
 	}
+	for _, handle := range []string{"bob", "cleo"} {
+		if got := deskToolsOf(e, handle); len(got) != 0 {
+			t.Errorf("%s, who is off at the desk or held from it, has %q", handle, got)
+		}
+	}
 	if got, want := deskToolsOf(e, "eve"), []string{"desk_close", "desk_find", "desk_report"}; !slices.Equal(got, want) {
 		t.Errorf("Eve, who has no token, has %q, want %q", got, want)
 	}
