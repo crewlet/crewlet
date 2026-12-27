@@ -397,6 +397,16 @@ export function runnerAct(step: AssistantPlanStep, at: StepFacts): RunnerAct {
   if (at.held?.where.at === "app" && at.identity !== null) {
     return { kind: "save_key", file: at.held, identity: at.identity };
   }
+  // A FILE FOR AN AGENT'S OWN FORM fills it as the step's button opens it, and the
+  // person saves it there beside what else the form asks.
+  if (at.held?.where.at === "app") {
+    return {
+      kind: "wait",
+      why: "The file the browser step downloaded is ready on the form: check it and save it there.",
+      way: "open",
+      reread: true,
+    };
+  }
   // A KEY STEP WITH NO KEY HELD is the runner's until that is final, and then
   // one it says it cannot do: never the person's buttons on a running plan.
   if (at.identity !== null) {

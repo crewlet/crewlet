@@ -49,6 +49,9 @@ type PlanBrowser struct {
 	// one file.
 	Upload string `json:"upload,omitempty"`
 	Field  string `json:"field,omitempty"`
+	// Seat is the agent whose own form at an installed module holds Field, by its
+	// handle, "" for a field of the company's form.
+	Seat string `json:"seat,omitempty"`
 	// Identity is the agent and the lane whose identity takes that file,
 	// where the upload page is an agent's identity sheet.
 	Identity *PlanBrowserIdentity `json:"identity,omitempty"`
@@ -81,6 +84,9 @@ func (b *PlanBrowser) validate() error {
 	if b.Field != "" && b.Upload == "" {
 		return fmt.Errorf("%w: a step's upload field is on its upload step", ErrInvalid)
 	}
+	if b.Seat != "" && b.Field == "" {
+		return fmt.Errorf("%w: a step's file goes to a field of the agent's form", ErrInvalid)
+	}
 	if i := b.Identity; i != nil && (b.Upload == "" || b.Field != "" || i.Seat == "" ||
 		i.Agent == "" || i.Lane == "" || i.LaneName == "") {
 		return fmt.Errorf("%w: a step's upload identity names its agent and lane on its upload "+
@@ -105,7 +111,9 @@ type PlanRun struct {
 	At string `json:"at"`
 	// Replaces is the identity the step's upload page kept when a done run
 	// ended (an agent's key the new one replaces), "" for none: that page's
-	// step is done only once another identity is kept there.
+	// step is done only once another identity is kept there. For an agent's own
+	// form at a module it is the agent, whose setup stood already: nothing says
+	// which key that form holds, so the person says the step is done.
 	Replaces string `json:"replaces,omitempty"`
 	// Attempt is which run of the step since it was last made current this
 	// was, from 1: the dashboard runs a step again by itself only once after

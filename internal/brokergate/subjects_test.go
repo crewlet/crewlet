@@ -242,8 +242,6 @@ var anotherVocabulary = map[driftKey]string{
 		"record probes (internal/assistant/catalog/interact.go)",
 	{"cards", "integration-agent-form"}: "the link table's screen of the form a module asks of " +
 		"one agent, beside the last",
-	{"catalog", "integration-agent-form"}: "the same screen, where a setup plan links it " +
-		"(internal/assistant/catalog/plan.go)",
 	{"control", "browser.control"}: "the component internal/browser/control's logger names its " +
 		"lines with (logging.Get), as browser.screen names the screen's, which a reader of a " +
 		"node's log filters on and this engine never publishes",

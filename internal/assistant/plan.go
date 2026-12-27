@@ -226,22 +226,22 @@ func (s *Service) movePlan(ctx context.Context, p iam.Principal, card assistantd
 			if err := stale(st); err != nil {
 				return err
 			}
-			return claimRefusal(built, at[i], st, c)
+			return claimRefusal(at[i], st, c)
 		}
 		apply = func(st *assistantdomain.PlanState) { plan.Claim(built, st, step, c) }
 	case PlanReleaseStep:
 		c := opts.claim
 		refuse = func(st assistantdomain.PlanState) error {
 			if held, ok := st.Claims[step]; !ok || held != c {
-				return fmt.Errorf("%w: %s holds no such claim to hand back", ErrPlanStep, plan.Quoted(built, at[i]))
+				return fmt.Errorf("%w: %q holds no such claim to hand back", ErrPlanStep, at[i].Title)
 			}
 			return nil
 		}
 		apply = func(st *assistantdomain.PlanState) { delete(st.Claims, step) }
 	case PlanSkipStep:
 		if at[i].State != wire.PlanOptional {
-			return wire.PlanCard{}, fmt.Errorf("%w: %s is needed, so it cannot be skipped",
-				ErrPlanStep, plan.Quoted(built, at[i]))
+			return wire.PlanCard{}, fmt.Errorf("%w: %q is needed, so it cannot be skipped",
+				ErrPlanStep, at[i].Title)
 		}
 		refuse = stale
 		apply = func(st *assistantdomain.PlanState) {
@@ -262,7 +262,7 @@ func (s *Service) movePlan(ctx context.Context, p iam.Principal, card assistantd
 			plan.Release(st, step)
 		}
 	case PlanReopenStep:
-		if err := reopenRefusal(built, at[i]); err != nil {
+		if err := reopenRefusal(at[i]); err != nil {
 			return wire.PlanCard{}, err
 		}
 		// A RUN OF THE PLAN IN PROGRESS ENDS FIRST, as Stop ends it, so no
@@ -375,9 +375,9 @@ func chatRefusal(move PlanMove, built wire.PlanCard, t assistantdomain.Transcrip
 		case mode == wire.PlanAuto && current && plan.KeyIdentity(built, cur.ID) != nil:
 			// THE CHOICE PRESSES THE STEP UNDER WAY ([plan.Choose]), and a key's
 			// save is the person's own press in the view, as a resume's is.
-			return fmt.Errorf("%w: %s saves a key, a credential that only the person's own press on "+
+			return fmt.Errorf("%w: %q saves a key, a credential that only the person's own press on "+
 				"the card saves, so “%s” is theirs to press there; name that press and why in one "+
-				"sentence", ErrPlanStep, plan.Quoted(built, cur), wire.PlanLabelAuto)
+				"sentence", ErrPlanStep, cur.Title, wire.PlanLabelAuto)
 		}
 	case PlanResumeStep:
 		cur, ok := plan.Current(built)
@@ -392,17 +392,17 @@ func chatRefusal(move PlanMove, built wire.PlanCard, t assistantdomain.Transcrip
 				"for them; asked to do it for them, make the mode move to auto", ErrPlanStep,
 				wire.PlanLabelAuto)
 		case !ok || cur.ID != step:
-			return fmt.Errorf("%w: %s is not the plan's current step; only the current one is worked",
-				ErrPlanStep, plan.Quoted(built, st))
+			return fmt.Errorf("%w: %q is not the plan's current step; only the current one is worked",
+				ErrPlanStep, st.Title)
 		case live:
-			return fmt.Errorf("%w: %s is being worked in the browser now; say so, and that the plan "+
-				"records how it ends", ErrPlanStep, plan.Quoted(built, st))
+			return fmt.Errorf("%w: %q is being worked in the browser now; say so, and that the plan "+
+				"records how it ends", ErrPlanStep, st.Title)
 		case plan.KeyIdentity(built, step) != nil:
-			return fmt.Errorf("%w: %s saves a key, a credential that only the person's own press on "+
-				"the card saves; name that press and why in one sentence", ErrPlanStep, plan.Quoted(built, st))
+			return fmt.Errorf("%w: %q saves a key, a credential that only the person's own press on "+
+				"the card saves; name that press and why in one sentence", ErrPlanStep, st.Title)
 		case !st.AwaitsPress && (st.Kind != wire.PlanOutside || st.Browser == nil):
-			return fmt.Errorf("%w: %s is not a step the plan runs by itself, so there is nothing to "+
-				"start; say what it waits on, as the plan beside the question says", ErrPlanStep, plan.Quoted(built, st))
+			return fmt.Errorf("%w: %q is not a step the plan runs by itself, so there is nothing to "+
+				"start; say what it waits on, as the plan beside the question says", ErrPlanStep, st.Title)
 		case st.Kind == wire.PlanOutside && st.Browser != nil && !c.desktop:
 			return fmt.Errorf("%w: %s", ErrPlanStep, fromWeb)
 		}
@@ -434,9 +434,9 @@ func samePlanRefusal(move PlanMove, built wire.PlanCard, recorded int, step stri
 			"holds for their press, so each step waits for their own press on the card: name that "+
 			"press", ErrPlanStep, reached)
 	case move != PlanStop && st.AwaitsPress:
-		return fmt.Errorf("%w: %s, and %s waits for their own press on the card, since it changed "+
+		return fmt.Errorf("%w: %s, and %q waits for their own press on the card, since it changed "+
 			"or was made current again after they started the plan: name that press", ErrPlanStep,
-			reached, plan.Quoted(built, st))
+			reached, st.Title)
 	}
 	return nil
 }
@@ -457,14 +457,14 @@ func staleRevision(seen, now int) error {
 // reopenRefusal is why a reopen of step would change nothing, nil where it
 // would not: a step not done, or one that stays done once the plan's own
 // record of it is cleared, since Crewlet reads it from what is set up now.
-func reopenRefusal(built wire.PlanCard, step wire.PlanStep) error {
+func reopenRefusal(step wire.PlanStep) error {
 	switch {
 	case step.State != wire.PlanDone:
-		return fmt.Errorf("%w: %s is %s, not done, so there is nothing to do again", ErrPlanStep,
-			plan.Quoted(built, step), step.State)
+		return fmt.Errorf("%w: %q is %s, not done, so there is nothing to do again", ErrPlanStep,
+			step.Title, step.State)
 	case !step.Reopenable:
-		return fmt.Errorf("%w: %s stays done: Crewlet reads it from what is set up now, not "+
-			"from the plan, so doing it again starts from its own page", ErrPlanStep, plan.Quoted(built, step))
+		return fmt.Errorf("%w: %q stays done: Crewlet reads it from what is set up now, not "+
+			"from the plan, so doing it again starts from its own page", ErrPlanStep, step.Title)
 	}
 	return nil
 }
@@ -477,21 +477,20 @@ func reopenRefusal(built wire.PlanCard, step wire.PlanStep) error {
 // browser reaches and one it does not may pick different acts for one run
 // (run it again, or ask about it), and the first claim decides. The tab that
 // took the round may move on to another act in it, as its own state moves.
-func claimRefusal(built wire.PlanCard, step wire.PlanStep, st assistantdomain.PlanState,
-	c wire.PlanClaim) error {
+func claimRefusal(step wire.PlanStep, st assistantdomain.PlanState, c wire.PlanClaim) error {
 	held, taken := st.Claims[step.ID]
 	switch {
 	case st.Mode != wire.PlanAuto:
 		return fmt.Errorf("%w: the person has not chosen “%s” for this plan", ErrPlanStep,
 			wire.PlanLabelAuto)
 	case plan.Finished(step.State):
-		return fmt.Errorf("%w: %s is already %s", ErrPlanStep, plan.Quoted(built, step), step.State)
+		return fmt.Errorf("%w: %q is already %s", ErrPlanStep, step.Title, step.State)
 	case slices.Contains(st.AwaitPress, step.ID):
-		return fmt.Errorf("%w: %s waits for the person's “%s” on the card", ErrPlanStep, plan.Quoted(built, step),
+		return fmt.Errorf("%w: %q waits for the person's “%s” on the card", ErrPlanStep, step.Title,
 			wire.PlanLabelContinue)
 	case taken && held.Round == c.Round && (held.Act == c.Act || held.Tab != c.Tab):
-		return fmt.Errorf("%w: %s was already started from one of the person's tabs; it starts "+
-			"again only at their “%s” or “%s” on it", ErrPlanStep, plan.Quoted(built, step), wire.PlanLabelContinue,
+		return fmt.Errorf("%w: %q was already started from one of the person's tabs; it starts "+
+			"again only at their “%s” or “%s” on it", ErrPlanStep, step.Title, wire.PlanLabelContinue,
 			wire.PlanLabelRetry)
 	}
 	return nil
@@ -667,8 +666,8 @@ func (s *Service) checkStep(ctx context.Context, read exec.Grant, card wire.Plan
 		return s.runCheck(ctx, read, step)
 	}
 	if step.Field == "" && step.Kind != wire.PlanCrewlet && step.Kind != wire.PlanOutside {
-		return wire.PlanCheck{}, fmt.Errorf("%w: %s is read from what it changes, never said done",
-			ErrPlanStep, plan.Quoted(card, step))
+		return wire.PlanCheck{}, fmt.Errorf("%w: %q is read from what it changes, never said done",
+			ErrPlanStep, step.Title)
 	}
 	if step.Field == "" {
 		return wire.PlanCheck{Outcome: wire.PlanCheckAttested, Said: "You said this is done.", At: now}, nil

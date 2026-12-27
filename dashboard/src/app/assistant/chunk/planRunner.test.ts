@@ -168,6 +168,8 @@ test("the runner works each step, watches it, or says why it waits", () => {
     file: file("app"),
     identity,
   });
+  // A FILE FOR AN AGENT'S OWN FORM is the person's to save, beside what else it asks.
+  expect(runnerAct(key, facts({ held: file("app") }))).toMatchObject({ kind: "wait", way: "open" });
   // NO KEY HELD (its hold over, the app restarted): the runner waits until
   // that is final, then says it cannot save one.
   expect(runnerAct(key, facts({ held: file("downloads"), identity }))).toEqual({
