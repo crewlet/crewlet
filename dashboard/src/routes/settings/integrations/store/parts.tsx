@@ -70,6 +70,7 @@ export function Asks({ asks, also = false }: { asks: ModuleAsks; also?: boolean 
               <InlineCode>{host}</InlineCode>
             </p>
           ))}
+          <p>Ask Crewlet may work on these sites in your browser, once you start it.</p>
         </Row>
       )}
       {asks.program && (

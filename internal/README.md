@@ -138,7 +138,7 @@
 | `providers/llm/llmtest` | A scripted-model provider for tests that drives the tool host through its real MCP session, as a harness does |
 | `providers/llm/wiretest` | TEST-ONLY: a stand-in model provider over HTTP, answering each API a harness asks a model in from one script, so a real harness runs with no vendor and no key. |
 | `providers/llm/harness` | The only model backend: drives a vendor's own harness as a process, with a seat home per call, the seat's tools served as one MCP server, and a spent sign-in benched on this node. |
-| `providers/llm/harness/boxrun` | One child of a harness run inside a box that has no network, all of it carried over one exec. |
+| `providers/llm/harness/boxrun` | One child of a harness run in a box closed to the network, all of it carried over one exec. |
 | `providers/llm/harness/childrun` | One child of a harness: started in a process group of its own, its output captured into files, and ended with everything that it started. |
 | `providers/llm/harness/harnessprofile` | The harness profile table (`profiles.yaml`): what each harness accepts, the merge of an entry's `overrides` and the rules a merged profile is held to; a leaf so `config` can judge entries against it. |
 | `providers/llm/harness/webgate` | The proxy a harness call's web fetch goes through, one per call: public addresses, and what the entry names. |
@@ -273,6 +273,7 @@
 | `origin` | records where a failure left the engine's own code: a deferred stamp names the function a failure passed through. |
 | `issuereport` | The defects the engine finds in itself, as typed records; a relay files them as GitHub issues for a company that opts in. |
 | `errorcount` | Counts the lines this node logs at error, by name, over the last hour, for the Advisor to find what keeps coming back. |
+| `email/mailread` | Says what is in an email: one plain text with what a person would see and marks around what one would not, its files by what they are, and what is odd about it. It opens nothing and decides nothing. |
 | `email` | Agents' email (ADR-3915): an agent's address, the names no agent may have, and the rules that bind whatever in the engine carries a message. |
 | `email/mailproof` | Says who wrote a message and whether SPF, DKIM and DMARC prove it: yes, no, or nobody can tell. It asks the DNS through whoever calls it. |
 | `email/mailtext` | Reads a message's header lines, addresses and character sets, one way for every part of the engine's email. |

@@ -1,0 +1,48 @@
+⟦subject⟧ Re: Order 4711 – new delivery address
+
+⟦text⟧
+Hi,
+
+thanks for the quick answer! Please send it to the new address ⟦link 1: https://maps.example.com/?q=Hafenstra%C3%9Fe+12⟧ instead:
+
+- Hafenstraße 12
+- 20457 Hamburg
+
+Best,
+Dana
+
+⟦quoted, which the writer says are earlier messages⟧
+On Mon, Nov 30, 2026 at 4:02 PM Support <support@agents.example.com> wrote:
+> Hello Dana,
+>
+> your order 4711 leaves our warehouse on Wednesday.
+>
+> Support
+
+=====
+{
+  "header": {
+    "message_id": "CAF1x7vS=second@mail.example.com",
+    "in_reply_to": [
+      "a81f0c2e@agents.example.com"
+    ],
+    "references": [
+      "CAF1x7vQ=first@mail.example.com",
+      "a81f0c2e@agents.example.com"
+    ],
+    "date": "2026-12-01T09:14:07Z",
+    "subject": "Re: Order 4711 – new delivery address",
+    "to": [
+      {
+        "name": "Support",
+        "address": "support@agents.example.com"
+      }
+    ],
+    "cc": [
+      {
+        "name": "Olsen, Kim",
+        "address": "kim@example.net"
+      }
+    ]
+  }
+}

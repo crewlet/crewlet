@@ -478,7 +478,7 @@ func TestAQuestionsBoxTakesWhatWasHeldForIt(t *testing.T) {
 		held = e.questionOnLine.Load()
 		return len(p), nil
 	})
-	err := e.startQuestionBox(cell)(t.Context(), []string{"/home/crewlet"}, []string{"sh"}, strings.NewReader("a question"), during, io.Discard)
+	err := e.startQuestionBox(cell, []string{"/home/crewlet"})(t.Context(), []string{"sh"}, strings.NewReader("a question"), during, io.Discard)
 	if err == nil || !held || e.questionOnLine.Load() {
 		t.Errorf("it ended with %v; its memory was held during: %v, and after: %v", err, held, e.questionOnLine.Load())
 	}
@@ -488,7 +488,7 @@ func TestAQuestionsBoxTakesWhatWasHeldForIt(t *testing.T) {
 		t.Errorf("the runtime was called with %q", runs)
 	}
 	e.questionOnLine.Store(true)
-	if err := e.startQuestionBox(cell)(t.Context(), nil, []string{"sh"}, strings.NewReader(""), io.Discard, io.Discard); !errors.Is(err, errNoQuestionRoom) {
+	if err := e.startQuestionBox(cell, nil)(t.Context(), []string{"sh"}, strings.NewReader(""), io.Discard, io.Discard); !errors.Is(err, errNoQuestionRoom) {
 		t.Errorf("with no memory for it, it ended with %v", err)
 	}
 }

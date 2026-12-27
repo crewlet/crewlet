@@ -266,6 +266,7 @@ test("an install says all it asks for, then writes the one entry", async () => {
     "Version 2.1.0, made by acme.",
     "api.stripe.com",
     "dashboard.stripe.com",
+    "Ask Crewlet may work on these sites in your browser, once you start it.",
     "stripe-docs",
     "Stripe key, one for the company",
     "Stripe user ID",

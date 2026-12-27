@@ -22,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/selfprofile"
 	"github.com/crewlet/crewlet/internal/settingsfile"
+	"github.com/crewlet/crewlet/internal/shortcopy"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -261,15 +262,20 @@ func TestEveryRefusalOfAnOrderIsAnsweredAndRecordedAsItIs(t *testing.T) {
 // an engine that can't run, a copy that only a restart has written again, too few copies, a role that
 // nobody else has. Nor is one to wait for a start alone that may fail each time: the node takes orders
 // between two. WHICH NODE IS FORCED is said, which isn't the one to see to, and forcing isn't offered
-// where what this node holds may be all there is, nor without a word where that couldn't be told.
+// where what this node holds may be all there is, nor where that may turn out in a minute, nor without a word
+// where it couldn't be told.
 //
 // Mutation: answer every node that is needed alike, or every node that is away; have a person wait until a
-// node has started; name no node; or offer forcing alike whether the copies were compared or not.
+// node has started; name no node; or offer forcing alike whether the copies were compared or not, or whoever just crashed.
 func TestAPersonIsToldToWaitOnlyForWhatPasses(t *testing.T) {
 	t.Parallel()
 	const waits, forced = "wait for it, or force node-b to go all the same", ", or force node-b to go all the same"
 	const fills = "wait until no copy lacks any: one is filled by itself, or by restarting its node where that one's stream_copy_short alarm says so"
+	const told, mayLose = "wait until that can be told", ", which may lose messages that only its copies hold"
+	const yet = `, and don't force node-b yet: the copies on "node-c" may turn out within a minute or two to lack messages that its own hold`
 	away := func(nodes ...coord.NodeAway) error { return &engine.OthersAway{Nodes: nodes} }
+	early := func(refusal error) error { return &engine.HoldsMore{Refusal: refusal, FirstStart: []string{"node-c"}} }
+	once := []shortcopy.Settling{{Member: "node-c", Starts: 1}}
 	restarts, drained := coord.NodeAway{Node: "node-c", Reason: coord.AwayRestart}, coord.NodeAway{Node: "node-d", Reason: coord.AwayDrain}
 	for _, tc := range []struct {
 		err  error
@@ -298,9 +304,38 @@ func TestAPersonIsToldToWaitOnlyForWhatPasses(t *testing.T) {
 		{&engine.BrokerNeedsNode{Node: "node-b", Aside: []string{"node-c"}}, `restart "node-c" first` + forced},
 		{&engine.ListUnwritten{Node: "node-b"},
 			"restart it first, then stop it, or force node-b to go, and do without it until it is started"},
-		{&engine.HoldsMore{Refusal: away(restarts)}, waits + ", which may lose messages that only its copies hold"},
+		{early(&engine.BrokerNeedsNode{Node: "node-b", Settling: once}), told + yet},
+		{early(&engine.BrokerNeedsNode{Node: "node-b", FewMembers: true, Settling: once}), told + yet},
+		{early(&engine.BrokerNeedsNode{Node: "node-b", Off: []string{"node-d"}, Settling: once}), `start "node-d" first, then ` + told + yet},
+		{early(&engine.BrokerNeedsNode{Node: "node-b", Stopped: []string{"node-d"}, StoppedStreams: 1, Settling: once}), `restart "node-d" first, then ` + told + yet},
+		{early(&engine.BrokerNeedsNode{Node: "node-b", Unlisted: []string{"node-d"}, Settling: once}), `restart "node-d" first, then ` + told + yet},
+		{early(&engine.BrokerNeedsNode{Node: "node-b", Off: []string{"node-d"}, Aside: []string{"node-e"}, Settling: once}),
+			`start "node-d" and restart "node-e" first, then ` + told + yet},
+		{&engine.HoldsMore{Refusal: &engine.BrokerNeedsNode{Node: "node-b", Short: []string{"node-c"}, ShortStreams: 1, Settling: once},
+			Lacking: []string{"node-c"}, Likely: true, FirstStart: []string{"node-c"}}, fills + yet},
+		{&engine.HoldsMore{Refusal: &engine.BrokerNeedsNode{Node: "node-b", Short: []string{"node-c"}, ShortStreams: 1, Settling: []shortcopy.Settling{{Member: "node-c", Starts: 2}}},
+			Lacking: []string{"node-c"}, Likely: true}, fills + forced + mayLose},
+		{early(&engine.BrokerNeedsNode{Node: "node-b", Settling: []shortcopy.Settling{{Member: "node-c", Starts: 1}, {Member: "node-d", Starts: 2}}}),
+			told + `, look at why "node-d" didn't stay up` + yet},
+		{&engine.HoldsMore{Refusal: &engine.BrokerNeedsNode{Node: "node-b", Settling: []shortcopy.Settling{{Member: "node-c", Starts: 3}, {Member: "node-d", Starts: 2}}}},
+			told + `, look at why "node-c" and "node-d" didn't stay up` + forced + mayLose},
+		{&engine.HoldsMore{Refusal: &engine.BrokerNeedsNode{Node: "node-b", Settling: []shortcopy.Settling{{Member: "node-c", Starts: 2}}}, Lacking: []string{"node-d"}},
+			told + `, look at why "node-c" didn't stay up, and don't force node-b: copies on "node-d" lack messages that its own hold`},
+		{&engine.HoldsMore{Refusal: &engine.BrokerNeedsNode{Node: "node-b", Short: []string{"node-c"}, ShortStreams: 1}, Lacking: []string{"node-c"}}, fills},
+		{&engine.HoldsMore{Refusal: &engine.BrokerNeedsNode{Node: "node-b", Short: []string{"node-c"}, ShortStreams: 1}, Lacking: []string{"node-c"}, Likely: true},
+			fills + forced + mayLose},
+		{&engine.HoldsMore{Refusal: away(restarts), Lacking: []string{"node-c"}, Likely: true}, waits + mayLose},
+		{&engine.HoldsMore{Refusal: away(restarts)}, waits + mayLose},
+		{early(away(restarts)), "wait for it" + yet},
+		{&engine.HoldsMore{Refusal: away(restarts), Lacking: []string{"node-c"}, Likely: true, FirstStart: []string{"node-c"}}, "wait for it" + yet},
+		{early(&engine.ListUnwritten{Node: "node-b"}), "restart it first, then stop it" + yet},
+		{early(&engine.RolesNeedNode{Node: "node-b", Alone: true}), "have another node do that first" + yet},
+		{early(&engine.WouldNotStart{Node: "node-b", Reason: "no such key"}), "put that right and ask again" + yet},
+		{early(engine.ErrNodeUndecided), "ask again" + yet},
+		{&engine.HoldsMore{Refusal: away(restarts), Lacking: []string{"node-d"}, FirstStart: []string{"node-c"}},
+			`wait for it, and don't force node-b: copies on "node-d" lack messages that its own hold`},
 		{&engine.HoldsMore{Refusal: engine.ErrNodeUndecided},
-			"ask again, or force node-b to go without knowing, which may lose messages that only its copies hold"},
+			"ask again, or force node-b to go without knowing" + mayLose},
 		{&engine.HoldsMore{Refusal: engine.ErrNodeUndecided, Lacking: []string{"node-c"}},
 			`ask again, and don't force node-b: copies on "node-c" lack messages that its own hold`},
 		{&engine.HoldsMore{Refusal: away(restarts), Lacking: []string{"node-c", "node-d"}},

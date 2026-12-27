@@ -225,7 +225,11 @@ func describe(w io.Writer, offer modulesapi.Offer, name string) {
 		}
 	}
 	section("Sends requests to", now.Hosts)
-	section("Links people to pages at", now.Links)
+	links := slices.Clone(now.Links)
+	if len(links) > 0 {
+		links = append(links, "Ask Crewlet may work on these sites in a person's browser, once they start it.")
+	}
+	section("Links people to pages at", links)
 	var secrets, trips, writes, reads, checks, parts, events, reworded []string
 	for _, s := range now.Secrets {
 		whose := "the company's"
