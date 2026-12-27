@@ -20,6 +20,7 @@
   - `internal/agent/builtin.TestCancelFollowUpNamesTheOtherFollowUpToolsOnlyToAReaderOfferedThem`
   - `internal/agent/builtin.TestWithdrawAskDescribesOnlyWhatItsSeatHas`
   - `internal/agent/builtin.TestAGrowthRefusalNamesAToolToAskWithOnlyWhereTheSeatIsOfferedIt`
+  - `internal/agent/builtin.TestACallAboveItsToolIsSentToTheOneForIt`
   - `internal/agent/builtin.TestAnArtifactCommentAskingAPersonIsRefusedNamingOnlyItsCallersTools`
   - `internal/agent/builtin.TestNoAuthorsDecisionMayOfferAGrant`
   - `internal/capability.TestYourAccessNamesRequestAccessOnlyToASeatOfferedIt`

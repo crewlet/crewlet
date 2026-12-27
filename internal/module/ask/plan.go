@@ -138,8 +138,23 @@ type PlanWrite struct {
 	Reads []module.Kept `json:"-"`
 }
 
+// Above is a call that comes to more than the file has its tool ask for. What a call comes
+// to can depend on what is there, so this is no fault of the program's: it is a [*Refused]
+// to whoever has no words of their own for it.
+type Above struct {
+	Class, Most growth.Class
+}
+
+func (a *Above) Error() string {
+	return fmt.Sprintf("This call is %s, and its tool asks an administrator for %s at most.", a.Class, a.Most)
+}
+
+// Unwrap is a as a refusal.
+func (a *Above) Unwrap() error { return &Refused{Said: a.Error()} }
+
 // Plan has the program say what agent's call of t would change. Nothing is changed. Its
-// error is a [*Refused] where the program says that there is nothing to ask about.
+// error is a [*Refused] where the program says that there is nothing to ask about, and an
+// [*Above] where the call is another tool's to make.
 func (a *Asker) Plan(ctx context.Context, agent string, t *module.Tool, args map[string]any) (*Plan, error) {
 	asked, err := a.called(ctx, DoPlan, planWithin, agent, t, args)
 	if err != nil {
@@ -154,8 +169,7 @@ func (a *Asker) Plan(ctx context.Context, agent string, t *module.Tool, args map
 		return nil, p.Refused
 	}
 	if p.Class.Rank() > t.Asks.For.Rank() {
-		return nil, a.fault(host.Broke, "its answer to %q is of the class %s, and the file says that %s asks for %s at most",
-			DoPlan, p.Class, t.Name, t.Asks.For)
+		return nil, &Above{Class: p.Class, Most: t.Asks.For}
 	}
 	c, sent := &calls{asker: a, do: DoPlan, may: may}, 0
 	for i := range p.Writes {
