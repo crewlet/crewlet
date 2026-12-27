@@ -36,6 +36,19 @@
 // time has its chance first ([Duty.given]). So after every node was down past the grace,
 // the issuer is asked before anybody is signed out.
 //
+// # Where nobody asks
+//
+// The holder writes down when it began the last pass that left nothing past its time
+// open ([coord.IssuerPass]), and every node that checks cookies reads it ([Watch]). Once
+// it is older than the hour and the grace, a sign-in the issuer hasn't confirmed for as
+// long is UNKNOWN there: 503, never a sign-out. A session can so go unconfirmed for twice
+// that time: up to one before the last pass, and one after it.
+//
+// ONE PERSON'S TROUBLE HOLDS NO PASS UP, nor does one session this build can't read, or
+// it would raise the alarm and cost each other unconfirmed sign-in a 503: a pass counts
+// where the issuer has confirmed anybody within the hour and everybody past their time
+// was asked about.
+//
 // # A silent issuer, and one that refuses
 //
 // A holder begins with ONE sign-in and goes on with the rest once that is answered, and

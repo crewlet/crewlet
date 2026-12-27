@@ -424,7 +424,7 @@ func (e *Engine) IAM() *iamdomain.Reader {
 // for the node: it holds the company's push key and the tokens signed under it.
 func (c *core) openDevices(e *Engine) error {
 	opts := pushdevice.Options{
-		Records: e.backends.Fleet, Identity: c.iamReader, Cipher: e.cipher, External: e.externalBase,
+		Records: e.backends.Fleet, Identity: judgedDirectory{c.iamReader, e}, Cipher: e.cipher, External: e.externalBase,
 		Secret: func(ctx context.Context) (string, error) {
 			// MINTED WHEREVER IT IS MISSING: no row is derived under it that a
 			// new one would orphan, and the devices made for a lost one come

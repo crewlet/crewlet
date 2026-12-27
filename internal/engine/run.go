@@ -61,6 +61,7 @@ import (
 	personinbox "github.com/crewlet/crewlet/internal/inbox" // a PERSON'S, apart from the seat's (internal/agent/inbox)
 	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/issuercheck"
 	"github.com/crewlet/crewlet/internal/issuereport"
 	"github.com/crewlet/crewlet/internal/maintenance"
 	"github.com/crewlet/crewlet/internal/mcp"
@@ -609,6 +610,10 @@ type Engine struct {
 	// issuerChecked is the duty that asks the issuer again whether its sign-ins stand
 	// ([Engine.IssuerChecks]), nil on a node with no issuer.
 	issuerChecked atomic.Pointer[issuerChecked]
+
+	// issuerWatch is this node's view of whether any node still does
+	// ([Engine.IssuerWatch]), nil on one that serves no API.
+	issuerWatch atomic.Pointer[issuercheck.Watch]
 
 	// sandboxWaiter is this node's completion poll, for the boxes it launched,
 	// which also claims the launch-node watch ([sandbox.Waiter]). It starts

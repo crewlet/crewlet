@@ -77,6 +77,27 @@ func (f *Fleet) DeleteIssuerCheck(_ context.Context, id uuid.UUID, version uint6
 	return true, nil
 }
 
+// IssuerPass reads the last finished pass.
+func (f *Fleet) IssuerPass(context.Context) (coord.IssuerPass, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.issuerPass.Finished.IsZero() || f.storedNow().Sub(f.issuerPassWritten) >= coord.IssuerCheckRetention {
+		return coord.IssuerPass{}, false, nil
+	}
+	return f.issuerPass, true, nil
+}
+
+// PutIssuerPass keeps p in place of the last.
+func (f *Fleet) PutIssuerPass(_ context.Context, p coord.IssuerPass) error {
+	if err := p.Validate(); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.issuerPass, f.issuerPassWritten = p, f.storedNow()
+	return nil
+}
+
 // keepCheck writes c at a new version, under the twin's lock.
 func (f *Fleet) keepCheck(c coord.IssuerCheck) coord.IssuerCheck {
 	f.issuerCheckVersion++

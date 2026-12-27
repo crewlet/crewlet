@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -68,6 +69,11 @@ type Identity struct {
 	// an ABSENCE is unknown rather than somebody who is gone, since the
 	// position beside it may cover records the rows never took.
 	Unproven bool
+
+	// Unasked reports that the session is an issuer's sign-in nobody can vouch for:
+	// nobody has asked the issuer about it for the hour and the grace. The asking
+	// node's own reading, never a peer's.
+	Unasked bool
 
 	// Session and Person are the rows, each three-valued in its own right
 	// through its Found field.
@@ -195,7 +201,8 @@ const (
 
 	// RowStalled is a node that cannot answer: the applier is more than
 	// [statelog.StallGrace] behind, the person's bucket is deferred, or
-	// the replicated estate could not be read at all.
+	// the replicated estate could not be read at all. Or no node asks the
+	// issuer about its sign-ins any more ([ErrIssuerUnasked]).
 	//
 	// THE DEFERRED ARM IS WHY THIS IS NOT DERIVABLE FROM THE LAG ALONE. A
 	// node holding one record from a newer peer whose scope covers this
@@ -546,8 +553,16 @@ func Standing(b Bearer, identity Identity, err error) Validation {
 		return Validation{Row: RowBehind, Bearer: b,
 			Detail: "this node has not applied the session's start record yet"}
 	}
+	if identity.Unasked {
+		return Validation{Row: RowStalled, Bearer: b, Err: ErrIssuerUnasked,
+			Detail: "the issuer hasn't confirmed the sign-in for longer than the hour and the grace, and no node can say it did"}
+	}
 	return Validation{Row: RowValid, Bearer: b}
 }
+
+// ErrIssuerUnasked is a session no row ends, of a sign-in through the issuer that no
+// node asks it about any more ([Identity.Unasked]).
+var ErrIssuerUnasked = errors.New("session: nobody asks the issuer whether this sign-in still stands")
 
 // unprovenAbsence is a row missing from a copy that is out of service
 // ([Identity.Unproven]): 503, never a sign-out.
