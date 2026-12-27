@@ -339,7 +339,7 @@ type NodeRuntime interface {
 	// nil on a node with no reporter.
 	IssueReports() queries.IssueReportReader
 
-	// Email is what this node knows of agents' email, for `email_status`.
+	// Email is how agents' email stands, as this node has it, for `email_status`.
 	Email() queries.EmailReader
 
 	// ExecutorTails reads a running executor's live output from the node

@@ -139,6 +139,31 @@ func TestWhatIsNotReadYetIsANo(t *testing.T) {
 	offBecause(t, e, "with the hold lifted")
 }
 
+// WHOEVER ASKS HOW EMAIL STANDS IS TOLD OF A STOP THAT THE NODE HASN'T HEARD OF, since they
+// may lift none on the word that none stands: the stop comes off the store, and a store that
+// doesn't answer is no answer.
+//
+// Mutation: answer the node's own copy, or an unread stop as none.
+func TestAStopTheNodeHasNotHeardOfIsAnswered(t *testing.T) {
+	t.Parallel()
+	fleet := &deafFleet{memoryFleet: coordmem.NewFleet()}
+	e := emailNode(fleet.memoryFleet, "node-a", emailCompany(t, emailDoc))
+	e.backends.Fleet = fleet
+	stop, _, err := fleet.CreateEmailStop(t.Context(), coord.EmailStop{By: "jane-doe", ByKind: iam.ActorHuman,
+		Reason: "a customer complained", At: time.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := e.EmailState(t.Context())
+	if err != nil || !got.Enabled || got.Stop == nil || *got.Stop != stop || len(got.Off) == 0 || got.Off[0].Why != EmailOffStopUnread {
+		t.Errorf("a node that has read nothing yet answers %+v (%v), want jane's stop beside that it hasn't read it", got, err)
+	}
+	fleet.away = true
+	if got, err := e.EmailState(t.Context()); err == nil {
+		t.Errorf("with the store away a node answers %+v, want no answer", got)
+	}
+}
+
 // THE STOP WINS OVER THE SWITCH ON EVERY NODE UNTIL SOMEBODY LIFTS IT: no revision that
 // has email on changes that, nor a store that stops telling the nodes, which keep what
 // they read and hear the lift once they can. A watch that answered and ended is begun
@@ -186,8 +211,8 @@ func TestTheStopWinsUntilItIsLifted(t *testing.T) {
 	})
 }
 
-// deafFleet is a fleet store whose watch of the stop can end, and stay refused. The case
-// says so while the node watches, so what it says has a lock.
+// deafFleet is a fleet store whose watch of the stop can end, and that can stay away. The
+// case says so while the node watches, so what it says has a lock.
 type deafFleet struct {
 	*memoryFleet
 	mu   sync.Mutex
@@ -203,6 +228,15 @@ func (f *deafFleet) WatchEmailStop(ctx context.Context) (<-chan coord.EmailStopU
 	}
 	ctx, f.end = context.WithCancel(ctx) //nolint:gosec // ended by fall or with the test's own context
 	return f.memoryFleet.WatchEmailStop(ctx)
+}
+
+func (f *deafFleet) EmailStop(ctx context.Context) (coord.EmailStop, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.away {
+		return coord.EmailStop{}, false, errors.New("the store is away")
+	}
+	return f.memoryFleet.EmailStop(ctx)
 }
 
 // fall ends the watch that runs, and with away refuses the next until the store rises.

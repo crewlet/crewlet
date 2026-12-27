@@ -189,21 +189,30 @@ func (e *Engine) emailRulesOf(ctx context.Context, rules func() error) func() []
 	})
 }
 
-// EmailState is what a node knows of the company's email.
+// EmailState is how the company's email stands, as a node has it.
 type EmailState struct {
 	// Enabled is the switch in the settings the node runs.
 	Enabled bool
 	// Off is every reason why the company has no email at this moment, none while it has.
 	Off []EmailOff
-	// Stop is the stop that stands, nil for none and where the node hasn't read it.
+	// Stop is the stop that stands, nil for none.
 	Stop *coord.EmailStop
 }
 
-// EmailState is what this node knows of the company's email.
-func (e *Engine) EmailState() EmailState {
-	stop, _ := e.emailStopped()
+// EmailState is how the company's email stands: what this node goes by, which is in its
+// memory, and the stop itself OFF THE STORE, for whoever lifts it. The node's own copy can be
+// unread or a moment behind, and "none stands" has to be so.
+func (e *Engine) EmailState(ctx context.Context) (EmailState, error) {
+	stop, stands, err := e.backends.Fleet.EmailStop(ctx)
+	if err != nil {
+		return EmailState{}, fmt.Errorf("engine: read whether somebody stopped email: %w", err)
+	}
 	c := e.Company()
-	return EmailState{Enabled: c != nil && c.Config != nil && c.Config.Email.Enabled, Off: e.emailOffs(), Stop: stop}
+	state := EmailState{Enabled: c != nil && c.Config != nil && c.Config.Email.Enabled, Off: e.emailOffs()}
+	if stands {
+		state.Stop = &stop
+	}
+	return state, nil
 }
 
 // mailServer reports whether this node can be one of the company's mail servers, which

@@ -1,6 +1,7 @@
 package queries_test
 
 import (
+	"context"
 	"encoding/json"
 	"reflect"
 	"slices"
@@ -16,10 +17,19 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
-// emailOf is a node that knows this of the company's email.
+// emailOf is a node that has the company's email stand so.
 type emailOf engine.EmailState
 
-func (s emailOf) EmailState() engine.EmailState { return engine.EmailState(s) }
+func (s emailOf) EmailState(context.Context) (engine.EmailState, error) {
+	return engine.EmailState(s), nil
+}
+
+// unreadStop is a node whose store doesn't say whether somebody stopped email.
+type unreadStop struct{}
+
+func (unreadStop) EmailState(context.Context) (engine.EmailState, error) {
+	return engine.EmailState{}, coord.ErrUnavailable
+}
 
 // EMAIL'S STATUS SAYS WHETHER THERE IS ANY, EVERY REASON WHY NOT, WHO STOPPED IT AND HOW EACH
 // SERVER STANDS: a live node that says nothing is there and says so, one that is gone is
@@ -84,16 +94,18 @@ func TestTheStatusOfEmailSaysWhyThereIsNoneAndHowEachServerStands(t *testing.T) 
 	}
 }
 
-// A FLEET THAT CAN'T BE READ IS NO ANSWER, never a company without a server.
+// WHAT CAN'T BE READ IS NO ANSWER, never a company without a server or without a stop, which
+// somebody would take for one they may go on after.
 //
-// Mutation: answer the servers of a failed listing as none.
+// Mutation: answer the servers of a failed listing, or a stop nobody could read, as none.
 func TestTheStatusOfEmailIsNoAnswerWhereTheFleetIsUnread(t *testing.T) {
 	t.Parallel()
 	for name, s := range map[string]queries.Sources{
-		"the records": {Coord: coordmemory.New(), NodeStatuses: unreadableRecords{}},
-		"the leases":  {Coord: unreadableLeases{coordmemory.New()}, NodeStatuses: coordmemory.NewFleet()},
+		"the records": {Email: emailOf{}, Coord: coordmemory.New(), NodeStatuses: unreadableRecords{}},
+		"the leases":  {Email: emailOf{}, Coord: unreadableLeases{coordmemory.New()}, NodeStatuses: coordmemory.NewFleet()},
+		"the stop":    {Email: unreadStop{}, Coord: coordmemory.New(), NodeStatuses: coordmemory.NewFleet()},
 	} {
-		s.Email, s.FleetTime = emailOf{}, fleettime.New(nil, nil)
+		s.FleetTime = fleettime.New(nil, nil)
 		if got, err := registryOver(t, s).Answer(everyGrant(t), "email_status", nil); err == nil {
 			t.Errorf("without %s email_status answered %+v, want no answer", name, got)
 		}

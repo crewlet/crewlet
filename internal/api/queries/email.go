@@ -8,10 +8,10 @@ import (
 	"github.com/crewlet/crewlet/internal/engine"
 )
 
-// EmailReader is what the answering node knows of the company's email, from its memory
+// EmailReader is how the company's email stands, as the answering node has it
 // ([engine.Engine.EmailState]).
 type EmailReader interface {
-	EmailState() engine.EmailState
+	EmailState(ctx context.Context) (engine.EmailState, error)
 }
 
 // EmailStatus is `email_status`: whether the company's agents have email at this moment and
@@ -24,7 +24,8 @@ type EmailStatus struct {
 	On      bool `json:"on"`
 	// Off is every reason why there is none. Always a list.
 	Off []engine.EmailOff `json:"off"`
-	// Stop is the stop that stands, null for none.
+	// Stop is the stop that stands, null for none. OFF THE STORE, where the rest is what the
+	// answering node goes by: a node that hasn't heard of a stop yet still answers it.
 	Stop *EmailStop `json:"stop"`
 	// Nodes is every live node, by its id. Always a list.
 	Nodes []EmailNode `json:"nodes"`
@@ -58,14 +59,17 @@ type EmailNode struct {
 	Tests []coord.MailTest `json:"tests"`
 }
 
-// emailStatus answers `email_status`. Records that can't be read are no answer, never a
-// company without a server.
+// emailStatus answers `email_status`. What can't be read is no answer, never a company
+// without a server or a stop.
 func (s Sources) emailStatus(ctx context.Context, _ Params) (any, error) {
 	leases, records, err := s.liveStatuses(ctx, coord.NodeStatusRead{Mail: true})
 	if err != nil {
 		return nil, err
 	}
-	state := s.Email.EmailState()
+	state, err := s.Email.EmailState(ctx)
+	if err != nil {
+		return nil, err
+	}
 	out := EmailStatus{Enabled: state.Enabled, On: len(state.Off) == 0, Off: state.Off,
 		Nodes: make([]EmailNode, 0, len(leases))}
 	if out.Off == nil {

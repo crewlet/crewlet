@@ -209,7 +209,9 @@ func (f *fakeRuntime) Email() queries.EmailReader { return f.email }
 // emailState answers itself.
 type emailState engine.EmailState
 
-func (s emailState) EmailState() engine.EmailState { return engine.EmailState(s) }
+func (s emailState) EmailState(context.Context) (engine.EmailState, error) {
+	return engine.EmailState(s), nil
+}
 
 // EmailStops is the stop of email's store, nil where a case sets none.
 func (f *fakeRuntime) EmailStops() emailapi.Store { return f.emailStops }
