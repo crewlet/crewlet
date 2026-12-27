@@ -298,7 +298,7 @@ func restoreAll(ctx context.Context, b *config.Bootstrap, v backup.Verified, rep
 		}
 		// ONLY WHERE THIS RESTORE BROUGHT THE REGISTER BACK: one that a cluster kept, or got
 		// back with its own restore, knows more of what its nodes read than the backup does.
-		if err = restorePositions(ctx, b, broker, v.Manifest().Positions); err != nil {
+		if err = restorePositions(ctx, b, broker, v.Manifest()); err != nil {
 			return err
 		}
 		progress.Say("put back where every node stood before the backup's first copy")
@@ -326,17 +326,15 @@ func restoreAll(ctx context.Context, b *config.Bootstrap, v backup.Verified, rep
 	return nil
 }
 
-// restorePositions makes the restored register say what rows does ([backup.Manifest.Positions]).
-func restorePositions(ctx context.Context, b *config.Bootstrap, broker *jetstream.Coordination,
-	rows map[string]coord.NodePositions) error {
-
+// restorePositions makes the restored register say what m does ([backup.Manifest.Positions]).
+func restorePositions(ctx context.Context, b *config.Bootstrap, broker *jetstream.Coordination, m backup.Manifest) error {
 	openCtx, cancel := context.WithTimeout(ctx, jsprovision.Clustered(clusteredStream(b)).SequenceBudget())
 	defer cancel()
 	fleet, err := kv.OpenFleet(openCtx, broker.JetStream(), coordinationStoresOf(b).fleet)
 	if err != nil {
 		return fmt.Errorf("engine: open the restored fleet store: %w", err)
 	}
-	if _, err = fleet.RestorePositions(ctx, rows); err != nil {
+	if _, err = fleet.RestorePositions(ctx, m.Positions, m.PositionsUnread); err != nil {
 		return fmt.Errorf("engine: put back where every node stood: %w", err)
 	}
 	return nil

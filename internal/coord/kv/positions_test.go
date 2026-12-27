@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -95,10 +96,11 @@ func TestALaterBuildsRecordOfWhatItReadsIsReadPastThisBuildsBounds(t *testing.T)
 
 // A RESTORED REGISTER SAYS WHAT THE BACKUP READ BEFORE ITS FIRST COPY: a row written since is put back as its
 // node stamped it then, with no acknowledgement to measure a clock by, one that can't be read is replaced, and a node
-// that wrote its first since has none. A ROW NOBODY WROTE SINCE KEEPS THE STORE'S INSTANT: a new one would say that a
+// that wrote its first since has none. Of the rows that the backup couldn't read, one written again since goes too, and
+// one that still can't be read stays, for its node. A ROW NOBODY WROTE SINCE KEEPS THE STORE'S INSTANT: a new one would say that a
 // retired node had come back.
 //
-// Mutations: write every row; keep the acknowledgement; drop the stamp; leave the newcomer's row.
+// Mutations: write every row; keep the acknowledgement; drop the stamp; leave the newcomer's row, or the one written again; remove the unread.
 func TestARestoredRegisterSaysWhatWasReadBeforeTheCopies(t *testing.T) {
 	t.Parallel()
 	ctx, store := t.Context(), openFleet(t, embeddedNATS(t))
@@ -122,12 +124,22 @@ func TestARestoredRegisterSaysWhatWasReadBeforeTheCopies(t *testing.T) {
 	}
 	put("busy", at.Add(time.Minute), 9)
 	put("newcomer", at.Add(time.Minute), 9)
-	if _, err := store.positions.Put(ctx, coord.PositionKey("damaged"), []byte("{")); err != nil {
-		t.Fatal(err)
+	put("written-again", at.Add(time.Minute), 9)
+	for _, node := range []string{"damaged", "still.unread"} {
+		if _, err := store.positions.Put(ctx, coord.PositionKey(node), []byte("{")); err != nil {
+			t.Fatal(err)
+		}
 	}
 
-	if changed, err := store.RestorePositions(ctx, rows); err != nil || changed != 3 {
-		t.Fatalf("the restore changed %d rows (%v), want busy's, damaged's and newcomer's", changed, err)
+	unread := []string{"still.unread", "written-again"}
+	if changed, err := store.RestorePositions(ctx, rows, unread); err != nil || changed != 4 {
+		t.Fatalf("the restore changed %d rows (%v), want busy's, damaged's, newcomer's and written-again's", changed, err)
+	}
+	if _, left, err := store.ReadablePositions(ctx); err != nil || !slices.Equal(left, unread[:1]) {
+		t.Errorf("the rows that can't be read are %v's (%v), want %v's", left, err, unread[:1])
+	}
+	if err := store.positions.Purge(ctx, coord.PositionKey(unread[0])); err != nil {
+		t.Fatal(err)
 	}
 	got, err := store.Positions(ctx)
 	if err != nil || len(got) != len(rows) {

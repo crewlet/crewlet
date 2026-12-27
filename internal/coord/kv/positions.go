@@ -62,6 +62,27 @@ func (f *FleetStore) Positions(ctx context.Context) ([]coord.NodePositions, erro
 	return out, err
 }
 
+// ReadablePositions reads every node's row that decodes, and names the nodes of the others.
+func (f *FleetStore) ReadablePositions(ctx context.Context) (rows []coord.NodePositions, unread []string, err error) {
+	err = f.eachPositionKey(ctx, coord.PositionClass, "the log positions",
+		func(key string, value []byte, stored coord.Stored[coord.InPositions]) error {
+			if row, rowErr := positionRow(key, value, stored); rowErr != nil {
+				unread = append(unread, nodeOf(key))
+			} else {
+				rows = append(rows, row)
+			}
+			return nil
+		})
+	slices.Sort(unread)
+	return rows, unread, err
+}
+
+// nodeOf is the node whose row is under key, which the walk of the class has matched.
+func nodeOf(key string) string {
+	segments, _ := coord.DocumentSegments(key)
+	return segments[1]
+}
+
 // PositionsOf reads one node's row at its own key: one request, to the bucket's leader.
 func (f *FleetStore) PositionsOf(ctx context.Context, nodeID string) (coord.NodePositions, bool, error) {
 	key := coord.PositionKey(nodeID)
@@ -83,17 +104,22 @@ func (f *FleetStore) PositionsOf(ctx context.Context, nodeID string) (coord.Node
 // A ROW NOBODY WROTE SINCE STAYS AS IT IS, with the instant the store took it, which a retirement is judged by. The
 // others keep their writer's stamp, since that is when the node said so, without its acknowledgement: beside the new
 // instant the stamp measures no clock. A node with no row in rows wrote its first while the backup ran: it has none
-// again until it starts.
-func (f *FleetStore) RestorePositions(ctx context.Context, rows map[string]coord.NodePositions) (int, error) {
+// again until it starts. So has a node of unread, whose row the backup couldn't read, if the row can be read now: it
+// was written since. One that still can't stays, for its node to write again.
+func (f *FleetStore) RestorePositions(ctx context.Context, rows map[string]coord.NodePositions, unread []string) (
+	int, error) {
+
 	held := map[string]time.Time{} // by node
 	err := f.eachPositionKey(ctx, coord.PositionClass, "the restored log positions",
 		func(key string, value []byte, stored coord.Stored[coord.InPositions]) error {
 			row, err := positionRow(key, value, stored)
-			if err != nil {
-				row.At = time.Time{} // no write that rows holds
+			node := nodeOf(key)
+			switch {
+			case err == nil:
+				held[node] = row.At
+			case !slices.Contains(unread, node):
+				held[node] = time.Time{} // no write that rows holds
 			}
-			segments, _ := coord.DocumentSegments(key) // two of them, or the walk had skipped it
-			held[segments[1]] = row.At
 			return nil
 		})
 	if err != nil {

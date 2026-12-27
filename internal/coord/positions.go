@@ -244,6 +244,10 @@ type PositionRegister interface {
 	// reads would be N round trips for one answer.
 	Positions(ctx context.Context) ([]NodePositions, error)
 
+	// ReadablePositions is Positions with the nodes whose row doesn't decode named in unread,
+	// in order: for a backup, which one damaged row may not keep from being taken.
+	ReadablePositions(ctx context.Context) (rows []NodePositions, unread []string, err error)
+
 	// PositionsOf reads one node's row, false where the register has none: what a write
 	// that names one node asks, which may not wait on a listing. A row that doesn't decode
 	// matches [ErrPositionsUnreadable], here and in Positions; a silent store, [ErrUnavailable].

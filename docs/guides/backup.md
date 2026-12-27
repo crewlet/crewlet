@@ -113,7 +113,7 @@ The store carries a **position**: the replicated rows are derived from an ordere
 
 The manifest records the position **read from the copy itself**, not the live database: the checkpoint commits with the rows, so the position inside a file is the only one describing that file, and the applier ran throughout the copy. The hold and the assertion cover every registered domain, a domain at position zero included.
 
-It also keeps **where every node stood before the first copy** (`positions`), the nodes' rows in the positions register. The register is copied after the logs, so on a fleet that writes, its rows name records that the copied logs don't hold. Restored as they are, they would say that each node had read more than there is: a node would refuse its writes as if its log had lost records, and a [re-anchor](retention.md#re-anchoring-a-recreated-or-restored-log) would ask about a database that nobody replaced. So a restore puts the manifest's rows back, and a question that was open when the backup began is still open after it. A backup that can't read them fails.
+It also keeps **where every node stood before the first copy** (`positions`), the nodes' rows in the positions register. The register is copied after the logs, so on a fleet that writes, its rows name records that the copied logs don't hold. Restored as they are, they would say that each node had read more than there is: a node would refuse its writes as if its log had lost records, and a [re-anchor](retention.md#re-anchoring-a-recreated-or-restored-log) would ask about a database that nobody replaced. So a restore puts the manifest's rows back, and a question that was open when the backup began is still open after it. A backup fails if the register doesn't answer. A row that can't be read fails nothing: the manifest names its node (`positions_unread`), the command says so, and a restore leaves the row to its node, which writes it again when it starts.
 
 What else the coordination store says of a log needs nothing in the manifest. A wake feed's mark, a node's backup point and a person's read cursor each say "everything up to here", so a restore brings the ones that name a place past a restored log's end back to that end. Otherwise they would count the records written after the restore: the trim would delete them as backed up, and nobody would see them as unread.
 
@@ -558,7 +558,9 @@ bucket](#restoring-into-a-new-bucket) leaves out. Then:
 - **Put back where every node stood**, before any node starts, with the
   manifest's `positions` ([why](#what-crewlet-backup-produces)). A row
   that nobody wrote since the backup began stays as it is: the time of its
-  write says whether a retired node came back.
+  write says whether a retired node came back. The row of a node that
+  `positions` doesn't name goes, since it was first written while the backup
+  ran, and so does one of `positions_unread` that can be read now:
 
   ```sh
   bucket=crewlet_statelog_positions
@@ -568,11 +570,12 @@ bucket](#restoring-into-a-new-bucket) leaves out. Then:
     [ "$now" = "$(printf %s "$row" | jq -r .value.at)" ] && continue
     printf %s "$row" | jq -c '.value | del(.ack_within)' | nats kv put "$bucket" "$key"
   done
+  nats kv ls "$bucket" | grep '^node\.' | while read -r key; do
+    jq -e --arg key "$key" '.positions[$key]' manifest.json >/dev/null && continue
+    nats kv get --raw "$bucket" "$key" </dev/null | jq -e .node_id >/dev/null 2>&1 &&
+      nats kv purge -f "$bucket" "$key" </dev/null
+  done
   ```
-
-  Then remove the row of each node that `positions` doesn't name, which wrote
-  its first while the backup ran: `nats kv ls` lists the bucket's keys, the
-  rows are its `node.` keys, and `nats kv purge` removes one.
 - **Hold the coordination store to the restored logs**, before any node
   starts. It is copied after them, so a wake feed's mark, a node's backup point
   or a person's read cursor can count records that no restored log holds, and

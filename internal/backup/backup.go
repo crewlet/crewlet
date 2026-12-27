@@ -356,6 +356,11 @@ type Manifest struct {
 	// a restore puts them back. Nil without Streams: the register comes back with the
 	// cluster's own restore then.
 	Positions map[string]coord.NodePositions `json:"positions,omitzero"`
+
+	// PositionsUnread is the nodes whose row didn't decode then: a restore leaves such a row to
+	// its node, whose next write alone replaces it. A backup is taken all the same, since the
+	// row of a node that is gone would keep the fleet from every one.
+	PositionsUnread []string `json:"positions_unread,omitempty"`
 }
 
 // StoreArtifact describes one database copy inside a backup.
@@ -560,9 +565,10 @@ func HoldingFor(replicated bool) EstateHolding {
 	return HoldsNodeOnly
 }
 
-// PositionReader lists every node's row of the positions register.
+// PositionReader lists every node's row of the positions register, and the nodes whose row
+// doesn't decode.
 type PositionReader interface {
-	Positions(ctx context.Context) ([]coord.NodePositions, error)
+	ReadablePositions(ctx context.Context) (rows []coord.NodePositions, unread []string, err error)
 }
 
 // Service takes backups.
@@ -753,20 +759,26 @@ func (s *Service) placed(rows map[string]statelog.Position, where string) (
 	return out, nil
 }
 
-// positions is every node's row of the register now, by its key. ONE THAT CAN'T BE READ FAILS THE
-// BACKUP: left out, a restore would take its node for one that had never read anything.
-func (s *Service) positions(ctx context.Context) (map[string]coord.NodePositions, error) {
-	rows, err := s.rows.Positions(ctx)
+// positions reads every node's row of the register into m, by its key. A REGISTER THAT DOESN'T ANSWER
+// FAILS THE BACKUP: without the rows, a restore would take their nodes for ones that had never read
+// anything. A row that doesn't decode is named instead.
+func (s *Service) positions(ctx context.Context, m *Manifest) error {
+	rows, unread, err := s.rows.ReadablePositions(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("backup: read where every node stands, before the first copy: %w", err)
+		return fmt.Errorf("backup: read where every node stands, before the first copy: %w", err)
 	}
-	out := make(map[string]coord.NodePositions, len(rows))
+	m.Positions, m.PositionsUnread = make(map[string]coord.NodePositions, len(rows)), unread
 	for _, row := range rows {
 		// The store's instant isn't in the row, and by it an engine last ran there.
 		row.LastRan = row.Ran()
-		out[coord.PositionKey(row.NodeID)] = row
+		m.Positions[coord.PositionKey(row.NodeID)] = row
 	}
-	return out, nil
+	if len(unread) > 0 {
+		log.WarnContext(ctx, "backup_positions_unread", "nodes", strings.Join(unread, ","),
+			"detail", "their rows in the positions register don't decode, so the backup doesn't say where these "+
+				"nodes stood. Each writes its row again when it starts")
+	}
+	return nil
 }
 
 // Take writes a complete backup somebody asked for into dir and returns its
@@ -871,7 +883,7 @@ func (s *Service) take(ctx context.Context, dir string, scheduled bool) (_ Manif
 	defer release()
 
 	if s.conn != nil {
-		if manifest.Positions, err = s.positions(ctx); err != nil {
+		if err = s.positions(ctx, &manifest); err != nil {
 			return Manifest{}, err
 		}
 	}
