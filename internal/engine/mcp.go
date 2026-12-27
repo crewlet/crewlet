@@ -188,6 +188,11 @@ func serverDescriptions(cfg *config.Company) map[string]string {
 			out[cfg.MCPServers[i].Name] = d
 		}
 	}
+	for _, name := range cfg.Connections() {
+		if d, read := cfg.Connected(name); read {
+			out[name] = d.Title + ": " + d.Summary
+		}
+	}
 	return out
 }
 
@@ -504,6 +509,7 @@ func sharedSurface(c *Company, seat *org.Role) *tools.Registry {
 			reg.UnregisterOrigin(tools.Origin(server.Name))
 		}
 	}
+	takeOffModules(reg, c, seat)
 	return reg
 }
 
@@ -527,7 +533,7 @@ func limitSurface(reg *tools.Registry, seat *org.Role) {
 		if !fromMCP {
 			continue
 		}
-		tool, ok := entry.Tool.(*mcp.Tool)
+		tool, ok := entry.Tool.(interface{ RawName() string })
 		if !ok {
 			continue
 		}
@@ -603,7 +609,7 @@ func file(ctx context.Context, reg *tools.Registry, server string, change mcp.Ch
 	// so the name here is the builtin's, and removing by name would drop it.
 	for _, name := range change.Removed {
 		if entry, ok := reg.Lookup(name); ok {
-			if _, fromMCP := entry.FromMCP(); fromMCP {
+			if served(entry) {
 				reg.Unregister(name)
 			}
 		}

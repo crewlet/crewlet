@@ -1019,7 +1019,7 @@ server's own page:
 | `source` | Where the tool came from |
 |---|---|
 | `builtin` | Shipped by the engine, the [meet](../concepts/meets.md) tools too |
-| `mcp:<server>` | Discovered on an MCP server. `<server>` is the **bare** template name, never the per-role instance: two seats' children of one template are the same integration |
+| `mcp:<server>` | Discovered on an MCP server. `<server>` is the **bare** template name, never the per-role instance: two seats' children of one template are the same integration. A [connected module's](#a-connected-modules-tools) tools are filed the same way, under the connection's name |
 
 Those two are the whole grammar. A server that fails to start shows as a server
 with no tools, and as a row of its own: every node re-publishes its MCP servers
@@ -1034,6 +1034,18 @@ record carries each reason bounded, and the whole text is the node's
 `mcp_server_failed` log line, or `server_exited` for one that
 [went down after starting](#a-server-that-dies-or-will-not-start)). Clicking a
 server opens its own page: see [The MCP & tools page](#the-mcp--tools-page).
+
+### A connected module's tools
+
+A [module](../getting-started/configuration.md#connecting-an-installed-module) can bring tools of its own, written down in its `module.yaml`. No server runs for them: each call is one request, which the engine fills in, signs and sends itself.
+
+- **Its name is `<connection>_<tool>`**: `find` of the connection `stripe` is `stripe_find`, and a second connection to the same app has `stripe_eu_find`. A connection whose name leaves a tool no room, or gives it the name another connection's tool has, is refused as it is made. A tool that would take a built-in's name is left out, and the connection's row in **Settings → Integrations** names it.
+- **An agent has them where it is turned on** at the connection, all of them. [`mcp_limits`](#setting-each-tools-level) takes the connection's name as it takes a server's, and the module's own name for a tool.
+- **Each call goes out as the module's file says**: with the agent's own sign-in, or with the company's where the tool or the whole module has none for an agent.
+- **What comes back is somebody else's words**, so it stands in a [fence](../concepts/agent-runtime.md). Where the file names the parts of the answer that matter, the agent reads those alone. An answer over 64 KiB is refused, and the agent is told how to ask for less.
+- **A write that got no answer may have been done.** The agent is told so, and told to look before it asks again. The engine never sends one twice.
+- **A missing or refused key is a person's to fix.** The agent is told which one and where it is filled in, and to pass that on.
+- **A call is held to what the module says now.** An agent turned off, or a module updated, while a run is going has its next call refused and nothing sent.
 
 ### What every server lists
 
@@ -2071,7 +2083,7 @@ The **Tools** screen shows the strongest thing a tool's hints positively assert,
 
 ### A call is held to the schema its tool advertises
 
-Every call to one of the engine's own tools is checked against the JSON schema that tool hands the model, before the tool runs, whoever makes it (a seat's executor run over the tool bridge, a phase on the engine's host, an operator's assistant over `/operator/mcp`, or the work API). Every finding is named in one pass by its path and the shape the tool reads there ([ADR-0059](../../adr/0059-a-tools-contract-is-its-validators-and-every-fault-comes-back-at-once.md)). A third-party MCP server holds its own schema and is not checked here.
+Every call to one of the engine's own tools, or to a connected module's, is checked against the JSON schema that tool hands the model, before the tool runs, whoever makes it (a seat's executor run over the tool bridge, a phase on the engine's host, an operator's assistant over `/operator/mcp`, or the work API). Every finding is named in one pass by its path and the shape the tool reads there ([ADR-0059](../../adr/0059-a-tools-contract-is-its-validators-and-every-fault-comes-back-at-once.md)). A third-party MCP server holds its own schema and is not checked here.
 
 - **A value the tool would misread is refused before anything runs.** That covers:
   - a string or a number where `true` or `false` belongs;

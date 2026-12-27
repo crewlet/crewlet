@@ -310,7 +310,7 @@ export function screenFor(route: Resolved): ReactNode {
     case "integrations":
       // ONE PAGE FOR EVERY SELECTION, never keyed on it: the directory holds
       // its place and its readings while the detail beside it changes.
-      return <Integrations kind={route.kind} />;
+      return <Integrations kind={route.kind} module={route.module} />;
     case "atlas":
       return <Atlas />;
     case "atlas-changes":

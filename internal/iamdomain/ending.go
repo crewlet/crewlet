@@ -44,6 +44,10 @@ type Ended struct {
 	// Generation is the session generation an end of everybody's moved the
 	// company to, zero for any other.
 	Generation uint64
+
+	// Stood is where the rows stood that held a change of login or seat already, read
+	// after them: it has no record, so no position. Zero where one was written.
+	Stood Through
 }
 
 // EndSession is [Writer.CloseSession] by another node's author, for a session

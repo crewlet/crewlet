@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/crewlet/crewlet/internal/browser"
 	"github.com/crewlet/crewlet/internal/envref"
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/org"
@@ -219,6 +220,42 @@ func (c *Company) judgeConnection(p *problems, name, named string) {
 	case taken && named != "" && named != name:
 		p.add(path, ErrConflict, "%s is an installed module, whose own connection has that name; "+
 			"call this connection something else", name)
+	}
+	if d, read := c.Module(cmp.Or(named, name)); read && len(d.Tools) > 0 {
+		c.judgeToolNames(p, path, name, d)
+	}
+}
+
+// judgeToolNames holds the names a connection gives its module's tools to what
+// a harness takes, and to being nobody else's: each is the connection's name
+// and the tool's own ([module.ToolName]), and a harness is handed them as a
+// server of the connection's name, as it is an MCP server's.
+func (c *Company) judgeToolNames(p *problems, path Path, name string, d *module.Definition) {
+	if slices.Contains([]string{ToolServerName, claudeContainerServer, browser.ServerName}, name) {
+		p.add(path, ErrConflict, "%s is a name the engine gives tools of its own; call this connection something else", name)
+	}
+	if slices.ContainsFunc(c.MCPServers, func(s MCPServer) bool { return s.Name == name }) {
+		p.add(path, ErrConflict, "%s is an MCP server too, and an agent could not tell their tools apart; "+
+			"call this connection something else", name)
+	}
+	longest := slices.MaxFunc(d.Tools, func(a, b module.Tool) int { return cmp.Compare(len(a.Name), len(b.Name)) }).Name
+	if room := module.MaxConnectionName(longest); len(name) > room {
+		p.add(path, ErrShape, "%s is too long a name here: an agent would call one of its tools %s, which is longer "+
+			"than a model takes. Take a name of at most %d characters", name, module.ToolName(name, longest), room)
+	}
+	for _, other := range c.Connections() {
+		of, read := c.Connected(other)
+		if !read || other == name {
+			continue
+		}
+		for _, t := range d.Tools {
+			called := module.ToolName(name, t.Name)
+			own, _ := strings.CutPrefix(called, module.ToolName(other, ""))
+			if _, met := of.Tool(own); met && own != called {
+				p.add(path, ErrConflict, "%s and %s would both give an agent a tool called %s; "+
+					"call this connection something else", name, other, called)
+			}
+		}
 	}
 }
 

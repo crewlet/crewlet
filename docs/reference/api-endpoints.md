@@ -1274,9 +1274,9 @@ landed would hand back the first attempt's record (whose secret was shown to
 nobody) beside this attempt's value, a token that verifies against nothing. A
 mint answered `unknown` is retried as a new mint, and the one that may have
 landed is a token nobody holds, which expires. So its `503` carries
-`"outcome": "unknown"` and the `op_id` (which finds the attempt in the trail),
-and its `detail` says to mint again, not to send the `op_id` back as every other
-unknown here does.
+`"outcome": "unknown"`, the `op_id` (which finds the attempt in the trail) and
+the `credential` to revoke should the token be listed, and its `detail` says to
+mint again, not to send the `op_id` back as every other unknown here does.
 
 Presented as `Authorization: Bearer cwl_pat_…`, the token acts as its owner (a
 person's seat, or a service account's where bound to one) carrying the grants it
@@ -1964,7 +1964,7 @@ What the company installed is [`modules`](../getting-started/configuration.md#mo
 
 | Method | Path | Needs | Answer |
 |---|---|---|---|
-| `GET` | `/modules` | `config.read` | `{modules}`: every installed module, by name; empty on a node that runs no company |
+| `GET` | `/modules` | `config.read` | `{modules}`: every installed module, by name, each with its `logo`, `readme` and `licence` as `/modules/store` answers them; empty on a node that runs no company |
 | `GET` | `/modules/store` | `config.read` | What there is to install: `{off, problem, read_at, modules}`. `off` is a node that reads no list: [`modules.store`](../getting-started/configuration.md#modules) is `none`, or its engine ships no key to check one with; `problem` is why there is no list, or why the one shown is not the newest. A module is `{name, title, summary, category, publisher, logo, readme, licence, newest}`: `logo` is an SVG file, to be shown as an image only, `readme` is Markdown, and `newest` is `{version, source, digest, published, format, asks}`, null where every version needs a newer engine |
 | `POST` | `/modules/look` | `config.write` | The body is `{"name": "stripe"}`, a module of the store, or `{"address": "ghcr.io/acme/crewlet-stripe:2.1.0"}`, and beside either `"as"`, the name to install it under, if not its own. The node fetches the package from its public registry and answers an offer. An address without a version is the highest one that is three plain numbers |
 | `POST` | `/modules` | `config.write` | The body is the package file, at most 32 MiB, and `?as=` the name to install it under, if not its own. The node checks the file, has the company keep it, and answers an offer |

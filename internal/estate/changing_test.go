@@ -85,8 +85,17 @@ func (c *changer) SetGrants(_ context.Context, by ChangeAuthor, in GrantsChange)
 	return c.end("set grants", by, in)
 }
 
+func (c *changer) SetIdentity(_ context.Context, by ChangeAuthor, in iamdomain.IdentityEdit) (iamdomain.Ended, error) {
+	return c.end("set identity", by, in)
+}
+
 func (c *changer) ResetSecondFactor(_ context.Context, by ChangeAuthor, in PeopleChange) (iamdomain.Ended, error) {
 	return c.end("reset factor", by, in)
+}
+
+func (c *changer) IssuePasswordLink(_ context.Context, by ChangeAuthor, in iamdomain.PasswordLinkIssue) (
+	iamdomain.Ended, error) {
+	return c.end("password link", by, in)
 }
 
 func (c *changer) Invite(_ context.Context, by ChangeAuthor, in iamdomain.SealedInvitation) (
@@ -95,7 +104,7 @@ func (c *changer) Invite(_ context.Context, by ChangeAuthor, in iamdomain.Sealed
 	return iamdomain.InvitedSealed{Result: ended.Result, ID: in.ID, ExpiresAt: in.ExpiresAt}, err
 }
 
-func (c *changer) CreatePerson(_ context.Context, by ChangeAuthor, in iamdomain.SealedCreation) (
+func (c *changer) Create(_ context.Context, by ChangeAuthor, in iamdomain.SealedCreation) (
 	iamdomain.CreatedSealed, error) {
 	ended, err := c.end("create", by, in)
 	return iamdomain.CreatedSealed{Result: ended.Result, LinkExpiresAt: in.Link.ExpiresAt, LinkClosed: true}, err
@@ -120,7 +129,7 @@ func (c *changer) LinkIssuer(_ context.Context, by ChangeAuthor, in iamdomain.Is
 }
 
 func (c *changer) MintToken(_ context.Context, by ChangeAuthor, in iamdomain.TokenMint) (iamdomain.TokenMinted, error) {
-	ended, err := c.end("own token", by, in)
+	ended, err := c.end("token", by, in)
 	return iamdomain.TokenMinted{Result: ended.Result, Grants: in.Grants, ExpiresAt: linkUntil, Epoch: 3, Generation: 2}, err
 }
 
@@ -162,7 +171,12 @@ var linkUntil = fleettime.StoredDeadline(time.Unix(9000, 0).UTC())
 
 var (
 	aGrantsChange = GrantsChange{Person: "p-1", Reason: "their new role", OpID: "op-1", Grants: iamdomain.GrantsEdit{
-		Set: &[]iam.Grant{}, Add: []iam.Grant{iam.GrantWorklet}, Remove: []iam.Grant{iam.GrantAdmin}}}
+		Set: &[]iam.Grant{}, Add: []iam.Grant{iam.GrantWorklet}, Remove: []iam.Grant{iam.GrantAdmin}},
+		NameSealed: "a name"}
+	aLogin, noSeat = "jane.smith", ""
+	aMove          = iamdomain.IdentityEdit{PersonID: "p-1", Login: &aLogin, Seat: &noSeat, OpID: "op-1", Reason: "married"}
+	aPasswordLink  = iamdomain.PasswordLinkIssue{PersonID: "p-1", CredentialID: "c-1", Verifier: "check", ExpiresAt: linkUntil,
+		OpID: "op-1", Reason: "forgotten"}
 	anInvitation = iamdomain.SealedInvitation{ID: "i-1", EmailBlind: "blind", EmailSealed: "sealed", Verifier: "check",
 		Seat: "jane", Grants: []iam.Grant{iam.GrantWorklet}, ExpiresAt: linkUntil, OpID: "op-1", Reason: "hired"}
 	aCreation = iamdomain.SealedCreation{PersonID: "p-9", Kind: iam.KindPerson, Stage: iam.StageActive,
@@ -184,14 +198,16 @@ var (
 // everyChange is each change as the asking node makes it, by the name [changer]
 // records it under.
 var everyChange = map[string]asked{
-	"end sessions": ends(Changes.EndSessions),
-	"end everyone": ends(Changes.EndEveryone),
-	"suspend":      ends(Changes.Suspend),
-	"remove":       ends(Changes.Remove),
-	"unlink":       ends(Changes.RemoveIssuerLink),
-	"cancel":       ends(Changes.CancelInvitation),
-	"reactivate":   ends(Changes.Reactivate),
-	"reset factor": ends(Changes.ResetSecondFactor),
+	"end sessions":  ends(Changes.EndSessions),
+	"end everyone":  ends(Changes.EndEveryone),
+	"suspend":       ends(Changes.Suspend),
+	"remove":        ends(Changes.Remove),
+	"unlink":        ends(Changes.RemoveIssuerLink),
+	"cancel":        ends(Changes.CancelInvitation),
+	"reactivate":    ends(Changes.Reactivate),
+	"reset factor":  ends(Changes.ResetSecondFactor),
+	"set identity":  ownEnds(Changes.SetIdentity, aMove),
+	"password link": ownEnds(Changes.IssuePasswordLink, aPasswordLink),
 	"revoke": {aChange, func(x Changes, ctx context.Context) (statelog.Result, error) {
 		r, err := x.RevokeCredential(ctx, aChange)
 		return r.Result, err
@@ -208,7 +224,7 @@ var everyChange = map[string]asked{
 		return r.Result, err
 	}},
 	"create": {aCreation, func(x Changes, ctx context.Context) (statelog.Result, error) {
-		r, err := x.CreatePerson(ctx, aCreation)
+		r, err := x.Create(ctx, aCreation)
 		if err == nil && (r.LinkExpiresAt != linkUntil || !r.LinkClosed) {
 			err = fmt.Errorf("answered as %+v", r)
 		}
@@ -218,7 +234,7 @@ var everyChange = map[string]asked{
 	"own authenticator":  ownEnds(Changes.EnrolAuthenticator, anAuthenticator),
 	"own recovery codes": ownEnds(Changes.ReplaceRecoveryCodes, recoveryCodes),
 	"own link":           ownEnds(Changes.LinkIssuer, aLink),
-	"own token": {aToken, func(x Changes, ctx context.Context) (statelog.Result, error) {
+	"token": {aToken, func(x Changes, ctx context.Context) (statelog.Result, error) {
 		r, err := x.MintToken(ctx, aToken)
 		if err == nil && (r.ExpiresAt != linkUntil || r.Epoch != 3 || r.Generation != 2 || r.Grants == nil) {
 			err = fmt.Errorf("answered as %+v", r)
@@ -375,7 +391,7 @@ func TestALinkNotReadBackYetIsReadWhereItLanded(t *testing.T) {
 			n.peopleChanges = &changer{err: &iamdomain.NotReadBack{Result: endedAt.Result}}
 			n.people = &peopleRows{through: peopleAt(50)}
 		})
-		_, err := f.client.Changes(anAdministrator, peopleAt(50)).CreatePerson(t.Context(), aCreation)
+		_, err := f.client.Changes(anAdministrator, peopleAt(50)).Create(t.Context(), aCreation)
 		var unread *iamdomain.NotReadBack
 		if !errors.As(err, &unread) || unread.Result != endedAt.Result {
 			t.Fatalf("the create = %v, want it landed and not read back", err)
@@ -425,6 +441,44 @@ func TestAnOlderNodeIsPassedOverForAChange(t *testing.T) {
 				}
 				if made := len(older.calls()); made != 0 {
 					t.Errorf("a node of the older build made it %d times", made)
+				}
+			})
+		})
+	}
+}
+
+// A NAME IS SET WITH THE PERMISSIONS BESIDE IT OR NOT AT ALL: a node whose build
+// doesn't know the name is passed over with both, having set neither, and takes an
+// edit without one. Mutation: send the name to every node, set or not.
+func TestANodeThatKnowsNoNameSetsNoPermissionsBesideOne(t *testing.T) {
+	t.Parallel()
+	nameless := aGrantsChange
+	nameless.NameSealed = ""
+	for name, tc := range map[string]struct {
+		change       GrantsChange
+		older, newer int
+	}{
+		"with a name": {aGrantsChange, 0, 1},
+		"without one": {nameless, 1, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				f := newFleet(t, "data-a", "data-b")
+				_, first := f.first(t, f.client)
+				older, newer := &changer{}, &changer{}
+				first.set(func(n *fakeNode) {
+					n.peopleChanges, n.people = older, &peopleRows{through: peopleAt(50)}
+					n.undeclared = []string{"args.Change.NameSealed"}
+				})
+				f.other(first).set(func(n *fakeNode) {
+					n.peopleChanges, n.people = newer, &peopleRows{through: peopleAt(50)}
+				})
+				if _, err := f.client.Changes(anAdministrator, peopleAt(50)).SetGrants(t.Context(), tc.change); err != nil {
+					t.Fatal(err)
+				}
+				if a, b := len(older.calls()), len(newer.calls()); a != tc.older || b != tc.newer {
+					t.Errorf("the older build made it %d times and the newer %d, want %d and %d", a, b, tc.older, tc.newer)
 				}
 			})
 		})
