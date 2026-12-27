@@ -10,6 +10,16 @@ died() { grep -aqE '^(panic: |fatal error: |SIG|unexpected fault)|test timed out
 tails() { grep -aE '^    ( {4})?[a-z_]+_test\.go:[0-9]+:|^      |^ *=== NAME' "$1" | awk '/_test\.go:[0-9]+:/{f();n=0;h=$0;next} /=== NAME/{next} {a[n++]=$0} function f(){if(h=="")return;print "@@ " h;for(i=(n>11?n-11:0);i<n;i++)print substr(a[i],1,700)} END{f()}' | head -"${2:-150}"; }
 clean() { grep -vE '^20|^=== |^--- |^\s+--- |^(PASS|FAIL|ok)' /tmp/m.log | sed 's/^ *//; s/CREWLET_CHAT_LOG@\?//g; s/afterReanchor=false//' | cut -c1-420; }
 case $kind in
+gates) # make test-gates, as CI's build + vet runs it
+	sudo sysctl -q -w kernel.apparmor_restrict_unprivileged_userns=0
+	make test-gates > /tmp/m.log 2>&1; rc=$?
+	echo "== GATES rc $rc"; [ $rc = 0 ] && tail -n 6 /tmp/m.log | cut -c1-300 || { grep -E -- '--- FAIL|_test\.go:[0-9]+:|^FAIL|Error' /tmp/m.log | cut -c1-600 | head -60; tail -n 15 /tmp/m.log | cut -c1-400; }; exit $rc ;;
+pins) # BREAK|-...: the seeds that every run lives, under each break
+	for n in "$@"; do
+		git checkout -q -- .; [ "$n" = - ] || python3 "$PWD/../rig/brk.py" "$PWD/../rig" "$n" || exit 4
+		model; run '^(TestCopiesPutBackKeepTheRules|TestAFleetAgreesWhoIsEvicted)$' 15m
+		echo "== PINS $n: $(grep -c '^    --- PASS' /tmp/m.log) pass, red: $(grep -oE '^    --- FAIL: [^ ]*' /tmp/m.log | sed 's#.*FAIL: ##' | tr '\n' ' ')"
+	done ;;
 brk39) python3 "$PWD/../rig/brk3899.py" "$@" ;;
 flaky) bash "$PWD/../rig/flaky3861.sh" "$1" ;;
 stress) # REGEX COUNT TOGETHER [no: main's test] [how long an eviction waits]: the engine's test on one processor's time
