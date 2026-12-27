@@ -424,6 +424,14 @@ func TestAServersNoIsTheLastWordOnlyWhereItKnowsTheEmail(t *testing.T) {
 			first: peer{"RCPT": "451 4.7.1 later"}, second: peer{"MAIL": "-"}, dialled: []string{first, second},
 			want: smtptalk.Result{Outcome: smtptalk.Later, Step: smtptalk.StepRcpt, Code: 451, Enhanced: "4.7.1"},
 		},
+		"silent, and the second says later": {
+			first: peer{"greeting": "-"}, second: peer{"RCPT": "451 4.7.1 later"}, dialled: []string{first, second},
+			want: smtptalk.Result{Outcome: smtptalk.Later, Step: smtptalk.StepRcpt, Code: 451, Enhanced: "4.7.1"},
+		},
+		"silent, and the second says no at the greeting": {
+			first: peer{"greeting": "-"}, second: peer{"greeting": "554 5.7.1 no"}, dialled: []string{first, second},
+			want: smtptalk.Result{Outcome: smtptalk.Later, Step: smtptalk.StepGreeting},
+		},
 		"later, and the second says no": {
 			first: peer{"RCPT": "451 4.7.1 later"}, second: peer{"RCPT": "550 5.1.1 no"}, dialled: []string{first, second},
 			want: smtptalk.Result{Outcome: smtptalk.Refused, Step: smtptalk.StepRcpt, Code: 550, Enhanced: "5.1.1"},
