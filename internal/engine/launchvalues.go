@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"sync"
 	"time"
 
 	awsint "github.com/crewlet/crewlet/internal/aws"
@@ -26,7 +25,8 @@ import (
 // vendor asked once is cut off no sooner than its own client would leave it; an
 // issue of several requests, or one asked again, shares it. They are issued
 // side by side, so a slow one takes no other's time. One not issued by then is
-// withheld as not answered in time, and the launch goes on.
+// withheld as not answered in time, and the launch goes on. A running box's files are
+// refreshed within the same ([Engine.refreshTokenFiles]).
 const launchReadBound = awsint.ClientTimeout
 
 // launchValues is how one launch reads its seat's values: the seat's
@@ -150,13 +150,10 @@ func (e *Engine) launchMint(ctx context.Context, c, now *Company, seat *org.Role
 	bounded, cancel := context.WithTimeout(ctx, launchReadBound)
 	defer cancel()
 	env, tokens := e.seatResolver(bounded, now, holder, runTokenLife)
-	var issuing sync.WaitGroup
-	for t := tokens; t != nil; t = t.next {
-		if _, gone := withdrawn[t.name]; names[t.name] && !gone {
-			issuing.Go(func() { t.Lookup(t.name) })
-		}
-	}
-	issuing.Wait()
+	tokens.issueAll(func(name string) bool {
+		_, gone := withdrawn[name]
+		return names[name] && !gone
+	})
 	return env, &seatMint{kinds: e.mintedFor(now, seat.Handle()), token: tokens,
 		withdrawn: withdrawn, moved: moved}
 }

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
@@ -400,6 +401,46 @@ func TestTokenFilesAreRefreshedPerVariable(t *testing.T) {
 	}
 	if _, waiting := e.tokenWaits.said[job]; waiting {
 		t.Error("a job issued every token is still remembered as waiting")
+	}
+}
+
+// A VENDOR THAT DOES NOT ANSWER HOLDS UP NO REFRESH: what a box is given is issued side by
+// side, so each file whose vendor answers in time is written, and within a launch's bound,
+// since the poll asks only after this whether the job has ended. The one that got no
+// answer keeps what it holds, and is asked again.
+//
+// Not parallel: it reads the process-wide logger. Mutations, each red: issue them one
+// after another; no bound.
+func TestAVendorThatHangsHoldsUpNoRefresh(t *testing.T) {
+	logs := captureEngineLogs(t)
+	synctest.Test(t, func(t *testing.T) {
+		c, _, _ := valuesCompany(t, launchedSandbox)
+		e := &Engine{environ: config.MapSource{}, issuers: []seatIssuer{
+			&vendorIssuer{name: "HANGS", takes: 10 * launchReadBound},
+			&vendorIssuer{name: "SLOW", token: "token-slow", takes: launchReadBound - time.Second},
+			&vendorIssuer{name: "SLOWER", token: "token-slower", takes: launchReadBound - time.Millisecond},
+		}}
+		e.epoch.current.Store(c)
+		box := sandbox.NewFakeSandbox("box-1")
+		files := map[string]string{".tool/hangs": "${HANGS}", ".tool/slow": "${SLOW}", ".tool/slower": "${SLOWER}"}
+		for path := range files {
+			box.Put(path, "held")
+		}
+		began := time.Now()
+		e.refreshTokenFiles(t.Context(), []sandbox.SetupStep{{Name: "auth", Files: files}},
+			sandbox.PendingRun{TurnID: "t", LaunchID: "l", AgentHandle: "builder"}, box, takesEveryToken)
+		if took := time.Since(began); took != launchReadBound {
+			t.Errorf("the refresh took %v, want its bound, %v", took, launchReadBound)
+		}
+		for path, want := range map[string]string{".tool/hangs": "held", ".tool/slow": "token-slow", ".tool/slower": "token-slower"} {
+			if got, _ := box.ReadFile(t.Context(), path); string(got) != want {
+				t.Errorf("%s holds %q, want %q", path, got, want)
+			}
+		}
+	})
+	told := logs.records("sandbox_token_refresh_failed", "builder")
+	if len(told) != 1 || !strings.Contains(fmt.Sprint(told[0]), "no answer came in time") {
+		t.Errorf("the vendor that hangs is told as %v, want one line that no answer came in time", told)
 	}
 }
 

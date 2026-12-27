@@ -241,6 +241,19 @@ func (s *seatToken) issued() (issuedToken, bool) {
 	return s.token, true
 }
 
+// issueAll issues whatever the resolution has under a name that named holds, SIDE BY
+// SIDE: a vendor that is slow, or does not answer, takes no other's time. Every read
+// after it finds them settled.
+func (s *seatToken) issueAll(named func(name string) bool) {
+	var issuing sync.WaitGroup
+	for t := s; t != nil; t = t.next {
+		if named(t.name) {
+			issuing.Go(func() { t.Lookup(t.name) })
+		}
+	}
+	issuing.Wait()
+}
+
 // link is the chain's source for name, nil where the resolution issues none.
 func (s *seatToken) link(name string) *seatToken {
 	for t := s; t != nil; t = t.next {
@@ -392,6 +405,10 @@ func (e *Engine) refreshRunTokens(
 // steps defaults, read off the manager that reached the box. Each issued
 // variable's files are refreshed from its own source: one that cannot be
 // issued now leaves its files as they are, and the job's story names it.
+//
+// ISSUED WITHIN [launchReadBound]: the poll asks only after this whether the job has
+// ended, and gives both one bound of its own, which a vendor that never answers would
+// use up at every poll.
 func (e *Engine) refreshTokenFiles(
 	ctx context.Context, defaults []sandbox.SetupStep, run sandbox.PendingRun, box sandbox.Sandbox,
 	record sandbox.RecordHanded,
@@ -408,7 +425,10 @@ func (e *Engine) refreshTokenFiles(
 	if len(files) == 0 {
 		return
 	}
-	_, tokens := e.seatResolver(ctx, c, seat, refreshTokenLife)
+	bounded, cancel := context.WithTimeout(ctx, launchReadBound)
+	defer cancel()
+	_, tokens := e.seatResolver(bounded, c, seat, refreshTokenLife)
+	tokens.issueAll(func(name string) bool { return len(files[name]) > 0 })
 	job := run.TurnID + "/" + run.LaunchID
 	var (
 		story                 tokenWait
