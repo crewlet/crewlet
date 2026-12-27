@@ -4,7 +4,8 @@
 // fields, signed, and the hook renders and sends the mail. Off unless Tier A
 // sets `platform_mail`; then an invitation's link is mailed to the person
 // invited, and still shown once to whoever issued it. docs/guides/platform-mail.md
-// is the wire contract an operator's hook implements.
+// is the wire contract an operator's hook implements. Agents' email is another
+// thing, and package email's.
 //
 // # Template only
 //

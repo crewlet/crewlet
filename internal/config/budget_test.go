@@ -140,7 +140,7 @@ func TestACeilingBelowOneTokenIsRefusedAtTheKeyToRemove(t *testing.T) {
 
 // A CEILING BELOW ONE TOKEN IS REPORTED ONCE, WHICHEVER DOOR IT CAME IN BY.
 //
-// One rule decides what a ceiling may be ([org.TokenCeilings.Faults]): a
+// One rule decides what a ceiling may be ([org.CeilingFaults]): a
 // company's own block is held to it here and a seat's by the org model's
 // validation, which every company file runs through — and which the org chart
 // runs a runtime write through, a door no company file passes. Checked by both

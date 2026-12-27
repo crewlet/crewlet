@@ -9,8 +9,8 @@
 //
 // # Whose repository, and which change
 //
-// A company names the owners its code is under at each host, and nothing is read
-// of a repository under another ([Repository.Under]): an address in a chat or a
+// A company names the owners its code is under at each host, or a repository by
+// its whole path, and nothing is read of any other ([Repository.Under]): an address in a chat or a
 // task would else have the company's credentials read somebody else's code. No
 // host tells two repositories apart by case, so names are compared without it,
 // and the tracker keeps a change under its page in lower case ([Change.Ref]).
@@ -65,12 +65,13 @@ func (r Repository) Owner() string {
 	return ""
 }
 
-// Under reports whether r is under one of owners, or under a group of one.
+// Under reports whether r is under one of owners, or under a group of one, or is itself
+// one of them by its whole path. An owner's own name alone is no repository's path.
 func (r Repository) Under(owners []string) bool {
 	path := strings.ToLower(r.Path)
 	return slices.ContainsFunc(owners, func(owner string) bool {
 		owner = strings.ToLower(strings.TrimSpace(owner))
-		return owner != "" && strings.HasPrefix(path, owner+"/")
+		return owner != "" && (strings.HasPrefix(path, owner+"/") || path == owner && strings.Contains(path, "/"))
 	})
 }
 

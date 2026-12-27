@@ -289,9 +289,9 @@ type entryJob struct {
 }
 
 // entryJobs is every use the company makes of a model: each agent seat's phases,
-// by their chains, wherever the seat may be placed; and Ask Crewlet and the
-// Advisor, by the entry or the fleet each names, wherever the API is served
-// ([Engine.AdvisorClaim]).
+// by their chains, wherever the seat may be placed; and each helper
+// ([config.Company.HelperModels]), by the entry or the fleet it names, wherever the
+// API is served ([Engine.AdvisorClaim]).
 func entryJobs(c *Company) []entryJob {
 	var out []entryJob
 	if c.Models != nil && c.Org != nil {
@@ -317,8 +317,8 @@ func entryJobs(c *Company) []entryJob {
 			out = append(out, job)
 		}
 	}
-	for _, model := range []func() (string, error){c.Config.AssistantModel, c.Config.AdvisorModel} {
-		if ref, err := model(); err == nil {
+	for _, h := range c.Config.HelperModels() {
+		if ref, err := c.Config.HelperModel(h.Job); err == nil {
 			out = append(out, entryJob{entries: c.Config.FleetMembers(ref), runs: placement.NodeProfile.RunsIngress})
 		}
 	}

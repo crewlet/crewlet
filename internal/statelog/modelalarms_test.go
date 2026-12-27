@@ -109,9 +109,9 @@ func TestAModelThatCannotSignInSaysOnWhichNodes(t *testing.T) {
 	for want, m := range map[string]statelog.ModelCondition{
 		`default's sign-in was refused on "n2" at 2026-10-28T11:59:00Z: 401`: {RefusedAt: modelsAt.Add(-time.Minute),
 			RefusedOn: "n2", RefusedSaid: "401"},
-		`nothing signs default in on "n2", where an agent, Ask Crewlet or the Advisor runs on it`: {
+		`nothing signs default in on "n2", where an agent, Ask Crewlet, the Advisor or a check of email runs on it`: {
 			NoSignInOn: []string{"n2"}},
-		`nothing signs default in on "n1", "n2", "n3" and 2 more, where an agent, Ask Crewlet or the Advisor runs on it`: {
+		`nothing signs default in on "n1", "n2", "n3" and 2 more, where an agent, Ask Crewlet, the Advisor or a check of email runs on it`: {
 			NoSignInOn: []string{"n1", "n2", "n3", "n4", "n5"}},
 	} {
 		m.Key = "default"

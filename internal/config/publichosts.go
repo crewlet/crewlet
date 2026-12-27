@@ -35,7 +35,7 @@ func (c *Company) validatePublicHosts() error {
 			p.add(at, ErrShape, "%q is not a lower-case host name such as www.acme.example (no scheme, "+
 				"port or path)", host)
 		case privateSuffix(host):
-			p.add(at, ErrConflict, "%q is a name only a private network resolves; a check reads public "+
+			p.add(at, ErrConflict, "%q is no name on the public internet; a check reads public "+
 				"hosts only", host)
 		case slices.Contains(c.PublicHosts[:i], host):
 			p.add(at, ErrConflict, "%q is listed twice", host)
@@ -44,11 +44,12 @@ func (c *Company) validatePublicHosts() error {
 	return p.err()
 }
 
-// privateSuffix reports a name under a suffix only a private network
-// resolves: localhost (RFC 6761), local (RFC 6762), home.arpa (RFC 8375) and
-// internal.
+// privateSuffix reports a name under a suffix that is set aside, so the public DNS
+// never answers for it: localhost, test and invalid (RFC 6761), local (RFC 6762),
+// onion (RFC 7686), home.arpa (RFC 8375) and internal (ICANN). `example` is one too,
+// and is left out for the documents that show an example.
 func privateSuffix(host string) bool {
-	for _, suffix := range []string{"localhost", "local", "internal", "home.arpa"} {
+	for _, suffix := range []string{"localhost", "test", "invalid", "local", "onion", "home.arpa", "internal"} {
 		if host == suffix || strings.HasSuffix(host, "."+suffix) {
 			return true
 		}

@@ -332,6 +332,35 @@ func TestASourceTheDocumentBringsComesAndGoes(t *testing.T) {
 	}
 }
 
+// A CONNECTION THIS NODE CAN'T READ JUST NOW KEEPS ITS STANDING: that its module could not
+// be read says nothing of what the company connects, and when it was last read whole is
+// what its entries are retired by. One the company disconnected keeps none.
+func TestAConnectionThatCanNotBeReadKeepsItsStanding(t *testing.T) {
+	t.Parallel()
+	const desk = integration.Kind("desk")
+	company := &config.Company{Name: "acme"}
+	company.Integrations.Connections = map[string]config.Connection{"desk": {}}
+	brought := &fakeSource{kind: desk}
+	brought.set(world(t, t0, originA), nil)
+	there := []collect.Source{brought}
+	h := newHarness(t, func(o *collect.Options) {
+		o.More = func() []collect.Source { return there }
+		o.Input = func(context.Context) (collect.Input, bool) { return collect.Input{Config: company}, true }
+	})
+	h.tick(0)
+	read := mustLoad(t, h)[desk]
+	there = nil
+	h.tick(time.Hour)
+	if now, kept := mustLoad(t, h)[desk]; brought.reads != 1 || !kept || !now.LastCompleteAt.Equal(read.LastCompleteAt) || !read.LastCompleteAt.Equal(t0) {
+		t.Errorf("read %d times, its standing was %+v and is %+v, kept: %v", brought.reads, read, now, kept)
+	}
+	company.Integrations.Connections = nil
+	h.tick(time.Hour)
+	if _, kept := mustLoad(t, h)[desk]; kept {
+		t.Error("a connection the company no longer has keeps its standing")
+	}
+}
+
 func mustLoad(t *testing.T, h *harness) map[integration.Kind]collect.Status {
 	t.Helper()
 	all, err := h.store.Load(t.Context())

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -30,12 +31,18 @@ import (
 // answers with p, and its API with api, where an agent's token is the agent's handle.
 func forgeAt(t *testing.T, roles string, p asktest.Program, api http.HandlerFunc, agents func() ([]deliver.Agent, bool)) *connection.CodeHost {
 	t.Helper()
+	return forgeOf(t, moduletest.Forge, roles, p, api, agents)
+}
+
+// forgeOf is [forgeAt] with what file defines.
+func forgeOf(t *testing.T, file, roles string, p asktest.Program, api http.HandlerFunc, agents func() ([]deliver.Agent, bool)) *connection.CodeHost {
+	t.Helper()
 	company, err := config.ParseCompanyDocument([]byte("name: Acme\n" + strings.ReplaceAll(moduletest.Installed, "desk", "forge") +
 		"integrations: {forge: {settings: {group: Acme}}}\n" + roles))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := company.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: moduletest.Forge}); err != nil {
+	if err := company.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: file}); err != nil {
 		t.Fatal(err)
 	}
 	c, err := connection.Of(company, "forge")
@@ -76,6 +83,7 @@ func TestAModuleIsACodeHost(t *testing.T) {
 		api := func(w http.ResponseWriter, r *http.Request) {
 			status := map[codehosttest.Answer]int{codehosttest.Covered: http.StatusOK, codehosttest.Limited: http.StatusTooManyRequests}
 			if code := status[at.As(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))]; code != 0 {
+				w.Header().Set("Retry-After", "3600") // longer than one request waits, so none does
 				w.WriteHeader(code)
 				return
 			}
@@ -305,6 +313,185 @@ func TestARunThatComesToNothingIsNoAnswer(t *testing.T) {
 	}
 }
 
+// WHERE THE HOST ASKED ONE OF THEM TO WAIT, that is what is told: it says when to look again,
+// and a run that came to nothing doesn't.
+func TestAHostThatAsksToWaitIsToldBeforeARunThatFailed(t *testing.T) {
+	t.Parallel()
+	h := forgeAt(t, bothOn, asktest.Program{"code_repositories": func(ctx context.Context, q asktest.Question) (any, error) {
+		if _, err := q.Get(ctx, "https://api.forge.example.com/projects", "agent"); err != nil {
+			return nil, err
+		}
+		return nil, errors.New("it broke")
+	}}, func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") == "Bearer dev" {
+			w.Header().Set("Retry-After", "3600")
+			w.WriteHeader(http.StatusTooManyRequests)
+		}
+	}, both)
+	if got, err := h.Repositories(t.Context()); !errors.Is(err, codehost.ErrWait) {
+		t.Errorf("the repositories are %+v (%v)", got, err)
+	}
+}
+
+// ONE REPOSITORY IS LISTED ONCE, however each agent's account has it written.
+func TestARepositoryThatTwoAgentsSeeIsListedOnce(t *testing.T) {
+	t.Parallel()
+	h, _ := forgeAnswering(t, bothOn, both, func(agent, _ string) (any, error) {
+		path := map[string]string{"sre": "Acme/Web", "dev": "acme/web"}[agent]
+		return ask.CodeRepositoriesAnswer{Repositories: []ask.CodeRepository{{Path: path, Branch: "main"}}}, nil
+	})
+	if got, err := h.Repositories(t.Context()); err != nil || !slices.Equal(got, []codehost.Listed{{Path: "Acme/Web", Branch: "main"}}) {
+		t.Errorf("the repositories are %+v (%v)", got, err)
+	}
+}
+
+// WHAT THE AGENTS COVER SAYS WHO HAS EACH, for it is read as that one, and whether it is all:
+// what is missing from a whole list is taken for gone. One who could not be asked leaves it
+// open, and one whose setup nobody finished covers nothing.
+func TestWhatTheAgentsCoverSaysWhoHasItAndWhetherItIsAll(t *testing.T) {
+	t.Parallel()
+	const three = bothOn + "  - {name: Ops, integrations: {forge: {enabled: true}}}\n"
+	sre, dev, ops := deliver.Agent{Handle: "sre", IDs: []string{"acct-sre"}}, deliver.Agent{Handle: "dev", IDs: []string{"acct-dev"}}, deliver.Agent{Handle: "ops"}
+	covers := map[string][]string{"sre": {"acme/web", "acme/api"}, "dev": {"Acme/Web", "acme/app"}}
+	for name, c := range map[string]struct {
+		roles   string
+		agents  []deliver.Agent
+		refuses string
+		want    string
+		whole   bool
+	}{
+		"both":                         {bothOn, []deliver.Agent{sre, dev}, "", "acme/api of sre, acme/app of dev, acme/web of sre and dev", true},
+		"in the other order":           {bothOn, []deliver.Agent{dev, sre}, "", "acme/api of sre, acme/app of dev, Acme/Web of dev and sre", true},
+		"one that gets no answer":      {bothOn, []deliver.Agent{sre, dev}, "dev", "acme/api of sre, acme/web of sre", false},
+		"one whose account is unread":  {bothOn, []deliver.Agent{sre, {Handle: "dev"}}, "", "acme/api of sre, acme/web of sre", false},
+		"one nobody finished":          {three, []deliver.Agent{sre, dev, ops}, "", "acme/api of sre, acme/app of dev, acme/web of sre and dev", true},
+		"one that is off":              {strings.Replace(bothOn, "true", "false", 1), []deliver.Agent{sre, dev}, "", "acme/app of dev, Acme/Web of dev", true},
+		"nobody there":                 {bothOn, nil, "", "", true},
+		"nobody whose account is read": {bothOn, []deliver.Agent{{Handle: "sre"}}, "", "", false},
+	} {
+		h, _ := forgeAnswering(t, c.roles, func() ([]deliver.Agent, bool) { return c.agents, true }, func(agent, _ string) (any, error) {
+			if agent == c.refuses {
+				return refusal("The token has ended.", ""), nil
+			}
+			rows := []ask.CodeRepository{}
+			for _, path := range covers[agent] {
+				rows = append(rows, ask.CodeRepository{Path: path, Branch: "main"})
+			}
+			return ask.CodeRepositoriesAnswer{Repositories: rows}, nil
+		})
+		all, whole, err := h.Covered(t.Context())
+		var got []string
+		for _, r := range all {
+			got = append(got, r.Path+" of "+strings.Join(r.Agents, " and "))
+		}
+		if err != nil || strings.Join(got, ", ") != c.want || whole != c.whole {
+			t.Errorf("%s: they cover %q, whole: %v (%v)", name, got, whole, err)
+		}
+	}
+	h, _ := forgeAnswering(t, bothOn, func() ([]deliver.Agent, bool) { return nil, false }, nil)
+	if all, whole, err := h.Covered(t.Context()); err == nil || whole {
+		t.Errorf("before anybody's account is read they cover %+v, whole: %v (%v)", all, whole, err)
+	}
+	h, _ = forgeAnswering(t, bothOn, both, func(string, string) (any, error) { return refusal("The token has ended.", ""), nil })
+	if all, whole, err := h.Covered(t.Context()); err == nil || whole {
+		t.Errorf("where nobody gets an answer they cover %+v, whole: %v (%v)", all, whole, err)
+	}
+}
+
+// A REPOSITORY'S FILES AND ITS MIRROR MEET ON ONE ENTRY OF THE ATLAS, whose key is what its
+// address comes down to for both.
+func TestTheAtlasKnowsARepositoryByItsAddress(t *testing.T) {
+	t.Parallel()
+	h, _ := forgeAnswering(t, bothOn, both, nil)
+	for path, want := range map[string]string{"Acme/Web": "forge.example.com/acme/web", "acme/platform/api": "forge.example.com/acme/platform/api"} {
+		if got, err := h.AtlasKey(path); err != nil || got != want {
+			t.Errorf("%s is %q (%v), want %q", path, got, err, want)
+		}
+	}
+}
+
+// A COMPANY WITHOUT AN AGENT THERE CAN READ NOTHING, which is no answer and no fault.
+func TestWithNobodyToAskNothingIsReached(t *testing.T) {
+	t.Parallel()
+	h, asked := forgeAnswering(t, bothOn, func() ([]deliver.Agent, bool) { return nil, true },
+		func(string, string) (any, error) { return closedChange, nil })
+	_, read := h.Read(t.Context(), "", of(h, "acme/web"), codehost.Want{})
+	_, listed := h.Repositories(t.Context())
+	for what, err := range map[string]error{"reading": read, "listing": listed} {
+		if !errors.Is(err, codehost.ErrUnreached) {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+	if got := asked(); got != "" {
+		t.Errorf("%q asked", got)
+	}
+}
+
+// WHAT AN AGENT REPORTS COUNTS FOR NOTHING, and hides nothing: what another account said of
+// the same check before is still its newest word. A rule can require a check only where the
+// host names who reported it, so no other is offered.
+func TestWhatAnAgentReportsHidesNobodysWord(t *testing.T) {
+	t.Parallel()
+	report := func(name, by, account string, result codehost.Result) ask.CodeReport {
+		return ask.CodeReport{Report: codehost.Report{Name: name, By: by, Result: result}, Account: account}
+	}
+	h := forgeAt(t, bothOn, asktest.Program{"code_checks": func(context.Context, asktest.Question) (any, error) {
+		return ask.CodeChecksAnswer{Required: []codehost.Required{{Name: "build", By: "ci"}}, Unsaid: true, Reports: []ask.CodeReport{
+			report("build", "ci", "Acct-Sre", codehost.Passed), report("build", "ci", "acct-ci", codehost.Failed),
+			report("build", "ci", "acct-ci", codehost.Passed), report("docs", "", "", codehost.Passed),
+		}}, nil
+	}}, func(http.ResponseWriter, *http.Request) {}, both)
+	r := codehost.Repository{Host: h.Host(), Path: "acme/web"}
+	got, err := h.Checks(t.Context(), "dev", r, "main", codehosttest.Head, false)
+	if want := (codehost.Checks{Required: []codehost.Required{{Name: "build", By: "ci"}}, Unsaid: true, Reports: []codehost.Report{
+		{Name: "build", By: "ci", Result: codehost.Failed}, {Name: "docs", Result: codehost.Passed}}}); err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("the checks are %+v (%v), want %+v", got, err, want)
+	}
+	if names, err := h.CheckNames(t.Context(), r, "main"); err != nil || !slices.Equal(names, []string{"build"}) {
+		t.Errorf("a rule can require %q (%v)", names, err)
+	}
+}
+
+// A COMMIT IS LOOKED FOR IN WHAT WAS ASKED ABOUT: another commit's history, or a branch's.
+func TestACommitIsLookedForWhereItWasAskedAbout(t *testing.T) {
+	t.Parallel()
+	type question struct{ Repository, Ancestor, Commit, Branch string }
+	var asked question
+	h := forgeAt(t, bothOn, asktest.Program{"code_contains": func(_ context.Context, q asktest.Question) (any, error) {
+		asked = question{}
+		return map[string]bool{"contains": true}, q.Into(&asked)
+	}}, func(http.ResponseWriter, *http.Request) {}, both)
+	r := codehost.Repository{Host: h.Host(), Path: "acme/web"}
+	if _, err := h.Contains(t.Context(), "sre", r, codehosttest.Head, codehosttest.Base); err != nil ||
+		asked != (question{"acme/web", codehosttest.Base, codehosttest.Head, ""}) {
+		t.Errorf("of a commit it asks %+v (%v)", asked, err)
+	}
+	if _, err := h.OnBranch(t.Context(), "sre", r, "main", codehosttest.Base); err != nil || asked != (question{"acme/web", codehosttest.Base, "", "main"}) {
+		t.Errorf("of a branch it asks %+v (%v)", asked, err)
+	}
+}
+
+// A HOST TELLS OF A CHANGE'S END ONLY WHERE THE FILE SAYS WHICH EVENT DOES: where none does,
+// nobody waits for a delivery that never comes.
+func TestAHostTellsWhereItsFileSaysSo(t *testing.T) {
+	t.Parallel()
+	const merged, closed = "      tells: {change: {address: change.url, state: merged, at: change.ended_at}}\n",
+		"      tells: {change: {address: change.url, state: closed}}\n"
+	quiet := moduletest.Forge
+	for _, tells := range []string{merged, closed} {
+		if strings.Count(quiet, tells) != 1 {
+			t.Fatalf("the made-up forge does not have %q once", tells)
+		}
+		quiet = strings.Replace(quiet, tells, "      for: {mention: change.id, as: \"@{account}\"}\n      by: writer\n      about: change.id\n", 1)
+	}
+	for file, want := range map[string]bool{moduletest.Forge: true, quiet: false} {
+		host := forgeOf(t, file, bothOn, asktest.Program{}, func(http.ResponseWriter, *http.Request) {}, both).Host()
+		if host.Tells != want {
+			t.Errorf("it tells: %v, want %v", host.Tells, want)
+		}
+	}
+}
+
 // WHAT AN APP SAYS TO A NO IS PASSED ON WITH IT, and what its program has somebody do about
 // it, as a sentence that another goes behind.
 func TestANoIsToldInTheAppsWords(t *testing.T) {
@@ -322,6 +509,17 @@ func TestANoIsToldInTheAppsWords(t *testing.T) {
 			}
 		}
 	}
+	// WHO COVERS THE REPOSITORY AND LACKS SOMETHING IS TOLD OF, and not whoever has nothing there.
+	h, _ := forgeAnswering(t, bothOn, both, func(agent, _ string) (any, error) {
+		if agent == "sre" {
+			return refusal("There is no such project.", ""), nil
+		}
+		return refusal("The token may not read changes.", "Give it the scope read_api."), nil
+	})
+	_, err := h.Read(t.Context(), "", of(h, "acme/web"), codehost.Want{})
+	if no, ok := errors.AsType[*codehost.Forbidden](err); !ok || no.Said != "The token may not read changes" || no.Remedy != "Give it the scope read_api" {
+		t.Errorf("of two that may not it says %+v (%v)", no, err)
+	}
 }
 
 // A DELIVERY SETTLES A CHANGE AS THE FILE SAYS, by its page, at the time it names or else
@@ -332,11 +530,11 @@ func TestADeliverySettlesAChange(t *testing.T) {
 	const change = `"change":{"url":"https://forge.example.com/acme/web/changes/41","id":41,"ended_at":"2026-03-06T09:00:00Z"}`
 	merged := time.Date(2026, 3, 6, 9, 0, 0, 0, time.UTC)
 	for body, want := range map[string]codehost.Settled{
-		`{"id":"1","type":"merged",` + change + `}`:                                    {Address: "https://forge.example.com/acme/web/changes/41", State: codehost.Merged, At: merged},
+		`{"id":"1","type":"merged","sent_at":"2026-03-06T10:00:00Z",` + change + `}`:   {Address: "https://forge.example.com/acme/web/changes/41", State: codehost.Merged, At: merged},
 		`{"id":"2","type":"closed","sent_at":"2026-03-06T10:00:00Z",` + change + `}`:   {Address: "https://forge.example.com/acme/web/changes/41", State: codehost.Closed, At: merged.Add(time.Hour)},
 		`{"id":"3","type":"comment","text":"@acct-dev","writer":"ada",` + change + `}`: {},
-		`{"id":"4","type":"merged"}`:                                                   {},
-		`{"id":"5","type":`:                                                            {},
+		`{"id":"4","type":"merged"}`: {},
+		`{"id":"5","type":`:          {},
 	} {
 		got, ok := h.Settled(types.RawWebhook{BodyRaw: []byte(body)})
 		if ok != (want.Address != "") || ok && got != want {

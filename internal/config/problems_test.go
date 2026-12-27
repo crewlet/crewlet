@@ -158,27 +158,29 @@ func TestAnOrgRuleIsLocatedWhereItWasWritten(t *testing.T) {
 	}
 }
 
-// The six rules that refuse a key on a human seat, by their messages: the org
+// The seven rules that refuse a key on a human seat, by their messages: the org
 // model's, over every field a running seat alone reads, and the config
-// layer's five admission rules: over its code access tier and its own GitHub
+// layer's six admission rules: over its code access tier and its own GitHub
 // App, which nothing running reads off a human seat, over the health grant,
 // which the chart answers for an agent only, over its avatar, which the org
-// model carries no field for, and over an integration account the engine
-// manages for a seat, which a human seat does not hold.
+// model carries no field for, over its email budget, since only an agent has an
+// address, and over an integration account the engine manages for a seat, which
+// a human seat does not hold.
 const (
 	agentOnlyOnHuman  = "agent-only field set on a human seat"
 	codeAccessOnHuman = "a human seat has no code access tier"
 	githubAppOnHuman  = "a human seat has no GitHub App"
 	healthOnHuman     = "a human seat carries no health grant"
 	avatarOnHuman     = "a human seat is drawn as the person it is"
+	emailsOnHuman     = "a human seat has no email budget"
 
 	seatAccessOnHumanSeat = "a human seat holds no account the engine manages"
 )
 
 // humanSeatRules is every rule that refuses a key on a human seat: the org
-// model's, then the config layer's five.
+// model's, then the config layer's six.
 var humanSeatRules = []string{agentOnlyOnHuman, codeAccessOnHuman, githubAppOnHuman,
-	healthOnHuman, avatarOnHuman, seatAccessOnHumanSeat}
+	healthOnHuman, avatarOnHuman, emailsOnHuman, seatAccessOnHumanSeat}
 
 // humanSeatKey is one key a seat is authored with, as a human seat would
 // carry it.
@@ -239,6 +241,7 @@ var humanSeatKeys = []humanSeatKey{
 	{"integrations.google_play", "{enabled: false}", seatAccessOnHumanSeat},
 	{"integrations." + anyModule, "{enabled: false}", seatAccessOnHumanSeat},
 	{"avatar", "{character: hexlet, color: cyan}", avatarOnHuman},
+	{"email_budget", "{sent: {day: 5}}", emailsOnHuman},
 }
 
 // humanSeatWith is a company whose first seat is a human one carrying keys,

@@ -95,7 +95,7 @@ func TestAModuleIsInstalledOnlyOnAYes(t *testing.T) {
 		for _, want := range []string{"api.example.com", "API key, the company's", "Token, each agent's own", "TRACKER_TOKEN",
 			"comment: Comment on an issue.\n", "find: Search.\n",
 			"drop: Delete a space. An administrator allows each call. Only from the access Admin up.\n",
-			"issue_state: The state of an issue.", "Sites, as acme",
+			"issue_state: The state of an issue.", "Sites, as acme", "the deploy and dependency files of your repositories",
 			"the company's own", "domain", "Answer the comment.",
 			"Runs a program of its own on your nodes", "Makes an account for each agent", "Ends what an agent signs in with",
 			"Answers for the company's code", trackerDigest,

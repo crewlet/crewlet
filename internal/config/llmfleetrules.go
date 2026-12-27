@@ -195,11 +195,10 @@ func (c *Company) emptyFleetWarnings() []Warning {
 
 // referenceSubject is who a written reference's job belongs to, by name.
 func (c *Company) referenceSubject(ref ProviderReference) string {
-	switch ref.Job {
-	case JobAssistant:
-		return "Ask Crewlet"
-	case JobAdvisor:
-		return "Advisor"
+	for _, h := range helpers {
+		if h.job == ref.Job {
+			return h.name
+		}
 	}
 	for role := range c.EachRole() {
 		if role.IdentityKey() == ref.Seat && role.Name != "" {

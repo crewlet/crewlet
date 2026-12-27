@@ -6,7 +6,6 @@ import (
 	"slices"
 	"unicode/utf8"
 
-	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -119,10 +118,7 @@ func (i AssistantInstructions) Validate(path Path) error {
 	} else if !utf8.ValidString(i.Text) {
 		p.add(at(path, "text"), ErrShape, "the text is not valid UTF-8")
 	}
-	if redact.Contains(i.Text) {
-		p.add(at(path, "text"), ErrConflict, "the text holds what looks like a credential; "+
-			"remove it, since instructions reach every answer's prompt")
-	}
+	p.addCredentials(at(path, "text"), i.Text, "instructions reach every answer's prompt")
 	return p.err()
 }
 
