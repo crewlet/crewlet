@@ -581,7 +581,7 @@ func (s *session) change(ctx context.Context, in seataccess.ApplyInput) (seatacc
 	}
 	last := in.Step.Index == q.Steps-1
 	res.Disabled = answer.Off || last && op == seataccess.OpDisable && !answer.Gone
-	res.Gone = answer.Gone || last && op == seataccess.OpRemove
+	res.Gone = answer.Gone
 	for _, k := range s.forAgents().Keeps {
 		// A NEW VALUE STANDS WHERE THE DEAD ONE STOOD, so only what was not made
 		// anew is cleared.
