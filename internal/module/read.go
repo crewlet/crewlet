@@ -82,9 +82,11 @@ type reader struct {
 	addressed []at
 	proof     at
 
-	// jobs are the engine's that the app does, and told the events that say something to one.
-	jobs []at
-	told []at
+	// jobs are the engine's that the app does, told the events that say something to one,
+	// and timeless those of them that don't say when.
+	jobs     []at
+	told     []at
+	timeless []at
 
 	// access and level are the agent's levels, and where its check reads one.
 	access, level at

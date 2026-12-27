@@ -80,7 +80,7 @@ var everyQuestion = map[Do]func(ctx context.Context, b *bench) error{
 // what a module's author builds on.
 func TestAQuestionAboutCodeSaysWhatItIsAbout(t *testing.T) {
 	for do, c := range map[Do]struct{ asks, answer string }{
-		DoCodeChange:       {`"repository":"acme/site","number":42,"reviews":false,"files":true`, `{"state":"closed"}`},
+		DoCodeChange:       {`"repository":"acme/site","number":42,"reviews":false,"files":true`, `{"state":"closed","at":"2026-12-26T10:00:00Z"}`},
 		DoCodeChecks:       {`"repository":"acme/site","branch":"main","declared":true`, `{"required":[],"reports":[]}`},
 		DoCodeContains:     {`"repository":"acme/site","ancestor":"` + base + `","commit":"` + head + `"`, `{"contains":true}`},
 		DoCodeMerge:        {`"repository":"acme/site","number":42,"head":"` + head + `","method":"squash"`, `{"commit":"` + base + `"}`},
@@ -127,7 +127,7 @@ func TestAChangeIsReadWhole(t *testing.T) {
 // told that there are more.
 func TestALongListOfPathsIsNotWhole(t *testing.T) {
 	b := coding(t)
-	b.answering(DoCodeChange, `{"state":"closed","whole":true,"paths":[`+strings.TrimSuffix(strings.Repeat(`"a",`, maxPaths+1), ",")+`]}`, nil)
+	b.answering(DoCodeChange, `{"state":"closed","at":"2026-12-26T10:00:00Z","whole":true,"paths":[`+strings.TrimSuffix(strings.Repeat(`"a",`, maxPaths+1), ",")+`]}`, nil)
 	if f, err := b.CodeChange(t.Context(), "ada", "acme/site", 42, codehost.Want{Files: true}); err != nil || f.Whole || len(f.Paths) != maxPaths {
 		t.Errorf("%d paths, whole: %v (%v)", len(f.Paths), f.Whole, err)
 	}
@@ -175,16 +175,18 @@ func TestWhatIsNoAnswerAboutCodeIsRefused(t *testing.T) {
 		said, want string
 	}{
 		"a state of its own":              {DoCodeChange, `{"state":"locked"}`, `whose state is "locked"`},
-		"a merge of its own":              {DoCodeChange, `{"state":"closed","merges":"maybe"}`, `merges "maybe"`},
+		"a merge of its own":              {DoCodeChange, `{"state":"closed","at":"2026-12-26T10:00:00Z","merges":"maybe"}`, `merges "maybe"`},
 		"half a commit":                   {DoCodeChange, `{"state":"open","head":"3f78685","base":"main"}`, "less than its whole id"},
 		"half a merged commit":            {DoCodeChange, `{"state":"merged","merged_as":"3f78685"}`, "less than its whole id"},
 		"an open change without a commit": {DoCodeChange, `{"state":"open","base":"main"}`, "without its newest commit"},
 		"an open change into no branch":   {DoCodeChange, `{"state":"open","head":"` + head + `"}`, "or the branch it goes into"},
-		"fewer than no lines":             {DoCodeChange, `{"state":"closed","removed":-1}`, "fewer than no lines"},
-		"an account that is none":         {DoCodeChange, `{"state":"closed","author":" "}`, "one that is no id"},
-		"a reviewer that is none":         {DoCodeChange, `{"state":"closed","approved":["bob",""]}`, "one that is no id"},
-		"a label without a name":          {DoCodeChange, `{"state":"closed","labels":[""]}`, "a label or a branch that is no name"},
-		"a key there is not":              {DoCodeChange, `{"state":"closed","mergeable":true}`, "not in the shape of one"},
+		"a merged change without a time":  {DoCodeChange, `{"state":"merged"}`, "does not say when"},
+		"a closed change without a time":  {DoCodeChange, `{"state":"closed","at":null}`, "does not say when"},
+		"fewer than no lines":             {DoCodeChange, `{"state":"closed","at":"2026-12-26T10:00:00Z","removed":-1}`, "fewer than no lines"},
+		"an account that is none":         {DoCodeChange, `{"state":"closed","at":"2026-12-26T10:00:00Z","author":" "}`, "one that is no id"},
+		"a reviewer that is none":         {DoCodeChange, `{"state":"closed","at":"2026-12-26T10:00:00Z","approved":["bob",""]}`, "one that is no id"},
+		"a label without a name":          {DoCodeChange, `{"state":"closed","at":"2026-12-26T10:00:00Z","labels":[""]}`, "a label or a branch that is no name"},
+		"a key there is not":              {DoCodeChange, `{"state":"closed","at":"2026-12-26T10:00:00Z","mergeable":true}`, "not in the shape of one"},
 		"a result of its own":             {DoCodeChecks, `{"required":[],"reports":[{"name":"build","result":"neutral"}]}`, `a report that says "neutral"`},
 		"a check without a name":          {DoCodeChecks, `{"required":[{"name":""}],"reports":[]}`, "one without a name"},
 		"a report without a name":         {DoCodeChecks, `{"required":[],"reports":[{"name":"","result":"passed"}]}`, "one without a name"},
@@ -217,9 +219,9 @@ func TestALongListAboutCodeIsRefusedWhole(t *testing.T) {
 		do   Do
 		said string
 	}{
-		"labels":       {DoCodeChange, `{"state":"closed","labels":[` + list(`"a"`, maxOf+1) + `]}`},
-		"a label":      {DoCodeChange, `{"state":"closed","labels":["` + long + `"]}`},
-		"accounts":     {DoCodeChange, `{"state":"closed","waits_for":[` + list(`"a"`, maxPeople+1) + `]}`},
+		"labels":       {DoCodeChange, `{"state":"closed","at":"2026-12-26T10:00:00Z","labels":[` + list(`"a"`, maxOf+1) + `]}`},
+		"a label":      {DoCodeChange, `{"state":"closed","at":"2026-12-26T10:00:00Z","labels":["` + long + `"]}`},
+		"accounts":     {DoCodeChange, `{"state":"closed","at":"2026-12-26T10:00:00Z","waits_for":[` + list(`"a"`, maxPeople+1) + `]}`},
 		"reports":      {DoCodeChecks, `{"required":[],"reports":[` + list(`{"name":"a","result":"passed"}`, maxReports+1) + `]}`},
 		"a check":      {DoCodeChecks, `{"required":[{"name":"` + long + `"}],"reports":[]}`},
 		"repositories": {DoCodeRepositories, `{"repositories":[` + list(`{"path":"a/b"}`, maxRepositories+1) + `]}`},

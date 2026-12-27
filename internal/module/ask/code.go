@@ -290,6 +290,8 @@ func (c *CodeChangeAnswer) judge(*module.Definition) error {
 		return errors.New("has a commit by less than its whole id")
 	case f.State == codehost.Open && (f.Head == "" || f.Base == ""):
 		return errors.New("has an open change without its newest commit, or the branch it goes into")
+	case f.State != codehost.Open && f.At.IsZero():
+		return errors.New("has a change that was merged or closed, and does not say when")
 	case f.Added < 0 || f.Removed < 0:
 		return errors.New("has a change of fewer than no lines")
 	case len(people) > maxPeople || !names(people):

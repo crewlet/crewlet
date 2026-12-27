@@ -132,6 +132,11 @@ func (r *reader) settleJobs(d *Definition) {
 			a.fail("tells of a change, and the module hosts no code: add jobs.code_host")
 		}
 	}
+	for _, a := range r.timeless {
+		if d.Webhook.At.IsZero() {
+			a.fail("does not say when the change ended: add at, or webhook.at if every delivery says when it happened")
+		}
+	}
 }
 
 // Owners are whose repositories are the company's, in small letters and sorted. A setting

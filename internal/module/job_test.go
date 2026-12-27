@@ -264,6 +264,7 @@ func TestAnEventTellsOfAChangeThatEnded(t *testing.T) {
 	if d.Webhook.Events[1].Tells != (Tells{}) {
 		t.Errorf("another event tells %+v", d.Webhook.Events[1].Tells)
 	}
+	mustParse(t, coding(t, owned, events, "  at: sent_at\n"+events+strings.Replace(merged, ", at: change.merged_at", "", 1)))
 	for name, c := range map[string]struct {
 		job, was, is, want string
 	}{
@@ -271,6 +272,7 @@ func TestAnEventTellsOfAChangeThatEnded(t *testing.T) {
 		"without an address":       {owned, "address: change.url, ", "", `needs "address"`},
 		"without how it ended":     {owned, "state: merged, ", "", `needs "state"`},
 		"of a change that is open": {owned, "state: merged", "state: open", `choose "merged" or "closed"`},
+		"without when it ended":    {owned, ", at: change.merged_at", "", "does not say when the change ended: add at, or webhook.at"},
 		"of another app's code":    {"", merged, merged, "the module hosts no code: add jobs.code_host"},
 		"to somebody, without who acted": {owned, "tells: {change:", "for: {account: user}, about: change.id, tells: {change:",
 			`needs "by"`},

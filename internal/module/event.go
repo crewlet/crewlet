@@ -99,8 +99,8 @@ type Tells struct {
 	Change *Settled
 }
 
-// Settled is a change by the address of its page, how it ended, and when where the
-// vendor says so ([Moment]).
+// Settled is a change by the address of its page, how it ended, and when ([Moment]): the
+// webhook's own time where this is zero.
 type Settled struct {
 	Address Value
 	State   SettledState
@@ -199,6 +199,9 @@ func (a at) tells() Tells {
 			"at":      func(v at) { t.Change.At = v.pathInto() },
 		}, "address", "state")
 		a.r.told = append(a.r.told, v)
+		if t.Change.At.IsZero() {
+			a.r.timeless = append(a.r.timeless, v)
+		}
 	}}, "change")
 	return t
 }
