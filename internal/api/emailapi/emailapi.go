@@ -188,8 +188,8 @@ func New(opts Options) (*Service, error) {
 		return nil, errors.New("emailapi: Options.State, Readable and Failed are required with Options.Book: they say " +
 			"whether email is off and who may read an email")
 	}
-	s := &Service{reading: reading{book: opts.Book, state: opts.State, readable: opts.Readable, failed: opts.Failed}, store: opts.Store, audit: opts.Audit, guard: opts.Guard, clock: opts.Clock, now: opts.Now,
-		eraseFor: eraseTime}
+	s := &Service{reading: reading{book: opts.Book, state: opts.State, readable: opts.Readable, failed: opts.Failed},
+		store: opts.Store, audit: opts.Audit, guard: opts.Guard, clock: opts.Clock, now: opts.Now, eraseFor: eraseTime}
 	if s.guard == nil {
 		s.guard = authz.ContextGuard(authz.NoChart{}, opts.Clock)
 	}

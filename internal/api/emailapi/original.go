@@ -74,7 +74,7 @@ func (s *Service) serveOriginal(w http.ResponseWriter, r *http.Request) {
 		head, err = io.ReadAll(io.LimitReader(src, originalHead))
 	}
 	if err != nil {
-		s.noOriginal(w, r, err)
+		s.noOriginal(w, r, m.ID, err)
 		return
 	}
 	h := w.Header()
@@ -108,18 +108,18 @@ func (s *Service) original(ctx context.Context, m email.Message) (io.ReadCloser,
 }
 
 // noOriginal answers a download that has nothing to send.
-func (s *Service) noOriginal(w http.ResponseWriter, r *http.Request, err error) {
+func (s *Service) noOriginal(w http.ResponseWriter, r *http.Request, id uuid.UUID, err error) {
 	switch {
 	case errors.Is(err, email.ErrLost):
 		httpjson.FailWithFields(w, http.StatusNotFound, httpjson.CodeNotFound, httpjson.Detail{
 			"detail": "there is no original of this email: nothing is kept of one that was refused, of an automatic reply " +
 				"or of a notice, and Crewlet's own sentence is made anew at each try"})
 	case errors.Is(err, emaildomain.ErrUnreadable):
-		log.ErrorContext(r.Context(), "email_original_broken", "error", err.Error())
+		log.ErrorContext(r.Context(), "email_original_broken", "email", id.String(), "error", err.Error())
 		httpjson.FailWithFields(w, http.StatusInternalServerError, httpjson.CodeContentCorrupt, httpjson.Detail{
 			"detail": "the file of this email is broken or gone, and asking again won't help: a backup may still have it"})
 	default:
-		log.WarnContext(r.Context(), "email_original_unavailable", "error", err.Error())
+		log.WarnContext(r.Context(), "email_original_unavailable", "email", id.String(), "error", err.Error())
 		httpjson.UnavailableWith(w, httpjson.CodeContentUnavailable, unavailableRetrySeconds, httpjson.Detail{
 			"detail": "the file of this email can't be read at the moment"})
 	}
