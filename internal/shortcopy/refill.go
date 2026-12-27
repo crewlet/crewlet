@@ -438,6 +438,17 @@ func (r *record) copiesOf(stream string, own map[string]streamCopy, now time.Tim
 	return out
 }
 
+// against is c, a copy of stream, judged against other: this member's own by what it held before
+// everybody was asked too ([compare]). By the later counts alone a copy that lacks a few messages
+// waits for minutes to be made anew while its stream is written, and a new one can pass for whole.
+func (r *record) against(stream string, c, other streamCopy) verdict {
+	before := c
+	if c.member == r.self {
+		before = r.before[stream]
+	}
+	return compare(c, before, other)
+}
+
 // group judges all copies of stream against its leader's. The member that asks
 // need not hold one: a refilled copy may be made on another.
 func (r *record) group(stream string, own map[string]streamCopy, ends ends, now time.Time) groupState {
@@ -456,7 +467,7 @@ func (r *record) group(stream string, own map[string]streamCopy, ends ends, now 
 		if member == leader.member {
 			continue
 		}
-		theirs, its := judge(c, leader), judge(leader, c)
+		theirs, its := r.against(stream, c, leader), r.against(stream, leader, c)
 		switch {
 		case !theirs.compared || !its.compared:
 			return groupUnknown // One that is no longer written among them.
@@ -504,7 +515,7 @@ func (r *record) filled(stream string, member peerID, own map[string]streamCopy,
 		if other == member {
 			continue
 		}
-		v := judge(made, c)
+		v := r.against(stream, made, c)
 		if v.missing > 0 {
 			return groupShort
 		}
@@ -556,7 +567,7 @@ func (r *record) spare(stream string, own map[string]streamCopy, ends ends, now 
 		return leader, "the copies are compared once more first"
 	}
 	leader, ok := leading(copies)
-	if !ok || judge(mine, leader).missing == 0 {
+	if !ok || r.against(stream, mine, leader).missing == 0 {
 		return leader, "no member that holds more leads the stream"
 	}
 	short := []peerID{r.self}
@@ -582,7 +593,7 @@ func (r *record) spare(stream string, own map[string]streamCopy, ends ends, now 
 		for i, member := range short {
 			names[i] = r.names.of(member)
 		}
-		return leader, "members " + words.And(names) + " have short copies: restart member " + r.names.of(poorest(short, copies)) +
+		return leader, "members " + words.And(names) + " have short copies: restart member " + r.names.of(r.poorest(stream, short, copies)) +
 			", which is then filled at its start, and no other until its copy is whole"
 	}
 	// ONE THAT NO LONGER WRITES ITS LIST OF STREAMS, in this group or not, refuses every change of a
@@ -599,9 +610,9 @@ func (r *record) spare(stream string, own map[string]streamCopy, ends ends, now 
 // same one, and THE ONE THAT THE OTHERS CAN DO WITHOUT: whoever stops a member asks first
 // whether another copy lacks what that one holds ([Watch.OthersLack]). So one that lacks what
 // another short one holds goes before it, and only where none does the first by name.
-func poorest(short []peerID, copies map[peerID]streamCopy) peerID {
+func (r *record) poorest(stream string, short []peerID, copies map[peerID]streamCopy) peerID {
 	for _, member := range short {
-		if !slices.ContainsFunc(short, func(other peerID) bool { return judge(copies[other], copies[member]).missing > 0 }) {
+		if !slices.ContainsFunc(short, func(other peerID) bool { return r.against(stream, copies[other], copies[member]).missing > 0 }) {
 			return member
 		}
 	}
