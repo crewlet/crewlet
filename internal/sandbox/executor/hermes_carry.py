@@ -1736,9 +1736,8 @@ class Calls:
     THE RUN'S OWN PROVIDER IS SAID WHERE THE ENTRY IS THERE FOR ANOTHER PART ALONE: an entry by a provider's name is one a
     model written with that name goes to. Where it isn't known whom the run calls, nothing is stated, and the run ends
     if something in box has an address or a key of its own ([own_ones]).
-    A NAME OF THE PROVIDER'S WRITTEN `custom:` IS AN ENDPOINT OF A PERSON'S, and where none of that name has an address
-    Hermes refuses a run and calls the provider itself for a helper or a fallback (measured on 0.23.3 and 1.1.1): so
-    such a run ends here, before an entry stated for another part answers in its place, and such a part counts."""
+    A NAME OF THE PROVIDER'S WRITTEN `custom:` IS AN ENDPOINT OF A PERSON'S, and where none of that name has an address,
+    a run so named ends here, and a helper or a fallback so named counts as one at the provider."""
 
     def __init__(self, own, box, model):
         self.models, self.say, self.why, self.ids = {}, "", "", {}
