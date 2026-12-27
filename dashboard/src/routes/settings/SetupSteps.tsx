@@ -158,7 +158,12 @@ function StepsList({
  * given. The numbers hang in the box's icon column, so the steps start where
  * its title does.
  */
-export function StepsBox({ steps, fill, resolveUrl, onClose }: StepsProps & { onClose?: () => void }) {
+export function StepsBox({
+  steps,
+  fill,
+  resolveUrl,
+  onClose,
+}: StepsProps & { onClose?: () => void }) {
   return (
     <Callout
       variant="neutral"

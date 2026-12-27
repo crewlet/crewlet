@@ -20,7 +20,10 @@ export function AtTheApp({ tool }: { tool: Tool }) {
   const places = savedPlaces(state.requirements);
   const rows: [string, React.ReactNode][] = [];
   if (state.public_url) {
-    rows.push(["Address for events", <Value label="the address for events" value={state.public_url} />]);
+    rows.push([
+      "Address for events",
+      <Value label="the address for events" value={state.public_url} />,
+    ]);
   }
   for (const k of kept) rows.push([k.label, <Kept kept={k} />]);
   if (announce.length === 0 && rows.length === 0) return null;
@@ -34,9 +37,7 @@ export function AtTheApp({ tool }: { tool: Tool }) {
             resolveUrl={(url) => vendorLink(url, places)}
           />
         )}
-        {rows.length > 0 && (
-          <DescriptionList dense termWidth="minmax(8rem, 16rem)" items={rows} />
-        )}
+        {rows.length > 0 && <DescriptionList dense termWidth="minmax(8rem, 16rem)" items={rows} />}
       </div>
     </Section>
   );
@@ -44,7 +45,14 @@ export function AtTheApp({ tool }: { tool: Tool }) {
 
 function Value({ label, value }: { label: string; value: string }) {
   return (
-    <Copyable value={value} display={value} monospace truncate title={value} ariaLabel={`Copy ${label}`} />
+    <Copyable
+      value={value}
+      display={value}
+      monospace
+      truncate
+      title={value}
+      ariaLabel={`Copy ${label}`}
+    />
   );
 }
 
@@ -67,9 +75,9 @@ function Secret({ kept }: { kept: SetupKept }) {
     setAsking(true);
     setRefused("");
     try {
-      const answer = (await rest.get(
-        `/secrets/${pathSegment(kept.secret_name)}?reveal=true`,
-      )) as { value: string };
+      const answer = (await rest.get(`/secrets/${pathSegment(kept.secret_name)}?reveal=true`)) as {
+        value: string;
+      };
       setValue(answer.value);
     } catch (err) {
       setRefused(refusalText(err));

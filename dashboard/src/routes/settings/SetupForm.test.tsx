@@ -23,14 +23,7 @@ import { cleanup, fireEvent, render as rtlRender, screen, within } from "@testin
 // pass while writing its confirmation into a hook nothing is listening to.
 import { LayerHost, ToastProvider } from "@crewlethq/ui";
 import { afterEach, expect, test, vi } from "vitest";
-import {
-  HELD,
-  SetupForm,
-  fieldsFor,
-  gateOpen,
-  neededField,
-  shownField,
-} from "./SetupForm.tsx";
+import { HELD, SetupForm, fieldsFor, gateOpen, neededField, shownField } from "./SetupForm.tsx";
 import { fillTemplate, vendorLink } from "./places.ts";
 import type { SetupRequirement, SetupToolState, SetupVerdict } from "~/protocol/index.ts";
 import { eventually, settled } from "~/test/settle.ts";

@@ -1224,13 +1224,10 @@ export function SetupForm({
         // one request per agent, so a banner reporting the third one's
         // refusal over ten closed blocks names nothing a reader can act on.
         refused.current = section;
-        const answer = (await rest.post(
-          requestPath(section, "inputs"),
-          {
-            ...body,
-            ...(section.seat ? { seat: section.seat } : {}),
-          },
-        )) as Submitted;
+        const answer = (await rest.post(requestPath(section, "inputs"), {
+          ...body,
+          ...(section.seat ? { seat: section.seat } : {}),
+        })) as Submitted;
         rotated = rotated || answer.reloaded === true;
         if (answer.forge_held) held.push(answer.forge_held);
         answers.push({ section, state: answer.state });
@@ -1386,7 +1383,8 @@ export function SetupForm({
           beside ? (
             <SetupStepsAside
               steps={steps}
-              fill={stepFill} resolveUrl={stepUrl}
+              fill={stepFill}
+              resolveUrl={stepUrl}
               open={chosen ?? unfinished}
               onOpenChange={chooseSteps}
             />
@@ -1403,7 +1401,9 @@ export function SetupForm({
                   ? `Connect ${title}`
                   : `${title} settings`}
             </h3>
-            {steps.length > 0 && narrow && <SetupStepsSheet steps={steps} fill={stepFill} resolveUrl={stepUrl} />}
+            {steps.length > 0 && narrow && (
+              <SetupStepsSheet steps={steps} fill={stepFill} resolveUrl={stepUrl} />
+            )}
           </div>
           {/* ONE FORM OVER THE WHOLE TOOL.
           Atlassian is Jira and Confluence, and it rendered as two blocks
@@ -1995,15 +1995,12 @@ export function SetupForm({
     }
     setVerdicts((was) => ({ ...was, [key]: "checking" }));
     try {
-      const answer = (await rest.post(
-        requestPath(section, "verify"),
-        {
-          field: r.field,
-          value,
-          ...(section.seat ? { seat: section.seat } : {}),
-          ...(Object.keys(typed).length > 0 ? { values: typed } : {}),
-        },
-      )) as SetupVerdict;
+      const answer = (await rest.post(requestPath(section, "verify"), {
+        field: r.field,
+        value,
+        ...(section.seat ? { seat: section.seat } : {}),
+        ...(Object.keys(typed).length > 0 ? { values: typed } : {}),
+      })) as SetupVerdict;
       setVerdicts((was) => ({ ...was, [key]: answer }));
     } catch (err) {
       // THE CHECK DID NOT RUN, which is not the app refusing the key: a

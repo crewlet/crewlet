@@ -8,7 +8,12 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { useRoute } from "~/app/router.tsx";
-import { engineAnswer, mountSettings, stubEngine, type EngineCall } from "~/test/settingsScreen.tsx";
+import {
+  engineAnswer,
+  mountSettings,
+  stubEngine,
+  type EngineCall,
+} from "~/test/settingsScreen.tsx";
 import { Integrations } from "./Directory.tsx";
 import { DESK, connectedAs, deskSetup } from "./moduleFixtures.ts";
 
@@ -42,7 +47,8 @@ async function open(
       const problems = [{ path: "integrations.taken", message: "is a connection already" }];
       return engineAnswer({ error: "validation_error", problems }, 400);
     }
-    if (path === "/setup/integrations/desk_eu") return engineAnswer(deskSetup("desk_eu", false), 200);
+    if (path === "/setup/integrations/desk_eu")
+      return engineAnswer(deskSetup("desk_eu", false), 200);
     if (path?.startsWith("/secrets/")) return secret();
     if (call.method === "DELETE") {
       return engineAnswer({ orphaned_secrets: ["DESK_API_KEY"], disconnecting: true }, 202);
@@ -83,9 +89,11 @@ test("a connected module says what is left at its app, in its own words", async 
   await open(PAGE, ["desk"]);
   const left = (await screen.findByRole("heading", { name: "At Acme Desk" })).closest("section")!;
   expect(left.textContent).toContain("On the pro plan, add the address under");
-  expect(within(left).getByRole("link", { name: /Webhooks/ }).getAttribute("href")).toBe(
-    "https://desk.example.com/api-pro",
-  );
+  expect(
+    within(left)
+      .getByRole("link", { name: /Webhooks/ })
+      .getAttribute("href"),
+  ).toBe("https://desk.example.com/api-pro");
   expect(left.textContent).toContain("https://crewlet.example.com/webhooks/desk");
   expect(left.textContent).toContain("Support");
   expect(screen.queryByRole("tab", { name: /Agents/ })).toBeNull();
