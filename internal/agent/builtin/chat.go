@@ -1005,7 +1005,7 @@ func (t *sendDM) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 		return chatWriteFailure(ctx, SendDMTool, rejected, ""), nil
 	}
 	if said.Asks {
-		if refused = wordsAskAPerson(SendDMTool, "asks", turn, slices.Concat(to, said.Mentions)...); refused != nil {
+		if refused = wordsAskAPerson(SendDMTool, turn, slices.Concat(to, said.Mentions)...); refused != nil {
 			return *refused, nil
 		}
 	}

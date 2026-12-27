@@ -83,7 +83,7 @@ func TestWhatTheEngineTellsOfAnItemIsForWhoeverTheItemIsFor(t *testing.T) {
 		}
 		got := map[string]*types.WorkingFor{}
 		for _, edge := range edges {
-			_, err := engine.RepairOneSided(t.Context(), "op-mirror-"+edge.Dependent, edge, nil)
+			_, err = engine.RepairOneSided(t.Context(), "op-mirror-"+edge.Dependent, edge, nil)
 			got["that it waits on lin's"] = told("the late mirror", err)
 		}
 		from := r.end()

@@ -1069,7 +1069,7 @@ func (t *commentOnPage) CallForTurn(ctx context.Context, turn *turnctx.Turn, arg
 			}
 			asked = append(asked, writer)
 		}
-		if refusal := wordsAskAPerson(CommentOnPageTool, "asks", turn, asked...); refusal != nil {
+		if refusal := wordsAskAPerson(CommentOnPageTool, turn, asked...); refusal != nil {
 			return *refusal, nil
 		}
 	}

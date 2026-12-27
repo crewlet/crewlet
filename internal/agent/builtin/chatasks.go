@@ -47,5 +47,5 @@ func (d ChatDeps) checkAsk(ctx context.Context, tool string, turn *turnctx.Turn,
 			asked = append(asked, m.Handle)
 		}
 	}
-	return wordsAskAPerson(tool, "asks", turn, asked...)
+	return wordsAskAPerson(tool, turn, asked...)
 }

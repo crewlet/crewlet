@@ -545,7 +545,7 @@ func (t *commentOnArtifact) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 		if len(asked) == 0 {
 			asked = []string{tg.h.Owner}
 		}
-		if refusal = wordsAskAPerson(t.Name(), "asks", turn, asked...); refusal != nil {
+		if refusal = wordsAskAPerson(t.Name(), turn, asked...); refusal != nil {
 			return *refusal, nil
 		}
 	}
@@ -586,7 +586,7 @@ func (t *commentOnArtifact) reply(ctx context.Context, turn *turnctx.Turn, tg co
 		return publishFailure(ctx, t.Name(), tg.c, err), nil
 	}
 	if write.Asks {
-		if refusal = wordsAskAPerson(t.Name(), "asks", turn, append(slices.Clone(write.Mentions),
+		if refusal = wordsAskAPerson(t.Name(), turn, append(slices.Clone(write.Mentions),
 			answeredWriter(th, replyTo))...); refusal != nil {
 			return *refusal, nil
 		}

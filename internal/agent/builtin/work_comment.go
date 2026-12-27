@@ -239,7 +239,7 @@ func (t *commentOnWorkItem) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 			"addressed to you. Name it with `answers` (its comment id)."), nil
 	}
 	if asks {
-		if refused := wordsAskAPerson(CommentOnWorkTool, "asks", turn, askedOnItem(comment, thread)...); refused != nil {
+		if refused := wordsAskAPerson(CommentOnWorkTool, turn, askedOnItem(comment, thread)...); refused != nil {
 			return *refused, nil
 		}
 	}

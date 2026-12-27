@@ -104,15 +104,15 @@ func newAskRig(t *testing.T) *askRig {
 	r := &askRig{tools: map[string]tools.Callable{}, trk: newFakeTracker(), kb: newFakeKB(), arts: newFakeArtifacts(),
 		chat: newFakeChat(), code: &codeWrites{}, meets: &saidMeets{}, desk: &askDesk{outcome: sandbox.AskRecorded}}
 	r.hold = builtin.NewCallHold(r.desk, callSeal(t), nil, nil, sandboxtest.Fleet(nil))
-	founder := iam.Actor{Kind: iam.ActorHuman, Name: "founder"}
+	theirs := iam.Actor{Kind: iam.ActorHuman, Name: "founder"}
 	own := r.arts.seed("agent-cto", iam.ActorAgent, cto, []artifacts.Share{shareWith("founder",
 		artifacts.RoleEditor)}, [2]string{"index.html", "<p>x</p>"})
 	r.artifact = own.ID.String()
-	r.founders = r.arts.seed("founder", iam.ActorHuman, founder, []artifacts.Share{shareWith("agent-cto",
+	r.founders = r.arts.seed("founder", iam.ActorHuman, theirs, []artifacts.Share{shareWith("agent-cto",
 		artifacts.RoleEditor)}, [2]string{"index.html", "<p>y</p>"}).ID.String()
 	r.ceos = r.arts.seed("agent-ceo", iam.ActorAgent, cto, []artifacts.Share{shareWith("agent-cto",
 		artifacts.RoleEditor)}, [2]string{"index.html", "<p>z</p>"}).ID.String()
-	r.thread = r.arts.comment(own.ID, commentanchor.Whole(), "", artifactsdomain.Remark{Author: founder,
+	r.thread = r.arts.comment(own.ID, commentanchor.Whole(), "", artifactsdomain.Remark{Author: theirs,
 		Body: "Is this final?"}).ID.String()
 	r.trk.thread = worklet.ResolvedThread{RepliedAuthor: "founder",
 		ThreadParties: worklet.ThreadParties{AnsweredAuthor: "founder"}}

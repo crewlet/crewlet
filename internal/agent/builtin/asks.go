@@ -97,11 +97,11 @@ func nobodyAskedInWords(name, arg string, turn *turnctx.Turn) *tools.Result {
 	return refusal
 }
 
-// wordsAskAPerson is that refusal of words by name that ask and are put to asked, and nil
+// wordsAskAPerson is that refusal of words by name that ask (`asks`) and are put to asked, nil
 // where agents alone are asked, or in a turn that may ask anybody. ONE NOT KNOWN TO BE AN
 // AGENT IS ASKED AS A PERSON, as on a work item ([WorkDeps.checkAskOfPerson]), and words put
 // to nobody else ([othersAsked]) ask whoever reads them, the company's people among them.
-func wordsAskAPerson(name, arg string, turn *turnctx.Turn, asked ...string) *tools.Result {
+func wordsAskAPerson(name string, turn *turnctx.Turn, asked ...string) *tools.Result {
 	if !turn.AsksNobody() {
 		return nil
 	}
@@ -111,7 +111,7 @@ func wordsAskAPerson(name, arg string, turn *turnctx.Turn, asked ...string) *too
 	}) {
 		return nil
 	}
-	return nobodyAskedInWords(name, arg, turn)
+	return nobodyAskedInWords(name, "asks", turn)
 }
 
 // othersAsked is asked without turn's own seat, of whom its words ask nothing: what it adds
