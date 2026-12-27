@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/crewlet/crewlet/internal/shellword"
 )
@@ -122,6 +121,8 @@ func TestASaveOverAFileJustPutBackKeepsItsModeAndTime(t *testing.T) {
 					}
 					putAt(t, h.root+"/own", h.own)
 					h.aged()
+					copied, err := os.Stat(h.holds + heldShared)
+					h.do(err)
 					var codes [2]int
 					var said [2]string
 					codes, said, steps = whileAt(t, h.argv, n, back, "if [ -s "+h.live+" ] && cmp -s "+h.live+" "+h.root+"/own; then echo '"+
@@ -138,7 +139,7 @@ func TestASaveOverAFileJustPutBackKeepsItsModeAndTime(t *testing.T) {
 					met++
 					is, err := os.Stat(h.live)
 					h.do(err)
-					if is.Mode().Perm() != 0o640 || time.Since(is.ModTime()) > 30*time.Second {
+					if is.Mode().Perm() != 0o640 || is.ModTime().Equal(copied.ModTime()) {
 						lost = append(lost, n)
 					}
 				}

@@ -189,7 +189,7 @@ var standingRoutes = map[string]standingProbe{
 	GrokName: {routeRewrite, func(t *testing.T, h Harness, req sandbox.RunRequest, session Session) {
 		box, p := standingWritten(t, h, req, session)
 		if !strings.Contains(standingFile(t, box, p.GrokRules()+"/"+grokRuleName), req.System) ||
-			!strings.Contains(standingFile(t, box, p.GrokConfig()), p.GrokRules()) {
+			!strings.Contains(standingFile(t, box, p.LaunchedSettings()), p.GrokRules()) {
 			t.Error("a continued session is resumed on instructions this launch did not write")
 		}
 	}},

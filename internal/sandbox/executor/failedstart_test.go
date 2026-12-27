@@ -106,7 +106,7 @@ func (b lapses) StartBackground(ctx context.Context, cmd string, opts sandbox.Ex
 		b.t.Fatalf("beside the held file stands no entry (%v), so this case shows nothing", err)
 	}
 	for _, e := range entries {
-		if err := os.Remove(e); err != nil {
+		if err := os.RemoveAll(e); err != nil {
 			b.t.Fatal(err)
 		}
 	}

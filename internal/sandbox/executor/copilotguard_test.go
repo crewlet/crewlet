@@ -624,17 +624,24 @@ func TestACopilotRunIsAskedAboutThePersonsOwnWhileAnotherRunHoldsThem(t *testing
 	}
 }
 
+// copilotSavedDark is settings of a dark theme as Copilot saves them once it starts: every value of
+// the person's and its own.
+const copilotSavedDark = "{\n  \"theme\": \"dark\",\n  \"experimental\": true\n}"
+
 // failsToStart is a box whose run's script is written but never starts: as
-// it fails, the run has saved its own settings over the person's.
+// it fails, the home's settings have been saved as saves, where set.
 type failsToStart struct {
 	homeBox
 
-	t *testing.T
+	t     *testing.T
+	saves string
 }
 
 func (b failsToStart) StartBackground(context.Context, string, sandbox.ExecOptions) (string, error) {
-	if err := os.WriteFile(executor.PathsFor(b.homeBox).CopilotSettings(), []byte(`{"experimental":true}`), 0o600); err != nil {
-		b.t.Fatal(err)
+	if b.saves != "" {
+		if err := os.WriteFile(executor.PathsFor(b.homeBox).CopilotSettings(), []byte(b.saves), 0o600); err != nil {
+			b.t.Fatal(err)
+		}
 	}
 	return "", errors.New("the box would not start the job")
 }
@@ -667,7 +674,7 @@ func (b beganThenFailed) StartBackground(ctx context.Context, _ string, _ sandbo
 			b.t.Fatal(err)
 		}
 	}
-	if err := os.WriteFile(p.CopilotSettings(), []byte(`{"experimental":true}`), 0o600); err != nil {
+	if err := os.WriteFile(p.CopilotSettings(), []byte(copilotSavedDark), 0o600); err != nil {
 		b.t.Fatal(err)
 	}
 	return "", errors.New("the box lost the job's exec once it began")
@@ -747,7 +754,7 @@ func TestAStartThatFailsAfterItsJobBeganEndsTheJobThenPutsBack(t *testing.T) {
 				}
 				return
 			}
-			if !strings.Contains(err.Error(), "did not end within") || string(raw) != `{"experimental":true}` ||
+			if !strings.Contains(err.Error(), "did not end within") || string(raw) != copilotSavedDark ||
 				len(held) == 0 {
 				t.Errorf("under a job that never ended: %v, settings.json %q, hold %q; want the hold kept, saying so",
 					err, raw, held)
@@ -771,21 +778,25 @@ func TestAStartThatFailsAfterItsJobBeganEndsTheJobThenPutsBack(t *testing.T) {
 // and this goes red.
 func TestARunThatFailsToStartGivesThePersonsOwnSettingsBack(t *testing.T) {
 	const person = "{\n  \"theme\": \"dark\"\n}\n"
-	runner, box := standInBox(t, executor.NewCopilot(), map[string]string{"copilot": copilotGuardStandIn})
-	paths := executor.PathsFor(box)
-	plant(t, box, map[string]string{".copilot/settings.json": person})
-	_, err := runner.Start(t.Context(), failsToStart{homeBox: asHomeBox(box), t: t}, sandbox.RunRequest{Brief: "go",
-		MCPServers: loadsBridge, Steer: loadsSteer})
-	if err == nil || !strings.Contains(err.Error(), "the box would not start the job") {
-		t.Fatalf("the start answered %v, want its failure", err)
-	}
-	if raw, _ := os.ReadFile(paths.CopilotSettings()); string(raw) != person {
-		t.Errorf("after the failed start the home's settings.json holds %q, want the person's own %q", raw, person)
-	}
-	if left, _ := filepath.Glob(paths.CopilotSettings() + ".crewlet-*"); len(left) != 0 {
-		t.Errorf("left beside the file: %q", left)
-	}
-	if left, _ := filepath.Glob(paths.CopilotHeldSettings() + "*"); len(left) != 0 {
-		t.Errorf("the run's hold stands after its failed start: %q", left)
+	for name, saves := range map[string]string{"nothing saved": "", "saved as Copilot does": copilotSavedDark} {
+		t.Run(name, func(t *testing.T) {
+			runner, box := standInBox(t, executor.NewCopilot(), map[string]string{"copilot": copilotGuardStandIn})
+			paths := executor.PathsFor(box)
+			plant(t, box, map[string]string{".copilot/settings.json": person})
+			_, err := runner.Start(t.Context(), failsToStart{homeBox: asHomeBox(box), t: t, saves: saves}, sandbox.RunRequest{Brief: "go",
+				MCPServers: loadsBridge, Steer: loadsSteer})
+			if err == nil || !strings.Contains(err.Error(), "the box would not start the job") {
+				t.Fatalf("the start answered %v, want its failure", err)
+			}
+			if raw, _ := os.ReadFile(paths.CopilotSettings()); string(raw) != person {
+				t.Errorf("after the failed start the home's settings.json holds %q, want the person's own %q", raw, person)
+			}
+			if left, _ := filepath.Glob(paths.CopilotSettings() + ".crewlet-*"); len(left) != 0 {
+				t.Errorf("left beside the file: %q", left)
+			}
+			if left, _ := filepath.Glob(paths.CopilotHeldSettings() + "*"); len(left) != 0 {
+				t.Errorf("the run's hold stands after its failed start: %q", left)
+			}
+		})
 	}
 }
