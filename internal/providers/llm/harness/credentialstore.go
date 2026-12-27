@@ -13,7 +13,7 @@ import (
 //
 // A CREDENTIAL CHILD: it is handed every credential the login holds, and its
 // stderr may quote them, so its output is captured in memory on linux and
-// reaches no disk ([childSpec.credential]).
+// reaches no disk ([childrun.Spec.InMemory]).
 func (p *Provider) importLogin(ctx context.Context, home, cache string, document []byte) error {
 	captures, err := p.ws.capturesDir()
 	if err != nil {
@@ -82,7 +82,7 @@ func (p *Provider) homeEnv(home, cache string) []string {
 //
 // The login passes through stdout, which the doctor's host-login check reads
 // and discards: captured in memory on linux, it reaches no disk
-// ([childSpec.credential]).
+// ([childrun.Spec.InMemory]).
 func (p *Provider) exportHostLogin(ctx context.Context, home string) ([]byte, error) {
 	env := childEnv(p.profile, &Checkout{Home: home, Cache: filepath.Join(home, ".cache")}, p.env, p.auth)
 	env["TMPDIR"] = os.TempDir()

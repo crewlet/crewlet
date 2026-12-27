@@ -1150,7 +1150,7 @@ func (p *Provider) probeVersion(ctx context.Context) (version, failed string, er
 		}
 		if how = probeFailed(res, limit); how != "" {
 			how = fmt.Sprintf("`%s %s` %s (it said: %s)", p.profile.Binary, strings.Join(args, " "), how,
-				lastLines(res.stderr, probeSaidLines))
+				lastLines(res.Stderr, probeSaidLines))
 		}
 		return res, how, nil
 	}
@@ -1170,7 +1170,7 @@ func (p *Provider) probeVersion(ctx context.Context) (version, failed string, er
 	if err != nil || failed != "" {
 		return "", failed, err
 	}
-	return strings.TrimSpace(strings.SplitN(res.stdout, "\n", 2)[0]), "", nil
+	return strings.TrimSpace(strings.SplitN(res.Stdout, "\n", 2)[0]), "", nil
 }
 
 // smokeTest runs a REAL completion with a REAL tool, served the way a seat's

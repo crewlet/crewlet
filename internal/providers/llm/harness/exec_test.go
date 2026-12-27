@@ -1071,27 +1071,6 @@ func TestAProviderGivesASignalledHarnessFiveSecondsToExit(t *testing.T) {
 	}
 }
 
-// AN INVOCATION WITH NO GRACE IS REFUSED rather than run. os/exec reads a zero
-// WaitDelay as no bound at all, so a call site that forgot to pass one would
-// start a child that, ignoring SIGTERM, held its call open for ever.
-func TestAnInvocationWithNoGraceIsRefused(t *testing.T) {
-	t.Parallel()
-	env := os.Environ()
-	for k, v := range fakeChildEnv(map[string]string{"FAKE_STDOUT": "ran"}) {
-		env = append(env, k+"="+v)
-	}
-	res, err := run(t.Context(), invocation{
-		binary: harnessprofile.Binary(os.Args[0]), args: []string{"-test.run=TestFakeHarness"},
-		env: env, timeout: 20 * time.Second,
-	})
-	if err == nil {
-		t.Fatalf("an invocation with no grace ran (stdout %q)", res.stdout)
-	}
-	if !strings.Contains(err.Error(), "termination grace") {
-		t.Errorf("the refusal does not name what is missing: %v", err)
-	}
-}
-
 // decodePrompt reads back a prompt the fake harness echoed.
 func decodePrompt(t *testing.T, encoded string) string {
 	t.Helper()

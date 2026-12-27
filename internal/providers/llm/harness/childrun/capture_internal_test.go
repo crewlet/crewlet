@@ -1,6 +1,6 @@
 //go:build unix
 
-package harness
+package childrun
 
 import (
 	"bytes"
@@ -28,7 +28,7 @@ const testSetting = "providers.llm.test.state_dir"
 
 // testCapture makes a capture of stream in a directory of the case's, and
 // returns it with the child's write description.
-func testCapture(t *testing.T, stream string, spec streamSpec, hooks *captureHooks) (*capture, *os.File) {
+func testCapture(t *testing.T, stream string, spec Stream, hooks *Hooks) (*capture, *os.File) {
 	t.Helper()
 	c, w, err := newCapture(t.TempDir(), testSetting, stream, false, spec, hooks)
 	if err != nil {
@@ -43,19 +43,19 @@ func testCapture(t *testing.T, stream string, spec streamSpec, hooks *captureHoo
 
 // handChild is a child with no process around caps: foreground, so no group is
 // asked or signalled, with its reader and watcher never started.
-func handChild(hooks *captureHooks, caps ...*capture) *childRun {
+func handChild(hooks *Hooks, caps ...*capture) *Child {
 	done := make(chan struct{})
 	close(done)
-	return &childRun{
-		logCtx: context.Background(), foreground: true, caps: caps, hooks: hooks, janitor: &janitor{},
+	return &Child{
+		logCtx: context.Background(), foreground: true, caps: caps, hooks: hooks, janitor: &Janitor{},
 		stop: make(chan struct{}), watchStop: make(chan struct{}), readDone: done, watchDone: done,
 		send: procgroup.Kill,
 	}
 }
 
 // now is a deadline the end meets at its first look.
-func now() *captureHooks {
-	return &captureHooks{deadline: func(time.Time) <-chan time.Time {
+func now() *Hooks {
+	return &Hooks{Deadline: func(time.Time) <-chan time.Time {
 		at := make(chan time.Time)
 		close(at)
 		return at
@@ -73,8 +73,8 @@ func TestNothingWrittenAfterTheEndIsRead(t *testing.T) {
 	t.Parallel()
 	var lines []string
 	hooks := now()
-	c, w := testCapture(t, "stdout", streamSpec{kind: readToEnd, keep: maxOutput,
-		onLine: func(l string) { lines = append(lines, l) }}, hooks)
+	c, w := testCapture(t, "stdout", Stream{Kind: ReadToEnd, Keep: MaxOutput,
+		OnLine: func(l string) { lines = append(lines, l) }}, hooks)
 	ch := handChild(hooks, c)
 	if _, err := w.WriteString("A\n"); err != nil {
 		t.Fatal(err)
@@ -101,7 +101,7 @@ func TestNothingWrittenAfterTheEndIsRead(t *testing.T) {
 // Mutation: open the engine's description as a dup of the child's (as darwin's
 // /dev/fd gives): the probe then converts the pin instead of being refused.
 func TestAPinLastsWhileAnyHolderHoldsTheDescription(t *testing.T) {
-	c, w := testCapture(t, "stdout", streamSpec{kind: oneAnswer}, nil)
+	c, w := testCapture(t, "stdout", Stream{Kind: OneAnswer}, nil)
 	fd, err := unix.Dup(int(w.Fd())) //nolint:gosec // a descriptor fits an int
 	if err != nil {
 		t.Fatal(err)
@@ -120,10 +120,10 @@ func TestAPinLastsWhileAnyHolderHoldsTheDescription(t *testing.T) {
 // WHAT WAS READ PAST THE BOUND IS GIVEN BACK, AND ROOM IS KEPT AHEAD OF THE
 // READING, through the platform's own calls: fallocate on linux, and on darwin
 // F_PUNCHHOLE and F_PREALLOCATE (which counts from the file's physical end). A
-// stream read to its end is written 8 MiB past maxOutput, then measured once:
+// stream read to its end is written 8 MiB past MaxOutput, then measured once:
 // the one punch runs from the kept head's end to the reading, in whole blocks,
 // and the file's blocks drop by all of it; the room ahead is reserved, so the
-// blocks cover the kept head and maxOutput past the reading and writing that
+// blocks cover the kept head and MaxOutput past the reading and writing that
 // takes no block more (a mebibyte of slack for the filesystem's own).
 //
 // Mutation: give nothing back, and nothing is punched; reserve no room ahead
@@ -132,18 +132,18 @@ func TestWhatWasReadPastTheBoundIsGivenBackAndRoomKeptAhead(t *testing.T) {
 	t.Parallel()
 	type punch struct{ off, n, dropped int64 }
 	var punches []punch
-	hooks := &captureHooks{punch: func(f *os.File, off, n int64) error {
+	hooks := &Hooks{punch: func(f *os.File, off, n int64) error {
 		before := allocated(f)
 		err := punchHole(f, off, n)
 		punches = append(punches, punch{off, n, before - allocated(f)})
 		return err
 	}}
-	c, w := testCapture(t, "stdout", streamSpec{kind: readToEnd, keep: maxOutput}, hooks)
+	c, w := testCapture(t, "stdout", Stream{Kind: ReadToEnd, Keep: MaxOutput}, hooks)
 	ch := handChild(hooks, c)
 	buf := make([]byte, readChunk)
 	line := append(bytes.Repeat([]byte("x"), 1<<10-1), '\n')
 	mebibyte := bytes.Repeat(line, 1<<10)
-	for range maxOutput>>20 + 8 {
+	for range MaxOutput>>20 + 8 {
 		if _, err := w.Write(mebibyte); err != nil {
 			t.Fatal(err)
 		}
@@ -154,7 +154,7 @@ func TestWhatWasReadPastTheBoundIsGivenBackAndRoomKeptAhead(t *testing.T) {
 	if cut := c.check(); cut != nil {
 		t.Fatalf("the watcher cut a stream read as it was written: %v", cut)
 	}
-	from, to := roundUp(maxOutput, c.block), delivered/c.block*c.block
+	from, to := roundUp(MaxOutput, c.block), delivered/c.block*c.block
 	if len(punches) != 1 || punches[0].off != from || punches[0].n != to-from {
 		t.Fatalf("punched %+v, want once from %d for %d bytes: the kept head's end to the reading", punches,
 			from, to-from)
@@ -162,12 +162,12 @@ func TestWhatWasReadPastTheBoundIsGivenBackAndRoomKeptAhead(t *testing.T) {
 	if punches[0].dropped < to-from {
 		t.Errorf("the punch gave %d bytes back to the volume, want the %d it named", punches[0].dropped, to-from)
 	}
-	want := int64(maxOutput) + delivered + maxOutput - to
+	want := int64(MaxOutput) + delivered + MaxOutput - to
 	if got := allocated(c.r); got < want {
-		t.Errorf("the capture's blocks take %d bytes, want at least %d: the kept head and maxOutput "+
+		t.Errorf("the capture's blocks take %d bytes, want at least %d: the kept head and MaxOutput "+
 			"past the reading", got, want)
 	}
-	for range maxOutput >> 20 {
+	for range MaxOutput >> 20 {
 		if _, err := w.Write(mebibyte); err != nil {
 			t.Fatal(err)
 		}
@@ -191,14 +191,14 @@ func TestACutRunsCapturesAreStillBoundedUntilTheEnd(t *testing.T) {
 	t.Parallel()
 	ticks := make(chan time.Time, 1)
 	punched := make(chan int64, 4)
-	hooks := &captureHooks{
-		ticker: func(time.Duration) (<-chan time.Time, func()) { return ticks, func() {} },
+	hooks := &Hooks{
+		Ticker: func(time.Duration) (<-chan time.Time, func()) { return ticks, func() {} },
 		punch: func(f *os.File, off, n int64) error {
 			punched <- off
 			return punchHole(f, off, n)
 		},
 	}
-	c, w := testCapture(t, "stdout", streamSpec{kind: oneAnswer}, hooks)
+	c, w := testCapture(t, "stdout", Stream{Kind: OneAnswer}, hooks)
 	ch := handChild(hooks, c)
 	ch.foreground = false
 	ch.group = harnessGroup{leader: procgroup.Leader{PID: 4242}, current: func() (bool, error) { return true, nil }}
@@ -226,11 +226,11 @@ func TestACutRunsCapturesAreStillBoundedUntilTheEnd(t *testing.T) {
 			return 0
 		}
 	}
-	if off := next(maxOutput>>20+1, "when the answer passed its bound"); off != roundUp(maxOutput, c.block) {
-		t.Errorf("the first punch was at %d, want the bound, %d", off, maxOutput)
+	if off := next(MaxOutput>>20+1, "when the answer passed its bound"); off != roundUp(MaxOutput, c.block) {
+		t.Errorf("the first punch was at %d, want the bound, %d", off, MaxOutput)
 	}
-	if off := next(2, "once the run was cut"); off != maxOutput+1<<20 {
-		t.Errorf("the punch after the cut was at %d, want where the first one ended, %d", off, maxOutput+1<<20)
+	if off := next(2, "once the run was cut"); off != MaxOutput+1<<20 {
+		t.Errorf("the punch after the cut was at %d, want where the first one ended, %d", off, MaxOutput+1<<20)
 	}
 	if n, to := cancels.Load(), sent.list(); n != 1 || len(to) != 1 {
 		t.Errorf("the run was cancelled %d times and its group killed %d times, want once each", n, len(to))
@@ -239,13 +239,13 @@ func TestACutRunsCapturesAreStillBoundedUntilTheEnd(t *testing.T) {
 
 // A FILE THAT SHRANK UNDER THE READER IS REFUSED. Something truncated what the
 // harness had written — a reopen of its stdout with O_TRUNC — and nothing read
-// of it can be shown to be whole: the reader names the stream, and unfinished
-// refuses it.
+// of it can be shown to be whole: the reader names the stream, and
+// [Result.Unfinished] refuses it.
 //
 // Mutation: ignore a size below the reader's offset.
 func TestAFileThatShrankUnderTheReaderIsRefused(t *testing.T) {
 	t.Parallel()
-	c, w := testCapture(t, "stdout", streamSpec{kind: readToEnd, keep: maxOutput}, nil)
+	c, w := testCapture(t, "stdout", Stream{Kind: ReadToEnd, Keep: MaxOutput}, nil)
 	ch := handChild(nil, c)
 	buf := make([]byte, readChunk)
 	if _, err := w.WriteString(strings.Repeat("x", 100)); err != nil {
@@ -262,8 +262,8 @@ func TestAFileThatShrankUnderTheReaderIsRefused(t *testing.T) {
 	if shrunk == nil || *shrunk != "stdout" {
 		t.Fatalf("shrunk = %v, want stdout", shrunk)
 	}
-	if why := (&rawResult{shrunk: *shrunk}).unfinished(); !strings.Contains(why, "stdout file shrank") {
-		t.Errorf("unfinished = %q, want it to refuse the shrunk stdout", why)
+	if why := (&Result{Shrunk: *shrunk}).Unfinished(); !strings.Contains(why, "stdout file shrank") {
+		t.Errorf("Unfinished = %q, want it to refuse the shrunk stdout", why)
 	}
 }
 
@@ -276,8 +276,8 @@ func TestAFileThatShrankUnderTheReaderIsRefused(t *testing.T) {
 func TestACaptureOnAFilesystemWithoutPerDescriptionLocksIsRefused(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	hooks := &captureHooks{pinned: func(*os.File) (bool, error) { return false, nil }}
-	c, w, err := newCapture(dir, testSetting, "stdout", false, streamSpec{}, hooks)
+	hooks := &Hooks{pinned: func(*os.File) (bool, error) { return false, nil }}
+	c, w, err := newCapture(dir, testSetting, "stdout", false, Stream{}, hooks)
 	if err == nil {
 		_ = w.Close()
 		_ = c.r.Close()
@@ -307,18 +307,18 @@ func TestACaptureOnAFilesystemWithoutPerDescriptionLocksIsRefused(t *testing.T) 
 // reserve nor truncate.
 func TestAHeldCaptureIsEmptiedAtTheEnd(t *testing.T) {
 	hooks := now()
-	c, w := testCapture(t, "stdout", streamSpec{kind: readToEnd, keep: maxOutput}, hooks)
+	c, w := testCapture(t, "stdout", Stream{Kind: ReadToEnd, Keep: MaxOutput}, hooks)
 	ticks, observed := make(chan time.Time), make(chan int64)
 	ch := handChild(hooks, c)
-	ch.janitor = &janitor{
-		tick:    func(time.Duration) (<-chan time.Time, func()) { return ticks, func() {} },
-		observe: func(_ string, allocated int64) { observed <- allocated },
-	}
+	ch.janitor = &Janitor{Hooks: &Hooks{
+		Ticker:  func(time.Duration) (<-chan time.Time, func()) { return ticks, func() {} },
+		Emptied: func(_ string, allocated int64) { observed <- allocated },
+	}}
 	if _, err := w.Write(make([]byte, 1<<20)); err != nil {
 		t.Fatal(err)
 	}
 	ch.collect(ch.end(time.Now()))
-	ch.close()
+	ch.Close()
 	ticks <- time.Now()
 	left := <-observed
 	if size, err := c.size(); err != nil || size != 0 || left != 0 {
@@ -358,12 +358,12 @@ func TestACapturePathReplacedBeforeItsReopenIsNamedAsSuch(t *testing.T) {
 		t.Errorf("two files were taken for one capture's (%v)", err)
 	}
 
-	hooks := &captureHooks{betweenOpens: func(path string) {
+	hooks := &Hooks{betweenOpens: func(path string) {
 		other := path + ".other"
 		_ = os.WriteFile(other, []byte("SWAPPED!"), 0o600)
 		_ = os.Rename(other, path)
 	}}
-	c, w, err := newCapture(t.TempDir(), testSetting, "stdout", false, streamSpec{kind: oneAnswer}, hooks)
+	c, w, err := newCapture(t.TempDir(), testSetting, "stdout", false, Stream{Kind: OneAnswer}, hooks)
 	if runtime.GOOS != "linux" {
 		if err == nil || !strings.Contains(err.Error(), "replaced") {
 			t.Errorf("a path swapped between the opens was not refused as one (%v)", err)
@@ -397,9 +397,9 @@ func TestACapturePathReplacedBeforeItsReopenIsNamedAsSuch(t *testing.T) {
 func TestAGroupThatCannotBeReadHoldsTheEndAndIsNotSignalled(t *testing.T) {
 	logs := captureLogs(t)
 	ticks, deadline := make(chan time.Time), make(chan time.Time)
-	ch := handChild(&captureHooks{
-		ticker:   func(time.Duration) (<-chan time.Time, func()) { return ticks, func() {} },
-		deadline: func(time.Time) <-chan time.Time { return deadline },
+	ch := handChild(&Hooks{
+		Ticker:   func(time.Duration) (<-chan time.Time, func()) { return ticks, func() {} },
+		Deadline: func(time.Time) <-chan time.Time { return deadline },
 	})
 	ch.foreground = false
 	ch.group = harnessGroup{leader: procgroup.Leader{PID: 4242},
