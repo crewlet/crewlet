@@ -18,11 +18,11 @@ import {
   FindingSubjects,
   SetupPasses,
   disconnectOrder,
-  docHref,
   findingsNotShown,
   findingsSilence,
   phaseTone,
 } from "./catalogue.tsx";
+import { integrationDocHref } from "./docs.ts";
 import { CATALOG, entryState } from "./entries.ts";
 import {
   INTEGRATION_TOOLS,
@@ -203,7 +203,7 @@ test("every Learn more names an engine page, spelled as the site serves it", () 
   for (const entry of CATALOG) {
     const page = join(repoRoot(), "docs", "integrations", `${entry.doc}.md`);
     expect(existsSync(page), `${entry.key}: ${page}`).toBe(true);
-    expect(docHref(entry)).toBe(
+    expect(integrationDocHref(entry.doc!)).toBe(
       `https://docs.crewlet.com/engine/latest/integrations/${entry.doc}/`,
     );
   }

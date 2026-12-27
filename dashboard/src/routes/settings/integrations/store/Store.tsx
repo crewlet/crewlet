@@ -27,7 +27,7 @@ import { ServiceMark, serviceStatus } from "../parts.tsx";
 import { AddDialog, InstallDialog, RemoveDialog, type Listed } from "./dialogs.tsx";
 import { ModulePage } from "./ModulePage.tsx";
 import { look, storeHref, storePath, useShelf } from "./modules.ts";
-import { ModuleLogo } from "./parts.tsx";
+import { EntryMark, ModuleLogo } from "../EntryMark.tsx";
 import { StorePage, type Offer } from "./StorePage.tsx";
 
 const MARK = 24;
@@ -63,7 +63,7 @@ function builtIn(
   const entry = entryOf(line)!;
   return {
     ...at,
-    mark: <VendorMark vendor={entry.vendor} size={MARK} />,
+    mark: <EntryMark entry={entry} size={MARK} />,
     title: line.kind === "product" ? line.name : entry.name,
     summary: entry.description,
     status: active(line, model, []) ? BUCKET_WORDS[model.byKey.get(entry.key)!.bucket] : undefined,

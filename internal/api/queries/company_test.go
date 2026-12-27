@@ -1306,6 +1306,16 @@ func TestTheIntegrationsRoomReadsWhatThisAnswerSends(t *testing.T) {
 	cfg.Integrations.Jira = &config.Jira{
 		URL: "https://jira.example.com", Token: "t", WebhookSecret: "jr",
 	}
+	// AND A CONNECTION TO A MODULE, the one row that names its module and title.
+	desk, err := config.ParseCompanyDocument([]byte("name: Acme\n" + moduletest.Installed +
+		"\nintegrations: {desk: {}}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Modules, cfg.Integrations.Connections = desk.Modules, desk.Integrations.Connections
+	if err := cfg.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: moduletest.Desk}); err != nil {
+		t.Fatal(err)
+	}
 	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, cfg),
 		Routed:  func(context.Context) []string { return []string{"gitlab"} },

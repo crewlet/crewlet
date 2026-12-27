@@ -3,6 +3,7 @@
  * `internal/api/setupapi.TestTheSetupFormReadsWhatTheSetupWireSends`.
  */
 
+import type { ModuleCategory } from "./modules.ts";
 import type { VendorTextPart } from "./vendortext.ts";
 
 /** What sort of value a requirement holds (`setup.Kinds`); a toggle is a JSON boolean. */
@@ -239,14 +240,14 @@ interface SetupModule {
   name: string;
   version: string;
   title: string;
-  category: string;
+  category: ModuleCategory;
   /** What a person does at the app once connected, the address its events arrive at among it. */
   announce?: SetupStep[];
   kept?: SetupKept[];
 }
 
 /** A value the engine keeps for a connection that nobody typed. */
-interface SetupKept {
+export interface SetupKept {
   label: string;
   /** The engine made it, for a person to paste at the app. */
   made: boolean;

@@ -15,7 +15,8 @@ import { refusalText } from "~/lib/refusal.ts";
 import { isAbort } from "~/protocol/rest.ts";
 import { href } from "~/app/router.tsx";
 import { installChange, look, newer, removeChange, type Asked } from "./modules.ts";
-import { Answers, Asks, asksNothing, Managed, ModuleLogo, Reworded, Unlisted } from "./parts.tsx";
+import { ModuleLogo } from "../EntryMark.tsx";
+import { Answers, Asks, asksNothing, Managed, Reworded, Unlisted } from "./parts.tsx";
 
 /** An offer, and the store's word on who made it where the store lists it. */
 export interface Listed {

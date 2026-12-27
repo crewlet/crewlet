@@ -41,6 +41,12 @@ const optionsDeadline = 10 * time.Second
 // revision the save wrote before it gives the work to the reconcile loop.
 const appliedWait = 30 * time.Second
 
+// heldRetry is how often a save's sync asks for an integration another sync
+// holds. The reconcile loop sweeps every integration as the save's revision
+// applies, so most saves meet it, and the tab reads as syncing, hiding what the
+// loop found, until this sync has had its turn. A second is the tab's own poll.
+const heldRetry = time.Second
+
 // SecretRows is when the fleet's store last wrote a value, by name, never the
 // value: how the D12 danger notice learns a shared credential was replaced.
 type SecretRows interface {
@@ -741,8 +747,8 @@ func (a *SeatAccessAPI) syncNow(ctx context.Context, kind integration.Kind, by i
 	return nil
 }
 
-// syncAfterApply waits for this node to run the saved revision, then syncs,
-// waiting out another's sync once. It reports whether the sync ran, which is
+// syncAfterApply waits for this node to run the saved revision, then syncs, as
+// soon as no other sync holds the integration ([heldRetry]). It reports whether the sync ran, which is
 // when a follow-up is owed; a sync left to the reconcile loop gets the loop's
 // own pass.
 func (a *SeatAccessAPI) syncAfterApply(ctx context.Context, req setupapi.AccessSync) bool {
@@ -751,7 +757,9 @@ func (a *SeatAccessAPI) syncAfterApply(ctx context.Context, req setupapi.AccessS
 			"revision", req.Revision, "detail", err.Error())
 		return false
 	}
-	for attempt := 0; attempt < 2; attempt++ {
+	// NO SYNC HOLDS IT LONGER than a pass may run, so one still held then is
+	// held by others in turn, each of which reads the saved revision.
+	for waited := time.Duration(0); waited <= setup.PassDeadline; waited += heldRetry {
 		passCtx, cancel := context.WithTimeout(ctx, setup.PassDeadline)
 		report, err := a.engine.SyncSeatAccess(passCtx, req.Kind, req.By, nil, req.Handles)
 		cancel()
@@ -760,7 +768,7 @@ func (a *SeatAccessAPI) syncAfterApply(ctx context.Context, req setupapi.AccessS
 			select {
 			case <-ctx.Done():
 				return false
-			case <-time.After(setup.RecordDeadline):
+			case <-time.After(heldRetry):
 			}
 			continue
 		case errors.Is(err, integration.ErrNotConfigured):

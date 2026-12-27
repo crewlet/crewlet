@@ -258,6 +258,21 @@ a.int-feed-what:hover {
   min-width: 0;
 }
 
+/* What is left at a module's app: its steps over the values to copy there. */
+.int-at-app {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-3);
+  min-width: 0;
+}
+.int-secret {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-2);
+  min-width: 0;
+}
+
 /* The settings form in the pane: header and fields in a 44rem column, the
    Setup steps beside it where there is room, the actions under both. */
 .int-setup {
