@@ -264,7 +264,7 @@ func (t *Talk) letter(ctx context.Context, file *os.File, place *place) verdict 
 		}
 	}
 	v := d.take(ctx, a, Accepted)
-	if v.Outcome == Accepted && !a.New {
+	if v.Outcome == Accepted && !a.New && a.SPF { // or a stranger sends on what somebody known wrote
 		d.places.know(t.network)
 	}
 	return v

@@ -1014,7 +1014,7 @@ func TestAWordThatIsKeptAsksNobody(t *testing.T) {
 }
 
 // TestANewWriterNeverHasTheLastPlace: it is kept for somebody an agent has answered, and
-// one whose word is there already needs none. Nor does he make his network a known one.
+// one whose word is there already needs none.
 func TestANewWriterNeverHasTheLastPlace(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -1037,8 +1037,36 @@ func TestANewWriterNeverHasTheLastPlace(t *testing.T) {
 		w.standing(func(s *email.Standing) { s.New = c.new })
 		fillBut(d.places, tom, c.free)
 		w.hears(brings(d, letterTo("maya")), c.heard)
-		if d.places.known[networkOf(tom).near] == c.new {
-			t.Errorf("%s: whether his network is known behind it: %v", c.what, c.new)
+	}
+}
+
+// TestANetworkIsKnownByWhoWritesFromIt: that is somebody of the company's own, or whom an agent
+// has answered. He has to write from there himself: what his signature alone proves can be a
+// copy, and whoever sends it on would have the places that are kept from strangers.
+func TestANetworkIsKnownByWhoWritesFromIt(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		what         string
+		new, copied  bool
+		word         email.Word
+		heard        Outcome
+		knowsNetwork bool
+	}{
+		{"somebody known", false, false, email.WordFine, Accepted, true},
+		{"somebody known, whose email is stopped", false, false, email.WordSpam, Stopped, false},
+		{"somebody new", true, false, email.WordFine, Accepted, false},
+		{"a copy of an email of somebody known", false, true, email.WordFine, Accepted, false},
+	} {
+		w := newWorld(t)
+		w.word(c.word)
+		w.standing(func(s *email.Standing) { s.New = c.new })
+		if c.copied {
+			w.proof.SPF.Aligned = mailproof.No
+		}
+		d := w.door()
+		w.hears(brings(d, letterTo("maya")), c.heard)
+		if known := d.places.known[networkOf(tom).near]; known != c.knowsNetwork {
+			t.Errorf("%s has written, and the network is known: %v", c.what, known)
 		}
 	}
 }
