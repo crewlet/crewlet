@@ -1,129 +1,251 @@
 package mailread
 
 import (
+	"cmp"
 	"math"
-	"strconv"
+	"slices"
 	"strings"
 	"sync"
 )
 
-// number reads the number that value begins with, and returns what stands behind it.
-func number(value string) (n float64, unit string, ok bool) {
-	end := 0
-	digits := func() {
-		for end < len(value) && '0' <= value[end] && value[end] <= '9' {
-			end++
-			ok = true
-		}
-	}
-	if strings.HasPrefix(value, "-") || strings.HasPrefix(value, "+") {
-		end++
-	}
-	digits()
-	if strings.HasPrefix(value[end:], ".") {
-		end++
-		digits()
-	}
-	if whole := end; ok && strings.HasPrefix(value[end:], "e") { // 1e3px, but not 1em
-		end++
-		if strings.HasPrefix(value[end:], "-") || strings.HasPrefix(value[end:], "+") {
-			end++
-		}
-		if from := end; from == len(value) || value[from] < '0' || value[from] > '9' {
-			end = whole
-		} else {
-			digits()
-		}
-	}
-	n, err := strconv.ParseFloat(value[:end], 64)
-	return n, value[end:], ok && err == nil && !math.IsInf(n, 0)
+// length is how long something is, worked out as far as that can be without knowing where
+// it stands: a sum of pixels, of the size of the letters around it and of those of the
+// page, and of a share of the box that it stands in.
+type length struct{ px, em, rem, share float64 }
+
+// in is a length in pixels, in letters of size em and in a box whose size is whole. The
+// letters of the page are taken to have the size that nothing says otherwise.
+func (l length) in(em, whole float64) float64 {
+	return l.px + l.em*em + l.rem*fontMedium + l.share*whole
 }
 
-// length is a CSS length in pixels, in letters of size em and in a box whose size is
-// whole. A number without a unit is one of pixels, as in a page without a doctype.
-func length(value string, em, whole float64) (px float64, ok bool) {
-	if inner, isSum := strings.CutPrefix(value, "calc("); isSum {
-		value = strings.TrimSpace(strings.TrimSuffix(inner, ")"))
-	}
-	n, unit, ok := number(value)
-	if !ok {
-		return 0, false
-	}
+func (l length) plus(o length) length {
+	return length{l.px + o.px, l.em + o.em, l.rem + o.rem, l.share + o.share}
+}
+
+func (l length) times(n float64) length { return length{l.px * n, l.em * n, l.rem * n, l.share * n} }
+
+// ofUnit is a number with a unit. Those of the window are ones of its size, which is known.
+func ofUnit(n float64, unit string) (length, bool) {
 	switch unit {
-	case "px", "":
-		return n, true
+	case "px":
+		return length{px: n}, true
 	case "pt":
-		return n * 4 / 3, true
+		return length{px: n * 4 / 3}, true
 	case "pc":
-		return n * 16, true
+		return length{px: n * 16}, true
 	case "in":
-		return n * 96, true
+		return length{px: n * 96}, true
 	case "cm":
-		return n * 96 / 2.54, true
+		return length{px: n * 96 / 2.54}, true
 	case "mm":
-		return n * 9.6 / 2.54, true
+		return length{px: n * 9.6 / 2.54}, true
 	case "q":
-		return n * 2.4 / 2.54, true
-	case "em":
-		return n * em, true
-	case "ex", "ch":
-		return n * em / 2, true
-	case "rem":
-		return n * 16, true
+		return length{px: n * 2.4 / 2.54}, true
+	case "em", "ic":
+		return length{em: n}, true
+	case "ex", "ch", "cap": // about half of one
+		return length{em: n / 2}, true
+	case "lh": // and about a fifth more than one
+		return length{em: n * 1.2}, true
+	case "rem", "ric":
+		return length{rem: n}, true
+	case "rex", "rch", "rcap":
+		return length{rem: n / 2}, true
+	case "rlh":
+		return length{rem: n * 1.2}, true
 	case "%":
-		return n * whole / 100, true
-	case "vw", "vmax":
-		return n * screen / 100, true
-	case "vh", "vmin":
-		return n * screen * 0.7 / 100, true
+		return length{share: n / 100}, true
 	}
-	return 0, false
+	// Those of the window, which on a phone has several sizes, and of a box that is asked
+	// for its own, which is at most as large.
+	switch strings.TrimPrefix(strings.TrimPrefix(unit, "cq"), string(unit[0])) {
+	case "vw", "vi", "vmax", "w", "i", "max":
+		return length{px: n * screen / 100}, true
+	case "vh", "vb", "vmin", "h", "b", "min":
+		return length{px: n * screenHigh / 100}, true
+	}
+	return length{}, false
 }
 
-// fontSize is how large letters are, in pixels, inside ones that are parent large.
-func fontSize(value string, parent float64) (px float64, ok bool) {
-	switch value {
-	case "xx-small":
-		return 9, true
-	case "x-small":
-		return 10, true
-	case "small":
-		return 13, true
-	case "medium":
-		return 16, true
-	case "large":
-		return 18, true
-	case "x-large":
-		return 24, true
-	case "xx-large", "xxx-large":
-		return 32, true
-	case "smaller":
-		return parent / 1.2, true
-	case "larger":
-		return parent * 1.2, true
+// lengthOf reads a value that is a length, or a share. bare is whether a number needs no
+// unit, as in a page of old.
+func lengthOf(value []token, bare bool) (length, bool) {
+	if len(value) == 1 && value[0].kind == tokenNumber {
+		if n := value[0].n; value[0].text == "" {
+			return length{px: n}, bare || n == 0
+		}
+		return ofUnit(value[0].n, value[0].text)
 	}
-	px, ok = length(value, parent, parent)
-	return px, ok && px >= 0
+	s := sums{value: value}
+	a, ok := s.operand(0)
+	return a.length, ok && !a.plain && s.at == len(value) && value[0].kind == tokenFunction
 }
 
-// fraction is a number from 0 to 1, or a percentage.
-func fraction(value string) (float64, bool) {
-	n, unit, ok := number(value)
-	if unit == "%" {
-		n, unit = n/100, ""
+// amount is what a part of a calc() comes to: a length, or a number, which stands in px.
+type amount struct {
+	length
+	plain bool
+}
+
+// sums works out what stands in a function such as calc() (CSS Values, section 10).
+type sums struct {
+	value []token
+	at    int
+}
+
+// next is the next token, and whether a blank stands before it.
+func (s *sums) next() (t token, blank bool) {
+	for s.at < len(s.value) && s.value[s.at].kind == tokenBlank {
+		s.at, blank = s.at+1, true
 	}
-	return min(max(n, 0), 1), ok && unit == ""
+	if s.at < len(s.value) {
+		t = s.value[s.at]
+		s.at++
+	}
+	return t, blank
+}
+
+// sum reads a sum up to the bracket or the comma behind it, which it returns.
+func (s *sums) sum(depth int) (total amount, end tokenKind, ok bool) {
+	total, t, blank, ok := s.product(depth)
+	for ok && blank && (t.kind == '+' || t.kind == '-') && s.at < len(s.value) && s.value[s.at].kind == tokenBlank {
+		var more amount
+		sign := t.kind
+		if more, t, blank, ok = s.product(depth); more.plain != total.plain {
+			return total, t.kind, false
+		}
+		if sign == '-' {
+			more.length = more.times(-1)
+		}
+		total.length = total.plus(more.length)
+	}
+	return total, t.kind, ok
+}
+
+// product reads what is multiplied and divided, and returns the token behind it.
+func (s *sums) product(depth int) (total amount, t token, blank, ok bool) {
+	total, ok = s.operand(depth)
+	for t, blank = s.next(); ok && (t.kind == '*' || t.kind == '/'); t, blank = s.next() {
+		var more amount
+		sign := t.kind
+		more, ok = s.operand(depth)
+		switch {
+		case sign == '/' && more.plain && more.px != 0:
+			total.length = total.times(1 / more.px)
+		case sign == '*' && more.plain:
+			total.length = total.times(more.px)
+		case sign == '*' && total.plain:
+			total = amount{more.times(total.px), false}
+		default:
+			return total, t, blank, false
+		}
+	}
+	return total, t, blank, ok
+}
+
+// operand reads a number, a length, a sum in brackets, or a function.
+func (s *sums) operand(depth int) (amount, bool) {
+	t, _ := s.next()
+	switch {
+	case t.kind == tokenNumber && t.text == "":
+		return amount{length{px: t.n}, true}, true
+	case t.kind == tokenNumber:
+		l, ok := ofUnit(t.n, t.text)
+		return amount{l, false}, ok
+	case t.is("infinity"): // as far as a screen is concerned
+		return amount{length{px: math.MaxInt32}, true}, true
+	case t.is("-infinity"):
+		return amount{length{px: math.MinInt32}, true}, true
+	case t.kind != '(' && t.kind != tokenFunction || depth == maxBlocks:
+		return amount{}, false
+	}
+	var parts []amount
+	for {
+		part, end, ok := s.sum(depth + 1)
+		if !ok || end != ',' && end != ')' && end != tokenEnd || len(parts) > 0 && part.plain != parts[0].plain {
+			return amount{}, false
+		}
+		if parts = append(parts, part); end != ',' {
+			break
+		}
+	}
+	// Which of several is the largest is told in letters of the usual size.
+	size := func(a, b amount) int {
+		return int(math.Copysign(1, a.in(fontMedium, screen)-b.in(fontMedium, screen)))
+	}
+	switch {
+	case len(parts) == 1 && (t.kind == '(' || t.text == "calc" || t.text == "-webkit-calc"):
+		return parts[0], true
+	case t.text == "min":
+		return slices.MinFunc(parts, size), true
+	case t.text == "max":
+		return slices.MaxFunc(parts, size), true
+	case t.text == "clamp" && len(parts) == 3:
+		return slices.MaxFunc([]amount{parts[0], slices.MinFunc(parts[1:], size)}, size), true
+	}
+	return amount{}, false
+}
+
+// numberOf reads a value that is a number without a unit.
+func numberOf(value []token) (float64, bool) {
+	s := sums{value: value}
+	a, ok := s.operand(0)
+	return a.px, ok && a.plain && s.at == len(value) && value[0].kind != '('
+}
+
+// percentOf reads a value that is a percentage, as a share of one.
+func percentOf(value []token) (float64, bool) {
+	l, ok := lengthOf(value, false)
+	return l.share, ok && (l.share != 0 && l == length{share: l.share} || len(value) == 1 && value[0].text == "%")
+}
+
+// shareOf reads a number from 0 to 1, or a percentage. One beyond is taken for the nearest.
+func shareOf(value []token) (float64, bool) {
+	n, ok := numberOf(value)
+	if !ok {
+		n, ok = percentOf(value)
+	}
+	return min(max(n, 0), 1), ok
+}
+
+// fontMedium is how large the letters are, in pixels, of which nothing says how large.
+const fontMedium = 16
+
+// fontSizes are the sizes of letters that have a name.
+var fontSizes = map[string]length{
+	"xx-small": {px: 9}, "x-small": {px: 10}, "small": {px: 13}, "medium": {px: fontMedium}, "large": {px: 18}, "x-large": {px: 24},
+	"xx-large": {px: 32}, "xxx-large": {px: 48}, "smaller": {em: 1 / 1.2}, "larger": {em: 1.2}, "math": {em: 1},
+}
+
+// fontSizeOf reads how large letters are. A share is one of the size around them.
+func fontSizeOf(value []token, bare bool) (length, bool) {
+	if len(value) == 1 && value[0].kind == tokenName {
+		l, ok := fontSizes[lowered(value[0].text)]
+		return l, ok
+	}
+	l, ok := lengthOf(value, bare)
+	return length{l.px, l.em + l.share, l.rem, 0}, ok && !isBelow(value)
+}
+
+// isBelow is whether a value is written as less than nothing, which no size is. One that is
+// worked out to be so counts as nothing.
+func isBelow(value []token) bool {
+	return len(value) == 1 && value[0].kind == tokenNumber && value[0].n < 0
 }
 
 // color is a color by its parts from 0 to 1, a how much of what is behind it it covers.
-type color struct{ r, g, b, a float64 }
+type color struct {
+	r, g, b, a float64
+	ink        bool // whether it is that of the letters, whichever they have
+}
 
-var white, black = color{1, 1, 1, 1}, color{0, 0, 0, 1}
+var white, black = color{1, 1, 1, 1, false}, color{0, 0, 0, 1, false}
 
 // over is how c looks on what is behind it.
 func (c color) over(behind color) color {
 	mix := func(front, back float64) float64 { return front*c.a + back*(1-c.a) }
-	return color{mix(c.r, behind.r), mix(c.g, behind.g), mix(c.b, behind.b), 1}
+	return color{mix(c.r, behind.r), mix(c.g, behind.g), mix(c.b, behind.b), 1, false}
 }
 
 // contrast is how much two colors differ, from 1 for one and the same to 21 for black and
@@ -142,56 +264,174 @@ func contrast(a, b color) float64 {
 	return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
 }
 
-// colorOf reads a color as CSS writes one, in lower case.
-func colorOf(value string) (color, bool) {
-	if hex, ok := strings.CutPrefix(value, "#"); ok {
-		return hexColor(hex)
+// colorOf reads a color. bare is whether the six digits of one need no # before them, as in
+// a page of old.
+func colorOf(value []token, bare bool) (color, bool) {
+	if len(value) == 0 {
+		return color{}, false
 	}
-	if value == "transparent" {
+	t := value[0]
+	switch {
+	case t.kind == tokenFunction && value[len(value)-1].kind == ')':
+		return colorIn(t.text, value[1:len(value)-1])
+	case len(value) != 1:
+		return color{}, false
+	case t.kind == tokenHash || t.kind == tokenDigits:
+		return hexColor(t.text)
+	case t.is("transparent"):
 		return color{}, true
+	case t.is("currentcolor"):
+		return color{a: 1, ink: true}, true
+	case t.kind == tokenName:
+		if hex, ok := namedColors()[lowered(t.text)]; ok {
+			return hexColor(hex)
+		}
 	}
-	if hex, ok := namedColors()[value]; ok {
-		return hexColor(hex)
+	digits := cmp.Or(t.raw, t.text) // of a number, or of a name
+	if bare && (t.kind == tokenName || t.kind == tokenNumber) && (len(digits) == 3 || len(digits) == 6) {
+		return hexColor(digits)
 	}
-	name, inside, ok := strings.Cut(value, "(")
-	inside, closed := strings.CutSuffix(inside, ")")
-	parts := strings.FieldsFunc(inside, func(c rune) bool { return c == ' ' || c == ',' || c == '/' })
-	if !ok || !closed || len(parts) < 3 || len(parts) > 4 {
+	return color{}, false
+}
+
+// colorIn reads what stands in the brackets of a function that is a color: rgb or hsl, in
+// the notation with commas, in which all parts are of one kind, or in the one without (CSS
+// Color, sections 5 and 7).
+func colorIn(function string, value []token) (color, bool) {
+	hue := function == "hsl" || function == "hsla"
+	if !hue && function != "rgb" && function != "rgba" {
 		return color{}, false
 	}
-	alpha := 1.0
-	if len(parts) == 4 {
-		if alpha, ok = fraction(parts[3]); !ok {
+	parts := splitAt(value, ',')
+	old := len(parts) > 1
+	if !old {
+		var ok bool
+		if parts, ok = inTurn(value); !ok {
 			return color{}, false
 		}
 	}
-	var n [3]float64
-	for i, p := range parts[:3] {
-		v, unit, ok := number(p)
-		switch {
-		case !ok || unit != "" && unit != "%" && (unit != "deg" || i > 0):
-			return color{}, false
-		case strings.HasPrefix(name, "hsl"):
-			if n[i] = v / 100; i == 0 {
-				n[i] = v
+	if len(parts) != 3 && len(parts) != 4 {
+		return color{}, false
+	}
+	var n [4]float64
+	n[3] = 1
+	shares := 0
+	for i, part := range parts {
+		part = trimmed(part)
+		if !old && len(part) == 1 && part[0].is("none") {
+			n[i] = 0
+			continue
+		}
+		if i == 3 {
+			var ok bool
+			if n[3], ok = shareOf(part); !ok {
+				return color{}, false
 			}
-		case unit == "%":
-			n[i] = v / 100
+			continue
+		}
+		number, isNumber := numberOf(part)
+		share, isShare := percentOf(part)
+		switch {
+		case hue && i == 0:
+			if !isNumber {
+				number, isNumber = angleOf(part)
+			}
+			if !isNumber {
+				return color{}, false
+			}
+			n[0] = number
+		case isShare:
+			n[i] = share
+			shares++
+		case !isNumber || hue && old:
+			return color{}, false
+		case hue:
+			n[i] = number / 100
 		default:
-			n[i] = v / 255
+			n[i] = number / 255
 		}
 	}
-	switch name {
-	case "rgb", "rgba":
-	case "hsl", "hsla":
-		n = fromHSL(n[0], min(max(n[1], 0), 1), min(max(n[2], 0), 1))
-	default:
+	if old && !hue && shares != 0 && shares != 3 {
 		return color{}, false
+	}
+	if hue {
+		rgb := fromHSL(n[0], min(max(n[1], 0), 1), min(max(n[2], 0), 1))
+		copy(n[:], rgb[:])
 	}
 	for i := range n {
 		n[i] = min(max(n[i], 0), 1)
 	}
-	return color{n[0], n[1], n[2], alpha}, true
+	return color{n[0], n[1], n[2], n[3], false}, true
+}
+
+// inTurn are the parts of a color that is written without commas: three, and behind a slash
+// how much it covers.
+func inTurn(value []token) (parts [][]token, ok bool) {
+	for i := 0; i < len(value); {
+		switch from := i; value[i].kind {
+		case tokenBlank:
+			i++
+		case '/':
+			if len(parts) != 3 {
+				return nil, false
+			}
+			parts, ok = append(parts, value[i+1:]), true
+			return parts, ok
+		default:
+			i = blockEnd(value, i)
+			parts = append(parts, value[from:i])
+		}
+	}
+	return parts, len(parts) == 3
+}
+
+// blockEnd is where the block ends that begins at a place, or the token there.
+func blockEnd(value []token, at int) int {
+	for depth := 0; at < len(value); {
+		switch value[at].kind {
+		case '(', '[', '{', tokenFunction:
+			depth++
+		case ')', ']', '}':
+			depth--
+		}
+		if at++; depth <= 0 {
+			break
+		}
+	}
+	return at
+}
+
+// splitAt splits a value at a sign that stands in no brackets.
+func splitAt(value []token, sign tokenKind) (parts [][]token) {
+	from := 0
+	for i := 0; i < len(value); {
+		if value[i].kind == sign {
+			parts, from = append(parts, value[from:i]), i+1
+			i++
+			continue
+		}
+		i = blockEnd(value, i)
+	}
+	return append(parts, value[from:])
+}
+
+// angleOf reads an angle, in degrees.
+func angleOf(value []token) (float64, bool) {
+	if len(value) != 1 || value[0].kind != tokenNumber {
+		return 0, false
+	}
+	n := value[0].n
+	switch value[0].text {
+	case "deg":
+		return n, true
+	case "grad":
+		return n * 0.9, true
+	case "rad":
+		return n * 180 / math.Pi, true
+	case "turn":
+		return n * 360, true
+	}
+	return 0, n == 0 && value[0].text == ""
 }
 
 // fromHSL is the red, green and blue of a color given by hue, saturation and lightness
@@ -228,7 +468,7 @@ func hexColor(hex string) (color, bool) {
 		}
 		parts[i] = float64(b) / 255
 	}
-	return color{parts[0], parts[1], parts[2], parts[3]}, true
+	return color{parts[0], parts[1], parts[2], parts[3], false}, true
 }
 
 // oldColor reads the color of an attribute such as bgcolor, which stands for one whatever

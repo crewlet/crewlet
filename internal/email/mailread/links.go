@@ -249,13 +249,13 @@ type link struct {
 
 // linkOf is where the address in an attribute of e leads.
 func (w *walk) linkOf(e *start, attribute string) *link {
-	if e.link != nil {
-		return e.link
+	if e.leads != nil {
+		return e.leads
 	}
 	address, _ := e.get(attribute)
 	to := targetOf(w.page.base, address)
 	l := &link{place: -1, host: to.host, site: site(to.host)}
-	e.link = l
+	e.leads = l
 	if to.address == "" {
 		return l
 	}
