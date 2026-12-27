@@ -169,6 +169,14 @@ func TestTheDoorEndsTheTalk(t *testing.T) {
 	converse(t, mx, &record{mail: func(Envelope) Answer { return closing }}, after(
 		"C: MAIL FROM:<>", "S: 421 4.7.0 Later", "S: END",
 	)...)
+	// An end is one too where the client hears the server's own word about the message.
+	begins := after("C: MAIL FROM:<>", "S: 250 ", "C: RCPT TO:<maya@mx.example.com>", "S: 250 ", "C: DATA", "S: 354 ")
+	converse(t, mx, &record{message: func(_ context.Context, _ Envelope, message io.Reader) Answer {
+		_, _ = io.Copy(io.Discard, message)
+		return closing
+	}}, slices.Concat(begins, []string{"C: a NUL \x00", "C: .", "S: 550 5.6.0 ", "S: END"})...)
+	converse(t, mx, &record{message: func(context.Context, Envelope, io.Reader) Answer { return yesAndEnd }},
+		slices.Concat(begins, []string{"C: unread", "C: .", "S: 451 4.3.0 ", "S: END"})...)
 }
 
 // TestNothingIsAYesBeforeTheDoorSaidSo: the client hears nothing while the door has the

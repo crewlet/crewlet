@@ -376,6 +376,7 @@ func (t *talk) take(ctx context.Context) (heard bool, err error) {
 	case said.Code == yes && !whole:
 		answer = notNow
 	}
+	answer.End = said.End // whatever is said, the door says whether it is the last word
 	err = t.answer(answer)
 	return answer == said && !errors.Is(err, errGone), err
 }

@@ -29,7 +29,7 @@ type Server struct {
 // Every question has the talk's context, which ends when the server stops or the talk
 // has taken too long. A Door answers soon after, since the talk waits for it.
 type Door interface {
-	// Connect is asked before the greeting. A no is said in its place.
+	// Connect is asked before the greeting. A no is said in its place, and ends the talk.
 	Connect(ctx context.Context, client netip.Addr) Answer
 	// Mail is asked at MAIL FROM, with an envelope that has no recipient yet.
 	Mail(ctx context.Context, envelope Envelope) Answer
