@@ -108,16 +108,24 @@ func TestEachNumberLinkAndNameHasItsPlace(t *testing.T) {
 	if shown := mailcheck.Passages("It is linen, woven by hand: amber basket candle dinner elbow", []email.Source{saw(alone("amber basket candle dinner elbow", rare))}); !shows(shown, true, rare) {
 		t.Errorf("%q is not shown", rare)
 	}
-	// A script without spaces has no words that one could count.
-	const lamp = "这盏灯的灯罩可以用温水清洗但是不能放进洗碗机"
-	page := func(from, to int) (page string) {
-		for i := from; i < to; i++ {
-			page += fmt.Sprintf("我们的商店每天早上九点开门晚上六点关门周日休息第%c%c行。\n", rune('一'+i%50), rune('一'+i/50))
-		}
-		return page
+	// A script without spaces has no words that one could count, and every line of it the same
+	// few letters.
+	random := rand.New(rand.NewPCG(1, 2))
+	line := func() string {
+		letters := []rune("กขคงจชซญดตถทนบปผพมยรลวสห")
+		random.Shuffle(len(letters), func(i, j int) { letters[i], letters[j] = letters[j], letters[i] })
+		return string(letters)
 	}
-	if shown := mailcheck.Passages(lamp, []email.Source{saw(page(0, 1_000) + lamp + "。\n" + page(1_000, 2_000))}); !shows(shown, true, lamp) {
-		t.Error("of a page in Chinese the line that the email repeats is not shown")
+	var page strings.Builder
+	sentence := line()
+	for i := range 2_000 {
+		page.WriteString(line() + "\n")
+		if i == 1_000 {
+			page.WriteString(sentence + "\n")
+		}
+	}
+	if shown := mailcheck.Passages(sentence, []email.Source{saw(page.String())}); !shows(shown, true, sentence) {
+		t.Error("of a page in Thai letters the line that the email repeats is not shown")
 	}
 }
 
