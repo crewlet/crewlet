@@ -85,6 +85,10 @@ func TestWhateverNeedsAModulesProgramAsksTheOne(t *testing.T) {
 	var sent []string
 	vendor := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		sent = append(sent, r.Method+" "+r.URL.Path+" "+r.Header.Get("X-Api-Key")+r.Header.Get("Authorization"))
+		if r.URL.Path == "/api/me" {
+			fmt.Fprint(w, `{"id": "u-ada"}`)
+			return
+		}
 		fmt.Fprint(w, `{"tickets": 3}`)
 	}))
 	defer vendor.Close()
@@ -133,7 +137,7 @@ roles: [{name: Ada, integrations: {desk: {enabled: true}}}]
 	if res := call("desk_tidy", `{}`); res.Failed || !strings.Contains(res.Output, `{\"tickets\":3}`) {
 		t.Errorf("the tool answers %+v, and not what the look had seen", res)
 	}
-	if want := []string{"GET /api/tickets sk-1", "DELETE /api/tickets Bearer pat-ada"}; !slices.Equal(sent, want) {
+	if want := []string{"GET /api/tickets sk-1", "GET /api/me Bearer pat-ada", "DELETE /api/tickets Bearer pat-ada"}; !slices.Equal(sent, want) {
 		t.Errorf("the desk was sent %q, want %q", sent, want)
 	}
 
