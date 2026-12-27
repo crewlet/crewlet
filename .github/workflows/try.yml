@@ -14,16 +14,16 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'brkset zv-every-one-is y-stood-goes-back q-from-the-newer-ones-record w-own-unfinished-is-done zw-sure-unsaid'
-          - 'brkset zm-void-for-ever zm-regained-goes-on zv-no-word-read z-stood-is-unfinished w-model-excuses-any-copy'
-          - 'brkset r-plan-counts-no-evicted zh-parted-past-its-restore zw-may-is-held zm-dropped-is-regained zr-most-goes-on'
-          - 'brkset y-stood-where-passed p-back-uncommitted w-peers-unfinished-is-done zw-maybe-unsaid zm-both-kinds-joined'
-          - 'brkset zm-asks-again zv-others-unsaid y-newest-void-unnamed q-any-reanchor zo-unnamed-goes'
-          - 'brkset zh-parted-from-the-start zw-maybe-for-certain zm-gave-up-unnamed-over zv-unread-floor-asked-anyway'
-          - 'brkset p-own-record-goes-on f-any-node-never zw-unnamed zm-cut-later-stays'
-          - 'brkset zv-force-past-both y-stood-empties q-gone-from-where-they-end z-opened-over-nothing'
-          - 'brkset zm-void-past-its-record zm-gave-up-unnamed zv-unread-floor-names-it z-stood-is-unseen'
-          - 'brkset zf-peer-by-first-record zh-parted-by-another-generation zw-shared-missed-too zm-better-copy-voids'
+          - 'brkset z-own-loss-unasked w-model-excuses-without-a-record zo-stops-at-any zm-forgets-the-first zn-number-by-the-rows-alone'
+          - 'brkset zm-trimmed-opener-unasked zr-opener-is-sent-away z-own-loss-though-held zs-past-its-record f-more-parted-unsaid'
+          - 'brkset zw-shared-too zg-relost-is-new r-asks-in-the-restored-case-too zg-relost-not-gone p-refused-with-every-flag'
+          - 'brkset w-model-excuses-on-a-longer-log zo-newest-meanwhile-unnamed zw-newest-alone y-unread-is-never'
+          - 'brkset zr-stopped-one-goes-on z-own-loss-earlier-only zu-evicts-anywhere z-earlier-place-dropped'
+          - 'brkset zg-relost-unsaid alone-below-a-trim-it-stays-out zs-by-numbers-alone f-more-off-unsaid'
+          - 'brkset zo-void-meanwhile-uncounted zw-past-what-they-read zg-relost-names-held zm-forgets-the-openers'
+          - 'brkset z-own-loss-unsaid z-repeat-at-the-end y-stood-not-asked zs-further-is-certain'
+          - 'brkset alone-past-a-restored-log-it-stays-out zr-waits-whatever-it-lacks z-goes-past-unasked force-passes-a-whole-log'
+          - 'brkset zw-on-the-log-too zg-relost-on-any-log p-skips-uncounted y-stood-by-number'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -32,7 +32,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: af036d99f0b46c66859352b6e1eff129ccae0172
+          ref: 0c7ea4507f21e9af7d8828f31436019faa6bafb2
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
