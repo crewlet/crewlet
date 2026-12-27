@@ -287,6 +287,55 @@ func TestWhatAPartDoesIsSaidWhileItHasSomething(t *testing.T) {
 	}
 }
 
+// TestAnAccountWithoutAKeyIsTheConnectionsOwn holds that a program need not know what the
+// engine calls the account that the connection is to, which it makes of the settings: an
+// account without a key is that one, in an entry and where a line goes. One with a key is
+// another, and nothing else is without one.
+func TestAnAccountWithoutAKeyIsTheConnectionsOwn(t *testing.T) {
+	t.Parallel()
+	runs := func(key string, on entry) entry {
+		return entry{"kind": "workload", "key": key, "relates": list{entry{"as": "runs_on", "to": on}}}
+	}
+	other := entry{"kind": "vendor_account", "key": "meter/other", "says": entry{"account_name": "Other"}}
+	read := parts{"alerts": entries(), "projects": entries(
+		entry{"kind": "vendor_account", "says": entry{"account_name": "Acme"}}, other,
+		runs("meter/jobs/night", entry{"kind": "vendor_account"}),
+		runs("meter/jobs/day", entry{"kind": "vendor_account", "key": "meter/other"}),
+		entry{"at": "projects[4]", "kind": "workload"},
+	)}
+	for name, c := range map[string]struct{ account, key string }{
+		"the settings name it": {"  account: \"{company.region}\"\n", "meter/eu"},
+		"they do not":          {"", "meter/meter_eu"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			got, err := read.sourceOf(t, "[{kind: service}, {kind: domain}]", "[{kind: vendor_account}, {kind: workload}]",
+				"[{kind: monitor}, {relation: monitored_by, from: service, to: monitor}]", "{kind: monitor}",
+				"  owns: domain\n", c.account, "{atlas: service}", "{atlas: workload}").Collect(t.Context(), collect.Input{Now: start})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var told []string
+			for _, one := range got.Claims {
+				switch {
+				case one.Facet.Fact == atlas.FactAccountName:
+					told = append(told, one.Subject.String()+" is "+one.Value.Text)
+				case one.Facet.Relation == atlas.RelationRunsOn:
+					told = append(told, one.Subject.String()+" runs on "+one.Facet.Target.Entry.String())
+				}
+			}
+			slices.Sort(told)
+			if want := []string{"vendor_account:" + c.key + " is Acme", "vendor_account:meter/other is Other",
+				"workload:meter/jobs/day runs on vendor_account:meter/other", "workload:meter/jobs/night runs on vendor_account:" + c.key}; !slices.Equal(told, want) {
+				t.Errorf("the atlas has\n%s\nwant\n%s", strings.Join(told, "\n"), strings.Join(want, "\n"))
+			}
+			if len(got.Withheld) != 1 || got.Withheld[0].Where != "projects: projects[4]" {
+				t.Errorf("withholds %+v, want the workload without a key", got.Withheld)
+			}
+		})
+	}
+}
+
 // TestAPartThatIsNotReadKeepsItsClaims holds that a part the vendor refuses, one that is
 // too long and one the program fails at retire nothing, while a part beside it that is read moves on.
 func TestAPartThatIsNotReadKeepsItsClaims(t *testing.T) {

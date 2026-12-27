@@ -346,14 +346,20 @@ func (s *session) member(seat seataccess.SeatRef, want seataccess.Desired, rec *
 	if rec.Held() {
 		m.Account = &ask.Account{ID: rec.Account.ID, Name: rec.Account.Name, Also: rec.Account.Also}
 	}
-	if c := rec.Credential; c != nil {
-		m.Credential = &ask.Credential{ID: c.ID, Since: c.MintedAt}
-	}
+	m.Credential = credentialOf(rec.Credential)
 	if applied := rec.Lanes[seataccess.Lane(s.Name)].Applied; applied != nil {
 		access := accessOf(*applied)
 		m.Applied = &access
 	}
 	return m
+}
+
+// credentialOf is what a question says of an agent's credential, nil where it has none.
+func credentialOf(c *seataccess.Credential) *ask.Credential {
+	if c == nil {
+		return nil
+	}
+	return &ask.Credential{ID: c.ID, Since: c.MintedAt}
 }
 
 func accessOf(d seataccess.Desired) ask.Access {
@@ -551,6 +557,9 @@ func (s *session) change(ctx context.Context, in seataccess.ApplyInput) (seatacc
 	q := ask.ChangeQuestion{
 		Change: string(op), Step: in.Step.Index, Steps: s.stepsOf(op), Agent: s.member(in.Seat, in.Want, in.Record), Have: s.looked[handle],
 	}
+	// THE ONE IT HAD BEFORE THE CHANGE, to the change's end: the record has a new one from
+	// the step that made it, and a later step that deletes the old one would delete that.
+	q.Agent.Credential = credentialOf(in.Credential)
 	var res seataccess.StepResult
 	kept := map[string]bool{} // by this step and the change's earlier ones
 	for _, p := range in.Prior {

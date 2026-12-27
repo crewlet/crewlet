@@ -698,15 +698,16 @@ func (s *syncer) take(
 	}
 	sinks := SinkNames(s.cat, ref.Handle)
 	var prior []StepResult
+	var began *Credential // never changed in place: a new one takes its place in rec
 	var settling *Settling
 	for i, step := range steps {
 		if i == 0 || steps[i-1].Op != step.Op {
-			prior = nil
+			prior, began = nil, rec.Credential
 		}
 		res, err := s.apply(ctx, ApplyInput{
 			Seat: ref, Lane: lane, Step: step, Want: want, Have: have, Record: rec, Sinks: sinks,
-			Prior: slices.Clone(prior), HandIn: s.in.Asks[ref.Handle].HandIn, Disconnect: s.in.Disconnect,
-			Release: s.in.Asks[ref.Handle].Release,
+			Prior: slices.Clone(prior), Credential: began, HandIn: s.in.Asks[ref.Handle].HandIn,
+			Disconnect: s.in.Disconnect, Release: s.in.Asks[ref.Handle].Release,
 		})
 		if err == nil && res.Waiting != nil {
 			if merr := s.made(ctx, rec, res, &eff); merr != nil {

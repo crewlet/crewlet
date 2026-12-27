@@ -99,9 +99,20 @@ func (s *source) does(b *collect.Builder, p *module.AtlasPart) {
 	}
 }
 
+// key is the key that a program gave. An account without one is the connection's own,
+// whose key the engine makes of the settings: a program that had to make it as well would
+// tell of a second account wherever the two differ.
+func (s *source) key(kind atlas.Kind, given string) string {
+	if kind == atlas.KindAccount && given == "" {
+		return s.of.AtlasAccount().Key()
+	}
+	return given
+}
+
 // tell puts what e says before the builder, and reports whether p has something there.
 func (s *source) tell(b *collect.Builder, p *module.AtlasPart, e ask.AtlasEntry) (found bool) {
 	where := p.Name + ": " + e.At
+	e.Key = s.key(e.Kind, e.Key)
 	subject, ok := b.Names(where, e.Kind, e.Key)
 	if !ok {
 		return false
@@ -135,7 +146,7 @@ func (s *source) tell(b *collect.Builder, p *module.AtlasPart, e ask.AtlasEntry)
 		}
 	}
 	for _, r := range e.Relates {
-		if to, ok := b.Names(where, r.To.Kind, r.To.Key); ok && holds(atlas.Facet{Relation: r.As, Target: atlas.Target{Entry: to}}, "") {
+		if to, ok := b.Names(where, r.To.Kind, s.key(r.To.Kind, r.To.Key)); ok && holds(atlas.Facet{Relation: r.As, Target: atlas.Target{Entry: to}}, "") {
 			b.Relates(where, subject, r.As, to)
 		}
 	}
