@@ -140,6 +140,10 @@ node:
 Crewlet then changes nothing in the file. It tells whoever asks for a change to make it there, and
 writes out what to put in the file.
 
+On Kubernetes, crewlet-operator writes it. Its [Engine
+Settings](https://github.com/crewlet/crewlet-operator/blob/main/docs/reference/engine-settings.md)
+says where each setting is given there.
+
 ## When nodes share a file
 
 Nodes on one machine [may read one file](deployment.md#separate-processes-a-split-deployment). A
