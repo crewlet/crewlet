@@ -1,6 +1,7 @@
 package emaildomain
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -13,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/store"
+	"github.com/crewlet/crewlet/internal/textcut"
 )
 
 // Change is one decision of the book: everything it touched, as it is afterwards.
@@ -21,7 +23,7 @@ type Change struct {
 	// changed.
 	Rows []Row `json:"rows,omitempty"`
 	// Steps are emails of which only what a step moves changed. An email's words are most
-	// of its record, and it takes about seven steps after its first.
+	// of its record, and up to five steps follow it.
 	Steps  []Step  `json:"steps,omitempty"`
 	Counts []Count `json:"counts,omitempty"`
 	Blocks []Block `json:"blocks,omitempty"`
@@ -32,17 +34,18 @@ type Change struct {
 // Step is what the steps of an email move, all of it as it is afterwards. Instants are
 // [store.EncodeTime]'s integers, 0 for none, here and in the table.
 type Step struct {
-	ID       string      `json:"id"`
-	State    email.State `json:"state"`
-	Reason   string      `json:"reason,omitempty"`
-	AgentKey string      `json:"agent_key,omitempty"`
-	Word     email.Word  `json:"word,omitempty"`
-	AskedAt  int64       `json:"asked_at,omitempty"`
-	Silent   int         `json:"silent,omitempty"`
-	DueAt    int64       `json:"due_at,omitempty"`
-	AnswerBy int64       `json:"answer_by,omitempty"`
-	Tries    int         `json:"tries,omitempty"`
-	Rewrites int         `json:"rewrites,omitempty"`
+	ID    string      `json:"id"`
+	State email.State `json:"state"`
+	// Reason is why it is there, sealed ([Keys.reason]).
+	Reason   string     `json:"reason,omitempty"`
+	AgentKey string     `json:"agent_key,omitempty"`
+	Word     email.Word `json:"word,omitempty"`
+	AskedAt  int64      `json:"asked_at,omitempty"`
+	Silent   int        `json:"silent,omitempty"`
+	DueAt    int64      `json:"due_at,omitempty"`
+	AnswerBy int64      `json:"answer_by,omitempty"`
+	Tries    int        `json:"tries,omitempty"`
+	Rewrites int        `json:"rewrites,omitempty"`
 	// CountedAt and SentAt are when it was counted as received and as sent.
 	CountedAt int64     `json:"counted_at,omitempty"`
 	SentAt    int64     `json:"sent_at,omitempty"`
@@ -112,6 +115,9 @@ type Block struct {
 
 // private is what is sealed of an email. An address says who writes to the company, and
 // what proves one names its domain.
+//
+// Reason is sealed by itself, since a step moves it. Most are words of the engine, but why
+// an email did not arrive is told by somebody else's mail server, which names the address.
 type private struct {
 	Address   mailtext.Address `json:"address,omitzero"`
 	Name      string           `json:"name,omitempty" untrusted:"name"`
@@ -121,8 +127,10 @@ type private struct {
 	Subject   string           `json:"subject,omitempty" untrusted:"name"`
 	MessageID string           `json:"message_id,omitempty" untrusted:"name"`
 	Refers    []string         `json:"refers,omitempty" untrusted:"name"`
+	Reason    string           `json:"-"`
 }
 
+// equal is whether p and o are the same, but for the reason.
 func (p private) equal(o private) bool {
 	refers, theirs := p.Refers, o.Refers
 	p.Refers, o.Refers = nil, nil
@@ -130,8 +138,10 @@ func (p private) equal(o private) bool {
 		p.Return == o.Return && p.Subject == o.Subject && p.MessageID == o.MessageID && slices.Equal(refers, theirs)
 }
 
-// place is what an email's sealed words are bound to, so that they open on no other row.
-func place(id string) string { return "email/message/" + id }
+// place and placeOfReason are what an email's sealed words are bound to, so that they open
+// on no other row and in no other column.
+func place(id string) string         { return "email/message/" + id }
+func placeOfReason(id string) string { return "email/reason/" + id }
 
 // sealed is p in one envelope for the row with this id, and nothing where there is nothing
 // to seal.
@@ -139,34 +149,53 @@ func (k *Keys) sealed(id string, p private) (string, error) {
 	if p.equal(private{}) {
 		return "", nil
 	}
-	text, err := json.Marshal(p)
-	if err != nil {
+	var text bytes.Buffer
+	encoder := json.NewEncoder(&text)
+	// Six bytes for each < and > are for a page that holds the JSON, and none does.
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(p); err != nil {
 		return "", fmt.Errorf("emaildomain: encode what an email seals: %w", err)
 	}
-	return k.seal(string(text), place(id))
+	return k.seal(text.String(), place(id))
 }
 
-// opened is what a row's envelope holds.
+// reason is why the email with this id is where it is, sealed.
+func (k *Keys) reason(id, why string) (string, error) {
+	if why == "" {
+		return "", nil
+	}
+	return k.seal(why, placeOfReason(id))
+}
+
+// opened is what a row has sealed.
 func (k *Keys) opened(row Row) (p private, err error) {
-	if row.Sealed == "" {
-		return private{}, nil
+	if row.Sealed != "" {
+		text, err := k.open(row.Sealed, place(row.ID))
+		if err != nil {
+			return private{}, err
+		}
+		if err := json.Unmarshal([]byte(text), &p); err != nil {
+			// NOT WHAT IT SAYS: a decoder's error can quote the words.
+			return private{}, fmt.Errorf("%w: email %s", ErrUnreadable, row.ID)
+		}
 	}
-	text, err := k.open(row.Sealed, place(row.ID))
-	if err != nil {
-		return private{}, err
-	}
-	if err := json.Unmarshal([]byte(text), &p); err != nil {
-		// NOT WHAT IT SAYS: a decoder's error can quote the words.
-		return private{}, fmt.Errorf("%w: email %s", ErrUnreadable, row.ID)
+	if row.Reason != "" {
+		if p.Reason, err = k.open(row.Reason, placeOfReason(row.ID)); err != nil {
+			return private{}, err
+		}
 	}
 	return p, nil
 }
+
+// maxReason is how much is kept of why an email is where it is: a whole line of another
+// mail server's answer, which may have 512 bytes (RFC 5321, section 4.5.3.1.5).
+const maxReason = 512
 
 // split is a book's row as the table holds it, but for its file, and what of it is sealed.
 func split(r book.Row) (Row, private) {
 	return Row{
 		Step: Step{
-			ID: r.ID.String(), State: r.State, Reason: r.Reason, AgentKey: r.Keys.Agent, Word: r.Word,
+			ID: r.ID.String(), State: r.State, AgentKey: r.Keys.Agent, Word: r.Word,
 			AskedAt: micros(r.Asked), Silent: r.Silent, DueAt: micros(r.Due), AnswerBy: micros(r.AnswerBy),
 			Tries: r.Tries, Rewrites: r.Rewrites, CountedAt: micros(r.Counted), SentAt: micros(r.Sent),
 			Shuts: r.Shuts, HandedAt: micros(r.Handed), Wakes: r.Wakes, ClaimedBy: r.By, Claims: r.Claims,
@@ -178,14 +207,15 @@ func split(r book.Row) (Row, private) {
 		AddressKey: r.Keys.Address, WriterKey: r.Keys.Writer, DomainKey: r.Keys.Domain, Ref: r.Keys.Ref,
 		Size: r.Size,
 	}, private{Address: r.Party.Address, Name: r.Party.Name, Seat: r.Party.Seat, Proof: r.Party.Proof,
-		Return: r.Return, Subject: r.Subject, MessageID: r.MessageID, Refers: r.Refers}
+		Return: r.Return, Subject: r.Subject, MessageID: r.MessageID, Refers: r.Refers,
+		Reason: textcut.Within(r.Reason, maxReason)}
 }
 
 // joined is the inverse of [split].
 func joined(r Row, p private) (book.Row, error) {
 	out := book.Row{
 		Message: email.Message{
-			Agent: r.Agent, Reason: r.Reason, Out: r.Out, Kind: r.Kind, State: r.State,
+			Agent: r.Agent, Reason: p.Reason, Out: r.Out, Kind: r.Kind, State: r.State,
 			Party:  email.Party{Who: r.Who, Address: p.Address, Name: p.Name, Seat: p.Seat, Proof: p.Proof},
 			Return: p.Return, Subject: p.Subject, MessageID: p.MessageID, Refers: p.Refers,
 			Tries: r.Tries, Rewrites: r.Rewrites, At: instant(r.At), Due: instant(r.DueAt), AnswerBy: instant(r.AnswerBy),

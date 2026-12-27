@@ -11,9 +11,10 @@
 --
 -- `sealed` holds every word that somebody else chose or that names them (addresses,
 -- names, the subject, the ids of messages) as ONE envelope under the company's own key for
--- email (`email/content-key/1`), bound to its row's id. Each `*_key` but `agent_key` is a
--- hash under a second key (`email/blind-index-key`): what an address or a message's own id
--- is found by without standing here. '' is "not found by it".
+-- email (`email/content-key/1`), bound to its row's id. `reason` is one more, because the
+-- steps of an email move it. Each `*_key` but `agent_key` is a hash under a second key
+-- (`email/blind-index-key`): what an address or a message's own id is found by without
+-- standing here. '' is "not found by it".
 --
 -- ## The rules every replicated table keeps
 --
@@ -26,7 +27,8 @@
 -- written with the email and again when its words change.
 CREATE TABLE email_messages (
     id          TEXT    NOT NULL PRIMARY KEY,
-    -- An internal/email State, and why it is there in the engine's words.
+    -- An internal/email State, and why it is there, sealed: another mail server's answer
+    -- names the address.
     state       TEXT    NOT NULL,
     reason      TEXT    NOT NULL,
     -- The handle of the agent whose email it is, '' once that agent has gone: whoever has
@@ -109,7 +111,7 @@ CREATE INDEX email_messages_at_idx      ON email_messages (at, id);             
 CREATE INDEX email_messages_size_idx    ON email_messages (size, at, id)        WHERE size != 0;          -- the list of the largest
 CREATE INDEX email_messages_due_idx     ON email_messages (due_at, id)          WHERE due_at != 0;        -- what has something to do
 CREATE INDEX email_messages_held_idx    ON email_messages (agent_key)           WHERE answer_by != 0;     -- the places held, all and one agent's
-CREATE INDEX email_messages_object_idx  ON email_messages (object)              WHERE object IS NOT NULL; -- the collector, its audit and the backup
+CREATE INDEX email_messages_object_idx  ON email_messages (object);                                       -- the collector, its audit and the backup
 
 -- email_counts: what is used up, one row per counter of the company, of an agent or of
 -- the sending domain, and calendar period. `label` names the window it counts, which a

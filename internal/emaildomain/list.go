@@ -16,10 +16,10 @@ const (
 	// under a megabyte of what they seal. The next ones are those before the last of them.
 	ListMost = 500
 
-	// deleteMost is the most emails one record deletes. Their file is a row's to name, so
-	// each is one row in one statement, and 500 leave seven eighths of a transaction's row
-	// budget to the records beside it ([statelog.ApplyTxRowBudget]).
-	deleteMost = 500
+	// deleteMost is the most emails one record deletes. Of an agent that has gone, those
+	// that are still on their way go on without it, each a step of its own, and so many of
+	// the longest fit a record ([MaxRecordBytes]).
+	deleteMost = 200
 )
 
 // List is the emails that f names, the newest first or the largest, [ListMost] at most.

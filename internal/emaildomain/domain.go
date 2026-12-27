@@ -108,14 +108,14 @@ func (Domain) SetEvictions(ctx context.Context, tx *sql.Tx, _ string, evicted []
 	return evictions.Set(ctx, tx, evicted)
 }
 
+const evictionRows = `SELECT node_id, at, by, from_position, readmitted_position FROM email_evictions ORDER BY node_id`
+
 // Evictions is every eviction this log's applied rows hold, which the trim reads to stop
 // counting an evicted node here.
 func (Domain) Evictions(ctx context.Context, db store.ReplicatedReader) ([]statelog.EvictionRow, error) {
 	var out []statelog.EvictionRow
 	err := db.Read(ctx, func(tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, `
-			SELECT node_id, at, by, from_position, readmitted_position
-			FROM email_evictions ORDER BY node_id`)
+		rows, err := tx.QueryContext(ctx, evictionRows)
 		if err != nil {
 			return err
 		}

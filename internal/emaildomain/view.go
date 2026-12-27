@@ -205,11 +205,16 @@ func (v *view) change(c book.Change, file *objstore.Object) (Change, error) {
 		case known && next.Size != 0:
 			next.Object, next.ObjectHash, next.ObjectSize = before.row.Object, before.row.ObjectHash, before.row.ObjectSize
 		}
-		if known && words.equal(before.words) {
-			next.Sealed = before.row.Sealed
-		} else {
-			var err error
+		// What says the same as before keeps its envelope, since sealed again it would be
+		// other bytes and look changed.
+		var err error
+		if next.Sealed = before.row.Sealed; !known || !words.equal(before.words) {
 			if next.Sealed, err = v.keys.sealed(next.ID, words); err != nil {
+				return Change{}, err
+			}
+		}
+		if next.Reason = before.row.Reason; words.Reason != before.words.Reason {
+			if next.Reason, err = v.keys.reason(next.ID, words.Reason); err != nil {
 				return Change{}, err
 			}
 		}

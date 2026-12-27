@@ -3,7 +3,6 @@ package emaildomain
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"fmt"
 	"sync"
 	"time"
@@ -151,7 +150,7 @@ const (
 	putCountOver = ` ON CONFLICT (scope, counter, period) DO UPDATE SET label = excluded.label, used = excluded.used`
 	putBlocks    = `INSERT INTO email_blocked (address_key, why) VALUES `
 	putBlockOver = ` ON CONFLICT (address_key) DO UPDATE SET why = excluded.why`
-	dropRows     = `DELETE FROM email_messages WHERE id IN (SELECT value FROM json_each(?))`
+	dropRow      = `DELETE FROM email_messages WHERE id = ?`
 )
 
 // applyChange writes one decision whole.
@@ -183,16 +182,13 @@ func applyChange(ctx context.Context, tx *sql.Tx, at statelog.Position, maxVaria
 		return 0, fmt.Errorf("emaildomain: write whom nobody writes to at %s: %w", at, err)
 	}
 	written += n
-	if len(c.Gone) == 0 {
-		return written, nil
+	// ONE AT A TIME: a list of ids in one statement is looked for in every row there is.
+	for _, id := range c.Gone {
+		res, err := tx.ExecContext(ctx, dropRow, id)
+		if err != nil {
+			return 0, fmt.Errorf("emaildomain: delete email %s at %s: %w", id, at, err)
+		}
+		written += affected(res)
 	}
-	gone, err := json.Marshal(c.Gone)
-	if err != nil {
-		return 0, fmt.Errorf("emaildomain: encode the emails deleted at %s: %w", at, err)
-	}
-	res, err := tx.ExecContext(ctx, dropRows, string(gone))
-	if err != nil {
-		return 0, fmt.Errorf("emaildomain: delete emails at %s: %w", at, err)
-	}
-	return written + affected(res), nil
+	return written, nil
 }

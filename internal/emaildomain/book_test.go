@@ -239,22 +239,32 @@ func TestEveryFieldOfARowComesBack(t *testing.T) {
 }
 
 // NOTHING THAT NAMES THE OTHER SIDE STANDS IN THE CLEAR, in the log or in a table: no
-// address, no name, no subject and no id of a message.
+// address, no name, no subject, no id of a message and nothing another server said.
 //
-// Mutation: seal nothing in Keys.sealed, or put a word of an email into a column.
+// Mutation: seal nothing in Keys.sealed or in Keys.reason, or put a word of an email into a
+// column.
 func TestNothingThatNamesTheOtherSideStandsInTheClear(t *testing.T) {
 	t.Parallel()
 	n, _ := open(t)
 	row := n.keep(t)
-	if err := n.move(t.Context(), row.ID, func(r *book.Row) { r.Subject += " again"; r.State = email.StateHanded }); err != nil {
-		t.Fatalf("change its words: %v", err)
+	said := "550 5.1.1 <" + theirAddress + ">: no such user"
+	for what, change := range map[string]func(*book.Row){
+		"its words": func(r *book.Row) { r.Subject += " again" },
+		"its state": func(r *book.Row) { r.State, r.Reason = email.StateUndelivered, said },
+	} {
+		if err := n.move(t.Context(), row.ID, change); err != nil {
+			t.Fatalf("change %s: %v", what, err)
+		}
+	}
+	if rows := n.found(t, book.ColumnID, row.ID.String()); len(rows) != 1 || rows[0].Reason != said {
+		t.Errorf("why it did not arrive came back as %+v", rows)
 	}
 	places := map[string]string{"the table": n.table(t, "email_messages")}
 	for i, r := range n.records(t) {
 		places[fmt.Sprintf("record %d", i+1)] = string(r.Mutation)
 	}
-	if len(places) != 3 {
-		t.Fatalf("the premise: %d places, want the table and two records", len(places))
+	if len(places) != 4 {
+		t.Fatalf("the premise: %d places, want the table and three records", len(places))
 	}
 	for where, text := range places {
 		for _, word := range theirWords {

@@ -111,13 +111,13 @@ func evictedAt(ctx context.Context, tx *sql.Tx, writer string, packed int64) (bo
 	return at > row.From && !(row.Back && at >= row.Readmitted), nil
 }
 
+const evictionRow = `SELECT from_position, readmitted_position FROM email_evictions WHERE node_id = ?`
+
 // evictionOf is node's eviction row on this log, read in the transaction the caller holds.
 func evictionOf(ctx context.Context, tx *sql.Tx, node string) (statelog.EvictionRow, bool, error) {
 	var from int64
 	var readmitted sql.NullInt64
-	err := tx.QueryRowContext(ctx, `
-		SELECT from_position, readmitted_position FROM email_evictions
-		WHERE node_id = ?`, node).Scan(&from, &readmitted)
+	err := tx.QueryRowContext(ctx, evictionRow, node).Scan(&from, &readmitted)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return statelog.EvictionRow{}, false, nil
