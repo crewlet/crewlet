@@ -47,11 +47,11 @@ Fixed rules judge an email that comes in before any model reads it. The other ma
 | Your own domains | an email from one of them without both proofs |
 | The agents' domain | every email that says it is from there: no agent's email comes in from outside |
 | Form | a broken email, one without exactly one writer, one over 25 MB |
-| Files | a program, a script, an Office file with macros, an archive with a password, and a RAR, 7z or other archive of which nobody here can tell whether it has one |
+| Files | a program, a script, an Office file with macros, an archive with a password, and one that can have a password and that nobody here can look into, such as a RAR or a 7z |
 | Bulk | a newsletter, mass mail or an automatic notice, unless it answers an agent's email |
 | Repeat | an email of a writer whom the checks [stopped too often](#limits-that-always-hold) |
 
-**What nobody can tell is never a no.** Where a DNS server is silent, a model can't be asked or a limit is reached, the other server is told to try again later, and keeps the email until then. So it is when an email has no answer after 25 seconds. A check that takes longer goes on, and the next try finds its word. One limit is a no: an [email budget](#email-budgets) that stays used up for more than a day, with the time from which emails are taken again.
+**What nobody can tell at the moment is never a no.** Where a DNS server is silent, a model can't be asked or a limit is reached, the other server is told to try again later, and keeps the email until then. So it is when an email has no answer after 25 seconds. A check that takes longer goes on, and the next try finds its word. One limit is a no: an [email budget](#email-budgets) that stays used up for more than a day, with the time from which emails are taken again.
 
 The checks never turn away an email to `postmaster` or `abuse`, nor does the last row of the table, so whoever was turned away by mistake can say so there.
 
