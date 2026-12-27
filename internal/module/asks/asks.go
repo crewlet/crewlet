@@ -38,6 +38,10 @@ type Asks struct {
 	// Tools are the requests an agent can make itself.
 	Tools []Tool `json:"tools"`
 
+	// Checks are what a plan's step or an agent's watch may look at with the
+	// company's credentials.
+	Checks []Check `json:"checks"`
+
 	// Servers are the vendor's own MCP servers an agent is connected to,
 	// whose tools and words are the vendor's to change.
 	Servers []string `json:"servers"`
@@ -71,6 +75,14 @@ type Tool struct {
 	Writes bool   `json:"writes"`
 }
 
+// Check is one thing a plan or a watch may look at.
+type Check struct {
+	Name  string `json:"name"`
+	About string `json:"about"`
+	// Said is the sentence a reading is told in.
+	Said string `json:"said"`
+}
+
 // Of is what d asks for.
 func Of(d *module.Definition) Asks {
 	a := Asks{Hosts: hosts(d), Secrets: secrets(d.Company, false)}.Beyond(Asks{})
@@ -93,6 +105,9 @@ func Of(d *module.Definition) Asks {
 	}
 	for _, t := range d.Tools {
 		a.Tools = append(a.Tools, Tool{Name: t.Name, About: t.About, Writes: t.Request.Writes})
+	}
+	for _, c := range d.Checks {
+		a.Checks = append(a.Checks, Check{Name: c.Name, About: c.About, Said: c.Said.String()})
 	}
 	return a
 }
@@ -135,13 +150,14 @@ func (a Asks) Beyond(before Asks) Asks {
 		Tools: slices.DeleteFunc(append([]Tool{}, a.Tools...), func(t Tool) bool {
 			return slices.ContainsFunc(before.Tools, func(b Tool) bool { return b.Name == t.Name && (b.Writes || !t.Writes) })
 		}),
+		Checks:  without(a.Checks, before.Checks, func(c Check) string { return c.Name }),
 		Servers: without(a.Servers, before.Servers, itself),
 	}
 }
 
 // None reports that nothing is asked for.
 func (a Asks) None() bool {
-	return len(a.Hosts)+len(a.Secrets)+len(a.Box)+len(a.Events)+len(a.Tools)+len(a.Servers) == 0
+	return len(a.Hosts)+len(a.Secrets)+len(a.Box)+len(a.Events)+len(a.Tools)+len(a.Checks)+len(a.Servers) == 0
 }
 
 func itself(s string) string { return s }
@@ -171,9 +187,9 @@ func newEvents(all, known []Event) []Event {
 	return out
 }
 
-// Rewording is one tool or event whose words an update changes.
+// Rewording is one tool, check or event whose words an update changes.
 type Rewording struct {
-	// Of is the tool's name, or what happened as the update says it.
+	// Of is the tool's or the check's name, or what happened as the update says it.
 	Of  string   `json:"of"`
 	Was []string `json:"was"`
 	Now []string `json:"now"`
@@ -189,6 +205,12 @@ func (a Asks) Reworded(before Asks) []Rewording {
 			out = append(out, Rewording{Of: t.Name, Was: []string{before.Tools[i].About}, Now: []string{t.About}})
 		}
 	}
+	for _, c := range a.Checks {
+		i := slices.IndexFunc(before.Checks, func(b Check) bool { return b.Name == c.Name })
+		if i >= 0 && before.Checks[i] != c {
+			out = append(out, Rewording{Of: c.Name, Was: before.Checks[i].words(), Now: c.words()})
+		}
+	}
 	for _, e := range a.Events {
 		i := slices.IndexFunc(before.Events, func(b Event) bool {
 			return slices.ContainsFunc(b.Wakes, func(w string) bool { return slices.Contains(e.Wakes, w) })
@@ -202,6 +224,11 @@ func (a Asks) Reworded(before Asks) []Rewording {
 		}
 	}
 	return out
+}
+
+// words are the author's words of c that somebody reads.
+func (c Check) words() []string {
+	return slices.DeleteFunc([]string{c.About, c.Said}, func(s string) bool { return s == "" })
 }
 
 func secrets(p module.Party, agents bool) []Secret {

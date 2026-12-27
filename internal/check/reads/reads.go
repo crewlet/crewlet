@@ -32,6 +32,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -48,6 +49,7 @@ import (
 	"github.com/crewlet/crewlet/internal/googleplay"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/logging"
+	"github.com/crewlet/crewlet/internal/module/connection"
 )
 
 var log = logging.Get("check.reads")
@@ -61,6 +63,9 @@ type Deps struct {
 	// Atlas reads the company's targets the engine's atlas holds; nil reads
 	// none.
 	Atlas func(ctx context.Context) (AtlasValues, error)
+	// Connections are what the company's connections to installed modules let a
+	// check look at, by the connection's name.
+	Connections map[string]connection.Checks
 }
 
 // AtlasValues are the company's targets the atlas holds, each taken from an
@@ -99,7 +104,7 @@ func For(ctx context.Context, c *config.Company, env *config.Resolver, seat stri
 	if err != nil {
 		return Reads{}, err
 	}
-	r.Probes = held(ctx, r.Probers, declared())
+	r.Probes = held(ctx, r.Probers, declared(d))
 	r.Bounds.Probes = r.Probes
 	return r, nil
 }
@@ -112,7 +117,7 @@ func ForRuns(ctx context.Context, c *config.Company, env *config.Resolver, seat 
 	if err != nil {
 		return Reads{}, err
 	}
-	for _, p := range declared() {
+	for _, p := range declared(d) {
 		if r.Probers[p.Integration] != nil {
 			r.Probes = append(r.Probes, p)
 		}
@@ -133,21 +138,29 @@ func open(ctx context.Context, c *config.Company, env *config.Resolver, seat str
 			return Reads{}, fmt.Errorf("check/reads: read the company's targets from the atlas: %w", err)
 		}
 	}
+	values := valuesOf(c, env, seat, held)
+	for name, of := range d.Connections {
+		values[name] = of.Values
+	}
 	return Reads{
 		Probers: probersOf(ctx, c, env, seat, d),
 		Bounds: check.Bounds{
-			Values: valuesOf(c, env, seat, held),
+			Values: values,
 			Hosts:  check.HostsOf(c, held.Zones, held.Addresses),
 		},
 	}, nil
 }
 
-// declared is every integration's declared probes, an integration's together.
-func declared() check.Probes {
+// declared is every integration's declared probes and every connection's, an
+// integration's together.
+func declared(d Deps) check.Probes {
 	var out check.Probes
 	for _, ps := range []check.Probes{github.Probes(), googleplay.Probes(), googlecloud.Probes(), expo.Probes(),
 		cloudflare.Probes(), datadog.Probes()} {
 		out = append(out, ps...)
+	}
+	for _, name := range slices.Sorted(maps.Keys(d.Connections)) {
+		out = append(out, d.Connections[name].Probes...)
 	}
 	return out
 }
@@ -221,6 +234,9 @@ func probersOf(ctx context.Context, c *config.Company, env *config.Resolver, sea
 			as = googleplay.AsReader()
 		}
 		out[string(integration.KindGooglePlay)] = googleplay.NewProber(d.GooglePlay, as)
+	}
+	for name, of := range d.Connections {
+		out[name] = of.Prober
 	}
 	return out
 }

@@ -46,6 +46,7 @@ type Definition struct {
 	Answers Answers
 	Webhook *Webhook
 	Tools   []Tool
+	Checks  []Probe
 }
 
 // Category is where the Integrations page lists a module.
@@ -170,6 +171,9 @@ func (a at) definition() *Definition {
 		"webhook": func(v at) { d.Webhook = v.webhook() },
 		"tools": func(v at) {
 			v.named(maxTools, func(name string, v at) { d.Tools = append(d.Tools, v.tool(name)); v.r.tools = append(v.r.tools, v) })
+		},
+		"checks": func(v at) {
+			v.named(maxProbes, func(name string, v at) { d.Checks = append(d.Checks, v.probe(name)) })
 		},
 	}, "format", "name", "version", "title", "summary", "category")
 	return d

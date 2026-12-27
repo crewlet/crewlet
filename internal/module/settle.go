@@ -168,6 +168,7 @@ func (r *reader) settle(d *Definition) {
 	}
 	r.settleOutgoing(d, perAgent)
 	r.settleTools(d)
+	r.settleProbes(d, values)
 	r.settleIssued(values)
 	r.settleWebhook(d, values)
 	r.settleFills(d, values)
@@ -237,7 +238,7 @@ func (r *reader) settleUse(u use, values map[half]map[string]*held) {
 	switch {
 	case scope == "args" && u.spot.args != nil:
 		if arg := u.spot.args(name); arg == nil {
-			u.at.fail("names {%s}, an argument the tool does not have", u.place)
+			u.at.fail("names {%s}, which is none of its arguments", u.place)
 		} else {
 			u.settleAbsent(arg.Optional, arg.Kind == ArgList)
 		}

@@ -149,7 +149,8 @@ func TestAChecksWordsNameTheCompanysConnections(t *testing.T) {
 	if err := c.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: moduletest.Desk}); err != nil {
 		t.Fatal(err)
 	}
-	words := planWords{seat: func(string) string { return "SRE" }, company: c}
+	words := planWords{seat: func(string) string { return "SRE" }, company: c,
+		probes: check.Probes{{Integration: "desk_eu", Name: "ticket", Fields: []string{"state"}}}}
 	for name, called := range map[string]string{"desk_eu": "Acme Desk (desk_eu)", "desk": "“desk”"} {
 		row := check.Spec{Kind: check.KindEngineRead, Field: "/status",
 			Route: "GET /setup/integrations/{kind}/access/seats/{handle}/{lane}",
@@ -157,8 +158,10 @@ func TestAChecksWordsNameTheCompanysConnections(t *testing.T) {
 		if got, want := words.Reading(row), "SRE's "+called+" row"; got != want {
 			t.Errorf("a row at %s reads %q, want %q", name, got, want)
 		}
-		probe := check.Spec{Kind: check.KindVendorProbe, Integration: name, Field: "state"}
-		if got, want := words.Reading(probe), called+"'s “state”"; got != want {
+		// A field its check declares goes by its word, and any other quoted.
+		field := map[string]string{"desk_eu": "state", "desk": "“state”"}[name]
+		probe := check.Spec{Kind: check.KindVendorProbe, Integration: name, Probe: "ticket", Field: "state"}
+		if got, want := words.Reading(probe), called+"'s "+field; got != want {
 			t.Errorf("a probe of %s reads %q, want %q", name, got, want)
 		}
 	}
