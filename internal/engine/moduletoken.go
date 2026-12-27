@@ -26,8 +26,7 @@ import (
 //     says no to an agent who is not set up there yet. A wait nobody owes
 //     ([errIssueSettling]).
 //   - THE VENDOR'S CLEAR NO after that ([call.TakesAway]): the agent has it no longer.
-//   - ALL ELSE is no answer, and asked again.
-//   - THE AGENT OFF: nothing is issued.
+//   - ALL ELSE is no answer, and asked again. An agent that is off is issued nothing.
 
 // errModuleUnread is an issue that could not read what this node holds of the
 // connection or of the agent there.
@@ -95,9 +94,9 @@ func (m moduleSeatIssuer) issue(ctx context.Context, handle string, life time.Du
 	if running.Module.Makes() {
 		// NOTHING IS ASKED FOR AN ACCOUNT THAT IS NOT THERE. An agent that is on, whose
 		// account is gone or was turned off, is the sync's to set up again.
-		rec, err := m.engine.moduleRecord(ctx, m.of.Name, handle)
-		if err != nil {
-			return issuedToken{}, err
+		rec, unread := m.engine.moduleRecord(ctx, m.of.Name, handle)
+		if unread != nil {
+			return issuedToken{}, unread
 		}
 		if !rec.Held() || rec.Account.State == seataccess.AccountDisabled {
 			return issuedToken{}, fmt.Errorf("engine: the agent's account at %s is being set up: %w", m.of.Name, errIssueSettling)
