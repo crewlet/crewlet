@@ -119,7 +119,8 @@ const MaxAsks = 3
 // memory key, and the catch-up's.
 //
 // THE AGENT IS IN IT, since a vendor may give each app's copy of one event the same
-// id: the agent whose copy came second would never hear of it.
+// id: the agent whose copy came second would never hear of it. None is named where the
+// first copy wakes everybody the event names, as GitHub's does.
 func DeliveryKey(source, agent, id string) string {
 	if agent != "" {
 		source += "/" + agent
@@ -161,10 +162,10 @@ type Failure struct {
 	Asked int
 }
 
-// Pending folds attempts from source at one address ([DeliveryKey]) into the
-// deliveries still owed: by delivery id, a delivery no try of which succeeded and
-// whose newest try failed retryably, newest first.
-func Pending(source, agent string, attempts []Attempt) []Failure {
+// Pending folds attempts from source into the deliveries still owed: by
+// delivery id, a delivery no try of which succeeded and whose newest try
+// failed retryably, newest first.
+func Pending(source string, attempts []Attempt) []Failure {
 	type folded struct {
 		newest    Attempt
 		succeeded bool
@@ -194,7 +195,7 @@ func Pending(source, agent string, attempts []Attempt) []Failure {
 			continue
 		}
 		out = append(out, Failure{
-			Key: DeliveryKey(source, agent, id), Attempt: f.newest.Attempt,
+			Key: DeliveryKey(source, "", id), Attempt: f.newest.Attempt,
 			At: f.newest.At, Asked: f.asked,
 		})
 	}

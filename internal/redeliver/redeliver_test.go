@@ -51,7 +51,7 @@ func TestTheMemoryOutlastsEveryVendorsRedeliveryWindow(t *testing.T) {
 // no try of which succeeded. A 4xx is the edge refusing the delivery itself.
 func TestPendingAsksOnlyForADeliveryNoTryOfWhichSucceededAndWhoseNewestFailedRetryably(t *testing.T) {
 	t.Parallel()
-	got := redeliver.Pending("github", "", []redeliver.Attempt{
+	got := redeliver.Pending("github", []redeliver.Attempt{
 		{ID: "away", Attempt: 1, At: t0, Status: 0},
 		{ID: "away", Attempt: 2, At: t0.Add(time.Minute), Status: 503, Redelivery: true},
 		{ID: "refused", Attempt: 3, At: t0, Status: 401},
@@ -66,23 +66,6 @@ func TestPendingAsksOnlyForADeliveryNoTryOfWhichSucceededAndWhoseNewestFailedRet
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("Pending = %+v, want %+v", got, want)
-	}
-}
-
-// WHAT ONE ADDRESS IS OWED SAYS NOTHING OF ANOTHER'S: a vendor may number each app's copy of
-// an event alike, so a failure stands under the key the edge remembers that address's by.
-func TestAFailureIsKeptUnderTheAddressItWasSentTo(t *testing.T) {
-	t.Parallel()
-	seen := map[string]string{}
-	for _, agent := range []string{"", "sre", "eng"} {
-		owed := redeliver.Pending("github", agent, []redeliver.Attempt{{ID: "1", Attempt: 1, At: t0}})
-		if len(owed) != 1 || owed[0].Key != redeliver.DeliveryKey("github", agent, "1") {
-			t.Fatalf("at %q's address %+v is owed", agent, owed)
-		}
-		if other, had := seen[owed[0].Key]; had {
-			t.Errorf("%q's is kept as %q's", agent, other)
-		}
-		seen[owed[0].Key] = agent
 	}
 }
 
