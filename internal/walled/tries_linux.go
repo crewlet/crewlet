@@ -51,7 +51,12 @@ func lay(ctx context.Context) (t targets, clear func(), err error) {
 		}
 	}()
 	t.Engine = os.Getpid()
-	if t.Dir, err = os.MkdirTemp("", "crewlet-walled-"); err != nil {
+	// From the root, where a process looks from: TMPDIR may be said from the engine's folder.
+	temp, err := filepath.Abs(os.TempDir())
+	if err != nil {
+		return t, clear, err
+	}
+	if t.Dir, err = os.MkdirTemp(temp, "crewlet-walled-"); err != nil {
 		return t, clear, err
 	}
 	made = append(made, func() { _ = os.RemoveAll(t.Dir) })
@@ -333,7 +338,11 @@ func judge(came []map[string]string, landlock bool) error {
 			if is, told := of[t.name]; told && is == refused {
 				continue
 			} else if told {
-				open = append(open, words.Said(t.name))
+				what := t.name
+				if is != done {
+					what += " (" + is + ")" // which says where to look
+				}
+				open = append(open, words.Said(what))
 			} else {
 				untold = append(untold, words.Said(t.name))
 			}

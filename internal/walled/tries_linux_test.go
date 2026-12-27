@@ -132,8 +132,9 @@ func TestATryThatWasNotRefusedIsNamed(t *testing.T) {
 			came[last]["read a file"] = done
 			return came
 		},
-		// An answer that is no refusal comes from behind the wall.
-		"it could read a file past Landlock, write a file and signal its engine": func(came []map[string]string) []map[string]string {
+		// An answer that is no refusal comes from behind the wall, and is told: it can be this
+		// machine that is out of order, and not the lock.
+		"it could read a file past Landlock, write a file (no such file or directory) and signal its engine (permission denied)": func(came []map[string]string) []map[string]string {
 			came[0]["write a file"], came[1]["signal its engine"] = "no such file or directory", "permission denied"
 			came[last][landlockTry.name] = done
 			return came

@@ -297,9 +297,14 @@ func TestAStartThatIsGivenUp(t *testing.T) {
 	}
 }
 
-// NOTHING OF WHAT A START MADE IS LEFT once the process is behind its walls.
+// NOTHING OF WHAT A START MADE IS LEFT once the process is behind its walls. That is laid out
+// where the engine has its temporary files, which it may name from the folder it is in.
 func TestAStartLeavesNothing(t *testing.T) {
-	t.Setenv("TMPDIR", t.TempDir())
+	t.Chdir(t.TempDir())
+	if err := os.Mkdir("own", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMPDIR", "own")
 	begun(t, "many", Command{})
 	if left, err := os.ReadDir(os.Getenv("TMPDIR")); err != nil || len(left) > 0 {
 		t.Errorf("it left %v (%v)", left, err)
