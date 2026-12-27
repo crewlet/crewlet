@@ -64,8 +64,7 @@ const (
 	// maxRules is how many selectors are read. The longest sheets, which a framework
 	// writes into every newsletter, have some 2,000.
 	maxRules = 10_000
-	// maxSteps allows 100 comparisons for each of 100,000 elements. The densest of the
-	// sample pages takes 12.
+	// maxSteps allows 100 comparisons for each of 100,000 elements. Real pages take one.
 	maxSteps = 10_000_000
 )
 
@@ -88,7 +87,7 @@ type compound struct {
 // element is what a rule asks of an element.
 type element struct {
 	tag, id string
-	classes []string // in order, each once
+	classes []string // in order
 }
 
 func (c *compound) fits(e *element) bool {
@@ -278,9 +277,16 @@ func selector(text string) (*rule, bool) {
 	}
 	slices.Reverse(r.around)
 	r.last, r.around = r.around[0], r.around[1:]
-	r.weight = min(r.weight, 1<<60)
 	return r, true
 }
+
+// What a name in a selector weighs, by its kind. The most there can be in one of a lighter
+// kind, 128, weigh less than one of the next, and all of them less than [byElement].
+const (
+	ofTag   = 1 << 32 // more than the order of the rules
+	ofClass = 1 << 42
+	ofID    = 1 << 52
+)
 
 // compound reads the part that a selector begins with, and counts what it weighs.
 func (r *rule) compound(text string) (c compound, rest string, ok bool) {
@@ -301,13 +307,13 @@ func (r *rule) compound(text string) (c compound, rest string, ok bool) {
 			return c, "", false
 		case sign == '.':
 			c.classes = append(c.classes, name)
-			r.weight += 1 << 48
+			r.weight += ofClass
 		case sign == '#':
 			c.ids = append(c.ids, name)
-			r.weight += 1 << 54
+			r.weight += ofID
 		case sign != ':':
 			c.tag = name
-			r.weight += 1 << 42
+			r.weight += ofTag
 		case name != "link": // that one is a link nobody has opened, as every one is here
 			return c, "", false
 		}
@@ -441,12 +447,9 @@ func declare(name, value string) []declaration {
 		_, ok := fraction(value)
 		return one(cssOpacity, ok)
 	case "filter":
-		if kind, rest, ok := strings.Cut(value, "opacity"); ok {
-			value = strings.Trim(rest, "(=) ")
-			if kind == "alpha(" { // Internet Explorer's, in percent
-				value += "%"
-			}
-			_, ok = fraction(value)
+		if _, rest, ok := strings.Cut(value, "opacity("); ok {
+			value, _, _ = strings.Cut(rest, ")")
+			_, ok = fraction(strings.TrimSpace(value))
 			return one(cssOpacity, ok)
 		}
 	case "font-size":
@@ -586,8 +589,7 @@ const screen = 1000
 // forScreen is whether styles for media apply on such a screen, in its light colors.
 // What it does not know does not apply.
 func forScreen(media string) bool {
-	media = strings.ReplaceAll(strings.ToLower(media), "(", " (") // "and(max-width" is written too
-	media = strings.Join(strings.Fields(media), " ")
+	media = strings.Join(strings.Fields(strings.ToLower(media)), " ")
 	if media == "" {
 		return true
 	}

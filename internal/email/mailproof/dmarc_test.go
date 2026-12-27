@@ -27,6 +27,7 @@ func TestADMARCRecordIsReadAsTheStandardSays(t *testing.T) {
 		{[]string{"v=DMARC1; p=none"}, record(mailproof.PolicyNone), true},
 		{[]string{"v=DMARC1;p=reject"}, record(mailproof.PolicyReject), true},
 		{[]string{"V = DMARC1 ; P = Quarantine ; ASPF = R ;"}, record(mailproof.PolicyQuarantine), true},
+		{[]string{"v\t=\tDMARC1\t;\tp\t=\tquarantine\t;\taspf\t=\tr"}, record(mailproof.PolicyQuarantine), true},
 		{[]string{"v=DMARC1; p=reject; sp=none; pct=20; x=1; nonsense; fo=1:d"}, record(mailproof.PolicyReject), true},
 		{[]string{"v=DMARC1; p=reject; aspf=s"}, strict(mailproof.PolicyReject, true, false), true},
 		{[]string{"v=DMARC1; p=reject; ASPF=S; ADKIM=r"}, strict(mailproof.PolicyReject, true, false), true},

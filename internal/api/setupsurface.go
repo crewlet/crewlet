@@ -55,7 +55,7 @@ func NewSetupSurface(boot *config.Bootstrap, e *engine.Engine, configSurface *co
 		// WHAT EACH AGENT MAY DO AT EACH VENDOR: the Agents tab's answer,
 		// plan and sync, over the engine's own plan, ledger and lease, and
 		// each agent's Slack install link.
-		Access: e.SeatAccessAPI(configSurface.FleetCompany, fleetStore, configSurface.Managed).
+		Access: e.SeatAccessAPI(configSurface.FleetCompany, configSurface.Managed).
 			UseSlackInstalls(slackInstallLink(installs), slack.AwaitsInstall),
 		// THIS NODE'S resolution chain, so a requirement can say whether
 		// a ${VAR} actually resolved rather than only whether somebody

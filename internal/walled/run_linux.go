@@ -53,10 +53,6 @@ type report struct {
 	Tries []map[string]string `json:"tries,omitempty"`
 }
 
-// startRoom is what the start itself may map, a heap's first pieces and the threads that
-// try the walls, until the engine holds the process to its own ([Process.limit]).
-const startRoom = 256 << 20
-
 // Run is the whole of a process that [Start] starts, under the command name with the
 // arguments args: it goes behind its walls, tries to get past them and says what came of
 // that, and does job for each channel until its engine closes the line. It returns then,
@@ -79,7 +75,12 @@ func (on terms) run(name string, args []string, job Job) error {
 		return err
 	}
 	if !s.again {
-		return failed(StartAgain(Keep{Room: startRoom, Must: on.must}, func(string) []string {
+		if err := holdStacks(); err != nil {
+			return failed(err)
+		}
+		// Its engine holds it to its memory, before there is anything to read
+		// ([Process.limit]).
+		return failed(StartAgain(Keep{Must: on.must}, func(string) []string {
 			s.again = true
 			return append([]string{name}, s.args()...)
 		}))
@@ -100,6 +101,25 @@ func (on terms) run(name string, args []string, job Job) error {
 		return err
 	}
 	return on.serve(line.sock, job)
+}
+
+// threadStack is what each thread takes of the process's addresses for its stack, as on any
+// Linux where nobody says otherwise.
+const threadStack = 8 << 20
+
+// holdStacks has every thread take that once this process has started itself again. The C
+// library goes by RLIMIT_STACK as a process starts, which would be the engine's: with 64 MiB
+// there, four threads would take a [Command.Memory] of 256 between them.
+func holdStacks() error {
+	var was unix.Rlimit
+	if err := unix.Getrlimit(unix.RLIMIT_STACK, &was); err != nil {
+		return fmt.Errorf("reading how long its stacks may be: %w", err)
+	}
+	long := min(threadStack, was.Max)
+	if err := unix.Setrlimit(unix.RLIMIT_STACK, &unix.Rlimit{Cur: long, Max: long}); err != nil {
+		return fmt.Errorf("holding its stacks to %d KiB: %w", long>>10, err)
+	}
+	return nil
 }
 
 // collectBefore has Go collect its garbage before the kernel refuses the process more than

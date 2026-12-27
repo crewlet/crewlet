@@ -22,10 +22,6 @@ func Curated() []Entry {
 var (
 	githubKeys = []SeatKey{{Field: "APP_TOKEN", Env: "GITHUB_PERSONAL_ACCESS_TOKEN",
 		Header: "Authorization", Prefix: "Bearer "}}
-	datadogKeys = []SeatKey{{Field: "APP_KEY", Env: "DD_APPLICATION_KEY", Header: "DD_APPLICATION_KEY"}}
-	// Datadog's server reads the organization's API key beside each agent's
-	// application key, and refuses either alone.
-	datadogOrgKeys = []OrgKey{{Field: "API_KEY", Env: "DD_API_KEY", Header: "DD_API_KEY"}}
 	// Cloudflare's remote server reads an account API token as a bearer
 	// header, and has no local counterpart this build binds.
 	cloudflareKeys = []SeatKey{{Field: "API_TOKEN", Header: "Authorization", Prefix: "Bearer "}}
@@ -108,30 +104,25 @@ var curated = sync.OnceValue(func() []Entry {
 			},
 		},
 		{
+			// NO SEAT BINDING: an agent of its own at Datadog is the module's,
+			// which reads this server itself.
 			ID: "datadog", Name: "datadog", Title: "Datadog", Vendor: "datadog",
 			Description: "Logs, metrics, monitors, incidents and traces.",
 			Transport:   TransportHTTP, URL: "https://mcp.datadoghq.com/v1/mcp",
 			Headers: []Input{
-				{Name: "DD_API_KEY", Required: true, Secret: true, FromIntegration: true, Format: "<API key>",
-					Description: "The organization's API key, the same for every agent: the Datadog " +
-						"integration's own where it is on."},
-				{Name: "DD_APPLICATION_KEY", Required: true, Secret: true, FromIntegration: true,
-					Format:      "<application key>",
-					Description: "An application key: each agent's own where the Datadog integration is on."},
+				{Name: "DD_API_KEY", Required: true, Secret: true, Format: "<API key>",
+					Description: "The organization's API key."},
+				{Name: "DD_APPLICATION_KEY", Required: true, Secret: true, Format: "<application key>",
+					Description: "An application key, whose owner's access every agent reads with."},
 			},
-			Auth:        []AuthMethod{AuthIntegration, AuthOAuth, AuthHeaders},
+			Auth:        []AuthMethod{AuthOAuth, AuthHeaders},
 			OAuthClient: ClientDCR,
-			Integration: "datadog",
 			Prerequisite: "The address is your Datadog site's: mcp. before the site and /v1/mcp after it " +
 				"(https://mcp.us5.datadoghq.com/v1/mcp on US5). Datadog's government sites do not serve it.",
 			Docs:   "https://docs.datadoghq.com/mcp_server/setup/",
 			ReadAt: "2026-11-01",
-			// datadoghq.com covers every commercial site but EU1's; the
-			// suite holds every site datadog.Sites names to this.
-			recognise: []recognition{
-				{match: hostUnder("datadoghq.com", "datadoghq.eu", "ddog-gov.com"), keys: datadogKeys,
-					org: datadogOrgKeys},
-			},
+			// datadoghq.com covers every commercial site but EU1's.
+			recognise: []recognition{{match: hostUnder("datadoghq.com", "datadoghq.eu", "ddog-gov.com")}},
 		},
 		{
 			ID: "rovo", Name: "rovo", Title: "Atlassian Rovo", Vendor: "atlassian",

@@ -252,7 +252,8 @@ func (c *Connection) On(handle string) bool { return c.agents()[handle].on }
 // level.
 func (c *Connection) Level(handle string) string { return c.agents()[handle].want.Level }
 
-// Offers reports whether the agent with this handle has the module's tool t.
+// Offers reports whether the level of the agent with this handle has the module's tool t.
+// Whether the agent has any there is for [Connection.On] to say.
 func (c *Connection) Offers(handle string, t *module.Tool) bool {
-	return c.On(handle) && c.Module.AtLeast(c.Level(handle), t.From)
+	return c.Module.AtLeast(c.Level(handle), t.From)
 }

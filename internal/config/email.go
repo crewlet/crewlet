@@ -141,8 +141,8 @@ func (e Email) validateContact(path Path) error {
 		p.add(path, ErrOutOfRange, "has %d characters, and at most %d fit into the one line a "+
 			"mail server refuses with", len(e.Contact), maxContact)
 	case !plain || notAddress != nil && !webPage(e.Contact):
-		p.add(path, ErrShape, "%q is neither an https address, such as https://example.com/contact, "+
-			"nor an email address, such as help@example.com", e.Contact)
+		p.add(path, ErrShape, "%q is neither an https address anybody can open, such as "+
+			"https://example.com/contact, nor an email address, such as help@example.com", e.Contact)
 	case notAddress == nil && (strings.EqualFold(address.Domain(), e.Domain) || strings.EqualFold(address.Domain(), e.ServerName)):
 		p.add(path, ErrConflict, "%q is an address at the agents' own mail server, which is what "+
 			"doesn't work when somebody needs the contact: name an address somewhere else, or "+

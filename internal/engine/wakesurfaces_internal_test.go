@@ -21,7 +21,6 @@ import (
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/confluence"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
-	"github.com/crewlet/crewlet/internal/datadog"
 	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/github"
@@ -146,10 +145,6 @@ func wakeSurfaces() map[string]wakeSurface {
 				confluence.RoutedViaField: confluence.ViaMention, "event_type": "page_updated",
 				"page_id": "1001", notify.BodySourceField: string(provenance.SourcePageBody),
 			}), provenance.SourcePageBody},
-		datadog.Backend: {datadogPrompt(), routedWake(datadog.Backend, datadogPrompt(),
-			"monitor.triggered", map[string]string{
-				datadog.RoutedViaField: datadog.RoutedViaTag,
-			}), provenance.SourceAlert},
 		gitlet.Source: {gitlet.Prompt{}, routedWake(gitlet.Source, gitlet.Prompt{},
 			string(gitlet.OpComment), map[string]string{
 				gitlet.MetaVia: string(gitlet.ReasonMention), gitlet.MetaChangeID: "c-1",

@@ -123,21 +123,23 @@ func (s *sheet) show(p *part) {
 	s.showPage(s.r.decode(set, data))
 }
 
-// head is the first length bytes of data, without a character that would be cut. The rest
-// is counted.
+// head is the first length bytes of data, without a character that would be cut: text in
+// UTF-8 with half a one at its end is none, and would be read in another set. The rest is
+// counted.
 func (s *sheet) head(data []byte, length int) []byte {
 	if len(data) <= length {
 		return data
 	}
 	end := max(0, length)
-	for end > max(0, length-utf8.UTFMax) && data[end-1] >= utf8.RuneSelf {
+	for end > max(0, length-utf8.UTFMax) && !utf8.RuneStart(data[end]) {
 		end--
 	}
 	s.left += len(data) - end
 	return data[:end]
 }
 
-// data is what stands in a part that holds no others, decoded.
+// data is what stands in a part that holds no others, decoded. No encoding makes one
+// longer, so all of them come to no more than the message does.
 func (r *reader) data(p *part) []byte {
 	data, clean := p.decoded()
 	if p.read {
@@ -145,9 +147,6 @@ func (r *reader) data(p *part) []byte {
 	}
 	if p.read = true; !clean {
 		r.sign(SignBrokenPart, 1, "a part with signs that its encoding does not have")
-	}
-	if r.decoded += len(data); r.decoded > MaxMessage {
-		r.fail(BrokenTooLong)
 	}
 	return data
 }
@@ -334,8 +333,12 @@ func (f *File) about(shown bool) string {
 	default:
 		what = "a file of an unknown kind"
 	}
-	if f.Holds != "" {
+	switch {
+	case f.Holds == "" || f.Kind == KindLockedArchive:
+	case f.Shown == "application/zip":
 		what = "an archive with " + what + " in it"
+	case f.Kind == KindProgram || f.Kind == KindScript: // the macros and the password are the file's own
+		what = "a file with " + what + " in it"
 	}
 	if f.Shown != "" && f.Shown != f.Stated && f.Shown != "text/plain" {
 		what += ", by its content " + f.Shown

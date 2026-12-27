@@ -352,7 +352,8 @@ func TestACompanyWithoutEmailIsStoredAsBefore(t *testing.T) {
 }
 
 // EVERY SETTING OF EMAIL SURVIVES EVERY FORM A REVISION TAKES: the read an administrator
-// edits, the stored one and the export.
+// edits, the stored one, that one read again as a patch's is, which knows no other names
+// than an author's, and the export.
 //
 // Mutation: give a setting one name in YAML and another in JSON, or none.
 func TestEveryEmailSettingSurvivesTheStoreAndExport(t *testing.T) {
@@ -390,7 +391,8 @@ email:
 		t.Fatal(err)
 	}
 	for form, got := range map[string]*config.Company{
-		"redacted": original.Redact(), "stored": decoded, "exported": parsed(t, string(exported)),
+		"redacted": original.Redact(), "stored": decoded, "patched": parsed(t, string(stored)),
+		"exported": parsed(t, string(exported)),
 	} {
 		if !reflect.DeepEqual(got.Email, original.Email) {
 			t.Errorf("%s it is\n%+v\nwant\n%+v", form, got.Email, original.Email)

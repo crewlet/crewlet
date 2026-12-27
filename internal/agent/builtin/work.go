@@ -120,9 +120,9 @@ type WorkDeps struct {
 	// recognises none.
 	ArtifactLink func(artifacts.ID) string
 
-	// ChangeRef is a pull request's tracker name, where raw is one under the
-	// company's GitHub owners, or why one on its host is refused; both empty, or
-	// nil, and raw names an item.
+	// ChangeRef is the name a change on the company's code host is tracked under,
+	// where raw is its address, or why it can't be; both empty, or nil, and raw
+	// names an item.
 	ChangeRef func(raw string) (ref, refused string)
 
 	// Authorize decides the checks a tool can only take AFTER a read, and the

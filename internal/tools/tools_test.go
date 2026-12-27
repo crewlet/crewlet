@@ -627,13 +627,13 @@ func TestSurfaceStampsTheMCPServerOnItsResult(t *testing.T) {
 	mustRegister(t, r, tool("create_issue"), tools.Origin("github"))
 	broken := tool("search_logs")
 	broken.failed, broken.out = true, "upstream timed out"
-	mustRegister(t, r, broken, tools.Origin("datadog"))
+	mustRegister(t, r, broken, tools.Origin("desk"))
 	mustRegister(t, r, tool("remember"), tools.OriginBuiltin)
 	s := tools.NewSurface("execute", r.Snapshot(), []string{"create_issue", "search_logs", "remember"})
 
 	for _, c := range []struct{ call, origin, server string }{
 		{"create_issue", "mcp:github", "github"},
-		{"search_logs", "mcp:datadog", "datadog"},
+		{"search_logs", "mcp:desk", "desk"},
 		{"remember", tools.OriginBuiltin, ""},
 	} {
 		res, err := s.Execute(context.Background(), llm.ToolCall{Name: c.call})

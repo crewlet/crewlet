@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/engineparent"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/incarnation"
+	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/nodelog"
 	"github.com/crewlet/crewlet/internal/nodestart"
 	"github.com/crewlet/crewlet/internal/queue"
@@ -62,6 +63,8 @@ type DownNode struct {
 	// settings is the file its next start goes by, and nodeLog the copy it keeps of its log.
 	settings *SettingsFile
 	nodeLog  *nodelog.Log
+	// programs is what runs on its machine, for everybody who asks at once ([DownNode.Programs]).
+	programs shared[machine.Programs]
 
 	end   context.CancelFunc
 	ended chan struct{}
@@ -513,7 +516,7 @@ func (n *DownNode) takeOrders(ctx context.Context) (err error) {
 	if n.fleet.withdraw == nil {
 		n.fleet.withdraw, err = nodeOrderDesk{node: n.id, process: n.process, wire: n.fleet.wire, held: idsHeld(nil),
 			take: n.take, settings: n.Settings, change: n.changeSettings, keep: n.keepSettings,
-			log: n.Log}.serve(ctx, n.fleet.orders)
+			looks: nodeLooks{log: n.Log, programs: n.Programs}}.serve(ctx, n.fleet.orders)
 	}
 	return err
 }

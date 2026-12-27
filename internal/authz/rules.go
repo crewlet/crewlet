@@ -419,7 +419,7 @@ const (
 	// so a person's assistant may prepare it for their approval.
 	ActionSetupAccessWrite Action = "setup.access.write"
 	// ActionSetupAccessRaise is that save when it raises a seat to an
-	// administration role at a vendor (Datadog Admin Role, GitLab Maintainer
+	// administration role at a vendor (GitLab Maintainer
 	// or Owner, Jira Administrators, Confluence Admin, GitHub write on
 	// Contents or Workflows). Asked ON TOP of
 	// [ActionSetupAccessWrite] and refused to a machine token: making an agent

@@ -195,7 +195,6 @@ describe("outside the chart", () => {
       ...doc.integrations,
       atlassian: { org_id: "acme" },
       slack: { enabled: true },
-      datadog: { enabled: true, route_to: "sre", provisioning: { site: "datadoghq.eu" } },
     };
     doc.units![0]!.roles![1] = {
       name: "Dev",
@@ -203,7 +202,6 @@ describe("outside the chart", () => {
         github: { app_slug: "acme-dev", private_key: "${DEV_GITHUB_KEY}" },
         slack: { bot_token: "${DEV_SLACK_TOKEN}" },
         gitlab: { enabled: true, access_level: 30 },
-        datadog: { enabled: true, role: "r-ro" },
         jira: { enabled: true },
       },
       mcp_env: { jira: { JIRA_API_TOKEN: "__redacted__" } },
@@ -213,7 +211,6 @@ describe("outside the chart", () => {
     const entry = screen.getByText(/the GitHub App acme-dev/);
     expect(entry.textContent).toContain("its Slack app");
     expect(entry.textContent).toContain("its GitLab service account");
-    expect(entry.textContent).toContain("its Datadog service account");
     expect(entry.textContent).toContain("its Atlassian account");
     expect(entry.textContent).toContain("DEV_GITHUB_KEY");
     expect(entry.textContent).toContain("DEV_SLACK_TOKEN");
@@ -237,7 +234,6 @@ describe("outside the chart", () => {
     doc.integrations = {
       ...doc.integrations,
       atlassian: { org_id: "acme" },
-      datadog: { enabled: true, route_to: "sre", provisioning: { site: "datadoghq.eu" } },
     };
     // Dev holds only the unit's tracker credential; GitLab provisioning and
     // Atlassian are connected in this company all the same.

@@ -11,98 +11,30 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/crewlet/crewlet/internal/codehost"
 )
 
-// What a branch requires to pass before a merge, and how one commit stands
-// against it, read as GitHub judges it.
+// What a branch requires to pass before a merge, and what was reported on one
+// commit, read as GitHub judges it. How a check stands is the engine's rule
+// ([codehost.Checks.Judge]).
 //
 // GitHub enforces the union of a branch's classic protection and every active
 // ruleset targeting it, so [Client.RequiredChecks] reads both: either alone
 // answers "none" for a branch the other protects. A requirement passes only
 // when every source reporting it passed (the newest check run of each app,
-// and the commit status); one bound to an App ([RequiredCheck.AppID]) counts
-// only that app's report. AN AGENT NEVER REPORTS ITS OWN CHANGE AS PASSING:
-// its app may post any check or status on its own head, so a report from a
-// company agent's app ([Reporters]) counts for nothing.
+// and the commit status); one bound to an App counts only that app's report.
+// AN AGENT NEVER REPORTS ITS OWN CHANGE AS PASSING: its app may post any check
+// or status on its own head, so a report from a company agent's app
+// ([Reporters]) is left out.
 
-// RequiredCheck is one status check a branch requires before a merge.
-type RequiredCheck struct {
-	// Context is the check's name as GitHub matches it: a check run's
-	// name or a commit status's context.
-	Context string `json:"context" untrusted:"name"`
-
-	// AppID is the GitHub App that must report it, or zero for any source.
-	AppID int64 `json:"app_id,omitempty"`
-
-	// Declared is a check the company requires itself where GitHub enforces
-	// nothing ([WithDeclared]). It passes only as a check run, the newest of
-	// each app that reported it, completed with success on exactly the commit
-	// read, by an app that is not a company agent's. Neutral and skipped are
-	// [CheckInconclusive], and a commit status is neither read nor counted:
-	// no agent's app is offered Commit statuses.
-	Declared bool `json:"declared,omitempty"`
-}
-
-// CheckState is how one required check stands on one commit.
-type CheckState string
-
-const (
-	// CheckPassed is every source reporting it finished with success,
-	// neutral or skipped, the three GitHub counts as passing.
-	CheckPassed CheckState = "passed"
-
-	// CheckFailed is a source reporting it finished any other way.
-	CheckFailed CheckState = "failed"
-
-	// CheckPending is a source reporting it has not finished, and none
-	// failed.
-	CheckPending CheckState = "pending"
-
-	// CheckMissing is no source reporting it at all.
-	CheckMissing CheckState = "missing"
-
-	// CheckUnread is a source that could report it being refused to this
-	// credential (403), and nothing read failing it ([CheckResult.Unreadable]).
-	// "Missing" is a fact about the commit, "unread" about the credential,
-	// which only a person can change. Any other failure (timeout, 5xx, rate
-	// limit) fails the whole read, since a retry may answer it.
-	CheckUnread CheckState = "unread"
-
-	// CheckInconclusive is a declared check a source finished neutral or
-	// skipped, which GitHub would count as passing and the company's
-	// declaration does not ([RequiredCheck.Declared]).
-	CheckInconclusive CheckState = "inconclusive"
-)
-
-// Valid reports one of the six states.
-func (s CheckState) Valid() bool {
-	switch s {
-	case CheckPassed, CheckFailed, CheckPending, CheckMissing, CheckUnread, CheckInconclusive:
-		return true
-	}
-	return false
-}
-
-// CheckResult is one required check on one commit.
-type CheckResult struct {
-	RequiredCheck
-
-	State CheckState `json:"state"`
-
-	// Unreadable is each GitHub permission, by GitHub's name, the credential
-	// lacked to read a source that could report this check: "Checks" for
-	// check runs, "Commit statuses" for commit statuses. Set whenever such a
-	// source was refused; the state is [CheckUnread] unless what could be
-	// read already failed the check.
-	Unreadable []string `json:"unreadable,omitempty"`
-}
-
-// The permissions [CheckResult.Unreadable] names, by GitHub's names: Checks as
+// The reports a credential may not read, by the permission GitHub names: Checks as
 // the Agents tab offers it, and Commit statuses, which no agent's app is
-// offered, so a status a private repository's CI reports reads unread.
+// offered, so a status a private repository's CI reports reads unread. A status
+// names no app the API reports, so it can't meet a check bound to one.
 var (
-	unreadableChecks   = catalogueName(PermissionChecks)
-	unreadableStatuses = "Commit statuses"
+	unreadChecks   = codehost.Unread{Needs: catalogueName(PermissionChecks)}
+	unreadStatuses = codehost.Unread{Needs: "Commit statuses", Unnamed: true}
 )
 
 // Reporters are the sources whose report of a check counts for nothing: the
@@ -240,7 +172,7 @@ func (c *Client) BranchTip(ctx context.Context, owner, repo, branch string) (str
 // RequiredChecks is every status check branch requires before a merge: the
 // union of its classic protection and the active rulesets targeting it,
 // sorted. Empty, with no error, is a branch that requires none.
-func (c *Client) RequiredChecks(ctx context.Context, owner, repo, branch string) ([]RequiredCheck, error) {
+func (c *Client) RequiredChecks(ctx context.Context, owner, repo, branch string) ([]codehost.Required, error) {
 	branch = strings.TrimSpace(branch)
 	if branch == "" {
 		return nil, errors.New("github: no branch to read the required checks of")
@@ -253,7 +185,7 @@ func (c *Client) RequiredChecks(ctx context.Context, owner, repo, branch string)
 	case err != nil:
 		return nil, fmt.Errorf("github: read the protection of %s/%s's %s: %w", owner, repo, branch, err)
 	}
-	var out []RequiredCheck
+	var out []codehost.Required
 	if b.Protected {
 		if b.Protection == nil {
 			// NOT "NONE". GitHub shows a protected branch's protection to
@@ -268,14 +200,14 @@ func (c *Client) RequiredChecks(ctx context.Context, owner, repo, branch string)
 		if req := b.Protection.RequiredStatusChecks; req != nil && req.EnforcementLevel != "off" {
 			bound := map[string]bool{}
 			for _, check := range req.Checks {
-				out = append(out, RequiredCheck{Context: check.Context, AppID: appOf(check.AppID)})
+				out = append(out, codehost.Required{Name: check.Context, By: reporter(check.AppID)})
 				bound[check.Context] = true
 			}
 			// contexts is the older spelling of the same list; a name it
 			// has that checks does not is required from any source.
 			for _, name := range req.Contexts {
 				if !bound[name] {
-					out = append(out, RequiredCheck{Context: name})
+					out = append(out, codehost.Required{Name: name})
 				}
 			}
 		}
@@ -311,31 +243,28 @@ func (c *Client) RequiredChecks(ctx context.Context, owner, repo, branch string)
 				owner, repo, branch, decodeErr)
 		}
 		for _, check := range params.RequiredStatusChecks {
-			out = append(out, RequiredCheck{Context: check.Context, AppID: appOf(check.IntegrationID)})
+			out = append(out, codehost.Required{Name: check.Context, By: reporter(check.IntegrationID)})
 		}
 	}
 	return unionChecks(out), nil
 }
 
-// appOf reads a requirement's app: null is any source, and so is -1, which
-// is how protection is told to accept any app explicitly.
-func appOf(id *int64) int64 {
-	if id == nil || *id <= 0 {
-		return 0
+// reporter is the app a requirement is bound to, as a report names it: null is
+// any source, and so is -1, which is how protection is told to accept any app
+// explicitly.
+func reporter(id *int64) string {
+	if id == nil {
+		return ""
 	}
-	return *id
+	return appName(*id)
 }
 
-// WithDeclared is required with each of declared added as a check the company
-// requires itself ([RequiredCheck.Declared]), unioned and sorted as
-// [Client.RequiredChecks] answers. A name GitHub also requires stays two
-// requirements, and both must pass.
-func WithDeclared(required []RequiredCheck, declared []string) []RequiredCheck {
-	out := slices.Clone(required)
-	for _, name := range declared {
-		out = append(out, RequiredCheck{Context: name, Declared: true})
+// appName is an app as a report names who made it, and empty for none.
+func appName(id int64) string {
+	if id <= 0 {
+		return ""
 	}
-	return unionChecks(out)
+	return strconv.FormatInt(id, 10)
 }
 
 // unionChecks drops blank and repeated requirements and sorts the rest.
@@ -343,31 +272,12 @@ func WithDeclared(required []RequiredCheck, declared []string) []RequiredCheck {
 // One context bound to an app and also required from any source stays TWO
 // requirements, because GitHub enforces each rule that names it. A context is
 // kept exactly as GitHub spells it, since a report matches it exactly.
-func unionChecks(in []RequiredCheck) []RequiredCheck {
-	out := make([]RequiredCheck, 0, len(in))
-	for _, check := range in {
-		if strings.TrimSpace(check.Context) != "" {
-			out = append(out, check)
-		}
-	}
-	slices.SortFunc(out, func(a, b RequiredCheck) int {
-		if n := strings.Compare(a.Context, b.Context); n != 0 {
-			return n
-		}
-		if n := cmp.Compare(a.AppID, b.AppID); n != 0 {
-			return n
-		}
-		return cmp.Compare(boolRank(a.Declared), boolRank(b.Declared))
+func unionChecks(in []codehost.Required) []codehost.Required {
+	out := slices.DeleteFunc(in, func(r codehost.Required) bool { return strings.TrimSpace(r.Name) == "" })
+	slices.SortFunc(out, func(a, b codehost.Required) int {
+		return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(a.By, b.By))
 	})
 	return slices.Compact(out)
-}
-
-// boolRank orders false before true.
-func boolRank(b bool) int {
-	if b {
-		return 1
-	}
-	return 0
 }
 
 // checkRunsWire is one page of a commit's check runs.
@@ -394,30 +304,18 @@ func (r checkRunWire) appID() int64 {
 	return r.App.ID
 }
 
-// state is a check run as a requirement reads it.
-func (r checkRunWire) state() CheckState {
+// result is a check run as a report: neutral and skipped decide nothing.
+func (r checkRunWire) result() codehost.Result {
 	if r.Status != "completed" {
-		return CheckPending
+		return codehost.Pending
 	}
 	switch r.Conclusion {
-	case "success", "neutral", "skipped":
-		return CheckPassed
+	case "success":
+		return codehost.Passed
+	case "neutral", "skipped":
+		return codehost.Skipped
 	}
-	return CheckFailed
-}
-
-// declaredState is a check run as a declared check reads it: only success
-// passes, and neutral or skipped is no pass and no failure.
-func (r checkRunWire) declaredState() CheckState {
-	switch {
-	case r.Status != "completed":
-		return CheckPending
-	case r.Conclusion == "success":
-		return CheckPassed
-	case r.Conclusion == "neutral" || r.Conclusion == "skipped":
-		return CheckInconclusive
-	}
-	return CheckFailed
+	return codehost.Failed
 }
 
 // statusWire is one commit status, as the list of a commit's statuses gives
@@ -430,84 +328,69 @@ type statusWire struct {
 	} `json:"creator"`
 }
 
-// statusState is a commit status's state as a requirement reads it: error
-// and failure fail, pending waits, success passes.
-func statusState(state string) CheckState {
+// statusResult is a commit status as a report: error and failure fail, pending
+// waits, success passes.
+func statusResult(state string) codehost.Result {
 	switch state {
 	case "success":
-		return CheckPassed
+		return codehost.Passed
 	case "pending":
-		return CheckPending
+		return codehost.Pending
 	}
-	return CheckFailed
+	return codehost.Failed
 }
 
-// CommitChecks is how each of required stands on the commit sha, in the
-// order given, counting no report untrusted made. sha is a full commit id,
-// never a branch: a fact about a ref is about whatever it points at by the
-// time anyone acts on it.
-func (c *Client) CommitChecks(
-	ctx context.Context, owner, repo, sha string, required []RequiredCheck, untrusted Reporters,
-) ([]CheckResult, error) {
+// Reports are the check runs reported on the commit sha, and its commit statuses
+// where one can meet a check of required, none that untrusted made. What the
+// credential may not read of them is said rather than left out. sha is a full
+// commit id, never a branch: a fact about a ref is about whatever it points at
+// by the time anyone acts on it.
+//
+// STATUSES ONLY WHERE ONE CAN COUNT. A status names no app the API reports, so a
+// check bound to one is never met by it, nor is one the company declares itself.
+// That is stricter than GitHub where the bound app itself posts a status rather
+// than a check run: the check reads missing, which keeps a decision from standing
+// on an unproven source.
+func (c *Client) Reports(ctx context.Context, owner, repo, sha string, required []codehost.Required,
+	untrusted Reporters) ([]codehost.Report, []codehost.Unread, error) {
+
 	if !fullSHA(sha) {
-		return nil, fmt.Errorf("github: %q is not a full commit id, so there is no one "+
+		return nil, nil, fmt.Errorf("github: %q is not a full commit id, so there is no one "+
 			"commit to read the checks of", sha)
 	}
-	if len(required) == 0 {
-		return []CheckResult{}, nil
-	}
-	commit := repoPath(owner, repo) + "/commits/" + url.PathEscape(sha)
-
-	runs, runsErr := checkRuns(ctx, c, owner, repo, sha, untrusted)
-	runsRead := true
+	var reports []codehost.Report
+	var unread []codehost.Unread
+	runs, err := checkRuns(ctx, c, owner, repo, sha, untrusted)
 	switch {
-	case forbidden(runsErr):
-		runsRead = false
-	case runsErr != nil:
-		return nil, fmt.Errorf("github: read the check runs on %s/%s@%s: %w", owner, repo, sha, runsErr)
+	case forbidden(err):
+		unread = append(unread, unreadChecks)
+	case err != nil:
+		return nil, nil, fmt.Errorf("github: read the check runs on %s/%s@%s: %w", owner, repo, sha, err)
 	}
-
-	// STATUSES ONLY WHERE ONE CAN COUNT. A status names no app the API
-	// reports, so an app-bound requirement is never met by one here. That is
-	// stricter than GitHub where the bound app itself posts a status rather
-	// than a check run: the requirement reads missing, which keeps a
-	// decision from standing on it rather than letting one stand on an
-	// unproven source. A branch whose every requirement is bound costs no
-	// read of them.
-	var statuses map[string]CheckState
-	statusesRead := true
-	if slices.ContainsFunc(required, func(r RequiredCheck) bool { return r.AppID == 0 && !r.Declared }) {
-		rows, statusesErr := walk(ctx, c, commit+"/statuses", nil,
-			func(page []statusWire) []statusWire { return page })
-		switch {
-		case forbidden(statusesErr):
-			statusesRead = false
-		case statusesErr != nil:
-			return nil, fmt.Errorf("github: read the commit statuses on %s/%s@%s: %w",
-				owner, repo, sha, statusesErr)
-		}
-		// THE NEWEST OF EACH CONTEXT a trusted source posted, the list being
-		// newest first.
-		statuses = make(map[string]CheckState, len(rows))
-		for _, row := range rows {
-			if row.Creator != nil && untrusted.login(row.Creator.Login) {
-				continue
-			}
-			if _, seen := statuses[row.Context]; !seen {
-				statuses[row.Context] = statusState(row.State)
-			}
-		}
+	for _, run := range newestPerApp(runs) {
+		reports = append(reports, codehost.Report{Name: run.Name, By: appName(run.appID()), Result: run.result()})
 	}
-
-	out := make([]CheckResult, 0, len(required))
-	for _, req := range required {
-		if req.Declared {
-			out = append(out, judgeDeclared(req, runs, runsRead))
+	if !slices.ContainsFunc(required, func(r codehost.Required) bool { return r.By == "" }) {
+		return reports, unread, nil
+	}
+	rows, err := walk(ctx, c, repoPath(owner, repo)+"/commits/"+url.PathEscape(sha)+"/statuses", nil,
+		func(page []statusWire) []statusWire { return page })
+	switch {
+	case forbidden(err):
+		unread = append(unread, unreadStatuses)
+	case err != nil:
+		return nil, nil, fmt.Errorf("github: read the commit statuses on %s/%s@%s: %w", owner, repo, sha, err)
+	}
+	// THE NEWEST OF EACH CONTEXT a trusted source posted, the list being newest first.
+	seen := map[string]bool{}
+	for _, row := range rows {
+		if seen[row.Context] || row.Creator != nil && untrusted.login(row.Creator.Login) {
 			continue
 		}
-		out = append(out, judge(req, runs, runsRead, statuses, statusesRead))
+		seen[row.Context] = true
+		reports = append(reports, codehost.Report{Name: row.Context, Result: statusResult(row.State)})
 	}
-	return out, nil
+	return reports, unread, nil
 }
 
 // checkRuns is the newest run of each check on ref (a commit id, a branch or a
@@ -526,90 +409,23 @@ func checkRuns(ctx context.Context, c getter, owner, repo, ref string, untrusted
 	}), nil
 }
 
-// judgeDeclared is one declared check against the commit's check runs alone:
-// the newest run of each app that named it, an app that names none counting
-// for nothing, every one of them completed with success.
-func judgeDeclared(req RequiredCheck, runs []checkRunWire, runsRead bool) CheckResult {
-	result := CheckResult{RequiredCheck: req}
-	if !runsRead {
-		result.State, result.Unreadable = CheckUnread, []string{unreadableChecks}
-		return result
+// newestPerApp is the newest run of each app on each check.
+func newestPerApp(runs []checkRunWire) []checkRunWire {
+	type source struct {
+		name string
+		app  int64
 	}
-	var seen []CheckState
-	for _, run := range newestPerApp(req, runs) {
-		if run.appID() != 0 {
-			seen = append(seen, run.declaredState())
-		}
-	}
-	switch {
-	case slices.Contains(seen, CheckFailed):
-		result.State = CheckFailed
-	case slices.Contains(seen, CheckInconclusive):
-		result.State = CheckInconclusive
-	case slices.Contains(seen, CheckPending):
-		result.State = CheckPending
-	case len(seen) > 0:
-		result.State = CheckPassed
-	default:
-		result.State = CheckMissing
-	}
-	return result
-}
-
-// newestPerApp is the newest run of each app that reported req's context,
-// among the apps req accepts.
-func newestPerApp(req RequiredCheck, runs []checkRunWire) map[int64]checkRunWire {
-	newest := map[int64]checkRunWire{}
+	newest := map[source]checkRunWire{}
 	for _, run := range runs {
-		if run.Name != req.Context || (req.AppID != 0 && run.appID() != req.AppID) {
-			continue
-		}
 		// THE NEWEST PER APP, by id, which GitHub allocates in order: a
 		// re-run supersedes the run it repeats, and another app's run is
 		// another source rather than a newer answer.
-		if held, ok := newest[run.appID()]; !ok || run.ID > held.ID {
-			newest[run.appID()] = run
+		of := source{run.Name, run.appID()}
+		if held, ok := newest[of]; !ok || run.ID > held.ID {
+			newest[of] = run
 		}
 	}
-	return newest
-}
-
-// judge is one requirement against what was read: the newest check run of
-// each app it accepts, and the commit status where any source counts.
-func judge(
-	req RequiredCheck, runs []checkRunWire, runsRead bool,
-	statuses map[string]CheckState, statusesRead bool,
-) CheckResult {
-	var seen []CheckState
-	for _, run := range newestPerApp(req, runs) {
-		seen = append(seen, run.state())
-	}
-	result := CheckResult{RequiredCheck: req}
-	if !runsRead {
-		result.Unreadable = append(result.Unreadable, unreadableChecks)
-	}
-	if req.AppID == 0 {
-		state, reported := statuses[req.Context]
-		switch {
-		case !statusesRead:
-			result.Unreadable = append(result.Unreadable, unreadableStatuses)
-		case reported:
-			seen = append(seen, state)
-		}
-	}
-	switch {
-	case slices.Contains(seen, CheckFailed):
-		result.State = CheckFailed
-	case len(result.Unreadable) > 0:
-		result.State = CheckUnread
-	case slices.Contains(seen, CheckPending):
-		result.State = CheckPending
-	case len(seen) > 0:
-		result.State = CheckPassed
-	default:
-		result.State = CheckMissing
-	}
-	return result
+	return slices.Collect(maps.Values(newest))
 }
 
 // forbidden reports GitHub refusing this credential, as opposed to its rate

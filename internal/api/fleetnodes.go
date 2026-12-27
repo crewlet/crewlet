@@ -17,7 +17,9 @@ import (
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/nodelog"
+	"github.com/crewlet/crewlet/internal/selfprofile"
 	"github.com/crewlet/crewlet/internal/settingsfile"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/words"
@@ -49,6 +51,8 @@ type FleetNodeControl interface {
 	KeepSettings(ctx context.Context, node string, keep engine.SettingsKeep) (*settingsfile.Change, error)
 	// Log is what node logged, by the copy it keeps itself.
 	Log(ctx context.Context, node string, q nodelog.Query) (nodelog.Answer, error)
+	Programs(ctx context.Context, node string) (machine.Programs, error)
+	Profile(ctx context.Context, node string) (selfprofile.Profile, error)
 }
 
 // mountFleetNodes registers the orders, and a node's settings, through the mount

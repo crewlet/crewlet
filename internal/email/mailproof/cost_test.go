@@ -61,6 +61,7 @@ func TestAPassForSomethingElseThanWasReadIsNone(t *testing.T) {
 		{"example.org", []string{"from", "subject"}, mailproof.VerdictNeutral},
 		{"example.com", []string{"from", "subject", "subject"}, mailproof.VerdictNeutral},
 		{"example.com", []string{"from"}, mailproof.VerdictNeutral},
+		{"example.com", []string{"from", "to"}, mailproof.VerdictNeutral},
 	} {
 		if got := mailproof.Verify(t.Context(), z, message, c.domain, c.signed...); got != c.want {
 			t.Errorf("read as %s over %q: %q, want %q", c.domain, c.signed, got, c.want)

@@ -28,6 +28,7 @@ import type {
   AgentRow,
   CompanyDocument,
   DerivedSeat,
+  MeetRow,
   OrgProjection,
   ScheduleRow,
   SeatLastRuns,
@@ -3541,8 +3542,8 @@ test("the Activity tab's head jumps to each of its sections", async () => {
   const labels = within(nav)
     .getAllByRole("button")
     .map((b) => b.textContent);
-  expect(labels).toEqual(["Tokens", "Turns", "Transcripts", "Memory", "Sessions"]);
-  for (const section of ["tokens", "turns", "transcripts", "memory", "sessions"]) {
+  expect(labels).toEqual(["Tokens", "Turns", "Transcripts", "Meets", "Memory", "Sessions"]);
+  for (const section of ["tokens", "turns", "transcripts", "meets", "memory", "sessions"]) {
     expect(document.getElementById(`seat-section-${section}`), section).toBeTruthy();
   }
   const sessions = document.getElementById("seat-section-sessions") as HTMLElement;
@@ -3554,4 +3555,73 @@ test("the Activity tab's head jumps to each of its sections", async () => {
   // SESSIONS IS ITS OWN SECTION, not the tail of Memory's.
   const memory = document.getElementById("seat-section-memory") as HTMLElement;
   expect(memory.contains(sessions)).toBe(false);
+});
+
+/** One meet as a listing answers it: `summary` is what a row is read by. */
+function meetRow(n: number): MeetRow {
+  const at = `2026-09-21T09:${String(59 - n).padStart(2, "0")}:00Z`;
+  return {
+    id: `meet-${n}`,
+    summary: `Settle point ${n}`,
+    depth: 1,
+    caller: { seat: "swe", turn_id: "t-1", launch_id: "l-1", works_for: "" },
+    participants: [],
+    status: n === 0 ? "open" : "closed",
+    budget: 16,
+    used: 3,
+    closed_by: "",
+    close_reason: n === 0 ? "" : "outcome",
+    opened_at: at,
+    last_at: at,
+    closed_at: n === 0 ? "" : at,
+  };
+}
+
+// WHERE A LEAD FINDS A MEET their agent was in, since the list of every seat's is an
+// admin's: the seat's own, the newest few until the rest are asked for, each a link to its
+// page. Mutation: ask for every seat's meets, or for the open ones alone;
+// draw the section for an admin only; count a cut listing as whole; or leave the button
+// up once everything is asked for.
+test("the Activity tab lists the seat's newest meets to its lead, and the rest on a press", async () => {
+  const all = Array.from({ length: 12 }, (_, i) => meetRow(i));
+  mount("#/company/org/seats/swe?tab=meets", {
+    answers: {
+      viewer: { login: "t-cto", grants: ["worklet"], handle: "cto", owner: "cto", acts: [] },
+      meets: (p: Record<string, unknown>) => {
+        const rows = all.slice(0, typeof p.limit === "number" ? p.limit : all.length);
+        return { meets: rows, available: true, state: "all", truncated: rows.length < all.length };
+      },
+    },
+  });
+  await settle();
+  const card = document.getElementById("seat-section-meets")!;
+  await within(card).findByText("Settle point 0");
+  expect(askedFor("meets").map((a) => a.params)).toEqual([
+    { seat: "swe", state: "all", limit: 10 },
+  ]);
+  const header = () => card.querySelector(".crewlet-card__header")?.textContent;
+  expect(header()).toContain("10+");
+  const link = within(card)
+    .getByText("Settle point 0")
+    .closest(".crewlet-data-grid__row")
+    ?.querySelector("a.crewlet-data-grid__row-link");
+  expect(link?.getAttribute("href")).toBe("#/live/meets/meet-0");
+
+  fireEvent.click(within(card).getByRole("button", { name: "Show more meets" }));
+  await within(card).findByText("Settle point 11");
+  expect(askedFor("meets").at(-1)?.params).toEqual({ seat: "swe", state: "all" });
+  expect(header()).toContain("12");
+  expect(header()).not.toContain("+");
+  expect(within(card).queryByRole("button", { name: "Show more meets" })).toBeNull();
+});
+
+// Mutation: draw a record this node could not read as a seat with no meets.
+test("meets this node can't read are not a seat that had none", async () => {
+  mount("#/company/org/seats/swe?tab=meets", {
+    answers: { meets: { meets: [], available: false, truncated: false, note: "store down" } },
+  });
+  await settle();
+  const card = document.getElementById("seat-section-meets")!;
+  expect(await within(card).findByText("Can’t read meets from this node right now.")).toBeTruthy();
+  expect(within(card).queryByText("No meets in the record for this seat")).toBeNull();
 });

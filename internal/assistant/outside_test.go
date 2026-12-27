@@ -119,24 +119,24 @@ func TestAPlaceOutsideTheClosedSetIsRefused(t *testing.T) {
 	}
 }
 
-// A PLACE WITH A VENDOR DEFAULT READS THE COMPANY'S OWN VALUE: Datadog's
-// monitors open at the company's site, and never at the default one.
+// A PLACE WITH A VENDOR DEFAULT READS THE COMPANY'S OWN VALUE: GitHub's
+// token page opens at the company's own server, and never at github.com.
 // Mutation: build a place but the home from the vendor's defaults.
 func TestAPlaceWithADefaultReadsTheCompanysValue(t *testing.T) {
 	t.Parallel()
-	answers := map[string]exec.Response{"GET /setup/integrations/datadog/places": evals.JSON(map[string]any{
-		"kind": "datadog", "values": map[string]any{"site": []string{"app.datadoghq.eu"}}, "places": []any{}})}
+	answers := map[string]exec.Response{"GET /setup/integrations/github/places": evals.JSON(map[string]any{
+		"kind": "github", "values": map[string]any{"host": []string{"github.example.com"}}, "places": []any{}})}
 	_, got := outsideRig(t, evals.Person("ada", "ada", iam.GrantAdmin), answers,
-		map[string]any{"integration": "datadog", "place": "monitors"})
-	if len(got) != 1 || got[0].URL != "https://app.datadoghq.eu/monitors/manage" {
-		t.Fatalf("cards = %+v, want the monitors at the company's own site", got)
+		map[string]any{"integration": "github", "place": "tokens"})
+	if len(got) != 1 || got[0].URL != "https://github.example.com/settings/tokens" {
+		t.Fatalf("cards = %+v, want the tokens page at the company's own server", got)
 	}
-	refused := map[string]exec.Response{"GET /setup/integrations/datadog/places": {Status: 403,
+	refused := map[string]exec.Response{"GET /setup/integrations/github/places": {Status: 403,
 		Body: []byte(`{"error": "forbidden"}`)}}
 	_, got = outsideRig(t, evals.Person("grace", "grace", iam.GrantWorklet), refused,
-		map[string]any{"integration": "datadog", "place": "monitors"})
+		map[string]any{"integration": "github", "place": "tokens"})
 	if len(got) != 1 || got[0].Root != "home" {
-		t.Fatalf("a person who may not read the site got %+v, want the vendor's home", got)
+		t.Fatalf("a person who may not read the host got %+v, want the vendor's home", got)
 	}
 }
 

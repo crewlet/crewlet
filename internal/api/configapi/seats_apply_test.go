@@ -9,11 +9,10 @@ import (
 	"github.com/crewlet/crewlet/internal/api/configapi"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/iam"
-	"github.com/crewlet/crewlet/internal/secrets"
 )
 
 // byEngine is the author an in-process write records.
-var byEngine = iam.Actor{Name: "seat access migration", Kind: iam.ActorSystem}
+var byEngine = iam.Actor{Name: "grant expiry", Kind: iam.ActorSystem}
 
 // goalEdit sets a seat's goal, the smallest change a seat write can make.
 func goalEdit(handle, goal string) configapi.SeatEdit {
@@ -135,97 +134,6 @@ func TestCheckSeatsStoresNothing(t *testing.T) {
 	if now, _ := s.service().ActiveRevision(t.Context()); now != base {
 		t.Errorf("a check moved the fleet to %s", now)
 	}
-}
-
-// A MIGRATION REWRITES THE STORED DOCUMENT ONCE.
-//
-// It reads a key this build no longer has from the stored tree, removes it,
-// and writes one revision; run again it finds nothing to do and writes none.
-// The retired key is gone for good: the next write does not carry it back.
-func TestAMigrationRewritesTheStoredDocumentOnce(t *testing.T) {
-	t.Parallel()
-	s := newSurface(t)
-	var tree map[string]any
-	if err := json.Unmarshal(companyJSON(t, orgDoc), &tree); err != nil {
-		t.Fatal(err)
-	}
-	tree["retired_setting"] = "old"
-	raw, err := json.Marshal(tree)
-	if err != nil {
-		t.Fatal(err)
-	}
-	base := s.seedJSON(t, raw)
-
-	root, revision, err := s.service().StoredDocument(t.Context())
-	if err != nil || revision != base || root["retired_setting"] != "old" {
-		t.Fatalf("StoredDocument = %v, %q, %v; want the seed with its retired key",
-			root["retired_setting"], revision, err)
-	}
-	read := ""
-	migrate := configapi.MigrateRequest{Summary: "retire a setting", By: byEngine,
-		Expect: base, Transform: func(root map[string]any) (bool, error) {
-			read, _ = root["retired_setting"].(string)
-			if _, ok := root["retired_setting"]; !ok {
-				return false, nil
-			}
-			delete(root, "retired_setting")
-			return true, nil
-		}}
-	applied, err := s.service().Migrate(t.Context(), migrate)
-	if err != nil {
-		t.Fatalf("Migrate: %v", err)
-	}
-	if read != "old" {
-		t.Errorf("the transform read %q, want the stored value", read)
-	}
-	if strings.Contains(s.activeDocument(t), "retired_setting") {
-		t.Error("the migrated revision still carries the retired key")
-	}
-	migrate.Expect = applied.RevisionID
-	if _, err := s.service().Migrate(t.Context(), migrate); !errors.Is(err,
-		configapi.ErrNothingToMigrate) {
-		t.Errorf("a second run = %v, want ErrNothingToMigrate", err)
-	}
-	if _, err := s.service().ApplySeats(t.Context(), configapi.ApplySeatsRequest{
-		Seats: []configapi.SeatEdit{goalEdit("ceo", "x")}, Summary: "later", By: byEngine,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(s.activeDocument(t), "retired_setting") {
-		t.Error("a later write carried the retired key back")
-	}
-}
-
-// A MIGRATION PLANNED ON ONE REVISION IS NOT WRITTEN OVER ANOTHER.
-func TestAMigrationIsHeldToTheRevisionItPlannedOn(t *testing.T) {
-	t.Parallel()
-	s := newSurface(t)
-	base := s.seed(t, orgDoc)
-	if _, err := s.service().ApplySeats(t.Context(), configapi.ApplySeatsRequest{
-		Seats: []configapi.SeatEdit{goalEdit("ceo", "moved")}, Summary: "meanwhile",
-		By: byEngine,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	_, err := s.service().Migrate(t.Context(), configapi.MigrateRequest{
-		Summary: "late", By: byEngine, Expect: base,
-		Transform: func(map[string]any) (bool, error) { return true, nil },
-	})
-	var raced *configapi.RacedError
-	if !errors.As(err, &raced) {
-		t.Errorf("a migration planned on a revision the fleet left = %v, want RacedError", err)
-	}
-}
-
-// seedJSON stores a document as the stored JSON it is, keys this build does not
-// represent included, sealed under the surface's keyring.
-func (s *surface) seedJSON(t *testing.T, raw []byte) string {
-	t.Helper()
-	payload, err := secrets.Seal(s.cipher, raw)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return s.seedPayload(t, payload)
 }
 
 // githubSeatDoc is a company whose CTO holds a GitHub App the engine recorded.

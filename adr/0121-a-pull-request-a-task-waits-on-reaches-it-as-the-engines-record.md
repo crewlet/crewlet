@@ -11,6 +11,8 @@
   - `internal/engine.TestAnUnreadablePullRequestBacksOff`
   - `internal/agent/builtin.TestWaitingOnAPullRequestIsHeldToTheCompanysOwners`
   - `internal/advisor.TestOnlyThePollSettlingSaysTheWebhookIsSilent`
+  - `internal/engine.TestAHostThatAsksToWaitHoldsUpNoOther`
+  - `internal/codehost.TestATaskWaitsOnlyOnAChangeOfTheCompanys`
 - **Cost-when-tried:** not tried here. Before this record an item could wait only on another item, so work waiting on a pull request was blocked in words or not at all: the merge reached the agent that opened the pull request, never the item that waited on it, and items stayed blocked after the change they waited on had landed.
 - **Tag-status:** unreleased
 
@@ -35,14 +37,14 @@ agent's turn, telling whoever holds the task to update it.**
    host's own instant for it, so every copy of one delivery and the poll that
    saw the same thing write once.
 3. **Learned by webhook, else by poll.** The GitHub delivery of a closed pull
-   request settles it on the node that handles the delivery, through that
-   node's own tracker. What no delivery settled, a fleet maintenance job asks
-   GitHub about, at most fifty open pull requests a pass, resuming where the
-   last pass stopped (a rate limit included, which ends the pass at the change
-   it stopped on), through the agents' apps' cached tokens (no token minted per
-   pass), and only once the change settled more than ten minutes ago. A pull
-   request the host will not show is said once, as a warning naming it, and
-   asked again after a wait that grows from an hour to a day.
+   request settles it on the node that handles the delivery, through that node's
+   own tracker. What no delivery settled, a fleet maintenance job asks GitHub
+   about, at most fifty open pull requests a pass, resuming where the last pass
+   stopped (at the first change it left because its host asked to wait), through
+   the agents' apps' cached tokens (no token minted per pass), and only once the
+   change settled more than ten minutes ago. A pull request the host will not
+   show is said once, as a warning naming it, and asked again after a wait that
+   grows from an hour to a day.
 4. **A silent webhook is said.** When the poll settled a pull request in the
    last seven days and no delivery has settled one since, the advisor raises
    `integration.inbound_silent` for the owner, naming GitHub: the poll keeps

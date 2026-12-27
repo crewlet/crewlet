@@ -97,9 +97,9 @@ func TestTheRollupTable(t *testing.T) {
 		state: ToolAttention, label: "Action needed", surface: "github",
 		reasonHas: "delivery secret did not resolve",
 	}, {
-		name: "a ready surface nothing routes needs action", tool: "datadog",
+		name: "a ready surface nothing routes needs action", tool: "gitlab",
 		present: []SurfaceStatus{func() SurfaceStatus {
-			s := reported("datadog", ready)
+			s := reported("gitlab", ready)
 			s.Routes = no()
 			return s
 		}()},

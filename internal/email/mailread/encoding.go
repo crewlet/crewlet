@@ -20,10 +20,7 @@ type params []param
 // with odd signs or spaces, so one without quotes goes on to the next semicolon.
 func parameters(line string) (first string, ps params) {
 	first, rest, _ := strings.Cut(line, ";")
-	first = strings.TrimSpace(first)
-	if end := strings.IndexAny(first, " \t("); end >= 0 {
-		first = first[:end] // what follows is a comment, or a semicolon was forgotten
-	}
+	first = first[:strings.IndexAny(first+" ", " \t(")] // a comment may follow, or a semicolon is missing
 	for rest != "" {
 		sign := strings.IndexAny(rest, "=;")
 		if sign < 0 {

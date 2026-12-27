@@ -21,7 +21,7 @@ type part struct {
 	encoding string
 
 	raw    []byte  // as it was sent, where it holds no other parts
-	read   bool    // whether it was decoded and counted already
+	read   bool    // whether what is odd about its encoding was counted
 	parts  []*part // of a multipart
 	inner  *part   // the message in it, where it is one
 	size   int     // how many bytes that one has
@@ -39,7 +39,7 @@ type stream struct {
 	r    *reader
 	text []byte
 	at   int // how far it is read
-	end  int // where the part that was read last ends
+	end  int // where the part that was read last ends, before the line end behind it
 	// bounds are the boundaries of the multiparts that are open, the outermost first.
 	bounds []string
 }
@@ -139,11 +139,7 @@ func (s *stream) header(p *part, levels int) (ok bool) {
 	from, end := s.at, len(s.text)
 	for at := from; ; {
 		n := bytes.Index(s.text[at:min(end, from+mailtext.MaxHeader)], crlf)
-		if n < 0 {
-			break
-		}
-		if n == 0 {
-			end = at + 2
+		if n <= 0 {
 			break
 		}
 		if _, _, ok := s.bound(s.text[at : at+n]); ok {
@@ -178,8 +174,8 @@ func (s *stream) next() (content []byte, level int, last bool) {
 		if bytes.HasPrefix(s.text[at:], []byte("--")) {
 			line, _, _ := bytes.Cut(s.text[at:], crlf)
 			if l, end, ok := s.bound(line); ok {
-				s.end, s.at = max(from, at-2), min(at+len(line)+2, len(s.text))
-				return s.text[from:s.end], l, end
+				s.end, s.at = at-2, min(at+len(line)+2, len(s.text))
+				return s.text[from:max(from, s.end)], l, end
 			}
 		}
 		n := bytes.Index(s.text[at:], []byte("\r\n--"))
@@ -219,7 +215,7 @@ func (s *stream) bound(line []byte) (level int, last, ok bool) {
 }
 
 // maxUnwrapped is what the messages may come to that were sent encoded in the message and
-// in one another. One of 18 MB, the longest that fits in base64, can hold a second of 14.
+// in one another. One of 18 MB, the longest that fits in base64, can hold a second of 13.
 const maxUnwrapped = 2 * MaxMessage
 
 // unpackMessage reads the message that p holds encoded, or as a file whose name says that

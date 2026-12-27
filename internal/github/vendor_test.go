@@ -622,7 +622,7 @@ func TestAnOffSeatIsIssuedNoToken(t *testing.T) {
 	_, pem := testKey(t)
 	seat := github.SeatApp{
 		Handle: "sre", AppID: 41, Slug: "acme-sre", InstallationID: 7, Key: pem, Off: true,
-		Permissions: tierPerms("read_only", false),
+		Permissions: reads(),
 	}
 	if _, err := (&github.Issuer{}).Token(t.Context(), github.SeatAppOptions{}, seat, github.ToolTokenLife); !errors.Is(err, github.ErrSeatOff) {
 		t.Errorf("an off seat was issued %v", err)

@@ -47,6 +47,26 @@ func TestALinkSaysWhereItLeads(t *testing.T) {
 			"www.example.com \u27e6link 1: https://click.example.com/1\u27e7", "", "",
 		},
 		{
+			"words that name another host with a path", `<a href="https://example.net/">example.com/login</a>`,
+			"example.com/login \u27e6link 1: https://example.net/\u27e7", elsewhere, "example.com opens example.net",
+		},
+		{
+			"words that name another host with other signs", `<a href="https://example.net/">my-shop24.com</a>`,
+			"my-shop24.com \u27e6link 1: https://example.net/\u27e7", elsewhere, "my-shop24.com opens example.net",
+		},
+		{
+			"words that name another host in letters with marks", `<a href="https://example.net/">` + "\u0939\u093f\u0928\u094d\u0926\u0940" + `.com</a>`,
+			"\u0939\u093f\u0928\u094d\u0926\u0940.com \u27e6link 1: https://example.net/\u27e7", elsewhere, "xn--j2bd4cyah0f.com opens example.net",
+		},
+		{
+			"words that name another host in capitals", `<a href="https://example.net/">EXAMPLE.COM</a>`,
+			"EXAMPLE.COM \u27e6link 1: https://example.net/\u27e7", elsewhere, "example.com opens example.net",
+		},
+		{
+			"words that name the host at another port", `<a href="https://example.com:8443/">example.com</a>`,
+			"example.com \u27e6link 1: https://example.com:8443/\u27e7", "", "",
+		},
+		{
 			"words that name an address of another host", `<a href="mailto:sam@example.net">sam@example.com</a>`,
 			"sam@example.com \u27e6link 1: mailto:sam@example.net\u27e7", elsewhere, "example.com opens example.net",
 		},
@@ -84,6 +104,10 @@ func TestALinkSaysWhereItLeads(t *testing.T) {
 		},
 		{
 			"a host in other signs", `<a href="https://%65xample&#46;NET./">x</a>`,
+			"x \u27e6link 1: https://example.net/\u27e7", "", "",
+		},
+		{
+			"a host in wide letters", `<a href="https://` + "\uff45xample\u3002\uff4eet" + `/">x</a>`,
 			"x \u27e6link 1: https://example.net/\u27e7", "", "",
 		},
 		{
@@ -127,6 +151,10 @@ func TestALinkSaysWhereItLeads(t *testing.T) {
 		{
 			"paragraphs", `<a href="https://example.com/"><p>one</p><p>two</p></a><p>three</p>`,
 			"one\n\ntwo \u27e6link 1: https://example.com/\u27e7\n\nthree", "", "",
+		},
+		{
+			"words on two lines", `<a href="https://example.net/"><p>www.example</p><p>.com</p></a>`,
+			"www.example\n\n.com \u27e6link 1: https://example.net/\u27e7", "", "",
 		},
 		{
 			"nothing that is seen", `<p>x<a href="https://example.com/"> </a></p>`, "x", "", "",
@@ -181,5 +209,13 @@ func TestLongAddressesLeaveRoomForTheText(t *testing.T) {
 	long := textOf(t, readPage(t, `<a href="https://example.com/`+strings.Repeat("a", 5_000)+`">x</a>`))
 	if len(long) > 2_100 || !strings.HasSuffix(long, "aa\u2026\u27e7") {
 		t.Errorf("an address of 5,000 signs takes %d and ends with %q", len(long), long[len(long)-20:])
+	}
+}
+
+func TestAHostInLettersOfTwoAlphabetsIsFoundInAText(t *testing.T) {
+	t.Parallel()
+	m := readText(t, "Go to ex\u0430mple.com, or to b\u00fccher.example, or to \u043f\u0440\u0438\u043c\u0435\u0440.com.")
+	if s := signOf(m, mailread.SignMixedLetters); s.Count != 1 || s.Example != "ex\u0430mple.com," {
+		t.Errorf("has the signs %+v", m.Signs)
 	}
 }

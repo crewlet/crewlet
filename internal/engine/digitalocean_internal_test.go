@@ -22,7 +22,6 @@ import (
 // no box settings of its own, and whose QA agent is off there.
 const digitaloceanRunDoc = `
 name: Acme
-seat_access_migrated: [digitalocean]
 providers:
   sandbox: {fake: true}
   llm:

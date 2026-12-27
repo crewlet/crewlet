@@ -60,21 +60,21 @@ test("an integration used with the company's account says so", () => {
 // is said by the default, or by the server's own marks where there is none.
 test("a tool server says its named tools and what every other tool does", () => {
   const none = { allow: [], approve: [], blocked: [] };
-  expect(toolServerWords({ server: "datadog", ...none, default: "allow" })).toBe(
-    "datadog: every tool runs directly",
+  expect(toolServerWords({ server: "pager", ...none, default: "allow" })).toBe(
+    "pager: every tool runs directly",
   );
-  expect(toolServerWords({ server: "datadog", ...none })).toBe(
-    "datadog: every tool runs at the level its server marks it with",
+  expect(toolServerWords({ server: "pager", ...none })).toBe(
+    "pager: every tool runs at the level its server marks it with",
   );
   expect(
     toolServerWords({
-      server: "datadog",
+      server: "pager",
       allow: [],
       approve: ["delete"],
       blocked: [],
       default: "allow",
     }),
-  ).toBe("datadog: 1 tool needs a person's approval; every other tool runs directly");
+  ).toBe("pager: 1 tool needs a person's approval; every other tool runs directly");
   expect(
     toolServerWords({ server: "linear", allow: ["a", "b"], approve: [], blocked: ["c"], more: 3 }),
   ).toBe(
