@@ -140,7 +140,7 @@ func (s *Service) vetted(w http.ResponseWriter, r *http.Request, state ToolState
 // where values has another in its place. IT IS KEPT BEFORE THE OTHER IS SAVED: a save that
 // fails after it leaves the agent with what it had, and nothing ends that.
 func (s *Service) setAside(r *http.Request, state ToolState, seat string, values map[string]string) error {
-	if state.Module == nil || seat == "" || values[connection.OnField] == "false" {
+	if state.Module == nil || seat == "" {
 		return nil
 	}
 	pasted := make(map[string]string, len(values))

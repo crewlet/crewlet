@@ -628,7 +628,8 @@ func TestARefusedTokenIsNotSaved(t *testing.T) {
 			"This is what CTO signs in to Acme Desk with. Paste what an account of its own signs in with."},
 		"the company's": {"sk-1", http.StatusBadRequest,
 			"This is what the company's own setup signs in to Acme Desk with. Paste what an account of its own signs in with."},
-		"with a space": {"pat- read", http.StatusBadRequest, ""},
+		"with a space": {"pat- read", http.StatusBadRequest,
+			"This personal token contains 1 space (character 5). A personal token is one unbroken line, so copy it again or remove it."},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -637,7 +638,7 @@ func TestARefusedTokenIsNotSaved(t *testing.T) {
 			s.vault.values["MODULE_DESK__TOKEN__CTO"] = "pat-cto"
 			res := s.do(t, http.MethodPost, "/setup/integrations/desk/inputs", `{"seat": "sre-lead", "values": {"token": "`+c.token+`"}}`, nil)
 			body := decode(t, res)
-			if res.Code != c.code || body["field"] != "token" || c.says != "" && body["detail"] != c.says {
+			if res.Code != c.code || body["field"] != "token" || body["detail"] != c.says {
 				t.Errorf("the save answered %d: %s", res.Code, res.Body)
 			}
 			if got, there := s.vault.get(sealed); there {
@@ -693,6 +694,12 @@ func TestAReplacedTokenIsKeptUntilItIsEnded(t *testing.T) {
 		if strings.Contains(res.Body.String(), "pat-") {
 			t.Errorf("the answer holds a token: %s", res.Body)
 		}
+	}
+
+	// Also of an agent that is turned off with another one typed.
+	res := s.do(t, http.MethodPost, "/setup/integrations/desk/inputs", `{"seat": "sre-lead", "values": {"connection.enabled": "false", "token": "pat-3"}}`, nil)
+	if kept, _ := s.vault.get(past); res.Code != http.StatusCreated || kept != `[{"token":"pat-1"},{"token":"pat-2"}]` {
+		t.Errorf("turned off with another (%d), %q waits for its end", res.Code, kept)
 	}
 }
 
