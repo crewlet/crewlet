@@ -102,6 +102,10 @@ race) # PKG REGEX COUNT: vet, then the rounds under the race detector
 say)
 	go test -vet=off -count="$3" -v -timeout 15m -run "$2" "$1" > /tmp/m.log 2>&1; rc=$?
 	died; echo "pass $(grep -cE "^--- PASS" /tmp/m.log) fail $(grep -cE "^--- FAIL" /tmp/m.log)"; grep -E "^\s*--- FAIL|^\s+[a-z_]+\.go:[0-9]+:|^(ok|FAIL|#)" /tmp/m.log | grep -v "a forced reanchor while" | cut -c1-7000 | head -40; exit $rc ;;
+lint) # PKGS…: the linter of the newest release, as ci.yml runs it
+	GOBIN=/tmp/lintbin go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest > /tmp/m.log 2>&1 || { tail -5 /tmp/m.log; exit 4; }
+	/tmp/lintbin/golangci-lint run --timeout 20m "$@" > /tmp/m.log 2>&1; rc=$?
+	echo "== LINT rc $rc"; tail -n 60 /tmp/m.log | cut -c1-300; exit $rc ;;
 look)
 	go test -vet=off -count=1 -v -timeout 15m -run "$2" "$1" > /tmp/m.log 2>&1; died; grep -aE "^(LOOK|HIST|ok|FAIL|panic|#)|\.go:[0-9]+:" /tmp/m.log | cut -c1-2400 | head -${3:-70} ;;
 one)
