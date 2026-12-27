@@ -47,10 +47,14 @@ type Footprint struct {
 // it was not (runtime.newSpanSPMC). The race detector has words of its own.
 func OutOfMemory(said string) bool {
 	return strings.Contains(said, "cannot allocate memory") || strings.Contains(said, "out of memory") ||
-		strings.Contains(said, "pthread_create failed") ||
+		strings.Contains(said, noThread) ||
 		strings.Contains(said, "SIGSEGV: segmentation violation\nPC=") && strings.Contains(said, "\nruntime.(*spanQueue).") ||
 		raceBuild && strings.Contains(said, "ThreadSanitizer failed to allocate")
 }
+
+// noThread is among the words of a Go process that ends because it was refused a thread, for
+// whatever reason that was.
+const noThread = "pthread_create failed"
 
 // yield has the thread that calls it, and each that it starts, weigh less than the engine's
 // and whatever else serves on this machine, where there are too few processors for all.

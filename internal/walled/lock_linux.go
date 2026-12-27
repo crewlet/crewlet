@@ -126,7 +126,7 @@ func landlock(dir string, writes bool) (string, error) {
 		return "", err
 	}
 	for _, r := range left {
-		if err := leave(int(set), r); err != nil && !(r.maybe && errors.Is(err, unix.ENOENT)) {
+		if err := leave(int(set), r); err != nil && (!r.maybe || !errors.Is(err, unix.ENOENT)) {
 			return "", err
 		}
 	}

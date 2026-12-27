@@ -124,7 +124,11 @@ func init() {
 				}
 			}
 		},
-		"take threads": func(context.Context, *Channel, *net.TCPConn) { startThreads() },
+		// As it ends where the kernel starts it no thread, for want of memory or of threads.
+		"be refused a thread": func(context.Context, *Channel, *net.TCPConn) {
+			fmt.Fprintln(os.Stderr, "runtime/cgo: "+noThread+": Resource temporarily unavailable\nSIGABRT: abort")
+			os.Exit(2)
+		},
 		"kill itself": func(context.Context, *Channel, *net.TCPConn) {
 			_ = unix.Tgkill(os.Getpid(), unix.Gettid(), unix.SIGKILL)
 		},
@@ -461,14 +465,14 @@ func TestAProcessThatLiesIsEnded(t *testing.T) {
 // is not told as a fault of its job, whose email would be refused for that.
 func TestHowAProcessEnded(t *testing.T) {
 	for what, want := range map[string]EndError{
-		"panic":        {Crashed, "a Go panic"},
-		"break Go":     {Crashed, "an error that Go does not go on after"},
-		"leave":        {Crashed, "it left without being told to"},
-		"leave badly":  {Crashed, "exit status 3"},
-		"take memory":  {OutOfRoom, ""},
-		"take threads": {OutOfThreads, ""},
-		"compute":      {OutOfTime, ""},
-		"kill itself":  {Killed, ""},
+		"panic":               {Crashed, "a Go panic"},
+		"break Go":            {Crashed, "an error that Go does not go on after"},
+		"leave":               {Crashed, "it left without being told to"},
+		"leave badly":         {Crashed, "exit status 3"},
+		"take memory":         {OutOfRoom, ""},
+		"be refused a thread": {OutOfThreads, ""},
+		"compute":             {OutOfTime, ""},
+		"kill itself":         {Killed, ""},
 		// These two by this case.
 		"nothing":          {Killed, ""},
 		"compute a little": {Killed, ""},
