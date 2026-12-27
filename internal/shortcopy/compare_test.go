@@ -212,3 +212,51 @@ func TestAShortCopyIsMadeAnewWhileItsStreamIsWritten(t *testing.T) {
 		t.Errorf("%s is restarted first, want b, which a can do without", nameOf(got))
 	}
 }
+
+// A WHOLE COPY COUNTS AS WHOLE THOUGH EACH QUESTION FINDS IT BEHIND THE LEADER, as it does while messages are written: it
+// isn't called short, so nobody sets it aside, and one that was refilled ends its alarm as on a stream that stands still.
+//
+// Mutation: take a copy that is behind for a short one, or have it wait for a look at which it isn't.
+func TestAWholeCopyIsWholeThoughItIsBehindUnderLoad(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		keeps       int // How many messages the stream keeps, 0 for all.
+		asked, read int // How far from the leader's end it goes as it asks, and once that has answered.
+	}{
+		"ahead once that has answered":                   {0, -8, 4},
+		"still behind then":                              {0, -8, -3},
+		"far behind":                                     {0, -40, -20},
+		"of a stream that is trimmed":                    {100, -8, 4},
+		"of a stream that is trimmed, still behind then": {100, -8, -3},
+	} {
+		at := func(member string, last int) streamCopy {
+			first := 1
+			if c.keeps > 0 {
+				first = last - c.keeps + 1
+			}
+			return with(held(member, uint64(last-first+1), uint64(first), uint64(last)), func(s *streamCopy) { s.copies = 3 })
+		}
+		r, own := threeCopies(at("a", 1000), leader(at("b", 1000)), at("c", 1000), noon)
+		for look := range 25 { // Two minutes.
+			now, end := noon.Add(time.Duration(look)*relookEvery), 1000+500*look
+			r.before = map[string]streamCopy{"S": at("a", end+c.asked)}
+			own["S"] = at("a", end+c.read)
+			for _, theirs := range []streamCopy{leader(at("b", end)), at("c", end)} {
+				said := r.said[theirs.member]
+				said.at, said.copies = now, map[string]streamCopy{"S": theirs}
+				r.said[theirs.member] = said
+				r.look(own, said.copies, now)
+			}
+			if len(r.differs) != 0 || len(r.short(now)) != 0 {
+				t.Fatalf("%s: at look %d it is found short: %+v", name, look, r.differs)
+			}
+			ends := before(uint64(end - 500))
+			if got := r.filled("S", idOf("a"), own, ends, now); got != groupWhole {
+				t.Fatalf("%s: at look %d the new copy's state is %d, want whole", name, look, got)
+			}
+			if got := r.group("S", own, ends, now); got != groupWhole {
+				t.Fatalf("%s: at look %d the group's state is %d, want whole", name, look, got)
+			}
+		}
+	}
+}
