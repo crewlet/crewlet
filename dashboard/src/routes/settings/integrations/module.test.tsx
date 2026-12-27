@@ -179,7 +179,7 @@ test("disconnecting one of two accounts asks for that one, and names what it lea
 });
 
 /** The module with a tool that gives money back, and whether an administrator allows each call. */
-function withRefund(asks: boolean): ModuleRow {
+function withRefund(asks: "" | "each"): ModuleRow {
   const refund = { name: "refund", about: "Refund a ticket.", writes: true, asks, from: "" };
   return { ...DESK, asks: { ...DESK.asks, tools: [refund] } };
 }
@@ -195,7 +195,7 @@ test("a connection lists what its agents asked an administrator for", async () =
     },
   };
   await open(`${PAGE}_eu?tab=settings`, ["desk", "desk_eu"], undefined, {
-    module: withRefund(true),
+    module: withRefund("each"),
     answers,
   });
   expect(await screen.findByRole("heading", { name: "Recent agent changes" })).toBeTruthy();
@@ -203,7 +203,7 @@ test("a connection lists what its agents asked an administrator for", async () =
   expect(read).toContainEqual(expect.objectContaining({ product: "desk_eu" }));
   cleanup();
 
-  await open(SETTINGS, ["desk"], undefined, { module: withRefund(false), answers });
+  await open(SETTINGS, ["desk"], undefined, { module: withRefund(""), answers });
   await screen.findByRole("heading", { name: "At Acme Desk" });
   expect(screen.queryByRole("heading", { name: "Recent agent changes" })).toBeNull();
 });

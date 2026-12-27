@@ -32,6 +32,7 @@ const CARD: GrowthCard = {
   product: "google_ads",
   app: "Google Ads",
   tool: "google_ads_raise_budget",
+  does: "",
   account: {
     product: "google_ads",
     account: "123-456-7890",
