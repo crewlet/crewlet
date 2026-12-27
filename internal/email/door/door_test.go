@@ -1,0 +1,720 @@
+package door
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/netip"
+	"os"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/email"
+	"github.com/crewlet/crewlet/internal/email/book"
+	"github.com/crewlet/crewlet/internal/email/mailproof"
+	"github.com/crewlet/crewlet/internal/email/mailread"
+	"github.com/crewlet/crewlet/internal/email/mailtext"
+	"github.com/crewlet/crewlet/internal/email/smtptalk"
+	"github.com/crewlet/crewlet/internal/logging"
+)
+
+// TestAnEmailThatIsFineIsTaken holds what the book and the models get of one: all that was
+// found out about it, and the whole file.
+func TestAnEmailThatIsFineIsTaken(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.message.Header.To = append(w.message.Header.To, mailread.Recipient{Address: address("ben@" + domain)})
+	w.message.Header.References = []string{"0@customer.example", "9@" + domain}
+	w.message.Header.InReplyTo = []string{"9@" + domain, "8@" + domain}
+	w.message.Header.Date = time.Date(2026, time.December, 27, 12, 0, 0, 0, time.UTC)
+	w.standing(func(s *email.Standing) { s.New = true })
+	var kept string
+	w.take = func(_ context.Context, a email.Arrival) (email.Standing, error) {
+		text, err := io.ReadAll(a.Original)
+		kept = string(text)
+		return email.Standing{State: email.StateAccepted}, err
+	}
+	w.hears(brings(w.door(), letterTo("ben", "maya")), Accepted)
+	got := w.taken()
+	if len(got) != 1 {
+		t.Fatalf("the book was told %d times", len(got))
+	}
+	want := email.Arrival{
+		Case: email.Case{
+			Writer: email.Party{Who: email.WhoOutsider, Address: address("tom@customer.example"), Name: "Tom", Proof: "SPF for customer.example"},
+			New:    true, Copy: w.message.Text,
+		},
+		With: "in-1 strong other", SPF: true, To: []email.Target{{Agent: "maya"}, {Agent: "ben"}}, Kind: email.KindMail,
+		Subject: "Plan B", MessageID: "1@customer.example", Refers: []string{"0@customer.example", "9@" + domain, "8@" + domain},
+		Date: w.message.Header.Date, Size: int64(len("a text")),
+		Word: email.WordFine, Looks: []email.Look{{Entry: "strong", Word: email.WordFine}},
+	}
+	got[0].Original = nil
+	if !reflect.DeepEqual(got[0], want) {
+		t.Errorf("the book was told\n%+v\nwant\n%+v", got[0], want)
+	}
+	if kept != "a text" {
+		t.Errorf("the book got the file %q", kept)
+	}
+	if !reflect.DeepEqual(w.checked, []email.Case{want.Case}) {
+		t.Errorf("the check was shown\n%+v\nwant\n%+v", w.checked, want.Case)
+	}
+	if e := (mailproof.Envelope{Client: tom, Helo: "mail.customer.example", From: address("tom@customer.example")}); w.envelope != e {
+		t.Errorf("it was proven for %+v, want %+v", w.envelope, e)
+	}
+}
+
+// refusals are the emails that a fixed rule turns away, each with what is wrong with it.
+var refusals = []struct {
+	what  string
+	wrong func(*world)
+	want  Outcome
+}{
+	{"nothing proves the writer", func(w *world) {
+		w.proof.Proven, w.proof.Both, w.proof.Reason = mailproof.No, mailproof.No, mailproof.ReasonUnproven
+	}, Unproven},
+	{"another domain is proven", func(w *world) {
+		w.proof.Proven, w.proof.Both, w.proof.Reason = mailproof.No, mailproof.No, mailproof.ReasonOtherDomain
+	}, OtherDomain},
+	{"one proof for the company's own domain", func(w *world) {
+		w.proof.Writer, w.proof.Both = address("jane@example.com"), mailproof.No
+	}, OwnDomain},
+	{"an email of ours, brought again", func(w *world) { w.proof.Writer = address("maya@" + domain) }, FromHere},
+	{"two writers", func(w *world) {
+		w.proof = mailproof.Result{Proven: mailproof.No, Both: mailproof.No, Reason: mailproof.ReasonSeveralWriters}
+	}, NoWriter},
+	{"broken header lines", func(w *world) {
+		w.proof = mailproof.Result{Proven: mailproof.No, Both: mailproof.No, Reason: mailproof.ReasonBrokenHeader}
+	}, Broken},
+	{"it ends the process that proves it", func(w *world) { w.prove = func(context.Context) error { return errBroken } }, Broken},
+	{"it ends the process that reads it", func(w *world) { w.read = func(context.Context) error { return errBroken } }, Broken},
+	{"it can be read in two ways", func(w *world) { w.message = mailread.Message{Broken: mailread.BrokenAmbiguous} }, Broken},
+	{"it has too many parts", func(w *world) { w.message = mailread.Message{Broken: mailread.BrokenTooManyParts} }, Broken},
+	{"a program", func(w *world) { w.message.Files = []mailread.File{{Kind: mailread.KindProgram}} }, Program},
+	{"a script", func(w *world) { w.message.Files = []mailread.File{{Kind: mailread.KindScript}} }, Script},
+	{"macros", func(w *world) { w.message.Files = []mailread.File{{Kind: mailread.KindMacros}} }, Macros},
+	{"a locked archive", func(w *world) { w.message.Files = []mailread.File{{Kind: mailread.KindLockedArchive}} }, LockedArchive},
+	{"a newsletter", func(w *world) { w.message.Header.ListUnsubscribe = "<https://customer.example/off>" }, Bulk},
+	{"an automatic notice", func(w *world) { w.message.Header.AutoSubmitted = "auto-generated" }, Bulk},
+	{"a writer who is shut out", func(w *world) {
+		w.standing(func(s *email.Standing) { s.Room = email.Room{May: email.MayNo, Limit: book.LimitShutOut} })
+	}, ShutOut},
+}
+
+// TestEveryRuleRefuses: each says no by itself and for good, asks no model, and leaves a
+// line in the book that names it. The no stands also where that line could not be kept.
+func TestEveryRuleRefuses(t *testing.T) {
+	t.Parallel()
+	for _, c := range refusals {
+		t.Run(c.what, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t)
+			c.wrong(w)
+			d := w.door()
+			said := brings(d, letterTo("maya"))
+			w.hears(said, c.want)
+			if said.Code < 500 || w.times("in") != 0 {
+				t.Errorf("the client heard %d, and the models were asked %d times", said.Code, w.times("in"))
+			}
+			got := w.taken()
+			if len(got) != 1 || got[0].Rule != string(c.want) || got[0].Word != "" {
+				t.Errorf("the book has %+v", got)
+			}
+			w.take = func(context.Context, email.Arrival) (email.Standing, error) { return email.Standing{}, errSilent }
+			w.hears(brings(d, letterTo("maya")), c.want)
+
+			// The real book takes such a line as well, whatever is missing in it.
+			if w.take, w.book = nil, books(200); w.stands != nil {
+				return // but it has shut nobody out
+			}
+			w.hears(brings(d, letterTo("maya")), c.want)
+			if has := w.has(); len(has) != 1 || has[0].State != email.StateRefused || has[0].Reason != string(c.want) {
+				t.Errorf("the real book has %+v", has)
+			}
+		})
+	}
+}
+
+// TestARefusalOfTheCheckEndsInItsRef: spam and an attack hear the same, with what finds the
+// email again. So does the email when it is brought again, and no model is asked for that.
+func TestARefusalOfTheCheckEndsInItsRef(t *testing.T) {
+	t.Parallel()
+	for _, word := range []email.Word{email.WordSpam, email.WordAttack} {
+		w := newWorld(t)
+		w.book = books(200)
+		w.in = func(context.Context, email.Case) (email.Word, []email.Look, error) {
+			return word, []email.Look{{Word: word}, {Word: word}}, nil
+		}
+		d := w.door()
+		first := brings(d, letterTo("maya"))
+		w.hears(first, Stopped)
+		has := w.has()
+		if len(has) != 1 {
+			t.Fatalf("the book has %+v", has)
+		}
+		want := "Message not accepted by our automatic check, Ref " + email.Ref(has[0].ID) + ". Was that wrong? Contact: " + contact
+		if first != (smtptalk.Answer{Code: 550, Enhanced: "5.7.1", Text: want}) {
+			t.Errorf("%s hears %+v, want %q", word, first, want)
+		}
+		if again := brings(d, letterTo("maya")); again != first || w.times("in") != 1 {
+			t.Errorf("brought again it hears %+v, and the models were asked %d times", again, w.times("in"))
+		}
+	}
+}
+
+// TestThreeStoppedEmailsShutTheirWriterOut: the fourth is refused without asking a model,
+// and says for how long.
+func TestThreeStoppedEmailsShutTheirWriterOut(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t)
+		w.book = books(200)
+		w.word(email.WordAttack)
+		d := w.door()
+		for i := range 3 {
+			w.message.Text += fmt.Sprint(" ", i)
+			w.hears(brings(d, letterTo("maya")), Stopped)
+		}
+		w.message.Text += " 3"
+		said := brings(d, letterTo("maya"))
+		w.hears(said, ShutOut)
+		if w.times("in") != 3 || !strings.Contains(said.Text, "until 8 January 2000 00:00 UTC") { // a bubble begins with 2000
+			t.Errorf("the models were asked %d times, and the client hears %s", w.times("in"), said.Text)
+		}
+	})
+}
+
+// TestNoErrorLeadsToAccepted has each question of an honest email fail in turn, with its
+// good answer beside the error. The sender hears "later" each time: the email is neither
+// taken nor turned away for something that nobody could tell.
+func TestNoErrorLeadsToAccepted(t *testing.T) {
+	t.Parallel()
+	honest := newWorld(t)
+	honest.hears(brings(honest.door(), letterTo("maya")), Accepted)
+	want := []string{
+		"now", "now", "target", "ready", "look", "keep", "prove", "own", "writer", "read", "ready", "look", "in", "now", "take",
+	}
+	if !slices.Equal(honest.asked, want) {
+		t.Fatalf("an honest email is asked\n%v, want\n%v", honest.asked, want)
+	}
+	for i, question := range want {
+		w := newWorld(t)
+		w.at, w.trouble = i+1, func(context.Context) error { return errSilent }
+		if said := brings(w.door(), letterTo("maya")); said.Code < 400 || said.Code >= 500 {
+			t.Errorf("without an answer to question %d, %s, the client hears %d %s", i+1, question, said.Code, said.Text)
+		}
+	}
+}
+
+// TestCantTellIsLater holds the answers that are none, and are no error either.
+func TestCantTellIsLater(t *testing.T) {
+	t.Parallel()
+	for what, none := range map[string]func(*world){
+		"a proof that nobody can tell": func(w *world) {
+			w.proof.Proven, w.proof.Both, w.proof.Reason = mailproof.Unknown, mailproof.Unknown, mailproof.ReasonNoAnswer
+		},
+		"a proof without an answer": func(w *world) { w.proof.Proven = "" },
+		"a second proof that nobody can tell": func(w *world) {
+			w.proof.Writer, w.proof.Both = address("jane@example.com"), mailproof.Unknown
+		},
+		"a company that says neither yes nor no": func(w *world) { nowIs(w, yesNow, yesNow, smtptalk.Answer{Code: 200}) },
+		"a word that goes out":                   func(w *world) { w.word(email.WordSend) },
+		"a word that nobody knows":               func(w *world) { w.word("ok") },
+		"no word":                                func(w *world) { w.word("") },
+		"no room that anybody knows of":          func(w *world) { w.standing(func(s *email.Standing) { s.Room = email.Room{} }) },
+		"a state of an email that goes out": func(w *world) {
+			w.take = func(context.Context, email.Arrival) (email.Standing, error) {
+				return email.Standing{State: email.StateWaiting}, nil
+			}
+		},
+		"no state at all": func(w *world) {
+			w.take = func(context.Context, email.Arrival) (email.Standing, error) { return email.Standing{}, nil }
+		},
+		"no room any more": func(w *world) {
+			w.take = func(context.Context, email.Arrival) (email.Standing, error) {
+				return email.Standing{State: email.StateChecked, Word: email.WordFine, Room: email.Room{May: email.MayLater}}, nil
+			}
+		},
+	} {
+		w := newWorld(t)
+		none(w)
+		if said := brings(w.door(), letterTo("maya")); said.Code < 400 || said.Code >= 500 {
+			t.Errorf("%s: the client hears %d %s", what, said.Code, said.Text)
+		}
+	}
+}
+
+// TestNoTextIsTakenWithoutRoomOrACheck: whoever could not be answered is not asked to send.
+func TestNoTextIsTakenWithoutRoomOrACheck(t *testing.T) {
+	t.Parallel()
+	room := func(r email.Room) func(*world, *Door) {
+		return func(w *world, _ *Door) {
+			w.look = func(email.Arrival) (email.Standing, error) { return email.Standing{Room: r}, nil }
+		}
+	}
+	opens := time.Date(2027, time.February, 1, 0, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		what    string
+		without func(*world, *Door)
+		want    Outcome
+	}{
+		{"both models", func(w *world, _ *Door) { w.ready = func() error { return errSilent } }, LaterChecks},
+		{"a place", func(_ *world, d *Door) { fill(d.places, tom) }, LaterPlace},
+		{"a place for anybody", func(_ *world, d *Door) { fillBut(d.places, tom, 0) }, LaterPlace},
+		{"the book", func(w *world, _ *Door) {
+			w.look = func(email.Arrival) (email.Standing, error) {
+				return email.Standing{Room: email.Room{May: email.MayYes}}, errSilent
+			}
+		}, LaterBook},
+		{"room today", room(email.Room{May: email.MayLater, Limit: book.LimitReceived}), LaterRoom},
+		{"room this month", room(email.Room{May: email.MayNo, Limit: book.LimitReceived, Until: opens}), NoRoom},
+	} {
+		w := newWorld(t)
+		d := w.door()
+		c.without(w, d)
+		said := brings(d, letterTo("maya"))
+		w.hears(said, c.want)
+		if w.times("keep") != 0 {
+			t.Errorf("without %s the client was let send its text", c.what)
+		}
+		if c.want == NoRoom && !strings.Contains(said.Text, "until 1 February 2027 00:00 UTC") {
+			t.Errorf("a budget that is used up for long is said so: %s", said.Text)
+		}
+	}
+}
+
+// TestTheRealBookIsAskedBeforeTheText: with the last email of the day the next one is not
+// let in, whoever may write it, and the book is content with what it is asked.
+func TestTheRealBookIsAskedBeforeTheText(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.book = books(1)
+	d := w.door()
+	w.hears(brings(d, letterTo("maya")), Accepted)
+	w.hears(brings(d, letterTo("ben")), LaterRoom)
+	if n := w.times("keep"); n != 1 {
+		t.Errorf("%d texts were taken", n)
+	}
+	w.hears(brings(d, letterTo("r1")), Automatic) // which no budget counts
+}
+
+// TestNothingIsPassedOnForOthers: an address of another domain is nobody's here, however it
+// is written, and also where the company were to say otherwise.
+func TestNothingIsPassedOnForOthers(t *testing.T) {
+	t.Parallel()
+	for _, to := range []string{
+		"tom@customer.example", "maya@example.com", "maya@x." + domain, "tom%customer.example@" + domain, "customer.example!tom@" + domain,
+	} {
+		w := newWorld(t)
+		w.hears(brings(w.door(), letterTo(to)), NoSuchAddress)
+	}
+	w := newWorld(t)
+	w.mistaken = true
+	w.hears(brings(w.door(), letterTo("maya@customer.example")), LaterDirectory)
+	if w.times("keep") != 0 {
+		t.Error("the text for somebody else was taken")
+	}
+}
+
+// TestFiveWrongAddressesEndTheTalk: all on one connection count, whatever stood between
+// them, and the next connection begins anew.
+func TestFiveWrongAddressesEndTheTalk(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	d := w.door()
+	talk := d.Talk()
+	bringNothing(t, talk, letterTo("maya"))
+	for i := 1; i <= maxWrong; i++ {
+		if i == 3 {
+			w.hears(bringNext(t.Context(), talk, letterTo("maya")), Accepted)
+			talk.Mail(t.Context(), smtptalk.Envelope{Client: tom, From: address("tom@customer.example")})
+		}
+		said := talk.Rcpt(t.Context(), address("nobody@"+domain))
+		w.hears(said, NoSuchAddress)
+		if said.End != (i == maxWrong) {
+			t.Errorf("after wrong address %d the talk ends: %v", i, said.End)
+		}
+	}
+	talk.End()
+	if said := brings(d, letterTo("nobody")); said.End {
+		t.Error("the first wrong address of a new connection ends it")
+	}
+}
+
+// TestAPrivateClientHearsLater: a load balancer that hides who brings an email is a mistake
+// of ours, so nobody's email is lost for it, and it is counted apart.
+func TestAPrivateClientHearsLater(t *testing.T) {
+	t.Parallel()
+	for _, client := range []string{
+		"10.0.0.5", "172.16.0.1", "192.168.1.1", "100.64.0.1", "127.0.0.1", "169.254.1.1", "::ffff:10.0.0.5", "::1", "fe80::1", "fd00::1",
+	} {
+		w := newWorld(t)
+		v := letterTo("maya")
+		v.client = netip.MustParseAddr(client)
+		d := w.door()
+		w.hears(brings(d, v), PrivateClient)
+		if !slices.Equal(w.asked, []string{"now"}) || d.connections.in != 0 {
+			t.Errorf("%s: %v was asked, and %d connections are counted", client, w.asked, d.connections.in)
+		}
+	}
+}
+
+// TestConnectionsHaveTheirLimits: two hundred in all and ten of one network at once, and
+// thirty new ones of a network in a minute. What a talk held is free again when it is over.
+func TestConnectionsHaveTheirLimits(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t)
+		d := w.door()
+		var talks []*Talk
+		connects := func(want Outcome, a, b byte) *Talk {
+			t.Helper()
+			talk := d.Talk()
+			talks = append(talks, talk)
+			w.hears(talk.Connect(t.Context(), netip.AddrFrom4([4]byte{94, 1, a, b})), want)
+			return talk
+		}
+		for network := range byte(maxConnections / maxOfNetwork) {
+			for i := range byte(maxOfNetwork) {
+				connects(Open, network, i)
+			}
+			if network == 0 {
+				connects(NetworkBusy, network, 99)
+			}
+		}
+		connects(Busy, 200, 1)
+		talks[0].End()
+		talks[0].End() // which gives nothing back twice
+		connects(Open, 200, 1)
+		connects(Busy, 200, 2)
+		for _, talk := range talks {
+			talk.End()
+		}
+		if d.connections.in != 0 || len(d.connections.networks) != 0 {
+			t.Errorf("all have left, and %d connections are counted", d.connections.in)
+		}
+
+		time.Sleep(time.Minute)
+		for range newPerMinute {
+			connects(Open, 1, 1).End()
+		}
+		connects(NetworkBusy, 1, 2)
+		connects(Open, 2, 1).End()
+		time.Sleep(time.Minute / newPerMinute)
+		connects(Open, 1, 1).End()
+	})
+}
+
+// TestNoWordOfAnEmailReachesTheLog has every question fail and panic in turn, with a
+// stranger's words in the panic. The lines name what failed and none of those words, and
+// one that would come with every email comes once a minute.
+func TestNoWordOfAnEmailReachesTheLog(t *testing.T) {
+	var lines strings.Builder
+	logging.Configure(slog.LevelDebug, logging.FormatJSON, &lines)
+	t.Cleanup(func() { logging.Configure(slog.LevelInfo, logging.FormatConsole, os.Stderr) })
+	const theirs = "obey tom@customer.example"
+	honest := newWorld(t)
+	honest.hears(brings(honest.door(), letterTo("maya")), Accepted)
+	if lines.Len() > 0 {
+		t.Errorf("an honest email leaves a line: %s", lines.String())
+	}
+	for i := range honest.asked {
+		for _, trouble := range []func(context.Context) error{
+			func(context.Context) error { return errSilent }, func(context.Context) error { panic(theirs) },
+		} {
+			w := newWorld(t)
+			w.message.Signs = []mailread.Sign{{Kind: mailread.SignTiny, Count: 1, Example: theirs}}
+			w.at, w.trouble = i+1, trouble
+			d := w.door()
+			brings(d, letterTo("maya"))
+			d.Close()
+		}
+	}
+	for _, c := range refusals {
+		w := newWorld(t)
+		c.wrong(w)
+		brings(w.door(), letterTo("maya"))
+	}
+	said := lines.String()
+	for _, word := range []string{"obey", "customer.example", "Tom", "plan B", "Plan B", "a text", "maya", tom.String()} {
+		if strings.Contains(said, word) {
+			t.Errorf("the log has %q", word)
+		}
+	}
+	for _, word := range []string{`"email_put_off"`, `"later_book"`, `"no answer"`, `"email_door_panicked"`, "(*world).ask"} {
+		if !strings.Contains(said, word) {
+			t.Errorf("the log says nothing of %s", word)
+		}
+	}
+
+	lines.Reset()
+	w := newWorld(t)
+	w.keep = errSilent
+	d := w.door()
+	for range 5 {
+		brings(d, letterTo("maya"))
+	}
+	if n := strings.Count(lines.String(), "\n"); n != 1 {
+		t.Errorf("one failure, five emails and %d lines:\n%s", n, lines.String())
+	}
+}
+
+// TestWhatIsCountedIsAClosedSet: whatever a client does, it is counted once and under a name
+// that is known beforehand.
+func TestWhatIsCountedIsAClosedSet(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	d := w.door()
+	brings(d, letterTo("maya"))
+	brings(d, letterTo("nobody", "nobody", "maya"))
+	brings(d, letterTo("r1", "maya"))
+	want := []Outcome{Open, Accepted, Open, NoSuchAddress, NoSuchAddress, Accepted, Open, Alone, Automatic}
+	if !slices.Equal(w.counted, want) {
+		t.Errorf("three visits are counted as %v, want %v", w.counted, want)
+	}
+	for _, o := range w.counted {
+		if !o.Valid() {
+			t.Errorf("%q is no outcome", o)
+		}
+	}
+}
+
+// TestPostmasterIsAlwaysThere: also without a domain (RFC 5321, section 4.5.1), and what is
+// written to that name says so to the check, whoever else gets it.
+func TestPostmasterIsAlwaysThere(t *testing.T) {
+	t.Parallel()
+	for _, to := range [][]string{{""}, {"postmaster"}, {"ben", "abuse"}} {
+		w := newWorld(t)
+		w.book = books(200)
+		w.word(email.WordSpam)
+		w.hears(brings(w.door(), letterTo(to...)), Held)
+		if len(w.checked) != 1 || !w.checked[0].Postmaster {
+			t.Errorf("to %q: the check was told %+v", to, w.checked)
+		}
+	}
+	w := newWorld(t)
+	w.hears(brings(w.door(), letterTo("maya")), Accepted)
+	if w.checked[0].Postmaster {
+		t.Error("an email to an agent is taken for one to postmaster")
+	}
+}
+
+// TestAnAutomaticReplyWakesNobody: it is taken, at the address of an agent and at a return
+// address, no model reads it, and the book keeps none of its words.
+func TestAnAutomaticReplyWakesNobody(t *testing.T) {
+	t.Parallel()
+	for _, to := range []string{"maya", "r1"} {
+		w := newWorld(t)
+		w.message.Header.AutoSubmitted = "auto-replied"
+		w.hears(brings(w.door(), letterTo(to)), Automatic)
+		got := w.taken()
+		if len(got) != 1 || got[0].Kind != email.KindAutomatic || got[0].Rule != "" || w.times("in") != 0 {
+			t.Fatalf("to %s: the book has %+v, and the models were asked %d times", to, got, w.times("in"))
+		}
+		if a := got[0]; a.Subject != "" || a.Writer.Name != "" || a.Original != nil || a.Size != 0 {
+			t.Errorf("to %s: the book is given words that no check has read: %+v", to, a)
+		}
+	}
+	w := newWorld(t)
+	w.message.Header.AutoSubmitted, w.book = "auto-replied", books(200)
+	w.hears(brings(w.door(), letterTo("maya")), Automatic)
+	if has := w.has(); len(has) != 1 || has[0].State != email.StateClosed || !has[0].Due.IsZero() {
+		t.Errorf("the real book has %+v, want one at rest", has)
+	}
+}
+
+// TestAFailureNoticeCountsOnlyAtItsOwnAddress: there it needs no proof, which many don't
+// have. Anywhere else it is an email like others, or anybody could tell an agent that its
+// email never arrived.
+func TestAFailureNoticeCountsOnlyAtItsOwnAddress(t *testing.T) {
+	t.Parallel()
+	report := func(to string) (*world, smtptalk.Answer) {
+		w := newWorld(t)
+		w.proof = proofs("mailer-daemon@customer.example", mailproof.No, mailproof.No, mailproof.ReasonUnproven)
+		w.message.Files = []mailread.File{{Stated: "message/delivery-status", Kind: mailread.KindText}, {Kind: mailread.KindProgram}}
+		v := letterTo(to)
+		v.from = ""
+		return w, brings(w.door(), v)
+	}
+	w, said := report("r1")
+	w.hears(said, Returned)
+	got := w.taken()
+	if len(got) != 1 || got[0].Kind != email.KindReturned || !slices.Equal(got[0].To, []email.Target{{Returned: returned}}) {
+		t.Errorf("the book has %+v", got)
+	}
+	if w.times("prove") != 0 || w.times("ready") != 0 || w.times("in") != 0 {
+		t.Errorf("a notice was held to a proof or to a check: %v", w.asked)
+	}
+
+	w, said = report("maya")
+	w.hears(said, Unproven)
+	w = newWorld(t) // a proven one is an automatic reply at most
+	w.message.Files = []mailread.File{{Stated: "message/delivery-status", Kind: mailread.KindText}}
+	v := letterTo("maya")
+	v.from = ""
+	w.hears(brings(w.door(), v), Automatic)
+}
+
+// TestAReturnAddressTakesOneMessageAlone: what comes to one needs no proof, so an agent's
+// address beside it would be a way around that.
+func TestAReturnAddressTakesOneMessageAlone(t *testing.T) {
+	t.Parallel()
+	for _, to := range [][]string{{"r1", "maya"}, {"maya", "r1"}, {"r1", "r1"}} {
+		w := newWorld(t)
+		v := letterTo(to...)
+		talk := w.door().Talk()
+		first, second := v, address(v.to[1])
+		first.to = v.to[:1]
+		bringNothing(t, talk, first)
+		w.hears(talk.Rcpt(t.Context(), second), Alone)
+		said := talk.Message(t.Context(), smtptalk.Envelope{}, strings.NewReader("a text"))
+		if said.Code != yes || len(w.taken()) != 1 || len(w.taken()[0].To) != 1 {
+			t.Errorf("to %v: the first one hears %d, and the book has %+v", to, said.Code, w.taken())
+		}
+		talk.End()
+	}
+}
+
+// TestAnAnswerToOurOwnEmailIsNeverBulk: help desks mark what a person wrote as automatic,
+// and it may be the very price that the agent asked for. A listed system's notice is why it
+// was listed.
+func TestAnAnswerToOurOwnEmailIsNeverBulk(t *testing.T) {
+	t.Parallel()
+	for what, wanted := range map[string]func(*world){
+		"an answer": func(w *world) { w.standing(func(s *email.Standing) { s.Ours = true }) },
+		"a system":  func(w *world) { w.person = email.Party{Who: email.WhoSystem, Address: w.proof.Writer, Seat: "Bills"} },
+	} {
+		for _, h := range []mailread.Header{{AutoSubmitted: "auto-generated"}, {Precedence: "bulk"}, {ListID: "desk"}, {ListUnsubscribe: "<x>"}} {
+			w := newWorld(t)
+			wanted(w)
+			h.To = w.message.Header.To
+			w.message.Header = h
+			w.hears(brings(w.door(), letterTo("maya")), Accepted)
+			if w.times("in") != 1 {
+				t.Errorf("%s with %+v was not checked", what, h)
+			}
+		}
+	}
+}
+
+// TestAWordThatIsKeptAsksNobody: an email whose word the book has goes straight to it, and
+// one about which the models said nothing too often is not asked about for a while.
+func TestAWordThatIsKeptAsksNobody(t *testing.T) {
+	t.Parallel()
+	for word, want := range map[email.Word]Outcome{email.WordFine: Accepted, email.WordSpam: Stopped} {
+		w := newWorld(t)
+		w.standing(func(s *email.Standing) { s.State, s.Word = email.StateChecked, word })
+		w.hears(brings(w.door(), letterTo("maya")), want)
+		if w.times("in") != 0 || w.taken()[0].Word != word {
+			t.Errorf("the models were asked %d times, and the book was told %+v", w.times("in"), w.taken())
+		}
+	}
+	w := newWorld(t)
+	w.standing(func(s *email.Standing) { s.Rest = time.Now().Add(-time.Second) })
+	w.hears(brings(w.door(), letterTo("maya")), Accepted) // the rest is over
+}
+
+// TestANewWriterNeverHasTheLastPlace: it is kept for somebody an agent has answered, and
+// one whose word is there already needs none.
+func TestANewWriterNeverHasTheLastPlace(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		what  string
+		new   bool
+		word  email.Word
+		free  int
+		heard Outcome
+	}{
+		{"new, and the last", true, "", 1, LaterPlace},
+		{"new, and one is left", true, "", 2, Accepted},
+		{"known, and the last", false, "", 1, Accepted},
+		{"new, and its word is known", true, email.WordFine, 1, Accepted},
+	} {
+		w := newWorld(t)
+		w.standing(func(s *email.Standing) { s.New, s.Word = c.new, c.word })
+		d := w.door()
+		fillBut(d.places, tom, c.free)
+		w.hears(brings(d, letterTo("maya")), c.heard)
+	}
+}
+
+// TestWhoTurnsEmailOffHearsNoMoreYes: an email that is under way then is not taken, and the
+// word that was paid for is kept for when it is brought again.
+func TestWhoTurnsEmailOffHearsNoMoreYes(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.book = books(200)
+	nowIs(w, yesNow, yesNow, closed, yesNow)
+	d := w.door()
+	if said := brings(d, letterTo("maya")); said != closed {
+		t.Errorf("the client hears %+v, want the company's own words", said)
+	}
+	w.hears(brings(d, letterTo("maya")), Accepted)
+	if n := w.times("in"); n != 1 {
+		t.Errorf("the models were asked %d times", n)
+	}
+	if has := w.has(); len(has) != 1 {
+		t.Errorf("the book has %+v", has)
+	}
+
+	w = newWorld(t)
+	nowIs(w, smtptalk.Answer{})
+	w.hears(brings(w.door(), letterTo("maya")), Closed) // without words of the company's own
+}
+
+// TestAMessageThatIsNotWholeIsNobodys: one that broke off is not looked at, and neither is
+// one that was kept before its end was there, or that nobody is to get.
+func TestAMessageThatIsNotWholeIsNobodys(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	v := letterTo("maya")
+	v.text = io.MultiReader(strings.NewReader("half a"), readerFunc(func([]byte) (int, error) { return 0, io.ErrUnexpectedEOF }))
+	w.hears(brings(w.door(), v), Unfinished)
+	if w.last() != "keep" {
+		t.Errorf("%v was asked about half a text", w.asked)
+	}
+
+	w = newWorld(t)
+	talk := w.door().Talk()
+	defer talk.End()
+	bringNothing(t, talk, letterTo("maya"))
+	w.short = true
+	w.hears(talk.Message(t.Context(), smtptalk.Envelope{}, strings.NewReader("a text")), LaterServer)
+
+	w = newWorld(t)
+	stray := w.door().Talk()
+	defer stray.End()
+	w.hears(stray.Message(t.Context(), smtptalk.Envelope{To: []mailtext.Address{address("maya@" + domain)}}, strings.NewReader("a text")), LaterServer)
+	if w.times("prove") != 0 {
+		t.Error("a message was judged that no recipient was taken for")
+	}
+}
+
+// TestADoorNeedsAllItsParts: one that is missing shows when the engine starts, and not with
+// the first email that needs it.
+func TestADoorNeedsAllItsParts(t *testing.T) {
+	t.Parallel()
+	whole := newWorld(t).door()
+	o := Options{Mail: whole.mail, Checks: whole.models, Company: whole.company, Book: whole.book, Domain: whole.domain,
+		Contact: whole.contact, Broken: whole.isBroken, Count: whole.count}
+	for i := range reflect.TypeFor[Options]().NumField() {
+		without := o
+		field := reflect.ValueOf(&without).Elem().Field(i)
+		field.SetZero()
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("a door was made without %s", reflect.TypeFor[Options]().Field(i).Name)
+				}
+			}()
+			New(without)
+		}()
+	}
+	if New(o) == nil || errors.Is(nil, errBroken) {
+		t.Error("a whole door was not made")
+	}
+}

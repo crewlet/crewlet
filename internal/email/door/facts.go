@@ -93,6 +93,9 @@ func resembles(domain string, own []string) bool {
 	if within(domain, own) {
 		return false
 	}
+	// What it ends in is nobody's own, and says nothing about whom it passes for.
+	suffix, _ := publicsuffix.PublicSuffix(domain)
+	labels := strings.Split(plain(strings.TrimSuffix(domain, "."+suffix)), ".")
 	for _, o := range own {
 		site, err := publicsuffix.EffectiveTLDPlusOne(strings.ToLower(o))
 		if err != nil {
@@ -101,7 +104,7 @@ func resembles(domain string, own []string) bool {
 		name, _, _ := strings.Cut(site, ".")
 		name = plain(name)
 		whole := strings.ReplaceAll(name, "-", "")
-		for label := range strings.SplitSeq(plain(domain), ".") {
+		for _, label := range labels {
 			joined := strings.ReplaceAll(label, "-", "")
 			if joined == whole || slices.Contains(strings.Split(label, "-"), name) {
 				return true

@@ -177,7 +177,7 @@ func (t *Talk) letter(ctx context.Context, file *os.File, place *place) verdict 
 	}
 	a.To, a.Copy = inOrder(t.to, m.Header), m.Text
 	a.MessageID, a.Date, a.Subject = m.Header.MessageID, m.Header.Date, m.Header.Subject
-	a.Refers = slices.Concat(m.Header.References, m.Header.InReplyTo) // the one it answers is the last
+	a.Refers = refers(m.Header)
 	if o := files(m.Files); o != "" {
 		return d.refuse(ctx, a, verdict{Outcome: o})
 	}
@@ -201,7 +201,7 @@ func (t *Talk) letter(ctx context.Context, file *os.File, place *place) verdict 
 	if standing.State != "" && standing.State != email.StateChecked {
 		return cameTo(standing, Again)
 	}
-	if room := standing.Room; room.May == email.MayNo && room.Limit == limitShutOut {
+	if room := standing.Room; room.May == email.MayNo && room.Limit == book.LimitShutOut {
 		return d.refuse(ctx, a, verdict{Outcome: ShutOut, until: room.Until})
 	}
 	if isBulk(m.Header) && !standing.Ours && a.Writer.Who != email.WhoSystem {
@@ -351,6 +351,3 @@ func (d *Door) look(ctx context.Context, c email.Case) (word email.Word, looks [
 	}
 	return word, looks
 }
-
-// limitShutOut is the book's name for a writer it shut out.
-const limitShutOut = "shut_out"

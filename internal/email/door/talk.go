@@ -76,10 +76,14 @@ func (t *Talk) begin() { t.domain, t.contact = t.door.domain(), t.door.contact()
 
 // open is whether an email may come at this moment, or why not.
 func (d *Door) open(ctx context.Context) verdict {
-	if now := d.company.Now(ctx); now.Code != yes {
-		return verdict{Outcome: Closed, closed: now}
+	now := d.company.Now(ctx)
+	if now.Code == yes {
+		return verdict{}
 	}
-	return verdict{}
+	if now.Code < 400 || now.Code > 599 { // neither a yes nor a no
+		now = smtptalk.Answer{}
+	}
+	return verdict{Outcome: Closed, closed: now}
 }
 
 // Connect is asked before the greeting.

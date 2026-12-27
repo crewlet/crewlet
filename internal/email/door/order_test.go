@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/email"
+	"github.com/crewlet/crewlet/internal/email/book"
 	"github.com/crewlet/crewlet/internal/email/mailproof"
 	"github.com/crewlet/crewlet/internal/email/mailread"
 	"github.com/crewlet/crewlet/internal/email/smtptalk"
@@ -71,7 +72,7 @@ var steps = []step{
 	{"reply", func(w *world, _ *Door, _ *visit) { w.message.Header.AutoSubmitted = "auto-replied" }, Automatic, "take"},
 	{"known", func(w *world, _ *Door, _ *visit) { w.standing(func(s *email.Standing) { s.State = email.StateHanded }) }, Again, "look"},
 	{"shut out", func(w *world, _ *Door, _ *visit) {
-		w.standing(func(s *email.Standing) { s.Room = email.Room{May: email.MayNo, Limit: limitShutOut} })
+		w.standing(func(s *email.Standing) { s.Room = email.Room{May: email.MayNo, Limit: book.LimitShutOut} })
 	}, ShutOut, "take"},
 	{"bulk", func(w *world, _ *Door, _ *visit) { w.message.Header.ListID = "news.customer.example" }, Bulk, "take"},
 	{"limits", func(w *world, _ *Door, _ *visit) {

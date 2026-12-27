@@ -10,14 +10,19 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/email"
+	"github.com/crewlet/crewlet/internal/email/book"
+	"github.com/crewlet/crewlet/internal/email/book/booktest"
 	"github.com/crewlet/crewlet/internal/email/mailproof"
 	"github.com/crewlet/crewlet/internal/email/mailread"
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/email/smtptalk"
+	"github.com/crewlet/crewlet/internal/period"
 )
 
 const (
@@ -48,20 +53,27 @@ func address(text string) mailtext.Address {
 type world struct {
 	t *testing.T
 
-	now     func() smtptalk.Answer
-	keep    error
-	proof   mailproof.Result
-	prove   func(context.Context) error
-	own     func() ([]string, error)
-	person  email.Party // who the writer is, where he is one of the company's
-	writer  error
-	message mailread.Message
-	read    func(context.Context) error
-	ready   func() error
-	in      func(context.Context, email.Case) (email.Word, []email.Look, error)
-	look    func(email.Arrival) (email.Standing, error)
-	stands  []func(*email.Standing) // what the book says of the text that came, each change on top
-	take    func(context.Context, email.Arrival) (email.Standing, error)
+	now    func() smtptalk.Answer
+	keep   error
+	proof  mailproof.Result
+	prove  func(context.Context) error
+	person email.Party // who the writer is, where he is one of the company's
+	writer error
+	// mistaken is a company that takes a name of its own for its own at any domain, and
+	// short a mail server that keeps a message without its end.
+	mistaken, short bool
+	message         mailread.Message
+	read            func(context.Context) error
+	ready           func() error
+	in              func(context.Context, email.Case) (email.Word, []email.Look, error)
+	look            func(email.Arrival) (email.Standing, error)
+	stands          []func(*email.Standing) // what the book says of the text that came, each change on top
+	take            func(context.Context, email.Arrival) (email.Standing, error)
+	book            booktest.Book // answers in place of the three above, where a test has one
+
+	// trouble is what happens in place of the answer to question number at, counted from 1.
+	at      int
+	trouble func(context.Context) error
 
 	mu      sync.Mutex
 	asked   []string        // each question, by the name of its method
@@ -69,6 +81,8 @@ type world struct {
 	took    []email.Arrival // and what it was to enter
 	checked []email.Case    // what the models were shown
 	counted []Outcome
+
+	envelope mailproof.Envelope // what was proven last
 }
 
 // newWorld is one with an email to maya in it that nothing is wrong with.
@@ -89,10 +103,16 @@ func newWorld(t *testing.T) *world {
 	}
 }
 
-func (w *world) ask(question string) {
+// ask writes a question down, and is the trouble with it.
+func (w *world) ask(ctx context.Context, question string) error {
 	w.mu.Lock()
-	defer w.mu.Unlock()
 	w.asked = append(w.asked, question)
+	at := len(w.asked)
+	w.mu.Unlock()
+	if at == w.at {
+		return w.trouble(ctx)
+	}
+	return nil
 }
 
 // times is how often a question was asked.
@@ -117,106 +137,106 @@ func (w *world) last() string {
 	return w.asked[len(w.asked)-1]
 }
 
-func (w *world) Now(context.Context) smtptalk.Answer {
-	w.ask("now")
+func (w *world) Now(ctx context.Context) smtptalk.Answer {
+	if w.ask(ctx, "now") != nil {
+		return smtptalk.Answer{}
+	}
 	if w.now != nil {
 		return w.now()
 	}
 	return smtptalk.Answer{Code: yes}
 }
 
-func (w *world) Target(_ context.Context, to mailtext.Address) (email.Target, error) {
-	w.ask("target")
-	switch strings.ToLower(to.Local()) {
+func (w *world) Target(ctx context.Context, to mailtext.Address) (email.Target, error) {
+	err := w.ask(ctx, "target")
+	if to.Domain() != domain && !w.mistaken {
+		return email.Target{}, email.ErrNobody
+	}
+	switch local := strings.ToLower(to.Local()); local {
 	case "maya", "ben", "kim":
-		return email.Target{Agent: strings.ToLower(to.Local())}, nil
+		return email.Target{Agent: local}, err
 	case "postmaster", "abuse":
-		return email.Target{Agent: "maya", Postmaster: true}, nil
+		return email.Target{Agent: "maya", Postmaster: true}, err
 	case "r1":
-		return email.Target{Returned: returned}, nil
-	case "silent":
-		return email.Target{}, errors.New("the directory is silent")
-	case "empty":
-		return email.Target{}, nil
+		return email.Target{Returned: returned}, err
 	}
 	return email.Target{}, email.ErrNobody
 }
 
-func (w *world) Writer(_ context.Context, p mailproof.Result) (email.Party, error) {
-	w.ask("writer")
+func (w *world) Writer(ctx context.Context, p mailproof.Result) (email.Party, error) {
+	err := errors.Join(w.ask(ctx, "writer"), w.writer)
 	if w.person.Who != "" {
-		return w.person, w.writer
+		return w.person, err
 	}
-	return email.Party{Who: email.WhoOutsider, Address: p.Writer, Name: p.Name, Proof: "SPF for " + p.Domain}, w.writer
+	return email.Party{Who: email.WhoOutsider, Address: p.Writer, Name: p.Name, Proof: "SPF for " + p.Domain}, err
 }
 
-func (w *world) Own(context.Context) ([]string, error) {
-	w.ask("own")
-	if w.own != nil {
-		return w.own()
-	}
-	return []string{"example.com"}, nil
+func (w *world) Own(ctx context.Context) ([]string, error) {
+	return []string{"example.com"}, w.ask(ctx, "own")
 }
 
-func (w *world) Keep(_ context.Context, _ netip.Addr, message io.Reader) (*os.File, error) {
-	w.ask("keep")
+func (w *world) Keep(ctx context.Context, _ netip.Addr, message io.Reader) (*os.File, error) {
 	file, err := os.CreateTemp(w.t.TempDir(), "")
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	if _, err = io.Copy(file, message); err != nil || w.keep != nil {
+	if w.short {
+		message = io.LimitReader(message, 3)
+	}
+	_, err = io.Copy(file, message)
+	if err = errors.Join(err, w.ask(ctx, "keep"), w.keep); err != nil {
 		_ = file.Close()
-		return nil, errors.Join(err, w.keep)
+		return nil, err
 	}
 	return file, nil
 }
 
-func (w *world) Prove(ctx context.Context, _ mailproof.Envelope, _ *os.File) (mailproof.Result, error) {
-	w.ask("prove")
+func (w *world) Prove(ctx context.Context, e mailproof.Envelope, _ *os.File) (mailproof.Result, error) {
+	err := w.ask(ctx, "prove")
+	w.envelope = e
 	if w.prove != nil {
-		if err := w.prove(ctx); err != nil {
-			return mailproof.Result{}, err
-		}
+		err = errors.Join(err, w.prove(ctx))
 	}
-	return w.proof, nil
+	return w.proof, err
 }
 
 func (w *world) Read(ctx context.Context, _ *os.File) (mailread.Message, error) {
-	w.ask("read")
+	err := w.ask(ctx, "read")
 	if w.read != nil {
-		if err := w.read(ctx); err != nil {
-			return mailread.Message{}, err
-		}
+		err = errors.Join(err, w.read(ctx))
 	}
-	return w.message, nil
+	return w.message, err
 }
 
-func (w *world) Ready(context.Context) (string, error) {
-	w.ask("ready")
+func (w *world) Ready(ctx context.Context) (string, error) {
+	err := w.ask(ctx, "ready")
 	if w.ready != nil {
-		return "", w.ready()
+		err = errors.Join(err, w.ready())
 	}
-	return "in-1 strong other", nil
+	return "in-1 strong other", err
 }
 
 func (w *world) In(ctx context.Context, c email.Case) (email.Word, []email.Look, error) {
-	w.ask("in")
+	err := w.ask(ctx, "in")
 	w.mu.Lock()
 	w.checked = append(w.checked, c)
 	w.mu.Unlock()
 	if w.in != nil {
 		return w.in(ctx, c)
 	}
-	return email.WordFine, []email.Look{{Entry: "strong", Word: email.WordFine}}, nil
+	return email.WordFine, []email.Look{{Entry: "strong", Word: email.WordFine}}, err
 }
 
-func (w *world) Look(_ context.Context, a email.Arrival) (email.Standing, error) {
-	w.ask("look")
+func (w *world) Look(ctx context.Context, a email.Arrival) (email.Standing, error) {
+	err := w.ask(ctx, "look")
 	w.mu.Lock()
 	w.looked = append(w.looked, a)
 	w.mu.Unlock()
 	if w.look != nil {
 		return w.look(a)
+	}
+	if w.book != nil && err == nil {
+		return w.book.Look(ctx, a)
 	}
 	s := email.Standing{Room: email.Room{May: email.MayYes}}
 	if a.Copy != "" { // otherwise it is asked about before the text
@@ -224,7 +244,14 @@ func (w *world) Look(_ context.Context, a email.Arrival) (email.Standing, error)
 			change(&s)
 		}
 	}
-	return s, nil
+	return s, err
+}
+
+// word has the models say this.
+func (w *world) word(word email.Word) {
+	w.in = func(context.Context, email.Case) (email.Word, []email.Look, error) {
+		return word, []email.Look{{Entry: "strong", Word: word}}, nil
+	}
 }
 
 // standing changes what the book says of an email before its check.
@@ -233,12 +260,15 @@ func (w *world) standing(change func(*email.Standing)) { w.stands = append(w.sta
 // Take plays the book by the one rule the door rests on: without a word, or without its
 // sender, an email is not taken.
 func (w *world) Take(ctx context.Context, a email.Arrival) (email.Standing, error) {
-	w.ask("take")
+	err := w.ask(ctx, "take")
 	w.mu.Lock()
 	w.took = append(w.took, a)
 	w.mu.Unlock()
 	if w.take != nil {
 		return w.take(ctx, a)
+	}
+	if w.book != nil && err == nil {
+		return w.book.Take(ctx, a)
 	}
 	s := email.Standing{ID: returned, Word: a.Word, Room: email.Room{May: email.MayYes}}
 	switch {
@@ -255,7 +285,23 @@ func (w *world) Take(ctx context.Context, a email.Arrival) (email.Standing, erro
 	default:
 		s.State, s.Reason = email.StateRefused, string(a.Word)
 	}
-	return s, nil
+	return s, err
+}
+
+// books is a real book, in memory, of a company that may receive so many emails a day.
+func books(received int) booktest.Book {
+	return booktest.New(func() book.Limits {
+		now := time.Now()
+		l := book.Limits{
+			Now: now, Domain: domain, Received: coord.Caps{period.Day: received}, Sent: coord.Caps{period.Day: 1000},
+			Agent:  func(string) (received, sent coord.Caps) { return nil, nil },
+			Agents: func() []string { return []string{"maya", "ben", "kim"} }, Space: 1 << 30,
+		}
+		for i, p := range period.Periods {
+			l.Windows[i] = period.At(p, now, time.UTC)
+		}
+		return l
+	})
 }
 
 // errBroken is an error that is the email's own fault.
@@ -359,6 +405,16 @@ func (w *world) hears(said smtptalk.Answer, want Outcome) {
 	if code := answerOf(want).Code; said.Code != code {
 		w.t.Errorf("%s was answered with %d %s, want a %d", want, said.Code, said.Text, code)
 	}
+}
+
+// has are the emails that a test's real book has.
+func (w *world) has() []email.Message {
+	w.t.Helper()
+	list, err := w.book.List(w.t.Context(), email.Filter{})
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	return list
 }
 
 // taken are the arrivals that the book was to take, or to keep a word of.

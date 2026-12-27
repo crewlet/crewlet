@@ -98,6 +98,18 @@ func word(line string) string {
 	return line[:strings.IndexAny(line+" ", " ;(")]
 }
 
+// refers are the emails that one says it goes on from, the one it answers last. Some programs
+// name that one in In-Reply-To alone.
+func refers(h mailread.Header) []string {
+	list := slices.Clone(h.References)
+	for _, id := range h.InReplyTo {
+		if !slices.Contains(list, id) {
+			list = append(list, id)
+		}
+	}
+	return list
+}
+
 // isReport is whether an email is a mail server's report about another one (RFC 3464). At a
 // return address an automatic reply may stand as well, and who takes that for a report
 // tells the agent that its email never arrived.
