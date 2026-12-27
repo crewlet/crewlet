@@ -86,6 +86,13 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 		writeFile(t, filepath.Join(first.Home(), at, homeWord, "SKILL.md"), fmt.Sprintf(skill, homeWord))
 		writeFile(t, filepath.Join(first.Home(), at, sandbox.SkillNamespace+":"+asideWord, "SKILL.md.changed-0a1b2c3d"), fmt.Sprintf(skill, asideWord))
 	}
+	for path, body := range c.rig.ownSettings {
+		at := filepath.Join(first.Home(), path)
+		writeFile(t, at, body)
+		if err := os.Chmod(at, 0o644); err != nil { //nolint:gosec // as a person has it, for a harness that saves it closed to show
+			t.Fatalf("setting the harness up: %v", err)
+		}
+	}
 	c.model.source = clonable(t, first)
 	run := c.run(t, first, "run", sandbox.RunRequest{System: standingRule, Brief: firstBrief})
 	c.fact(t, "run", func(f *fact) { f.ended(run, firstAnswer) })
@@ -125,6 +132,17 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 			}
 			if run.held(asideWord) {
 				f.broke("a request listed a directory with no SKILL.md as a skill: a text set aside there is offered to every later run")
+			}
+		})
+	}
+	for path, body := range c.rig.ownSettings { // what a harness drops as it saves reads as taken out by somebody
+		c.fact(t, "own-settings", func(f *fact) {
+			at := filepath.Join(first.Home(), path)
+			if info, err := os.Stat(at); err != nil || info.Mode().Perm() != 0o644 {
+				f.broke("after a run in which nobody changed it the home's %s is not open as it was (%v): the harness saves it closed to others", path, err)
+			}
+			if got, err := os.ReadFile(at); string(got) != body {
+				f.broke("after a run in which nobody changed it the home's %s reads %.600q (%v), not as it did, %.600q: the harness saves it without what it does not know, or with something of its own", path, got, err, body)
 			}
 		})
 	}

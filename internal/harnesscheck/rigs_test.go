@@ -84,6 +84,10 @@ type rig struct {
 	// own run as a session starts, saying nothing: what the harness writes of it comes
 	// before what it says it started with, which the runner's check looks for.
 	startHook map[string]string
+	// ownSettings is the settings file, by path below the home, a run has entries in beside a
+	// person's, with a field in it that no release knows, and one in a server of theirs. The
+	// first run's home has it: what stands in it after the run is what a person has left.
+	ownSettings map[string]string
 	// homeSkills is the directory, by path below the home, its runs' own skills are written in
 	// where the home keeps a person's, "" for a harness given them another way.
 	homeSkills string
@@ -127,6 +131,15 @@ const openCodeProvider = `{"providers":{"standin":{"package":"@opencode/ai/provi
 const hermesProvider = "model:\n  provider: openrouter\n  base_url: \"{URL}/v1\"\n  default: stand-in\n" +
 	"  context_length: 100000\n"
 
+// unknownField is a setting no harness has.
+const unknownField = "crewlet_check_of_a_field_nobody_knows"
+
+// ownTOML and ownJSON are a person's settings with [unknownField] in them and in a server.
+const (
+	ownTOML = unknownField + " = \"kept\" # theirs\n\n[mcp_servers.theirs]\ncommand = \"true\"\nenabled = false\n" + unknownField + " = \"kept\"\n"
+	ownJSON = `{"` + unknownField + `": "kept", "mcpServers": {"theirs": {"command": "true", "enabled": false, "` + unknownField + `": "kept"}}}` + "\n"
+)
+
 // key is the one credential every rig signs in with: a word, since nothing
 // checks it.
 const key = "stand-in-not-a-key"
@@ -158,6 +171,8 @@ var rigs = map[string]rig{
 		auth:       harness.Auth{Mode: harness.AuthAPIKey, APIKey: key},
 		home: map[string]string{".codex/config.toml": "model_provider = \"standin\"\nmodel_context_window = 100000\n\n" +
 			"[model_providers.standin]\nname = \"standin\"\nbase_url = \"{URL}/v1\"\nwire_api = \"responses\"\n"},
+		ownSettings: map[string]string{".codex/config.toml": "model_provider = \"standin\"\nmodel_context_window = 100000\n" + ownTOML +
+			"\n[model_providers.standin]\nname = \"standin\"\nbase_url = \"{URL}/v1\"\nwire_api = \"responses\"\n"},
 		// Its own provider at another address, not one of a config's: to any but its
 		// own it hands no web search, which its listed models call as `web.run`.
 		hostArgs:     []string{"-c", `openai_base_url="{URL}/v1"`},
@@ -187,21 +202,24 @@ var rigs = map[string]rig{
 		// 1.0.129 counted the brief and what it adds at 31 to 43 tokens, and two
 		// sessions alike up to 23 apart: a point read some 170 high goes red, or 100
 		// low. The engine leaves 1,024 (copilotBoxBytes).
-		edge: &edge{slack: 200, words: true, spread: 50},
+		edge:        &edge{slack: 200, words: true, spread: 50},
+		ownSettings: map[string]string{".copilot/settings.json": "{\n  \"" + unknownField + "\": {\"kept\": true}\n}\n"},
 	},
 	executor.GrokName: {
-		homeSkills: ".grok/skills",
-		model:      "stand-in",
-		auth:       harness.Auth{Mode: harness.AuthAPIKey, APIKey: key},
-		env:        map[string]string{"GROK_XAI_API_BASE_URL": "{URL}/v1", "GROK_MODELS_BASE_URL": "{URL}/v1"},
+		ownSettings: map[string]string{".grok/config.toml": ownTOML},
+		homeSkills:  ".grok/skills",
+		model:       "stand-in",
+		auth:        harness.Auth{Mode: harness.AuthAPIKey, APIKey: key},
+		env:         map[string]string{"GROK_XAI_API_BASE_URL": "{URL}/v1", "GROK_MODELS_BASE_URL": "{URL}/v1"},
 		spent: wiretest.Refusal{Status: http.StatusTooManyRequests, Body: `{"code":"Some resource has been exhausted",` +
 			`"error":"Your team has used all available credits or reached its monthly spending limit."}`},
 		handsUnseen: true,
 	},
 	executor.MuseName: {
-		homeSkills: ".agents/skills",
-		model:      "stand-in",
-		wholeNames: true,
+		ownSettings: map[string]string{".config/muse/settings.json": strings.Replace(ownJSON, "{", "{\"schema_version\":1,", 1)},
+		homeSkills:  ".agents/skills",
+		model:       "stand-in",
+		wholeNames:  true,
 		spent: wiretest.Refusal{Status: http.StatusPaymentRequired, Body: `{"error":{"message":"Billing verification failed.",` +
 			`"type":"billing_error","param":null,"code":"billing_error"}}`},
 		home: map[string]string{
@@ -213,8 +231,9 @@ var rigs = map[string]rig{
 		handsUnseen: true,
 	},
 	executor.KimiName: {
-		model: "stand-in",
-		auth:  harness.Auth{Mode: harness.AuthAPIKey, APIKey: key},
+		ownSettings: map[string]string{".kimi-code/mcp.json": ownJSON},
+		model:       "stand-in",
+		auth:        harness.Auth{Mode: harness.AuthAPIKey, APIKey: key},
 		// Loading tools as it goes is among what its model can do: Kimi Code keeps a
 		// server's tools back from such a model alone, so to any other the runner's
 		// word that the engine's are not to be is worth nothing.
@@ -295,6 +314,7 @@ func (r rig) at(url string) rig {
 		return out
 	}
 	r.env, r.home, r.hostSeeds, r.hostArgs = fill(r.env), fill(r.home), fill(r.hostSeeds), slices.Clone(r.hostArgs)
+	r.ownSettings = fill(r.ownSettings)
 	for i, arg := range r.hostArgs {
 		r.hostArgs[i] = strings.ReplaceAll(arg, "{URL}", url)
 	}
