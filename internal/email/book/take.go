@@ -156,7 +156,7 @@ func arrive(v View, l Limits, a email.Arrival) (*arriving, error) {
 	same, word := Prints(a)
 	t.print = digest(string(same[:]), string(word[:]), a.Rule)
 	t.sameKey, t.wordKey = d.key(ColumnSame, string(same[:])), d.key(ColumnWord, string(word[:]))
-	if err := t.targets(); err != nil {
+	if err = t.targets(); err != nil {
 		return nil, err
 	}
 	rows, err := t.pick(Pick{Column: ColumnSame, Key: t.sameKey})

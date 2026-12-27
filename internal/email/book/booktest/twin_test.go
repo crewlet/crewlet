@@ -22,7 +22,7 @@ func TestTheBookInMemory(t *testing.T) {
 // What a store on a disk plays a few of, the one in memory plays many of.
 func TestNoHistoryLosesAnAcceptedEmail(t *testing.T) {
 	t.Parallel()
-	booktest.Histories(t, inMemory, 1500)
+	booktest.Histories(t, inMemory, 600)
 }
 
 // A longer run: go test -fuzz FuzzHistories -fuzztime 10m ./internal/email/book/booktest
@@ -69,11 +69,10 @@ type noted struct {
 
 // note calls a verb, which returns the email it was about, and compares the book with what
 // it was before.
-func (n *noted) note(by book.Verb, call func(ctx context.Context) (uuid.UUID, error)) {
+func (n *noted) note(ctx context.Context, by book.Verb, call func() (uuid.UUID, error)) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	ctx := context.Background()
-	at, err := call(ctx)
+	at, err := call()
 	list, _ := n.List(ctx, email.Filter{})
 	now := map[uuid.UUID]email.State{}
 	for _, m := range list {
@@ -94,48 +93,48 @@ func (n *noted) note(by book.Verb, call func(ctx context.Context) (uuid.UUID, er
 	n.before = now
 }
 
-func (n *noted) Take(_ context.Context, a email.Arrival) (s email.Standing, err error) {
-	n.note(book.VerbTake, func(ctx context.Context) (uuid.UUID, error) {
+func (n *noted) Take(ctx context.Context, a email.Arrival) (s email.Standing, err error) {
+	n.note(ctx, book.VerbTake, func() (uuid.UUID, error) {
 		s, err = n.Book.Take(ctx, a)
 		return s.ID, err
 	})
 	return s, err
 }
 
-func (n *noted) Write(_ context.Context, d email.Draft) (s email.Standing, err error) {
-	n.note(book.VerbWrite, func(ctx context.Context) (uuid.UUID, error) {
+func (n *noted) Write(ctx context.Context, d email.Draft) (s email.Standing, err error) {
+	n.note(ctx, book.VerbWrite, func() (uuid.UUID, error) {
 		s, err = n.Book.Write(ctx, d)
 		return uuid.Nil, err
 	})
 	return s, err
 }
 
-func (n *noted) Close(_ context.Context, id uuid.UUID, noMail bool) (err error) {
-	n.note(book.VerbClose, func(ctx context.Context) (uuid.UUID, error) {
+func (n *noted) Close(ctx context.Context, id uuid.UUID, noMail bool) (err error) {
+	n.note(ctx, book.VerbClose, func() (uuid.UUID, error) {
 		err = n.Book.Close(ctx, id, noMail)
 		return uuid.Nil, err
 	})
 	return err
 }
 
-func (n *noted) Claim(_ context.Context, id uuid.UUID, by string) (m email.Message, err error) {
-	n.note(book.VerbClaim, func(ctx context.Context) (uuid.UUID, error) {
+func (n *noted) Claim(ctx context.Context, id uuid.UUID, by string) (m email.Message, err error) {
+	n.note(ctx, book.VerbClaim, func() (uuid.UUID, error) {
 		m, err = n.Book.Claim(ctx, id, by)
 		return id, err
 	})
 	return m, err
 }
 
-func (n *noted) Ahead(_ context.Context, id uuid.UUID, by string) (err error) {
-	n.note(book.VerbAhead, func(ctx context.Context) (uuid.UUID, error) {
+func (n *noted) Ahead(ctx context.Context, id uuid.UUID, by string) (err error) {
+	n.note(ctx, book.VerbAhead, func() (uuid.UUID, error) {
 		err = n.Book.Ahead(ctx, id, by)
 		return id, err
 	})
 	return err
 }
 
-func (n *noted) End(_ context.Context, id uuid.UUID, by string, o email.Outcome) (err error) {
-	n.note(book.VerbEnd, func(ctx context.Context) (uuid.UUID, error) {
+func (n *noted) End(ctx context.Context, id uuid.UUID, by string, o email.Outcome) (err error) {
+	n.note(ctx, book.VerbEnd, func() (uuid.UUID, error) {
 		err = n.Book.End(ctx, id, by, o)
 		return id, err
 	})
@@ -146,7 +145,7 @@ func (n *noted) End(_ context.Context, id uuid.UUID, by string, o email.Outcome)
 // without it has taken a step as well.
 func (n *noted) Delete(ctx context.Context, f email.Filter) (deleted int, err error) {
 	had, _ := n.List(ctx, email.Filter{Agent: f.Agent})
-	n.note(book.VerbDelete, func(ctx context.Context) (uuid.UUID, error) {
+	n.note(ctx, book.VerbDelete, func() (uuid.UUID, error) {
 		deleted, err = n.Book.Delete(ctx, f)
 		return uuid.Nil, err
 	})

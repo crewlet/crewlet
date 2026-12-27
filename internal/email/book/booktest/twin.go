@@ -9,7 +9,6 @@ import (
 	"io"
 	"slices"
 	"sync"
-	"time"
 
 	"github.com/google/uuid"
 
@@ -51,7 +50,8 @@ func (v view) Rows(p book.Pick) ([]book.Row, error) {
 	var rows []book.Row
 	in := column(p)
 	for _, r := range v.rows {
-		if in(r) && (p.Since.IsZero() || compare(r.At, p.Since) >= 0) &&
+		//fixedwait:stated the clock of the book, which its caller sets
+		if in(r) && (p.Since.IsZero() || !r.At.Before(p.Since)) &&
 			(len(p.States) == 0 || slices.Contains(p.States, r.State)) && (len(p.Whos) == 0 || slices.Contains(p.Whos, r.Party.Who)) {
 			rows = append(rows, r)
 		}
@@ -84,16 +84,21 @@ func column(p book.Pick) func(r book.Row) bool {
 
 // newest is the order of rows by their time, and by their id where that is equal, both
 // falling. Ids in it stand as their texts would.
-func newest(a, b book.Row) int { return cmp.Or(compare(b.At, a.At), bytes.Compare(b.ID[:], a.ID[:])) }
+func newest(a, b book.Row) int {
+	return cmp.Or(b.At.Compare(a.At), bytes.Compare(b.ID[:], a.ID[:])) //fixedwait:stated the clock of the book, which its caller sets
+}
 
 func (v view) Due(s book.Span) ([]book.Row, error) {
 	var rows []book.Row
 	for _, r := range v.rows {
-		if !r.AtRest() && slices.Contains(s.States, r.State) && compare(r.Due, s.After) > 0 && compare(r.Due, s.Until) <= 0 {
+		//fixedwait:stated the clock of the book, which its caller sets
+		if !r.AtRest() && slices.Contains(s.States, r.State) && r.Due.After(s.After) && !r.Due.After(s.Until) {
 			rows = append(rows, r)
 		}
 	}
-	slices.SortFunc(rows, func(a, b book.Row) int { return cmp.Or(compare(a.Due, b.Due), bytes.Compare(a.ID[:], b.ID[:])) })
+	slices.SortFunc(rows, func(a, b book.Row) int {
+		return cmp.Or(a.Due.Compare(b.Due), bytes.Compare(a.ID[:], b.ID[:])) //fixedwait:stated the clock of the book, which its caller sets
+	})
 	rows = rows[min(s.Skip, len(rows)):]
 	return rows[:min(s.Most, len(rows))], nil
 }
@@ -121,11 +126,6 @@ func (v view) Counts(scope, name string) ([]book.Count, error) {
 }
 
 func (v view) Blocked(address string) (string, error) { return v.blocked[address], nil }
-
-// compare is a before b, equal, or behind it.
-func compare(a, b time.Time) int {
-	return cmp.Or(cmp.Compare(a.Unix(), b.Unix()), cmp.Compare(a.Nanosecond(), b.Nanosecond()))
-}
 
 // write puts a change into the book. bodies gives the body of each row that gets one.
 func (v view) write(c book.Change, body email.Body) {

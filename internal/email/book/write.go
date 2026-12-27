@@ -286,35 +286,45 @@ func (w *writing) save(r Row) (email.Standing, error) {
 // budgets, where it can wait for the next day, and at once in the store and in its thread: for
 // an outsider no more answers are saved than he may get in a day.
 func (w *writing) roomFor(r Row, bytes int64) (room email.Room, saved bool, err error) {
-	promises, err := w.promises(r)
-	if err != nil {
-		return email.Room{}, false, err
-	}
-	for _, in := range promises {
-		if under, err := w.underWay(in, r.ID); err != nil || !under {
-			return roomy, err == nil, err
-		}
+	placed, err := w.placed(r)
+	if err != nil || placed {
+		return roomy, placed, err
 	}
 	if room, err = w.toSend(w.d.Agent, false); err != nil || room.May == email.MayNo {
 		return room, false, err
 	}
-	if space, err := w.toStore(bytes, false); err != nil || space.May != email.MayYes {
-		return space, false, err
+	atOnce, err := w.toStore(bytes, false)
+	if err == nil && atOnce.May == email.MayYes && r.Kind == email.KindAnswer {
+		atOnce, err = w.threadRoom(r.Thread, r.Party.Who, w.isToGo(r.ID))
 	}
-	if r.Kind != email.KindAnswer {
-		return room, true, nil
-	}
-	inThread, err := w.threadRoom(r.Thread, r.Party.Who, func(o Row) (bool, error) {
-		if o.Out { // it is saved and not sent
-			return o.ID != r.ID && slices.Contains([]email.State{email.StateChecking, email.StateRewrite, email.StateWaiting}, o.State), nil
-		}
-		drafts, err := w.drafts(o)
-		return o.Holds() && len(drafts) == 0, err // or one of those goes on its place
-	})
-	if err != nil || inThread.May != email.MayYes {
-		return inThread, false, err
+	if err != nil || atOnce.May != email.MayYes {
+		return atOnce, false, err
 	}
 	return room, true, nil
+}
+
+// placed is whether r goes on the place of an email that no other answer is under way for.
+func (w *writing) placed(r Row) (bool, error) {
+	promises, err := w.promises(r)
+	for i := 0; i < len(promises) && err == nil; i++ {
+		var under bool
+		if under, err = w.underWay(promises[i], r.ID); err == nil && !under {
+			return true, nil
+		}
+	}
+	return false, err
+}
+
+// isToGo is whether an answer other than but is still to go for a row of a thread: one that is
+// saved, or one that somebody waits for and nobody has written.
+func (w *writing) isToGo(but uuid.UUID) func(r Row) (bool, error) {
+	return func(r Row) (bool, error) {
+		if r.Out {
+			return r.ID != but && r.Sent.IsZero() && slices.Contains(unsent, r.State), nil
+		}
+		drafts, err := w.drafts(r)
+		return r.Holds() && len(drafts) == 0, err
+	}
 }
 
 // has notes that the agent has what its run was given, also where the word that it was

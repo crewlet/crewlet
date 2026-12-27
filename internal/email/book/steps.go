@@ -310,8 +310,8 @@ func (d *decision) owed(in Row, by time.Time) ([]Row, error) {
 		return nil, err
 	}
 	rows = slices.DeleteFunc(rows, func(o Row) bool {
-		// What a clock that ran ahead wrote came before anything that comes now.
-		before := func(t, moment time.Time) bool { return !t.After(moment) || d.l.ahead(t) }
+		// What a clock that ran ahead wrote came before anything that a right one has written.
+		before := func(t, moment time.Time) bool { return !t.After(moment) || d.l.ahead(t) && !d.l.ahead(moment) }
 		had := o.State == email.StateHanded && before(o.At, in.At) && before(o.Handed, by)
 		return !o.Holds() || o.ID != in.ID && !had
 	})
@@ -468,12 +468,15 @@ func (d *decision) saySentence(promises []Row) error {
 	return nil
 }
 
+// unsent are the states of an email that an agent wrote and that may still go. In the last one
+// it may be on its way.
+var unsent = []email.State{email.StateChecking, email.StateRewrite, email.StateWaiting}
+
 // drafts are the answers for an email that nobody has sent and that may still go: those that
 // were written to it, and those under way to a later one of its thread that are for it too.
 // One to a later email whose agent is to write other words is for whatever those are for.
 func (d *decision) drafts(in Row) ([]Row, error) {
-	rows, err := d.pick(Pick{Column: ColumnThread, Key: idKey(in.Thread),
-		States: []email.State{email.StateChecking, email.StateRewrite, email.StateWaiting}})
+	rows, err := d.pick(Pick{Column: ColumnThread, Key: idKey(in.Thread), States: unsent})
 	if err != nil {
 		return nil, err
 	}
