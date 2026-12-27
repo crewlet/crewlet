@@ -479,11 +479,31 @@ func TestAnAddressThatMayPassForTheWritersIsReported(t *testing.T) {
 		"From: \"{boss@example.org}\" <ada@example.com>":                            "boss@example.org",
 		"From: \"bo\\ss@example.org\" <ada@example.com>":                            "boss@example.org", // as it is without the \\
 		"From: \"ada@example.com\u2028boss@example.org\" <ada@example.com>":         "boss@example.org", // a line's end
+		// Whatever has grown onto it, a person reads it all the same.
+		"From: \"boss@example.org's office\" <ada@example.com>":        "boss@example.org",
+		"From: \"boss@example.org/CEO\" <ada@example.com>":             "boss@example.org",
+		"From: \"boss@example.org|CEO\" <ada@example.com>":             "boss@example.org",
+		"From: \"boss@example.org&co\" <ada@example.com>":              "boss@example.org",
+		"From: \"boss@example.org_CEO\" <ada@example.com>":             "boss@example.org",
+		"From: \"boss@example.org..CEO\" <ada@example.com>":            "boss@example.org",
+		"From: \"boss@example.org.25\" <ada@example.com>":              "boss@example.org",
+		"From: \"The CEO...boss@example.org...\" <ada@example.com>":    "boss@example.org",
+		"From: \"\u00bbboss@example.org\u00ab\" <ada@example.com>":     "boss@example.org",
+		"From: \"ada@example.com|boss@example.org\" <ada@example.com>": "boss@example.org",
+		"From: \"at@boss@example.org\" <ada@example.com>":              "boss@example.org",
+		"From: \"ada@example.com's office\" <ada@example.com>":         "",
+		"From: \"(*ada@example.com*)\" <ada@example.com>":              "",
+		"From: \"ada@example.com.\" <ada@example.com>":                 "",
+		"From: \"ada@example @example.org boss@\" <ada@example.com>":   "",
 	} {
 		r := check(t, dns(nil), from("ada@example.com"), line+"\r\nSubject: x\r\n\r\n")
 		if r.Shown.String() != want || r.Writer.String() != "ada@example.com" {
 			t.Errorf("%s: shows %q beside %q, want %q", line, r.Shown, r.Writer, want)
 		}
+	}
+	// Mail programs decode this one, and show two addresses in one.
+	if r := check(t, dns(nil), from(""), "From: =?utf-8?b?Ym9zc0BleGFtcGxlLm9yZw==?=@example.net\r\n\r\n"); r.Shown.String() != "boss@example.org" {
+		t.Errorf("shows %q beside %q", r.Shown, r.Writer)
 	}
 	// A sign that may stand in an address belongs to it where the writer's has it.
 	for line, want := range map[string]string{
@@ -499,6 +519,8 @@ func TestAnAddressThatMayPassForTheWritersIsReported(t *testing.T) {
 		"Reply-To: Ada@example.com":                                             "",
 		"Reply-To: ada@example.com, Eve <eve@example.net>":                      "eve@example.net",
 		"Reply-To: nonsense, eve@example.net <":                                 "eve@example.net",
+		"Reply-To: \"eve\"@example.net":                                         "eve@example.net",
+		"Reply-To: Ada <\"ada\"@example.com>":                                   "",
 		"Reply-To: ada@example.com\r\nReply-To: eve@example.net":                "eve@example.net",
 		"Reply-To: x\r\nX-Reply-To: eve@example.net\r\nSender: ada@example.com": "",
 	} {
