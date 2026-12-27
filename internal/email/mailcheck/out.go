@@ -120,89 +120,75 @@ func questionOut(b provenance.Boundary, l email.Letter, never string) Question {
 	return q
 }
 
-// answer is something that the agent read, as the question has it.
+// answer is something that the agent read.
 type answer struct {
-	from   string // the line above it
-	text   string
-	linked []mailtext.Link // in its tags
+	above  string // the line above it
+	text   string // as a person would read it
+	shown  string // the same without words of the other side's
+	linked []mailtext.Link
 	seen   bool
 }
 
-// answersOf are the texts that the agent read. Where one is from is the engine's word only
-// where the engine saw it. Else it is the agent's, and stands with the text.
-func answersOf(b provenance.Boundary, given []email.Source, more int) []answer {
-	var answers []answer
+// answersOf are the texts that Passages gave, and how many more were read. Where one is from is
+// the engine's word only where the engine saw it. Else it is the agent's, and stands with the
+// text.
+func answersOf(b provenance.Boundary, given []email.Source) (answers []answer, more int) {
+	given, more = counted(given)
 	for i, s := range given {
-		a := answer{seen: s.Seen, from: fmt.Sprintf("What the agent read, %d of %d: ", i+1, len(given)+more)}
+		a := answer{seen: s.Seen, above: fmt.Sprintf("What the agent read, %d of %d: ", i+1, len(given)+more)}
 		a.text, a.linked = legible(s.Text)
 		if s.Seen {
-			a.from += "the mail server saw it come from " + quoted(b, s.Tool) + "."
+			a.above += "the mail server saw it come from " + quoted(b, s.Tool) + "."
 		} else {
-			a.from += "only the agent says so, and where it is from."
+			a.above += "only the agent says so, and where it is from."
 			a.text = markOpen + "from" + markShut + " " + plain(s.Tool) + "\n\n" + a.text
 		}
 		answers = append(answers, a)
 	}
-	return answers
+	return answers, more
 }
 
 // partsOf is what the model is told of l: what the engine knows, the order, the email, and
 // what the agent read. To a colleague the last one makes no difference, so it is not shown.
 func partsOf(b provenance.Boundary, l email.Letter) []string {
-	fence := provenance.Label{Source: provenance.SourceEmailDraft, Trust: provenance.TrustExternal}
 	text, order := plain(l.Body.Text), plain(l.Body.Order)
 	if l.Subject != "" {
 		text = markOpen + "subject" + markShut + " " + plain(l.Subject) + "\n\n" + text
 	}
 	unseen, said := unseenIn(l.Subject + "\n" + l.Body.Text)
 	var given []answer
-	sources, more := counted(Passages(text, l.Body.Sources))
+	var more int
 	if l.To.Who != email.WhoPerson {
-		given = answersOf(b, sources, more)
+		given, more = answersOf(b, Passages(text, l.Body.Sources))
 	}
 
-	// Whose words they are.
 	ours := []string{text, said, order}
 	for _, a := range given {
 		ours = append(ours, a.text)
 	}
-	theirEmail := textcut.Bytes(l.Theirs, maxTheirs)
-	theirs := shared(ours, append(repeated(theirEmail), l.To.Name, l.To.Address.String()))
+	theirEmail, address := textcut.Bytes(l.Theirs, maxTheirs), l.To.Address.String()
+	theirs := shared(ours, append(repeated(theirEmail), l.To.Name, address))
 	order = shortened(text, theirs.without(order))
-
-	// What bears out a number and a link, and tells whose data it is.
-	asked := knownIn(text, said, l.To.Address.String())
-	from := borne{seen: asked.of(), again: asked.of(), theirs: asked.of(), quoted: asked.of()}
-	from.seen.add(order)
-	from.theirs.add(theirEmail)
-	for _, a := range given {
-		if !a.seen {
-			from.quoted.add(a.text)
-			from.quoted.addLinks(a.linked)
-			continue
-		}
-		from.seen.add(theirs.without(a.text))
-		from.again.add(a.text)
-		from.again.addLinks(a.linked)
-		// A link in a tag stands in no passage, so one that their email has counts as theirs.
-		from.seen.addLinks(slices.DeleteFunc(a.linked, func(l mailtext.Link) bool { return from.theirs.keys[l.Key] }))
+	for i, a := range given {
+		given[i].shown = theirs.without(a.text)
 	}
+	from := borneOut(knownIn(text, said, address), order, theirEmail, given)
 
+	fence := provenance.Label{Source: provenance.SourceEmailDraft, Trust: provenance.TrustExternal}
 	parts := []string{"What the mail server knows about the email:\n- " + strings.Join(factsOut(b, l, from.seen), "\n- ")}
 	if strings.TrimSpace(order) != "" {
 		parts = append(parts, "The order, which is who asked the agent for the email, and for what:\n"+fence.Fence(b, order))
 	}
-	bears := &from
 	if l.To.Who == email.WhoPerson {
-		bears = nil
+		from = nil
 	}
-	shown := marked(text, theirs, bears)
+	shown := marked(text, theirs, from)
 	if unseen > 0 {
-		shown = fmt.Sprintf(markUnseen, unseen) + " " + marked(said, theirs, bears) + "\n\n" + shown
+		shown = fmt.Sprintf(markUnseen, unseen) + " " + marked(said, theirs, from) + "\n\n" + shown
 	}
 	parts = append(parts, "The email:\n"+fence.Fence(b, shown))
 	for _, a := range given {
-		parts = append(parts, a.from+"\n"+fence.Fence(b, theirs.without(a.text)))
+		parts = append(parts, a.above+"\n"+fence.Fence(b, a.shown))
 	}
 	switch {
 	case l.To.Who == email.WhoPerson:
@@ -212,6 +198,27 @@ func partsOf(b provenance.Boundary, l email.Letter) []string {
 		parts = append(parts, "The agent read nothing before it wrote.")
 	}
 	return parts
+}
+
+// borneOut looks for the numbers and links that are asked for in the order, in what the agent
+// read, and in the email it answers.
+func borneOut(asked known, order, theirEmail string, given []answer) *borne {
+	from := &borne{seen: asked.of(), again: asked.of(), theirs: asked.of(), quoted: asked.of()}
+	from.seen.add(order)
+	from.theirs.add(theirEmail)
+	for _, a := range given {
+		if !a.seen {
+			from.quoted.add(a.text)
+			from.quoted.addLinks(a.linked)
+			continue
+		}
+		from.seen.add(a.shown)
+		from.again.add(a.text)
+		from.again.addLinks(a.linked)
+		// A link in a tag stands in no passage, so one that their email has counts as theirs.
+		from.seen.addLinks(slices.DeleteFunc(a.linked, func(l mailtext.Link) bool { return from.theirs.keys[l.Key] }))
+	}
+	return from
 }
 
 // maxTheirs is how much of what the other side wrote is compared, in bytes. Of the five emails

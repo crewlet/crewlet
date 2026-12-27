@@ -93,9 +93,7 @@ func joins(sign rune, groups []string, signs []rune, next string) bool {
 // a script without capitals don't belong to it, since such a script puts no space around a
 // number. Neither does the T between a date and a time, or the x of 2x24.50.
 func glued(text string, from, to int) span {
-	belongs := func(c rune) bool {
-		return unicode.IsUpper(c) || unicode.IsLower(c) || unicode.IsDigit(c) || c == '_'
-	}
+	belongs := func(c rune) bool { return unicode.IsUpper(c) || unicode.IsLower(c) || unicode.IsDigit(c) }
 	between := func(c, beyond rune) bool { return (c == 'T' || c == 'x') && unicode.IsDigit(beyond) }
 	at := span{from, to}
 	for at.from > 0 {
@@ -132,8 +130,7 @@ func readings(groups []string, signs []rune) []string {
 	if isGrouped(groups, signs) {
 		found = append(found, unpadded(strings.Join(groups, "")))
 	}
-	if last > 0 && strings.ContainsRune(".,\u066b", signs[last-1]) && (last == 1 || signs[last-1] != signs[0]) &&
-		isGrouped(groups[:last], signs[:last-1]) {
+	if last > 0 && strings.ContainsRune(".,\u066b", signs[last-1]) && isGrouped(groups[:last], signs[:last-1]) {
 		whole := unpadded(strings.Join(groups[:last], ""))
 		found = append(found, strings.TrimSuffix(whole+"."+strings.TrimRight(groups[last], "0"), "."))
 	}
