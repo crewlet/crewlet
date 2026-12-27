@@ -628,7 +628,12 @@ func TestACredentialIsReadWhole(t *testing.T) {
 // the vendor's own in the definition's order.
 func TestABusyAnswerSaysHowLong(t *testing.T) {
 	now := time.Date(2026, 12, 26, 10, 0, 0, 0, time.UTC)
-	a := Answers{Waits: []string{"X-Reset", "X-After"}}
+	left, err := ParsePath("header.X-Left")
+	if err != nil {
+		t.Fatal(err)
+	}
+	spent := Condition{{Path: left, Is: []string{"0"}}}
+	a := Answers{Waits: []WaitIn{{Header: "X-Month", When: spent}, {Header: "X-Reset"}, {Header: "X-After"}}}
 	for name, c := range map[string]struct {
 		header map[string]string
 		want   time.Duration
@@ -638,6 +643,8 @@ func TestABusyAnswerSaysHowLong(t *testing.T) {
 		"the vendor's next":       {map[string]string{"X-After": "3"}, 3 * time.Second},
 		"a moment already past":   {map[string]string{"X-Reset": "1798279100"}, 0},
 		"a header that says none": {map[string]string{"Retry-After": "soon", "X-After": "3"}, 3 * time.Second},
+		"one meant for this no":   {map[string]string{"X-Month": "7", "X-Left": "0", "X-After": "3"}, 7 * time.Second},
+		"one meant for another":   {map[string]string{"X-Month": "7", "X-Left": "12", "X-After": "3"}, 3 * time.Second},
 		"nothing":                 {nil, -1},
 	} {
 		got, ok := a.Wait(message(t, `{}`, c.header), now)

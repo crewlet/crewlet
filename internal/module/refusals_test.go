@@ -126,6 +126,11 @@ func TestAValueOutOfItsFormIsRefused(t *testing.T) {
 		"a header two write":      {[]string{`headers: {X-Region:`, `headers: {x-api-key: mine, X-Region:`}, `writes "X-Api-Key" itself, which "company" adds`},
 		"a proof of two secrets":  {[]string{`secret: "{company.signing_secret}"`, `secret: "{company.signing_secret}{company.api_key}"`}, "proof.secret is not the place of one secret"},
 
+		// What the vendor answers.
+		"a wait at any time":  {[]string{"  wait: X-Reset\n", "  wait: {header: X-Reset}\n"}, `needs "when"`},
+		"a wait said nowhere": {[]string{"  wait: X-Reset\n", "  wait: {when: {header.X-Left: \"0\"}}\n"}, `needs "header"`},
+		"a wait of its own":   {[]string{"  wait: X-Reset\n", "  wait: {header: X-Reset, for: 5}\n"}, "for is not a key of the format here"},
+
 		// Settings.
 		"a choice of nothing":       {[]string{"      options:\n        - {value: eu, label: Europe, with: {files: files-eu, mcp: mcp-eu}}\n        - {value: us, label: United States, with: {files: files}}\n", ""}, "is a choice and needs options"},
 		"options of a text":         {[]string{nickname, "    nickname: {kind: text, label: Name, optional: true, options: [a, b]}\n"}, "has options, which only a choice has"},

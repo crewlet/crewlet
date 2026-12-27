@@ -41,9 +41,17 @@ type Answers struct {
 	// generations of its API writes it in two places.
 	Says Value
 
-	// Waits are the headers in which a busy answer says how long to wait,
-	// beside the standard Retry-After.
-	Waits []string
+	// Waits are where a busy answer says how long to wait, beside the standard
+	// Retry-After: the first that says so counts.
+	Waits []WaitIn
+}
+
+// WaitIn is a header that says how long to wait, where When holds. A vendor may send it
+// with every answer and mean it for one kind of no alone: until its hour's allowance is
+// back says nothing to who was only too fast.
+type WaitIn struct {
+	Header string
+	When   Condition
 }
 
 // Rule is an answer the vendor gives, and what it means.
@@ -60,8 +68,8 @@ func (a Answers) Wait(d Doc, now time.Time) (time.Duration, bool) {
 	if d.Header == nil {
 		return 0, false
 	}
-	for _, name := range slices.Concat([]string{"Retry-After"}, a.Waits) {
-		if s, ok := d.Header(name); ok {
+	for _, in := range slices.Concat([]WaitIn{{Header: "Retry-After"}}, a.Waits) {
+		if s, ok := d.Header(in.Header); ok && in.When.Holds(d) {
 			if until, ok := Ends(s, now); ok {
 				return max(until.Sub(now), 0), true
 			}
@@ -70,13 +78,14 @@ func (a Answers) Wait(d Doc, now time.Time) (time.Duration, bool) {
 	return 0, false
 }
 
-// ReadsBody reports whether what an answer means may stand in its body: not before
-// that is read.
+// ReadsBody reports whether what an answer means, or how long it asks to wait, may stand
+// in its body: neither is known before that is read.
 func (a Answers) ReadsBody() bool {
 	inside := func(c Condition) bool {
 		return slices.ContainsFunc(c, func(t Test) bool { return t.Path.root == inBody })
 	}
-	return inside(a.OK) || slices.ContainsFunc(a.Rules, func(r Rule) bool { return inside(r.When) })
+	return inside(a.OK) || slices.ContainsFunc(a.Rules, func(r Rule) bool { return inside(r.When) }) ||
+		slices.ContainsFunc(a.Waits, func(w WaitIn) bool { return inside(w.When) })
 }
 
 // Read is what an answer with this status means.
@@ -131,9 +140,21 @@ func (a at) answers() Answers {
 		"busy":      rules(Busy),
 		"down":      rules(Down),
 		"says":      func(v at) { out.Says = v.value() },
-		"wait":      func(v at) { v.oneOrMore(4, func(v at) { out.Waits = append(out.Waits, v.phrase(maxLabel)) }) },
+		"wait":      func(v at) { v.oneOrMore(4, func(v at) { out.Waits = append(out.Waits, v.waitIn()) }) },
 	})
 	return out
+}
+
+func (a at) waitIn() WaitIn {
+	if !a.isMapping() {
+		return WaitIn{Header: a.phrase(maxLabel)}
+	}
+	var w WaitIn
+	a.object(keys{
+		"header": func(v at) { w.Header = v.phrase(maxLabel) },
+		"when":   func(v at) { w.When = v.condition() },
+	}, "header", "when")
+	return w
 }
 
 func (a at) status() int {
