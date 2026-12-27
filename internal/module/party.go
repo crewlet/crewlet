@@ -1,11 +1,15 @@
 package module
 
 import (
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/hex"
 	"regexp"
 	"slices"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/vendortext"
+	"github.com/crewlet/crewlet/internal/whsec"
 )
 
 // Party is one half of a connection: the company's, or an agent's own.
@@ -150,6 +154,20 @@ var Makes = []Make{MakeToken, MakeHex, MakeWhsec}
 
 // Valid reports whether m is a form this build knows.
 func (m Make) Valid() bool { return slices.Contains(Makes, m) }
+
+// New is a new secret of this form: 32 random bytes, written its way.
+func (m Make) New() string {
+	raw := make([]byte, whsec.KeyBytes)
+	_, _ = rand.Read(raw) // never fails: crypto/rand ends the process instead
+	switch m {
+	case MakeHex:
+		return hex.EncodeToString(raw)
+	case MakeWhsec:
+		return whsec.Prefix + base64.StdEncoding.EncodeToString(raw)
+	default:
+		return base64.RawURLEncoding.EncodeToString(raw)
+	}
+}
 
 // Issued is a credential fetched while an agent works. It is held in memory,
 // never sealed, and asked for again before it ends.

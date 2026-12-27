@@ -2449,24 +2449,24 @@ const gated: SetupRequirement = {
   label: "Organization token",
   kind: "secret",
   config_path: "integrations.github.token",
-  required: false,
+  required: true,
   present: false,
-  required_when: { field: "provisioning.org_webhook", equals: "true" },
+  asked_when: { field: "provisioning.org_webhook", in: ["true", "auto"] },
 };
 
-test("a gated field is hidden until its answer is chosen", () => {
+test("a gated field is hidden until one of its answers is chosen", () => {
   expect(shownField(gated, () => "false")).toBe(false);
   expect(shownField(gated, () => "true")).toBe(true);
+  expect(shownField(gated, () => "auto")).toBe(true);
 });
 
-test("a gated field is required exactly when it is shown", () => {
-  // THE TWO ARE ONE DECISION. A field shown under an answer that needs it is
-  // a field that needs it, and splitting them would allow "visible but
-  // optional", a form asking a question whose answer it will ignore.
+test("a gated field holds a save only while it is asked, and only if it is needed", () => {
   expect(neededField(gated, () => "false")).toBe(false);
   expect(neededField(gated, () => "true")).toBe(true);
+  // AN ANSWER MAY ASK FOR SOMETHING THAT IS STILL OPTIONAL.
+  expect(neededField({ ...gated, required: false }, () => "true")).toBe(false);
   // AND AN UNGATED FIELD ANSWERS TO `required` ALONE.
-  expect(neededField({ ...gated, required_when: undefined, required: true }, () => "")).toBe(true);
+  expect(neededField({ ...gated, asked_when: undefined }, () => "")).toBe(true);
 });
 
 // AN UNGATED FIELD IS UNAFFECTED BY WHAT THE FORM HOLDS.
@@ -2479,7 +2479,7 @@ test("a gated field is required exactly when it is shown", () => {
 // the choice beside it was set. Required, every caller is a compile error
 // until it says what the form holds.
 test("an ungated field ignores the answers", () => {
-  const plain = { ...gated, required_when: undefined };
+  const plain = { ...gated, asked_when: undefined };
   expect(gateOpen(plain, () => "")).toBe(true);
   expect(shownField(plain, () => "")).toBe(true);
 });

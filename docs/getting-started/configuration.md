@@ -1949,6 +1949,8 @@ roles:
 - **An agent is off until its part says `enabled: true`.** The `settings` there answer what the module asks about each agent. An agent's own secret is never one of them. Turning an agent on, or changing one of its answers, takes an administrator, as for every integration.
 - **Texts go in quotes** where YAML would read something else: an account number is a text.
 - **A secret is masked wherever the settings are shown.** On a node that couldn't read the module's package every answer is, because only the package says which of them is a secret.
+- **The engine looks after the connection** as it does for its own integrations: it signs in on the [reconcile loop's](../concepts/integration-reconcile.md) cadence, and says in **Settings → Integrations** what is missing, refused or about to expire. A secret the app needs and nobody has, such as the one its events are signed with, the engine makes once and never replaces.
+- **What the engine keeps for a connection** isn't in the settings. It is sealed under a name of its own: `MODULE_STRIPE__SIGNING_SECRET` for the company's, `MODULE_STRIPE__TOKEN__ADA` for one agent's. Disconnecting deletes all of it. A secret the settings name stays.
 - **A name under `integrations`** that is neither an integration of the engine's own nor an installed module's is refused. A second connection to one module takes a name of its own and says which `module` it is.
 
 ## Knowledge

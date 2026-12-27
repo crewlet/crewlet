@@ -262,7 +262,7 @@ func (e *Engine) newSetupRunner() *setup.Runner {
 	if e.backends == nil || e.backends.Fleet == nil {
 		return nil
 	}
-	return setup.NewRunner(e.setupPasses(), e.setupDuty, nil)
+	return setup.NewRunner(e.setupPasses(), e.setupDuty, nil).WithConnections(e.connectionPass)
 }
 
 // holdSurface takes the guard an operator's pass takes in
@@ -580,18 +580,11 @@ func (p *cloudflarePass) run(ctx context.Context, _ setup.PassInput) ([]integrat
 // which [New] never builds: a caller reports that as a wiring fault, never
 // carries on with nothing sealed.
 func (e *Engine) SetupSink(by iam.Actor) (provision.TokenSink, error) {
-	if e.cipher == nil || e.backends == nil || e.backends.Fleet == nil {
-		return nil, errors.New("engine: this engine holds no company secret " +
-			"store to seal a minted credential into; it was not built by engine.New")
+	seal, err := e.sealer(by)
+	if err != nil {
+		return nil, err // never a typed nil, which reads as a sink
 	}
-	return &refreshingSink{
-		TokenSink: provision.NewSecretStoreSink(
-			fleetsecrets.New(e.backends.Fleet, e.cipher), secrets.Author{
-				Name: by.Name, Kind: string(by.Kind), OperatorID: by.OperatorID,
-			}),
-		engine: e,
-		by:     by,
-	}, nil
+	return seal, nil
 }
 
 // refreshingSink republishes what a run sealed, so the company runs on it.
@@ -607,6 +600,11 @@ func (e *Engine) SetupSink(by iam.Actor) (provision.TokenSink, error) {
 type refreshingSink struct {
 	provision.TokenSink
 	engine *Engine
+
+	// store and author are the sink's own, for a value that must not
+	// replace another ([refreshingSink.Create]).
+	store  *fleetsecrets.Store
+	author secrets.Author
 
 	// by is who this run is for, so the revision the rebuild writes is
 	// credited to them rather than the reconcile loop; the sink stamps the

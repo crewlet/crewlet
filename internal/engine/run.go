@@ -1050,6 +1050,7 @@ type Engine struct {
 	// happens while running ([Engine.rebuildMaintenance]).
 	maintenance  atomic.Pointer[maintenance.Worker]
 	integrations *integration.Worker
+	connections  connections
 
 	// atlasCollect reads each connected integration's vendor whole for the
 	// atlas, a fleet singleton on a data node that publishes
