@@ -3,7 +3,7 @@
  * who made it, and the way to install, update or remove it.
  */
 
-import { Button, ButtonLink, DescriptionList, InlineCode } from "@crewlethq/ui";
+import { Button, ButtonLink, DescriptionList, Disclosure, InlineCode } from "@crewlethq/ui";
 import type { ModuleRow, StoreModule } from "~/contract/modules.ts";
 import { ObjectHeader } from "~/app/frame/ObjectHeader.tsx";
 import { href } from "~/app/router.tsx";
@@ -12,7 +12,7 @@ import { fmtCivilDay } from "~/lib/format.ts";
 import type { ActivatedRevision } from "~/lib/nodeStanding.ts";
 import { newer } from "./modules.ts";
 import { ModuleLogo } from "../EntryMark.tsx";
-import { Managed } from "./parts.tsx";
+import { Asks, asksNothing, Managed } from "./parts.tsx";
 import { Nodes } from "./Nodes.tsx";
 
 export function ModulePage({
@@ -114,6 +114,11 @@ export function ModulePage({
         <div className="prose md">{renderMarkdown(shown.readme, { headingsFrom: 3 })}</div>
         <DescriptionList className="int-module-facts" items={facts} />
       </div>
+      {version && !asksNothing(version.asks) && (
+        <Disclosure title="What it may do">
+          <Asks asks={version.asks} />
+        </Disclosure>
+      )}
     </>
   );
 }
