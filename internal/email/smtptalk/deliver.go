@@ -53,11 +53,14 @@ const (
 	// other server may have it. Send it again with the same Message-ID, by which the
 	// other side can tell that it is the same one.
 	Unsure Outcome = "unsure"
+	// Greeted is a server that would have gone on, where nothing was to be delivered
+	// ([Greet]).
+	Greeted Outcome = "greeted"
 )
 
-// Valid reports whether this is one of the four.
+// Valid reports whether this is one of the five.
 func (o Outcome) Valid() bool {
-	return slices.Contains([]Outcome{Delivered, Later, Refused, Unsure}, o)
+	return slices.Contains([]Outcome{Delivered, Later, Refused, Unsure, Greeted}, o)
 }
 
 // Step is where in the talk the outcome was decided.
@@ -124,6 +127,41 @@ func (r Result) NoSuchAddress() bool {
 	return false
 }
 
+// Valid reports whether r is one that [Deliver] or [Greet] can give: its answer is one a
+// server can have given, and leads to its outcome at its step. It is for whoever gets r from
+// the process that talked with the other server, since that one may have got into it.
+func (r Result) Valid() bool {
+	class := r.Code / 100
+	enhanced, rest := cutEnhanced(r.Code, r.Enhanced)
+	switch {
+	case !r.Outcome.Valid() || !r.Step.Valid(),
+		r.Code == 0 && r.Enhanced+r.Text != "", r.Code != 0 && (class < 2 || class > 5),
+		r.Enhanced != "" && (enhanced == "" || rest != ""), len(r.Text) > maxText || !printable(r.Text),
+		r.Encrypted && (r.Step == StepGreeting || r.Step == StepEncrypt || r.Outcome == Greeted),
+		r.EncryptionFailed && (r.Code != 0 || r.Step != StepEncrypt && r.Step != StepHello):
+		return false
+	}
+	switch r.Outcome {
+	case Delivered:
+		return r.Step == StepMessage && r.Code == 250
+	case Unsure:
+		return r.Step == StepMessage && r.Code != 250 && class < 4
+	case Refused:
+		return r.Step != StepEncrypt && class == 5
+	case Greeted:
+		return r.Step == StepHello && class == 2
+	}
+	switch r.Step {
+	case StepEncrypt:
+		return r.Code == 0 || r.Code == 421
+	case StepData:
+		return class != 3 && class != 5
+	case StepMessage:
+		return class == 0 || class == 4
+	}
+	return class != 2 && class != 5
+}
+
 // What is wrong with a [Delivery] that cannot be sent as it is given.
 var (
 	errIncomplete = errors.New("smtptalk: Delivery.To or Delivery.Message is missing")
@@ -136,18 +174,38 @@ var (
 // seconds behind that it is over. An error is about the [Delivery] alone, which then
 // reached nobody, and leaves the Result empty.
 func Deliver(ctx context.Context, conn net.Conn, delivery Delivery) (Result, error) {
+	return visit(ctx, conn, delivery.Name, func(c *client) error {
+		if delivery.To.IsZero() || delivery.Message == nil {
+			return errIncomplete
+		}
+		return c.deliver(ctx, delivery)
+	})
+}
+
+// Greet says hello to the server at the other end of conn, which it closes, and leaves. It
+// shows whether a server can be reached from here and what it has against us, which many say
+// at their greeting. The Result is [Greeted], or as [Deliver]'s where that gets no further
+// than [StepHello]. An error is about name alone, the host name to say.
+func Greet(ctx context.Context, conn net.Conn, name string) (Result, error) {
+	return visit(ctx, conn, name, func(c *client) error {
+		if c.greet() {
+			c.result.Outcome = Greeted
+		}
+		return nil
+	})
+}
+
+// visit has a client say what it is there for, and leave.
+func visit(ctx context.Context, conn net.Conn, called string, what func(*client) error) (Result, error) {
 	wire := newWire(conn)
 	defer wire.close()
-	name, err := mailtext.ParseDomain(delivery.Name)
+	name, err := mailtext.ParseDomain(called)
 	if err != nil {
-		return Result{}, fmt.Errorf("smtptalk: Delivery.Name: %w", err)
-	}
-	if delivery.To.IsZero() || delivery.Message == nil {
-		return Result{}, errIncomplete
+		return Result{}, fmt.Errorf("smtptalk: the name to say hello with: %w", err)
 	}
 	defer context.AfterFunc(ctx, wire.cut)()
 	c := &client{wire: wire, name: name}
-	if err := c.deliver(ctx, delivery); err != nil {
+	if err := what(c); err != nil {
 		return Result{}, err
 	}
 	// Only behind an answer is a QUIT a command: in a message it would be a line of it. The
@@ -168,10 +226,7 @@ type client struct {
 
 // deliver goes through the talk, and leaves the outcome in result.
 func (c *client) deliver(ctx context.Context, d Delivery) error {
-	if !c.ask(StepGreeting, "", 2, commandTime) || !c.hello() {
-		return nil
-	}
-	if c.offers && !d.Plain && !c.encrypt(ctx) {
+	if !c.greet() || c.offers && !d.Plain && !c.encrypt(ctx) {
 		return nil
 	}
 	if !c.ask(StepMail, "MAIL FROM:<"+d.From.String()+">", 2, commandTime) ||
@@ -218,6 +273,9 @@ func (c *client) ask(step Step, line string, class int, most time.Duration) bool
 	}
 	return c.result.Code/100 == class
 }
+
+// greet hears the greeting and says hello.
+func (c *client) greet() bool { return c.ask(StepGreeting, "", 2, commandTime) && c.hello() }
 
 // hello says EHLO, and HELO to a server that does not know it (RFC 5321 section 3.2).
 func (c *client) hello() bool {

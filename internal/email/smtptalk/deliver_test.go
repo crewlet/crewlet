@@ -35,16 +35,21 @@ type delivered struct {
 }
 
 // delivering begins a delivery.
+func delivering(t testing.TB, delivery Delivery) *delivered {
+	return visiting(t, func(ctx context.Context, conn net.Conn) (Result, error) { return Deliver(ctx, conn, delivery) })
+}
+
+// visiting begins a visit to another server.
 //
 //fixedwait:bubble
-func delivering(t testing.TB, delivery Delivery) *delivered {
+func visiting(t testing.TB, visit func(context.Context, net.Conn) (Result, error)) *delivered {
 	server, conn := newFar(t)
 	ctx, stop := context.WithCancel(t.Context())
 	d := &delivered{far: server, stop: stop, done: make(chan struct{})}
 	go func() {
 		defer close(d.done)
 		start := time.Now()
-		d.result, d.err = Deliver(ctx, conn, delivery)
+		d.result, d.err = visit(ctx, conn)
 		d.took = time.Since(start)
 	}()
 	t.Cleanup(stop)
@@ -66,6 +71,9 @@ func (d *delivered) ended() Result {
 	if d.err != nil {
 		d.t.Fatalf("Deliver: %v", d.err)
 	}
+	if !d.result.Valid() {
+		d.t.Errorf("this is no result that Deliver can give: %+v", d.result)
+	}
 	return d.result
 }
 
@@ -74,9 +82,15 @@ func (d *delivered) ended() Result {
 // closes the connection.
 func respond(t *testing.T, delivery Delivery, script ...string) (result Result) {
 	t.Helper()
+	return respondTo(t, func(ctx context.Context, conn net.Conn) (Result, error) { return Deliver(ctx, conn, delivery) }, script...)
+}
+
+// respondTo is respond for any visit.
+func respondTo(t *testing.T, visit func(context.Context, net.Conn) (Result, error), script ...string) (result Result) {
+	t.Helper()
 	synctest.Test(t, func(t *testing.T) {
 		t.Helper()
-		d := delivering(t, delivery)
+		d := visiting(t, visit)
 		for len(script) > 0 {
 			var said, want []string
 			for len(script) > 0 && strings.HasPrefix(script[0], "S: ") {
@@ -607,7 +621,7 @@ func TestNoSuchAddress(t *testing.T) {
 
 // TestTheSetsAreClosed: a word off a wire that is none of them is no outcome and no step.
 func TestTheSetsAreClosed(t *testing.T) {
-	for _, outcome := range []Outcome{Delivered, Later, Refused, Unsure} {
+	for _, outcome := range []Outcome{Delivered, Later, Refused, Unsure, Greeted} {
 		if !outcome.Valid() {
 			t.Errorf("%q is no outcome", outcome)
 		}
