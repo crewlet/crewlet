@@ -31,7 +31,7 @@
 //     webhook's [Proof] or a [Box]. In a request's own parts, a form's words or
 //     an event it is refused.
 //   - HAND AN AGENT THE COMPANY'S. A box holds only that agent's own secrets
-//     (ADR-0102).
+//     (ADR-0102), and its git signs in with one of them, to one host ([Git]).
 //   - SEND ANYTHING ELSEWHERE. Every request names a host that [Definition.Hosts]
 //     lists, compared as the file wrote it. A setting may be part of a host as
 //     a closed choice, as one label of a name the definition finishes itself,

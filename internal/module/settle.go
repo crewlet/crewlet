@@ -199,6 +199,7 @@ func (r *reader) settle(d *Definition) {
 	r.settleFills(d, values)
 	r.settleAccess(d.Agent)
 	r.settleRevoke(d, values)
+	r.settleGit(d)
 	for _, h := range []half{companyHalf, agentHalf} {
 		for _, v := range values[h] {
 			switch {
@@ -590,6 +591,17 @@ func (r *reader) settleRevoke(d *Definition, values map[half]map[string]*held) {
 	}
 	if v := values[agentHalf][RetiredField]; v != nil {
 		v.at.fail("is what the engine calls a secret that revoke still has to end: choose another name")
+	}
+}
+
+// settleGit refuses a sign-in that shows nothing of the agent's: whoever installs the
+// module is told that each agent's git signs in as itself.
+func (r *reader) settleGit(d *Definition) {
+	if d.Agent == nil || d.Agent.Box.Git == nil {
+		return
+	}
+	if t := d.Agent.Box.Git.Password; !t.IsZero() && !slices.ContainsFunc(t.Places(), d.Secret) {
+		r.password.fail("holds no secret of the agent's, and git signs in as the agent")
 	}
 }
 

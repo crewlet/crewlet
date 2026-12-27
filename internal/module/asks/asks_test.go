@@ -67,6 +67,7 @@ func TestEverythingAModuleAsksForIsNamed(t *testing.T) {
 		People: &asks.People{Label: "Tracker user ID", Mention: "@[{id}]",
 			Hint: vendortext.Of(vendortext.W("Open "), vendortext.UI("Profile"), vendortext.W(" in the tracker and copy the ID."))},
 		Box: []string{"TRACKER_TOKEN", "TRACKER_CONFIG", "config.json"},
+		Git: []string{"git.files-eu.example.com", "git.files.example.com"},
 		Tools: []asks.Tool{{Name: "comment", About: "Comment on an issue.", Writes: true},
 			{Name: "find_issues", About: "Search issues by their words."},
 			{Name: "attach", About: "Attach a text file to an issue.", Writes: true}},
@@ -197,11 +198,12 @@ func TestAnUpdateAsksOnlyForWhatIsNew(t *testing.T) {
 		more, words []string
 	}{
 		"nothing":            {[]string{"version: 1.4.0", "version: 1.5.0"}, nil, nil},
-		"a host":             {[]string{"files-eu", "files-de"}, []string{"files-de.example.com"}, nil},
+		"a host":             {[]string{"files-eu", "files-de"}, []string{"files-de.example.com", "git.files-de.example.com"}, nil},
 		"a secret":           {[]string{"api_key", "admin_key"}, []string{"admin_key"}, nil},
 		"a secret's label":   {[]string{"label: API key", "label: Admin key"}, nil, nil},
 		"a variable":         {[]string{"TRACKER_TOKEN:", "TRACKER_KEY:"}, []string{"TRACKER_KEY"}, nil},
 		"a server":           {[]string{"    regional: {url", "    local: {url"}, []string{"local"}, nil},
+		"git's sign-in":      {[]string{"host: \"git.{company.region.files}", "host: \"git.{company.region.mcp}"}, []string{"git.mcp-eu.example.com"}, nil},
 		"a tool that writes": {[]string{"    writes: false\n", ""}, []string{"find_issues"}, nil},
 		"a wider event":      {[]string{"action: [opened, edited]", "action: [opened, edited, moved]"}, []string{"An issue was opened or changed"}, nil},
 		"somebody it wakes":  {[]string{"      for: build.started_by.id\n", "      for: [build.started_by.id, build.owner.id]\n"}, []string{"A build you started failed"}, nil},
@@ -225,7 +227,7 @@ func TestAnUpdateAsksOnlyForWhatIsNew(t *testing.T) {
 		for _, s := range got.Secrets {
 			more = append(more, s.Name)
 		}
-		more = append(append(more, got.Box...), got.Servers...)
+		more = slices.Concat(more, got.Box, got.Git, got.Servers)
 		for _, x := range got.Tools {
 			more = append(more, x.Name)
 		}
