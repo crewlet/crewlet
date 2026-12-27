@@ -171,3 +171,46 @@ export const MACHINE_HOLDINGS = [
   "backups",
   "temp",
 ] as const;
+
+/** The processors the node may use, and how many of them were busy. */
+export interface MachineCPU {
+  /** A fraction where a quota on the node makes it one. */
+  cores: number;
+  /** Whether that is less than what the machine has. */
+  limited: boolean;
+  used?: number;
+  /** Shares of their time, 0 to 1: idle for a disk, and taken by their host. None under a quota. */
+  iowait?: number;
+  steal?: number;
+  /** Over 1, 5 and 15 minutes. The machine's alone. */
+  load_average?: [number, number, number];
+}
+
+/** The memory the node may use, in bytes. */
+export interface MachineMemory {
+  total_bytes: number;
+  /** A file cache the kernel can drop is not in it. */
+  used_bytes: number;
+  /** What the node may still take: less than the rest where others have taken some of its limit. */
+  available_bytes: number;
+  /** Whether the total is a limit rather than what the machine has. */
+  limited: boolean;
+  /** 0 on a machine with no swap. */
+  swap_total_bytes?: number;
+  swap_used_bytes?: number;
+}
+
+/** The share of the time, 0 to 1, some work stood waiting for each. */
+export interface MachinePressure {
+  cpu?: number;
+  memory?: number;
+  io?: number;
+}
+
+/** How much of the machine something uses. */
+export interface MachineShare {
+  /** How many processors it kept busy. */
+  cores?: number;
+  /** The memory it alone holds, file cache not in it. */
+  memory_bytes?: number;
+}

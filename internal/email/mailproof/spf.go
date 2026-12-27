@@ -2,7 +2,6 @@ package mailproof
 
 import (
 	"context"
-	"errors"
 	"net"
 	"regexp"
 	"slices"
@@ -74,7 +73,7 @@ func (a asker) LookupIPAddr(ctx context.Context, host string) ([]net.IPAddr, err
 	var all []net.IPAddr
 	for _, network := range a.networks {
 		found, err := a.LookupNetIP(ctx, network, host)
-		if errors.Is(err, errSilent) {
+		if err != nil {
 			return nil, err
 		}
 		for _, address := range found {

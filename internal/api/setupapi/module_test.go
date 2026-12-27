@@ -466,6 +466,10 @@ var levelled = strings.NewReplacer("agent:\n  settings:", `agent:
       - {value: answer, label: Answer}
   settings:`, "    account: {id: id}\n", "    account: {id: id}\n    level: role\n").Replace(moduletest.Desk)
 
+// ending is the desk that ends an agent's token when it is asked to.
+var ending = strings.Replace(moduletest.Desk, "\nauth:\n",
+	"\n  revoke: {post: \"{company.url}/api/tokens/end\", as: ending}\nauth:\n  ending: {form: {token: \"{agent.token}\"}}\n", 1)
+
 // What a document pins their packages by.
 var (
 	postedDigest       = strings.ReplaceAll(moduletest.Digest, "1", "3")
@@ -475,6 +479,7 @@ var (
 	pagedDigest        = strings.ReplaceAll(moduletest.Digest, "1", "9")
 	robotsDigest       = strings.ReplaceAll(moduletest.Digest, "1", "7")
 	levelledDigest     = strings.ReplaceAll(moduletest.Digest, "1", "8")
+	endingDigest       = strings.ReplaceAll(moduletest.Digest, "1", "a")
 )
 
 // A WEBHOOK THE MODULE REGISTERS IS NOBODY'S TO SET UP: its page has no address to
@@ -623,7 +628,8 @@ func TestARefusedTokenIsNotSaved(t *testing.T) {
 			"This is what CTO signs in to Acme Desk with. Paste what an account of its own signs in with."},
 		"the company's": {"sk-1", http.StatusBadRequest,
 			"This is what the company's own setup signs in to Acme Desk with. Paste what an account of its own signs in with."},
-		"with a space": {"pat- read", http.StatusBadRequest, ""},
+		"with a space": {"pat- read", http.StatusBadRequest,
+			"This personal token contains 1 space (character 5). A personal token is one unbroken line, so copy it again or remove it."},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -632,7 +638,7 @@ func TestARefusedTokenIsNotSaved(t *testing.T) {
 			s.vault.values["MODULE_DESK__TOKEN__CTO"] = "pat-cto"
 			res := s.do(t, http.MethodPost, "/setup/integrations/desk/inputs", `{"seat": "sre-lead", "values": {"token": "`+c.token+`"}}`, nil)
 			body := decode(t, res)
-			if res.Code != c.code || body["field"] != "token" || c.says != "" && body["detail"] != c.says {
+			if res.Code != c.code || body["field"] != "token" || body["detail"] != c.says {
 				t.Errorf("the save answered %d: %s", res.Code, res.Body)
 			}
 			if got, there := s.vault.get(sealed); there {
@@ -656,6 +662,44 @@ func TestARefusedTokenIsNotSaved(t *testing.T) {
 	s.answersAt(t, known)
 	if res := s.do(t, http.MethodPost, "/setup/integrations/desk/inputs", `{"seat": "sre-lead", "values": {"token": "pat-read"}}`, nil); res.Code != http.StatusCreated {
 		t.Errorf("a token with the level that was chosen answered %d: %s", res.Code, res.Body)
+	}
+}
+
+// WHAT A SAVE REPLACES IS KEPT until its vendor has ended it, since nobody could name it to
+// the vendor afterwards. A refused save keeps nothing, and neither does the first one.
+func TestAReplacedTokenIsKeptUntilItIsEnded(t *testing.T) {
+	t.Parallel()
+	const token, past = "MODULE_DESK__TOKEN__SRE_LEAD", "MODULE_DESK__RETIRED__SRE_LEAD"
+	s := staffedBy(t, endingDigest, "false")
+	s.answersAt(t, func(token string) string {
+		return map[string]string{"pat-1": `{"id": "U1"}`, "pat-2": `{"id": "U1"}`}[token]
+	})
+	for _, c := range []struct {
+		token string
+		code  int
+		holds string
+		past  string
+	}{
+		{"pat-1", http.StatusCreated, "pat-1", ""},
+		{"pat-gone", http.StatusBadRequest, "pat-1", ""},
+		{"pat-1", http.StatusCreated, "pat-1", ""},
+		{"pat-2", http.StatusCreated, "pat-2", `[{"token":"pat-1"}]`},
+	} {
+		res := s.do(t, http.MethodPost, "/setup/integrations/desk/inputs", `{"seat": "sre-lead", "values": {"token": "`+c.token+`"}}`, nil)
+		holds, _ := s.vault.get(token)
+		kept, _ := s.vault.get(past)
+		if res.Code != c.code || holds != c.holds || kept != c.past {
+			t.Errorf("after %s (%d) the agent has %q, and %q waits for its end", c.token, res.Code, holds, kept)
+		}
+		if strings.Contains(res.Body.String(), "pat-") {
+			t.Errorf("the answer holds a token: %s", res.Body)
+		}
+	}
+
+	// Also of an agent that is turned off with another one typed.
+	res := s.do(t, http.MethodPost, "/setup/integrations/desk/inputs", `{"seat": "sre-lead", "values": {"connection.enabled": "false", "token": "pat-3"}}`, nil)
+	if kept, _ := s.vault.get(past); res.Code != http.StatusCreated || kept != `[{"token":"pat-1"},{"token":"pat-2"}]` {
+		t.Errorf("turned off with another (%d), %q waits for its end", res.Code, kept)
 	}
 }
 

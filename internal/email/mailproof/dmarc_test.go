@@ -52,6 +52,7 @@ func TestADMARCRecordIsReadAsTheStandardSays(t *testing.T) {
 		{[]string{"v=DMARC1; p=reject; sp=rejct"}, none, false},
 		{[]string{"v=DMARC1; p=reject; np="}, none, false},
 		{[]string{"v=DMARC1; p=rejct; rua=nowhere"}, none, false},
+		{[]string{"v=DMARC1; p=rejct; rua=://nowhere"}, none, false},
 		// None at all.
 		{nil, none, false},
 		{[]string{"v=DMARC1; p=none", "v=DMARC1; p=none"}, none, false},
@@ -79,11 +80,14 @@ func TestThePolicyThatIsReportedIsTheOneForTheWritersDomain(t *testing.T) {
 		domain  string
 		policy  mailproof.Policy
 	}{
-		"its own":                        {map[string]string{writer: "v=DMARC1; p=reject; sp=none", "example.com": "v=DMARC1; p=none"}, writer, mailproof.PolicyReject},
-		"its owner's, for those below":   {map[string]string{"example.com": "v=DMARC1; p=reject; sp=quarantine"}, "example.com", mailproof.PolicyQuarantine},
-		"its owner's, for all":           {map[string]string{"example.com": "v=DMARC1; p=reject"}, "example.com", mailproof.PolicyReject},
-		"its owner's, on trial":          {map[string]string{"example.com": "v=DMARC1; p=none; sp=reject; t=y"}, "example.com", mailproof.PolicyQuarantine},
-		"its owner's, not one between":   {map[string]string{"mail.example.com": "v=DMARC1; p=reject", "example.com": "v=DMARC1; p=none"}, "example.com", mailproof.PolicyNone},
+		"its own":                      {map[string]string{writer: "v=DMARC1; p=reject; sp=none", "example.com": "v=DMARC1; p=none"}, writer, mailproof.PolicyReject},
+		"its owner's, for those below": {map[string]string{"example.com": "v=DMARC1; p=reject; sp=quarantine"}, "example.com", mailproof.PolicyQuarantine},
+		"its owner's, for all":         {map[string]string{"example.com": "v=DMARC1; p=reject"}, "example.com", mailproof.PolicyReject},
+		"its owner's, on trial":        {map[string]string{"example.com": "v=DMARC1; p=none; sp=reject; t=y"}, "example.com", mailproof.PolicyQuarantine},
+		"its owner's, not one between": {map[string]string{"mail.example.com": "v=DMARC1; p=reject", "example.com": "v=DMARC1; p=none"}, "example.com", mailproof.PolicyNone},
+		"its owner's, that is broken":  {map[string]string{"example.com": "v=DMARC1; p=rejct; rua=mailto:dmarc@example.com"}, "example.com", mailproof.PolicyNone},
+		"its owner's, below their own suffix": {map[string]string{"mail.example.com": "v=DMARC1; p=reject; sp=quarantine", "example.com": "v=DMARC1; p=none; psd=y"},
+			"mail.example.com", mailproof.PolicyQuarantine},
 		"a part that is its own owner":   {map[string]string{"mail.example.com": "v=DMARC1; p=reject; psd=n", "example.com": "v=DMARC1; p=none"}, "mail.example.com", mailproof.PolicyReject},
 		"the suffix's, over one between": {map[string]string{"mail.example.com": "v=DMARC1; p=reject", "com": "v=DMARC1; p=none; sp=quarantine; psd=y"}, "com", mailproof.PolicyQuarantine},
 	} {
@@ -144,7 +148,8 @@ func TestTwoCustomersOfAPublicSuffixAreNeverOne(t *testing.T) {
 			{"co.uk", "ada.co.uk", "co.uk", no},
 			{"github.io", "ada.github.io", "eve.github.io", no},
 			{"github.io", "github.io", "eve.github.io", no},
-			{"example", "ada.example", "eve.example", no}, // no such suffix is on the list
+			{"example", "ada.example", "eve.example", no},             // no such suffix is on the list
+			{"kawasaki.jp", "ada.kawasaki.jp", "eve.kawasaki.jp", no}, // all names there are suffixes themselves
 			// And one customer is one.
 			{"co.uk", "ada.co.uk", "mail.ada.co.uk", yes},
 			{"co.uk", "news.ada.co.uk", "mail.ada.co.uk", yes},

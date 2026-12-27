@@ -156,7 +156,8 @@ func (p Policy) Valid() bool { return slices.Contains(Policies, p) }
 type Line string
 
 // The lines that a message has once at most (RFC 5322 section 3.6, RFC 2045 section 3, RFC
-// 2183) and a reader goes by, but for From and Subject, which are always proven.
+// 2183) and a reader goes by, but for From and Subject: a signature that counts is over
+// those.
 const (
 	LineCc                      Line = "cc"
 	LineContentDisposition      Line = "content-disposition"
@@ -286,8 +287,8 @@ func (r Result) sum(spent bool) Result {
 }
 
 // unproven is what [Result.Unproven] says of a message with these header lines, whose
-// signatures are over the ones called over. Where SPF proves the writer nothing is: all of
-// the message then came from a server that his domain lists.
+// signatures are over the ones called over. Where SPF proves the writer, none is unproven:
+// all of the message came from a server that his domain lists.
 func (r Result) unproven(header mailtext.Header, over [][]string) (open []Line) {
 	if r.Proven != Yes || r.SPF.proves() == Yes {
 		return nil
@@ -304,11 +305,10 @@ func (r Result) unproven(header mailtext.Header, over [][]string) (open []Line) 
 	return open
 }
 
-// Valid reports whether r can be what [Check] found: each part is one there is, the parts
-// fit each other, and the sum is what they come to. It is for whoever gets r from the
-// process that read the message, since a stranger wrote what that process reads. That the
-// parts are true it does not say: whoever has taken the process over can make up some that
-// fit.
+// Valid reports whether r holds together: its words are ones there are, its parts fit each
+// other, and its sum is what they come to. It is for whoever gets r from the process that
+// read the message, since a stranger wrote what that process reads. That the parts are true
+// it does not say: whoever has taken the process over can make up some that fit.
 func (r Result) Valid() bool {
 	if slices.Contains(early, r.Reason) {
 		return reflect.DeepEqual(r, unread(r.Reason))
@@ -328,5 +328,5 @@ func (r Result) Valid() bool {
 
 // within is whether name is domain, or a name below it.
 func within(name, domain string) bool {
-	return domain != "" && strings.HasSuffix("."+name, "."+domain)
+	return strings.HasSuffix("."+name, "."+domain)
 }

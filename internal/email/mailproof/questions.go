@@ -9,9 +9,10 @@ import (
 )
 
 // MaxQuestions is how many DNS questions one message may take. An honest one is far below
-// it: measured over 59 well-known domains, SPF and DMARC take seven on average and 13 at
-// most, and each signature one more. A stranger's can ask for 111 within SPF's own limits,
-// by ten `mx` with ten hosts each, and each costs the engine more than it costs him.
+// it: measured over 62 well-known domains, SPF and DMARC take seven on average and 12 at
+// most, or eight and 18 where the client's address is an IPv6 one, and each signature one
+// more. A stranger's can ask for 111 within SPF's own limits, by ten `mx` with ten hosts
+// each, and each costs the engine more than it costs him.
 const MaxQuestions = 40
 
 // maxRecord is how many bytes a TXT record may take. A longer one is none. The time that
@@ -26,6 +27,10 @@ const maxRecord = 8_192
 // a dot, and network is ip4 or ip6 and never both, so that each call is one question and
 // no answer is half of one: an address that is missing reads like one that is not listed.
 //
+// An answer may hold names that are none, such as an IP address in place of a mail server's
+// name. They are left out, and an answer of nothing else is an empty one. It is no silence:
+// it will be the same the next time.
+//
 // Each call needs a limit of its own, well under the time that [Check] has. A DNS server
 // that is gone does not fail, it says nothing, and would take all of that time alone.
 type Resolver interface {
@@ -35,13 +40,9 @@ type Resolver interface {
 	LookupAddr(ctx context.Context, addr string) ([]string, error)
 }
 
-// errNone and errSilent are the two ways to have no record: there is none, and nobody
-// said. Both libraries tell them apart by this type, and only where nothing is wrapped
-// around it.
-var (
-	errNone   error = &net.DNSError{Err: "there is no such record", IsNotFound: true}
-	errSilent error = &net.DNSError{Err: "no DNS server answered", IsTemporary: true}
-)
+// errSilent is that nobody answered. Both libraries know it by its type, and only where
+// nothing is wrapped around it. That there is no such record is an empty answer.
+var errSilent error = &net.DNSError{Err: "no DNS server answered", IsTemporary: true}
 
 // questions asks what one message takes, each question once, and counts. It is a
 // [Resolver] itself.
@@ -97,13 +98,13 @@ func (q *questions) LookupAddr(ctx context.Context, addr string) ([]string, erro
 }
 
 // ask answers one question: from kept where it was asked before, and else from the
-// resolver. Its error is errNone or errSilent. An empty name is one that no record can
-// have, and takes no question.
+// resolver. Its only error is errSilent. An empty name is one that no record can have, and
+// takes no question.
 func ask[T any](ctx context.Context, q *questions, kept map[string]reply[T], name string,
 	lookup func(context.Context, string) ([]T, error),
 ) ([]T, error) {
 	if name == "" {
-		return nil, errNone
+		return nil, nil
 	}
 	r, ok := kept[name]
 	switch {
@@ -118,7 +119,7 @@ func ask[T any](ctx context.Context, q *questions, kept map[string]reply[T], nam
 		r = settled(lookup(ctx, name))
 		kept[name] = r
 	}
-	if errors.Is(r.err, errSilent) {
+	if r.err != nil {
 		q.silent++
 	}
 	return r.records, r.err
@@ -135,14 +136,12 @@ const brokenNames = "DNS response contained records which contain invalid names"
 func settled[T any](records []T, err error) reply[T] {
 	var said *net.DNSError
 	var kind *net.AddrError // the hosts file has the name with the other kind of address alone
-	if errors.As(err, &said) && said.Err == brokenNames {
-		err = nil
-	}
+	byDNS := errors.As(err, &said)
 	switch {
-	case err == nil && len(records) > 0:
+	case err == nil, byDNS && said.Err == brokenNames:
 		return reply[T]{records: records}
-	case err == nil, said != nil && said.IsNotFound && !said.Temporary(), errors.As(err, &kind):
-		return reply[T]{err: errNone}
+	case byDNS && said.IsNotFound && !said.Temporary(), errors.As(err, &kind):
+		return reply[T]{}
 	}
 	return reply[T]{err: errSilent}
 }

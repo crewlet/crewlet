@@ -41,6 +41,11 @@ type Reading struct {
 	// When is what the request has to say: `query.<name>`, `form.<name>` or
 	// `json.<path>`, each held to its values. Empty is any request there.
 	When Condition
+
+	// Body is all that the request sends, to the letter, and "" is anything: a write that
+	// its vendor refuses as it is sent proves that the credential may write, and one that
+	// says more might be done.
+	Body string
 }
 
 // By says who does what a part of a definition is for, where that is not the
@@ -100,7 +105,10 @@ func (a at) program() *Program {
 
 func (a at) reading() Reading {
 	var r Reading
-	known := keys{"when": func(v at) { r.When = v.requestTelling() }}
+	known := keys{
+		"when": func(v at) { r.When = v.requestTelling() },
+		"body": func(v at) { r.Body = v.phrase(maxValue) },
+	}
 	for _, m := range methods {
 		known[m] = func(v at) {
 			switch {
@@ -123,6 +131,9 @@ func (a at) reading() Reading {
 	if r.Method == "" {
 		a.fail("needs an address under its method, such as post: https://api.example.com/graphql")
 		return r
+	}
+	if r.Body != "" && r.When != nil {
+		a.fail("has both body, all that is sent, and when, a part of it")
 	}
 	a.r.outgoing = append(a.r.outgoing, outgoing{at: a, half: companyHalf, as: Nobody, host: hostOf(r.URL)})
 	return r
@@ -184,7 +195,7 @@ func (d *Definition) Writes(s Sent, values Values) bool {
 		return false
 	}
 	return d.Program == nil || !slices.ContainsFunc(d.Program.Reads, func(r Reading) bool {
-		return r.Method == s.Method && r.stands(s.URL, values) && r.When.Holds(s.doc())
+		return r.Method == s.Method && r.stands(s.URL, values) && r.When.Holds(s.doc()) && (r.Body == "" || r.Body == string(s.Body))
 	})
 }
 

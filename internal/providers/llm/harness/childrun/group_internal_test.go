@@ -1,23 +1,20 @@
-package harness
+package childrun
 
 import (
 	"errors"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/crewlet/crewlet/internal/procgroup"
-	"github.com/crewlet/crewlet/internal/procgroup/procgrouptest"
 )
 
 // A harness's group is signalled after its leader was reaped in three places
 // (a call's end, a server's stop, a device sign-in's stop), and a reaped
 // group's id is the kernel's to hand out again. These cases hold the one check
-// all three now go through, [harnessGroup.signal], to procgroup's rule: a
+// all three go through, [harnessGroup.signal], to procgroup's rule: a
 // group is signalled only while it is still the one recorded at the start.
 
 // NO GROUP IS SIGNALLED ONCE IT IS NOT THE ONE RECORDED. A real child is
@@ -32,8 +29,7 @@ import (
 func TestNoGroupIsSignalledOnceItIsNotTheOneRecorded(t *testing.T) {
 	t.Parallel()
 	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=NoSuchTest") //nolint:gosec // os.Args[0] is this test binary
-	cmd.Env = append(os.Environ(), helperEnv+"=1", "FAKE_ECHO_STDIN=1",
-		procgrouptest.GORACE+"="+procgrouptest.StandInRaceOptions())
+	cmd.Env = standInEnv("echo")
 	release, err := cmd.StdinPipe()
 	if err != nil {
 		t.Fatalf("stdin pipe: %v", err)
@@ -56,7 +52,7 @@ func TestNoGroupIsSignalledOnceItIsNotTheOneRecorded(t *testing.T) {
 			"a group that is current, so its refusal below proves nothing", sent.list())
 	}
 
-	// The fake echoes its stdin to its end: closing it is the child's word to
+	// The stand-in echoes its stdin to its end: closing it is the child's word to
 	// go, and Wait reaps it.
 	_ = release.Close()
 	if err := cmd.Wait(); err != nil {
@@ -102,45 +98,6 @@ func TestASignalToAGroupThatCannotBeReadIsWithheld(t *testing.T) {
 		if !strings.Contains(line, want) {
 			t.Errorf("the withheld signal's log lacks %q: %s", want, line)
 		}
-	}
-}
-
-// A SERVER WHOSE GROUP CANNOT BE READ IS STILL STOPPED. A server never exits
-// on its own, and this one ignores SIGTERM, as does the helper it started in
-// its group. With the kernel's record of the group unreadable, both of stop's
-// group signals are withheld; the leader's own handle still reaches the
-// server, so stop returns, as the run's teardown that calls it must.
-//
-// Mutation: send nothing where the group signal was withheld, and stop waits
-// on the server for ever.
-func TestAServerWhoseGroupCannotBeReadIsStillStopped(t *testing.T) {
-	t.Parallel()
-	pidFile := filepath.Join(t.TempDir(), "helper.pid")
-	extra := map[string]string{"FAKE_STUBBORN": "1", "FAKE_PIDFILE": pidFile}
-	p := fakeProvider(t, extra, nil)
-	p.hooks = &captureHooks{current: func(procgroup.Leader) (bool, error) {
-		return false, errors.New("the process table could not be read")
-	}}
-	srv, err := startServer(t.Context(), p, []string{"-test.run=TestFakeHarness"}, t.TempDir(),
-		fakeRunEnv(extra), witnessGrace, nil, nil)
-	if err != nil {
-		t.Fatalf("startServer: %v", err)
-	}
-	helper := awaitPidFile(t, pidFile)
-	t.Cleanup(func() {
-		_ = srv.child.cmd.Process.Kill()
-		reapTree(helper)
-	})
-
-	stopped := make(chan struct{})
-	go func() {
-		srv.stop()
-		close(stopped)
-	}()
-	select {
-	case <-stopped:
-	case <-time.After(30 * time.Second): //fixedwait:liveness
-		t.Fatal("stop never returned for a server whose group could not be read")
 	}
 }
 
