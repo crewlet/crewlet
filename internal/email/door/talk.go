@@ -81,6 +81,9 @@ func soon(ctx context.Context) (context.Context, context.CancelFunc) {
 
 // open is whether an email may come at this moment.
 func (d *Door) open(ctx context.Context) verdict {
+	if d.checks.areOver() {
+		return verdict{Outcome: Closed}
+	}
 	if err := d.asks.Company.Now(ctx); err != nil {
 		return d.failed(ctx, Closed, err)
 	}

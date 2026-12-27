@@ -79,6 +79,13 @@ func (c *checks) wait(ctx context.Context, k *check, most time.Duration) (email.
 	return k.word, k.looks
 }
 
+// areOver is whether they are closed.
+func (c *checks) areOver() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.closed
+}
+
 // close ends every check, and returns once they have.
 func (c *checks) close() {
 	c.mu.Lock()

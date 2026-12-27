@@ -117,6 +117,6 @@ func New(o Options) *Door {
 func (d *Door) Talk() *Talk { return &Talk{door: d} }
 
 // Close ends the checks that are under way, and returns once they have ended. A message
-// that waits for one hears "later", and so does each that comes behind: a closed door does
-// not open again.
+// that waits for one hears "later", and so do each connection and each message that come
+// behind: a closed door does not open again.
 func (d *Door) Close() { d.checks.close() }

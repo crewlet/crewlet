@@ -371,8 +371,9 @@ func TestTwelveAreCheckedAtOnce(t *testing.T) {
 	})
 }
 
-// TestCloseEndsTheChecks, and returns once they have ended: whoever waits hears "later", the
-// book is told nothing of the models, and no check begins behind it.
+// TestCloseEndsTheChecks, and returns once they have ended: whoever waits hears "later", and
+// the book is told nothing of the models. Behind it nobody hears a yes, a no or that a check
+// will do, whatever he brings, on a new connection or on one that stands.
 func TestCloseEndsTheChecks(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		w := newWorld(t)
@@ -395,13 +396,37 @@ func TestCloseEndsTheChecks(t *testing.T) {
 		if has := w.has(); len(has) != 0 || d.places.holds() != 0 {
 			t.Errorf("the book has %+v, and %d places are taken", has, d.places.holds())
 		}
-		asked := w.times("in")
-		w.hears((<-comes(d, letterTo("maya"))).Answer, LaterWord)
-		if w.times("in") != asked {
-			t.Error("a check began behind Close")
-		}
 		d.Close()
 	})
+
+	w := newWorld(t)
+	d := w.door()
+	stands := d.Talk()
+	defer stands.End()
+	w.hears(bring(t.Context(), stands, letterTo("maya")), Accepted)
+	d.Close()
+	before := len(w.has())
+	for _, to := range []string{"maya", "r1", "nobody"} { // one that the book has, one that no check reads, and one that is a no
+		w.hears(brings(d, letterTo(to)), Closed)
+		w.hears(bringNext(t.Context(), stands, letterTo(to)), Closed)
+	}
+	if n := len(w.has()); n != before {
+		t.Errorf("the closed door put %d more into the book", n-before)
+	}
+}
+
+// TestADoorThatClosesHalfwaySaysNoYes: an email whose word is there when the door is closed is
+// not taken, and the word stays for when it is brought again.
+func TestADoorThatClosesHalfwaySaysNoYes(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	d := w.door()
+	w.learns(d, email.WordFine)
+	w.prove = func(context.Context) error { d.Close(); return nil }
+	w.hears(brings(d, letterTo("maya")), Closed)
+	if has := w.has(); len(has) != 1 || has[0].State != email.StateChecked {
+		t.Errorf("the book has %+v, want the word alone", has)
+	}
 }
 
 // TestAPanicEndsItsTalkAlone has each question of an honest email panic in turn. The client
