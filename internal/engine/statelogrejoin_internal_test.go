@@ -387,6 +387,14 @@ func serveAdvancedDonor(t *testing.T, e *Engine, back *Backends, q *jetstream.Qu
 	at statelog.Position, last uint64, offered *staleOffer) statelog.Manifest {
 
 	t.Helper()
+	return serveDonorNamed(t, "donor", e, back, q, running, at, last, offered)
+}
+
+// serveDonorNamed is [serveAdvancedDonor] for a peer named name, for a case with two.
+func serveDonorNamed(t *testing.T, name string, e *Engine, back *Backends, q *jetstream.Queue, running *runningLog,
+	at statelog.Position, last uint64, offered *staleOffer) statelog.Manifest {
+
+	t.Helper()
 	donorDir := t.TempDir()
 	replicated := filepath.Join(donorDir, "crewlet-replicated.db")
 	copyAdvancedTo(t, back, running, at, last, replicated)
@@ -402,7 +410,7 @@ func serveAdvancedDonor(t *testing.T, e *Engine, back *Backends, q *jetstream.Qu
 	}
 	snapDir := filepath.Join(donorDir, "snapshots")
 	snapper, err := statelog.NewSnapshotter(statelog.SnapshotDeps{
-		Domains: registered, File: donorNode.Replicated(), Dir: snapDir, NodeID: "donor",
+		Domains: registered, File: donorNode.Replicated(), Dir: snapDir, NodeID: name,
 		EngineVersion: "v0.0.0-test",
 		Recipients:    func(context.Context) (int, error) { return 1, nil },
 		Interval:      24 * time.Hour,
@@ -415,7 +423,7 @@ func serveAdvancedDonor(t *testing.T, e *Engine, back *Backends, q *jetstream.Qu
 		t.Fatalf("Take: %v", err)
 	}
 	serveDonor(t, e, q.Conn(), statelog.DonorDeps{
-		NodeID: "donor",
+		NodeID: name,
 		Dial:   func(context.Context) (*nats.Conn, error) { return q.DialOwned() },
 		Newest: func() (statelog.Manifest, bool) {
 			if offered == nil {

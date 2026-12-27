@@ -185,7 +185,7 @@ func TestAReanchorOpensNoGenerationAFloorStandsAt(t *testing.T) {
 			t.Fatalf("%s: publish the floor: %v", tc.name, err)
 		}
 		in, err := e.reanchorInputs(t.Context(), running)
-		if err != nil || in.Next() != tc.next || in.FloorUnread {
+		if err != nil || in.Next() != tc.next || in.FloorUnread != nil {
 			t.Errorf("over a floor at %s the next generation is %d (%v, unread %v), want %d", tc.name, in.Next(), err,
 				in.FloorUnread, tc.next)
 		}
@@ -195,7 +195,7 @@ func TestAReanchorOpensNoGenerationAFloorStandsAt(t *testing.T) {
 		}
 	}
 	fleet.failing.Store(true)
-	if in, err := e.reanchorInputs(t.Context(), running); err != nil || !in.FloorUnread {
+	if in, err := e.reanchorInputs(t.Context(), running); err != nil || in.FloorUnread == nil {
 		t.Errorf("a floor that can't be read is said to be one that isn't there (%v)", err)
 	}
 }

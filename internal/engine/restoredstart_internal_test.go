@@ -378,7 +378,7 @@ func trimBelow(t *testing.T, back *Backends, running *runningLog, to uint64) {
 	if err != nil {
 		t.Fatalf("read %s's floor: %v", name, err)
 	}
-	newest, _, err := running.log.Before(t.Context(), to)
+	newest, err := lastRemoved(t.Context(), running.log, running.domain, to)
 	if err != nil {
 		t.Fatalf("find the newest record of %s below %d: %v", name, to, err)
 	}
@@ -613,8 +613,14 @@ func TestWhatATrimRemovedIsSaidOfItsOwnStreamAlone(t *testing.T) {
 	if gone, err := s.removedOf(days)(t.Context(), made, 100); err != nil || gone != (statelog.Removed{Unstated: true}) {
 		t.Errorf("under a row nobody could read the rows are compared with %+v (%v), want nothing", gone, err)
 	}
-	if s.removedOf(worklet.Domain{}) != nil {
-		t.Error("a log that claims an identity is compared by what the trim removed")
+	// ON A LOG THAT CLAIMS AN IDENTITY the row's instant is the last removed record's alone.
+	if err := s.fleet.PutFloor(t.Context(), coord.TrimFloor{Domain: worklet.Domain{}.Name(), TrimTo: 40, Floor: 40, Removed: 40,
+		RemovedFrom: made, RemovedAt: made.Add(time.Minute), At: made.Add(time.Hour), By: "node-a"}); err != nil {
+		t.Fatalf("publish the tracker's floor: %v", err)
+	}
+	if gone, err := s.removedOf(worklet.Domain{})(t.Context(), made, 100); err != nil || !gone.NewestAt.IsZero() ||
+		gone.Below != 40 || !gone.LastAt.Equal(made.Add(time.Minute)) {
+		t.Errorf("of a log that claims an identity the trim says %+v (%v), want the last record's instant below 40", gone, err)
 	}
 	if _, err := unread.reach(days, 0, made, 100); !errors.Is(err, coord.ErrFloorUnreadable) {
 		t.Errorf("a copy was weighed against a row nobody could read (%v)", err)
