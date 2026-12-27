@@ -151,6 +151,12 @@ func (d *dispatcher) foldGroup(g *group, comp *llm.Completion, model string, liv
 	if g.turn != nil {
 		for i, tc := range g.turn.calls {
 			if !tc.Host {
+				if rec := ownRecord(tc, g.turn.own[i], live); rec != nil {
+					entries = append(entries, entry{
+						call:   llm.ToolCall{ID: tc.ID, Name: tc.Name, Arguments: tc.Arguments},
+						record: rec, offered: true,
+					})
+				}
 				continue
 			}
 			var rec *callRec
@@ -225,7 +231,7 @@ func (d *dispatcher) foldGroup(g *group, comp *llm.Completion, model string, liv
 		if rec != nil && rec.settled {
 			ex := Execution{
 				Round: g.round, Name: e.call.Name, Args: rec.args, CallID: rec.id,
-				Output: rec.result.Output, Failed: rec.result.Failed, Images: rec.images,
+				Output: rec.result.Output, OutputBytes: rec.whole, Failed: rec.result.Failed, Images: rec.images,
 				StartedAt: zeroIfRefused(rec, rec.started), Duration: rec.took,
 				Origin: rec.result.Origin, Server: rec.result.Server,
 				Source: rec.result.Source, Refusal: rec.result.Refusal(),
@@ -273,6 +279,29 @@ func (d *dispatcher) foldGroup(g *group, comp *llm.Completion, model string, liv
 		}
 	}
 	out.rounds = append(out.rounds, round)
+}
+
+// ownRecord is a call to a tool of the harness's own as the record holds a call to
+// one of the phase's, nil where the harness's record shows no answers. One still
+// open once its run is over has none, and nothing timed it.
+func ownRecord(tc llm.TurnCall, own ownCall, live bool) *callRec {
+	if own.asked.IsZero() {
+		return nil
+	}
+	rec := &callRec{id: tc.ID, name: tc.Name, args: tc.Arguments, argsErr: tc.ArgumentsError,
+		result: ToolResult{Source: OriginHarness}}
+	switch {
+	case tc.Answer != nil:
+		rec.settled, rec.started, rec.took = true, own.asked, own.answered.Sub(own.asked)
+		rec.result.Output, rec.result.Failed, rec.result.Origin = tc.Answer.Text, tc.Answer.Failed, OriginHarness
+		if tc.Answer.Bytes > len(tc.Answer.Text) {
+			rec.whole = tc.Answer.Bytes
+		}
+	case !live:
+		rec.settled = true
+		rec.result.Output, rec.result.Failed = unfinished(tc.Name), true
+	}
+	return rec
 }
 
 // zeroIfRefused is a call's start, or zero for one that never ran — zero is
@@ -351,7 +380,7 @@ func (d *dispatcher) inFlight(now time.Time) (int, time.Time) {
 			return c.round, d.modelStartLocked(now)
 		}
 	}
-	if n := len(d.turns); n > d.invTurns && d.turns[n-1].awaiting(-1, nil) {
+	if n := len(d.turns); n > d.invTurns && (d.turns[n-1].awaiting(-1, nil) || d.turns[n-1].working()) {
 		return last()
 	}
 	if d.state != stateOpen || d.pend != stateOpen {
@@ -377,6 +406,19 @@ func (d *dispatcher) running() []RunningCall {
 			out = append(out, RunningCall{
 				ID: c.id, Round: c.round, Name: c.recorded(), Args: c.args, StartedAt: c.started.UTC(),
 			})
+		}
+	}
+	if !d.active {
+		return out
+	}
+	for _, t := range d.turns[d.invTurns:] {
+		for i, own := range t.own {
+			if own.open() {
+				c := t.calls[i]
+				out = append(out, RunningCall{
+					ID: c.ID, Round: t.round, Name: c.Name, Args: c.Arguments, StartedAt: own.asked.UTC(),
+				})
+			}
 		}
 	}
 	return out

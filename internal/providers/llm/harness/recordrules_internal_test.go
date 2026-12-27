@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/providers/llm"
+	"github.com/crewlet/crewlet/internal/providers/llm/harness/childrun"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 )
 
@@ -354,9 +355,9 @@ func TestAFileRecordIsTakenByAFirstLineNamingTheRun(t *testing.T) {
 	// Another run's record, then ours begun but its first line unfinished.
 	write("a-other.jsonl", `{"cwd":"/elsewhere"}`+"\n"+`{"line":"OTHER"}`+"\n")
 	write("b-ours.jsonl", `{"cwd":`)
-	time.Sleep(3 * tailPoll)
+	time.Sleep(3 * childrun.Poll)
 	write("b-ours.jsonl", `{"cwd":`+jsonString(work)+`}`+"\n"+`{"line":"OURS"}`+"\n")
-	time.Sleep(3 * tailPoll)
+	time.Sleep(3 * childrun.Poll)
 	close(stop)
 	wait()
 	mu.Lock()
@@ -409,9 +410,9 @@ func TestAFileRecordIsTakenByTheEventThatNamesTheRun(t *testing.T) {
 	}
 	write("a-other.jsonl", header+bind("/elsewhere")+`{"line":"OTHER"}`+"\n")
 	write("b-ours.jsonl", header)
-	time.Sleep(3 * tailPoll)
+	time.Sleep(3 * childrun.Poll)
 	write("b-ours.jsonl", header+bind(work)+`{"line":"OURS"}`+"\n")
-	time.Sleep(3 * tailPoll)
+	time.Sleep(3 * childrun.Poll)
 	close(stop)
 	wait()
 	mu.Lock()

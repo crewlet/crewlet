@@ -87,22 +87,16 @@ export const accessApi = {
       )
     ).body as AccessAnswer,
   /**
-   * A credential a person made at the vendor for a seat (Expo's robot token),
-   * for the engine to check and seal. A refusal says why beside the field; the
-   * value is never echoed.
+   * A credential a person made at the vendor for a seat (a DigitalOcean
+   * token), for the engine to check and seal. A refusal says why beside the
+   * field; the value is never echoed.
    */
-  credential: async (
-    kind: string,
-    handle: string,
-    lane: string,
-    value: string,
-    options: { stepUpRequestedBy?: string } = {},
-  ) =>
+  credential: async (kind: string, handle: string, lane: string, value: string) =>
     (
       await rest.request(
         "POST",
         `/setup/integrations/${pathSegment(kind)}/access/seats/${pathSegment(handle)}/${pathSegment(lane)}/credential`,
-        { body: { value }, ...options },
+        { body: { value } },
       )
     ).body as AccessCredentialAnswer,
   /**

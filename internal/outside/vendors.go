@@ -22,20 +22,6 @@ const (
 	GoogleCloudCredentialURL = GoogleCloudConsoleURL + "apis/credentials"
 	GoogleCloudAudienceURL   = GoogleCloudConsoleURL + "auth/audience"
 
-	ExpoDashboardURL    = "https://expo.dev/"
-	ExpoAccessTokensURL = "https://expo.dev/accounts/{account_name}/settings/access-tokens"
-
-	// DatadogAppHost is the default site's web app, which a setup step links
-	// before the company has named its site.
-	DatadogAppHost     = "app.datadoghq.com"
-	DatadogAPIKeysURL  = "https://" + DatadogAppHost + "/" + datadogAPIKeysPath
-	DatadogAppKeysURL  = "https://" + DatadogAppHost + "/" + datadogAppKeysPath
-	DatadogWebhooksURL = "https://" + DatadogAppHost + "/" + datadogWebhooksPath
-	datadogAPIKeysPath = "organization-settings/api-keys"
-	datadogAppKeysPath = "organization-settings/application-keys"
-	// datadogWebhooksPath is the Webhooks integration's tile.
-	datadogWebhooksPath = "integrations/webhooks"
-
 	CloudflareDashboardURL = "https://dash.cloudflare.com/"
 	CloudflareAPITokensURL = "https://dash.cloudflare.com/?to=/:account/api-tokens"
 
@@ -82,7 +68,7 @@ const (
 // value, compiled at first use: Gitlet's push hook is this binary and pays
 // every package's init (cmd/crewlet's TestTheHookPaysLittleForTheEnginesInit).
 type grammars struct {
-	digits, packageName, gcpProject, slug, expoProject, hex32, hostname, orgID, ghLogin, glGroup,
+	digits, packageName, gcpProject, slug, hex32, hostname, orgID, ghLogin, glGroup,
 	repo, glProject, consolePath, awsRegion, scSite *regexp.Regexp
 }
 
@@ -92,7 +78,6 @@ func compileGrammars() grammars {
 		packageName: regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+$`),
 		gcpProject:  regexp.MustCompile(`^[a-z][a-z0-9-]{4,28}[a-z0-9]$`),
 		slug:        regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`),
-		expoProject: regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$`),
 		hex32:       regexp.MustCompile(`^[0-9a-f]{32}$`),
 		hostname:    regexp.MustCompile(`^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$`),
 		orgID:       regexp.MustCompile(`^[0-9A-Za-z-]{1,64}$`),
@@ -106,24 +91,6 @@ func compileGrammars() grammars {
 		awsRegion:   regexp.MustCompile(`^[a-z]{2}(?:-gov|-iso[a-z]?)?-[a-z]+-[0-9]$`),
 		scSite:      regexp.MustCompile(`^(?:sc-domain:[a-z0-9.-]{1,253}|https?://[a-z0-9.-]{1,253}(?::[0-9]{1,5})?/[^?#\s]*)$`),
 	}
-}
-
-// datadogHosts are the web app of each Datadog site, in config.DatadogSites'
-// order: a regional site is its own host, a bare domain's app is on `app.`.
-func datadogHosts() []string {
-	out := make([]string, 0, len(config.DatadogSites))
-	for _, site := range config.DatadogSites {
-		out = append(out, datadogHost(site))
-	}
-	return out
-}
-
-// datadogHost is site's web app host.
-func datadogHost(site string) string {
-	if strings.Count(site, ".") > 1 {
-		return site
-	}
-	return "app." + site
 }
 
 // one is v alone, nil for an empty value.
@@ -180,16 +147,15 @@ func hostOf(deref func(string) string, base, def string) string {
 	return strings.ToLower(host)
 }
 
-// Vendors are every integration with pages, in the integrations
+// BuiltIn is every integration of this build with pages, in the integrations
 // catalogue's order.
-func Vendors() []Vendor { return vendors() }
+func BuiltIn() Set { return vendors() }
 
 // vendors are built at first use, as the grammars are.
-var vendors = sync.OnceValue(func() []Vendor {
+var vendors = sync.OnceValue(func() Set {
 	g := compileGrammars()
-	ddHosts := datadogHosts()
 	host := Param{Pattern: g.hostname, Host: true}
-	return []Vendor{
+	return Set{
 		{
 			Kind: "github", Hosts: []string{"github.com"},
 			Params: map[string]Param{"host": host, "org": {Pattern: g.ghLogin},
@@ -308,45 +274,6 @@ var vendors = sync.OnceValue(func() []Vendor {
 			},
 		},
 		{
-			Kind: "datadog", Hosts: ddHosts,
-			Params: map[string]Param{"site": {Hosts: ddHosts}},
-			Roots: []Root{
-				{ID: "home", Label: []string{"Datadog"}, URL: "https://{site}/"},
-				{ID: "site", Label: []string{"Datadog"}, URL: "https://{site}/", Tail: true},
-			},
-			Places: []Place{
-				{ID: "monitors", Root: "site", Tail: "monitors/manage", Label: []string{"Datadog", "Monitors"}},
-				{ID: "new_monitor", Root: "site", Tail: "monitors/create",
-					Label: []string{"Datadog", "Monitors", "New Monitor"}},
-				{ID: "api_keys", Root: "site", Tail: datadogAPIKeysPath,
-					Label: []string{"Datadog", "Organization Settings", "API Keys"}},
-				{ID: "application_keys", Root: "site", Tail: datadogAppKeysPath,
-					Label: []string{"Datadog", "Organization Settings", "Application Keys"}},
-				{ID: "users", Root: "site", Tail: "organization-settings/users",
-					Label: []string{"Datadog", "Organization Settings", "Users"}},
-				{ID: "roles", Root: "site", Tail: "organization-settings/roles",
-					Label: []string{"Datadog", "Organization Settings", "Roles"}},
-				{ID: "webhooks", Root: "site", Tail: datadogWebhooksPath,
-					Label: []string{"Datadog", "Integrations", "Webhooks"}},
-			},
-			Deny: []string{"account/login", "oauth2", "logout"},
-			// ONLY THE HOME TAKES THE DEFAULT SITE: a company's pages open at the
-			// site it names, never a guessed one (datadog.DefaultSite).
-			Values: func(c *config.Company, deref func(string) string) Values {
-				if c == nil {
-					return Values{"site": {DatadogAppHost}}
-				}
-				if c.Integrations.Datadog == nil || c.Integrations.Datadog.Provisioning == nil {
-					return Values{}
-				}
-				named := one(deref, c.Integrations.Datadog.Provisioning.Site)
-				if len(named) == 0 {
-					return Values{}
-				}
-				return Values{"site": {datadogHost(strings.ToLower(named[0]))}}
-			},
-		},
-		{
 			Kind: "cloudflare", Hosts: []string{"dash.cloudflare.com"},
 			Params: map[string]Param{"account_id": {Pattern: g.hex32}, "zone": {Pattern: g.hostname}},
 			Roots: []Root{
@@ -374,34 +301,6 @@ var vendors = sync.OnceValue(func() []Vendor {
 				}
 				p := c.Integrations.Cloudflare.Provisioning
 				return Values{"account_id": one(deref, p.AccountID), "zone": each(deref, p.Zones)}
-			},
-		},
-		{
-			Kind: "expo", Hosts: []string{"expo.dev"},
-			Params: map[string]Param{"account_name": {Pattern: g.slug},
-				"project": {Pattern: g.expoProject, Atlas: "expo.dev/{account_name}/", AtlasKind: "pipeline"}},
-			Roots: []Root{
-				{ID: "home", Label: []string{"Expo dashboard"}, URL: ExpoDashboardURL},
-				{ID: "account", Label: []string{"Expo", "{account_name}"},
-					URL: "https://expo.dev/accounts/{account_name}", Tail: true},
-				{ID: "project", Label: []string{"Expo", "{project}"}, Which: "project", Tail: true,
-					URL: "https://expo.dev/accounts/{account_name}/projects/{project}"},
-			},
-			Places: []Place{
-				{ID: "account", Root: "account", Label: []string{"Expo", "{account_name}"}},
-				{ID: "projects", Root: "account", Tail: "projects", Label: []string{"Expo", "{account_name}", "Projects"}},
-				{ID: "builds", Root: "project", Tail: "builds", Label: []string{"Expo", "{project}", "Builds"}},
-				{ID: "channels", Root: "project", Tail: "channels", Label: []string{"Expo", "{project}", "Channels"}},
-				{ID: "access_tokens", Root: "account", Tail: "settings/access-tokens",
-					Label: []string{"Expo", "{account_name}", "Access tokens"}},
-				{ID: "settings", Root: "home", Tail: "settings", Label: []string{"Expo", "Account settings"}},
-			},
-			Deny: []string{"login", "signup", "oauth"},
-			Values: func(c *config.Company, deref func(string) string) Values {
-				if c == nil || c.Integrations.Expo == nil || c.Integrations.Expo.Provisioning == nil {
-					return Values{}
-				}
-				return Values{"account_name": one(deref, c.Integrations.Expo.Provisioning.AccountName)}
 			},
 		},
 		{

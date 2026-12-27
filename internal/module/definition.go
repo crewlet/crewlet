@@ -42,12 +42,24 @@ type Definition struct {
 
 	Company Party
 	Agent   *Agent
+
+	// People is how the vendor knows the company's people, nil for a module that
+	// has no use for it.
+	People *People
+
 	Auths   []Auth
 	Answers Answers
 	Webhook *Webhook
 	Tools   []Tool
 	Checks  []Probe
 	Atlas   Atlas
+
+	// Pages are the vendor's own pages a person can be shown the way to. The
+	// first is the one shown where another can't be.
+	Pages []Page
+
+	// Jobs are the parts of the engine that the app is asked by.
+	Jobs Jobs
 
 	// Program is nil for a module that is its definition alone.
 	Program *Program
@@ -169,6 +181,7 @@ func (a at) definition() *Definition {
 		},
 		"company": func(v at) { v.object(v.partyKeys(&d.Company, companyHalf)) },
 		"agent":   func(v at) { d.Agent = v.agent() },
+		"people":  func(v at) { d.People = v.people() },
 		"auth": func(v at) {
 			v.named(maxAuths, func(name string, v at) { d.Auths = append(d.Auths, v.auth(name)); v.r.auths = append(v.r.auths, v) })
 		},
@@ -182,6 +195,10 @@ func (a at) definition() *Definition {
 		"checks": func(v at) {
 			v.named(maxProbes, func(name string, v at) { d.Checks = append(d.Checks, v.probe(name)) })
 		},
+		"pages": func(v at) {
+			v.named(maxPages, func(name string, v at) { d.Pages = append(d.Pages, v.page(name)) })
+		},
+		"jobs": func(v at) { d.Jobs = v.jobs() },
 	}, "format", "name", "version", "title", "summary", "category")
 	return d
 }

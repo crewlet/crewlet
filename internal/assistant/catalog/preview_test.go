@@ -153,8 +153,8 @@ var objectBodies = map[string]map[string]any{
 		"token_budget": map[string]any{"day": float64(1500000)},
 		catalog.SummaryKey: "Raise QA Engineer's daily token budget from 1,000,000 tokens " +
 			"to 1,500,000 tokens"},
-	"set_seat_access": {"seats": map[string]any{"qa": map[string]any{"datadog": map[string]any{
-		"enabled": true, "level": "role-ro"}}}},
+	"set_seat_access": {"seats": map[string]any{"qa": map[string]any{"gitlab": map[string]any{
+		"enabled": true, "level": "20"}}}},
 	"do_setup_step": {"values": map[string]any{"enabled": "true"}, "summary": "Turn Google Play on",
 		"if_match": "rev-4"},
 	// THE ROOM'S MEMBERSHIP AS THE CARD READ IT rides the call as its

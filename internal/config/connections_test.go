@@ -29,6 +29,7 @@ func stripeDefinition() *module.Definition {
 		Agent: &module.Agent{Party: module.Party{Settings: []module.Setting{
 			{Name: "nickname", Kind: module.SettingText, Label: "Nickname"},
 			{Name: "token", Kind: module.SettingSecret, Label: "Restricted key"},
+			{Name: "deputy", Kind: module.SettingAgent, Label: "Who stands in"},
 		}}},
 	}
 }
@@ -157,6 +158,42 @@ roles:
 	}
 }
 
+// WHOM A MODULE'S CALL IS PUT TO FIRST ARE PEOPLE, each named once, in both encodings.
+func TestAConnectionsApproversArePeople(t *testing.T) {
+	t.Parallel()
+	company := func(approvers string) *config.Company {
+		return connected(t, `integrations:
+  stripe: {approvers: [`+approvers+`], settings: {account: acme, secret_key: "${STRIPE_KEY}", live: true}}
+roles:
+  - {name: Ada}
+  - {name: Carol, kind: human}
+`, true)
+	}
+	wrong := company("carol, ada, nobody, carol")
+	want := []string{"integrations.stripe.approvers[1]", "integrations.stripe.approvers[2]", "integrations.stripe.approvers[3]"}
+	if got := moduleFaults(wrong.Validate()); !slices.Equal(got, want) {
+		t.Errorf("found %q, want %q", got, want)
+	}
+	if err := wrong.ValidateRunnable(); err != nil {
+		t.Errorf("a stored company does not run: %v", err)
+	}
+	c := company("carol")
+	if err := c.Validate(); err != nil {
+		t.Errorf("a person is refused: %v", err)
+	}
+	encoded, err := json.Marshal(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored, err := config.DecodeCompany(encoded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := stored.Integrations.Connections["stripe"].Approvers; !slices.Equal(got, []string{"carol"}) {
+		t.Errorf("stored, they are %q", got)
+	}
+}
+
 // AN AGENT IS TURNED ON WHERE THERE IS SOMETHING FOR IT, a form of its own or a
 // tool. One that is off may stand anywhere: an update that takes both away
 // leaves it so.
@@ -193,10 +230,10 @@ func TestAnAgentIsOnWhereAModuleHasSomethingForIt(t *testing.T) {
 func TestAnIntegrationOfTheEnginesOwnIsNoConnection(t *testing.T) {
 	t.Parallel()
 	var c config.Integrations
-	if err := json.Unmarshal([]byte(`{"expo": {}, "Slack": {}, "stripe": {}}`), &c); err != nil {
+	if err := json.Unmarshal([]byte(`{"gitlab": {}, "Slack": {}, "stripe": {}}`), &c); err != nil {
 		t.Fatal(err)
 	}
-	if len(c.Connections) != 1 || c.Expo == nil || c.Slack == nil {
+	if len(c.Connections) != 1 || c.GitLab == nil || c.Slack == nil {
 		t.Errorf("it reads as %+v", c)
 	}
 	c.Connections["slack"] = config.Connection{}
@@ -211,9 +248,9 @@ func TestAMisspeltIntegrationIsToldByItsName(t *testing.T) {
 	t.Parallel()
 	for _, doc := range []string{
 		"name: Acme\nintegrations:\n  gihub: {token: x}\n",
-		"name: Acme\nroles:\n  - name: Ada\n    integrations: {expoo: {level: viewer}}\n",
-		"name: Acme\nroles:\n  - name: Ada\n    integrations: {expoo: {enabled: true, level: viewer}}\n",
-		"name: Acme\nroles:\n  - name: Ada\n    integrations: {expoo: {scope: [x]}}\n",
+		"name: Acme\nroles:\n  - name: Ada\n    integrations: {gitlabb: {level: viewer}}\n",
+		"name: Acme\nroles:\n  - name: Ada\n    integrations: {gitlabb: {enabled: true, level: viewer}}\n",
+		"name: Acme\nroles:\n  - name: Ada\n    integrations: {gitlabb: {scope: [x]}}\n",
 	} {
 		_, err := config.ParseCompany([]byte(doc))
 		if err == nil || !strings.Contains(err.Error(), "the spelling of the integration's name") {
@@ -229,7 +266,7 @@ func TestAMissingAnswerIsToldAndNotRefused(t *testing.T) {
 	c := connected(t, `integrations:
   stripe: {settings: {account: acme}}
 roles:
-  - {name: Ada, integrations: {stripe: {enabled: true}}}
+  - {name: Ada, integrations: {stripe: {enabled: true, settings: {deputy: bob}}}}
   - {name: Bob, integrations: {stripe: {enabled: false}}}
 `, true)
 	if err := c.Validate(); err != nil {
@@ -760,7 +797,8 @@ func TestAConnectionsNameIsNoOtherPages(t *testing.T) {
 	t.Parallel()
 	c := connected(t, "", true)
 	for name, want := range map[string]bool{"stripe": true, "stripe_eu": true, "slack": false, "google_cloud": false,
-		"check_interval_seconds": false, "google": false, "store": false, "stripe-eu": false, "Stripe": false, "../secrets": false, "": false} {
+		"check_interval_seconds": false, "google": false, "store": false, "stripe-eu": false, "Stripe": false, "../secrets": false, "": false,
+		"work": false, "native": false, "work_eu": true} {
 		if got := config.IsConnectionName(name); got != want {
 			t.Errorf("%q is a connection's name: %v, want %v", name, got, want)
 		}
@@ -787,6 +825,30 @@ func TestACompanyHasAHundredConnectionsAtMost(t *testing.T) {
 	}
 	if err := c.ValidateRunnable(); err != nil {
 		t.Errorf("a node refuses to run what a newer build let in: %v", err)
+	}
+}
+
+// WHAT AN AGENT SIGNED IN WITH BEFORE IS NOBODY'S. It works until its vendor has ended it, and
+// is kept for that alone.
+func TestWhatWaitsToBeEndedIsHandedToNobody(t *testing.T) {
+	t.Parallel()
+	const old = "MODULE_STRIPE__RETIRED__ADA"
+	for ends, faults := range map[bool][2][]string{true: {{"roles[0]"}, {"roles[1]"}}, false: {nil, nil}} {
+		d := stripeDefinition()
+		if ends {
+			d.Agent.Revoke = &module.Request{Method: "POST"}
+		}
+		for role, want := range faults {
+			c := withModules(t, stripe+twoConnections)
+			if err := c.AttachModules(t.Context(), packages{stripeDigest: d}); err != nil {
+				t.Fatal(err)
+			}
+			c.Roles[role].Sandbox = &config.RoleSandbox{Env: map[string]string{"OLD": "${" + old + "}"}}
+			err := c.Validate()
+			if got := moduleFaults(err); !slices.Equal(got, want) || want != nil && !strings.Contains(err.Error(), old) {
+				t.Errorf("a module that ends one: %v. In the box of %s the company is refused at %q: %v", ends, c.Roles[role].Name, got, err)
+			}
+		}
 	}
 }
 
@@ -835,13 +897,38 @@ roles:
 	}
 
 	for _, kind := range []string{"stripe", "stripe_eu"} {
-		if !c.SeatAccessConnected(kind) || !c.SeatAccessMigratedFor(kind) || c.SeatAccessPending(kind) ||
-			c.SeatCredentialMode(kind, true) != config.SeatCredentialEngine {
-			t.Errorf("%s is connected %v, migrated %v, pending %v and %s", kind, c.SeatAccessConnected(kind),
-				c.SeatAccessMigratedFor(kind), c.SeatAccessPending(kind), c.SeatCredentialMode(kind, true))
+		if !c.SeatAccessConnected(kind) || c.SeatCredentialMode(kind, true) != config.SeatCredentialEngine {
+			t.Errorf("%s is connected %v and %s", kind, c.SeatAccessConnected(kind), c.SeatCredentialMode(kind, true))
 		}
 	}
-	if c.SeatAccessConnected("stripe_us") || c.SeatAccessMigratedFor("stripe_us") {
+	if c.SeatAccessConnected("stripe_us") {
 		t.Error("a connection nobody made is one")
+	}
+}
+
+// WHAT A VENDOR ISSUES FOR AN AGENT IS THE AGENT'S AS WELL, so no other agent names
+// it. Nothing keeps it, so it is not among the secrets the company reads.
+func TestWhatIsIssuedForAnAgentIsItsOwn(t *testing.T) {
+	t.Parallel()
+	d := stripeDefinition()
+	d.Agent.Keeps = []module.Keep{{Name: "access", Secret: true, Issued: &module.Issued{}}}
+	c := withModules(t, stripe+twoConnections)
+	if err := c.AttachModules(t.Context(), packages{stripeDigest: d}); err != nil {
+		t.Fatal(err)
+	}
+	const access = "CONNECTION_STRIPE_EU__STRIPE__ACCESS__ADA"
+	if ada, bob := c.SeatCredentialVariables("ada"), c.SeatCredentialVariables("bob"); ada[access] != "stripe_eu" || bob[access] != "" {
+		t.Errorf("Ada's credentials are %v, and Bob's %v", ada, bob)
+	}
+	if slices.ContainsFunc(c.VariablesRead(), func(r config.Reference) bool { return strings.Contains(r.Name, "__ACCESS__") }) {
+		t.Errorf("a value nothing keeps is among those the company reads: %v", c.VariablesRead())
+	}
+	c.Roles[0].Sandbox = &config.RoleSandbox{Env: map[string]string{"OWN": "${" + access + "}"}}
+	if err := c.Validate(); err != nil {
+		t.Errorf("Ada's own box may not name it: %v", err)
+	}
+	c.Roles[1].Sandbox = &config.RoleSandbox{Env: map[string]string{"THEIRS": "${" + access + "}"}}
+	if err := c.Validate(); !slices.Equal(moduleFaults(err), []string{"roles[1]"}) || !strings.Contains(err.Error(), "seat ada's own credential") {
+		t.Errorf("with it in Bob's box the company is refused at %q: %v", moduleFaults(err), err)
 	}
 }

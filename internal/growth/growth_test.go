@@ -28,7 +28,7 @@ func TestEveryClassHasItsHandling(t *testing.T) {
 		{growth.ClassRead, false, "", growth.LevelRead},
 		{growth.ClassOperate, false, "", growth.LevelOperate},
 		{growth.ClassPublic, true, delegated.KindPublicPost, growth.LevelOperate},
-		{growth.ClassSpend, true, delegated.KindAdSpend, growth.LevelOperate},
+		{growth.ClassSpend, true, delegated.KindSpend, growth.LevelOperate},
 		{growth.ClassAdmin, true, delegated.KindAccountAdmin, growth.LevelAdminister},
 		{growth.ClassNever, false, "", ""},
 	} {

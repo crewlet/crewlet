@@ -150,7 +150,7 @@ func (f *fakeAds) Prepare(_ context.Context, call growth.Call) (growth.Hold, err
 		return growth.Hold{}, f.refuse
 	}
 	return growth.Hold{Class: f.classOf(call), Binding: f.binding(),
-		Subject:  delegated.Subject(delegated.KindAdSpend, "c1", "60"),
+		Subject:  delegated.Subject(delegated.KindSpend, "c1", "60"),
 		Question: "May sre raise Summer sale's daily budget from 50.00 to 60.00 EUR?",
 		Context:  "sre asks to raise the daily budget of campaign c1.",
 		Ask: growth.Record{Connection: "eu", Account: "act_1", Target: "c1", Operation: f.binding(),
@@ -419,7 +419,7 @@ func TestAGrowthSpendOrAdminCallIsHeldForAnAdministrator(t *testing.T) {
 		Act() delegated.Kind
 	}
 	spend := byName[growthSpendTool].(held)
-	if spend.Approvers() != sandbox.HeldApproversAdmin || spend.Act() != delegated.KindAdSpend {
+	if spend.Approvers() != sandbox.HeldApproversAdmin || spend.Act() != delegated.KindSpend {
 		t.Errorf("the spend tool is answered by %q as %q", spend.Approvers(), spend.Act())
 	}
 	if r := spend.BeforeHold(asSeat("sre"), growthTurn(t, "sre"), nil); r != nil {
@@ -444,7 +444,7 @@ func TestAGrowthSpendOrAdminCallIsHeldForAnAdministrator(t *testing.T) {
 	if err := ask.Validate(); err != nil {
 		t.Fatalf("the held spend call does not validate: %v", err)
 	}
-	if h.Approvers != sandbox.HeldApproversAdmin || h.Act != string(delegated.KindAdSpend) ||
+	if h.Approvers != sandbox.HeldApproversAdmin || h.Act != string(delegated.KindSpend) ||
 		h.Binding != ads.binding() || h.LapsesAt.IsZero() ||
 		len(ask.Decision.Options) != 2 || ask.Question != "May sre raise Summer sale's daily budget from 50.00 to 60.00 EUR?" {
 		t.Errorf("the held call is %+v asked %q with %d options", h, ask.Question, len(ask.Decision.Options))

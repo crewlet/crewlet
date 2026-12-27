@@ -388,11 +388,6 @@ exactly these, under GitHub's names. A seat's `code.access`
   goes to people rather than a delegate. A private repository on a plan without
   branch protection requires no check of its own, so a delegation rule names the
   check runs its merges and deploys need ([Checks a rule requires](../guides/delegated-decisions.md#checks-a-rule-requires)).
-- **Seats migrated from tiers** keep exactly what their tier granted:
-  `read_only` holds Contents, Issues, Pull requests, Checks, Actions and
-  Deployments at Read-only; `review` raises Issues and Pull requests to Read and
-  write; `full_access` raises Contents and Checks too, plus Workflows where the
-  seat had opted in.
 
 ### On, off and remove
 
@@ -959,17 +954,19 @@ issue, which would lose every reviewer.
 
 ## Pull request previews in chat
 
-A link in a [Chatlet](../concepts/chatlet.md) message to a pull request on
-github.com is drawn with a preview: the repository and number, the title, the
+A link in a [Chatlet](../concepts/chatlet.md) message to a pull request on the
+company's GitHub is drawn with a preview: the repository and number, the title, the
 state (open, draft, merged or closed) and its size in lines added and removed.
-Nothing else is read: no description, no comments, nothing about its author.
+Nothing else is read: no description, no comments, nothing about its author. A
+change at [a module's code host](../guides/delegated-decisions.md#a-code-host-from-a-module)
+is previewed the same way.
 
-- **Only github.com, and only the company's own code.** A preview is read for
-  `https://github.com/{owner}/{repo}/pull/{number}` (or a tab of that page)
-  and only when `{owner}` is an owner the GitHub configuration names: the
-  provisioning `org`, or the owner of a repository a seat works in. A link to
-  any other pull request, to an Enterprise Server, or to anything else is a
-  plain link, and nothing is fetched. The address in the message is never
+- **Only the company's own code.** A preview is read for
+  `https://github.com/{owner}/{repo}/pull/{number}` (or a tab of that page), on
+  the company's Enterprise Server where it has one, and only when `{owner}` is an
+  owner the GitHub configuration names: the provisioning `org`, or the owner of a
+  repository a seat works in. A link to anything else is a plain link, and
+  nothing is fetched. The address in the message is never
   fetched itself: the engine reads the pull request from GitHub's API by owner,
   repository and number.
 - **Read with the company's credential.** The read goes through the agents'

@@ -1,10 +1,13 @@
 package config
 
 import (
+	"fmt"
 	"regexp"
 	"slices"
 	"strings"
 	"sync"
+
+	"github.com/crewlet/crewlet/internal/envref"
 )
 
 // CodeOwners is the owners a code host's configuration names: each of owners
@@ -28,6 +31,55 @@ func CodeOwners(owners, paths []string, expand func(string) string) []string {
 	}
 	slices.Sort(out)
 	return out
+}
+
+// HasCodeHost reports whether the company runs a code host whose changes the engine
+// reads (internal/codehost): GitHub, or a connection to a module that does that job.
+func (c *Company) HasCodeHost() bool {
+	if c.Integrations.GitHub != nil && c.Integrations.GitHub.Enabled {
+		return true
+	}
+	return slices.ContainsFunc(c.Connections(), func(name string) bool {
+		d, read := c.Connected(name)
+		return read && d.Jobs.CodeHost != nil
+	})
+}
+
+// writtenOwners are the owners whose code is the company's at its code hosts, and whether
+// all of them are known here: one behind a ${VAR}, or that a module's program finds, is
+// known only where it is read, and so is whether a module nobody has read hosts code.
+func (c *Company) writtenOwners() ([]string, bool) {
+	written := func(v string) string { return v }
+	var out []string
+	if gh := c.Integrations.GitHub; gh != nil && gh.Enabled {
+		if !c.namesGitHubOwners() {
+			return nil, false
+		}
+		out = c.GitHubOwners(written)
+	}
+	for _, name := range c.Connections() {
+		d, read := c.Connected(name)
+		switch {
+		case !read:
+			return nil, false
+		case d.Jobs.CodeHost == nil:
+			continue
+		}
+		all, answers := true, c.Integrations.Connections[name].Settings
+		out = append(out, d.Jobs.CodeHost.Owners(func(place string) (any, bool, error) {
+			v, ok, err := d.Value(place, func(place string) (any, bool, error) {
+				v, ok := answers[strings.TrimPrefix(place, "company.")]
+				return v, ok, nil
+			})
+			all = all && ok && err == nil && !envref.Has(fmt.Sprint(v))
+			return v, ok, err
+		})...)
+		if !all {
+			return nil, false
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out), true
 }
 
 // GitHubOwners is the owners the company's GitHub configuration names: its

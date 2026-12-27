@@ -17,6 +17,7 @@ program:
     - {post: https://api.meter.example.com/graphql, when: {json.operationName: [Usage, Members]}}
     - {post: "https://{company.region.host}.meter.example.com/v1/*/search"}
     - {put: https://api.meter.example.com/v1/preview, when: {query.dry_run: "true", form.mode: plan}}
+    - {delete: https://api.meter.example.com/v1/projects/0, body: "{}"}
 
 company:
   settings:

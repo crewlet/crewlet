@@ -11,7 +11,7 @@
  * What a card also shows is read where the card reads it, so a card and the
  * dialog it opens can never name a seat two ways: a seat's handle is the one
  * its node carries (`model/draft.handleOf`), and the seat a reported handle
- * names and the Datadog fallback come from `chartModel.ts`.
+ * names and the settings that name a seat come from `chartModel.ts`.
  *
  * ONLY A CHECK OF THE DRAFT AS IT STANDS. A check still out, or one that
  * answered for an older draft, describes a company the operator has since
@@ -67,6 +67,7 @@ import {
   type DraftUnit,
 } from "./model/draft.ts";
 import { handleProblem, unitKeyProblem } from "./model/identity.ts";
+import { connectionTitle, moduleConnections } from "~/lib/connectedApps.ts";
 import { getPath, isRecord } from "./model/json.ts";
 import { checkedDocument, type BuilderState } from "./model/reducer.ts";
 
@@ -209,10 +210,8 @@ export type Tool =
   | "gitlab"
   | "jira"
   | "confluence"
-  | "datadog"
   | "atlassian"
   | "cloudflare"
-  | "expo"
   | "digitalocean"
   | "scaleway"
   | "aws"
@@ -232,10 +231,8 @@ export const TOOL_NAMES: Readonly<Record<Tool, string>> = {
   gitlab: "GitLab",
   jira: "Jira",
   confluence: "Confluence",
-  datadog: "Datadog",
   atlassian: "Atlassian",
   cloudflare: "Cloudflare",
-  expo: "Expo",
   digitalocean: "DigitalOcean",
   scaleway: "Scaleway",
   aws: "AWS",
@@ -254,8 +251,8 @@ export const TOOL_NAMES: Readonly<Record<Tool, string>> = {
  * is present.
  *
  * PRESENCE, NOT `enabled`, which is the reading the builder's operations use
- * too (`model/operations.ts` refuses a Datadog fallback without the block and
- * never creates one). A block with `enabled` off is still the company's
+ * too (`model/seatSettings.ts` writes a setting only into a block that is there
+ * and never creates one). A block with `enabled` off is still the company's
  * settings for that tool, and a seat's field under it is what applies when the
  * tool is switched on. A field for a tool with no
  * block at all would read as a working setting and do nothing, so the editor
@@ -436,27 +433,25 @@ export function toolServersOf(seat: ConfigRole, home: DraftUnit | undefined): Se
 
 /**
  * The seat blocks each provisioning vendor keeps an account for, by their key
- * under `roles[].integrations` (`config.SeatAccessLanes`): GitLab's, Datadog's,
- * Expo's, AWS's and Google Cloud's own, and Atlassian's two products over its
- * one account. A seat is enrolled with a vendor by having one of them on. Its
+ * under `roles[].integrations` (`config.SeatAccessLanes`): GitLab's,
+ * AWS's and Google Cloud's own, and Atlassian's two products over its one
+ * account. A seat is enrolled with a vendor by having one of them on. Its
  * `mcp_env` says nothing about it: the engine seals each account's credential
  * under a name of its own and refuses one written there for a managed
  * integration.
  */
 const VENDOR_LANES = {
   gitlab: ["gitlab"],
-  datadog: ["datadog"],
   atlassian: ["jira", "confluence"],
-  expo: ["expo"],
   aws: ["aws"],
   google_cloud: ["google_cloud"],
 } as const;
 
 /**
  * What exists at the vendors for a seat, by name, never by value: its own
- * GitHub App and Slack app, the GitLab, Datadog, Atlassian and
- * Google Cloud accounts it is enrolled for, and its Expo robot. Each stays when
- * the seat is deleted or stops being an agent, until somebody decommissions it.
+ * GitHub App and Slack app, and the GitLab, Atlassian, AWS and
+ * Google Cloud accounts it is enrolled for. Each stays when the seat is
+ * deleted or stops being an agent, until somebody decommissions it.
  *
  * NOTHING FOR A SEAT THIS DRAFT CREATED: it was never saved, so no engine
  * made anything for it anywhere. And an account is named only where the seat
@@ -467,10 +462,6 @@ const VENDOR_LANES = {
  *
  * NOTHING FOR CLOUDFLARE: a seat's token is all it has there, and the engine
  * deletes it once the seat is off or gone, so nothing is left to decommission.
- *
- * AN EXPO ROBOT STAYS until a person deletes it at Expo: Crewlet drops the
- * seat's token at once, but only a person can delete a robot there, or keep
- * it, so it is named wherever the seat is enrolled at a connected Expo.
  *
  * NOTHING FOR DIGITALOCEAN: a seat's token is all it has there, and Crewlet
  * revokes it itself once the seat is off or gone, so nothing is left to
@@ -504,14 +495,7 @@ export function vendorIdentities(state: BuilderState, seat: DraftSeat): string[]
   if (hasGitLabProvisioning(company) && enrolled("gitlab")) {
     out.push("its GitLab service account");
   }
-  if (
-    isRecord(getPath(company, ["integrations", "datadog", "provisioning"])) &&
-    enrolled("datadog")
-  ) {
-    out.push("its Datadog service account");
-  }
   if (isConnected(company, "atlassian") && enrolled("atlassian")) out.push("its Atlassian account");
-  if (isConnected(company, "expo") && enrolled("expo")) out.push("its Expo robot");
   if (isConnected(company, "aws") && enrolled("aws")) out.push("its AWS IAM role");
   if (isConnected(company, "google_cloud") && enrolled("google_cloud")) {
     out.push("its Google Cloud service account");
@@ -542,23 +526,12 @@ export function moduleAccounts(
   for (const { name, module } of moduleConnections(state.draft.company)) {
     if (getPath(seat.data, ["integrations", name, "enabled"]) !== true) continue;
     const row = installed?.find((m) => m.name === module);
-    const where = row ? (name === module ? row.title : `${row.title} (${name})`) : name;
+    const where = row ? connectionTitle({ name, module }, row.title) : name;
     if (!row) out.left.push(`its account at ${where}, if it has one`);
     else if (row.asks.accounts) out.turnedOff.push(where);
     else if (row.asks.secrets.some((s) => s.agents)) out.left.push(`its account at ${where}`);
   }
   return out;
-}
-
-/** The company's connections to installed modules, each naming its own or bearing its name. */
-export function moduleConnections(company: CompanyDocument): { name: string; module: string }[] {
-  const modules = getPath(company, ["modules"]);
-  if (!isRecord(modules)) return [];
-  return Object.entries(company.integrations ?? {}).flatMap(([name, block]) => {
-    const named = getPath(block, ["module"]);
-    const module = typeof named === "string" && named !== "" ? named : name;
-    return Object.hasOwn(modules, module) ? [{ name, module }] : [];
-  });
 }
 
 // ---------------------------------------------------------------------------

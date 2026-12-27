@@ -152,7 +152,7 @@ describe("the engine's answers about a node", () => {
 describe("integrations", () => {
   test("a tool is connected when its block is present, whatever it holds", () => {
     const company = fixtureCompany();
-    expect(isConnected(company, "datadog")).toBe(true);
+    expect(isConnected(company, "gitlab")).toBe(true);
     expect(isConnected(company, "slack")).toBe(false);
     expect(isConnected({ integrations: { jira: { enabled: false } } }, "jira")).toBe(true);
     expect(hasGitLabProvisioning(company)).toBe(true);
@@ -231,17 +231,15 @@ describe("credentials", () => {
     doc.integrations = {
       ...doc.integrations,
       atlassian: { org_id: "acme" },
-      datadog: { route_to: "sre", provisioning: { site: "datadoghq.eu" } },
       cloudflare: { enabled: true, account_id: "acct", api_token: "${CLOUDFLARE_API_TOKEN}" },
     };
     doc.units![0]!.roles![1]!.integrations = {
       confluence: { enabled: true },
-      datadog: { enabled: true, role: "r-ro" },
       cloudflare: { enabled: true, level: "operate" },
     };
     doc.units![1]!.roles![0]!.integrations = { gitlab: { enabled: true, access_level: 30 } };
     // The engine refuses a seat key in mcp_env, so it names no account.
-    doc.units![0]!.children![0]!.roles![0]!.mcp_env = { datadog: { DD_APP_KEY: "${SRE_DD}" } };
+    doc.units![0]!.children![0]!.roles![0]!.mcp_env = { jira: { JIRA_API_TOKEN: "${SRE_JIRA}" } };
     doc.units![0]!.children![0]!.roles![0]!.integrations = { jira: { enabled: false } };
     const state = keyedState(doc);
     const seat = (key: string) => {
@@ -249,10 +247,7 @@ describe("credentials", () => {
       if (found?.kind !== "seat") throw new Error(key);
       return found.node;
     };
-    expect(vendorIdentities(state, seat("seat:dev"))).toEqual([
-      "its Datadog service account",
-      "its Atlassian account",
-    ]);
+    expect(vendorIdentities(state, seat("seat:dev"))).toEqual(["its Atlassian account"]);
     expect(vendorIdentities(state, seat("seat:account-executive"))).toEqual([
       "its GitLab service account",
     ]);
@@ -274,31 +269,6 @@ describe("credentials", () => {
     });
     const qa = locate(added.draft, "new:qa");
     expect(qa?.kind === "seat" && vendorIdentities(added, qa.node)).toEqual([]);
-  });
-
-  // AN EXPO ROBOT STAYS AT EXPO until a person deletes it there, so deleting a
-  // seat that is on at Expo names it; a seat that is off there has none.
-  // Mutation: drop Expo from the vendor lanes and the robot goes unnamed.
-  test("an Expo seat names the robot a person deletes at Expo", () => {
-    const doc = fixtureCompany();
-    doc.integrations = {
-      ...doc.integrations,
-      expo: { enabled: true, provisioning: { account_name: "acme" } },
-    };
-    doc.units![0]!.children![0]!.roles![0]!.integrations = {
-      expo: { enabled: true, level: "developer" },
-    };
-    const state = keyedState(doc);
-    const sre = locate(state.draft, "seat:sre");
-    if (sre?.kind !== "seat") throw new Error("seat:sre");
-    expect(isConnected(doc, "expo")).toBe(true);
-    expect(TOOL_NAMES.expo).toBe("Expo");
-    expect(vendorIdentities(state, sre.node)).toEqual(["its Expo robot"]);
-    doc.units![0]!.children![0]!.roles![0]!.integrations = { expo: { enabled: false } };
-    const off = keyedState(doc);
-    const offSeat = locate(off.draft, "seat:sre");
-    if (offSeat?.kind !== "seat") throw new Error("seat:sre");
-    expect(vendorIdentities(off, offSeat.node)).toEqual([]);
   });
 
   // A DIGITALOCEAN TOKEN LEAVES WITH ITS SEAT: Crewlet revokes it itself once
@@ -377,7 +347,7 @@ describe("credentials", () => {
   // A GOOGLE CLOUD SERVICE ACCOUNT OUTLIVES ITS SEAT: the engine disables it
   // when the seat goes and deletes it only when somebody removes it, so a seat
   // enrolled at Google Cloud names it. One not enrolled names nothing, by the
-  // rule GitLab's and Datadog's accounts follow.
+  // rule GitLab's accounts follow.
   test("a Google Cloud seat names its service account to decommission", () => {
     const doc = fixtureCompany();
     doc.integrations = {

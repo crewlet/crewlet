@@ -15,8 +15,7 @@ import (
 // GitHub has no roles for an app, only PERMISSIONS held at No access,
 // Read-only or Read and write, over some or all of an organization's
 // repositories. A seat stores and the dashboard shows exactly that: GitHub's
-// permission keys, level spellings and settings-page names. The retired tiers
-// ([Tier]) survive only as the migration's source ([TierPermissions]).
+// permission keys, level spellings and settings-page names.
 //
 // A CLOSED CATALOGUE: a seat holds only [SeatPermissions]. Every other
 // permission is useless to an agent or lets it escape its limits ([Denied]),
@@ -89,9 +88,7 @@ var SeatPermissions = []Permission{
 	{Key: PermissionPullRequests, Name: "Pull requests", Levels: []Level{LevelRead, LevelWrite}},
 	{Key: PermissionChecks, Name: "Checks", Levels: []Level{LevelRead, LevelWrite}},
 	{Key: PermissionActions, Name: "Actions", Levels: []Level{LevelRead, LevelWrite}},
-	// OFFERED SO NOTHING IS LOST IN THE MIGRATION: every tier carried
-	// Deployments (Read-only), which is how an agent reads a deployment's
-	// status, and a migrated seat keeps it.
+	// OFFERED because Read-only is how an agent reads a deployment's status.
 	{Key: PermissionDeployments, Name: "Deployments", Levels: []Level{LevelRead, LevelWrite}},
 	// WRITE ONLY, which is GitHub's rule rather than this engine's: the
 	// permission exists to let a push change a workflow file, so there is
@@ -315,33 +312,6 @@ func Names(keys []string) string {
 		names = append(names, words.Said(key))
 	}
 	return words.And(names)
-}
-
-// TierPermissions is what a seat stored under the retired tiers holds in
-// GitHub's terms: the migration source, and nothing else reads it.
-//
-// Every permission the tier carried, in the catalogue's keys, so a migrated
-// seat's tokens carry exactly what they did; a test holds that none is dropped.
-//
-// WORKFLOWS ONLY AT FULL ACCESS: the opt-in was a seat's own and the earlier
-// engine granted it to a full-access seat alone, so an unvalidated document
-// that opted a review seat in migrates without it.
-//
-// The second result reports a tier this package knew, as [ParseTier]'s does,
-// so the migration reports a typo rather than silently migrating the default.
-func TierPermissions(tier string, workflows bool) (Permissions, bool) {
-	parsed, ok := ParseTier(tier)
-	held := parsed.Permissions()
-	if workflows && parsed == TierFullAccess {
-		held[PermissionWorkflows] = string(LevelWrite)
-	}
-	out := Permissions{}
-	for _, perm := range SeatPermissions {
-		if level := Level(held[perm.Key]); level != LevelNone {
-			out[perm.Key] = level
-		}
-	}
-	return out, ok
 }
 
 // catalogueNames is every offered permission's name, for a refusal.

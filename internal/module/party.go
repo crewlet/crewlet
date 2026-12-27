@@ -4,9 +4,12 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"regexp"
 	"slices"
 	"time"
+
+	"gopkg.in/yaml.v3"
 
 	"github.com/crewlet/crewlet/internal/vendortext"
 	"github.com/crewlet/crewlet/internal/whsec"
@@ -199,12 +202,55 @@ func (m Make) New() string {
 // never sealed, and asked for again before it ends.
 type Issued struct {
 	Request Request
-	Value   Path
+
+	// Value is where the answer says it. A credential that is several values,
+	// good only together, has Parts in its place, and a place then names one
+	// of them (`agent.session.key`).
+	Value Path
+	Parts []Kept
 
 	// Expires is where the answer says when it ends, read by [Ends], and
 	// Lasts how long it lives where the answer never says. One of the two.
 	Expires Path
 	Lasts   time.Duration
+}
+
+// Read is the credential an answer brings, as the one text it is held as, or
+// the path the answer has nothing at.
+//
+// PARTS ARE ONE TEXT, a JSON object of them: whoever holds it, hands it on or
+// compares it has all of one answer, never one part of it beside another's.
+func (i *Issued) Read(answer Doc) (text string, lacks Path) {
+	if len(i.Parts) == 0 {
+		if text, _ = i.Value.First(answer); text == "" {
+			return "", i.Value
+		}
+		return text, Path{}
+	}
+	parts := make(map[string]string, len(i.Parts))
+	for _, p := range i.Parts {
+		v, _ := p.From.First(answer)
+		if v == "" {
+			return "", p.From
+		}
+		parts[p.Name] = v
+	}
+	whole, _ := json.Marshal(parts) // texts always encode
+	return string(whole), Path{}
+}
+
+// Part is the part of that name of a credential's text ([Issued.Read]), and the
+// text itself of one that has no parts, where no name is given.
+func (i *Issued) Part(text, name string) (string, bool) {
+	if len(i.Parts) == 0 {
+		return text, name == ""
+	}
+	var parts map[string]string
+	if json.Unmarshal([]byte(text), &parts) != nil {
+		return "", false
+	}
+	v, ok := parts[name]
+	return v, ok
 }
 
 // Check is a request made with the credentials as they are, and what its
@@ -247,9 +293,13 @@ type Account struct {
 
 	// Also are other ids the same account acts under.
 	Also []Path
+
+	// Shared says that several agents may have one account, each with a credential of
+	// its own: a personal token, say, is the person's who made it.
+	Shared bool
 }
 
-// Kept is where a kept value stands in an answer.
+// Kept is where a kept value, or one part of a credential, stands in an answer.
 type Kept struct {
 	Name string
 	From Path
@@ -261,6 +311,7 @@ const (
 	maxTodo      = 12
 	maxSettings  = 40
 	maxKeeps     = 24
+	maxParts     = 8
 	maxOptions   = 64
 	maxLabel     = 60
 	maxHint      = 160
@@ -370,7 +421,11 @@ func (a at) only() *Only {
 	return o
 }
 
-func (a at) shape() *Shape {
+func (a at) shape() *Shape { return a.shapeIn("") }
+
+// shapeIn is a shape whose pattern is read with flags, as a pattern begins with
+// them: `(?i)`.
+func (a at) shapeIn(flags string) *Shape {
 	var s Shape
 	a.object(keys{
 		"pattern": func(v at) {
@@ -380,7 +435,7 @@ func (a at) shape() *Shape {
 			}
 			// Held whole, so an author who leaves out the anchors has not
 			// let a value through that only contains a good one.
-			re, err := regexp.Compile(`\A(?:` + p + `)\z`)
+			re, err := regexp.Compile(flags + `\A(?:` + p + `)\z`)
 			if err != nil {
 				v.fail("is no pattern: %s", err)
 				return
@@ -426,10 +481,16 @@ func (a at) issued(half half) *Issued {
 	var i Issued
 	known := a.requestKeys(&i.Request, spot{half: half})
 	known["value"] = func(v at) { i.Value = v.pathInto() }
+	known["parts"] = func(v at) {
+		v.named(maxParts, func(name string, v at) { i.Parts = append(i.Parts, Kept{Name: name, From: v.pathInto()}) })
+	}
 	known["expires"] = func(v at) { i.Expires = v.pathInto() }
 	known["lasts"] = func(v at) { i.Lasts = v.span(time.Minute, 24*time.Hour) }
-	a.object(known, "value")
+	a.object(known)
 	a.request(&i.Request, half)
+	if i.Value.IsZero() == (len(i.Parts) == 0) {
+		a.fail("needs one of value, where the answer says the credential, and parts, for one that is several values")
+	}
 	if i.Expires.IsZero() == (i.Lasts == 0) {
 		a.fail("needs one of expires, where the answer says when it ends, and lasts")
 	}
@@ -453,9 +514,12 @@ func (a at) check(half half) Check {
 	}
 	known["by"] = func(v at) { c.By = oneOf(v, Bys) }
 	a.object(known)
+	if c.Account != nil {
+		a.r.accountOf(c)
+	}
 	if c.By == ByProgram {
-		if c.Request.written() || c.Keeps != nil || !c.Expires.IsZero() || c.Account != nil || !c.Level.IsZero() {
-			a.fail("is the program's, which makes its own requests and says what came of them: leave out all but by")
+		if c.Request.written() || c.Keeps != nil || !c.Expires.IsZero() || !c.Level.IsZero() {
+			a.fail("is the program's, which makes its own requests and says what came of them: leave out all but by, and shared under account")
 		}
 		if half == companyHalf {
 			a.asks(companyHalf)
@@ -473,10 +537,34 @@ func (a at) check(half half) Check {
 
 func (a at) account() *Account {
 	var acc Account
+	a.r.accountKeys = map[string]at{"": a}
+	is := func(name string, read func(at)) func(at) {
+		return func(v at) { a.r.accountKeys[name] = v; read(v) }
+	}
 	a.object(keys{
-		"id":   func(v at) { acc.ID = v.pathInto() },
-		"name": func(v at) { acc.Name = v.pathInto() },
-		"also": func(v at) { v.oneOrMore(8, func(v at) { acc.Also = append(acc.Also, v.pathInto()) }) },
-	}, "id")
+		"id":     is("id", func(v at) { acc.ID = v.pathInto() }),
+		"name":   is("name", func(v at) { acc.Name = v.pathInto() }),
+		"also":   is("also", func(v at) { v.oneOrMore(8, func(v at) { acc.Also = append(acc.Also, v.pathInto()) }) }),
+		"shared": is("shared", func(v at) { acc.Shared = v.flag() }),
+	})
 	return &acc
+}
+
+// accountOf holds what c says of an account to who looks: the file says where the
+// answer has it, and a program says that itself.
+func (r *reader) accountOf(c Check) {
+	_, id := r.accountKeys["id"]
+	if c.By == "" && !id && r.accountKeys[""].node.Kind == yaml.MappingNode {
+		r.accountKeys[""].fail("needs %q", "id")
+	}
+	for _, name := range []string{"id", "name", "also"} {
+		if v, there := r.accountKeys[name]; there && c.By == ByProgram {
+			v.fail("is the program's to say: leave it out")
+		}
+	}
+}
+
+// SharedAccounts reports whether several agents may have one account at the vendor.
+func (d *Definition) SharedAccounts() bool {
+	return d.Agent != nil && d.Agent.Check != nil && d.Agent.Check.Account != nil && d.Agent.Check.Account.Shared
 }

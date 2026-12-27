@@ -1,6 +1,8 @@
 package assistant
 
 import (
+	"slices"
+
 	"github.com/crewlet/crewlet/internal/assistant/catalog"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/outside"
@@ -31,9 +33,9 @@ func (t *turn) linkedByLocked(card wire.Card) {
 		if o == nil {
 			continue
 		}
-		for _, kind := range outside.Kinds() {
-			if outside.Allowed(kind, o.URL) {
-				t.linked[kind] = true
+		for _, v := range t.svc.vendors() {
+			if v.Allows(o.URL, nil) {
+				t.linked[v.Kind] = true
 			}
 		}
 	}
@@ -59,13 +61,11 @@ func (t *turn) unlinked() []string {
 	answer := t.answerText()
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	var out []string
-	for _, kind := range outside.Mentions(answer) {
-		if !t.linked[kind] {
-			out = append(out, kind)
-		}
-	}
-	return out
+	vendors := t.svc.vendors()
+	return slices.DeleteFunc(vendors.Mentions(answer), func(kind string) bool {
+		named, _ := vendors.Vendor(kind)
+		return slices.ContainsFunc(vendors, func(v outside.Vendor) bool { return t.linked[v.Kind] && v.Same(named) })
+	})
 }
 
 // reviewOutside is the loop's review of the answer ([toolloop.Config.Review]):
@@ -76,9 +76,9 @@ func (t *turn) reviewOutside(string) string {
 	if len(missed) == 0 {
 		return ""
 	}
-	names := make([]words.Said, 0, len(missed))
+	names, vendors := make([]words.Said, 0, len(missed)), t.svc.vendors()
 	for _, kind := range missed {
-		if v, ok := outside.VendorOf(kind); ok {
+		if v, ok := vendors.Vendor(kind); ok {
 			names = append(names, words.Said(v.Home().Label[0]))
 		}
 	}

@@ -86,14 +86,14 @@ func (p *Provider) planReadings(res *rawResult, at time.Time) ([]llm.LimitReadin
 	switch {
 	case res.timedOut:
 		return nil, fmt.Errorf("harness: the plan read did not answer within %s", planReadTimeout)
-	case res.unfinished() != "":
-		return nil, fmt.Errorf("harness: the plan read %s", res.unfinished())
-	case res.exitCode != 0:
-		said := firstLine(ansiEscape.ReplaceAllString(res.stderr, ""))
-		return nil, fmt.Errorf("harness: the plan read exited %d: %s", res.exitCode,
+	case res.Unfinished() != "":
+		return nil, fmt.Errorf("harness: the plan read %s", res.Unfinished())
+	case res.ExitCode != 0:
+		said := firstLine(ansiEscape.ReplaceAllString(res.Stderr, ""))
+		return nil, fmt.Errorf("harness: the plan read exited %d: %s", res.ExitCode,
 			clipBytes(redact.Secrets(said), maxStatusDetail))
 	}
-	doc, ok := decodeObject(strings.TrimSpace(res.stdout))
+	doc, ok := decodeObject(strings.TrimSpace(res.Stdout))
 	if !ok {
 		return nil, errors.New("harness: the plan read printed no JSON object")
 	}

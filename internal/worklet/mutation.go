@@ -34,6 +34,7 @@ var versionedFields = statelog.RecordFields{
 	{Name: "TaskPatch.ClearStart", Path: []string{"mutation", "clear_start"}},
 	{Name: "TaskPatch.ClearDue", Path: []string{"mutation", "clear_due"}},
 	{Name: "TaskPatch.ChangeSettled", Path: []string{"mutation", "change_settled"}},
+	{Name: "ChangeSettlement.Host", Path: []string{"mutation", "change_settled", "host"}},
 	{Name: "Comment.Withdrawal", Path: []string{"mutation", "comment", "withdrawal"}},
 	{Name: "MutationRecord.WorkingFor", Path: []string{"working_for"}},
 	{Name: "Comment.Act", Path: []string{"mutation", "comment", "act"}},

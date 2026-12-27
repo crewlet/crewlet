@@ -392,6 +392,9 @@ func (c *Connection) wording(agent string, read Lookup) func(vendortext.Text) ve
 		if agent == "" || half == "agent" && setting != nil {
 			return "{" + name + "}", true
 		}
+		if said, of := c.Module.LevelWords(name, c.agents()[agent].want.Level); of && half == "agent" {
+			return said, true
+		}
 		v, ok, err := c.Text(read, agent, place)
 		switch {
 		case link:

@@ -319,8 +319,7 @@ func (h *HeldCall) told(b provenance.Boundary) string {
 // called is the line naming the call, as the run is told it: who made it
 // (`You`, `It`) and whose turn ended (`your`, `its`).
 func (h *HeldCall) called(who, whose string) string {
-	return fmt.Sprintf("%s called `%s` on the `%s` MCP server, which asks a person before each "+
-		"call, and ended %s turn to wait.", who, h.Tool, h.Server, whose)
+	return fmt.Sprintf("%s called `%s`, which asks a person before each call, and ended %s turn to wait.", who, h.Tool, whose)
 }
 
 // heldContinuation is [Asked.Continuation] for a held call.

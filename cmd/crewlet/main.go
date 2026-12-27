@@ -344,6 +344,12 @@ Usage:
                               only what would change), or once somebody who got in
                               says so (-keep), where it moves who gets in and no
                               other node takes requests
+  crewlet fleet log <node>    What a node logged, the last hour unless -since says
+                              otherwise, for whoever has no account on its machine
+  crewlet fleet programs <node>  What runs on a node's machine and how much of it each
+                              program takes, watched for two seconds
+  crewlet fleet profile <node>  What a node's engine is busy with and what it waits
+                              for, by places in the code, watched for five seconds
   crewlet fleet broker <cmd>  The fleet broker's members, as the nodes advertise them
                               and as its metadata group counts them: list, and
                               remove a member that is gone for good
@@ -741,6 +747,8 @@ func validateConfigs(args []string, stdout, stderr io.Writer) error {
 			gitlet.ChecksFilePath+")")
 	asJSON := fs.Bool("json", false,
 		"emit {valid, tier, file, problems, warnings, summary} instead of prose")
+	offline := fs.Bool("offline", false,
+		"fetch no module: each one a company names is a warning that nobody checked it here")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -750,21 +758,21 @@ func validateConfigs(args []string, stdout, stderr io.Writer) error {
 	file, given := onePositional(fs, file)
 	if given > 1 {
 		fmt.Fprintln(stderr,
-			"usage: crewlet validate [<file.yaml>] [-tier auto|company|bootstrap|checks] [-json]\n"+
-				"   or: crewlet validate [-config <tier-a.yaml>] [-company <tier-b.yaml>] [-json]")
+			"usage: crewlet validate [<file.yaml>] [-tier auto|company|bootstrap|checks] [-offline] [-json]\n"+
+				"   or: crewlet validate [-config <tier-a.yaml>] [-company <tier-b.yaml>] [-offline] [-json]")
 		return errors.New("name at most one document")
 	}
 	if !Tier(*tier).Valid() {
 		return fmt.Errorf("-tier %q is not one of %s", *tier, words.Or(tiers))
 	}
 	if file != "" {
-		return validateOne(file, Tier(*tier), *asJSON, stdout)
+		return validateOne(file, Tier(*tier), *offline, *asJSON, stdout)
 	}
-	return validateBoth(cfg, *asJSON, stdout)
+	return validateBoth(cfg, *offline, *asJSON, stdout)
 }
 
 // validateOne checks the single document an operator named.
-func validateOne(file string, tier Tier, asJSON bool, stdout io.Writer) error {
+func validateOne(file string, tier Tier, offline, asJSON bool, stdout io.Writer) error {
 	res := newValidation(tier, file)
 	raw, err := os.ReadFile(file)
 	if err != nil {
@@ -820,7 +828,7 @@ func validateOne(file string, tier Tier, asJSON bool, stdout io.Writer) error {
 		return report(stdout, res, asJSON)
 	}
 
-	company, warnings, companyErr := checkCompany(raw, publishedModules())
+	company, warnings, companyErr := checkCompany(raw, publishedModules(), offline)
 	res.Warnings = warnings
 	if companyErr != nil {
 		res.Problems = config.Problems(companyErr)
@@ -851,20 +859,20 @@ type checkedCompany struct {
 // admission rule is already a problem, and advisories are noise beside a
 // refusal); a document that held up carries the whole set.
 //
-// ITS MODULES ARE FETCHED, and saved nowhere. One added as a file is a warning:
-// only the company's own nodes hold it.
-func checkCompany(raw []byte, modules config.ModuleReader) (*checkedCompany, []config.Warning, error) {
+// ITS MODULES ARE FETCHED, and saved nowhere. One added as a file, or any when
+// offline, is a warning.
+func checkCompany(raw []byte, modules config.ModuleReader, offline bool) (*checkedCompany, []config.Warning, error) {
 	company, err := config.ParseCompanyDocument(raw)
 	if err != nil {
 		return nil, []config.Warning{}, err
 	}
 	warnings := company.ReferenceWarnings()
-	files := filesOnly{ModuleReader: modules}
-	err = company.JudgeModules(context.Background(), &files, func(c *config.Company) error {
+	reader := fetching{ModuleReader: modules, offline: offline}
+	err = company.JudgeModules(context.Background(), &reader, func(c *config.Company) error {
 		return errors.Join(c.Validate(), c.ValidateHost(os.Geteuid()))
 	})
-	for _, name := range files.unread {
-		warnings = append(warnings, config.ModuleUnchecked(name))
+	for _, name := range reader.skipped {
+		warnings = append(warnings, company.ModuleUnchecked(name))
 		err = config.WithoutFaultsAt(err, []config.Path{{"modules", name}})
 	}
 	if err != nil {
@@ -875,8 +883,8 @@ func checkCompany(raw []byte, modules config.ModuleReader) (*checkedCompany, []c
 		return nil, warnings, err
 	}
 	all := company.Warnings()
-	for _, name := range files.unread {
-		all = append(all, config.ModuleUnchecked(name))
+	for _, name := range reader.skipped {
+		all = append(all, company.ModuleUnchecked(name))
 	}
 	return &checkedCompany{Company: company, epoch: epoch}, all, nil
 }
@@ -886,22 +894,27 @@ func publishedModules() config.ModuleReader {
 	return &modulekeep.Packages{Registry: registry.New(), Log: slog.Default()}
 }
 
-// filesOnly notes the modules a document names that were added as files.
-type filesOnly struct {
+// fetching reads the modules a document names from where each was published,
+// and notes the ones it does not look for.
+type fetching struct {
 	config.ModuleReader
-	unread []string
+	offline bool
+	skipped []string
 }
 
-func (f *filesOnly) Definition(ctx context.Context, name string, m config.Module) (*module.Definition, error) {
-	if m.Source == "" {
-		f.unread = append(f.unread, name)
+var errNotFetched = errors.New("its package was not fetched")
+
+func (f *fetching) Definition(ctx context.Context, name string, m config.Module) (*module.Definition, error) {
+	if f.offline || m.Source == "" {
+		f.skipped = append(f.skipped, name)
+		return nil, errNotFetched
 	}
 	return f.ModuleReader.Definition(ctx, name, m)
 }
 
 // validateBoth is the two-flag form: both tiers, reporting both's problems,
 // not just the first to fail.
-func validateBoth(cfg configFlags, asJSON bool, stdout io.Writer) error {
+func validateBoth(cfg configFlags, offline, asJSON bool, stdout io.Writer) error {
 	res := newValidation(TierAuto, "")
 	// Environment-only resolution for Tier A: see validateOne.
 	boot, bootErr := config.LoadBootstrap(*cfg.bootstrap, config.EnvOnly())
@@ -910,7 +923,7 @@ func validateBoth(cfg configFlags, asJSON bool, stdout io.Writer) error {
 	var company *checkedCompany
 	raw, companyErr := os.ReadFile(*cfg.company)
 	if companyErr == nil {
-		company, res.Warnings, companyErr = checkCompany(raw, publishedModules())
+		company, res.Warnings, companyErr = checkCompany(raw, publishedModules(), offline)
 	}
 	if err := errors.Join(bootErr, companyErr); err != nil {
 		res.Problems = config.Problems(err)
@@ -1074,10 +1087,15 @@ func runBesideEngine() error {
 // test already holds ([bindFunc]).
 func runEngine(args []string, stderr io.Writer, bind bindFunc, parent engineparent.Parent) (err error) {
 	log, installed := logging.Get("cli"), engineparent.Installed()
-	// THE LOG FILE CLOSES LAST: under LIFO the trace flush and the drain log before it,
-	// and what this engine tells its parent, or the file would lose the end it is for.
-	detachLogFile := func() {}
-	defer func() { detachLogFile() }()
+	// THE LOG FILE AND THE NODE'S OWN COPY CLOSE LAST: under LIFO the trace flush and the
+	// drain log before them, and what this engine tells its parent, or both would lose the
+	// end they are for. The node is let go of between the two, once nothing writes its copy.
+	var ends []func()
+	defer func() {
+		for _, end := range slices.Backward(ends) {
+			end()
+		}
+	}()
 	start := &engineStart{parent: parent}
 	defer func() { start.over(err, log); start.file.end() }()
 
@@ -1119,9 +1137,11 @@ func runEngine(args []string, stderr io.Writer, bind bindFunc, parent enginepare
 	// The log file opens as soon as the document naming it is read: what can
 	// still fail below (keyring, store, company activation) is what an
 	// operator reads there afterwards.
-	if detachLogFile, err = flags.logAsConfigured(boot); err != nil {
+	detachLogFile, err := flags.logAsConfigured(boot)
+	if err != nil {
 		return err
 	}
+	ends = append(ends, detachLogFile)
 	start.file.say()
 	// The failure ending this function is recorded before the file closes:
 	// main prints the error after return, when the file is shut, so a boot
@@ -1154,8 +1174,9 @@ func runEngine(args []string, stderr io.Writer, bind bindFunc, parent enginepare
 	if err != nil {
 		return err
 	}
-	defer release()
 	start.kept = true
+	nodeLog, endNodeLog := keepLog(boot)
+	ends = append(ends, release, endNodeLog)
 	// But for the one start a restart was asked to be in another ([nodestart]).
 	asked, err := start.node.AskedMode()
 	switch {
@@ -1246,7 +1267,7 @@ func runEngine(args []string, stderr io.Writer, bind bindFunc, parent enginepare
 			opts.Metrics, opts.NextStart, opts.Mode, opts.AskedMode = recorder, nextStart, nodeMode, asked
 			opts.Process, opts.HasParent, opts.GoesDown = start.process, parent.Beside(), start.goesDown
 			opts.Closes, opts.SettingsFile = start.file.closes, flags.settingsFile(read.file, installed, true)
-			opts.SettingsFile.Keep = start.keep
+			opts.SettingsFile.Keep, opts.Log = start.keep, nodeLog
 			// When /health turns 200: [engine.Options.Recovered].
 			opts.Recovered = listeners.recovered
 			// Where a direct box dials the bridge and telemetry receiver:
@@ -1327,14 +1348,6 @@ func runEngine(args []string, stderr io.Writer, bind bindFunc, parent enginepare
 	// rather than tearing down at the third-party app and leaving the block.
 	if configSurface != nil {
 		e.UseConfigWriter(engineConfigWriter{surface: configSurface})
-		// The company moves onto per-seat access before seats start, on
-		// every estate node (the first writer wins the revision's
-		// compare-and-set). Safe because of the revision's gate, not this
-		// order: no seat is acted on until the document marks the
-		// integration migrated, so an early pass or an unanswering vendor
-		// changes nothing.
-		migrateSeatAccessOnce(ctx, e, configSurface,
-			fleetsecrets.New(e.Backends().Fleet, cipher), log)
 	}
 
 	// One process is engine and API, sharing one broker and store; every
@@ -1367,11 +1380,7 @@ func runEngine(args []string, stderr io.Writer, bind bindFunc, parent enginepare
 	// a node that has claimed nothing.
 	go reconciler.Run(ctx)
 
-	// Keeps looking: an integration left gated because its vendor did not
-	// answer, or connected since, is migrated by a later attempt.
 	if configSurface != nil {
-		go keepMigratingSeatAccess(ctx, e, configSurface,
-			fleetsecrets.New(e.Backends().Fleet, cipher), log)
 		// Lapsed agent grants leave the document once no credential holds
 		// them, with the requests nobody answered.
 		go keepSweepingGrants(ctx, e, configSurface, log)

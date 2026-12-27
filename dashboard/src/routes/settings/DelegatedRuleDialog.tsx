@@ -578,8 +578,8 @@ function PathsField({
 }
 
 /**
- * The checks a rule requires per GitHub repository and branch, picked from the
- * company's GitHub or typed. Only Enter adds a check: a name may hold a comma.
+ * The checks a rule requires per repository and branch, picked from the
+ * company's code hosts or typed. Only Enter adds a check: a name may hold a comma.
  */
 function ChecksField({
   value,
@@ -605,15 +605,15 @@ function ChecksField({
       error={error}
       helper={
         gitlet.length > 0
-          ? "Checks that must pass on a GitHub branch before the agent's merge or deploy goes ahead. Gitlet repositories use their own merge gate."
-          : "Checks that must pass on a GitHub branch before the agent's merge or deploy goes ahead."
+          ? "Checks that must pass on a branch before the agent's merge or deploy goes ahead. Gitlet repositories use their own merge gate."
+          : "Checks that must pass on a branch before the agent's merge or deploy goes ahead."
       }
     >
       <div className="col gap-3">
         {repos.data && !repos.data.connected && (
-          <p className="t-caption">The company has no GitHub connected, so type a repository.</p>
+          <p className="t-caption">The company has no code host connected, so type a repository.</p>
         )}
-        {unread && <p className="t-caption">{`${unread} Type a repository instead.`}</p>}
+        {unread && <p className="t-caption">{unread}</p>}
         {value.map((entry, i) => (
           <ChecksEntry
             key={i}

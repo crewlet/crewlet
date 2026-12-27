@@ -118,7 +118,7 @@ type BoxFileLine struct {
 
 // BoxLine is one variable in a seat's box: Name set to Value, as configured
 // and never what it resolves to. A credential holds the seat's own sealed or
-// issued name as a whole reference (`${EXPO_TOKEN_QA}`); a setting holds a
+// issued name as a whole reference (`${DIGITALOCEAN_TOKEN_QA}`); a setting holds a
 // literal or a reference, or one of the box's files' paths from its home
 // (`~/.config/crewlet/token`). Tool marks a credential the lane's tool, a CLI
 // in the box, reads ([LaneSpec.BoxEnv]).
@@ -140,18 +140,6 @@ type SeatAnswer struct {
 	Lanes map[Lane]LaneAnswer `json:"lanes"`
 }
 
-// Notice is a company-level notice on one integration's Agents tab, such as
-// the migration's danger notice that a company credential may hold a seat's
-// value (D12).
-type Notice struct {
-	Tone  string `json:"tone"`
-	Title string `json:"title"`
-	Body  string `json:"body"`
-
-	// ReplaceKey opens the integration's own key replacement.
-	ReplaceKey bool `json:"replace_key,omitempty"`
-}
-
 // Answer is the access route's GET.
 type Answer struct {
 	Kind     integration.Kind `json:"kind"`
@@ -166,8 +154,6 @@ type Answer struct {
 
 	// LastSyncAt is when the last sync for this kind finished.
 	LastSyncAt time.Time `json:"last_sync_at,omitzero"`
-
-	Notice *Notice `json:"notice,omitempty"`
 
 	// ManagedBy is [ManagedByOperator] where the company document is the
 	// operator's to write: the tab is read-only, and a change is made on
@@ -274,20 +260,15 @@ const (
 
 	// ActionDone re-reads the vendor after a person took a step there.
 	ActionDone SeatAction = "done"
-
-	// ActionRelease keeps at the vendor an account a step waits for a person
-	// to delete ("Keep the robot at Expo"): the step closes and Crewlet stops
-	// tracking the account.
-	ActionRelease SeatAction = "release"
 )
 
-// Valid reports whether a is an action this build takes.
-func (a SeatAction) Valid() bool {
-	return slices.Contains([]SeatAction{
-		ActionRotate, ActionRemove, ActionKeep, ActionRestore, ActionRetry, ActionDone,
-		ActionRelease,
-	}, a)
+// SeatActions is every action this build takes.
+func SeatActions() []SeatAction {
+	return []SeatAction{ActionRotate, ActionRemove, ActionKeep, ActionRestore, ActionRetry, ActionDone}
 }
+
+// Valid reports whether a is an action this build takes.
+func (a SeatAction) Valid() bool { return slices.Contains(SeatActions(), a) }
 
 // RefusalField is the part of a seat lane's setting an access refusal is
 // about, so the Agents tab can place the refusal beside that control.

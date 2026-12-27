@@ -90,20 +90,25 @@ func (l *SeatLookup) Of(
 // answers.
 func (l *SeatLookup) read(ctx context.Context, fn func(*Client) error) error {
 	var last error
+	failed := func(err error) {
+		if telling(err) >= telling(last) {
+			last = err
+		}
+	}
 	for _, seat := range l.Opts.Seats {
 		if !Issuable(seat) {
 			continue
 		}
 		token, err := l.token(ctx, seat)
 		if err != nil {
-			last = err
+			failed(err)
 			continue
 		}
 		client, err := NewClient(ClientOptions{
 			APIBase: l.Opts.APIBase, WebBase: l.Opts.WebBase, Token: token,
 		})
 		if err != nil {
-			last = err
+			failed(err)
 			continue
 		}
 		if err := fn(client); err != nil {
@@ -111,7 +116,7 @@ func (l *SeatLookup) read(ctx context.Context, fn func(*Client) error) error {
 			// 404, which is indistinguishable from one that is not
 			// there: a company can scope each agent to its own
 			// repositories, so the next seat is the one to ask.
-			last = err
+			failed(err)
 			continue
 		}
 		return nil
@@ -120,6 +125,21 @@ func (l *SeatLookup) read(ctx context.Context, fn func(*Client) error) error {
 		return fmt.Errorf("%w: %w", ErrNoSeatCanRead, last)
 	}
 	return ErrNoSeatCanRead
+}
+
+// telling ranks what the apps asked answered, of which one is told. A LIMIT
+// FIRST: the app at it may be the one that covers the repository, so nothing is
+// known until it is over. Then a refusal: that app covers it, and lacks what
+// somebody can give it.
+func telling(err error) int {
+	api, answered := errors.AsType[*APIError](err)
+	switch {
+	case answered && api.RateLimited:
+		return 2
+	case answered && api.Forbidden():
+		return 1
+	}
+	return 0
 }
 
 // ErrUnknownSeat reports a handle the company's roster has no GitHub App

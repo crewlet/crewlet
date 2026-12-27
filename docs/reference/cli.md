@@ -43,6 +43,9 @@ subcommand below is served by it.
 | `crewlet fleet settings <node> [config] [-all] [-json]` | What a node runs with, what gives each value (its file, its command line, its environment or a default), and what would keep Crewlet from changing its file, through any running node or at its own address while its engine is down. Token takes `admin` |
 | `crewlet fleet set <node> <setting>=<value> … [config] [-check] [-now] [-force] [-wait]` | Change settings in a node's file and have the node restart with it, through any running node, or at its own address while its engine is down. It goes back to the file it had where it isn't at work with the new one within 10 minutes. Token takes `admin` |
 | `crewlet fleet set <node> -keep [config]` | Have a node keep a change that it is at work with and would go back from: one of who gets in, or where, to the only node that takes requests. Token takes `admin` |
+| `crewlet fleet log <node> [config] [-level LEVEL] [-since TIME] [-until TIME] [-words WORDS] [-limit N] [-json]` | What a node logged, the last hour unless `-since` says otherwise, through any running node or at its own address while its engine is down. Token takes `admin` |
+| `crewlet fleet programs <node> [config] [-json]` | What runs on a node's machine and how much of it each program takes, watched for two seconds, through any running node or at its own address while its engine is down. Token takes `admin` |
+| `crewlet fleet profile <node> [config] [-json]` | What a node's engine is busy with and what it waits for, by places in Crewlet's code, watched for five seconds, through any running node. Token takes `admin` |
 | `crewlet fleet broker list [config] [-json]` | Each live node's broker kind (`member`, `leaf`, `client`, or `unknown` for a kind this build does not know) beside how the JetStream metadata group counts it (read through a member), and every disagreement in words: a member gone for good that the group still counts in every election, with the command that removes it. Token takes `admin` |
 | `crewlet fleet broker remove <node> -confirm <node> [-force]`, or `-peer <peer> -confirm <peer>` | Stop the metadata group counting a member gone for good, through a live member's system account, by node id or by the peer id `list` shows for a voter no member can name. Refused while the node holds a live presence lease as a member, or is away and expected back; `-force` is for a member wedged yet still renewing it. Token takes `admin` |
 | `crewlet fleet broker credential [config] -o FILE` | Write the operator key a clustered member's broker admits on its loopback client listener, derived from this host's `secrets.keys`, to a `0600` file (never the terminal), and print the `nats` invocation that reaches the broker with it, from this host only. Token takes `admin` |
@@ -1045,7 +1048,7 @@ crewlet module add ghcr.io/acme/crewlet-stripe:2.1.0
 crewlet module add ./stripe-2.1.0.tar.gz
 ```
 
-One word names a module of the [store](../getting-started/configuration.md#modules). The node fetches the package from its public registry, or takes the file, and the command prints **what the module asks for**: the hosts it sends requests to, the secrets it holds, what it puts in each agent's box, its tools, what wakes agents, and what they are told. Then it asks, and on a yes changes [`modules`](../getting-started/configuration.md#modules) in the company's settings, which takes `config.write`. An address without a version takes the highest one that is three plain numbers.
+One word names a module of the [store](../getting-started/configuration.md#modules). The node fetches the package from its public registry, or takes the file, and the command prints **what the module asks for**: the hosts it sends requests to, the hosts of the pages it links people to, the secrets it holds, the account it asks each of your people for, what it puts in each agent's box, whether it answers for the company's code, its tools and which of them ask an administrator first, for every call or for some, what wakes agents, and what they are told. Then it asks, and on a yes changes [`modules`](../getting-started/configuration.md#modules) in the company's settings, which takes `config.write`. An address without a version takes the highest one that is three plain numbers.
 
 - Over an installed version it prints what is new and which words changed, and asks only where the update can do or reach something new, comes from another address, removes an answer the new version no longer takes, or needs one nobody gave. The answers it removes leave the settings in the same change.
 - `-name` installs it under a name of your own, so one module can be installed twice.
@@ -1105,8 +1108,8 @@ The command fetches every version named, checks it as the engine will, and reads
 ## `crewlet validate`
 
 ```
-crewlet validate [<file.yaml>] [-tier auto|company|bootstrap|checks] [-json]
-crewlet validate [-config <tier-a.yaml>] [-company <tier-b.yaml>] [-json]
+crewlet validate [<file.yaml>] [-tier auto|company|bootstrap|checks] [-offline] [-json]
+crewlet validate [-config <tier-a.yaml>] [-company <tier-b.yaml>] [-offline] [-json]
 ```
 
 Validates a config, or a repository's [checks
@@ -1115,6 +1118,7 @@ broker, no store and no provider. The one thing it fetches is the package of
 each [module](../getting-started/configuration.md#modules) a company names, from
 where it was published, and it keeps none. A module added as a file is on the
 company's own nodes alone, so that one is a warning that nobody checked it here.
+With `-offline` it fetches nothing, and every module is such a warning.
 
 **Two forms.** Name **one file** and it validates that document. Name
 **neither** and it validates both tiers together, from `-config` and
@@ -1130,8 +1134,9 @@ unit keys, bad cron expressions, invalid timezones, two seats declaring one
 contact identity, and a knowledge scope with no backend all fail here rather
 than at run time. A human seat with **no** contact identity is not among them
 (a person who works only through the dashboard has no chat account to name):
-validation admits it, and on a company that talks on Slack
-prints a warning at its `contact` when it names no account on that workspace.
+validation admits it, and on a company that talks on Slack, or on a connected
+chat app whose module says how to mention people, prints a warning at its
+`contact` when it names no account there.
 On the engine's own chat, or no chat, there is no such warning. It reads **no
 environment**: Tier B keeps `${VAR}` references verbatim, so a config validates
 fully before any secret exists. For the same reason a company with no
@@ -1144,6 +1149,7 @@ node applies it, and its seats hold their work until a provider is added (see
 | `-tier` | Which document a positional file is: `company`, `bootstrap` or `checks`. `auto` (default) reads the document's **keys**, not its filename. The tiers share no top-level key: `name`/`roles`/`units`/`providers` mean Tier B, `node`/`stream`/`store`/`coordination` mean Tier A; a document with `checks:` and no key of either tier is a checks file (a typo'd key beside `checks:` is refused at its own line by the checks file's reading). A document with none of them, or an equal count of both tiers', is **refused naming this flag** rather than guessed at, since a wrong guess reports every field as invalid. |
 | `-json` | Emit a machine-readable result on stdout instead of prose, text as written: a problem naming `token:<id>` says so, never `token:\u003cid\u003e`. |
 | `-config` / `-company` | The two-tier form. Ignored when a positional file is given. |
+| `-offline` | Fetch no module, for a place that reaches no registry. Everything else is checked. |
 
 A Tier A document's prose summary names what it resolved to, and a checks
 file's names its checks:
@@ -2041,6 +2047,44 @@ It prints what each setting was and is, then whatever the change makes worth kno
 | `-keep` | Has the node keep such a change, made without `-wait`. It stands alone, with no setting and none of the other flags |
 
 Where Crewlet can't change the file, the command fails and prints what to write there by hand.
+
+## `crewlet fleet log`
+
+```
+crewlet fleet log <node> [-level LEVEL] [-since TIME] [-until TIME] [-words WORDS] [-limit N] [-json] [<config.yaml>] [-api URL]
+```
+
+[Read what a node logged](../guides/fleet.md#what-a-node-logged), the newest line last. Any running node answers for any other, and so does the node itself, at its own address too while its engine is down ([the route](api-endpoints.md#what-a-node-logged)). The token in `CREWLET_API_TOKEN` takes `admin`.
+
+Where there are more lines than it prints, it says how many of each name there are, and the flags that print the ones before.
+
+| Flag | |
+|---|---|
+| `-level` | The least level: `info` (the default), `warn` or `error` |
+| `-since`, `-until` | The window, each as how long ago (`90m`) or a time (`2026-04-16T09:00:00Z`): the last hour by default |
+| `-words` | Prints only lines that hold all of these words |
+| `-limit` | The most lines to print, the newest of the window: 1 to 500, 100 by default |
+| `-json` | Prints the answer as JSON, for a script |
+
+## `crewlet fleet programs`
+
+```
+crewlet fleet programs <node> [-json] [<config.yaml>] [-api URL]
+```
+
+[Read what runs on a node's machine](../guides/fleet.md#what-runs-on-a-nodes-machine), the programs that take most of it first. Any running node answers for any other, and so does the node itself, at its own address too while its engine is down ([the route](api-endpoints.md#what-runs-on-a-nodes-machine)). The token in `CREWLET_API_TOKEN` takes `admin`.
+
+`CORES` is how many processors a program kept busy, and `DISK WAITS` how many of its threads waited for a disk. `-` is a figure that the machine didn't give. `-json` prints the answer as JSON, for a script.
+
+## `crewlet fleet profile`
+
+```
+crewlet fleet profile <node> [-json] [<config.yaml>] [-api URL]
+```
+
+[Read what a node's engine is busy with](../guides/fleet.md#what-a-nodes-engine-is-busy-with): where its processor time went, what goroutines waited for, and where its memory was made. Any running node answers for any other ([the route](api-endpoints.md#what-a-nodes-engine-is-busy-with)). The token in `CREWLET_API_TOKEN` takes `admin`.
+
+A place in the code is printed as the functions that led there, each called by the one before. The package stands before those that aren't Crewlet's. `-json` prints the answer as JSON, for a script.
 
 ## `crewlet fleet broker`
 

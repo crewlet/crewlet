@@ -219,7 +219,7 @@ func atlasSourcesWith(code queries.CodeSource, log *atlasLog) queries.Sources {
 
 // atlasDesk is acme's sources as the coordination store holds them: its
 // servers read with one part refused, Cloudflare read whole and asked for
-// again, Datadog's last read failed, and GitHub and a module's connection never read.
+// again, Google Cloud's last read failed, and GitHub and a module's connection never read.
 type atlasDesk struct{}
 
 func (atlasDesk) AtlasSourceReport(_ context.Context, now time.Time) (collect.Report, bool, error) {
@@ -228,15 +228,15 @@ func (atlasDesk) AtlasSourceReport(_ context.Context, now time.Time) (collect.Re
 		integration.KindCloudflare: {LastAttemptAt: read, Completed: true, LastCompleteAt: read, Entries: 12,
 			Calls: 5, Withheld: 2, Recorded: 1, Retired: 1, Purged: 1,
 			Missed: 1},
-		integration.KindDatadog: {LastAttemptAt: now.Add(-time.Minute), LastCompleteAt: read,
-			LastError: "datadog: 503 from the vendor"},
+		integration.KindGoogleCloud: {LastAttemptAt: now.Add(-time.Minute), LastCompleteAt: read,
+			LastError: "google cloud: 503 from the vendor"},
 		integration.KindSSH: {LastAttemptAt: read, Completed: true, LastCompleteAt: read, Entries: 3, Calls: 4,
 			Unread:         []collect.Finding{{Part: "web-2 ports", Scope: "web-2", Detail: "The engine could not reach the server."}},
 			UnreadOverflow: 1,
 			Scopes:         []collect.Scope{{ID: "web-1", LastReadAt: read}, {ID: "web-2", Unread: 1}}},
 	}
 	asked := map[integration.Kind]collect.Request{integration.KindCloudflare: {RequestedAt: now.Add(-time.Minute), By: "ada"}}
-	return titled(collect.Describe([]integration.Kind{integration.KindCloudflare, integration.KindDatadog,
+	return titled(collect.Describe([]integration.Kind{integration.KindCloudflare, integration.KindGoogleCloud,
 		integration.KindGitHub, integration.KindSSH, "meter_eu"}, standings, asked, time.Hour, now)), true, nil
 }
 
@@ -265,11 +265,11 @@ func TestASourcesFaultIsSentToAnAdministratorAlone(t *testing.T) {
 	s := atlasSources(atlasCode())
 	failed := func(ctx context.Context) map[string]any {
 		for _, row := range listOf(t, askAtlas(ctx, t, s, "atlas_sources", nil)["sources"]) {
-			if row["kind"] == "datadog" {
+			if row["kind"] == "google_cloud" {
 				return row
 			}
 		}
-		t.Fatal("the answer names no datadog source")
+		t.Fatal("the answer names no Google Cloud source")
 		return nil
 	}
 	member := failed(asAtlasReader(t))
@@ -279,7 +279,7 @@ func TestASourcesFaultIsSentToAnAdministratorAlone(t *testing.T) {
 	if _, sent := member["last_error"]; sent {
 		t.Errorf("a member was sent the fault's text: %v", member["last_error"])
 	}
-	if admin := failed(asAtlasReader(t, iam.GrantAdmin)); admin["last_error"] != "datadog: 503 from the vendor" {
+	if admin := failed(asAtlasReader(t, iam.GrantAdmin)); admin["last_error"] != "google cloud: 503 from the vendor" {
 		t.Errorf("an administrator was sent %v, want the fault", admin["last_error"])
 	}
 	r := queries.NewRegistry()
@@ -622,7 +622,7 @@ func waitingAtlas(t *testing.T) queries.Sources {
 			return atlas.Says(atlasCheckout, atlas.FactName, "Checkout", atlas.PersonSource("ada"), atlasNow.Add(-2*time.Hour))
 		},
 		func() (atlas.Claim, error) {
-			return atlas.Says(atlasCheckout, atlas.FactName, "Checkout API", atlas.IntegrationSource("datadog"),
+			return atlas.Says(atlasCheckout, atlas.FactName, "Checkout API", atlas.IntegrationSource("google_cloud"),
 				atlasNow.Add(-time.Hour))
 		},
 	} {
@@ -1056,18 +1056,18 @@ func TestTheAdvisorNamesAnAtlasEntryOnlyToAHolderOfTheAtlasApp(t *testing.T) {
 }
 
 // staleDesk is acme's sources four hours on: Cloudflare read whole ten
-// minutes ago, and Datadog and a module's connection not since four hours ago, on an
+// minutes ago, and Google Cloud and a module's connection not since four hours ago, on an
 // hourly read.
 type staleDesk struct{ atlasDesk }
 
 func (staleDesk) AtlasSourceReport(_ context.Context, now time.Time) (collect.Report, bool, error) {
 	recent, old := now.Add(-10*time.Minute), now.Add(-4*time.Hour)
 	standings := map[integration.Kind]collect.Status{
-		integration.KindCloudflare: {LastAttemptAt: recent, Completed: true, LastCompleteAt: recent},
-		integration.KindDatadog:    {LastAttemptAt: recent, LastCompleteAt: old, LastError: "datadog: 503 from the vendor"},
-		"meter_eu":                 {LastAttemptAt: recent, LastCompleteAt: old, LastError: "no answer"},
+		integration.KindCloudflare:  {LastAttemptAt: recent, Completed: true, LastCompleteAt: recent},
+		integration.KindGoogleCloud: {LastAttemptAt: recent, LastCompleteAt: old, LastError: "google cloud: 503 from the vendor"},
+		"meter_eu":                  {LastAttemptAt: recent, LastCompleteAt: old, LastError: "no answer"},
 	}
-	return titled(collect.Describe([]integration.Kind{integration.KindCloudflare, integration.KindDatadog,
+	return titled(collect.Describe([]integration.Kind{integration.KindCloudflare, integration.KindGoogleCloud,
 		integration.KindGitHub, "meter_eu"}, standings, nil, time.Hour, now)), true, nil
 }
 
@@ -1090,8 +1090,8 @@ func TestTheAdvisorListsASourceThatStoppedReading(t *testing.T) {
 		}
 	}
 	slices.Sort(got)
-	if !slices.Equal(got, []string{"Datadog " + builtin.AtlasRefreshTool + " datadog", "Meter (eu) " + builtin.AtlasRefreshTool + " meter_eu"}) {
-		t.Errorf("stale sources = %v, want Datadog and the module's connection, each with a read asked for", got)
+	if !slices.Equal(got, []string{"Google Cloud " + builtin.AtlasRefreshTool + " google_cloud", "Meter (eu) " + builtin.AtlasRefreshTool + " meter_eu"}) {
+		t.Errorf("stale sources = %v, want Google Cloud and the module's connection, each with a read asked for", got)
 	}
 }
 

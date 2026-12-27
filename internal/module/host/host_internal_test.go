@@ -22,6 +22,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/module/host/protocol"
+	"github.com/crewlet/crewlet/internal/walled"
 )
 
 // node is a host whose limits a case may change. WHATEVER HAPPENED TO ITS RUNS, all
@@ -368,7 +369,7 @@ func TestAWorkerThatLiesIsEnded(t *testing.T) {
 		t.Run(what, func(t *testing.T) {
 			t.Parallel()
 			h := node(t)
-			h.first(false, "lies", walled, what)
+			h.first(false, "lies", bothWalls, what)
 			_, err := h.Run(t.Context(), shipped("tracker", answers), json.RawMessage(`{}`), newVendor())
 			wantReason(t, err, Lost, "its process ended")
 			serves(t, h, "tracker")
@@ -380,7 +381,7 @@ func TestAWorkerThatLiesIsEnded(t *testing.T) {
 // its turn for good.
 func TestARunThatDoesNotEnd(t *testing.T) {
 	h := node(t, func(l *limits) { l.own, l.grace = 50*time.Millisecond, 50*time.Millisecond })
-	h.first(false, "lies", walled, silent)
+	h.first(false, "lies", bothWalls, silent)
 	p := shipped("tracker", answers)
 	h.prepared(t, p)
 	_, err := h.Run(t.Context(), p, json.RawMessage(`{}`), newVendor())
@@ -584,12 +585,12 @@ func TestAWorkerKeepsNothingOfARun(t *testing.T) {
 		wantAnswer(t, outcome{answer, err}, `1`)
 	}
 	worker := h.worker(p)
-	is, err := footprintOf(worker.pid())
+	is, err := walled.FootprintOf(worker.pid())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if is.resident > worker.charge+h.limits.memory {
-		t.Errorf("it holds %d MiB after its runs and held %d MiB before them", is.resident>>20, worker.charge>>20)
+	if is.Resident > worker.charge+h.limits.memory {
+		t.Errorf("it holds %d MiB after its runs and held %d MiB before them", is.Resident>>20, worker.charge>>20)
 	}
 }
 
@@ -660,7 +661,7 @@ func TestAMissingWallIsSaid(t *testing.T) {
 	var logs ends
 	logging.Configure(slog.LevelWarn, logging.FormatJSON, &logs)
 	t.Cleanup(func() { logging.Configure(slog.LevelInfo, logging.FormatConsole, os.Stderr) })
-	for walls, want := range map[string]int{walled: 0, `{"walls":["seccomp"]}`: 1, `{}`: 1} {
+	for walls, want := range map[string]int{bothWalls: 0, `{"walls":["seccomp"]}`: 1, `{}`: 1} {
 		h := node(t, func(l *limits) { l.own, l.grace = 50*time.Millisecond, 50*time.Millisecond })
 		p := shipped("tracker", answers)
 		h.prepared(t, p)

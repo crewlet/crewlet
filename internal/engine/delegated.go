@@ -291,15 +291,15 @@ func (e *Engine) wakeDelegates(ctx context.Context, run sandbox.PendingRun) {
 	}
 }
 
-// answerMergedAlready answers run's held merge as the engine where its pull
-// request has already merged, so no delegate's turn is spent on it
+// answerMergedAlready answers run's held merge as the engine where its change
+// has already merged, so no delegate's turn is spent on it
 // ([mergedAlready]). Reports whether it answered.
 func (e *Engine) answerMergedAlready(ctx context.Context, run sandbox.PendingRun) bool {
 	if e.backends == nil || e.backends.Fleet == nil || e.backends.Queue == nil {
 		return false
 	}
 	desk := delegatedDesk{engine: e}
-	return mergedAlready(ctx, run, desk.RawArguments, builtin.ReleaseDeps{Pulls: releasePulls{engine: e}}.MergedAlready,
+	return mergedAlready(ctx, run, desk.RawArguments, builtin.ReleaseDeps{Hosts: &e.codeHosts}.MergedAlready,
 		sshServers{engine: e}, desk.answerAsEngine)
 }
 
@@ -428,7 +428,7 @@ func (e *Engine) delegatedRequest(ctx context.Context, handle string,
 // releaseChecks is what the engine holds a merge's or a deploy's allow to, as
 // its delegate is told before it decides.
 const releaseChecks = "Read the change before you answer: " + toolname.CodeGetChange + " for a Gitlet change, " +
-	"your own GitHub access for a pull request. Whatever you answer, Crewlet puts an allow to people where, read " +
+	"your own access to the company's code host for any other. Whatever you answer, Crewlet puts an allow to people where, read " +
 	"when you answer, "
 
 // mergeRequest is a held ask_to_merge call as its delegate reads it: the

@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -19,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/modulesapi"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/module"
+	moduleasks "github.com/crewlet/crewlet/internal/module/asks"
 	"github.com/crewlet/crewlet/internal/module/pack"
 	"github.com/crewlet/crewlet/internal/module/registry"
 	"github.com/crewlet/crewlet/internal/module/storeindex"
@@ -223,6 +225,7 @@ func describe(w io.Writer, offer modulesapi.Offer, name string) {
 		}
 	}
 	section("Sends requests to", now.Hosts)
+	section("Links people to pages at", now.Links)
 	var secrets, writes, reads, checks, parts, events, reworded []string
 	for _, s := range now.Secrets {
 		whose := "the company's"
@@ -232,13 +235,27 @@ func describe(w io.Writer, offer modulesapi.Offer, name string) {
 		secrets = append(secrets, s.Label+", "+whose)
 	}
 	for _, t := range now.Tools {
-		if line := t.Name + ": " + t.About; t.Writes {
+		line := t.Name + ": " + t.About
+		if said := t.Asks.Said(); said != "" {
+			line += " " + said
+		}
+		if t.From != "" {
+			line += " Only from the access " + t.From + " up."
+		}
+		if t.Writes {
 			writes = append(writes, line)
 		} else {
 			reads = append(reads, line)
 		}
 	}
 	section("Holds these secrets", secrets)
+	if p := now.People; p != nil {
+		people := []string{p.Label}
+		if p.Mention != "" {
+			people = append(people, "Agents name them there as "+p.Mention)
+		}
+		section("Asks each of your people for", people)
+	}
 	section("Puts in each agent's box", now.Box)
 	section("Connects agents to its own tool servers", now.Servers)
 	if now.Program {
@@ -248,6 +265,15 @@ func describe(w io.Writer, offer modulesapi.Offer, name string) {
 	if now.Accounts {
 		section("Makes an account for each agent", []string{"It changes what the account may do as you choose for " +
 			"the agent, and turns it off or deletes it with the agent."})
+	}
+	if now.Ends {
+		section("Ends what an agent signs in with", []string{"When you turn the agent off or paste another, it stops " +
+			"working everywhere. Give each agent one of its own."})
+	}
+	if slices.Contains(now.Jobs, moduleasks.JobCodeHost) {
+		section("Answers for the company's code", []string{"The engine reads repositories, changes and checks through it, " +
+			"as your agents there. What it says decides whether a merge or a deployment they ask for can go ahead, " +
+			"and the merge is made through it."})
 	}
 	section("Lets agents change things with", writes)
 	section("Lets agents read with", reads)

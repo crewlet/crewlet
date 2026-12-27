@@ -173,11 +173,11 @@ accessdomain.VerdictThrough delegation
 delegated.Confidence high
 delegated.Confidence low
 delegated.Kind account_admin
-delegated.Kind ad_spend
 delegated.Kind deploy
 delegated.Kind other
 delegated.Kind pr_merge
 delegated.Kind public_post
+delegated.Kind spend
 delegated.Kind ssh_operate
 delegated.Verdict allow
 delegated.Verdict deny

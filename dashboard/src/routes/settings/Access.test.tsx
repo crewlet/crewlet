@@ -28,10 +28,11 @@ import { loadChunk } from "~/app/lazyScreen.ts";
 import { Router } from "~/app/router.tsx";
 import { ClientContext } from "~/lib/store-hooks.ts";
 import { ViewerProvider } from "~/lib/viewer.ts";
-import { LiveSocket, Store } from "~/protocol/index.ts";
+import { LiveSocket, Store, type CompanyDocument } from "~/protocol/index.ts";
 import { CHART_ORG } from "~/test/orgchart.ts";
 import { SessionReading } from "~/lib/frameSession.ts";
 import { engineJson } from "~/test/engineAnswer.ts";
+import { PEOPLED_DESK, withDesks } from "./integrations/moduleFixtures.ts";
 
 class InertWebSocket {
   static CONNECTING = 0;
@@ -176,7 +177,11 @@ function stubIam(override: (url: URL) => Response | null = () => null) {
 }
 
 /** One of the three Access screens, People unless a case names another. */
-function mount(viewer: Record<string, unknown> = ADMIN, Screen: ComponentType = People) {
+function mount(
+  viewer: Record<string, unknown> = ADMIN,
+  Screen: ComponentType = People,
+  document: CompanyDocument = { name: "Acme", roles: [], units: [] },
+) {
   const store = new Store();
   store.applyOrg(CHART_ORG);
   const socket = new LiveSocket(store);
@@ -184,7 +189,7 @@ function mount(viewer: Record<string, unknown> = ADMIN, Screen: ComponentType = 
   (socket as unknown as { query: (what: string) => Promise<unknown> }).query = (what) => {
     queried.push(what);
     if (what === "viewer") return Promise.resolve(viewer);
-    if (what === "config") return Promise.resolve({ name: "Acme", roles: [], units: [] });
+    if (what === "config") return Promise.resolve(document);
     return new Promise(() => {});
   };
   // THE SCREEN AND THE FRAME'S ONE PEEK beside it, as the shell mounts them:
@@ -240,6 +245,25 @@ test("every page of the directory is drawn, walked by its cursor", async () => {
   expect(pages.map((u) => u.searchParams.get("after"))).toEqual([null, "cursor-1"]);
   // Each row's stage in the engine's own words.
   expect(screen.getAllByText(STAGE_WORDS.active!.label).length).toBeGreaterThan(0);
+});
+
+// WHERE A PERSON IS REACHED is each account their seat names, an account at a connected
+// app beside it by the name people know the app by. Mutation: draw the accounts as one
+// value, and the row is an object React cannot draw.
+test("a seat says each place its person is reached on, connected apps included", async () => {
+  stubIam((url) => (url.pathname === "/modules" ? json(200, { modules: [PEOPLED_DESK] }) : null));
+  const contact = { github_login: "jane-f", accounts: { desk_eu: "d-2", old: "o-1" } };
+  mount(
+    ADMIN,
+    People,
+    withDesks({ roles: [{ name: "Jane Founder", handle: "jane", kind: "human", contact }] }),
+  );
+  const chip = await screen.findByText(/^Acme Desk \(desk_eu\)/);
+  const row = chip.closest(".crewlet-data-grid__row")!;
+  expect(row.textContent).toContain("Jane Founder");
+  for (const reached of ["GitHub jane-f", "Acme Desk (desk_eu) d-2", "old o-1"]) {
+    expect(row.textContent, reached).toContain(reached);
+  }
 });
 
 // THE RESTING STATE IS QUIET WORDS, AND ONLY NEWS IS A PILL: "Active" on every

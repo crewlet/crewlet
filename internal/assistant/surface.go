@@ -714,7 +714,7 @@ func (s *surface) navigate(ctx context.Context, tool catalog.Tool, args map[stri
 // closed set and the company's values, read as the person, or the vendor's
 // home where they may not read them. The model reads its words and host only.
 func (s *surface) openOutside(ctx context.Context, tool catalog.Tool, args map[string]any) (toolloop.ToolResult, error) {
-	vendor, place, which, err := catalog.OutsideCall(args)
+	vendor, place, which, err := catalog.OutsideCall(s.t.svc.vendors(), args)
 	if err != nil {
 		return s.refuseBefore(ctx, tool, args, "Not opened", err), nil
 	}
@@ -749,8 +749,10 @@ func (s *surface) openOutside(ctx context.Context, tool catalog.Tool, args map[s
 			if got, decodeErr := catalog.PlacesValues(resp.Body); decodeErr == nil {
 				values = got
 			}
-		default:
+		case readErr == nil && resp.Status == http.StatusForbidden:
 			why = "the person may not read this integration's settings"
+		default:
+			why = "this integration's settings could not be read just now"
 		}
 	}
 	var missed string
@@ -840,7 +842,8 @@ func (s *surface) startPlan(ctx context.Context, tool catalog.Tool, args map[str
 	}
 	in := catalog.PlanInput(setup)
 	in.ID = uuid.New()
-	if places := catalog.PlacesRead(kind); places != nil {
+	in.Vendors = s.t.svc.vendors()
+	if places := catalog.PlacesRead(in.Vendors, kind); places != nil {
 		got, placesErr := s.t.svc.dispatcher.Do(ctx, s.t.read, *places)
 		if placesErr == nil && cards.Permitted(got.Status) {
 			in.Values, _ = catalog.PlacesValues(got.Body)

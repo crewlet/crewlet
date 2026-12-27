@@ -2393,13 +2393,6 @@ a.prof-row:hover {
   gap: var(--spacing-3);
 }
 
-/* A field label that carries its surface's mark (a contact's Slack or GitHub). */
-.field-mark {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--spacing-1);
-}
-
 /* ---- Feed --------------------------------------------------------------- */
 
 /* ONE EVENT ON A CARD (`EventRow`, beside the other cards on Live and Home):
@@ -7230,7 +7223,7 @@ ul.md-tasks > li > input[type="checkbox"] {
   color: var(--color-text-secondary);
   text-decoration: none;
 }
-.decision-key:hover,
+a.decision-key:hover,
 .home-feed-key:hover {
   text-decoration: underline;
 }

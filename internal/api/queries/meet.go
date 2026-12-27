@@ -12,8 +12,10 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/eventfan"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/meet"
 	"github.com/crewlet/crewlet/internal/named"
 	"github.com/crewlet/crewlet/internal/store"
@@ -134,9 +136,13 @@ type MeetMessage struct {
 	Seq int    `json:"seq"`
 	At  string `json:"at"`
 	// From is the key of the participant that wrote it (as ClosedBy), empty
-	// for the engine's own word.
-	From string `json:"from"`
-	// To is the keys it was addressed to, empty for everyone in the meet.
+	// for the engine's own word. Where a person wrote it, whom no participant is,
+	// FromKind says so, `human` with their seat's handle and `operator` with the
+	// login of one who holds none.
+	From     string `json:"from"`
+	FromKind string `json:"from_kind,omitempty"`
+	// To is whom it was addressed to, by key or a person's name, empty for everyone
+	// in the meet.
 	To    []string `json:"to"`
 	Words string   `json:"words" untrusted:"fence"`
 	// Kind is what the message does toward the meet's end, empty for one that only
@@ -148,7 +154,9 @@ type MeetMessage struct {
 	TurnID     string `json:"turn_id"`
 }
 
-// meets answers the record's meets, by state and by seat.
+// meets answers the record's meets, by state and by seat: one seat's to
+// whoever reads that seat's trail, and every seat's to an admin
+// ([Sources.listedSeat]).
 //
 // `available` is the load-bearing field: a record this node could not read is
 // said so, never answered as a company with no meets.
@@ -158,7 +166,10 @@ func (s Sources) meets(ctx context.Context, p Params) (any, error) {
 	if !known {
 		return nil, badParams("state", state, slices.Sorted(maps.Keys(meetStates)))
 	}
-	seat := strings.TrimSpace(p.String("seat"))
+	seat, principal, err := s.listedSeat(ctx, "meets", p)
+	if err != nil {
+		return nil, err
+	}
 	read := s.Meets.OpenMeets
 	if state != "open" {
 		read = s.Meets.AllMeets
@@ -173,7 +184,7 @@ func (s Sources) meets(ctx context.Context, p Params) (any, error) {
 		// The caller is the record's first participant, and a run joins only
 		// its caller's meet, so a seat is matched by its own key alone.
 		if _, in := m.Participant(seat); keep(m) && (seat == "" || in) {
-			rows = append(rows, meetRow(m))
+			rows = append(rows, meetRow(m).as(principal))
 		}
 	}
 	// Most recently active first, cut after the sort so a page is the newest N.
@@ -186,7 +197,8 @@ func (s Sources) meets(ctx context.Context, p Params) (any, error) {
 	return MeetsAnswer{Meets: rows, Available: true, State: state, Truncated: truncated}, nil
 }
 
-// meetByID answers one meet's record and every row the log holds of it.
+// meetByID answers one meet's record and every row the log holds of it, to an
+// admin and to whoever reads the trail of a seat it names ([Sources.meetFor]).
 //
 // TWO SOURCES, answered apart: a record that could not be read is
 // `available: false` beside whatever rows the log gave, and one it does not
@@ -197,13 +209,8 @@ func (s Sources) meetByID(ctx context.Context, p Params) (any, error) {
 		return nil, fmt.Errorf("%w: the id parameter is a meet's id", ErrBadParams)
 	}
 	ans := MeetAnswer{Available: true, Messages: []MeetMessage{}}
-	switch m, readErr := s.Meets.Get(ctx, id); {
-	case errors.Is(readErr, meet.ErrNoMeet):
-	case readErr != nil:
-		ans.Available, ans.Note = false, readErr.Error()
-	default:
-		row := meetRow(m)
-		ans.Meet = &row
+	if err = s.meetFor(ctx, id, &ans); err != nil {
+		return nil, err
 	}
 	detail, coverage, err := s.Events.Meet(ctx, id)
 	if err != nil {
@@ -218,6 +225,69 @@ func (s Sources) meetByID(ctx context.Context, p Params) (any, error) {
 	return ans, nil
 }
 
+// meetFor reads the record of meet id into ans for the caller, once it is theirs
+// to read.
+//
+// The COMPANY-WIDE trail ([Sources.companyTrail]) reads every meet, whatever
+// became of its record. Anybody else is decided on the record, which alone
+// names its seats: ONE WHOSE TRAIL THEY READ is enough, since each seat that
+// called it or was called reads all of it (`read_meet`), and `meets` lists it
+// as that seat's. So a record that is gone refuses them in the same words as a
+// meet of nobody they lead, and one that could not be read is unavailable,
+// never a refusal.
+func (s Sources) meetFor(ctx context.Context, id uuid.UUID, ans *MeetAnswer) error {
+	principal, company, err := s.companyTrail(ctx, "meet")
+	if err != nil {
+		return err
+	}
+	if !company.Allowed {
+		if err = s.maySeekTrail(ctx, principal, "meet", id.String()); err != nil {
+			return err
+		}
+	}
+	m, err := s.Meets.Get(ctx, id)
+	gone := errors.Is(err, meet.ErrNoMeet)
+	if err != nil && !gone {
+		if !company.Allowed {
+			return fmt.Errorf("%w: the record of meet %s, which names its seats, could not be read: %w",
+				ErrUnavailable, id, err)
+		}
+		ans.Available, ans.Note = false, err.Error()
+		return nil
+	}
+	if !company.Allowed {
+		reads, err := s.readsOneOf(ctx, principal, m)
+		if err != nil {
+			return err
+		}
+		if !reads {
+			return NewRefusal("meet", company)
+		}
+	}
+	if !gone {
+		row := meetRow(m).as(principal)
+		ans.Meet = &row
+	}
+	return nil
+}
+
+// readsOneOf reports whether principal reads the trail of a seat m names, its
+// caller's or one it called. An error is a seat this node cannot decide yet,
+// which might be the one, where no other admits.
+func (s Sources) readsOneOf(ctx context.Context, principal iam.Principal, m meet.Meet) (bool, error) {
+	var undecided error
+	for _, p := range m.Participants {
+		err := s.mayRead(ctx, principal, authz.ActionSeatTrailRead, p.Seat)
+		if err == nil {
+			return true, nil
+		}
+		if errors.Is(err, ErrUnavailable) {
+			undecided = err
+		}
+	}
+	return false, undecided
+}
+
 // add files one of the meet's rows: a message, or where its outcome was posted. The
 // rest (the call, joins, leaves, who is done, the close) are the record's to state.
 func (a *MeetAnswer) add(rec store.EventRecord) error {
@@ -229,7 +299,7 @@ func (a *MeetAnswer) add(rec store.EventRecord) error {
 			return err
 		}
 		a.Messages = append(a.Messages, MeetMessage{
-			Seq: e.Seq, At: at, From: e.Sender, To: nonNil(e.To), Words: e.Content,
+			Seq: e.Seq, At: at, From: e.Sender, FromKind: string(e.SenderKind), To: nonNil(e.To), Words: e.Content,
 			Kind: string(e.Kind), AsksAnswer: e.AsksAnswer, EventID: rec.ID, TurnID: e.TurnID,
 		})
 	case types.MeetOutcomePosted{}.EventType():
@@ -276,6 +346,37 @@ func meetRow(m meet.Meet) MeetRow {
 		ClosedBy: m.ClosedBy, CloseReason: string(m.CloseReason), OutcomePosted: placeOf(m, m.OutcomePosted),
 		OpenedAt: isoOrEmpty(m.OpenedAt), LastAt: isoOrEmpty(m.LastAt), ClosedAt: isoOrEmpty(m.ClosedAt),
 	}
+}
+
+// as is the row as p is shown it: what the meet is about, and where its outcome
+// was posted, only where p uses the app the object is in (ADR-0033). A lead reads
+// what their agents said whether or not they use Worklet, and a meet is no way
+// into it.
+func (r MeetRow) as(p iam.Principal) MeetRow {
+	for _, ref := range []**named.Ref{&r.Work, &r.OutcomePosted} {
+		if *ref != nil && !authz.Shows(p, objectOf((*ref).Kind)) {
+			*ref = nil
+		}
+	}
+	return r
+}
+
+// objectOf is the kind of object a reference names, as the authority table
+// decides who is shown it ([authz.Shows]), or empty where it belongs to no app.
+func objectOf(kind named.Kind) authz.ObjectKind {
+	switch kind {
+	case named.WorkItem:
+		return authz.KindTask
+	case named.Change:
+		return authz.KindChange
+	case named.Commit, named.Repository:
+		return authz.KindRepository
+	case named.Page:
+		return authz.KindPage
+	case named.Room:
+		return authz.KindChannel
+	}
+	return ""
 }
 
 // placeOf is r, an object m names, as a line names it: m's own item by the key

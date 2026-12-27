@@ -107,7 +107,7 @@ type PassReads interface {
 // Session is one pass's connection to the vendor.
 type Session interface {
 	// Options is what the vendor offers on lane now: its levels in its own
-	// order, read live where the vendor lists them (Datadog roles, Jira
+	// order, read live where the vendor lists them (Jira
 	// project roles, Confluence space roles, GitLab custom roles) and from
 	// its fixed set otherwise, and the scope it lists now. A [DocumentReach]
 	// vendor's reach is the document's, which [ReadOptions] applies over
@@ -228,9 +228,6 @@ type ApplyInput struct {
 	// Disconnect is a step of the integration's disconnect, after which no
 	// pass reads this seat again ([SyncInput.Disconnect]).
 	Disconnect bool
-
-	// Release is a person keeping the account at the vendor ([Ask.Release]).
-	Release bool
 }
 
 // HandsIn is a session whose seat credential a person creates at the vendor
@@ -403,7 +400,7 @@ type Catalog struct {
 	Kind integration.Kind
 
 	// Credentials are the fields the engine seals per seat for this kind, the
-	// credential itself first: `APP_KEY` for Datadog; `TOKEN` and `EMAIL`
+	// credential itself first: `TOKEN` for GitLab; `TOKEN` and `EMAIL`
 	// for Atlassian; `BOT_TOKEN` and `SIGNING_SECRET` for Slack; `APP_KEY`
 	// and `APP_WEBHOOK_SECRET` for GitHub. Each is sealed under
 	// [Catalog.SinkName]. Empty only where every lane's credential is issued
@@ -503,16 +500,11 @@ type LaneSpec struct {
 	// reinstall.
 	Rotatable bool
 
-	// Releasable is whether a person may keep at the vendor an account a
-	// step waits for them to delete ([ActionRelease]): an Expo robot keeps
-	// its builds' author. False where what is kept is only a credential,
-	// which would stay live and unwatched.
-	Releasable bool
-
 	// BoxEnv is each variable the lane's tool, a CLI in the seat's executor
 	// box, reads one of the lane's credentials from, by its sealed field
-	// (Expo's EXPO_TOKEN from TOKEN); empty where its tool is a server. The
-	// engine sets each in the box of a seat on at the lane ([BoxDefaults]).
+	// (doctl's DIGITALOCEAN_ACCESS_TOKEN from TOKEN); empty where its tool is a
+	// server. The engine sets each in the box of a seat on at the lane
+	// ([BoxDefaults]).
 	BoxEnv []BoxVar
 
 	// Issued is the field of a lane whose credential the engine issues at use
@@ -693,7 +685,7 @@ type BoxFile struct {
 	PathEnv string
 
 	// Rewritten is a file the completion poll keeps current for as long as
-	// the run lasts, where Content is one credential issued at use, which
+	// the run lasts, where Content holds a credential issued at use, which
 	// renews under a running box; a launch alone writes the rest.
 	Rewritten bool
 }
@@ -792,10 +784,6 @@ type Options struct {
 	// Rotatable is whether a person can ask for a seat's credential on this
 	// lane to be rotated ([LaneSpec.Rotatable]).
 	Rotatable bool `json:"rotatable,omitempty"`
-
-	// Releasable is whether a person may keep the account at the vendor
-	// rather than delete it ([LaneSpec.Releasable]).
-	Releasable bool `json:"releasable,omitempty"`
 
 	// ActionURL is where a person takes the lane's [ByYou] steps at the
 	// vendor, which each such step drawn without one of its own carries.
@@ -945,7 +933,7 @@ type Level struct {
 	// vendor ships.
 	Custom bool `json:"custom,omitempty"`
 
-	// Administers marks an administration role (D10): Datadog Admin Role,
+	// Administers marks an administration role (D10):
 	// GitLab Maintainer and Owner, Jira Administrators, Confluence Admin.
 	// DERIVED by the vendor from its own facts, never stored in the
 	// document.

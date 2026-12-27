@@ -583,6 +583,7 @@ func operatorSurface(e *engine.Engine, authority authz.Chart,
 		// answers with: the running node offers a note as the person it
 		// names on this node's decision, so neither half may be unsigned.
 		Steer: builtin.SteerDeps{Asker: e.Backends().Queue, Wire: e.SteerWire(), Runs: e.RunSteers()},
+		Meets: e.MeetSteers(),
 		// EVERY CALL THAT MAY WRITE is audited onto this node's own queue,
 		// so the event store here holds who did what through any of the
 		// three transports.
@@ -712,7 +713,7 @@ func NativeToolDeps(e *engine.Engine) (builtin.WorkDeps, builtin.PageDeps) {
 		work = builtin.WorkDeps{
 			Reader:       reader,
 			ArtifactLink: e.ArtifactLink,
-			ChangeRef:    e.ChangeRef,
+			ChangeRef:    e.CodeHosts().ChangeRef,
 			// A PERSON'S ANSWER THAT APPROVES AN ACT is decided as that
 			// act's approval, at its proof (ADR-0125).
 			ApprovesAct: e.ApprovesAct,

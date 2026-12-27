@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strconv"
 	"time"
 
 	"github.com/google/uuid"
@@ -175,8 +174,7 @@ func (e *Engine) meetSeatGone(key string, w meet.Word) bool {
 // closing word, the close.
 func (e *Engine) recordWord(ctx context.Context, m meet.Meet, w meet.Word, said wordSaid) error {
 	publish := func(by meetWriter, row events.Payload) error {
-		id := uuid.NewSHA1(meetRowNamespace, []byte(m.ID.String()+"/"+strconv.Itoa(w.Seq)+"/"+row.EventType()))
-		return e.sendMeetRow(ctx, by, row, id, w.At)
+		return e.sendMeetRow(ctx, by, row, meetRowID(m, w.Seq, row), w.At)
 	}
 	var errs []error
 	if p, out := m.Out(w); out {
@@ -206,9 +204,6 @@ func (e *Engine) recordWord(ctx context.Context, m meet.Meet, w meet.Word, said 
 	}
 	return nil
 }
-
-// meetRowNamespace derives the id of a word's row from its meet, number and type.
-var meetRowNamespace = uuid.NewSHA1(uuid.NameSpaceOID, []byte("crewlet.meet.row"))
 
 // sweepOwed sends what each of meets still owes, one meet's failure holding up no
 // other's, and says a failing meet in the log once, not at every sweep it fails:

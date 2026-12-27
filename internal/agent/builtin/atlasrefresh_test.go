@@ -17,7 +17,7 @@ import (
 )
 
 // refreshDesk is the atlas's sources over the memory coordination store, for
-// a company that connects Cloudflare and Datadog.
+// a company that connects Cloudflare and AWS.
 type refreshDesk struct {
 	store *collect.CoordStore
 	asks  int
@@ -32,7 +32,7 @@ func (d *refreshDesk) AtlasSourceReport(ctx context.Context, now time.Time) (col
 	if err != nil {
 		return collect.Report{}, false, err
 	}
-	return collect.Describe([]integration.Kind{integration.KindCloudflare, integration.KindDatadog},
+	return collect.Describe([]integration.Kind{integration.KindCloudflare, integration.KindAWS},
 		standings, asked, time.Hour, now), true, nil
 }
 
@@ -132,7 +132,7 @@ func TestARefreshInsideTheFloorIsRefusedWithItsInstant(t *testing.T) {
 	desk, tool := refreshRig(t)
 	read := refreshNow.Add(-time.Minute)
 	for kind, at := range map[integration.Kind]time.Time{
-		integration.KindCloudflare: read, integration.KindDatadog: refreshNow.Add(-collect.RefreshFloor),
+		integration.KindCloudflare: read, integration.KindAWS: refreshNow.Add(-collect.RefreshFloor),
 	} {
 		if err := desk.store.Save(t.Context(), collect.Status{Kind: kind, LastAttemptAt: at, Completed: true,
 			LastCompleteAt: at}); err != nil {
@@ -146,7 +146,7 @@ func TestARefreshInsideTheFloorIsRefusedWithItsInstant(t *testing.T) {
 		t.Errorf("an ask inside the floor answered %q after %d writes, want a refusal naming %s", res.Output,
 			desk.asks, want)
 	}
-	if res, out := callRefresh(ada, t, tool, "datadog"); res.Failed || out["changed"] != true {
+	if res, out := callRefresh(ada, t, tool, "aws"); res.Failed || out["changed"] != true {
 		t.Errorf("an ask at the floor answered %q", res.Output)
 	}
 }
@@ -158,7 +158,7 @@ func TestARefreshNamesAConnectedSourceAndIsAHoldersAndAPersons(t *testing.T) {
 	t.Parallel()
 	desk, tool := refreshRig(t)
 	res, _ := callRefresh(refreshAs(boundTo("ada", iam.GrantAtlas)), t, tool, "github")
-	if !res.Failed || !strings.Contains(res.Output, `"cloudflare" and "datadog"`) {
+	if !res.Failed || !strings.Contains(res.Output, `"aws" and "cloudflare"`) {
 		t.Errorf("a source the company does not connect answered %q", res.Output)
 	}
 	if res, _ := callRefresh(refreshAs(boundTo("eve")), t, tool, "cloudflare"); !res.Failed {

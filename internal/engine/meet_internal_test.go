@@ -23,6 +23,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/meet"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/queue/memory"
@@ -467,8 +468,8 @@ func TestEveryRefusalOfTheRecordOrTheWaitIsSaidAsItsOwnReason(t *testing.T) {
 // not done with it.
 //
 // Mutation: ignore `after`, take the seats from the rows over the record, call the first
-// outcome the meet's, call everyone done whoever the close went without, or drop an
-// unreadable row silently, and this goes red.
+// outcome the meet's, call everyone done whoever the close went without, drop an
+// unreadable row silently, or read a person's message as a seat's, and this goes red.
 func TestAReadOfAMeetIsItsRowsWithTheRecordsSeats(t *testing.T) {
 	t.Parallel()
 	id := uuid.New()
@@ -489,14 +490,16 @@ func TestAReadOfAMeetIsItsRowsWithTheRecordsSeats(t *testing.T) {
 		row(&types.MeetMessageSent{MeetID: id, Seq: 1, Sender: "lead", Content: "Friday", Kind: types.MeetKindOutcome}),
 		row(&types.MeetMessageSent{MeetID: id, Seq: 2, Sender: "swe", Content: "a freeze", Kind: types.MeetKindMissing}),
 		row(&types.MeetMessageSent{MeetID: id, Seq: 3, Sender: "lead", Content: "Monday", Kind: types.MeetKindOutcome}),
+		row(&types.MeetMessageSent{MeetID: id, Seq: 4, Sender: "ada", SenderKind: iam.ActorHuman, Content: "Good."}),
 		row(&types.MeetClosed{MeetID: id, ClosedBy: "lead", CloseReason: string(meet.CloseOutcome), OutcomeSeq: 3,
 			Without: []string{"swe"}}),
 		{Type: "meet_joined", Time: at, Payload: []byte("{")},
 	}
 	got, found := meetReadOf(id, rows, nil, 1)
 	if !found || got.Summary != "Friday" || got.CalledBy != "lead" || got.Outcome != 3 || got.ClosedBy != "lead" ||
-		len(got.Messages) != 2 || got.Messages[0].Seq != 2 || got.Messages[0].Kind != types.MeetKindMissing ||
-		got.Messages[1].Text != "Monday" || got.Incomplete != meetReadCut {
+		len(got.Messages) != 3 || got.Messages[0].Seq != 2 || got.Messages[0].Kind != types.MeetKindMissing ||
+		got.Messages[1].Text != "Monday" || got.Messages[1].FromKind != "" ||
+		got.Messages[2].FromKind != iam.ActorHuman || got.Incomplete != meetReadCut {
 		t.Fatalf("the read is %+v (found %v)", got, found)
 	}
 	if want := []builtin.MeetSeat{{Seat: "lead", State: meet.StateJoined, How: meet.HowRun, Done: true},
@@ -508,8 +511,8 @@ func TestAReadOfAMeetIsItsRowsWithTheRecordsSeats(t *testing.T) {
 		{Seat: "lead", State: meet.StateJoined, Done: 3},
 		{Seat: "swe", Needed: true, State: meet.StateJoined, How: meet.HowRun, Done: 3}}}
 	got, _ = meetReadOf(id, rows, &record, 0)
-	if len(got.Messages) != 3 || len(got.Participants) != 2 || !got.Participants[1].Needed || !got.Participants[1].Done {
-		t.Errorf("with the record kept the read is %+v, want all three messages and its seats, swe done since", got)
+	if len(got.Messages) != 4 || len(got.Participants) != 2 || !got.Participants[1].Needed || !got.Participants[1].Done {
+		t.Errorf("with the record kept the read is %+v, want all four messages and its seats, swe done since", got)
 	}
 	if _, found := meetReadOf(id, nil, nil, 0); found {
 		t.Errorf("a meet with no rows and no record was found")

@@ -198,6 +198,11 @@ func TestCompanyValidatorRejections(t *testing.T) {
 
 		// seats
 		{
+			"a seat called what a setting means by nobody",
+			"name: Acme\nroles:\n  - {name: None}\n",
+			"roles[0].handle", ErrUnknownValue,
+		},
+		{
 			"a seat with no name",
 			"name: Acme\nroles:\n  - goal: ship\n",
 			"roles[0].name", org.ErrMissingName,
