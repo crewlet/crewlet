@@ -2745,7 +2745,9 @@ test("the setup step that turns agents on names this tab's own controls", async 
       .filter((n) => n !== "Agents");
     draw(answer);
     const headers = screen.getAllByRole("columnheader").map((h) => h.textContent?.trim());
-    fireEvent.click(screen.getByRole("switch", { name: `SRE on ${laneWords({ key: kind }).name}` }));
+    fireEvent.click(
+      screen.getByRole("switch", { name: `SRE on ${laneWords({ key: kind }).name}` }),
+    );
     fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
     await screen.findByRole("button", { name: "Save and sync" });
     for (const name of marked) {
@@ -2781,7 +2783,9 @@ test("the Google Analytics chooser lists the reader's properties by account and 
     }),
   ).toBeTruthy();
   expect(within(dialog).getByText("398765432")).toBeTruthy();
-  expect(within(dialog).getByText(laneWords({ key: "google_analytics" }).scope!.listed!)).toBeTruthy();
+  expect(
+    within(dialog).getByText(laneWords({ key: "google_analytics" }).scope!.listed!),
+  ).toBeTruthy();
   fireEvent.click(within(dialog).getByRole("button", { name: "Choose all" }));
   expect(within(dialog).getByText("3 of 3 chosen")).toBeTruthy();
 });
