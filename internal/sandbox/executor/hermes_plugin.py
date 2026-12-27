@@ -300,8 +300,9 @@ class _Hooks:
 _HELD_LOOK_SECONDS = 0.5
 # How long a turn Hermes had queued as the agent came to rest is waited for: it opens at once (measured), so two looks.
 _OPENS_SECONDS = 1.0
-# What follows a shell's id in a message that does not tell of its end: Hermes's own words for a heartbeat and a match.
-_TELLS_OF_AN_END = "(?! heartbeat #| matched watch pattern )"
+# What follows a shell's id in a message that does not tell of its end: Hermes's own words for a heartbeat and a match,
+# and the engine's for one that still runs (holdMessage).
+_TELLS_OF_AN_END = r"(?! heartbeat #| matched watch pattern | \(shell\))"
 # How long nothing was heard of a turn of Hermes's own before the gateway is asked whether it is over: an unsaid end
 # follows the last thing heard at once. Each ask after that waits twice as long, for a turn at work may be silent for
 # as long as a command runs and each ask carries the history; the longest wait is as late as an end can be told.
@@ -344,9 +345,10 @@ class _Held:
     streams, so the end of each command that runs is marked as read, a private field of the registry's (the same in
     0.23.3 to 1.1.1). So is that of each that ended before the rest with the agent still to be told, as it asked
     (notify_on_complete): Hermes looks every five seconds, and the run could be over first. Those are "ended" in the
-    state until a turn opens with a message that names them, the engine's note or one Hermes had queued. A mark holds
-    for the rest alone: in the next turn Hermes tells of a command's end as it always does. Where a release has no such
-    field, the agent may be told twice, and the state says so.
+    state until a turn opens with a message that names them, the engine's note or one Hermes had queued. ONE THAT ENDS
+    IN THE REST IS JUDGED AS THE NEXT TURN OPENS (_unmark): the message tells of its end, or it is "ended" too, for the
+    next rest to tell of. What still runs then loses its mark: in a turn Hermes tells of an end as it always does.
+    Where a release has no such field, the agent may be told twice, and the state says so.
 
     WHAT ELSE THE AGENT ASKED HERMES FOR IS LEFT TO IT: a matched line waits for the next turn, and a heartbeat, or a
     command whose end Hermes saw during the turn, has 0.23.3 open a turn of its own (measured). No client streams it, so
@@ -380,8 +382,8 @@ class _Held:
             self.running, self.held, self.own = True, False, not given
             self._hears()
             named = message if isinstance(message, str) else json.dumps(message, default=str)
-            self.unheard = [s for s in self.unheard if not re.search(re.escape(s) + _TELLS_OF_AN_END, named)]
             self._unmark()
+            self.unheard = [s for s in self.unheard if not re.search(re.escape(s) + _TELLS_OF_AN_END, named)]
             if self.own:
                 self._tell("crewlet.own_turn", text=named[:_STREAM_SHOWS])
             self._say()
@@ -507,12 +509,17 @@ class _Held:
             self.untold = "this Hermes Agent tells its agent of a command's end itself, which cannot be kept back"
 
     def _unmark(self):
-        """Takes back the marks of what ran as the agent rested and still runs. guard held."""
+        """Takes back the marks of what ran as the agent rested and still runs. What ended since keeps its mark, so
+        Hermes stays silent on it, and is unheard where the agent asked to be told. guard held."""
         registry, marked, self.marked = _registry(), self.marked, set()
         if registry is not None and marked:
             for p in registry.list_sessions():
-                if p.get("status") == "running" and p["session_id"] in marked:
+                if p["session_id"] not in marked:
+                    continue
+                if p.get("status") == "running":
                     registry._completion_consumed.discard(p["session_id"])
+                elif p.get("notify_on_complete"):
+                    self.unheard = [*self.unheard, p["session_id"]]
 
 
 def register(ctx):

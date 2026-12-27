@@ -140,6 +140,7 @@ func holdMessage(a sandbox.HoldAnswer, work []sandbox.HeldWork, held time.Durati
 			case sandbox.WorkSubagent:
 				kind = "sub-agent"
 			case sandbox.WorkShell:
+				// Hermes's plugin reads "<id> (shell)" as one that still runs (_TELLS_OF_AN_END).
 				kind = "shell"
 			}
 			list = append(list, strings.TrimSuffix(fmt.Sprintf("- %s (%s): %s", w.ID, kind, w.Name), ": "))

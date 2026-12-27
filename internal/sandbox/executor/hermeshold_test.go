@@ -64,9 +64,9 @@ def client(argv):
 
 class Registry:
     def __init__(self):
-        self.shells, self._completion_consumed = {}, set()
+        self.shells, self.quiet, self._completion_consumed = {}, set(), set()
     def list_sessions(self):
-        return [{"session_id": k, "command": c, "status": s, "notify_on_complete": True}
+        return [{"session_id": k, "command": c, "status": s, "notify_on_complete": k not in self.quiet}
                 for k, (c, s) in self.shells.items()]
     def is_completion_consumed(self, shell):
         return shell in self._completion_consumed
@@ -141,6 +141,7 @@ def gateway():
         fire("pre_llm_call", user_message=message)
         for shell, command in step.get("shells", {}).items():
             registry.shells[shell] = (command, "running")
+        registry.quiet.update(step.get("quiet", []))
         for n in range(step.get("rounds", 0)):
             fire("post_api_request", turn_id="t", usage={"input_tokens": 1, "output_tokens": 1},
                  response={"assistant_message": {"tool_calls": [{"id": "r"}]}})
@@ -280,8 +281,9 @@ func atRest(reports []heldReportBody) []heldReportBody {
 
 // A HELD HERMES RUN ASKS THE ENGINE WHAT BECOMES OF ITS SHELLS: the ones its
 // plugin lists, at once as one ends; the engine's note is a turn of its own on
-// the same session, said heard once it is over, whose answer is the run's; and
-// the engine's end takes no turn after it.
+// the same session, said heard once it is over, whose answer is the run's, and
+// the report after it names what ended that it did not; and the engine's end takes
+// no turn after it.
 //
 // Mutations, each red: say the note unheard after its turn; give the note on a
 // session of its own; leave a shell's end to Hermes to tell.
@@ -297,7 +299,7 @@ func TestAHeldHermesRunAsksTheEngineAndEndsOnItsWord(t *testing.T) {
 			}
 		}, holdOn, sayNote, endRun)
 	want := []heldReportBody{{Work: []sandbox.HeldWork{watch, tests}}, {Work: []sandbox.HeldWork{watch}},
-		{Work: []sandbox.HeldWork{watch}, Said: 1}}
+		{Work: []sandbox.HeldWork{watch}, Said: 1, Untold: []string{"p2"}}}
 	if got := atRest(reports); len(got) < 3 || !reflect.DeepEqual(got[:3], want) {
 		t.Errorf("it reported %+v, want %+v", got, want)
 	}
@@ -381,6 +383,77 @@ func TestAShellThatEndedBeforeTheRestIsToldOfOnce(t *testing.T) {
 			if !reflect.DeepEqual(untold, c.untold) || !res.Success || res.Text != c.text {
 				t.Errorf("at rest it told %q as ended and collects %v, %q (%q), want %q and %q", untold, res.Success, res.Text,
 					res.Error, c.untold, c.text)
+			}
+		})
+	}
+}
+
+// ONE THAT ENDS WHILE THE AGENT RESTS IS TOLD OF ONCE TOO: by the note its turn
+// opens with, or at the next rest where that note said it still ran, or was about
+// another. Its end gives no note of its own, and one the agent did not ask to hear
+// of is told of by nobody.
+//
+// Mutations, each red: forget what ended as the turn opens; tell of it though the
+// note did; take a note's word that it runs for its end; tell of one unasked.
+func TestAShellThatEndedInTheRestIsToldOfOnce(t *testing.T) {
+	t.Parallel()
+	say := func(n int, text string) string {
+		return fmt.Sprintf(`{"do":"say","say":%q,"said":%d,"wait_seconds":300}`, text, n)
+	}
+	ended := func(n int, id string) string {
+		return say(n, "Work you started has finished: "+id+". Read the result and go on with it.")
+	}
+	const (
+		one  = "You ended your turn while work you started is still running:\n- p1 (shell): make test"
+		both = one + "\n- p2 (shell): make watch"
+	)
+	// A rest's first step awaits the report it follows, whose answer is given by then.
+	for name, c := range map[string]struct {
+		steps   string
+		answers []string
+		untold  [][]string
+	}{
+		"as the note that asks of it is given": {`[{"shells":{"p1":"make test"},"say":"it runs","rest":[{"when":"report1","ends":["p1"]}]},
+			{"until":"beat1","say":"kept open"},{"until":"beat2","say":"it passed"}]`,
+			[]string{say(1, one), holdOn, ended(2, "p1"), holdOn, finished}, [][]string{nil, {"p1"}, nil}},
+		"with another still running": {`[{"shells":{"p1":"make test","p2":"make watch"},"say":"they run",
+			"rest":[{"when":"report1","ends":["p1"]}]},{"until":"beat1","say":"p2 matters"},{"until":"beat2","say":"it passed"}]`,
+			[]string{say(1, both), holdOn, ended(2, "p1"), holdOn, finished}, [][]string{nil, {"p1"}, nil}},
+		"long before the note of another": {`[{"shells":{"p1":"make test","p2":"make watch"},"say":"they run",
+			"rest":[{"when":"report1","ends":["p1"]},{"when":"report2","ends":["p2"]}]},
+			{"until":"beat1","say":"p2 is done"},{"until":"beat2","say":"it passed"}]`,
+			[]string{holdOn, holdOn, ended(1, "p2"), holdOn, ended(2, "p1"), holdOn, finished},
+			[][]string{nil, nil, nil, {"p1"}, nil}},
+		"told of by the note": {`[{"shells":{"p1":"make test"},"say":"it runs","rest":[{"when":"report1","ends":["p1"]}]},
+			{"until":"beat1","say":"it passed"}]`,
+			[]string{holdOn, ended(1, "p1"), holdOn, finished}, [][]string{nil, nil, nil}},
+		"unasked": {`[{"shells":{"p1":"make test"},"quiet":["p1"],"say":"it runs","rest":[{"when":"report1","ends":["p1"]}]},
+			{"until":"beat1","say":"it passed"}]`,
+			[]string{say(1, one), holdOn, finished}, [][]string{nil, nil}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			beats, rests := 0, 0
+			box, res, reports := heldHermes(t, sandbox.RunRequest{Brief: "test it"}, c.steps,
+				func(mark func(string), _ int, r heldReportBody) {
+					if r.Working {
+						beats++
+						mark(fmt.Sprintf("beat%d", beats))
+						return
+					}
+					rests++
+					mark(fmt.Sprintf("report%d", rests))
+				}, c.answers...)
+			if boxHolds(t, box, "told-by-hermes") {
+				t.Error("Hermes tells of the end as well")
+			}
+			var untold [][]string
+			for _, r := range slices.DeleteFunc(slices.Clone(reports), func(r heldReportBody) bool { return r.Working }) {
+				untold = append(untold, r.Untold)
+			}
+			if !reflect.DeepEqual(untold, c.untold) || !res.Success || res.Text != "it passed" {
+				t.Errorf("at rest it told %q as ended and collects %v, %q (%q), want %q", untold, res.Success, res.Text,
+					res.Error, c.untold)
 			}
 		})
 	}
