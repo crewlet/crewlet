@@ -41,9 +41,10 @@ program runs as an ordinary process while somebody is writing it.
 
 **The program is one file**, and is handed no other and no argument. So one in Python or
 JavaScript carries its interpreter and its script, and one in Python its standard library
-too. Both languages were run over these pipes, an event in 0.2 s and in 15 ms, but with
-the script as an argument and Python's library in a folder. That they can be packed into
-the one file is not proven yet.
+too, compiled ahead: an event took 0.2 s with it so, and 1.3 s with its source. In
+JavaScript one took 15 ms. Both were run over these pipes with the script as an argument
+and Python's library in a folder. That they can be packed into the one file is not proven
+yet.
 
 ## Why the obvious alternatives are wrong
 
