@@ -1,0 +1,222 @@
+package book
+
+import (
+	"crypto/sha256"
+	"encoding/base32"
+	"encoding/binary"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"golang.org/x/net/publicsuffix"
+
+	"github.com/crewlet/crewlet/internal/email"
+	"github.com/crewlet/crewlet/internal/email/mailtext"
+)
+
+// decision is one verb at work: what it has read, and what it has changed so far.
+type decision struct {
+	numbers
+	by    Verb
+	rows  []Row // as the decision leaves them, in the order it touched them
+	from  map[uuid.UUID]email.State
+	files []uuid.UUID
+	block []Block
+	gone  []uuid.UUID
+}
+
+func decide(v View, l Limits, by Verb) (*decision, error) {
+	if err := l.Validate(); err != nil {
+		return nil, err
+	}
+	return &decision{numbers: numbers{v: v, l: l}, by: by, from: map[uuid.UUID]email.State{}}, nil
+}
+
+// change is what the decision comes to.
+func (d *decision) change() Change {
+	return Change{Rows: d.rows, Files: d.files, Counts: d.changed(), Blocks: d.block, Gone: d.gone}
+}
+
+// pick is what the view has for p, with what this decision has changed of it. Rows that
+// are new in this decision are not among them.
+func (d *decision) pick(p Pick) ([]Row, error) {
+	rows, err := d.v.Rows(p)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Row, 0, len(rows))
+	for _, r := range rows {
+		if slices.Contains(d.gone, r.ID) {
+			continue
+		}
+		if i := slices.IndexFunc(d.rows, func(c Row) bool { return c.ID == r.ID }); i >= 0 {
+			if r = d.rows[i]; len(p.States) > 0 && !slices.Contains(p.States, r.State) {
+				continue
+			}
+		}
+		out = append(out, r)
+	}
+	return out, nil
+}
+
+// row is the row with this id, and whether there is one.
+func (d *decision) row(id uuid.UUID) (Row, bool, error) {
+	rows, err := d.pick(Pick{Column: ColumnID, Key: idKey(id), Most: 1})
+	if err != nil || len(rows) == 0 || id == uuid.Nil {
+		return Row{}, false, err
+	}
+	return rows[0], true, nil
+}
+
+// step brings r into a state and puts it into the change. A row that is new has none
+// before. One whose agent has gone is deleted once it comes to rest: nobody is left to
+// whom it belongs.
+func (d *decision) step(r *Row, to email.State) error {
+	from, touched := d.from[r.ID]
+	if !touched {
+		from = r.State
+	}
+	r.State = to
+	if r.Keys.Agent == "" && r.AtRest() {
+		return d.drop(*r, from)
+	}
+	if err := leads(from, to, d.by); err != nil {
+		return err
+	}
+	d.from[r.ID] = from
+	if i := slices.IndexFunc(d.rows, func(c Row) bool { return c.ID == r.ID }); i >= 0 {
+		d.rows[i] = *r
+	} else {
+		d.rows = append(d.rows, *r)
+	}
+	return nil
+}
+
+// drop deletes r, which was in state from.
+func (d *decision) drop(r Row, from email.State) error {
+	if err := leads(from, "", d.by); err != nil {
+		return err
+	}
+	d.rows = slices.DeleteFunc(d.rows, func(c Row) bool { return c.ID == r.ID })
+	d.gone = append(d.gone, r.ID)
+	return d.store(r, -r.Size)
+}
+
+// file says that r gets the body of this call, of so many bytes.
+func (d *decision) file(r *Row, bytes int64) error {
+	d.files = append(d.files, r.ID)
+	was := r.Size
+	r.Size = bytes
+	return d.store(*r, bytes-was)
+}
+
+// ---- time ---- //
+
+// fresh is whether t is less than so long ago. A time that is far ahead is not: a clock
+// that ran ahead wrote it, and what it dates would seem fresh for as long.
+func (l Limits) fresh(t time.Time, within time.Duration) bool {
+	return !t.IsZero() && t.After(l.Now.Add(-within)) && !t.After(l.Now.Add(clockError))
+}
+
+// today is whether t is in the company's day.
+func (l Limits) today(t time.Time) bool { return !t.Before(l.Windows[0].Start) }
+
+// due is whether somebody may look at a row now that wants to be looked at then.
+func (l Limits) due(then time.Time) bool {
+	return !then.IsZero() && (!then.After(l.Now) || then.After(l.Now.Add(aheadOfTime)))
+}
+
+// late is whether whoever wrote r has waited too long for a word.
+func (l Limits) late(r Row) bool { return r.Holds() && !r.AnswerBy.After(l.Now) }
+
+func earlier(a, b time.Time) time.Time {
+	if b.Before(a) {
+		return b
+	}
+	return a
+}
+
+// ---- keys ---- //
+
+func (d *decision) key(c Column, text string) string { return keyOf(d.v, c, text) }
+
+// keyOf is the key of a text in column c. The column is part of what is hashed, so that
+// nobody who sees two columns sees that they hold the same.
+func keyOf(v View, c Column, text string) string { return v.Key(string(c) + ":" + text) }
+
+// registered is the domain that somebody registered to have domain below it, or domain
+// itself where the list at publicsuffix.org has it.
+func registered(domain string) string {
+	if own, err := publicsuffix.EffectiveTLDPlusOne(domain); err == nil {
+		return own
+	}
+	return domain
+}
+
+// untagged is an address in lower case and without its plus tag, behind which its owner
+// may write anything.
+func untagged(a mailtext.Address) string {
+	key := a.Key()
+	at := strings.LastIndexByte(key, '@')
+	if at < 0 {
+		return key
+	}
+	if tag := strings.IndexByte(key[:at], '+'); tag > 0 {
+		return key[:tag] + key[at:]
+	}
+	return key
+}
+
+// writer names p as the limits count: one of the company's people by their seat, a system
+// by its name, and an outsider by the address without its plus tag.
+func writer(p email.Party) string {
+	if p.Who != email.WhoOutsider && p.Seat != "" {
+		return string(p.Who) + ":" + p.Seat
+	}
+	return string(p.Who) + ":" + untagged(p.Address)
+}
+
+// party puts the other side into r, with what it is found by. counts says whether the
+// limits count the row.
+func (d *decision) party(r *Row, p email.Party, counts bool) {
+	r.Party = p
+	r.Keys.Address = d.key(ColumnAddress, p.Address.Key())
+	if counts {
+		r.Keys.Writer = d.key(ColumnWriter, writer(p))
+		r.Keys.Domain = d.key(ColumnDomain, registered(p.Address.Domain()))
+	}
+}
+
+// ---- ids ---- //
+
+// arrivalID is the id of the row of an email for one agent. It is of version 7, so it
+// begins with the time, and the rest is made of the email, since a decision has no source
+// of chance: asked twice at one moment it gives the same id.
+func arrivalID(now time.Time, same [32]byte, agent string) uuid.UUID {
+	sum := sha256.Sum256(append(same[:], agent...))
+	var id uuid.UUID
+	binary.BigEndian.PutUint64(id[:8], uint64(now.UnixMilli())<<16)
+	copy(id[6:], sum[:])
+	id[6] = 0x70 | id[6]&0x0f
+	id[8] = 0x80 | id[8]&0x3f
+	return id
+}
+
+// sentenceID is the id of the fixed sentence for an email. Each has one, so there is no
+// second one even where two servers write it.
+func sentenceID(id uuid.UUID) uuid.UUID { return uuid.NewSHA1(id, []byte("sentence")) }
+
+// returnAddress is where a notice comes back to that an email of ours did not arrive. It
+// is made with the book's secret and has 130 bits, so nobody can guess it, and a notice
+// that is sent to it is about this email.
+func (d *decision) returnAddress(id uuid.UUID) (mailtext.Address, error) {
+	sum := sha256.Sum256([]byte(d.key(ColumnReturn, "for "+id.String())))
+	letters := strings.ToLower(base32.StdEncoding.EncodeToString(sum[:])[:26])
+	a, err := mailtext.ParseAddress("engine." + letters + "@" + d.l.Domain)
+	if err != nil {
+		return mailtext.Address{}, fmt.Errorf("book: Limits.Domain is no mail domain: %w", err)
+	}
+	return a, nil
+}

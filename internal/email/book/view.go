@@ -15,9 +15,11 @@ type View interface {
 	// in them. One text has one key for as long as the book lasts, and nobody can make a
 	// key without the secret: the return address of an email of ours is made from one.
 	Key(text string) string
-	// Rows are the rows p asks for, the newest first by At, and by id where that is equal.
+	// Rows are the rows p asks for, the newest first: by At, and by id where that is equal,
+	// both falling.
 	Rows(p Pick) ([]Row, error)
-	// Due are the rows s asks for, the longest due first, and by id where that is equal.
+	// Due are the rows s asks for, the longest due first: by Due, and by id where that is
+	// equal, both rising.
 	Due(s Span) ([]Row, error)
 	// Held is how many rows hold a place ([Row.Holds]): all of them, and those with this
 	// agent in [Keys].
