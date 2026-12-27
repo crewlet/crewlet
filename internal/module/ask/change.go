@@ -17,9 +17,17 @@ const (
 	maxSettles = time.Hour
 )
 
+// Addresses are those of this deployment that an agent's app at the vendor is made with.
+// One that there is none of is left out.
+type Addresses struct {
+	// Webhook is where the vendor sends the agent's own events.
+	Webhook string `json:"webhook,omitempty"`
+}
+
 // ChangeQuestion has one step of a change made to an agent's account.
 type ChangeQuestion struct {
 	Question
+	Addresses
 
 	// Change is one of [module.Changes], and Step which of its sentences this is,
 	// from 0.
@@ -97,6 +105,9 @@ func (a *Asker) Change(ctx context.Context, q ChangeQuestion, keep Keeper) (*Cha
 	q.Question = asked
 	if q.Agent, err = a.member(ctx, q.Agent); err != nil {
 		return nil, err
+	}
+	if a.Addresses != nil {
+		q.Addresses = a.Addresses(q.Agent.Handle)
 	}
 	may := allowed{agents: []string{q.Agent.Handle}, writes: true, records: true, keep: keep, within: changeWithin}
 	answer := &ChangeAnswer{}

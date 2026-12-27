@@ -249,6 +249,42 @@ func TestADisconnectTakesAProgramsWebhookAway(t *testing.T) {
 	}
 }
 
+// A PROGRAM THAT MAKES AN AGENT'S APP IS TOLD WHERE THE APP'S EVENTS GO, which is what it
+// makes the app with. It is told of no address the module's agents do not have, nor on a node
+// that no vendor could reach: the app is then made without.
+func TestAProgramIsToldWhereAnAppsEventsGo(t *testing.T) {
+	t.Parallel()
+	e := connectedEngine(t, "")
+	told := "nothing, and was not asked"
+	(&standInHost{Program: asktest.Program{"change": func(_ context.Context, q asktest.Question) (any, error) {
+		var about ask.ChangeQuestion
+		err := q.Into(&about)
+		told = about.Webhook
+		return ask.ChangeAnswer{}, err
+	}}}).on(e)
+	for _, c := range []struct{ public, definition, want string }{
+		{"", moduletest.Apps(), ""},
+		{"https://hooks.example.com", moduletest.Apps(), "https://hooks.example.com/webhooks/desk/ada"},
+		{"https://hooks.example.com", moduletest.Robots, ""},
+	} {
+		e.webhookBase = c.public
+		runs(t, e, deskAgents+"integrations: {desk: {}}\n", c.definition)
+		desk, err := e.connection("desk")
+		if err != nil {
+			t.Fatal(err)
+		}
+		by, err := e.moduleSender(desk)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = by.asker.Change(t.Context(), ask.ChangeQuestion{Change: "create", Steps: 1, Agent: ask.Member{Agent: ask.Agent{Handle: "ada"}}},
+			func(context.Context, string, string, string) error { return nil })
+		if err != nil || told != c.want {
+			t.Errorf("reached at %q, the program is told %q, want %q (%v)", c.public, told, c.want, err)
+		}
+	}
+}
+
 // packageOf is the desk's package with definition, in a node's folder, as the settings
 // name it.
 func packageOf(t *testing.T, p *modulekeep.Packages, definition string, program []byte) config.Module {

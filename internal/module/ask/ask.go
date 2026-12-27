@@ -111,6 +111,9 @@ type Options struct {
 	Sender *call.Caller
 	Stored func(ctx context.Context, agent, place string) (any, bool, error)
 
+	// Addresses are this deployment's for an agent, nil where there are none.
+	Addresses func(agent string) Addresses
+
 	// Agents are those whose accounts a program can look with that sees as them
 	// ([module.Program.AsAgents]), in the company's order, and nil for any other. all is
 	// false where one more is on whose account is not known. It fails where none is yet.

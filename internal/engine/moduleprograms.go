@@ -61,7 +61,7 @@ func (e *Engine) programOf(name string, m config.Module, d *module.Definition) h
 // ([connection.Asks]).
 func (e *Engine) ModuleAsker(c *connection.Connection, sender *call.Caller, stored connection.Stored) (*ask.Asker, error) {
 	return ask.New(ask.Options{Definition: c.Module, Connection: c.Name, Program: e.programOf(c.Installed, c.Package, c.Module),
-		Runner: e.programs(), Sender: sender, Stored: stored,
+		Runner: e.programs(), Sender: sender, Stored: stored, Addresses: e.agentAddresses(c),
 		Agents: func() ([]string, bool, error) {
 			now, err := e.connection(c.Name) // An asker outlives a change of who is on.
 			if err != nil {
@@ -69,6 +69,15 @@ func (e *Engine) ModuleAsker(c *connection.Connection, sender *call.Caller, stor
 			}
 			return now.Able(e.agentsOn(c.Name), e.LookupSecret)
 		}})
+}
+
+// agentAddresses are this deployment's for an agent of c's, nil where none of them is sent
+// events of its own.
+func (e *Engine) agentAddresses(c *connection.Connection) func(agent string) ask.Addresses {
+	if !c.Module.Webhook.Has(module.AddressAgent) {
+		return nil
+	}
+	return func(agent string) ask.Addresses { return ask.Addresses{Webhook: e.inboundAddress(c, agent)} }
 }
 
 // agentsOn is who each agent of the company's is at the connection of that name, and false
