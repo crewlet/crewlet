@@ -19,9 +19,9 @@ var errUnfit = errors.New("the email is none that can be sent: it has to have a 
 // Deliver hands one email to the server at the other end of c, which it closes
 // ([smtptalk.Deliver]). d.Message is read once that server has agreed to take the email.
 // WHERE ITS READER FAILS THE EMAIL HAS NO END AND REACHES NOBODY, so whoever may still forbid
-// it can do so there, before the last bytes.
+// it can do so there, before the last bytes. Any error but [io.EOF] itself is such a no.
 //
-// Nor does one with an error, which says why. Once the last bytes were handed over nobody
+// An error says why the email reached nobody. Once the last bytes were handed over nobody
 // here can know that any more: whatever goes wrong from then on is [smtptalk.Unsure]. It
 // takes as long as the other server lets it, and the context is what bounds that.
 func (s *Server) Deliver(ctx context.Context, c *net.TCPConn, d smtptalk.Delivery) (smtptalk.Result, error) {

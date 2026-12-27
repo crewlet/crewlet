@@ -136,12 +136,12 @@ func (s *Server) open(ctx context.Context, do order, email *os.File, hear talk) 
 	case <-ctx.Done():
 		return context.Cause(ctx)
 	}
-	how, err := s.run(ctx, do, nil, func(ctx context.Context, ch *walled.Channel) error {
+	how, err := s.run(ctx, do, nil, func(ctx context.Context, ch *walled.Channel) (err error) {
 		// By its places, since the file may be read somewhere else as well.
-		if err := give(ctx, ch, io.NewSectionReader(email, 0, do.Size)); err != nil {
-			return err
+		if err = give(ctx, ch, io.NewSectionReader(email, 0, do.Size)); err == nil {
+			err = hear(ctx, ch)
 		}
-		return hear(ctx, ch)
+		return err
 	})
 	if why := Why(how); why.Valid() {
 		return &Broken{Job: do.Job, Why: why}
