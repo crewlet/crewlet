@@ -45,11 +45,11 @@
 // # Never empty once the company is up
 //
 // The seat controls — answering a parked run, pausing and resuming a seat,
-// steering a running turn — read and write the fleet's own records, which
-// every node reaches whatever backends its company runs. So [New] requires
-// them ([Options.Runs], [Options.Pauses], [Options.Steer]), and a company that
-// keeps none of the native halves is still served those four: there is no
-// empty catalogue for a transport to answer.
+// steering a running turn or a meet — read and write the fleet's own records,
+// which every node reaches whatever backends its company runs. So [New]
+// requires them ([Options.Runs], [Options.Pauses], [Options.Steer],
+// [Options.Meets]), and a company that keeps none of the native halves is still
+// served those five: there is no empty catalogue for a transport to answer.
 //
 // A [Server] is built ONCE per node and never changed; what changes is the
 // catalogue each call reads off it, and a call is served by the one catalogue
@@ -318,6 +318,10 @@ type Options struct {
 	// every call as `unavailable`, listed yet failing on each use.
 	Steer builtin.SteerDeps
 
+	// Meets is the fleet's meets, as a person speaks in one (`steer_meet`).
+	// REQUIRED: see [Options.Steer].
+	Meets builtin.MeetSteers
+
 	// Listeners is the registry this server keeps the streams MCP clients
 	// listen on in — ONE per node, so whoever announces that the node's
 	// tools changed reaches every stream whichever catalogue answered it
@@ -345,6 +349,7 @@ type Server struct {
 	runs      builtin.RunDeps
 	pauses    builtin.SeatPauseDeps
 	steer     builtin.SteerDeps
+	meets     builtin.MeetSteers
 	audit     AuditPublisher
 	listeners *Listeners
 	counter   tools.Counter
@@ -405,6 +410,8 @@ func New(opts Options) (*Server, error) {
 	case opts.Steer.Runs == nil:
 		return nil, fmt.Errorf("%w: Options.Steer.Runs (the run records %s files a note on) is nil",
 			ErrNoSeatControls, builtin.SteerTurnTool)
+	case opts.Meets == nil:
+		return nil, fmt.Errorf("%w: Options.Meets (%s) is nil", ErrNoSeatControls, builtin.SteerMeetTool)
 	}
 	listeners := opts.Listeners
 	if listeners == nil {
@@ -413,7 +420,7 @@ func New(opts Options) (*Server, error) {
 	return &Server{
 		halves: opts.Halves, org: opts.Org, authorize: opts.Authorize,
 		runs: opts.Runs, pauses: opts.Pauses,
-		steer: opts.Steer, audit: opts.Audit, counter: opts.Counter,
+		steer: opts.Steer, meets: opts.Meets, audit: opts.Audit, counter: opts.Counter,
 		listeners: listeners,
 	}, nil
 }
@@ -487,7 +494,8 @@ func (s *Server) catalogueFor() (catalogue, bool) {
 		AtlasRefresh: atlasRefresh, HomeBoard: homeBoard, Instructions: instructions,
 		ScheduleRuns: scheduleRuns, Org: s.org,
 		Authorize: s.authorize, Runs: runs, Pauses: pauses,
-		Steer: steer, PlanResets: planResets, SeatMemory: seatMemory, FollowUps: followUps,
+		Steer: steer, SteerMeet: builtin.SteerMeetDeps{Meets: s.meets, Actor: workActor},
+		PlanResets: planResets, SeatMemory: seatMemory, FollowUps: followUps,
 	})
 	c := catalogue{
 		byName:  make(map[string]tools.Callable, len(callables)),

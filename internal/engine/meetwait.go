@@ -19,7 +19,7 @@ import (
 // meet's messages it heard, in order, how it ended, and how the meet then stood, with
 // the others in it where nothing was heard.
 type meetWaited struct {
-	Heard  []types.MeetMessage
+	Heard  []meetHeardMsg
 	Ended  meetHold
 	Stands meetStanding
 }
@@ -42,12 +42,13 @@ const meetWaitMargin = time.Minute
 // run's seat must be joined in the open meet through this run. Its refusals are
 // errors to tell apart with errors.Is: [meet.ErrNoMeet], [meet.ErrNotParticipant],
 // [errMeetLeft], [meet.ErrAwaited], [meet.ErrEveryoneWaits], answered with who the
-// others are and what each is doing, and [errHoldCut] (the job moved on). A
+// others are and what each is doing (the last two), and [errHoldCut] (the job moved on). A
 // wait in a closed meet is none: it hears the closing word at once, and any wait
 // that hears it takes the meet off the run's row. Nor is a wait begun with
 // something still to be read ([Engine.meetRead]), whoever else waits: it ends with
 // it, and is held even where park was asked, since what the run would be parked
-// for is there or seconds away.
+// for is there or seconds away. Held too, for as long as their answer is not due, is a
+// wait that rests on a person's answer alone ([meet.Meet.Wait]).
 func (e *Engine) waitInMeet(ctx context.Context, turn, job string, id uuid.UUID, park bool,
 	bound time.Duration) (meetWaited, error) {
 
@@ -78,23 +79,24 @@ func (e *Engine) waitInMeet(ctx context.Context, turn, job string, id uuid.UUID,
 	if err != nil {
 		return meetWaited{}, err
 	}
-	switch m, park, err = e.placeMeetWait(ctx, m, key, job, read, park, bound); {
+	m, hold, err := e.placeMeetWait(ctx, m, key, job, read, park, bound)
+	switch {
 	case errors.Is(err, meet.ErrClosed):
 		return e.waitedClosed(ctx, run, m, key), nil
-	case errors.Is(err, meet.ErrEveryoneWaits):
+	case errors.Is(err, meet.ErrEveryoneWaits), errors.Is(err, meet.ErrAwaited):
 		return meetWaited{Stands: e.meetStands(ctx, m, key, true)}, err
 	case err != nil:
 		return meetWaited{}, err
-	case park:
+	case hold == 0:
 		return e.parkInMeet(ctx, run, m, key, bound)
 	}
-	return e.holdMeetWait(ctx, run, id, key, bound)
+	return e.holdMeetWait(ctx, run, id, key, hold)
 }
 
 // waitedClosed is what a wait of run in m, which is over, answers: that it heard
 // the closing word, as the participant key names ([Engine.toldClosed]).
 func (e *Engine) waitedClosed(ctx context.Context, run sandbox.PendingRun, m meet.Meet, key string) meetWaited {
-	return meetWaited{Heard: []types.MeetMessage{e.toldClosed(ctx, run, m, key)}, Ended: meetHeard}
+	return meetWaited{Heard: []meetHeardMsg{{msg: e.toldClosed(ctx, run, m, key)}}, Ended: meetHeard}
 }
 
 // meetSpeaker is the key run speaks, waits and leaves in m as: the run
@@ -145,10 +147,10 @@ func (e *Engine) meetRead(ctx context.Context, run sandbox.PendingRun, m meet.Me
 // another may still speak is read off each joined participant's run row first
 // ([Engine.runSpeaks]), one parked in m among them, which the record's write asks
 // after only where nothing keeps it waiting; that write decides the rest
-// ([meet.Meet.Wait]).
-// It answers the record as its write left it, or, refused, as it found it.
+// ([meet.Meet.Wait]). It answers the record as its write left it, or, refused, as it
+// found it, and how long the wait is held, at most bound: 0 for one that parks.
 func (e *Engine) placeMeetWait(ctx context.Context, m meet.Meet, key, job string, read int, park bool,
-	bound time.Duration) (placed meet.Meet, parks bool, err error) {
+	bound time.Duration) (placed meet.Meet, hold time.Duration, err error) {
 
 	speaks := map[string]bool{}
 	for _, q := range m.Participants {
@@ -160,10 +162,8 @@ func (e *Engine) placeMeetWait(ctx context.Context, m meet.Meet, key, job string
 	found := m
 	placed, err = e.meets.Update(ctx, m.ID, func(cur meet.Meet) (meet.Meet, error) {
 		found = cur
-		p, _ := cur.Participant(key)
-		parks = park && p.Unread <= read
 		until := now.Add(bound + meetWaitMargin)
-		if parks {
+		if p, _ := cur.Participant(key); park && p.Unread <= read {
 			until = time.Time{}
 		}
 		return cur.Wait(key, job, until, now, read, func(q meet.Participant) bool {
@@ -172,9 +172,13 @@ func (e *Engine) placeMeetWait(ctx context.Context, m meet.Meet, key, job string
 		})
 	})
 	if err != nil {
-		return found, false, err
+		return found, 0, err
 	}
-	return placed, parks, nil
+	// AS THE RECORD HAS IT, which may be shorter than asked for, and held where parking was.
+	if p, _ := placed.Participant(key); !p.Waiting.Until.IsZero() {
+		hold = min(bound, p.Waiting.Until.Sub(now))
+	}
+	return placed, hold, nil
 }
 
 // parkInMeet parks run's job on meet m as an ask put to nobody
@@ -239,13 +243,8 @@ func (e *Engine) hearMeet(ctx context.Context, run sandbox.PendingRun, id uuid.U
 	if ended == meetHoldLeft {
 		return meetWaited{}, errMeetLeft
 	}
-	out := meetWaited{Ended: ended}
-	closing := false
-	for _, h := range heard {
-		out.Heard = append(out.Heard, h.msg)
-		closing = closing || h.msg.Kind == types.MeetKindClosing
-	}
-	if closing {
+	out := meetWaited{Heard: heard, Ended: ended}
+	if slices.ContainsFunc(heard, func(h meetHeardMsg) bool { return h.msg.Kind == types.MeetKindClosing }) {
 		e.dropMeet(ctx, run, id)
 		return out, nil
 	}

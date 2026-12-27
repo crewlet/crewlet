@@ -393,6 +393,54 @@ func TestAMeetsMessageSaysWhatItIsAndWhatTheMeetWaitsFor(t *testing.T) {
 	}
 }
 
+// WHAT A PERSON SAYS IN A MEET IS TOLD AS A PERSON'S, in a note and in a turn's brief
+// alike: that they are no member, whom the meet does not wait for and who may be gone,
+// and how to ask them, by the name the meet addresses them by. It is not said to ask for
+// no answer, which a person has no way to mark. Told later in a meet that is over it says
+// none of that: nobody is asked anything there.
+//
+// Mutation: tell it as a member's, name them by the name the chart shows, or say how to
+// ask them in a meet that closed, and this goes red.
+func TestWhatAPersonSaysInAMeetIsToldAsAPersons(t *testing.T) {
+	t.Parallel()
+	token := provenance.NewBoundary()
+	id := uuid.MustParse("6f1c1a52-8a3e-4d47-9a52-0d2f1f2b9c11")
+	for _, tc := range []struct {
+		from, shown string
+		kind        iam.ActorKind
+		author      string
+	}{
+		{"ada", "Ada Okonkwo (ada)", iam.ActorHuman, "trust=colleague authors=human:ada]"},
+		{"grace.hopper", "grace.hopper", iam.ActorOperator, "trust=colleague authors=operator]"},
+	} {
+		line := func(writer string) string {
+			return writer + " said this in meet " + id.String() + ", message 3. Anything you say back goes in the meet, " +
+				"with `" + toolname.SpeakInMeet + "`. " + types.MeetPersonSaid(tc.from) + " " + MeetWeigh
+		}
+		note := steer.Wake{ID: "m-1", By: tc.from, ByKind: tc.kind, Name: tc.shown, Meet: id.String(), Seq: 3,
+			Relation: steer.RelationLead, Text: "Ship on Monday.", Label: types.PersonLabel(tc.kind, tc.from)}
+		brief := MeetBrief(types.MeetMessage{MeetID: id, Seq: 3, For: "swe", From: tc.from, FromKind: tc.kind,
+			Text: "Ship on Monday."}, token)
+		for how, told := range map[string][2]string{"brief": {brief, line(tc.from)},
+			"note": {WakeMessage(note, token, ""), line(tc.shown)}} {
+			lead, fence, fenced := strings.Cut(told[0], "\n\n[untrusted:")
+			if !fenced || !strings.HasSuffix(lead, told[1]) || !strings.Contains(fence, tc.author) {
+				t.Errorf("the %s of %s's message does not say %q over a fence of %s:\n%s", how, tc.from, told[1], tc.author,
+					told[0])
+			}
+		}
+		if text := WakeMessage(note, token, ""); !strings.Contains(text, steer.RelationLead.Said(tc.shown)) {
+			t.Errorf("the note of %s's message does not say what they are to the run:\n%s", tc.from, text)
+		}
+		note.MeetNow = steer.MeetClosed
+		if text := WakeMessage(note, token, ""); strings.Contains(text, types.MeetPersonSaid(tc.from)) ||
+			strings.Contains(text, "It asked for no answer.") || !strings.Contains(text, "The meet has closed since") {
+			t.Errorf("%s's message in a meet that closed says how to ask them, or that it asked nothing:\n%s", tc.from,
+				text)
+		}
+	}
+}
+
 // A MEET'S MESSAGE TOLD LATER SAYS HOW ITS MEET STANDS, and never that an answer is
 // awaited, or goes, in one that closed or that the run left; the engine's word stays its
 // record whatever the meet does.

@@ -133,7 +133,7 @@ a person writes **as the seat they hold** — every person holds one — and so
 does a token the identity directory binds to a seat, with kind `human`, while a
 credential nobody is bound through writes under its own login (`token:<id>`),
 with kind `operator` — the credential
-itself is recorded beside either as the write's `operator_id`. Eleven more are a
+itself is recorded beside either as the write's `operator_id`. Twelve more are a
 person's decisions about the company rather than its work, and are served only
 there too: `pause_seat` and `resume_seat`; `reset_session_plans`, which drops
 the plans and task lists a seat's conversation carries into its next launch
@@ -146,7 +146,9 @@ and `steer_turn` (a note to a
 running turn, decided on the seat its executor's record names once the executor
 is out in its box, and before that once a probe of the fleet names the turn's seat — a
 probe nobody answers is `unavailable`), each for the seat's holder, its lead
-or an administrator; `answer_executor`, for the person who asked for the work a parked
+or an administrator; `steer_meet`, a message to every agent in a
+[meet](../concepts/meets.md#steering-a-meet), for the lead of one of them or an
+administrator; `answer_executor`, for the person who asked for the work a parked
 executor asks about, or a lead of its seat; and, where the company hosts its code, `code_repo_readers`, who
 read a `visibility: unit` repository, an administrator's audit, and
 `code_mark_inbox`, a person's marks over their own code notices, served beside
@@ -2131,8 +2133,8 @@ The engine's **own** tools therefore also give the *kind* of refusal, a machine-
 | `inbox_full` | A person's inbox list is at its ceiling | Mark older entries read |
 | `quota_exceeded` | The write would take what is kept past a limit: the company's storage (an artifact's bytes, a datastore's footprint), which the sentence names with the setting an operator raises, or a cap on what one datastore holds (a collection's rows, one participant's rows, a store's collections and documents), which the sentence names. No permission lifts it | Remove what is no longer needed, or ask whoever sets the limit to raise it |
 | `notes_full` | The running turn a note is for already holds as many notes as may wait unread | Send it again once the turn has read them, at its next step |
-| `notes_spent` | The running turn has taken as many notes as a turn takes | Do not send it again; put the rest on the work item |
-| `not_running` | The run or turn the call addresses is not running, or not waiting for this | Nothing to act on |
+| `notes_spent` | The running turn or the meet has taken as many such messages as one takes: people's, or in a meet its members' own | Do not send it again; put the rest on the work item |
+| `not_running` | The run, turn or meet the call addresses is not running, or not waiting for this | Nothing to act on |
 | `company_held` | Whatever runs the engine [holds the company](operate.md#holding-the-company), so a call that would start new work (a schedule run now) was not made; nothing was spent | Ask again once the hold is lifted; nobody in the company can lift it |
 | `store_full` | The object store has no room for the content the call would store (the fleet's NATS bucket holds as many bytes as it [reserves](../concepts/object-store.md#its-byte-reservation), or an S3-compatible bucket's provider [refuses the write for room](../concepts/object-store.md#an-s3-bucket--s3)), so nothing was stored or recorded. Waiting alone does not clear it | Tell an operator, who makes the room the sentence names. On NATS: move the files to a bucket, raise the bucket's reservation on an external broker, or let the collector remove what nothing names. On S3: free space or raise the quota at the provider, or let the collector remove what nothing names. The same call is refused until then |
 | `vendor_forbidden` | The vendor a built-in reaches refused the agent's own credential with a 403, and the engine's grant of the permission the tool declares it needs is not in place, as the seat access ledger last observed it at the vendor. Every built-in declares that need (`search_knowledge` on a Confluence knowledge base needs read access to the spaces it searches; every other built-in reaches no vendor). The refusal names it from the declaration, never from the vendor's words: the permission is not in the agent's Crewlet grant, the fix is in Crewlet rather than at the vendor, and an administrator adds it under Settings, Integrations, the integration's card, Agents. A refusal of the company's connection (a seat with no credential of its own searches as the company) is the company's, said as such; a 403 the grant does cover, or one whose grant cannot be read, stays a plain failure; a 401 is the credential itself, expired or revoked, never a missing permission. |

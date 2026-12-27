@@ -421,7 +421,7 @@ func BuildHumanColleaguesNote(s Seat) []string {
 	}
 	note := "Seats marked (human) or **human teammate** (`kind: human` in `" + toolname.LookupColleague +
 		"`) are people. Reach them with an @-mention on the team's chat or a comment where the work " +
-		"lives, never in a meet, and hand them work by assigning it in the PM tool. They answer later: " +
+		"lives, never by calling a meet, and hand them work by assigning it in the PM tool. They answer later: " +
 		"give them the whole context and finish your turn, and their reply wakes you."
 	if s.Chatlet {
 		// On the engine's own chat a person answers to their profile's

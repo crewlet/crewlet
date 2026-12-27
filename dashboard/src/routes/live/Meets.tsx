@@ -49,6 +49,7 @@ import { watchHref } from "~/lib/turns.ts";
 import { indexOrg, useSeatBadgeOf } from "~/lib/seats.ts";
 import { fmtCount, plural, relTime, tsKey } from "~/lib/format.ts";
 import { useNow } from "~/lib/clock.ts";
+import { SayInMeet } from "./SayInMeet.tsx";
 import type {
   FeedRow,
   MeetAnswer,
@@ -327,6 +328,7 @@ function Transcript({
             turn={m.turn_id}
             label={`${seatName(m.from.split("/")[0]!)}’s transcript, message ${m.seq}`}
           />
+          {m.from_kind && <Tag appearance="outline">person</Tag>}
           {m.asks_answer && <Tag appearance="outline">asks an answer</Tag>}
           {m.kind && <Tag appearance="outline">{kindLabel(m.kind)}</Tag>}
           <span className="spacer" />
@@ -555,6 +557,7 @@ export function MeetScreen({ id }: { id: string }) {
                 </span>
               </footer>
             )}
+            {meet && <SayInMeet meet={meet} />}
           </Card>
         )}
         {meet && data && (

@@ -583,6 +583,7 @@ func operatorSurface(e *engine.Engine, authority authz.Chart,
 		// answers with: the running node offers a note as the person it
 		// names on this node's decision, so neither half may be unsigned.
 		Steer: builtin.SteerDeps{Asker: e.Backends().Queue, Wire: e.SteerWire(), Runs: e.RunSteers()},
+		Meets: e.MeetSteers(),
 		// EVERY CALL THAT MAY WRITE is audited onto this node's own queue,
 		// so the event store here holds who did what through any of the
 		// three transports.

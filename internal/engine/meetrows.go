@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/google/uuid"
@@ -29,6 +30,9 @@ import (
 // of work it ran for, and the delegation its envelope carries. The zero value is
 // the engine, writing for nobody's turn.
 type meetWriter struct {
+	// Person is a person's message, which no turn wrote: Seat and Depth are the meet's
+	// caller's, so what the message starts is no less deep than the meet's own turns.
+	Person     bool
 	Seat       string
 	TurnID     string
 	WorkKey    string
@@ -41,6 +45,14 @@ type meetWriter struct {
 func meetWriterOf(run sandbox.PendingRun) meetWriter {
 	return meetWriter{Seat: run.AgentHandle, TurnID: run.TurnID, WorkKey: run.WorkKey,
 		Depth: run.DelegationDepth, Chain: run.DelegationChain}
+}
+
+// source is the event source of what w wrote: its seat, or that of everything people do.
+func (w meetWriter) source() string {
+	if w.Person {
+		return types.OperatorSource
+	}
+	return w.Seat
 }
 
 // meetRunKey is run's key as a run participant of its seat ([meet.Participant.Key]).
@@ -71,10 +83,18 @@ func (e *Engine) sendMeetRow(ctx context.Context, by meetWriter, row events.Payl
 		return errors.New("engine: no broker to record the meet's row on")
 	}
 	ev := events.NewFrom(payload, tracing.TraceOf(ctx))
-	ev.ID, ev.Timestamp, ev.Source = id, at, by.Seat
+	ev.ID, ev.Timestamp, ev.Source = id, at, by.source()
 	ev.DelegationDepth, ev.DelegationChain, ev.ParentTurnID = by.Depth, slices.Clone(by.Chain), by.ParentTurn
 	return e.backends.Queue.Publish(ctx, topics.Event(ev.Type), ev)
 }
+
+// meetRowID is the id of m's row of message seq, the same however often it is sent.
+func meetRowID(m meet.Meet, seq int, row events.Payload) uuid.UUID {
+	return uuid.NewSHA1(meetRowNamespace, []byte(m.ID.String()+"/"+strconv.Itoa(seq)+"/"+row.EventType()))
+}
+
+// meetRowNamespace is the namespace of [meetRowID].
+var meetRowNamespace = uuid.NewSHA1(uuid.NameSpaceOID, []byte("crewlet.meet.row"))
 
 // meetRowBy is row with by's turn and work key where it has none, still the
 // pointer every event's data is; an error for a row that is not a meet's.

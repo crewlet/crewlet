@@ -85,6 +85,11 @@ var trustDoors = map[string]trustDoor{
 		"internal/engine.TestEveryWakeTypeFencesSomebodyElsesWords",
 		"internal/events/types.TestAMeetsStartFencesTheCallersWords",
 	}},
+	// A person's words in a meet, which they are no member of.
+	"internal/events/types/meet.go:PersonLabel": {hosted, []string{
+		"internal/agent/prompts.TestWhatAPersonSaysInAMeetIsToldAsAPersons",
+		"internal/agent/builtin.TestEveryUntrustedReadIsFenced",
+	}},
 	// A due item's wait, in the words of whoever set it on the item.
 	"internal/events/types/task.go:waitLabel": {hosted, []string{
 		"internal/engine.TestEveryWakeTypeFencesSomebodyElsesWords",
