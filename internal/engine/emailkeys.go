@@ -37,7 +37,9 @@ func (e *Engine) emailKey() crypto.Signer {
 
 // emailKeeper is the worker that has this node hold the key, and the company have one.
 func (e *Engine) emailKeeper() emailWorker {
-	return emailWorker{name: "signing key", need: emailNeedsNothing, run: e.keepEmailKey}
+	return emailWorker{name: "signing key", need: emailNeedsNothing, run: func(ctx, _ context.Context) error {
+		return e.keepEmailKey(ctx)
+	}}
 }
 
 // keepEmailKey reads the key once the settings name a mail domain, and makes it if no node
