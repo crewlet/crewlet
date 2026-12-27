@@ -484,11 +484,18 @@ func (in ReanchorInputs) passed() error {
 		others = fmt.Sprintf("The rows of %s hold more of them: start one of those, and this node takes its snapshot by "+
 			"itself", words.And(nodes))
 	}
+	// THE TRIM'S ROW NAMES ONE RECORD, the last it took, so of rows that end further down nothing is known ([TrimWord]).
+	apart := ""
+	if in.Position > 0 {
+		apart = fmt.Sprintf(" Nothing shows any more whether the log and these rows still agreed up to %d: if the log was "+
+			"restored from an older copy and written to while this node was away, these rows lack records from there too.",
+			in.Position)
+	}
 	return refuseReanchor("%s begins at %d now and this node's rows end at %d in generation %d, so records %d to %d are gone "+
-		"from it and these rows never had them. %s. %s. Otherwise nothing brings them back: re-run with the force flag, "+
+		"from it and these rows never had them.%s %s. %s. Otherwise nothing brings them back: re-run with the force flag, "+
 		"which opens the next generation from these rows and what the log holds. THAT MAKES THE LOSS FINAL, of any "+
 		"eviction among them too: look at `crewlet retention status` afterwards. A node that comes back later takes this "+
-		"one's rows", in.Stream, in.FirstSeq, in.Position, in.Generation, gone.From, gone.To, putBack, others)
+		"one's rows", in.Stream, in.FirstSeq, in.Position, in.Generation, gone.From, gone.To, apart, putBack, others)
 }
 
 // FurtherPeer is a peer of [ReanchorInputs.FurtherOnDeleted].

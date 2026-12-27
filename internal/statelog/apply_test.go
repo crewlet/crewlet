@@ -1372,6 +1372,9 @@ func (compactedDomain) Stream() statelog.StreamSpec {
 	return s
 }
 
+// AND IT CLAIMS NO IDENTITY, as no compacted log does: one record a subject says nothing of who wrote before.
+func (compactedDomain) ClaimsIdentity() bool { return false }
+
 // A WAITER IS WOKEN ONCE, BY THE COMMIT THAT SATISFIED IT.
 //
 // Not a broadcast per commit that wakes every waiter to re-test its target:

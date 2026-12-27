@@ -177,7 +177,7 @@ func (s *stateLog) lostRows(ctx context.Context, domain statelog.Domain, log *je
 	stats jetstream.LogStats, cp statelog.Checkpoint) (*statelog.LostRows, error) {
 
 	lost, err := statelog.RowsTheLogLost(ctx, log, s.db, stats.CreatedAt,
-		statelog.LogEnds{First: stats.FirstSeq, Last: stats.LastSeq}, cp)
+		statelog.LogEnds{First: stats.FirstSeq, Last: stats.LastSeq}, cp, s.trimWord(domain))
 	if err != nil || lost == nil {
 		return nil, err
 	}

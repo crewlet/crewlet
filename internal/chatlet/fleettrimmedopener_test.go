@@ -427,6 +427,7 @@ func TestASkippedGenerationWithoutItsOpenerCostsMoreThanItsRecords(t *testing.T)
 	b.opensRoom(3)
 	b.opensRoom(4)
 	b.sync()
+	w.floorSilent = true // where it says what stood at 2, a's rows are off the log
 	w.trimmedTo(3)
 	w.nodes = []*fleetNode{a}
 	a.build()

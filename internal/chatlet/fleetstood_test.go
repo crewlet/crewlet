@@ -344,6 +344,7 @@ func TestWhatANodeReadInAGenerationWithoutItsOpenerIsKept(t *testing.T) {
 			if !tc.passedBy {
 				a.sync()
 			}
+			w.floorSilent = tc.passedBy // where it says what stood at 2, these rows are off the log
 			w.trimmedTo(3)
 			w.nodes = []*fleetNode{a}
 			a.replaced(kept)
