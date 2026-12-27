@@ -68,7 +68,14 @@ type visiting struct {
 func (v *visiting) hear(ctx context.Context, ch *walled.Channel) error {
 	for {
 		var said delivering
-		if err := ch.Receive(ctx, &said); err != nil {
+		err := ch.Receive(ctx, &said)
+		if errors.Is(err, io.EOF) && !v.wanted {
+			// The other server had reset the connection before anybody could use it, and
+			// then there is no job ([walled.Job]).
+			v.result = smtptalk.Result{Outcome: smtptalk.Later, Step: smtptalk.StepGreeting}
+			return nil
+		}
+		if err != nil {
 			return err
 		}
 		switch {

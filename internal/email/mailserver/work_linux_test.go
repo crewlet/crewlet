@@ -357,6 +357,30 @@ func TestADeliveryThatBreaksOff(t *testing.T) {
 	})
 }
 
+// A SERVER THAT HANGS UP AT ONCE IS NO SIGN OF A BREAK-IN, which the line about a lie is. On a
+// connection that was reset there is no job, so nothing is said at all.
+func TestAServerThatHangsUpAtOnce(t *testing.T) {
+	said := logged(t)
+	s := opened(t, Options{})
+	for what, visit := range map[string]func(*net.TCPConn) (smtptalk.Result, error){
+		"a delivery": func(c *net.TCPConn) (smtptalk.Result, error) {
+			return s.Deliver(t.Context(), c, smtptalk.Delivery{Name: "out.example.com", To: address(t, "ann@example.org"), Message: strings.NewReader(aLetter)})
+		},
+		"a hello": func(c *net.TCPConn) (smtptalk.Result, error) { return s.Greet(t.Context(), c, "out.example.com") },
+	} {
+		its, mine := connected(t)
+		if err := errors.Join(mine.SetLinger(0), mine.Close()); err != nil { // which resets it
+			t.Fatal(err)
+		}
+		if got, err := visit(its); err != nil || got != (smtptalk.Result{Outcome: smtptalk.Later, Step: smtptalk.StepGreeting}) {
+			t.Errorf("%s comes to %+v, %v", what, got, err)
+		}
+	}
+	if lines := said.String(); lines != "" {
+		t.Errorf("the log says %q", lines)
+	}
+}
+
 // Greet is how this machine finds out whether other mail servers can be reached from it.
 func TestAHelloBehindTheWalls(t *testing.T) {
 	s := opened(t, Options{})
