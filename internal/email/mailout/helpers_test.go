@@ -1,0 +1,112 @@
+package mailout_test
+
+import (
+	"bytes"
+	"io"
+	"mime"
+	"mime/quotedprintable"
+	"net/mail"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/crewlet/crewlet/internal/email"
+	"github.com/crewlet/crewlet/internal/email/mailout"
+	"github.com/crewlet/crewlet/internal/email/mailtext"
+)
+
+// house is the company of every test that does not care which.
+var house = mailout.House{
+	Company: "Example Ltd.",
+	Domain:  "agents.example.com",
+	Agent:   func(handle string) string { return map[string]string{"maya": "Maya"}[handle] },
+	Contact: "https://example.com/contact",
+	Footer:  "Example Ltd., 1 Main Street, Springfield\nhttps://example.com/privacy",
+}
+
+// aiLine is what stands on top of each of its emails.
+const aiLine = "I am an AI agent of Example Ltd."
+
+// letter is an email of the kind to Tom, which answers his where the kind does.
+func letter(kind email.Kind) email.Message {
+	return email.Message{
+		ID:      uuid.MustParse("019b5f7e-6c00-7abc-8def-0123456789ab"),
+		Agent:   "maya",
+		Out:     true,
+		Kind:    kind,
+		Party:   email.Party{Who: email.WhoOutsider, Address: address("tom@customer.example")},
+		Return:  address("engine.k7f3q9@agents.example.com"),
+		Subject: "Plan B",
+		Refers:  []string{"first@customer.example", "second@customer.example"},
+		At:      time.Date(2026, time.December, 27, 13, 5, 9, 0, time.FixedZone("CET", 3600)),
+	}
+}
+
+func address(text string) mailtext.Address {
+	a, err := mailtext.ParseAddress(text)
+	if err != nil {
+		panic(err)
+	}
+	return a
+}
+
+// compose is the finished email, held to what is true of all of them: every byte is ASCII
+// and every line ends in CRLF and is short, but for one that is a single word.
+func compose(t testing.TB, h mailout.House, m email.Message, text string) []byte {
+	t.Helper()
+	message, err := mailout.Compose(h, m, text)
+	if err != nil {
+		t.Fatalf("Compose: %v", err)
+	}
+	head, body, ok := strings.Cut(string(message), "\r\n\r\n")
+	if !ok || !strings.HasSuffix(body, "\r\n") {
+		t.Fatalf("the email has no body, or its last line no end:\n%s", message)
+	}
+	for line := range strings.SplitSeq(strings.TrimSuffix(string(message), "\r\n"), "\r\n") {
+		if strings.ContainsFunc(line, func(r rune) bool { return (r < ' ' && r != '\t') || r > '~' }) {
+			t.Errorf("a line holds more than visible ASCII: %q", line)
+		}
+		most := 78
+		if strings.Contains(line, "=?") {
+			most = 76
+		}
+		if len(line) > most && strings.Contains(strings.TrimSpace(line[strings.Index(line, ":")+1:]), " ") {
+			t.Errorf("a header line has %d characters: %q", len(line), line)
+		}
+	}
+	for line := range strings.SplitSeq(head, "\r\n") {
+		if strings.TrimSpace(line) == "" {
+			t.Errorf("the header has a line of nothing but blanks:\n%s", head)
+		}
+	}
+	for line := range strings.SplitSeq(body, "\r\n") {
+		if len(line) > 76 || strings.HasPrefix(line, ".") || strings.HasPrefix(line, "From ") || strings.TrimRight(line, " \t") != line {
+			t.Errorf("a server on the way may change the line %q", line)
+		}
+	}
+	return message
+}
+
+// read is what a mail program shows of a message, by the readers of the standard library.
+// The header lines are decoded.
+func read(t testing.TB, message []byte) (mail.Header, string) {
+	t.Helper()
+	m, err := mail.ReadMessage(bytes.NewReader(message))
+	if err != nil {
+		t.Fatalf("read the email: %v", err)
+	}
+	for name, lines := range m.Header {
+		for i, line := range lines {
+			if lines[i], err = new(mime.WordDecoder).DecodeHeader(line); err != nil {
+				t.Errorf("read the line %s: %v", name, err)
+			}
+		}
+	}
+	text, err := io.ReadAll(quotedprintable.NewReader(m.Body))
+	if err != nil {
+		t.Errorf("read the text: %v", err)
+	}
+	return m.Header, strings.ReplaceAll(string(text), "\r\n", "\n")
+}

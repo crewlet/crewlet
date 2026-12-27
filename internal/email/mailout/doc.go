@@ -1,0 +1,39 @@
+// Package mailout makes an email of what an agent wrote. [Compose] writes the finished
+// email, which the check reads and which is kept, and [Envelope] what is said about it to
+// the receiver's mail server. The package keeps nothing, logs nothing, and asks nobody
+// whether an email may go: that is its caller's to know.
+//
+// # What every email says
+//
+// The first line says that an AI agent wrote it and for which company, whatever the agent
+// wrote and whoever reads it. People have a right to know that, in the European Union by
+// law (Regulation 2024/1689, Article 50). Below the agent's words stand the company's own
+// details, where it has written any, behind the line that mail programs know a signature
+// by (RFC 3676 section 4.3).
+//
+// NOTHING IS QUOTED OF THE EMAIL THAT IT ANSWERS. The check reads the finished text, and a
+// stranger's words in it could talk to the check. Only their subject goes back to whoever
+// wrote it, and the check is not shown that.
+//
+// # Bytes
+//
+// THE SAME EMAIL IS THE SAME BYTES each time it is composed: its date is the email's own
+// and not the clock's, and its Message-ID is made of the email's id. So the check has read
+// what leaves, and a second copy is known for one by its Message-ID.
+//
+// It is plain text, UTF-8 in quoted-printable, so what goes over the wire is ASCII in short
+// lines that no server on the way has a reason to change. A changed byte breaks the
+// signature. A paragraph is one line however long it is, and the reader's program wraps it
+// to the width it has. Lines cut at a fixed width look torn on a phone, and format=flowed,
+// which was made against that, is one that not every program reads.
+//
+// # Header lines
+//
+// NO WORD REACHES A HEADER LINE AS IT STANDS. An address is one that mailtext read. An id
+// of another message, which a stranger wrote, is visible ASCII without a bracket, or it is
+// left out. The subject and a name are put on one line, and encoded (RFC 2047) where they
+// hold anything but plain signs, or what a reader would decode. There is one receiver.
+//
+// The engine's own fixed sentence is an automatic reply and says so (RFC 3834), and has no
+// return address, so two machines that answer each other stop at the first answer.
+package mailout
