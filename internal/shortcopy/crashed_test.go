@@ -25,8 +25,8 @@ type aLook struct {
 }
 
 // A COPY THAT CAME BACK AFTER A CRASH IS WHOLE ONCE IT STAYS WHOLE: by two looks half a minute apart,
-// with none between them that found it short. A look that can't tell is neither, and what a mailbox's
-// copy lacks for less than a second is no lack. After a clean stop one look does, as ever.
+// with none between them that found it short, were it for a moment. A look that can't tell is neither.
+// After a clean stop one look does, as ever.
 //
 // Mutation: believe the first look; take one that can't tell for a short one, or for a whole one; go on
 // counting through a look that found it short; or never believe a copy of a member that crashed.
@@ -50,12 +50,8 @@ func TestACopyIsWholeAfterACrashOnceItStaysWhole(t *testing.T) {
 		"whole for as long as that, and told at the end": {looks: []aLook{{0, whole, copyUnseen}, {staysFor, untell, copyUnseen}, {2 * staysFor, whole, copyWhole}}},
 		"short, then further than this one's, which shows nothing": {looks: []aLook{{0, short, copyLacking}, {10 * time.Second, held("c", 990, 1, 1010), copyLacking},
 			{10*time.Second + staysFor, whole, copyLacking}, {10*time.Second + 2*staysFor, whole, copyWhole}}},
-		"a mailbox's, acknowledged in between": {mailbox: true, looks: []aLook{{0, mailbox(whole), copyUnseen}, {10 * time.Second, acked, copyUnseen},
-			{10*time.Second + lacksFor/2, acked, copyUnseen}, {11 * time.Second, mailbox(whole), copyUnseen}, {staysFor, mailbox(whole), copyWhole}}},
-		"a mailbox's, short for a second in between": {mailbox: true, looks: []aLook{{0, mailbox(whole), copyUnseen}, {10 * time.Second, acked, copyUnseen},
-			{10*time.Second + lacksFor, acked, copyUnseen}, {staysFor, mailbox(whole), copyUnseen}, {2 * staysFor, mailbox(whole), copyWhole}}},
-		"a mailbox's, acknowledged twice": {mailbox: true, looks: []aLook{{0, mailbox(whole), copyUnseen}, {10 * time.Second, acked, copyUnseen},
-			{10*time.Second + lacksFor/2, mailbox(whole), copyUnseen}, {10*time.Second + lacksFor, acked, copyUnseen}, {staysFor, mailbox(whole), copyWhole}}},
+		"a mailbox's, for a moment short": {mailbox: true, looks: []aLook{{0, mailbox(whole), copyUnseen}, {10 * time.Second, acked, copyUnseen},
+			{20 * time.Second, mailbox(whole), copyUnseen}, {staysFor, mailbox(whole), copyUnseen}, {20*time.Second + staysFor, mailbox(whole), copyWhole}}},
 	} {
 		r, began := recordOf("a"), time.Now()
 		r.runs[idOf("c")] = run{crashed: !tc.clean}
@@ -190,12 +186,12 @@ func TestALookTakenAgainProvesNoMore(t *testing.T) {
 	}
 }
 
-// A COPY THAT LACKS ONLY WHAT WAS WRITTEN SINCE IT WAS ASKED IS WHOLE. Where messages are always written no
-// two answers end at the same one, and it would never be seen whole. Not one that didn't even go as far
-// as this member's did then, which may be a long way behind.
+// A COPY THAT LACKS ONLY WHAT WAS WRITTEN SINCE IT WAS ASKED IS WHOLE. Where messages are always written few
+// answers end at the same one, and it would seldom be seen whole. Not one that didn't even go as far as this
+// member's did then, which may be a long way behind, nor one with gaps, which may be as many losses.
 //
-// Mutation: judge by the later counts alone; let it be behind by any number of sequences; or don't look how
-// far it goes.
+// Mutation: judge by the later counts alone; let it have gaps, or begin later than this one; or don't look
+// how far it goes.
 func TestACopyThatLacksOnlyWhatWasWrittenSinceIsWhole(t *testing.T) {
 	t.Parallel()
 	before, now := held("a", 1000, 1, 1000), held("a", 1020, 1, 1020)
@@ -207,7 +203,10 @@ func TestACopyThatLacksOnlyWhatWasWrittenSinceIsWhole(t *testing.T) {
 		"written since":                       {held("c", 1012, 1, 1012), now, before, verdict{compared: true}},
 		"nothing written since":               {held("c", 1000, 1, 1000), before, before, verdict{compared: true}},
 		"written since, and one is missing":   {held("c", 1011, 2, 1012), now, before, verdict{compared: true, missing: 1}},
-		"written since, over others":          {held("c", 1012, 1, 1012), overwrote, before, verdict{compared: true, open: true}},
+		"written since, over others":          {held("c", 1012, 1, 1012), overwrote, before, verdict{compared: true}},
+		"the oldest were dropped since":       {held("c", 1012, 1, 1012), held("a", 1015, 6, 1020), before, verdict{compared: true}},
+		"as many gaps as this one":            {held("c", 1007, 1, 1012), overwrote, before, verdict{compared: true, open: true}},
+		"it begins later, by as many":         {held("c", 1007, 6, 1012), overwrote, before, verdict{compared: true, open: true}},
 		"not as far as when it was asked":     {held("c", 900, 1, 900), now, before, verdict{compared: true, open: true}},
 		"nobody looked before":                {held("c", 1012, 1, 1012), now, streamCopy{}, verdict{compared: true, open: true}},
 		"the stream was made anew since":      {held("c", 1012, 1, 1012), now, with(before, func(c *streamCopy) { c.group = "S-R3F-old" }), verdict{compared: true, open: true}},

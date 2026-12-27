@@ -231,24 +231,6 @@ func TestWhatTheOthersLackIsFoundAtOnce(t *testing.T) {
 				}
 				return map[string]report{"b": said(b), "c": said(c)}
 			}, lacks: []string{"c"}, within: 3 * time.Second},
-		// What was dropped here since can make up for what a copy lacks, for a look.
-		"one that lost a block, and seems to lack only what was written since": {asked: whole("a"),
-			mine: func(after time.Duration) streamCopy {
-				if after < lacksFor/4 {
-					return whole("a")
-				}
-				return held("a", 290, 1, 290)
-			},
-			says: func(after time.Duration) map[string]report {
-				c := held("c", 221, 70, 290)
-				switch {
-				case after < lacksFor/4:
-					c = short("c")
-				case after < lacksFor/2:
-					c = held("c", 278, 1, 278)
-				}
-				return map[string]report{"b": said(held("b", 290, 1, 290)), "c": said(c)}
-			}, lacks: []string{"c"}, within: lacksFor + lacksEvery + askSpacing},
 		"one filled again, of a stream that is always written": {before: copyLacking, lacked: lack{69, 266, 266}, asked: whole("a"),
 			mine: func(time.Duration) streamCopy { return held("a", 290, 1, 290) },
 			says: always(said(held("b", 278, 1, 278)), said(held("c", 278, 1, 278)))},
