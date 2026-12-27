@@ -3,15 +3,17 @@ package host
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -41,7 +43,11 @@ type Program struct {
 	Open func(ctx context.Context) (io.ReadCloser, error)
 }
 
-var isDigest = regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString
+// isDigest is whether s is a SHA-256 in lower-case hex, which is what makes it a
+// folder's name here.
+func isDigest(s string) bool {
+	return len(s) == hex.EncodedLen(sha256.Size) && strings.Trim(s, "0123456789abcdef") == ""
+}
 
 func (p Program) check() error {
 	switch {

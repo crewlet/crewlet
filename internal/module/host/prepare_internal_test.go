@@ -77,8 +77,7 @@ func TestAProgramIsHeldToWhatItWasInstalledAs(t *testing.T) {
 	large.Open = func(context.Context) (io.ReadCloser, error) { return io.NopCloser(nulls{}), nil }
 	wantReason(t, h.Prepare(t.Context(), large), Unloadable, "larger than 64 MiB")
 
-	for _, none := range []Program{{Module: "tracker", SHA256: p.SHA256, Protocol: 1}, {SHA256: p.SHA256, Protocol: 1, Open: p.Open},
-		{Module: "tracker", SHA256: "../" + p.SHA256[3:], Protocol: 1, Open: p.Open}} {
+	for _, none := range []Program{{Module: "tracker", SHA256: p.SHA256, Protocol: 1}, {SHA256: p.SHA256, Protocol: 1, Open: p.Open}} {
 		if err := h.Prepare(t.Context(), none); err == nil {
 			t.Errorf("a program was taken without a part of what it needs: %+v", none)
 		}
@@ -86,6 +85,34 @@ func TestAProgramIsHeldToWhatItWasInstalledAs(t *testing.T) {
 	// The last is what is remembered: a file that is too large is not fetched again
 	// for each run.
 	wantReason(t, h.Prepare(t.Context(), p), Unloadable, "larger than 64 MiB")
+}
+
+// A PROGRAM'S DIGEST IS A FOLDER'S NAME ON THE NODE, so what is no digest is refused
+// before anything is read or written under it.
+func TestOnlyADigestNamesAProgram(t *testing.T) {
+	h := alone(t)
+	good := shipped("tracker", answers)
+	for name, digest := range map[string]string{
+		"nothing":        "",
+		"a path upwards": "../" + good.SHA256[3:],
+		"a path within":  good.SHA256[:31] + "/" + good.SHA256[32:],
+		"capitals":       strings.ToUpper(good.SHA256),
+		"one too few":    good.SHA256[1:],
+		"one too many":   good.SHA256 + "0",
+	} {
+		p := good
+		p.SHA256 = digest
+		p.Open = func(context.Context) (io.ReadCloser, error) {
+			t.Errorf("%s: its file was opened", name)
+			return nil, errors.New("not here")
+		}
+		if err := h.Prepare(t.Context(), p); err == nil || !strings.Contains(err.Error(), "want 64 hex digits") {
+			t.Errorf("%s was taken for a digest: %v", name, err)
+		}
+	}
+	if _, err := os.Stat(h.dir); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("something was written for them (%v)", err)
+	}
 }
 
 // nulls is a file without an end.
@@ -223,8 +250,8 @@ func TestAFolderOthersWriteToIsRefused(t *testing.T) {
 	}
 }
 
-// A program nothing has started for a month and more is dropped, and one that has been
-// is kept.
+// A program nothing has started for a month and more is dropped. One that has been is
+// kept, and so is what is no program's.
 func TestUnusedProgramsAreDropped(t *testing.T) {
 	h := alone(t)
 	old, used := shipped("old", answers), shipped("used", asks)
@@ -233,9 +260,13 @@ func TestUnusedProgramsAreDropped(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	other := filepath.Join(h.dir, "another's")
+	if err := os.Mkdir(other, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	long := time.Now().Add(-keep - time.Hour)
-	for _, p := range []Program{old, used} {
-		if err := os.Chtimes(h.folder(p), long, long); err != nil {
+	for _, folder := range []string{h.folder(old), h.folder(used), other} {
+		if err := os.Chtimes(folder, long, long); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -249,5 +280,8 @@ func TestUnusedProgramsAreDropped(t *testing.T) {
 	}
 	if _, err := os.Stat(h.folder(used)); err != nil {
 		t.Errorf("a program that is used was dropped: %v", err)
+	}
+	if _, err := os.Stat(other); err != nil {
+		t.Errorf("a folder that is no program's was dropped: %v", err)
 	}
 }
