@@ -17,7 +17,7 @@ jobs:
           - 'suite ./internal/statelog ./internal/docsgate ./internal/commentgate'
           - 'cases'
           - 'look ./internal/engine RightBelowATrim|TestALogThatThisNodeNeverRead|TestADonorRight|Reanchor|Rebuilt|TestAFloor|Checkpoint|Unverified 60'
-          - 'brkset u1-damaged-is-waited-for u2-damaged-names-every-log u6-any-evicted-node-named u9-truncation-says-now u10-trim-term-says-holds'
+          - 'brkset u1-damaged-is-waited-for u1b-running-damaged-is-waited-for u2-damaged-names-every-log u6-any-evicted-node-named u9-truncation-says-now u10-trim-term-says-holds'
           - 'brkset u3-right-below-promised-all u4-replay-promised-always u5-evicted-writer-unnamed'
           - 'brkset u7-status-reads-others-late u8-warn-without-a-way t18-other-floor-uncarried t19-other-floor-known-peer'
           - 'lint ./internal/engine'
@@ -30,7 +30,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 9d8e800f0948ce412d6a8ad7942afc708eccc9fb
+          ref: 19cba1e84903db5b17b589014e5eec1d42d7de53
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
