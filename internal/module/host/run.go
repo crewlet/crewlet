@@ -155,7 +155,9 @@ func (r *run) fail(reason Reason, why string) {
 }
 
 // finish ends the run with an answer, or with the reason there is none, and has its
-// instance ended. The first to say so is heard. r.mu is held.
+// instance ended: at its next call, or with its worker. A program is not at fault for one
+// that comes late while it has time of its own left. The first to say so is heard. r.mu is
+// held.
 func (r *run) finish(answer json.RawMessage, err error) {
 	if r.isOver() {
 		return
@@ -165,8 +167,9 @@ func (r *run) finish(answer json.RawMessage, err error) {
 	close(r.over)
 	r.in.send(frameCancel, r.id, nil)
 	if !isClosed(r.ended) {
-		r.late = time.AfterFunc(r.in.h.limits.grace, func() {
-			r.in.end(fmt.Errorf("a run of it did not end within %s of being told to", r.in.h.limits.grace))
+		has := max(r.left, 0) + r.in.h.limits.grace
+		r.late = time.AfterFunc(has, func() {
+			r.in.end(fmt.Errorf("a run of it computed on for %s after it was over, without a call that could end it", has.Round(time.Millisecond)))
 		})
 	}
 }

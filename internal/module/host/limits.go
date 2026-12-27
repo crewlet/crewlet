@@ -59,8 +59,8 @@ var standard = limits{
 	memory: memoryCap, program: programRoom, compile: compileRoom, spare: spareRoom, line: mostMemory,
 
 	// An event takes 30 ms, and one in a Python that compiles its own library first,
-	// the slowest measured, 1.5 s. A run told to end does at its next loop or call:
-	// two seconds is for a machine that has no processor for it.
+	// the slowest measured, 1.5 s. A run that is over ends at its next call: two
+	// seconds is for a machine that has no processor for it.
 	own: 10 * time.Second, grace: 2 * time.Second,
 
 	// Two processors compile in three fifths of the time of one and take an eighth

@@ -79,9 +79,18 @@
 //
 // A run has ten seconds of its own ([limits].own): from when it has its worker, less
 // what it spends waiting for a call, so a program that asks a slow vendor thirty times is
-// not slow. The whole is the caller's to bound, with its context. A run that is over is
-// told to end, which a program that computes hears at its next loop or call, and where
-// that takes more than [limits].grace its worker is ended.
+// not slow. The whole is the caller's to bound, with its context.
+//
+// A RUN THAT IS OVER ENDS AT ITS PROGRAM'S NEXT CALL: to read, write, wait or look at the
+// clock ([input.endIfOver]). One that computes on without any has the rest of its own time
+// and [limits].grace. Then its worker is ended, and the runs beside it, which are the same
+// module's. They may stand still before that: Go cannot stop a program between its calls,
+// so a worker that comes to collect its garbage waits for the next one, with all in it.
+//
+// THE RUNTIME CAN END ONE BETWEEN ITS CALLS, and is not asked to (wazero's
+// WithCloseOnContextDone): the compiled code then calls Go at each turn of each loop, and
+// reading JSON takes three times as long. A check that costs next to nothing, and lets go
+// of the runs beside it, waits upstream (github.com/wazero/wazero/pull/2533).
 //
 // A worker's threads yield the processors to the engine's ([niceness]), so programs
 // that compute without an end take what nobody else wants of them.
@@ -120,13 +129,17 @@
 // written as the engine's own clients are, with net/http and ES256, 12.1 MB.
 //
 //	                                       lean      full
-//	compiled, on two processors            1.7 s     4.8 s
-//	  the most it held                     109 MiB   224 MiB
-//	first answer, its worker not running   0.26 s    0.55 s
-//	loaded, it holds                       34 MiB    77 MiB
-//	one event of 10 KB, p50 and p95        19, 33    32, 47 ms
-//	twenty requests of 100 ms              0.26 s    0.29 s
+//	compiled, on two processors            1.9 s     4.9 s
+//	  the most it held                     106 MiB   217 MiB
+//	first answer, its worker not running   0.28 s    0.48 s
+//	loaded, it holds                       35 MiB    76 MiB
+//	one event of 10 KB, p50 and p95        11, 20    24, 41 ms
+//	twenty requests of 100 ms              0.19 s    0.21 s
 //	each more run waiting for a vendor     3 MiB     7 MiB
+//
+// A list of 4.9 MB took 1.8 s to read into memory, and 6.2 s with the runtime's own way to
+// end a run. While up to three programs read it again and again, a small question took 27 to
+// 58 ms (p95 104 to 216 ms, and 1.9 s at the most), and alone 23 ms (p95 39 ms).
 //
 // Of a program of some hundred bytes a run takes 0.3 ms, and its worker, from nothing to
 // its first answer, 111 ms: two starts of this binary at 45 ms each. The limits

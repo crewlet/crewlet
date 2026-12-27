@@ -206,8 +206,13 @@ func TestAProgramEndsOnlyItsOwnRun(t *testing.T) {
 		{"it exits", []step{complain("no key"), exit(3)}, Crashed, "exit code 3"},
 		{"it ends without an answer", nil, Crashed, "it ended without an answer"},
 		{"it says it has none", []step{say(`{"failed":"the key lacks a scope"}`)}, Failed, "the key lacks a scope"},
-		{"it goes round forever", []step{forever}, TooSlow, "more than 200ms"},
-		{"it goes round with a call open", []step{say(request(1)), forever}, TooSlow, "more than 200ms"},
+		{"it writes forever", []step{round(say(`{"log":"again"}`))}, TooSlow, "more than 200ms"},
+		{"it writes forever with a call open", []step{say(request(1)), round(say(`{"log":"again"}`))}, TooSlow, "more than 200ms"},
+		{"it reads forever", []step{unblock, round(code(reading(), drop))}, TooSlow, "more than 200ms"},
+		{"it looks at the clock forever", []step{round(looksAt(monotonic))}, TooSlow, "more than 200ms"},
+		{"it looks at the time of day forever", []step{round(looksAt(wall))}, TooSlow, "more than 200ms"},
+		{"it naps forever", []step{round(nap(1))}, TooSlow, "more than 200ms"},
+		{"it lets others go first forever", []step{round(code(call(yields), drop))}, TooSlow, "more than 200ms"},
 		{"it sleeps", []step{nap(3_600_000)}, TooSlow, "more than 200ms"},
 		{"it takes all the memory there is", []step{swallow, crash}, Crashed, "unreachable"},
 		{"it calls itself forever", []step{descend}, Crashed, "stack overflow"},
@@ -240,6 +245,77 @@ func TestAProgramEndsOnlyItsOwnRun(t *testing.T) {
 				t.Error("its neighbour's worker was replaced")
 			}
 		})
+	}
+}
+
+// A PROGRAM HAS THE MACHINE'S TIME, and beside it a clock that goes on as that does.
+func TestAProgramsClocks(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		i := &input{over: make(chan struct{})}
+		before := i.nanotime()
+		time.Sleep(90 * time.Second)
+		seconds, nanoseconds := i.walltime()
+		if is := time.Unix(seconds, int64(nanoseconds)); !is.Equal(time.Now()) {
+			t.Errorf("its time is %s, and here it is %s", is, time.Now())
+		}
+		if went := time.Duration(i.nanotime() - before); went != 90*time.Second {
+			t.Errorf("its clock went on by %s in 90 seconds", went)
+		}
+	})
+}
+
+// ONE THAT COMPUTES ON AND NEVER CALLS is the exception: only the end of its process
+// stops it. The runs beside it are told whose doing that was, and the next has another.
+func TestAProgramThatNeverCallsIsEndedWithItsProcess(t *testing.T) {
+	h := node(t, func(l *limits) { l.grace = 50 * time.Millisecond })
+	p := shipped("tracker", built(either('b', []step{forever}, asking)))
+	v := newVendor()
+	beside := begun(t, h, p, `"a"`, v)
+	<-v.came
+	h.limits.own = 50 * time.Millisecond
+	_, err := h.Run(t.Context(), p, json.RawMessage(`"b"`), newVendor())
+	wantReason(t, err, TooSlow, "more than 50ms")
+	o := <-beside
+	wantReason(t, o.err, Lost, "a run of it computed on for 50ms after it was over")
+
+	h.mu.Lock()
+	h.limits.own = time.Minute
+	h.mu.Unlock()
+	close(v.pass)
+	answer, err := h.Run(t.Context(), p, json.RawMessage(`"a"`), v)
+	wantAnswer(t, outcome{answer, err}, `"asked"`)
+}
+
+// A CALLER WHO GOES AWAY MAKES NO PROGRAM GUILTY. One that computes then has the rest of
+// its own time to come to its next call, and its neighbours go on meanwhile.
+func TestAProgramThatComputesHasItsTimeToEnd(t *testing.T) {
+	h := node(t, func(l *limits) { l.own, l.grace = time.Minute, 0 })
+	// A worker that came to collect its garbage would wait for the one that computes.
+	h.command = func(args []string) *exec.Cmd {
+		cmd := workerProcess(args)
+		cmd.Env = append(slices.Clone(cmd.Env), "GOGC=off")
+		return cmd
+	}
+	p := shipped("tracker", built(either('b', []step{say(`{"log":"on"}`), forever}, asking)))
+	ctx, leave := context.WithCancel(t.Context())
+	left, v := make(chan error, 1), newVendor()
+	go func() {
+		_, err := h.Run(ctx, p, json.RawMessage(`"b"`), v)
+		left <- err
+	}()
+	eventually(t, "it to compute", func() bool { return len(v.logged()) == 1 })
+	worker := h.worker(p)
+	leave()
+	if err := <-left; !errors.Is(err, context.Canceled) {
+		t.Fatalf("it ended with %v, want %v", err, context.Canceled)
+	}
+	close(v.pass)
+	for range 20 {
+		answer, err := h.Run(t.Context(), p, json.RawMessage(`"a"`), v)
+		wantAnswer(t, outcome{answer, err}, `"asked"`)
+	}
+	if h.worker(p) != worker {
+		t.Error("its worker was ended before its own time was up")
 	}
 }
 
@@ -323,7 +399,7 @@ func TestARunThatFindsItsWorkerGone(t *testing.T) {
 // AN ANSWER IS THE LAST A RUN SAYS. What its program asks for after it is not done.
 func TestNothingIsDoneAfterTheAnswer(t *testing.T) {
 	h, v := node(t), newVendor()
-	p := shipped("tracker", built(hear(1), say(`{"answer":1}`), say(request(1)), forever))
+	p := shipped("tracker", built(hear(1), say(`{"answer":1}`), say(request(1)), nap(3_600_000)))
 	for range 50 {
 		answer, err := h.Run(t.Context(), p, json.RawMessage(`{}`), v)
 		wantAnswer(t, outcome{answer, err}, `1`)
@@ -476,7 +552,7 @@ func TestAnInputThatDoesNotBlock(t *testing.T) {
 
 	// One that never waits, and reads until something comes, has its answer too.
 	spins := code(loop, reading(), number(0), differ, again(0), end, number(countAt), load32, set(got))
-	p = shipped("tracker", built(hear(1), code(number(0), number(nonBlocking), call(setFlags), drop), say(request(1)), spins, answerHeard))
+	p = shipped("tracker", built(hear(1), unblock, say(request(1)), spins, answerHeard))
 	answer, err := h.Run(t.Context(), p, json.RawMessage(`{}`), v)
 	wantAnswer(t, outcome{answer, err}, `{"result":1,"status":204}`)
 }
