@@ -411,7 +411,7 @@ func (h *heldCopies) land(ctx context.Context, built, name string, list copyList
 		if err = h.writeList(name, list); err != nil {
 			break
 		}
-		if err = renameCopy(built, final); errors.Is(err, syscall.EINVAL) { // [landEntry]
+		if err = renameCopy(built, final); noSuchRename(err) { // [landEntry]
 			err = h.fillNew(built, name, list)
 		}
 		if err != nil && h.ours() == nil {
