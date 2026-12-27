@@ -89,7 +89,7 @@ func (c *Company) validateSeatBlocks() error {
 					b.lane, b.lane)
 			}
 			if *b.enabled {
-				checkScopeChosen(&p, here, role, b.lane, SeatScopeRequired)
+				checkScopeChosen(&p, here, role, b.lane, c.scopeRequired)
 			}
 		}
 		if role.Kind == org.KindHuman {
