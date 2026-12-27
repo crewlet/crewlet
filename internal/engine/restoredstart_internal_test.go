@@ -3,6 +3,7 @@ package engine
 import (
 	"cmp"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -248,6 +249,36 @@ func (d *restoredUsage) holdsSince(t *testing.T, e *Engine) {
 	}
 }
 
+// howItJoined is what e decided about a snapshot, as e itself has it: the ones it adopted, and which logs its rows can't be
+// read on from now. The process's log can't say, since a case beside this one may be capturing it.
+func howItJoined(t *testing.T, e *Engine) string {
+	t.Helper()
+	var adopted []string
+	if err := e.backends.Store.Read(t.Context(), func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(t.Context(),
+			`SELECT donor, completed_at IS NOT NULL FROM statelog_adoption ORDER BY started_at`)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = rows.Close() }()
+		for rows.Next() {
+			var donor string
+			var complete bool
+			if err := rows.Scan(&donor, &complete); err != nil {
+				return err
+			}
+			adopted = append(adopted, fmt.Sprintf("%s's (complete: %v)", donor, complete))
+		}
+		return rows.Err()
+	}); err != nil {
+		return fmt.Sprintf("what it adopted can't be read: %v", err)
+	}
+	s := e.core.Load().log
+	need, err := s.replayable(t.Context(), s.openLogs())
+	return fmt.Sprintf("it adopted the snapshots %q, its logs %q begin after its rows and %q were re-anchored past them (%v)",
+		adopted, need.behind, need.passed, err)
+}
+
 // A NODE READS ITS OWN COPY OF A RESTORED LOG FROM THE FIRST RECORD WRITTEN SINCE, by
 // whichever way it comes to it: re-anchoring its rows, or adopting a snapshot taken
 // before the restore. Followed from the end, a day another node published since stays
@@ -267,7 +298,7 @@ func TestANodeReadsARestoredLogFromTheFirstRecordSince(t *testing.T) {
 			// ADOPTED, by a node that has no rows.
 			c, back := bootNodeWith(t, &d.c, d.cfg, d.offered)
 			if at := c.core.Load().log.Domain(usageName).runner.Committed(); at.Generation != 1 {
-				t.Errorf("the copy stands at %s, want the generation after its own", at)
+				t.Errorf("the copy stands at %s, want the generation after its own: %s", at, howItJoined(t, c))
 			}
 			d.holdsSince(t, c)
 			c.Stop(context.Background())
@@ -378,14 +409,14 @@ func trimBelow(t *testing.T, back *Backends, running *runningLog, to uint64) {
 	if err != nil {
 		t.Fatalf("read %s's floor: %v", name, err)
 	}
-	newest, err := lastRemoved(t.Context(), running.log, running.domain, to)
+	r := &retention{fleet: back.Fleet, nodeID: "node-trim", estate: func() statelog.ReadEstate { return back.Store.Replicated().Reader() }}
+	edge, err := r.edgeOf(t.Context(), running, to)
 	if err != nil {
-		t.Fatalf("find the newest record of %s below %d: %v", name, to, err)
+		t.Fatalf("find the records of %s on both sides of %d: %v", name, to, err)
 	}
-	r := &retention{fleet: back.Fleet, nodeID: "node-trim"}
 	if first, err := r.apply(t.Context(), running.log, running.domain, at.Generation, statelog.TrimDecision{
 		To: to, Terms: []statelog.Term{{Name: statelog.TermApplied, Seq: to, Known: true}},
-	}, statelog.LogEnds{First: stats.FirstSeq, Last: stats.LastSeq}, stats.CreatedAt, newest,
+	}, statelog.LogEnds{First: stats.FirstSeq, Last: stats.LastSeq}, stats.CreatedAt, edge,
 		fleetInputs{at: time.Now().UTC(), previous: map[string]coord.TrimFloor{name: was}}); err != nil || first != to {
 		t.Fatalf("trim %s below %d: %d, %v", name, to, first, err)
 	}

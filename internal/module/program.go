@@ -270,13 +270,7 @@ func originOf(u *url.URL) origin {
 // the company gave that address, where the definition names every other one.
 func (d *Definition) Reaches(u *url.URL, values Values) (reaches, given bool, err error) {
 	for _, h := range d.Hosts {
-		_, whole := h.Only()
-		if !whole {
-			// AS A REQUEST'S ADDRESS IS FILLED, so an answer in it is part of a name and
-			// can't end one: "evil.example/x" would.
-			h = Template{parts: slices.Concat([]part{{words: "https://"}}, h.parts)}
-		}
-		address, err := h.Address(values)
+		address, whole, err := h.Base(values)
 		if _, unanswered := errors.AsType[*Missing](err); unanswered {
 			continue // nothing goes there yet
 		}

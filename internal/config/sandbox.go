@@ -901,13 +901,13 @@ func (l *LocalSandbox) validate(path Path) error {
 // SandboxSetupStep is one declarative provisioning unit applied to a fresh
 // box.
 //
-// Every provisioning concern — git auth for any other host included — goes
-// through this one apply, env-merge and brief pipeline. Steps come only from
-// providers.sandbox.setup and role.sandbox.setup, but for the one exception:
-// a repository on Gitlet is a run's GRANT, which the
-// engine clones into the box itself after these steps, with the run's own
-// credential (ADR-0093) — and no step's env may set the variables that
-// credential and its clones read ([ReservedSandboxEnv]).
+// Every provisioning concern goes through this one apply, env-merge and brief
+// pipeline. Steps come only from providers.sandbox.setup and role.sandbox.setup,
+// but for git's two exceptions: an installed module may sign it in at its app's
+// host, and a repository on Gitlet is a run's GRANT, which the engine clones into
+// the box itself after these steps, with the run's own credential (ADR-0093) — and
+// no step's env may set the variables that credential and its clones read
+// ([ReservedSandboxEnv]).
 type SandboxSetupStep struct {
 	// Name identifies the step in logs and in setup-failure errors.
 	Name string `yaml:"name" json:"name" js:"required" desc:"Short identifier used in logs and failure messages."`

@@ -261,6 +261,7 @@ func describe(w io.Writer, offer modulesapi.Offer, name string) {
 		section("Asks each of your people for", people)
 	}
 	section("Puts in each agent's box", now.Box)
+	section("Signs git in, in each agent's box and as that agent, to", now.Git)
 	section("Connects agents to its own tool servers", now.Servers)
 	if now.Program {
 		section("Runs a program of its own on your nodes", []string{"It sees no files and none of your secrets there, " +

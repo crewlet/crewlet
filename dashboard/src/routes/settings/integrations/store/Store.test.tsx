@@ -39,6 +39,7 @@ const NOTHING: ModuleAsks = {
   secrets: [],
   people: null,
   box: [],
+  git: [],
   events: [],
   tools: [],
   checks: [],
@@ -57,6 +58,7 @@ const ASKS: ModuleAsks = {
   secrets: [{ name: "key", label: "Stripe key", agents: false }],
   people: { label: "Stripe user ID", hint: [], mention: "@{id}" },
   box: ["STRIPE_KEY"],
+  git: ["git.stripe.example.com"],
   events: [{ did: "A payment failed", told: ["Find out why."], wakes: ["a1"] }],
   tools: [
     {
@@ -268,6 +270,7 @@ test("an install says all it asks for, then writes the one entry", async () => {
     "Stripe user ID",
     "Your agents name them there as @{id}",
     "STRIPE_KEY",
+    "git.stripe.example.com",
     "Give a payment back. Makes changes. An administrator allows each call. Only from the access Read and refund up.",
     "Look a customer up.",
     "Where a payout has got to.",
