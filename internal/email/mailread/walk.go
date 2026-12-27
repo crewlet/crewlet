@@ -260,6 +260,11 @@ func (w *walk) written(all *rules, e *start, up *look) {
 	if w.match(e, all, &s); !s[cssContent].says() || s[cssContent].text == "" {
 		return
 	}
+	// Here alone a few bytes of a page can write many, so each time counts.
+	if w.r.page -= len(s[cssContent].text); w.r.page < 0 {
+		w.left += len(s[cssContent].text)
+		return
+	}
 	l, b := w.look(&start{}, &s, up)
 	if isBlock(b.display) {
 		w.newline()

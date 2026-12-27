@@ -100,7 +100,10 @@ type opened struct {
 	as     string // what it was written as
 	reopen bool   // whether the parser may open it anew
 	cell   bool   // whether it is a cell of a table, in which nothing outside is opened anew
-	drawn  bool   // whether what stands right in it is read by the rules of drawings
+	space  string // svg or math where it is a part of such a drawing
+	drawn  bool   // and whether what stands right in it is read by the rules of those
+	closed bool   // whether an end tag in it ends nothing that is around it,
+	block  bool   // or at least that of one like <span> does not
 }
 
 // get is an attribute, and whether there is one.
@@ -156,7 +159,7 @@ func (p *page) read(source string) {
 	z := html.NewTokenizer(strings.NewReader(source))
 	var raw *start // the element whose text comes next, where that is nothing but text
 	for {
-		z.AllowCDATA(p.drawn())
+		z.AllowCDATA(len(p.open) > 0 && p.open[len(p.open)-1].space != "")
 		kind := z.Next()
 		p.r.tags -= 1 + min(len(p.open), maxOpen)/64
 		full := p.r.tags < 0 || p.r.page < 0
@@ -225,9 +228,9 @@ func isOld(doctype string) bool {
 	if how == "system" {
 		return !ok || strings.EqualFold(id, "http://www.ibm.com/data/dtd/v11/ibmxhtml1-transitional.dtd")
 	}
-	if _, more := quoted(); how != "public" || !ok || !more && rest != "" {
+	if system, more := quoted(); how != "public" || !ok || !more && rest != "" {
 		return true
-	} else if low := lowered(id); !more && (strings.HasPrefix(low, "-//w3c//dtd html 4.01 frameset//") || strings.HasPrefix(low, "-//w3c//dtd html 4.01 transitional//")) {
+	} else if low := lowered(id); system == "" && (strings.HasPrefix(low, "-//w3c//dtd html 4.01 frameset//") || strings.HasPrefix(low, "-//w3c//dtd html 4.01 transitional//")) {
 		return true
 	}
 	// By the rules of old a table stands in a paragraph.
@@ -288,13 +291,18 @@ func (p *page) start(z *html.Tokenizer, closed, full bool) (raw *start) {
 	if p.drawn() {
 		z.NextIsNotRawText()
 		if endsDrawing(name) || name == "font" && colored {
-			for p.drawn() {
-				p.close(len(p.open) - 1)
+			p.leave()
+			switch name {
+			case "body", "embed", "head", "meta": // of which the parser gets to see this one alone
+				p.out.WriteString("<meta>")
 			}
 		}
 	}
 	switch name {
 	case "html", "body":
+		if p.find(isTemplate, nil) >= 0 {
+			return nil // where they say nothing about the page
+		}
 		for _, a := range attributes {
 			if !slices.ContainsFunc(p.whole[name], func(b html.Attribute) bool { return a.Key == b.Key }) {
 				p.whole[name] = append(p.whole[name], a)
@@ -308,7 +316,7 @@ func (p *page) start(z *html.Tokenizer, closed, full bool) (raw *start) {
 		z.NextIsNotRawText()
 	}
 	drawn := p.drawn()
-	holds := !drawn && isRaw(name)
+	holds := !drawn && isRaw(name) && name != "plaintext"
 	if name == "style" {
 		if p.sheets++; p.sheets > maxSheets {
 			p.broken = "a page with more styles than are read"
@@ -324,19 +332,30 @@ func (p *page) start(z *html.Tokenizer, closed, full bool) (raw *start) {
 	if strings.HasPrefix(name, ours) {
 		name = "x" + name // the writer has no use for ours
 	}
-	p.imply(name)
+	e := opened{name: name, as: name, reopen: !drawn && isReopened(name)}
+	if drawn {
+		e.space = p.open[len(p.open)-1].space
+	} else {
+		p.imply(name)
+		if name == "svg" || name == "math" {
+			e.space = name
+		}
+	}
 	if holds {
 		raw = newStart(name, attributes, &p.styles)
-		end := "></" + name + ">"
-		if name == "plaintext" { // which has none, and all that follows is its text
-			end = ">"
-		}
-		p.write(name, p.keep(raw), end)
+		p.write(name, p.keep(raw), "></"+name+">")
 		return raw
 	}
-	e := opened{name: name, as: name, reopen: !drawn && isReopened(name)}
+	if name == "plaintext" && !drawn {
+		// All that follows is its text, in which the parser opens elements anew. A <pre>
+		// stands as it does, and its text can be written like any other.
+		e.as = "pre"
+		attributes = append(attributes, html.Attribute{Key: "plaintext"})
+	}
 	e.cell = p.tables > 0 && (name == "td" || name == "th")
-	e.drawn = name == "svg" || name == "math" || drawn && !holdsPage(name) && !paged
+	e.drawn = e.space != "" && (!drawn || !holdsPage(e.space, name) && !paged)
+	e.closed = !drawn && isClosed(name) || drawn && !e.drawn
+	e.block = e.space == "" && isAmong(name, blocks)
 	if e.reopen {
 		if p.held++; p.held > p.room {
 			e.as, e.reopen, p.broken = ours+name, false, "a page with elements that do not end"
@@ -360,6 +379,7 @@ func (p *page) start(z *html.Tokenizer, closed, full bool) (raw *start) {
 	switch {
 	case !drawn && (name == "area" || name == "base" || name == "br" || name == "hr" || name == "img" || name == "input"):
 	case closed && (drawn || e.drawn): // only in a drawing does a tag such as <g/> end what it begins
+	case !drawn && p.tables == 0 && isTablePart(name) && !p.inPattern(): // which is none outside of a table
 	default:
 		p.open = append(p.open, e)
 		if name == "table" {
@@ -367,6 +387,41 @@ func (p *page) start(z *html.Tokenizer, closed, full bool) (raw *start) {
 		}
 	}
 	return nil
+}
+
+// leave closes the drawing that is open.
+func (p *page) leave() {
+	for p.drawn() {
+		p.close(len(p.open) - 1)
+	}
+}
+
+func isTemplate(e opened) bool { return e.name == "template" }
+
+// inPattern is whether what comes next stands right in a template, or in a part of a table
+// there, where it needs no table around it.
+func (p *page) inPattern() bool {
+	last := len(p.open) - 1
+	return last >= 0 && (isTemplate(p.open[last]) || isTablePart(p.open[last].name))
+}
+
+// isTablePart is whether an element stands in a table alone.
+func isTablePart(name string) bool {
+	switch name {
+	case "caption", "colgroup", "tbody", "td", "tfoot", "th", "thead", "tr":
+		return true
+	}
+	return false
+}
+
+// isClosed is whether an end tag in an element ends nothing that is around it (HTML, section
+// 13.2.4.2).
+func isClosed(name string) bool {
+	switch name {
+	case "applet", "caption", "marquee", "object", "select", "table", "td", "template", "th":
+		return true
+	}
+	return false
 }
 
 // isRead is whether an attribute can matter to what a person sees.
@@ -379,11 +434,14 @@ func isRead(name string) bool {
 	return false
 }
 
-// holdsPage is whether an element of a drawing holds what is read like a page again.
-func holdsPage(name string) bool {
+// holdsPage is whether an element of a drawing holds what is read like a page again (HTML,
+// section 13.2.6).
+func holdsPage(space, name string) bool {
 	switch name {
-	case "desc", "foreignobject", "title", "mi", "mn", "mo", "ms", "mtext":
-		return true
+	case "desc", "foreignobject", "title":
+		return space == "svg"
+	case "mi", "mn", "mo", "ms", "mtext":
+		return space == "math"
 	}
 	return false
 }
@@ -447,17 +505,42 @@ func (p *page) end(name string) {
 	switch name {
 	case "body", "frameset", "head", "html":
 		return
+	case "br", "p": // which stand for a start tag as well, and that ends a drawing
+		p.leave()
 	}
 	if strings.HasPrefix(name, ours) {
 		name = "x" + name
 	}
 	as := name
-	if at := p.find(func(e opened) bool { return e.name == name }, nil); at >= 0 {
+	at := p.find(func(e opened) bool { return e.name == name }, reach(name))
+	if at >= 0 {
 		as = p.open[at].as
 		p.close(at)
 	}
 	p.out.WriteString("</" + as + ">")
 	p.r.page -= len(as) + len("</>")
+}
+
+// blocks are the elements beyond which the end tag of one like <span> does not reach (HTML,
+// section 13.2.4.2, the special ones), as far as they are of use here.
+const blocks = " address article aside blockquote button center dd details dir div dl dt fieldset figcaption figure footer form " +
+	"h1 h2 h3 h4 h5 h6 header hgroup li listing main menu nav noscript ol p pre search section summary tbody tfoot thead tr ul "
+
+// reach is what the end tag for name does not reach beyond (HTML, section 13.2.6.4.7).
+func reach(name string) func(opened) bool {
+	switch {
+	case name == "template":
+		return func(opened) bool { return false }
+	case name == "table" || isTablePart(name):
+		return func(e opened) bool { return e.name == "table" || isTemplate(e) }
+	case name == "li":
+		return func(e opened) bool { return e.closed || e.name == "ol" || e.name == "ul" }
+	case name == "p":
+		return func(e opened) bool { return e.closed || e.name == "button" }
+	case name == "noscript" || !isReopened(name) && !isClosed(name) && !isAmong(name, blocks):
+		return func(e opened) bool { return e.closed || e.block }
+	}
+	return func(e opened) bool { return e.closed }
 }
 
 // find is the place of the last open element that is one, not looking beyond one that is
@@ -483,21 +566,32 @@ func (p *page) imply(name string) {
 	at := -1
 	switch name {
 	case "td", "th":
-		at = p.find(named("td", "th"), named("tr", "table"))
+		at = p.find(named("tr", "tbody", "tfoot", "thead", "table"), isTemplate) + 1
 	case "tr":
-		at = p.find(named("tr"), named("table"))
+		at = p.find(named("tbody", "tfoot", "thead", "table"), isTemplate) + 1
+	case "caption", "colgroup", "tbody", "tfoot", "thead":
+		at = p.find(named("table"), isTemplate) + 1
 	case "li":
-		at = p.find(named("li"), named("ul", "ol", "menu", "dir"))
+		at = p.find(named("li"), holdsItem)
 	case "dd", "dt":
-		at = p.find(named("dd", "dt"), named("dl"))
+		at = p.find(named("dd", "dt"), holdsItem)
 	case "option":
-		at = p.find(named("option"), named("select"))
+		at = p.find(named("option"), func(e opened) bool { return e.closed })
 	case "p":
-		at = p.find(named("p"), func(e opened) bool { return !e.reopen && e.name != "span" })
+		at = p.find(named("p"), func(e opened) bool { return e.closed || e.name == "button" })
 	}
-	if at >= 0 {
-		p.close(at)
+	if at < 0 || at == len(p.open) || at == 0 && isTablePart(name) {
+		return
 	}
+	if name == "th" && slices.ContainsFunc(p.open[at:], named("caption")) {
+		p.out.WriteString("</caption>") // which the parser does not know that a <th> ends as well
+	}
+	p.close(at)
+}
+
+// holdsItem is whether an item that begins in e ends none that e stands in.
+func holdsItem(e opened) bool {
+	return e.closed || e.block && e.name != "address" && e.name != "div" && e.name != "p"
 }
 
 // close takes the open elements from at on away, and works out which of them the parser is

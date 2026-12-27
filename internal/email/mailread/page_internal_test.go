@@ -10,12 +10,26 @@ import (
 	"golang.org/x/net/html"
 )
 
-// somePage is a page of tags and texts put together at random, most of them ended wrongly.
-func somePage(random *rand.Rand, tags int) string {
-	names := []string{
-		"a", "b", "blockquote", "button", "center", "div", "em", "font", "form", "h1", "h2", "i", "li", "marquee", "nobr",
-		"object", "ol", "option", "p", "pre", "select", "small", "span", "table", "tbody", "td", "td", "th", "tr", "tr", "u", "ul", "x-y",
+// plain are elements of every kind that a page has, with some that hold nothing but text, and
+// drawn are elements with drawings among them, in which those hold more.
+var (
+	plain = pieces{
+		names: "a b blockquote button center div em font form h1 h2 i li marquee nobr object ol option p pre select small span " +
+			"table tbody td td th tr tr u ul x-y details noscript template",
+		whole: "<br>|<hr>|<img id=x>|<input id=y>|</br>|<g/>|<title>t</title>|<style>t</style>|<textarea><b>t</textarea>|<iframe><b>t</iframe>",
 	}
+	drawn = pieces{
+		names: "a b blockquote div em font h1 li marquee nobr object p select small span table tbody td tr ul x-y " +
+			"desc foreignObject g g math mi svg svg svg template",
+		whole: "<br>|<hr>|<img id=x>|</br>|</p>|<svg/>|<g/>|<font color=red>|<![CDATA[t]]>",
+	}
+)
+
+type pieces struct{ names, whole string }
+
+// page is a page of tags and texts put together at random, most of them ended wrongly.
+func (p pieces) page(random *rand.Rand, tags int) string {
+	names, whole := strings.Fields(p.names), strings.Split(p.whole, "|")
 	var b strings.Builder
 	for i := range tags {
 		name := names[random.IntN(len(names))]
@@ -27,7 +41,7 @@ func somePage(random *rand.Rand, tags int) string {
 		case 4, 5:
 			fmt.Fprintf(&b, "</%s>", name)
 		case 6:
-			b.WriteString([]string{"<br>", "<hr>", "<img id=x>", "<input id=y>", "</br>"}[random.IntN(5)])
+			b.WriteString(whole[random.IntN(len(whole))])
 		default:
 			fmt.Fprintf(&b, "t%d ", i)
 		}
@@ -48,14 +62,26 @@ func pageOf(t testing.TB, source string) (*page, *html.Node) {
 	return p, tree
 }
 
-// texts lists every text of a tree with the elements around it.
-func texts(n *html.Node, around string, name func(*html.Node) string) (all []string) {
+// texts lists every text of a tree with the elements around it. of is the name of an
+// element, and the text in it that does not stand in the tree.
+func texts(n *html.Node, around string, of func(*html.Node) (name, text string)) (all []string) {
+	goes := false // whether the last one is a text right in n, on which another goes that a comment parts from it
 	for c := range n.ChildNodes() {
 		switch c.Type {
 		case html.TextNode:
-			all = append(all, around+" "+c.Data)
+			if goes {
+				all[len(all)-1] += c.Data
+				continue
+			}
+			all, goes = append(all, around+" "+c.Data), true
+			continue
 		case html.ElementNode:
-			all = append(all, texts(c, around+"/"+name(c), name)...)
+			name, text := of(c)
+			if text != "" {
+				all = append(all, around+"/"+name+" "+text)
+			}
+			all = append(all, texts(c, around+"/"+name, of)...)
+			goes = false
 		}
 	}
 	return all
@@ -66,33 +92,61 @@ func texts(n *html.Node, around string, name func(*html.Node) string) (all []str
 func TestAPageIsReadAsTheParserReadsIt(t *testing.T) {
 	t.Parallel()
 	random := rand.New(rand.NewPCG(1, 2))
-	for range 1_000 {
-		source := somePage(random, 5+random.IntN(60))
-		tree, err := html.Parse(strings.NewReader(source))
+	for i := range 2_000 {
+		source := []pieces{plain, drawn}[i%2].page(random, 5+random.IntN(60))
+		tree, err := html.ParseWithOptions(strings.NewReader(source), html.ParseOptionEnableScripting(false))
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := texts(tree, "", func(n *html.Node) string {
+		want := texts(tree, "", func(n *html.Node) (name, text string) {
 			for _, a := range n.Attr {
 				if a.Key == "id" {
-					return n.Data + "#" + a.Val
+					return strings.ToLower(n.Data) + "#" + a.Val, ""
 				}
 			}
-			return n.Data + "#"
+			return strings.ToLower(n.Data) + "#", ""
 		})
 		p, tree := pageOf(t, source)
 		if tree == nil {
 			t.Fatalf("%s\nis written too deep for the parser, which reads the page itself", source)
 		}
-		got := texts(tree, "", func(n *html.Node) string {
+		got := texts(tree, "", func(n *html.Node) (name, text string) {
 			s := p.startOf(n)
-			return s.tag + "#" + s.id
+			return strings.ToLower(s.tag) + "#" + s.id, s.text
 		})
 		if !slices.Equal(got, want) {
 			t.Fatalf("%s\nis read as\n%s\nand not as\n%s", source, strings.Join(got, "\n"), strings.Join(want, "\n"))
 		}
 		if p.broken != "" {
 			t.Fatalf("%s\nis said to be %s", source, p.broken)
+		}
+	}
+}
+
+// TestWhereTheParserIsNotABrowser holds the structures that this package mends, because the
+// parser does not see every tag, or does not know what a browser does.
+func TestWhereTheParserIsNotABrowser(t *testing.T) {
+	t.Parallel()
+	for source, want := range map[string]string{
+		"<table><caption>a<th id=x>b":                    "/html/body/table/tbody/tr/th b",
+		"<p>a<b><plaintext><i>b":                         "/html/body/plaintext/b <i>b",
+		"<svg><head>b":                                   "/html/body b",
+		"<svg><body hidden>b":                            "/html/body b",
+		"<template><body hidden></template><p>b":         "/html/body/p b",
+		"<math><annotation-xml encoding=x><p>b":          "/html/body/p b",
+		`<svg><font face="a">b`:                          "/html/body/font b",
+		"<svg><font>b":                                   "/html/body/svg/font b",
+		"<svg><image>a</image></svg><image>b":            "/html/body b",
+		"<iframe>&lt;<p></iframe>b":                      "/html/body b",
+		"<math><annotation-xml encoding=TEXT/html>b<p>b": "/html/body/math/annotation-xml/p b",
+	} {
+		p, tree := pageOf(t, source)
+		got := texts(tree, "", func(n *html.Node) (name, text string) { return p.startOf(n).tag, p.startOf(n).text })
+		if len(got) == 0 || got[len(got)-1] != want {
+			t.Errorf("%s is read as %q, and not as %s", source, got, want)
+		}
+		if len(p.whole["body"]) != 0 != (source == "<svg><body hidden>b") {
+			t.Errorf("%s says of the whole page %+v", source, p.whole)
 		}
 	}
 }
@@ -110,7 +164,8 @@ func TestADoctypeIsReadAsBrowsersDo(t *testing.T) {
 		`<!DOCTYPE html PUBLIC "x">`: false,
 
 		`<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN">`: true, `<!DOCTYPE HTML PUBLIC "-//IETF//DTD HTML//EN" "x">`: true,
-		`<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 3.2 Final//EN">`: true, `<!DOCTYPE foo>`: true, `<!DOCTYPE>`: true, `<!DOCTYPE html foo>`: true,
+		`<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 3.2 Final//EN">`: true, `<!DOCTYPE foo>`: true,
+		`<!DOCTYPE html PUBLIC "-//W3C//DTD HTML 4.01 Frameset//EN" "">`: true, `<!DOCTYPE>`: true, `<!DOCTYPE html foo>`: true,
 		`<!DOCTYPE html PUBLIC>`: true, `<!DOCTYPE html PUBLIC "x>`: true, `<!DOCTYPE html PUBLIC "x" y>`: true, `<!DOCTYPE html SYSTEM x>`: true,
 		`<!DOCTYPE html SYSTEM "http://www.ibm.com/data/dtd/v11/ibmxhtml1-transitional.dtd">`: true,
 	} {
@@ -134,10 +189,10 @@ func TestATreeStaysSmall(t *testing.T) {
 	t.Parallel()
 	random := rand.New(rand.NewPCG(3, 4))
 	grown := 0
-	for range 300 {
+	for i := range 300 {
 		// A piece that may leave elements for the parser to open anew, many times, and
 		// then as many paragraphs in which it would.
-		piece := somePage(random, 2+random.IntN(12))
+		piece := []pieces{plain, drawn}[i%2].page(random, 2+random.IntN(12))
 		var b strings.Builder
 		for i := range 300 {
 			b.WriteString(strings.ReplaceAll(piece, "id=n", fmt.Sprintf("id=n%d-", i)))
@@ -152,7 +207,7 @@ func TestATreeStaysSmall(t *testing.T) {
 			t.Fatalf("300 times %s\nand 2,000 paragraphs make %d nodes, %d deep, with room for %d", piece, count, depth, p.room)
 		}
 	}
-	if grown < 150 {
+	if grown < 100 {
 		t.Errorf("only %d of 300 pages had a tree to look at", grown)
 	}
 }

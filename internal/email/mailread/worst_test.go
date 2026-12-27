@@ -132,6 +132,21 @@ func worst(t testing.TB, length int) map[string]func() []byte {
 			}
 			return []byte(b.String() + "\r\n" + fill("--1\r\n", length-b.Len()-2))
 		},
+		"boundaries that are read in several ways": func() []byte {
+			var b strings.Builder
+			for i := range mailread.MaxLevels {
+				fmt.Fprintf(&b, "Content-Type: multipart/mixed; boundary=%d(a b\r\n\r\n--%d(a b\r\n", 1000+i, 1000+i)
+			}
+			return []byte(b.String() + "\r\n" + fill("--1000(\r\n", length-b.Len()-2))
+		},
+		"messages in messages, in base64": func() []byte {
+			text := withFile("a.zip", bomb(t, 1, "%d.html", "\xff\xfe", length-1<<10))
+			for range 3 { // each takes four thirds of what is in it
+				text = append(text, fill("x\r\n", length*2/5-len(text))...)
+				text = append([]byte("Content-Type: message/rfc822\r\nContent-Transfer-Encoding: base64\r\n\r\n"), encoded(text)...)
+			}
+			return text[:min(len(text), length)]
+		},
 		"messages in messages, encoded": func() []byte {
 			text := []byte(fill("a", length/2))
 			for range 3 {
@@ -221,9 +236,66 @@ func worst(t testing.TB, length int) map[string]func() []byte {
 				strings.Repeat("<div>", 400) + strings.Repeat("<p>x", 40_000)
 		}),
 		"a style sheet": page(func(n int) string { return "<style>" + fill(".a{color:red}", n-7) }),
-		"braces":        page(func(n int) string { return "<style>" + fill("@media screen{", n-7) }),
-		"comments":      page(func(n int) string { return fill("<!--", n) }),
-		"pictures":      page(func(n int) string { return fill("<img>", n) }),
+		// A value is read once, however long it is and however many elements have it.
+		"a turn of many turns": page(func(n int) string {
+			return "<style>p{transform:" + fill("rotate(1deg) ", n/2) + "}</style>" + fill("<p>x", n/2-40)
+		}),
+		"a shape of many points": page(func(n int) string {
+			return "<style>p{clip-path:polygon(" + fill("9px 9px,", n/2) + "9px 9px)}</style>" + fill("<p>x", n/2-60)
+		}),
+		"a value of the most tokens": page(func(n int) string {
+			return "<style>" + fill("p{transform:"+strings.Repeat("rotate(1deg)", 333)+"}", n/2) + "</style>" + fill("<p>x", n/2-15)
+		}),
+		"a sum of many blanks": page(func(n int) string {
+			return "<style>p{left:calc(" + strings.Repeat(" ", n/2) + "1px)}</style>" + fill("<p>x", n/2-40)
+		}),
+		"a color of many blanks": page(func(n int) string {
+			return "<style>p{color:rgb(0 0 0" + strings.Repeat(" ", n/2) + ")}</style>" + fill("<p>x", n/2-40)
+		}),
+		"a number of many digits": page(func(n int) string {
+			return "<style>p{font-size:1" + strings.Repeat("0", n/2) + "e-9px}</style>" + fill("<p>x", n/2-40)
+		}),
+		"a style on each element": page(func(n int) string {
+			var b strings.Builder
+			for i := 0; b.Len() < n-100; i++ {
+				fmt.Fprintf(&b, "<p style='color:#%06x;margin:%dpx;transform:translate(1px)'>x", i, i)
+			}
+			return b.String()
+		}),
+		"a selector of many parts":   page(func(n int) string { return "<style>" + fill("a ", n-30) + "{color:red}</style><p>x" }),
+		"a selector of many classes": page(func(n int) string { return "<style>" + fill(".a", n-30) + "{color:red}</style><p>x" }),
+		"a list of many selectors":   page(func(n int) string { return "<style>" + fill("a,", n-40) + "a{color:red}</style><p>x" }),
+		"brackets":                   page(func(n int) string { return "<style>" + fill("(", n-30) }),
+		"brackets of a selector":     page(func(n int) string { return "<style>" + fill(":not(", n-30) }),
+		"brackets of a condition":    page(func(n int) string { return "<style>@supports " + fill("(", n-30) + "{" }),
+		"many short styles":          page(func(n int) string { return fill("<style>*{color:red}</style>", n) }),
+		"rules in rules": page(func(n int) string {
+			return "<style>" + strings.Repeat("a,b,c,p{", 7) + strings.Repeat("color:red;b:c{}", (n-200_000)/15) + "</style>" + strings.Repeat("<p>x", 40_000)
+		}),
+		"lines that could be rules": page(func(n int) string { return "<style>" + fill("a{", 7) + fill("a:", n-30) }),
+		"layers": page(func(n int) string {
+			var b strings.Builder
+			for i := 0; b.Len() < n-60; i++ {
+				fmt.Fprintf(&b, "@layer a%d.b%d,c;", i, i)
+			}
+			return "<style>" + b.String()
+		}),
+		"variables that name each other": page(func(n int) string {
+			var b strings.Builder
+			for i := range 9 {
+				fmt.Fprintf(&b, "--a%d:%s;", i, strings.Repeat(fmt.Sprintf("var(--a%d)", i+1), 90))
+			}
+			return "<style>:root{" + b.String() + "--a9:}" + fill("p{color:var(--a0)}", min(n-20_000, 8_000_000)) + "</style><p>x"
+		}),
+		"words that a style writes": page(func(n int) string {
+			return "<style>p::before{content:'" + strings.Repeat("a ", 50_000) + "'}</style>" + fill("<p>x", n-100_100)
+		}),
+		"braces":    page(func(n int) string { return "<style>" + fill("@media screen{", n-7) }),
+		"comments":  page(func(n int) string { return fill("<!--", n) }),
+		"drawings":  page(func(n int) string { return fill("<svg><style>x</style><p>x", n) }),
+		"templates": page(func(n int) string { return fill("<template><td>x", n) }),
+		"choices":   page(func(n int) string { return fill("<select><option label=x>x</select>", n) }),
+		"pictures":  page(func(n int) string { return fill("<img>", n) }),
 		"a picture in the page": page(func(n int) string {
 			return "<img src='data:image/png;base64," + strings.Repeat("A", n-40) + "'>"
 		}),

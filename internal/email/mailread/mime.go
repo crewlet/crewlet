@@ -46,6 +46,9 @@ type stream struct {
 	at   int     // how far it is read
 	end  int     // where the part that was read last ends, before the line end behind it
 	open []*part // the multiparts that are open, the outermost first
+	// others is how many of them have a boundary for programs that read theirs in another way
+	// than this package.
+	others map[string]int
 }
 
 var crlf = []byte("\r\n")
@@ -62,7 +65,7 @@ func (r *reader) message(text []byte, levels int) *part {
 		r.fail(BrokenAmbiguous)
 		return &part{}
 	}
-	p, _, _ := (&stream{r: r, text: text}).part(levels, "text/plain")
+	p, _, _ := (&stream{r: r, text: text, others: map[string]int{}}).part(levels, "text/plain")
 	return p
 }
 
@@ -114,6 +117,9 @@ func (s *stream) multipart(p *part, levels int) (level int, last bool) {
 		inner = "message/rfc822"
 	}
 	s.open = append(s.open, p)
+	for _, other := range p.others {
+		s.others[other]++
+	}
 	before, level, last := s.next() // which is for programs that know no parts
 	for level == here && !last && s.r.broken == "" {
 		var child *part
@@ -134,6 +140,9 @@ func (s *stream) multipart(p *part, levels int) (level int, last bool) {
 		}
 	}
 	s.open = s.open[:here]
+	for _, other := range p.others {
+		s.others[other]--
+	}
 	return level, last
 }
 
@@ -202,13 +211,14 @@ func (s *stream) bound(line []byte) (level int, last, ok bool) {
 	if !found {
 		return 0, false, false
 	}
+	bare := bytes.TrimRight(line, " \t")
+	if s.others[string(bare)] > 0 || s.others[string(bytes.TrimSuffix(bare, []byte("--")))] > 0 {
+		s.r.fail(BrokenAmbiguous)
+		return 0, false, false
+	}
 	for i := len(s.open) - 1; i >= 0; i-- {
 		rest, found := bytes.CutPrefix(line, []byte(s.open[i].bound))
 		if !found {
-			if len(s.open[i].others) > 0 && s.open[i].endsForOthers(line) {
-				s.r.fail(BrokenAmbiguous)
-				break
-			}
 			continue
 		}
 		switch string(bytes.TrimRight(rest, " \t")) {
@@ -221,16 +231,6 @@ func (s *stream) bound(line []byte) (level int, last, ok bool) {
 		break
 	}
 	return 0, false, false
-}
-
-// endsForOthers is whether a line ends a part of p for a program that reads its boundary in
-// another way.
-func (p *part) endsForOthers(line []byte) bool {
-	line = bytes.TrimRight(line, " \t")
-	return slices.ContainsFunc(p.others, func(other string) bool {
-		rest, found := bytes.CutPrefix(line, []byte(other))
-		return found && (len(rest) == 0 || string(rest) == "--")
-	})
 }
 
 // maxUnwrapped is what the messages may come to that were sent encoded in the message and
