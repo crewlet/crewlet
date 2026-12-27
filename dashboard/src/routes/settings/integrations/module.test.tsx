@@ -36,6 +36,9 @@ async function open(
   const keys = [...new Set(["desk", ...connected])];
   const calls = stubEngine((call) => {
     const [path] = call.path.split("?");
+    if (call.method === "DELETE") {
+      return engineAnswer({ orphaned_secrets: ["DESK_API_KEY"], disconnecting: true }, 202);
+    }
     if (path === "/modules") {
       return engineAnswer({ modules: [{ ...DESK, connections: connected }] }, 200);
     }
@@ -50,9 +53,6 @@ async function open(
     if (path === "/setup/integrations/desk_eu")
       return engineAnswer(deskSetup("desk_eu", false), 200);
     if (path?.startsWith("/secrets/")) return secret();
-    if (call.method === "DELETE") {
-      return engineAnswer({ orphaned_secrets: ["DESK_API_KEY"], disconnecting: true }, 202);
-    }
     if (path?.endsWith("/inputs")) return engineAnswer({ revision_id: "r2" }, 200);
     return engineAnswer({}, 200);
   });
