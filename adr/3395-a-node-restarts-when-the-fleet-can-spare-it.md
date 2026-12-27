@@ -95,6 +95,15 @@ written a second, or 9 lost and up to 3,737. With 9 lost and some 10,000 written
 without a pause, it wasn't found in 60 seconds: that lasts until the writing pauses or a
 person forces the node.
 
+Where copies can't be compared at all, that wait has no end of its own. The short node never
+learns that the other holds what it lacks, and the other is held by the short copy. Not
+knowing isn't a yes, so a person ends it: they start a node whose copy can be compared, or
+force the short one, which its refusal offers. Where two others each lack what the other
+holds, forcing is offered for neither, and may lose messages if the copy that can't be
+compared lacks them too. A broker that no longer writes the list doesn't step aside either
+while the others' copies can't be compared. No broker was seen whose copies never can, and
+whether one can be is not known.
+
 The cluster's list of streams counts as a stream does. A node whose broker no longer
 writes it still writes its streams' copies, and may hold the only whole one of some.
 So it is judged like any other. But no copy can be refilled meanwhile, except by its
