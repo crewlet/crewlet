@@ -281,7 +281,7 @@ func TestTheRestOfTheFleetIsLeftAloneButForTheOneThatStoppedWriting(t *testing.T
 	for kind, parts := range map[statelog.Kind][]string{
 		statelog.KindStreamCopyShort: {"no other member until this alarm is gone, with three exceptions", "start one that is stopped",
 			"restart one that raises stream_writes_stopped, once its volume is well", "restart the one that both alarms name",
-			"copy its stream.store_dir before it starts"},
+			"copy its stream.store_dir before it starts", "To be able to read it afterwards", "can't be put back"},
 		statelog.KindStreamWritesStopped: {"even while another node raises stream_copy_short", "a refill under way included",
 			"copy it while the node is stopped"},
 	} {
