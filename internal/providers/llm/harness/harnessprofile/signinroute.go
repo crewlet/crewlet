@@ -61,6 +61,15 @@ type SignInRoute struct {
 	// names it as the run's provider, where nobody names one ([ProviderNaming]).
 	NamedByLaunch bool `yaml:"named_by_launch,omitempty"`
 
+	// NamedAfter is each route the harness itself picks before this one, by its id, for a
+	// launch that brings keys of both: one that does leaves the choice to the harness.
+	NamedAfter []string `yaml:"named_after,omitempty"`
+
+	// StatedBy is the one of Signs with which a launch that brings it and an address of the
+	// route states the provider in the run's own settings, key and address in one entry
+	// ([AddressRule.Stated]); empty for none.
+	StatedBy string `yaml:"stated_by,omitempty"`
+
 	// Skip is the one of MaySign that turns off the signing of the route's calls by
 	// a cloud's keys (CLAUDE_CODE_SKIP_BEDROCK_AUTH); empty for none.
 	Skip string `yaml:"skip,omitempty"`
@@ -203,20 +212,81 @@ type RegionalService struct {
 // begins with its provider's name and a slash.
 const ProviderNamedByModel = "model"
 
+// StatedSignIn is a provider as a launch states it in the run's own settings: by which
+// variables its key and its address are, never their values.
+type StatedSignIn struct {
+	Provider, Key, Address string
+}
+
+// Settings is s as an entry of Hermes's `providers`, the one harness that has any stated.
+// Both by their variables, which Hermes reads in every settings file of its, so neither value
+// is written. Hermes takes an entry with an address for an endpoint of its own, "custom" in
+// its messages, and speaks the API the entry names to it. IT KEEPS A PROMPT'S CACHE there only
+// for a model whose name it knows, or which the entry says so of, each by its own name: so of
+// each of models. A box's launch says it itself, with Hermes's own answer in the place of
+// true (hermes_carry.py's keeps_cache). A call on the host doesn't ask: Hermes keeps none there
+// for one vendor's model alone, which passes such a mark over.
+func (s StatedSignIn) Settings(models ...string) map[string]any {
+	entry := map[string]any{"base_url": "${" + s.Address + "}", "key_env": s.Key}
+	if api := statedAPIs[s.Provider]; api != "" {
+		entry["api_mode"], entry["transport"] = api, api
+		if len(models) > 0 {
+			said := map[string]any{}
+			for _, model := range models {
+				said[model] = map[string]any{"prompt_caching": true}
+			}
+			entry["models"] = said
+		}
+	}
+	return entry
+}
+
+// statedAPIs is the API of each provider whose own isn't what Hermes speaks to an endpoint
+// that names none.
+var statedAPIs = map[string]string{"anthropic": "anthropic_messages"}
+
+// Stated is each provider that a launch which signs its run in with by states in the run's
+// own settings ([SignInRoute.StatedBy]), by its id. EACH KEY STANDS BESIDE ITS OWN ADDRESS,
+// so none where the launch says no address of it, or brings another key of the provider's.
+func (r AddressRule) Stated(by Launched) []StatedSignIn {
+	var stated []StatedSignIn
+	for _, id := range slices.Sorted(maps.Keys(r.Routes)) {
+		route := r.Routes[id]
+		if route.StatedBy == "" || !slices.Contains(by.Keys, route.StatedBy) ||
+			slices.ContainsFunc(route.Signs, func(key string) bool { return key != route.StatedBy && slices.Contains(by.Keys, key) }) {
+			continue
+		}
+		if at := slices.IndexFunc(route.Address, by.says); at >= 0 {
+			stated = append(stated, StatedSignIn{Provider: route.ID, Key: route.StatedBy, Address: route.Address[at]})
+		}
+	}
+	return stated
+}
+
 // ProviderNaming is how a launch names its run's provider where nobody else does.
 type ProviderNaming struct {
 	// Variable names it ([Profile.ProviderNamedBy]), and Routes is each route it
 	// names ([SignInRoute.NamedByLaunch]).
 	Variable string
 	Routes   []SignInRoute
+
+	// first is each route the harness picks before one of Routes, by that one's id
+	// ([SignInRoute.NamedAfter]).
+	first map[string][]SignInRoute
 }
 
 // Naming is the profile's [ProviderNaming], the zero one where it names no route.
 func (p *Profile) Naming() ProviderNaming {
-	n := ProviderNaming{Variable: p.ProviderNamedBy}
+	n := ProviderNaming{Variable: p.ProviderNamedBy, first: map[string][]SignInRoute{}}
 	for _, r := range p.SignInRoutes {
-		if r.NamedByLaunch {
-			n.Routes = append(n.Routes, r)
+		if !r.NamedByLaunch {
+			continue
+		}
+		n.Routes = append(n.Routes, r)
+		for _, other := range p.SignInRoutes {
+			if slices.Contains(r.NamedAfter, other.ID) {
+				n.first[r.ID] = append(n.first[r.ID], other)
+			}
 		}
 	}
 	if len(n.Routes) == 0 {
@@ -226,13 +296,17 @@ func (p *Profile) Naming() ProviderNaming {
 }
 
 // Of is the variable a launch that signs its run in with by sets, and to which provider:
-// one it gives a key and an address, where by's environment names none. Both are empty
-// otherwise. What the harness's files say goes first ([ProviderNaming.SaidIn]).
+// one it gives a key and an address, where by's environment names none and by brings no key
+// of one the harness picks before it. Both are empty otherwise. What the harness's files say
+// goes first ([ProviderNaming.SaidIn]).
 func (n ProviderNaming) Of(by Launched) (variable, provider string) {
 	if namesProvider(by.Env[n.Variable]) {
 		return "", ""
 	}
 	for _, r := range n.Routes {
+		if slices.ContainsFunc(n.first[r.ID], func(first SignInRoute) bool { return slices.ContainsFunc(by.Keys, first.isSignedBy) }) {
+			continue
+		}
 		if by.places(r) && slices.ContainsFunc(r.Signs, func(key string) bool {
 			return strings.TrimSpace(by.Env[key]) != "" || slices.Contains(by.Keys, key)
 		}) {
@@ -246,16 +320,15 @@ func (n ProviderNaming) Of(by Launched) (variable, provider string) {
 // called: it names a provider, by the variable or beside the model, or gives the model an
 // address that isn't by's.
 func (n ProviderNaming) SaidIn(rule AddressRule, content []byte, by Launched) bool {
+	if len(n.set(rule, content)) > 0 {
+		return true
+	}
 	if rule.dotenv() {
-		said := lastSets(content)[n.Variable]
-		return said.sure && slices.ContainsFunc(said.values, namesProvider)
+		return false
 	}
 	doc, err := decodeYAML(content)
 	if err != nil {
 		return false
-	}
-	if rule.Variables && namesProvider(textOf(doc[n.Variable])) {
-		return true
 	}
 	return slices.ContainsFunc(rule.Parts, func(part AddressPart) bool {
 		settings := doc
@@ -270,6 +343,51 @@ func (n ProviderNaming) SaidIn(rule AddressRule, content []byte, by Launched) bo
 			return at != "" && !slices.ContainsFunc(n.Routes, func(r SignInRoute) bool { return by.names(at, r) })
 		})
 	})
+}
+
+// set is each provider that content, a copy of rule's file, names by the variable.
+func (n ProviderNaming) set(rule AddressRule, content []byte) []string {
+	var values []string
+	if rule.dotenv() {
+		if said := lastSets(content)[n.Variable]; said.sure {
+			values = said.values
+		}
+	} else if doc, err := decodeYAML(content); err == nil && rule.Variables {
+		values = []string{textOf(doc[n.Variable])}
+	}
+	return slices.DeleteFunc(slices.Clone(values), func(value string) bool { return !namesProvider(value) })
+}
+
+// runsOn is the provider the harness's own files, rules' with the copies contents, or by's environment
+// name for the run's model, as the harness reads them: its settings, then its .env, then the
+// environment. Empty where none does, and the harness picks one.
+func (n ProviderNaming) runsOn(rules []AddressRule, contents [][]byte, by Launched) string {
+	var dotenv, settings []string
+	for i, rule := range rules {
+		if rule.dotenv() {
+			dotenv = append(dotenv, n.set(rule, contents[i])...)
+			continue
+		}
+		doc, err := decodeYAML(contents[i])
+		if err != nil {
+			continue
+		}
+		for _, part := range rule.Parts {
+			held := doc
+			if part.Part != "" {
+				held, _ = doc[part.Part].(map[string]any)
+			}
+			if name := textOf(held[rule.Provider]); (part.Part == "" || part.AsTop) && namesProvider(name) {
+				settings = append(settings, name)
+			}
+		}
+	}
+	for _, name := range slices.Concat(settings, dotenv, []string{by.Env[n.Variable]}) {
+		if namesProvider(name) {
+			return strings.TrimSpace(name)
+		}
+	}
+	return ""
 }
 
 // LessAuto is content, a copy of rule's file, with each setting commented out that says no
@@ -339,6 +457,7 @@ func (r SignInRoute) where() []string { return slices.Concat(r.Address, r.Endpoi
 func (r SignInRoute) clone() SignInRoute {
 	r.Address, r.Place, r.Endpoint = slices.Clone(r.Address), slices.Clone(r.Place), slices.Clone(r.Endpoint)
 	r.Signs, r.MaySign, r.Hosts = slices.Clone(r.Signs), slices.Clone(r.MaySign), slices.Clone(r.Hosts)
+	r.NamedAfter = slices.Clone(r.NamedAfter)
 	if r.Regional != nil {
 		regional := *r.Regional
 		regional.Over = slices.Clone(regional.Over)
@@ -752,6 +871,17 @@ func (p *Profile) validateSignInRoutes(add func(string, ...any)) {
 		}
 		if r.NamedByLaunch && (len(r.Address) == 0 || len(r.Signs) == 0 || p.ProviderNamedBy == "" || p.ProviderNamedBy == ProviderNamedByModel) {
 			add("sign_in_routes[%d] named_by_launch needs an address, a key that signs and the variable provider_named_by names", i)
+		}
+		for _, first := range r.NamedAfter {
+			if !r.NamedByLaunch || first == r.ID || !slices.ContainsFunc(p.SignInRoutes, func(other SignInRoute) bool { return other.ID == first }) {
+				add("sign_in_routes[%d] named_after %q needs named_by_launch, and is another route's id", i, first)
+			}
+		}
+		if r.StatedBy != "" && p.HomeDaemon == nil {
+			add("sign_in_routes[%d] stated_by needs a home_daemon: a home's settings are one call's at a time", i)
+		}
+		if r.StatedBy != "" && (len(r.Address) == 0 || !slices.Contains(r.Signs, r.StatedBy)) {
+			add("sign_in_routes[%d] stated_by needs an address, and is one of the route's signs", i)
 		}
 		if r.SkipValue != "" && r.Skip == "" {
 			add("sign_in_routes[%d] skip_value is set without skip", i)

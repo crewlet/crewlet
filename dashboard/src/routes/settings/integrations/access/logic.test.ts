@@ -8,22 +8,17 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import {
   CONFLUENCE_LANE,
   PAGER_LANE,
-  DIGITALOCEAN_LANE,
-  DO_TOKENS_PAGE,
   GOOGLE_CLOUD_LANE,
   JIRA_LANE,
   GITHUB_LANE,
   NEUTRAL_LANE,
-  SCALEWAY_LANE,
+  CLOUD_LANE,
   PAGER,
   pagerAnswer,
-  digitaloceanAnswer,
-  digitaloceanWaitingAnswer,
   githubAnswer,
   neutralAnswer,
   offLane,
   onLane,
-  scalewayAnswer,
   robotsGrantsAnswer,
 } from "./fixtures.ts";
 import {
@@ -31,9 +26,6 @@ import {
   accessWords,
   availableActions,
   emptyScopeHint,
-  handoffOf,
-  rotateHandoffOf,
-  scopeGuide,
   joinLevels,
   levelName,
   boxSettings,
@@ -237,19 +229,6 @@ test("the tool reads as one value", () => {
   );
 });
 
-// A DIGITALOCEAN SEAT ROTATES BY A PASTE, so the action is offered though a
-// person makes the token, and an off seat says what turning it on asks of them.
-// Its token is its tool's, so it is no setting of Crewlet's.
-test("a DigitalOcean seat reads its level, its one action and what turning it on asks", () => {
-  const sre = digitaloceanAnswer().seats.find((s) => s.handle === "sre")!.lanes.digitalocean!;
-  expect(boxSettings(sre)).toBeNull();
-  expect(accessWords(DIGITALOCEAN_LANE, sre.observed)).toBe("Operate");
-  expect(availableActions(DIGITALOCEAN_LANE, sre, false, false)).toEqual(["rotate"]);
-  expect(offSentence(DIGITALOCEAN_LANE, offLane("read"))).toBe(
-    "Off. Turning it on asks you to create a DigitalOcean token for the agent with the chosen level's scopes and paste it here. Crewlet checks the token and keeps it.",
-  );
-});
-
 test("what the vendor holds is said in the vendor's words", () => {
   expect(accessWords(PAGER_LANE, sre().observed)).toBe("Admin");
   expect(
@@ -386,131 +365,6 @@ test("an agent that left the company reads as such when its details open, not as
   );
 });
 
-// A HANDOFF IS READ OFF THE ENGINE'S WAIT AND THE LANE'S OWN LEVELS, never
-// guessed: the vendor's page, the name the engine sent, the level chosen here,
-// and whether this is a new token.
-describe("a handoff", () => {
-  const pm = (answer: ReturnType<typeof digitaloceanWaitingAnswer>) =>
-    answer.seats[0]!.lanes.digitalocean!;
-
-  test("a new agent's wait is a handoff for its first token, at the level chosen here", () => {
-    expect(handoffOf(DIGITALOCEAN_LANE, pm(digitaloceanWaitingAnswer("create")))).toEqual({
-      step: "create",
-      url: DO_TOKENS_PAGE,
-      name: "crewlet-acme-pm-operate",
-      level: "operate",
-      renew: false,
-      rotating: false,
-    });
-  });
-
-  test("a refused token is a new one", () => {
-    expect(handoffOf(DIGITALOCEAN_LANE, pm(digitaloceanWaitingAnswer("mint")))).toMatchObject({
-      step: "mint",
-      renew: true,
-    });
-  });
-
-  // A ROTATE IS A PASTE: a new token, opened at the paste on the lane's own
-  // page at the vendor, with no wait behind it. Every other lane rotates by itself.
-  test("a rotate opens a new token, and only on a lane whose tokens a person makes", () => {
-    const sreThere = digitaloceanAnswer().seats[1]!.lanes.digitalocean!;
-    expect(rotateHandoffOf(DIGITALOCEAN_LANE, sreThere)).toEqual({
-      step: "mint",
-      url: DO_TOKENS_PAGE,
-      name: "crewlet-acme-sre-operate",
-      level: "operate",
-      renew: true,
-      rotating: true,
-    });
-    expect(rotateHandoffOf(PAGER_LANE, sre())).toBeUndefined();
-  });
-
-  // DELETING AT THE VENDOR IS A WAIT OF ITS OWN, drawn on the row with its
-  // page; and a vendor whose tokens Crewlet makes never hands one off.
-  test("deleting a token is no handoff, and no other lane has one", () => {
-    const lane = pm(digitaloceanWaitingAnswer("mint"));
-    expect(
-      handoffOf(DIGITALOCEAN_LANE, {
-        ...lane,
-        sync: { ...lane.sync!, error: { ...lane.sync!.error!, step: "revoke" } },
-      }),
-    ).toBeUndefined();
-    expect(
-      handoffOf(DIGITALOCEAN_LANE, { ...lane, sync: { ...lane.sync!, outcome: "ok" } }),
-    ).toBeUndefined();
-    expect(handoffOf(PAGER_LANE, lane)).toBeUndefined();
-  });
-
-  // A TOKEN IS NAMED BY THE ENGINE, NEVER BY WHOSE IT IS: every DigitalOcean
-  // token acts as the person who made it, so the observed account ("Alex on
-  // acme") is no name to type. Mutation: fall back to the observed account and
-  // a new token is offered its owner's name.
-  test("a token the engine did not name has no name", () => {
-    const renewed = pm(digitaloceanWaitingAnswer("mint", { named: false }));
-    expect(renewed.observed.account).toBe("Alex on acme");
-    expect(handoffOf(DIGITALOCEAN_LANE, renewed)).toMatchObject({ name: undefined, renew: true });
-  });
-});
-
-// A LEVEL'S SCOPES ARE TICKED FROM THE ENGINE'S LISTS: every read at once,
-// the reads it must not hold unticked, then its writes section by section,
-// the whole section where that takes fewer clicks. Nothing is listed here.
-describe("a scope guide", () => {
-  // Mutation: count a higher level's grants as unneeded rather than refused,
-  // or drop the section's own extras, and the Operate guide changes.
-  test("Operate unticks the refused and unneeded reads, then ticks its writes by section", () => {
-    expect(scopeGuide(DIGITALOCEAN_LANE, "operate")).toEqual({
-      refused: ["billing:read", "security:read"],
-      unneeded: ["genai:read"],
-      sections: [
-        { resource: "droplet", tick: [], untick: ["droplet:admin"] },
-        { resource: "firewall", tick: [], untick: [] },
-        { resource: "kubernetes", tick: [], untick: ["kubernetes:access_cluster"] },
-        { resource: "project", tick: ["project:assign_resource"], untick: [] },
-        { resource: "snapshot", tick: [], untick: [] },
-      ],
-    });
-  });
-
-  test("Administer keeps its own scopes, and Read ticks no section", () => {
-    expect(scopeGuide(DIGITALOCEAN_LANE, "administer")?.sections).toEqual([
-      { resource: "droplet", tick: [], untick: [] },
-      { resource: "firewall", tick: [], untick: [] },
-      { resource: "kubernetes", tick: [], untick: [] },
-      { resource: "project", tick: ["project:assign_resource"], untick: [] },
-      { resource: "snapshot", tick: [], untick: [] },
-    ]);
-    expect(scopeGuide(DIGITALOCEAN_LANE, "read")).toEqual({
-      refused: ["billing:read", "security:read"],
-      unneeded: ["genai:read"],
-      sections: [],
-    });
-  });
-
-  // A READ ONLY A HIGHER LEVEL GRANTS is ticked by the bulk select too, and the
-  // paste refuses it below that level, so it is unticked with the refused.
-  // Mutation: leave higher levels' grants out of the refused list.
-  test("a read only a higher level grants is unticked below it", () => {
-    const lane: Lane = {
-      ...DIGITALOCEAN_LANE,
-      levels: [
-        { id: "low", name: "Low", grants: ["droplet:read"] },
-        { id: "high", name: "High", grants: ["droplet:read", "database:read"] },
-      ],
-      refused: [],
-      unneeded: [],
-    };
-    expect(scopeGuide(lane, "low")?.refused).toEqual(["database:read"]);
-    expect(scopeGuide(lane, "high")?.refused).toEqual([]);
-  });
-
-  test("a level that names no scopes has no guide", () => {
-    expect(scopeGuide(SCALEWAY_LANE, "operate")).toBeUndefined();
-    expect(scopeGuide(DIGITALOCEAN_LANE, undefined)).toBeUndefined();
-  });
-});
-
 // A SCOPE ENTRY IS STORED BY ITS IDENTIFIER AND READ BY ITS NAME: where the
 // vendor names it apart from its ID, the picker labels it by name with the ID
 // beneath, and every sentence names it. One the seat holds and the connection
@@ -609,42 +463,13 @@ test("a seat turned on takes the only entry there is, and only then", () => {
   expect(onlyScope(one, { enabled: false, scope: ["acme/backend"] })).toBeUndefined();
 });
 
-// A BOX TOOL READING SEVERAL VARIABLES names every one its tool reads, never
-// the settings Crewlet puts beside them, which the details list on their own.
-test("a box tool reading several variables names each, and its settings apart", () => {
-  const boxed = {
-    ...offLane(),
-    tool: "live",
-    box: {
-      env: [
-        { name: "SCW_ACCESS_KEY", value: "${SCW_ACCESS_KEY_SRE}", tool: true },
-        { name: "SCW_SECRET_KEY", value: "${SCW_SECRET_KEY_SRE}", tool: true },
-        { name: "SCW_DEFAULT_PROJECT_ID", value: "p-1" },
-      ],
-    },
-  } satisfies AccessSeatLane;
-  expect(toolWords(SCALEWAY_LANE, boxed)).toBe(
-    "Live, the Scaleway MCP server, or scw in its box, as SCW_ACCESS_KEY and SCW_SECRET_KEY",
-  );
-  expect(boxSettings(boxed)).toBe("SCW_DEFAULT_PROJECT_ID");
-  expect(boxSettings(offLane())).toBeNull();
-});
-
-// A SEAT WITH NO TOOL IS TOLD ONLY ABOUT A TOOL SERVER: a box tool's
-// credentials are Crewlet's to set, so no remedy ever names a sandbox.env line.
+// A SEAT WITH NO TOOL IS TOLD ONLY ABOUT A TOOL SERVER: what its box holds is
+// Crewlet's to set, so no remedy ever names a sandbox.env line.
 test("the no-tool remedy names the tool server alone", () => {
-  const boxed = {
-    ...digitaloceanAnswer().seats[1]!.lanes.digitalocean!,
-    tool: "no_server" as const,
-  };
-  expect(toolWords(DIGITALOCEAN_LANE, boxed)).toBe(
-    "Not set up: no digitalocean tool server is declared",
-  );
-  expect(toolWords(DIGITALOCEAN_LANE, { ...boxed, tool: "server_off" })).toBe(
-    "Not running: the digitalocean tool server is turned off",
-  );
-  expect(noToolRemedy(DIGITALOCEAN_LANE)).toBe(
-    "the company declares no digitalocean tool server. Add it under Settings › MCP & tools as one instance per agent, and each agent's own credential is sent with it.",
+  const boxed = { ...sre(), tool: "no_server" as const };
+  expect(toolWords(PAGER_LANE, boxed)).toBe("Not set up: no pager tool server is declared");
+  expect(noToolRemedy(PAGER_LANE)).toBe(
+    "the company declares no pager tool server. Add it under Settings › MCP & tools as one instance per agent, and each agent's own credential is sent with it.",
   );
   // A LANE THAT NAMES NO SERVER is told to add one, and never a sandbox.env line.
   expect(toolWords(NEUTRAL_LANE, boxed)).toBe("Not set up: no tool server is declared");
@@ -737,39 +562,6 @@ test("a tool waiting with the engine's reason says the reason", () => {
   expect(statusOf(NEUTRAL_LANE, waiting, false).label).toBe("In sync");
 });
 
-// DIGITALOCEAN'S TOOL IS ITS MCP SERVER OR DOCTL IN THE BOX, and the variable
-// names the box's route, never the server's. Mutation: put doctl first in the
-// words and "as DIGITALOCEAN_ACCESS_TOKEN" reads as the server's.
-test("a DigitalOcean agent's tool names the MCP server, then doctl with its variable", () => {
-  const sre = digitaloceanAnswer().seats[1]!.lanes.digitalocean!;
-  expect(toolWords(DIGITALOCEAN_LANE, sre)).toBe(
-    "Live, the DigitalOcean MCP server, or doctl in its box, as DIGITALOCEAN_ACCESS_TOKEN",
-  );
-  expect(toolWords(DIGITALOCEAN_LANE, { ...sre, tool: "no_server" })).toBe(
-    "Not set up: no digitalocean tool server is declared",
-  );
-});
-
-// SCALEWAY'S LEVELS ARE CREWLET'S OWN SETS of Scaleway permission sets, named
-// in the tab, with Administer marked as the administration grant it is; its
-// tool reads as both routes, and an off seat says what turning it on creates.
-test("a Scaleway seat reads its level, its tool by both routes and what turning it on does", () => {
-  const sre = scalewayAnswer().seats.find((s) => s.handle === "sre")!.lanes.scaleway!;
-  expect(accessWords(SCALEWAY_LANE, sre.observed)).toBe("Operate");
-  expect(SCALEWAY_LANE.levels.find((l) => l.id === "administer")?.administers).toBe(true);
-  expect(toolWords(SCALEWAY_LANE, sre)).toBe(
-    "Live, the Scaleway MCP server, or scw in its box, as SCW_ACCESS_KEY and SCW_SECRET_KEY",
-  );
-  expect(toolWords(SCALEWAY_LANE, { ...sre, tool: "no_server" })).toBe(
-    "Not set up: no scaleway tool server is declared",
-  );
-  expect(scopeWords(SCALEWAY_LANE, sre.desired.scope)).toBe("acme-prod");
-  expect(offSentence(SCALEWAY_LANE, offLane("read"))).toBe(
-    "Off. Turning it on creates a Scaleway IAM application for the agent, with a policy holding the chosen permission sets on its projects and its own API key.",
-  );
-  expect(availableActions(SCALEWAY_LANE, sre, false, false)).toEqual(["rotate"]);
-});
-
 // A LANE WHOSE ENTRIES A PERSON PREPARES AT THE VENDOR points an empty list at
 // the docs section that says how, and only where the list was read: a list
 // that could not be read says nothing about what exists.
@@ -794,25 +586,25 @@ test("an empty project list links to preparing one, only once the list was read"
 // say which. Mutation: name the level for every edit and the projects and
 // GitHub's permissions are miscalled.
 describe("a review card's change in a word", () => {
-  const [prod, staging] = SCALEWAY_LANE.scope!;
+  const [prod, staging] = CLOUD_LANE.scope!;
   const on = { enabled: true, level: "read", scope: [prod!] };
 
   test("on and off are said as such, in the tones the card takes", () => {
-    expect(changeSummary(SCALEWAY_LANE, { enabled: false }, on)).toEqual({
+    expect(changeSummary(CLOUD_LANE, { enabled: false }, on)).toEqual({
       label: "Turned on",
       tone: "success",
     });
-    expect(changeSummary(SCALEWAY_LANE, on, { ...on, enabled: false })).toEqual({
+    expect(changeSummary(CLOUD_LANE, on, { ...on, enabled: false })).toEqual({
       label: "Turned off",
       tone: "danger",
     });
   });
 
   test("one part that moved is named in the lane's words", () => {
-    expect(changeSummary(SCALEWAY_LANE, on, { ...on, level: "administer" }).label).toBe(
+    expect(changeSummary(CLOUD_LANE, on, { ...on, level: "administer" }).label).toBe(
       "Level changed",
     );
-    expect(changeSummary(SCALEWAY_LANE, on, { ...on, scope: [prod!, staging!] }).label).toBe(
+    expect(changeSummary(CLOUD_LANE, on, { ...on, scope: [prod!, staging!] }).label).toBe(
       "Projects changed",
     );
     expect(
@@ -825,9 +617,10 @@ describe("a review card's change in a word", () => {
   });
 
   test("two parts at once are a change of access", () => {
-    expect(
-      changeSummary(SCALEWAY_LANE, on, { ...on, level: "operate", scope: [staging!] }),
-    ).toEqual({ label: "Access changed", tone: "info" });
+    expect(changeSummary(CLOUD_LANE, on, { ...on, level: "operate", scope: [staging!] })).toEqual({
+      label: "Access changed",
+      tone: "info",
+    });
   });
 });
 

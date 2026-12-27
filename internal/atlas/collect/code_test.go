@@ -68,8 +68,7 @@ func TestAForgesRepositoriesAreReadAsAVisitOfTheirOwn(t *testing.T) {
 	}
 	company := &config.Company{Name: "acme"}
 	company.Integrations.GitHub = &config.GitHub{Enabled: true, Provisioning: &config.GitHubProvisioning{Org: "acme"}}
-	company.Integrations.Scaleway = &config.Scaleway{Enabled: true, Provisioning: &config.ScalewayProvisioning{
-		OrganizationID: "11111111-1111-4111-8111-111111111111", SecretKey: "${SCW_KEY}"}}
+	company.Integrations.AWS = &config.AWS{Enabled: true, Provisioning: &config.AWSProvisioning{Slug: "acme", HomeRegion: "us-east-2"}}
 	host, plain, pass := &fakeHost{}, &fakeSource{}, &fakePass{due: true}
 	clock, held, claims := t0, true, 0
 	worker, err := collect.New(collect.Options{

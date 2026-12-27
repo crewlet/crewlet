@@ -11,10 +11,7 @@
  * IN THE VENDOR'S OWN TERMS. A level is the identifier the vendor's API takes
  * (a GitLab `access_level` such as "30", or
  * "member_role:<id>"; a Jira project role id; a Confluence space role id, or
- * sorted "<op>:<target>" permissions; DigitalOcean's `read`, `operate` or
- * `administer`, each a set of DigitalOcean token scopes sent as its `grants`;
- * Scaleway's `read`, `operate` or `administer`, Crewlet's own sets of Scaleway
- * permission sets; AWS's `read`, `operate` or `administer`, Crewlet's own
+ * sorted "<op>:<target>" permissions; AWS's `read`, `operate` or `administer`, Crewlet's own
  * customer managed policies; Google Cloud's `viewer`, `operator` or
  * `administer`, Crewlet's own sets of Google's predefined roles) and is drawn
  * under the vendor's exact name, which `options` carries. Jira's and
@@ -64,11 +61,6 @@ interface AccessLevel {
   note?: string;
   /** Why no seat can be given it yet: offered disabled, with this as the reason. */
   unavailable?: string;
-  /**
-   * Every vendor permission the level holds, in the vendor's own names, where a
-   * person grants them by hand at the vendor (DigitalOcean's token scopes).
-   */
-  grants?: string[];
 }
 
 /**
@@ -172,7 +164,7 @@ export interface AccessOptions {
   scope?: string[];
   /**
    * A person's name for each `scope` entry, keyed by the identifier stored,
-   * where the two differ (a Scaleway project's ID). Absent where the
+   * where the two differ (a Jira project's key). Absent where the
    * identifier is the name.
    */
   scope_names?: Record<string, string>;
@@ -213,14 +205,6 @@ export interface AccessOptions {
   rotatable?: boolean;
   /** Where a person takes this lane's steps at the vendor, for a step that names no page of its own. */
   action_url?: string;
-  /**
-   * Every vendor permission no level grants that a pasted credential must not
-   * hold. With `unneeded` and the levels' `grants`, each permission the
-   * vendor offers is in exactly one.
-   */
-  refused?: string[];
-  /** Every vendor permission no level grants that a pasted credential may still hold. */
-  unneeded?: string[];
   /** The account, organization or team the company connected, as the vendor shows it. */
   vendor_account?: string;
   /**
@@ -299,10 +283,7 @@ export interface AccessObserved {
   disabled_by?: AccessDisabledBy;
   /** The account as the vendor names it. */
   account?: string;
-  /**
-   * The vendor's identifier for the account, or an opaque fingerprint where
-   * every seat acts as the same person (DigitalOcean's tokens). Never drawn.
-   */
+  /** The vendor's identifier for the account. Never drawn. */
   account_id?: string;
   level?: string;
   permissions?: Record<string, GitHubAccess>;
@@ -421,19 +402,17 @@ export type AccessLaneStatus =
 
 /**
  * One variable Crewlet sets in a seat's executor box: one of the seat's own
- * credentials, by its sealed or issued name (`${DIGITALOCEAN_TOKEN_QA}`), or a
+ * credentials, by its sealed or issued name (`${GITLAB_TOKEN_QA}`), or a
  * non-secret setting.
  */
-export interface AccessBoxLine {
+interface AccessBoxLine {
   name: string;
   value: string;
-  /** A credential the lane's tool, a CLI in the box, reads. */
-  tool?: boolean;
 }
 
 /** What Crewlet puts in a seat's executor box for the lane while the seat is on. */
 export interface AccessBox {
-  /** The credentials the lane's tool reads first, then every other variable. */
+  /** By name. */
   env: AccessBoxLine[];
   /** Files the box holds (a token file a CLI reads), each naming its variable. */
   files?: AccessBoxFile[];
@@ -467,20 +446,10 @@ export interface AccessSeatLane {
   tool_reason?: string;
   /** The desired setting is an administration grant. */
   administers?: boolean;
-  /** Where the lane's tool is a CLI in the seat's own box (DigitalOcean's doctl), what that box holds for it. */
+  /** What the seat's own box holds for the lane, where Crewlet puts anything there. */
   box?: AccessBox;
-  /**
-   * Where a person makes the seat's credential at the vendor: the name to give
-   * it at the seat's desired level. Computed by the engine, never read back.
-   */
-  hand_in?: AccessHandIn;
   /** Who the vendor sees for the seat; absent where each seat holds an account of its own and nothing is shared. */
   identity?: AccessIdentity;
-}
-
-/** What a person makes at the vendor for a seat. */
-interface AccessHandIn {
-  name: string;
 }
 
 /** The document's choice of who signs a seat's calls. */
@@ -741,11 +710,11 @@ export const SEAT_LINK_ACTIONS = ["identity", "grant", "permissions", "scope", "
 export type AccessSeatAction = "rotate" | "remove" | "keep" | "restore" | "retry" | "done";
 
 /**
- * `POST .../access/seats/{handle}/{lane}/credential`: a credential a person
- * made at the vendor, checked and sealed. `verdict` says what was checked and
+ * `POST` and `DELETE .../access/seats/{handle}/{lane}/identity`: a seat's own
+ * identity, checked and kept, or given up. `verdict` says what was checked and
  * kept, as a Test does; `access` is the tab as it now stands.
  */
-export interface AccessCredentialAnswer {
+export interface AccessIdentitySaved {
   verdict: SetupVerdict;
   access: AccessAnswer;
 }

@@ -99,8 +99,6 @@ func (c *Company) validateSeatBlocks() error {
 		c.checkJira(&p, at(base, "jira"), in.Jira, projects)
 		c.checkConfluence(&p, at(base, "confluence"), in.Confluence, spaces)
 		c.checkGitHubAccess(&p, at(base, "github"), in.GitHub)
-		c.checkScaleway(&p, at(base, "scaleway"), in.Scaleway)
-		c.checkDigitalOcean(&p, at(base, "digitalocean"), in.DigitalOcean)
 		c.checkAWS(&p, at(base, "aws"), in.AWS)
 		c.checkGoogleCloud(&p, at(base, "google_cloud"), in.GoogleCloud)
 		c.checkSSH(&p, at(base, "ssh"), in.SSH)

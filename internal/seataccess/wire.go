@@ -4,7 +4,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/setup"
 )
@@ -55,45 +54,10 @@ type LaneAnswer struct {
 	// lane ([BoxOf]); nil where the lane's tool is a server.
 	Box *Box `json:"box,omitempty"`
 
-	// HandIn is what a person makes at the vendor for this lane, where a
-	// person hands its credential in ([HandsIn]); nil elsewhere.
-	HandIn *HandIn `json:"hand_in,omitempty"`
-
 	// Identity is who the vendor sees for the seat on this lane
 	// ([IdentityOf]); nil on a lane where each seat holds an account of its
 	// own and nothing is shared.
 	Identity *IdentityAnswer `json:"identity,omitempty"`
-}
-
-// HandIn is what a person makes at the vendor for a seat.
-type HandIn struct {
-	// Name is the name to give it at the vendor, at the seat's desired
-	// level. Computed by the engine, never read back from the vendor.
-	Name string `json:"name"`
-}
-
-// HandInNamer is a [Vendor] whose seats' credentials a person makes and names
-// at the vendor: the name to give one seat's, at its desired level. Pure.
-type HandInNamer interface {
-	HandInName(c *config.Company, seat SeatRef, lane Lane, want Desired) string
-}
-
-// HandInOf is the lane's [HandIn] for the seat, or nil where vendor names none.
-func HandInOf(v Vendor, c *config.Company, seat SeatRef, lane Lane, want Desired) *HandIn {
-	if name := handInName(v, c, seat, lane, want); name != "" {
-		return &HandIn{Name: name}
-	}
-	return nil
-}
-
-// handInName is [HandInNamer]'s name for the seat, "" where v names none or
-// no document was handed.
-func handInName(v Vendor, c *config.Company, seat SeatRef, lane Lane, want Desired) string {
-	namer, ok := v.(HandInNamer)
-	if !ok || c == nil {
-		return ""
-	}
-	return namer.HandInName(c, seat, lane, want)
 }
 
 // Box is a seat's executor box as one lane needs it.
@@ -120,14 +84,12 @@ type BoxFileLine struct {
 
 // BoxLine is one variable in a seat's box: Name set to Value, as configured
 // and never what it resolves to. A credential holds the seat's own sealed or
-// issued name as a whole reference (`${DIGITALOCEAN_TOKEN_QA}`); a setting holds a
+// issued name as a whole reference (`${GITLAB_TOKEN_QA}`); a setting holds a
 // literal or a reference, or one of the box's files' paths from its home
-// (`~/.config/crewlet/token`). Tool marks a credential the lane's tool, a CLI
-// in the box, reads ([LaneSpec.BoxEnv]).
+// (`~/.config/crewlet/token`).
 type BoxLine struct {
 	Name  string `json:"name"`
 	Value string `json:"value"`
-	Tool  bool   `json:"tool,omitempty"`
 }
 
 // SeatAnswer is one seat on the access route.
@@ -224,9 +186,9 @@ type SeatReview struct {
 	Changes []string `json:"changes"`
 }
 
-// CredentialAnswer is the answer to a credential a person pasted for a seat:
-// the sentence they read and the tab as it now stands.
-type CredentialAnswer struct {
+// IdentitySaved is the answer to a seat's identity a person saved: the
+// sentence they read and the tab as it now stands.
+type IdentitySaved struct {
 	Verdict setup.Verdict `json:"verdict"`
 	Access  Answer        `json:"access"`
 }

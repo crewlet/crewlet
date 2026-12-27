@@ -33,9 +33,9 @@ import {
   gitlabAnswer,
   jiraAnswer,
   offLane,
-  scalewayAnswer,
-  SCW_PROD,
-  SCW_STAGING,
+  cloudAnswer,
+  CLOUD_PROD,
+  CLOUD_STAGING,
   seat,
 } from "./fixtures.ts";
 import {
@@ -189,8 +189,8 @@ describe("the Agents tab's draft, as Ask Crewlet reads it", () => {
       editable: true,
     });
     // A SCOPE ENTRY BY THE VENDOR'S NAME, where the stored id is not one.
-    const scaleway = draftSnapshot(tab(scalewayAnswer()).spec).fields;
-    expect(scaleway.find((f) => f.path === "agent_2.scaleway.scope")?.value).toBe("acme-prod");
+    const cloud = draftSnapshot(tab(cloudAnswer()).spec).fields;
+    expect(cloud.find((f) => f.path === "agent_2.cloud.scope")?.value).toBe("acme-prod");
   });
 
   // AN AGENT THAT LEFT HAS NO CONTROL, and a product managed outside Crewlet
@@ -351,18 +351,18 @@ describe("a change Ask Crewlet proposes to the Agents tab", () => {
 
   // A SCOPE ENTRY BY THE NAME THE DIALOG SHOWS, or by its id as the dialog's
   // search finds it, and typed where the lane takes typed entries. Mutation:
-  // store the name a proposal gave, and Scaleway's projects are stored as
-  // names its policy cannot hold.
+  // store the name a proposal gave, and a module's projects are stored as
+  // names it cannot reach.
   test("chooses a scope as the scope dialog does", () => {
     const github = githubAnswer();
     const qa = at(github, "qa", "github");
     expect(proposed(github, { "agent_1.github.scope": ["acme/backend", "acme/frontend"] })).toEqual(
       withScope({}, qa.seat, qa.lane, ["acme/backend", "acme/frontend"]),
     );
-    const scaleway = scalewayAnswer();
-    const sre = at(scaleway, "sre", "scaleway");
-    expect(proposed(scaleway, { "agent_2.scaleway.scope": ["acme-prod", SCW_STAGING] })).toEqual(
-      withScope({}, sre.seat, sre.lane, [SCW_PROD, SCW_STAGING]),
+    const cloud = cloudAnswer();
+    const sre = at(cloud, "sre", "cloud");
+    expect(proposed(cloud, { "agent_2.cloud.scope": ["acme-prod", CLOUD_STAGING] })).toEqual(
+      withScope({}, sre.seat, sre.lane, [CLOUD_PROD, CLOUD_STAGING]),
     );
     const gitlab = gitlabAnswer();
     const dev = at(gitlab, "dev", "gitlab");

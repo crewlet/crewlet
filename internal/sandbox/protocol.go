@@ -1683,6 +1683,10 @@ type RunRequest struct {
 	// shell has read its profile, unset where that is "" ([fitEnvironment]).
 	Held map[string]string
 
+	// Stated is each provider the run's own settings state, its key and its address in one
+	// entry, for a runner whose harness has such an entry.
+	Stated []harnessprofile.StatedSignIn
+
 	// SeededLogin is a run whose launch put its entry's login into the box's
 	// home ([Spec.CredentialFiles]), false where nobody is signed in to it: a
 	// sign-in Env does not show, which a runner holds to its entry's address as it

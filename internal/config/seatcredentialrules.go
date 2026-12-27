@@ -49,14 +49,6 @@ func seatFields(kind string) []seatField {
 			{"CLIENT_SECRET", false}, {"CLIENT_ID", false}}
 	case "github":
 		return []seatField{{"APP_KEY", false}, {"APP_WEBHOOK_SECRET", false}, {"APP_TOKEN", true}}
-	case "digitalocean":
-		// RETIRED_TOKEN is a replaced or turned-off seat's token, kept only
-		// until Crewlet's revoke of it at DigitalOcean succeeds, and read by
-		// no tool.
-		return []seatField{{"TOKEN", true}, {"RETIRED_TOKEN", false}}
-	case "scaleway":
-		// The secret key first, as the credential; the access key names it.
-		return []seatField{{"SECRET_KEY", true}, {"ACCESS_KEY", true}}
 	case "google_cloud":
 		// The access token the engine issues at use for an hour, never sealed.
 		return []seatField{{"ACCESS_TOKEN", true}}
@@ -232,7 +224,7 @@ func (c *Company) validateSeatCredentials(refs VariableReferences) error {
 			}
 		}
 
-		// A VALUE ONLY THE ENGINE READS (a replaced DigitalOcean token) is
+		// A VALUE ONLY THE ENGINE READS (a GitHub App's key) is
 		// named nowhere but its own credential position: never a box, a
 		// tool or a setting.
 		mine, atPosition := c.engineOnly(own), map[string]int{}

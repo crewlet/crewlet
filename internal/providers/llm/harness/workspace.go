@@ -336,6 +336,11 @@ type Checkout struct {
 
 	ws   *Workspace
 	seat *seatState
+	// names is what the call's environment names beside its entry's ([Provider.stateSignIn]).
+	names map[string]string
+
+	// says is what the call's command names of its provider ([Provider.stateSignIn]).
+	says []string
 	// keyed is a key home's checkout ([Workspace.AcquireForKey]), which
 	// carries nothing out.
 	keyed bool
