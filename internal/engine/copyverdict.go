@@ -44,6 +44,11 @@ type domainVerdict struct {
 	wrong bool
 	why   statelog.ReadRefusal
 
+	// deferred is a copy that holds a record this build can't decode, whatever
+	// its age: in service for [statelog.DeferralGrace], and yet lacking what
+	// that record says ([Engine.seatDirectory]).
+	deferred bool
+
 	// answers is [statelog.Health.Answers]: whether the copy answers
 	// requests now.
 	answers bool
@@ -117,6 +122,7 @@ func (v copyVerdict) carried(held copyVerdict, known bool) copyVerdict {
 			before, had := held.domains[name]
 			had = known && had
 			d.answers = had && before.answers
+			d.deferred = had && before.deferred
 			// A copy that was shut stays out: the reading that would
 			// bring it back is the one that could not be made.
 			d.wrong = known && (held.shut || (had && before.wrong))

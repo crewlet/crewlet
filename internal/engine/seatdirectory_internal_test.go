@@ -248,11 +248,13 @@ func TestACompanyWithOneDataNodeReadsItsOnlyCopy(t *testing.T) {
 // NODES: one that is only down counts, one that every log has let go of does not,
 // one without the estate never does, and one just joined counts before its row
 // lands. What can't be read is an error. A copy that is out is judged before a
-// boot reads it, and with a second node its rows are not read.
+// boot reads it, and with a second node its rows are not read; nor are those of one
+// in service that lacks a record this build can't read, however new that record is.
 //
 // Mutations: ask the live nodes alone; count a row whatever was evicted; leave the
 // live nodes out; answer alone where a reading failed; ask whether the copy is out
-// without waiting for its first verdict.
+// without waiting for its first verdict; ask only whether it is out; hold the net to
+// the own position of a copy that lacks a record.
 func TestWhetherTheCompanyHasAnotherDataNodeIsRead(t *testing.T) {
 	t.Parallel()
 	e, _ := aRunningNode(t)
@@ -274,21 +276,28 @@ func TestWhetherTheCompanyHasAnotherDataNodeIsRead(t *testing.T) {
 	// THE SAME NODE, ITS COPY OUT AND NEVER JUDGED YET.
 	booting := &Engine{id: e.id, backends: e.backends, dataView: e.dataView}
 	booting.core.Store(e.core.Load())
-	booting.local = localWith(booting, time.Now, func(context.Context, *core) copyVerdict {
-		return wrongOn(iamdomain.Domain{}.Name())
-	})
+	lacking := reading(func(d *domainVerdict) { d.deferred = true }, iamdomain.Domain{}.Name())
+	var verdict copyVerdict
+	booting.local = localWith(booting, time.Now, func(context.Context, *core) copyVerdict { return verdict })
 	var err error
 	if booting.router, err = booting.newRouter(silentAsker{}, e.id, routerEnvelopes(t)); err != nil {
 		t.Fatal(err)
 	}
 	reads := func(when string, want bool) {
 		t.Helper()
-		booting.local.mu.Lock()
-		booting.local.slot = verdictSlot{}
-		booting.local.mu.Unlock()
-		dir, _ := booting.seatDirectory()
-		if _, err := dir.SeatHolders(t.Context()); (err == nil) != want {
-			t.Errorf("%s: reading the copy that is out answers %v, want it read = %v", when, err, want)
+		for state, found := range map[string]copyVerdict{"is out": wrongOn(iamdomain.Domain{}.Name()),
+			"lacks a record": lacking} {
+			verdict = found
+			booting.local.mu.Lock()
+			booting.local.slot = verdictSlot{}
+			booting.local.mu.Unlock()
+			dir, at := booting.seatDirectory()
+			if _, err := dir.SeatHolders(t.Context()); (err == nil) != want {
+				t.Errorf("%s: reading the copy that %s answers %v, want it read = %v", when, state, err, want)
+			}
+			if from := at(); !from.IsZero() {
+				t.Errorf("%s: the net goes by where the copy that %s stands, %s", when, state, from)
+			}
 		}
 	}
 

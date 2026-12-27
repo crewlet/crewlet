@@ -423,6 +423,17 @@ func (l *localEstate) outOfService(ctx context.Context, domains ...string) []str
 	return out
 }
 
+// lacksARecord reports, without waiting, whether this node's copy of domain was
+// found to hold a record this build can't decode. A copy never judged isn't.
+func (l *localEstate) lacksARecord(ctx context.Context, domain string) bool {
+	c := l.e.core.Load()
+	if c == nil || c.log == nil {
+		return false
+	}
+	v, _, _ := l.peek(ctx, c)
+	return v.domains[domain].deferred
+}
+
 // refresh reads the copy's verdict once and stores it, stamped when the read
 // LANDED: stamped when it began, a read slower than [servingRecheck] would be
 // stale on arrival and the next request would read again at once.

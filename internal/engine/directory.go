@@ -50,12 +50,19 @@ type seatDirectory struct {
 }
 
 // seatDirectory is this data node's, and where its readings are taken.
+//
+// A COPY THAT HOLDS A RECORD THIS BUILD CAN'T READ IS OUT HERE FROM THE FIRST LOOK,
+// not once that record is as old as [statelog.DeferralGrace]: a restart begins that
+// time again and forgets what was shown, and the record may be a suspension.
 func (e *Engine) seatDirectory() (*seatDirectory, func() statelog.Position) {
+	identity := iamdomain.Domain{}.Name()
+	lacks := func(ctx context.Context) bool { return e.local != nil && e.local.lacksARecord(ctx, identity) }
 	rows := e.PeopleRows()
+	rows.out = func(ctx context.Context) bool { return e.identityOut(ctx) || lacks(ctx) }
 	judged := rows
 	judged.out = func(ctx context.Context) bool {
-		_, out := e.copyOutOfService(ctx, iamdomain.Domain{}.Name())
-		return out
+		_, out := e.copyOutOfService(ctx, identity)
+		return out || lacks(ctx)
 	}
 	return &seatDirectory{rows: judged, alone: e.onlyDataNode}, rows.ownAt
 }
@@ -73,7 +80,8 @@ func (d *seatDirectory) SeatHolders(ctx context.Context) ([]notify.Holder, error
 		if err != nil {
 			log.DebugContext(ctx, "party_directory_nodes_unread", "error", err)
 		}
-		// NEVER BACK behind what a node since removed had answered.
+		// NEVER SHORT of the position a node since removed had answered at. KNOWN:
+		// a copy that went past a record it can't read stands as far without it.
 		own = err == nil && alone && !rows.own.Through().Behind(rows.shown.through())
 	}
 	if own {
@@ -87,11 +95,12 @@ func (d *seatDirectory) SeatHolders(ctx context.Context) ([]notify.Holder, error
 		d.ownWhileOut = own
 		if own {
 			log.WarnContext(ctx, "party_directory_own_rows", "detail", "this server's copy of the "+
-				"accounts is out of service and the company has no other data node, so who a chat "+
-				"message comes from is read from that copy")
+				"accounts is out of service, or holds a record this version can't read, and the company "+
+				"has no other data node, so who a chat message comes from is read from that copy")
 		} else {
 			log.InfoContext(ctx, "party_directory_own_rows_ended", "detail", "who a chat message "+
-				"comes from is no longer read from a copy of the accounts that is out of service")
+				"comes from is no longer read from a copy of the accounts that is out of service or "+
+				"holds a record this version can't read")
 		}
 	}
 	return notifyHolders(holders), nil
@@ -100,7 +109,10 @@ func (d *seatDirectory) SeatHolders(ctx context.Context) ([]notify.Holder, error
 // onlyDataNode is whether this company has no other data node, as the register
 // of positions and the live ones say: a node that is only down has its row and
 // counts, and one every log has let go of ([logEvictions.waitingFor]) does not,
-// unless it is live. What can't be read is an error, never nobody.
+// unless it is live. What can't be read is an error, never nobody. KNOWN: a
+// node let back is still taken for a removed one where it is down, this process has
+// had no answer from it since, and every log here that carries the removals stopped
+// before it was let back.
 func (e *Engine) onlyDataNode(ctx context.Context) (bool, error) {
 	if e.backends == nil || e.backends.Fleet == nil {
 		return false, errors.New("engine: this node has no coordination store to tell which data nodes there are")

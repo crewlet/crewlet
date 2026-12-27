@@ -1965,6 +1965,7 @@ func judgeReads(now time.Time, reads []healthRead) copyVerdict {
 		} else {
 			d.why = read.health.Fault(now, running.progress.deferredSinceValue())
 			d.wrong = d.why != ""
+			d.deferred = read.health.Deferred > 0
 			d.answers, _ = read.health.Answers()
 		}
 		out.domains[running.domain.Name()] = d
