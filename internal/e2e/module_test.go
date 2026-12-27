@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/webhooks"
 	"github.com/crewlet/crewlet/internal/module"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/notify"
 )
 
@@ -27,48 +29,45 @@ type noApps struct{ webhooks.AppCompleter }
 func (noApps) Resolve(context.Context, string) (string, error) { return "", nil }
 
 // TestAModulesFileWakesAnAgent is the inbound half of a module end to end: the
-// made-up tracker's file, a delivery signed as its vendor signs one and sent
-// over HTTP, a running engine, and the agent it names, woken once and told what
-// the file says. Nothing on the way knows the app.
+// made-up tracker installed and connected in the company's document, a delivery
+// signed as its vendor signs one and sent over HTTP, a running engine, and the
+// agent it names, woken once and told what the file says. Nothing on the way
+// knows the app, and nothing arrives once the connection is gone.
 func TestAModulesFileWakesAnAgent(t *testing.T) {
 	t.Parallel()
-	const connection, secret = "tracker", "EXAMPLETRACKERSECRET0000000"
-	raw, err := os.ReadFile("../module/testdata/tracker.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	definition, err := module.Parse(raw)
+	const connection = "tracker"
+	file, err := os.ReadFile("../module/testdata/tracker.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	n := startWith(t, nil)
-	fleet := n.engine.Backends().Fleet
-	parser, prompt, err := notify.NewModule(notify.ModuleOptions{
-		Connection: connection, Definition: definition, Follows: fleet, Counter: fleet,
-		Setting: func(context.Context, string) (string, bool, error) { return "", false, nil },
+	n := startNode(t, nodeSpec{
+		packages: moduletest.Packages{moduletest.Digest: string(file)},
+		company: func(doc string) string {
+			return strings.Replace(doc, "roles:\n", `modules:
+  tracker: {source: ghcr.io/acme/crewlet-tracker, version: 1.4.0, digest: "`+moduletest.Digest+`"}
+integrations:
+  tracker: {settings: {workspace: acme, api_key: example-key, triage: ceo}}
+roles:
+`, 1)
+		},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := n.engine.RouteInbound(t.Context(), []notify.Parser{parser}, []notify.Prompt{prompt}); err != nil {
-		t.Fatal(err)
-	}
 	if err := n.engine.Registry().RegisterAccount(connection, "ceo", []string{"u-9"}, "ada"); err != nil {
 		t.Fatal(err)
 	}
+	// WHAT THE VENDOR SIGNS WITH the engine makes itself, once it looks after
+	// the connection.
+	var secret string
+	waitFor(t, "the engine to make the signing secret", func() bool {
+		var made bool
+		secret, made = n.engine.LookupSecret(module.SecretName(connection, "signing_secret", ""))
+		return made
+	})
 	edge, err := webhooks.New(webhooks.Options{
 		Secrets:   func() webhooks.Secrets { return webhooks.Secrets{} },
-		Publisher: n.engine.Backends().Queue, Claims: fleet,
+		Publisher: n.engine.Backends().Queue, Claims: n.engine.Backends().Fleet,
 		Configured: func() bool { return true }, SettingsAt: n.engine.SettingsAt, AppFlow: noApps{}, CloudIDs: noApps{},
-		Modules: webhooks.Modules{
-			Definition: func(name string) (*module.Definition, bool) { return definition, name == connection },
-			Place: func(_ context.Context, _, _, place string) (string, bool, error) {
-				return secret, place == "company.signing_secret", nil
-			},
-			Keep:    func(context.Context, string, string, string, string) (bool, error) { return false, nil },
-			Address: func(connection, _ string) string { return "https://crewlet.example.com/webhooks/" + connection },
-		},
+		Modules: n.engine.WebhookModules(),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -128,5 +127,29 @@ func TestAModulesFileWakesAnAgent(t *testing.T) {
 	if got := woken.Metadata[notify.ConversationField]; got != "tracker:WEB#7" {
 		t.Errorf("the conversation is %q", got)
 	}
-	onlyWakes(t, n, "ceo", 1)
+
+	// NOBODY OWNS THIS ONE, so it is for whom the connection's settings name.
+	if got := send("d-2", `{"type":"issue","action":"opened","project":{"key":"WEB"},"actor":{"id":"u-1"},
+		"issue":{"id":42,"number":8,"title":"Add a logout","state":"open"}}`, secret); got != http.StatusOK {
+		t.Fatalf("a new issue is answered %d", got)
+	}
+	if body := box.settled(t, 2)[1].Body; !strings.Contains(body, "Nobody owns it") {
+		t.Errorf("the agent who gets what nobody owns is told:\n%s", body)
+	}
+	if got := n.engine.VerifiableSources(); !slices.Contains(got, connection) {
+		t.Errorf("the node can check deliveries of %q, and has just checked this one's", got)
+	}
+
+	gone := *n.engine.Company().Config
+	gone.Integrations.Connections = nil
+	if _, _, err := n.engine.Apply(t.Context(), &gone, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if got := send("d-3", comment, secret); got != http.StatusNotFound {
+		t.Errorf("a delivery for a connection that is gone is answered %d", got)
+	}
+	if got := n.engine.RoutedSources(); slices.Contains(got, connection) {
+		t.Errorf("the node still routes %q", got)
+	}
+	onlyWakes(t, n, "ceo", 2)
 }
