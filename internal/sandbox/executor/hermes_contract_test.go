@@ -538,6 +538,84 @@ sys.stdout.flush()
 os._exit(0)
 `
 
+// hermesNoneSentProbe loads the plugin argv[1] under the settings argv[2], fires the
+// hooks argv[4] names, the open file argv[3] not to be written during the one after
+// "unwritable", and prints that file.
+const hermesNoneSentProbe = `import importlib.util, os, sys
+os.environ["CREWLET_HERMES_PLUGIN"] = sys.argv[2]
+hooks = {}
+class Ctx:
+    def register_hook(self, name, fn, **kw):
+        hooks.setdefault(name, []).append(fn)
+spec = importlib.util.spec_from_file_location("crewlet_plugin", sys.argv[1])
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+m.register(Ctx())
+for name in sys.argv[4].split():
+    if name == "unwritable":  # until the next hook has been fired
+        m.open = lambda path, *a, **kw: open(path if path != sys.argv[3] else "", *a, **kw)
+        continue
+    for fn in hooks[name]:
+        fn(session_id="s1", api_request_id="r1")
+    vars(m).pop("open", None)
+sys.stdout.write(open(sys.argv[3], encoding="utf-8").read())
+`
+
+// A HERMES RUN'S PLUGIN SAYS THAT NOTHING WAS SENT FROM ITS LOAD until its turn
+// begins or a request is sent or over, whichever it hears first, and never over what
+// another process of the run's wrote.
+//
+// Mutation: write it at no load, keep it past any of the hooks, take it for gone
+// where its file could not be written, or write it where the file is there, and a
+// case goes red.
+func TestAHermesPluginSaysThatNoRequestWasSent(t *testing.T) {
+	t.Parallel()
+	python := prereqtest.OnPath(t, "python3", "the case runs Hermes's plugin", "install python3")
+	plugin, _ := hermesPluginOf(t, sandbox.RunRequest{})
+	const none, unanswered = executor.NoneSentMark + "\n", executor.UnansweredMark + "\n"
+	for name, tc := range map[string]struct {
+		before      *string
+		fired, want string
+	}{
+		"loaded alone":               {want: none},
+		"its turn begun":             {fired: "pre_llm_call"},
+		"a request out":              {fired: "pre_api_request", want: unanswered},
+		"a request refused":          {fired: "pre_api_request api_request_error"},
+		"only a refusal heard":       {fired: "api_request_error"},
+		"only an answer heard":       {fired: "post_api_request"},
+		"a write that failed":        {fired: "unwritable pre_llm_call api_request_error"},
+		"one that failed, and after": {fired: "unwritable pre_api_request api_request_error"},
+		"another process's request":  {before: new(unanswered), want: unanswered},
+		"another process's, over":    {before: new("")},
+		"another process's, unasked": {before: new(none), want: none},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			open, file := filepath.Join(dir, "open"), filepath.Join(dir, "settings.json")
+			settings, err := json.Marshal(map[string]any{"record": filepath.Join(dir, "record"), "open": open})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = os.WriteFile(file, settings, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if tc.before != nil {
+				if err = os.WriteFile(open, []byte(*tc.before), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			out, err := exec.Command(python, "-I", "-c", hermesNoneSentProbe, plugin, file, open, tc.fired).Output()
+			if err != nil {
+				t.Fatalf("the plugin's hooks: %v", err)
+			}
+			if string(out) != tc.want {
+				t.Errorf("the open file holds %q, want %q", out, tc.want)
+			}
+		})
+	}
+}
+
 // A PLUGIN HERMES LOADS AGAIN IN A RUNNING GATEWAY GOES ON AS ONE: its notes are
 // polled once, a lost request is marked once, and a request sent before the load
 // and answered after it is no longer open.

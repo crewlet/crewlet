@@ -676,6 +676,9 @@ const LostUnreadMark = lostUnreadMark
 // LostHeardMark is the line that says a run's record told of a request sent again.
 const LostHeardMark = lostHeardMark
 
+// NoneSentMark is the line that says a run sent its model no request.
+const NoneSentMark = noneSentMark
+
 // DroppedMark is the line that says a reply was dropped for a newer message.
 const DroppedMark = droppedMark
 

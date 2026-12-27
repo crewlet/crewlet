@@ -312,7 +312,8 @@ type RunEnding struct {
 	// fresh session, as a refused request's.
 	ResumeRefused bool
 	// Unstarted says the run was the second in a row to end in the session it
-	// continued before its turn began, with nothing to say why ([startMark]): the
+	// continued before its turn began, with nothing to say why, or was refused it for
+	// what a person can undo ([startMark]): the
 	// resume carries its round on once in a fresh session, this one set aside.
 	Unstarted bool
 	// ContextExhausted says the session the run continued no longer fits its

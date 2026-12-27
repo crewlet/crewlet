@@ -21,18 +21,18 @@ func neverStarted(continued bool) Result {
 	return Result{Error: "the harness exited with status 1", NotStarted: true, Continued: continued}
 }
 
-// TWO RUNS IN A ROW THAT DO NOT START IN A SESSION TRY A FRESH ONE, AND ONLY A
-// FRESH ONE ITS MODEL ANSWERS COSTS THE SESSION. Each letter is one job, over as
-// many turns as they take: u ended before its turn began, with no cause; k on a
-// known cause; o its own script refused it; l its turn begun and its request refused,
-// as an outage ends; r its model answered; R and U as r and u, on another entry. A job after two in a row
-// runs in a fresh session, in the same turn. want is where each ran: S the
-// session, f a fresh one.
+// TWO RUNS IN A ROW THAT DO NOT START IN A SESSION TRY A FRESH ONE, AND ONLY A FRESH ONE
+// ITS MODEL ANSWERS COSTS THE SESSION. Each letter is one job, over as many turns as
+// they take: u ended before its turn began, with no cause; k on a known cause; o its own
+// script refused it; l its turn begun and its request refused, as an outage ends; w its
+// harness refused the session for what a person can undo; r its model answered; R and U
+// as r and u, on another entry. A job after two in a row runs in a fresh session, in the
+// same turn. want is where each ran: S the session, f a fresh one.
 //
-// Mutation: count a known cause or a script's own refusal, or let one clear, drop the count from the end of a
-// turn that learned nothing, keep it past a run its model answered, retire on the
-// second, on a fresh run that did not start or on another entry's, or count a
-// collection asked again twice, and a row goes red.
+// Mutation: count a known cause or a script's own refusal, or let one clear, drop the
+// count at a turn that learned nothing, keep it past an answer, retire on the second, on
+// a fresh run that did not start or on another entry's, or count a collection asked
+// again twice or an undoable refusal once, and a row goes red.
 func TestASessionNoRunStartsInIsGivenUpOnlyForAFreshOneItsModelAnswers(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -60,6 +60,10 @@ func TestASessionNoRunStartsInIsGivenUpOnlyForAFreshOneItsModelAnswers(t *testin
 		"and one that did not start there":      {"uuU", "SSf", 2, false},
 		"a refused request between the two":     {"ulur", "SSSf", 0, true},
 		"a refused request of the fresh one":    {"uulur", "SSfSf", 0, true},
+		"one refused for what can be undone":    {"wr", "Sf", 0, true},
+		"undone, where the fresh one failed":    {"wkr", "SfS", 0, false},
+		"and one that stays refused":            {"wkwr", "SfSf", 0, true},
+		"or whose fresh one did not start":      {"wu", "Sf", 0, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -89,6 +93,7 @@ func TestASessionNoRunStartsInIsGivenUpOnlyForAFreshOneItsModelAnswers(t *testin
 				}
 				known := job == 'k'
 				result.SessionUnasked = job == 'o'
+				result.ResumeWithheld = job == 'w'
 				if job == 'l' {
 					result.NotStarted, result.Turns = false, 1
 				}

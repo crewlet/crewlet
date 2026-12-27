@@ -1,6 +1,7 @@
 package executor_test
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -65,10 +66,7 @@ func TestAResumeItsHarnessRefusesIsARefusedResume(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	refusedKey, err := os.ReadFile(filepath.Join("testdata", "hermes", "0.23.3", "stream-refused.jsonl"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	refusedKey := hermesRecorded(t, "0.23.3", "stream-refused.jsonl")
 	// With the lines its script adds once Grok Build has exited, as measured.
 	grokSays := func(message string) string {
 		return `{"type":"crewlet.records_due"}` + "\n" + `{"type":"error","message":"` + message + `"}` + "\n" +
@@ -137,7 +135,7 @@ func TestAResumeItsHarnessRefusesIsARefusedResume(t *testing.T) {
 			"", true},
 		"hermes agent, a history its client dropped": {executor.NewHermes(), executor.Hermes{}.Output,
 			string(dropped), "", true},
-		"hermes agent, a refused key": {executor.NewHermes(), executor.Hermes{}.Output, string(refusedKey), "", false},
+		"hermes agent, a refused key": {executor.NewHermes(), executor.Hermes{}.Output, refusedKey, "", false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -146,7 +144,7 @@ func TestAResumeItsHarnessRefusesIsARefusedResume(t *testing.T) {
 				t.Fatalf("resume refused %v, success %v, continued %v (%q); want refused %v of a failed run that continued",
 					res.ResumeRefused, res.Success, res.Continued, res.Error, tc.want)
 			}
-			if asked := tc.stream == string(refusedKey); res.NotStarted == asked {
+			if asked := tc.stream == refusedKey; res.NotStarted == asked {
 				t.Errorf("known not to have started %v of a run that made a request %v (gap %q, %q)", res.NotStarted, asked,
 					res.SpendGapWhy, res.Error)
 			}
@@ -155,6 +153,9 @@ func TestAResumeItsHarnessRefusesIsARefusedResume(t *testing.T) {
 			}
 			if !strings.Contains(res.Error, "refused to resume the session") {
 				t.Errorf("the failure says %q, want that its harness refused the resume", res.Error)
+			}
+			if res.Text != "" || res.ModelAnswered {
+				t.Errorf("the refusal reads as an answer (%q, the model's %v)", res.Text, res.ModelAnswered)
 			}
 			began := `{"type":"an.event.no.release.has"}`
 			if strings.HasPrefix(name, "qwen code") {
@@ -178,6 +179,96 @@ func TestAResumeItsHarnessRefusesIsARefusedResume(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// hermesRecorded is a stream Hermes printed on release.
+func hermesRecorded(t *testing.T, release, name string) string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("testdata", "hermes", release, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+// WHAT A HARNESS SAYS OF A TURN THAT NEVER BEGAN IS WHY ITS RUN FAILED, NEVER ITS
+// ANSWER, where its script says that no request was sent: such a run did not start.
+// One it does not say that of keeps them and says nothing of its session, since a
+// provider that refused the request, or could not be reached, ends it the same way.
+// A report the agent wrote is the run's in either case.
+//
+// Mutation: ask whether a run started only where it has no text, or whatever the
+// script says, leave the text or the ref it names standing, or drop the words, and
+// a case goes red.
+func TestAHarnesssWordsBeforeItsTurnAreNoAnswer(t *testing.T) {
+	t.Parallel()
+	const words = "This chat cannot go on.\n\nDetails: another_reason. See https://github.com/acme/app/pull/7"
+	const report = "Opened https://github.com/acme/app/pull/8"
+	const none = executor.NoneSentMark + "\n"
+	stream := func(said, text string) string {
+		line, err := json.Marshal(map[string]any{"type": "result", "exit_code": 1, "text": text, "error": said})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return `{"type":"system","subtype":"init"}` + "\n" + string(line) + "\n"
+	}
+	for name, tc := range map[string]struct {
+		stream, report string
+		started        bool
+		text           string
+	}{
+		"its words as both":              {stream: stream(words, words) + none},
+		"its words as the text alone":    {stream: stream("", words) + none},
+		"an error of its own beside":     {stream: stream("the turn failed", words) + none},
+		"an error that opens the words":  {stream: stream("This chat cannot go on.", words) + none},
+		"nothing said of a request":      {stream: stream(words, words), started: true, text: words},
+		"a turn begun after all":         {stream: `{"type":"turn"}` + "\n" + stream(words, words) + none, started: true, text: words},
+		"a report beside the same words": {stream: stream(words, words) + none, report: report, started: true, text: report},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			runner := executor.NewHermes()
+			b := box(t, runner)
+			p := paths(b)
+			b.Put(executor.Hermes{}.Output(p).Stdout, tc.stream)
+			b.Put(p.ExitCode(), "1")
+			b.Put(p.SessionAsked(), "asked\n")
+			b.Put(p.SessionRecord(), "id "+refusedID+"\ncontinued yes\nwhy \nrelease 1.1.1\n")
+			if tc.report != "" {
+				b.Put(p.Findings(), tc.report)
+			}
+			res, err := runner.Collect(t.Context(), b, sandbox.RunHandle{}, queue.NewAnswerBudget(nil))
+			if err != nil {
+				t.Fatalf("Collect: %v", err)
+			}
+			if res.NotStarted == tc.started || res.ResumeRefused || res.ResumeWithheld || res.Success || res.Text != tc.text ||
+				(len(res.DeliveredRefs) > 0) != tc.started {
+				t.Fatalf("not started %v, resume refused %v, success %v, text %q, refs %v; want started %v, the text %q",
+					res.NotStarted, res.ResumeRefused, res.Success, res.Text, res.DeliveredRefs, tc.started, tc.text)
+			}
+			if tc.report == "" && strings.Count(res.Error, "another_reason") != 1 {
+				t.Errorf("the failure says %q, want the harness's words in it once", res.Error)
+			}
+		})
+	}
+}
+
+// A SESSION REFUSED FOR A KEY SINCE REPLACED IS WITHHELD, NOT REFUSED FOR GOOD, on
+// both releases it was recorded on: put back, the key opens it again. The failure
+// says so in Hermes's words, and the run has no answer.
+//
+// Mutation: list the refusal as one nobody can undo, or not at all, and it goes red.
+func TestASessionRefusedForAReplacedKeyIsWithheld(t *testing.T) {
+	t.Parallel()
+	for _, release := range []string{"0.23.3", "1.1.1"} {
+		stream := hermesRecorded(t, release, "stream-key-gone.jsonl") + executor.NoneSentMark + "\n"
+		res := collectContinued(t, executor.NewHermes(), executor.Hermes{}.Output, "yes", stream, "", "1")
+		if !res.ResumeWithheld || res.ResumeRefused || !res.NotStarted || res.Text != "" ||
+			!strings.Contains(res.Error, "refused to resume the session") || !strings.Contains(res.Error, "launch_credentials_unavailable") {
+			t.Errorf("%s: withheld %v, refused for good %v, not started %v, answered %q, failed as %q; want it withheld alone, "+
+				"and why", release, res.ResumeWithheld, res.ResumeRefused, res.NotStarted, res.Text, res.Error)
+		}
 	}
 }
 
@@ -276,6 +367,8 @@ func TestARunWhoseTurnBeganDidNotFailToStart(t *testing.T) {
 		"codex, a refused key":    {executor.NewCodex(), executor.Codex{}.Output, recorded("codex", "0.171.0", "stream-401.jsonl")},
 		"antigravity cli, a rate limit": {executor.NewAntigravityCLI(), executor.AntigravityCLI{}.Output,
 			recorded("agy", "1.5.30", "perminute.stream.jsonl")},
+		"antigravity cli, a refused key": {executor.NewAntigravityCLI(), executor.AntigravityCLI{}.Output,
+			recorded("agy", "1.5.30", "badkey.stream.jsonl")},
 		"copilot, a rate limit": {executor.NewCopilot(), executor.Copilot{}.Output, recorded("copilot", "1.0.129", "ratelimit.stream.jsonl")},
 		"copilot, an outage": {executor.NewCopilot(), executor.Copilot{}.Output,
 			outage.Replace(recorded("copilot", "1.0.129", "ratelimit.stream.jsonl"))},
@@ -283,7 +376,9 @@ func TestARunWhoseTurnBeganDidNotFailToStart(t *testing.T) {
 		"muse code, an outage": {executor.NewMuse(), executor.Muse{}.Output,
 			outage.Replace(recorded("muse", "1.4.25", "ratelimit.stream.jsonl"))},
 		"hermes agent, a refused key": {executor.NewHermes(), executor.Hermes{}.Output,
-			recorded("hermes", "0.23.3", "stream-refused.jsonl")},
+			hermesRecorded(t, "0.23.3", "stream-refused.jsonl")},
+		"hermes agent, a rate limit": {executor.NewHermes(), executor.Hermes{}.Output,
+			hermesRecorded(t, "1.1.1", "stream-ratelimit.jsonl")},
 		"qwen code, a spent quota": {executor.NewQwenCode(), executor.QwenCode{}.Output, recorded("qwen", "0.28.4", "stream-quota.jsonl")},
 		"qwen code, a rate limit":  {executor.NewQwenCode(), executor.QwenCode{}.Output, recorded("qwen", "0.28.4", "stream-rate.jsonl")},
 		"qwen code, its session open and nothing after": {executor.NewQwenCode(), executor.QwenCode{}.Output,
@@ -296,6 +391,10 @@ func TestARunWhoseTurnBeganDidNotFailToStart(t *testing.T) {
 			recorded("kimi", "2.10.2", "quota.stream.jsonl")},
 		"grok build, a spent quota": {executor.NewGrok(), executor.Grok{}.Output,
 			recorded("grok", "2.0.15", "err-quota.stream.jsonl")},
+		"grok build, a refused key": {executor.NewGrok(), executor.Grok{}.Output,
+			recorded("grok", "2.0.15", "err-e401.stream.jsonl")},
+		"grok build, a rate limit": {executor.NewGrok(), executor.Grok{}.Output,
+			recorded("grok", "2.0.15", "err-rate.stream.jsonl")},
 		"opencode, a refused request": {executor.NewOpenCode(), executor.OpenCode{}.Output,
 			recorded("opencode", "2.3.2", "ends", "refused.stream.jsonl")},
 		"opencode, a used-up quota": {executor.NewOpenCode(), executor.OpenCode{}.Output,

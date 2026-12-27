@@ -10,7 +10,7 @@ import (
 // Refused is a run whose job's CONTINUED session was refused before the model
 // wrote a word ([Resume.Refused]): its provider refused the request the session
 // makes (sandbox.Result.RequestRefused), its harness refused to resume it
-// (sandbox.Result.ResumeRefused), two runs in a row could not start in it
+// (sandbox.Result.ResumeRefused), no run could start in it
 // (sandbox.RunEnding.Unstarted), or it no longer fits its model's context
 // (sandbox.Result.ContextExhausted).
 //
@@ -39,7 +39,7 @@ func (r Refused) Reseed() string {
 	case executorkeep.LossResumeRefused:
 		why = "its harness could not resume that session"
 	case executorkeep.LossResumeUnstarted:
-		why = "that session could not be opened, twice in a row"
+		why = "that session could not be opened"
 	case executorkeep.LossContextExhausted:
 		why = "that session no longer fits its model's context"
 	}
