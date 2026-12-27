@@ -57,8 +57,7 @@ func ToolServerOf(c *config.Company, lane Lane) string {
 // [BoxDefaults]), waiting until sealed; server_off where every such server is
 // off; else builtin for Jira and Confluence and no_server for the rest. SSH is
 // builtin whatever the servers (`ssh_read`, `ssh_operate`), and so is a lane
-// whose credential the engine alone holds ([LaneSpec.EngineHeld]), and every
-// connection to a module, whose tools the engine offers.
+// whose credential the engine alone holds ([LaneSpec.EngineHeld], a module's).
 //
 // A SERVER TURNED OFF READS NO CREDENTIAL ([config.MCPServer.IsEnabled]): a lane
 // whose only server is off is not live however well sealed; Jira and Confluence

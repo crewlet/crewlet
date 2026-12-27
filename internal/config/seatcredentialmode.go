@@ -33,10 +33,9 @@ const (
 // cloudflare, expo, scaleway, aws, google_cloud and ssh, an enabled growth
 // block; atlassian's organization block on a Cloud site; github with
 // `provisioning` on a document the engine writes (the manifest flow records its
-// result there); slack's sealed `integrations.slack.app_config_token` (D11); and
-// every connected module, whose agents' credentials the engine keeps for it.
-// Any other kind, an unconnected one, and a block with `enabled: false` is
-// external: the engine provisions nothing it lacks the authority for.
+// result there); slack's sealed `integrations.slack.app_config_token` (D11);
+// and every connected module. Any other kind, an unconnected one, and a block
+// with `enabled: false` is external: the engine has no authority there.
 func (c *Company) SeatCredentialMode(kind string, managed bool) SeatCredentialMode {
 	if c == nil {
 		return SeatCredentialExternal

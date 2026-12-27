@@ -707,17 +707,15 @@ func (e *ErrLiteralInConfig) Error() string {
 	return fmt.Sprintf("setup: %s holds a value that is not a whole ${VAR} reference", e.Path)
 }
 
-// PointerFor decides what a secret requirement's config slot should hold.
-//
-// Four outcomes, and they are four different situations:
+// PointerFor decides what a secret requirement's config slot should hold, by
+// which of four situations it is in:
 //
 //   - the document has no slot for it ([Requirement.SealedOnly]), so the value
 //     goes to its declared name and the config is left alone;
-//   - the slot is empty, so it is given a `${NAME}` pointing at the derived
-//     or declared name, and that pointer is written to the config;
-//   - the slot already holds a whole `${VAR}`, so the value goes to THAT
-//     name and the config is left alone, which is what makes rotating a
-//     credential a change to the store and not to the company;
+//   - the slot is empty, so a `${NAME}` pointing at the derived or declared name
+//     is written to it;
+//   - the slot already holds a whole `${VAR}`, so the value goes to THAT name:
+//     rotating a credential is a change to the store and not to the company;
 //   - the slot holds anything else, which is refused.
 //
 // The name it returns is where the value must be written, never a value.

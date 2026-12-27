@@ -1067,21 +1067,17 @@ func checkDraft(w http.ResponseWriter, kind integration.Kind, company *config.Co
 	return true
 }
 
-// notOffered is why want is not something o offers on lane, as a refusal
-// naming the part of the setting it is about, or nil where it is. under is the path every scope entry must sit
-// under where the connection does not list its reach, empty where any entry
-// the vendor accepts is within it ([within]).
+// notOffered is why want is not something o offers on lane, as a refusal naming
+// the part of the setting it is about, or nil where it is. under is the path
+// every scope entry must sit under where the connection does not list its
+// reach, empty where any entry the vendor accepts is within it ([within]).
 //
 // A LEVEL IS JUDGED ON WHAT IS LISTED: a fixed set always, and a live-listed
-// one only when it was read live just now. A live-listed lane the vendor did
-// not answer for holds no list to judge by, and an id it does not hold is the
-// document rules' and the sync's finding rather than a refusal on a guess. A
-// scope entry is judged the same way, only where the scope was read
-// ([seataccess.Options.ScopeLive]); an empty scope where the lane requires one
-// is refused whatever was read.
-//
-// A CONNECTED MODULE HAS AN AGENT ON OR OFF, and the document keeps no more of
-// it, so anything else a draft sets there would be saved nowhere.
+// one only where it was read just now, since one the vendor did not answer for
+// is the sync's finding and no refusal on a guess. So is a scope entry
+// ([seataccess.Options.ScopeLive]), and an empty scope where the lane requires
+// one is always refused. AT A CONNECTED MODULE an agent is only on or off, and
+// anything else a draft sets there would be saved nowhere.
 func notOffered(kind integration.Kind, lane seataccess.Lane, o seataccess.Options,
 	under string, want seataccess.Desired) *seataccess.OfferRefusal {
 
