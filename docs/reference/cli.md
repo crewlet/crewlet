@@ -1025,8 +1025,11 @@ crewlet validate [-config <tier-a.yaml>] [-company <tier-b.yaml>] [-json]
 ```
 
 Validates a config, or a repository's [checks
-file](../concepts/gitlet.md#the-checks-file), and prints a summary, reaching
-nothing: no broker, no store, no provider is dialled.
+file](../concepts/gitlet.md#the-checks-file), and prints a summary. It dials no
+broker, no store and no provider. The one thing it fetches is the package of
+each [module](../getting-started/configuration.md#modules) a company names, from
+where it was published, and it keeps none. A module added as a file is on the
+company's own nodes alone, so that one is a warning that nobody checked it here.
 
 **Two forms.** Name **one file** and it validates that document. Name
 **neither** and it validates both tiers together, from `-config` and

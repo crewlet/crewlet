@@ -151,7 +151,9 @@ func (a *attachment) gather(ctx context.Context, g *drained) error {
 			reading = true
 			wait := min(left, gatherReturns)
 			//nolint:contextcheck // a fetch runs on the attachment's fetch scope, never the loop's: see [attachment.fetching]
-			if _, err := a.readFrom(box, 1, 0, wait, g.collect); err != nil {
+			if _, err := a.readFrom(box, 1, 0, wait, g.collect); errors.Is(err, errUnanswered) {
+				return err // its pull stated no wait ([puller.standFor])
+			} else if err != nil {
 				_ = sleep(ctx, wait) // ended early or not, the gate is read next
 			}
 		}

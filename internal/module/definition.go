@@ -54,8 +54,8 @@ const (
 	CategorySupport     Category = "support"
 	CategorySales       Category = "sales"
 	CategoryPayments    Category = "payments"
-	CategoryAnalytics   Category = "analytics"
 	CategoryAdvertising Category = "advertising"
+	CategoryAnalytics   Category = "analytics"
 	CategoryAdRevenue   Category = "ad_revenue"
 	CategoryOther       Category = "other"
 )
@@ -64,7 +64,7 @@ const (
 // closed: a category of an author's own would be a heading over one card.
 var Categories = []Category{
 	CategoryChat, CategoryWork, CategoryDocs, CategoryCode, CategoryAlerts, CategoryCloud, CategoryMobile,
-	CategoryDesign, CategorySupport, CategorySales, CategoryPayments, CategoryAnalytics, CategoryAdvertising,
+	CategoryDesign, CategorySupport, CategorySales, CategoryPayments, CategoryAdvertising, CategoryAnalytics,
 	CategoryAdRevenue, CategoryOther,
 }
 

@@ -16,7 +16,7 @@ import "sync"
 var goPackages = sync.OnceValue(func() map[string]bool {
 	return map[string]bool{
 		"accessdomain": true, "activityline": true, "accessmigrate": true, "accessreview": true, "adr": true, "agentaccess": true, "alarmwake": true,
-		"advisor": true, "advisordomain": true, "duty": true, "modelpass": true, "api": true, "atlas": true, "atlasdomain": true, "derive": true, "dictation": true, "gather": true, "codescan": true, "collecttest": true, "deployfiles": true,
+		"advisor": true, "advisordomain": true, "duty": true, "modelpass": true, "modulekeep": true, "api": true, "atlas": true, "atlasdomain": true, "derive": true, "dictation": true, "gather": true, "codescan": true, "collecttest": true, "deployfiles": true,
 		"argval": true, "toolargs": true, "toolschema": true, "toolschematest": true, "artifactdata": true, "artifactdataapi": true, "artifacts": true,
 		"artifactrender": true, "artifactsapi": true, "artifactsdomain": true, "artifactserve": true,
 		"artifactspike": true, "artifactupload": true,
@@ -48,6 +48,7 @@ var goPackages = sync.OnceValue(func() map[string]bool {
 		"livestate": true, "llm": true, "llmtest": true, "loggate": true, "logging": true, "machine": true, "maintenance": true,
 		"lint": true, "linktest": true, "manifest": true, "mcprelay": true, "mediatype": true,
 		"llmapi": true, "metaads": true, "mcp": true, "mcpapi": true, "mcpbridge": true, "mcpreview": true, "meet": true, "memobj": true, "nodememory": true, "nodebudget": true, "nodeshape": true, "modelcatalog": true, "modelnote": true, "module": true,
+		"call":   true,
 		"memory": true, "mergepatch": true, "metaterm": true, "metrics": true, "migrate": true, "mirror": true,
 		"named": true, "nativelib": true, "natsobj": true, "node": true, "nodestart": true, "notify": true, "notifytest": true,
 		"oauth": true, "objstore": true,

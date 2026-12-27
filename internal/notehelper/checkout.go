@@ -323,7 +323,7 @@ func checkoutLaunch(ctx context.Context, config string, stdin io.Reader, stderr 
 			sections = append(sections, answer)
 		}
 	case c.Budget != nil:
-		sections = museSections(*c.Budget, work, c.Instructions, handed, &skips{stderr: stderr})
+		sections = museSections(*c.Budget, handed, &skips{stderr: stderr})
 	}
 	kept := make([]launched, 0, len(handed))
 	for _, h := range handed {

@@ -2,6 +2,7 @@ package config
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -116,32 +117,34 @@ type PriorRevision func() (*Company, error)
 // store as a revision (`crewlet config import`).
 //
 // ${VAR} references stay VERBATIM, so revisions, exports and the dashboard
-// hold no resolved secrets and `crewlet validate` works where no credential
-// exists; they resolve where a provider, transport or MCP server is built.
+// hold no resolved secrets and `crewlet validate` works without a credential.
 //
 // A REDACTED READ IS RESTORED FIRST against prior ([PriorRevision]; nil where
 // the caller has none): `GET /config`, Copy as YAML and `crewlet config show`
 // mask inline credentials, each restored from the revision it replaces
-// ([Company.RestoreRedacted]). A mask the prior cannot answer stays, and
-// validation names its field.
-func LoadCompany(path string, prior PriorRevision) (*Company, error) {
-	return loadCompanyFile(path, prior, (*Company).Validate)
+// ([Company.RestoreRedacted]). One it cannot answer is named by validation.
+//
+// Its modules are read from modules: no node applies one it can't read.
+func LoadCompany(ctx context.Context, path string, prior PriorRevision, modules ModuleReader) (*Company, error) {
+	return loadCompanyFile(path, prior, func(c *Company) error {
+		return c.JudgeModules(ctx, modules, (*Company).Validate)
+	})
 }
 
 // LoadCompanyToRun reads Tier B from a YAML file that is RUN or acted on, not
 // written into the store (`crewlet run`'s `-company` and `-import-company`
 // seed, the vendor commands), and holds it to the RUNNABLE rules only.
 //
-// It skips [LoadCompany]'s admission rules ([Company.ValidateRunnable]): a file
-// that breaks one must still start a node whose store already holds it, and
-// still be provisionable. They apply where the file IS written as a revision:
-// the seed checks [Company.ValidateAdmission] first, and `crewlet config
-// import` and `crewlet validate` use [LoadCompany].
+// It skips [LoadCompany]'s admission rules: a file that breaks one must still
+// start a node whose store already holds it. They apply where the file IS
+// written as a revision ([Company.ValidateAdmission], [LoadCompany]).
 //
-// Masks are restored against prior as in [LoadCompany]; commands that write no
-// revision pass nil, and a mask in the file is refused by name.
+// Masks are restored as in [LoadCompany]. NO MODULE IS READ, and that is no
+// fault: a node reads them before it writes the file as a revision.
 func LoadCompanyToRun(path string, prior PriorRevision) (*Company, error) {
-	return loadCompanyFile(path, prior, (*Company).ValidateRunnable)
+	return loadCompanyFile(path, prior, func(c *Company) error {
+		return c.WithoutUnread(c.ValidateRunnable())
+	})
 }
 
 // loadCompanyFile reads and parses a Tier B file, restores what a redacted

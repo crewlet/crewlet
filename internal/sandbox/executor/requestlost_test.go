@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/prereqtest"
+	"github.com/crewlet/crewlet/internal/procgroup"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
@@ -609,10 +610,25 @@ func TestATeardownReadsAndRemovesClaudeCodesLog(t *testing.T) {
 		}
 		dir := t.TempDir()
 		writeStandIn(t, filepath.Join(dir, "claude"), "#!/bin/sh\n[ \"$1\" = --version ] && { echo '2.1.330 (Claude Code)'; exit 0; }\n"+
-			claudeLosesOne("kill -"+sig+" \"$PPID\"\nexec sleep 30\n"))
+			claudeLosesOne("kill -"+sig+" 0\nexec sleep 30\n"))
 		cmd := exec.Command("sh", scriptFile(t, scriptFor(claude(), sandbox.RunRequest{Brief: "x"}, p, ""))) //nolint:gosec // the script under test
 		cmd.Env = []string{"PATH=" + dir + ":" + os.Getenv("PATH"), "HOME=" + p.Home}
-		out, err := cmd.CombinedOutput()
+		said, err := os.Create(filepath.Join(dir, "said")) //nolint:gosec // the case's own file
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Its group is signalled, then what is left of it killed, as a teardown does: a
+		// signal that comes between the harness's start and `harness=$!` ends the script
+		// alone, and one started in the background has SIGINT ignored.
+		procgroup.Set(cmd)
+		cmd.Stdout, cmd.Stderr = said, said
+		if err = cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		err = cmd.Wait()
+		_ = procgroup.Kill(cmd.Process.Pid)
+		_ = said.Close()
+		out, _ := os.ReadFile(said.Name())
 		if code := cmd.ProcessState.ExitCode(); code < 129 {
 			t.Fatalf("%s: the script exited %d (%v):\n%s", sig, code, err, out)
 		}

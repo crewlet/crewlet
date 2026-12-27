@@ -1577,6 +1577,35 @@
         "null"
       ]
     },
+    "Connection": {
+      "additionalProperties": false,
+      "properties": {
+        "module": {
+          "description": "The installed module this connects, by its name under modules. Absent: the one of the connection's own name. A second account at the same app is a second connection with a name of its own.",
+          "maxLength": 40,
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "settings": {
+          "additionalProperties": {
+            "x-crewlet-secret": true
+          },
+          "description": "The answers to the module's form, each under its setting's name. A secret is written as a ${NAME} the engine keeps the value under.",
+          "type": [
+            "object",
+            "null"
+          ]
+        }
+      },
+      "type": [
+        "object",
+        "null"
+      ]
+    },
     "ConversationSession": {
       "additionalProperties": false,
       "properties": {
@@ -2843,7 +2872,9 @@
       ]
     },
     "Integrations": {
-      "additionalProperties": false,
+      "additionalProperties": {
+        "$ref": "#/$defs/Connection"
+      },
       "properties": {
         "admob": {
           "$ref": "#/$defs/AdMob",
@@ -4137,6 +4168,48 @@
         "null"
       ]
     },
+    "Module": {
+      "additionalProperties": false,
+      "properties": {
+        "digest": {
+          "description": "The SHA-256 of the module's package, as sha256: and 64 hex digits. Every node runs the package with this digest and no other.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "source": {
+          "description": "The address the module was published to, without a version (ghcr.io/acme/crewlet-stripe). Absent for a module added as a file.",
+          "maxLength": 320,
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "version": {
+          "description": "The module's version, as its author numbers it (2.1.0).",
+          "maxLength": 40,
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "version",
+        "digest"
+      ],
+      "type": [
+        "object",
+        "null"
+      ]
+    },
     "Providers": {
       "additionalProperties": false,
       "properties": {
@@ -4968,6 +5041,32 @@
         "null"
       ]
     },
+    "RoleConnection": {
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "description": "Whether this agent uses the integration.",
+          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
+          "type": [
+            "boolean",
+            "string",
+            "null"
+          ]
+        },
+        "settings": {
+          "additionalProperties": {},
+          "description": "The answers to what the module asks about each agent, each under its setting's name. Never a secret: an agent's own is kept sealed, apart from the settings.",
+          "type": [
+            "object",
+            "null"
+          ]
+        }
+      },
+      "type": [
+        "object",
+        "null"
+      ]
+    },
     "RoleDatadog": {
       "additionalProperties": false,
       "properties": {
@@ -5381,7 +5480,9 @@
       ]
     },
     "RoleIntegrations": {
-      "additionalProperties": false,
+      "additionalProperties": {
+        "$ref": "#/$defs/RoleConnection"
+      },
       "properties": {
         "admob": {
           "$ref": "#/$defs/RoleAdMob",
@@ -7328,6 +7429,16 @@
         "string",
         "number",
         "boolean",
+        "null"
+      ]
+    },
+    "modules": {
+      "additionalProperties": {
+        "$ref": "#/$defs/Module"
+      },
+      "description": "Integrations the company installed beside the engine's own, each under the name it is connected by (small letters, digits, single underscores).",
+      "type": [
+        "object",
         "null"
       ]
     },

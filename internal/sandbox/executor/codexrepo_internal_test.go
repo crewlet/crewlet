@@ -123,15 +123,26 @@ func runCodexRepoGate(t *testing.T, p Paths, work, path string, repos ...string)
 	return stderr.String(), strings.TrimSpace(string(out)) == "hk=1"
 }
 
-// codexRepoGateScript is the gate's script in work, its launch config written.
+// codexStarted is the run's file in p's start directory, as the case's launch
+// names it.
+func codexStarted(p Paths) string {
+	return Codex{}.checkoutHome(p).start.dir + "/.crewlet-run-0123456789ab.md"
+}
+
+// codexRepoGateScript is the gate's script in work, what its launch writes
+// first written: its config, a start directory with no instructions of its own
+// and the name of the run's file there ([writeCodexStart]).
 func codexRepoGateScript(t *testing.T, p Paths, work string, repos ...string) string {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(p.CodexCheckoutLaunch()), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	launch := Codex{}.checkoutHome(p).launchConfig(p, codexCheckouts(codexProjectDocMaxBytes), repos)
-	if err := os.WriteFile(p.CodexCheckoutLaunch(), launch, 0o600); err != nil {
-		t.Fatal(err)
+	for path, body := range map[string]string{p.CodexCheckoutLaunch(): string(launch),
+		p.CodexStartAsked(): startRulesFree + "\n.git\nAGENTS.override.md\nAGENTS.md\n", p.CodexStartLeased(): codexStarted(p)} {
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	return "cd " + shellword.Quote(work) + " || exit 1\n" + Codex{}.checkoutHome(p).gate() + `echo "hk=$hk"`
 }
@@ -209,8 +220,8 @@ func TestACodexRunIsHandedItsCheckoutsInstructionsAndSkills(t *testing.T) {
 		t.Errorf("the gate set the hook %v and said %q, want the hook set and nothing said", hooked, stderr)
 	}
 	want := "for `zeta` with root " + work + "/zeta\n\nZETA\n\n\nfor `alpha` with root " + work + "/alpha\n\nALPHA-OVERRIDE\n"
-	if got := readHome(t, p.CodexHome()+"/AGENTS.md"); got != want {
-		t.Errorf("CODEX_HOME/AGENTS.md is\n%q\nwant\n%q", got, want)
+	if got := readHome(t, codexStarted(p)); got != want {
+		t.Errorf("the run's file in the start directory is\n%q\nwant\n%q", got, want)
 	}
 	if got, want := skillsIn(t, p), []string{"alpha:build", "alpha:lint", "alpha:sneaky", "alpha:via-link", "crewlet-2:mine"}; !slices.Equal(got, want) {
 		t.Errorf("the run's Codex skills are %q, want %q", got, want)
@@ -301,26 +312,21 @@ func TestEveryRepositorysSkillsGetANameOfTheirOwn(t *testing.T) {
 }
 
 // A BOX WITHOUT THE NOTE HELPER STARTS WITHOUT ITS REPOSITORIES and says so:
-// no instructions (an earlier run's file, which ended before it put the
-// home's none back, removed), no skills, no hook.
+// no instructions, no skills, no hook.
 //
-// Mutation: keep the earlier file, set the hook, or say nothing.
+// Mutation: write a file all the same, set the hook, or say nothing.
 func TestABoxWithoutTheNoteHelperStartsWithoutItsRepositories(t *testing.T) {
 	t.Parallel()
 	p, work := codexRepoBox(t, map[string]string{
 		"repo/.git/": "", "repo/AGENTS.md": "REPO\n",
 		"repo/.codex/skills/s/SKILL.md": "---\nname: s\ndescription: S.\n---\n",
 	})
-	if err := os.MkdirAll(p.CodexHome(), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	KilledHold(t, p, p.CodexHome()+"/AGENTS.md", p.CodexHomeInstructions(), "EARLIER-RUN\n")
 	stderr, hooked := runCodexRepoGate(t, p, work, "")
 	if hooked || !strings.Contains(stderr, "no note helper for its machine") {
 		t.Errorf("the gate set the hook %v and said %q", hooked, stderr)
 	}
-	if got := readHome(t, p.CodexHome()+"/AGENTS.md"); got != "" {
-		t.Errorf("CODEX_HOME/AGENTS.md is %q, want none", got)
+	if _, err := os.Lstat(codexStarted(p)); !os.IsNotExist(err) {
+		t.Errorf("the run wrote a file in the start directory with nothing to say in it (%v)", err)
 	}
 	if got := skillsIn(t, p); len(got) != 0 {
 		t.Errorf("the run's Codex skills are %q, want none", got)
@@ -328,13 +334,13 @@ func TestABoxWithoutTheNoteHelperStartsWithoutItsRepositories(t *testing.T) {
 }
 
 // THE HOME'S OWN INSTRUCTIONS AND SKILLS STAY BESIDE ITS REPOSITORIES': the
-// home's CODEX_HOME/AGENTS.md comes first in the one Codex reads, its
-// repositories' after it, and is put back as it was once Codex stops
+// home's CODEX_HOME/AGENTS.md is never written, its repositories' are in a file
+// of the run's in the start directory, gone once Codex stops
 // ([codexRestoreHome]); a repository's skill never replaces a home's of its
 // name, and the next run removes the repositories' skills an earlier one
 // copied, the home's kept.
 //
-// Mutation: write the repositories' instructions alone, drop the restore,
+// Mutation: write the repositories' instructions into the home's, drop the restore,
 // copy over a home's skill, or leave an earlier run's repository skill.
 func TestTheHomesOwnInstructionsAndSkillsStayBesideItsRepositories(t *testing.T) {
 	t.Parallel()
@@ -354,9 +360,9 @@ func TestTheHomesOwnInstructionsAndSkillsStayBesideItsRepositories(t *testing.T)
 	}
 	withNoteHelper(t, p)
 	runCodexRepoGate(t, p, work, "")
-	want := "HOME\n\n\nfor `repo` with root " + work + "/repo\n\nREPO\n"
-	if got := readHome(t, p.CodexHome()+"/AGENTS.md"); got != want {
-		t.Errorf("CODEX_HOME/AGENTS.md is\n%q\nwant\n%q", got, want)
+	want := "for `repo` with root " + work + "/repo\n\nREPO\n"
+	if got, own := readHome(t, codexStarted(p)), readHome(t, p.CodexHome()+"/AGENTS.md"); got != want || own != "HOME\n" {
+		t.Errorf("the run's file is\n%q\nwant\n%q, and the home's %q, want its own", got, want, own)
 	}
 	if got := skillsIn(t, p); !slices.Equal(got, []string{"repo:home", "repo:s"}) {
 		t.Errorf("the run's Codex skills are %q, want the home's and the repository's own", got)
@@ -364,6 +370,9 @@ func TestTheHomesOwnInstructionsAndSkillsStayBesideItsRepositories(t *testing.T)
 	sh := prereqtest.OnPath(t, "sh", "the case runs the box's script", "install a POSIX shell")
 	if out, err := exec.Command(sh, scriptFile(t, codexRestoreHome(p))).CombinedOutput(); err != nil {
 		t.Fatalf("the restore: %v\n%s", err, out)
+	}
+	if _, err := os.Lstat(codexStarted(p)); !os.IsNotExist(err) {
+		t.Errorf("the run's file is left in the start directory once Codex stopped (%v)", err)
 	}
 	if err := os.RemoveAll(filepath.Join(work, "repo")); err != nil {
 		t.Fatal(err)
@@ -465,12 +474,15 @@ func TestARunsEndLeavesWhatAnotherRunIsBuilding(t *testing.T) {
 		return filepath.Join(filepath.Dir(shared), siblingStagings+box, "repo:s", "SKILL.md")
 	}
 	h := Codex{}.checkoutHome(p)
+	if err := os.MkdirAll(filepath.Dir(h.launch), 0o700); err != nil { // which the launch's config is written into first
+		t.Fatal(err)
+	}
 	noStat := "stat() { return 1; }\n"
 	for _, step := range []struct {
 		name, script string
 		dead         bool
 	}{
-		{"gate", h.prepare(), false}, {"end", h.restore(), false},
+		{"gate", h.gate(), false}, {"end", h.restore(), false},
 		{"end where no stat reads a time", noStat + h.restore(), true},
 	} {
 		for _, box := range []string{"live", "dead", h.box} {
@@ -552,52 +564,47 @@ func TestAFiringKilledMidCopyLeavesNothingTheNextLaunchKeeps(t *testing.T) {
 	}
 }
 
-// A LINKED OR EMPTY HOME FILE COMES BACK AS IT WAS. A person's
-// CODEX_HOME/AGENTS.md linked from their dotfiles stays a link through the
-// gate and the put-back, the dotfile holding their text again, and an empty
-// config.toml held for a run comes back empty, never removed.
+// A LINKED OR EMPTY HOME FILE COMES BACK AS IT WAS. A person's config.toml
+// linked from their dotfiles stays a link through the hold and the put-back,
+// the dotfile holding their text again, and an empty one comes back empty,
+// never removed.
 //
-// Mutation: install or put back by moving a file over the link; hold an empty
-// file as none.
+// Mutation: put back by moving a file over the link; hold an empty file as
+// none.
 func TestALinkedOrEmptyCodexHomeFileComesBackAsItWas(t *testing.T) {
 	t.Parallel()
-	p, work := codexRepoBox(t, map[string]string{"repo/.git/": "", "repo/AGENTS.md": "REPO\n"})
-	agents, dotfile := p.CodexHome()+"/AGENTS.md", p.Home+"/dotfiles/AGENTS.md"
-	for _, dir := range []string{p.CodexHome(), filepath.Dir(dotfile)} {
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := os.WriteFile(dotfile, []byte("HOME\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(dotfile, agents); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(p.CodexLiveConfig(), nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	withNoteHelper(t, p)
 	sh := prereqtest.OnPath(t, "sh", "the case runs the box's script", "install a POSIX shell")
-	if out, err := exec.Command(sh, "-c", holdHomeShell(p.CodexLiveConfig(), p.CodexHomeConfig(), p.Box)+
-		" && printf 'run = 1\\n' > "+shellword.Quote(p.CodexLiveConfig())).CombinedOutput(); err != nil {
-		t.Fatalf("holding the config: %v\n%s", err, out)
-	}
-	runCodexRepoGate(t, p, work, "")
-	if fi, err := os.Lstat(agents); err != nil || fi.Mode()&os.ModeSymlink == 0 {
-		t.Errorf("CODEX_HOME/AGENTS.md is no link once the gate wrote it (%v)", err)
-	}
-	if got := readHome(t, dotfile); !strings.HasPrefix(got, "HOME\n\n\nfor `repo`") {
-		t.Errorf("the run's instructions through the link read %q, want the home's then the repository's", got)
-	}
-	if out, err := exec.Command(sh, scriptFile(t, codexRestoreHome(p))).CombinedOutput(); err != nil {
-		t.Fatalf("the restore: %v\n%s", err, out)
-	}
-	if fi, err := os.Lstat(agents); err != nil || fi.Mode()&os.ModeSymlink == 0 || readHome(t, dotfile) != "HOME\n" {
-		t.Errorf("after the put-back AGENTS.md is no link or the dotfile reads %q (%v)", readHome(t, dotfile), err)
-	}
-	if fi, err := os.Stat(p.CodexLiveConfig()); err != nil || fi.Size() != 0 {
-		t.Errorf("the home's empty config.toml did not come back empty (%v)", err)
+	for name, own := range map[string]string{"linked": "model = \"person\"\n", "empty": ""} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p, _ := codexRepoBox(t, nil)
+			config, file := p.CodexLiveConfig(), p.CodexLiveConfig()
+			if name == "linked" {
+				file = p.Home + "/dotfiles/config.toml"
+				if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(file, config); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.WriteFile(file, []byte(own), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if out, err := exec.Command(sh, "-c", holdHomeShell(config, p.CodexHomeConfig(), p.Box)+
+				" && printf 'run = 1\\n' > "+shellword.Quote(config)).CombinedOutput(); err != nil {
+				t.Fatalf("holding the config: %v\n%s", err, out)
+			}
+			if out, err := exec.Command(sh, scriptFile(t, codexRestoreHome(p))).CombinedOutput(); err != nil {
+				t.Fatalf("the restore: %v\n%s", err, out)
+			}
+			if fi, err := os.Lstat(config); err != nil || (fi.Mode()&os.ModeSymlink != 0) != (name == "linked") {
+				t.Errorf("config.toml is no longer the kind of file it was (%v)", err)
+			}
+			if raw, err := os.ReadFile(file); err != nil || string(raw) != own {
+				t.Errorf("the person's config.toml reads %q (%v), want %q", raw, err, own)
+			}
+		})
 	}
 }
 
@@ -660,49 +667,41 @@ func TestANestedFiringsSkipReachesTheRunsErrorStreamOnce(t *testing.T) {
 }
 
 // A HOME FILE THAT IS A LINK LEADING NOWHERE COMES BACK AS IT WAS: a
-// CODEX_HOME/AGENTS.md or config.toml linked to a file that does not exist is
-// set aside whole for the run, the run's own file standing in its place, and
-// put back as the same link once Codex stops, the file it names never created;
-// a run killed before its put-back (a second gate) leaves the next run's
-// put-back the home's own link.
+// config.toml linked to a file that does not exist is set aside whole for the
+// run, the run's own file standing in its place, and put back as the same link
+// once Codex stops, the file it names never created; a run killed before its
+// put-back (a second hold) leaves the next run's the home's own link.
 //
 // Mutation: write through the link, hold it as none, or put back a link the
 // run made, and a check goes red.
 func TestADanglingHomeLinkComesBackAsItWas(t *testing.T) {
 	t.Parallel()
-	p, work := codexRepoBox(t, map[string]string{"repo/.git/": "", "repo/AGENTS.md": "REPO\n"})
-	agents, config := p.CodexHome()+"/AGENTS.md", p.CodexLiveConfig()
-	links := map[string]string{agents: "../dotfiles/AGENTS.md", config: p.Home + "/dotfiles/config.toml"}
+	p, _ := codexRepoBox(t, nil)
+	config, target := p.CodexLiveConfig(), "../dotfiles/config.toml"
 	if err := os.MkdirAll(p.Home+"/dotfiles", 0o700); err != nil {
 		t.Fatal(err)
 	}
-	for live, target := range links {
-		if err := os.Symlink(target, live); err != nil {
-			t.Fatal(err)
+	if err := os.Symlink(target, config); err != nil {
+		t.Fatal(err)
+	}
+	sh := prereqtest.OnPath(t, "sh", "the case runs the box's script", "install a POSIX shell")
+	for range 2 {
+		if out, err := exec.Command(sh, "-c", holdHomeShell(config, p.CodexHomeConfig(), p.Box)+
+			" && printf 'run = 1\\n' > "+shellword.Quote(config)).CombinedOutput(); err != nil {
+			t.Fatalf("holding the config: %v\n%s", err, out)
 		}
 	}
-	withNoteHelper(t, p)
-	sh := prereqtest.OnPath(t, "sh", "the case runs the box's script", "install a POSIX shell")
-	if out, err := exec.Command(sh, "-c", holdHomeShell(config, p.CodexHomeConfig(), p.Box)+
-		" && printf 'run = 1\\n' > "+shellword.Quote(config)).CombinedOutput(); err != nil {
-		t.Fatalf("holding the config: %v\n%s", err, out)
-	}
-	for range 2 {
-		runCodexRepoGate(t, p, work, "")
-	}
-	if fi, err := os.Lstat(agents); err != nil || !fi.Mode().IsRegular() || !strings.Contains(readHome(t, agents), "REPO") {
-		t.Errorf("CODEX_HOME/AGENTS.md is no file of the run's while it runs (%v): %q", err, readHome(t, agents))
+	if fi, err := os.Lstat(config); err != nil || !fi.Mode().IsRegular() || readHome(t, config) != "run = 1\n" {
+		t.Errorf("config.toml is no file of the run's while it runs (%v): %q", err, readHome(t, config))
 	}
 	if out, err := exec.Command(sh, scriptFile(t, codexRestoreHome(p))).CombinedOutput(); err != nil {
 		t.Fatalf("the restore: %v\n%s", err, out)
 	}
-	for live, target := range links {
-		if got, err := os.Readlink(live); err != nil || got != target {
-			t.Errorf("%s is %q after the put-back (%v), want the link to %q", live, got, err, target)
-		}
+	if got, err := os.Readlink(config); err != nil || got != target {
+		t.Errorf("config.toml is %q after the put-back (%v), want the link to %q", got, err, target)
 	}
 	if entries, err := os.ReadDir(p.Home + "/dotfiles"); err != nil || len(entries) > 0 {
-		t.Errorf("the run created what the links name: %v (%v)", entries, err)
+		t.Errorf("the run created what the link names: %v (%v)", entries, err)
 	}
 }
 
@@ -757,70 +756,52 @@ func TestNoRepositorysSkillOutlivesItsRun(t *testing.T) {
 // A HOME FILE IS HELD WHOLE OR NOT AT ALL: a hold whose cp writes five bytes
 // and then fails, as on a full disk, or is killed with the shell holding, fails
 // and holds no part of the person's file, so the clear before the next run, or
-// the next run's gate and its restore, leaves CODEX_HOME/AGENTS.md and
-// config.toml byte for byte as the person had them, with nothing held or part left.
+// the next run's hold and its restore, leaves config.toml byte for byte as the
+// person had it, with nothing held or part left.
 //
 // Mutation: copy straight into the held file, leave the part behind, or go on past
 // a cp that failed, and a check goes red.
 func TestAHomeFileIsHeldWholeOrNotAtAll(t *testing.T) {
 	t.Parallel()
 	sh := prereqtest.OnPath(t, "sh", "the case runs the box's script", "install a POSIX shell")
-	const cleared, gated = "the clear", "the next gate and its restore"
+	const cleared, held = "the clear", "the next hold and its restore"
 	for _, c := range []struct{ name, next, ends string }{
-		{"killed, then " + cleared, cleared, "kill -KILL $PPID"}, {"killed, then " + gated, gated, "kill -KILL $PPID"},
-		{"a full disk, then " + cleared, cleared, "exit 1"}, {"a full disk, then " + gated, gated, "exit 1"},
+		{"killed, then " + cleared, cleared, "kill -KILL $PPID"}, {"killed, then " + held, held, "kill -KILL $PPID"},
+		{"a full disk, then " + cleared, cleared, "exit 1"}, {"a full disk, then " + held, held, "exit 1"},
 	} {
 		next := c.next
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			p, work := codexRepoBox(t, map[string]string{"repo/.git/": "", "repo/AGENTS.md": "REPO\n"})
-			withNoteHelper(t, p)
-			own := map[string]string{p.CodexHome() + "/AGENTS.md": "PERSON-INSTRUCTIONS\n",
-				p.CodexLiveConfig(): "model = \"person\"\n"}
-			for path, body := range own {
-				if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
-					t.Fatal(err)
-				}
+			p, _ := codexRepoBox(t, nil)
+			const own = "model = \"person\"\n"
+			if err := os.WriteFile(p.CodexLiveConfig(), []byte(own), 0o600); err != nil {
+				t.Fatal(err)
 			}
 			bin, cuts := t.TempDir(), filepath.Join(t.TempDir(), "cuts")
 			cut := "#!" + sh + "\nhead -c 5 \"$1\" > \"$2\"\necho \"$1\" >> " + shellword.Quote(cuts) + "\n" + c.ends + "\n"
 			writeHostProgram(t, filepath.Join(bin, "cp"), []byte(cut), 0o700)
-			launch := Codex{}.checkoutHome(p).launchConfig(p, codexCheckouts(codexProjectDocMaxBytes), nil)
-			if err := os.MkdirAll(filepath.Dir(p.CodexCheckoutLaunch()), 0o700); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(p.CodexCheckoutLaunch(), launch, 0o600); err != nil {
-				t.Fatal(err)
-			}
-			env := append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-			for i, hold := range []string{holdHomeShell(p.CodexLiveConfig(), p.CodexHomeConfig(), p.Box),
-				"cd " + shellword.Quote(work) + " || exit 1\n" + Codex{}.checkoutHome(p).gate()} {
-				cmd := exec.Command(sh, "-c", hold)
-				cmd.Env = env
-				if out, err := cmd.CombinedOutput(); err == nil {
-					t.Fatalf("the hold ran whole past a cp that is cut short:\n%s", out)
-				} else if cut, _ := os.ReadFile(cuts); strings.Count(string(cut), "\n") != i+1 {
-					t.Fatalf("the hold ended before its cp, after %q (%v):\n%s", cut, err, out)
-				}
+			hold := holdHomeShell(p.CodexLiveConfig(), p.CodexHomeConfig(), p.Box)
+			cmd := exec.Command(sh, "-c", hold)
+			cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+			if out, err := cmd.CombinedOutput(); err == nil {
+				t.Fatalf("the hold ran whole past a cp that is cut short:\n%s", out)
+			} else if cut, _ := os.ReadFile(cuts); strings.Count(string(cut), "\n") != 1 {
+				t.Fatalf("the hold ended before its cp, after %q (%v):\n%s", cut, err, out)
 			}
 			end := Codex{}.homeRestore(p)
-			if next == gated {
-				runCodexRepoGate(t, p, work, "")
-				end = codexRestoreHome(p)
+			if next == held {
+				end = codexRestoreHome(p) + " && " + hold + " && " + end
 			}
-			if out, err := exec.Command(sh, "-c", end).CombinedOutput(); err != nil {
+			if out, err := exec.Command(sh, scriptFile(t, end)).CombinedOutput(); err != nil {
 				t.Fatalf("%s: %v\n%s", next, err, out)
 			}
-			for path, body := range own {
-				if got := readHome(t, path); got != body {
-					t.Errorf("after %s %s reads %q, want the person's %q", next, path, got, body)
-				}
+			if got := readHome(t, p.CodexLiveConfig()); got != own {
+				t.Errorf("after %s config.toml reads %q, want the person's %q", next, got, own)
 			}
-			for _, held := range []string{p.CodexHomeConfig(), p.CodexHomeInstructions()} {
-				for _, left := range []string{held, held + heldPart, held + heldNone} {
-					if _, err := os.Lstat(left); !os.IsNotExist(err) {
-						t.Errorf("after %s %s is left (%v)", next, left, err)
-					}
+			copied := p.CodexHomeConfig()
+			for _, left := range []string{copied, copied + heldPart, copied + heldNone} {
+				if _, err := os.Lstat(left); !os.IsNotExist(err) {
+					t.Errorf("after %s %s is left (%v)", next, left, err)
 				}
 			}
 		})
@@ -828,7 +809,7 @@ func TestAHomeFileIsHeldWholeOrNotAtAll(t *testing.T) {
 }
 
 // A RESTORE WHOSE PUT-BACK FAILS STILL REMOVES THE COPIES: where the home's
-// CODEX_HOME/AGENTS.md cannot be written back (here CODEX_HOME is a directory
+// config.toml cannot be written back (here CODEX_HOME is a directory
 // the box user cannot write), the restore says so and fails, its held copy kept for the next try,
 // and the run's copies in the directory its skills lead to are removed all the
 // same. Copies in CODEX_HOME itself stay, since nothing beside them can be
@@ -844,8 +825,8 @@ func TestARestoreWhosePutBackFailsStillRemovesTheCopies(t *testing.T) {
 			p, work := codexRepoBox(t, map[string]string{
 				"repo/.git/": "", "repo/.codex/skills/s/SKILL.md": "---\nname: s\ndescription: S.\n---\n",
 			})
-			agents := p.CodexHome() + "/AGENTS.md"
-			if err := os.WriteFile(agents, []byte("PERSON\n"), 0o600); err != nil {
+			config := p.CodexLiveConfig()
+			if err := os.WriteFile(config, []byte("PERSON\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			copies := []string{"repo:s"} // what a restore that fails leaves
@@ -860,18 +841,21 @@ func TestARestoreWhosePutBackFailsStillRemovesTheCopies(t *testing.T) {
 				copies = nil
 			}
 			withNoteHelper(t, p)
+			sh := prereqtest.OnPath(t, "sh", "the case runs the box's script", "install a POSIX shell")
+			if out, err := exec.Command(sh, "-c", holdHomeShell(config, p.CodexHomeConfig(), p.Box)).CombinedOutput(); err != nil {
+				t.Fatalf("holding the config: %v\n%s", err, out)
+			}
 			runCodexRepoGate(t, p, work, "")
 			if got := skillsIn(t, p); !slices.Equal(got, []string{"repo:s"}) {
 				t.Fatalf("the run's Codex skills are %q, want the copy", got)
 			}
-			if err := os.Remove(agents); err != nil {
+			if err := os.Remove(config); err != nil {
 				t.Fatal(err)
 			}
 			if err := os.Chmod(p.CodexHome(), 0o555); err != nil {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = os.Chmod(p.CodexHome(), 0o700) })
-			sh := prereqtest.OnPath(t, "sh", "the case runs the box's script", "install a POSIX shell")
 			out, err := exec.Command(sh, scriptFile(t, codexRestoreHome(p))).CombinedOutput()
 			if err == nil || !strings.Contains(string(out), "was not put back") {
 				t.Errorf("the restore exited %v saying %q, want a failure naming the file", err, out)
@@ -879,7 +863,7 @@ func TestARestoreWhosePutBackFailsStillRemovesTheCopies(t *testing.T) {
 			if got := skillsIn(t, p); !slices.Equal(got, copies) {
 				t.Errorf("after a failed put-back the home's skills are %q, want %q", got, copies)
 			}
-			if readHome(t, p.CodexHomeInstructions()) != "PERSON\n" {
+			if readHome(t, p.CodexHomeConfig()) != "PERSON\n" {
 				t.Errorf("the held copy was not kept for the next try")
 			}
 			if err = os.Chmod(p.CodexHome(), 0o700); err != nil {
@@ -888,9 +872,9 @@ func TestARestoreWhosePutBackFailsStillRemovesTheCopies(t *testing.T) {
 			if out, err = exec.Command(sh, scriptFile(t, codexRestoreHome(p))).CombinedOutput(); err != nil {
 				t.Errorf("the next restore: %v, saying %q", err, out)
 			}
-			if got := skillsIn(t, p); len(got) != 0 || readHome(t, agents) != "PERSON\n" {
-				t.Errorf("after the next restore the home's skills are %q and its AGENTS.md reads %q, want none and the person's",
-					got, readHome(t, agents))
+			if got := skillsIn(t, p); len(got) != 0 || readHome(t, config) != "PERSON\n" {
+				t.Errorf("after the next restore the home's skills are %q and its config.toml reads %q, want none and the person's",
+					got, readHome(t, config))
 			}
 		})
 	}

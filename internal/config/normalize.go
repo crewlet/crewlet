@@ -99,7 +99,7 @@ func mapStrings(v reflect.Value, path Path, replace func(path Path, s string) st
 			if t.Field(i).PkgPath != "" {
 				continue // unexported
 			}
-			hit, collided := mapStrings(v.Field(i), at(path, jsonName(t.Field(i))), replace)
+			hit, collided := mapStrings(v.Field(i), under(path, t.Field(i)), replace)
 			changed = hit || changed
 			collisions = append(collisions, collided...)
 		}

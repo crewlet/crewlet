@@ -1904,6 +1904,53 @@ integrations:
 - **`google_play`**: Google Play, reached through engine tools as each agent seat's own Google growth identity, like `google_analytics`; it needs `google_cloud` on with its `provisioning` block, and holds no secret. `apps` (optional) lists the package names agents may be given; `developer_accounts` (optional) names the developer accounts whose users and permissions may be asked about; `reports_buckets` (optional) names each account's monthly reports bucket, read by the company reader; `console_apps` (optional) maps each package name to its Play Console `<developer account>/<app>` IDs, so Ask Crewlet can link the app's console pages; `approvers` (optional) routes held acts first. Each seat's access is `roles[].integrations.google_play`, with `enabled`, `level` (`read`, the default, `operate` or `administer`) and `apps` (at least one when enabled). See [Google Play](../integrations/google-play.md).
 - **`transports`**: outbound delivery transports (e.g. `email`). The GitLab transport is derived from its section above; this list adds others. Jira and Confluence are inbound-only: an agent's writes go through its own MCP tools under its own credential, never the engine. Slack's transport is per seat, derived from each role's own app credentials, so it is not listed here either.
 
+## Modules
+
+`modules` lists the integrations the company installed beside the engine's own. Each has a name, which is what the company connects it by, and says which package that is:
+
+```yaml
+modules:
+  stripe:
+    source: ghcr.io/acme/crewlet-stripe   # where it was published; absent for one added as a file
+    version: 2.1.0                         # as its author numbers it
+    digest: "sha256:9f2c…"                 # the package's SHA-256, which is what runs
+```
+
+- **The digest decides.** The engine fetches the package with that digest and refuses any other bytes, wherever they come from. The package has to say the version you write.
+- **A change that names a module fetches its package**, checks it and has the company keep it in its [object store](../concepts/object-store.md), and only then takes effect. A package that can't be fetched, isn't the one the digest names or can't be kept refuses the change at `modules.<name>`, saying why, and nothing changes.
+- **An installed module needs no registry.** Every node reads the package from the object store and saves a copy in `modules/` beside its database, which is what it starts from while the object store is still coming up. A node with neither starts without its company, says so in its log (`module_not_on_this_node`) and applies the company once it has read the package.
+- **Going back works for as long as revisions are kept.** A package stays until 400 days after the settings stopped naming it. Later than that the engine fetches it from `source` again, by its digest.
+- **Only public registries**, over https. A package from anywhere else is added as a file and has no `source`: the company's nodes hold the only copies.
+- **A name** is small letters, digits and single underscores, beginning with a letter, at most 40 characters, and not that of an integration the engine has itself. A company names at most 100 modules.
+
+### Connecting an installed module
+
+A module is connected under `integrations`, beside the engine's own, with the answers to its form:
+
+```yaml
+integrations:
+  stripe:
+    settings:
+      account: acme
+      secret_key: "${STRIPE_SECRET_KEY}"   # a secret: write the name it is kept under
+  stripe_eu:                               # a second account at the same app
+    module: stripe
+    settings: {account: acme-eu, secret_key: "${STRIPE_EU_SECRET_KEY}"}
+
+roles:
+  - name: Billing
+    integrations:
+      stripe:
+        enabled: true
+        settings: {nickname: billing-bot}
+```
+
+- **The module says what it asks**: which settings there are, what each may hold and which of them is a secret. A change with an answer that doesn't fit, or to a question the module doesn't ask, is refused at that setting. One that is only missing is a warning, since some apps show their key only once they have the connection's address.
+- **An agent is off until its part says `enabled: true`.** The `settings` there answer what the module asks about each agent. An agent's own secret is never one of them. Turning an agent on, or changing one of its answers, takes an administrator, as for every integration.
+- **Texts go in quotes** where YAML would read something else: an account number is a text.
+- **A secret is masked wherever the settings are shown.** On a node that couldn't read the module's package every answer is, because only the package says which of them is a secret.
+- **A name under `integrations`** that is neither an integration of the engine's own nor an installed module's is refused. A second connection to one module takes a name of its own and says which `module` it is.
+
 ## Knowledge
 
 ```yaml

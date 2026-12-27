@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/crewlet/crewlet/internal/prereqtest"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -20,15 +19,16 @@ import (
 // piCheckoutStandIn is a `pi`, run under node, that records in $HOME/seen
 // what pi 1.6.0 reads as it starts (its argv; the agent directory's files;
 // each `--skill` directory's files), loads the run's extension, plays its
-// first turn, then, where $HOME/clone-src names a directory, copies it to
+// first turn, its prompt asked for twice (context: the context files pi would
+// send, the agent directory's and the working directory's with what the
+// extension made of them), then, where $HOME/clone-src names a directory, copies it to
 // $HOME/clone-dst as a clone during a tool call would and plays that tool's
 // result to the extension twice, recording what each answer made of it
 // (nested-1, nested-2) and the --skill directories after them
 // (skills-late), its nested config removed first where $HOME/break-nested
 // is, its context usage $HOME/usage's (200,000 tokens' window, 1,000 used,
-// where none); where $HOME/break-home is, it makes the agent
-// directory one no put-back can write in; and it prints a finished answer.
-const piCheckoutStandIn = `import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs"
+// where none); and it prints a finished answer.
+const piCheckoutStandIn = `import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 const args = process.argv.slice(2)
@@ -71,7 +71,13 @@ out({ type: "session", version: 3, id: "s", timestamp: new Date().toISOString(),
 for (const [i, a] of args.entries()) {
   if (args[i - 1] === "-e" && !a.startsWith("builtin:")) (await import(pathToFileURL(a).href)).default(pi)
 }
-await fire("before_agent_start", { systemPromptOptions: { sections: {} } })
+const contextFiles = []
+for (const dir of [agent, process.cwd()]) {
+  const name = ["AGENTS.override.md", "AGENTS.md", "AGENTS.MD", "CLAUDE.md", "CLAUDE.MD"].find((n) => existsSync(join(dir, n)))
+  if (name) contextFiles.push({ path: join(dir, name), content: readFileSync(join(dir, name), "utf8") })
+}
+for (const _ of [1, 2]) await fire("before_agent_start", { systemPromptOptions: { sections: {}, contextFiles } })
+record("context", contextFiles)
 await fire("agent_start", {})
 await fire("turn_start", {})
 if (existsSync(join(home, "clone-src"))) {
@@ -84,7 +90,6 @@ if (existsSync(join(home, "clone-src"))) {
   for (const dir of Object.keys(skills)) skills[dir] = files(dir)
   record("skills-late", skills)
 }
-if (existsSync(join(home, "break-home"))) chmodSync(agent, 0o555)
 out({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "done" }], stopReason: "stop" } })
 await fire("session_shutdown", {})
 out({ type: "agent_settled", aborted: false })
@@ -128,6 +133,9 @@ func piCheckout(rel string, files map[string]string) map[string]string {
 // instruction file from, the first that exists (measured).
 var piHomeNames = []string{"AGENTS.override.md", "AGENTS.md", "AGENTS.MD", "CLAUDE.md", "CLAUDE.MD"}
 
+// piContextFile is one of pi's context files as its extension left them.
+type piContextFile struct{ Path, Content string }
+
 // piInstructionFiles is the agent directory's files of the names pi 1.6.0
 // loads its one instruction file from.
 func piInstructionFiles(files map[string]string) map[string]string {
@@ -142,15 +150,16 @@ func piInstructionFiles(files map[string]string) map[string]string {
 
 // WHAT A CHECKOUT BELOW THE START DIRECTORY BRINGS A PI RUN: of ./repo, which
 // holds every file pi 1.6.0 reads where it starts and more, the first of its
-// five instruction names is handed under its root in the agent directory's
-// file pi loads (the home's own, the section after its text, else one the run
-// makes), the home's own again after; its skills a walk of .pi/skills and
+// five instruction names is handed under its root as a context file of the
+// run's own, once, right behind the agent directory's, whose files are the
+// home's own all along, and before the working directory's; its skills a walk of .pi/skills and
 // .agents/skills reaches come as `repo:<skill>` in a `--skill` directory of
 // the run's own; nothing else of it reaches pi. A clone during the run is
 // handed at the next tool result in pi's wrapping, once; no copy outlives it.
 //
 // Mutation: drop the gate, the `--skill`, the extension's hand or restore's
-// removeCopies, read another name first, walk flat, or hand twice: red.
+// removeCopies, read another name first, walk flat, hand twice, or add the
+// context file at the end or once a prompt: red.
 func TestWhatACheckoutBelowTheStartDirectoryBringsAPiRun(t *testing.T) {
 	t.Parallel()
 	repo := piCheckout("workspace/repo", map[string]string{
@@ -177,20 +186,21 @@ func TestWhatACheckoutBelowTheStartDirectoryBringsAPiRun(t *testing.T) {
 		"REPO-PROMPT", "REPO-THEME", "AGENTS-CHECK", "Hidden.", "A package's", "Claude's",
 		"Copilot's", "Codex's"}
 	for _, c := range []struct {
-		name, into string
-		home       map[string]string
-		late       bool
+		name, reads string // the agent directory's file pi reads, "" for none
+		home        map[string]string
+		late        bool
 	}{
-		{name: "a home with none, and a checkout cloned during the run", into: "AGENTS.override.md", late: true},
-		{name: "the home's own AGENTS.override.md", into: "AGENTS.override.md",
+		{name: "a home with none, and a checkout cloned during the run", late: true},
+		{name: "the home's own AGENTS.override.md", reads: "AGENTS.override.md",
 			home: map[string]string{"AGENTS.override.md": "HOME-OVERRIDE\n", "AGENTS.md": "HOME-AGENTS\n"}},
-		{name: "the home's only CLAUDE.md", into: "CLAUDE.md", home: map[string]string{"CLAUDE.md": "HOME-CLAUDE\n"}},
+		{name: "the home's only CLAUDE.md", reads: "CLAUDE.md", home: map[string]string{"CLAUDE.md": "HOME-CLAUDE\n"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			runner, box := piCheckoutBox(t)
 			p := executor.PathsFor(box)
 			plant(t, box, repo)
+			plant(t, box, map[string]string{"workspace/AGENTS.md": "WORKSPACE-OWN\n"})
 			for name, body := range c.home {
 				plant(t, box, map[string]string{".pi/agent/" + name: body})
 			}
@@ -215,17 +225,18 @@ func TestWhatACheckoutBelowTheStartDirectoryBringsAPiRun(t *testing.T) {
 			// Instructions.
 			var agent map[string]string
 			seenBy(t, box, "agent", &agent)
-			section := "for `repo` with root " + work + "/repo\n\nREPO-INSTRUCTIONS\n"
-			want := maps.Clone(c.home)
-			if want == nil {
-				want = map[string]string{}
+			if got := piInstructionFiles(agent); !maps.Equal(got, c.home) {
+				t.Errorf("instructions: pi started on the agent directory's %q, want the home's own %q", got, c.home)
 			}
-			want[c.into] = section
-			if own, ok := c.home[c.into]; ok {
-				want[c.into] = own + "\n\n" + section
+			want := []piContextFile{{p.PiCheckoutSections(), "for `repo` with root " + work + "/repo\n\nREPO-INSTRUCTIONS\n"},
+				{work + "/AGENTS.md", "WORKSPACE-OWN\n"}}
+			if c.reads != "" {
+				want = slices.Insert(want, 0, piContextFile{p.PiAgentDir() + "/" + c.reads, c.home[c.reads]})
 			}
-			if got := piInstructionFiles(agent); !maps.Equal(got, want) {
-				t.Errorf("instructions: pi started on the agent directory's %q, want %q", got, want)
+			var context []piContextFile
+			seenBy(t, box, "context", &context)
+			if !slices.Equal(context, want) {
+				t.Errorf("instructions: pi's context files are %q, want %q", context, want)
 			}
 			after := map[string]string{}
 			for _, name := range piHomeNames {
@@ -348,157 +359,44 @@ func TestAPiCloneIsHandedWithinItsContextsRoom(t *testing.T) {
 // must is v, failing nothing: the case's own JSON cannot fail to encode.
 func must(v []byte, _ error) []byte { return v }
 
-// piRestoreStandIn is a `pi` that records the agent directory's instruction
-// files as it starts, then does what $HOME/mode says: exit 0, exit 1, signal
-// its script as a teardown does (TERM, INT or HUP) and wait to be ended, or
-// kill its script outright.
-const piRestoreStandIn = `#!/bin/sh
-case "$1" in --version) echo 1.6.0; exit 0;; esac
-cat > /dev/null
-for n in AGENTS.override.md AGENTS.md AGENTS.MD CLAUDE.md CLAUDE.MD; do
-  if [ -e "$PI_CODING_AGENT_DIR/$n" ]; then echo "== $n"; cat "$PI_CODING_AGENT_DIR/$n"; fi
-done > "$HOME/seen-agents"
-case "$(cat "$HOME/mode")" in
-ok) exit 0;;
-fail) exit 1;;
-term|int|hup) kill -"$(tr a-z A-Z < "$HOME/mode")" "$PPID"; exec sleep 60;;
-kill) kill -KILL "$PPID"; exit 0;;
-esac
-exit 2
-`
-
-// piGateFails is a `mkdir` that fails for the run's checkout state, so the
-// gate stops after it has held the home's file.
-const piGateFails = `#!/bin/sh
-for a; do case "$a" in */.crewlet/pi/checkouts) exit 1;; esac; done
-exec /bin/mkdir "$@"
-`
-
-// THE AGENT DIRECTORY'S INSTRUCTION FILES ARE THE HOME'S OWN HOWEVER A PI RUN
-// ENDS: put back once pi has stopped, succeeded or failed, where the gate
-// fails after holding, and on each teardown signal (TERM, INT, HUP), ending
-// pi first; a run killed outright is put back by the next run's clear,
-// whichever harness it drives. A home's own AGENTS.md comes back as it was,
-// an AGENTS.override.md the run made is gone, and nothing held is left.
+// WHAT A FIRING LEFT OUT REACHES THE RUN'S ERROR STREAM ONCE, AFTER PI: a
+// checkout cloned during the run whose walk finds two skills of one name is
+// handed with the line in the tool's result, and the script prints the line
+// once pi has stopped, once, the helper's own error stream passed on nowhere,
+// and the copies are removed.
 //
-// Mutation: drop the put-back after pi, the EXIT trap or a signal's, or
-// Pi's homeKeeper, and a row goes red.
-func TestAPiRunPutsTheHomesInstructionFileBackHoweverItEnds(t *testing.T) {
-	t.Parallel()
-	for _, mode := range []string{"ok", "fail", "gate", "term", "int", "hup", "kill"} {
-		for _, own := range []bool{true, false} {
-			t.Run(fmt.Sprintf("%s, home's own %v", mode, own), func(t *testing.T) {
-				t.Parallel()
-				runner, box := standInBox(t, executor.NewPi(), map[string]string{"pi": piRestoreStandIn})
-				p := executor.PathsFor(box)
-				plant(t, box, piCheckout("workspace/repo", map[string]string{"AGENTS.md": "REPO\n"}))
-				plant(t, box, map[string]string{"mode": mode})
-				home := map[string]string{}
-				if own {
-					home["AGENTS.md"] = "OWN\n"
-					plant(t, box, map[string]string{".pi/agent/AGENTS.md": "OWN\n"})
-				}
-				if mode == "gate" {
-					writeBoxStandIn(t, box, p.BinDir()+"/mkdir", piGateFails)
-				}
-				handle, err := runner.Start(t.Context(), box, sandbox.RunRequest{Brief: "go"})
-				if err != nil {
-					t.Fatalf("Start: %v", err)
-				}
-				awaitOver(t, runner, box, handle, time.Minute, "the stand-in ends at once or asks its script to")
-				work, err := filepath.EvalSymlinks(filepath.Join(box.Home(), "workspace"))
-				if err != nil {
-					t.Fatal(err)
-				}
-				if mode != "gate" {
-					want := "== AGENTS.override.md\nfor `repo` with root " + work + "/repo\n\nREPO\n"
-					if own {
-						want = "== AGENTS.md\nOWN\n\n\nfor `repo` with root " + work + "/repo\n\nREPO\n"
-					}
-					if got := startedRecord(t, box, box.Home()+"/seen-agents"); got != want {
-						t.Fatalf("pi started on the agent directory's\n%q\nwant\n%q", got, want)
-					}
-				}
-				if mode == "kill" {
-					if _, err := executor.NewClaudeCode().ClearArtifacts(t.Context(), box); err != nil {
-						t.Fatalf("the next run's clear: %v", err)
-					}
-				}
-				after := map[string]string{}
-				for _, name := range piHomeNames {
-					if raw, err := os.ReadFile(filepath.Join(p.PiAgentDir(), name)); err == nil {
-						after[name] = string(raw)
-					}
-				}
-				if !maps.Equal(after, home) {
-					t.Errorf("after the run the agent directory holds %q, want the home's own %q", after, home)
-				}
-				for _, held := range []string{"", ".none", ".live", ".tmp"} {
-					if _, err := os.Lstat(p.PiHomeInstructions() + held); err == nil {
-						t.Errorf("%s is left after the run", p.PiHomeInstructions()+held)
-					}
-				}
-			})
-		}
-	}
-}
-
-// WHAT A FIRING LEFT OUT REACHES THE RUN'S ERROR STREAM ONCE, AFTER PI, AND
-// EVERY STEP OF THE END RUNS: a checkout cloned during the run whose walk
-// finds two skills of one name is handed with the line in the tool's result,
-// and the script prints the line once pi has stopped, once, the helper's own
-// error stream passed on nowhere; where the file the run made will not go,
-// the put-back says so and keeps the none marker for the next try, and the
-// line is printed and the copies removed all the same.
-//
-// Mutation: drop the print, pass the helper's stderr on, chain the end's
-// steps, or drop the marker whatever the rm did, and a row goes red.
+// Mutation: drop the print, or pass the helper's stderr on, and this goes red.
 func TestAPiRunsLeftOutLinesReachItsErrorStreamOnce(t *testing.T) {
 	t.Parallel()
-	for _, broken := range []bool{false, true} {
-		t.Run(fmt.Sprintf("put-back fails %v", broken), func(t *testing.T) {
-			t.Parallel()
-			runner, box := piCheckoutBox(t)
-			p := executor.PathsFor(box)
-			plant(t, box, piCheckout("workspace/repo", map[string]string{"AGENTS.md": "REPO\n"}))
-			late := t.TempDir()
-			skill := "---\nname: deploy\ndescription: Deploys.\n---\n"
-			for rel, body := range piCheckout("late", map[string]string{".pi/skills/infra/deploy/SKILL.md": skill,
-				".pi/skills/web/deploy/SKILL.md": skill}) {
-				plantFile(t, filepath.Join(late, rel), body)
-			}
-			plant(t, box, map[string]string{"clone-src": filepath.Join(late, "late"),
-				"clone-dst": filepath.Join(box.Home(), "workspace", "late")})
-			if broken {
-				plant(t, box, map[string]string{"break-home": ""})
-				t.Cleanup(func() { _ = os.Chmod(p.PiAgentDir(), 0o755) })
-			}
-			runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go"})
-			work, err := filepath.EvalSymlinks(filepath.Join(box.Home(), "workspace"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			line := "the skill " + work + "/late/.pi/skills/web/deploy is left out: " + work +
-				"/late/.pi/skills/infra/deploy, found first, takes its name late:deploy"
-			var nested map[string]any
-			seenBy(t, box, "nested-1", &nested)
-			if raw, _ := json.Marshal(nested); !strings.Contains(string(raw), "- "+line) {
-				t.Errorf("the tool's result after the clone was %s, want the line in it", raw)
-			}
-			errs := boxFile(t, box, p.Err())
-			if n := strings.Count(errs, line); n != 1 {
-				t.Errorf("the run's error stream says the line %d times, want once:\n%s", n, errs)
-			}
-			if raw, err := os.ReadDir(p.PiCheckoutSkills()); err != nil || len(raw) != 0 {
-				t.Errorf("the checkouts' skills directory holds %v after the run (%v), want the copies removed", raw, err)
-			}
-			if failed := strings.Contains(errs, "was not put back"); failed != broken {
-				t.Errorf("the run's error stream says a put-back failed: %v, want %v:\n%s", failed, broken, errs)
-			}
-			if _, err := os.Lstat(p.PiHomeInstructions() + ".none"); (err == nil) != broken {
-				t.Errorf("the home's none marker is held after the run: %v, want %v (the next try needs it)", err == nil, broken)
-			}
-		})
+	runner, box := piCheckoutBox(t)
+	p := executor.PathsFor(box)
+	plant(t, box, piCheckout("workspace/repo", map[string]string{"AGENTS.md": "REPO\n"}))
+	late := t.TempDir()
+	skill := "---\nname: deploy\ndescription: Deploys.\n---\n"
+	for rel, body := range piCheckout("late", map[string]string{".pi/skills/infra/deploy/SKILL.md": skill,
+		".pi/skills/web/deploy/SKILL.md": skill}) {
+		plantFile(t, filepath.Join(late, rel), body)
+	}
+	plant(t, box, map[string]string{"clone-src": filepath.Join(late, "late"),
+		"clone-dst": filepath.Join(box.Home(), "workspace", "late")})
+	runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go"})
+	work, err := filepath.EvalSymlinks(filepath.Join(box.Home(), "workspace"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := "the skill " + work + "/late/.pi/skills/web/deploy is left out: " + work +
+		"/late/.pi/skills/infra/deploy, found first, takes its name late:deploy"
+	var nested map[string]any
+	seenBy(t, box, "nested-1", &nested)
+	if raw, _ := json.Marshal(nested); !strings.Contains(string(raw), "- "+line) {
+		t.Errorf("the tool's result after the clone was %s, want the line in it", raw)
+	}
+	errs := boxFile(t, box, p.Err())
+	if n := strings.Count(errs, line); n != 1 {
+		t.Errorf("the run's error stream says the line %d times, want once:\n%s", n, errs)
+	}
+	if raw, err := os.ReadDir(p.PiCheckoutSkills()); err != nil || len(raw) != 0 {
+		t.Errorf("the checkouts' skills directory holds %v after the run (%v), want the copies removed", raw, err)
 	}
 }
 
