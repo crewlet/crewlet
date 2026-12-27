@@ -107,12 +107,13 @@ func (s *sheet) keep(text string) {
 
 // begin begins a line, if none was begun.
 func (s *sheet) begin() {
-	if len(s.now) == 0 {
-		s.showHidden()
-		s.write(" ")
-		s.now = append(s.now[:0], s.item...)
-		s.item, s.blank = "", false
+	if len(s.now) > 0 {
+		return
 	}
+	s.showHidden()
+	s.now = append(s.now, s.item...)
+	s.item, s.blank = "", false
+	s.said = append(s.said, ' ') // the words of a link may stand on several lines
 }
 
 func (s *sheet) write(text string) {

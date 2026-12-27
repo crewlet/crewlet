@@ -64,8 +64,7 @@ const (
 	// maxRules is how many selectors are read. The longest sheets, which a framework
 	// writes into every newsletter, have some 2,000.
 	maxRules = 10_000
-	// maxSteps allows 100 comparisons for each of 100,000 elements. The densest of the
-	// sample pages takes 12.
+	// maxSteps allows 100 comparisons for each of 100,000 elements. Real pages take one.
 	maxSteps = 10_000_000
 )
 

@@ -219,7 +219,7 @@ func (s *stream) bound(line []byte) (level int, last, ok bool) {
 }
 
 // maxUnwrapped is what the messages may come to that were sent encoded in the message and
-// in one another. One of 18 MB, the longest that fits in base64, can hold a second of 14.
+// in one another. One of 18 MB, the longest that fits in base64, can hold a second of 13.
 const maxUnwrapped = 2 * MaxMessage
 
 // unpackMessage reads the message that p holds encoded, or as a file whose name says that

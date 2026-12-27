@@ -13,15 +13,16 @@ import (
 // it is counted, and the copy says that it is missing.
 const (
 	// maxPage is how many bytes of tags and texts are read, twenty times what the copy
-	// holds. Word writes some ten bytes of HTML for each one of text.
+	// holds. Of a thousand real pages 99 in 100 have at most 11 bytes for each letter that a
+	// person sees.
 	maxPage = 20 * MaxText
-	// maxTags is how many tags and texts. Word's pages, which are among the densest, have
-	// one for each forty bytes, so they reach the limit above first. Where elements stand
-	// deep in one another a tag counts for several: the parser looks through all of them.
+	// maxTags is how many tags and texts. The same pages have one for every two letters at
+	// most, so 100 KB of text comes with some 50,000. Where elements stand deep in one
+	// another a tag counts for several: the parser looks through all of them.
 	maxTags = 100_000
 	// maxNodes is how large the tree of a page may grow. The parser opens an element such
 	// as font anew in every paragraph behind the one in which it was not ended, as browsers
-	// do: with no limit 36 KB of those make a tree of three million.
+	// do: with no limit 32 KB of those make a tree of three million.
 	maxNodes = 500_000
 	// maxSource is how much of a page is looked at, without the files that are written
 	// into it.

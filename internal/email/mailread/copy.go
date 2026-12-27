@@ -30,8 +30,8 @@ const (
 	// linkMark begins the remark about a link in a line of a text, which holds the place
 	// of its address. The copy counts them in the order that it has them in.
 	linkMark = markOpen + "link "
-	// maxLink is how long one may be: the most that Internet Explorer and the Outlook
-	// that is built on it open. Those that count clicks have some 300 signs.
+	// maxLink is how long one may be: the most that Internet Explorer opened, which whoever
+	// makes links still goes by. In a real page the longest have some 400 signs.
 	maxLink = 2_048
 	// maxLinks is how much of the copy the addresses take, a hundred of the usual ones.
 	// Behind them a link is named by its host.

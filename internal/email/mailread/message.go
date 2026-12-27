@@ -17,7 +17,7 @@ import (
 // four is [Broken] for it, and what is longer than a later one is cut or left out.
 const (
 	// MaxMessage is how long a message may be, and what its parts may come to when they
-	// are decoded: 25 MB, which is what Gmail takes.
+	// are decoded: 25 MB, the most that Gmail lets a person send.
 	MaxMessage = 25 << 20
 	// MaxLevels is how deep parts may stand in one another. Postfix stops at 100
 	// (mime_nesting_limit), and a message forwarded ten times has about thirty.
@@ -239,7 +239,7 @@ const (
 	// BrokenHeader is a message, or a part of it, whose header lines can't be read.
 	BrokenHeader Reason = "header"
 	// BrokenAmbiguous is a message that says two things about where its parts end or what
-	// they are: a line end that is none, a type given twice, one boundary for two parts.
+	// they are: half a line end, two types for one part, a part behind the last one.
 	BrokenAmbiguous Reason = "ambiguous"
 	// BrokenTooDeep is one with more than [MaxLevels].
 	BrokenTooDeep Reason = "too_deep"
