@@ -135,6 +135,9 @@ func planFinds(t *testing.T, tx *sql.Tx, keys *Keys) error {
 		return len(rows), err
 	}, 64)
 	finds("the places held", func() (int, error) { company, _, err := v.Held("agent-7"); return company.All, err }, many/100)
+	// WHAT A DECISION ASKS TWICE IS READ ONCE: here there is nothing left to read it from.
+	v.tx = nil
+	finds("a question asked before", picked(book.Pick{Column: book.ColumnAgent, Key: "agent-7", Most: 50}), 50)
 	return nil
 }
 

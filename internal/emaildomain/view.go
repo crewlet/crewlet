@@ -25,6 +25,9 @@ type view struct {
 	// read is every row this decision read, as the table holds it and with its words
 	// opened: what a change of it is told from ([view.change]).
 	read map[string]readRow
+	// picked is what each question found. A decision asks some twice, such as what somebody
+	// sent today, and a hundred rows take ten milliseconds in which nobody else decides.
+	picked map[string][]book.Row
 }
 
 type readRow struct {
@@ -33,7 +36,7 @@ type readRow struct {
 }
 
 func newView(ctx context.Context, tx *sql.Tx, keys *Keys) *view {
-	return &view{ctx: ctx, tx: tx, keys: keys, read: map[string]readRow{}}
+	return &view{ctx: ctx, tx: tx, keys: keys, read: map[string]readRow{}, picked: map[string][]book.Row{}}
 }
 
 var _ book.View = (*view)(nil)
@@ -74,6 +77,18 @@ const pickedRows = ` AND at >= ? AND (? = '[]' OR state IN (SELECT value FROM js
 
 // Rows are the rows p asks for, the newest first.
 func (v *view) Rows(p book.Pick) ([]book.Row, error) {
+	question := fmt.Sprintf("%+v", p)
+	if _, asked := v.picked[question]; !asked {
+		rows, err := v.pick(p)
+		if err != nil {
+			return nil, err
+		}
+		v.picked[question] = rows
+	}
+	return slices.Clone(v.picked[question]), nil
+}
+
+func (v *view) pick(p book.Pick) ([]book.Row, error) {
 	if !slices.Contains(book.Columns, p.Column) {
 		return nil, fmt.Errorf("emaildomain: rows are not found by %q", p.Column)
 	}
