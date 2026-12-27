@@ -183,4 +183,5 @@ checks:
     fields: {state: issue.state, title: issue.title}
     said: Issue {args.issue} is {state}.
     pending: {issue.state: [new, waiting]}
-    holds: {head: "https://{company.workspace}.tracker.example.com/api/issues"}
+    holds:
+      head: https://{company.workspace}.tracker.example.com/api/issues

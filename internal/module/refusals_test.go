@@ -157,11 +157,11 @@ func TestAValueOutOfItsFormIsRefused(t *testing.T) {
 		"a check of a secret":            {[]string{"{from: {setting: workspace}}", "{from: {setting: api_key}}"}, `is one of "api_key", a secret`},
 		"one name, two lists":            {[]string{checks, checks + secondCheck}, "is one of workspace here, and one of zone in another check"},
 		"a check that writes":            {[]string{"    get: https://{company.workspace}.tracker.example.com/api/spaces/", "    post: https://{company.workspace}.tracker.example.com/api/spaces/"}, "is made again and again, so it must only read"},
-		"a check asked by a write":       {[]string{"holds: {head: ", "holds: {post: "}, "only asks whether the check can be made"},
+		"a check asked by a write":       {[]string{"holds:\n      head: ", "holds:\n      post: "}, "only asks whether the check can be made"},
 		"a check as an agent":            {[]string{"    pending: {issue.state", "    as: agent\n    pending: {issue.state"}, `goes out as "agent", which signs with an agent's own`},
 		"a sentence that comes and goes": {[]string{"is {state}.", "on {args.branch} is {state}."}, "names {args.branch}, which nothing here fills"},
 		"a sentence of the company":      {[]string{"is {state}.", "is {state} at {company.workspace}."}, "names {company.workspace}, which nothing here fills"},
-		"a check nothing allows":         {[]string{companyCheck, "", "    team: {label: Team}\n", "", "    holds: {head: \"https://{company.workspace}.tracker.example.com/api/issues\"}\n", ""}, "needs holds, a request that says whether the credential may make it"},
+		"a check nothing allows":         {[]string{companyCheck, "", "    team: {label: Team}\n", "", "    holds:\n      head: https://{company.workspace}.tracker.example.com/api/issues\n", ""}, "needs holds, a request that says whether the credential may make it"},
 		"options of a toggle":            {[]string{notify, "      notify: {about: Whether, kind: toggle, optional: true, options: [a]}\n"}, "has options, which only a text has"},
 	} {
 		t.Run(name, func(t *testing.T) {
