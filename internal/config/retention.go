@@ -270,11 +270,19 @@ const (
 	AdvisorLogMaxBytesCeiling int64 = 64 << 30
 
 	// DefaultEmailLogMaxBytes is the email log's ceiling when unset (every step of
-	// every email of the company's agents: internal/emaildomain).
+	// every email of the company's agents: internal/emaildomain). THE LOG GROWS WITH
+	// THEIR EMAILS, NOT THE DISK: an email and its answer are eight records and 8.8 KB
+	// of it, and one that a rule refused is 1.1 KB, both measured. With the 200 a day
+	// that a company receives by default, each answered, and the thousand refused ones
+	// that a day keeps at most (internal/email/book), that is 3 MB a day: 512 MiB is
+	// half a year of it under a COMPLETELY BLOCKED trim, against a `trim_blocked`
+	// alarm after a day.
 	DefaultEmailLogMaxBytes int64 = 512 << 20
 
 	// EmailLogMaxBytesFloor is 64 MiB, by the per-log rule [IamLogMaxBytesFloor]
-	// records, and where scaling stops, for [AssistantLogMaxBytesFloor]'s reason.
+	// records, three weeks of that company's or `min_age`'s seven days of a thousand
+	// answered emails a day, and where scaling stops, for
+	// [AssistantLogMaxBytesFloor]'s reason.
 	EmailLogMaxBytesFloor int64 = 64 << 20
 
 	// EmailLogMaxBytesCeiling is a typo guard.
