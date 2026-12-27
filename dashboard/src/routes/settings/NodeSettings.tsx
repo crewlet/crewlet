@@ -319,7 +319,8 @@ function Settings({
         onClear={() => setStaged({})}
         labels={{
           count: (n) => plural(n, "change"),
-          cleared: "Changes discarded",
+          // Said once none is left: they may have been made as well as discarded.
+          cleared: "No changes left to make",
           clear: "Discard",
           label: "Changes not made yet",
         }}

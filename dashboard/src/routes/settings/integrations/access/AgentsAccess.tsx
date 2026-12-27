@@ -227,10 +227,10 @@ function toneOf(status: Status): DataGridRowTone | undefined {
   return status.tone === "danger" || status.tone === "warning" ? status.tone : undefined;
 }
 
-/** The unsaved changes, in the kit's selection bar's words. */
+/** The unsaved changes, in the kit's selection bar's words. `cleared` is said after a save as after Discard. */
 const UNSAVED_WORDS = {
   count: (n: number) => (n === 1 ? "One change not saved" : `${n} changes not saved`),
-  cleared: "Changes discarded",
+  cleared: "No unsaved changes",
   clear: "Discard",
   label: "Unsaved changes",
 };
