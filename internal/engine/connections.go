@@ -179,7 +179,7 @@ func (e *Engine) readsOf(name string, company *config.Company) (connection.Reads
 	if err != nil {
 		return connection.Reads{}, err
 	}
-	if runs, err := e.connection(name); err == nil && runs.Same(c) {
+	if runs, ferr := e.connection(name); ferr == nil && runs.Same(c) {
 		return e.moduleReads(runs)
 	}
 	stored := c.Stored(e.LookupSecret)

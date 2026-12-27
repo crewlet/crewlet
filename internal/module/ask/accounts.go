@@ -82,11 +82,11 @@ func (a *Asker) Accounts(ctx context.Context, members []Member) (map[string]*See
 	}
 	q := AccountsQuestion{Question: asked, Agents: make([]Member, 0, len(members))}
 	for _, m := range members {
-		m, err := a.member(ctx, m)
+		known, err := a.member(ctx, m)
 		if err != nil {
 			return nil, err
 		}
-		q.Agents, may.agents = append(q.Agents, m), append(may.agents, m.Handle)
+		q.Agents, may.agents = append(q.Agents, known), append(may.agents, m.Handle)
 	}
 	var answer AccountsAnswer
 	if err := a.ask(ctx, DoAccounts, may, q, &answer); err != nil {

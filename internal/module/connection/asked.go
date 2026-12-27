@@ -84,7 +84,7 @@ func (c *Connection) tried(answer *ask.CompanyAnswer, err error) (setup.Verdict,
 		return c.untold(err)
 	}
 	if answer.Refused != nil {
-		return c.no(answer.Refused), nil
+		return c.untold(answer.Refused)
 	}
 	var details []setup.Detail
 	for _, f := range answer.Facts {
@@ -99,7 +99,7 @@ func (c *Connection) tried(answer *ask.CompanyAnswer, err error) (setup.Verdict,
 	return setup.Works("Works. "+app+" accepts it.", details...), nil
 }
 
-// untold is a run that came to no answer.
+// untold is a run that came to no answer, or to the program's word that the vendor won't.
 func (c *Connection) untold(err error) (setup.Verdict, error) {
 	if refused, ok := errors.AsType[*ask.Refused](err); ok {
 		return c.no(refused), nil
@@ -138,7 +138,7 @@ func (c *Connection) triedAs(all map[string]*ask.Seen, err error) (setup.Verdict
 	for _, seen := range all {
 		switch {
 		case seen.Refused != nil:
-			return c.no(seen.Refused), nil
+			return c.untold(seen.Refused)
 		case seen.Failed != "":
 			return c.undecided(setup.Fact{Label: "The module said", Value: unstopped(seen.Failed)}), nil
 		case !seen.There:

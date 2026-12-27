@@ -709,9 +709,9 @@ func (s *syncer) take(
 			Release: s.in.Asks[ref.Handle].Release,
 		})
 		if err == nil && res.Waiting != nil {
-			if err := s.made(ctx, rec, res, &eff); err != nil {
+			if merr := s.made(ctx, rec, res, &eff); merr != nil {
 				result.Steps = append(result.Steps, StepOutcome{Step: step})
-				result.Outcome, result.Error = OutcomeFailed, s.failureOf(step, lane, err)
+				result.Outcome, result.Error = OutcomeFailed, s.failureOf(step, lane, merr)
 				break
 			}
 			result.Steps = append(result.Steps, StepOutcome{Step: step})
