@@ -1601,7 +1601,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	// WHERE THE SIGN-IN'S CALLS GO, by the files and the values the job starts with: a
 	// step's file may have been written anew just now. The environment last, since what is
 	// left out of it or named in it goes by the files.
-	var addressed map[string]string
+	var addressed fitted
 	if err = c.holdToAddresses(ctx, req, box, runner); err == nil {
 		addressed, err = fitEnvironment(ctx, req, box)
 	}
@@ -1678,7 +1678,8 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		Searched:     searched.sessions,
 		PlansReset:   continued.plansReset,
 		Env:          jobEnv,
-		Held:         addressed,
+		Held:         addressed.held,
+		Stated:       addressed.stated,
 		SeededLogin:  launchSeeded(req, box),
 		GitOwn:       added.GitOwn,
 		// FROM THE SPEC, which is where the provider default and the

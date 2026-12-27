@@ -73,6 +73,44 @@ These hold where no figure is written. An agent is held to its own budget and to
 
 A direction with no figure keeps its default, which for a role's `email_budget` is what `seat_budget` says, and taking the last figure away gives the default back. One with a figure replaces its default whole: `sent: {month: 2000}` sets no limit for a day. To lift a limit altogether, write a figure nobody reaches.
 
+### Room for the answer
+
+An email is taken only while the budgets for sending, the company's and the agent's, still have room for its answer. That place is kept until an answer goes out, the agent says that none is needed, or whoever wrote gets a fixed sentence after a day. So an answer goes out on the fullest day, and what nobody waits for goes after it. One answer can be for several emails of a thread, and so can the sentence.
+
+### When a budget is used up
+
+| It opens again | An email that comes in | An email an agent writes |
+|---|---|---|
+| within a day | the other mail server is told to come again | is saved, and goes then |
+| later, such as a month used up on the 20th | is refused at once, with the date | is not saved, and the agent hears the date |
+
+Told to come again for weeks, the other server would try for some days and then give up, so whoever wrote would learn it late.
+
+### Limits that always hold
+
+These come on top of the budgets and are no settings.
+
+| | At most |
+|---|---|
+| One outsider | 5 emails a day. `tom@…` and `tom+news@…` are one |
+| Everybody at a domain that nobody knows | 10 emails a day |
+| One of the company's people, or one of its systems | 100 emails a day |
+| Answers to one outsider in one thread | 5 a day |
+| First emails, to outsiders who have not written | 5 a day for each agent, 20 for the company, one to the same person until they answer |
+| A mail domain that has only begun to send | 50 a day, and half as many more after every three days on which it sent. After 24 such days the company's budget alone counts |
+
+An email that its server brings again counts once. If the writer's name, the subject or the text has changed, the checks have to read it anew, and it counts as another one.
+
+**A domain that nobody knows** is one where nobody is a person of the company, one of its systems or an outsider whom an agent has answered. A mail service that gives anybody an address, such as Gmail, never counts as one: there each address stands for itself. Where a service gives each customer a name below its own domain, such as `onmicrosoft.com`, each of those names is a domain for itself. After three different emails in 30 days that the checks stopped, a writer is refused for seven days, and so is everybody at a domain that nobody knows. It never happens to the company's own people or its systems.
+
+**Outsiders whom no agent has answered yet** use at most half of each budget: of what may be received, and of the places for an answer. So they never take the last of it from everybody else.
+
+## What is kept
+
+Every email is a row on every data node, written through [a log of its own](architecture.md#5-where-state-lives), so any server can take its next step. The other side's address and name, the subject and the ids of messages are sealed under a key that the engine makes for the company and [nobody can read back](secret-store.md#the-engines-own-keys-share-the-bucket-and-never-the-namespace), and an email is found by keyed hashes of them. In the clear stand the agent's handle, times, sizes and how far an email got; what the checks said of it, and whether it shut its writer out; whether the other side is one of your people, a system or an outsider, and new; which emails belong together; and the signs that a refusal ended in.
+
+The log is there with email off too, and holds next to nothing then. It takes at least 64 MiB of [the room the stream's volume needs](../guides/deployment.md#the-room-the-streams-volume-needs).
+
 ## Turning it on
 
 Only an [administrator](identity-and-access.md#what-admin-runs) changes these settings, a role's `email_budget` included, and no agent can. (An agent that [its lead](identity-and-access.md#a-lead-edits-their-own-team) removes and adds again is a new one, held to `seat_budget`.) [Ask Crewlet](assistant.md) can prepare the change for an administrator to approve.

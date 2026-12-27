@@ -33,8 +33,9 @@
 // archives ([Job.Trees]). What the engine reads of the child's files is copied out
 // WHILE THE CHILD RUNS, as each changes ([Job.Copies]): the box goes with its run,
 // and a login that its harness renewed there may be the only one that still works.
-// One directory comes back as an archive, which the engine keeps closed and never
-// unpacks: only a box opens what a box wrote.
+// A file can also be put in while the child runs ([Job.Puts]), and is there, whole,
+// before whoever put it goes on. One directory comes back as an archive, which the
+// engine keeps closed and never unpacks: only a box opens what a box wrote.
 //
 // # What a box says is a box's word
 //
@@ -77,13 +78,16 @@ type Job struct {
 	Forward []Forward
 	// Copies are the child's files that the engine reads.
 	Copies []Copy
+	// Puts is where the engine gives the child a file while it runs. Nil is nowhere.
+	Puts *Puts
 	// Keep is a directory handed back as an archive, of at most KeepBytes of
 	// files. "" is none.
 	Keep      string
 	KeepBytes int64
 }
 
-// Tree is an archive, of [Pack]'s or [Outcome.Kept], and where it is laid out.
+// Tree is an archive, of [Pack]'s or [Outcome.Kept], and where it is laid out: nil is an
+// empty directory.
 type Tree struct {
 	Dir     string
 	Archive []byte
@@ -103,7 +107,8 @@ type Address struct {
 type Outcome struct {
 	childrun.Result
 
-	// Kept is the archive of [Job.Keep], and Unkept why there is none.
+	// Kept is the archive of [Job.Keep], nil where it holds nothing or is lost, and Unkept
+	// why it is lost.
 	Kept   []byte
 	Unkept string
 }

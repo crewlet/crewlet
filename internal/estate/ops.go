@@ -567,8 +567,9 @@ const SeatCopy = ""
 // on unless it is floorless ([op.floorless]). The floor is on its OWN domain's
 // log and no other ([ready]).
 //
-// TWELVE of the estate's thirteen domains: the Dashboard Assistant's
-// conversations are read and written only on the data node the API runs on.
+// TWELVE of the estate's fourteen domains: the Dashboard Assistant's
+// conversations and agents' emails are read and written only on a data node,
+// by what runs there.
 // The executor and access logs are here though no surface writes
 // them: a seat's node records them, `data` or not, and only a data node
 // publishes ([originEngine], executor.go, access.go).

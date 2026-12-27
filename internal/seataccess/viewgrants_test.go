@@ -16,10 +16,10 @@ import (
 	"github.com/crewlet/crewlet/internal/seataccess"
 )
 
-// scalewayView is a Scaleway offer: DNS Read in Read, Zone Settings Write in
+// googleCloudView is a Google Cloud offer: DNS Read in Read, Zone Settings Write in
 // Configure, Origin Rules: Edit lacking at the connection.
-func scalewayView(readAt time.Time) seataccess.Options {
-	return seataccess.Options{Lane: seataccess.LaneScaleway, Live: true, ReadAt: readAt,
+func googleCloudView(readAt time.Time) seataccess.Options {
+	return seataccess.Options{Lane: seataccess.LaneGoogleCloud, Live: true, ReadAt: readAt,
 		Levels: []seataccess.Level{{ID: "read", Name: "Read"}, {ID: "operate", Name: "Operate"},
 			{ID: "configure", Name: "Configure"}, {ID: "secure", Name: "Secure"}},
 		Grants: []seataccess.GrantEntry{
@@ -28,7 +28,7 @@ func scalewayView(readAt time.Time) seataccess.Options {
 			{ID: "Origin Write", Name: "Origin Rules: Edit", Group: "Zone", ScopeKind: "zone", Write: true,
 				Unavailable: "The provisioner token does not hold Origin Rules: Edit",
 				Missing:     []string{"Origin Rules: Edit"},
-				ActionURL:   "https://dash.scaleway.com/profile/api-tokens"},
+				ActionURL:   "https://console.cloud.google.com/iam-admin/iam"},
 			{ID: "Workers Scripts Write", Name: "Workers Scripts Write", Group: "Account",
 				ScopeKind: seataccess.GrantScopeAccount, Write: true},
 			{ID: "Zone Settings Write", Name: "Zone Settings Write", Group: "Zone", ScopeKind: "zone",
@@ -38,12 +38,12 @@ func scalewayView(readAt time.Time) seataccess.Options {
 		GrantWhole: "every zone the company's agents reach", GrantAccount: "the account"}
 }
 
-// scalewayAnswer is one SRE on Scaleway, as the access route answers it.
-func scalewayAnswer(offer seataccess.Options, want seataccess.Desired,
+// googleCloudAnswer is one SRE on Google Cloud, as the access route answers it.
+func googleCloudAnswer(offer seataccess.Options, want seataccess.Desired,
 	have seataccess.Observed) seataccess.Answer {
-	return seataccess.Answer{Kind: integration.KindScaleway, Options: []seataccess.Options{offer},
+	return seataccess.Answer{Kind: integration.KindGoogleCloud, Options: []seataccess.Options{offer},
 		Seats: []seataccess.SeatAnswer{{Handle: "sre", Name: "Site Reliability Engineer",
-			Lanes: map[seataccess.Lane]seataccess.LaneAnswer{seataccess.LaneScaleway: {
+			Lanes: map[seataccess.Lane]seataccess.LaneAnswer{seataccess.LaneGoogleCloud: {
 				Desired: want, Observed: have, Tool: seataccess.ToolLive, Plan: []seataccess.Step{}}}}}}
 }
 
@@ -62,15 +62,15 @@ func TestALaneViewSaysTheGrantsTheRequestsAndWhatTheConnectionLacks(t *testing.T
 	}}
 	have := seataccess.Observed{Exists: true, Enabled: true, Level: "read", Grants: []seataccess.Grant{
 		{Permission: "Workers Scripts Write"}}}
-	asked := seataccess.GrantRequest{ID: "abcde12345", Kind: integration.KindScaleway,
-		Lane: seataccess.LaneScaleway, Handle: "sre", Permission: "Origin Write",
+	asked := seataccess.GrantRequest{ID: "abcde12345", Kind: integration.KindGoogleCloud,
+		Lane: seataccess.LaneGoogleCloud, Handle: "sre", Permission: "Origin Write",
 		Scope: []string{"example.com"}, Hours: 4, Reason: "add the origin rule", Item: "ENG-58",
 		Ask: "ada", AskedAt: now.Add(-10 * time.Minute)}
 	other := asked
 	other.ID, other.Handle, other.Permission = "fghij67890", "qa", "DNS Read"
 
-	view, ok := seataccess.ViewOf(scalewayAnswer(scalewayView(readAt), want, have), "sre",
-		seataccess.LaneScaleway, seataccess.ViewQuery{Requests: []seataccess.GrantRequest{other, asked},
+	view, ok := seataccess.ViewOf(googleCloudAnswer(googleCloudView(readAt), want, have), "sre",
+		seataccess.LaneGoogleCloud, seataccess.ViewQuery{Requests: []seataccess.GrantRequest{other, asked},
 			Fleet: clockAt(now)})
 	if !ok {
 		t.Fatal("the agent's lane was not found")
@@ -94,7 +94,7 @@ func TestALaneViewSaysTheGrantsTheRequestsAndWhatTheConnectionLacks(t *testing.T
 	if view.Requests != wantRequest {
 		t.Errorf("requests = %q\nwant %q", view.Requests, wantRequest)
 	}
-	if view.Grantable != "Scaleway offers 4 permissions beside this agent's level; the company's "+
+	if view.Grantable != "Google Cloud offers 4 permissions beside this agent's level; the company's "+
 		"connection lacks 1 of them" || !view.CatalogueReadAt.Equal(readAt) {
 		t.Errorf("grantable = %q read at %v, want 4 beside the Read level, 1 lacking, read at %v",
 			view.Grantable, view.CatalogueReadAt, readAt)
@@ -104,7 +104,7 @@ func TestALaneViewSaysTheGrantsTheRequestsAndWhatTheConnectionLacks(t *testing.T
 		"Origin Rules: Read (Zone, read-only, in no level): the company's connection can grant it",
 		"Origin Rules: Edit (Zone, changes things, in no level): The provisioner token does not hold " +
 			"Origin Rules: Edit; a person adds Origin Rules: Edit to the company's connection at " +
-			"https://dash.scaleway.com/profile/api-tokens",
+			"https://console.cloud.google.com/iam-admin/iam",
 	} {
 		if !strings.Contains(view.Permissions, said) {
 			t.Errorf("permissions = %q\nwant it to say %q", view.Permissions, said)
@@ -126,7 +126,7 @@ func TestALookupFindsAPermissionByPartOfItsNameAndIsBounded(t *testing.T) {
 	have := seataccess.Observed{Exists: true, Enabled: true, Level: "read"}
 	view := func(t *testing.T, offer seataccess.Options, lookup string) seataccess.LaneView {
 		t.Helper()
-		v, ok := seataccess.ViewOf(scalewayAnswer(offer, want, have), "sre", seataccess.LaneScaleway,
+		v, ok := seataccess.ViewOf(googleCloudAnswer(offer, want, have), "sre", seataccess.LaneGoogleCloud,
 			seataccess.ViewQuery{Lookup: lookup, Fleet: clockAt(now)})
 		if !ok {
 			t.Fatal("the agent's lane was not found")
@@ -134,12 +134,12 @@ func TestALookupFindsAPermissionByPartOfItsNameAndIsBounded(t *testing.T) {
 		return v
 	}
 
-	found := view(t, scalewayView(now), "origin RULES")
+	found := view(t, googleCloudView(now), "origin RULES")
 	wantFound := []seataccess.LookupEntry{
 		{ID: "Origin Read", Name: "Origin Rules: Read", Group: "Zone", Level: "No level", Grantable: "Yes"},
 		{ID: "Origin Write", Name: "Origin Rules: Edit", Group: "Zone", Write: true, Level: "No level",
 			Grantable: "The provisioner token does not hold Origin Rules: Edit",
-			Missing:   "Origin Rules: Edit", ActionURL: "https://dash.scaleway.com/profile/api-tokens"},
+			Missing:   "Origin Rules: Edit", ActionURL: "https://console.cloud.google.com/iam-admin/iam"},
 	}
 	if !slices.Equal(found.Lookup, wantFound) || found.LookupMore || found.LookupNote != "" {
 		t.Errorf("lookup = %+v (more %v, note %q)\nwant %+v", found.Lookup, found.LookupMore,
@@ -150,16 +150,16 @@ func TestALookupFindsAPermissionByPartOfItsNameAndIsBounded(t *testing.T) {
 	}
 	for lookup, level := range map[string]string{"zone settings": "Configure and above",
 		"dns": "Already in this agent's level"} {
-		if got := view(t, scalewayView(now), lookup).Lookup; len(got) != 1 || got[0].Level != level {
+		if got := view(t, googleCloudView(now), lookup).Lookup; len(got) != 1 || got[0].Level != level {
 			t.Errorf("lookup %q = %+v, want one entry held at %q", lookup, got, level)
 		}
 	}
-	if none := view(t, scalewayView(now), "billing"); len(none.Lookup) != 0 ||
-		none.LookupNote != `No permission in Scaleway's catalogue matches "billing"` {
+	if none := view(t, googleCloudView(now), "billing"); len(none.Lookup) != 0 ||
+		none.LookupNote != `No permission in Google Cloud's catalogue matches "billing"` {
 		t.Errorf("lookup = %+v note %q, want the lookup said as matching nothing", none.Lookup, none.LookupNote)
 	}
 
-	many := scalewayView(now)
+	many := googleCloudView(now)
 	many.Grants = nil
 	for i := range seataccess.MaxLookup + 8 {
 		name := fmt.Sprintf("Thing %02d Read", i)
@@ -181,9 +181,9 @@ func TestALapsedGrantAndAnUnreadCatalogueAreSaidAsSuch(t *testing.T) {
 			GrantedBy: "Jane Founder", GrantedAt: now.Add(-4 * time.Hour), Reason: "read the rules"}}}
 	have := seataccess.Observed{Exists: true, Enabled: true, Level: "read",
 		Grants: []seataccess.Grant{{Permission: "Origin Read"}}}
-	unread := scalewayView(time.Time{})
+	unread := googleCloudView(time.Time{})
 	unread.Grants = nil
-	view, ok := seataccess.ViewOf(scalewayAnswer(unread, want, have), "sre", seataccess.LaneScaleway,
+	view, ok := seataccess.ViewOf(googleCloudAnswer(unread, want, have), "sre", seataccess.LaneGoogleCloud,
 		seataccess.ViewQuery{Lookup: "origin", Fleet: clockAt(now)})
 	if !ok {
 		t.Fatal("the agent's lane was not found")
@@ -197,7 +197,7 @@ func TestALapsedGrantAndAnUnreadCatalogueAreSaidAsSuch(t *testing.T) {
 		t.Errorf("an unread catalogue was worded: %q / %q / %v / %+v", view.Grantable, view.Permissions,
 			view.CatalogueReadAt, view.Lookup)
 	}
-	if view.LookupNote != "Scaleway's catalogue of single permissions could not be read just now" {
+	if view.LookupNote != "Google Cloud's catalogue of single permissions could not be read just now" {
 		t.Errorf("lookup note = %q, want the catalogue said as unread", view.LookupNote)
 	}
 }
@@ -318,7 +318,7 @@ func (unreadClock) StoreClock(context.Context, coord.BucketClock) (time.Time, er
 
 // askedRequest is a valid request asked at asked on its asker's clock.
 func askedRequest(id string, asked time.Time) seataccess.GrantRequest {
-	return seataccess.GrantRequest{ID: id, Kind: integration.KindScaleway, Lane: seataccess.LaneScaleway,
+	return seataccess.GrantRequest{ID: id, Kind: integration.KindGoogleCloud, Lane: seataccess.LaneGoogleCloud,
 		Handle: "sre", Permission: "Origin Write", Hours: 4, Reason: "add the rule", Item: "ENG-58",
 		Ask: "ada", AskedAt: asked}
 }
@@ -330,22 +330,22 @@ func TestWhatToAddAtTheVendorIsOneStepFromTheCatalogue(t *testing.T) {
 	now := time.Date(2026, 11, 15, 16, 0, 0, 0, time.UTC)
 	want := seataccess.Desired{Enabled: true, Level: "read"}
 	have := seataccess.Observed{Exists: true, Enabled: true, Level: "read"}
-	asked := seataccess.GrantRequest{ID: "abcde12345", Kind: integration.KindScaleway,
-		Lane: seataccess.LaneScaleway, Handle: "sre", Permission: "Origin Write", Hours: 4,
+	asked := seataccess.GrantRequest{ID: "abcde12345", Kind: integration.KindGoogleCloud,
+		Lane: seataccess.LaneGoogleCloud, Handle: "sre", Permission: "Origin Write", Hours: 4,
 		Reason: "add the origin rule", Item: "ENG-58", Ask: "jane-founder", AskedAt: now}
-	view, ok := seataccess.ViewOf(scalewayAnswer(scalewayView(now), want, have), "sre",
-		seataccess.LaneScaleway, seataccess.ViewQuery{Requests: []seataccess.GrantRequest{asked},
+	view, ok := seataccess.ViewOf(googleCloudAnswer(googleCloudView(now), want, have), "sre",
+		seataccess.LaneGoogleCloud, seataccess.ViewQuery{Requests: []seataccess.GrantRequest{asked},
 			Lookup: "origin", Fleet: clockAt(now)})
 	if !ok {
 		t.Fatal("the agent's lane was not found")
 	}
-	wantStep := &seataccess.VendorStep{Label: "Add to the company's connection at Scaleway",
-		Add: []string{"Origin Rules: Edit"}, URL: "https://dash.scaleway.com/profile/api-tokens"}
+	wantStep := &seataccess.VendorStep{Label: "Add to the company's connection at Google Cloud",
+		Add: []string{"Origin Rules: Edit"}, URL: "https://console.cloud.google.com/iam-admin/iam"}
 	if !reflect.DeepEqual(view.AtVendor, wantStep) {
 		t.Errorf("at the vendor = %+v, want %+v", view.AtVendor, wantStep)
 	}
-	held, _ := seataccess.ViewOf(scalewayAnswer(scalewayView(now), want, have), "sre",
-		seataccess.LaneScaleway, seataccess.ViewQuery{Lookup: "workers", Fleet: clockAt(now)})
+	held, _ := seataccess.ViewOf(googleCloudAnswer(googleCloudView(now), want, have), "sre",
+		seataccess.LaneGoogleCloud, seataccess.ViewQuery{Lookup: "workers", Fleet: clockAt(now)})
 	if held.AtVendor != nil {
 		t.Errorf("a step at the vendor for permissions the connection holds: %+v", held.AtVendor)
 	}

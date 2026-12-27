@@ -299,6 +299,7 @@ func TestARecordOfAnswersLoads(t *testing.T) {
 		copied := read(dup.Requests.Events[1])
 		if !reflect.DeepEqual(copied, read(p.Requests.Events[1])) {
 			t.Errorf("%s: its rule's copy is %+v", name, copied)
+			continue
 		}
 		for _, path := range []Path{copied.ID, copied.Text, copied.Failed} {
 			path[0] = "elsewhere"
