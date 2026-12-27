@@ -99,6 +99,11 @@
   flex: none;
   gap: var(--spacing-1);
 }
+/* What is left at the app for one agent, under its facts and as wide as the row. */
+.agent-access-about {
+  flex: 1 0 100%;
+  min-width: 0;
+}
 .agent-access-review {
   display: flex;
   flex-direction: column;

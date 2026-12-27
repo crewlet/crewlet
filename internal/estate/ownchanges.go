@@ -4,7 +4,6 @@ import (
 	"context"
 
 	"github.com/crewlet/crewlet/internal/iamdomain"
-	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // OwnChanger makes what somebody changes of their own account, from a node whose
@@ -12,8 +11,8 @@ import (
 // judged so on the rows it is made on.
 //
 // WHAT SOMEBODY TYPED STAYS WHERE IT WAS TYPED: a password crosses as the digest
-// the asking node sealed, a seed sealed too, codes and a token's secret as what
-// checks them, and the proof of the old password as the id of the credential.
+// the asking node sealed, a seed sealed too, codes as what checks them, and the proof of
+// the old password as the id of the credential.
 type OwnChanger interface {
 	// ChangePassword takes the current password, proved in the same request, for
 	// the step-up every other change needs. It ends the person's sessions, and
@@ -25,7 +24,6 @@ type OwnChanger interface {
 	EnrolAuthenticator(ctx context.Context, by ChangeAuthor, c iamdomain.AuthenticatorEnrolment) (iamdomain.Ended, error)
 	ReplaceRecoveryCodes(ctx context.Context, by ChangeAuthor, c iamdomain.RecoveryCodes) (iamdomain.Ended, error)
 	LinkIssuer(ctx context.Context, by ChangeAuthor, c iamdomain.IssuerLinkEdit) (iamdomain.Ended, error)
-	MintToken(ctx context.Context, by ChangeAuthor, c iamdomain.TokenMint) (iamdomain.TokenMinted, error)
 }
 
 var (
@@ -33,7 +31,6 @@ var (
 	opOwnAuthenticator = defineChange("identity.enrol_authenticator", PeopleChanger.EnrolAuthenticator)
 	opOwnRecovery      = defineChange("identity.replace_recovery_codes", PeopleChanger.ReplaceRecoveryCodes)
 	opOwnLink          = defineChange("identity.link_issuer", PeopleChanger.LinkIssuer)
-	opOwnToken         = defineChange("identity.mint_own_token", PeopleChanger.MintToken)
 )
 
 // ChangePassword replaces the password its author proved, and ends their sessions.
@@ -54,10 +51,4 @@ func (x Changes) ReplaceRecoveryCodes(ctx context.Context, c iamdomain.RecoveryC
 // LinkIssuer links its author's account at the company's issuer.
 func (x Changes) LinkIssuer(ctx context.Context, c iamdomain.IssuerLinkEdit) (iamdomain.Ended, error) {
 	return askChange(ctx, x, opOwnLink, c, endAt)
-}
-
-// MintToken adds a machine token of its author's.
-func (x Changes) MintToken(ctx context.Context, c iamdomain.TokenMint) (iamdomain.TokenMinted, error) {
-	return askChange(ctx, x, opOwnToken, c,
-		func(m iamdomain.TokenMinted) statelog.Position { return m.Result.Position })
 }

@@ -3,13 +3,12 @@
  *
  * # Only what is active
  *
- * The list beside the page is the catalogue, every integration by category;
- * this home is the company's own: the connected apps (Jira and Confluence each
+ * The store is the catalogue, every integration by category; this home and
+ * the list beside it are the company's own: the connected apps (Jira and Confluence each
  * as its own product of the one Atlassian connection) and the Crewlet services
  * it runs, each a compact card in one header line with its state, its figure
- * and its one action. Services not in use and apps nobody connected are the list's,
- * and appear here only as the way to them: a home with nothing active says so
- * and points at the list. The heading's sentence and the count beside In use
+ * and its one action. Services not in use and apps nobody connected are the store's: a
+ * home with nothing active says so and points there. The heading's sentence and the count beside In use
  * are `home.ts`'s, which says why the one is fixed and what the other counts.
  *
  * EVERY FIGURE IS ONE THE ENGINE BACKS, or it is not drawn. An app is read by
@@ -35,18 +34,25 @@ import {
   StatusDot,
   TileGrid,
 } from "@crewlethq/ui";
-import { VendorMark } from "@crewlethq/icons";
 import { PlugGlyph } from "@crewlethq/icons/glyphs";
 import { fixAddress } from "./address.ts";
+import { EntryMark } from "./EntryMark.tsx";
 import { href } from "~/app/router.tsx";
 import { useNow } from "~/lib/clock.ts";
 import { plural } from "~/lib/format.ts";
 import { useQuery } from "~/lib/useQuery.ts";
 import type { IntegrationRow } from "~/contract/integrations.ts";
 import { deliveryEvent } from "./catalogue.tsx";
-import { entryOfSurface, type Entry } from "./entries.ts";
-import { SHOWN, entryOf, type Line } from "./categories.ts";
-import { BUCKET_WORDS, type BuiltInService, type Intent, type Model, type Tool } from "./model.ts";
+import type { Entry } from "./entries.ts";
+import { SHOWN, entryOf, moduleLines, type Line } from "./categories.ts";
+import {
+  BUCKET_WORDS,
+  toolFor,
+  type BuiltInService,
+  type Intent,
+  type Model,
+  type Tool,
+} from "./model.ts";
 import {
   actionName,
   EngineAddress,
@@ -80,7 +86,11 @@ function lastDelivery(tool: Tool, rows: Map<string, IntegrationRow>): string | n
 }
 
 /** Whether a line is in use: a service the company runs, or a connected app or product. */
-function active(line: Line, model: Model | null, services: BuiltInService[]): boolean {
+export function active(
+  line: Line,
+  model: Model | null,
+  services: readonly BuiltInService[],
+): boolean {
   if (line.kind === "service") return services.some((s) => s.key === line.key && s.known && s.on);
   // GOOGLE IS NO CARD OF ITS OWN: each Google product in use is one.
   if (line.kind === "google") return false;
@@ -103,7 +113,10 @@ export function Landing({
 }) {
   const now = useNow();
   // IN THE LIST'S OWN ORDER, so a card stands where its line does.
-  const lines = SHOWN.flatMap((g) => g.lines).filter((l) => active(l, model, services));
+  const lines = [
+    ...SHOWN.flatMap((g) => g.lines),
+    ...moduleLines(model?.tools.map((t) => t.entry) ?? []),
+  ].filter((l) => active(l, model, services));
   const facts = homeFacts(
     lines.map((l): InUse =>
       l.kind === "service" ? "service" : l.kind === "product" ? "product" : "app",
@@ -134,7 +147,11 @@ export function Landing({
           size="compact"
           icon={<PlugGlyph size={32} />}
           title="Nothing is in use yet"
-          description="Choose an app or a Crewlet service from the list to see what it does for your agents."
+          description={
+            model
+              ? "Add an integration to see what it does for your agents."
+              : "Choose an app or a Crewlet service from the list to see what it does for your agents."
+          }
         />
       )}
       {model && model.tools.some((t) => t.configured) && <Activity model={model} now={now} />}
@@ -229,7 +246,7 @@ function Card({
     <CatalogTile
       as="li"
       density="compact"
-      mark={<VendorMark vendor={entry.vendor} size={MARK} />}
+      mark={<EntryMark entry={entry} size={MARK} />}
       title={
         <a className="int-tile-link" href={pageOf(line.key)}>
           {name}
@@ -284,7 +301,7 @@ function Activity({ model, now }: { model: Model; now: number }) {
   const lines = useMemo<Happening[]>(() => {
     const out: Happening[] = [];
     for (const e of deliveries.data?.events ?? []) {
-      const entry = entryOfSurface(e.source);
+      const entry = toolFor(model, e.source)?.entry;
       if (!entry) continue;
       out.push({
         key: `delivery:${e.id}`,
@@ -307,7 +324,7 @@ function Activity({ model, now }: { model: Model; now: number }) {
       }
     }
     return out.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0)).slice(0, ACTIVITY_LINES);
-  }, [deliveries.data, model.tools, model.rows]);
+  }, [deliveries.data, model]);
 
   return (
     <Section spacing="tight" title="Recent activity">
@@ -316,7 +333,7 @@ function Activity({ model, now }: { model: Model; now: number }) {
           {lines.map((l) => (
             <FeedRow
               key={l.key}
-              mark={<VendorMark vendor={l.entry.vendor} size="sm" />}
+              mark={<EntryMark entry={l.entry} size="sm" />}
               href={pageOf(l.entry.key)}
               who={l.entry.name}
               what={l.what}

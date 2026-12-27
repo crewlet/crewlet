@@ -1926,7 +1926,10 @@ modules:
     digest: "sha256:9f2c…"                 # the package's SHA-256, which is what runs
 ```
 
-[`crewlet module add`](../reference/cli.md#crewlet-module-add) writes an entry for you, after showing what the module asks for.
+Two ways write an entry for you, each after showing what the module asks for:
+
+- **In the dashboard**, an administrator opens **Company › Integrations › Add integration**, picks a module from the store and confirms. **Add one from an address or a file**, below the list, is for a module the store doesn't have. The module's page shows its README, what it may do and which nodes have it, and is where it is updated or removed. An update asks again only for something the module can newly do or reach.
+- **On the command line**, [`crewlet module add`](../reference/cli.md#crewlet-module-add).
 
 What there is to install comes from a signed list, the store, which each node reads from a container registry when somebody opens it and keeps for an hour. The list names every package by its digest, so a changed list or package is refused. [`modules.store`](#tier-a) in a node's own configuration names a copy of the list, or `none`.
 
@@ -1935,11 +1938,15 @@ What there is to install comes from a signed list, the store, which each node re
 - **An installed module needs no registry.** Every node reads the package from the object store and saves a copy in `modules/` beside its database, which is what it starts from while the object store is still coming up. A node with neither starts without its company, says so in its log (`module_not_on_this_node`) and applies the company once it has read the package.
 - **Going back works for as long as revisions are kept.** A package stays until 400 days after the settings stopped naming it. Later than that the engine fetches it from `source` again, by its digest.
 - **Only public registries**, over https. A package from anywhere else is added as a file and has no `source`: the company's nodes hold the only copies.
-- **A name** is small letters, digits and single underscores, beginning with a letter, at most 40 characters, and not that of an integration the engine has itself. A company names at most 100 modules.
+- **A name** is small letters, digits and single underscores, beginning with a letter, at most 40 characters, and neither `google` nor `store` nor that of an integration the engine has itself. A company names at most 100 modules.
 
 ### Connecting an installed module
 
-A module is connected under `integrations`, beside the engine's own, with the answers to its form:
+In the dashboard, an administrator presses **Set up** on the module's page and answers its form. Once connected, the integration's **Settings** tab says what is left to do at the app: the module's own steps, the address its events arrive at, and any secret the engine made for you to paste there, shown when you press **Show**. That takes a recent sign-in and is logged. **Connect another** makes a second connection, for a second account at the same app, under a name you choose.
+
+The integration's **Agents** tab, and each agent's **Access** page, turn agents on. Where the module asks something of each agent, **Set up** on the agent's row opens a form of its own, and saving it turns the agent on. The row then says who the agent signs in as, and what is left for it at the app.
+
+The company's settings hold the same: a module is connected under `integrations`, beside the engine's own, with the answers to its form:
 
 ```yaml
 integrations:
@@ -1961,13 +1968,13 @@ roles:
 
 - **The module says what it asks**: which settings there are, what each may hold and which of them is a secret. A change with an answer that doesn't fit, or to a question the module doesn't ask, is refused at that setting. One that is only missing is a warning, since some apps show their key only once they have the connection's address.
 - **An agent is off until its part says `enabled: true`.** The `settings` there answer what the module asks about each agent. Turning an agent on, or changing one of its answers, takes an administrator, as for every integration.
-- **An agent's own secret is never in the settings.** You paste it on the agent's form in **Settings → Integrations**. The engine signs in with it, shows which account that is, and tells you when the app stops taking it. Every agent needs an account of its own, and turning an agent off deletes its secret.
+- **An agent's own secret is never in the settings.** You paste it on the agent's own form. The engine signs in with it, shows which account that is, and tells you when the app stops taking it. Every agent needs an account of its own, and turning an agent off deletes its secret.
 - **Texts go in quotes** where YAML would read something else: an account number is a text.
 - **A secret is masked wherever the settings are shown.** On a node that couldn't read the module's package every answer is, because only the package says which of them is a secret.
 - **The engine looks after the connection** as it does for its own integrations: it signs in on the [reconcile loop's](../concepts/integration-reconcile.md) cadence, and says in **Settings → Integrations** what is missing, refused or about to expire. A secret the app needs and nobody has, such as the one its events are signed with, the engine makes once and never replaces.
 - **What the engine keeps for a connection** isn't in the settings. It is sealed under a name of its own: `MODULE_STRIPE__SIGNING_SECRET` for the company's, `MODULE_STRIPE__TOKEN__ADA` for one agent's, and `CONNECTION_STRIPE_EU__STRIPE__TOKEN__ADA` at a second connection called `stripe_eu`. Disconnecting deletes all of it. A secret the settings name stays.
 - **An app in another's place starts afresh.** The name holds the module's, so a connection you point at another `module` never hands it what was given to the first: every agent is asked again.
-- **Its events arrive at `/webhooks/<connection>`**, or at `/webhooks/<connection>/<agent>` for a module with an address per agent, and wake [whom the module's file says](../concepts/event-system.md#a-modules-event-wakes-agents). A connection taken out of the settings takes none from then on: its address answers `404`.
+- **Its events arrive at `/webhooks/<connection>`**, or at `/webhooks/<connection>/<agent>` for a module with an address per agent, and wake [whom the module's file says](../concepts/event-system.md#a-modules-event-wakes-agents). A connection taken out of the settings takes none from then on: its address answers `404` until you remove it at the app.
 - **A name under `integrations`** that is neither an integration of the engine's own nor an installed module's is refused. A second connection to one module takes a name of its own and says which `module` it is. No connection is called `google` or `store`: those are pages of the dashboard already.
 
 ## Knowledge

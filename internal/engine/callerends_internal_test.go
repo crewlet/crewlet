@@ -13,6 +13,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -364,8 +365,9 @@ func TestWhoIsLetBackInIsServedHere(t *testing.T) {
 			}
 			for i, at := range tc.own {
 				over := ended.before(&ownRows{tokenDirectory: tokenDirectory{through: at}}, true)
-				if served := over.binding(iamdomain.Sighting{ID: callerPerson}).ID != ""; served != tc.served[i] {
-					t.Errorf("on own rows through %v they are served = %v, want %v", at, served, tc.served[i])
+				if bound, err := over.binding(iamdomain.Sighting{ID: callerPerson}); err != nil ||
+					(bound.ID != "") != tc.served[i] {
+					t.Errorf("on own rows through %v they are served as %+v, %v, want served = %v", at, bound, err, tc.served[i])
 				}
 			}
 			if _, epoch := ended.held.of("", callerPerson); epoch != tc.epoch {
@@ -434,20 +436,96 @@ func TestAPermissionTakenAwayElsewhereIsNotUsedHere(t *testing.T) {
 			over := ended.before(&ownRows{tokenDirectory: tokenDirectory{through: tc.own}}, !tc.in)
 			facts := liveCaller(40)
 			facts.Person.Grants = tc.held
-			over.session(callerLineage, callerPerson, &facts)
 			row := routedToken()
 			row.Owner.ID, row.Owner.Grants = callerPerson, tc.held
-			over.token(routedTokenID, &row)
 			holder := iamdomain.Requester{SeatHolder: iamdomain.SeatHolder{Person: callerPerson}, Grants: tc.held}
-			over.requester(&holder)
+			bound, err := over.binding(iamdomain.Sighting{ID: callerPerson, Grants: tc.held})
+			if err = errors.Join(err, over.session(callerLineage, callerPerson, &facts), over.token(routedTokenID, &row),
+				over.requester(&holder)); err != nil {
+				t.Fatal(err)
+			}
 			for where, got := range map[string][]iam.Grant{
 				"a session": facts.Person.Grants, "a token's owner": row.Owner.Grants, "a seat's holder": holder.Grants,
-				"a login's row": over.binding(iamdomain.Sighting{ID: callerPerson, Grants: tc.held}).Grants,
+				"a login's row": bound.Grants,
 			} {
 				if !slices.Equal(got, tc.want) {
 					t.Errorf("%s may do %v, want %v", where, got, tc.want)
 				}
 			}
+		})
+	}
+}
+
+// A SEAT OR A LOGIN SOMEBODY LEFT THROUGH ANOTHER NODE IS SHOWN BY NONE OF THIS
+// NODE'S OWN ROWS until they hold the change: who that person is is unknown to a
+// session, a machine token, an API token bound to them, a service account and a turn
+// worked for the seat, and everybody else is served. Somebody gone since is over, not
+// unknown.
+//
+// Mutations: leave out any one reader; hold the change for ever; show what a copy
+// back in service and behind it says; read a position without its log.
+func TestASeatLeftElsewhereIsNotShownHere(t *testing.T) {
+	t.Parallel()
+	on := func(seq uint64) iamdomain.Through { return rowsAt(seq, tokenDirectory{}).through }
+	another := on(61)
+	another.KeyedTo = another.KeyedTo.Add(time.Hour)
+	moved := func(person string, seqs ...uint64) func(*endedThrough) {
+		return func(e *endedThrough) {
+			for _, seq := range seqs {
+				e.moved(person, on(seq))
+			}
+		}
+	}
+	for name, tc := range map[string]struct {
+		told    func(*endedThrough)
+		own     iamdomain.Through
+		in      bool
+		unknown bool
+	}{
+		"nobody moved":                {told: moved(callerPerson), own: on(40)},
+		"moved since":                 {told: moved(callerPerson, 60), own: on(59), unknown: true},
+		"moved twice, told backwards": {told: moved(callerPerson, 61, 60), own: on(60), unknown: true},
+		"somebody else moved":         {told: moved(callerLineage, 60), own: on(40)},
+		"rows that hold it":           {told: moved(callerPerson, 60), own: on(60)},
+		"rows of another log":         {told: moved(callerPerson, 60), own: another, unknown: true},
+		"back in service, behind it":  {told: moved(callerPerson, 60), own: on(59), in: true, unknown: true},
+		"back in service, past it":    {told: moved(callerPerson, 60), own: on(60), in: true},
+		"removed since": {told: func(e *endedThrough) { moved(callerPerson, 60)(e); e.gone(callerPerson, 0, on(61)) },
+			own: on(40)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				dir := answering(liveCaller(tc.own.At.Seq))
+				dir.through = tc.own
+				dir.token = routedToken()
+				dir.token.Owner.ID, dir.token.Owner.Found = callerPerson, true
+				dir.bound = iamdomain.Sighting{ID: callerPerson, Kind: iam.KindMachine, Stage: iam.StageActive,
+					Login: "token:ci", Seat: "jane"}
+				dir.holder = &iamdomain.Requester{SeatHolder: iamdomain.SeatHolder{Person: callerPerson, Seat: "jane",
+					Stage: iam.StageActive}}
+				rows := callerRows{own: &ownRows{tokenDirectory: dir}, over: &endedThrough{}}
+				router := statelessWithDirectory(t, &directoryCopy{}).router
+				if !tc.in {
+					rows.peers = router
+				}
+				tc.told(rows.over)
+				_, sessionErr := rows.session(t.Context(), callerLineage, callerPerson)
+				_, tokenErr := rows.machineToken(t.Context(), credential.Token{ID: routedTokenID})
+				_, _, boundErr := rows.PersonByLoginVouched(t.Context(), "token:ci")
+				_, _, accountErr := rows.serviceAccount(t.Context(), "token:ci")
+				read := map[string]error{"a session": sessionErr, "a machine token": tokenErr, "an API token's binding": boundErr,
+					"a service account": accountErr}
+				if !tc.in {
+					// IN SERVICE the router answers a seat, on rows that hold the change.
+					_, _, read["a seat's holder"] = rows.requester(t.Context(), router, "jane")
+				}
+				for where, err := range read {
+					if tc.unknown != errors.Is(err, errMovedSince) || !tc.unknown && err != nil {
+						t.Errorf("%s = %v, want unknown = %v", where, err, tc.unknown)
+					}
+				}
+			})
 		})
 	}
 }

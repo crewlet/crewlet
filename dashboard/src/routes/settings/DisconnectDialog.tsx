@@ -136,6 +136,7 @@ export function DisconnectDialog({
   stuckOn,
   apps,
   appPath,
+  module,
   avatarOf,
   onClose,
   onDone,
@@ -181,6 +182,13 @@ export function DisconnectDialog({
    * is the same for every agent.
    */
   appPath?: string;
+  /**
+   * A connection to an installed module: Crewlet made no account and no webhook
+   * there, so none is offered or said to go. `address` is whether a person gave
+   * the app the address its events arrive at, and `agents` whether each agent has
+   * something of its own there.
+   */
+  module?: { address: boolean; agents: boolean } | undefined;
   onClose: () => void;
   onDone: () => void;
 }) {
@@ -351,6 +359,35 @@ export function DisconnectDialog({
   }
 
   const handedOver = removeSeats && apps !== undefined && apps.length > 0;
+  const moduleConsequences: ConsequenceItem[] = [
+    { kind: "fact", key: "wrote", tone: "kept", text: "What agents wrote there stays." },
+    {
+      kind: "fact",
+      key: "kept",
+      tone: "warning",
+      text: "What Crewlet made and kept for this connection is deleted.",
+    },
+    ...(module?.agents
+      ? [
+          {
+            kind: "fact" as const,
+            key: "agents",
+            tone: "warning" as const,
+            text: "What each agent signs in with is deleted. Its account there stays.",
+          },
+        ]
+      : []),
+    ...(module?.address
+      ? [
+          {
+            kind: "fact" as const,
+            key: "address",
+            tone: "warning" as const,
+            text: `${name} keeps sending events until you remove Crewlet’s address there. They are refused.`,
+          },
+        ]
+      : []),
+  ];
   const consequences: ConsequenceItem[] = [
     {
       kind: "choice",
@@ -399,9 +436,13 @@ export function DisconnectDialog({
       onClose={onClose}
       onConfirm={() => submit(false)}
       submitting={busy}
-      message={`Agents stop working in ${name}, and its webhooks are removed.`}
+      message={
+        module
+          ? `Agents stop working in ${name}.`
+          : `Agents stop working in ${name}, and its webhooks are removed.`
+      }
       consequencesHeading="When you disconnect"
-      consequences={consequences}
+      consequences={module ? moduleConsequences : consequences}
       confirmLabel="Disconnect"
     >
       {/* WHO IS LEFT, and where: the engine uninstalls each agent's app and

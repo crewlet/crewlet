@@ -1020,32 +1020,44 @@ var ErrNotFindable = errors.New("missing an email or login")
 func (w *Writer) SetIdentity(ctx context.Context, in IdentityEdit) (
 	statelog.Result, error) {
 
+	placed, err := w.PlaceIdentity(ctx, in)
+	if err != nil {
+		return statelog.Result{}, err
+	}
+	return w.SetPlacedIdentity(ctx, placed)
+}
+
+// PlaceIdentity is in with its seat by the handle the organisation running here has
+// for it (in memory), refusing one that isn't a human seat of it.
+func (w *Writer) PlaceIdentity(ctx context.Context, in IdentityEdit) (IdentityEdit, error) {
+	if err := w.mayAdminister(OpIdentity); err != nil {
+		return IdentityEdit{}, err
+	}
+	if err := in.validate(); err != nil {
+		return IdentityEdit{}, err
+	}
+	if in.Seat == nil || *in.Seat == "" {
+		return in, nil
+	}
+	handle, err := w.humanSeat(ctx, *in.Seat)
+	if err != nil {
+		return IdentityEdit{}, err
+	}
+	in.Seat = &handle
+	return in, nil
+}
+
+// SetPlacedIdentity records a change [Writer.PlaceIdentity] answered, here or on
+// another node: ITS SEAT IS TAKEN AS STATED, since the organisation running here may
+// be a revision behind the one it was chosen from.
+func (w *Writer) SetPlacedIdentity(ctx context.Context, in IdentityEdit) (statelog.Result, error) {
 	if err := w.mayAdminister(OpIdentity); err != nil {
 		return statelog.Result{}, err
 	}
-	switch {
-	case in.PersonID == "" || in.OpID == "":
-		return statelog.Result{}, errors.New("iamdomain: an identity change " +
-			"needs the person and an operation id")
-	case in.Login != nil && *in.Login == "":
-		// A LOGIN IS NEVER CLEARED: a principal with none is recorded as
-		// nobody, and a `token:<id>` machine would lose its Tier A token.
-		return statelog.Result{}, fmt.Errorf("%w: a login can be "+
-			"changed but not removed", ErrInvalidLogin)
+	if err := in.validate(); err != nil {
+		return statelog.Result{}, err
 	}
-	// The seat is asked of the running organisation (in memory) before the
-	// snapshot, and recorded by its handle.
-	var seat *string
-	if in.Seat != nil {
-		handle := ""
-		if *in.Seat != "" {
-			var err error
-			if handle, err = w.humanSeat(ctx, *in.Seat); err != nil {
-				return statelog.Result{}, err
-			}
-		}
-		seat = &handle
-	}
+	seat := in.Seat
 	// THE SCOPE: the person's bucket, and the leavers of a seat it binds,
 	// whose removal tombstones the bind stamps ([reboundRemovals]).
 	scopeOf := func(ctx context.Context, tx *sql.Tx) (ScopeSet, error) {
@@ -1196,6 +1208,18 @@ type IdentityEdit struct {
 
 	OpID   string
 	Reason string
+}
+
+func (e IdentityEdit) validate() error {
+	switch {
+	case e.PersonID == "" || e.OpID == "":
+		return errors.New("iamdomain: an identity change needs the person and an operation id")
+	case e.Login != nil && *e.Login == "":
+		// A LOGIN IS NEVER CLEARED: a principal with none is recorded as
+		// nobody, and a `token:<id>` machine would lose its Tier A token.
+		return fmt.Errorf("%w: a login can be changed but not removed", ErrInvalidLogin)
+	}
+	return nil
 }
 
 // Revoke bumps a person's revocation epoch, ending every session they hold.
@@ -2974,19 +2998,10 @@ func (w *Writer) UpdatePerson(ctx context.Context, in PersonUpdate) (
 	}
 	// THE NAME IS SEALED ONCE, BEFORE THE DECIDE: a rerun would draw a fresh
 	// nonce.
-	sealedName := ""
-	if in.Name != nil && len(*in.Name) > MaxName {
-		return statelog.Result{}, fmt.Errorf("%w: the name is %d bytes, "+
-			"and the limit is %d", ErrInvalid, len(*in.Name), MaxName)
-	}
+	sealedName := in.NameSealed
 	if in.Name != nil {
-		if w.sealer == nil {
-			return statelog.Result{}, fmt.Errorf("iamdomain: this node can't "+
-				"change names: it has %s", w.missingKeys())
-		}
 		var err error
-		if sealedName, err = w.sealer.Seal(in.PersonID, FieldName,
-			*in.Name); err != nil {
+		if sealedName, err = w.SealName(in.PersonID, *in.Name); err != nil {
 			return statelog.Result{}, err
 		}
 	}
@@ -2998,7 +3013,7 @@ func (w *Writer) UpdatePerson(ctx context.Context, in PersonUpdate) (
 		if err != nil {
 			return err
 		}
-		if in.Name != nil {
+		if sealedName != "" {
 			person.NameSealed = sealedName
 		}
 		updated, err := in.Apply(person)
@@ -3101,6 +3116,17 @@ func (w *Writer) MayConfer(before, after []iam.Grant) error {
 	return nil
 }
 
+// SealName is name sealed as personID's, never empty: "" is a name to set, too.
+func (w *Writer) SealName(personID, name string) (string, error) {
+	if len(name) > MaxName {
+		return "", fmt.Errorf("%w: the name is %d bytes, and the limit is %d", ErrInvalid, len(name), MaxName)
+	}
+	if w.sealer == nil {
+		return "", fmt.Errorf("iamdomain: this node can't change names: it has %s", w.missingKeys())
+	}
+	return w.sealer.Seal(personID, FieldName, name)
+}
+
 // PersonUpdate is what rewriting one person's document needs.
 type PersonUpdate struct {
 	PersonID string
@@ -3109,6 +3135,10 @@ type PersonUpdate struct {
 	// setting). Sealed once before the decide and placed on the document
 	// [PersonUpdate.Apply] is handed, which may still overwrite it.
 	Name *string
+
+	// NameSealed is a new name as another node sealed it ([Writer.SealName]), empty
+	// for none.
+	NameSealed string
 
 	// Apply forms the new document from the current one INSIDE the snapshot, a
 	// function for [CredentialSet.Apply]'s reason. It may refuse, unwrapped,

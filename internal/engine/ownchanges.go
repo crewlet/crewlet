@@ -127,18 +127,6 @@ func (c peopleChanges) LinkIssuer(ctx context.Context, by estate.ChangeAuthor, i
 	return iamdomain.Ended{Result: result}, err
 }
 
-// MintToken is `POST /iam/credentials` for the caller's own account. AS ITS OWNER, not
-// for them: what a token may carry is what they may confer.
-func (c peopleChanges) MintToken(ctx context.Context, by estate.ChangeAuthor, in iamdomain.TokenMint) (
-	iamdomain.TokenMinted, error) {
-
-	w, err := c.as(ctx, by, onPerson(authz.ActionCredentialWrite, in.PersonID), ofTheirOwn(in.PersonID, nil))
-	if err != nil {
-		return iamdomain.TokenMinted{}, err
-	}
-	return w.MintToken(ctx, in)
-}
-
 // OwnAccountElsewhere makes what one person changes of their own account through
 // another data node, for a node whose identity copy is out of service.
 type OwnAccountElsewhere struct{ pages PeopleWriter }
@@ -198,24 +186,4 @@ func (o OwnAccountElsewhere) changed(ctx context.Context, opID, person string,
 		o.pages.given(ended.Result, iamdomain.Moved{People: []string{person}})
 	}
 	return ended.Result, err
-}
-
-// MintToken adds a machine token ([iamdomain.Writer.MintToken]): while this node's
-// copy is out of service one of the caller's own, and nobody else's.
-func (w PeopleWriter) MintToken(ctx context.Context, in iamdomain.TokenMint) (iamdomain.TokenMinted, error) {
-	switch {
-	case !w.out(ctx):
-		return w.Writer.MintToken(ctx, in)
-	case w.caller.Kind != iam.KindPerson || w.caller.ID.String() != in.PersonID:
-		return iamdomain.TokenMinted{}, iamdomain.ErrOwnCopyNeeded
-	}
-	minted, err := changeElsewhere(ctx, w, in.OpID,
-		func(ctx context.Context, x estate.Changes) (iamdomain.TokenMinted, error) {
-			return x.MintToken(ctx, in)
-		},
-		func(r statelog.Result) iamdomain.TokenMinted { return iamdomain.TokenMinted{Result: r} })
-	if err == nil && durable(minted.Result) {
-		w.given(minted.Result, iamdomain.Moved{People: []string{in.PersonID}})
-	}
-	return minted, err
 }
