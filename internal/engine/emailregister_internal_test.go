@@ -183,7 +183,8 @@ func TestTheBookCountsByTheCompanysDayAndTheLogsClock(t *testing.T) {
 	doc := strings.Replace(emailDoc(20), "    handle: swe\n", "    handle: swe\n    email_budget: {received: {day: 3}}\n", 1) +
 		"  seat_budget: {sent: {day: 7}}\ntimezone: Asia/Kolkata\n"
 	e := newSandboxNodeWith(t, parseCompany(t, doc), func(*Options) {})
-	used, err := emailBook(t, e).Used(t.Context())
+	b := emailBook(t, e)
+	used, err := b.Used(t.Context())
 	if err != nil {
 		t.Fatalf("Used: %v", err)
 	}
@@ -214,7 +215,7 @@ func TestTheBookCountsByTheCompanysDayAndTheLogsClock(t *testing.T) {
 	if l, err := e.emailLimits(left, running, func(context.Context) (int64, error) { return 1, nil }); err == nil {
 		t.Errorf("without the log's clock it is %s", l.Now)
 	}
-	if again, err := e.EmailBook(&emailTexts{}, nil); err != nil || again != e.emailBook {
+	if again, err := e.EmailBook(&emailTexts{}, nil); err != nil || again != b {
 		t.Errorf("a process has a second book, which would race the first: %v", err)
 	}
 }
