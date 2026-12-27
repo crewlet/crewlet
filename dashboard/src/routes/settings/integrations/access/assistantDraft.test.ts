@@ -26,7 +26,7 @@ import type { AccessDraft } from "~/lib/seatAccess/api.ts";
 import { accessDraft, accessDraftPart, accessDraftsOf } from "./assistantDraft.ts";
 import {
   appStoreConnectAnswer,
-  cloudflareAnswer,
+  robotsAnswer,
   confluenceAnswer,
   pagerAnswer,
   githubAnswer,
@@ -423,8 +423,8 @@ describe("a change Ask Crewlet proposes to the Agents tab", () => {
     expect(proposed(pagerAnswer(), { "agent_2.pager.level": "Admin" })).toBe(
       "QA is off on Pager, and its access is chosen once it is on. Turn it on in the same change.",
     );
-    expect(proposed(cloudflareAnswer(), { "agent_2.cloudflare.level": "Secure" })).toBe(
-      "The Secure level is unavailable until the provisioner token holds Zone WAF: Edit and Account Filter Lists: Edit",
+    expect(proposed(robotsAnswer(), { "agent_2.robots.level": "Secure" })).toBe(
+      "The Secure level is unavailable until the admin key may manage members and shared secrets",
     );
     expect(proposed(pagerAnswer(), { "agent_2.pager.enabled": "Yes" })).toBe(
       "QA on Pager is On or Off.",
@@ -498,8 +498,8 @@ describe("a change Ask Crewlet proposes to the Agents tab", () => {
       ],
       [
         "a level offered disabled",
-        stretched(cloudflareAnswer()),
-        { "agent_2.cloudflare.level": "Secure" },
+        stretched(robotsAnswer()),
+        { "agent_2.robots.level": "Secure" },
         /^The Secure level is unavailable until .+…$/,
       ],
       [

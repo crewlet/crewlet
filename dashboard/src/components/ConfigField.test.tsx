@@ -39,7 +39,7 @@ test("a secret holding anything else stays masked", () => {
 });
 
 /** Completing a `${NAME}` from the company's sealed entries. */
-const held = ["GITHUB_TOKEN", "GH_WEBHOOK_SECRET", "CLOUDFLARE_API_TOKEN"];
+const held = ["GITHUB_TOKEN", "GH_WEBHOOK_SECRET", "GITLAB_ADMIN_TOKEN"];
 
 /** A controlled field, because the completion writes through onChange. */
 function Editable({ secrets = held }: { secrets?: string[] }) {

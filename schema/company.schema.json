@@ -684,71 +684,6 @@
         "null"
       ]
     },
-    "Cloudflare": {
-      "additionalProperties": false,
-      "properties": {
-        "enabled": {
-          "description": "Turn the integration on.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "provisioning": {
-          "$ref": "#/$defs/CloudflareProvisioning",
-          "description": "The Cloudflare account and the provisioner token the engine mints each agent's token with. Required when enabled."
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "CloudflareProvisioning": {
-      "additionalProperties": false,
-      "properties": {
-        "account_id": {
-          "description": "Cloudflare account ID (32 hexadecimal characters) the agents' tokens are created in.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "api_token": {
-          "description": "Account API token with Account API Tokens Write, Account Settings Read, Zone Read and every permission an agent level grants.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
-        },
-        "zones": {
-          "description": "Zone names the agents' tokens are scoped to. Empty means every zone in the account.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
     "Code": {
       "additionalProperties": false,
       "properties": {
@@ -2767,10 +2702,6 @@
             "null"
           ]
         },
-        "cloudflare": {
-          "$ref": "#/$defs/Cloudflare",
-          "description": "Cloudflare account and provisioner token, used to mint one account API token per agent. Absent = disabled."
-        },
         "confluence": {
           "$ref": "#/$defs/Confluence",
           "description": "Confluence instance or Cloud site, org read account and webhook secret. Absent = disabled."
@@ -4778,45 +4709,6 @@
         "null"
       ]
     },
-    "RoleCloudflare": {
-      "additionalProperties": false,
-      "properties": {
-        "enabled": {
-          "description": "Whether this agent has its own Cloudflare token. Off deletes the token.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "grants": {
-          "description": "Cloudflare permission groups this agent's token holds beside its level, each added on the Agents tab or by approving the agent's request.",
-          "items": {
-            "$ref": "#/$defs/SeatGrant"
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "level": {
-          "description": "read (the default): zone, DNS, cache, firewall and WAF rule, IP list, SSL and analytics reads. operate: read plus cache purge and cache rule edits. configure: operate plus compression rule edits and every zone setting, the SSL mode and security level included. secure: configure plus WAF rule and IP list edits.",
-          "enum": [
-            "read",
-            "operate",
-            "configure",
-            "secure",
-            "",
-            null
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
     "RoleCode": {
       "additionalProperties": false,
       "properties": {
@@ -5334,10 +5226,6 @@
         "aws": {
           "$ref": "#/$defs/RoleAWS",
           "description": "This seat's own IAM role: whether it is on and its level."
-        },
-        "cloudflare": {
-          "$ref": "#/$defs/RoleCloudflare",
-          "description": "This seat's own Cloudflare account API token: whether it is on and its level."
         },
         "confluence": {
           "$ref": "#/$defs/RoleConfluence",
@@ -6585,7 +6473,6 @@
           "description": "Integration whose per-seat credential this server reads.",
           "enum": [
             "atlassian",
-            "cloudflare",
             "digitalocean",
             "github",
             "gitlab",
@@ -6666,7 +6553,7 @@
           ]
         },
         "permission": {
-          "description": "The permission granted, as the integration's catalogue names it (a Cloudflare permission group, such as Origin Write).",
+          "description": "The permission granted, as the integration's catalogue names it.",
           "maxLength": 200,
           "type": [
             "string",
@@ -6703,7 +6590,7 @@
           ]
         },
         "scope": {
-          "description": "What the permission applies to, such as Cloudflare zone names. Empty is its whole reach: every zone the company's agents reach for a zone permission, the account for an account one.",
+          "description": "What the permission applies to, such as project ids. Empty is its whole reach on the company's connection.",
           "items": {
             "type": [
               "string",
@@ -7324,7 +7211,7 @@
       "$ref": "#/$defs/Providers"
     },
     "public_hosts": {
-      "description": "The company's own public hosts on no integrated DNS (www.acme.example), which a check may read anonymously over https. Its Cloudflare zones and the atlas's public addresses are read without listing them.",
+      "description": "The company's own public hosts on no integrated DNS (www.acme.example), which a check may read anonymously over https. The zones and the public addresses its atlas holds are read without listing them.",
       "items": {
         "type": [
           "string",

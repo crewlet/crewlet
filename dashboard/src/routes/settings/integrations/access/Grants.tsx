@@ -1,6 +1,6 @@
 /**
  * A seat's extra grants beside its level, on any lane whose catalogue offers
- * them (Cloudflare's permission groups): the row's list of what is granted,
+ * them (Google Cloud's roles): the row's list of what is granted,
  * each removable, and Add grant, which picks one permission from the
  * vendor's live catalogue, where it applies and for how long. Both change the
  * tab's one draft, so the review, the plan and the step-up a write grant asks

@@ -246,7 +246,7 @@ func TestASourceIsStaleAtThreeReadsAndNotBefore(t *testing.T) {
 	t.Parallel()
 	ev := advisor.AtlasEvidence{Until: atlasAt, Names: true, ViewUnread: true, Interval: time.Hour,
 		Sources: []advisor.AtlasSource{
-			{Kind: "cloudflare", Name: "Cloudflare", LastCompleteAt: atlasAt.Add(-3*time.Hour + time.Minute)},
+			{Kind: "scaleway", Name: "Scaleway", LastCompleteAt: atlasAt.Add(-3*time.Hour + time.Minute)},
 			{Kind: "google_cloud", Name: "Google Cloud", LastCompleteAt: atlasAt.Add(-3 * time.Hour)},
 			{Kind: "github", Name: "GitHub"},
 		}}

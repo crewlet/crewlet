@@ -71,15 +71,13 @@ func TestEveryRootAndShortcutIsAClosedAddress(t *testing.T) {
 	}
 }
 
-// company is a company connecting GitHub, Google Play and Cloudflare.
+// company is a company connecting GitHub and Google Play.
 func company() *config.Company {
 	return &config.Company{Integrations: config.Integrations{
 		GitHub: &config.GitHub{Provisioning: &config.GitHubProvisioning{Org: "acme", Repos: []string{"acme/web"}}},
 		GooglePlay: &config.GooglePlay{Enabled: true, DeveloperAccounts: []string{"5678901234567890123", "1111"},
 			Apps:        []string{"com.acme.mobile"},
 			ConsoleApps: map[string]string{"com.acme.mobile": "5678901234567890123/4975123456789012345"}},
-		Cloudflare: &config.Cloudflare{Provisioning: &config.CloudflareProvisioning{
-			AccountID: "0123456789abcdef0123456789abcdef", Zones: []string{"example.com"}}},
 	}}
 }
 
@@ -119,11 +117,10 @@ func TestAPagesValuesAreOnlyTheCompanys(t *testing.T) {
 	if _, err := play.Resolve(outside.Target{Place: "app_list"}, outside.Values{}); !errors.Is(err, outside.ErrNoValue) {
 		t.Errorf("no developer account built a page (%v)", err)
 	}
-	cf := vendor(t, "cloudflare")
-	zone, err := cf.Resolve(outside.Target{Place: "zone", Which: "EXAMPLE.com"}, cf.Values(c, nil))
-	if err != nil || zone.URL != "https://dash.cloudflare.com/0123456789abcdef0123456789abcdef/example.com" ||
-		zone.Label[1] != "example.com" {
-		t.Errorf("zone = %+v, %v; want the config's spelling in the address and the label", zone, err)
+	gh := vendor(t, "github")
+	repo, err := gh.Resolve(outside.Target{Root: "repo", Which: "ACME/web"}, gh.Values(c, nil))
+	if err != nil || repo.URL != "https://github.com/acme/web" || !slices.Contains(repo.Label, "acme/web") {
+		t.Errorf("repo = %+v, %v; want the config's spelling in the address and the label", repo, err)
 	}
 }
 
@@ -239,7 +236,6 @@ func TestEveryVendorRefusesItsSignInAndDownloadPaths(t *testing.T) {
 			"releases/download", "suites/*/logs", "attachments"},
 		"google_play":  {"signup", "api-access/consent"},
 		"google_cloud": {"apis/credentials/oauthclient", "iam-admin/serviceaccounts/*/keys"},
-		"cloudflare":   {"sign-up", "login", "oauth"},
 	}
 	for _, v := range outside.BuiltIn() {
 		for _, d := range want[v.Kind] {

@@ -17,8 +17,6 @@ func TestAPlansChecksReadWhatAWatchsDoAsThePerson(t *testing.T) {
 		Integrations: config.Integrations{
 			GitHub:     &config.GitHub{Provisioning: &config.GitHubProvisioning{Org: "acme", Repos: []string{"acme/web"}}},
 			GooglePlay: &config.GooglePlay{Apps: []string{"com.acme.mobile"}},
-			Cloudflare: &config.Cloudflare{Provisioning: &config.CloudflareProvisioning{
-				Zones: []string{"acme.example"}}},
 		},
 		Roles: []config.Role{{Name: "SRE", Handle: "sre", Integrations: config.RoleIntegrations{
 			GooglePlay: &config.RoleGooglePlay{Apps: []string{"com.acme.wear"}}}}},
@@ -36,7 +34,6 @@ func TestAPlansChecksReadWhatAWatchsDoAsThePerson(t *testing.T) {
 	want := map[string]map[string][]string{
 		"github":      {"repo": {"acme/web"}},
 		"google_play": {"app": {"com.acme.mobile"}},
-		"cloudflare":  {"zone": {"acme.example"}},
 	}
 	if !reflect.DeepEqual(person.Values, want) {
 		t.Errorf("a plan binds %v, want the company's values and no seat's own apps %v", person.Values, want)
@@ -45,8 +42,7 @@ func TestAPlansChecksReadWhatAWatchsDoAsThePerson(t *testing.T) {
 		"com.acme.wear"}) {
 		t.Errorf("a watch of sre binds the apps %v, want the company's and sre's own", got)
 	}
-	if !reflect.DeepEqual(person.Hosts, seat.Bounds.Hosts) || !person.Hosts.Holds("www.acme.example") ||
-		!person.Hosts.Holds("docs.acme-site.example") {
+	if !reflect.DeepEqual(person.Hosts, seat.Bounds.Hosts) || !person.Hosts.Holds("docs.acme-site.example") {
 		t.Errorf("a plan's hosts %+v, a watch's %+v: want the same company hosts", person.Hosts, seat.Bounds.Hosts)
 	}
 }
