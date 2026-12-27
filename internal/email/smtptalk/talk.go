@@ -156,10 +156,20 @@ func (t *talk) alone(ctx context.Context, word string) error {
 	case "STARTTLS":
 		return t.startTLS(ctx)
 	case "RSET":
+		// Postfix asks with it whether a connection can carry one more message, and opens a
+		// new one where it cannot. At MAIL it would put that message off for minutes.
+		if t.mails == maxMails && !t.open {
+			return t.enough()
+		}
 		t.reset()
 		return t.aside(250, "2.0.0", "OK")
 	}
 	return t.answer(Answer{Code: 221, Enhanced: "2.0.0", Text: "Goodbye", End: true})
+}
+
+// enough ends a talk that has begun as many messages as it may.
+func (t *talk) enough() error {
+	return t.bye("4.7.0", "Enough messages for one connection, open a new one")
 }
 
 // reset forgets the message under way. What is counted for the connection stays.
@@ -262,7 +272,7 @@ func (t *talk) mail(ctx context.Context, rest string) error {
 		}
 	}
 	if t.mails++; t.mails > maxMails {
-		return t.bye("4.7.0", "Enough messages for one connection, open a new one")
+		return t.enough()
 	}
 	t.envelope.From = from
 	answer := t.door.Mail(ctx, t.envelope).fair()

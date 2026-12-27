@@ -144,6 +144,12 @@ func TestTenMessagesAConnection(t *testing.T) {
 	if len(door.mails) != 10 {
 		t.Errorf("the door has %d messages, want 10", len(door.mails))
 	}
+	// Postfix asks with RSET whether a connection is still good, and opens a new one where it is
+	// not. Where it hears so at MAIL, it puts that message off for five minutes.
+	converse(t, mx, &record{}, after(slices.Concat(slices.Repeat(whole, 9), []string{"C: RSET", "S: 250 "}, whole,
+		[]string{"C: RSET", "S: 421 4.7.0 ", "S: END"})...)...)
+	converse(t, mx, &record{}, after(slices.Concat(slices.Repeat(whole, 9), whole[:4],
+		[]string{"C: RSET", "S: 250 ", "C: RSET", "S: 421 4.7.0 ", "S: END"})...)...)
 	refused := []string{"C: MAIL FROM:<>", "S: 550 "}
 	door = &record{mail: func(Envelope) Answer { return Answer{Code: 550} }}
 	converse(t, mx, door, after(slices.Concat(slices.Repeat(refused, 10), []string{"C: MAIL FROM:<>", "S: 421 4.7.0 ", "S: END"})...)...)
