@@ -189,7 +189,7 @@ func (p *process) hear(f frame, began time.Time) error {
 	case frameLoaded:
 		return p.loaded(f.body, began)
 	case frameFailed:
-		return errors.New(string(f.body))
+		return errors.New(words(f.body))
 	}
 	p.mu.Lock()
 	r := p.runs[f.run]

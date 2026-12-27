@@ -31,6 +31,12 @@ func (e *ends) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// words is what a worker says of itself, as text: a fault in one could have it say
+// anything, and as much as a frame holds.
+func words(said []byte) string {
+	return strings.ToValidUTF8(string(said[:min(len(said), endBytes)]), "\uFFFD")
+}
+
 // String is what was kept, as text.
 func (e *ends) String() string {
 	e.mu.Lock()

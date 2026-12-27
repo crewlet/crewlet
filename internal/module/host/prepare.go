@@ -249,7 +249,7 @@ func (h *Host) compile(ctx context.Context, p Program, dir string) error {
 	f, _ := (&frameReader{from: out}).next()
 	why := ""
 	if f.kind == frameFailed {
-		why = string(f.body)
+		why = words(f.body)
 	}
 	_, _ = io.Copy(io.Discard, out)
 	err = cmd.Wait()
