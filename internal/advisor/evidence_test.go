@@ -369,7 +369,7 @@ func TestASilentServerHidesNoOtherAndClosesNothing(t *testing.T) {
 	in := advisor.Inputs{Company: company(t, stallShape), Revision: "r1", Integrations: []integration.State{}}
 	loud := advisor.Evidence{Until: monday,
 		Own: advisor.OwnBackups{Unproven: []advisor.UnprovenBackups{{Node: "data-1", Failed: 2}},
-			Uncopied: []advisor.UncopiedBackups{{Node: "data-1", Since: monday.Add(-48 * time.Hour)}}, Beside: 2},
+			Uncopied: []advisor.UncopiedBackups{{Node: "data-1", Since: monday.Add(-48 * time.Hour)}}, Beside: []string{"data-1", "data-2"}},
 		Errors: []advisor.EngineError{{Name: "backup_failed", Lines: 9, Nodes: 1}},
 		Gone:   []advisor.GoneNode{{Node: "data-9", Silent: 26 * time.Hour, Member: true}}}
 	waits := []advisor.Class{advisor.ClassBackupNotOffsite, advisor.ClassBackupUncopied, advisor.ClassBackupUnproven,

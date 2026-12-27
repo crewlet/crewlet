@@ -24,18 +24,6 @@ func (p Paths) CopilotConfig() string { return p.CopilotHome() + "/config.json" 
 // back as the home had it once the run ends ([Copilot.homeRestore]).
 func (p Paths) CopilotSettings() string { return p.CopilotHome() + "/settings.json" }
 
-// CopilotInstructions is where a Copilot run's standing instructions are
-// written, the home's own and its checkouts' sections after them
-// ([Copilot.checkoutHome]): Copilot appends this file to its own system prompt
-// after its tool list and before the repository's instructions, and renders it
-// afresh on every resume (measured on 1.0.129), so a continued run is told by
-// its own launch. The home's file is held and put back.
-func (p Paths) CopilotInstructions() string { return p.CopilotHome() + "/copilot-instructions.md" }
-
-// CopilotHeldInstructions is the home's own [Paths.CopilotInstructions], held
-// while the run's stand in their place ([holdHome], [Copilot.homeRestore]).
-func (p Paths) CopilotHeldInstructions() string { return p.WorkDir() + "/copilot-home-instructions.md" }
-
 // CopilotHeldSettings is the home's own [Paths.CopilotSettings], held while
 // Copilot's save of the run's `--experimental` stands in it ([holdHome],
 // [Copilot.homeRestore]).
@@ -127,10 +115,17 @@ func (p Paths) CopilotRepo() string { return p.WorkDir() + "/copilot-repo" }
 // writes ([copilotCheckouts]) and its script hands the note helper.
 func (p Paths) CopilotCheckoutLaunch() string { return p.WorkDir() + "/copilot-checkout-launch.json" }
 
+// CopilotInstructionsDir is the instruction directory of the run's own, which its script
+// names in COPILOT_CUSTOM_INSTRUCTIONS_DIRS ([copilotInstructionDirs]): Copilot loads every
+// `*.instructions.md` in it afresh at a start, a resume and after a compaction, behind the
+// home's copilot-instructions.md and the working directory's files (measured on 1.0.129).
+func (p Paths) CopilotInstructionsDir() string { return p.WorkDir() + "/copilot-instructions" }
+
 // CopilotRepoInstructions is where a launch attempt's checkout sections are
-// written, which the script writes after the home's own into
-// [Paths.CopilotInstructions].
-func (p Paths) CopilotRepoInstructions() string { return p.WorkDir() + "/copilot-repo-instructions.md" }
+// written, in [Paths.CopilotInstructionsDir].
+func (p Paths) CopilotRepoInstructions() string {
+	return p.CopilotInstructionsDir() + "/crewlet-workspace.instructions.md"
+}
 
 // CopilotRepoSkills lists, a name a line, the checkouts' skills a run copied
 // into [Paths.CopilotSkills], so the run's restore and the next run remove
@@ -142,9 +137,11 @@ func (p Paths) CopilotRepoSkills() string { return p.WorkDir() + "/copilot-repo-
 // that was killed, to take out ([copilotUntrust]).
 func (p Paths) CopilotTrustAdded() string { return p.WorkDir() + "/copilot-trust-added.json" }
 
-// CopilotRunInstructions is the run's standing instructions, which its script
-// writes first into [Paths.CopilotInstructions], the home's own after them.
-func (p Paths) CopilotRunInstructions() string { return p.WorkDir() + "/copilot-run-instructions.md" }
+// CopilotRunInstructions is the run's standing instructions, in
+// [Paths.CopilotInstructionsDir].
+func (p Paths) CopilotRunInstructions() string {
+	return p.CopilotInstructionsDir() + "/crewlet-seat.instructions.md"
+}
 
 // CopilotAttempt is the file a run's script writes each launch attempt's
 // number to before it starts Copilot, which the extension keys its state by

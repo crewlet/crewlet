@@ -820,6 +820,10 @@ var coordinatorEntries = map[string][]entryDrive{
 			rig.coordinator.RunKeptWatch(ctx)
 		},
 	}},
+	"HostWaits": {{
+		name: "the alarm reading which boxes wait for their hosts",
+		call: func(t *testing.T, rig *coordRig) { t.Logf("HostWaits: %+v", rig.coordinator.HostWaits()) },
+	}},
 	"SealsPutOff": {{
 		name: "the alarm reading which kept boxes wait for their seal",
 		call: func(t *testing.T, rig *coordRig) { t.Logf("SealsPutOff: %+v", rig.coordinator.SealsPutOff()) },

@@ -24,6 +24,12 @@ import (
 type State struct {
 	Kind Kind `json:"kind"`
 
+	// Module names the installed module this connection is to, and is empty
+	// for a surface the engine has built in. It is how a node tells a
+	// connection that has left the document, whose row goes, from a surface
+	// only a newer build knows, whose row is that build's.
+	Module string `json:"module,omitempty"`
+
 	// Report is the last pass's conclusion, and the only field an operator
 	// reads directly.
 	Report Report `json:"report"`

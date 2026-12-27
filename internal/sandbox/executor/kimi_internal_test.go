@@ -447,7 +447,7 @@ func TestAKimiRunIsStartedOnlyOnItsFloor(t *testing.T) {
 		}
 	}
 	sh := prereqtest.OnPath(t, "sh", "the case parses the box's script", "install a POSIX shell")
-	if out, err := exec.Command(sh, "-n", "-c", script).CombinedOutput(); err != nil {
+	if out, err := exec.Command(sh, "-n", scriptFile(t, script)).CombinedOutput(); err != nil {
 		t.Fatalf("the script does not parse: %v\n%s", err, out)
 	}
 	for _, tc := range []struct {
@@ -647,7 +647,7 @@ func TestAWebDeniedKimiRunHasNoWebToolOrService(t *testing.T) {
 func TestKimiWriteConfigWritesTheRunsOwnProfileServersAndDriver(t *testing.T) {
 	box := sandbox.NewFakeSandbox("b")
 	paths := PathsFor(box)
-	req := sandbox.RunRequest{System: "STANDING", Model: "kimi-code/kimi-for-coding", Effort: "high",
+	req := sandbox.RunRequest{System: "STANDING ${cwd}", Model: "kimi-code/kimi-for-coding", Effort: "high",
 		MCPServers: map[string]sandbox.MCPServer{"crewlet": {Transport: sandbox.TransportHTTP,
 			URL: "http://engine:1/mcp", Headers: map[string]string{"Authorization": "Bearer t"},
 			CallTimeout: 600e9}},
@@ -661,7 +661,8 @@ func TestKimiWriteConfigWritesTheRunsOwnProfileServersAndDriver(t *testing.T) {
 	if !strings.HasPrefix(settings.Profile, "crewlet-") || settings.Model != req.Model || settings.Thinking != "high" ||
 		settings.Notes != req.Steer.URL || settings.Report != paths.SessionReport() ||
 		settings.Staging != paths.sessionReportStaging() || !slices.Equal(settings.Servers, []string{"crewlet"}) ||
-		settings.MCPConfig != paths.KimiMCPConfig() {
+		settings.MCPConfig != paths.KimiMCPConfig() || settings.Sections != paths.KimiCheckoutSections() ||
+		settings.ProfileFile != paths.KimiAgents()+"/"+kimiProfileDir+"/"+settings.Profile+".md" {
 		t.Errorf("settings = %+v", settings)
 	}
 	profile, err := box.ReadFile(t.Context(), paths.KimiAgents()+"/"+kimiProfileDir+"/"+settings.Profile+".md")
@@ -676,7 +677,7 @@ func TestKimiWriteConfigWritesTheRunsOwnProfileServersAndDriver(t *testing.T) {
 		t.Errorf("profile:\n%s", text)
 	}
 	body := text[strings.Index(text, "\n---\n")+5:]
-	if !strings.HasPrefix(body, "${base_prompt}\n\nSTANDING\n\n"+KimiSteerInstruction) {
+	if !strings.HasPrefix(body, "${base_prompt}\n\nSTANDING $${role_additional}{cwd}\n\n"+KimiSteerInstruction) {
 		t.Errorf("the profile's body is not Kimi's prompt, then the run's text and its notes:\n%s", body)
 	}
 	var mcp struct {

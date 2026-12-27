@@ -204,6 +204,8 @@ var domainErrors = map[string]map[string]classRow{
 		"ErrBrandIncomplete": {err: artifactsdomain.ErrBrandIncomplete, why: brandAdoption},
 		"BrandContrast":      {err: &artifactsdomain.BrandContrast{}, why: brandAdoption},
 		"BrandIncomplete":    {err: &artifactsdomain.BrandIncomplete{}, why: brandAdoption},
+		"ErrModuleNotKept": {err: artifactsdomain.ErrModuleNotKept,
+			why: "a settings change asking which package to fetch, never a tool's call"},
 	},
 	artifactdata.Domain{}.Name(): {
 		"ErrBadCursor":         {err: artifactdata.ErrBadCursor, means: malformed},

@@ -88,12 +88,22 @@ func (e *Engine) waitForSealed(handle, conversation string, evs []*events.Event,
 	}
 	if held := w.waits[key]; held != nil {
 		held.alarm.Stop()
-		next.since, next.wait, next.wakes = held.since, min(2*held.wait, sealedWaitMost), held.wakes
+		next.since, next.wait, next.wakes = held.since, sealedWaitNext(held.wait, why), held.wakes
 		next.ended = cmp.Or(next.ended, held.ended)
 	}
 	next.ended = cmp.Or(next.ended, next.since) // NOT KNOWN IS NOT FOR EVER
 	e.armSealedLocked(key, next)
 	return next.behind(conversation, evs)
+}
+
+// sealedWaitNext is the wait after one of last that ended in why: twice as long, and no longer
+// than until a silent node that keeps the box is given up.
+func sealedWaitNext(last time.Duration, why error) time.Duration {
+	next := min(2*last, sealedWaitMost)
+	if keeper, silent := errors.AsType[*keeperAwaited](why); silent && keeper.left > 0 {
+		next = min(next, keeper.left)
+	}
+	return next
 }
 
 // behindSealed is [Dispatcher.SealedBehind]: a newer message of a conversation whose older
@@ -152,7 +162,7 @@ func (e *Engine) sealedAgain(key sealedWaitKey, held *sealedWait) {
 			w.mu.Unlock()
 			return
 		case away != nil:
-			held.why, held.wait = textcut.Within(away.Error(), sealedWhyMost), min(2*held.wait, sealedWaitMost)
+			held.why, held.wait = textcut.Within(away.Error(), sealedWhyMost), sealedWaitNext(held.wait, away)
 			e.armSealedLocked(key, held)
 			w.mu.Unlock()
 			return
@@ -221,31 +231,38 @@ func (e *Engine) handBackSealed(ctx context.Context, rt *sandboxRuntime, key sea
 	}
 }
 
-// sealedBoxesHeld fills out with the conversations of this node's seats whose messages wait
-// at now for their box, and the one waiting longest, and with the kept boxes an outage keeps
-// from being sealed (`sealed_box_waits`).
+// sealedBoxesHeld fills out with the conversations of this node's seats that wait at now for
+// their box, to be had back or to be kept by its host ([sandbox.Coordinator.HostWaits]), and the
+// one waiting longest, and with the kept boxes an outage keeps from being sealed (`sealed_box_waits`).
 func (e *Engine) sealedBoxesHeld(now time.Time, out *statelog.Reading) {
+	var hosts sandbox.HostWaits
 	if rt := e.sandbox.Load(); rt != nil && rt.coordinator != nil {
 		if off := rt.coordinator.SealsPutOff(); off.Boxes > 0 {
 			out.SealsPutOff, out.SealsPutOffSeat = off.Boxes, off.Seat
 			out.SealsPutOffFor = max(now.Sub(off.Since), 0)
 			out.SealsPutOffWhy = textcut.Within(off.Why, sealedWhyMost)
 		}
+		hosts = rt.coordinator.HostWaits()
 	}
-	w := &e.sealedWaits
+	e.sealedWaits.reading(hosts, now, out)
+}
+
+// reading is the waits of both kinds as one: the longest names its seat and its cause.
+func (w *sealedWaits) reading(hosts sandbox.HostWaits, now time.Time, out *statelog.Reading) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	var first *sealedWait
-	for key, held := range w.waits {
-		if first == nil || held.since.Before(first.since) {
-			first, out.SealedBoxSeat = held, key.handle
-		}
-	}
-	if first == nil {
+	out.SealedBoxWaits = hosts.Boxes + len(w.waits)
+	if out.SealedBoxWaits == 0 {
 		return
 	}
-	out.SealedBoxWaits, out.SealedBoxFor = len(w.waits), max(now.Sub(first.since), 0)
-	out.SealedBoxWhy = first.why
+	since := hosts.Since
+	out.SealedBoxSeat, out.SealedBoxWhy = hosts.Seat, textcut.Within(hosts.Why, sealedWhyMost)
+	for key, held := range w.waits {
+		if since.IsZero() || held.since.Before(since) {
+			since, out.SealedBoxSeat, out.SealedBoxWhy = held.since, key.handle, held.why
+		}
+	}
+	out.SealedBoxFor = max(now.Sub(since), 0)
 }
 
 // stopSealedWaits disarms every alarm: what waits is handed back by the inbox's own stop.

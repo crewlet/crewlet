@@ -2,6 +2,7 @@ package api_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -27,12 +28,13 @@ import (
 // engineError is what the engine of a [standInFor] failed at.
 const engineError = "config: /etc/crewlet/crewlet.yaml: store.path is not writable"
 
-// fakeDownNode is the seam a node whose engine is down is told through: the orders it was
-// given, the refusal it answers them with, what the first it takes closes, who has it stay
-// down, until it takes one, and how often its settings were read.
+// fakeDownNode is the seam a node whose engine is down is told through: the orders and the changes
+// of its settings it was given, the refusal it answers them with, what the first order it takes
+// closes, who has it stay down, until it takes one, and how often its settings were read.
 type fakeDownNode struct {
 	mu      sync.Mutex
 	orders  []engine.NodeOrder
+	changes []engine.SettingsChange
 	refuse  error
 	asked   chan struct{}
 	stopped *engineparent.Stopped
@@ -70,6 +72,22 @@ func (n *fakeDownNode) Settings() (engine.NodeSettings, error) {
 	return engine.NodeSettings{Node: "core-1", File: "/etc/crewlet/crewlet.yaml",
 		Effective: []config.SettingInForce{{Path: "api.port", Value: 8080, From: config.FromDefault}},
 		Refusal:   &engine.SettingsRefusal{Code: engine.SettingsManaged, Tool: "ansible"}}, nil
+}
+
+// Change is of a node that somebody stopped, and stays so.
+func (n *fakeDownNode) Change(_ context.Context, change engine.SettingsChange) (engine.SettingsChanged, error) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.changes = append(n.changes, change)
+	if n.refuse != nil {
+		return engine.SettingsChanged{}, n.refuse
+	}
+	out := engine.SettingsChanged{Node: "core-1", Warnings: []config.CheckedWarning{}, TriedBy: engine.TriedByNextStart,
+		Moves: []config.SettingMove{{Path: "node.max_concurrent", SettingRule: config.SettingRule{Class: config.SettingOpen}, After: 4}}}
+	if !change.Check {
+		out.Away = &engine.AwayNode{Node: "core-1", Reason: coord.AwayStop, State: coord.AwayStopped, By: stopper, Since: clock}
+	}
+	return out, nil
 }
 
 // takes has it take what it is told from here on.
@@ -363,7 +381,7 @@ func TestAnAdminHasAFailedNodeStartedAtItsOwnAddress(t *testing.T) {
 // no traffic, nor once it is told to stop.
 //
 // Mutation: take any token the node knows, judge the order before who gives it, or take one for
-// another node as its own; read its settings to any of them.
+// another node as its own; read its settings to any of them, or have them change those.
 func TestNobodyElseHasAFailedNodeStarted(t *testing.T) {
 	t.Parallel()
 	b := threeListeners()
@@ -396,7 +414,9 @@ func TestNobodyElseHasAFailedNodeStarted(t *testing.T) {
 		for _, r := range []*http.Request{
 			httptest.NewRequest(http.MethodPost, "/fleet/start/"+tc.node+tc.confirms, nil),
 			httptest.NewRequest(http.MethodGet, "/fleet/settings/"+tc.node, nil),
+			httptest.NewRequest(http.MethodPatch, "/fleet/settings/"+tc.node+tc.confirms, strings.NewReader(`{"settings": {}}`)),
 		} {
+			r.Header.Set("Content-Type", "application/json")
 			if tc.bearer != "" {
 				r.Header.Set("Authorization", "Bearer "+tc.bearer)
 			}
@@ -405,8 +425,9 @@ func TestNobodyElseHasAFailedNodeStarted(t *testing.T) {
 			if rec.Code != tc.status || !strings.Contains(rec.Body.String(), `"error":"`+string(tc.code)+`"`) {
 				t.Errorf("%s: %s %s answered %d %s, want %d %s", name, r.Method, r.URL, rec.Code, rec.Body, tc.status, tc.code)
 			}
-			if len(node.orders) != 0 || node.read != 0 {
-				t.Fatalf("%s: the node was told %+v, and its settings were read %d times", name, node.orders, node.read)
+			if len(node.orders) != 0 || node.read != 0 || len(node.changes) != 0 {
+				t.Fatalf("%s: the node was told %+v, and its settings were read %d times and changed by %+v", name, node.orders,
+					node.read, node.changes)
 			}
 		}
 	}
@@ -429,6 +450,55 @@ func TestAnAdminReadsADownNodesSettingsAtItsOwnAddress(t *testing.T) {
 	}
 }
 
+// AN ADMIN CHANGES THEM THERE AS WELL, by the request that does it through another node, and is answered the same way: what
+// the engine failed at may be in them, and on a company's only node there is nobody else to ask. Whoever is an admin of the
+// node's own may change what only a person does.
+//
+// Mutations: serve no such request; have the node make a change of a check, or judge one that it isn't confirmed for; hold
+// back that who asks may change all of it, or who that is; answer a refusal as taken, or in another way.
+func TestAnAdminChangesADownNodesSettingsAtItsOwnAddress(t *testing.T) {
+	t.Parallel()
+	node := &fakeDownNode{}
+	boot := stoppedNode(t, threeListeners(), node)
+	patch := func(query string, status int) map[string]any {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodPatch, "/fleet/settings/core-1"+query, strings.NewReader(`{"settings": {"node": {"max_concurrent": 4}}}`))
+		r.Header.Set("Authorization", "Bearer secret")
+		r.Header.Set("Content-Type", "application/merge-patch+json")
+		rec := httptest.NewRecorder()
+		boot.Handler().ServeHTTP(rec, r)
+		var answer map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &answer); err != nil || rec.Code != status || rec.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("a change with %q is answered %d %s (%v), want %d", query, rec.Code, rec.Body, err, status)
+		}
+		return answer
+	}
+	if body := patch("", http.StatusBadRequest); body["error"] != string(httpjson.CodeConfirmRequired) || len(node.changes) != 0 {
+		t.Errorf("one that names the node once is answered %v, and the node was asked %+v", body, node.changes)
+	}
+	want := engine.SettingsChange{Patch: json.RawMessage(`{"node": {"max_concurrent": 4}}`), Trusted: true,
+		By: iam.Actor{Name: "token:founder", Kind: iam.ActorOperator, OperatorID: "token:founder"}}
+	made := want
+	want.Check = true
+	if body := patch("?confirm=core-1&dry_run=true", http.StatusOK); body["away"] != nil || body["changed"] != true ||
+		body["tried_by"] != "next_start" {
+		t.Errorf("a check is answered %v", body)
+	}
+	body := patch("?confirm=core-1", http.StatusAccepted)
+	if away, _ := body["away"].(map[string]any); away["state"] != "stopped" || body["node"] != "core-1" || body["tried_by"] != "next_start" {
+		t.Errorf("a change is answered %v, want what the node says of itself", body)
+	}
+	if asked := []engine.SettingsChange{want, made}; !reflect.DeepEqual(node.changes, asked) {
+		t.Errorf("the node was asked %+v, want %+v", node.changes, asked)
+	}
+	node.refuse = &engine.SettingsRefusal{Code: engine.SettingsManaged, Tool: "ansible"}
+	body = patch("?confirm=core-1", http.StatusConflict)
+	if byHand, _ := body["change"].(map[string]any); body["error"] != "node_settings_managed" ||
+		!strings.Contains(fmt.Sprint(byHand["give"]), "max_concurrent: 4") {
+		t.Errorf("one that it refuses is answered %v, want what to change by hand", body)
+	}
+}
+
 // ONCE IT WAS TOLD TO START ITS ENGINE A NODE IS STARTING, whichever way it was told, and what the
 // last one failed at is no longer said: whoever waits for the node here would end at it.
 //
@@ -446,14 +516,15 @@ func TestAFailedNodeToldToStartIsStarting(t *testing.T) {
 		t.Errorf("/ready = %d %v, want %q", rec.Code, body, api.ReasonStarting)
 	}
 	for method, path := range map[string]string{http.MethodGet: "/fleet",
-		http.MethodPost: "/fleet/start/core-1?confirm=core-1"} {
+		http.MethodPost:  "/fleet/start/core-1?confirm=core-1",
+		http.MethodPatch: "/fleet/settings/core-1?confirm=core-1"} {
 		if rec, body = askBoot(t, boot.Handler(), method, path); rec.Code != http.StatusServiceUnavailable ||
 			body["error"] != string(httpjson.CodeStarting) || rec.Header().Get("Retry-After") != "10" {
 			t.Errorf("%s %s = %d %v (Retry-After %q), want a starting node's", method, path, rec.Code, body,
 				rec.Header().Get("Retry-After"))
 		}
 	}
-	if len(node.orders) != 0 {
-		t.Errorf("a node that starts was told %+v", node.orders)
+	if len(node.orders) != 0 || len(node.changes) != 0 {
+		t.Errorf("a node that starts was told %+v, and to change %+v", node.orders, node.changes)
 	}
 }

@@ -749,10 +749,10 @@ type Reading struct {
 	HoldsTurnedAwaySeat string
 	HoldsTurnedAwayFor  time.Duration
 
-	// SealedBoxWaits is how many conversations of this node's agents have messages
-	// waiting for their box, sealed to move, to be restored, SealedBoxSeat and
+	// SealedBoxWaits is how many conversations of this node's agents wait for their
+	// box, to be restored or to be kept by the node it is on, SealedBoxSeat and
 	// SealedBoxFor the one waiting longest and for how long, and SealedBoxWhy what
-	// its last try failed for. Zero where none waits.
+	// its last try or look found. Zero where none waits.
 	SealedBoxWaits int
 	SealedBoxSeat  string
 	SealedBoxFor   time.Duration
@@ -2209,9 +2209,12 @@ var table = []rule{
 			"with two such nodes, restart either one first. A refused write gets no answer, so what depends on it ends " +
 			"at its deadline and names the wait, not the disk. Where a stream has several copies, restart one " +
 			"node at a time and keep the others running: a second copy that stops ends the stream's writes for " +
-			"everybody. Restart it even while another node raises stream_copy_short, a refill under way included, " +
-			"which may be waiting for just that; where that alarm names this node alone as holding a stream whole, " +
-			"copy stream.store_dir while the node is stopped. See docs/guides/deployment.md, A stream that is no " +
+			"everybody. Until then the node gives up the reading it leads on such a stream to one that still " +
+			"writes it (consumer_leads_handed_over), and no other copy is measured by this one. " +
+			"Restart it even while another node raises stream_copy_short, a refill under way included, " +
+			"which may be waiting for just that; but where that alarm says to restart the node that raises it, " +
+			"do that first, and where it says to copy this node's stream.store_dir first, copy it while the " +
+			"node is stopped. See docs/guides/deployment.md, A stream that is no " +
 			"longer written.",
 	},
 	{
@@ -2301,12 +2304,12 @@ var table = []rule{
 		local: true,
 		title: "An agent's last work cannot be reached",
 		person: "An agent's last work cannot be stored or read back, so its messages may wait. " +
-			"Check that the file storage answers.",
+			"Check that the file storage answers and every node runs.",
 		fires: func(r Reading) (string, bool) {
 			var said []string
 			if r.SealedBoxWaits > 0 && r.SealedBoxFor > SealedBoxAlarm {
-				said = append(said, fmt.Sprintf("%d conversation(s) of this node's agents wait for their box to be "+
-					"restored, %s's for %s, past %s; what failed last: %s", r.SealedBoxWaits, r.SealedBoxSeat,
+				said = append(said, fmt.Sprintf("%d conversation(s) of this node's agents wait for their box, "+
+					"%s's for %s, past %s; what was found last: %s", r.SealedBoxWaits, r.SealedBoxSeat,
 					spoken(r.SealedBoxFor), spoken(SealedBoxAlarm), r.SealedBoxWhy))
 			}
 			if r.SealsPutOff > 0 && r.SealsPutOffFor > SealedBoxAlarm {
@@ -2320,8 +2323,9 @@ var table = []rule{
 			"without, and a box that cannot be sealed stays on the node's disk until less than 5 GiB is free, or " +
 			"past a kept_boxes_max_bytes you set, where the oldest are deleted. The detail says what did not answer: " +
 			"the object store holding the box (its endpoint, its credentials, the network between), the executor log or the coordination store, a registry a setup " +
-			"step downloads from, a node a rolling upgrade has yet to reach, or the node keeping the box. Where that " +
-			"node runs and doesn't answer, check the network between the two and restart it; where its engine doesn't " +
+			"step downloads from, a node a rolling upgrade has yet to reach, or the node that keeps the box or has yet " +
+			"to keep it. A node that went silent is waited for until host_grace_seconds are over, which the detail " +
+			"counts down. Where that node runs and doesn't answer, check the network between the two and restart it; where its engine doesn't " +
 			"start, its log says why. Stopped (`crewlet fleet stop`), or evicted (`crewlet retention evict`), it is " +
 			"waited for no longer and the turn starts in a new box. The node looks again every five " +
 			"minutes at most, spending no delivery, and the turn runs once all of it answers. The " +
@@ -3368,10 +3372,10 @@ func (r Reading) stoppedWritesSaid() string {
 		return "this node's broker could no longer write its list of streams, so it switched its streams off: the fleet " +
 			"goes on without it, with one copy fewer, and this node runs on as a client of the others"
 	case r.StoppedWritesAll:
-		return "this node's broker switched all its streams off: it writes and reads none of them"
+		said = "this node's broker switched all its streams off: it writes and reads none of them"
 	case r.StoppedWritesStream == "":
 		said = "this node's broker no longer writes its copy of the list of streams, and refuses nearly every request " +
-			"about streams and consumers for the whole fleet: turns stand still on every node"
+			"about streams and consumers for the whole fleet: turns stand still on every node, and no short copy is refilled"
 		if r.StoppedWritesKept != "" {
 			said += ". It can't step aside: " + r.StoppedWritesKept
 		}
@@ -3390,10 +3394,10 @@ func (r Reading) stoppedWritesSaid() string {
 				"goes on while most copies are written", r.StoppedWritesStream, r.StoppedWritesCopies)
 		}
 	}
-	if r.StoppedWrites > 1 {
+	if r.StoppedWrites > 1 && !r.StoppedWritesAll {
 		said += fmt.Sprintf(", and %d more", r.StoppedWrites-1)
 	}
-	return said
+	return said + "; it writes again only once this node is restarted, with its volume well"
 }
 
 // EvaluateLocal reports every [LocalKinds] alarm currently true, in the

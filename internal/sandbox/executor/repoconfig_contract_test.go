@@ -19,13 +19,15 @@ import (
 // addsEvery where its harness loads a checkout's config only as a root its
 // run adds, so every checkout trusted at its digest must be one; trusts, the
 // directories its harness's own trust holds after the run, as the run
-// observed it, nil for a runner that writes none; harness, whose config the
+// observed it, nil for a runner that writes none; release, the one its stand-in
+// says it is, where the box's own is older than what the row is about; harness, whose config the
 // checkouts hold and the seat trusts, Antigravity's where unset; and starts,
 // whether it starts in the first checkout, which it must then trust.
 type trustRow struct {
 	addsEvery bool
 	starts    bool
 	harness   repoconfig.Harness
+	release   string
 	trusts    func(t *testing.T, box sandbox.Sandbox, run trustObserved) []string
 }
 
@@ -71,8 +73,29 @@ var trustRows = map[string]trustRow{
 		}
 		return settings.TrustedWorkspaces
 	}},
-	executor.ClaudeCodeName: {},
-	executor.CodexName:      {},
+	// Claude Code trusts the projects of its state whose dialog was accepted, and loads
+	// all of the directory it starts in whatever that says, so that one counts as trusted.
+	executor.ClaudeCodeName: {starts: true, harness: repoconfig.ClaudeCode, release: "2.1.358", trusts: func(t *testing.T,
+		box sandbox.Sandbox, run trustObserved) []string {
+		var state struct {
+			Projects map[string]struct {
+				Accepted bool `json:"hasTrustDialogAccepted"`
+			} `json:"projects"`
+		}
+		if raw := boxFile(t, box, box.Home()+"/trust.state"); raw != "" {
+			if err := json.Unmarshal([]byte(raw), &state); err != nil {
+				t.Fatalf("Claude Code's state: %v", err)
+			}
+		}
+		trusted := []string{run.cwd}
+		for dir, project := range state.Projects {
+			if project.Accepted {
+				trusted = append(trusted, dir)
+			}
+		}
+		return trusted
+	}},
+	executor.CodexName: {},
 	// Copilot trusts the folders its config.json lists, and the directory it
 	// starts in under COPILOT_ALLOW_ALL=true or a prompt-mode switch.
 	executor.CopilotName: {starts: true, harness: repoconfig.Copilot, trusts: func(t *testing.T, box sandbox.Sandbox,
@@ -106,6 +129,7 @@ var trustRows = map[string]trustRow{
 // trustScenario records, from the harness's stand-in, the argv of its shell
 // and every process above it, its environment and its directory.
 const trustScenario = `pwd -P > "$HOME/trust.cwd"
+cat "${CLAUDE_CONFIG_DIR:-/nowhere}/.claude.json" > "$HOME/trust.state" 2> /dev/null
 env > "$HOME/trust.env"
 p=$$; : > "$HOME/trust.argv"
 while [ -n "$p" ] && [ "$p" -gt 1 ]; do tr '\0' '\n' < /proc/$p/cmdline >> "$HOME/trust.argv"; echo >> "$HOME/trust.argv"; p=$(sed -n 's/^PPid:[[:space:]]*//p' /proc/$p/status); done
@@ -139,6 +163,10 @@ func TestARunAddsOnlyCheckoutsItsSeatTrusts(t *testing.T) {
 			t.Parallel()
 			runner, box := boxed(t)
 			harness := cmp.Or(row.harness, repoconfig.AntigravityCLI)
+			if row.release != "" {
+				writeBoxStandIn(t, box, executor.PathsFor(box).BinDir()+"/claude", "#!/bin/sh\ncase \"$1\" in --version) echo '"+
+					row.release+" (Claude Code)'; exit 0;; esac\n"+scenarioRun)
+			}
 			workspace := sandbox.Workspace(box.Home())
 			trustedOnes, req := plantTrustCheckouts(t, workspace, harness)
 			if err := box.WriteFile(t.Context(), box.Home()+"/scenario.sh", []byte(trustScenario)); err != nil {

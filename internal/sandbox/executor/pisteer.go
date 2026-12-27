@@ -74,6 +74,10 @@ type piExtensionSettings struct {
 	// Checkouts is how the extension hands a checkout cloned during the run
 	// its instructions and skills, nil where the box has no note helper.
 	Checkouts *piNestedHand `json:"checkouts,omitempty"`
+	// Sections is the file of the checkouts there at launch ([Paths.PiCheckoutSections]),
+	// which the extension adds to Pi's context files behind AgentDir's own.
+	Sections string `json:"sections,omitempty"`
+	AgentDir string `json:"agentDir,omitempty"`
 	// Record is where the script says which session the run continues
 	// ([Paths.SessionRecord]), which the extension holds pi to.
 	Record string `json:"record,omitempty"`

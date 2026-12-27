@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/api/configapi"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/configplane"
 	"github.com/crewlet/crewlet/internal/coord"
@@ -55,8 +56,15 @@ func startReconciler(ctx context.Context, e *engine.Engine, boot *config.Bootstr
 	if err != nil {
 		return nil, fmt.Errorf("node identity: %w", err)
 	}
-	if err = seedCompany(ctx, db, plane, e.Backends().Queue, plan, cipher,
-		nodeID, e.Buildable, log); err != nil {
+	if err = seedCompany(ctx, db, keepingPlane{Plane: plane, modules: e.Modules(), cipher: cipher},
+		e.Backends().Queue, plan, cipher, nodeID, func(c *config.Company) error {
+			// THE FILE'S MODULES ARE READ HERE, its load having had only a
+			// file to go by: the engine is up, and with it the object store.
+			if invalid := c.JudgeModules(ctx, e.Modules(), (*config.Company).ValidateRunnable); invalid != nil {
+				return invalid
+			}
+			return e.Buildable(c)
+		}, log); err != nil {
 		return nil, err
 	}
 	reconciler, err := e.NewReconciler(ctx, engine.ReconcilerOptions{
@@ -65,7 +73,7 @@ func startReconciler(ctx context.Context, e *engine.Engine, boot *config.Bootstr
 		// WHAT THE ENGINE STARTED ON, which is what it serves until an
 		// apply succeeds: the fleet view's row says so while this node
 		// refuses the fleet's revision, and the boot row moves only from it.
-		Booted: plan.boot,
+		Booted: plan.booted(),
 		OnApply: func(epoch int64, status configplane.ApplyStatus) {
 			log.InfoContext(ctx, "config_revision_applied",
 				"epoch", epoch, "status", string(status))
@@ -84,6 +92,34 @@ func startReconciler(ctx context.Context, e *engine.Engine, boot *config.Bootstr
 			"hint", reconcileHint(boot, e.Company() != nil))
 	}
 	return reconciler, nil
+}
+
+// keepingPlane has the company keep the packages of a revision's modules before
+// a boot points the fleet at it: whichever way the boot came by the revision,
+// no other node is sent for a package only this one has.
+//
+// NOT FOR A RESTORE, which puts back what the fleet ran already.
+type keepingPlane struct {
+	coord.Plane
+	modules configapi.Modules
+	cipher  secrets.Cipher
+}
+
+func (p keepingPlane) Activate(ctx context.Context, r coord.ActivationRequest) (coord.Activation, error) {
+	if !r.Restore {
+		document, err := secrets.Open(p.cipher, r.Payload)
+		if err != nil {
+			return coord.Activation{}, err
+		}
+		company, err := config.DecodeCompany(document)
+		if err != nil {
+			return coord.Activation{}, err
+		}
+		if err := p.modules.Keep(ctx, company.Modules); err != nil {
+			return coord.Activation{}, err
+		}
+	}
+	return p.Plane.Activate(ctx, r)
 }
 
 // reconcileHint is what a failed first reconcile tells the operator, which

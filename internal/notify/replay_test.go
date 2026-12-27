@@ -563,6 +563,37 @@ func TestARunningReplayHoldsBackWhatItsBuildCannotRead(t *testing.T) {
 	})
 }
 
+// A COPY THAT WAITS ON THIS NODE'S SETTINGS IS DELIVERED ONCE THEY ARE READ OR
+// CHANGE, with no restart: they change as a node runs, unlike its build.
+//
+// Mutation: hold back every passed copy, and an app's first events wait in the
+// dead letters for the node's next start.
+func TestARunningReplayTriesAgainWhatWaitsOnItsSettings(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var caughtUp atomic.Bool
+		h := newService(t, func(o *notify.Options, _ *harness) {
+			o.Behind = func(time.Time) bool { return !caughtUp.Load() }
+		})
+		start(t, h.svc)
+		ev := events.New(types.RawWebhook{Body: map[string]any{"id": "1"}, Headers: map[string]string{},
+			SettingsAt: time.Now()}, events.NewTrace())
+		ev.Source = "desk"
+		staged(t, h, "an app connected since", ev)
+		time.Sleep(notify.ReplayPoll + time.Second)
+		synctest.Wait()
+		if left := inboundLetters(t, h.q, notify.UnhandledSubject()); len(left) != 1 {
+			t.Fatalf("a node behind the copy's settings left %d copies, want it kept", len(left))
+		}
+
+		caughtUp.Store(true)
+		time.Sleep(notify.ReplayRetry + notify.ReplayPoll)
+		synctest.Wait()
+		if left := inboundLetters(t, h.q, notify.UnhandledSubject()); len(left) != 0 {
+			t.Errorf("a node that caught up left %d copies, want none", len(left))
+		}
+	})
+}
+
 // refusingWakes is a queue whose wakes the broker does not take while refusing
 // is set, and that refuses the wake tooLarge as too large, always.
 type refusingWakes struct {

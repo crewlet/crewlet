@@ -29,12 +29,13 @@ import (
 type wayIn struct {
 	*coordmem.Fleet
 	broker *memory.Broker
+	leases *coordmem.Backend
 	mu     sync.Mutex
 	// blocked and lost are what keeps the way from being made, and from being used, and hangs
 	// is how many reads of the record go unanswered.
 	blocked, lost error
 	hangs         int
-	// live is who holds a presence, by the node's id.
+	// live is who holds a presence, by the node's id, beside those that the fleet's nodes hold.
 	live         map[string]string
 	made, closed int
 	// writes sees each write of the record before it is made.
@@ -42,7 +43,7 @@ type wayIn struct {
 }
 
 // into is the way to f, from beside its nodes.
-func into(f *toldFleet) *wayIn { return &wayIn{Fleet: f.record, broker: f.broker} }
+func into(f *toldFleet) *wayIn { return &wayIn{Fleet: f.record, broker: f.broker, leases: f.leases} }
 
 // is has change say what the way is like from now on.
 func (w *wayIn) is(change func()) {
@@ -92,10 +93,19 @@ func (w *wayIn) reach(ctx context.Context) (*fleetReached, error) {
 	}
 	w.made++
 	return &fleetReached{records: w, orders: q, wire: wire,
-		live: func(context.Context) (map[string]string, error) {
+		live: func(ctx context.Context) (map[string]coord.Lease, error) {
+			held, err := w.leases.ListLive(ctx, coord.ClassNode)
+			out := map[string]coord.Lease{}
+			for _, lease := range held {
+				node, _ := coord.NodeID(lease.Resource)
+				out[node] = lease
+			}
 			w.mu.Lock()
 			defer w.mu.Unlock()
-			return w.live, nil
+			for node, process := range w.live {
+				out[node] = coord.Lease{Resource: coord.NodeResource(node), Owner: process}
+			}
+			return out, err
 		},
 		close: func() {
 			_ = q.Stop(context.WithoutCancel(ctx))
@@ -133,7 +143,7 @@ func (w *wayIn) down(t *testing.T, boot, follows string, failed coord.NodeFailur
 			<-n.ended
 		}
 		synctest.Wait()
-		n.letGo(context.WithoutCancel(t.Context()))
+		n.letGo(context.WithoutCancel(t.Context()), nil)
 	})
 	return n
 }
@@ -907,7 +917,7 @@ func TestAStoppedNodeSaysSoForAsLongAsSomethingAnswersForIt(t *testing.T) {
 				entry.Failed != nil || *whoStopped(entry) != want {
 				t.Fatalf("the record says %+v (standing: %v), want a node that %+v had stopped", entry, stands, want)
 			}
-			if others, err := b.away.others(t.Context()); err != nil || len(others) > 0 {
+			if others, err := b.away.others(t.Context(), standsAway); err != nil || len(others) > 0 {
 				t.Fatalf("it holds another node up: %+v (%v)", others, err)
 			}
 		}

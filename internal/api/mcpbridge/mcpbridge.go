@@ -419,6 +419,12 @@ type Session struct {
 	// every call's id as none.
 	CallIDMeta string
 
+	// NamesTool reports whether name is how the box's harness shows its model tool, as
+	// the server named server lists it, by the runner that starts the box
+	// (sandbox.OpenedJob.NamesTool): what a tool a call's arguments name is read by
+	// ([binding.ownNames]). Nil reads only the names the bridge lists.
+	NamesTool func(name, server, tool string) bool
+
 	// Surface is the live tool surface: the SAME object a tool loop executes
 	// against. A seat's is its [*tools.Surface] bound to the run's turn
 	// ([tools.Surface.ForTurn]); [Bridge.Open] refuses one that names no seat.

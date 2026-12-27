@@ -336,8 +336,9 @@ func (c peopleChanges) CreatePerson(ctx context.Context, by estate.ChangeAuthor,
 // use it: this node's own writer, and while its identity copy is out of service,
 // another data node's for the changes that take access away or give it.
 type PeopleWriter struct {
-	// Writer is this node's, as the caller. EVERY CHANGE NOT OVERRIDDEN BELOW is
-	// its own, on whatever this node's copy allows.
+	// Writer is this node's, as the caller. A CHANGE NOT OVERRIDDEN BELOW is its own,
+	// on whatever this node's copy allows, so each one the people pages make is: put to
+	// another node while the copy is out of service, or refused.
 	*iamdomain.Writer
 
 	engine   *Engine
@@ -642,6 +643,24 @@ func (w PeopleWriter) SetIssuerLink(ctx context.Context, in iamdomain.IssuerLink
 			return x.RemoveIssuerLink(ctx, estate.PeopleChange{Target: in.PersonID, Reason: in.Reason, OpID: in.OpID})
 		}, unknownEnd)
 	return ended.Result, err
+}
+
+// IssuePasswordLink gives somebody a one-time password link
+// ([iamdomain.Writer.IssuePasswordLink]), which no other node does for this one.
+func (w PeopleWriter) IssuePasswordLink(ctx context.Context, in iamdomain.PasswordLinkIssue) (statelog.Result, error) {
+	if w.out(ctx) {
+		return statelog.Result{}, iamdomain.ErrOwnCopyNeeded
+	}
+	return w.Writer.IssuePasswordLink(ctx, in)
+}
+
+// SetIdentity changes a login, a seat or both ([iamdomain.Writer.SetIdentity]), which
+// no other node does for this one.
+func (w PeopleWriter) SetIdentity(ctx context.Context, in iamdomain.IdentityEdit) (statelog.Result, error) {
+	if w.out(ctx) {
+		return statelog.Result{}, iamdomain.ErrOwnCopyNeeded
+	}
+	return w.Writer.SetIdentity(ctx, in)
 }
 
 // CancelInvitation withdraws an invitation ([iamdomain.Writer.CancelInvitation]).

@@ -42,7 +42,6 @@ const (
 	copilotDirsFile    = "dirs"
 	copilotKeptFile    = "kept"
 	copilotSetsFile    = "sets"
-	copilotStartFile   = "start"
 	copilotTrustedFile = "trusted"
 )
 
@@ -51,7 +50,7 @@ const (
 // static budget had no room for. No checkout's name holds it.
 const copilotNotStarted = "/"
 
-// copilotSet is one checkout's launch set: its section of the home
+// copilotSet is one checkout's launch set: its section of the run's
 // instruction file and the instruction directory Copilot is pointed at, either
 // "" where it has none; start where Copilot reads both itself, as the checkout
 // it starts in, so a launch that keeps the set hands neither.
@@ -212,7 +211,7 @@ func copilotStart(state string, handed []launched, kept map[string]bool) (bool, 
 			return false, err
 		}
 	}
-	return dir != "", os.WriteFile(filepath.Join(state, copilotStartFile), []byte(dir), 0o600)
+	return dir != "", os.WriteFile(filepath.Join(state, startFile), []byte(dir), 0o600)
 }
 
 // unclaim takes name off state's handed checkouts, before the harness starts

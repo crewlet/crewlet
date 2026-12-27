@@ -2,6 +2,8 @@ package engine
 
 import (
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -14,25 +16,31 @@ import (
 // within moments of its start, that this node's rows compare with nothing of. The reanchor then
 // opens the generation after it, and writes go on beside that floor.
 //
-// A READMISSION IS NOT LET PAST IT, and says why: A's position is judged against that floor, and
-// nothing failed to be read.
+// IT CAN TAKE THAT BACK: A's position and that floor are both of A's generation, whatever this
+// node's rows are at, and in a fleet of two nobody else is there to ask. A counts again then:
+// B goes no further without A's rows, and adopts them.
 //
-// Mutations: ask the floor of that eviction too; tell the readmission that the bound couldn't be
-// read.
+// Mutations: ask the floor of that eviction too; judge the readmission at the generation of this
+// node's rows.
 func TestANodeLeftBehindEvictsAPeerThatTrimmed(t *testing.T) {
 	t.Parallel()
+	t.Run("and goes on without it", func(t *testing.T) { t.Parallel(); evictsThePeerThatTrimmed(t, false) })
+	t.Run("and takes it back", func(t *testing.T) { t.Parallel(); evictsThePeerThatTrimmed(t, true) })
+}
+
+func evictsThePeerThatTrimmed(t *testing.T, takesBack bool) {
 	d := stageRestoredBroker(t)
 	loseAlarmsOfA(t, d)
-	reanchorsAndOffers(t, &d.a, d.cfg)
-	ea, back := bootNode(t, &d.a, d.cfg)
+	_, offered := reanchorsAndOffers(t, &d.a, d.cfg)
+	ea, ba := bootNode(t, &d.a, d.cfg)
 	domain := worklet.Domain{}.Name()
 	waitUntil(t, 20*time.Second, "A's trim to publish its floor", func() bool {
 		row, found, err := ea.backends.Fleet.Floor(t.Context(), domain)
 		return err == nil && found && row.Generation == 1
 	})
-	stopNode(ea, back)
+	stopNode(ea, ba)
 
-	e, _ := bootNode(t, &d.b, d.cfg)
+	e, back := bootNode(t, &d.b, d.cfg)
 	running := e.core.Load().log.Domain(domain)
 	waitUntil(t, 20*time.Second, "B to see that A went past it", func() bool {
 		e.core.Load().log.publishPositions(t.Context())
@@ -42,11 +50,28 @@ func TestANodeLeftBehindEvictsAPeerThatTrimmed(t *testing.T) {
 		OpID: statelog.NewOpID(time.Now(), "gone-for-good"), By: gateOperator, Force: true}); err != nil || !res.Complete() {
 		t.Fatalf("B's eviction of A = %+v, %v, want every log to hold it", res, err)
 	}
-	_, err := e.core.Load().gate.Readmit(t.Context(), GateRequest{Node: d.a.Node.ID,
-		OpID: statelog.NewOpID(time.Now(), "back"), By: gateOperator})
-	var unjudged *ReadmissionUnjudged
-	if !errors.As(err, &unjudged) || !unjudged.Behind || unjudged.Log != domain {
-		t.Fatalf("B's readmission of A = %v, want it unjudged because B is behind A's reanchor of %s", err, domain)
+	if takesBack {
+		res, err := e.core.Load().gate.Readmit(t.Context(), GateRequest{Node: d.a.Node.ID,
+			OpID: statelog.NewOpID(time.Now(), "back"), By: gateOperator})
+		if err != nil || !res.Complete() {
+			t.Fatalf("B's readmission of A = %+v, %v, want every log to hold it", res, err)
+		}
+		// WHAT THE OPERATOR IS TOLD, on the log it is about: what other logs say ([ReanchorView.Splitting]) isn't
+		// sure to be there, since B's rows may hold nothing of one that A re-anchored too.
+		adopt := fmt.Sprintf("%q has re-anchored it past this node. Adopt its snapshot instead", d.a.Node.ID)
+		view, err := e.ReanchorStatus(t.Context(), running.spec.Name)
+		if err != nil || view.Case != "" || !strings.Contains(view.Refusal, adopt) {
+			t.Fatalf("with A back the status on B says case %q, refused with %q (%v), want none, and %q",
+				view.Case, view.Refusal, err, adopt)
+		}
+		plan, err := e.Reanchor(t.Context(), ReanchorRequest{Stream: running.spec.Name, By: reanchorOperator,
+			Confirm: statelog.ConfirmationOf(view.CreatedAt), Force: true, Discard: true})
+		if !errors.Is(err, statelog.ErrReanchorRefused) || !strings.Contains(toldOrError(err), adopt) {
+			t.Fatalf("with A back a reanchor on B = %+v, %v, want it refused with %q", plan, err, adopt)
+		}
+		stopNode(e, back)
+		adoptsTheOffer(t, &d.b, d.cfg, offered, 1)
+		return
 	}
 	view, err := e.ReanchorStatus(t.Context(), running.spec.Name)
 	if err != nil {

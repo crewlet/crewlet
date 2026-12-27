@@ -1586,7 +1586,7 @@ platform_mail:            # optional: the mail hook an invitation's link is
 
 **`operate` lets whatever runs this engine operate it with one credential and no admin token.** The credential opens the [`/operate/` routes](../guides/operate.md) and nothing else; Tier A holds only its SHA-256, so this file opens nothing. A credential under the `api.auth.tokens` length floor is never admitted, even where its digest is set, and the routes answer only the blocks `allowed_sources` lists. `crewlet validate` refuses a digest that is not 64 lowercase hex characters, a digest of any `api.auth.tokens` value, a digest without `allowed_sources` and `backup_dir` (or either without the digest), a source that is a bare address or every address, a relative `backup_dir`, and a `backup_limit` past 100.
 
-**The sign-in policy is the company's; `api.auth.limits` bounds it on this node.** Second factor, shortest password, session lifetime, idle limit and step-up window are Tier B (`sign_in`, see [Sign-in](#sign-in)), changed from Settings › Sign-in policy without a restart. An administrator reads them, this node's limits and what it enforces through the [`sign_in_policy`](../reference/api-endpoints.md#queries) question. Changing a limit is an edit to this file and a restart.
+**The sign-in policy is the company's; `api.auth.limits` bounds it on this node.** Second factor, shortest password, session lifetime, idle limit and step-up window are Tier B (`sign_in`, see [Sign-in](#sign-in)), changed from Settings › Sign-in policy without a restart. An administrator reads them, this node's limits and what it enforces through the [`sign_in_policy`](../reference/api-endpoints.md#queries) question. Changing a limit is [a change of this node's settings](../guides/node-settings.md#changing-a-setting), which restarts the node.
 
 **`crewlet validate` prints warnings as well as refusals.** The exit code turns on refusals alone, so CI gates on what cannot run and still prints what an operator should read. A warning is a valid configuration with a consequence: a declined fsync's window, a trim that never advances until somebody acknowledges a backup, a `stream.cluster.peers` entry left out of the member count (this node's own route or a repeat), an `ingress` node that binds no port, a `gitlet` block on a node that serves no git, a unit keyed on a name somebody will rename, a company with no human seat (it can admit nobody). Given both files it also prints warnings neither raises alone (a company hosting code on a fleet's default object store; a Gitlet node whose cache budget cannot hold a repository at its size limit); a configuration write answers them too. See [Warnings across the two tiers](../concepts/configuration.md#warnings-across-the-two-tiers).
 Most deployments never run `validate` (an image, chart or operator renders the document and starts the node), so `crewlet run` logs every Tier A warning at every start, one `config_advisory` line at `WARN` each, into the log file when there is one, judged with that run's flags folded in (see [`crewlet run`](../reference/cli.md#every-start-says-what-its-tier-a-is-worth-knowing)). Every node logs a company's advisories once per epoch it applies; a company seeded with `-company` gets no other report (see [What an applied company is worth knowing](../concepts/configuration.md#what-an-applied-company-is-worth-knowing)).
@@ -1903,6 +1903,56 @@ integrations:
 - **`search_console`**: Google Search Console, with Site Verification and the Indexing API, reached through engine tools as each agent seat's own Google growth identity, which the engine makes in the Google Cloud connection's identity project; it needs `google_cloud` on with its `provisioning` block, and holds no secret. `sites` (optional, at most 1,000) narrows the properties agents may be given, each as Search Console writes it: a URL prefix with its scheme and trailing slash (`https://www.example.com/`) or a domain (`sc-domain:example.com`); `approvers` (optional) routes an agent's held admin acts to those people first, though only an administrator answers one. Each seat's access is `roles[].integrations.search_console`, with `enabled`, `level` (`read`, the default, `operate` or `administer`) and `sites` (at least one when enabled). See [Google Search Console](../integrations/google-search-console.md).
 - **`google_play`**: Google Play, reached through engine tools as each agent seat's own Google growth identity, like `google_analytics`; it needs `google_cloud` on with its `provisioning` block, and holds no secret. `apps` (optional) lists the package names agents may be given; `developer_accounts` (optional) names the developer accounts whose users and permissions may be asked about; `reports_buckets` (optional) names each account's monthly reports bucket, read by the company reader; `console_apps` (optional) maps each package name to its Play Console `<developer account>/<app>` IDs, so Ask Crewlet can link the app's console pages; `approvers` (optional) routes held acts first. Each seat's access is `roles[].integrations.google_play`, with `enabled`, `level` (`read`, the default, `operate` or `administer`) and `apps` (at least one when enabled). See [Google Play](../integrations/google-play.md).
 - **`transports`**: outbound delivery transports (e.g. `email`). The GitLab transport is derived from its section above; this list adds others. Jira and Confluence are inbound-only: an agent's writes go through its own MCP tools under its own credential, never the engine. Slack's transport is per seat, derived from each role's own app credentials, so it is not listed here either.
+
+## Modules
+
+`modules` lists the integrations the company installed beside the engine's own. Each has a name, which is what the company connects it by, and says which package that is:
+
+```yaml
+modules:
+  stripe:
+    source: ghcr.io/acme/crewlet-stripe   # where it was published; absent for one added as a file
+    version: 2.1.0                         # as its author numbers it
+    digest: "sha256:9f2c…"                 # the package's SHA-256, which is what runs
+```
+
+- **The digest decides.** The engine fetches the package with that digest and refuses any other bytes, wherever they come from. The package has to say the version you write.
+- **A change that names a module fetches its package**, checks it and has the company keep it in its [object store](../concepts/object-store.md), and only then takes effect. A package that can't be fetched, isn't the one the digest names or can't be kept refuses the change at `modules.<name>`, saying why, and nothing changes.
+- **An installed module needs no registry.** Every node reads the package from the object store and saves a copy in `modules/` beside its database, which is what it starts from while the object store is still coming up. A node with neither starts without its company, says so in its log (`module_not_on_this_node`) and applies the company once it has read the package.
+- **Going back works for as long as revisions are kept.** A package stays until 400 days after the settings stopped naming it. Later than that the engine fetches it from `source` again, by its digest.
+- **Only public registries**, over https. A package from anywhere else is added as a file and has no `source`: the company's nodes hold the only copies.
+- **A name** is small letters, digits and single underscores, beginning with a letter, at most 40 characters, and not that of an integration the engine has itself. A company names at most 100 modules.
+
+### Connecting an installed module
+
+A module is connected under `integrations`, beside the engine's own, with the answers to its form:
+
+```yaml
+integrations:
+  stripe:
+    settings:
+      account: acme
+      secret_key: "${STRIPE_SECRET_KEY}"   # a secret: write the name it is kept under
+  stripe_eu:                               # a second account at the same app
+    module: stripe
+    settings: {account: acme-eu, secret_key: "${STRIPE_EU_SECRET_KEY}"}
+
+roles:
+  - name: Billing
+    integrations:
+      stripe:
+        enabled: true
+        settings: {nickname: billing-bot}
+```
+
+- **The module says what it asks**: which settings there are, what each may hold and which of them is a secret. A change with an answer that doesn't fit, or to a question the module doesn't ask, is refused at that setting. One that is only missing is a warning, since some apps show their key only once they have the connection's address.
+- **An agent is off until its part says `enabled: true`.** The `settings` there answer what the module asks about each agent. An agent's own secret is never one of them. Turning an agent on, or changing one of its answers, takes an administrator, as for every integration.
+- **Texts go in quotes** where YAML would read something else: an account number is a text.
+- **A secret is masked wherever the settings are shown.** On a node that couldn't read the module's package every answer is, because only the package says which of them is a secret.
+- **The engine looks after the connection** as it does for its own integrations: it signs in on the [reconcile loop's](../concepts/integration-reconcile.md) cadence, and says in **Settings → Integrations** what is missing, refused or about to expire. A secret the app needs and nobody has, such as the one its events are signed with, the engine makes once and never replaces.
+- **What the engine keeps for a connection** isn't in the settings. It is sealed under a name of its own: `MODULE_STRIPE__SIGNING_SECRET` for the company's, `MODULE_STRIPE__TOKEN__ADA` for one agent's. Disconnecting deletes all of it. A secret the settings name stays.
+- **Its events arrive at `/webhooks/<connection>`**, or at `/webhooks/<connection>/<agent>` for a module with an address per agent, and wake [whom the module's file says](../concepts/event-system.md#a-modules-event-wakes-agents). A connection taken out of the settings takes none from then on: its address answers `404`.
+- **A name under `integrations`** that is neither an integration of the engine's own nor an installed module's is refused. A second connection to one module takes a name of its own and says which `module` it is.
 
 ## Knowledge
 

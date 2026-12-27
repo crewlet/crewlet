@@ -808,9 +808,10 @@ func retentionReanchor(environ config.Source, args []string, stdout, stderr io.W
 					"register cannot be read, or the usage log no longer "+
 					"holds records these rows lack. It overrides a peer that "+
 					"has already re-anchored the stream, or another one, only where the "+
-					"refusal says so (that log was built again and has lost its first "+
-					"records since). Otherwise that peer's rows are the fleet's history "+
-					"in the new generation, and this node adopts its snapshot instead")
+					"refusal says so (this node can evict nobody there). Otherwise that "+
+					"peer's rows are the fleet's history in the new generation, and this "+
+					"node adopts its snapshot instead. It never goes past a node that "+
+					"still runs and holds what this one lacks")
 			discard = fs.Bool("discard", false,
 				"re-anchor although records are then applied on no node: "+
 					"those a RESTORED log holds that this node's rows do not (written "+
@@ -921,9 +922,17 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 		Case       statelog.ReanchorCase `json:"case"`
 		Cursor     uint64                `json:"cursor"`
 		Discarded  *statelog.TailRecord  `json:"discarded"`
+		OpenerGone uint32                `json:"opener_gone"`
 		Gone       *statelog.GoneRecords `json:"gone"`
 		GivenUp    []statelog.GivenUp    `json:"given_up"`
 		Evicted    int                   `json:"void_of_evicted"`
+		Then       uint32                `json:"then"`
+		Over       uint32                `json:"over"`
+		Holders    []string              `json:"holders"`
+		HoldsMore  bool                  `json:"holds_more"`
+		Lost       statelog.HeldRecords  `json:"lost"`
+
+		KeptOut []statelog.EvictedThere `json:"evicted"`
 	}
 	if err := client.patiently(reanchorRequestTimeout).post(ctx,
 		path, &answer); err != nil {
@@ -945,6 +954,12 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 	case answer.Case == statelog.ReanchorRepeated:
 		from = fmt.Sprintf("from this node's own checkpoint again, after sequence %d",
 			answer.Cursor)
+	case answer.Case == statelog.ReanchorReplaced && answer.Over > 0:
+		from = fmt.Sprintf("from where it and the rows this node has now agree, after sequence %d, "+
+			"through every record of generation %d", answer.Cursor, answer.Over)
+	case answer.Case == statelog.ReanchorReplaced:
+		from = fmt.Sprintf("from where it and the rows this node has now agree, after sequence %d, "+
+			"in the generation that was open already", answer.Cursor)
 	}
 	fmt.Fprintf(stdout, "%s is re-anchored at generation %d (%s): it is followed "+
 		"%s. Every position below the generation is now comparable and safely "+
@@ -955,7 +970,11 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 	case answer.Case == statelog.ReanchorRepeated:
 		fmt.Fprintf(stdout, "The records other nodes wrote in the generations it skips "+
 			"are applied on no node, as you accepted; the newest was %s.\n", *answer.Discarded)
-	case answer.Case == statelog.ReanchorRecreated, answer.Case == statelog.ReanchorAbandoned:
+	case answer.Case == statelog.ReanchorReplaced && answer.Over == 0:
+		fmt.Fprintf(stdout, "The records that landed there and that no node of that generation applies are given up, "+
+			"as you accepted; the newest was %s.\n", *answer.Discarded)
+	case answer.Case == statelog.ReanchorRecreated, answer.Case == statelog.ReanchorAbandoned,
+		answer.Case == statelog.ReanchorReplaced:
 		fmt.Fprintf(stdout, "The records in the generations it skips are applied on no node, as you "+
 			"accepted; the newest was %s.\n", *answer.Discarded)
 	default:
@@ -963,13 +982,50 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 			"node's rows did not hold are applied on no node, as you accepted; the "+
 			"newest was %s.\n", *answer.Discarded)
 	}
+	if answer.OpenerGone > 0 {
+		lost := "What those held and this node's don't is given up too, as you accepted."
+		if answer.Over == answer.OpenerGone {
+			lost = "What those held and neither the log nor this node's rows do is given up too, as you accepted, and " +
+				"so is any eviction the trim took: look at `crewlet retention status`."
+		}
+		fmt.Fprintf(stdout, "A trim had removed the record that opened generation %d, so nothing says which rows it was "+
+			"opened with. %s\n", answer.OpenerGone, lost)
+	}
 	if answer.Evicted > 0 {
 		fmt.Fprintf(stdout, "It also skips %s by evicted nodes, which evicting them gave up.\n",
 			words.Count(answer.Evicted, "record", "records"))
 	}
+	for _, out := range answer.KeptOut {
+		fmt.Fprintf(stdout, "%s evicted %s in that generation, at sequence %d, and that stands now. To take it back, "+
+			"readmit it: `crewlet retention readmit %s -confirm %s`.\n", out.By, out.Node, out.Seq, out.Node, out.Node)
+	}
+	if answer.HoldsMore {
+		fmt.Fprintf(stdout, "It opened the next generation because this node's rows hold records that the ones of "+
+			"generation %d never had. Nothing is lost by that.\n", answer.Over)
+	}
+	if len(answer.Lost) > 0 {
+		fmt.Fprintf(stdout, "The rows that generation %d was opened over had read up to %s. Neither the log nor "+
+			"this node's rows hold that, and it's given up, as you accepted.\n", answer.Over, answer.Lost)
+	}
+	if answer.Over > 0 {
+		who := "another node"
+		if len(answer.Holders) > 0 {
+			nodes := make([]words.Said, len(answer.Holders))
+			for i, node := range answer.Holders {
+				nodes[i] = words.Said(node)
+			}
+			who = words.Or(nodes)
+		}
+		fmt.Fprintf(stdout, "If %s comes back from generation %d now, it takes this node's rows. What only its "+
+			"own held is lost then.\n", who, answer.Over)
+	}
+	if answer.Then > 0 {
+		fmt.Fprintf(stdout, "Only evicted nodes went on into generation %d, where this node stops again. Re-anchor "+
+			"it once more then: that goes past it.\n", answer.Then)
+	}
 	if answer.Gone != nil {
-		fmt.Fprintf(stdout, "Its records from %d to %d were gone from it and never in this node's "+
-			"rows: it goes on without them, as you accepted.\n", answer.Gone.From, answer.Gone.To)
+		fmt.Fprintf(stdout, "Its records from %d to %d were gone from it: this node goes on without "+
+			"those that its rows don't hold, as you accepted.\n", answer.Gone.From, answer.Gone.To)
 	}
 	if len(answer.GivenUp) > 0 {
 		past := make([]words.Said, len(answer.GivenUp))
@@ -1032,6 +1088,15 @@ func reanchorCaseText(c statelog.ReanchorCase, cursor uint64, ownCopy bool) stri
 			"record it holds that the rows are missing. Only what other nodes wrote in "+
 			"the generations it skips is void here. %s Every other node adopts a snapshot from "+
 			"this one.", cursor, common)
+	}
+	if c == statelog.ReanchorReplaced {
+		return fmt.Sprintf("A GENERATION OF THIS LOG IS OPEN THAT THESE ROWS CAN GO ON IN. Either this node's "+
+			"database was replaced since, by an older copy or an empty one, or an evicted node opened it over the same "+
+			"rows as these. The record that opened it says which rows those were, so "+
+			"the log is read AGAIN from where it and the rows this node has now agree, after sequence %d, and "+
+			"what every other node dropped is dropped here too. It opens no new generation and appends nothing, "+
+			"unless these rows end up other than the ones that generation was opened over: then it opens the next one, "+
+			"and asks for the force flag first where something is lost for good. The log's applier resumes on this node with no restart, and no other log moves.", cursor)
 	}
 	if c == statelog.ReanchorRestored && ownCopy {
 		return fmt.Sprintf("This log was RESTORED from an older copy: it is the "+

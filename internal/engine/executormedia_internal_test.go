@@ -421,6 +421,7 @@ func TestTheMediaGatesReadsFitItsRoomAtTheFloor(t *testing.T) {
 			jsprovision.ReadTerm},
 		{"the register's listing", jsprovision.ReadTerm},
 		{"its position rows", fleet(coord.PositionClass)},
+		{"its clock rows", fleet(coord.ClockClass)},
 		{"its capture stamp records", fleet(coord.CaptureStampClass)},
 		{"its retirements", fleet(coord.RetirementClass)},
 		{"what each node reads, by key", fleet(coord.RecordReadsClass) + jsprovision.ReadTerm},
@@ -432,8 +433,8 @@ func TestTheMediaGatesReadsFitItsRoomAtTheFloor(t *testing.T) {
 		t.Errorf("the gate's reads take %v at the floor and leave %v of its room, %v, want a second at least: "+
 			"make the part that grew cheaper (%s)", reads, spare, sandbox.MediaReadersRoom, strings.Join(parts, ", "))
 	}
-	if got := reads.Round(100 * time.Millisecond).String(); got != "27s" {
-		t.Errorf("the gate's reads take %s at the floor (%s), and sandbox.MediaReadersRoom's doc states 27s: "+
+	if got := reads.Round(100 * time.Millisecond).String(); got != "27.7s" {
+		t.Errorf("the gate's reads take %s at the floor (%s), and sandbox.MediaReadersRoom's doc states 27.7s: "+
 			"restate it", got, strings.Join(parts, ", "))
 	}
 }

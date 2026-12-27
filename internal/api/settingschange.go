@@ -46,7 +46,9 @@ type nodeSettingsChanged struct {
 	Warnings []config.CheckedWarning `json:"warnings"`
 	// NeedsKeeping is whether the node, once it is at work with that, goes back unless somebody has it keep it.
 	NeedsKeeping bool `json:"needs_keeping"`
-	// Away is the node's entry of GET /fleet's `away`, null where it restarts for nothing.
+	// TriedBy is what has the node try it, left out where nothing changes.
+	TriedBy engine.SettingsTriedBy `json:"tried_by,omitempty"`
+	// Away is the node's entry of GET /fleet's `away`, null where it does nothing.
 	Away *engine.AwayNode `json:"away"`
 }
 
@@ -54,8 +56,9 @@ type nodeSettingsChanged struct {
 type settingsAsked struct {
 	node   string
 	change engine.SettingsChange
-	// patch is [engine.SettingsChange.Patch] read.
-	patch map[string]any
+	// patch is [engine.SettingsChange.Patch] read, and settings what that names, by path.
+	patch    map[string]any
+	settings []string
 }
 
 func (a *App) changeNodeSettings(w http.ResponseWriter, r *http.Request) {
@@ -68,36 +71,40 @@ func (a *App) changeNodeSettings(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	change := asked.change
-	change.By = iam.ActorFor(caller)
 	trusted := a.trusts(r.Context(), caller)
-	change.Trusted = trusted.Allowed
+	change := &asked.change
+	change.By, change.Trusted = iam.ActorFor(caller), trusted.Allowed
 	// WithoutCancel, as [App.serveNodeOrder] has it.
-	out, err := a.fleetNodes.Change(context.WithoutCancel(r.Context()), asked.node, change)
-	refusal := renderChangeRefusal(err, asked.patch, trusted)
-	settings := config.SettingsNamed(asked.patch)
+	out, err := a.fleetNodes.Change(context.WithoutCancel(r.Context()), asked.node, *change)
+	refusal := renderChangeRefusal(asked.node, err, asked.patch, trusted)
+	if !change.Check && (err != nil || out.Away != nil) {
+		a.auditNodeOrder(r, change.By, types.NodeOrdered{Ordered: asked.node, Action: opSettingsChange,
+			Settings: asked.settings, Now: change.Now, Force: change.Force}, err, refusal)
+	}
+	answerSettingsChange(w, r, asked, out, err, refusal)
+}
+
+// answerSettingsChange logs what a node made of the change that r asks for, and answers it: out, or refusal, which is err
+// rendered.
+func answerSettingsChange(w http.ResponseWriter, r *http.Request, asked settingsAsked, out engine.SettingsChanged,
+	err error, refusal FleetRefusal) {
+
+	change := asked.change
 	said := []any{"by", change.By.Name, "operator", change.By.OperatorID, "node", asked.node, "op", opSettingsChange,
-		"settings", settings, "now", change.Now, "force", change.Force}
+		"settings", asked.settings, "now", change.Now, "force", change.Force}
 	if err != nil {
 		log.WarnContext(r.Context(), "api_node_order_refused", append(said, "check", change.Check, "code", refusal.Code,
 			"error", err)...)
-	} else if out.Away != nil {
-		log.WarnContext(r.Context(), "api_node_ordered", said...)
-	}
-	if !change.Check && (err != nil || out.Away != nil) {
-		a.auditNodeOrder(r, change.By, types.NodeOrdered{Ordered: asked.node, Action: opSettingsChange,
-			Settings: settings, Now: change.Now, Force: change.Force}, err, refusal)
-	}
-	if err != nil {
 		refusal.Write(w)
 		return
 	}
 	status := http.StatusOK
 	if out.Away != nil {
+		log.WarnContext(r.Context(), "api_node_ordered", said...)
 		status = http.StatusAccepted
 	}
 	writeJSON(w, status, nodeSettingsChanged{Node: out.Node, Changed: len(out.Moves) > 0, Moves: out.Moves,
-		Warnings: out.Warnings, NeedsKeeping: out.NeedsKeeping, Away: out.Away})
+		Warnings: out.Warnings, NeedsKeeping: out.NeedsKeeping, TriedBy: out.TriedBy, Away: out.Away})
 }
 
 // trusts is whether caller may change what only a person changes. WHAT THAT IS the node with the file alone can say, so
@@ -128,7 +135,7 @@ func (a *App) keepNodeSettings(w http.ResponseWriter, r *http.Request) {
 	by, trusted := iam.ActorFor(caller), a.trusts(r.Context(), caller)
 	kept, err := a.fleetNodes.KeepSettings(context.WithoutCancel(r.Context()), node,
 		engine.SettingsKeep{Trusted: trusted.Allowed, By: by})
-	refusal := renderKeepRefusal(err, trusted)
+	refusal := renderKeepRefusal(node, err, trusted)
 	record := types.NodeOrdered{Ordered: node, Action: opSettingsKeep}
 	if err == nil {
 		record.Settings = kept.Settings
@@ -144,8 +151,8 @@ func (a *App) keepNodeSettings(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, nodeSettingsKept{Node: node, Change: kept})
 }
 
-// renderKeepRefusal renders err, for which a node wasn't told to keep its settings, as [renderChangeRefusal] does.
-func renderKeepRefusal(err error, trusted authz.Decision) FleetRefusal {
+// renderKeepRefusal renders err, for which node wasn't told to keep its settings, as [renderChangeRefusal] does.
+func renderKeepRefusal(node string, err error, trusted authz.Decision) FleetRefusal {
 	if errors.Is(err, engine.ErrNothingToKeep) {
 		return FleetRefusal{Status: http.StatusConflict, Code: httpjson.CodeNodeSettingsNothingToKeep,
 			Fields: httpjson.Detail{"detail": err.Error(),
@@ -157,7 +164,7 @@ func renderKeepRefusal(err error, trusted authz.Decision) FleetRefusal {
 				"it trusts, and this one changed " + settings + "; confirm who you are and send it again"
 		})
 	}
-	return renderChangeRefusal(err, nil, trusted)
+	return renderChangeRefusal(node, err, nil, trusted)
 }
 
 // settingsAskedOf is what r asks to change in the settings of which node, less who asks. False is a request that asks
@@ -215,7 +222,7 @@ func settingsAskedOf(w http.ResponseWriter, r *http.Request) (settingsAsked, boo
 				"change and null for what is to go"})
 		return out, false
 	}
-	out.change.Patch = sent.Settings
+	out.change.Patch, out.settings = sent.Settings, config.SettingsNamed(out.patch)
 	return out, true
 }
 
@@ -236,9 +243,9 @@ func settingsBase(w http.ResponseWriter, r *http.Request) (string, bool) {
 	return tag, true
 }
 
-// renderChangeRefusal renders err, for which a node's settings weren't changed. patch is the change as it was sent, for
+// renderChangeRefusal renders err, for which the settings of node weren't changed. patch is the change as it was sent, for
 // whoever has to make it by hand, and trusted what was decided of whoever asks about what only a person changes.
-func renderChangeRefusal(err error, patch map[string]any, trusted authz.Decision) FleetRefusal {
+func renderChangeRefusal(node string, err error, patch map[string]any, trusted authz.Decision) FleetRefusal {
 	conflict := func(code httpjson.Code, fields httpjson.Detail) FleetRefusal {
 		return FleetRefusal{Status: http.StatusConflict, Code: code, Fields: fields}
 	}
@@ -265,17 +272,18 @@ func renderChangeRefusal(err error, patch map[string]any, trusted authz.Decision
 		})
 	case errors.Is(err, engine.ErrSettingsMoved):
 		return FleetRefusal{Status: http.StatusPreconditionFailed, Code: httpjson.CodeVersionMoved, Fields: httpjson.Detail{
-			"detail": "the node's settings aren't what If-Match names any more",
+			"detail": "the node's settings have changed since they were read",
 			"hint":   "read them again, and send the change if it still holds"}}
 	case errors.As(err, &kept):
-		code, fields, byHand := renderSettingsRefusal(kept)
-		if byHand {
+		says := renderSettingsRefusal(kept)
+		fields := httpjson.Detail{"detail": says.Detail, "hint": says.Hint}
+		if says.ByHand {
 			if theirs, unwritten := config.NewHandChange(patch); unwritten == nil {
 				fields["change"] = theirs
 			}
 		}
-		out := conflict(code, fields)
-		if code == httpjson.CodeNodeSettingsUndecided {
+		out := conflict(says.Code, fields)
+		if says.Code == httpjson.CodeNodeSettingsUndecided {
 			out.Status, out.RetryAfter = http.StatusServiceUnavailable, authz.RetryUndecidedSeconds
 		}
 		return out
@@ -284,7 +292,7 @@ func renderChangeRefusal(err error, patch map[string]any, trusted authz.Decision
 		return conflict(httpjson.CodeNodeWouldNotStart, httpjson.Detail{"detail": fails.Why(),
 			"hint": "the file is as it was. Put that right and send the change again"})
 	}
-	if refusal, known := RenderNodeRefusal(err); known {
+	if refusal, known := RenderNodeRefusal(node, err); known {
 		return refusal
 	}
 	return FleetRefusal{Status: http.StatusInternalServerError, Code: httpjson.CodeNodeSettingsFailed,

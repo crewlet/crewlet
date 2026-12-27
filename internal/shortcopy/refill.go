@@ -19,7 +19,6 @@ import (
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/machine"
-	"github.com/crewlet/crewlet/internal/stoppedwrites"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -132,16 +131,14 @@ func (e ends) ahead(c streamCopy, stream string) bool {
 // Refill lets this member take a copy that stays short anew, and lets it finish
 // what another member began, until [Watch.Close]. It changes streams' replica
 // counts, so it is for a node that runs publishers: none does while a capacity
-// operation is open, which changes streams too. stopped is what this member's broker
-// no longer writes, and settled how long the others have to have been up, zero for
-// [settledFor]. A nil watch has nothing to refill, and streams kept in memory have no
-// blocks to lose.
-func (w *Watch) Refill(ctx context.Context, stopped func() ([]stoppedwrites.Stop, error), settled time.Duration) {
+// operation is open, which changes streams too. settled is how long the others have to have
+// been up, zero for [settledFor]. A nil watch has nothing to refill, and streams kept in
+// memory have no blocks to lose.
+func (w *Watch) Refill(ctx context.Context, settled time.Duration) {
 	if w == nil || w.storeDir == "" {
 		return
 	}
 	w.refill.Do(func() {
-		w.stopped = stopped
 		if settled > 0 {
 			w.mu.Lock()
 			w.record.settled = settled
@@ -267,6 +264,8 @@ func (r *record) haltedBy(stream string, own map[string]streamCopy, now time.Tim
 			without.away = append(without.away, member)
 		case r.said[member].off:
 			without.off, halted = append(without.off, member), true
+		case copies[member].writes == writingStopped:
+			without.stopped = append(without.stopped, member)
 		}
 	}
 	if !halted {
@@ -385,18 +384,28 @@ func letGo(before, after map[peerID]streamCopy) (members []peerID) {
 	return members
 }
 
-// ownCopies is this member's copies as its server counts them now. One that has switched its
-// streams off counts none, and what they lacked they still lack.
+// errSwitchedOff is a member that shows no copy of its own until it is started again.
+var errSwitchedOff = errors.New("its server has switched its streams off")
+
+// ownCopies is this member's copies as its server counts them now, each written unless it is
+// known not to be. A server that has switched its streams off counts none, and what they
+// lacked they still lack.
 func (w *Watch) ownCopies() (map[string]streamCopy, error) {
 	opts := asked
 	info, err := w.ns.Jsz(&opts)
 	if err == nil && info.Disabled {
-		err = errors.New("its server has switched its streams off")
+		err = errSwitchedOff
 	}
 	if err != nil {
 		return nil, fmt.Errorf("shortcopy: read this member's copies: %w", err)
 	}
 	own, told := copiesIn(info, w.ns.Name())
+	stops, _ := w.stopped() // What was known stands where this look can't tell.
+	word := health{server: info.ID, told: true}
+	if word.stopped, word.list = stoppedOf(stops); word.list {
+		word.told, word.runs = false, w.runsHere(own)
+	}
+	word.mark(own)
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	maps.Copy(w.record.names, told)
@@ -429,6 +438,17 @@ func (r *record) copiesOf(stream string, own map[string]streamCopy, now time.Tim
 	return out
 }
 
+// against is c, a copy of stream, judged against other: this member's own by what it held before
+// everybody was asked too ([compare]). By the later counts alone a copy that lacks a few messages
+// waits for minutes to be made anew while its stream is written, and a new one can pass for whole.
+func (r *record) against(stream string, c, other streamCopy) verdict {
+	before := c
+	if c.member == r.self {
+		before = r.before[stream]
+	}
+	return compare(c, before, other)
+}
+
 // group judges all copies of stream against its leader's. The member that asks
 // need not hold one: a refilled copy may be made on another.
 func (r *record) group(stream string, own map[string]streamCopy, ends ends, now time.Time) groupState {
@@ -447,13 +467,13 @@ func (r *record) group(stream string, own map[string]streamCopy, ends ends, now 
 		if member == leader.member {
 			continue
 		}
-		theirs, its := judge(c, leader), judge(leader, c)
+		theirs, its := r.against(stream, c, leader), r.against(stream, leader, c)
 		switch {
 		case !theirs.compared || !its.compared:
-			return groupUnknown
+			return groupUnknown // One that is no longer written among them.
 		case theirs.missing > 0 || its.missing > 0:
 			state = groupShort
-		case !ends.reachedBy(c, stream):
+		case theirs.unsure || !ends.reachedBy(c, stream):
 			return groupUnknown
 		}
 	}
@@ -495,20 +515,21 @@ func (r *record) filled(stream string, member peerID, own map[string]streamCopy,
 		if other == member {
 			continue
 		}
-		v := judge(made, c)
+		v := r.against(stream, made, c)
 		if v.missing > 0 {
 			return groupShort
 		}
-		if v.compared {
+		if v.compared && !v.unsure {
 			state = groupWhole
 		}
 	}
 	return state
 }
 
+// leading is the copy that leads. One that stands still leads nothing, whatever its server says.
 func leading(copies map[peerID]streamCopy) (streamCopy, bool) {
 	for _, member := range slices.Sorted(maps.Keys(copies)) {
-		if copies[member].leads {
+		if copies[member].leads && copies[member].writes != writingStopped {
 			return copies[member], true
 		}
 	}
@@ -546,7 +567,7 @@ func (r *record) spare(stream string, own map[string]streamCopy, ends ends, now 
 		return leader, "the copies are compared once more first"
 	}
 	leader, ok := leading(copies)
-	if !ok || judge(mine, leader).missing == 0 {
+	if !ok || r.against(stream, mine, leader).missing == 0 {
 		return leader, "no member that holds more leads the stream"
 	}
 	short := []peerID{r.self}
@@ -572,8 +593,15 @@ func (r *record) spare(stream string, own map[string]streamCopy, ends ends, now 
 		for i, member := range short {
 			names[i] = r.names.of(member)
 		}
-		return leader, "members " + words.And(names) + " have short copies: restart member " + r.names.of(poorest(short, copies)) +
+		return leader, "members " + words.And(names) + " have short copies: restart member " + r.names.of(r.poorest(stream, short, copies)) +
 			", which is then filled at its start, and no other until its copy is whole"
+	}
+	// ONE THAT NO LONGER WRITES ITS LIST OF STREAMS, in this group or not, refuses every change of a
+	// group at once, and whoever asks sees that alone. It can't be restarted first where it holds
+	// what this copy lacks: that would leave the stream to a short one ([Others.Fuller]).
+	if refusing := r.refusing(now); len(refusing) > 0 {
+		return leader, r.names.member(refusing[0]) + "'s broker no longer writes its list of streams, so the cluster can't change who holds a copy: " +
+			"restart this member, which is then filled at its start"
 	}
 	return leader, ""
 }
@@ -582,9 +610,9 @@ func (r *record) spare(stream string, own map[string]streamCopy, ends ends, now 
 // same one, and THE ONE THAT THE OTHERS CAN DO WITHOUT: whoever stops a member asks first
 // whether another copy lacks what that one holds ([Watch.OthersLack]). So one that lacks what
 // another short one holds goes before it, and only where none does the first by name.
-func poorest(short []peerID, copies map[peerID]streamCopy) peerID {
+func (r *record) poorest(stream string, short []peerID, copies map[peerID]streamCopy) peerID {
 	for _, member := range short {
-		if !slices.ContainsFunc(short, func(other peerID) bool { return judge(copies[other], copies[member]).missing > 0 }) {
+		if !slices.ContainsFunc(short, func(other peerID) bool { return r.against(stream, copies[other], copies[member]).missing > 0 }) {
 			return member
 		}
 	}
@@ -609,8 +637,11 @@ func (r *record) holdsUp(stream string, member peerID, mine, c streamCopy, ends 
 		return itself + " has been up for less than two minutes", true
 	case c.group != mine.group:
 		return itself + " doesn't show its copy yet", true
+	case c.writes == writingStopped:
+		return itself + "'s broker" + notWritten + restart, false
+	case c.writes == writingUntold:
+		return itself + "'s broker can't say yet whether it writes its copy", true
 	case ends.ahead(c, stream) && now.Sub(stood) >= lookEvery:
-		// Its broker writes it no more (internal/stoppedwrites), which it says itself.
 		return itself + "'s copy has stood still since " + stood.UTC().Format(time.RFC3339) + ": " + restart, false
 	}
 	return "", false

@@ -205,7 +205,7 @@ func TestNoActionOnAnAwaitedTurnIsCorrectedWithoutAReview(t *testing.T) {
 		if res.Decision == phase.Skipped {
 			t.Errorf("%s: a turn somebody asked for ended as skipped", reply)
 		}
-		if len(f.notesSeen) < 2 || !strings.Contains(f.notesSeen[1], "somebody asked for this and is waiting") {
+		if len(f.notesSeen) < 2 || !strings.Contains(f.notesSeen[1], "somebody asked and is waiting for an answer") {
 			t.Errorf("%s: the next round was not told why: %q", reply, f.notesSeen)
 		}
 	}

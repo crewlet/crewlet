@@ -216,8 +216,8 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 			statelog.KindSealedBoxWaits,
 			statelog.Reading{SealedBoxWaits: 2, SealedBoxSeat: "swe", SealedBoxFor: 25 * time.Minute,
 				SealedBoxWhy: "the object store gave none of the sealed box"},
-			"2 conversation(s) of this node's agents wait for their box to be restored, swe's for 25m, past 10m; " +
-				"what failed last: the object store gave none of the sealed box",
+			"2 conversation(s) of this node's agents wait for their box, swe's for 25m, past 10m; " +
+				"what was found last: the object store gave none of the sealed box",
 		},
 		"kept boxes waiting past the threshold for their seal": {
 			statelog.KindSealedBoxWaits,
@@ -407,7 +407,8 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 		"a copy of a stream this node's broker no longer writes": {
 			statelog.KindStreamWritesStopped,
 			statelog.Reading{StoppedWrites: 1, StoppedWritesStream: "KV_crewlet_leases", StoppedWritesCopies: 3},
-			"its copy of stream KV_crewlet_leases, one of 3: the stream goes on while most copies are written",
+			"its copy of stream KV_crewlet_leases, one of 3: the stream goes on while most copies are written; " +
+				"it writes again only once this node is restarted, with its volume well",
 		},
 		"a consumer's position this node's broker no longer writes": {
 			statelog.KindStreamWritesStopped,
@@ -417,7 +418,7 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 		"a broker whose list of streams is no longer written": {
 			statelog.KindStreamWritesStopped, statelog.Reading{StoppedWrites: 1, StoppedWritesKept: `"node-c"'s broker gave no answer`},
 			`its copy of the list of streams, and refuses nearly every request about streams and consumers for the whole fleet: ` +
-				`turns stand still on every node. It can't step aside: "node-c"'s broker gave no answer`,
+				`turns stand still on every node, and no short copy is refilled. It can't step aside: "node-c"'s broker gave no answer`,
 		},
 		"a broker that stepped aside": {
 			statelog.KindStreamWritesStopped, statelog.Reading{StoppedWrites: 1, StoppedWritesAll: true, StoppedWritesAside: true},

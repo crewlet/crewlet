@@ -79,6 +79,7 @@ var companyFields = map[string]classified{
 	"Inbox":          {exposure: exposureGuarded, why: "how long a person's inbox keeps a notice: an operational setting, read through the config question as Worklet's settings read it"},
 	"AccessHistory":  {exposure: exposureGuarded, why: "how long the record of what seats were told about their access and of their SSH use is kept: an operational setting, read through the config query"},
 	"Atlas":          {exposure: exposureGuarded, why: "how long the atlas keeps its history: an operational setting, read through the config query"},
+	"Modules":        {exposure: exposureGuarded, why: "which modules the company installed, from where: an administrator's setting, read through the config query"},
 	"PublicHosts":    {exposure: exposureGuarded, why: "the hosts a check may fetch: an administrator's setting, read through the config query"},
 	"SkillVariables": {exposure: exposureGuarded, why: "facts substituted into tool-skill text, routinely hostnames and account names"},
 	"Providers": {exposure: exposureResolved, into: "llm",

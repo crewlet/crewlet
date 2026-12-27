@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -36,8 +37,7 @@ import (
 // winning a name; Skills, the run's skills directory ("" copies none), and
 // Copied, the file listing each skill copied there; Reserved, the tags no
 // repository takes; ImportInstructions, each file named as an import in place of
-// its text ([importedInstructions]), Limit not applying, outside whether one from
-// outside the workspace loads there ([outsideImports], never on the wire);
+// its text ([importedInstructions]), Limit not applying, by from and outside;
 // SkillSep, what joins a copy's tag and skill ([skillName]); FiringLimit, a nested
 // firing's bound in bytes on all its checkouts' instructions, nil for none
 // ([fitFiring]); Gated, the harness's own answer for each checkout ([checkoutGate]).
@@ -50,9 +50,13 @@ type checkoutSpec struct {
 	Copied             string            `json:"copied,omitempty"`
 	Reserved           []string          `json:"reserved,omitempty"`
 	ImportInstructions bool              `json:"importInstructions,omitempty"`
-	outside            bool
-	SkillSep           skillSep `json:"skillSep,omitempty"`
-	Gated              bool     `json:"gated,omitempty"`
+	// from is the directory the harness starts in, "" for the workspace, and outside
+	// whether an import from outside it loads there ([outsideImports]). Neither is on the
+	// wire.
+	from     string
+	outside  bool
+	SkillSep skillSep `json:"skillSep,omitempty"`
+	Gated    bool     `json:"gated,omitempty"`
 	// Staging is the name of the directory beside Skills its copies are built
 	// in where no rename leads there from the state ([copyStaging]), "" for none.
 	Staging string `json:"staging,omitempty"`
@@ -81,6 +85,7 @@ type checkoutSpec struct {
 	// ([checkoutStart.native]). Neither is on the wire.
 	native       string
 	nativeSkills []skillDirSlot
+	nativeText   bool
 }
 
 // skillSep is what joins a copy's tag and skill: `:` (the zero value), or `-`
@@ -131,6 +136,9 @@ type launchConfig struct {
 type nestedConfig struct {
 	State   string `json:"state"`
 	Workdir string `json:"workdir"`
+	// Reads, for a start inside a checkout, is what a read in another one brings of its
+	// instructions (claudereads.go).
+	Reads []instructionSlot `json:"reads,omitempty"`
 	checkoutSpec
 	firing *firingBound
 }
@@ -267,8 +275,23 @@ func checkoutLaunch(ctx context.Context, config string, stdin io.Reader, stderr 
 	c.outside = c.ImportInstructions && outsideImports(work, getenv)
 	launchSpec, roots := c.checkoutSpec, []string(nil)
 	var start *checkoutStart
-	starts := c.RepoConfig != nil && handedForms[c.RepoConfig.Harness].starts
+	var form handedForm
+	if c.RepoConfig != nil {
+		form = handedForms[c.RepoConfig.Harness]
+	}
+	starts, asRules, listed := form.starts, c.RepoConfig != nil && !form.starts && !form.inside, ""
 	switch {
+	case form.inside:
+		if start, listed, err = c.RepoConfig.startInside(c.State, work, c.First, getenv, stderr); err != nil {
+			return err
+		}
+		if start != nil {
+			if launchSpec.from, err = filepath.EvalSymlinks(filepath.Join(work, start.name)); err != nil {
+				return err
+			}
+			launchSpec.outside = outsideImports(launchSpec.from, getenv)
+		}
+		launchSpec = start.native(c.RepoConfig.Harness, launchSpec)
 	case starts:
 		if start, err = c.RepoConfig.startIn(ctx, c.State, work, c.First, getenv(gitURLVar), stderr); err != nil {
 			return err
@@ -285,7 +308,7 @@ func checkoutLaunch(ctx context.Context, config string, stdin io.Reader, stderr 
 	if err != nil {
 		return err
 	}
-	if c.RepoConfig != nil && !starts {
+	if asRules {
 		// HANDED AS RULE FILES, never as one section file: the harness keeps
 		// only part of a rule past its bound, so each file is one rule.
 		if err = c.RepoConfig.handRules(c.State, roots, handed, c.Reserved, &skips{stderr: stderr}); err != nil {
@@ -300,7 +323,7 @@ func checkoutLaunch(ctx context.Context, config string, stdin io.Reader, stderr 
 			sections = append(sections, answer)
 		}
 	case c.Budget != nil:
-		sections = museSections(*c.Budget, work, c.Instructions, handed, &skips{stderr: stderr})
+		sections = museSections(*c.Budget, handed, &skips{stderr: stderr})
 	}
 	kept := make([]launched, 0, len(handed))
 	for _, h := range handed {
@@ -310,7 +333,7 @@ func checkoutLaunch(ctx context.Context, config string, stdin io.Reader, stderr 
 		}
 		kept = append(kept, l)
 		switch {
-		case c.Budget != nil || c.RepoConfig != nil || h.text == "":
+		case c.Budget != nil || asRules || starts || h.text == "":
 		case h.apart:
 			apart = append(apart, h)
 		default:
@@ -329,7 +352,7 @@ func checkoutLaunch(ctx context.Context, config string, stdin io.Reader, stderr 
 		}
 	}
 	if c.ImportInstructions {
-		if err = c.handDirectories(len(sections) > 0, apart); err != nil {
+		if err = c.handDirectories(len(sections) > 0, apart, listed); err != nil {
 			return err
 		}
 	}
@@ -337,7 +360,11 @@ func checkoutLaunch(ctx context.Context, config string, stdin io.Reader, stderr 
 	if c.NestedSkillsOnly {
 		spec.Instructions, spec.Limit = nil, nil
 	}
-	nested, err := json.Marshal(nestedConfig{State: c.State, Workdir: work, checkoutSpec: spec})
+	var reads []instructionSlot
+	if form.inside && start != nil {
+		reads = c.Instructions
+	}
+	nested, err := json.Marshal(nestedConfig{State: c.State, Workdir: work, Reads: reads, checkoutSpec: spec})
 	if err != nil {
 		return err
 	}
@@ -352,21 +379,31 @@ const addDirsFile = "add-dirs"
 // named after the checkout, and lists what the harness is handed: the sections' directory
 // where there are any, then those. APART, because Claude Code reads a file as one markdown
 // document: a fence or a comment one text leaves open would take the import lines behind it
-// (measured on 2.1.310 and 2.1.358).
-func (c launchConfig) handDirectories(sections bool, apart []handedCheckout) error {
+// (measured on 2.1.310 and 2.1.358). So is listed, the checkouts whose config did not
+// load ("" for none), which quotes what repositories wrote.
+func (c launchConfig) handDirectories(sections bool, apart []handedCheckout, listed string) error {
 	var dirs []string
 	if sections {
 		dirs = append(dirs, filepath.Dir(c.Agents))
 	}
-	for _, h := range apart {
-		dir := filepath.Join(c.Linked, h.name)
+	hand := func(name, text string) error {
+		dir := filepath.Join(c.Linked, name)
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return err
 		}
-		if err := os.WriteFile(filepath.Join(dir, filepath.Base(c.Agents)), []byte(checkoutSection(h)), 0o600); err != nil {
+		dirs = append(dirs, dir)
+		return os.WriteFile(filepath.Join(dir, filepath.Base(c.Agents)), []byte(text), 0o600)
+	}
+	for _, h := range apart {
+		if err := hand(h.name, checkoutSection(h)); err != nil {
 			return err
 		}
-		dirs = append(dirs, dir)
+	}
+	if listed != "" {
+		// A DOT FIRST, which no checkout's name has ([checkoutNames]).
+		if err := hand(".crewlet-repo-config", listed); err != nil {
+			return err
+		}
 	}
 	return writeNames(filepath.Join(c.State, addDirsFile), dirs)
 }
@@ -1061,7 +1098,7 @@ func handCheckouts(ctx context.Context, state, work string, first []string, spec
 			h.text, h.files = g.Text, g.Files
 			said.sayAll(g.Said)
 		case spec.ImportInstructions:
-			h.text, h.apart = importedInstructions(work, root, spec.Instructions, spec.outside, said)
+			h.text, h.apart = importedInstructions(cmp.Or(spec.from, work), root, spec.handedTo(name).Instructions, spec.outside, said)
 		default:
 			h.text, h.parts = joinParts(parts[name]), parts[name]
 		}

@@ -49,6 +49,12 @@ func (Hermes) Name() string { return HermesName }
 // progress token, so the bridge's progress keeps the response from it.
 func (Hermes) MCPCallCeiling() time.Duration { return 0 }
 
+// NamesTool is `mcp__<server>__<tool>`, each [underscored] (measured on 0.23.3), cut
+// past 64 characters.
+func (Hermes) NamesTool(name, server, tool string) bool {
+	return name == mcpToolName(underscored(server), underscored(tool))
+}
+
 // hermesResumeFrameBytes is the largest frame a Hermes client takes from its
 // gateway, and a `session.resume` answer carries the session's history in one
 // (0.23.3's hermes_cli/gateway_client.py, connect_gateway's max_size).

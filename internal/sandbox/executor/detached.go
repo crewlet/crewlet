@@ -178,6 +178,13 @@ type Harness interface {
 	// (internal/api/mcpbridge, "A call longer than its harness waits").
 	MCPCallCeiling() time.Duration
 
+	// NamesTool reports whether name is how the harness shows its model tool, as
+	// the MCP server the run names server lists it: what the bridge reads a tool the
+	// run names in a call by ([sandbox.ToolNamer]). Every harness states it, where it
+	// states how it names tools (toolnames.go); a name it cut to a length of its own
+	// is none, since what the cut leaves does not say whose it was.
+	NamesTool(name, server, tool string) bool
+
 	// ResidentPeak is the most memory the harness's process tree holds in its
 	// box, by the session its run resumes, as measured on its release, or a
 	// stand-in naming why it was not measured (residentpeak.go).
@@ -582,6 +589,9 @@ var _ sandbox.CallCeilinged = (*Runner)(nil)
 // Runner says whether its script asks what to do with work still running.
 var _ sandbox.HoldAsker = (*Runner)(nil)
 
+// Runner says how its harness shows its model a tool.
+var _ sandbox.ToolNamer = (*Runner)(nil)
+
 // New wraps a harness in the shared plumbing.
 func New(harness Harness) *Runner {
 	return &Runner{harness: harness, failureBound: sandbox.MaxFailureBytes, lineBound: maxLineBytes, now: time.Now,
@@ -612,6 +622,12 @@ func (r *Runner) CallIDMeta() string { return callIDKeys()[r.harness.Name()] }
 // whatever its box's settings say, zero for no such ceiling
 // ([Harness.MCPCallCeiling], [sandbox.CallCeilinged]).
 func (r *Runner) MCPCallCeiling() time.Duration { return r.harness.MCPCallCeiling() }
+
+// NamesTool reports whether name is how this runner's harness shows its model tool
+// of server ([Harness.NamesTool], [sandbox.ToolNamer]).
+func (r *Runner) NamesTool(name, server, tool string) bool {
+	return r.harness.NamesTool(name, server, tool)
+}
 
 // callIDKeys is the `_meta` key of each harness this build drives
 // ([Names]), read off its built-in profile once: every launch asks.
@@ -993,11 +1009,6 @@ func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.Run
 	}()
 	configPath, err := r.harness.WriteConfig(ctx, box, req, session, paths)
 	if err != nil {
-		return sandbox.RunHandle{}, err
-	}
-	// AND WHAT ITS SCRIPT WILL HOLD OF THE HOME JUDGED NOW, WriteConfig having
-	// written what names it, while a refusal still fails the launch.
-	if err = r.homeHoldable(ctx, box, req, paths); err != nil {
 		return sandbox.RunHandle{}, err
 	}
 	if err = writeRelayWirings(ctx, box, paths, req); err != nil {

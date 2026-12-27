@@ -132,7 +132,7 @@ import (
 // pushes stored and, for a grace, the ones a record retired, the parts of each
 // repository's published multi-pack-index layers, the logs its failed checks
 // kept, an artifact's version files and assets, the files of the company's
-// adopted brand, the files a person's assistant conversations keep, and the
+// adopted brand, the packages of its modules, the files a person's assistant conversations keep, and the
 // sealed sessions a seat's executor runs continue from, with the media and
 // the newest summary each keeps apart, the harness files a seat keeps, and the
 // sealed boxes their turns left.
@@ -145,6 +145,7 @@ var All = []objstore.ReferenceTable{
 	artifactsdomain.ObjectReferences,
 	artifactsdomain.AssetReferences,
 	artifactsdomain.BrandFileReferences,
+	artifactsdomain.ModulePackageReferences,
 	assistantdomain.FileObjectReferences,
 	executordomain.SessionObjectReferences,
 	executordomain.SessionMediaReferences,

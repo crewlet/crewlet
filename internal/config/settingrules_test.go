@@ -1,7 +1,9 @@
 package config
 
 import (
+	"encoding/json"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -111,6 +113,60 @@ func TestASettingIsHeldToTheNearestRule(t *testing.T) {
 func TestTheGuideNamesWhatTheFleetHasAlike(t *testing.T) {
 	t.Parallel()
 	guideNames(t, "**The whole fleet should have some settings alike**", fleetWide)
+}
+
+// A SETTING THAT A PAGE CHANGES OR SHOWS IS ONE: somebody types it as it stands there, and one that no file has is refused.
+//
+// Mutation: name another in the guide, in what the API is sent or in what it answers.
+func TestThePagesNameSettingsThatAreThere(t *testing.T) {
+	t.Parallel()
+	named := map[string][]string{}
+	const guide, sent, answered = "the guide", "what the API is sent", "what the API answers"
+	for _, found := range regexp.MustCompile(`([a-z_]+(?:\.\w+)+)=`).FindAllStringSubmatch(
+		string(readRepoFile(t, "docs", "guides", "node-settings.md")), -1) {
+		named[guide] = append(named[guide], found[1])
+	}
+	_, page, _ := strings.Cut(string(readRepoFile(t, "docs", "reference", "api-endpoints.md")), "\n### A node's settings\n")
+	page, _, _ = strings.Cut(page, "\n### Keeping a change of a node's settings\n")
+	for _, found := range regexp.MustCompile(`"path": "([^"]+)"`).FindAllStringSubmatch(page, -1) {
+		named[answered] = append(named[answered], found[1])
+	}
+	var leaves func(above string, held map[string]any)
+	leaves = func(above string, held map[string]any) {
+		for name, value := range held {
+			path := strings.TrimPrefix(above+"."+name, ".")
+			if under, block := value.(map[string]any); block {
+				leaves(path, under)
+				continue
+			}
+			named[sent] = append(named[sent], path)
+		}
+	}
+	for _, body := range regexp.MustCompile(`(?m)^\{"settings": .*\}$`).FindAllString(page, -1) {
+		var change struct {
+			Settings map[string]any `json:"settings"`
+		}
+		if err := json.Unmarshal([]byte(body), &change); err != nil {
+			t.Fatalf("the API's page sends %s: %v", body, err)
+		}
+		leaves("", change.Settings)
+	}
+	places := placesOf(reflect.TypeFor[Bootstrap](), "")
+	for _, where := range []string{guide, sent, answered} {
+		if len(named[where]) == 0 {
+			t.Errorf("control: %s names no setting", where)
+		}
+		for _, path := range named[where] {
+			setting, there := places[path]
+			for above := path; !there && strings.Contains(above, "."); { // One key of a map is under the setting that the map is.
+				above = above[:strings.LastIndexByte(above, '.')]
+				setting, there = places[above]
+			}
+			if !setting {
+				t.Errorf("%s names %s, which is no setting of a node's file", where, path)
+			}
+		}
+	}
 }
 
 // guideNames holds the settings that the guide names, in its paragraph that starts with says, to those of the file in want.

@@ -227,7 +227,8 @@ func TestOnlyAStopWaitsForWhatIsInItsBoxes(t *testing.T) {
 				}
 				tc.goes.replaced = make(chan struct{})
 				here := &boxesHere{jobs: slices.Clone(tc.jobs)}
-				why, holds := whyHeld(e.held(t.Context(), &tc.goes, here.waitsFor(nil, new([]string))))
+				_, err := e.held(t.Context(), &tc.goes, here.waitsFor(nil, new([]string)))
+				why, holds := whyHeld(err)
 				if holds != (tc.holds != "") || !strings.Contains(why, tc.holds) {
 					t.Errorf("the node is held by %q (%v), want by %q", why, holds, tc.holds)
 				}
@@ -314,7 +315,7 @@ func TestTheCompanyGoesOnWithoutANodeWhereOthersDoItsWork(t *testing.T) {
 			if tc.company != nil {
 				e.epoch.current.Store(tc.company)
 			}
-			err := e.rolesSpare(t.Context(), nil)
+			err := e.rolesSpare(t.Context())
 			if tc.needs == nil {
 				if err != nil {
 					t.Errorf("the company can't go on without the node: %v", err)
@@ -366,7 +367,7 @@ func TestAFleetThatCannotBeReadSparesNobody(t *testing.T) {
 	t.Parallel()
 	e := besideNodeA(t, nil, nil)
 	e.backends.Coord = unlistedLeases{e.backends.Coord}
-	err := e.rolesSpare(t.Context(), nil)
+	err := e.rolesSpare(t.Context())
 	if _, needed := errors.AsType[*RolesNeedNode](err); needed || !errors.Is(err, errStoreDown) {
 		t.Errorf("whether the company needs the node is answered %v, want what failed", err)
 	}

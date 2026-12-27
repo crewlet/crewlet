@@ -1,17 +1,13 @@
 /**
  * Where an integration's documentation is published, for every link the
  * integrations screens draw to it: a tile's Learn more and a section a step
- * points at. One base, so a move of the site is one edit.
+ * points at.
  *
  * Each page is `docs/integrations/<doc>.md` in the engine's tree, and each
  * anchor a heading on it, which `app/links.test.ts` holds to the file.
  */
 
-/**
- * The newest release's copy of the docs (`/engine/latest/`; main is
- * `/engine/next/`, an older line `/engine/vX.Y/`). See `docs/index.md`.
- */
-const DOCS_BASE = "https://docs.crewlet.com/engine/latest/";
+import { docsHref } from "~/lib/docsSite.ts";
 
 /** A section of an integration's page: the page's slug and a heading's anchor. */
 export interface DocSection {
@@ -27,5 +23,5 @@ export interface DocSection {
  * trip on every click before the page loads.
  */
 export function integrationDocHref(doc: string, anchor?: string): string {
-  return `${DOCS_BASE}integrations/${doc}/${anchor ? `#${anchor}` : ""}`;
+  return docsHref(`docs/integrations/${doc}.md${anchor ? `#${anchor}` : ""}`);
 }

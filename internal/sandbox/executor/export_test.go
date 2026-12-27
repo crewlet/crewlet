@@ -9,6 +9,8 @@ import (
 	"io"
 	"maps"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -659,14 +661,20 @@ const (
 	RecordsReadMark = recordsReadMark
 )
 
-// LostReleases is each runner's releases its lost requests were measured on.
-var LostReleases = lostReleases
+// LostMeasured is a release a runner's lost requests are read on.
+func LostMeasured(name string) string { return lostMeasured(name) }
 
 // CodexLogUnformed is what a run says of a server's log that is not JSON.
 const CodexLogUnformed = codexLogUnformed
 
 // LostRequestMark is the line that says a run's harness lost a model request.
 const LostRequestMark = lostRequestMark
+
+// LostUnreadMark is the line that says a run's record of its requests was not read.
+const LostUnreadMark = lostUnreadMark
+
+// LostHeardMark is the line that says a run's record told of a request sent again.
+const LostHeardMark = lostHeardMark
 
 // DroppedMark is the line that says a reply was dropped for a newer message.
 const DroppedMark = droppedMark
@@ -885,7 +893,7 @@ func HoldHome(ctx context.Context, box sandbox.Sandbox, live, held string) error
 // PutBackHome puts live back from held in box as a run's end does
 // ([putBackHome]).
 func PutBackHome(ctx context.Context, box sandbox.Sandbox, live, held string) error {
-	return execOK(ctx, box, putBackHome(live, held, PathsFor(box).Box, sandbox.HomeLeftSettings), "putting back "+live)
+	return execOK(ctx, box, putBackHome(live, held, PathsFor(box).Box), "putting back "+live)
 }
 
 // AgyScript is a new Antigravity CLI conversation's whole script ([agyScript]).
@@ -929,3 +937,22 @@ var ClaudeAWSPins = claudeAWSPins
 
 // MuseOwnHookScript is the script a run's plugin's hooks go through ([museOwnHook]).
 func MuseOwnHookScript(p Paths) string { return museOwnHook(p) }
+
+// KilledHold leaves live as a run killed while it held it does, whatever stood there held at held
+// by the hold every launch makes: runs in its place, written before the run's last sign of life.
+func KilledHold(t *testing.T, p Paths, live, held, runs string) {
+	t.Helper()
+	if out, err := exec.CommandContext(t.Context(), "sh", "-c", holdHomeShell(live, held, p.Box)).CombinedOutput(); err != nil { //nolint:gosec // the test's own paths
+		t.Fatalf("the killed run's hold: %v (%s)", err, out)
+	}
+	if err := os.MkdirAll(filepath.Dir(live), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(live, []byte(runs), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before := time.Now().Add(-time.Minute)
+	if err := os.Chtimes(live, before, before); err != nil {
+		t.Fatal(err)
+	}
+}

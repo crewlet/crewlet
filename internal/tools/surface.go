@@ -369,6 +369,19 @@ func (s *Surface) DigestOf(name string, raw map[string]any) string {
 	return turnctx.ArgsDigest(s.ArgsOf(name, raw).Map())
 }
 
+// Cites is the arguments of a call to name that name tools its caller called
+// ([Citing]), nil for none and for a name the universe does not hold.
+func (s *Surface) Cites(name string) []string {
+	e, ok := s.universe.Lookup(name)
+	if !ok {
+		return nil
+	}
+	if c, cites := declaring[Citing](e.Tool); cites {
+		return c.Cites()
+	}
+	return nil
+}
+
 // AsksFirst reports whether a call to name may wait for a person's answer
 // before it runs — its entry is at Needs approval ([Entry.NeedsApproval]), or
 // its definition can be held for a change nobody accepted yet

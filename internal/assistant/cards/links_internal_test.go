@@ -13,14 +13,15 @@ import (
 //
 // DERIVED FROM THE TABLE: a screen taking an opaque value ({id}, {turn_id},
 // {handle}) is named by its noun unless its {id} is also a key (a task's), one
-// taking a key ({KEY}, {CONTAINER}) by the key, and one taking an integration
-// ({kind}) by its name. Mutation: drop the chat screen's noun, or fall back to
-// the first path value, and this fails.
+// taking a key ({KEY}, {CONTAINER}, {node}, {setting}) by the key, or by its
+// own title with the key in it, and one taking an integration ({kind}) by its
+// name. Mutation: drop the chat screen's noun, or fall back to the first path
+// value, and this fails.
 func TestARecordLinkIsNamedByWhatItOpens(t *testing.T) {
 	t.Parallel()
 	const uuid = "5f0c5c8e-1a2b-4c3d-8e9f-0a1b2c3d4e5f"
 	opaque := map[string]string{"{id}": uuid, "{turn_id}": uuid, "{handle}": "pm"}
-	keys := map[string]string{"{KEY}": "FAIR", "{CONTAINER}": "HOME"}
+	keys := map[string]string{"{KEY}": "FAIR", "{CONTAINER}": "HOME", "{node}": "node-b", "{setting}": "store.max_open_conns"}
 	walked := 0
 	for name, s := range links() {
 		params, key, takesOpaque, named := map[string]string{}, "", false, false
@@ -47,7 +48,7 @@ func TestARecordLinkIsNamedByWhatItOpens(t *testing.T) {
 				// key a person reads.
 				params[p.param], key = "FAIR-10", "FAIR-10"
 			case keyed:
-				params[p.param], key = v, v
+				params[p.param], key, named = v, v, s.title != nil
 			default:
 				params[p.param], takesOpaque = opaque[segment], true
 			}
@@ -62,7 +63,7 @@ func TestARecordLinkIsNamedByWhatItOpens(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		case named:
 			if !strings.Contains(link.Label, key) {
-				t.Errorf("an integration's %s link reads %q, want it to name %q", name, link.Label, key)
+				t.Errorf("a %s link reads %q, want it to name %q", name, link.Label, key)
 			}
 		case takesOpaque && s.label != "":
 			if link.Label != s.label {

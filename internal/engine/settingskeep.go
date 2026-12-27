@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/settingsfile"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // WHETHER ANYBODY STILL GETS IN IS WHAT A NODE CAN'T TELL. It may be at work with a change of who gets in, or where
@@ -37,21 +38,29 @@ func takesRequests(b *config.Bootstrap, id string) bool {
 	return b.API.Port != 0 && b.Profile(id).RunsIngress()
 }
 
-// needsKeeping reports whether what was judged may shut everybody out, so that it stays only once somebody has it kept: it
-// moves who gets in or where, and no other node is known to take requests. NOT WHERE THIS ONE TAKES NONE ANY MORE EITHER,
-// which was forced on it: nobody could ever have it keep that.
-func (e *Engine) needsKeeping(ctx context.Context, judged settingsJudged) bool {
-	if !slices.ContainsFunc(judged.since, config.Entrance) || !takesRequests(judged.is, e.id) {
+// mayShutOut reports whether a change of settings may shut everybody out of the node called id, which comes to run with b, so
+// that it stays only once somebody has it kept: it moves who gets in or where, and no other node is known to take requests. NOT
+// WHERE THIS ONE TAKES NONE ANY MORE EITHER, which was forced on it: nobody could ever have it keep that.
+func mayShutOut(id string, settings []string, b *config.Bootstrap, where fleetOnce) bool {
+	if !slices.ContainsFunc(settings, config.Entrance) || !takesRequests(b, id) {
 		return false
 	}
-	others, err := e.othersAtWork(ctx)
-	return err != nil || !slices.ContainsFunc(others, placement.NodeProfile.RunsIngress)
+	all, err := where()
+	return err != nil || !slices.ContainsFunc(all.atWorkBeside(id), placement.NodeProfile.RunsIngress)
+}
+
+// MayShutOut is [mayShutOut] of a change that this node is at work with. WHO ELSE TAKES REQUESTS MAY BE ANOTHER BY THEN than as
+// the change was made: a node that was stopped tries it whenever somebody has it started.
+func (e *Engine) MayShutOut(ctx context.Context, settings []string) bool {
+	ctx, cancel := context.WithTimeout(ctx, nodeJudgeWait)
+	defer cancel()
+	return mayShutOut(e.id, settings, e.boot, func() (fleetWhere, error) { return e.whereAll(ctx) })
 }
 
 // keepSettings has this node keep the change of its settings that it is at work with, and answers what became of that. One
 // that is kept already is answered as one that is. from is the node that took the request.
 func (e *Engine) keepSettings(ctx context.Context, keep SettingsKeep, from string) (*settingsfile.Change, error) {
-	done, err := e.orders.take(ctx)
+	done, err := e.orders.taking.take(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -104,17 +113,24 @@ func personsAmong(settings []string) []config.SettingMove {
 // GoBack has this node restart with the settings from before the change that it tries, since nobody had it keep that in
 // time. It asks again until the node goes, somebody has the change kept after all, or ctx ends. FOR THE REST OF THE FLEET IT
 // WAITS ONLY SO LONG: nobody may get in to put right what holds it, a node that was stopped for a week say.
+//
+// NOT SO FOR A COPY THAT IS KNOWN TO LACK WHAT ITS OWN HOLD: nobody was asked whether that may be lost. Where it can't be told
+// any more the time begins anew, so one look that fails doesn't have it go past what the last one found.
 func (e *Engine) GoBack(ctx context.Context) {
 	for since, held := time.Now(), ""; ; {
 		err := e.goesBack(ctx, time.Since(since) >= returnWithin)
 		if err == nil || ctx.Err() != nil {
 			return
 		}
-		if why := err.Error(); why != held {
+		detail := "nobody had the node keep its changed settings, and it can't restart with those from before yet. It " +
+			"tries again until it can"
+		if short := shortBeside(err); len(short) > 0 {
+			since = time.Now()
+			detail += ", which is not before the copies on " + words.And(short) + " hold all the messages that its own do"
+		}
+		if why := err.Error() + detail; why != held {
 			held = why
-			log.WarnContext(ctx, "settings_change_not_taken_back", "node", e.id, "error", why,
-				"detail", "nobody had the node keep its changed settings, and it can't restart with those from before "+
-					"yet. It tries again until it can")
+			log.WarnContext(ctx, "settings_change_not_taken_back", "node", e.id, "error", err.Error(), "detail", detail)
 		}
 		select {
 		case <-ctx.Done():
@@ -124,13 +140,21 @@ func (e *Engine) GoBack(ctx context.Context) {
 	}
 }
 
+// shortBeside is the members, beside what err holds a node for, whose copies are known to lack what its own hold.
+func shortBeside(err error) []string {
+	if more, is := errors.AsType[*HoldsMore](err); is {
+		return more.Lacking
+	}
+	return nil
+}
+
 // goesBack is nil once this node is on its way to that, or has nothing to go back from any more. overdue is that it has
 // waited for the rest of the fleet as long as it does. NOTHING GETS PAST A START THAT WOULD FAIL: a node that nobody gets in
-// to goes on with the work of its agents, and one that is down does nothing.
+// to goes on with the work of its agents, and one that is down does nothing. Nor past [shortBeside].
 func (e *Engine) goesBack(ctx context.Context, overdue bool) error {
 	ctx, cancel := context.WithTimeout(ctx, nodeJudgeWait)
 	defer cancel()
-	done, err := e.orders.take(ctx)
+	done, err := e.orders.taking.take(ctx)
 	if err != nil {
 		return err
 	}
@@ -150,12 +174,22 @@ func (e *Engine) goesBack(ctx context.Context, overdue bool) error {
 	if err != nil {
 		return err
 	}
-	err = e.mayGo(ctx, t.entry.Reason, e.startsAgain)
-	if _, fails := errors.AsType[*WouldNotStart](err); err != nil && (!overdue || fails) {
+	held := e.mayGo(ctx, &t, e.startsAgain)
+	if held != nil {
+		if held = e.unchanged(ctx, held); !overdue || isRefused(held) || len(shortBeside(held)) > 0 {
+			return held
+		}
+	}
+	if _, err = e.carryOut(ctx, t, e.id, func() error { return nil }); err != nil || held == nil {
 		return err
 	}
-	_, err = e.carryOut(ctx, t, e.id, func() error { return nil })
-	return err
+	detail := "nobody had the node keep its changed settings, and it has waited for the rest of the fleet as long as it " +
+		"does. So it restarts with those from before all the same"
+	if _, unsure := errors.AsType[*HoldsMore](held); unsure {
+		detail += ", " + MayLose
+	}
+	log.WarnContext(ctx, "settings_change_taken_back_unspared", "node", e.id, "error", held.Error(), "detail", detail)
+	return nil
 }
 
 // nodeKeepsSettings has a node keep the change of its settings that it is at work with. It is no order ([NodeOps]): the node

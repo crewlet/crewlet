@@ -114,34 +114,44 @@ func TestAChangeThatMayShutEverybodyOutNeedsKeeping(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if got := e.needsKeeping(t.Context(), judged(tc.patch)); got != tc.needs {
-				t.Errorf("whether it has to be kept is %v, want %v", got, tc.needs)
+			change := judged(tc.patch)
+			if got := mayShutOut("node-a", change.since, change.is, readOnce(t.Context(), e.whereAll)); got != tc.needs {
+				t.Errorf("as it is made, whether it has to be kept is %v, want %v", got, tc.needs)
+			}
+			// And as the node is at work with it.
+			e.boot = change.is
+			if got := e.MayShutOut(t.Context(), change.since); got != tc.needs {
+				t.Errorf("at work with it, whether it has to be kept is %v, want %v", got, tc.needs)
 			}
 		})
 	}
 }
 
 // WHETHER A CHANGE HAS TO BE KEPT IS SAID AS IT IS ASKED FOR, checked or made, and lies beside the file for the process that
-// tries it.
+// tries it. One that joins another is tried with that.
 //
-// Mutations: leave it out of the answer, of a check, or of what lies there.
+// Mutations: leave it out of the answer, of a check, or of what lies there; look at the last step alone.
 func TestANodeSaysWhichChangeHasToBeKept(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		f := newToldFleet()
 		a, b := f.started(t, "node-a", nil), f.started(t, "node-b", nil)
-		for patch, needs := range map[string]bool{`{"api": {"port": 8001}}`: true, `{"node": {"max_concurrent": 4}}`: false} {
+		const moved, turns = `{"api": {"port": 8001}}`, `{"node": {"max_concurrent": 4}}`
+		for _, steps := range [][]string{{moved, turns}, {turns}} {
 			a.settingsFile = reachable(t, "")
-			for _, check := range []bool{true, false} {
-				c := changes(patch)
-				c.Check = check
-				said, err := b.FleetNodes().Change(t.Context(), "node-a", c)
-				if err != nil || said.NeedsKeeping != needs {
-					t.Errorf("%s (only checked: %v) is answered %+v (%v), want that it has to be kept: %v", patch, check, said, err, needs)
+			needs := steps[0] == moved
+			for _, patch := range steps {
+				for _, check := range []bool{true, false} {
+					c := changes(patch)
+					c.Check = check
+					said, err := b.FleetNodes().Change(t.Context(), "node-a", c)
+					if err != nil || said.NeedsKeeping != needs {
+						t.Errorf("%s (only checked: %v) is answered %+v (%v), want that it has to be kept: %v", patch, check, said, err, needs)
+					}
 				}
-			}
-			if last := becameOf(t, a.settingsFile, "node-a"); last.NeedsKeeping != needs {
-				t.Errorf("%s lies there as %+v, want that it has to be kept: %v", patch, last, needs)
+				if last := becameOf(t, a.settingsFile, "node-a"); last.NeedsKeeping != needs {
+					t.Errorf("%s lies there as %+v, want that it has to be kept: %v", patch, last, needs)
+				}
 			}
 		}
 	})
@@ -322,13 +332,13 @@ func TestANodeGoesBackFromAChangeThatNobodyKeeps(t *testing.T) {
 				f := &goingBack{toldFleet: newToldFleet()}
 				e, _ := f.working(t, "node-a")
 				f.e, e.askedMode, e.orders.pause = e, statelog.ModeSeal, func() time.Duration { return pause }
-				e.checkStart = func(ctx context.Context, file string) error {
+				s := onTrial(t, e, "api.port")
+				checkedBy(t, e, func(ctx context.Context, file string) error {
 					if f.broken.Load() {
 						return wouldFail("no such key")(ctx, file)
 					}
 					return nil
-				}
-				s := onTrial(t, e, "api.port")
+				})
 				if tc.first != nil {
 					tc.first(t, f)
 				}
@@ -378,6 +388,95 @@ func TestANodeGoesBackFromAChangeThatNobodyKeeps(t *testing.T) {
 				cancel()
 				if synctest.Wait(); !over.is() {
 					t.Error("it goes on trying once its run is over")
+				}
+			})
+		})
+	}
+}
+
+// A NODE THAT GOES BACK DOESN'T GO PAST A COPY THAT IS KNOWN TO LACK WHAT ITS OWN HOLD, however long another node stays away:
+// nobody was asked whether that may be lost. Where no look can tell, it goes once it has waited as long as it does since the
+// last one that could, and says what that may lose. NOT PARALLEL, for the process's log.
+//
+// Mutations: go past a copy that is found to lack messages as the time is up; wait for good for one that can't be compared;
+// count the time from before the last look that found one lacking; don't say whose copy holds the node; say nothing of what
+// may be lost, or say it where every copy was compared.
+func TestANodeThatGoesBackKeepsWhatItsCopiesAloneHold(t *testing.T) {
+	const never, pause, lacked = -time.Second, 5 * time.Second, 3 * time.Minute
+	lacks, untold := map[string][]string{"A": {"node-c"}}, map[string][]string{"A": {"node-c"}}
+	for name, tc := range map[string]struct {
+		queue comparedQueue
+		// then is what the copies are found as once after has passed, nil for what they were.
+		then  *comparedQueue
+		after time.Duration
+		// goes is when the node does, and loses whether that may lose anything.
+		goes  time.Duration
+		loses bool
+	}{
+		"every copy is whole":                       {goes: returnWithin},
+		"a copy lacks messages":                     {queue: comparedQueue{lacking: lacks}, goes: never},
+		"a copy can't be compared":                  {queue: comparedQueue{uncompared: untold}, goes: returnWithin, loses: true},
+		"no copy can be":                            {queue: comparedQueue{fail: errStoreDown}, goes: returnWithin, loses: true},
+		"one lacks messages, another isn't told of": {queue: comparedQueue{lacking: lacks, uncompared: untold}, goes: never},
+		"a copy lacked messages, and is whole":      {queue: comparedQueue{lacking: lacks}, then: &comparedQueue{}, after: lacked, goes: lacked + returnWithin},
+		"a copy lacked messages, and isn't told of any more": {queue: comparedQueue{lacking: lacks},
+			then: &comparedQueue{uncompared: untold}, after: lacked, goes: lacked + returnWithin, loses: true},
+		"a copy lacks messages first as the time is up": {then: &comparedQueue{lacking: lacks}, after: returnWithin - time.Second, goes: never},
+	} {
+		t.Run(name, func(t *testing.T) {
+			logs := captureLogs(t)
+			synctest.Test(t, func(t *testing.T) {
+				f := newToldFleet()
+				group := groupOf("node-a", "node-b", "node-c")
+				group.Peers[0].Self = true
+				e := f.started(t, "node-a", &fakeMember{group: group})
+				f.started(t, "node-b", nil).DrainAtOnce(t.Context(), ada)
+				f.started(t, "node-c", nil)
+				e.orders.pause = func() time.Duration { return pause }
+				onTrial(t, e, "api.port")
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				began, queue := time.Now(), tc.queue
+				queue.EventQueue, queue.heard = e.backends.Queue, heardFrom(group)
+				queue.during = func() {
+					if tc.then != nil && time.Since(began) >= tc.after {
+						queue.lacking, queue.uncompared = tc.then.lacking, tc.then.uncompared
+					}
+				}
+				e.backends.Queue = &queue
+				go e.GoBack(ctx)
+				at := func(after time.Duration) {
+					time.Sleep(time.Until(began.Add(after)))
+					synctest.Wait()
+				}
+				if tc.goes == never {
+					if at(3 * returnWithin); e.orders.down.is() {
+						t.Error("it goes")
+					}
+				} else {
+					if at(tc.goes - 2*pause); e.orders.down.is() {
+						t.Errorf("it goes before %v", tc.goes)
+					}
+					if at(tc.goes + 2*pause); !e.orders.down.is() {
+						t.Errorf("it still waits after %v", tc.goes)
+					}
+				}
+				var said []string
+				waitsForCopy := false
+				for _, line := range logs.records(t) {
+					detail, _ := line["detail"].(string)
+					switch line["msg"] {
+					case "settings_change_taken_back_unspared":
+						said = append(said, detail)
+					case "settings_change_not_taken_back":
+						waitsForCopy = waitsForCopy || strings.Contains(detail, `"node-c"`)
+					}
+				}
+				if short := len(tc.queue.lacking) > 0 || tc.then != nil && len(tc.then.lacking) > 0; waitsForCopy != short {
+					t.Errorf("it says that it waits for the copy on node-c: %v", waitsForCopy)
+				}
+				if len(said) > 1 || (len(said) == 1) != (tc.goes != never) || len(said) == 1 && strings.Contains(said[0], MayLose) != tc.loses {
+					t.Errorf("it says that it goes all the same with %q, want that it may lose messages: %v", said, tc.loses)
 				}
 			})
 		})

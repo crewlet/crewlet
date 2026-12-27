@@ -458,7 +458,8 @@ func (c Case) catalogue(docs *catalog.EngineDocs) (*catalog.API, error) {
 	var routes []catalog.Route
 	for _, a := range c.Answers {
 		if !slices.ContainsFunc(routes, func(r catalog.Route) bool { return r.Pattern == a.Route }) {
-			routes = append(routes, catalog.Route{Pattern: a.Route, Action: authz.Action(a.Action)})
+			routes = append(routes, catalog.Route{Pattern: a.Route, Action: authz.Action(a.Action),
+				DryRun: a.DryRun})
 		}
 	}
 	tools := &catalog.API{Docs: docs}

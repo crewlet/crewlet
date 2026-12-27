@@ -22,6 +22,8 @@ import (
 	"github.com/crewlet/crewlet/internal/growth"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/module"
+	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/schedule"
 	"github.com/crewlet/crewlet/internal/store"
@@ -147,6 +149,13 @@ func (s Sources) integrations(ctx context.Context, _ Params) (any, error) {
 		held["forge"] = reason
 	}
 
+	// THE INSTALLED MODULES AND THE CONNECTIONS TO THEM, nil for one whose
+	// package this node has not read, which it lists by name alone.
+	modules := map[string]*connection.Connection{}
+	for _, name := range connection.Names(company) {
+		modules[name], _ = connection.Of(company, name)
+	}
+
 	out := []map[string]any{}
 	// WHAT THE ROLL-UP READS, one per row, built from the same values the
 	// row carries so the tool's state and the row it names cannot disagree.
@@ -177,9 +186,19 @@ func (s Sources) integrations(ctx context.Context, _ Params) (any, error) {
 		// `/webhooks/<kind>` would advertise a path webhooks.go does not
 		// register for an operator to check their settings page against.
 		// See [integration.Kind.Ingests].
+		// A connection's module says itself what it takes.
+		inbound, sources := "", deliversAs(kind)
+		if c, installed := modules[kind]; installed {
+			sources = nil
+			if c != nil && c.Module.Webhook != nil {
+				inbound, sources = cmp.Or(c.Inbound(""), c.Inbound("{handle}")), []string{kind}
+			}
+		} else if integration.Kind(kind).Ingests() {
+			inbound = inboundPath(kind)
+		}
 		row["inbound_path"] = nil
-		if integration.Kind(kind).Ingests() {
-			row["inbound_path"] = inboundPath(kind)
+		if inbound != "" {
+			row["inbound_path"] = inbound
 		}
 		// Rendered as a relative time, so an absent one has to be absent
 		// rather than the zero instant — which would print as 1970.
@@ -194,7 +213,7 @@ func (s Sources) integrations(ctx context.Context, _ Params) (any, error) {
 			row["last_at"] = nil
 		}
 		var routes, secretUsable, endpointCurrent *bool
-		if sources := deliversAs(kind); known && len(sources) > 0 {
+		if known && len(sources) > 0 {
 			routes = boolPtr(slices.ContainsFunc(sources, func(source string) bool {
 				return slices.Contains(routed, source)
 			}))
@@ -519,6 +538,25 @@ func (s Sources) integrations(ctx context.Context, _ Params) (any, error) {
 		// whole configuration and there is no separate credential.
 		add("forge", true, nil, map[string]any{"app_id": in.ForgeAppID})
 	}
+	for name, c := range modules {
+		made, connected := in.Connections[name]
+		if !connected {
+			continue
+		}
+		detail := map[string]any{"module": cmp.Or(made.Module, name)}
+		if c != nil {
+			detail["title"], detail["version"] = c.Module.Title, c.Module.Version
+		}
+		var secret *bool
+		if c != nil && c.Module.Webhook != nil {
+			if written, inDocument := deliverySecretWritten(c); inDocument {
+				secret = boolPtr(written)
+			} else if verifiableKnown {
+				secret = boolPtr(slices.Contains(verifiable, name))
+			}
+		}
+		add(name, true, secret, detail)
+	}
 	slices.SortFunc(out, func(a, b map[string]any) int {
 		return cmp.Compare(a["key"].(string), b["key"].(string))
 	})
@@ -528,8 +566,17 @@ func (s Sources) integrations(ctx context.Context, _ Params) (any, error) {
 	// to disagree with the surface it named. Every tool is present, a tool
 	// nobody configured included, so a reader never has to invent a state
 	// for a missing one.
-	tools := make([]integration.ToolRollup, 0, len(integration.Tools))
-	for _, tool := range integration.Tools {
+	catalogue := slices.Clone(integration.Tools)
+	for _, name := range connection.Names(company) {
+		title := name
+		if c := modules[name]; c != nil {
+			title = c.Module.Title
+		}
+		catalogue = append(catalogue, integration.Tool{Key: name, Name: title,
+			Surfaces: []integration.ToolSurface{{Key: name, Name: title}}})
+	}
+	tools := make([]integration.ToolRollup, 0, len(catalogue))
+	for _, tool := range catalogue {
 		var present []integration.SurfaceStatus
 		for _, surface := range tool.Surfaces {
 			if status, ok := surfaces[surface.Key]; ok {
@@ -566,6 +613,20 @@ func (s Sources) integrations(ctx context.Context, _ Params) (any, error) {
 		body["traffic_since"] = seen.since.UTC().Format(time.RFC3339Nano)
 	}
 	return body, nil
+}
+
+// deliverySecretWritten reports whether the document has an answer for the
+// secret c's deliveries are proven with. inDocument is false where that secret
+// never stands there: one the engine makes or a vendor brings, and an agent's
+// own, are sealed, so only the node can say whether it holds one.
+func deliverySecretWritten(c *connection.Connection) (written, inDocument bool) {
+	place, _ := c.Module.Webhook.Proof.Secret.Only()
+	if setting, _ := c.Module.Find(place); setting == nil || c.Module.Webhook.Address == module.AddressAgent {
+		return false, false
+	}
+	anything := func(string) (string, bool) { return "set", true }
+	_, written, err := c.Text(anything, "", place)
+	return written && err == nil, true
 }
 
 // deliversAs names the sources a verified delivery at this surface arrives

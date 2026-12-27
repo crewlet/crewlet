@@ -734,7 +734,8 @@ type Unsubscribe func(ctx context.Context) error
 // partitions on the thread, since merging it with unrelated top-level pings
 // would hand one digest a reply target naming only one. internal/queue cannot
 // import internal/notify, so the producer stamps both values and the caller
-// hands the partition one down (node.partitionKey, over notify.KeyOf).
+// hands the partition one down (node.partitionKey, over notify.KeyOf). It says it of the
+// event alone and never calls the queue, which may ask it under a lock of its own.
 type BatchKeyFunc func(ev *events.Event) string
 
 // PublishListener is invoked inline on every publish. Listeners run in the
@@ -1388,6 +1389,9 @@ func (o *BatchOptions) EffectiveMaxBatch() int {
 type Partition[T any] struct {
 	Key   string
 	Items []T
+	// Hurried is a person waiting on it though none of Items is theirs
+	// ([Dispatch.Gather]).
+	Hurried bool
 }
 
 // PartitionByKey groups items by key, preserving arrival order both between
@@ -1444,18 +1448,18 @@ func eventType(ev *events.Event) string {
 	return ev.Type
 }
 
-// OrderForDispatch is the one place BOTH levels of a drained batch's ordering
-// are decided. Between partitions: one holding a priority event ([Prioritized])
-// first, so a person waiting is answered before background work, then oldest
-// first (receive order starves a quiet partition, its requeues behind the hot).
-// Within one: the event's instant, never the stream's order, as an inbox has
-// re-entry by design (a parked partition republished, a redelivery beside newer
-// mail). A wake's instant is its sequencer's, a vendor's or a domain log's, so a
-// thread orders as it did; only events minted on several nodes order within the
-// band ADR-0203 states ("An event's instant"). IT ORDERS ONE HANDLER CALL: a
-// failed delivery in backoff misses the drain carrying newer events, which
-// nothing holds back (a stall, poison charged to healthy mail). Stable sorts
-// that fall back to arrival order: ordering must never block delivery.
+// OrderForDispatch is the one place BOTH levels of a drained batch's ordering are
+// decided. Between partitions: one a person waits on ([Prioritized],
+// [Partition.Hurried]) before background work, then oldest first (receive order
+// starves a quiet partition, its requeues behind the hot). Within one: the event's
+// instant, never the stream's order, as an inbox has re-entry by design (a parked
+// partition republished, a redelivery beside newer mail). A wake's instant is its
+// sequencer's, a vendor's or a domain log's, so a thread orders as it did; only events
+// minted on several nodes order within the band ADR-0203 states ("An event's
+// instant"). IT ORDERS ONE HANDLER CALL: a failed delivery in backoff misses the drain
+// carrying newer events, which nothing holds back (a stall, poison charged to healthy
+// mail). Stable sorts that fall back to arrival order: ordering must never block
+// delivery.
 func OrderForDispatch[T any](parts []Partition[T], eventOf func(T) *events.Event) []Partition[T] {
 	// AGED BY PARTITION, never by key: one key's mail may take several turns
 	// ([Dispatch]).
@@ -1474,7 +1478,8 @@ func OrderForDispatch[T any](parts []Partition[T], eventOf func(T) *events.Event
 			}
 			return ea.Timestamp.Compare(eb.Timestamp)
 		})
-		a := aged{part: Partition[T]{Key: p.Key, Items: items}}
+		p.Items = items
+		a := aged{part: p, urgent: p.Hurried}
 		for _, item := range items {
 			ev := eventOf(item)
 			if ev == nil {
