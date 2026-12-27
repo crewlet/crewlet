@@ -1,6 +1,7 @@
 package connection
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -179,8 +180,9 @@ func (v vendor) grantTerms() seataccess.GrantTerms {
 		return seataccess.GrantTerms{}
 	}
 	out := seataccess.GrantTerms{
-		Refusal: "an answer that the account may not", Permission: "what " + v.Module.Title + " calls it",
-		Whole: g.Whole, Account: g.Account,
+		Refusal:    cmp.Or(g.Refusal, "an answer that the account may not"),
+		Permission: cmp.Or(g.Permission, "what "+v.Module.Title+" calls it"),
+		Whole:      g.Whole, Account: g.Account,
 	}
 	if reach := v.Module.Reach(); reach != nil {
 		out.Scope = "each " + reach.One + " by its name, else " + g.Whole
