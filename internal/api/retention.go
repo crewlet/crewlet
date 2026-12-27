@@ -561,6 +561,9 @@ func (a *App) serveReanchor(w http.ResponseWriter, r *http.Request) {
 		// NOBODY WAS ASKED, since evicting its writer gave it up, so the answer is what says it.
 		answer["newest_void"] = plan.NewestVoid
 	}
+	if plan.Refused != nil {
+		answer["refused_behind"] = plan.Refused
+	}
 	if plan.ReadBefore != nil {
 		answer["read_before"] = plan.ReadBefore
 	}

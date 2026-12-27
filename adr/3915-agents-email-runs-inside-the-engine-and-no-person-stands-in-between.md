@@ -11,12 +11,16 @@
   - `internal/config.TestNoAgentIsCalledWhatAMailDomainMeansOtherwise`
   - `internal/config.TestACheckOfEmailRunsOnWhatAHelperCanRunOn`
   - `internal/config.TestTheSecondCheckSharesNoEntryWithTheFirst`
+  - `internal/email/door.TestEveryRuleRefuses`
+  - `internal/email/door.TestNoErrorLeadsToAccepted`
   - `internal/email/mailcheck.TestNoErrorIsAYes`
   - `internal/email/mailcheck.TestNoErrorLetsAnEmailLeave`
   - `internal/config.TestOnlyATestRunsEmail`
   - `internal/engine.TestWhatIsNotReadYetIsANo`
   - `internal/engine.TestTheStopWinsUntilItIsLifted`
   - `internal/engine.TestLiftingAStopTurnsNothingOn`
+  - `internal/email/mailserver.TestNobodyElseOpensAnEmail`
+  - `internal/email/mailserver.TestNothingBehindTheWallsHoldsAKey`
 - **Tag-status:** unreleased
 
 ## The decision

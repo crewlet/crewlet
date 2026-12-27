@@ -148,7 +148,7 @@ func (r *reader) data(p *part) []byte {
 		return data
 	}
 	if p.read = true; !clean {
-		r.sign(SignBrokenPart, 1, "a part with signs that its encoding does not have")
+		r.sign(SignBrokenPart, 1, "a part with characters that its encoding does not have")
 	}
 	return data
 }
@@ -177,7 +177,7 @@ func statedSet(page []byte) string {
 // compare counts the texts beside a page that say other things than it does. Where the
 // page has no words, as one that is a picture, a text beside it is shown as well.
 func (r *reader) compare(s *sheet, others []*part) {
-	if r.broken != "" || s.left > 0 {
+	if r.broken != "" || s.left > 0 { // what was not read may say the same, and the copy says that it is missing
 		return
 	}
 	said := map[string]bool{}
@@ -208,6 +208,8 @@ func (r *reader) compare(s *sheet, others []*part) {
 
 // contradiction is the words of lines that are not said beside them, or nothing where
 // those are few: a text beside a page leaves out or adds a line, such as where to read it.
+// With five words, and more than a quarter of all, 22 of 4,150 good messages of a public
+// corpus have the sign.
 func contradiction(lines []line, said map[string]bool) string {
 	seen := map[string]bool{}
 	var missing []string
@@ -285,7 +287,7 @@ func (r *reader) file(p *part, in int, shown bool) {
 	if p.closed {
 		v = verdict{kind: KindMessage, closed: true}
 	}
-	f.Kind, f.Shown, f.Holds, f.Closed, f.Size = v.kind, v.shown, v.holds, v.closed, len(data)
+	f.Kind, f.Shown, f.Holds, f.Closed, f.Sealed, f.Size = v.kind, v.shown, v.holds, v.closed, v.sealed, len(data)
 	r.files = append(r.files, f)
 	if f.Kind != KindText || shown {
 		r.about = append(r.about, f.about(shown))

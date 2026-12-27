@@ -42,8 +42,8 @@ func condition(css, joints string, depth int, one func(name, inside string) answ
 		s.skip(t)
 		inside := strings.TrimSuffix(css[from:s.at], ")")
 		if t.kind == '(' {
-			if holds, ok := condition(inside, " and or ", depth+1, one); ok {
-				return holds, true
+			if all, isOne := condition(inside, " and or ", depth+1, one); isOne {
+				return all, true
 			}
 		}
 		return one(t.text, inside), true
@@ -101,7 +101,7 @@ func forScreen(media string) bool {
 		return false
 	}
 	s := scanner{css: media}
-	return s.solid().kind == tokenEnd || slices.ContainsFunc(partsOf(media, ","), isScreen)
+	return s.solid().kind == tokenEnd || slices.ContainsFunc(partsOf(media), isScreen)
 }
 
 // isScreen is whether one query of a list holds, such as screen and (min-width: 600px).
@@ -209,14 +209,14 @@ func feature(function, css string) answer {
 // or with two: 400px <= width < 2000px.
 func ranged(ts []token) answer {
 	var sides [][]token
-	var signs []string
+	var ways []string // how each side compares with the next
 	from := 0
 	for i := 0; i < len(ts); i++ {
 		if t := ts[i]; t.kind == '<' || t.kind == '>' || t.kind == '=' {
-			sides, signs = append(sides, ts[from:i]), append(signs, string(rune(t.kind)))
+			sides, ways = append(sides, ts[from:i]), append(ways, string(rune(t.kind)))
 			if t.kind != '=' && i+1 < len(ts) && ts[i+1].kind == '=' {
 				i++
-				signs[len(signs)-1] += "="
+				ways[len(ways)-1] += "="
 			}
 			from = i + 1
 		}
@@ -226,23 +226,23 @@ func ranged(ts []token) answer {
 		sides[i] = trimmed(sides[i])
 	}
 	named := slices.IndexFunc(sides, func(side []token) bool { return len(side) == 1 && side[0].kind == tokenName })
-	if named < 0 || len(sides) < 2 || len(sides) > 3 || len(sides) == 3 && (named != 1 || signs[0][0] != signs[1][0] || signs[0] == "=") {
+	if named < 0 || len(sides) < 2 || len(sides) > 3 || len(sides) == 3 && (named != 1 || ways[0][0] != ways[1][0] || ways[0] == "=") {
 		return unknown
 	}
 	have, ok := screenNumbers[lowered(sides[named][0].text)]
 	holds := yes
-	for i, sign := range signs {
+	for i, way := range ways {
 		at := i + 1 // the side with the bound, which stands behind the name or before it
 		if at == named {
 			at = i
-			sign = strings.NewReplacer("<", ">", ">", "<").Replace(sign)
+			way = strings.NewReplacer("<", ">", ">", "<").Replace(way)
 		}
 		n, isIn := inUnit(sides[at], have.in)
 		if !ok || !isIn {
 			return unknown
 		}
 		var is bool
-		switch sign {
+		switch way {
 		case "<":
 			is = have.n < n
 		case "<=":
@@ -262,7 +262,8 @@ func ranged(ts []token) answer {
 // inUnit is the number that a value comes to in a unit.
 func inUnit(value []token, unit string) (n float64, ok bool) {
 	if unit == "px" {
-		size, ok := lengthOf(value, false)
+		var size length
+		size, ok = lengthOf(value, false)
 		return size.in(fontMedium, screen), ok
 	}
 	over, under, both := cutAt(value, '/')

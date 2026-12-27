@@ -41,10 +41,14 @@ func BoxCredentialWarnings(c *config.Company) []config.Warning {
 		}
 		for _, clash := range seataccess.BoxClashes(c, handle) {
 			by, kind := seataccess.KindNameIn(c, clash.By), seataccess.KindNameIn(c, clash.Kind)
+			what, item := fmt.Sprintf("set %s in the box of %s, which holds one value", clash.Env, handle), clash.Env
+			if clash.Git != "" {
+				what, item = fmt.Sprintf("sign git in to %s in the box of %s, which is one account there", clash.Git, handle), clash.Git
+			}
 			w := config.BoxOneAccountAdvice.On(config.SeatAdvisory(append(slices.Clone(path), "integrations", string(clash.Kind)),
-				handle, fmt.Sprintf("%s and %s both set %s in the box of %s, which holds one value: it is the one of %s, "+
-					"and the account at %s is reached through the agent's tools", by, kind, clash.Env, handle, by, kind)))
-			w.Item = clash.Env
+				handle, fmt.Sprintf("%s and %s both %s: it is the one of %s, and the account at %s is reached through the agent's tools",
+					by, kind, what, by, kind)))
+			w.Item = item
 			out = append(out, w)
 		}
 		env, files := boxCredentialsOf(c, handle)

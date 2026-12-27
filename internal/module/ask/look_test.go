@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/module/call"
 	"github.com/crewlet/crewlet/internal/module/host"
 	"github.com/crewlet/crewlet/internal/module/host/protocol"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 )
 
 // answering is a program that sends a write first, if it can, and then answers.
@@ -98,7 +99,7 @@ func looking(t *testing.T) *bench {
 	return b
 }
 
-// TestAProgramLooksAsTheAgentsWhereItsFileSaysSo holds who the three questions are asked as
+// TestAProgramLooksAsTheAgentsWhereItsFileSaysSo holds who the four questions are asked as
 // at a vendor where the company has no account: each names those who are on, a request goes
 // out as any of them, and what one of them signs in with is shown as none of the others'.
 func TestAProgramLooksAsTheAgentsWhereItsFileSaysSo(t *testing.T) {
@@ -124,11 +125,13 @@ func TestAProgramLooksAsTheAgentsWhereItsFileSaysSo(t *testing.T) {
 	b.program["check"] = look(map[string]any{"values": map[string]string{}})
 	b.program["check_holds"] = look(map[string]any{"holds": true})
 	b.program["atlas"] = look(map[string]any{"entries": []any{}})
+	b.program["options"] = look(map[string]any{})
 	c := &b.Definition.Checks[0]
 	for do, ask := range map[Do]func() error{
-		DoCheck: func() error { return second(b.Check(t.Context(), c, nil)) },
-		DoHolds: func() error { return second(b.Holds(t.Context(), c)) },
-		DoAtlas: func() error { return second(b.Atlas(t.Context(), &b.Definition.Atlas.Parts[0])) },
+		DoCheck:   func() error { return second(b.Check(t.Context(), c, nil)) },
+		DoHolds:   func() error { return second(b.Holds(t.Context(), c)) },
+		DoAtlas:   func() error { return second(b.Atlas(t.Context(), &b.Definition.Atlas.Parts[0])) },
+		DoOptions: func() error { return second(b.Offer(t.Context())) },
 	} {
 		told, b.got = "", nil
 		if err := ask(); err != nil {
@@ -159,11 +162,13 @@ func TestWhereNobodyCanBeLookedAsNothingIsAsked(t *testing.T) {
 		b := looking(t)
 		b.agents = func() ([]string, bool, error) { return nil, c.all, c.err }
 		asked := func(context.Context, asktest.Question) (any, error) { return nil, errors.New("asked all the same") }
-		b.program["check"], b.program["check_holds"], b.program["atlas"] = asked, asked, asked
+		for _, do := range []Do{DoCheck, DoHolds, DoAtlas, DoOptions} {
+			b.program[string(do)] = asked
+		}
 		probe := &b.Definition.Checks[0]
 		_, check := b.Check(t.Context(), probe, nil)
 		_, part := b.Atlas(t.Context(), &b.Definition.Atlas.Parts[0])
-		for what, err := range map[string]error{"a check": check, "a part": part} {
+		for what, err := range map[string]error{"a check": check, "a part": part, "what can be given": second(b.Offer(t.Context()))} {
 			if err == nil || strings.Contains(err.Error(), "asked all the same") || errors.Is(err, ErrNobody) != c.nobody || !errors.Is(err, c.err) && c.err != nil {
 				t.Errorf("%s: %s comes to %v", name, what, err)
 			}
@@ -189,6 +194,21 @@ func TestAPartReadWithoutOneOfTheAgentsMayLackSomething(t *testing.T) {
 		}
 		if got, err := b.Atlas(t.Context(), &b.Definition.Atlas.Parts[0]); err != nil || got.More != c.more {
 			t.Errorf("%s: it reads as %+v, %v, want more: %v", name, got, err, c.more)
+		}
+	}
+}
+
+// TestWhatCanBeChosenWithoutOneOfTheAgentsIsOpen holds that a list which one agent's account
+// was missing from doesn't shut out what only that one sees.
+func TestWhatCanBeChosenWithoutOneOfTheAgentsIsOpen(t *testing.T) {
+	for _, all := range []bool{true, false} {
+		b := benchOf(t, []byte(strings.Replace(moduletest.Robots, "  protocol: 1\n", "  protocol: 1\n  looks_as: agents\n", 1)))
+		b.agents = func() ([]string, bool, error) { return []string{"ada"}, all, nil }
+		b.program["options"] = func(context.Context, asktest.Question) (any, error) {
+			return map[string]any{"scope": map[string]any{"entries": []any{map[string]string{"value": "p1"}}}}, nil
+		}
+		if got, err := b.Offer(t.Context()); err != nil || got.Scope.Open == all || len(got.Scope.Entries) != 1 {
+			t.Errorf("with all of them (%v) it offers %+v, %v", all, got, err)
 		}
 	}
 }

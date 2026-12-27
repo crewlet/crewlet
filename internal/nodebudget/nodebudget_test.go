@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/nodebudget"
 	"github.com/crewlet/crewlet/internal/nodebudget/nodeshape"
 	"github.com/crewlet/crewlet/internal/objstore/natsobj"
+	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
@@ -188,6 +189,52 @@ func TestANodeCountsItsModulesPrograms(t *testing.T) {
 		t.Errorf("beside programs the boxes keep %d of %d, with %d and then %d held outside the runtime; want the "+
 			"programs' %d to come out of the boxes'", with.Boxes, without.Boxes, without.Outside(), with.Outside(),
 			with.Programs)
+	}
+}
+
+// A NODE THAT ANSWERS QUESTIONS FROM A BOX KEEPS THE MEMORY OF ONE, outside the engine's
+// own, and every other keeps none: its agents' boxes give it up, so that a question does
+// not wait behind them.
+//
+// Mutations, each red: keep no line for it; keep it on a node that makes none; leave it
+// out of Outside, or of Kept.
+func TestANodeKeepsTheMemoryOfAQuestionsBox(t *testing.T) {
+	t.Parallel()
+	const memory = int64(8) << 30
+	n := seatsNode(4, "claude-code")
+	without := n.Of(memory, 0)
+	n.Assistant = true
+	with := n.Of(memory, 0)
+	if without.Assistant != 0 || with.Assistant != nodebudget.AssistantBox {
+		t.Errorf("the box's line is %d on a node that makes none and %d on one that does, want 0 and %d",
+			without.Assistant, with.Assistant, nodebudget.AssistantBox)
+	}
+	if with.Boxes != without.Boxes-with.Assistant || with.Outside() != without.Outside() || with.Kept() != without.Kept() {
+		t.Errorf("beside it the agents' boxes keep %d of %d, with %d and then %d held outside the runtime; want its "+
+			"%d to come out of theirs", with.Boxes, without.Boxes, without.Outside(), with.Outside(), with.Assistant)
+	}
+}
+
+// A QUESTION'S BOX HOLDS ITS HARNESS AND AS MUCH AGAIN, for the files and the commands of
+// its model, whichever of the harnesses that have a run in one it is.
+//
+// Mutation: halve the box.
+func TestAQuestionsBoxHoldsMoreThanItsHarness(t *testing.T) {
+	t.Parallel()
+	var boxed []string
+	for _, name := range harnessprofile.BuiltinNames() {
+		profile, _ := harnessprofile.Builtin(name)
+		if _, ok := profile.BoxedRun(); !ok {
+			continue
+		}
+		boxed = append(boxed, name)
+		peak, ok := executor.ResidentPeakOn(name, sandbox.Container)
+		if !ok || 2*peak.Base() > nodebudget.AssistantBox {
+			t.Errorf("%s takes %d at its peak (known: %v) of a box of %d", name, peak.Base(), ok, nodebudget.AssistantBox)
+		}
+	}
+	if len(boxed) == 0 {
+		t.Fatal("the premise: some harness has a run in a box")
 	}
 }
 

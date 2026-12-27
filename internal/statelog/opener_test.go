@@ -895,9 +895,9 @@ func TestARestoreThatTookSeveralReanchorsIsSeenWhole(t *testing.T) {
 	}
 	// AND WHERE A TRIM TOOK ONE, by what it says stood there. Mutation: ask it nothing.
 	for stood, want := range map[time.Time][]uint32{probeStoredAt(5): {7}, other: {7, 5}} {
-		got, err := statelog.LostWith(t.Context(), &timedLog{first: 6, last: 10, stored: map[uint64]time.Time{8: other}}, cp, earlier, 10,
+		got, err := statelog.LostWith(t.Context(), &timedLog{first: 6, last: 10, stored: map[uint64]time.Time{6: other, 8: other}}, cp, earlier, 10,
 			statelog.TrimWord{Exact: true, Of: func(context.Context, time.Time, uint64) (statelog.Removed, error) {
-				return statelog.Removed{Below: 6, LastAt: stood}, nil
+				return statelog.Removed{Below: 6, LastAt: stood, LeftAt: other}, nil
 			}})
 		if err != nil || !slices.Equal(generations(got), want) {
 			t.Errorf("a trim took the record at 5, stored at %s: lost with it are %v (%v), want %v", stood, generations(got), err, want)

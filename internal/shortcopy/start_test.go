@@ -62,8 +62,10 @@ func TestWhenACopyMayBeEmptied(t *testing.T) {
 		logB, logC raftLog
 		before     *answers
 		off        string
-		why        string
-		gone       bool
+		// settling is who started a moment ago after a crash.
+		settling string
+		why      string
+		gone     bool
 	}{
 		"both others whole":        {b: whole, c: third, logB: led, logC: follows},
 		"the third as short":       {b: whole, c: short, logB: led, logC: follows},
@@ -83,6 +85,10 @@ func TestWhenACopyMayBeEmptied(t *testing.T) {
 		"nobody leads":                      {b: held("b", 266, 1, 266), c: third, logB: led, logC: follows, why: "no member that answers leads the stream"},
 		"the leader has nothing of its own": {b: whole, c: third, logB: log(led, func(l *raftLog) { l.PTerm = 6 }), logC: follows, why: "only just been elected"},
 		"the leader's log is a follower's":  {b: whole, c: third, logB: log(led, func(l *raftLog) { l.State = "FOLLOWER" }), logC: follows, why: "only just been elected"},
+		// It may still be cut, and this copy then filled from what is left. While it runs, a refill waits as long.
+		"the leader just back after a crash": {b: whole, c: third, logB: led, logC: follows, settling: "b",
+			why: "member b, which leads the stream, has been up for less than two minutes after a stop that wasn't clean"},
+		"the third just back after a crash": {b: whole, c: third, logB: led, logC: follows, settling: "c"},
 		"nobody led at the look before": {b: whole, c: third, logB: led, logC: follows, why: "only just been elected",
 			before: &answers{}},
 		"the leader's server is another start's": {b: with(whole, func(c *streamCopy) { c.server = "new" }), c: third, logB: led, logC: follows,
@@ -141,7 +147,7 @@ func TestWhenACopyMayBeEmptied(t *testing.T) {
 			c.k = known1
 		}
 		now := groupAnswers(c.b, c.c, c.logB, c.logC)
-		now.off = map[peerID]bool{idOf(c.off): true}
+		now.off, now.settling = map[peerID]bool{idOf(c.off): true}, map[peerID]bool{idOf(c.settling): true}
 		before := now
 		if c.before != nil {
 			before = *c.before
@@ -627,7 +633,7 @@ func TestAStartKnowsWhatEachShortCopyHeld(t *testing.T) {
 		storeDir, msgs, _ := stoppedCopyOf(t)
 		err := writeKnown(storeDir, map[string]known{"S": {Stream: "S", Group: "S-1", Member: idOf("b"), Missing: 69, Since: noon, Held: &counts{Messages: 197, Last: 266}}})
 		if c.clean {
-			err = errOf(err, writeList(storeDir, map[string]stoppedCopy{"S": listed(held("a", 200, 70, 269))}))
+			err = errOf(err, writeList(storeDir, listOf(map[string]stoppedCopy{"S": listed(held("a", 200, 70, 269))})))
 		}
 		if c.lost {
 			err = errOf(err, os.Remove(filepath.Join(msgs, "1.blk")))

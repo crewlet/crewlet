@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/gitlet/gitproc/gittest"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // codexGitRun is a run given access to a Gitlet at base, its credential token
@@ -126,31 +127,34 @@ func TestARunsGitWorksUnderAShellPolicyThatNeverNamedIt(t *testing.T) {
 
 // WHAT A PERSON'S PATTERN NAMES STAYS OUT, AND THE RUN SAYS SO: a policy that
 // leaves out, or does not include, what a push authenticates by has nothing of
-// it handed back, and the run's instructions correct the brief; one that
-// inherits less but names nothing corrects nothing; a value the person set
-// stands; and a run with no access to Gitlet is told nothing.
+// it handed back, and the run's instructions correct the brief of each place that
+// goes for; one that inherits less but names nothing corrects nothing; a value the
+// person set stands; and a run whose git signs in nowhere is told nothing.
 //
 // Mutations, each red: hand back past an exclude, an include_only or a set;
-// say it of every run, or of none.
+// say it of every run, or of none; of Gitlet alone; of a host that only Gitlet's
+// own variables were hidden from.
 func TestAPatternThatNamesTheRunsGitHoldsAndIsSaid(t *testing.T) {
 	t.Parallel()
 	req, paths := codexGitRun(t, "https://git.example.com/box/git", "t")
+	req.GitHosts = []string{"forge.example.com"}
+	all := []words.Said{"Gitlet", "forge.example.com"}
 	for name, tc := range map[string]struct {
 		policy string
 		lost   []string
-		said   bool
+		said   []words.Said
 		zero   bool
 	}{
 		"inherits less":          {policy: `inherit = "core"`},
-		"an exclude of git":      {policy: "inherit = \"core\"\nexclude = [\"GIT_*\"]", lost: append([]string{"GIT_CONFIG_PARAMETERS"}, codexGitEntries...), said: true},
-		"an exclude over all":    {policy: `exclude = ["CREWLET_*"]`, lost: []string{"CREWLET_GIT_ACCESS_FILE", "CREWLET_GIT_URL", "CREWLET_WORKSPACE"}, said: true},
-		"an include_only":        {policy: `include_only = ["PATH"]`, lost: slices.Concat(codexGitNames, codexGitEntries), said: true},
+		"an exclude of git":      {policy: "inherit = \"core\"\nexclude = [\"GIT_*\"]", lost: append([]string{"GIT_CONFIG_PARAMETERS"}, codexGitEntries...), said: all},
+		"an exclude over all":    {policy: `exclude = ["CREWLET_*"]`, lost: []string{"CREWLET_GIT_ACCESS_FILE", "CREWLET_GIT_URL", "CREWLET_WORKSPACE"}, said: all[:1]},
+		"an include_only":        {policy: `include_only = ["PATH"]`, lost: slices.Concat(codexGitNames, codexGitEntries), said: all},
 		"one that has the count": {policy: `include_only = ["GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS", "CREWLET_*"]`, lost: codexGitEntries, zero: true},
 		"one that has them":      {policy: `include_only = ["PATH", "GIT_*", "CREWLET_*"]`},
 		"the workspace alone":    {policy: `exclude = ["CREWLET_WORKSPACE"]`, lost: []string{"CREWLET_WORKSPACE"}},
 		"a set of the count": {policy: "exclude = [\"*KEY*\"]\nset = { GIT_CONFIG_COUNT = \"1\", GIT_CONFIG_KEY_0 = \"http.proxy\", " +
 			"GIT_CONFIG_VALUE_0 = \"http://proxy.example.com\" }", lost: codexGitEntries},
-		"a set of the parameters": {policy: `set = { GIT_CONFIG_PARAMETERS = "'a.b=c'" }`, lost: []string{"GIT_CONFIG_PARAMETERS"}, said: true},
+		"a set of the parameters": {policy: `set = { GIT_CONFIG_PARAMETERS = "'a.b=c'" }`, lost: []string{"GIT_CONFIG_PARAMETERS"}, said: all},
 	} {
 		home := codexPolicyText(tc.policy)
 		policy := codexLayers{read: true}.commandPolicy(home)
@@ -166,13 +170,20 @@ func TestAPatternThatNamesTheRunsGitHoldsAndIsSaid(t *testing.T) {
 		if got := handed[sandbox.GitConfigCountVar] == "0"; got != tc.zero {
 			t.Errorf("%s: the count is zero: %t, want %t", name, got, tc.zero)
 		}
-		system := withCodexGitLost(t.Context(), req, lost, "Be brief.")
-		if got := strings.Contains(system, codexGitLostNote); got != tc.said || !strings.HasPrefix(system, "Be brief.") {
-			t.Errorf("%s: the instructions correct the brief: %t, want %t:\n%s", name, got, tc.said, system)
+		want := "Be brief."
+		if len(tc.said) > 0 {
+			want += "\n\n" + codexGitLostNote(tc.said)
+		}
+		if got := withCodexGitLost(t.Context(), req, lost, "Be brief."); got != want {
+			t.Errorf("%s: the instructions are\n%s\nwant\n%s", name, got, want)
 		}
 	}
 	if got := withCodexGitLost(t.Context(), sandbox.RunRequest{}, codexGitNames, "Be brief."); got != "Be brief." {
-		t.Errorf("a run with no access to Gitlet is told %q", got)
+		t.Errorf("a run whose git signs in nowhere is told %q", got)
+	}
+	host := sandbox.RunRequest{GitHosts: req.GitHosts, GitOwn: map[string]string{sandbox.GitConfigParametersVar: "'a.b=c'"}}
+	if got, want := withCodexGitLost(t.Context(), host, codexGitNames, ""), codexGitLostNote(all[1:]); got != want {
+		t.Errorf("a run with a host and no access to Gitlet is told %q, want %q", got, want)
 	}
 }
 

@@ -53,6 +53,8 @@
 
 **Amended by ADR-3868.** What decides whether work goes to an agent is who knows enough to do it well, not whether it takes a shell, and what goes there is the chat, a work item only where the company runs no chat of its own.
 
+**Amended by ADR-3944.** Where the entry's runs are made in containers, a turn's run has its harness's own shell and files, in a closed box made for it. On the engine's host it has none, as decided here. Its web tools are off in both.
+
 ## Why the obvious alternatives are wrong
 
 **A tool per screen.** Forty-five tools cost prompt on every turn, cover only what somebody wrapped, and drift from the routes they wrap; the route table is already the authority on what exists and what the person may read, and the model's job is to choose a route.

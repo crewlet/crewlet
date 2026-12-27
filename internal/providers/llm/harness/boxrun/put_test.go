@@ -46,7 +46,7 @@ func TestAFileIsPutWhileTheChildRuns(t *testing.T) {
 	child := childOf(t, "asks", callAt+"="+at.Address)
 	child.Dir = dir
 	for range 2 {
-		out, err := Run(t.Context(), aBox(""), aHelper, Job{Child: child, Puts: puts, Forward: []Forward{{At: at, To: engine}}})
+		out, err := openAndRun(t.Context(), aBox(""), aHelper, Job{Child: child, Puts: puts, Forward: []Forward{{At: at, To: engine}}})
 		if err != nil || out.ExitCode != 0 {
 			t.Fatalf("it ended as %+v, %v", out, err)
 		}
@@ -74,9 +74,9 @@ func TestAFileForNobodyIsSaid(t *testing.T) {
 		t.Errorf("a file for a run that has not begun: %v", err)
 	}
 	became := make(chan error, 1)
-	_, err := Run(t.Context(), boxOf(func(ctx context.Context, stdin io.Reader, stdout, _ io.Writer) error {
+	_, err := openAndRun(t.Context(), boxOf(func(ctx context.Context, stdin io.Reader, stdout, _ io.Writer) error {
 		b := newBoxEnd(stdin, stdout)
-		if _, err := b.job(ctx, ""); err != nil {
+		if err := begin(ctx, b); err != nil {
 			return err
 		}
 		gone, leave := context.WithCancel(ctx)
@@ -84,7 +84,7 @@ func TestAFileForNobodyIsSaid(t *testing.T) {
 		if err := puts.Put(gone, "/a/file", nil); !errors.Is(err, context.Canceled) {
 			t.Errorf("a caller that has gone was answered %v", err)
 		}
-		if _, err := Run(ctx, aBox(""), aHelper, Job{Child: childOf(t, "echo"), Puts: puts}); err == nil ||
+		if _, err := openAndRun(ctx, aBox(""), aHelper, Job{Child: childOf(t, "echo"), Puts: puts}); err == nil ||
 			!strings.Contains(err.Error(), "another run has its files") {
 			t.Errorf("a second run was given the files of the first: %v", err)
 			return errors.New("two runs have one way in")

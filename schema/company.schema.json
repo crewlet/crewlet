@@ -3333,7 +3333,7 @@
           ]
         },
         "run_in": {
-          "description": "Where a seat's executor run on this entry happens. Empty = providers.sandbox.default_run_in.",
+          "description": "Where a seat's executor run on this entry happens. Where it is container, Ask Crewlet answers on the entry from a container of its own, with a shell and files; anywhere else it has neither. Empty = providers.sandbox.default_run_in.",
           "enum": [
             "direct",
             "container",

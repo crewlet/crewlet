@@ -471,8 +471,9 @@ func TestAnEmptyPlaceIsLeftOutOrRefused(t *testing.T) {
 // filled in something, nothing, or something the form no longer asks.
 func TestASettingsValueIsWorkedOut(t *testing.T) {
 	d := mustParse(t, tracker(t,
-		"    triage: {kind: agent,", "    quiet: {kind: toggle, label: Quiet}\n    loud: {kind: toggle, label: Loud, default: \"true\"}\n    teams: {kind: list, label: Teams, optional: true}\n    triage: {kind: agent,",
-		`headers: {X-Region: "{company.region}"}`, `headers: {X-Region: "{company.region}", X-Quiet: "{company.quiet}", X-Loud: "{company.loud}"}
+		"    triage: {kind: agent,", "    quiet: {kind: toggle, label: Quiet}\n    loud: {kind: toggle, label: Loud, default: \"true\"}\n    teams: {kind: list, label: Teams, optional: true}\n"+
+			"    site: {kind: url, label: Site, default: https://Site.example.com:8443/tracker/}\n    triage: {kind: agent,",
+		`headers: {X-Region: "{company.region}"}`, `headers: {X-Region: "{company.region}", X-Quiet: "{company.quiet}", X-Loud: "{company.loud}", X-Site: "{company.site.host}"}
     query: {team: "{company.teams}"}`))
 	for _, c := range []struct {
 		place  string
@@ -498,6 +499,9 @@ func TestASettingsValueIsWorkedOut(t *testing.T) {
 		{"company.teams", map[string]any{"company.teams": []any{"a"}}, []any{"a"}},
 		{"company.teams", map[string]any{"company.teams": "a"}, []any{"a"}},
 		{"company.teams", map[string]any{"company.teams": []string{}}, nil},
+		{"company.site", nil, "https://Site.example.com:8443/tracker/"},
+		{"company.site.host", nil, "site.example.com:8443"},
+		{"company.site.host", map[string]any{"company.site": "http://TRACKER.internal"}, "tracker.internal"},
 		{"company.team", map[string]any{"company.team": "Kept"}, "Kept"},
 		{"agent.handle", map[string]any{"agent.handle": "ada"}, "ada"},
 	} {
@@ -509,6 +513,9 @@ func TestASettingsValueIsWorkedOut(t *testing.T) {
 	stale := func(place string) (any, bool, error) { return "gone", true, nil }
 	if _, _, err := d.Value("company.plan", stale); err == nil || !strings.Contains(err.Error(), `Plan holds "gone", which is none of its options`) {
 		t.Errorf("an answer the form no longer offers says %v", err)
+	}
+	if _, _, err := d.Value("company.site.host", stale); err == nil || err.Error() != "Site is no address beginning with https:// or http://" {
+		t.Errorf("the host of what is no address says %v", err)
 	}
 	down := errors.New("the store did not answer")
 	for _, place := range []string{"company.workspace", "company.audit_key", "company.team"} {
