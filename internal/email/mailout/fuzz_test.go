@@ -70,6 +70,7 @@ func FuzzFaults(f *testing.F) {
 	f.Add("\\u00", "\x00", "")
 	f.Add("https://", "https:///x", "abc")
 	f.Add("", "", "see...a.com, _b.com_ and https:///c.com/x or d.com+e?")
+	f.Add("a\u200b", "\u00ad", "\"https://a.com/b c\" https://a.com/b—c 例。com/価。x <www.a.com\\b>")
 	const secret = "Zebra-Quartz!77"
 	held := redact.NewKnown([]string{secret}, math.MaxInt)
 	f.Fuzz(func(t *testing.T, before, after, read string) {
@@ -84,11 +85,11 @@ func FuzzFaults(f *testing.F) {
 				t.Errorf("the agent is told %q", fault)
 			}
 		}
-		if !utf8.ValidString(read) || strings.ContainsFunc(read, unicode.IsControl) {
+		if !utf8.ValidString(read) || strings.ContainsFunc(read, func(r rune) bool { return unicode.IsControl(r) || mailtext.IsUnseen(r) }) {
 			return // it does not leave as it is
 		}
 		for _, fault := range mailout.Faults(read, given, nil) {
-			if strings.Contains(fault, "stands in nothing") {
+			if strings.HasPrefix(fault, "The link") {
 				t.Errorf("of its own source the agent is told %q", fault)
 			}
 		}

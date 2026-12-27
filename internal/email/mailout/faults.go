@@ -2,14 +2,14 @@ package mailout
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
-	"golang.org/x/net/publicsuffix"
-
 	"github.com/crewlet/crewlet/internal/email"
+	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/textcut"
 )
@@ -71,212 +71,221 @@ func hidden(text string, held *redact.Known) string {
 	return redact.Secrets(text)
 }
 
-// linkFaults is a sentence for each link in text that stands in nothing given.
+// link is one of a text, which its agent has to have read.
+type link struct {
+	as, key string // how it is written, and its [mailtext.Link].Key
+	// touched is the link with what touches it, where some mail program takes that for a part
+	// of it ([touched]).
+	touched string
+	// read is whether the agent has read the link, and whole the link with what touches it.
+	read, whole bool
+}
+
+// linkFaults is a sentence for each link in text that stands in nothing given, or that some mail
+// program sees another link in.
 func linkFaults(text string, given []email.Source) (faults []string) {
-	found := links(text)
-	switch {
-	case len(found) == 0:
-		return nil
-	case len(found) > maxLinks:
+	links := linksOf(text)
+	if len(links) > maxLinks {
 		return []string{fmt.Sprintf("The email has more than %d links. Leave in those that the receiver needs.", maxLinks)}
 	}
-	var read []source
 	for _, from := range given {
-		read = append(read, source{from.Text, lower(from.Text)})
-		if text := unescaped.Replace(from.Text); text != from.Text {
-			read = append(read, source{text, lower(text)})
+		if look(links, from.Text, mailtext.Links(from.Text)) {
+			break
+		}
+		shown, tagged := mailtext.Shown(from.Text)
+		if look(links, shown, append(tagged, mailtext.Links(shown)...)) {
+			break
 		}
 	}
-	for _, link := range found {
-		host, path := opens(link)
-		if host != "" && !slices.ContainsFunc(read, func(s source) bool { return s.has(host, path) }) {
-			faults = append(faults, "The link "+textcut.Ellipsis(link, 4*beside)+" stands in nothing that you have read. "+
+	for _, l := range links {
+		as := textcut.Ellipsis(l.as, 4*beside)
+		switch {
+		case !l.read:
+			faults = append(faults, "The link "+as+" stands in nothing that you have read. "+
 				"Take it out, or write the one that does, letter for letter. If you read it where Crewlet can't see, quote that place as a source.")
+		case !l.whole:
+			faults = append(faults, "The link "+as+" is another one to some mail programs, which take what touches it for a part of it. "+
+				"Put a space on both sides of it, and nothing else into the quotes or brackets around it.")
 		}
 	}
 	return faults
 }
 
-// links is what a mail program may make a link of in text, each once and as it is written.
-// It stops behind the first one that is too many.
-func links(text string) (found []string) {
-	text = strings.ReplaceAll(text, "](", "] (") // of a link in Markdown, whose words may be one too
-	for word := range strings.FieldsFuncSeq(text, func(r rune) bool {
-		return unicode.IsSpace(r) || strings.ContainsRune("<>\"\\^`{|}", r) || r > '~' && unicode.IsPunct(r)
-	}) {
-		for word != "" && len(found) <= maxLinks {
-			var link string
-			if link, word = nextLink(word); link != "" && !slices.Contains(found, link) {
-				found = append(found, link)
-			}
-		}
-	}
-	return found
-}
-
-// ends are the signs that the name of a host has in it, and not where it begins or ends.
-const ends = ".-_"
-
-// nextLink is the first link in a word, or nothing, and what of the word stands behind it: an
-// address with its scheme, or the name of a host. What follows a name is a part of the link
-// where it is a path, and else has a link of its own, as in "example.com,example.net".
-func nextLink(word string) (link, rest string) {
-	for at := 0; at < len(word); {
-		over := at + nameLength(word[at:])
-		if over == at {
-			_, size := utf8.DecodeRuneInString(word[at:])
-			at += size
+// linksOf are the links in text that a rule is needed for, each once. It stops behind the first
+// one that is too many.
+func linksOf(text string) (links []*link) {
+	seen := map[string]bool{}
+	for _, found := range mailtext.Links(text) {
+		l := &link{as: text[found.From:found.To], key: found.Key, touched: touched(text, found)}
+		l.read, l.whole = opensNothing(l.as), l.touched == ""
+		if l.read && l.whole || seen[l.key+" "+l.touched] {
 			continue
 		}
-		name := strings.TrimRight(word[at:over], ends)
-		behind := word[at+len(name):]
-		path := strings.TrimLeft(behind, ends)
-		switch {
-		case strings.HasPrefix(behind, "://"):
-			return withoutEnd(word[at:]), ""
-		case strings.EqualFold(name, "mailto") && strings.HasPrefix(behind, ":"):
-			return name + ":" + withoutEnd(behind[1:]), ""
-		case strings.HasPrefix(path, "@"), strings.HasSuffix(strings.TrimRight(word[:at], ends), "@"), !namesHost(name, path):
-			at = over // one of an email address opens nothing
-		case hasPort(path), path != "" && strings.IndexByte("/?#", path[0]) >= 0:
-			return withoutEnd(word[at:]), ""
-		default:
-			return name, behind
+		seen[l.key+" "+l.touched] = true
+		if links = append(links, l); len(links) > maxLinks {
+			break
 		}
 	}
-	return "", ""
+	return links
 }
 
-// nameLength is how much of word may be the name of a host, which has no two dots in a row.
-func nameLength(word string) int {
-	dot := false
-	for i, r := range word {
-		if !inName(r) && (r != '.' || dot) {
-			return i
-		}
-		dot = r == '.'
+// look marks the links that stand in a text that the agent read, whose own links are found. It
+// says whether nothing is left to look for.
+func look(links []*link, text string, found []mailtext.Link) (all bool) {
+	all = true
+	for _, l := range links {
+		l.read = l.read || slices.ContainsFunc(found, func(f mailtext.Link) bool { return bears(f.Key, l.key) })
+		l.whole = l.whole || strings.Contains(text, l.touched)
+		all = all && l.read && l.whole
 	}
-	return len(word)
+	return all
 }
 
-// hasPort is whether a port stands at the beginning of what is behind a name.
-func hasPort(behind string) bool {
-	return len(behind) > 1 && behind[0] == ':' && '0' <= behind[1] && behind[1] <= '9'
-}
-
-// inName is whether r can stand in the name of a host, beside the dots.
-func inName(r rune) bool {
-	return r == '-' || r == '_' || unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.IsMark(r)
-}
-
-// withoutEnd is a link without the signs behind it that belong to the sentence around it. A
-// bracket is one of them where it was opened before the link.
-func withoutEnd(link string) string {
-	open := map[byte]int{
-		')': strings.Count(link, ")") - strings.Count(link, "("),
-		']': strings.Count(link, "]") - strings.Count(link, "["),
-	}
-	for {
-		link = strings.TrimRight(link, ".,:;!?'*")
-		if link == "" || open[link[len(link)-1]] <= 0 {
-			return link
-		}
-		open[link[len(link)-1]]--
-		link = link[:len(link)-1]
-	}
-}
-
-// namesHost is whether name is that of a host, by the ending it has. Without a path behind it
-// one such as setup.sh names a file, and one such as here.It is the end of a sentence without
-// a blank behind it.
-func namesHost(name, behind string) bool {
-	low := strings.ToLower(name)
-	if strings.HasPrefix(low, "www.") {
-		return true
-	}
-	ending := name[strings.LastIndexByte(name, '.')+1:]
-	if !strings.ContainsAny(behind, "/?#") &&
-		(slices.Contains(alsoFiles, ending) || ending != strings.ToLower(ending) && name != strings.ToUpper(name)) {
+// bears is whether whoever read an address has read another: the same one, or one that is a
+// part of it. A shorter one opens the same site, and carries nothing there. It ends where a word
+// does, or it would lead nowhere.
+func bears(read, asked string) bool {
+	rest, ok := strings.CutPrefix(read, asked)
+	if !ok {
 		return false
 	}
-	suffix, known := publicsuffix.PublicSuffix(low)
-	return known && suffix != low || !known && strings.Contains(suffix, ".")
+	if behind, ok := strings.CutPrefix(rest, ":"); ok { // another port is another site
+		return strings.Contains(asked, "/") || behind == "" || behind[0] < '0' || behind[0] > '9'
+	}
+	next, _ := utf8.DecodeRuneInString(rest)
+	if next >= utf8.RuneSelf && asked[len(asked)-1] < utf8.RuneSelf { // a word of another script touches it
+		return true
+	}
+	return rest == "" || !isWord(next) && !strings.ContainsRune("-_.~%+=@$", next)
 }
+
+// isWord is whether a sign stands in a word.
+func isWord(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.IsMark(r) }
+
+// opensNothing is whether no rule is needed for a link that nothing touches: an address of
+// email, which tells nobody anything before somebody writes there; numbers, as of a version, a
+// network or a port; the name of a file that could be a host's, as setup.sh, with the line behind
+// it or without; and the end of a sentence without a blank behind it, as "here.It". A file has
+// two labels: whoever has the site of a longer name reads what stands before them.
+func opensNothing(as string) bool {
+	if numbers.MatchString(as) {
+		return true
+	}
+	name, _, isLine := strings.Cut(as, ":")
+	if strings.ContainsAny(as, "/?#") {
+		return false
+	}
+	if strings.Contains(as, "@") {
+		return isMail(as) && !isLine // behind mailto: somebody may stand who gets what the rest of it says
+	}
+	label, ending, _ := strings.Cut(name, ".")
+	low := strings.ToLower(ending)
+	return !strings.Contains(ending, ".") && label != "" &&
+		(slices.Contains(alsoFiles, low) || ending != low && name != strings.ToUpper(name))
+}
+
+// numbers is an IP address with a port or without, the name of a network, and a port alone, as in
+// "http:80".
+var numbers = regexp.MustCompile(`^([0-9]+(\.[0-9]+){3}(:[0-9]+|/[0-9]{1,2})?|(?i:https?|ftp):[0-9]{1,5})$`)
 
 // alsoFiles are the endings that a host's name and a file's share.
 var alsoFiles = []string{"cc", "md", "mov", "pl", "ps", "pub", "py", "rs", "sh", "tf", "zip"}
 
-// unescaped undoes what JSON and HTML write in the place of a sign that a link has in it or
-// beside it. What a tool answered is often one of them.
-var unescaped = strings.NewReplacer(`\/`, "/", `\"`, `"`, `\n`, "\n", `\r`, "\r", `\t`, "\t",
-	`\u0026`, "&", `\u003c`, "<", `\u003C`, "<", `\u003d`, "=", `\u003D`, "=", `\u003e`, ">", `\u003E`, ">",
-	"&amp;", "&", "&lt;", "<", "&gt;", ">", "&quot;", `"`, "&nbsp;", " ", "&#47;", "/", "&#x2F;", "/", "&#x2f;", "/")
+// isWeb is whether a link begins as Thunderbird knows a page by, where it has no scheme.
+func isWeb(as string) bool { return len(as) > 4 && strings.EqualFold(as[:4], "www.") }
 
-// opens is where a link leads: the host, in lower case and without a www. before it, which may
-// be nothing, and what of the link stands behind that.
-func opens(link string) (host, path string) {
-	if at := strings.Index(link, "://"); at >= 0 {
-		link = strings.TrimLeft(link[at:], ":/") // a browser passes over a third slash
+// isMail is whether a link without a scheme is an address of email. One that begins with www. is
+// a page to Thunderbird, and all before its @ is told to whoever has that.
+func isMail(as string) bool { return strings.Contains(as, "@") && !isWeb(as) }
+
+// around is how much of a text is looked at on each side of a link, in bytes: as much as a line
+// of an email may have (RFC 5322 section 2.1.1), which no name of a host comes near. What goes
+// on behind a link for longer touches it.
+const around = 998
+
+// touched is a link with what touches it, or nothing where every mail program sees the link
+// alone.
+func touched(text string, l mailtext.Link) string {
+	as := text[l.From:l.To]
+	name, address, hasScheme := strings.Cut(as, ":")
+	hasScheme = hasScheme && (strings.HasPrefix(address, "//") || !strings.Contains(name, "."))
+	ahead, behind := "", ""
+	if hasScheme {
+		as = strings.TrimLeft(address, "/")
+	} else {
+		ahead = touchesAhead(text[max(l.From-around, 0):l.From], isMail(as))
 	}
-	for _, prefix := range []string{"mailto:", "www."} {
-		if strings.HasPrefix(lower(link), prefix) {
-			link = link[len(prefix):]
-		}
+	if hasScheme || isWeb(as) || strings.ContainsAny(as, "/?#") || strings.HasPrefix(text[l.To:], "?") {
+		behind = touchesBehind(text[:l.From], text[l.To:])
 	}
-	link = strings.TrimSuffix(strings.TrimLeft(link, ends), "/")
-	end := strings.IndexAny(link+"/", "/?#")
-	return lower(link[:end]), link[end:]
+	if ahead == "" && behind == "" {
+		return ""
+	}
+	return ahead + as + behind
 }
 
-// source is a text that the agent read, and the same with its ASCII letters in lower case,
-// which is as long.
-type source struct{ text, low string }
-
-// has is whether a link to that host and path stands in s. The host may be written in capitals,
-// and the path stands letter for letter. The text may go on behind the link, but not in the
-// middle of a word: a shorter one opens the same site, and carries nothing there.
-func (s source) has(host, path string) bool {
-	for at := 0; ; at++ {
-		next := strings.Index(s.low[at:], host)
-		if next < 0 {
-			return false
-		}
-		at += next
-		if rest, whole := strings.CutPrefix(s.text[at+len(host):], path); whole && begins(s.low[:at]) && !goesOn(rest, path) {
-			return true
-		}
+// touchesAhead is what stands at the end of a text, right before a name without a scheme, and
+// some program takes for a part of that. Thunderbird does with all that stands behind www. in
+// the same word, also before an @, and Android with words and signs of any other script. The DNS
+// tells whoever has the end of a name what stood there.
+func touchesAhead(before string, mail bool) string {
+	word := endOf(before, func(r rune) bool { return !endsLink(r) && !strings.ContainsRune("',[(|\\", r) })
+	if isWeb(word) {
+		return word
 	}
+	if mail {
+		return ""
+	}
+	ahead := endOf(before, func(r rune) bool {
+		return isWord(r) || strings.ContainsRune("-_.", r) || r >= utf8.RuneSelf && !unicode.IsSpace(r)
+	})
+	if ahead = ahead[strings.LastIndex(ahead, "..")+1:]; !strings.ContainsFunc(ahead, isWord) { // no name has two dots in a row
+		return ""
+	}
+	return ahead
 }
 
-// begins is whether the name of a host can begin behind before: not in the middle of a longer
-// one, and not in an email address. One with www. before it is not another.
-func begins(before string) bool {
-	before = strings.TrimSuffix(before, "www.")
-	name := strings.TrimRight(before, ends)
-	last, _ := utf8.DecodeLastRuneInString(name)
-	return strings.Contains(before[len(name):], "..") || last != '@' && !inName(last)
+// endOf is as much of the end of a text as has only signs that may stand there.
+func endOf(text string, may func(rune) bool) string {
+	return text[len(strings.TrimRightFunc(text, may)):]
 }
 
-// goesOn is whether a link with that path is only a part of one, where rest stands behind it.
-func goesOn(rest, path string) bool {
-	word := rest[:nameLength(rest)]
-	rest = rest[len(word):]
-	switch {
-	case strings.Trim(word, ends) != "":
-		return true
-	case path == "":
-		return strings.HasPrefix(rest, "@") || hasPort(rest)
+// touchesBehind is what stands right behind a link and some program takes for a part of it, or
+// nothing where that only closes what is around the link. Android goes on over every sign that
+// is not ASCII, and Thunderbird over all but blanks, quotes and some brackets. Where a link
+// stands between two quotes, or < and >, Thunderbird takes all that stands there without its
+// blanks.
+func touchesBehind(before, behind string) string {
+	before = strings.TrimSuffix(strings.TrimRight(before, " \t"), "URL:")
+	open, shut := `"`, byte('"')
+	if strings.HasSuffix(before, "<") {
+		open, shut = "<", '>'
 	}
-	return rest != "" && strings.IndexByte("~%+=@$", rest[0]) >= 0
-}
-
-// lower is text with its ASCII letters in lower case.
-func lower(text string) string {
-	low := []byte(text)
-	for i, c := range low {
-		if 'A' <= c && c <= 'Z' {
-			low[i] = c + 'a' - 'A'
+	if end := strings.IndexAny(behind, "<>\"\n"); strings.HasSuffix(before, open) && end >= 0 && behind[end] == shut {
+		if strings.TrimFunc(behind[:end], func(r rune) bool { return endsLink(r) || isClosing(r) }) == "" {
+			return ""
 		}
+		return behind[:end]
 	}
-	return string(low)
+	most := min(len(behind), around)
+	end := strings.IndexFunc(behind[:most], endsLink)
+	if end < 0 {
+		end = most
+	}
+	if end < around && strings.TrimFunc(behind[:end], isClosing) == "" {
+		return ""
+	}
+	return behind[:end]
+}
+
+// endsLink is whether a sign ends a link for every mail program. The square bracket does, since
+// the link it stands behind did not open it.
+func endsLink(r rune) bool {
+	return r <= ' ' || strings.ContainsRune("\"<>`{]\u00a0\u3000", r)
+}
+
+// isClosing is whether a sign closes a sentence, a quote or a word in bold, and tells nobody
+// anything where it stands behind a link.
+func isClosing(r rune) bool {
+	return strings.ContainsRune(".,:;!?*_~')}", r) || r >= utf8.RuneSelf && (unicode.IsPunct(r) || unicode.IsSpace(r))
 }
