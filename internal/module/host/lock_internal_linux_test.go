@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 	"unsafe"
@@ -160,6 +161,10 @@ func probeTheWalls() {
 	}()
 	_ = RunWorker(os.Args[2:], os.Stdin, os.Stdout, io.Discard)
 	<-done
+	// Last, since it is to end this process.
+	if otherNumbers != 0 {
+		_, _, _ = unix.RawSyscall(otherNumbers|unix.SYS_SOCKET, unix.AF_INET, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, 0)
+	}
 	os.Exit(0)
 }
 
@@ -214,6 +219,9 @@ func tells(t *testing.T, s settings) []probed {
 	}
 	_ = in.Close()
 	_ = cmd.Wait()
+	if by := cmd.ProcessState.Sys().(syscall.WaitStatus).Signal(); otherNumbers != 0 && by != unix.SIGSYS {
+		t.Errorf("a worker that asked for a socket by the call's other number came to its end by %v, want it ended for that", cmd.ProcessState)
+	}
 	return all
 }
 

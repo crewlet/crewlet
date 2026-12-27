@@ -272,11 +272,12 @@ func bpfEnd(how uint32) unix.SockFilter {
 	return unix.SockFilter{Code: unix.BPF_RET | unix.BPF_K, K: how}
 }
 
-// ownNumbers begins a filter: it ends a process that makes a call by another
-// architecture's numbers, which would mean another call, and loads the number.
+// ownNumbers begins a filter: it ends a process that makes a call by another number
+// than this architecture's own for it, which no filter here would know, and loads the
+// number.
 var ownNumbers = []unix.SockFilter{bpfLoad(callArchitecture),
 	{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, K: auditArch, Jt: 1}, bpfEnd(unix.SECCOMP_RET_KILL_PROCESS),
-	bpfLoad(callNumber)}
+	bpfLoad(callNumber), bpfAny(otherNumbers, 1), bpfEnd(unix.SECCOMP_RET_KILL_PROCESS)}
 
 // each answers one way for each of the calls.
 func each(how uint32, calls ...uintptr) (prog []unix.SockFilter) {
