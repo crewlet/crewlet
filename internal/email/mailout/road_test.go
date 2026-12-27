@@ -344,43 +344,37 @@ func TestTheDNSIsAskedForIPv4Alone(t *testing.T) {
 	}
 }
 
-// beside is a resolver that says something beside its answer, as Go's own does.
-type beside struct {
-	*zone
-	said net.DNSError
-}
-
-func (b beside) LookupMX(ctx context.Context, name string) ([]*net.MX, error) {
-	records, _ := b.zone.LookupMX(ctx, name)
-	return records, &b.said
-}
-
-// A MISTAKE IN ONE ENTRY OF A DOMAIN'S DNS does not hide the others. Where nothing else is
-// left, nobody knows, and neither where the DNS was not well when it said that there is
-// nothing.
-func TestWhatTheDNSSaysBesideAMistakeCounts(t *testing.T) {
+// WHAT NOBODY SAID IS NO NO, whatever else the answer of the DNS says: only one that is well can
+// tell that there is nothing.
+func TestOnlyADNSThatIsWellSaysThatThereIsNothing(t *testing.T) {
 	t.Parallel()
-	broken := net.DNSError{Err: "DNS response contained records which contain invalid names"}
 	for name, c := range map[string]struct {
-		records []string
-		said    net.DNSError
-		want    smtptalk.Outcome
+		said error
+		want smtptalk.Outcome
 	}{
-		"one entry is broken":        {[]string{"10 mx1.customer.example."}, broken, smtptalk.Delivered},
-		"every entry is broken":      {nil, broken, smtptalk.Later},
-		"none, and it is not well":   {nil, net.DNSError{IsNotFound: true, IsTemporary: true}, smtptalk.Later},
-		"there is none, so itself":   {nil, net.DNSError{IsNotFound: true}, smtptalk.Delivered},
-		"there is none, says nobody": {nil, net.DNSError{IsTemporary: true}, smtptalk.Later},
+		"there is none, so itself":    {&net.DNSError{IsNotFound: true}, smtptalk.Delivered},
+		"none, and it is not well":    {&net.DNSError{IsNotFound: true, IsTemporary: true}, smtptalk.Later},
+		"it is not well":              {&net.DNSError{IsTemporary: true}, smtptalk.Later},
+		"it fails without saying how": {&net.DNSError{Err: "server misbehaving"}, smtptalk.Later},
+		"nobody could ask":            {context.DeadlineExceeded, smtptalk.Later},
 	} {
 		w := world(t, map[string]peer{first: {}})
-		w.zone.records["MX customer.example"], w.zone.records["A customer.example"] = c.records, []string{first}
-		road := mailout.Road{Names: beside{w.zone, c.said}, Carrier: carrier{}, Dial: w.dial}
+		w.zone.records["A customer.example"] = []string{first}
+		road := mailout.Road{Names: unwell{w.zone, c.said}, Carrier: carrier{}, Dial: w.dial}
 		result, err := road.Try(t.Context(), envelope("tom@customer.example"), []byte(signedText), func(context.Context) error { return nil })
 		if err != nil || result.Outcome != c.want {
 			t.Errorf("%s: the result is %+v, %v, want %q", name, result, err, c.want)
 		}
 	}
 }
+
+// unwell is a DNS that says the same of every domain's mail servers.
+type unwell struct {
+	*zone
+	said error
+}
+
+func (u unwell) LookupMX(context.Context, string) ([]*net.MX, error) { return nil, u.said }
 
 // THE LAST BYTES WAIT FOR A YES. Whoever keeps the email may have given it to another server
 // meanwhile, or have it no more, and then it must not go out. Without the last bytes nobody
@@ -657,9 +651,15 @@ func TestWhatIsLostBehindTheLastBytesIsUnsure(t *testing.T) {
 		"it says delivered without the text": {func(smtptalk.Delivery) (smtptalk.Result, error) {
 			return smtptalk.Result{Outcome: smtptalk.Delivered, Step: smtptalk.StepMessage, Code: 250}, nil
 		}, smtptalk.Result{}, true},
-		"it says unsure without the text":            {func(smtptalk.Delivery) (smtptalk.Result, error) { return unsure, nil }, smtptalk.Result{}, true},
-		"it says nothing":                            {func(d smtptalk.Delivery) (smtptalk.Result, error) { reads(d); return smtptalk.Result{}, nil }, smtptalk.Result{}, true},
-		"it says unsure":                             {func(d smtptalk.Delivery) (smtptalk.Result, error) { reads(d); return unsure, nil }, unsure, false},
+		"it says unsure without the text": {func(smtptalk.Delivery) (smtptalk.Result, error) { return unsure, nil }, smtptalk.Result{}, true},
+		"it says nothing":                 {func(d smtptalk.Delivery) (smtptalk.Result, error) { reads(d); return smtptalk.Result{}, nil }, smtptalk.Result{}, true},
+		"it says unsure":                  {func(d smtptalk.Delivery) (smtptalk.Result, error) { reads(d); return unsure, nil }, unsure, false},
+		"it says greeted": {func(d smtptalk.Delivery) (smtptalk.Result, error) {
+			return smtptalk.Result{Outcome: smtptalk.Greeted, Step: smtptalk.StepHello, Code: 250}, nil
+		}, smtptalk.Result{}, true},
+		"it says a no that is a yes": {func(d smtptalk.Delivery) (smtptalk.Result, error) {
+			return smtptalk.Result{Outcome: smtptalk.Refused, Step: smtptalk.StepRcpt, Code: 250}, nil
+		}, smtptalk.Result{}, true},
 		"it wants to begin again without encryption": {func(d smtptalk.Delivery) (smtptalk.Result, error) { reads(d); return unencrypted, nil }, unencrypted, false},
 	} {
 		w := world(t, map[string]peer{first: {}, second: {}})
@@ -674,6 +674,14 @@ func TestWhatIsLostBehindTheLastBytesIsUnsure(t *testing.T) {
 		if len(w.dialled) != 1 || asked > 1 {
 			t.Errorf("%s: there were %d connections, and the last bytes were asked for %d times", name, len(w.dialled), asked)
 		}
+	}
+	// An email that can't be sent as it is written is never there, also where that shows at its
+	// last byte. To send it once more would come to the same.
+	w := world(t, map[string]peer{first: {}, second: {}})
+	road := mailout.Road{Names: w.zone, Carrier: carrier{}, Dial: w.dial}
+	result, err := road.Try(t.Context(), envelope("tom@customer.example"), []byte("Subject: x\r\n\r\nno end"), func(context.Context) error { return nil })
+	if !errors.Is(err, smtptalk.ErrUnfit) || result != (smtptalk.Result{}) || len(w.arrived) > 0 {
+		t.Errorf("of an email whose last line has no end there is %+v, %v, and %q arrived", result, err, w.arrived)
 	}
 }
 
