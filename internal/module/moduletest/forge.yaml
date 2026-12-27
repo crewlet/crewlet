@@ -55,3 +55,12 @@ jobs:
     commits: "https://forge.example.com/{repository}/commits/{commit}"
     shown: "{repository}!{number}"
     under: ["{company.group}"]
+    files: true
+
+atlas:
+  parts:
+    projects:
+      by: program
+      label: Projects
+      needs: Read projects
+      holds: [{kind: repository}]

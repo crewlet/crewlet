@@ -345,6 +345,71 @@ func TestARepositoryThatTwoAgentsSeeIsListedOnce(t *testing.T) {
 	}
 }
 
+// WHAT THE AGENTS COVER SAYS WHO HAS EACH, for it is read as that one, and whether it is all:
+// what is missing from a whole list is taken for gone. One who could not be asked leaves it
+// open, and one whose setup nobody finished covers nothing.
+func TestWhatTheAgentsCoverSaysWhoHasItAndWhetherItIsAll(t *testing.T) {
+	t.Parallel()
+	const three = bothOn + "  - {name: Ops, integrations: {forge: {enabled: true}}}\n"
+	sre, dev, ops := deliver.Agent{Handle: "sre", IDs: []string{"acct-sre"}}, deliver.Agent{Handle: "dev", IDs: []string{"acct-dev"}}, deliver.Agent{Handle: "ops"}
+	covers := map[string][]string{"sre": {"acme/web", "acme/api"}, "dev": {"Acme/Web", "acme/app"}}
+	for name, c := range map[string]struct {
+		roles   string
+		agents  []deliver.Agent
+		refuses string
+		want    string
+		whole   bool
+	}{
+		"both":                         {bothOn, []deliver.Agent{sre, dev}, "", "acme/api of sre, acme/app of dev, acme/web of sre and dev", true},
+		"in the other order":           {bothOn, []deliver.Agent{dev, sre}, "", "acme/api of sre, acme/app of dev, Acme/Web of dev and sre", true},
+		"one that gets no answer":      {bothOn, []deliver.Agent{sre, dev}, "dev", "acme/api of sre, acme/web of sre", false},
+		"one whose account is unread":  {bothOn, []deliver.Agent{sre, {Handle: "dev"}}, "", "acme/api of sre, acme/web of sre", false},
+		"one nobody finished":          {three, []deliver.Agent{sre, dev, ops}, "", "acme/api of sre, acme/app of dev, acme/web of sre and dev", true},
+		"one that is off":              {strings.Replace(bothOn, "true", "false", 1), []deliver.Agent{sre, dev}, "", "acme/app of dev, Acme/Web of dev", true},
+		"nobody there":                 {bothOn, nil, "", "", true},
+		"nobody whose account is read": {bothOn, []deliver.Agent{{Handle: "sre"}}, "", "", false},
+	} {
+		h, _ := forgeAnswering(t, c.roles, func() ([]deliver.Agent, bool) { return c.agents, true }, func(agent, _ string) (any, error) {
+			if agent == c.refuses {
+				return refusal("The token has ended.", ""), nil
+			}
+			rows := []ask.CodeRepository{}
+			for _, path := range covers[agent] {
+				rows = append(rows, ask.CodeRepository{Path: path, Branch: "main"})
+			}
+			return ask.CodeRepositoriesAnswer{Repositories: rows}, nil
+		})
+		all, whole, err := h.Covered(t.Context())
+		var got []string
+		for _, r := range all {
+			got = append(got, r.Path+" of "+strings.Join(r.Agents, " and "))
+		}
+		if err != nil || strings.Join(got, ", ") != c.want || whole != c.whole {
+			t.Errorf("%s: they cover %q, whole: %v (%v)", name, got, whole, err)
+		}
+	}
+	h, _ := forgeAnswering(t, bothOn, func() ([]deliver.Agent, bool) { return nil, false }, nil)
+	if all, whole, err := h.Covered(t.Context()); err == nil || whole {
+		t.Errorf("before anybody's account is read they cover %+v, whole: %v (%v)", all, whole, err)
+	}
+	h, _ = forgeAnswering(t, bothOn, both, func(string, string) (any, error) { return refusal("The token has ended.", ""), nil })
+	if all, whole, err := h.Covered(t.Context()); err == nil || whole {
+		t.Errorf("where nobody gets an answer they cover %+v, whole: %v (%v)", all, whole, err)
+	}
+}
+
+// A REPOSITORY'S FILES AND ITS MIRROR MEET ON ONE ENTRY OF THE ATLAS, whose key is what its
+// address comes down to for both.
+func TestTheAtlasKnowsARepositoryByItsAddress(t *testing.T) {
+	t.Parallel()
+	h, _ := forgeAnswering(t, bothOn, both, nil)
+	for path, want := range map[string]string{"Acme/Web": "forge.example.com/acme/web", "acme/platform/api": "forge.example.com/acme/platform/api"} {
+		if got, err := h.AtlasKey(path); err != nil || got != want {
+			t.Errorf("%s is %q (%v), want %q", path, got, err, want)
+		}
+	}
+}
+
 // A COMPANY WITHOUT AN AGENT THERE CAN READ NOTHING, which is no answer and no fault.
 func TestWithNobodyToAskNothingIsReached(t *testing.T) {
 	t.Parallel()

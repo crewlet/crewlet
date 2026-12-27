@@ -7,12 +7,56 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/atlas/collect"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/module/modulekeep"
 	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/module/pack"
 )
+
+// withForge is a revision of e's company that has the made-up forge installed, its package
+// holding definition.
+func withForge(t *testing.T, e *Engine, integrations, definition string) *Company {
+	t.Helper()
+	cfg, err := config.ParseCompanyDocument([]byte("name: Acme\n" + strings.ReplaceAll(moduletest.Installed, "desk", "forge") + integrations))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: definition}); err != nil {
+		t.Fatal(err)
+	}
+	company, err := NewCompanyWith(cfg, e.resolver())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return company
+}
+
+// EVERY CONNECTION IS A SOURCE OF THE ATLAS, and a code host hands its files over too. One
+// whose module has nothing for it is a source that is off: a connection with none is taken
+// for one this node could not read, and all that its files declared would stay.
+func TestEveryConnectionIsASourceOfTheAtlas(t *testing.T) {
+	t.Parallel()
+	e := connectedEngine(t, "")
+	new(standInHost).on(e)
+	nothing, _, _ := strings.Cut(strings.Replace(moduletest.Forge, "    files: true\n", "", 1), "\natlas:\n")
+	for _, c := range []struct {
+		definition string
+		hosts, on  bool
+	}{{moduletest.Forge, true, true}, {nothing, false, false}} {
+		company := withForge(t, e, "integrations: {forge: {settings: {group: acme}}}\n", c.definition)
+		e.epoch.current.Store(company)
+		sources := e.connectionSources()
+		if len(sources) != 1 || sources[0].Kind() != "forge" {
+			t.Fatalf("the connections are the sources %v", sources)
+		}
+		_, hosts := sources[0].(collect.CodeHost)
+		if on := collect.Connected(sources[0], company.Config); hosts != c.hosts || on != c.on {
+			t.Errorf("it hands files over: %v, and is read: %v, want %v and %v", hosts, on, c.hosts, c.on)
+		}
+	}
+}
 
 // THE COMPANY'S CODE HOSTS ARE ITS CONNECTIONS' TO THOSE, from the revision that makes one
 // until the one that takes it away, whose code there is this company's with it. A module
@@ -26,23 +70,8 @@ func TestTheCodeHostsAreTheRevisions(t *testing.T) {
 		t.Fatal("the forge's definition has no webhook before its jobs")
 	}
 	silent := strings.Replace(moduletest.Forge[:webhook]+moduletest.Forge[jobs:], "  keeps:\n    hook_token: {secret: true, make: token}\n", "", 1)
-	revision := func(definition, integrations string) *Company {
-		t.Helper()
-		cfg, err := config.ParseCompanyDocument([]byte("name: Acme\n" + strings.ReplaceAll(moduletest.Installed, "desk", "forge") + integrations))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := cfg.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: definition}); err != nil {
-			t.Fatal(err)
-		}
-		company, err := NewCompanyWith(cfg, e.resolver())
-		if err != nil {
-			t.Fatal(err)
-		}
-		return company
-	}
 	of := func(name, group string) string { return name + ": {module: forge, settings: {group: " + group + "}}" }
-	e.epoch.current.Store(revision(moduletest.Forge, "integrations: {"+of("forge", "acme")+"}\n"))
+	e.epoch.current.Store(withForge(t, e, "integrations: {"+of("forge", "acme")+"}\n", moduletest.Forge))
 	routing(t, e)
 	for _, c := range []struct {
 		when, integrations, definition string
@@ -57,7 +86,7 @@ func TestTheCodeHostsAreTheRevisions(t *testing.T) {
 		{"with none", "", moduletest.Forge, map[string]string{"acme/web": ""}},
 	} {
 		if c.definition != "" {
-			e.reconcileModules(t.Context(), revision(c.definition, c.integrations))
+			e.reconcileModules(t.Context(), withForge(t, e, c.integrations, c.definition))
 		}
 		for path, connection := range c.reads {
 			got, ok := e.codeHosts.Repository("https://forge.example.com/" + path)

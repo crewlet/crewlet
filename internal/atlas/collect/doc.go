@@ -129,6 +129,10 @@
 // duty's lease is claimed again for it as for any visit. The seam is here so
 // a vendor implements it without importing the reader of the files.
 //
+// What a forge's files declared goes with the forge ([CodePass.Retain], first
+// in every tick). A connection without a source is not gone: this node could
+// not read its module just now, and what the atlas has of it stands.
+//
 // # Values are typed, and a credential has nowhere to go
 //
 // Every value a source reports goes through the vocabulary's grammars

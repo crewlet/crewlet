@@ -24,15 +24,7 @@ func (e *Engine) wireModuleCode(ctx context.Context, c *Company) {
 				"detail", "the company is running, and nothing of its code there is read")
 			continue
 		}
-		e.codeHosts.Wire(connection.NewCodeHost(conn, connection.CodeHostOptions{
-			Asker: by.asker, Read: e.LookupSecret,
-			Agents: func() ([]deliver.Agent, bool) {
-				if registry := e.Registry(); registry != nil {
-					return registry.AgentsOn(conn.Name)
-				}
-				return nil, false
-			},
-		}))
+		e.codeHosts.Wire(e.moduleCodeHost(conn, by))
 		wired[conn.Name] = true
 	}
 	e.connections.mu.Lock()
@@ -44,6 +36,20 @@ func (e *Engine) wireModuleCode(ctx context.Context, c *Company) {
 			e.codeHosts.Retire(name)
 		}
 	}
+}
+
+// moduleCodeHost is the code host that conn is a connection to, read as the company's
+// agents there.
+func (e *Engine) moduleCodeHost(conn *connection.Connection, by sender) *connection.CodeHost {
+	return connection.NewCodeHost(conn, connection.CodeHostOptions{
+		Asker: by.asker, Read: e.LookupSecret,
+		Agents: func() ([]deliver.Agent, bool) {
+			if registry := e.Registry(); registry != nil {
+				return registry.AgentsOn(conn.Name)
+			}
+			return nil, false
+		},
+	})
 }
 
 // ModuleLinks is how links to the pages of one connection's app are drawn.
