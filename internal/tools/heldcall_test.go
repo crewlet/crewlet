@@ -138,3 +138,31 @@ func TestABuiltinWithFixedApprovalIsHeld(t *testing.T) {
 		t.Fatalf("a builtin that does not ask answered %+v, %v", res, err)
 	}
 }
+
+// WHETHER A CALL IS HELD NOW IS THIS MOMENT'S ANSWER, unlike what a tool's record keeps:
+// a tool whose definition may yet change asks first ([tools.Surface.AsksFirst]) and is held
+// only while the change waits for a person. A tool the surface does not know is held by
+// nobody.
+//
+// Mutation: answer HoldsNow with AsksFirst, and a tool nobody holds reads as held.
+func TestACallIsHeldNowOnlyWhileAPersonIsOwed(t *testing.T) {
+	t.Parallel()
+	reg, _ := approvalRegistry(t)
+	changed := false
+	if err := reg.RegisterWith(tool("list_issues"), tools.Origin("tracker"), tools.Annotations{},
+		func(e *tools.Entry) { e.Unreviewed = func() bool { return changed } }); err != nil {
+		t.Fatal(err)
+	}
+	surface := tools.NewSurface("execute", reg.Snapshot(), []string{"close_issue", "list_issues"})
+	if !surface.HoldsNow("close_issue") || surface.HoldsNow("no_such_tool") {
+		t.Errorf("held now: close_issue %v, a tool off the surface %v; want the first alone",
+			surface.HoldsNow("close_issue"), surface.HoldsNow("no_such_tool"))
+	}
+	if !surface.AsksFirst("list_issues") || surface.HoldsNow("list_issues") {
+		t.Errorf("a tool whose definition stands: asks first %v, held now %v; want the first alone",
+			surface.AsksFirst("list_issues"), surface.HoldsNow("list_issues"))
+	}
+	if changed = true; !surface.HoldsNow("list_issues") {
+		t.Error("a tool whose definition changed is not held")
+	}
+}
