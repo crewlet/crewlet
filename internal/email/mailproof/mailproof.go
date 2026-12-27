@@ -19,9 +19,10 @@ type Envelope struct {
 }
 
 // Check finds out who wrote message, which is as it came over SMTP, and what proves it. It
-// asks dns at most [MaxQuestions] questions, one after another. Its only error is that of
-// ctx, which ends it. All else, a broken message and a silent DNS server among it, is in
-// the result.
+// asks dns at most [MaxQuestions] questions, one after another, and none once ctx has
+// ended. Its only error is that of ctx, where nobody can tell for want of the rest: a yes
+// or a no that is there by then is one whatever the rest would say. All else, a broken
+// message and a silent DNS server among it, is in the result.
 //
 // Its time grows with the length of message, which the caller holds to a limit.
 func Check(ctx context.Context, dns Resolver, envelope Envelope, message []byte) (Result, error) {
@@ -48,8 +49,9 @@ func Check(ctx context.Context, dns Resolver, envelope Envelope, message []byte)
 	// Last, since it can take the most questions, and a stranger's domain says how many.
 	r.SPF = q.spf(ctx, envelope)
 	r.SPF.Aligned = q.aligned(ctx, a, r.SPF.Domain, a.record.strictSPF, r.SPF.Verdict.holds() != No)
-	if err := ctx.Err(); err != nil {
+	r = r.sum(q.spent)
+	if err := ctx.Err(); err != nil && r.Proven == Unknown {
 		return Result{}, err
 	}
-	return r.sum(q.spent), nil
+	return r, nil
 }

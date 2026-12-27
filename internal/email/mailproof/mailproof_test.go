@@ -475,30 +475,49 @@ func TestNoQuestionIsAskedThatCannotMatter(t *testing.T) {
 	}
 }
 
+// Once the time is over no question is asked. What is settled by then stands: a DNS server
+// that is silent to the end must not take a yes away that one that fails at once leaves.
 func TestTheCallersContextEndsEverything(t *testing.T) {
-	z := dns(map[string][]string{"TXT example.com": {"v=spf1 a:a.example.com a:b.example.com +all"},
-		"TXT s1._domainkey.example.com": {edKey().record}, "A a.example.com": {"192.0.2.1"}, "A b.example.com": {"192.0.2.1"}})
-	message := signature{}.on(letter)
-	if r := check(t, z, from("ada@example.com"), message); r.Both != mailproof.Yes {
-		t.Fatalf("the case is none: %+v", r)
-	}
-	for n := range len(z.asked) + 1 {
-		ctx, cancel := context.WithCancel(t.Context())
-		if n == 0 {
-			cancel()
+	records := map[string][]string{"TXT s1._domainkey.example.com": {edKey().record}, "TXT example.com": {"v=spf1 a:a.example.com a:b.example.com +all"},
+		"A a.example.com": {"192.0.2.1"}, "A b.example.com": {"192.0.2.1"}, "TXT example.net": {"v=spf1 a -all"}, "A example.net": {client}}
+	for name, c := range map[string]struct {
+		returns, message string
+		settled          int // the question after which nothing can change the answer
+		want, both       mailproof.Answer
+	}{
+		"signed, and from its server": {"ada@example.com", signature{}.on(letter), 1, mailproof.Yes, mailproof.Yes},
+		"signed":                      {"bounce@example.net", signature{}.on(letter), 1, mailproof.Yes, mailproof.No},
+		"from its server":             {"ada@example.com", letter, 5, mailproof.Yes, mailproof.No},
+		"forged":                      {"eve@example.net", letter, 0, mailproof.No, mailproof.No},
+	} {
+		z := dns(records)
+		if r := check(t, z, from(c.returns), c.message); r.Proven != c.want || r.Both != c.both || len(z.asked) < 4 {
+			t.Fatalf("%s: the case is none: %+v after %q", name, r, z.asked)
 		}
-		z.asked = nil
-		z.answer = func(at int, _ string) ([]string, error, bool) {
-			if at == n-1 {
+		all := len(z.asked)
+		for n := range all + 1 {
+			ctx, cancel := context.WithCancel(t.Context())
+			if n == 0 {
 				cancel()
 			}
-			return nil, nil, false
+			z.asked = nil
+			z.answer = func(at int, _ string) ([]string, error, bool) {
+				if at == n-1 {
+					cancel()
+				}
+				return nil, nil, false
+			}
+			r, err := mailproof.Check(ctx, z, from(c.returns), []byte(c.message))
+			switch {
+			case len(z.asked) != n:
+				t.Errorf("%s, ended at question %d: asked %q", name, n, z.asked)
+			case n < c.settled && (!errors.Is(err, context.Canceled) || r.Proven != ""):
+				t.Errorf("%s, ended at question %d: %+v, %v", name, n, r, err)
+			case n >= c.settled && (err != nil || !r.Valid() || r.Proven != c.want || r.Both != c.both && (n == all || r.Both != mailproof.Unknown)):
+				t.Errorf("%s, settled and ended at question %d: %+v, %v", name, n, r, err)
+			}
+			cancel()
 		}
-		r, err := mailproof.Check(ctx, z, from("ada@example.com"), []byte(message))
-		if !errors.Is(err, context.Canceled) || r.Proven != "" || len(z.asked) != n {
-			t.Errorf("ended at question %d: %+v, %v after %q", n, r, err, z.asked)
-		}
-		cancel()
 	}
 }
 

@@ -25,6 +25,9 @@ const maxRecord = 8_192
 // there is no such record. Every other error is that nobody answered. Every name ends with
 // a dot, and network is ip4 or ip6 and never both, so that each call is one question and
 // no answer is half of one: an address that is missing reads like one that is not listed.
+//
+// Each call needs a limit of its own, well under the time that [Check] has. A DNS server
+// that is gone does not fail, it says nothing, and would take all of that time alone.
 type Resolver interface {
 	LookupTXT(ctx context.Context, name string) ([]string, error)
 	LookupMX(ctx context.Context, name string) ([]*net.MX, error)

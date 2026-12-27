@@ -36,7 +36,7 @@ func (q *questions) signatures(ctx context.Context, header mailtext.Header, line
 	var proofs []Proof
 	ended := sync.OnceValue(func() bool { return allEnded(body) })
 	for at, field := range header {
-		if len(proofs) == MaxSignatures || ctx.Err() != nil {
+		if len(proofs) == MaxSignatures {
 			break
 		}
 		if !strings.EqualFold(field.Name, "DKIM-Signature") {
