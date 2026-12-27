@@ -185,7 +185,7 @@ func (t *Talk) letter(ctx context.Context, file *os.File, place *place) verdict 
 		a.Kind, a.Subject, a.Writer.Name = email.KindAutomatic, "", "" // no check reads its words
 		return d.take(ctx, a, Automatic)
 	}
-	a.Facts = facts(proof, t.helo, m, t.domain, own)
+	a.Facts = facts(proof, t.helo, m, own)
 	if a.Original, a.Size, err = whole(file); err != nil {
 		return d.failed(ctx, LaterServer, err)
 	}

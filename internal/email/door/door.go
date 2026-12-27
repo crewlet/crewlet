@@ -54,7 +54,8 @@ type Company interface {
 	Target(ctx context.Context, to mailtext.Address) (email.Target, error)
 	// Writer is who the proven writer of an email is to the company.
 	Writer(ctx context.Context, p mailproof.Result) (email.Party, error)
-	// Own are the company's own domains, and with them every name below one.
+	// Own are the company's own domains, the one that the agents' mail domain is below among
+	// them, and with them every name below one.
 	Own(ctx context.Context) ([]string, error)
 }
 

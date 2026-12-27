@@ -48,10 +48,10 @@ const leftOpen = "a signature that leaves open how the text is divided and encod
 // THEY SAY THE SAME WHEN THE EMAIL IS BROUGHT AGAIN, or its word would be none about it any
 // more. So none has a time in it, or anything of the server that brings it but whether that
 // has a name.
-func facts(p mailproof.Result, helo string, m mailread.Message, domain string, own []string) []email.Fact {
+func facts(p mailproof.Result, helo string, m mailread.Message, own []string) []email.Fact {
 	var list []email.Fact
 	say := func(name, value string) { list = append(list, email.Fact{Name: name, Value: value}) }
-	if resembles(p.Writer.Domain(), append(slices.Clip(own), domain)) {
+	if resembles(p.Writer.Domain(), own) {
 		say("a writer whose domain looks like one of the company's own", p.Writer.Domain())
 	}
 	for _, other := range []struct {
@@ -68,7 +68,7 @@ func facts(p mailproof.Result, helo string, m mailread.Message, domain string, o
 	}
 	// A signature holds on a copy that anybody sends on, to whomever he likes.
 	if !slices.ContainsFunc(slices.Concat(m.Header.To, m.Header.Cc), func(r mailread.Recipient) bool {
-		return within(r.Address.Domain(), append(slices.Clip(own), domain))
+		return within(r.Address.Domain(), own)
 	}) {
 		say("To and Cc name nobody at the company", "")
 	}

@@ -94,14 +94,13 @@ func isBulk(h mailread.Header) bool {
 // word is the first word of a header line, in lower case. A parameter or a comment may
 // stand behind it.
 func word(line string) string {
-	line = strings.ToLower(strings.TrimSpace(line))
-	return line[:strings.IndexAny(line+" ", " ;(")]
+	return strings.ToLower(line[:strings.IndexAny(line+" ", " ;(")])
 }
 
 // refers are the emails that one says it goes on from, the one it answers last. Some programs
 // name that one in In-Reply-To alone.
 func refers(h mailread.Header) []string {
-	list := slices.Clone(h.References)
+	list := h.References
 	for _, id := range h.InReplyTo {
 		if !slices.Contains(list, id) {
 			list = append(list, id)

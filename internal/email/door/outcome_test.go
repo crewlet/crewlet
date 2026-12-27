@@ -29,11 +29,8 @@ func TestARefusalSpeaksOfTheMessageAndNamesTheContact(t *testing.T) {
 	refusals := 0
 	for _, o := range Outcomes() {
 		a := full(o).answer(contact)
-		if a.Code == yes {
-			continue
-		}
-		if !strings.HasSuffix(a.Text, " Contact: "+contact) {
-			t.Errorf("%s names no contact: %s", o, a.Text)
+		if named := strings.HasSuffix(a.Text, " Contact: "+contact); named == (a.Code == yes) {
+			t.Errorf("%s names where to turn: %v, in %s", o, named, a.Text)
 		}
 		if !full(o).isNo() {
 			continue
