@@ -34,10 +34,13 @@ type talk struct {
 
 func (t *talk) run(ctx context.Context) error {
 	answer := t.door.Connect(ctx, t.envelope.Client).fair()
-	if answer.Code == yes {
-		answer = Answer{Code: 220, Text: t.server.Name + " ESMTP", End: answer.End}
-	} else {
+	switch {
+	case answer.Code != yes:
 		answer.End = true
+	case t.wire.early():
+		return t.hasty("the greeting")
+	default:
+		answer = Answer{Code: 220, Text: t.server.Name + " ESMTP", End: answer.End}
 	}
 	if err := t.answer(answer); err != nil {
 		return err
@@ -84,6 +87,11 @@ func (t *talk) bye(enhanced, text string) error {
 		return err
 	}
 	return errors.New("smtptalk: the client was told: " + text)
+}
+
+// hasty ends the talk of a client that did not wait for what the server had to say.
+func (t *talk) hasty(what string) error {
+	return t.bye("4.5.0", "SMTP synchronization error: more came before "+what)
 }
 
 // spend counts a command that is wrong, or brings no message nearer. A client has
@@ -142,7 +150,7 @@ func (t *talk) command(ctx context.Context, line string) error {
 	case !known:
 		return t.aside(500, "5.5.1", "This command is unknown")
 	case slices.Contains(awaited, word) && t.wire.early():
-		return t.bye("4.5.0", "SMTP synchronization error: more came before "+word+" was answered")
+		return t.hasty("the answer to " + word)
 	}
 	switch word {
 	case "EHLO", "HELO":

@@ -269,7 +269,7 @@ func TestACommandHasFiveMinutes(t *testing.T) {
 		time.Sleep(time.Second)
 		s.hears("421 4.4.2 ")
 		_ = s.ended()
-		if want := 10*time.Minute - time.Second; s.took != want {
+		if want := lookTime + 10*time.Minute - time.Second; s.took != want {
 			t.Errorf("the talk took %v, want %v: five minutes behind the last command", s.took, want)
 		}
 	})
@@ -398,7 +398,7 @@ func TestATalkHasThirtyMinutes(t *testing.T) {
 // that stops for a moment only.
 func TestAClientThatNeverReads(t *testing.T) {
 	for name, test := range map[string]struct{ stop, want time.Duration }{
-		"for one answer":      {time.Hour, 5 * time.Minute},
+		"for one answer":      {time.Hour, lookTime + 5*time.Minute},
 		"and the server ends": {time.Minute, time.Minute + 2*time.Second},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -407,7 +407,6 @@ func TestAClientThatNeverReads(t *testing.T) {
 				ctx, stop := context.WithTimeout(t.Context(), test.stop)
 				defer stop()
 				start := time.Now()
-				go func() { _, _ = client.Write([]byte("EHLO client.example\r\n")) }()
 				if err := mx.Serve(ctx, conn, here, &record{}); !errors.Is(err, errGone) {
 					t.Errorf("Serve says %v, want that the client is as good as gone", err)
 				}

@@ -125,7 +125,7 @@ func TestAStoppingServerSaysSo(t *testing.T) {
 			s.deaf()
 			s.stop()
 			time.Sleep(2 * time.Second)
-			if _ = s.ended(); s.took != 2*time.Second {
+			if _ = s.ended(); s.took != lookTime+2*time.Second {
 				t.Errorf("the talk went on for %v, want two seconds for the last word", s.took)
 			}
 		})
@@ -198,11 +198,12 @@ func TestALastWordHasTwoSeconds(t *testing.T) {
 		client, conn := newFar(t)
 		ctx, stop := context.WithCancel(t.Context())
 		said, done := make(chan time.Time, 1), make(chan time.Time, 1)
-		start := time.Now()
 		go func() {
 			_ = mx.Serve(ctx, halfClosing{conn, said}, here, &record{})
 			done <- time.Now()
 		}()
+		client.watched()
+		start := time.Now()
 		client.lines("QUIT")
 		client.hears("220 ", "221 ")
 		time.Sleep(time.Second)

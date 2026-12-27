@@ -172,8 +172,8 @@ func (f *far) says(text string) { f.out <- []byte(text) }
 // lines queues lines, each with its CRLF, in one piece.
 func (f *far) lines(lines ...string) { f.says(strings.Join(lines, "\r\n") + "\r\n") }
 
-// watched lets the moment pass for which a server watches whoever has said EHLO, HELO,
-// STARTTLS or DATA, and waits until it has answered.
+// watched lets the moment pass for which a server watches whoever has connected or said EHLO,
+// HELO, STARTTLS or DATA, and waits until it has answered.
 //
 //fixedwait:bubble
 func (f *far) watched() {
@@ -222,10 +222,19 @@ type served struct {
 	over time.Time     // when that was
 }
 
-// talking begins a talk with a door.
+// talking begins a talk with a door, as far as its greeting.
 //
 //fixedwait:bubble
 func talking(t testing.TB, server *Server, door Door) *served {
+	s := connected(t, server, door)
+	s.watched()
+	return s
+}
+
+// connected begins a talk that has not said a word yet.
+//
+//fixedwait:bubble
+func connected(t testing.TB, server *Server, door Door) *served {
 	client, conn := newFar(t)
 	ctx, stop := context.WithCancel(t.Context())
 	s := &served{far: client, stop: stop, done: make(chan error, 1)}

@@ -284,7 +284,8 @@ func TestTheOrderOfCommands(t *testing.T) {
 
 // TestAClientOfAnotherProtocol: whoever can choose where another server sends a request, and
 // what stands in it, could write from that server, whose address speaks for its domains. What
-// such a client says before the talk in its request is no command, and ends it.
+// such a client says before the talk in its request is no command, and ends it, also where
+// it waited for the greeting.
 func TestAClientOfAnotherProtocol(t *testing.T) {
 	const talk = "EHLO client.example\r\nMAIL FROM:<ann@client.example>\r\nRCPT TO:<maya@mx.example.com>\r\nDATA\r\nSubject: x\r\n.\r\nNOOP\r\n"
 	for name, test := range map[string]struct{ before, hears string }{
@@ -314,10 +315,19 @@ func TestAClientOfAnotherProtocol(t *testing.T) {
 	}
 }
 
-// TestAClientThatDoesNotListen: behind EHLO, HELO and DATA a client waits for its answer (RFC
-// 2920 section 3.1). One that has said more by then has written its talk down beforehand, and
-// brings no message, also where it reckoned what the server reads at once and filled that.
+// TestAClientThatDoesNotListen: a client waits for the greeting (RFC 5321 section 4.3.1), and
+// behind EHLO, HELO and DATA for its answer (RFC 2920 section 3.1). One that has said more by
+// then has written its talk down beforehand, and brings no message, also where it reckoned
+// what the server reads at once and filled that.
 func TestAClientThatDoesNotListen(t *testing.T) {
+	t.Run("the greeting", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			s := connected(t, mx, &record{})
+			s.lines("EHLO client.example")
+			s.hears("421 4.5.0 ")
+			_ = s.ended()
+		})
+	})
 	const mail, rcpt = "MAIL FROM:<>", "RCPT TO:<maya@mx.example.com>"
 	fill := func(lines ...string) string {
 		return strings.Repeat(" ", 2048-len(strings.Join(lines, "\r\n")+"\r\n"))
@@ -485,6 +495,7 @@ func TestTheReceivedLine(t *testing.T) {
 				client, conn := newFar(t)
 				done := make(chan error, 1)
 				go func() { done <- mx.Serve(t.Context(), conn, netip.MustParseAddr(test.client), door) }()
+				client.watched()
 				client.lines(test.hello)
 				client.watched()
 				client.lines("MAIL FROM:<>", "RCPT TO:<maya@mx.example.com>", "DATA")

@@ -52,13 +52,16 @@
 //
 // Many a web server sends a request to an address that a stranger names, with words of the
 // stranger's in it, and such words can be a whole talk. The message would come from that
-// server, which SPF lets speak for its domains. So a talk ends at a first line that is no
-// command of SMTP, as Postfix ends it at those of HTTP (smtpd_forbidden_commands). It also
-// ends where more comes behind EHLO, HELO, STARTTLS or DATA before that has its answer, as
-// with Postfix and Exim (smtpd_forbid_unauth_pipelining, smtp_enforce_sync). A talk that was
-// written down beforehand waits for no answer, and what comes along with STARTTLS may have
-// been put there by somebody between the two servers (CVE-2011-0411). That is watched for a
-// moment only, so what a slow network brings later is not noticed.
+// server, which SPF lets speak for its domains. But whoever has written a talk down waits
+// for nobody. So a talk ends where the client says something before the greeting, or behind
+// EHLO, HELO, STARTTLS or DATA before that has its answer, as with Exim (smtp_enforce_sync)
+// and mostly with Postfix (smtpd_forbid_unauth_pipelining). It is watched for a moment each
+// time, and what a slow network brings later is not noticed. What comes along with STARTTLS
+// may also have been put there by somebody between the two servers (CVE-2011-0411).
+//
+// A client that waits for the greeting alone, as one of FTP does, says a word of its own
+// first. A first line that is no command of SMTP ends the talk too, as those of HTTP do with
+// Postfix (smtpd_forbidden_commands).
 //
 // # What a stranger may cost
 //

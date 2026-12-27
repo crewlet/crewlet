@@ -410,7 +410,7 @@ func TestAHandshakeEnds(t *testing.T) {
 					want = 5 * time.Minute
 					time.Sleep(4 * time.Minute)
 				}
-				want += 2 * lookTime // in which the client was watched
+				want += 3 * lookTime // in which the client was watched
 				if err := s.ended(); !errors.Is(err, errNoTLS) || s.took != want {
 					t.Errorf("the talk took %v and ended with %v, want %v and that no encryption was agreed on", s.took, err, want)
 				}
