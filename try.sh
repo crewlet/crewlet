@@ -56,6 +56,9 @@ reach)
 		echo "== REACH $s fails $(grep -c '^ *--- FAIL' /tmp/m.log)"
 		grep -o 'ZZHIT.*' /tmp/m.log | awk '$3=="WORLD"{w[$2]=$4; next} {t=$3; for(i=4;i<=NF;i++) t=t" "$i; k=t"|"w[$2]; if(!(k in s)){s[k]=1; n[t]++; if(n[t]<=14) l[t]=l[t]" "w[$2]}} END{for(t in n) print "HIT", t, n[t], l[t]}' | sed 's/TestAFleetAgreesWhoIsEvicted.//g'
 	done ;;
+histc) # SEED...: as hist, each verb with its plan, refusals cut
+	model
+	for s in "$@"; do CREWLET_FLEET_SEEDS=$s-$((s + 1)) run '^TestAFleetAgreesWhoIsEvicted$' 5m; echo "== HIST $s"; grep -vE '^20|^=== |^(PASS|FAIL|ok)' /tmp/m.log | sed 's/^ *//; s/CREWLET_CHAT_LOG@\?//g' | awk '/re-anchors: refused/{print substr($0,1,230);next}{print substr($0,1,900)}' | awk '/!!/{print; if(n++>=2) exit; next}{print}'; done; true ;;
 histp) # SEED...: as hist, each verb with its plan, whole
 	model
 	for s in "$@"; do CREWLET_FLEET_SEEDS=$s-$((s + 1)) run '^TestAFleetAgreesWhoIsEvicted$' 5m; echo "== HIST $s"; grep -vE '^20|^=== |^(PASS|FAIL|ok)' /tmp/m.log | sed 's/^ *//; s/CREWLET_CHAT_LOG@\?//g' | awk '/re-anchors: refused/{print substr($0,1,1000);next}{print substr($0,1,900)}' | awk '/!!/{print; if(n++>=1) exit; next}{print}'; done; true ;;
