@@ -234,8 +234,10 @@ func TestALevelAtAModuleNobodyConnectedYet(t *testing.T) {
 		for _, s := range activePlan(t, f).Steps {
 			steps = append(steps, s.Title)
 		}
-		if !slices.Contains(steps, want) {
-			t.Errorf("a goal at the level %q has the steps %q, and not %q", access, steps, want)
+		// As it is drawn first, and as it is read again.
+		drawn, _ := lastToolAnswer(f, "ok")
+		if !strings.Contains(drawn.Content, want) || !slices.Contains(steps, want) {
+			t.Errorf("a goal at the level %q is told as %q and has the steps %q, and not %q", access, drawn.Content, steps, want)
 		}
 	}
 }
