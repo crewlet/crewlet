@@ -90,20 +90,27 @@ func (l *SeatLookup) Of(
 // answers.
 func (l *SeatLookup) read(ctx context.Context, fn func(*Client) error) error {
 	var last error
+	failed := func(err error) {
+		// A LIMIT IS KEPT over what the other apps say: the one at it may be the one
+		// that covers the repository, so nothing is known until it is over.
+		if api, ok := errors.AsType[*APIError](last); !ok || !api.RateLimited {
+			last = err
+		}
+	}
 	for _, seat := range l.Opts.Seats {
 		if !Issuable(seat) {
 			continue
 		}
 		token, err := l.token(ctx, seat)
 		if err != nil {
-			last = err
+			failed(err)
 			continue
 		}
 		client, err := NewClient(ClientOptions{
 			APIBase: l.Opts.APIBase, WebBase: l.Opts.WebBase, Token: token,
 		})
 		if err != nil {
-			last = err
+			failed(err)
 			continue
 		}
 		if err := fn(client); err != nil {
@@ -111,7 +118,7 @@ func (l *SeatLookup) read(ctx context.Context, fn func(*Client) error) error {
 			// 404, which is indistinguishable from one that is not
 			// there: a company can scope each agent to its own
 			// repositories, so the next seat is the one to ask.
-			last = err
+			failed(err)
 			continue
 		}
 		return nil
