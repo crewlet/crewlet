@@ -134,14 +134,14 @@ func (p *Provider) readLoginStatus(res *rawResult, budget time.Duration, at time
 	switch {
 	case res.timedOut:
 		status.Detail = fmt.Sprintf("the status command did not answer within %s", budget)
-	case res.unfinished() != "":
-		status.Detail = clipBytes("the status command "+res.unfinished(), maxStatusDetail)
+	case res.Unfinished() != "":
+		status.Detail = clipBytes("the status command "+res.Unfinished(), maxStatusDetail)
 	case p.profile.StatusFields != nil && len(p.profile.StatusFields.SignedIn) > 0:
 		p.readStatusDocument(res, &status)
-	case res.exitCode == 0:
+	case res.ExitCode == 0:
 		status.State = LoginSignedIn
-		status.Method, status.Account = p.statusFields(res.stdout)
-	case res.exitCode == 1:
+		status.Method, status.Account = p.statusFields(res.Stdout)
+	case res.ExitCode == 1:
 		status.State = LoginSignedOut
 	default:
 		status.Detail = p.unknownStatus(res, nil)
@@ -156,7 +156,7 @@ func (p *Provider) readLoginStatus(res *rawResult, budget time.Duration, at time
 // A document without the boolean is [LoginUnknown].
 func (p *Provider) readStatusDocument(res *rawResult, status *LoginStatus) {
 	var doc map[string]any
-	if json.Unmarshal([]byte(strings.TrimSpace(res.stdout)), &doc) != nil {
+	if json.Unmarshal([]byte(strings.TrimSpace(res.Stdout)), &doc) != nil {
 		doc = nil
 	}
 	signedIn, found := boolAt(doc, p.profile.StatusFields.SignedIn)
@@ -165,7 +165,7 @@ func (p *Provider) readStatusDocument(res *rawResult, status *LoginStatus) {
 		status.Detail = p.unknownStatus(res, doc)
 	case signedIn:
 		status.State = LoginSignedIn
-		status.Method, status.Account = p.statusFields(res.stdout)
+		status.Method, status.Account = p.statusFields(res.Stdout)
 	default:
 		status.State = LoginSignedOut
 	}
@@ -180,9 +180,9 @@ func (p *Provider) unknownStatus(res *rawResult, doc map[string]any) string {
 		said, _ = firstString(doc, fields.Detail)
 	}
 	if said == "" {
-		said = firstLine(ansiEscape.ReplaceAllString(res.stderr, ""))
+		said = firstLine(ansiEscape.ReplaceAllString(res.Stderr, ""))
 	}
-	return clipBytes(fmt.Sprintf("the status command exited %d: %s", res.exitCode,
+	return clipBytes(fmt.Sprintf("the status command exited %d: %s", res.ExitCode,
 		redact.Secrets(said)), maxStatusDetail)
 }
 

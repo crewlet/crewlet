@@ -148,9 +148,9 @@ func (p *Provider) serveTools(
 	}
 	in.clock = t.clock
 	in.stop = req.Tools.Done()
-	// THE RECORD IS READ AS IT GOES, every line of it past maxOutput too,
+	// THE RECORD IS READ AS IT GOES, every line of it past its bound too,
 	// where the route prints its record on stdout as JSONL: such a run's
-	// stdout is read to its end, keeping its first maxOutput. Any other
+	// stdout is read to its end, keeping the bound's worth from its start. Any other
 	// stdout (one JSON document, a text answer) is one answer.
 	in.onLine = t.reader.stdoutLine
 	in.lineStream = p.profile.RouteOutput() == harnessprofile.OutputJSONL

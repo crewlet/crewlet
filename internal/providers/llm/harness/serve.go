@@ -9,11 +9,10 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/procgroup"
 	"github.com/crewlet/crewlet/internal/providers/llm"
+	"github.com/crewlet/crewlet/internal/providers/llm/harness/childrun"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 )
 
@@ -38,13 +37,12 @@ var (
 //
 // ITS STDOUT IS READ FOR THE READY VALUES AND GIVEN BACK AS IT IS READ: a
 // server prints the password it minted there, and its log lines name what it
-// runs. It is a credential child ([childSpec.credential]), so its output is
-// captured in memory on linux and never reaches a disk; on darwin, which has
-// no file in memory, it is an unlinked file whose blocks keep it until they
-// are reused. Its stderr is kept, to [maxOutput], for a failure's detail, as
-// a harness's is.
+// runs. Its output is captured in memory ([childrun.Spec.InMemory]) on linux and
+// never reaches a disk; on darwin, which has no file in memory, it is an
+// unlinked file whose blocks keep it until they are reused. Its stderr is
+// kept, to [childrun.MaxOutput], for a failure's detail, as a harness's is.
 type harnessServer struct {
-	child *childRun
+	child *childrun.Child
 	grace time.Duration
 	want  []harnessprofile.ReadyValue
 
@@ -61,7 +59,8 @@ type harnessServer struct {
 	markerLine atomic.Pointer[string]
 
 	// exited is closed once the server has exited and its end was read
-	// ([childRun.end]): its group gone and its output let go, or the grace out.
+	// ([childrun.Child.End]): its group gone and its output let go, or the
+	// grace out.
 	// exitCode is its status then, and said its stderr as the end kept it.
 	exited   chan struct{}
 	exitCode int
@@ -73,17 +72,13 @@ type harnessServer struct {
 }
 
 // startServer starts the server: the profile's binary with args, in dir, with
-// env — never nil, as [run] refuses a nil one — its stdin closed, its output
-// captured as a credential child's. An error means it did not start at all.
+// env, its stdin closed, its output captured as a credential child's. An error
+// means it did not start at all.
 func startServer(ctx context.Context, p *Provider,
 	args []string, dir string, env []string, grace time.Duration,
 	want []harnessprofile.ReadyValue, failOn []string,
 ) (*harnessServer, error) {
 	binary := p.profile.Binary
-	if env == nil {
-		return nil, fmt.Errorf("harness: %s's server was about to run with no environment of "+
-			"its own, which os/exec would fill with the engine's; it was not started", binary)
-	}
 	s := &harnessServer{
 		grace: grace, want: want, ready: map[string]string{},
 		up: make(chan struct{}), marker: make(chan struct{}), exited: make(chan struct{}),
@@ -100,12 +95,12 @@ func startServer(ctx context.Context, p *Provider,
 	// grace, then killed — which the run's end calls. A context's cancel would
 	// kill the leader alone, leaving what it started (the relay among it)
 	// running.
-	ch, err := startChild(context.WithoutCancel(ctx), childSpec{
-		binary: binary, args: args, dir: dir, env: env,
-		outDir: dir, setting: p.stateSetting(), credential: true,
-		out:   streamSpec{kind: readToEnd, onLine: s.line},
-		err:   streamSpec{kind: readToEnd, keep: maxOutput, onLine: onErr},
-		grace: grace, hooks: p.hooks, janitor: &p.janitor,
+	ch, err := childrun.Start(context.WithoutCancel(ctx), childrun.Spec{
+		Binary: string(binary), Args: args, Dir: dir, Env: env,
+		OutDir: dir, Setting: p.stateSetting(), InMemory: true,
+		Out:   childrun.Stream{Kind: childrun.ReadToEnd, OnLine: s.line},
+		Err:   childrun.Stream{Kind: childrun.ReadToEnd, Keep: childrun.MaxOutput, OnLine: onErr},
+		Grace: grace, Hooks: p.hooks.child(), Janitor: &p.janitor,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("harness: starting %q's server: %w", binary, err)
@@ -115,21 +110,17 @@ func startServer(ctx context.Context, p *Provider,
 		s.upOnce.Do(func() { close(s.up) })
 	}
 	go func() {
-		waitErr := <-ch.exited
+		<-ch.Exited()
 		// ITS END, as a call's is: whatever its group left behind, and
 		// whatever still holds its output, are waited for within the grace
 		// and then killed, before its stderr is read whole.
-		ended := ch.end(time.Now().Add(grace))
-		got := ch.collect(ended)
-		s.said = got.errOut
-		if cut := ch.cut.Load(); cut != nil {
-			s.said = joinDetail(cut.Error(), s.said)
+		ended := ch.End(time.Now().Add(grace))
+		s.exitCode, s.said = ended.ExitCode, ended.Stderr
+		if ended.Cut != nil {
+			s.said = joinDetail(ended.Cut.Error(), s.said)
 		}
-		s.exitCode = -1
-		if state := ch.cmd.ProcessState; state != nil {
-			s.exitCode = state.ExitCode()
-		} else if waitErr != nil {
-			s.said = joinDetail(waitErr.Error(), s.said)
+		if ended.WaitErr != nil {
+			s.exitCode, s.said = -1, joinDetail(ended.WaitErr.Error(), s.said)
 		}
 		close(s.exited)
 	}()
@@ -144,19 +135,14 @@ func (s *harnessServer) stderr() string {
 		return s.said
 	default:
 	}
-	cp := s.child.capOf("stderr")
-	size, err := cp.size()
-	if err != nil {
-		return ""
-	}
-	return cp.contents(cp.kept(size))
+	return s.child.StderrSoFar()
 }
 
 // close lets go of the server's captures, once it has exited: the teardown of
 // the run it served, after its stop.
 func (s *harnessServer) close() {
 	<-s.exited
-	s.closed.Do(s.child.close)
+	s.closed.Do(s.child.Close)
 }
 
 // line reads one line of the server's stdout for the ready values it carries.
@@ -185,32 +171,25 @@ func (s *harnessServer) values() map[string]string {
 // for it. The group is killed whatever the server did, because what it started
 // (the relay among them) is in it. Safe to call more than once.
 //
-// EVERY SIGNAL IS CHECKED against the group recorded at the start
-// ([harnessGroup.signal]): the server may be reaped before the kill, or between
-// the look at exited and the first signal. Logs get the run's context as the
-// server started under it, never its cancellation. A SIGNAL THE GROUP DID NOT GET GOES TO THE LEADER, through os/exec's own
-// handle, which never reaches another process (once Wait has reaped the server
-// it sends nothing): a server never exits on its own, so withheld group signals
-// would wait on exited for ever, holding the seat's slot. The leader's end
-// ([childRun.end]) bounds the wait.
+// THE SERVER MAY BE REAPED before the kill, or between the look at exited and
+// the first signal, and never exits on its own: [childrun.Child.Terminate] and
+// [childrun.Child.Kill] reach what is still this server's and nothing else, a
+// group that cannot be read included, so the wait on its end, which would hold
+// the seat's slot, is bounded. Logs get the run's context as the server started
+// under it, never its cancellation.
 func (s *harnessServer) stop() {
 	s.stopOnce.Do(func() {
 		s.stopping.Store(true)
-		leader := s.child.cmd.Process
 		select {
 		case <-s.exited:
 		default:
-			if !s.child.signal("the run it served ended", "SIGTERM", procgroup.Terminate) {
-				_ = leader.Signal(syscall.SIGTERM)
-			}
+			s.child.Terminate("the run it served ended")
 			select {
 			case <-s.exited:
 			case <-time.After(s.grace):
 			}
 		}
-		if !s.child.signal("the run it served ended", "SIGKILL", procgroup.Kill) {
-			_ = leader.Kill()
-		}
+		s.child.Kill("the run it served ended")
 		<-s.exited
 	})
 }
@@ -438,7 +417,7 @@ func (t *toolRun) ran(ctx context.Context, res *rawResult) {
 		res.failureMarker = line
 	}
 	if said := srv.stderr(); strings.TrimSpace(said) != "" {
-		res.stderr = "[its server]\n" + said + "\n[the run]\n" + res.stderr
+		res.Stderr = "[its server]\n" + said + "\n[the run]\n" + res.Stderr
 	}
 }
 
