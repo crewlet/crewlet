@@ -25,7 +25,7 @@ type ToolQuestion struct {
 // ToolAnswer is what came of the call: one of the two.
 type ToolAnswer struct {
 	// Output is what the agent reads: a text, or any other JSON as it is.
-	Output json.RawMessage `json:"output,omitempty" untrusted:"fence"`
+	Output json.RawMessage `json:"output,omitempty" untrusted:"name"`
 
 	// Refused is why it was not done.
 	Refused *Refused `json:"refused,omitempty"`

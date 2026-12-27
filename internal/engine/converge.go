@@ -50,7 +50,7 @@ func (e *Engine) followCompany(ctx context.Context, c *Company) []string {
 	// handshake. See seatservers.go.
 	e.reconcileSeatServers(ctx)
 	// Nor for the programs of its modules, which some of those tools ask.
-	e.prepareModules(c.Config)
+	e.prepareModules(c.Config) //nolint:contextcheck // they are compiled on the node's lifetime, past this apply
 	steps = append(steps, "seat_tools")
 	// The steps that write a store, before any mail is released
 	// ([Engine.followWrites]).

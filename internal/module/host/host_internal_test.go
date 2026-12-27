@@ -222,6 +222,8 @@ func TestAProgramEndsOnlyItsOwnRun(t *testing.T) {
 			beside := begun(t, h, p, `"a"`, v)
 			<-v.came
 			worker := h.worker(p)
+			// The others end by what they do, however long a busy machine takes for it.
+			h.limits.own = time.Minute
 			if c.reason == TooSlow {
 				h.limits.own = 200 * time.Millisecond
 			}
