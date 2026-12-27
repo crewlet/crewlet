@@ -45,13 +45,9 @@ func emailRegistrations() []registration {
 			return writeSeams{Rows: rows, Fence: fence,
 				Gates: emaildomain.NewGates(s.estate().Reader()), Evicted: fence.Evicted}, nil
 		},
-		Barrier: emaildomain.EncodeBarrier,
-		Trimmed: emaildomain.EncodeTrimmed,
-		// An email is read at `stale` and asked for again at `linearizable` only where
-		// this node's rows don't hold it ([emaildomain.Book]), so a barrier is the
-		// exception. The object collector's pins count as the engine's own
-		// ([Engine.backgroundBarriers]).
-		Reads:      &statelog.ReadModel{PerSeatDay: 0},
+		Barrier:    emaildomain.EncodeBarrier,
+		Trimmed:    emaildomain.EncodeTrimmed,
+		Reads:      &statelog.ReadModel{PerSeatDay: emaildomain.LinearizableReadsPerSeatDay},
 		Generation: emaildomain.GenerationRecord{},
 		NewGate: func(_ *stateLog, _ *runningLog, publisher *statelog.Publisher) (gateWrite, error) {
 			// No key: an eviction names a machine.

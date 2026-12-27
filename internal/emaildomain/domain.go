@@ -34,6 +34,15 @@ const MaxRecordBytes = 384 << 10
 // which outlasts a publisher's retry budget.
 const EmailLogDuplicates = 2 * time.Minute
 
+// LinearizableReadsPerSeatDay is this log's read model, which `census_drift` holds the log
+// to. A barrier is written where this node's rows lack an email, and where a call of the
+// engine's comes to nothing ([Book.settle]): a second mail server ends the wake that the
+// first one ended, or an agent closes an email that is closed. That is one for an email as a
+// rule. 100 is half of the 200 emails that a company receives in a day where it sets no
+// budget: the alarm speaks at twice what is declared, so a company whose one agent gets all
+// of them is not told that its log is too busy.
+const LinearizableReadsPerSeatDay = 100
+
 // Stream is the email log, at the domain's whole budget.
 func (Domain) Stream() statelog.StreamSpec {
 	return statelog.StreamSpec{

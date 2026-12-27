@@ -212,9 +212,9 @@ func TestEveryBarrierDeclaresItsReadModel(t *testing.T) {
 		// No read takes a barrier: the duty decides each write in its own
 		// snapshot and the page reads at session.
 		advisordomain.Domain{}.Name(): new(0),
-		// None a day that a seat makes: an email is asked for at linearizable
-		// only where this node's rows lack it.
-		emaildomain.Domain{}.Name(): new(0),
+		// One for an email as a rule, where a call finds nothing to change, and
+		// half of what a company receives in a day where it sets no budget.
+		emaildomain.Domain{}.Name(): new(100),
 	}
 	for _, entry := range register() {
 		name := entry.Domain.Name()
