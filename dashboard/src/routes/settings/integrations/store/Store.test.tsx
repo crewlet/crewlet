@@ -425,6 +425,14 @@ test("without the store, what is installed and what comes with Crewlet stand", a
   ).toBe(PAGE);
 });
 
+// Mutation: leave the foot as it is over the store's own list.
+test("a node that reads no list says that it offers only Crewlet's own", async () => {
+  await open(STORE, { shelf: { off: true, problem: "", read_at: null, modules: [] } });
+  expect(await screen.findByText(/^Only what comes with Crewlet is offered here/)).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Add one from an address or a file" })).toBeTruthy();
+  expect(screen.queryByText("The store can't be reached")).toBeNull();
+});
+
 // WHERE A TOOL HOLDS THE SETTINGS the page can't save, so it hands over what
 // that tool adds.
 test("a managed company is given the entry to add in place of Install", async () => {
