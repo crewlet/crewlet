@@ -282,8 +282,8 @@ func newNode(t testing.TB, q *js.Queue, id string, files emaildomain.Files, limi
 	})
 	must("NewReader", err)
 	keys := testKeys(t)
-	b, err := emaildomain.NewBook(emaildomain.Options{
-		Publisher: publisher, Reader: reader, Moves: moves, Files: files,
+	of, err := emaildomain.NewLog(emaildomain.Options{
+		Publisher: publisher, Reader: reader,
 		Keys: func(context.Context) (*emaildomain.Keys, error) { return keys, nil },
 		Limits: func(context.Context) (book.Limits, error) {
 			if n.noLimits.Load() {
@@ -292,6 +292,8 @@ func newNode(t testing.TB, q *js.Queue, id string, files emaildomain.Files, limi
 			return limits(), nil
 		},
 	})
+	must("NewLog", err)
+	b, err := emaildomain.NewBook(of, files, moves)
 	must("NewBook", err)
 	n.Book, n.publisher, n.reader, n.runner = b, publisher, reader, runner
 	n.start(consumer)

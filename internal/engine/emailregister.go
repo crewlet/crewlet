@@ -115,11 +115,14 @@ func (e *Engine) EmailBook(files emaildomain.Files, space func(context.Context) 
 	if e.emailBook != nil {
 		return e.emailBook, nil
 	}
-	e.emailBook, err = emaildomain.NewBook(emaildomain.Options{
-		Publisher: running.publisher, Reader: running.reader, Moves: &e.emailMoves,
-		Keys: e.emailKeys, Files: files,
+	rows, err := emaildomain.NewLog(emaildomain.Options{
+		Publisher: running.publisher, Reader: running.reader, Keys: e.emailKeys,
 		Limits: func(ctx context.Context) (book.Limits, error) { return e.emailLimits(ctx, running, space) },
 	})
+	if err != nil {
+		return nil, err
+	}
+	e.emailBook, err = emaildomain.NewBook(rows, files, &e.emailMoves)
 	return e.emailBook, err
 }
 

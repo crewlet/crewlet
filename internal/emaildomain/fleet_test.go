@@ -103,7 +103,7 @@ func TestTwoServersNeverPassOneCeiling(t *testing.T) {
 // it, and only that one can end the step. To lose costs no record, since every server but
 // one loses each email.
 //
-// Mutation: publish with statelog.PatternAdditive, or settle in Book.Claim.
+// Mutation: publish with statelog.PatternAdditive, or settle in Log.Claim.
 func TestOneServerWinsAClaim(t *testing.T) {
 	t.Parallel()
 	a, b := pair(t)
@@ -245,8 +245,8 @@ func TestAWaitHearsTheWordOfAnotherServer(t *testing.T) {
 // a wake whose email is gone is thrown away; and a delivery that arrived may find no claim
 // of it there, and goes out a second time.
 //
-// Mutation: answer from the first read alone in Book.certain, or from the first decision
-// alone in Book.settle; or leave catchUp out of Book.Delete.
+// Mutation: answer from the first read alone in Log.certain, or from the first decision
+// alone in Log.settle; or leave catchUp out of Log.Delete.
 func TestNoSuchEmailIsSaidOnlyByRowsThatHoldTheWholeLog(t *testing.T) {
 	t.Parallel()
 	a, b := pair(t)
@@ -350,7 +350,7 @@ func TestNoSuchEmailIsSaidOnlyByRowsThatHoldTheWholeLog(t *testing.T) {
 // them wrote to would be full in a day. A server that is too far behind to say that there
 // is no such address says so, and one that comes later hears it.
 //
-// Mutation: ask wholeLog in Book.Returned, settle in Book.Take, or raise noticeLag.
+// Mutation: ask wholeLog in Log.Returned, settle in Log.Take, or raise noticeLag.
 func TestWhatStrangersAskCostsNoRecord(t *testing.T) {
 	t.Parallel()
 	n, _ := open(t)
@@ -401,7 +401,7 @@ func (n *node) newer(t testing.TB) {
 // of a newer version may be an email, a count or a deletion, so what these rows say of any
 // email may be wrong, and a decision made on them would be on the log for good.
 //
-// Mutation: ask with Set in Book.read, or decide without vouched.
+// Mutation: ask with Set in Log.read, or decide without vouched.
 func TestAServerThatCannotReadARecordAnswersNothing(t *testing.T) {
 	t.Parallel()
 	n, _ := open(t)
@@ -441,8 +441,8 @@ func TestAServerThatCannotReadARecordAnswersNothing(t *testing.T) {
 // server is told to come again, and hears then that it was. Told yes, it would bring it no
 // more, and the email might be nowhere.
 //
-// Mutation: answer a decision's standing in Book.Take whatever became of the record, or
-// take statelog.OutcomeUnknown for written in Book.write.
+// Mutation: answer a decision's standing in filed whatever became of the record, or
+// take statelog.OutcomeUnknown for written in Log.decide.
 func TestAnEmailNobodyCanVouchForIsNotTaken(t *testing.T) {
 	t.Parallel()
 	n, _ := open(t)
@@ -475,8 +475,8 @@ func TestAnEmailNobodyCanVouchForIsNotTaken(t *testing.T) {
 // none, and one is erased there. What does depend on them is refused, and never taken for a
 // company without any.
 //
-// Mutation: ask for the limits in Book.read or for a deletion, or pass over their error in
-// Book.judge or Book.write.
+// Mutation: ask for the limits in Log.read or for a deletion, or pass over their error in
+// Log.judge or Log.decide.
 func TestWhatAnEmailSaysNeedsNoLimits(t *testing.T) {
 	t.Parallel()
 	n, _ := open(t)
@@ -514,7 +514,7 @@ func TestWhatAnEmailSaysNeedsNoLimits(t *testing.T) {
 // leaves. Many at once would race each other at the broker, each round a decision made in
 // vain, and those that lose too often would lose their email.
 //
-// Mutation: decide without waiting for the turn in Book.write, or wait whatever becomes of
+// Mutation: decide without waiting for the turn in Log.decide, or wait whatever becomes of
 // the context.
 func TestOneProcessDecidesOneAfterTheOther(t *testing.T) {
 	t.Parallel()

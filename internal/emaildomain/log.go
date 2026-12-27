@@ -15,48 +15,60 @@ import (
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
-// Options are what a [Book] is built from. All of them are needed.
+// Options are what a [Log] is built from. All of them are needed.
 type Options struct {
 	// Publisher is the log's write authority, and Reader its read authority.
 	Publisher *statelog.Publisher
 	Reader    *statelog.Reader
-	// Moves is what the applier of the same rows tells ([NewApplier]).
-	Moves *Moves
-	Keys  KeySource
-	Files Files
+	Keys      KeySource
 	// Limits are what one decision is held to, asked for each anew. Their clock is the
 	// log's own ([book.Limits.Now]), so that no server's clock decides what is due.
 	Limits func(ctx context.Context) (book.Limits, error)
 }
 
-// Book is the book of all emails on the log: internal/email/book's decisions, each made on
-// this node's rows and written only if no other came in between. A process has one, since
-// it lets its decisions wait for each other and would race itself with two.
-type Book struct {
+// Log is the book of all emails over a data node's own rows: internal/email/book's decisions,
+// each made on them and written only if no other came in between, and what they say. It never
+// has what an email says ([Book] does). A process has one, which decides for its own calls and
+// for those of other nodes, since it lets its decisions wait for each other and would race
+// itself with two.
+type Log struct {
 	publisher *statelog.Publisher
 	log       *statelog.Reader
-	moves     *Moves
 	keys      KeySource
-	files     Files
 	limits    func(ctx context.Context) (book.Limits, error)
 
 	// turn is held by the decision that is being made.
 	turn chan struct{}
 }
 
-// NewBook builds the book, refusing one that is missing something by its name.
-func NewBook(o Options) (*Book, error) {
+// NewLog builds it, refusing one that is missing something by its name.
+func NewLog(o Options) (*Log, error) {
 	for name, missing := range map[string]bool{
 		"the log's write authority": o.Publisher == nil, "the log's read authority": o.Reader == nil,
-		"the applier's moves": o.Moves == nil, "the company's keys": o.Keys == nil,
-		"the files": o.Files == nil, "the limits": o.Limits == nil,
+		"the company's keys": o.Keys == nil, "the limits": o.Limits == nil,
 	} {
 		if missing {
-			return nil, fmt.Errorf("emaildomain: the book needs %s", name)
+			return nil, fmt.Errorf("emaildomain: the log of all emails needs %s", name)
 		}
 	}
-	return &Book{publisher: o.Publisher, log: o.Reader, moves: o.Moves, keys: o.Keys, files: o.Files,
-		limits: o.Limits, turn: make(chan struct{}, 1)}, nil
+	return &Log{publisher: o.Publisher, log: o.Reader, keys: o.Keys, limits: o.Limits, turn: make(chan struct{}, 1)}, nil
+}
+
+// Decided is what one decision came to.
+type Decided struct {
+	// Standing is how the email stands afterwards, for a decision about one that comes or goes.
+	Standing email.Standing
+	// NeedsFile is one that keeps what the email says and was not told where that is stored.
+	// Nothing is written then: store it, and ask again ([Book]).
+	NeedsFile bool
+	// Message is the email that was claimed.
+	Message email.Message
+	// Gone is how many emails were deleted, and More whether as many again may be left.
+	Gone int
+	More bool
+	// At is where the record of the decision is on the log, and none where nothing was
+	// written. Rows from before that know nothing of it.
+	At statelog.Position
 }
 
 // ---- deciding ----------------------------------------------------------- //
@@ -64,73 +76,54 @@ func NewBook(o Options) (*Book, error) {
 // decision is one of internal/email/book's that changes something.
 type decision func(v book.View, l book.Limits) (book.Change, error)
 
-// settle is [Book.decide] for the engine's own calls, made again on rows that hold the
-// whole log where it comes to nothing.
+// settle is [Log.decide] for the engine's own calls, made again on rows that hold the whole
+// log where it comes to nothing.
 //
 // NOBODY ARBITRATES A DECISION THAT WRITES NOTHING. This node's rows may lack the very
 // record it is about, and a delivery whose end finds no claim is made a second time.
-func (b *Book) settle(ctx context.Context, by book.Verb, body *File, make decision) error {
-	wrote, err := b.decide(ctx, by, body, make)
-	if wrote || err != nil && !errors.Is(err, email.ErrLost) {
-		return err
+func (l *Log) settle(ctx context.Context, by book.Verb, file *objstore.Object, make decision) (at statelog.Position, err error) {
+	at, err = l.decide(ctx, by, file, make)
+	if !at.IsZero() || err != nil && !errors.Is(err, email.ErrLost) {
+		return at, err
 	}
-	if err = b.catchUp(ctx); err != nil {
-		return err
+	if err = l.catchUp(ctx); err != nil {
+		return at, err
 	}
-	_, err = b.decide(ctx, by, body, make)
-	return err
+	return l.decide(ctx, by, file, make)
 }
 
-// decide makes one decision and writes what it changes, body being what its call brought
-// to be kept. wrote is whether it changed anything: that is then on the log, and every node
-// will hold it, unless the error is an [ErrUnsure].
-//
-// THE BODY IS STORED BEFORE THE RECORD THAT NAMES IT, and only once a decision asks for
-// it: most calls bring one that nothing is kept of. So the decision is made once without,
-// which writes nothing, and again when the file is safe.
-func (b *Book) decide(ctx context.Context, by book.Verb, body *File, make decision) (wrote bool, err error) {
-	keys, err := b.keys(ctx)
+// decide makes one decision on this node's rows and publishes the change where they were
+// read. Whoever comes second at the broker decides again, on rows that hold the first. file is
+// where what the email says is stored: a decision that keeps it and has none is an
+// [errNeedsFile], which writes nothing. at is the place of the record, none where the
+// decision changes nothing: every node will hold it, unless the error is an [ErrUnsure].
+func (l *Log) decide(ctx context.Context, by book.Verb, file *objstore.Object, make decision) (at statelog.Position, err error) {
+	keys, err := l.keys(ctx)
 	if err != nil {
-		return false, fmt.Errorf("emaildomain: get the company's keys for email: %w", err)
+		return at, fmt.Errorf("emaildomain: get the company's keys for email: %w", err)
 	}
-	wrote, err = b.write(ctx, by, keys, nil, make)
-	if !errors.Is(err, errNeedsFile) {
-		return wrote, err
-	}
-	if body == nil {
-		return false, fmt.Errorf("emaildomain: %s keeps a body, and its call brings none", by)
-	}
-	object, err := b.files.Keep(ctx, *body)
-	if err != nil {
-		return false, fmt.Errorf("emaildomain: store what an email says: %w", err)
-	}
-	return b.write(ctx, by, keys, &object, make)
-}
-
-// write decides on this node's rows and publishes the change where they were read. Whoever
-// comes second at the broker decides again, on rows that hold the first.
-func (b *Book) write(ctx context.Context, by book.Verb, keys *Keys, file *objstore.Object, make decision) (wrote bool, err error) {
 	select {
-	case b.turn <- struct{}{}:
-		defer func() { <-b.turn }()
+	case l.turn <- struct{}{}:
+		defer func() { <-l.turn }()
 	case <-ctx.Done():
-		return false, ctx.Err()
+		return at, ctx.Err()
 	}
 	var limits book.Limits
 	if by != book.VerbDelete { // which is held to none ([book.Delete])
-		if limits, err = b.limits(ctx); err != nil {
-			return false, err
+		if limits, err = l.limits(ctx); err != nil {
+			return at, err
 		}
 	}
 	// A FRESH ID FOR EACH DECISION. A call that is made again finds its own first one in
 	// the rows, which is what the book's states are for, and not in the ledger.
 	opID := statelog.NewOpID(time.Now(), "email-"+string(by))
 	subject := BookSubject()
+	wrote := false
 	// besides is what a decision says beside the change it comes to, if any: that the step is
-	// over or somebody else's, or that a body has to be stored first. Neither is an error of
+	// over or somebody else's, or that a file has to be stored first. Neither is an error of
 	// the write, since the publisher counts each of those as a write that failed.
 	var besides error
-	res, err := publish(ctx, b.publisher, statelog.Request{
+	res, err := publish(ctx, l.publisher, statelog.Request{
 		Subject: subject.framework(), Scope: subject.scope(), OpID: opID, Pattern: statelog.PatternArbitrated,
 		Decide: func(tx *sql.Tx, stamp statelog.Stamp) (statelog.Decision, error) {
 			wrote = false
@@ -156,15 +149,17 @@ func (b *Book) write(ctx context.Context, by book.Verb, keys *Keys, file *objsto
 	})
 	switch {
 	case err != nil:
-		return false, err
+		return at, err
 	case res.Outcome == statelog.OutcomeUnknown:
-		return wrote, fmt.Errorf("%w: %s", ErrUnsure, by)
+		return at, fmt.Errorf("%w: %s", ErrUnsure, by)
+	case wrote:
+		at = res.Position
 	}
-	return wrote, besides
+	return at, besides
 }
 
-// errNeedsFile is a decision that keeps a body nobody has stored yet.
-var errNeedsFile = errors.New("emaildomain: the body has to be stored first")
+// errNeedsFile is a decision that keeps what an email says, before that is stored.
+var errNeedsFile = errors.New("emaildomain: what the email says has to be stored first")
 
 // vouched refuses a decision on a node that holds a record it can't read. The publisher
 // refuses to write one there, but asks after the decision, and one that comes to nothing

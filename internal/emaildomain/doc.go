@@ -1,7 +1,8 @@
 // Package emaildomain is the state-log domain of agents' email: every email an agent gets
 // or sends, what is used up of the limits on them, and the addresses nobody writes to
 // first, on the `CREWLET_EMAIL_LOG` stream and applied into every data node's replicated
-// estate. [Book] is how the rest of the engine reads and changes them.
+// estate. [Log] decides on those rows and answers from them, and [Book] is how the rest of the
+// engine reads and changes emails, on any node: its rows, and what each email says.
 //
 // # Who has to agree on it
 //
@@ -26,7 +27,7 @@
 //     also when the log is replayed.
 //   - A LATE RECORD BRINGS NOTHING BACK. A step that was decided before somebody erased its
 //     email is no longer the next record, and decided again it finds no email.
-//   - A process decides ONE EMAIL AT A TIME ([Book]): two at once would only race each
+//   - A process decides ONE EMAIL AT A TIME ([Log]): two at once would only race each
 //     other at the broker, and each round of a race is a decision made in vain.
 //
 // An email and its answer are about eight records. A company at its default budgets writes a
@@ -66,8 +67,8 @@
 // wake would be thrown away, or an email that arrived sent once more. So before either is
 // said, the question is asked again of rows that hold the whole log. That costs one record.
 // What is asked all the time is answered without one: what strangers ask, an email that
-// comes ([Book.Look], [Book.Take]) and whose return address one is ([Book.Returned]); and a
-// claim, which every server but one loses ([Book.Claim]).
+// comes ([Log.Look], [Log.Take]) and whose return address one is ([Log.Returned]); and a
+// claim, which every server but one loses ([Log.Claim]).
 //
 // A node that holds a record it can't read, from a newer build, answers nothing and
 // decides nothing: its rows may lack an email, a count or a deletion.
