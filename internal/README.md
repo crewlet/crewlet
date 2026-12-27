@@ -149,6 +149,7 @@
 | `notehelper` | A `main` package built per box arch with the engine and written into a box: beside a harness with no hook or plugin, hands it the bridge's notes, caps a turn's model responses and reports skill loads, through an adapter (Codex app-server). |
 | `notehelper/helperbuild` | The one recipe that builds the note helper per box arch, for the release, the image, `make notehelper` and the tests (`WithHelpers`). |
 | `notehelper/helpersource` | The stamped digest of the note helper's source, which the helper carries and the engine checks, so a helper from other source is refused. |
+| `homesettings` | What a box home's settings file is to be after a run: the run's own entries out, what somebody changed meanwhile kept, edited into the person's own text; run in the box by `notehelper`. |
 | `hostbox` | The primitives for running somebody else's process on the engine host: one environment allowlist, safe file placement, and journaled shared-login writes, shared by the harness backend, local sandbox and MCP stdio children. |
 | `hostbox/hostboxtest` | The kill matrix every writer of a shared login passes: it SIGKILLs the re-executed writer at each named step of its journaled writes and judges what the kill left. |
 | `shellword` | The one quoting of a value as a word of a POSIX shell, for every command the engine writes for a shell to read. |

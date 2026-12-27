@@ -162,7 +162,7 @@ var standingRoutes = map[string]standingProbe{
 				SystemPromptAppend string `json:"system_prompt_append"`
 			} `json:"run"`
 		}
-		if err := json.Unmarshal([]byte(standingFile(t, box, p.MuseSettings())), &s); err != nil ||
+		if err := json.Unmarshal([]byte(standingFile(t, box, p.LaunchedSettings())), &s); err != nil ||
 			s.Run == nil || s.Run.SystemPromptAppend != req.System {
 			t.Errorf("a continued run's settings append %+v (%v), want this launch's text", s.Run, err)
 		}

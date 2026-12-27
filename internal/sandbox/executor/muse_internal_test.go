@@ -440,7 +440,7 @@ func TestMuseWriteConfigWritesItsSettingsAndServers(t *testing.T) {
 		}
 		return got
 	}
-	if got := read(box, p.MuseSettings()); !jsonEqual(got, map[string]any{"schema_version": 1.0,
+	if got := read(box, p.LaunchedSettings()); !jsonEqual(got, map[string]any{"schema_version": 1.0,
 		"run":        map[string]any{"toolset": []any{"shell"}, "system_prompt_append": "HOME\n\nSEAT <a & b>"},
 		"mcpServers": map[string]any{"home": map[string]any{"type": "stdio", "command": "h"}}}) {
 		t.Errorf("settings = %v", got)
@@ -461,7 +461,7 @@ func TestMuseWriteConfigWritesItsSettingsAndServers(t *testing.T) {
 	if _, err := (Muse{}).WriteConfig(t.Context(), bare, sandbox.RunRequest{System: "SEAT"}, Session{ID: "s"}, p); err != nil {
 		t.Fatal(err)
 	}
-	if got := read(bare, p.MuseSettings()); !jsonEqual(got, map[string]any{"schema_version": 1.0,
+	if got := read(bare, p.LaunchedSettings()); !jsonEqual(got, map[string]any{"schema_version": 1.0,
 		"run": map[string]any{"system_prompt_append": "SEAT"}}) {
 		t.Errorf("a home with no settings got %v", got)
 	}
@@ -820,7 +820,7 @@ func TestAMuseRunsArtifactsAreItsOwnFiles(t *testing.T) {
 	if !slices.Equal(files, []string{p.LaunchedSettings(), p.LaunchedSettings() + ".none", p.MuseChildLines(), p.MuseChildRecords(), p.MuseChildRecords() + ".next", p.MuseHeldOpen(), p.MuseTakeConfig(), p.MuseTakeConfigFresh(), p.MuseNoteHelper(),
 		p.MuseNotesInstall(), p.MuseCheckoutLaunch(), p.MuseCheckoutSections(), p.MuseStartAsked(),
 		p.MusePluginLeased(), p.MuseOwnHook(), p.MusePluginOff(), p.MuseWiringError(), p.MuseServersAdded()}) ||
-		!slices.Equal(dirs, []string{p.MuseServers(), p.MuseServersFresh(), p.MuseNotesPlugin()}) {
+		!slices.Equal(dirs, []string{p.MuseServers(), p.MuseServersFresh(), p.MuseNotesPlugin(), p.MuseWired()}) {
 		t.Fatalf("artifacts = %v %v", files, dirs)
 	}
 	for _, kept := range []string{p.MuseSettings(), p.MuseConfig() + "/auth.json", p.MuseSessions(),
@@ -1005,11 +1005,11 @@ func TestAMuseRunLeavesOutTheNestedHookTheHomeRejects(t *testing.T) {
 		`{"enabled":false}}}`
 	for _, loads := range []bool{true, false} {
 		box := sandbox.NewFakeSandbox("b")
-		box.ExecFunc = func(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
-			switch p := PathsFor(box); cmd {
+		box.ExecFunc = func(ctx context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
+			switch p := PathsFor(box); scriptOf(ctx, box, cmd) {
 			case noteHelperUname:
 				return sandbox.ExecResult{Stdout: "Linux x86_64\n"}, nil
-			case holdHomeShell(p.MuseSettings(), p.MuseHeldSettings(), p.Box):
+			case holdHomeShell(p.MuseSettings(), p.MuseHeldSettings(), p.Box, p.museSettings().settle()):
 				box.Put(p.MuseHeldSettings(), settings)
 				return sandbox.ExecResult{Stdout: "h"}, nil
 			}

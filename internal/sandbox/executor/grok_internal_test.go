@@ -924,7 +924,7 @@ func TestAContinuedGrokSessionIsHandedEachLaunchsInstructions(t *testing.T) {
 		if got := readBox(t, box, paths.GrokRules()+"/"+grokRuleName); strings.TrimSpace(got) != system {
 			t.Errorf("launch %d's rule file is %q, want %q", i+1, got, system)
 		}
-		config := readBox(t, box, paths.GrokConfig())
+		config := readBox(t, box, paths.LaunchedSettings())
 		if !strings.Contains(config, "extra_rule_dirs") || !strings.Contains(config, paths.GrokRules()) {
 			t.Errorf("launch %d's settings name no rules directory:\n%s", i+1, config)
 		}
@@ -1110,7 +1110,7 @@ func TestEveryGrokLaunchKeepsMemoryOnAndCaptured(t *testing.T) {
 			t.Fatalf("%s: %v", c.name, err)
 		}
 		settings := map[string]any{}
-		if _, err := toml.Decode(readBox(t, box, p.GrokConfig()), &settings); err != nil {
+		if _, err := toml.Decode(readBox(t, box, p.LaunchedSettings()), &settings); err != nil {
 			t.Fatalf("%s: %v", c.name, err)
 		}
 		flat := flatSettings(t, settings)

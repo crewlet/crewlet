@@ -245,7 +245,7 @@ func releaseRunSkills(dir string, held func(string) string, paths Paths) string 
 	q := shellword.Quote
 	return strings.NewReplacer("BACK", putBackHomeWord(`"$skl"`, `"$skh"`, paths.Box, heldLeaseReap(),
 		`! hsame "$t" `+q(paths.RunSkillsStaged())+`"/$skn" || printf '%s\n' "$skn" >> `+q(paths.RunSkillsUnchanged())+`; `,
-		sandbox.HomeLeftSkills), "DIR", q(dir),
+		"", sandbox.HomeLeftSkills), "DIR", q(dir),
 		"HELD", q(held("")), "SPACE", q(sandbox.SkillNamespace+":"), "GONE", skillDirGone()).Replace(
 		`( ` + sameFile + `skr=0 sks= skp=HELD; for skf in "$skp"*; do { [ -e "$skf" ] || [ -L "$skf" ]; } || continue; ` +
 			`skn=${skf#"$skp"}; skn=${skn%%.*}; case $skn in SPACE?*) ;; *) continue;; esac; ` +
@@ -265,7 +265,7 @@ func dropDeadSkills(dir string) string {
 	old := `hrw=; skold() { { [ -e "$1" ] || [ -L "$1" ]; } || return 1; [ -n "$hrw" ] || { ` + heldNow(`BESIDE$$`) + `; }; ` +
 		heldTime(`"$1"`) + `; ` + heldAge + `; [ "$hrg" -ge ` + strconv.Itoa(heldLapseSeconds) + ` ]; }; `
 	return strings.NewReplacer("INSIDE", heldShared+skillIn, "BESIDE", shellword.Quote(dir)+"/"+skillNew, "NEW", skillNew,
-		"DROP", dropDeadHold(`"$skl"`), "ANY", shellword.Quote(dir)+"/"+shellword.Quote(sandbox.SkillNamespace+":"),
+		"DROP", dropDeadHold(`"$skl"`, ""), "ANY", shellword.Quote(dir)+"/"+shellword.Quote(sandbox.SkillNamespace+":"),
 		"GONE", skillDirGone()).Replace(
 		skillNewGone + old + `for skf in BESIDE*; do ! skold "$skf" || sknew "$skf"; done; ` +
 			`for skd in ANY*; do [ -d "$skd" ] || continue; skl=$skd/SKILL.md; for skf in "$sklINSIDE"* "$skd"/NEW*; do ` +

@@ -60,7 +60,7 @@ func TestAPutBackBesideAnotherRunsHoldSaysNothing(t *testing.T) {
 		s := newSharedBoxes(t, 2, person)
 		back := func(i int) (int, string) {
 			code, _, stderr := saidUnder(t, argv, "", "chl=1; "+putBackHome(s.paths[i].CopilotSettings(),
-				s.paths[i].CopilotHeldSettings(), s.paths[i].Box))
+				s.paths[i].CopilotHeldSettings(), s.paths[i].Box, ""))
 			return code, stderr
 		}
 		s.hold(0)
@@ -164,7 +164,7 @@ func TestAHoldThatCannotMarkNoneSaysSo(t *testing.T) {
 		bin := newLockRig(t, "").stand(map[string]string{"cat": "[ -L " + q(none) + " ] || ln -s /nowhere/at/all " + q(none) +
 			"\nexec " + q(cat) + ` "$@"`})
 		code, _, stderr := saidUnder(t, argv, bin, holdHomeShell(paths[0].CopilotSettings(), paths[0].CopilotHeldSettings(),
-			paths[0].Box))
+			paths[0].Box, ""))
 		if code == 0 || !strings.Contains(stderr, none+" could not be made") {
 			t.Errorf("the hold exited %d saying %q, want it failed naming %s", code, stderr, none)
 		}
@@ -249,7 +249,7 @@ func TestAPutBackDecidesOnOneReadingOfTheFile(t *testing.T) {
 				if err := os.Chmod(bin+"/od", 0o700); err != nil { //nolint:gosec // a program
 					t.Fatal(err)
 				}
-				code, _, said := saidUnder(t, argv, bin, putBackHome(live, p.CopilotHeldSettings(), p.Box))
+				code, _, said := saidUnder(t, argv, bin, putBackHome(live, p.CopilotHeldSettings(), p.Box, ""))
 				if code != 0 || said != "" {
 					t.Errorf("the put-back exited %d saying %q, want it quiet", code, said)
 				}
@@ -291,9 +291,9 @@ func TestAnEditTakenBackIsSaidOnlyForADeadHolder(t *testing.T) {
 				s := newSharedBoxes(t, 2, person)
 				s.hold(0)
 				p := s.paths[c.by]
-				cmd := putBackHome(p.CopilotSettings(), p.CopilotHeldSettings(), p.Box)
+				cmd := putBackHome(p.CopilotSettings(), p.CopilotHeldSettings(), p.Box, "")
 				if c.by == 1 {
-					cmd = holdHomeShell(p.CopilotSettings(), p.CopilotHeldSettings(), p.Box)
+					cmd = holdHomeShell(p.CopilotSettings(), p.CopilotHeldSettings(), p.Box, "")
 					if err := os.Remove(s.paths[0].CopilotHeldSettings() + heldToken); err != nil { // or it is known live by it
 						t.Fatal(err)
 					}
@@ -348,7 +348,7 @@ func TestAPersonsFileThatCouldNotGoBackStaysHeld(t *testing.T) {
 		putAt(t, s.target, run)
 		aged(t, s.entries()[0], 2*heldLapseSeconds*time.Second)
 		p := s.paths[1]
-		code, _, said := saidUnder(t, argv, "", noRoom+holdHomeShell(p.CopilotSettings(), p.CopilotHeldSettings(), p.Box))
+		code, _, said := saidUnder(t, argv, "", noRoom+holdHomeShell(p.CopilotSettings(), p.CopilotHeldSettings(), p.Box, ""))
 		if code == 0 || !strings.Contains(said, "was not put back") || !beginningOf(readAt(s.target), person) {
 			t.Fatalf("the premise: the hold ended %d saying %q, the file reading %.40q", code, said, readAt(s.target))
 		}

@@ -44,7 +44,7 @@ case "$1" in mcp|config) printf '%s\n' "$*" >> "$HOME/asked.other"; exit 0;; esa
 s= p=; for a; do [ "$p" = --session-id ] && s=$a; p=$a; done
 cat > /dev/null; printf '%s\n' "$@" > "$HOME/started"
 [ ! -e "$COPILOT_HOME/settings.json" ] || cp "$COPILOT_HOME/settings.json" "$HOME/run.settings"
-for a; do [ "$a" != --experimental ] || printf '{\n  "experimental": true\n}\n' > "$COPILOT_HOME/settings.json"; done
+for a; do [ "$a" != --experimental ] || ` + copilotSaves + `done
 printf '{"type":"session.start","data":{"sessionId":"%s"}}\n' "$s"
 [ ! -f "$COPILOT_HOME/extensions/$CREWLET_COPILOT_EXTENSION/extension.mjs" ] ||
   echo '{"type":"session.info","data":{"message":"crewlet: the run'"'"'s extension is running"}}'
@@ -583,8 +583,7 @@ func TestACopilotRunIsAskedAboutThePersonsOwnWhileAnotherRunHoldsThem(t *testing
 					t.Fatal(err)
 				}
 			}
-			if err = executor.HoldHome(t.Context(), other, otherPaths.CopilotSettings(),
-				otherPaths.CopilotHeldSettings()); err != nil {
+			if err = executor.HoldCopilotSettings(t.Context(), other); err != nil {
 				t.Fatal(err)
 			}
 			if err = os.WriteFile(target, []byte(saved), 0o600); err != nil {
@@ -604,7 +603,7 @@ func TestACopilotRunIsAskedAboutThePersonsOwnWhileAnotherRunHoldsThem(t *testing
 			// AS THE RUNS LEFT IT, the run's own Copilot save on the other's.
 			want := saved
 			if !refused {
-				want = "{\n  \"experimental\": true\n}\n"
+				want = "{\n  \"experimental\": true,\n  \"theme\": \"dark\"\n}"
 			}
 			if raw, _ := os.ReadFile(target); string(raw) != want {
 				t.Errorf("the file the other run still holds is %q after the run, want %q as the runs left it", raw, want)
@@ -612,8 +611,7 @@ func TestACopilotRunIsAskedAboutThePersonsOwnWhileAnotherRunHoldsThem(t *testing
 			if left, _ := filepath.Glob(paths.CopilotHeldSettings() + "*"); len(left) != 0 {
 				t.Errorf("the run's hold stands after it: %q", left)
 			}
-			if err = executor.PutBackHome(t.Context(), other, otherPaths.CopilotSettings(),
-				otherPaths.CopilotHeldSettings()); err != nil {
+			if err = executor.PutBackCopilotSettings(t.Context(), other); err != nil {
 				t.Fatal(err)
 			}
 			if raw, _ := os.ReadFile(target); string(raw) != person {

@@ -8,8 +8,7 @@ func (p Paths) MuseConfig() string { return p.Home + "/.config/muse" }
 
 // MuseSettings is the box home's user settings, which hold a run's standing
 // instructions after the home's own ([museMergeSystem]), its MCP servers,
-// added by name ([museWiring]), and Muse's own rewrite on the notes plugin's
-// approval while it runs, and are put back whole as it ends ([musePutBack]).
+// added by name ([museWiring]), and Muse's approval of the notes plugin while it runs, and are put back whole as it ends ([musePutBack]).
 func (p Paths) MuseSettings() string { return p.MuseConfig() + "/settings.json" }
 
 // MuseHeldSettings is the box home's own settings as a run found them, held
@@ -83,6 +82,10 @@ func (p Paths) MusePluginOff() string { return p.WorkDir() + "/muse-plugin-off" 
 // MuseNoteHelper is the note helper's build for the box (internal/notehelper),
 // written at each launch of a run wired to its notes or skills.
 func (p Paths) MuseNoteHelper() string { return p.WorkDir() + "/muse-notehelper" }
+
+// MuseWired is the directory a run has Muse Code write its settings in as it wires a copy
+// of them, its XDG_CONFIG_HOME for those commands alone ([museAside]).
+func (p Paths) MuseWired() string { return p.WorkDir() + "/muse-wired" }
 
 // MuseWiringError is where a run's script keeps what wiring Muse Code's
 // plugin said on its error stream ([museWiring]).

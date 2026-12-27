@@ -230,6 +230,15 @@ func (c Codex) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox
 	if err != nil {
 		return "", err
 	}
+	// THE HELPER IN EVERY BOX, and a run refused without one: every run waits
+	// on its sub-agents through it ([codexRun]), and the nested hook runs it
+	// ([codexNestedHookFlags]). The hook carries checkout handing alone, so a
+	// box that switches it off refuses nothing: the script starts Codex
+	// without it, saying so ([Paths.CodexHooksOffBy]). BEFORE THE HOLD, which may
+	// give a dead run's back by it ([homeSettings.settle]).
+	if err = writeNoteHelper(ctx, box, paths.CodexNoteHelper()); err != nil {
+		return "", err
+	}
 	home, err := codexHomeConfig(ctx, box, paths)
 	if err != nil {
 		return "", err
@@ -249,14 +258,6 @@ func (c Codex) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox
 		}
 	}
 	if err = codexServersOff(home, req.MCPServers); err != nil {
-		return "", err
-	}
-	// THE HELPER IN EVERY BOX, and a run refused without one: every run waits
-	// on its sub-agents through it ([codexRun]), and the nested hook runs it
-	// ([codexNestedHookFlags]). The hook carries checkout handing alone, so a
-	// box that switches it off refuses nothing: the script starts Codex
-	// without it, saying so ([Paths.CodexHooksOffBy]).
-	if err = writeNoteHelper(ctx, box, paths.CodexNoteHelper()); err != nil {
 		return "", err
 	}
 	guarded, err := codexGuard(ctx, box, req, paths, home)
