@@ -92,11 +92,49 @@ func (r SignInRoute) enabled(env map[string]string) bool {
 // RouteHosts is the [SignInRoute.Hosts] of every route env puts the harness on,
 // each {VARIABLE} filled; a name whose variable is unset or no label is left out.
 func (p *Profile) RouteHosts(env map[string]string) []string {
-	var out []string
+	return hostsOf(slices.DeleteFunc(slices.Clone(p.SignInRoutes), func(r SignInRoute) bool { return !r.enabled(env) }), env)
+}
+
+// ModelHosts is the [SignInRoute.Hosts] of the routes that a run's model is on alone
+// ([Profile.modelRoutes]).
+func (p *Profile) ModelHosts(env map[string]string, model string) []string {
+	return hostsOf(p.modelRoutes(env, model), env)
+}
+
+// SignsAsMachine reports whether a run's model is on a cloud that env holds nothing to
+// sign in to: its calls are then signed by the identity of the machine it runs on.
+func (p *Profile) SignsAsMachine(env map[string]string, model string) bool {
+	return slices.ContainsFunc(p.modelRoutes(env, model), func(r SignInRoute) bool {
+		return r.Skip != "" && !slices.ContainsFunc(slices.Concat(r.Signs, r.MaySign), func(name string) bool {
+			return strings.TrimSpace(env[name]) != ""
+		})
+	})
+}
+
+// modelRoutes is the routes that a run's model is on: those env switches the harness
+// to, else the one that model names, where it does ([ProviderNamedByModel]), else every
+// route that needs no switch.
+func (p *Profile) modelRoutes(env map[string]string, model string) []SignInRoute {
+	var switched, others []SignInRoute
+	provider, _, _ := strings.Cut(model, "/")
 	for _, r := range p.SignInRoutes {
-		if !r.enabled(env) {
-			continue
+		switch {
+		case r.Switch != "" && switchedOn(env[r.Switch]):
+			switched = append(switched, r)
+		case r.Switch == "" && (p.ProviderNamedBy != ProviderNamedByModel || r.ID == provider):
+			others = append(others, r)
 		}
+	}
+	if len(switched) > 0 {
+		return switched
+	}
+	return others
+}
+
+// hostsOf is the hosts of routes, as [Profile.RouteHosts] answers them.
+func hostsOf(routes []SignInRoute, env map[string]string) []string {
+	var out []string
+	for _, r := range routes {
 		for _, host := range r.Hosts {
 			filled := true
 			host = hostVariable.ReplaceAllStringFunc(host, func(v string) string {

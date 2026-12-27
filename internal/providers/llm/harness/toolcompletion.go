@@ -86,6 +86,11 @@ func (p *Provider) toolCompletion(
 		return nil, p.fail(llm.KindServer, fmt.Errorf("the %s harness's server exited %d during the run%s",
 			p.harness, t.server.exitCode, failureDetail(res.Stderr, events)))
 	}
+	if p.box != nil && !res.Exited && res.Cause == nil && res.WaitErr != nil {
+		// Its box went, and nobody ended it: the exit it has is made up.
+		return nil, p.fail(llm.KindServer, fmt.Errorf("the %s harness ran, and %w%s",
+			p.harness, res.WaitErr, failureDetail(res.Stderr, events)))
+	}
 	// A RUN THE ENGINE ENDED OVER ITS OUTPUT is refused whether or not its
 	// record was read: an answer past its bound, a stream that ran as far
 	// ahead of the engine's reading, a volume that would not keep the room

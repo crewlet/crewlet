@@ -11,15 +11,25 @@
 // a person of the company gave is dialled as it is, since a server of their own
 // on a private network is what such a setting is for. A redirect to another
 // host is followed for a read, without the credential and to a public address
-// over TLS, and never for a write.
+// over TLS, and never for a write. One on the same host is followed with it, but
+// where what signs the request is good for its one address ([module.Auth.Bound]).
+//
+// # A request that is signed whole goes out as it was signed
+//
+// The vendor computes such a signature over the characters it was sent, and
+// net/http leaves some as they are that AWS's rules escape. So the address is
+// written by those rules before anything is made of it (wire), and a program's
+// before it is judged or shown to anybody: to S3 a `%2F` is a slash like any
+// other, so a request that reads under one part of a path may not under two.
 //
 // # What was sent is never handed back
 //
 // A vendor that quotes a request in its answer would put the company's key in
-// an agent's transcript. So every secret a request carried, in the forms it was
-// sent in, is taken out of the answer and of the vendor's sentence before
-// anybody reads either, and neither an error nor a log line holds a query, where
-// some vendors take their key.
+// an agent's transcript. So every secret a request was signed with, in the forms
+// it was sent in, and what was made with one (a token, a hash, a signature) is
+// taken out of the answer and of the vendor's sentence before anybody reads
+// either, and neither an error nor a log line holds a query, where some vendors
+// take their key.
 //
 // # What is tried again
 //

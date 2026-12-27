@@ -234,8 +234,11 @@ type Provider struct {
 	pages pageReader
 
 	// toldUnread is where an address that names no host stands, once logged
-	// ([Provider.openGate]).
-	toldUnread sync.Map
+	// ([Provider.openGate]): the entry's, whichever of its runs met it.
+	toldUnread *sync.Map
+
+	// box is where the provider's runs go, nil for this machine ([Provider.Boxed]).
+	box *Box
 
 	// now is the clock the bench is read against — time.Now, and a fixed
 	// clock in the suite, which has to watch a window end without waiting
@@ -312,6 +315,7 @@ func New(cfg Config) (*Provider, error) {
 		timeout:          cfg.Timeout,
 		termGrace:        termGrace,
 		slots:            make(chan struct{}, slots),
+		toldUnread:       &sync.Map{},
 		now:              time.Now,
 	}
 	if p.timeout <= 0 {
@@ -403,13 +407,17 @@ func (p *Provider) routeFor(req llm.Request) harnessprofile.Route {
 	return p.profile.RouteFor(req.Agent)
 }
 
-// toolsLine is the profile's sentence after the engine's tools note
-// ([harnessprofile.MCP.PromptLine]), "" for a profile that states none.
-func (p *Provider) toolsLine() string {
-	if p.profile.MCP == nil {
+// toolsNote is what [withHarnessNote] adds on a call with tools: [harnessToolsNote] and
+// the profile's own sentence ([harnessprofile.MCP.PromptLine]). NOTHING IN A BOX, where
+// the harness's own tools are there to be used beside the engine's.
+func (p *Provider) toolsNote() string {
+	switch {
+	case p.box != nil:
 		return ""
+	case p.profile.MCP == nil || p.profile.MCP.PromptLine == "":
+		return harnessToolsNote
 	}
-	return p.profile.MCP.PromptLine
+	return harnessToolsNote + " " + p.profile.MCP.PromptLine
 }
 
 // Complete runs one harness invocation and reads its answer. An entry its
@@ -450,6 +458,9 @@ func (p *Provider) complete(ctx context.Context, req llm.Request) (*llm.Completi
 			"harness cannot be handed a seat's tools — declare providers.llm.%s.overrides.mcp, or "+
 			"run seats on another entry and keep this one for text functions", p.harness, p.key))
 	}
+	if req.Tools == nil && p.box != nil {
+		return nil, p.fail(llm.KindFatal, errors.New("a run in a box is one with the engine's tools, and this call has none"))
+	}
 	if len(req.Images) > 0 && p.profile.ImageInput == nil {
 		return nil, p.fail(llm.KindFatal, fmt.Errorf("%w: the %q profile declares no "+
 			"image_input", llm.ErrNoImages, p.harness))
@@ -463,7 +474,7 @@ func (p *Provider) complete(ctx context.Context, req llm.Request) (*llm.Completi
 	// it is never both.
 	route := p.routeFor(req)
 	if route.KeepsDefault {
-		req = withHarnessNote(req, p.toolsLine())
+		req = withHarnessNote(req, p.toolsNote())
 	}
 	if p.profile.FetchesThroughProxy() {
 		req = withWebNote(req)
@@ -502,12 +513,7 @@ func (p *Provider) complete(ctx context.Context, req llm.Request) (*llm.Completi
 		return nil, sitting
 	}
 
-	var checkout *Checkout
-	if p.signsInWithKey() {
-		checkout, err = p.ws.AcquireForKey(ctx, seat, p.key, callID, p)
-	} else {
-		checkout, err = p.ws.Acquire(ctx, seat, callID, p)
-	}
+	checkout, err := p.checkOut(ctx, seat, callID)
 	if err != nil {
 		// CLASSIFIED, not fatal outright: a seat's generation runs the harness
 		// itself now, so what failed may be a slow host or an unusable
@@ -538,11 +544,19 @@ func (p *Provider) complete(ctx context.Context, req llm.Request) (*llm.Completi
 	}
 	defer gate.close()
 
+	given, dir := childEnv(p.profile, checkout, p.callEnv(), p.auth), checkout.Work
+	var boxed *boxedRun
+	if p.box != nil {
+		dir = p.box.Files.Dir
+		if boxed, err = p.inBox(checkout, gate, given); err != nil {
+			return nil, p.fail(llm.KindFatal, fmt.Errorf("%w: %w", ErrNoBox, err))
+		}
+	}
 	in := invocation{
 		binary:  p.profile.Binary,
 		args:    p.argv(req.Tools != nil),
-		dir:     checkout.Work,
-		env:     gate.environ(childEnv(p.profile, checkout, p.callEnv(), p.auth)),
+		dir:     dir,
+		env:     gate.environ(given),
 		timeout: p.timeout,
 		grace:   p.termGrace,
 		failOn:  p.profile.FailureMarkers,
@@ -554,6 +568,7 @@ func (p *Provider) complete(ctx context.Context, req llm.Request) (*llm.Completi
 		// A text function's stdout is a line stream when its profile prints
 		// JSONL; a run with tools is told its route's by serveTools.
 		lineStream: p.profile.EffectiveOutput() == harnessprofile.OutputJSONL,
+		box:        boxed,
 		hooks:      p.hooks,
 		janitor:    &p.janitor,
 	}
@@ -734,7 +749,11 @@ func (p *Provider) complete(ctx context.Context, req llm.Request) (*llm.Completi
 		// the next member is no answer to, so it is fatal. A harness that DID run
 		// comes back as a result whatever happened to it, and [completion]
 		// classifies it by what that was.
-		return nil, p.fail(llm.KindFatal, fmt.Errorf("%w: %w", llm.ErrNotRunnable, err))
+		nothingRan := llm.ErrNotRunnable
+		if boxed != nil {
+			nothingRan = ErrNoBox
+		}
+		return nil, p.fail(llm.KindFatal, fmt.Errorf("%w: %w", nothingRan, err))
 	}
 	log.DebugContext(ctx, "harness_call", "provider", p.key, "agent", p.harness, "model", p.model,
 		"seat", seat, "exit", res.ExitCode, "elapsed_ms", time.Since(started).Milliseconds())
@@ -745,6 +764,9 @@ func (p *Provider) complete(ctx context.Context, req llm.Request) (*llm.Completi
 		// which waits for every call still running on it.
 		tools.ran(ctx, res)
 		connected = tools.finish()
+		if boxed != nil {
+			boxed.prose.flush()
+		}
 		reportOffered(ctx, tools.reader.offeredTools())
 		record = tools.events.text()
 	}
