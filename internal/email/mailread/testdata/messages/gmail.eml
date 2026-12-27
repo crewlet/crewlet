@@ -1,0 +1,57 @@
+MIME-Version: 1.0
+References: <CAF1x7vQ=first@mail.example.com> <a81f0c2e@agents.example.com>
+In-Reply-To: <a81f0c2e@agents.example.com>
+From: Dana Reyes <dana@example.com>
+Date: Tue, 1 Dec 2026 10:14:07 +0100
+Message-ID: <CAF1x7vS=second@mail.example.com>
+Subject: Re: Order 4711 =?UTF-8?Q?=E2=80=93_new_delivery_address?=
+To: Support <support@agents.example.com>
+Cc: "Olsen, Kim" <kim@example.net>
+Content-Type: multipart/alternative; boundary="000000000000c5b2a10623f0e1d7"
+
+--000000000000c5b2a10623f0e1d7
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: quoted-printable
+
+Hi,
+
+thanks for the quick answer! Please send it to the *new* address
+<https://maps.example.com/?q=3DHafenstra=C3=9Fe+12> instead:
+
+   - Hafenstra=C3=9Fe 12
+   - 20457 Hamburg
+
+Best,
+Dana
+
+On Mon, Nov 30, 2026 at 4:02=E2=80=AFPM Support <support@agents.example.com>
+wrote:
+
+> Hello Dana,
+>
+> your order 4711 leaves our warehouse on Wednesday.
+>
+> Support
+>
+
+--000000000000c5b2a10623f0e1d7
+Content-Type: text/html; charset="UTF-8"
+Content-Transfer-Encoding: quoted-printable
+
+<div dir=3D"ltr"><div>Hi,</div><div><br></div><div>thanks for the quick ans=
+wer! Please send it to the <b>new</b>=C2=A0<a href=3D"https://maps.example.=
+com/?q=3DHafenstra%C3%9Fe+12">address</a> instead:</div><div><ul><li>Hafens=
+tra=C3=9Fe 12</li><li>20457 Hamburg</li></ul></div><div>Best,</div><div>Dan=
+a</div></div><br><div class=3D"gmail_quote gmail_quote_container"><div dir=
+=3D"ltr" class=3D"gmail_attr">On Mon, Nov 30, 2026 at 4:02=E2=80=AFPM Suppo=
+rt &lt;<a href=3D"mailto:support@agents.example.com">support@agents.example=
+.com</a>&gt; wrote:<br></div><blockquote class=3D"gmail_quote" style=3D"mar=
+gin:0px 0px 0px 0.8ex;border-left:1px solid rgb(204,204,204);padding-left:1=
+ex">Hello Dana,<br>
+<br>
+your order 4711 leaves our warehouse on Wednesday.<br>
+<br>
+Support<br>
+</blockquote></div>
+
+--000000000000c5b2a10623f0e1d7--

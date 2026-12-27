@@ -15,10 +15,12 @@ import (
 
 // What the box's end asks, in its order.
 const (
-	// pathJob hands over the run ([jobMessage]). openParam says what of the
-	// box's network is open, for one that is not closed.
-	pathJob   = "/job"
-	openParam = "open"
+	// pathNetwork answers the addresses that must not be reached, and is told, for as
+	// long as the box stands, what a look at its network found open, "" for nothing.
+	pathNetwork = "/network"
+	openParam   = "open"
+	// pathJob hands over the run ([jobMessage]), and is held until there is one.
+	pathJob = "/job"
 	// pathTree is one archive to lay out, by its place among the job's.
 	pathTree = "/tree/"
 	// pathStop is answered once the run is to end, and held until then.
