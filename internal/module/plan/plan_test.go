@@ -1,6 +1,10 @@
 package plan_test
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -10,9 +14,11 @@ import (
 	"github.com/crewlet/crewlet/internal/decision"
 	"github.com/crewlet/crewlet/internal/growth"
 	"github.com/crewlet/crewlet/internal/module"
+	"github.com/crewlet/crewlet/internal/module/ask"
 	"github.com/crewlet/crewlet/internal/module/call"
 	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/module/plan"
+	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
 // a key that the engine knows for one by its form.
@@ -39,8 +45,43 @@ func drawn(t *testing.T, args map[string]any) *plan.Plan {
 	maps.Copy(all, args)
 	tool, _ := d.Tool("refund")
 	p := plan.Of(d, "desk_eu", tool, call.For{Agent: "ops", Args: all})
-	p.Account, p.Sends = "Acme GmbH", []call.Drawn{{Method: "POST", Address: "https://desk.example.com/api/refunds",
-		As: "agent", Own: true, Header: map[string]string{"X-Region": "eu"}, Body: `{"ticket":"T-12"}`}}
+	p.Account.Name, p.Sends = "Acme GmbH", []plan.Send{{Drawn: call.Drawn{Method: "POST", Address: "https://desk.example.com/api/refunds",
+		As: "agent", Own: true, Header: map[string]string{"X-Region": "eu"}, Body: `{"ticket":"T-12"}`}}}
+	return p
+}
+
+// planned is ops's release of a version, as the module's program plans it.
+func planned(t *testing.T, change func(*ask.Plan)) *plan.Plan {
+	t.Helper()
+	d, err := module.Parse([]byte(strings.Replace(moduletest.Desk, "\nhosts:", "\nprogram: {protocol: 1}\nhosts:", 1) + `  release:
+    about: Release a version.
+    args: {version: {about: Which}}
+    by: program
+    asks: {for: admin}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tool, _ := d.Tool("release")
+	p := plan.Of(d, "desk_eu", tool, call.For{Agent: "ops", Args: map[string]any{"version": "2.1", "reason": "It is tested."}})
+	said := &ask.Plan{
+		Class: growth.ClassPublic, To: "release version 2.1", Final: true, Account: ask.PlanAccount{ID: "app_12", Name: "Acme for iPhone"},
+		Target: "ver_7", Notes: []string{"Two reviews are still open."}, Judged: json.RawMessage(`{"build":41}`),
+		Changes: []ask.PlanChange{
+			{About: "Version 2.1", Fields: []ask.PlanField{
+				{Name: "state", Label: "State", Before: "Ready", After: "Released"}, {Name: "price", Before: "4.99", After: ""}}},
+			{About: "A reply", To: "answer a review", Text: "Thank you, *Ana*!", AtMost: 350,
+				Answers: &ask.Answered{Excerpt: "Great app", Rating: 5, Author: "Ana M."}},
+		},
+	}
+	if change != nil {
+		change(said)
+	}
+	p.Take(said)
+	p.Sends = []plan.Send{
+		{Does: "release it", Drawn: call.Drawn{Method: "PATCH", Address: "https://desk.example.com/api/versions/7", As: "company", Body: `{"state":"released"}`}},
+		{Does: "answer the review", Drawn: call.Drawn{Method: "POST", Address: "https://desk.example.com/api/replies", As: "company", Body: `{"text":"Thank you"}`}},
+	}
 	return p
 }
 
@@ -60,7 +101,7 @@ func TestAnAllowedCallIsKnownByWhatItSends(t *testing.T) {
 		"another header":     func(p *plan.Plan) { p.Sends[0].Header = map[string]string{"X-Region": "us"} },
 		"another credential": func(p *plan.Plan) { p.Sends[0].As, p.Sends[0].Own = "company", false },
 		"a second request":   func(p *plan.Plan) { p.Sends = append(p.Sends, p.Sends[0]) },
-		"another account":    func(p *plan.Plan) { p.Account = "Other GmbH" },
+		"another account":    func(p *plan.Plan) { p.Account.Name = "Other GmbH" },
 		"another connection": func(p *plan.Plan) { p.Connection = "desk_us" },
 		"another agent":      func(p *plan.Plan) { p.Agent = "ada" },
 		"another version":    func(p *plan.Plan) { p.Version = "1.0.1" },
@@ -90,7 +131,7 @@ func TestAnAdministratorReadsTheWholeCall(t *testing.T) {
 		t.Errorf("it asks %q", got)
 	}
 	for _, part := range []string{"`desk_eu_refund` on Acme Desk\\'s account Acme GmbH, as itself", "**It can't be undone.**",
-		`- line\_items: a\, b`, `- amount: 12\.5`, `Charged twice\.`} {
+		`- Line items: a\, b`, `- Amount: 12\.5`, `Charged twice\.`} {
 		if !strings.Contains(p.Context(), part) {
 			t.Errorf("beside the question there is no %q:\n%s", part, p.Context())
 		}
@@ -100,7 +141,7 @@ func TestAnAdministratorReadsTheWholeCall(t *testing.T) {
 		card.Account.Connection != "desk_eu" || card.Account.Name != "Acme GmbH" {
 		t.Errorf("the card is %+v", card)
 	}
-	if len(card.Acts) != 1 || card.Acts[0].Summary != "Refund ticket T-12" || !card.Acts[0].Danger {
+	if len(card.Acts) != 1 || card.Does != "Refund ticket T-12" || card.Acts[0].Summary != "" || !card.Acts[0].Danger {
 		t.Fatalf("it says it does %+v", card.Acts)
 	}
 	var labels []string
@@ -115,7 +156,7 @@ func TestAnAdministratorReadsTheWholeCall(t *testing.T) {
 		t.Errorf("the card shows %+v", card.Sends)
 	}
 
-	p.Final, p.Account = false, ""
+	p.Final, p.Account.Name = false, ""
 	p.Sends[0].Own = false
 	if got := p.Context(); strings.Contains(got, "undone") || !strings.Contains(got, "on Acme Desk, in the company's name") {
 		t.Errorf("a call that can be undone, in the company's name, is told as:\n%s", got)
@@ -141,7 +182,7 @@ func TestAnAgentsWordsStayWords(t *testing.T) {
 	if p := drawn(t, map[string]any{"ticket": strings.Repeat("7", 500)}); len(p.Question()) > 200 {
 		t.Errorf("the question is %d bytes", len(p.Question()))
 	}
-	p.Does = strings.Repeat("refund ticket 1 and ", 40) // Several arguments, each at its longest.
+	p.To = strings.Repeat("refund ticket 1 and ", 40) // Several arguments, each at its longest.
 	if err := decision.CheckText("question", p.Question(), decision.MaxQuestion, true); err != nil || !strings.HasSuffix(p.Question(), " at Acme Desk?") {
 		t.Errorf("nobody can be asked %q: %v", p.Question(), err)
 	}
@@ -155,7 +196,7 @@ func TestTheAccessLogKeepsNoWords(t *testing.T) {
 		"plain": nil, "a key": {"note": key}, "nothing": {"note": ""}, "an address": {"ticket": "ana@example.com"},
 	} {
 		p := drawn(t, args)
-		for _, change := range []func(){func() {}, func() { p.Account = "" }, func() { p.Sends = nil }} {
+		for _, change := range []func(){func() {}, func() { p.Account.Name = "" }, func() { p.Sends = nil }} {
 			change()
 			r := p.Record()
 			r.HeldCall, r.Turn = "h1", "run-1"
@@ -176,7 +217,7 @@ func TestTheAccessLogKeepsNoWords(t *testing.T) {
 		t.Errorf("it is recorded as %+v", r)
 	}
 	named := drawn(t, nil)
-	named.Account = "acct_1"
+	named.Account.Name = "acct_1"
 	if r := named.Record(); r.Account != "acct_1" {
 		t.Errorf("an account whose name is an id is recorded as %q", r.Account)
 	}
@@ -184,5 +225,171 @@ func TestTheAccessLogKeepsNoWords(t *testing.T) {
 	moved.Sends[0].Body = "{}"
 	if moved.Record().Operation == r.Operation {
 		t.Error("two requests are recorded as one operation")
+	}
+}
+
+// WHAT A PROGRAM PLANNED IS ALLOWED WHOLE. Another word of it is another plan, but for what
+// it only notes beside it.
+func TestAProgramsPlanIsAllowedWhole(t *testing.T) {
+	t.Parallel()
+	asked := planned(t, nil)
+	if noted := planned(t, func(p *ask.Plan) { p.Notes = []string{"One review is still open."} }); noted.Binding() != asked.Binding() {
+		t.Error("another note makes it another plan")
+	}
+	for name, change := range map[string]func(*ask.Plan){
+		"another class":            func(p *ask.Plan) { p.Class = growth.ClassAdmin },
+		"another thing done":       func(p *ask.Plan) { p.To = "release version 2.2" },
+		"a way back":               func(p *ask.Plan) { p.Final = false },
+		"another account":          func(p *ask.Plan) { p.Account.ID = "app_13" },
+		"another thing changed":    func(p *ask.Plan) { p.Target = "ver_8" },
+		"another value before":     func(p *ask.Plan) { p.Changes[0].Fields[0].Before = "In review" },
+		"another text":             func(p *ask.Plan) { p.Changes[1].Text = "Thanks!" },
+		"another review answered":  func(p *ask.Plan) { p.Changes[1].Answers.Excerpt = "Bad app" },
+		"something else judged":    func(p *ask.Plan) { p.Judged = json.RawMessage(`{"build":42}`) },
+		"writes that stand by one": func(p *ask.Plan) { p.Each = true },
+	} {
+		if planned(t, change).Binding() == asked.Binding() {
+			t.Errorf("with %s it is still what was allowed", name)
+		}
+	}
+	turned := planned(t, nil)
+	slices.Reverse(turned.Sends)
+	if turned.Binding() == asked.Binding() {
+		t.Error("its requests in another order are still what was allowed")
+	}
+}
+
+// AN ADMINISTRATOR READS WHAT CHANGES, from what to what, in the program's own order, and
+// whose review it answers on the card alone.
+func TestAnAdministratorReadsAProgramsPlan(t *testing.T) {
+	t.Parallel()
+	p := planned(t, nil)
+	if got := p.Question(); got != "May ops release version 2.1 at Acme Desk?" {
+		t.Errorf("it asks %q", got)
+	}
+	said := p.Context()
+	for _, part := range []string{"account Acme for iPhone, in the company's name", "**It can't be undone.**", `**Version 2\.1**`,
+		`- State: Ready → Released`, `- Price: 4\.99 → nothing`, `**A reply\: answer a review**`, `- It answers: Great app`,
+		`- It says: Thank you\, \*Ana\*\!`, "**Worth knowing**", `- Two reviews are still open\.`, "shows each request whole", `It is tested\.`} {
+		if !strings.Contains(said, part) {
+			t.Errorf("beside the question there is no %q:\n%s", part, said)
+		}
+	}
+	if strings.Contains(said, "Ana M") {
+		t.Errorf("beside the question stands who wrote the review:\n%s", said)
+	}
+	card := p.Card(false)
+	if card.Account.ID != "app_12" || card.Account.Name != "Acme for iPhone" || !slices.Equal(card.Findings, p.Notes) || len(card.Sends) != 2 ||
+		len(card.Acts) != 2 || card.Does != "Release version 2.1" {
+		t.Fatalf("the card is %+v", card)
+	}
+	if a := card.Acts[0]; a.Target != "Version 2.1" || a.Summary != "" || !a.Danger || len(a.Changes) != 2 ||
+		a.Changes[0] != (growth.CardChange{Field: "state", Label: "State", Before: "Ready", After: "Released"}) || a.Changes[1].Label != "Price" {
+		t.Errorf("its first act is %+v", a)
+	}
+	if a := card.Acts[1]; a.Summary != "answer a review" || a.Text != "Thank you, *Ana*!" || a.TextLimit != 350 || a.TargetExcerpt != "Great app" ||
+		a.TargetRating != 5 || a.TargetAuthor != "Ana M." {
+		t.Errorf("its second act is %+v", a)
+	}
+
+	long := planned(t, func(p *ask.Plan) {
+		p.To = strings.Repeat("ü", 160)
+		for range 9 {
+			c := p.Changes[0]
+			c.Fields = slices.Repeat([]ask.PlanField{{Name: "state", Before: strings.Repeat("a.", 900), After: strings.Repeat("b.", 900)}}, 40)
+			p.Changes = append(p.Changes, c)
+		}
+	})
+	if q := long.Question(); len(q) > decision.MaxQuestion || !strings.HasSuffix(q, " at Acme Desk?") {
+		t.Errorf("a long question is %d bytes: %s", len(q), q)
+	}
+	if c := long.Context(); len(c) > sandbox.MaxAskContextBytes || !strings.Contains(c, "There is more of it.") || !strings.Contains(c, `It is tested\.`) {
+		t.Errorf("beside it stand %d bytes, which end in: %s", len(c), c[len(c)-200:])
+	}
+}
+
+// THE ACCESS LOG HAS WHAT CHANGED, and of what was published its digest alone. Nobody's
+// name is in it.
+func TestAProgramsPlanIsRecorded(t *testing.T) {
+	t.Parallel()
+	r := planned(t, nil).Record()
+	r.HeldCall, r.Turn = "h1", "run-1"
+	kept := accessdomain.GrowthOf(growth.StepAsked, r)
+	if err := kept.Validate(); err != nil {
+		t.Fatalf("the log refuses %+v: %v", r, err)
+	}
+	if r.Account != "app_12" || r.Target != "ver_7" || r.Class != growth.ClassPublic || r.Signer != growth.SignerCompany || len(kept.Changes) != 3 {
+		t.Errorf("it is recorded as %+v", r)
+	}
+	if c := kept.Changes[0]; c.Text || c.Before != "Ready" || c.After != "Released" {
+		t.Errorf("a state is kept as %+v", c)
+	}
+	if c := kept.Changes[2]; !c.Text || strings.Contains(c.After, "Thank") {
+		t.Errorf("a published text is kept as %+v", c)
+	}
+	if text, _ := json.Marshal(kept); strings.Contains(string(text), "Ana") || strings.Contains(string(text), "Great app") {
+		t.Errorf("the log has the reviewer's words: %s", text)
+	}
+}
+
+// THE FIRST REQUEST THAT IS NOT MADE STOPS THE REST, unless each stands by itself, and the
+// log says how many were made, and why not all of them.
+func TestARequestThatIsNotMadeStopsTheRest(t *testing.T) {
+	t.Parallel()
+	no := &call.Error{Method: "POST", Status: 400, Outcome: module.Wrong}
+	unsure := &call.Error{Method: "POST", Outcome: module.Down, Unsure: true, Err: errors.New("cut off")}
+	unsent := fmt.Errorf("desk_eu: %w", context.DeadlineExceeded)
+	const made, refused, unknown, notSent = plan.Made, plan.Refused, plan.Unknown, plan.NotSent
+	for name, c := range map[string]struct {
+		each    bool
+		errs    []error
+		want    []plan.Outcome
+		failure growth.Failure
+		count   string
+	}{
+		"all made":                    {false, []error{nil, nil, nil}, []plan.Outcome{made, made, made}, "", ""},
+		"a no in the middle":          {false, []error{nil, no, nil}, []plan.Outcome{made, refused, notSent}, growth.FailureVendorRefused, "1/3"},
+		"no word of the first":        {false, []error{unsure, nil, nil}, []plan.Outcome{unknown, notSent, notSent}, growth.FailureUnknownOutcome, "0/3"},
+		"out of time":                 {false, []error{nil, unsent, nil}, []plan.Outcome{made, notSent, notSent}, growth.FailureTimedOut, "1/3"},
+		"a no, and each by itself":    {true, []error{no, nil, nil}, []plan.Outcome{refused, made, made}, "", "2/3"},
+		"none made, each by itself":   {true, []error{no, unsure, no}, []plan.Outcome{refused, unknown, refused}, growth.FailureUnknownOutcome, "0/3"},
+		"the only one, which is a no": {false, []error{no}, []plan.Outcome{refused}, growth.FailureVendorRefused, ""},
+	} {
+		p, sent := planned(t, func(p *ask.Plan) { p.Each = c.each }), 0
+		p.Sends = nil
+		for _, err := range c.errs {
+			p.Sends = append(p.Sends, plan.Send{Now: func(context.Context) (*call.Answer, error) {
+				sent++
+				if err != nil {
+					return nil, err
+				}
+				return &call.Answer{Status: 200}, nil
+			}})
+		}
+		done := p.Make(t.Context())
+		var got []plan.Outcome
+		tried := 0
+		for _, d := range done {
+			got = append(got, d.Outcome)
+			if d.Err != nil || d.Answer != nil {
+				tried++
+			}
+			if (d.Outcome == made) != (d.Answer != nil) {
+				t.Errorf("%s: %s with the answer %v", name, d.Outcome, d.Answer)
+			}
+		}
+		if !slices.Equal(got, c.want) || tried != sent {
+			t.Errorf("%s: it came to %v after %d requests, want %v", name, got, sent, c.want)
+		}
+		r := p.Record(done...)
+		count := ""
+		for _, change := range r.Changes {
+			if change.Field == "requests_made" {
+				count = change.After
+			}
+		}
+		if r.Failure != c.failure || count != c.count {
+			t.Errorf("%s: it is recorded with %q and %q made, want %q and %q", name, r.Failure, count, c.failure, c.count)
+		}
 	}
 }

@@ -230,3 +230,79 @@ func TestAnAnswerIsReadForAsLongAsThereIsRoom(t *testing.T) {
 		}
 	}
 }
+
+// WHAT A PROGRAM PLANNED IS SHOWN AS IT IS SENT, but for what signs it, and to show it
+// sends nothing. A body nobody can read is told by its digest, which is another for every
+// other body.
+func TestAPlannedRequestIsShownAsItIsSent(t *testing.T) {
+	jsonBody := http.Header{"Content-Type": {"application/json"}}
+	for name, c := range map[string]struct {
+		send Passed
+		own  bool
+	}{
+		"by headers":     {Passed{Method: "POST", URL: tickets + "?a=1&a=2", As: "company", Header: http.Header{"X-Own": {"a"}}, Body: []byte("a <&> b")}, false},
+		"as an agent":    {Passed{Method: "DELETE", URL: tickets, As: "agent", Agent: "ada"}, true},
+		"in a JSON body": {Passed{Method: "POST", URL: tickets, As: "told", Header: jsonBody, Body: []byte(`{"id":1}`)}, false},
+	} {
+		b := newBench(t)
+		shown, err := b.Show(t.Context(), c.send)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if got := b.vendor.requests(); len(got) != 0 {
+			t.Errorf("to show %s sent %+v", name, got)
+		}
+		if shown.Method != c.send.Method || shown.Address != c.send.URL || shown.Body != string(c.send.Body) || shown.As != c.send.As || shown.Own != c.own ||
+			len(shown.Header) != len(c.send.Header) {
+			t.Errorf("%s is shown as %+v", name, shown)
+		}
+		answer, err := b.Make(t.Context(), c.send)
+		if err != nil || answer.Status != http.StatusOK || answer.Doc.Body == nil {
+			t.Fatalf("%s: %+v, %v", name, answer, err)
+		}
+		all := b.vendor.requests()
+		if sent := all[len(all)-1]; sent.method != shown.Method || sent.url != shown.Address {
+			t.Errorf("%s is shown as %s %s, and sent as %s %s", name, shown.Method, shown.Address, sent.method, sent.url)
+		}
+	}
+	b := newBench(t)
+	bytes := func(body string) string {
+		shown, err := b.Show(t.Context(), Passed{Method: "POST", URL: tickets, As: "company", Body: []byte(body)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return shown.Body
+	}
+	if a := bytes("\xff\x00"); !strings.Contains(a, "2 bytes that are no text") || a == bytes("\xff\x01") {
+		t.Errorf("a body that is no text is shown as %q", a)
+	}
+	for name, r := range map[string]Passed{
+		"to another host":     {Method: "POST", URL: "https://elsewhere.example/", As: "company"},
+		"with no such auth":   {Method: "POST", URL: tickets, As: "admin"},
+		"a body it can't add": {Method: "POST", URL: tickets, As: "told", Body: []byte(`["a"]`)},
+	} {
+		if shown, err := b.Show(t.Context(), r); err == nil {
+			t.Errorf("a request %s, which is never sent, is shown as %+v", name, shown)
+		}
+	}
+}
+
+// A NO TO WHAT WAS PLANNED IS THE ENGINE'S TO READ, as it is with a request of the file's:
+// nobody passes for done, and one that may have been done says so.
+func TestANoToAPlannedRequestIsAnError(t *testing.T) {
+	for status, want := range map[int]struct {
+		outcome module.Outcome
+		unsure  bool
+	}{400: {module.Wrong, false}, 401: {module.Refused, false}, 404: {module.Gone, false}, 500: {module.Down, true}} {
+		b := newBench(t)
+		b.vendor.answer = func(w http.ResponseWriter, _ seen, _ int) { w.WriteHeader(status) }
+		answer, err := b.Make(t.Context(), Passed{Method: "POST", URL: tickets, As: "company"})
+		no, ok := errors.AsType[*Error](err)
+		if !ok || answer != nil || no.Outcome != want.outcome || no.Unsure != want.unsure || no.Status != status {
+			t.Errorf("a %d comes to %+v, %v", status, answer, err)
+		}
+		if n := len(b.vendor.requests()); n != 1 {
+			t.Errorf("a %d was asked for %d times", status, n)
+		}
+	}
+}
