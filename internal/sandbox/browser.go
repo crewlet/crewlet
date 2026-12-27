@@ -381,7 +381,7 @@ func browserReadyBrief(ask AskBrief) string {
 	}
 	first := "Before you buy anything, sign up, accept terms, post publicly or submit company data on a page, ask " +
 		who + " with `" + toolname.AskAndWait + "`, and act only on their answer."
-	if ask.Nobody {
+	if ask.nobody {
 		first = "Do not buy anything, sign up, accept terms, post publicly or submit company data on a page: each " +
 			"needs a person's word first, and nobody is asked in this work."
 	}
@@ -417,7 +417,7 @@ func browserControlBrief(tools []string, brief AskBrief) string {
 		}
 	}
 	can := who + " can take control of your browser from the dashboard. "
-	if brief.Nobody {
+	if brief.nobody {
 		return can + "While one has it, wait with `" + toolname.WaitForBrowser + "`. Ask nobody to take it."
 	}
 	return can + "To have one act in it, ask " + ask +

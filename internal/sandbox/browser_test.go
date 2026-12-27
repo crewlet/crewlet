@@ -25,6 +25,8 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/browser"
 	"github.com/crewlet/crewlet/internal/browser/boxhelper"
 	"github.com/crewlet/crewlet/internal/browser/hostreach"
@@ -1463,7 +1465,7 @@ func TestTheBriefTellsARunThatAsksNobodyToLeaveUndoneWhatItWouldAskFor(t *testin
 		"Only an administrator": nil} {
 		ready := BrowserOutcome{}
 		ready.Record.State, ready.Record.ChromiumMajor = browser.EnsureReady, browser.MinChromiumMajor
-		brief := ready.Brief(tools, AskBrief{Leads: leads, Nobody: true})
+		brief := ready.Brief(tools, AskBrief{Leads: leads, nobody: true})
 		for _, said := range []string{
 			"Do not buy anything, sign up, accept terms, post publicly or submit company data on a page",
 			"nobody is asked in this work", "Never type a password or other secret into a page",
@@ -1524,6 +1526,51 @@ func TestALaunchTellsItsRunToAskForAHandWithWhatItsServersList(t *testing.T) {
 				toolname.CommentOnWorkItem) != holds {
 				t.Errorf("a run whose server lists %s: %v is told of it: %v:\n%s", toolname.CommentOnWorkItem, holds,
 					!holds, system)
+			}
+		})
+	}
+}
+
+// A LAUNCH TELLS ITS RUN NO WAY TO ASK WHERE ITS TURN ASKS NOBODY, whoever launched it: in an
+// email's conversation, and in work for an outsider however far it was handed on, the run
+// gets none of the words its launcher composed, and its browser's paragraph sends it to
+// nobody. Every such call is refused, and its seat's own prompt says so.
+//
+// Mutations, each red: read the turn's conversation alone; read whom it works for alone.
+func TestALaunchTellsARunThatAsksNobodyNoWayToAsk(t *testing.T) {
+	t.Parallel()
+	thread := uuid.MustParse("7d9f3b52-1111-4222-8333-444455556666")
+	ada := &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ada"}
+	for name, c := range map[string]struct {
+		conversation string
+		workingFor   *types.WorkingFor
+		nobody       bool
+	}{
+		"a person's message":           {conversation: "chat:room-1"},
+		"a person's work, handed on":   {conversation: "worklet:ENG-1", workingFor: ada},
+		"an email, whoever wrote it":   {conversation: types.EmailConversation(thread), nobody: true},
+		"a colleague's own email":      {conversation: types.EmailConversation(thread), workingFor: ada, nobody: true},
+		"an outsider's work, given on": {conversation: "worklet:ENG-1", workingFor: types.OutsiderOf(thread), nobody: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			rig := newWaiterRigIn(t, Container)
+			rig.provider.Made = func(box *FakeSandbox) { ensureAnswers(box, readyEnsure) }
+			req := browserReq("t1", Container)
+			req.Turn.ConversationKey, req.Turn.WorkingFor = c.conversation, c.workingFor
+			req.Ask = AskBrief{Leads: []string{"jane-founder"},
+				Text: func([]string) string { return "## When you need a person's answer\nAsk." }}
+			if _, err := rig.launchVia(t.Context(), rig.manager, req); err != nil {
+				t.Fatalf("Launch: %v", err)
+			}
+			system := rig.runner.Started()[0].System
+			for _, way := range []string{"## When you need a person's answer", "jane-founder"} {
+				if strings.Contains(system, way) == c.nobody {
+					t.Errorf("its turn asks nobody: %v, and the run is told %q: %v\n%s", c.nobody, way, c.nobody, system)
+				}
+			}
+			if strings.Contains(system, "nobody is asked in this work") != c.nobody {
+				t.Errorf("its turn asks nobody: %v, and its browser's paragraph says otherwise:\n%s", c.nobody, system)
 			}
 		})
 	}

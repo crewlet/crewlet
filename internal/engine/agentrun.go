@@ -487,7 +487,7 @@ func (l *agentLauncher) launch(ctx context.Context, req runner.AgentRunRequest) 
 		// HOW TO WAIT ON A PERSON, with the names the chart gives this
 		// seat, from the pinned epoch (see [askBrief]). Without it the run
 		// holds `ask_and_wait` and nothing tells it when to park on it.
-		Ask: askBrief(company.Org, l.seat, l.turn.AsksNobody()),
+		Ask: askBrief(company.Org, l.seat),
 		// THE RUN AS A PERSON READS IT ([turnctx.Turn.Title]): what the
 		// turn was asked, in its trigger's own words, redacted. Never the
 		// brief's task, whose fence lines and escapes are a model's, and
