@@ -360,12 +360,12 @@ func (h meetHolder) joined(ctx context.Context, seat, given string) (answer meet
 		// the run keeps its own. But an outsider's is met only for them, and
 		// keeps the seat busy for anybody else only on what it works on
 		// ([heldApart]).
-		joins := mayJoinFor(runsFor(h.caller), runsFor(run))
-		if !joins && !h.on.Works(run) {
+		mayJoin := mayJoinFor(runsFor(h.caller), runsFor(run))
+		if !mayJoin && !h.on.Works(run) {
 			continue
 		}
 		onWork = append(onWork, run)
-		if joins && desk.takesMessages(run) {
+		if mayJoin && desk.takesMessages(run) {
 			takes = append(takes, run)
 		}
 	}

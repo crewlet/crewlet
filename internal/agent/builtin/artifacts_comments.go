@@ -526,7 +526,7 @@ func (t *commentOnArtifact) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 	}
 	mentions := t.deps.Routing.Mention(body)
 	if persons := t.deps.personsAsked(turn, tg.c, asks, mentions); len(persons) > 0 {
-		if refusal := nobodyAskedInWords(t.Name(), "asks", turn); refusal != nil {
+		if refusal = nobodyAskedInWords(t.Name(), "asks", turn); refusal != nil {
 			return *refusal, nil
 		}
 		return failed(fmt.Sprintf("%s: `asks` is true and this names a person (%s). %s If you "+
@@ -545,7 +545,7 @@ func (t *commentOnArtifact) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 		if len(asked) == 0 {
 			asked = []string{tg.h.Owner}
 		}
-		if refusal := wordsAskAPerson(t.Name(), "asks", turn, asked...); refusal != nil {
+		if refusal = wordsAskAPerson(t.Name(), "asks", turn, asked...); refusal != nil {
 			return *refusal, nil
 		}
 	}
