@@ -665,7 +665,7 @@ Whoever writes an agent an email and is none of the company's people is a reques
 own (`types.WorkingForOutsider`, `authz.CeilingOutsider`): neither a principal the company knows nor
 the stranger of a chat surface, for whom an agent uses no app. Their email has passed the company's
 fixed rules and its checks before it wakes anybody
-([ADR-9999](9999-agents-email-runs-inside-the-engine-and-no-person-stands-in-between.md)), and the
+([ADR-3915](3915-agents-email-runs-inside-the-engine-and-no-person-stands-in-between.md)), and the
 agent that answers is the company's normal one. So **an outsider bounds nothing**: the turn is decided
 as one nobody woke, by the one predicate that says which kinds bound nothing
 (`authz.Ceiling.Unbounded`). It is wider than the turn of a colleague's email, which that colleague's
@@ -694,4 +694,4 @@ run would be done in the colleague's name.
 
 The obvious alternatives are the two kinds there were. **Working for them as a stranger** gives the
 agent no app, so it could answer from what it knows and do nothing it is asked. **Working for nobody**
-loses whose work it is. An agent of few tools for email was refused with email itself (ADR-9999).
+loses whose work it is. An agent of few tools for email was refused with email itself (ADR-3915).
