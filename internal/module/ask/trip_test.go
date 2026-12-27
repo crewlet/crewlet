@@ -1,0 +1,299 @@
+package ask
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"maps"
+	"net/http"
+	"net/url"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/crewlet/crewlet/internal/logging"
+	"github.com/crewlet/crewlet/internal/module/ask/asktest"
+	"github.com/crewlet/crewlet/internal/module/host"
+	"github.com/crewlet/crewlet/internal/module/host/protocol"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
+)
+
+const (
+	console   = "https://console.robots.example.com"
+	tripState = "the_state-of-a-trip.0123456789"
+	tripCode  = "4/the-code-of+an-approval"
+)
+
+// visits is a bench of the robots whom a person makes and approves.
+func visits(t *testing.T) *bench {
+	t.Helper()
+	b := benchOf(t, []byte(moduletest.Visits()))
+	b.Addresses = func(agent string) Addresses {
+		return Addresses{Back: "https://crewlet.example.com/trips/meter_eu", Webhook: "https://crewlet.example.com/webhooks/meter_eu/" + agent}
+	}
+	return b
+}
+
+// setOut asks where ada's trip to be approved leads.
+func (b *bench) setOut(t *testing.T, do func(context.Context, asktest.Question) (any, error)) (*TripAnswer, error) {
+	t.Helper()
+	b.program[string(DoTrip)] = do
+	return b.Trip(t.Context(), "approve", ada(), tripState)
+}
+
+// back asks what came of ada's trip to be made.
+func (b *bench) back(t *testing.T, keep Keeper, do func(context.Context, asktest.Question) (any, error)) (*TripBackAnswer, error) {
+	t.Helper()
+	b.program[string(DoTripBack)] = do
+	query := url.Values{"state": {tripState}, "code": {tripCode}, "setup_action": {"install"}, "scope": {"a", "b"}}
+	return b.TripBack(t.Context(), "create", ada(), query, keep)
+}
+
+// TestATripIsAskedForWithItsWayBack holds the questions of a trip as a program gets them,
+// and that a change is told the same two addresses, since what it makes at the vendor has
+// to name them.
+func TestATripIsAskedForWithItsWayBack(t *testing.T) {
+	const base = `"now":"2026-12-27T05:00:00Z","module":{"name":"robots","version":"1.0.0"},"connection":"meter_eu","company":{},
+		"back":"https://crewlet.example.com/trips/meter_eu","webhook":"https://crewlet.example.com/webhooks/meter_eu/ada"`
+	const isAda = `{"handle":"ada","name":"Ada","settings":{"token":true},"on":true,"level":"build","scope":["p1"],
+		"grants":[{"permission":"logs","scope":["p1"]}],"account":{"id":"r-1","name":"ada-bot","also":["7"]},
+		"credential":{"id":"t-1"},"applied":{"level":"view"}}`
+	b := visits(t)
+	var asked json.RawMessage
+	if _, err := b.setOut(t, says(`{"open":"`+console+`/approve?state=`+tripState+`"}`, &asked)); err != nil {
+		t.Fatal(err)
+	}
+	same(t, "a trip's question", asked, `{"do":"trip","until":"2026-12-27T05:00:30Z",`+base+`,"trip":"approve","agent":`+isAda+`,"state":"`+tripState+`"}`)
+	if _, err := b.back(t, new(vault).keep, says(`{}`, &asked)); err != nil {
+		t.Fatal(err)
+	}
+	// WITHOUT THE STATE, which is the engine's to judge, and without what is there twice.
+	same(t, "the question once they are back", asked, `{"do":"trip_back","until":"2026-12-27T05:01:00Z",`+base+`,"trip":"create","agent":`+isAda+`,
+		"query":{"code":"`+tripCode+`","setup_action":"install"}}`)
+	b.program[string(DoChange)] = says(`{}`, &asked)
+	if _, err := b.Change(t.Context(), ChangeQuestion{Change: "create", Steps: 2, Agent: ada()}, new(vault).keep); err != nil {
+		t.Fatal(err)
+	}
+	same(t, "a change's question", asked, `{"do":"change","until":"2026-12-27T05:01:00Z",`+base+`,"change":"create","step":0,"steps":2,"agent":`+isAda+`}`)
+}
+
+// TestATripLeadsWhereItsDefinitionSays holds that nobody is sent, with their session at
+// the vendor, to a page the company never agreed to, nor on a way without a return, and
+// that what is said of such an answer has no state in it.
+func TestATripLeadsWhereItsDefinitionSays(t *testing.T) {
+	sends := func(url, fields string) string { return `{"send":{"url":"` + url + `","form":{` + fields + `}}}` }
+	many := `"state":"` + tripState + `"`
+	for i := range maxFormFields {
+		many += fmt.Sprintf(`,"f%d":""`, i)
+	}
+	for name, said := range map[string]string{
+		"nothing":                 `{}`,
+		"two ways":                `{"open":"` + console + `?state=` + tripState + `","send":{"url":"` + console + `","form":{"a":"b"}}}`,
+		"a way and a no":          `{"open":"` + console + `?state=` + tripState + `","refused":{"said":"No."}}`,
+		"another's page":          `{"open":"https://evil.example/?state=` + tripState + `"}`,
+		"another's form":          sends("https://evil.example/", `"state":"`+tripState+`"`),
+		"a name that looks alike": `{"open":"https://console.robots.example.com.evil.example/?state=` + tripState + `"}`,
+		"a name before another":   `{"open":"` + console + `@evil.example/?state=` + tripState + `"}`,
+		"a name and a password":   `{"open":"https://me:secret@console.robots.example.com/?state=` + tripState + `"}`,
+		"no TLS":                  `{"open":"http://console.robots.example.com/?state=` + tripState + `"}`,
+		"a script":                `{"open":"javascript:alert('` + tripState + `')"}`,
+		"a path":                  `{"open":"/apps?state=` + tripState + `"}`,
+		"an endless address":      `{"open":"` + console + `?state=` + tripState + `&a=` + strings.Repeat("a", maxTripAddress) + `"}`,
+		"no way back":             `{"open":"` + console + `/approve"}`,
+		"a form without the way":  sends(console+"/apps/new", `"manifest":"{}"`),
+		"a form with nothing":     sends(console+"/apps/new?state="+tripState, ``),
+		"a form to a part":        sends(console+"/apps/new?state="+tripState+"#a", `"manifest":"{}"`),
+		"a field without a name":  sends(console+"/apps/new?state="+tripState, `"":"{}"`),
+		"too many fields":         sends(console+"/apps/new", many),
+		"too long a form":         sends(console+"/apps/new?state="+tripState, `"manifest":"`+strings.Repeat("a", maxForm)+`"`),
+		"a no without a word":     `{"refused":{"said":""}}`,
+	} {
+		_, err := visits(t).setOut(t, says(said, nil))
+		if run := failed(t, err); run.Reason != host.Broke {
+			t.Errorf("%s says %v", name, err)
+		}
+		if strings.Contains(err.Error(), tripState) {
+			t.Errorf("%s says the state: %v", name, err)
+		}
+	}
+	for name, c := range map[string]struct{ said, open, send string }{
+		"a page":                       {`{"open":"` + console + `/approve?state=` + tripState + `"}`, console + "/approve?state=" + tripState, ""},
+		"a host it sends requests to":  {`{"open":"` + robots + `/oauth?state=` + tripState + `#/apps"}`, robots + "/oauth?state=" + tripState + "#/apps", ""},
+		"a form whose address has it":  {sends(console+"/apps/new?state="+tripState, `"manifest":"{}"`), "", console + "/apps/new?state=" + tripState},
+		"a form with it among another": {sends(console+"/apps/new", `"manifest":"{\"back\":\"https://a.example?state=`+tripState+`\"}"`), "", console + "/apps/new"},
+	} {
+		got, err := visits(t).setOut(t, says(c.said, nil))
+		if err != nil {
+			t.Errorf("%s says %v", name, err)
+			continue
+		}
+		send := ""
+		if got.Send != nil {
+			send = got.Send.URL
+		}
+		if got.Open != c.open || send != c.send {
+			t.Errorf("%s leads to %q and %q", name, got.Open, send)
+		}
+	}
+	got, err := visits(t).setOut(t, says(`{"refused":{"said":"Crewlet\nmay make no more robots."}}`, nil))
+	if err != nil || got.Refused == nil || got.Refused.Said != "Crewlet may make no more robots." {
+		t.Errorf("a refusal is %+v, %v", got, err)
+	}
+}
+
+// TestATripOnlyLooks holds that somebody who only presses a button has changed nothing at
+// the vendor yet.
+func TestATripOnlyLooks(t *testing.T) {
+	b := visits(t)
+	_, err := b.setOut(t, func(ctx context.Context, q asktest.Question) (any, error) {
+		_, err := q.Post(ctx, robots+"/robots", "company", nil, nil)
+		return nil, cmp.Or(err, errors.New("it was let through"))
+	})
+	if run := failed(t, err); !strings.Contains(run.Why, `"trip" only looks`) || b.requests() != "" {
+		t.Errorf("it says %v, and the vendor got %q", err, b.requests())
+	}
+	_, err = b.setOut(t, func(ctx context.Context, q asktest.Question) (any, error) {
+		_, err := q.Calls.Send(ctx, protocol.Request{Method: "GET", URL: robots + "/me", As: "agent", Keeps: map[string]string{"agent.token": "token"}})
+		return nil, cmp.Or(err, errors.New("it was let through"))
+	})
+	if run := failed(t, err); !strings.Contains(run.Why, `"trip" keeps nothing`) || b.requests() != "" {
+		t.Errorf("it says %v, and the vendor got %q", err, b.requests())
+	}
+}
+
+// TestWhatATripBringsIsSealedBeforeTheProgramReadsOn holds that a credential the vendor
+// shows once is the engine's by the time the program has the answer, that the program
+// asks as the agent with it from then on, and hears of one that could not be kept.
+func TestWhatATripBringsIsSealedBeforeTheProgramReadsOn(t *testing.T) {
+	b, sealed := visits(t), &vault{}
+	b.answer = func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `{"token":"the-token-of-the-approval","app":"r-1"}`)
+	}
+	exchange := func(want string) func(context.Context, asktest.Question) (any, error) {
+		return func(ctx context.Context, q asktest.Question) (any, error) {
+			var asked TripBackQuestion
+			if err := q.Into(&asked); err != nil {
+				return nil, err
+			}
+			reply, err := q.Post(ctx, robots+"/approvals/"+url.PathEscape(asked.Query["code"]), "nobody", nil, map[string]string{"agent.token": "token"})
+			if err != nil {
+				return nil, err
+			}
+			if reply.Unkept != want || reply.Body != `{"token":"[withheld]","app":"r-1"}` {
+				t.Errorf("the program hears %+v", reply)
+			}
+			if want == "" && !maps.Equal(sealed.what, map[string]string{"ada/token": "the-token-of-the-approval"}) {
+				t.Errorf("by then the engine kept %v", sealed.what)
+			}
+			_, err = q.Get(ctx, robots+"/me", "agent")
+			return TripBackAnswer{}, err
+		}
+	}
+	if _, err := b.back(t, sealed.keep, exchange("")); err != nil {
+		t.Fatal(err)
+	}
+	if got := b.requests(); got != "POST "+robots+"/approvals/"+url.PathEscape(tripCode)+"\nGET "+robots+"/me Bearer the-token-of-the-approval" {
+		t.Errorf("the vendor got\n%s", got)
+	}
+	sealed.fail = errors.New("the store is away")
+	if _, err := b.back(t, sealed.keep, exchange("the engine could not seal agent.token")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestATripIsLoggedWithoutItsStateOrItsCode holds that nobody who reads the node's log,
+// at any level, can take a trip's place: neither the state nor what the vendor sent back
+// is in it, whoever wrote the line.
+func TestATripIsLoggedWithoutItsStateOrItsCode(t *testing.T) {
+	var logs strings.Builder
+	logging.Configure(slog.LevelDebug, logging.FormatJSON, &logs)
+	t.Cleanup(func() { logging.Configure(slog.LevelInfo, logging.FormatConsole, os.Stderr) })
+	b := visits(t)
+	b.answer = func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+	}
+	tells := func(secret string) func(context.Context, asktest.Question) (any, error) {
+		return func(ctx context.Context, q asktest.Question) (any, error) {
+			q.Calls.Log(ctx, slog.LevelInfo, "it has "+secret)
+			if _, err := q.Get(ctx, robots+"/approvals/"+url.PathEscape(secret), "nobody"); err != nil {
+				t.Error(err)
+			}
+			return nil, &host.RunError{Module: "robots", Reason: host.Crashed, Why: "it broke at " + secret, Said: "panic: " + secret}
+		}
+	}
+	for secret, err := range map[string]error{
+		tripState: second(b.setOut(t, tells(tripState))),
+		tripCode:  second(b.back(t, new(vault).keep, tells(tripCode))),
+	} {
+		if run := failed(t, err); strings.Contains(err.Error(), secret) || !strings.Contains(run.Why, "it broke at [withheld]") {
+			t.Errorf("the run says %v", err)
+		}
+	}
+	if got := logs.String(); strings.Contains(got, tripState) || strings.Contains(got, "the-code-of") ||
+		strings.Count(got, `"module_program_said"`) != 2 || strings.Count(got, `"a module's request"`) != 2 || strings.Count(got, `"module_program_failed_why"`) != 2 {
+		t.Errorf("the log has\n%s", got)
+	}
+	_, err := b.setOut(t, says(`{"open":7}`, nil))
+	failed(t, err)
+	_, err = b.back(t, new(vault).keep, says(`{"then":"`+tripCode+`"}`, nil))
+	if run := failed(t, err); strings.Contains(run.Why, tripCode) {
+		t.Errorf("an answer that is none is told as %v", err)
+	}
+}
+
+// TestATripLeadsOnDownTheFileAlone holds that no answer sends somebody in a circle.
+func TestATripLeadsOnDownTheFileAlone(t *testing.T) {
+	got, err := visits(t).back(t, new(vault).keep, says(`{"then":"approve"}`, nil))
+	if err != nil || got.Then != "approve" {
+		t.Errorf("after the first trip comes %+v, %v", got, err)
+	}
+	b := visits(t)
+	b.program[string(DoTripBack)] = says(`{"then":"create"}`, nil)
+	if _, err := b.TripBack(t.Context(), "approve", ada(), nil, new(vault).keep); failed(t, err).Reason != host.Broke {
+		t.Errorf("the first after the second is %v", err)
+	}
+	for name, said := range map[string]string{
+		"the same again":      `{"then":"create"}`,
+		"one there is not":    `{"then":"leave"}`,
+		"on and refused":      `{"then":"approve","refused":{"said":"No."}}`,
+		"a no without a word": `{"refused":{"said":" "}}`,
+		"another member":      `{"done":true}`,
+	} {
+		if _, err := visits(t).back(t, new(vault).keep, says(said, nil)); failed(t, err).Reason != host.Broke {
+			t.Errorf("%s is %v", name, err)
+		}
+	}
+	refused, err := visits(t).back(t, new(vault).keep, says(`{"refused":{"said":"It was approved for another agent.","remedy":"Do it again","url":"`+console+`/a"}}`, nil))
+	if err != nil || *refused.Refused != (Refused{Said: "It was approved for another agent.", Remedy: "Do it again", URL: console + "/a"}) {
+		t.Errorf("a refusal is %+v, %v", refused, err)
+	}
+}
+
+// TestAStepWaitsForATripOfTheFiles holds that a step names a trip whose button there is,
+// and not a place of its own beside it.
+func TestAStepWaitsForATripOfTheFiles(t *testing.T) {
+	b := visits(t)
+	b.program[string(DoChange)] = says(`{"waits":{"for":"Somebody has to\napprove it","trip":"approve"}}`, nil)
+	got, err := b.Change(t.Context(), ChangeQuestion{Change: "create", Steps: 1, Agent: bob()}, new(vault).keep)
+	if err != nil || *got.Waits != (Waits{For: "Somebody has to approve it", Trip: "approve"}) {
+		t.Errorf("the step answers %+v, %v", got, err)
+	}
+	for name, said := range map[string]string{
+		"one there is not":      `{"waits":{"for":"a","trip":"leave"}}`,
+		"one and an address":    `{"waits":{"for":"a","trip":"approve","url":"` + console + `"}}`,
+		"one and no word of it": `{"waits":{"for":"","trip":"approve"}}`,
+	} {
+		b.program[string(DoChange)] = says(said, nil)
+		if _, err := b.Change(t.Context(), ChangeQuestion{Change: "create", Steps: 1, Agent: bob()}, new(vault).keep); failed(t, err).Reason != host.Broke {
+			t.Errorf("%s is %v", name, err)
+		}
+	}
+	b = benchOf(t, []byte(moduletest.Robots))
+	b.program[string(DoChange)] = says(`{"waits":{"for":"a","trip":"approve"}}`, nil)
+	if _, err := b.Change(t.Context(), ChangeQuestion{Change: "create", Steps: 1, Agent: bob()}, new(vault).keep); failed(t, err).Reason != host.Broke {
+		t.Errorf("a trip of a module that has none is %v", err)
+	}
+}

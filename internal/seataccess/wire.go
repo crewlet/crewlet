@@ -178,9 +178,9 @@ func (a Answer) LaneName(lane Lane) string {
 // renders from its custom resources.
 const ManagedByOperator = "operator"
 
-// InstallLink is the Slack install seat action's answer: a fresh, single-use
-// link a person follows to approve one agent's app. Minted on request and
-// never stored or answered on a read.
+// InstallLink is the answer of the Slack install seat action and of a trip's: a
+// fresh, single-use link a person follows to approve or make one agent's app.
+// Minted on request and never stored or answered on a read.
 type InstallLink struct {
 	URL string `json:"url"`
 }

@@ -56,6 +56,7 @@ func TestTheDashboardReadsAccessAsTheEngineWritesIt(t *testing.T) {
 		{"AccessStep", reflect.TypeFor[seataccess.Step]()},
 		{"AccessStepOutcome", reflect.TypeFor[seataccess.StepOutcome]()},
 		{"AccessFailure", reflect.TypeFor[seataccess.Failure]()},
+		{"AccessTrip", reflect.TypeFor[seataccess.Trip]()},
 		{"AccessSync", reflect.TypeFor[seataccess.SyncResult]()},
 		{"AccessDraftRequest", reflect.TypeFor[seataccess.Draft]()},
 		{"AccessPlanAnswer", reflect.TypeFor[seataccess.PlanAnswer]()},

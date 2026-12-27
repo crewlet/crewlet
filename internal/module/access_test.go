@@ -121,6 +121,7 @@ func TestWhatAProgramDoesForAgentsHoldsTogether(t *testing.T) {
 		makes = "    by: program\n    levels:\n"
 		reach = ", empty: every project"
 		looks = "  check: {by: program}\n  access:\n"
+		trips = "    trips: {install: {by: program, label: Install}}\n"
 	)
 	if _, err := module.Parse([]byte(moduletest.Robots)); err != nil {
 		t.Fatal(err)
@@ -141,6 +142,10 @@ func TestWhatAProgramDoesForAgentsHoldsTogether(t *testing.T) {
 		"what an agent leaves behind":      {"\nagent:\n", "\nagent:\n  leaves: It stays there.\n", "say it as a note of access.changes"},
 		"a refusal in more than a line":    {"refusal: 403 and", "refusal: |\n        403\n        and", "must be one line"},
 		"a permission's name at length":    {"permission: a ", "permission: a " + strings.Repeat("very ", 40), "160"},
+		"a trip for a person's account":    {"  access:\n" + makes, looks + trips + "    levels:\n", "no step of it waits for them"},
+		"a trip nobody answers for":        {"    rotates: true\n", "    trips: {install: {label: Install}}\n    rotates: true\n", `needs "by"`},
+		"a trip whose button says nothing": {"    rotates: true\n", "    trips: {install: {by: program}}\n    rotates: true\n", `needs "label"`},
+		"a trip by no name":                {"    rotates: true\n", "    trips: {Install: {by: program, label: Install}}\n    rotates: true\n", "must be named in small letters"},
 	} {
 		if strings.Count(moduletest.Robots, c.was) != 1 {
 			t.Fatalf("%s: the definition has %q %d times", name, c.was, strings.Count(moduletest.Robots, c.was))
@@ -262,5 +267,33 @@ func TestWhatIsEndedIsTheAgentsOwn(t *testing.T) {
 	robots := strings.Replace(moduletest.Robots, "\nagent:\n", "\nagent:\n  revoke: {post: https://api.robots.example.com/end, as: nobody}\n", 1)
 	if _, err := module.Parse([]byte(robots)); err == nil || !strings.Contains(err.Error(), "is for what a person pasted") {
 		t.Errorf("where the program makes the account: %v", err)
+	}
+}
+
+// TestATripIsFoundByItsName holds that a step can only wait for a trip the file has, by the
+// words the file gives its button.
+func TestATripIsFoundByItsName(t *testing.T) {
+	t.Parallel()
+	d, err := module.Parse([]byte(moduletest.Visits()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := d.Trip("approve"); !ok || got != (module.Trip{Name: "approve", Label: "Approve the robot at Acme"}) {
+		t.Errorf("the trip reads %+v, %t", got, ok)
+	}
+	if want := []string{"create", "approve"}; len(d.Trips()) != 2 || d.Trips()[0].Name != want[0] || d.Trips()[1].Name != want[1] {
+		t.Errorf("the trips are %+v", d.Trips())
+	}
+	for _, name := range []string{"", "Approve", "leave"} {
+		if got, ok := d.Trip(name); ok {
+			t.Errorf("there is a trip %q: %+v", name, got)
+		}
+	}
+	robots, err := module.Parse([]byte(moduletest.Robots))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := robots.Trip("approve"); ok || robots.Trips() != nil {
+		t.Errorf("a module without trips has %+v", got)
 	}
 }

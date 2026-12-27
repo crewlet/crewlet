@@ -12,6 +12,7 @@ import {
   MessageSquareGlyph,
   PlugGlyph,
   ServerGlyph,
+  StampGlyph,
   UsersGlyph,
   WrenchGlyph,
 } from "@crewlethq/icons/glyphs";
@@ -95,6 +96,16 @@ export function Asks({ asks, also = false }: { asks: ModuleAsks; also?: boolean 
             When you turn the agent off or paste another, it stops working everywhere. Give each
             agent one of its own.
           </p>
+        </Row>
+      )}
+      {asks.trips.length > 0 && (
+        <Row
+          glyph={<StampGlyph size="sm" aria-hidden />}
+          title={title("Sends you there to approve")}
+        >
+          {asks.trips.map((t) => (
+            <p key={t.name}>{t.label}</p>
+          ))}
         </Row>
       )}
       {asks.servers.length > 0 && (

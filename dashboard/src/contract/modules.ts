@@ -70,10 +70,16 @@ interface ModuleAtlasPart {
   as: string;
 }
 
+/** One way a person is sent to the app and back, by what its button says. */
+interface ModuleTrip {
+  name: string;
+  label: string;
+}
+
 /** What a version of a module asks of the company that installs it. */
 export interface ModuleAsks {
   hosts: string[];
-  /** The hosts of the vendor's pages people are sent to. Nothing is sent there. */
+  /** The hosts of the vendor's pages people are sent to. The engine sends nothing there. */
   links: string[];
   secrets: ModuleSecret[];
   box: string[];
@@ -90,6 +96,8 @@ export interface ModuleAsks {
   accounts: boolean;
   /** What an agent signs in with is ended there once it is turned off or gets another. */
   ends: boolean;
+  /** What a person is sent there for, to approve what an agent then works with. */
+  trips: ModuleTrip[];
 }
 
 /** One version of a module, and how the settings name it. */

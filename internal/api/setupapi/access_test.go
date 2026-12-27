@@ -5,9 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -19,11 +21,13 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/api/setupapi"
+	"github.com/crewlet/crewlet/internal/api/trips"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/logging"
+	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/setup"
 	"github.com/crewlet/crewlet/internal/words"
@@ -44,6 +48,14 @@ type fakeAccess struct {
 	// waitingOn the step a seat's lanes wait on a person for.
 	outcomes  map[string]seataccess.Outcome
 	waitingOn map[string]seataccess.StepVerb
+	// trip is the one that a seat of waitingOn waits for, by handle. way, landed and
+	// tripErr are what its program answers, and setOuts and cameBack what it is asked,
+	// by whom.
+	trip              map[string]seataccess.Trip
+	way               trips.Way
+	landed            connection.Landed
+	tripErr           error
+	setOuts, cameBack []string
 	// syncErr is what Sync answers.
 	syncErr error
 	// ghost is a seat the answer lists that the document does not hold, as
@@ -130,6 +142,9 @@ func (f *fakeAccess) Answer(_ context.Context, q setupapi.AccessQuery) (seatacce
 			if verb, ok := f.waitingOn[seat.Handle]; ok {
 				la.Sync = &seataccess.SyncResult{Outcome: seataccess.OutcomeWaiting,
 					Error: &seataccess.Failure{Step: verb, Said: "Delete it at the vendor.", Actor: seataccess.ByYou}}
+				if trip, ok := f.trip[seat.Handle]; ok {
+					la.Sync.Error.Trip = &trip
+				}
 			}
 			if f.identityOffered[lane] {
 				mode := modeOf(q.Kind, lane, la.Desired)
@@ -188,6 +203,20 @@ func (f *fakeAccess) InstallLink(_ context.Context, _ setupapi.AccessQuery,
 		return "", setupapi.ErrNotAwaitingInstall
 	}
 	return "https://slack.com/oauth/v2/authorize?state=fake-" + handle, nil
+}
+
+func (f *fakeAccess) SetOut(_ context.Context, q setupapi.AccessQuery, t trips.Trip, state string) (trips.Way, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.setOuts = append(f.setOuts, fmt.Sprintf("%s@%s %s %s", t.Agent, q.Kind, t.Name, state))
+	return f.way, f.tripErr
+}
+
+func (f *fakeAccess) CameBack(_ context.Context, q setupapi.AccessQuery, t trips.Trip, query url.Values, by iam.Actor) (connection.Landed, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.cameBack = append(f.cameBack, fmt.Sprintf("%s@%s %s %s by %s", t.Agent, q.Kind, t.Name, query.Get("code"), by.Name))
+	return f.landed, f.tripErr
 }
 
 func (f *fakeAccess) HandIn(_ context.Context, _ setupapi.AccessQuery, handle string,

@@ -359,3 +359,34 @@ func TestAModuleTellsOfItsOwnAlone(t *testing.T) {
 		}
 	}
 }
+
+// TestAPersonIsSentWhereTheDefinitionSays holds that a trip leads to a host the module
+// sends requests to or to one of its pages', and nowhere else: whoever sets out signs in
+// there as themselves.
+func TestAPersonIsSentWhereTheDefinitionSays(t *testing.T) {
+	d := mustParse(t, append(meter(t), metersPages...))
+	answers := map[string]any{"company.own": "https://meter.internal:8443/api", "company.region": "eu"}
+	for address, want := range map[string]bool{
+		"https://api.meter.example.com/oauth/authorize?scope=a": true, // sends requests there
+		"https://app.meter.example.com/apps/new":                true, // a page's
+		"https://meter.internal:8443/admin/apps":                true, // what the company gave
+		"https://app.meter.example.com.evil.example/":           false,
+		"https://evil.example/app.meter.example.com":            false,
+		"https://app.meter.example.com@evil.example/":           false,
+		"http://app.meter.example.com/apps/new":                 false,
+		"https://app.meter.example.com:8443/apps/new":           false,
+	} {
+		u, err := url.Parse(address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if leads, err := d.Leads(u, company(d, answers)); err != nil || leads != want {
+			t.Errorf("a trip to %s is let through: %v, %v", address, leads, err)
+		}
+	}
+	away := errors.New("the store is away")
+	u, _ := url.Parse("https://meter.internal:8443/admin")
+	if _, err := d.Leads(u, func(string) (any, bool, error) { return nil, false, away }); !errors.Is(err, away) {
+		t.Errorf("a store that gives no answer reads as %v", err)
+	}
+}

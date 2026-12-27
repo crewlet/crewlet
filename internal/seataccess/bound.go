@@ -92,6 +92,9 @@ func (r SyncResult) bounded() SyncResult {
 	if r.Error != nil {
 		f := *r.Error
 		f.Said, f.Remedy, f.ActionURL = boundedText(f.Said), boundedText(f.Remedy), boundedURL(f.ActionURL)
+		if f.Trip != nil {
+			f.Trip = &Trip{Name: f.Trip.Name, Label: boundedText(f.Trip.Label)}
+		}
 		out.Error = &f
 	}
 	return out

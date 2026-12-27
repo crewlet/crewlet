@@ -391,6 +391,17 @@ type Waiting struct {
 
 	// Detail says what, in the vendor's words.
 	Detail string
+
+	// Trip is the trip they set out on for it, in place of a link: where that leads is
+	// worked out for whoever presses its button, as they do, and never kept.
+	Trip *Trip
+}
+
+// Trip is a way there and back that a person goes for an agent's account, by the name
+// its integration has for it, with the words on the button.
+type Trip struct {
+	Name  string `json:"name"`
+	Label string `json:"label"`
 }
 
 // Catalog is the static half of what a vendor offers per seat: no call to the

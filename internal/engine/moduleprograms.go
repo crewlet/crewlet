@@ -60,7 +60,7 @@ func (e *Engine) programOf(name string, m config.Module, d *module.Definition) h
 // ([connection.Asks]).
 func (e *Engine) ModuleAsker(c *connection.Connection, sender *call.Caller, stored connection.Stored) (*ask.Asker, error) {
 	return ask.New(ask.Options{Definition: c.Module, Connection: c.Name, Program: e.programOf(c.Installed, c.Package, c.Module),
-		Runner: e.programs(), Sender: sender, Stored: stored})
+		Runner: e.programs(), Sender: sender, Stored: stored, Addresses: e.tripAddresses(c)})
 }
 
 // prepareModules compiles the programs of c's modules in the background, for the first

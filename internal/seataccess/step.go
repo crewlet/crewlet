@@ -201,6 +201,15 @@ type Ask struct {
 	// which the step that checks it seals. Never logged or marshalled.
 	HandIn string `json:"-"`
 
+	// Back is a person back from a trip for the seat's account ([Trip]), who may have
+	// made what the ledger knows nothing of: it is looked for as after a create nobody
+	// answered ([Record.Tried]).
+	Back bool
+
+	// Brought is that what the seat signs in with came with them, sealed by now. What the
+	// ledger says of a credential is of the one before it.
+	Brought bool
+
 	// Identity is a person keeping or giving up the seat's own identity on
 	// Lane ([IdentityAsk]); nil where they asked nothing of it.
 	Identity *IdentityAsk `json:"-"`
@@ -243,6 +252,7 @@ type Failure struct {
 	Remedy    string    `json:"remedy"`
 	Actor     StepActor `json:"actor"`
 	ActionURL string    `json:"action_url,omitempty"`
+	Trip      *Trip     `json:"trip,omitempty"`
 }
 
 // SyncResult is what the last sync did for one seat's lane. The wire shape is

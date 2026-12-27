@@ -599,6 +599,8 @@ func (a *SeatAccessAPI) Sync(ctx context.Context, req setupapi.AccessSync) error
 		ask.Rotate = ask.Rotate || s.Ask.Rotate
 		ask.Remove = ask.Remove || s.Ask.Remove
 		ask.Reenable = ask.Reenable || s.Ask.Reenable
+		ask.Back = ask.Back || s.Ask.Back
+		ask.Brought = ask.Brought || s.Ask.Brought
 		if s.Lane != "" {
 			ask.Lane = s.Lane
 		}
@@ -621,7 +623,7 @@ func (a *SeatAccessAPI) Sync(ctx context.Context, req setupapi.AccessSync) error
 	go func() {
 		defer a.mark(req.Kind, false)
 		detached := context.WithoutCancel(ctx)
-		if a.syncAfterApply(detached, req) && req.Then != nil {
+		if a.syncAfterApply(detached, req, asks) && req.Then != nil {
 			req.Then(detached)
 		}
 	}()
@@ -683,7 +685,7 @@ func (a *SeatAccessAPI) syncNow(ctx context.Context, kind integration.Kind, by i
 // soon as no other sync holds the integration ([heldRetry]). It reports whether the sync ran, which is
 // when a follow-up is owed; a sync left to the reconcile loop gets the loop's
 // own pass.
-func (a *SeatAccessAPI) syncAfterApply(ctx context.Context, req setupapi.AccessSync) bool {
+func (a *SeatAccessAPI) syncAfterApply(ctx context.Context, req setupapi.AccessSync, asks map[string]seataccess.Ask) bool {
 	if err := a.waitApplied(ctx, req.Kind); err != nil {
 		log.InfoContext(ctx, "seat_access_sync_deferred", "kind", req.Kind,
 			"revision", req.Revision, "detail", err.Error())
@@ -693,7 +695,7 @@ func (a *SeatAccessAPI) syncAfterApply(ctx context.Context, req setupapi.AccessS
 	// held by others in turn, each of which reads the saved revision.
 	for waited := time.Duration(0); waited <= setup.PassDeadline; waited += heldRetry {
 		passCtx, cancel := context.WithTimeout(ctx, setup.PassDeadline)
-		report, err := a.engine.SyncSeatAccess(passCtx, req.Kind, req.By, nil, req.Handles)
+		report, err := a.engine.SyncSeatAccess(passCtx, req.Kind, req.By, asks, req.Handles)
 		cancel()
 		switch {
 		case errors.Is(err, ErrSeatAccessBusy):

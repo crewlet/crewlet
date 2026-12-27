@@ -478,6 +478,7 @@ var (
 	registeredDigest   = strings.ReplaceAll(moduletest.Digest, "1", "6")
 	pagedDigest        = strings.ReplaceAll(moduletest.Digest, "1", "9")
 	robotsDigest       = strings.ReplaceAll(moduletest.Digest, "1", "7")
+	visitsDigest       = strings.ReplaceAll(moduletest.Digest, "1", "b")
 	levelledDigest     = strings.ReplaceAll(moduletest.Digest, "1", "8")
 	endingDigest       = strings.ReplaceAll(moduletest.Digest, "1", "a")
 )

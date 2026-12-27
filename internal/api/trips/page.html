@@ -1,0 +1,39 @@
+{{- /*
+What a person sees of a trip, where the browser doesn't go on by itself. pages.go says why it is
+as it is, and fills it in: a [view]. Its script is there only where .Form is.
+*/ -}}
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark">
+    <title>{{.Title}}</title>
+    <style>
+      body { font: 1rem/1.5 system-ui, sans-serif; max-width: 34rem;
+             margin: 20vh auto 3rem; padding: 0 1.25rem; }
+      h1 { font-size: 1.375rem; font-weight: 600; }
+      p { overflow-wrap: anywhere; }
+      button, a { display: inline-block; font: inherit; font-weight: 600; margin-top: .5rem;
+                  padding: .5rem 1rem; border: 0; border-radius: .5rem; background: #8347ff;
+                  color: #fff; text-decoration: none; cursor: pointer; }
+    </style>
+  </head>
+  <body>
+    <h1>{{.Title}}</h1>
+    {{range .Says}}<p>{{.}}</p>
+    {{end}}
+    {{if .Form}}<form method="post" action="{{.To}}">
+      {{range $name, $value := .Form}}<input type="hidden" name="{{$name}}" value="{{$value}}">
+      {{end}}<button>{{.Button}}</button>
+    </form>
+    <script>
+      // BY ITSELF ONLY AS IT IS FIRST OPENED. Whoever comes back to it, or reloads it, may have
+      // sent it already, and what it makes would be there twice.
+      const [opened] = performance.getEntriesByType("navigation");
+      if (opened && opened.type === "navigate") document.forms[0].requestSubmit();
+    </script>
+    {{else if .To}}<a href="{{.To}}"{{if .Beside}} target="_blank" rel="noopener"{{end}}>{{.Button}}</a>
+    {{end}}
+  </body>
+</html>

@@ -411,6 +411,15 @@ interface AccessFailure {
   remedy: string;
   actor: AccessActor;
   action_url?: string;
+  /** The way a person sets out on for it, in place of `action_url`. */
+  trip?: AccessTrip;
+}
+
+/** A way to the vendor and back, whose address is made for whoever presses its button. */
+export interface AccessTrip {
+  name: string;
+  /** The button's words. */
+  label: string;
 }
 
 interface AccessSync {

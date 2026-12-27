@@ -40,6 +40,10 @@ type Passed struct {
 	// Room is asked, as an answer comes in, whether that much of it may be held,
 	// and its error ends the reading. The next try's answer begins at nothing.
 	Room func(bytes int) error
+
+	// Quiet is the address as it may be logged and told, nil where that is all of it but
+	// the query.
+	Quiet func(address string) string
 }
 
 // Unsent is a request of a program's that is not sent and never will be as it is.
@@ -88,6 +92,9 @@ func (c *Caller) pass(ctx context.Context, r Passed, passed bool) (*Answer, erro
 		}
 	}
 	shown, _, _ := strings.Cut(u.String(), "?")
+	if r.Quiet != nil {
+		shown = r.Quiet(shown)
+	}
 	o := outgoing{method: r.Method, shown: shown, account: c.account(r.As, r.Agent), writes: writes}
 	return c.send(ctx, o, func() (*prepared, error) { return c.countersign(ctx, r, u, given, o, passed) })
 }

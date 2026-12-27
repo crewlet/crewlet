@@ -68,7 +68,7 @@ func TestEverythingAModuleAsksForIsNamed(t *testing.T) {
 			{Name: "attach", About: "Attach a text file to an issue.", Writes: true}},
 		Checks: []asks.Check{{Name: "issue_state", About: "The state of an issue.", Said: "Issue {args.issue} is {state}."}},
 		Atlas:  []asks.AtlasPart{}, Owns: []string{},
-		Servers: []string{"tracker", "regional"},
+		Servers: []string{"tracker", "regional"}, Trips: []asks.Trip{},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("asks for\n %+v\nwant\n %+v", got, want)
@@ -235,6 +235,31 @@ func TestAModuleThatEndsTokensIsAgreedToForIt(t *testing.T) {
 	}
 	if got := before.Beyond(now); !got.None() {
 		t.Errorf("an update that no longer does asks for %+v", got)
+	}
+}
+
+// WHAT SOMEBODY IS SENT TO THE VENDOR FOR IS AGREED TO, since what they approve there an
+// agent works with: another trip is asked about anew, and another word for one isn't.
+func TestAModuleIsAgreedToForItsTrips(t *testing.T) {
+	t.Parallel()
+	read := func(edits ...string) asks.Asks {
+		t.Helper()
+		d, err := module.Parse([]byte(strings.NewReplacer(edits...).Replace(moduletest.Visits())))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return asks.Of(d)
+	}
+	create, approve := asks.Trip{Name: "create", Label: "Create the robot at Acme"}, asks.Trip{Name: "approve", Label: "Approve the robot at Acme"}
+	now := read()
+	if !slices.Equal(now.Trips, []asks.Trip{create, approve}) {
+		t.Errorf("asks for %+v", now.Trips)
+	}
+	if got := now.Beyond(read("      approve: {by: program, label: Approve the robot at Acme}\n", "")); !slices.Equal(got.Trips, []asks.Trip{approve}) || got.None() {
+		t.Errorf("one trip more asks for %+v", got)
+	}
+	if got := now.Beyond(read("Approve the robot at Acme", "Approve it")); !got.None() {
+		t.Errorf("another word for a trip asks for %+v", got)
 	}
 }
 

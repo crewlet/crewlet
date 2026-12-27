@@ -6,6 +6,7 @@ import (
 	"html/template"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -183,6 +184,49 @@ func TestHashIsTheSourceExpression(t *testing.T) {
 	want := "'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'"
 	if got := pagepolicy.Hash("body{}"); got != want {
 		t.Errorf("Hash = %s, want %s", got, want)
+	}
+}
+
+// A PAGE'S FORM GOES TO ONE ADDRESS AND THE POLICY NAMES NO OTHER, whatever is written in it:
+// a wildcard, a space or a semicolon taken over as it is would open the page to more. An
+// address that no policy can name is an error, or its page would have a button that does
+// nothing.
+func TestAFormMayBeSentToOneAddress(t *testing.T) {
+	t.Parallel()
+	page := template.Must(template.New("form").Parse(`<form method="post" action="{{.}}"><button>On</button></form>`))
+	policy := pagepolicy.MustForTemplate(page, "")
+	for address, want := range map[string]string{
+		"https://apps.example.com/settings/apps/new?state=abc": "https://apps.example.com/settings/apps/new",
+		"https://apps.example.com":                             "https://apps.example.com/",
+		"https://Apps.example.com:8443/new":                    "https://apps.example.com:8443/new",
+		"http://127.0.0.1:8080/new":                            "http://127.0.0.1:8080/new",
+		"http://robots/new":                                    "http://robots/new",
+		"https://someone:secret@apps.example.com/new":          "https://apps.example.com/new",
+		"https://bücher.example/new":                           "https://xn--bcher-kva.example/new",
+		"https://r1---apps.example.com/new":                    "https://r1---apps.example.com/new",
+		"https://apps.example.com/a;b,c d é":                   "https://apps.example.com/a%3Bb%2Cc%20d%20%C3%A9",
+		"https://apps.example.com/new; script-src *":           "https://apps.example.com/new%3B%20script-src%20*",
+		"https://*.example.com/new":                            "",
+		"https://apps.example.com;x/new":                       "",
+		"https://apps_one.example.com/new":                     "",
+		"https://apps.example.com./new":                        "",
+		"https://[2001:db8::1]/new":                            "",
+		"https:///new":                                         "",
+		"//apps.example.com/new":                               "",
+		"/new":                                                 "",
+	} {
+		to, err := url.Parse(address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := pagepolicy.SendingTo(policy, to)
+		if (err != nil) != (want == "") {
+			t.Errorf("%s: %q, %v", address, got, err)
+			continue
+		}
+		if want = strings.Replace(policy, "form-action 'none'", "form-action "+want, 1); err == nil && (got != want || got == policy) {
+			t.Errorf("%s:\n got %s\nwant %s", address, got, want)
+		}
 	}
 }
 

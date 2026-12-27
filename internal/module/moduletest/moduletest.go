@@ -25,6 +25,21 @@ var Desk string
 //go:embed robots.yaml
 var Robots string
 
+// Visits is the robots' service where a person makes each robot and approves it: two trips,
+// the first of which brings the token, to pages at a host of their own.
+func Visits() string {
+	return strings.NewReplacer("\nprogram:\n", `
+pages:
+  robots: {label: Robots, url: "https://console.robots.example.com/robots"}
+
+program:
+`, "    rotates: true\n", `    rotates: true
+    trips:
+      create: {by: program, label: Create the robot at Acme}
+      approve: {by: program, label: Approve the robot at Acme}
+`).Replace(Robots)
+}
+
 // Refunds is the desk whose agents have the levels read and operate, with a tool from
 // the second on, refund, whose every call an administrator allows.
 func Refunds() string {

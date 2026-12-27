@@ -28,7 +28,7 @@ type Asks struct {
 	Hosts []string `json:"hosts"`
 
 	// Links are the hosts of the vendor's pages people are sent to, written as
-	// Hosts are. Nothing is sent there.
+	// Hosts are. The engine sends nothing there.
 	Links []string `json:"links"`
 
 	Secrets []Secret `json:"secrets"`
@@ -68,6 +68,10 @@ type Asks struct {
 	// turned off or gets another: it then works nowhere, also where a person uses it too.
 	Ends bool `json:"ends"`
 
+	// Trips are what a person is sent to the vendor for, to one of Hosts or Links, so
+	// that they approve there what an agent then works with.
+	Trips []Trip `json:"trips"`
+
 	// levels are what an agent may be given there, least first: whether an update
 	// gives a tool to more agents is read in the order they had before it.
 	levels []string
@@ -80,6 +84,12 @@ type Secret struct {
 	Label string `json:"label"`
 	// Agents is one for each agent, and false for one of the company's.
 	Agents bool `json:"agents"`
+}
+
+// Trip is one way a person is sent to the vendor and back, by what its button says.
+type Trip struct {
+	Name  string `json:"name"`
+	Label string `json:"label"`
 }
 
 // Event is one thing that wakes agents.
@@ -193,6 +203,9 @@ func Of(d *module.Definition) Asks {
 		a.Accounts = d.Agent.Access != nil && d.Agent.Access.By == module.ByProgram
 		a.Ends = d.Revokes()
 	}
+	for _, t := range d.Trips() {
+		a.Trips = append(a.Trips, Trip{Name: t.Name, Label: t.Label})
+	}
 	if d.Webhook != nil {
 		for _, e := range d.Webhook.Events {
 			a.Events = append(a.Events, eventOf(e))
@@ -268,13 +281,14 @@ func (a Asks) Beyond(before Asks) Asks {
 		Program:  a.Program && !before.Program,
 		Accounts: a.Accounts && !before.Accounts,
 		Ends:     a.Ends && !before.Ends,
+		Trips:    without(a.Trips, before.Trips, func(t Trip) string { return t.Name }),
 	}
 }
 
 // None reports that nothing is asked for.
 func (a Asks) None() bool {
 	return !a.Program && !a.Accounts && !a.Ends && len(a.Hosts)+len(a.Links)+len(a.Secrets)+len(a.Box)+len(a.Events)+len(a.Tools)+len(a.Checks)+len(a.Atlas)+len(a.Owns)+
-		len(a.Servers) == 0
+		len(a.Servers)+len(a.Trips) == 0
 }
 
 func itself(s string) string { return s }

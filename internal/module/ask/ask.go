@@ -57,10 +57,15 @@ const (
 
 	// DoChange is one step of a change to an agent's account ([Asker.Change]).
 	DoChange Do = "change"
+
+	// DoTrip is where a person is sent whom a change waits for ([Asker.Trip]), and
+	// DoTripBack what came of it once they are back ([Asker.TripBack]).
+	DoTrip     Do = "trip"
+	DoTripBack Do = "trip_back"
 )
 
 // Dos is every question.
-var Dos = []Do{DoCompany, DoWebhook, DoTool, DoPlan, DoCheck, DoHolds, DoAtlas, DoOptions, DoAccounts, DoChange}
+var Dos = []Do{DoCompany, DoWebhook, DoTool, DoPlan, DoCheck, DoHolds, DoAtlas, DoOptions, DoAccounts, DoChange, DoTrip, DoTripBack}
 
 // Valid reports whether d is one this build asks.
 func (d Do) Valid() bool { return slices.Contains(Dos, d) }
@@ -90,6 +95,9 @@ type Options struct {
 	// place, both as for a definition's own ([call.Options]).
 	Sender *call.Caller
 	Stored func(ctx context.Context, agent, place string) (any, bool, error)
+
+	// Addresses are this deployment's for an agent, nil where there are none.
+	Addresses func(agent string) Addresses
 }
 
 // Asker asks the program of one connection's module. It is safe for concurrent use.
@@ -133,6 +141,18 @@ type allowed struct {
 
 	// sent counts the requests that left for the vendor, nil where nobody asks.
 	sent *atomic.Int64
+
+	// unsaid finds what the question tells that is as good as a password for a while. The
+	// program reads it, and nothing that is logged of the run has it. Nil finds nothing.
+	unsaid *redact.Known
+}
+
+// quiet is text as it may be logged.
+func (m *allowed) quiet(text string) string {
+	if m.unsaid == nil {
+		return text
+	}
+	return m.unsaid.Replace(text, call.Withheld)
 }
 
 // Unfinished is a question without an answer whose run had sent something by then
@@ -183,13 +203,13 @@ func (a *Asker) run(ctx context.Context, do Do, calls *calls, asked json.RawMess
 	case err != nil && ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded):
 		return a.fault(host.TooSlow, "it had no answer to %q after %s", do, calls.may.within)
 	case err != nil:
-		return a.heard(ctx, do, err)
+		return a.heard(ctx, do, &calls.may, err)
 	}
 	if err := jsonv2.Unmarshal(said, answer, jsonv2.RejectUnknownMembers(true)); err != nil {
-		return a.fault(host.Broke, "its answer to %q is not in the shape of one: %v", do, err)
+		return a.fault(host.Broke, "its answer to %q is not in the shape of one: %s", do, calls.may.quiet(err.Error()))
 	}
 	if err := answer.judge(a.Definition); err != nil {
-		return a.fault(host.Broke, "its answer to %q %v", do, err)
+		return a.fault(host.Broke, "its answer to %q %s", do, calls.may.quiet(err.Error()))
 	}
 	return nil
 }
@@ -197,15 +217,16 @@ func (a *Asker) run(ctx context.Context, do Do, calls *calls, asked json.RawMess
 // heard is why a run came to nothing, in words that may be shown. What the program
 // wrote to its standard error is for the log alone, and all its words there are at
 // debug ([logging]).
-func (a *Asker) heard(ctx context.Context, do Do, err error) error {
+func (a *Asker) heard(ctx context.Context, do Do, may *allowed, err error) error {
 	run, ok := errors.AsType[*host.RunError](err)
 	if !ok {
 		return err
 	}
 	log.WarnContext(ctx, "module_program_failed", "connection", a.Connection, "do", do, "reason", run.Reason,
 		"hint", "its own words are in this node's log at debug, as module_program_failed_why")
-	log.DebugContext(ctx, "module_program_failed_why", "connection", a.Connection, "do", do, "why", run.Why, "said", run.Said)
-	return a.fault(run.Reason, "%s", Said(run.Why))
+	why := may.quiet(run.Why)
+	log.DebugContext(ctx, "module_program_failed_why", "connection", a.Connection, "do", do, "why", why, "said", may.quiet(run.Said))
+	return a.fault(run.Reason, "%s", Said(why))
 }
 
 // Said is a program's sentence as it may be shown: one line, without what nobody sees,

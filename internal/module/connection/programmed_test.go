@@ -47,6 +47,7 @@ type works struct {
 	program    asktest.Program
 	sealed     store
 	ledger     *seataccesstest.Ledger
+	addresses  func(agent string) ask.Addresses // none, where a test has no trips
 
 	mu      sync.Mutex
 	robots  []*robot
@@ -261,7 +262,7 @@ func (w *works) input(c *config.Company) seataccess.SyncInput {
 		w.t.Fatal(err)
 	}
 	asker, err := ask.New(ask.Options{Definition: of.Module, Connection: of.Name, Program: host.Program{Module: "robots"},
-		Runner: w.program, Sender: sender, Stored: stored})
+		Runner: w.program, Sender: sender, Stored: stored, Addresses: w.addresses})
 	if err != nil {
 		w.t.Fatal(err)
 	}

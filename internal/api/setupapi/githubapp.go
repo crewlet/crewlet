@@ -174,6 +174,9 @@ type StateClaims interface {
 	// ClaimSpend records key and reports whether THIS caller was first. It
 	// lapses ttl after the store took it, on the spends bucket's clock.
 	ClaimSpend(ctx context.Context, key string, ttl time.Duration) (bool, error)
+
+	// ReleaseSpend takes a claim back.
+	ReleaseSpend(ctx context.Context, key string) error
 }
 
 // newAppFlow builds the completer the webhook mux serves. See
