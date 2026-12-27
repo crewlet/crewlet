@@ -26,6 +26,10 @@ const maxRecord = 8_192
 // a dot, and network is ip4 or ip6 and never both, so that each call is one question and
 // no answer is half of one: an address that is missing reads like one that is not listed.
 //
+// An answer may hold names that are none, such as an IP address in place of a mail server's
+// name. They are left out, and an answer of nothing else is an empty one. It is no silence:
+// it will be the same the next time.
+//
 // Each call needs a limit of its own, well under the time that [Check] has. A DNS server
 // that is gone does not fail, it says nothing, and would take all of that time alone.
 type Resolver interface {
