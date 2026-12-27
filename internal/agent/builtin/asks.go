@@ -2,8 +2,10 @@ package builtin
 
 import (
 	"slices"
+	"strings"
 
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/tools"
 	"github.com/crewlet/crewlet/internal/tools/argval"
 )
@@ -85,13 +87,43 @@ func nobodyAsked(name string, turn *turnctx.Turn) *tools.Result {
 }
 
 // nobodyAskedInWords is [nobodyAsked] for a tool that posts an agent's words, which may
-// still tell a person something.
-func nobodyAskedInWords(name string, turn *turnctx.Turn) *tools.Result {
+// still tell a person something, or ask an agent, with its argument arg saying which.
+func nobodyAskedInWords(name, arg string, turn *turnctx.Turn) *tools.Result {
 	refusal := nobodyAsked(name, turn)
 	if refusal != nil {
-		refusal.Output += " Words that only tell them something go with `asks` set to false."
+		refusal.Output += " Words that only tell somebody something go with `" + arg + "` set to false, and a " +
+			"question for an agent names that agent."
 	}
 	return refusal
+}
+
+// wordsAskAPerson is that refusal of words by name that ask and are put to asked, and nil
+// where agents alone are asked, or in a turn that may ask anybody. ONE NOT KNOWN TO BE AN
+// AGENT IS ASKED AS A PERSON, as on a work item ([WorkDeps.checkAskOfPerson]), and words put
+// to nobody else ([othersAsked]) ask whoever reads them, the company's people among them.
+func wordsAskAPerson(name, arg string, turn *turnctx.Turn, asked ...string) *tools.Result {
+	if !turn.AsksNobody() {
+		return nil
+	}
+	kindOf, others := kindIn(turn.Org), othersAsked(turn, asked)
+	if len(others) > 0 && !slices.ContainsFunc(others, func(handle string) bool {
+		return kindOf(handle) != iam.ActorAgent
+	}) {
+		return nil
+	}
+	return nobodyAskedInWords(name, arg, turn)
+}
+
+// othersAsked is asked without turn's own seat, of whom its words ask nothing: what it adds
+// to its own thread is put to whoever else is there.
+func othersAsked(turn *turnctx.Turn, asked []string) []string {
+	var out []string
+	for _, handle := range asked {
+		if handle = strings.TrimSpace(handle); turn.Seat == nil || handle != turn.Seat.Handle() {
+			out = append(out, handle)
+		}
+	}
+	return out
 }
 
 // asksOf is the call's `asks`, or, for an agent, the refusal of a call that

@@ -1003,8 +1003,12 @@ func (t *sendDM) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 		// A refusal of content, never unknown: nothing was sent.
 		return chatWriteFailure(ctx, SendDMTool, rejected, ""), nil
 	}
-	if refused = asksAPerson(SendDMTool, turn, actor, said, to...); refused != nil {
-		return *refused, nil
+	if said.Asks {
+		// THE OTHER SIDE OWES THE ANSWER, whomever the words name beside them.
+		if refused = wordsAskAPerson(SendDMTool, "asks", turn, append(said.Mentions[:len(said.Mentions):len(said.Mentions)],
+			to...)...); refused != nil {
+			return *refused, nil
+		}
 	}
 	room, _, err := t.deps.Writer.OpenDirect(ctx, actor, to)
 	if errors.Is(err, estate.ErrOutcomeUnknown) {

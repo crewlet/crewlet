@@ -216,7 +216,7 @@ func (d WorkDeps) checkAsksOfNamed(tool string, turn *turnctx.Turn, actor Actor,
 	if len(persons) == 0 {
 		return nil
 	}
-	if refusal := nobodyAskedInWords(tool, turn); refusal != nil {
+	if refusal := nobodyAskedInWords(tool, "asks", turn); refusal != nil {
 		return refusal
 	}
 	return refusalOf(failed(fmt.Sprintf("%s: `asks` is true and this names a person (%s) "+
@@ -226,6 +226,22 @@ func (d WorkDeps) checkAsksOfNamed(tool string, turn *turnctx.Turn, actor Actor,
 		"you `recommended`, your `rationale` and the `role` they answer in. Set `asks` to false "+
 		"only when the comment asks them for nothing and just tells them something. Nothing "+
 		"was posted.", tool, words.And(persons), decision.MinOptions, decision.MaxOptions)))
+}
+
+// askedOnItem is whom comment, resolved as thread, puts what it asks to: whom it names,
+// the seat of its `ask`, and who wrote what it replies to and the question it answers.
+func askedOnItem(comment *worklet.Comment, thread worklet.ResolvedThread) []string {
+	asked := slices.Clone(comment.Mentions)
+	if thread.Asked != "" {
+		asked = append(asked, thread.Asked)
+	}
+	if comment.ReplyTo != nil {
+		asked = append(asked, thread.RepliedAuthor)
+	}
+	if thread.Answers != "" {
+		asked = append(asked, thread.AnsweredAuthor)
+	}
+	return asked
 }
 
 // askedInWords is the persons' seats an agent's words that ask (`asks`) name

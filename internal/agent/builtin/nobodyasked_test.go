@@ -14,15 +14,20 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/colleague"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/artifacts"
+	"github.com/crewlet/crewlet/internal/artifacts/commentanchor"
+	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/chatlet"
+	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/tools"
+	"github.com/crewlet/crewlet/internal/worklet"
 )
 
 // thread is an email's conversation, whoever wrote in it.
@@ -60,27 +65,57 @@ func (grantingChart) SeatGranted(context.Context, string, authz.SeatGrant) (bool
 	return true, nil
 }
 
+// saidMeets is a meet that keeps what is said in it.
+type saidMeets struct {
+	sweepMeets
+	said []builtin.MeetSaid
+}
+
+func (d *saidMeets) Speak(_ context.Context, _ *turnctx.Turn, _ string, _ uuid.UUID, said builtin.MeetSaid) (
+	builtin.MeetSpoken, error) {
+
+	d.said = append(d.said, said)
+	return builtin.MeetSpoken{Seq: 1}, nil
+}
+
 // askRig is every builtin a seat's executor is offered, over what a question to the
-// founder would be written to.
+// founder would be written to. Of what it holds, a comment on ENG-1 and one on the page are
+// the founder's, and so are the question on ENG-1 that q-founder names, an artifact and a
+// thread on agent-cto's own.
 type askRig struct {
-	tools    map[string]tools.Callable
-	entries  []tools.Entry
-	trk      *fakeTracker
-	kb       *fakeKB
-	arts     *fakeArtifacts
-	chat     *fakeChat
-	desk     *askDesk
-	hold     *builtin.CallHold
-	artifact string
+	tools   map[string]tools.Callable
+	entries []tools.Entry
+	trk     *fakeTracker
+	kb      *fakeKB
+	arts    *fakeArtifacts
+	chat    *fakeChat
+	code    *codeWrites
+	meets   *saidMeets
+	desk    *askDesk
+	hold    *builtin.CallHold
+
+	// artifact is agent-cto's and founders the founder's own; thread is the founder's on
+	// the first.
+	artifact, founders, thread string
 }
 
 func newAskRig(t *testing.T) *askRig {
 	t.Helper()
 	r := &askRig{tools: map[string]tools.Callable{}, trk: newFakeTracker(), kb: newFakeKB(), arts: newFakeArtifacts(),
-		chat: newFakeChat(), desk: &askDesk{outcome: sandbox.AskRecorded}}
+		chat: newFakeChat(), code: &codeWrites{}, meets: &saidMeets{}, desk: &askDesk{outcome: sandbox.AskRecorded}}
 	r.hold = builtin.NewCallHold(r.desk, callSeal(t), nil, nil, sandboxtest.Fleet(nil))
-	r.artifact = r.arts.seed("agent-cto", iam.ActorAgent, cto, []artifacts.Share{shareWith("founder",
-		artifacts.RoleEditor)}, [2]string{"index.html", "<p>x</p>"}).ID.String()
+	founder := iam.Actor{Kind: iam.ActorHuman, Name: "founder"}
+	own := r.arts.seed("agent-cto", iam.ActorAgent, cto, []artifacts.Share{shareWith("founder",
+		artifacts.RoleEditor)}, [2]string{"index.html", "<p>x</p>"})
+	r.artifact = own.ID.String()
+	r.founders = r.arts.seed("founder", iam.ActorHuman, founder, []artifacts.Share{shareWith("agent-cto",
+		artifacts.RoleEditor)}, [2]string{"index.html", "<p>y</p>"}).ID.String()
+	r.thread = r.arts.comment(own.ID, commentanchor.Whole(), "", artifactsdomain.Remark{Author: founder,
+		Body: "Is this final?"}).ID.String()
+	r.trk.thread = worklet.ResolvedThread{RepliedAuthor: "founder",
+		ThreadParties: worklet.ThreadParties{AnsweredAuthor: "founder"}}
+	r.kb.page.Comments = []doclet.Comment{{ID: "c-founder", Author: "founder", AuthorKind: doclet.AuthorHuman},
+		{ID: "c-ceo", Author: "agent-ceo", AuthorKind: doclet.AuthorAgent}}
 	roster := func() []colleague.Seat {
 		return []colleague.Seat{{Handle: "agent-ceo", Name: "Agent CEO", Kind: "agent"},
 			{Handle: "agent-cto", Name: "Agent CTO", Kind: "agent"}, {Handle: "founder", Name: "Founder", Kind: "human"}}
@@ -95,6 +130,8 @@ func newAskRig(t *testing.T) *askRig {
 	deps.Artifacts.Routing.Mentions = atMentions{}
 	deps.Chat = chatDeps(r.chat)
 	deps.Chat.Mentions = atMentions{}
+	deps.Code = writeDeps(reviewHost(), r.code)
+	deps.Code.Mentions = atMentions{}
 	reg := tools.NewRegistry()
 	if _, err := builtin.Register(reg, gated(deps)); err != nil {
 		t.Fatalf("register: %v", err)
@@ -105,6 +142,7 @@ func newAskRig(t *testing.T) *askRig {
 	for _, tool := range append(runSurface(), builtin.NewAskAndWait(builtin.RunAskDeps{Desk: r.desk})) {
 		r.tools[tool.Name()] = tool
 	}
+	r.tools[builtin.SpeakInMeetTool] = meetTool(t, r.meets, builtin.SpeakInMeetTool)
 	return r
 }
 
@@ -126,13 +164,14 @@ func (r *askRig) call(t *testing.T, turn *turnctx.Turn, name string, args map[st
 
 // wrote is how much reached anybody.
 func (r *askRig) wrote() int {
-	return len(r.trk.created) + len(r.trk.patched) + len(r.kb.comments) + len(r.arts.opened) + len(r.chat.posts) +
-		len(r.desk.recorded)
+	changes, converses := r.code.changesAsked()
+	return len(r.trk.created) + len(r.trk.patched) + len(r.kb.comments) + len(r.arts.opened) + len(r.arts.replied) +
+		len(r.chat.posts) + len(changes) + len(converses) + len(r.meets.said) + len(r.desk.recorded)
 }
 
 // question is a call that asks the founder something. Goes says that in any other turn it
-// goes through; a comment on a page or an artifact never asks a person, and no server is
-// in the company's document for the command.
+// goes through; a comment on a page or an artifact never names a person it asks, no server
+// is in the company's document for the command.
 type question struct {
 	tool string
 	args map[string]any
@@ -140,8 +179,8 @@ type question struct {
 }
 
 // questions is a call of every tool by which a turn can ask a person, by the way it asks.
-func questions(artifact string) map[string]question {
-	const words = "@founder which vendor do we take?"
+func (r *askRig) questions() map[string]question {
+	const words, open = "@founder which vendor do we take?", "Which vendor do we take?"
 	decision := map[string]any{"question": "Which vendor?", "role": "approver", "options": []any{
 		map[string]any{"id": "acme", "label": "Acme"}, map[string]any{"id": "bolt", "label": "Bolt"},
 	}, "recommended": "acme", "rationale": "Acme already holds our data."}
@@ -159,10 +198,34 @@ func questions(artifact string) map[string]question {
 			"access": string(advisor.AccessHealth), "why": "The backup alarm fired."}, true},
 		"a command to approve": {builtin.SSHAskOperateTool, map[string]any{"item": "ENG-1", "ask": "founder",
 			"host": "web-1", "command": "systemctl restart web", "reason": "It hangs."}, false},
+		"an answer to their comment on a work item": {builtin.CommentOnWorkTool, map[string]any{"item": "ENG-1",
+			"asks": true, "body": open, "reply_to": "c-founder"}, true},
+		"an answer to their question on a work item": {builtin.CommentOnWorkTool, map[string]any{"item": "ENG-1",
+			"asks": true, "body": open, "answers": "q-founder"}, true},
+		"words to whoever reads a work item": {builtin.CommentOnWorkTool, map[string]any{"item": "ENG-1",
+			"asks": true, "body": open}, true},
 		"words on a page": {builtin.CommentOnPageTool, map[string]any{"page": "p1", "body": words, "asks": true},
 			false},
-		"words on an artifact": {builtin.CommentOnArtifactTool, map[string]any{"artifact": artifact, "body": words,
+		"an answer to their comment on a page": {builtin.CommentOnPageTool, map[string]any{"page": "p1",
+			"body": open, "asks": true, "reply_to": "c-founder"}, true},
+		"words to whoever reads a page": {builtin.CommentOnPageTool, map[string]any{"page": "p1", "body": open,
+			"asks": true}, true},
+		"words on an artifact": {builtin.CommentOnArtifactTool, map[string]any{"artifact": r.artifact, "body": words,
 			"asks": true}, false},
+		"words on their own artifact": {builtin.CommentOnArtifactTool, map[string]any{"artifact": r.founders,
+			"body": open, "asks": true}, true},
+		"an answer in their thread on an artifact": {builtin.CommentOnArtifactTool, map[string]any{
+			"artifact": r.artifact, "thread": r.thread, "body": open, "asks": true}, true},
+		"words on a change": {builtin.CodeCommentOnChangeTool, map[string]any{"change": "site!7", "body": words},
+			true},
+		"words in a review": {builtin.CodeReviewChangeTool, map[string]any{"change": "site!7",
+			"verdict": string(gitlet.VerdictComment), "summary": words}, true},
+		"words in a change opened": {builtin.CodeOpenChangeTool, map[string]any{"repo": "site", "branch": "fix",
+			"title": "Take a vendor", "body": words}, true},
+		"words in a change edited": {builtin.CodeUpdateChangeTool, map[string]any{"change": "site!7",
+			"expected_version": 1, "body": words}, true},
+		"a question in a meet": {builtin.SpeakInMeetTool, map[string]any{"meet_id": sweepMeet, "text": open,
+			"to": []any{"agent-ceo", "founder"}, "asks_answer": true}, true},
 		"a message in a room": {builtin.PostMessageTool, map[string]any{"channel": chatRoomID, "body": words,
 			"asks": true}, true},
 		"a reply in a thread": {builtin.ReplyInThreadTool, map[string]any{"channel": chatRoomID, "reply_to": "m1",
@@ -172,12 +235,15 @@ func questions(artifact string) map[string]question {
 	}
 }
 
-// asksByItsSchema reports whether a tool takes the words of a question, by the arguments
-// every tool that asks one has. withdraw_ask's `ask` names the one it takes back.
+// asksByItsSchema reports whether a tool takes the words of a question to somebody who may
+// be a person, by the arguments every tool that asks one has. withdraw_ask's `ask` names the
+// one it takes back, and call_meet calls agents alone. A tool of Gitlet's has no such
+// argument: whom its words name is asked, which one function reads for all of them.
 func asksByItsSchema(name string, schema map[string]any) bool {
 	args, _ := schema["properties"].(map[string]any)
-	return name != builtin.WithdrawAskTool && slices.ContainsFunc([]string{"ask", "asks", "question", "decision"},
-		func(arg string) bool { _, takes := args[arg]; return takes })
+	return name != builtin.WithdrawAskTool && name != builtin.CallMeetTool &&
+		slices.ContainsFunc([]string{"ask", "asks", "asks_answer", "question", "decision"},
+			func(arg string) bool { _, takes := args[arg]; return takes })
 }
 
 // NOBODY IS ASKED IN A TURN THAT AN EMAIL STARTED, WHOEVER WROTE IT, NOR IN ANY WORK FOR AN
@@ -193,7 +259,7 @@ func asksByItsSchema(name string, schema map[string]any) bool {
 func TestNobodyIsAskedInATurnAnEmailStarted(t *testing.T) {
 	t.Parallel()
 	rig := newAskRig(t)
-	cases := questions(rig.artifact)
+	cases := rig.questions()
 	named := map[string]bool{}
 	for _, q := range cases {
 		named[q.tool] = true
@@ -218,7 +284,7 @@ func TestNobodyIsAskedInATurnAnEmailStarted(t *testing.T) {
 			r := newAskRig(t)
 			turn := turnFor(t, "agent-cto")
 			theirs(turn)
-			for what, q := range questions(r.artifact) {
+			for what, q := range r.questions() {
 				refused(t, what, q.tool, r.call(t, turn, q.tool, q.args))
 			}
 			held := 0
@@ -239,7 +305,7 @@ func TestNobodyIsAskedInATurnAnEmailStarted(t *testing.T) {
 		t.Parallel()
 		for what, q := range cases {
 			r := newAskRig(t)
-			q = questions(r.artifact)[what]
+			q = r.questions()[what]
 			turn := turnFor(t, "agent-cto")
 			turn.ConversationKey, turn.Requester = "chat:C1", "founder"
 			got := r.call(t, turn, q.tool, q.args)
@@ -296,6 +362,21 @@ func TestWhatAsksNoPersonGoesOnInATurnThatAsksNobody(t *testing.T) {
 			"asks": true, "body": "Is it live?"}},
 		"news for a person alone": {tool: builtin.SendDMTool, args: map[string]any{"to": []any{"founder"},
 			"asks": false, "body": "The bill is filed."}},
+		"news in answer to a person's comment on a page": {tool: builtin.CommentOnPageTool, args: map[string]any{
+			"page": "p1", "asks": false, "body": "It is done.", "reply_to": "c-founder"}},
+		"a question to an agent in answer to its comment": {tool: builtin.CommentOnPageTool, args: map[string]any{
+			"page": "p1", "asks": true, "body": "Is it?", "reply_to": "c-ceo"}},
+		"words on a change that name an agent": {tool: builtin.CodeCommentOnChangeTool, args: map[string]any{
+			"change": "site!7", "body": "@agent-ceo is this current?"}},
+		"words on a change that name nobody": {tool: builtin.CodeCommentOnChangeTool, args: map[string]any{
+			"change": "site!7", "body": "The founder's vendor is in the second file."}},
+		"a question to everyone in a meet": {tool: builtin.SpeakInMeetTool, args: map[string]any{
+			"meet_id": sweepMeet, "text": "Is it live?", "asks_answer": true}},
+		"a question to a run in a meet": {tool: builtin.SpeakInMeetTool, args: map[string]any{
+			"meet_id": sweepMeet, "text": "Is it live?", "to": []any{"agent-cto/" + sweepMeetRun, "agent-ceo"},
+			"asks_answer": true}},
+		"news for a person in a meet": {tool: builtin.SpeakInMeetTool, args: map[string]any{
+			"meet_id": sweepMeet, "text": "The bill is filed.", "to": []any{"founder"}, "asks_answer": false}},
 	} {
 		r := newAskRig(t)
 		turn := turnFor(t, "agent-cto")

@@ -238,6 +238,11 @@ func (t *commentOnWorkItem) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 		return *t.deps.answerOnly(ctx, "this comment answers no open question "+
 			"addressed to you. Name it with `answers` (its comment id)."), nil
 	}
+	if asks {
+		if refused := wordsAskAPerson(CommentOnWorkTool, "asks", turn, askedOnItem(comment, thread)...); refused != nil {
+			return *refused, nil
+		}
+	}
 	comment.Ask = thread.Asked
 	if thread.Answers != "" {
 		comment.Answers = &thread.Answers
