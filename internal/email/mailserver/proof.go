@@ -184,9 +184,10 @@ func isAsked(name string) bool {
 }
 
 // shown is an address of an answer, unless it is one from inside a network. The client is on
-// the internet, so no such address could prove it. BUT THIS MACHINE'S OWN ARE SHOWN: what an
-// SPF record's `exists` is made of answers with one, 127.0.0.2 by RFC 7208's own examples,
-// and says yes by that. Salesforce's do, and its mail would else be nobody's.
+// the internet, so no such address could prove it. BUT THIS MACHINE'S OWN ARE SHOWN: a list
+// that an SPF record asks with `exists` says yes by any address, and most take one from
+// 127.0.0.0/8 for that, as RFC 7208 does in its appendix. Cisco's and Salesforce's do, and all
+// mail that is proven by those would else be nobody's.
 func shown(ip netip.Addr) (netip.Addr, bool) {
 	ip = ip.Unmap()
 	return ip, ip.IsLoopback() || httpx.Public(ip)
