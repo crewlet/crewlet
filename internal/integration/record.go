@@ -337,9 +337,8 @@ func encodeRecord(v any) ([]byte, error) {
 // encodeStatus is state's status as stored, within
 // [coord.MaxIntegrationStatusBytes], and whether its text was cut to fit:
 // its fault halved first, then its report's sentence, then the report's link
-// dropped. The address and the registration's name are kept exact, since a
-// reader compares them with the ones in force, and internal/config bounds
-// them (MaxExternalURLLength, MaxWebhookNameLength).
+// dropped. The address is kept exact, since a reader compares it with the one in
+// force, and internal/config bounds it (MaxExternalURLLength).
 func encodeStatus(state State) ([]byte, bool, error) {
 	cut := false
 	for {

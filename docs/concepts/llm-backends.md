@@ -3296,9 +3296,10 @@ where the test call runs. Adding one offers to add it to the default fleet where
 fleet's harness (or the fleet has no member yet), in the revision that adds it: ticked where the
 fleet is empty or runs that very model, and otherwise yours to tick, since its seats could then run
 on another model. A company's first
-model always joins it, and every seat job and both helpers on no fleet are set to the default fleet
-rather than pinned to that model, so a second sign-in for the model spreads them. **Finish and
-save** is offered once nothing needed is missing; optional steps keep their defaults.
+model always joins it, and every seat job, Ask Crewlet and the Advisor, where on no fleet, are set
+to the default fleet rather than pinned to that model, so a second sign-in for the model spreads
+them. **Finish and save** is offered once nothing needed is missing; optional steps keep their
+defaults.
 
 **Every built-in harness can be added**, with the sign-ins the engine runs for it: a key in the
 harness's own variable (`api-key`), or for OpenCode, Hermes and Pi a provider's key in `env`; a

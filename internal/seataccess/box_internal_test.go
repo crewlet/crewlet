@@ -60,7 +60,7 @@ func TestAnOnSeatsBoxHoldsEveryCredentialItsToolReads(t *testing.T) {
 			t.Errorf("%s: credentials = %v, want none", name, got)
 		}
 	}
-	if got := laneCredentials(c, twoKeys, &c.Roles[0], LaneDatadog); got != nil {
+	if got := laneCredentials(c, twoKeys, &c.Roles[0], robots); got != nil {
 		t.Errorf("a lane the catalog does not list has credentials %v", got)
 	}
 	if got := laneCredentials(c, twoKeys, nil, LaneDigitalOcean); got != nil {
@@ -95,8 +95,8 @@ func TestBoxDefaultsReachOnlyASeatWithItsLaneOn(t *testing.T) {
 	on, off := true, false
 	cli := defaulter{cat: twoKeys, vars: map[string]BoxValue{"CLI_ZONE": BoxRef("fr-par-1"), "CLI_ORG": BoxRef("${ORG_ID}")},
 		creds: map[string]BoxValue{"GIT_TOKEN": BoxRef("${DIGITALOCEAN_GIT_TOKEN_QA}")}}
-	server := defaulter{cat: Catalog{Kind: integration.KindDatadog, Credentials: []string{"APP_KEY"},
-		Lanes: []LaneSpec{{Lane: LaneDatadog}}}, vars: map[string]BoxValue{"NEVER": BoxRef("x")}}
+	server := defaulter{cat: Catalog{Kind: robotsKind, Credentials: []string{"APP_KEY"},
+		Lanes: []LaneSpec{{Lane: robots}}}, vars: map[string]BoxValue{"NEVER": BoxRef("x")}}
 	vendors := []Vendor{cli, server}
 
 	got := boxDefaults(provisionedCompany(&on, false), "qa", vendors)
@@ -147,9 +147,9 @@ func TestABoxListsItsToolsCredentialsThenTheRestWhileOn(t *testing.T) {
 	if got := boxOf(vendorDefaults(offCompany, &offCompany.Roles[0], cli), laneCredentials(offCompany, cli.cat, &offCompany.Roles[0], LaneDigitalOcean)); got != nil {
 		t.Errorf("a seat with the lane off: box = %+v, want none", got)
 	}
-	server := defaulter{cat: Catalog{Kind: integration.KindDatadog, Credentials: []string{"APP_KEY"},
-		Lanes: []LaneSpec{{Lane: LaneDatadog}}}}
-	if got := boxOf(vendorDefaults(c, &c.Roles[0], server), laneCredentials(c, server.cat, &c.Roles[0], LaneDatadog)); got != nil {
+	server := defaulter{cat: Catalog{Kind: robotsKind, Credentials: []string{"APP_KEY"},
+		Lanes: []LaneSpec{{Lane: robots}}}}
+	if got := boxOf(vendorDefaults(c, &c.Roles[0], server), laneCredentials(c, server.cat, &c.Roles[0], robots)); got != nil {
 		t.Errorf("a lane whose tool is a server has a box %+v", got)
 	}
 }
@@ -164,17 +164,17 @@ func TestABoxListsTheEnginesFilesWhileOn(t *testing.T) {
 	on, off := true, false
 	company := func(enabled *bool) *config.Company {
 		return &config.Company{Roles: []config.Role{{Name: "QA", Handle: "qa",
-			Integrations: config.RoleIntegrations{Datadog: &config.RoleDatadog{Enabled: enabled, Role: "a"}}}}}
+			Integrations: atRobots(&config.RoleConnection{Enabled: enabled, Level: "a"})}}}
 	}
 	cli := defaulter{cat: issuedOnly, files: []BoxFile{
-		{Path: ".config/crewlet/token", Content: BoxContent("${DATADOG_ACCESS_TOKEN_QA}"), Rewritten: true},
-		{Path: ".config/crewlet/a-setting", Content: BoxContent("${DATADOG_SITE}")},
+		{Path: ".config/crewlet/token", Content: BoxContent("${ROBOTS_ACCESS_TOKEN_QA}"), Rewritten: true},
+		{Path: ".config/crewlet/a-setting", Content: BoxContent("${ROBOTS_SITE}")},
 	}}
 	onCompany := company(&on)
-	got := boxOf(vendorDefaults(onCompany, &onCompany.Roles[0], cli), laneCredentials(onCompany, cli.cat, &onCompany.Roles[0], LaneDatadog))
+	got := boxOf(vendorDefaults(onCompany, &onCompany.Roles[0], cli), laneCredentials(onCompany, cli.cat, &onCompany.Roles[0], robots))
 	want := []BoxFileLine{
-		{Path: ".config/crewlet/a-setting", Value: "${DATADOG_SITE}"},
-		{Path: ".config/crewlet/token", Value: "${DATADOG_ACCESS_TOKEN_QA}", Rewritten: true},
+		{Path: ".config/crewlet/a-setting", Value: "${ROBOTS_SITE}"},
+		{Path: ".config/crewlet/token", Value: "${ROBOTS_ACCESS_TOKEN_QA}", Rewritten: true},
 	}
 	if got == nil || !slices.Equal(got.Files, want) {
 		t.Fatalf("box = %+v, want the files %v", got, want)
@@ -187,12 +187,12 @@ func TestABoxListsTheEnginesFilesWhileOn(t *testing.T) {
 		t.Errorf("a box of files alone is sent as %s", wire)
 	}
 	offCompany := company(&off)
-	if got := boxOf(vendorDefaults(offCompany, &offCompany.Roles[0], cli), laneCredentials(offCompany, cli.cat, &offCompany.Roles[0], LaneDatadog)); got != nil {
+	if got := boxOf(vendorDefaults(offCompany, &offCompany.Roles[0], cli), laneCredentials(offCompany, cli.cat, &offCompany.Roles[0], robots)); got != nil {
 		t.Errorf("a seat with the lane off: box = %+v, want none", got)
 	}
 	defaults := boxDefaults(onCompany, "qa", []Vendor{cli})
 	if len(defaults) != 2 || defaults[0].File == nil || defaults[0].File.Path != ".config/crewlet/a-setting" ||
-		defaults[0].Kind != integration.KindDatadog {
+		defaults[0].Kind != robotsKind {
 		t.Errorf("defaults = %+v, want the vendor's two files, by path", defaults)
 	}
 }
@@ -207,14 +207,14 @@ func TestABoxListsTheVariableNamingAFilesPath(t *testing.T) {
 	t.Parallel()
 	on := true
 	c := &config.Company{Roles: []config.Role{{Name: "QA", Handle: "qa",
-		Integrations: config.RoleIntegrations{Datadog: &config.RoleDatadog{Enabled: &on, Role: "a"}}}}}
+		Integrations: atRobots(&config.RoleConnection{Enabled: &on, Level: "a"})}}}
 	settings := map[string]BoxValue{"CLI_ZONE": BoxRef("fr-par-1"), "CLI_SHADOWED": BoxRef("a setting")}
 	cli := defaulter{cat: issuedOnly, vars: settings, files: []BoxFile{
-		{Path: ".config/crewlet/token", Content: BoxContent("${DATADOG_ACCESS_TOKEN_QA}"), PathEnv: "CLI_TOKEN_FILE", Rewritten: true},
-		{Path: ".config/crewlet/other", Content: BoxContent("${DATADOG_SITE}"), PathEnv: "CLI_SHADOWED"},
+		{Path: ".config/crewlet/token", Content: BoxContent("${ROBOTS_ACCESS_TOKEN_QA}"), PathEnv: "CLI_TOKEN_FILE", Rewritten: true},
+		{Path: ".config/crewlet/other", Content: BoxContent("${ROBOTS_SITE}"), PathEnv: "CLI_SHADOWED"},
 		{Path: ".config/crewlet/config", Content: BoxContent("[default]\nregion = fr-par\n")},
 	}}
-	got := boxOf(vendorDefaults(c, &c.Roles[0], cli), laneCredentials(c, cli.cat, &c.Roles[0], LaneDatadog))
+	got := boxOf(vendorDefaults(c, &c.Roles[0], cli), laneCredentials(c, cli.cat, &c.Roles[0], robots))
 	want := []BoxLine{
 		{Name: "CLI_SHADOWED", Value: "a setting"},
 		{Name: "CLI_TOKEN_FILE", Value: "~/.config/crewlet/token"},

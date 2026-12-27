@@ -36,8 +36,10 @@ const (
 	// ([Asker.KeepWebhook], [Asker.RemoveWebhook]).
 	DoWebhook Do = "webhook"
 
-	// DoTool is an agent's call of a tool ([Asker.Tool]).
+	// DoTool is an agent's call of a tool ([Asker.Tool]), and DoPlan what a call would
+	// change of one that asks an administrator ([Asker.Plan]).
 	DoTool Do = "tool"
+	DoPlan Do = "plan"
 
 	// DoCheck is one reading for a plan or a watch ([Asker.Check]), and DoHolds
 	// whether the credential may make it ([Asker.Holds]).
@@ -58,7 +60,7 @@ const (
 )
 
 // Dos is every question.
-var Dos = []Do{DoCompany, DoWebhook, DoTool, DoCheck, DoHolds, DoAtlas, DoOptions, DoAccounts, DoChange}
+var Dos = []Do{DoCompany, DoWebhook, DoTool, DoPlan, DoCheck, DoHolds, DoAtlas, DoOptions, DoAccounts, DoChange}
 
 // Valid reports whether d is one this build asks.
 func (d Do) Valid() bool { return slices.Contains(Dos, d) }

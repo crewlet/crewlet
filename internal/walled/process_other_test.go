@@ -19,6 +19,13 @@ func TestAPlatformWithoutTheWalls(t *testing.T) {
 	if err := Run("echo", nil, nil); !errors.Is(err, ErrNoLock) {
 		t.Errorf("running one here came to %v, want %v", err, ErrNoLock)
 	}
+	if err := StartAgain(Keep{Must: true}, nil); !errors.Is(err, ErrNoLock) {
+		t.Errorf("starting again behind what there is not came to %v, want %v", err, ErrNoLock)
+	}
+	// One that goes on without Landlock where there is none goes on here.
+	if err := StartAgain(Keep{}, nil); err != nil {
+		t.Errorf("starting again without it came to %v", err)
+	}
 
 	// A caller that goes on all the same has a process that has ended.
 	p = &Process{}

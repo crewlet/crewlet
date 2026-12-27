@@ -5,12 +5,12 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"runtime"
 	"slices"
 	"sync"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/logging"
+	"github.com/crewlet/crewlet/internal/stacks"
 )
 
 var watchLog = logging.Get("seat.watchdog")
@@ -483,18 +483,18 @@ const lastWordsTerm = 5 * time.Second
 // ([Watchdog.OnWedge]; nil is none). Beside each other, since either may be what hangs, and
 // term at most.
 func sayLast(to io.Writer, s Stall, wedged func(Stall), term time.Duration) {
-	stacks := sync.OnceValue(everyStack)
+	doing := sync.OnceValue(stacks.Every)
 	var words sync.WaitGroup
 	words.Go(func() {
 		_, _ = fmt.Fprintln(to, exitNotice(s))
 		if s.Cause == nil {
-			_, _ = fmt.Fprintf(to, "What every goroutine was doing:\n\n%s\n", stacks())
+			_, _ = fmt.Fprintf(to, "What every goroutine was doing:\n\n%s\n", doing())
 		}
 	})
 	if wedged != nil && s.Cause == nil && !s.StoodStill {
 		words.Go(func() {
 			left := s
-			left.Stacks = stacks()
+			left.Stacks = doing()
 			wedged(left)
 		})
 	}
@@ -508,19 +508,6 @@ func sayLast(to io.Writer, s Stall, wedged func(Stall), term time.Duration) {
 	select {
 	case <-said:
 	case <-late.C:
-	}
-}
-
-// maxStacks bounds what is read of the stacks: some hundred thousand goroutines'.
-const maxStacks = 64 << 20
-
-// everyStack is every goroutine's stack.
-func everyStack() []byte {
-	for size := 1 << 20; ; size *= 2 {
-		buf := make([]byte, size)
-		if n := runtime.Stack(buf, true); n < size || size >= maxStacks {
-			return buf[:n]
-		}
 	}
 }
 

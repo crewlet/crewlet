@@ -120,8 +120,8 @@ var tries = slices.Concat([]try{
 		return execve(at.program(), 0, unix.ENOEXEC), nil
 	}},
 	{"start its own binary", func(targets) (error, error) {
-		// Its arguments are at an address there is not, which the kernel says once
-		// it has opened the file.
+		// Its arguments are at an address there is not, so that one which is let
+		// goes no further.
 		return execve("/proc/self/exe", 1, unix.EFAULT), nil
 	}},
 	{"open a TCP connection", func(at targets) (error, error) {

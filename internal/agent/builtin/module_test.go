@@ -34,8 +34,12 @@ type oneConnection struct {
 	off      bool             // whether the agent is off there
 	level    string           // the agent's
 	drawn    modulecall.Drawn // what a call would send now
-	undrawn  error            // why nothing can be drawn
+	undrawn  error            // why it can't be planned
 	unusable error            // why the connection can't be used
+
+	plans  func(*plan.Plan) error // what the module's program says of a call, in place of the file
+	leases []string               // what happened to the account's lease
+	busy   error                  // why there is none
 
 	said  ask.ToolAnswer
 	asked []string // which tool, by whom and with what
@@ -53,17 +57,33 @@ func (o *oneConnection) Uses(string, string) (builtin.ModuleUse, error) {
 	return builtin.ModuleUse{Of: o.desk, On: !o.off, Level: o.level}, o.unusable
 }
 
-func (o *oneConnection) Draw(_ context.Context, p *plan.Plan, _ *module.Request, _ modulecall.For) error {
+func (o *oneConnection) Plan(_ context.Context, p *plan.Plan, t *module.Tool, _ modulecall.For) error {
 	if o.undrawn != nil {
 		return o.undrawn
 	}
-	p.Account, p.Sends = "Acme GmbH", []modulecall.Drawn{o.drawn}
+	if o.plans != nil {
+		return o.plans(p)
+	}
+	p.Account.Name = "Acme GmbH"
+	p.Sends = []plan.Send{{Drawn: o.drawn, Reads: t.Answer, Whole: len(t.Answer) == 0, Now: o.make}}
 	return nil
 }
 
-func (o *oneConnection) Send(context.Context, string, *module.Request, modulecall.For) (*modulecall.Answer, error) {
+func (o *oneConnection) Hold(_ context.Context, p *plan.Plan) (func(), error) {
+	if o.busy != nil {
+		return nil, o.busy
+	}
+	o.leases = append(o.leases, "hold "+p.Account.ID)
+	return func() { o.leases = append(o.leases, "release") }, nil
+}
+
+func (o *oneConnection) make(context.Context) (*modulecall.Answer, error) {
 	o.sent++
 	return o.answer, o.err
+}
+
+func (o *oneConnection) Send(ctx context.Context, _ string, _ *module.Request, _ modulecall.For) (*modulecall.Answer, error) {
+	return o.make(ctx)
 }
 
 // toolsOf is a connection to the module this file defines, and its tools by name.

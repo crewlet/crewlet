@@ -64,6 +64,44 @@ const (
 	defaultSeatSent = defaultCompanySent / 10
 )
 
+// emailBudgetFields decodes the mapping without re-entering [EmailBudget.UnmarshalYAML];
+// see [phaseLLMFields] for why a distinct type is the way.
+type emailBudgetFields EmailBudget
+
+// UnmarshalYAML reads the two directions, and EXISTS FOR A REFUSAL, as
+// [windowCeilings.readYAML] does: a budget written as one of tokens is, one number or its
+// windows, doesn't say whether it is of the emails that come in or of those that go out.
+func (b *EmailBudget) UnmarshalYAML(node *yaml.Node) error {
+	for node.Kind == yaml.AliasNode && node.Alias != nil {
+		node = node.Alias
+	}
+	if node.Tag == "!!null" {
+		*b = EmailBudget{}
+		return nil
+	}
+	if node.Kind != yaml.MappingNode || namesWindow(node) {
+		return nodeFault(node, fmt.Sprintf("a budget of emails says which ones it counts: write its "+
+			"ceilings under `received`, `sent` or both, e.g. `{received: {day: %d}, sent: {day: %d}}`",
+			defaultCompanyReceived, defaultCompanySent))
+	}
+	var fields emailBudgetFields
+	if err := decodeKnown(node, &fields); err != nil {
+		return err
+	}
+	*b = EmailBudget(fields)
+	return nil
+}
+
+// namesWindow is whether one of mapping's own keys is a calendar window.
+func namesWindow(mapping *yaml.Node) bool {
+	for i := 0; i < len(mapping.Content); i += 2 {
+		if period.Period(mapping.Content[i].Value).Valid() {
+			return true
+		}
+	}
+	return false
+}
+
 // UnmarshalYAML reads one direction ([windowCeilings.readYAML]).
 func (b *EmailsReceived) UnmarshalYAML(node *yaml.Node) error {
 	return (*windowCeilings)(b).readYAML(node, countsReceived)
@@ -85,6 +123,7 @@ func (b *EmailsSent) UnmarshalJSON(data []byte) error {
 }
 
 var (
+	_ yaml.Unmarshaler = (*EmailBudget)(nil)
 	_ yaml.Unmarshaler = (*EmailsReceived)(nil)
 	_ json.Unmarshaler = (*EmailsReceived)(nil)
 	_ yaml.Unmarshaler = (*EmailsSent)(nil)

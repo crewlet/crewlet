@@ -127,7 +127,7 @@ interface Submitted {
  * fields that appeared from nowhere and a title still reading Connect.
  *
  * CONNECT FIELDS COME FIRST. That is what the split was really protecting: a
- * form that opens by asking which seat a Datadog alert wakes asks the second
+ * form that opens by asking which seat an alert wakes asks the second
  * question before the first is answered. Ordering answers it without hiding
  * anything, so the person pasting an API key still finds it at the top and
  * the person changing the fallback seat can reach it at all.
@@ -370,10 +370,9 @@ export function checkBlocked(r: SetupRequirement, missing: string[]): string | u
  * happens over the connection.
  *
  * THE SECOND HALF IS FOLDED AWAY, and that is the difference between this
- * dialog and the console's. The console asks three things to connect
- * Datadog. This engine also receives Datadog's deliveries and routes its
- * alerts, so it has four more fields the console has no equivalent for — and
- * putting all seven in one column made connecting an app look like filling
+ * dialog and the console's. An app that sends alerts asks for its keys to
+ * connect, and then for what becomes of each delivery. Putting both in one
+ * column made connecting an app look like filling
  * in a configuration file, whichever button opened it.
  *
  * An app that declares no connect fields has one group and no disclosure:
@@ -929,8 +928,8 @@ export function SetupForm({
    * The disclosure below promises exactly this — "it opens when a submission is
    * refused for something inside it" — and kept the promise for one error code
    * only. The ordinary one, a config refusal listing the values it will not
-   * accept, went straight to the banner with the fold left shut. What a Datadog
-   * operator saw was `integrations.datadog.route_to required value missing`
+   * accept, went straight to the banner with the fold left shut. What the
+   * operator saw was `integrations.<app>.route_to required value missing`
    * over a form with no such input on it: the field is real, required, and
    * behind "More settings", which nothing told them to open.
    *
@@ -1304,8 +1303,8 @@ export function SetupForm({
       const connected = next === null && (connecting || finished);
       // WHAT THE BUTTON SAID. The title and the button already branch on
       // `connecting` — "a title reading Connect over a Save button is the
-      // wrong promise" — and the toast did not, so a dialog headed "Datadog
-      // settings", submitted with Save, confirmed with "Datadog connected".
+      // wrong promise" — and the toast did not, so a dialog headed "GitLab
+      // settings", submitted with Save, confirmed with "GitLab connected".
       toast.ok(
         rotated
           ? `${title} credentials rotated and republished`
@@ -1871,8 +1870,7 @@ export function SetupForm({
               // form. Marking a connect field required while connecting and
               // optional afterwards made one field wear two labels in two
               // renderings of one form, and the app's own answer is the true
-              // one: Datadog routes alerts with no keys at all, so its keys
-              // are optional whoever is looking.
+              // one, whoever is looking.
               // WHAT THE APP SAYS, and nothing about the state of this
               // company. A stored required secret read "(optional)" here and
               // required on the connect form, which is one field wearing two
@@ -2005,7 +2003,7 @@ export function SetupForm({
    * A CREDENTIAL COUNTS ONLY WHEN TYPED, because the test is of the box,
    * never the store: a key held in the sealed store is not on screen, so a
    * result about it would read as one about a box that is empty. Any other
-   * field (Datadog's region) counts when it holds a value OR has a default,
+   * field (an app's region) counts when it holds a value OR has a default,
    * because the form shows that default as the field's answer and the
    * engine checks against exactly that value when the box is blank, so the
    * person can see what the test will use.

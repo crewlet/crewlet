@@ -73,7 +73,7 @@ func TestAToolThatAsksWronglyIsRefused(t *testing.T) {
 		"a level there is none of":      {[]string{"from: operate", "from: owner"}, `is from the level "owner" on, which is none of the levels`},
 		"a reason there is none of":     {[]string{"for: spend", "for: fun"}, `is "fun": choose "public", "spend" or "admin"`},
 		"no reason":                     {[]string{"for: spend, ", ""}, `asks needs "for"`},
-		"no question":                   {[]string{asks, "    asks: {for: spend}\n"}, `asks needs "to"`},
+		"no question":                   {[]string{asks, "    asks: {for: spend}\n"}, `needs "to" in asks`},
 		"a sentence":                    {to("refund ticket {args.ticket}."), `ends in "."`},
 		"a whole question":              {to("refund ticket {args.ticket}?"), `ends in "?"`},
 		"what may not be said":          {to("refund it with {args.note}"), "names {args.note}, which may have no value"},
@@ -98,9 +98,36 @@ func TestAToolThatAsksWronglyIsRefused(t *testing.T) {
 	if _, err := module.Parse([]byte(moduletest.Desk + refund)); err == nil || !strings.Contains(err.Error(), "is none of the levels") {
 		t.Errorf("a level where there are none: %v", err)
 	}
-	programmed := strings.Replace(levelled(t), "\nhosts:", "\nprogram: {protocol: 1}\nhosts:", 1) +
-		strings.Replace(refund, post, "    by: program\n    writes: true\n", 1)
-	if _, err := module.Parse([]byte(programmed)); err == nil || !strings.Contains(err.Error(), "only a tool with a request of its own can") {
-		t.Errorf("a program's tool that asks: %v", err)
+}
+
+// A PROGRAM SAYS OF EACH CALL what it does and whether it can be undone, so the file does
+// not, and only says how much may be asked for. That what asks changes something goes
+// without saying.
+func TestAProgramsToolMayAsk(t *testing.T) {
+	t.Parallel()
+	file := strings.Replace(levelled(t), "\nhosts:", "\nprogram: {protocol: 1}\nhosts:", 1) + `  move:
+    about: Move a ticket.
+    args: {ticket: {about: The ticket}}
+    from: operate
+    by: program
+    asks: {for: admin}
+`
+	d, err := module.Parse([]byte(file))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if move, _ := d.Tool("move"); move.Asks == nil || move.Asks.For != growth.ClassAdmin || !move.Asks.To.IsZero() || !move.Request.Writes ||
+		move.From != "operate" {
+		t.Errorf("it is read as %+v, which asks %+v", move, move.Asks)
+	}
+	for says, change := range map[string][2]string{
+		"its program says both of each call": {"{for: admin}", "{for: admin, final: true}"},
+		"says to or final in asks":           {"{for: admin}", `{for: admin, to: "move it"}`},
+		"says writes beside asks":            {"    by: program\n", "    by: program\n    writes: true\n"},
+		"has a request of its own":           {"    by: program\n", "    by: program\n    post: \"{company.url}/api/moves\"\n"},
+	} {
+		if _, err := module.Parse([]byte(strings.Replace(file, change[0], change[1], 1))); err == nil || !strings.Contains(err.Error(), says) {
+			t.Errorf("it is taken with %q, or not told that it %s: %v", change[1], says, err)
+		}
 	}
 }

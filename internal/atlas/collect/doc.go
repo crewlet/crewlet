@@ -4,27 +4,25 @@
 // found that the log does not hold yet (ADR-0129). Its first source reads
 // Cloudflare: the account's name, every zone, every A, AAAA and CNAME record
 // and every certificate pack, and its Workers, Pages projects, R2 buckets and
-// Tunnels by name where the token holds their optional read groups. Its second reads Datadog: the organization,
-// its monitors and their states, its service catalogue, its hosts and its
-// Synthetic tests. Its third reads GitHub (ADR-0131): every repository the
+// Tunnels by name where the token holds their optional read groups. Its second reads GitHub (ADR-0131): every repository the
 // agents' installations cover, its workflows and its deployment environments.
-// Its fourth reads the company's servers (ADR-0134): on each server that opts
+// Its third reads the company's servers (ADR-0134): on each server that opts
 // in, the ports it listens on and the containers it runs. That one is handed
 // to the worker by the engine rather than registered, since it runs commands
-// through the node's SSH runner. Its fifth reads GitLab (ADR-0135): every
+// through the node's SSH runner. Its fourth reads GitLab (ADR-0135): every
 // project of the company's group, its pipeline and its environments.
-// Its sixth and seventh read Google Cloud and Scaleway (ADR-0137): every
+// Its fifth and sixth read Google Cloud and Scaleway (ADR-0137): every
 // project as an account, and what a Google Cloud project's enabled APIs say
 // it is used for; where a company asks, Scaleway's products are read too,
-// under an IAM application made for the atlas (ADR-0144). Its eighth reads
+// under an IAM application made for the atlas (ADR-0144). Its seventh reads
 // Atlassian (ADR-0138): every site of the organization as an account, and
 // each product as what its account does.
-// Its ninth asks Slack (ADR-0139) for the workspace's own id and name, with a
-// bot token one of the agents already holds. Its tenth reads AWS (ADR-0148), as a role of its own that the company adds
+// Its eighth asks Slack (ADR-0139) for the workspace's own id and name, with a
+// bot token one of the agents already holds. Its ninth reads AWS (ADR-0148), as a role of its own that the company adds
 // to its stack by choice: the Regions in use, instances, databases, load
 // balancers, queues, buckets and public DNS. Google Cloud's source also
 // searches what each project runs (ADR-0149), as a service account of its
-// own, where the company asks. Its eleventh reads DigitalOcean (ADR-0146), with
+// own, where the company asks. Its tenth reads DigitalOcean (ADR-0146), with
 // a read-only token a person makes for the atlas alone, since the vendor gives the
 // company no credential of its own: a team's resources and the names that point at
 // them.

@@ -22,12 +22,12 @@ var at = time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC)
 func yes() *bool { b := true; return &b }
 func no() *bool  { b := false; return &b }
 
-// company is one agent seat, sre, with its Datadog block, plus a human seat.
-func company(block *config.RoleDatadog) *config.Company {
+// company is one agent seat, sre, with its block at the robots, plus a human seat.
+func company(block *config.RoleConnection) *config.Company {
 	return &config.Company{
 		Name: "Acme",
 		Roles: []config.Role{
-			{Name: "SRE", Handle: "sre", Integrations: config.RoleIntegrations{Datadog: block}},
+			{Name: "SRE", Handle: "sre", Integrations: atRobots(block)},
 			{Name: "Founder", Handle: "founder", Kind: org.KindHuman},
 		},
 	}
@@ -42,7 +42,7 @@ type harness struct {
 
 func newHarness() *harness {
 	return &harness{
-		v:      seataccesstest.NewVendor(integration.KindDatadog, "APP_KEY"),
+		v:      seataccesstest.NewVendor(robotsKind, "APP_KEY"),
 		ledger: seataccesstest.NewLedger(),
 		sink:   seataccesstest.NewSink(),
 	}
@@ -64,7 +64,7 @@ func (h *harness) sync(t *testing.T, c *config.Company, asks map[string]seatacce
 
 func (h *harness) record(t *testing.T) seataccess.Record {
 	t.Helper()
-	rec, ok := h.ledger.Record(integration.KindDatadog, "sre")
+	rec, ok := h.ledger.Record(robotsKind, "sre")
 	if !ok {
 		t.Fatal("the ledger holds no record for sre")
 	}
@@ -76,30 +76,30 @@ func (h *harness) record(t *testing.T) seataccess.Record {
 func TestSyncCreatesSealsAndRecords(t *testing.T) {
 	t.Parallel()
 	h := newHarness()
-	report := h.sync(t, company(&config.RoleDatadog{Enabled: yes(), Role: "a"}), nil)
+	report := h.sync(t, company(&config.RoleConnection{Enabled: yes(), Level: "a"}), nil)
 	if len(report.Findings) != 0 {
 		t.Fatalf("findings = %+v, want none", report.Findings)
 	}
-	if _, ok := h.sink.Held("DATADOG_APP_KEY_SRE"); !ok {
-		t.Fatal("nothing sealed under DATADOG_APP_KEY_SRE")
+	if _, ok := h.sink.Held("ROBOTS_APP_KEY_SRE"); !ok {
+		t.Fatal("nothing sealed under ROBOTS_APP_KEY_SRE")
 	}
 	rec := h.record(t)
 	if rec.Account == nil || rec.Account.State != seataccess.AccountActive || rec.Account.CreatedByPass != "pass-1" {
 		t.Fatalf("account = %+v, want an active account created by pass-1", rec.Account)
 	}
-	if rec.Credential == nil || rec.Credential.Variable != "DATADOG_APP_KEY_SRE" || rec.Credential.By != "reconcile loop" {
+	if rec.Credential == nil || rec.Credential.Variable != "ROBOTS_APP_KEY_SRE" || rec.Credential.By != "reconcile loop" {
 		t.Fatalf("credential = %+v", rec.Credential)
 	}
-	lane := rec.Lanes[dd]
+	lane := rec.Lanes[robots]
 	if lane.Sync == nil || lane.Sync.Outcome != seataccess.OutcomeOK || lane.Applied == nil || lane.Applied.Level != "a" {
 		t.Fatalf("lane = %+v", lane)
 	}
-	if _, ok := h.ledger.Record(integration.KindDatadog, "founder"); ok {
+	if _, ok := h.ledger.Record(robotsKind, "founder"); ok {
 		t.Fatal("a human seat was recorded")
 	}
 	// A SECOND SYNC CHANGES NOTHING.
 	before := len(h.v.Applied)
-	h.sync(t, company(&config.RoleDatadog{Enabled: yes(), Role: "a"}), nil)
+	h.sync(t, company(&config.RoleConnection{Enabled: yes(), Level: "a"}), nil)
 	if len(h.v.Applied) != before {
 		t.Fatalf("a converged seat took steps: %v", h.v.Applied[before:])
 	}
@@ -110,12 +110,12 @@ func TestSyncCreatesSealsAndRecords(t *testing.T) {
 func TestSyncOffDisablesKeepsAndClears(t *testing.T) {
 	t.Parallel()
 	h := newHarness()
-	h.sync(t, company(&config.RoleDatadog{Enabled: yes(), Role: "a"}), nil)
-	h.sync(t, company(&config.RoleDatadog{Enabled: no(), Role: "a"}), nil)
+	h.sync(t, company(&config.RoleConnection{Enabled: yes(), Level: "a"}), nil)
+	h.sync(t, company(&config.RoleConnection{Enabled: no(), Level: "a"}), nil)
 	if h.v.Account("sre") == nil {
 		t.Fatal("off deleted the account")
 	}
-	if _, ok := h.sink.Held("DATADOG_APP_KEY_SRE"); ok {
+	if _, ok := h.sink.Held("ROBOTS_APP_KEY_SRE"); ok {
 		t.Fatal("off left the key sealed")
 	}
 	rec := h.record(t)
@@ -123,7 +123,7 @@ func TestSyncOffDisablesKeepsAndClears(t *testing.T) {
 		t.Fatalf("record = %+v, want a disabled account with nothing sealed", rec)
 	}
 	// AND BACK ON needs no person: this engine disabled it.
-	h.sync(t, company(&config.RoleDatadog{Enabled: yes(), Role: "a"}), nil)
+	h.sync(t, company(&config.RoleConnection{Enabled: yes(), Level: "a"}), nil)
 	if rec := h.record(t); rec.Account.State != seataccess.AccountActive || rec.Credential == nil {
 		t.Fatalf("back on: record = %+v", rec)
 	}
@@ -133,13 +133,13 @@ func TestSyncOffDisablesKeepsAndClears(t *testing.T) {
 func TestSyncRestoresDriftAndReportsIt(t *testing.T) {
 	t.Parallel()
 	h := newHarness()
-	c := company(&config.RoleDatadog{Enabled: yes(), Role: "a"})
+	c := company(&config.RoleConnection{Enabled: yes(), Level: "a"})
 	h.sync(t, c, nil)
-	if err := h.v.Mutate("sre", func(a *seataccesstest.Account) { a.Level[dd] = "c" }); err != nil {
+	if err := h.v.Mutate("sre", func(a *seataccesstest.Account) { a.Level[robots] = "c" }); err != nil {
 		t.Fatal(err)
 	}
 	h.sync(t, c, nil)
-	if got := h.v.Account("sre").Level[dd]; got != "a" {
+	if got := h.v.Account("sre").Level[robots]; got != "a" {
 		t.Fatalf("level = %q, want the document's a restored", got)
 	}
 	if len(h.drifts) != 1 || h.drifts[0].Before.Level != "c" || h.drifts[0].After.Level != "a" {
@@ -151,13 +151,13 @@ func TestSyncRestoresDriftAndReportsIt(t *testing.T) {
 func TestSyncLeavesAHandDisabledAccountOff(t *testing.T) {
 	t.Parallel()
 	h := newHarness()
-	c := company(&config.RoleDatadog{Enabled: yes(), Role: "a"})
+	c := company(&config.RoleConnection{Enabled: yes(), Level: "a"})
 	h.sync(t, c, nil)
-	if err := h.v.Mutate("sre", func(a *seataccesstest.Account) { a.Enabled[dd] = false }); err != nil {
+	if err := h.v.Mutate("sre", func(a *seataccesstest.Account) { a.Enabled[robots] = false }); err != nil {
 		t.Fatal(err)
 	}
 	report := h.sync(t, c, nil)
-	if h.v.Account("sre").Enabled[dd] {
+	if h.v.Account("sre").Enabled[robots] {
 		t.Fatal("the sync turned a hand-disabled account back on")
 	}
 	// THE WAIT IS THE AGENT'S: its record carries it and its row says it,
@@ -165,11 +165,11 @@ func TestSyncLeavesAHandDisabledAccountOff(t *testing.T) {
 	if len(report.Findings) != 1 || report.Findings[0].Subject != "sre" || !report.Findings[0].Seat {
 		t.Fatalf("findings = %+v, want one for sre, marked as its seat's", report.Findings)
 	}
-	if got := h.record(t).Lanes[dd].Sync.Outcome; got != seataccess.OutcomeWaiting {
+	if got := h.record(t).Lanes[robots].Sync.Outcome; got != seataccess.OutcomeWaiting {
 		t.Fatalf("outcome = %q, want waiting on a person", got)
 	}
 	h.sync(t, c, map[string]seataccess.Ask{"sre": {Reenable: true}})
-	if !h.v.Account("sre").Enabled[dd] {
+	if !h.v.Account("sre").Enabled[robots] {
 		t.Fatal("Turn back on did not turn it back on")
 	}
 }
@@ -179,22 +179,22 @@ func TestSyncLeavesAHandDisabledAccountOff(t *testing.T) {
 func TestSyncRemovesOnlyWhenOff(t *testing.T) {
 	t.Parallel()
 	h := newHarness()
-	h.sync(t, company(&config.RoleDatadog{Enabled: yes(), Role: "a"}), nil)
+	h.sync(t, company(&config.RoleConnection{Enabled: yes(), Level: "a"}), nil)
 	_, err := seataccess.Sync(t.Context(), seataccess.SyncInput{
 		Fleet:  fleettime.New(nil, nil),
-		Vendor: h.v, Open: seataccess.OpenInput{Config: company(&config.RoleDatadog{Enabled: yes(), Role: "a"})},
+		Vendor: h.v, Open: seataccess.OpenInput{Config: company(&config.RoleConnection{Enabled: yes(), Level: "a"})},
 		Ledger: h.ledger, Sink: h.sink, Asks: map[string]seataccess.Ask{"sre": {Remove: true}},
 	})
 	if !errors.Is(err, seataccess.ErrStillOn) {
 		t.Fatalf("a remove while on = %v, want ErrStillOn", err)
 	}
-	off := company(&config.RoleDatadog{Enabled: no(), Role: "a"})
+	off := company(&config.RoleConnection{Enabled: no(), Level: "a"})
 	h.sync(t, off, nil)
 	h.sync(t, off, map[string]seataccess.Ask{"sre": {Remove: true}})
 	if h.v.Account("sre") != nil {
 		t.Fatal("remove left the account")
 	}
-	if _, ok := h.ledger.Record(integration.KindDatadog, "sre"); ok {
+	if _, ok := h.ledger.Record(robotsKind, "sre"); ok {
 		t.Fatal("remove left the ledger record")
 	}
 }
@@ -203,9 +203,9 @@ func TestSyncRemovesOnlyWhenOff(t *testing.T) {
 func TestSyncTurnsOffASeatThatLeftTheDocument(t *testing.T) {
 	t.Parallel()
 	h := newHarness()
-	h.sync(t, company(&config.RoleDatadog{Enabled: yes(), Role: "a"}), nil)
+	h.sync(t, company(&config.RoleConnection{Enabled: yes(), Level: "a"}), nil)
 	h.sync(t, &config.Company{Name: "Acme"}, nil)
-	if acct := h.v.Account("sre"); acct == nil || acct.Enabled[dd] {
+	if acct := h.v.Account("sre"); acct == nil || acct.Enabled[robots] {
 		t.Fatalf("account = %+v, want it kept and disabled", acct)
 	}
 	if rec := h.record(t); rec.Account.State != seataccess.AccountDisabled {
@@ -217,7 +217,7 @@ func TestSyncTurnsOffASeatThatLeftTheDocument(t *testing.T) {
 func TestSyncRecreatesAnAccountDeletedAtTheVendor(t *testing.T) {
 	t.Parallel()
 	h := newHarness()
-	c := company(&config.RoleDatadog{Enabled: yes(), Role: "a"})
+	c := company(&config.RoleConnection{Enabled: yes(), Level: "a"})
 	h.sync(t, c, nil)
 	first := h.record(t).Account.ID
 	h.v.Delete("sre")
@@ -232,15 +232,15 @@ func TestSyncRecreatesAnAccountDeletedAtTheVendor(t *testing.T) {
 func TestSyncRevokesAMintItCannotSeal(t *testing.T) {
 	t.Parallel()
 	h := newHarness()
-	h.sink.FailRecord = map[string]error{"DATADOG_APP_KEY_SRE": errors.New("store unavailable")}
-	report := h.sync(t, company(&config.RoleDatadog{Enabled: yes(), Role: "a"}), nil)
+	h.sink.FailRecord = map[string]error{"ROBOTS_APP_KEY_SRE": errors.New("store unavailable")}
+	report := h.sync(t, company(&config.RoleConnection{Enabled: yes(), Level: "a"}), nil)
 	if len(h.v.Revoked) != 1 {
 		t.Fatalf("revoked = %v, want the minted key revoked", h.v.Revoked)
 	}
 	if len(report.Findings) != 1 || !strings.Contains(report.Findings[0].Detail, "store unavailable") {
 		t.Fatalf("findings = %+v, want the failed seal reported", report.Findings)
 	}
-	if got := h.record(t).Lanes[dd].Sync.Outcome; got != seataccess.OutcomeFailed {
+	if got := h.record(t).Lanes[robots].Sync.Outcome; got != seataccess.OutcomeFailed {
 		t.Fatalf("outcome = %q, want failed", got)
 	}
 }
@@ -249,15 +249,13 @@ func TestSyncRevokesAMintItCannotSeal(t *testing.T) {
 func TestSyncRefusesASinkTheCompanyNames(t *testing.T) {
 	t.Parallel()
 	h := newHarness()
-	c := company(&config.RoleDatadog{Enabled: yes(), Role: "a"})
-	c.Integrations.Datadog = &config.Datadog{Enabled: true, Provisioning: &config.DatadogProvisioning{
-		AppKey: "${DATADOG_APP_KEY_SRE}",
-	}}
+	c := company(&config.RoleConnection{Enabled: yes(), Level: "a"})
+	c.Integrations.Connections = map[string]config.Connection{"robots": {Settings: map[string]any{"key": "${ROBOTS_APP_KEY_SRE}"}}}
 	report := h.sync(t, c, nil)
 	if len(h.v.Applied) != 0 {
 		t.Fatalf("applied %v, want nothing", h.v.Applied)
 	}
-	if len(report.Findings) != 1 || !strings.Contains(report.Findings[0].Detail, "DATADOG_APP_KEY_SRE") {
+	if len(report.Findings) != 1 || !strings.Contains(report.Findings[0].Detail, "ROBOTS_APP_KEY_SRE") {
 		t.Fatalf("findings = %+v, want the shared name reported", report.Findings)
 	}
 }
@@ -271,15 +269,13 @@ func TestSyncRefusesASinkTheCompanyNames(t *testing.T) {
 func TestADryRunReportsASharedSinkAndKeepsTheLastSync(t *testing.T) {
 	t.Parallel()
 	h := newHarness()
-	h.sync(t, company(&config.RoleDatadog{Enabled: no(), Role: "a"}), nil)
-	written := h.record(t).Lanes[dd].Sync
+	h.sync(t, company(&config.RoleConnection{Enabled: no(), Level: "a"}), nil)
+	written := h.record(t).Lanes[robots].Sync
 	if written == nil {
 		t.Fatal("the writing sync recorded no result")
 	}
-	c := company(&config.RoleDatadog{Enabled: yes(), Role: "a"})
-	c.Integrations.Datadog = &config.Datadog{Enabled: true, Provisioning: &config.DatadogProvisioning{
-		AppKey: "${DATADOG_APP_KEY_SRE}",
-	}}
+	c := company(&config.RoleConnection{Enabled: yes(), Level: "a"})
+	c.Integrations.Connections = map[string]config.Connection{"robots": {Settings: map[string]any{"key": "${ROBOTS_APP_KEY_SRE}"}}}
 	dry := at.Add(10 * time.Minute)
 	report, err := seataccess.Sync(t.Context(), seataccess.SyncInput{
 		Fleet:  fleettime.New(func() time.Time { return dry }, nil),
@@ -289,13 +285,13 @@ func TestADryRunReportsASharedSinkAndKeepsTheLastSync(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Sync: %v", err)
 	}
-	lane := h.record(t).Lanes[dd]
+	lane := h.record(t).Lanes[robots]
 	if lane.Sync == nil || lane.Sync.Outcome != written.Outcome || !lane.Sync.At.Equal(written.At) ||
 		!lane.ObservedAt.Equal(dry) {
 		t.Fatalf("lane = %+v, want the writing sync's result kept and the check moved to %v", lane, dry)
 	}
 	if len(report.Findings) != 1 || report.Findings[0].Seat ||
-		!strings.Contains(report.Findings[0].Detail, "DATADOG_APP_KEY_SRE") {
+		!strings.Contains(report.Findings[0].Detail, "ROBOTS_APP_KEY_SRE") {
 		t.Fatalf("findings = %+v, want the shared name reported on the integration", report.Findings)
 	}
 	if len(h.v.Applied) != 0 {
@@ -312,23 +308,23 @@ func TestADryRunReportsASharedSinkAndKeepsTheLastSync(t *testing.T) {
 func TestAWritingSyncRecordsTheVendorsNamesForTheGrant(t *testing.T) {
 	t.Parallel()
 	h := newHarness()
-	h.sync(t, company(&config.RoleDatadog{Enabled: yes(), Role: "c"}), nil)
-	words := h.record(t).Lanes[dd].Words
+	h.sync(t, company(&config.RoleConnection{Enabled: yes(), Level: "c"}), nil)
+	words := h.record(t).Lanes[robots].Words
 	if words == nil || len(words.Levels) != 1 || words.Levels[0].ID != "c" || words.Levels[0].Name != "C" ||
 		words.Levels[0].Administers {
 		t.Fatalf("words = %+v, want the vendor's name for level c alone", words)
 	}
 	if _, err := seataccess.Sync(t.Context(), seataccess.SyncInput{Vendor: h.v,
 		Fleet:  fleettime.New(func() time.Time { return at.Add(time.Minute) }, nil),
-		Open:   seataccess.OpenInput{Config: company(&config.RoleDatadog{Enabled: yes(), Role: "c"})},
+		Open:   seataccess.OpenInput{Config: company(&config.RoleConnection{Enabled: yes(), Level: "c"})},
 		Ledger: h.ledger, Now: func() time.Time { return at.Add(time.Minute) }}); err != nil {
 		t.Fatalf("Sync: %v", err)
 	}
-	if kept := h.record(t).Lanes[dd].Words; kept == nil || kept.Levels[0].Name != "C" {
+	if kept := h.record(t).Lanes[robots].Words; kept == nil || kept.Levels[0].Name != "C" {
 		t.Fatalf("a dry run left words %+v, want the writing sync's kept", kept)
 	}
-	h.sync(t, company(&config.RoleDatadog{Enabled: yes(), Role: "b"}), nil)
-	if moved := h.record(t).Lanes[dd].Words; moved == nil || moved.Levels[0].Name != "B" {
+	h.sync(t, company(&config.RoleConnection{Enabled: yes(), Level: "b"}), nil)
+	if moved := h.record(t).Lanes[robots].Words; moved == nil || moved.Levels[0].Name != "B" {
 		t.Fatalf("after the level moved, words = %+v, want level b's name", moved)
 	}
 }
@@ -339,66 +335,15 @@ func TestAWritingSyncRecordsTheVendorsNamesForTheGrant(t *testing.T) {
 func TestASharedSinkStillLetsTheSeatBeTurnedOff(t *testing.T) {
 	t.Parallel()
 	h := newHarness()
-	h.sync(t, company(&config.RoleDatadog{Enabled: yes(), Role: "a"}), nil)
-	c := company(&config.RoleDatadog{Enabled: no(), Role: "a"})
-	c.Integrations.Datadog = &config.Datadog{Enabled: true, Provisioning: &config.DatadogProvisioning{
-		AppKey: "${DATADOG_APP_KEY_SRE}",
-	}}
+	h.sync(t, company(&config.RoleConnection{Enabled: yes(), Level: "a"}), nil)
+	c := company(&config.RoleConnection{Enabled: no(), Level: "a"})
+	c.Integrations.Connections = map[string]config.Connection{"robots": {Settings: map[string]any{"key": "${ROBOTS_APP_KEY_SRE}"}}}
 	h.sync(t, c, nil)
-	if acct := h.v.Account("sre"); acct == nil || acct.Enabled[dd] {
+	if acct := h.v.Account("sre"); acct == nil || acct.Enabled[robots] {
 		t.Fatalf("account = %+v, want it turned off", acct)
 	}
-	if slices.Contains(h.sink.Forgotten, "DATADOG_APP_KEY_SRE") {
+	if slices.Contains(h.sink.Forgotten, "ROBOTS_APP_KEY_SRE") {
 		t.Fatal("the off cleared a name the company block still reads")
-	}
-}
-
-// WHILE A COMPANY CREDENTIAL MAY STILL HOLD THE AGENT'S VALUE (D12), nothing
-// that would stop that value working is taken: the step waits on a person,
-// until the credential is written after the migration found it. Absent the
-// store's answer, the hold stays.
-//
-// Mutation: drop the hold, and turning the agent off cuts the company
-// setting off with it.
-func TestSyncHoldsWhatWouldRetireASharedCredentialUntilItIsReplaced(t *testing.T) {
-	t.Parallel()
-	h := newHarness()
-	h.sync(t, company(&config.RoleDatadog{Enabled: yes(), Role: "a"}), nil)
-	rec := h.record(t)
-	rec.SharedCredential = &seataccess.SharedCredential{Variable: "DATADOG_APP_KEY", RaisedAt: at}
-	if err := h.ledger.Put(t.Context(), rec); err != nil {
-		t.Fatal(err)
-	}
-	off := company(&config.RoleDatadog{Enabled: no(), Role: "a"})
-	syncWith := func(written seataccess.Written) {
-		t.Helper()
-		if _, err := seataccess.Sync(t.Context(), seataccess.SyncInput{
-			Fleet:  fleettime.New(func() time.Time { return at }, nil),
-			Vendor: h.v, Open: seataccess.OpenInput{Config: off}, Ledger: h.ledger, Sink: h.sink,
-			Now: func() time.Time { return at }, Written: written,
-		}); err != nil {
-			t.Fatalf("Sync: %v", err)
-		}
-	}
-
-	for name, written := range map[string]seataccess.Written{
-		"no answer": nil,
-		"not since": func(context.Context, string) (time.Time, bool, error) { return at.Add(-time.Hour), true, nil },
-	} {
-		syncWith(written)
-		if acct := h.v.Account("sre"); acct == nil || !acct.Enabled[dd] {
-			t.Fatalf("%s: the account was turned off while the company credential may hold its key", name)
-		}
-		got := h.record(t).Lanes[dd].Sync
-		if got.Outcome != seataccess.OutcomeWaiting || got.Error == nil ||
-			got.Error.Actor != seataccess.ByYou || !strings.Contains(got.Error.Remedy, "DATADOG_APP_KEY") {
-			t.Fatalf("%s: sync = %+v, want a person's step naming the credential to replace", name, got)
-		}
-	}
-
-	syncWith(func(context.Context, string) (time.Time, bool, error) { return at.Add(time.Hour), true, nil })
-	if acct := h.v.Account("sre"); acct == nil || acct.Enabled[dd] {
-		t.Fatalf("account = %+v, want it turned off once the credential was replaced", acct)
 	}
 }
 
@@ -408,21 +353,21 @@ func TestSyncHoldsWhatWouldRetireASharedCredentialUntilItIsReplaced(t *testing.T
 func TestAnAccountShownOnIsRecordedActive(t *testing.T) {
 	t.Parallel()
 	h := newHarness()
-	on := company(&config.RoleDatadog{Enabled: yes(), Role: "a"})
+	on := company(&config.RoleConnection{Enabled: yes(), Level: "a"})
 	h.sync(t, on, nil)
-	h.sync(t, company(&config.RoleDatadog{Enabled: no(), Role: "a"}), nil)
-	if err := h.v.Mutate("sre", func(a *seataccesstest.Account) { a.Enabled[dd] = true }); err != nil {
+	h.sync(t, company(&config.RoleConnection{Enabled: no(), Level: "a"}), nil)
+	if err := h.v.Mutate("sre", func(a *seataccesstest.Account) { a.Enabled[robots] = true }); err != nil {
 		t.Fatal(err)
 	}
 	h.sync(t, on, nil)
 	if got := h.record(t).Account.State; got != seataccess.AccountActive {
 		t.Fatalf("state = %q, want active once the vendor shows the account on", got)
 	}
-	if err := h.v.Mutate("sre", func(a *seataccesstest.Account) { a.Enabled[dd] = false }); err != nil {
+	if err := h.v.Mutate("sre", func(a *seataccesstest.Account) { a.Enabled[robots] = false }); err != nil {
 		t.Fatal(err)
 	}
 	h.sync(t, on, nil)
-	if acct := h.v.Account("sre"); acct.Enabled[dd] {
+	if acct := h.v.Account("sre"); acct.Enabled[robots] {
 		t.Fatal("an off made by hand was undone as if this engine had made it")
 	}
 }
@@ -433,8 +378,8 @@ func TestAnAccountShownOnIsRecordedActive(t *testing.T) {
 func TestAGoneAccountIsClosedOnlyOnceItsCredentialIsCleared(t *testing.T) {
 	t.Parallel()
 	h := newHarness()
-	c := company(&config.RoleDatadog{Enabled: no(), Role: "a"})
-	h.sync(t, company(&config.RoleDatadog{Enabled: yes(), Role: "a"}), nil)
+	c := company(&config.RoleConnection{Enabled: no(), Level: "a"})
+	h.sync(t, company(&config.RoleConnection{Enabled: yes(), Level: "a"}), nil)
 	h.v.Delete("sre")
 	h.sink.FailForget = errors.New("store unavailable")
 	h.sync(t, c, nil)
@@ -443,7 +388,7 @@ func TestAGoneAccountIsClosedOnlyOnceItsCredentialIsCleared(t *testing.T) {
 	}
 	h.sink.FailForget = nil
 	h.sync(t, c, nil)
-	if !slices.Contains(h.sink.Forgotten, "DATADOG_APP_KEY_SRE") {
+	if !slices.Contains(h.sink.Forgotten, "ROBOTS_APP_KEY_SRE") {
 		t.Fatalf("forgotten = %v, want the dead key cleared on the next pass", h.sink.Forgotten)
 	}
 }
@@ -452,7 +397,7 @@ func TestAGoneAccountIsClosedOnlyOnceItsCredentialIsCleared(t *testing.T) {
 func TestSyncReportsALevelTheVendorDoesNotOffer(t *testing.T) {
 	t.Parallel()
 	h := newHarness()
-	report := h.sync(t, company(&config.RoleDatadog{Enabled: yes(), Role: "gone"}), nil)
+	report := h.sync(t, company(&config.RoleConnection{Enabled: yes(), Level: "gone"}), nil)
 	if len(h.v.Applied) != 0 {
 		t.Fatalf("applied %v, want nothing", h.v.Applied)
 	}
@@ -466,8 +411,8 @@ func TestSyncReportsALevelTheVendorDoesNotOffer(t *testing.T) {
 func TestSyncRefusesAnEmptyScopeWhereTheLaneRequiresOne(t *testing.T) {
 	t.Parallel()
 	h := newHarness()
-	h.v.ScopeRequired = map[seataccess.Lane]bool{seataccess.LaneDatadog: true}
-	report := h.sync(t, company(&config.RoleDatadog{Enabled: yes(), Role: "a"}), nil)
+	h.v.ScopeRequired = map[seataccess.Lane]bool{robots: true}
+	report := h.sync(t, company(&config.RoleConnection{Enabled: yes(), Level: "a"}), nil)
 	if len(h.v.Applied) != 0 {
 		t.Fatalf("applied %v, want nothing", h.v.Applied)
 	}
@@ -476,8 +421,8 @@ func TestSyncRefusesAnEmptyScopeWhereTheLaneRequiresOne(t *testing.T) {
 		t.Fatalf("findings = %+v, want one saying the agent can reach nothing", report.Findings)
 	}
 	off := newHarness()
-	off.v.ScopeRequired = map[seataccess.Lane]bool{seataccess.LaneDatadog: true}
-	if report := off.sync(t, company(&config.RoleDatadog{Enabled: no()}), nil); len(report.Findings) != 0 {
+	off.v.ScopeRequired = map[seataccess.Lane]bool{robots: true}
+	if report := off.sync(t, company(&config.RoleConnection{Enabled: no()}), nil); len(report.Findings) != 0 {
 		t.Errorf("an agent that is off was refused: %+v", report.Findings)
 	}
 }
@@ -488,10 +433,10 @@ func TestSyncReportsAVendorRefusal(t *testing.T) {
 	h := newHarness()
 	h.v.Refuse[seataccess.OpCreate] = &seataccess.Refusal{
 		Said: "Forbidden: user_access_manage is required", Remedy: "Grant the key's user that permission",
-		Actor: seataccess.ByYou, ActionURL: "https://app.datadoghq.com/organization-settings/users",
+		Actor: seataccess.ByYou, ActionURL: "https://robots.example.com/users",
 	}
-	h.sync(t, company(&config.RoleDatadog{Enabled: yes(), Role: "a"}), nil)
-	got := h.record(t).Lanes[dd].Sync
+	h.sync(t, company(&config.RoleConnection{Enabled: yes(), Level: "a"}), nil)
+	got := h.record(t).Lanes[robots].Sync
 	if got.Outcome != seataccess.OutcomeFailed || got.Error == nil || got.Error.Step != seataccess.VerbCreate ||
 		got.Error.Actor != seataccess.ByYou || got.Error.ActionURL == "" {
 		t.Fatalf("sync = %+v", got)
@@ -504,7 +449,7 @@ func TestSyncWithNoSinkIsADryRun(t *testing.T) {
 	h := newHarness()
 	_, err := seataccess.Sync(t.Context(), seataccess.SyncInput{
 		Fleet:  fleettime.New(nil, nil),
-		Vendor: h.v, Open: seataccess.OpenInput{Config: company(&config.RoleDatadog{Enabled: yes(), Role: "a"})},
+		Vendor: h.v, Open: seataccess.OpenInput{Config: company(&config.RoleConnection{Enabled: yes(), Level: "a"})},
 		Ledger: h.ledger,
 	})
 	if err != nil {
@@ -521,7 +466,7 @@ func TestSyncWithNoSinkIsADryRun(t *testing.T) {
 func TestEveryPassMovesTheCheckAndOnlyAWritingSyncMovesTheSync(t *testing.T) {
 	t.Parallel()
 	h := newHarness()
-	c := company(&config.RoleDatadog{Enabled: yes(), Role: "a"})
+	c := company(&config.RoleConnection{Enabled: yes(), Level: "a"})
 	pass := func(write bool, now time.Time, vendor seataccess.Vendor) {
 		t.Helper()
 		in := seataccess.SyncInput{
@@ -538,7 +483,7 @@ func TestEveryPassMovesTheCheckAndOnlyAWritingSyncMovesTheSync(t *testing.T) {
 	}
 	clocks := func() (observed, synced time.Time) {
 		t.Helper()
-		lr := h.record(t).Lanes[dd]
+		lr := h.record(t).Lanes[robots]
 		if lr.Sync == nil {
 			t.Fatalf("lane = %+v, want a sync recorded", lr)
 		}
@@ -573,7 +518,7 @@ func TestEveryPassMovesTheCheckAndOnlyAWritingSyncMovesTheSync(t *testing.T) {
 func TestSyncDisconnectTurnsEverySeatOff(t *testing.T) {
 	t.Parallel()
 	h := newHarness()
-	c := company(&config.RoleDatadog{Enabled: yes(), Role: "a"})
+	c := company(&config.RoleConnection{Enabled: yes(), Level: "a"})
 	h.sync(t, c, nil)
 	_, err := seataccess.Sync(t.Context(), seataccess.SyncInput{
 		Fleet:  fleettime.New(nil, nil),
@@ -586,7 +531,7 @@ func TestSyncDisconnectTurnsEverySeatOff(t *testing.T) {
 	if h.v.Account("sre") != nil {
 		t.Fatal("a disconnect asked to remove left the account")
 	}
-	if !slices.Contains(h.sink.Forgotten, "DATADOG_APP_KEY_SRE") {
+	if !slices.Contains(h.sink.Forgotten, "ROBOTS_APP_KEY_SRE") {
 		t.Fatalf("forgotten = %v, want the key cleared", h.sink.Forgotten)
 	}
 }
@@ -612,22 +557,22 @@ func TestSyncReportsACompanyTheVendorRefusesAsOneFinding(t *testing.T) {
 	t.Parallel()
 	h := newHarness()
 	h.v.OpenErr = &seataccess.Refusal{
-		Said: "Datadog refuses the organization's API key", Remedy: "Make a new API key, or correct the one named",
-		Actor: seataccess.ByYou, ActionURL: "https://app.datadoghq.com/organization-settings/api-keys",
+		Said: "Acme Robots refuses the organization's API key", Remedy: "Make a new API key, or correct the one named",
+		Actor: seataccess.ByYou, ActionURL: "https://robots.example.com/api-keys",
 	}
-	report := h.sync(t, company(&config.RoleDatadog{Enabled: yes(), Role: "a"}), nil)
+	report := h.sync(t, company(&config.RoleConnection{Enabled: yes(), Level: "a"}), nil)
 	if len(report.Findings) != 1 {
 		t.Fatalf("findings = %+v, want the one refusal", report.Findings)
 	}
 	f := report.Findings[0]
 	if f.Kind != integration.FindingIdentityFailed || f.Subject != "" ||
-		f.Detail != "Datadog refuses the organization's API key" || f.Remedy == "" || f.ActionURL == "" {
+		f.Detail != "Acme Robots refuses the organization's API key" || f.Remedy == "" || f.ActionURL == "" {
 		t.Errorf("finding = %+v, want the vendor's reason, remedy and page on the integration", f)
 	}
 	if len(h.v.Applied) != 0 || len(report.Records) != 0 {
 		t.Errorf("a refused company was synced: applied %v, records %v", h.v.Applied, report.Records)
 	}
-	if _, ok := h.ledger.Record(integration.KindDatadog, "sre"); ok {
+	if _, ok := h.ledger.Record(robotsKind, "sre"); ok {
 		t.Error("a refused company wrote the ledger")
 	}
 
@@ -647,8 +592,8 @@ func TestSyncReportsACompanyTheVendorRefusesAsOneFinding(t *testing.T) {
 func TestSyncAdoptsAnAccountItHasNoRecordOf(t *testing.T) {
 	t.Parallel()
 	h := newHarness()
-	before := h.v.Seed("sre", "b", nil, dd)
-	h.sync(t, company(&config.RoleDatadog{Enabled: yes(), Role: "a"}), nil)
+	before := h.v.Seed("sre", "b", nil, robots)
+	h.sync(t, company(&config.RoleConnection{Enabled: yes(), Level: "a"}), nil)
 	for _, step := range h.v.Applied {
 		if strings.Contains(step, "/create/") {
 			t.Fatalf("applied %v: an existing account was created again", h.v.Applied)
@@ -658,7 +603,7 @@ func TestSyncAdoptsAnAccountItHasNoRecordOf(t *testing.T) {
 	if rec.Account == nil || !rec.Account.Adopted || rec.Account.ID != before.ID {
 		t.Fatalf("account = %+v, want %s adopted", rec.Account, before.ID)
 	}
-	if got := h.v.Account("sre").Level[dd]; got != "a" {
+	if got := h.v.Account("sre").Level[robots]; got != "a" {
 		t.Fatalf("level = %q, want the document's a", got)
 	}
 }
@@ -668,38 +613,15 @@ func TestSyncAdoptsAnAccountItHasNoRecordOf(t *testing.T) {
 func TestSyncTakesNothingAwayWithoutALedgerRow(t *testing.T) {
 	t.Parallel()
 	h := newHarness()
-	h.v.Seed("sre", "a", nil, dd)
-	off := company(&config.RoleDatadog{Enabled: no(), Role: "a"})
+	h.v.Seed("sre", "a", nil, robots)
+	off := company(&config.RoleConnection{Enabled: no(), Level: "a"})
 	h.sync(t, off, nil)
 	h.sync(t, off, map[string]seataccess.Ask{"sre": {Remove: true}})
 	if len(h.v.Applied) != 0 {
 		t.Fatalf("applied %v to an account the ledger never recorded", h.v.Applied)
 	}
-	if acct := h.v.Account("sre"); acct == nil || !acct.Enabled[dd] {
+	if acct := h.v.Account("sre"); acct == nil || !acct.Enabled[robots] {
 		t.Fatalf("account = %+v, want it untouched", acct)
-	}
-}
-
-// AN UNMIGRATED INTEGRATION IS LEFT ALONE: its document reads every seat as
-// off, so a sync makes no vendor call at all, not even opening a session, and
-// says why.
-func TestAnUnmigratedIntegrationGetsNoVendorCall(t *testing.T) {
-	t.Parallel()
-	h := newHarness()
-	h.v.Seed("sre", "a", nil, dd)
-	report, err := seataccess.Sync(t.Context(), seataccess.SyncInput{
-		Fleet:  fleettime.New(nil, nil),
-		Vendor: h.v, Open: seataccess.OpenInput{Config: company(nil)}, Ledger: h.ledger, Sink: h.sink,
-		Unmigrated: true,
-	})
-	if err != nil {
-		t.Fatalf("Sync: %v", err)
-	}
-	if h.v.Opened != 0 || len(h.v.Applied) != 0 {
-		t.Fatalf("opened %d sessions and applied %v, want none", h.v.Opened, h.v.Applied)
-	}
-	if len(report.Findings) != 1 || !strings.Contains(report.Findings[0].Detail, "migration") {
-		t.Fatalf("findings = %+v, want one saying the migration has not finished", report.Findings)
 	}
 }
 
@@ -708,15 +630,15 @@ func TestAnUnmigratedIntegrationGetsNoVendorCall(t *testing.T) {
 func TestSyncAdoptsACredentialSealedOutsideIt(t *testing.T) {
 	t.Parallel()
 	h := newHarness()
-	acct := h.v.Seed("sre", "a", nil, dd)
-	acct.Sealed = &seataccess.Credential{Variable: "DATADOG_APP_KEY_SRE", MintedAt: at}
-	h.sync(t, company(&config.RoleDatadog{Enabled: yes(), Role: "a"}), nil)
+	acct := h.v.Seed("sre", "a", nil, robots)
+	acct.Sealed = &seataccess.Credential{Variable: "ROBOTS_APP_KEY_SRE", MintedAt: at}
+	h.sync(t, company(&config.RoleConnection{Enabled: yes(), Level: "a"}), nil)
 	for _, step := range h.v.Applied {
 		if strings.Contains(step, "/mint/") {
 			t.Fatalf("applied %v: a sealed credential was minted over", h.v.Applied)
 		}
 	}
-	if rec := h.record(t); rec.Credential == nil || rec.Credential.Variable != "DATADOG_APP_KEY_SRE" {
+	if rec := h.record(t); rec.Credential == nil || rec.Credential.Variable != "ROBOTS_APP_KEY_SRE" {
 		t.Fatalf("credential = %+v, want the sealed one recorded", rec.Credential)
 	}
 }
@@ -753,13 +675,13 @@ func TestAStepIsHandedItsOpsEarlierResults(t *testing.T) {
 	t.Parallel()
 	h := newHarness()
 	h.v.StepsPerOp = map[seataccess.Op]int{seataccess.OpCreate: 2}
-	h.v.Did = map[seataccess.Op]string{seataccess.OpCreate: "Created crewlet-sre with Datadog Read Only Role"}
-	h.sync(t, company(&config.RoleDatadog{Enabled: yes(), Role: "a"}), nil)
+	h.v.Did = map[seataccess.Op]string{seataccess.OpCreate: "Created crewlet-sre with View"}
+	h.sync(t, company(&config.RoleConnection{Enabled: yes(), Level: "a"}), nil)
 	if !slices.Equal(h.v.Priors, []int{0, 1}) {
 		t.Fatalf("priors = %v, want the second step handed the first's result", h.v.Priors)
 	}
-	for _, step := range h.record(t).Lanes[dd].Sync.Steps {
-		if step.Text != "Created crewlet-sre with Datadog Read Only Role" {
+	for _, step := range h.record(t).Lanes[robots].Sync.Steps {
+		if step.Text != "Created crewlet-sre with View" {
 			t.Errorf("step text = %q, want the vendor's sentence", step.Text)
 		}
 	}
@@ -770,7 +692,7 @@ func TestAStepIsHandedItsOpsEarlierResults(t *testing.T) {
 func TestAStepIsHandedTheCredentialItsOpBeganWith(t *testing.T) {
 	t.Parallel()
 	h := newHarness()
-	on := company(&config.RoleDatadog{Enabled: yes(), Role: "a"})
+	on := company(&config.RoleConnection{Enabled: yes(), Level: "a"})
 	h.sync(t, on, nil)
 	rec := h.record(t)
 	rec.Credential.ID = "key-1"
@@ -817,9 +739,9 @@ func (s faultingSession) Observe(ctx context.Context, in seataccess.ObserveInput
 func TestASeatTheVendorCouldNotReadFaultsAlone(t *testing.T) {
 	t.Parallel()
 	h := newHarness()
-	c := company(&config.RoleDatadog{Enabled: yes(), Role: "a"})
+	c := company(&config.RoleConnection{Enabled: yes(), Level: "a"})
 	c.Roles = append(c.Roles, config.Role{Name: "Ops", Handle: "ops",
-		Integrations: config.RoleIntegrations{Datadog: &config.RoleDatadog{Enabled: yes(), Role: "a"}}})
+		Integrations: atRobots(&config.RoleConnection{Enabled: yes(), Level: "a"})})
 	report, err := seataccess.Sync(t.Context(), seataccess.SyncInput{
 		Fleet:  fleettime.New(func() time.Time { return at }, nil),
 		Vendor: faultingVendor{Vendor: h.v, fault: "ops"}, Open: seataccess.OpenInput{Config: c},
@@ -835,7 +757,7 @@ func TestASeatTheVendorCouldNotReadFaultsAlone(t *testing.T) {
 	if h.v.Account("ops") != nil {
 		t.Error("the unreadable seat was acted on from no answer")
 	}
-	ops, ok := h.ledger.Record(integration.KindDatadog, "ops")
+	ops, ok := h.ledger.Record(robotsKind, "ops")
 	if !ok {
 		t.Fatal("the unreadable seat's fault was not recorded")
 	}
@@ -850,7 +772,7 @@ func TestASeatTheVendorCouldNotReadFaultsAlone(t *testing.T) {
 	}
 }
 
-// A FINDING NAMES ITS LANE ONLY WHERE THE KIND HAS SEVERAL: Datadog's one
+// A FINDING NAMES ITS LANE ONLY WHERE THE KIND HAS SEVERAL: the robots' one
 // lane is the integration the list already names, and Jira is one of the two
 // products an Atlassian account is granted.
 func TestSyncNamesTheLaneOnlyWhereTheKindHasSeveral(t *testing.T) {
@@ -860,7 +782,7 @@ func TestSyncNamesTheLaneOnlyWhereTheKindHasSeveral(t *testing.T) {
 	}
 	h := newHarness()
 	h.v.Refuse[seataccess.OpCreate] = refusal()
-	report := h.sync(t, company(&config.RoleDatadog{Enabled: yes(), Role: "a"}), nil)
+	report := h.sync(t, company(&config.RoleConnection{Enabled: yes(), Level: "a"}), nil)
 	if len(report.Findings) != 1 || report.Findings[0].Detail != "the key may not manage users" {
 		t.Fatalf("findings = %+v, want the vendor's sentence alone", report.Findings)
 	}
@@ -897,18 +819,19 @@ func TestASettlingGrantHoldsTheToolNotTheSync(t *testing.T) {
 	const why = "the vendor is still applying the grant"
 	until := at.Add(10 * time.Minute)
 	h.v.Settle = map[seataccess.Op]*seataccess.StepSettling{seataccess.OpCreate: {Reason: why, Until: until}}
-	c := company(&config.RoleDatadog{Enabled: yes(), Role: "a"})
-	c.MCPServers = []config.MCPServer{{Name: "datadog", Transport: config.TransportHTTP,
-		URL: "https://mcp.datadoghq.com/v1/mcp", Shared: org.Off()}}
+	c := company(&config.RoleConnection{Enabled: yes(), Level: "a"})
+	c.MCPServers = []config.MCPServer{{Name: "gitlab", Transport: config.TransportHTTP,
+		URL: "https://mcp.gitlab.example.com/", Shared: org.Off(),
+		SeatCredentials: []config.SeatCredential{{Kind: "gitlab", Key: "PRIVATE-TOKEN"}}}}
 	if report := h.sync(t, c, nil); len(report.Findings) != 0 {
 		t.Fatalf("findings = %+v, want none: nobody owes a step", report.Findings)
 	}
-	lane := h.record(t).Lanes[dd]
+	lane := h.record(t).Lanes[robots]
 	if lane.Sync == nil || lane.Sync.Outcome != seataccess.OutcomeOK || lane.Settling == nil ||
 		lane.Settling.Reason != why || !lane.Settling.Until.Equal(fleetAt(at).DeadlineIn(10*time.Minute)) {
 		t.Fatalf("lane = %+v, want an OK sync whose grant is settling", lane)
 	}
-	want, _ := seataccess.DesiredOf(c, &c.Roles[0], dd)
+	want, _ := seataccess.DesiredOf(c, &c.Roles[0], robots)
 	for name, tc := range map[string]struct {
 		now    time.Time
 		tool   seataccess.ToolState
@@ -917,7 +840,8 @@ func TestASettlingGrantHoldsTheToolNotTheSync(t *testing.T) {
 		"while it settles":    {at, seataccess.ToolWaiting, why},
 		"once it has settled": {until, seataccess.ToolLive, ""},
 	} {
-		tool, reason := seataccess.ToolOf(c, "sre", dd, want, lane.Observed, lane.Settling, fleetAt(tc.now))
+		// READ AS GITLAB'S, whose tool is a server's: a module's is always the engine's own.
+		tool, reason := seataccess.ToolOf(c, "sre", seataccess.LaneGitLab, want, lane.Observed, lane.Settling, fleetAt(tc.now))
 		if tool != tc.tool || reason != tc.reason {
 			t.Errorf("%s: tool %q (%q), want %q (%q)", name, tool, reason, tc.tool, tc.reason)
 		}
@@ -931,7 +855,7 @@ func TestASettlingGrantHoldsTheToolNotTheSync(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("Sync: %v", err)
 	}
-	if got := h.record(t).Lanes[dd].Settling; got != nil {
+	if got := h.record(t).Lanes[robots].Settling; got != nil {
 		t.Errorf("a settling past its end is still recorded: %+v", got)
 	}
 }

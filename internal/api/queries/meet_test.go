@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/api/queries"
+	"github.com/crewlet/crewlet/internal/authz"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
@@ -300,6 +301,156 @@ func TestAMeetsRecordAndItsRowsAreAnsweredApart(t *testing.T) {
 		Meets: meet.NewStore(coordmemory.NewFleet())})
 	if _, err := r.Answer(everyGrant(t), "meet", map[string]any{"id": "ENG-4"}); !errors.Is(err, queries.ErrBadParams) {
 		t.Errorf("an id that is no meet's answered %v, want ErrBadParams", err)
+	}
+}
+
+// undecidedChart is a [leadsChart] that cannot place the seats it names.
+type undecidedChart struct {
+	leadsChart
+	unplaced []string
+}
+
+func (c undecidedChart) Leads(ctx context.Context, actor, subject string) (bool, error) {
+	if slices.Contains(c.unplaced, subject) {
+		return false, authz.ErrNoChart
+	}
+	return c.leadsChart.Leads(ctx, actor, subject)
+}
+
+// A MEET IS READ BY THE TRAIL OF ANY SEAT IT NAMES: an admin, and the lead of one that
+// called it or was called, joined or not, holding no app. That seat reads all of it.
+//
+// A record that is gone, or that names nobody a caller leads, refuses them in the same
+// words, naming admin: an admin still reads what the log holds. One that cannot be read,
+// or a seat this node cannot place, is unavailable and never a refusal, unless another
+// seat admits the caller or they lead nobody at all.
+//
+// Mutations, each red: decide on the caller's seat alone, or on those that joined; ask
+// that every seat's trail be theirs; read the record before the caller is known to lead
+// anybody; answer a lead from the rows of a purged meet.
+func TestAMeetIsReadByTheTrailOfASeatItNames(t *testing.T) {
+	t.Parallel()
+	fleet, a, _ := twoNodes(t)
+	held := meet.NewStore(coordmemory.NewFleet())
+	at := meetOpened()
+	m := recordMeet(t, held, "lead", []string{"eng", "qa", "ops"}, at, func(m *meet.Meet) {
+		m.Participants[1].State, m.Participants[2].State = meet.StateJoined, meet.StateLeft
+		m.Participants[3].State, m.Participants[3].Reason = meet.StateDeclined, meet.ReasonConversationHeld
+	})
+	publish(t, a, "said", at.Add(time.Minute), types.MeetMessageSent{MeetID: m.ID, Seq: 1, Sender: "lead",
+		Content: "can we ship friday?", TurnID: "turn-lead"})
+	gone := meet.NewStore(coordmemory.NewFleet())
+	leads := func(seat string) leadsChart { return leadsChart{lead: "ana", report: seat} }
+	for _, c := range []struct {
+		name    string
+		caller  context.Context
+		records queries.MeetRecords
+		chart   authz.Chart
+		// record is whether the answer holds the record beside the one message.
+		record  bool
+		refused bool
+		err     error
+	}{
+		{"an admin", asGrants(t, "", iam.GrantAdmin), held, flatChart{}, true, false, nil},
+		{"a member's lead, holding no app", asSeat(t, "ana"), held, leads("eng"), true, false, nil},
+		{"the lead of one that left", asSeat(t, "ana"), held, leads("qa"), true, false, nil},
+		{"the lead of one that declined", asSeat(t, "ana"), held, leads("ops"), true, false, nil},
+		{"the lead of the one that called it", asSeat(t, "ana"), held, leads("lead"), true, false, nil},
+		{"the lead of a seat not called", asSeat(t, "ana"), held, leads("pm"), false, true, nil},
+		{"every app, leading nobody", asSeat(t, "ana", iam.Apps...), held, flatChart{}, false, true, nil},
+		{"an admin, once it is purged", asGrants(t, "", iam.GrantAdmin), gone, flatChart{}, false, false, nil},
+		{"a member's lead, once it is purged", asSeat(t, "ana"), gone, leads("eng"), false, true, nil},
+		{"an admin, on a record that cannot be read", asGrants(t, "", iam.GrantAdmin), brokenMeets{}, flatChart{},
+			false, false, nil},
+		{"a lead, on a record that cannot be read", asSeat(t, "ana"), brokenMeets{}, leads("eng"), false, false,
+			queries.ErrUnavailable},
+		{"leading nobody, on a record that cannot be read", asSeat(t, "ana"), brokenMeets{}, flatChart{}, false,
+			true, nil},
+		{"on a node with no chart yet", asSeat(t, "ana"), held, authz.NoChart{}, false, false,
+			queries.ErrUnavailable},
+		{"a member's lead, another member not placed yet", asSeat(t, "ana"), held,
+			undecidedChart{leads("eng"), []string{"lead", "qa"}}, true, false, nil},
+		{"a lead of none it can place, one member not placed yet", asSeat(t, "ana"), held,
+			undecidedChart{leads("pm"), []string{"eng"}}, false, false, queries.ErrUnavailable},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			r := registryOver(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Events: fleet, Meets: c.records,
+				Chart: c.chart})
+			got, err := r.Answer(c.caller, "meet", map[string]any{"id": m.ID.String()})
+			var refusal *queries.Refusal
+			switch {
+			case c.err != nil:
+				if !errors.Is(err, c.err) {
+					t.Fatalf("answered %v, want %v", err, c.err)
+				}
+			case c.refused:
+				if !errors.As(err, &refusal) || refusal.What != "meet" ||
+					!slices.Equal(refusal.Grants, []iam.Grant{iam.GrantAdmin}) {
+					t.Fatalf("answered %v, want a refusal of the meet naming [admin]", err)
+				}
+			default:
+				ans, ok := got.(queries.MeetAnswer)
+				if err != nil || !ok || (ans.Meet != nil) != c.record || len(ans.Messages) != 1 {
+					t.Fatalf("answered %+v, %v; want the record %v beside its one message", got, err, c.record)
+				}
+			}
+		})
+	}
+}
+
+// WHAT A MEET IS ABOUT, AND WHERE ITS OUTCOME WENT, ARE THEIR APP'S to show: a lead
+// reads their agent's meets whether or not they use Worklet, and a meet is no way into
+// it (ADR-0033). The same lead holding the app is shown both, in the list and on the
+// meet's page, whose words for the place come from the log.
+//
+// Mutation: show an object by any app the reader holds, mask only one of the two, or
+// only one of the two answers.
+func TestAMeetNamesAnObjectOnlyToItsApp(t *testing.T) {
+	t.Parallel()
+	chart := leadsChart{lead: "ana", report: "eng"}
+	for kind, app := range map[named.Kind]iam.Grant{
+		named.WorkItem: iam.GrantWorklet, named.Page: iam.GrantDoclet, named.Change: iam.GrantGitlet,
+		named.Commit: iam.GrantGitlet, named.Repository: iam.GrantGitlet, named.Room: iam.GrantChatlet, named.Turn: "",
+	} {
+		fleet, a, _ := twoNodes(t)
+		records := meet.NewStore(coordmemory.NewFleet())
+		at := meetOpened()
+		m := recordMeet(t, records, "lead", []string{"eng"}, at, func(m *meet.Meet) {
+			m.Participants[1].State = meet.StateJoined
+			m.Work, m.OutcomePosted = meet.Ref{Kind: kind, ID: "o-1"}, &meet.Ref{Kind: kind, ID: "o-2"}
+			m.ClosedAt, m.ClosedBy, m.CloseReason = at.Add(time.Minute), "lead", meet.CloseOutcome
+		})
+		publish(t, a, "posted", at.Add(2*time.Minute), types.MeetOutcomePosted{MeetID: m.ID, Seat: "lead",
+			On: named.Ref{Kind: kind, ID: "o-2", Text: "The place"}, TurnID: "turn-lead"})
+		r := registryOver(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Events: fleet, Meets: records,
+			Chart: chart})
+		others := slices.DeleteFunc(slices.Clone(iam.Apps), func(g iam.Grant) bool { return g == app })
+		var alone []iam.Grant
+		if app != "" {
+			alone = []iam.Grant{app}
+		}
+		for _, tc := range []struct {
+			holding []iam.Grant
+			shown   bool
+		}{{others, app == ""}, {alone, true}} {
+			ctx := asSeat(t, "ana", tc.holding...)
+			listed, err := r.Answer(ctx, "meets", map[string]any{"seat": "eng", "state": "all"})
+			if err != nil {
+				t.Fatalf("meets: %v", err)
+			}
+			read, err := r.Answer(ctx, "meet", map[string]any{"id": m.ID.String()})
+			if err != nil {
+				t.Fatalf("meet: %v", err)
+			}
+			for what, row := range map[string]queries.MeetRow{"the list": listed.(queries.MeetsAnswer).Meets[0],
+				"its page": *read.(queries.MeetAnswer).Meet} {
+				if (row.Work != nil) != tc.shown || (row.OutcomePosted != nil) != tc.shown {
+					t.Errorf("a %s, to a lead holding %v: %s names %+v and %+v, want both named: %v", kind, tc.holding,
+						what, row.Work, row.OutcomePosted, tc.shown)
+				}
+			}
+		}
 	}
 }
 

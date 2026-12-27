@@ -36,19 +36,8 @@ type SeatKey struct {
 	Sign bool
 }
 
-// OrgKey is one of the integration's own values, the same for every seat, that
-// a recognised per-seat server reads beside each seat's credential (Datadog's
-// organization API key); internal/config reads Field off the company's block.
-type OrgKey struct {
-	Field  string
-	Env    string
-	Header string
-	Prefix string
-}
-
 // Binding is a recognised server's declaration of the seat credential it
-// reads: which integration's, under which keys (D15), and the integration's
-// own values it reads beside it.
+// reads: which integration's, and under which keys (D15).
 type Binding struct {
 	// Vendor is the integration whose seat credential it reads.
 	Vendor string
@@ -56,16 +45,14 @@ type Binding struct {
 	// the curated entry's suggested name.
 	Server string
 	Keys   []SeatKey
-	Org    []OrgKey
 }
 
-// recognition is one way a configured server is recognised as an entry, the
+// recognition is one way a configured server is recognised as an entry, and the
 // seat credential a server recognised that way reads (none for a server that
-// acts as no seat), and the integration's own values it reads beside it.
+// acts as no seat).
 type recognition struct {
 	match func(Launch) bool
 	keys  []SeatKey
-	org   []OrgKey
 }
 
 // Recognise is the curated entry a configured server is, by its address or
@@ -91,16 +78,6 @@ func SeatKeysFor(l Launch) (string, []SeatKey, bool) {
 	return e.Integration, slices.Clone(r.keys), true
 }
 
-// OrgKeysFor is the integration's own values a recognised per-seat server
-// reads beside each seat's credential, or false where it reads none.
-func OrgKeysFor(l Launch) (string, []OrgKey, bool) {
-	e, r, ok := recognise(l)
-	if !ok || len(r.org) == 0 {
-		return "", nil, false
-	}
-	return e.Integration, slices.Clone(r.org), true
-}
-
 // BindingFor is the conventional recognised server for an integration: the
 // first recognition in table order that binds its seat credential, or false
 // where this build recognises none for it. A company binds any other server
@@ -112,8 +89,7 @@ func BindingFor(integration string) (Binding, bool) {
 		}
 		for _, r := range e.recognise {
 			if len(r.keys) > 0 {
-				return Binding{Vendor: e.Integration, Server: e.Name, Keys: slices.Clone(r.keys),
-					Org: slices.Clone(r.org)}, true
+				return Binding{Vendor: e.Integration, Server: e.Name, Keys: slices.Clone(r.keys)}, true
 			}
 		}
 	}
@@ -127,8 +103,7 @@ func Bindings() []Binding {
 	for _, e := range curated() {
 		for _, r := range e.recognise {
 			if len(r.keys) > 0 {
-				out = append(out, Binding{Vendor: e.Integration, Server: e.Name, Keys: slices.Clone(r.keys),
-					Org: slices.Clone(r.org)})
+				out = append(out, Binding{Vendor: e.Integration, Server: e.Name, Keys: slices.Clone(r.keys)})
 			}
 		}
 	}
@@ -182,11 +157,11 @@ func hostIs(host string) func(Launch) bool {
 }
 
 // hostUnder recognises a remote server at one of the domains or a host
-// beneath one (`mcp.us5.datadoghq.com` under `datadoghq.com`).
+// beneath one (`droplets.mcp.digitalocean.com` under `mcp.digitalocean.com`).
 //
 // WHOLE LABELS, NEVER A SUBSTRING: a seat's credential is handed to whatever
-// server this recognises, so `datadoghq.com.example.net` and
-// `evil-datadoghq.com` must not be.
+// server this recognises, so `mcp.digitalocean.com.example.net`
+// and `evil-mcp.digitalocean.com` must not be.
 func hostUnder(domains ...string) func(Launch) bool {
 	return func(l Launch) bool {
 		if l.Transport != TransportHTTP {

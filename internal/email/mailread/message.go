@@ -13,11 +13,11 @@ import (
 	"github.com/crewlet/crewlet/internal/kept"
 )
 
-// The limits of what [Read] takes and returns. A message that passes one of the first
-// four is [Broken] for it, and what is longer than a later one is cut or left out.
+// The limits of what [Read] takes and returns. A message past one of the first four is
+// broken ([Message.Broken]), and what is longer than a later one is cut or left out.
 const (
-	// MaxMessage is how long a message may be, and what its parts may come to when they
-	// are decoded: 25 MB, which is what Gmail takes.
+	// MaxMessage is how long a message may be, and so what its parts come to at most when
+	// they are decoded: 25 MB, the most that Gmail lets a person send.
 	MaxMessage = 25 << 20
 	// MaxLevels is how deep parts may stand in one another. Postfix stops at 100
 	// (mime_nesting_limit), and a message forwarded ten times has about thirty.
@@ -50,6 +50,9 @@ const (
 	// maxIDs is what the IDs of one line may come to in JSON: a hundred bytes for each of
 	// 50, and three times that to spare.
 	maxIDs = 20 << 10
+	// maxPeople is what the names and addresses of To and Cc may come to in JSON: for 100 of
+	// them the longest name there is and an address of 400 bytes.
+	maxPeople = 64 << 10
 	// maxTextJSON is what the copy may come to in JSON, where <, > and & take six bytes
 	// each. Text takes about what it is long, and one that is mostly such signs ends sooner.
 	maxTextJSON = 240_000
@@ -87,8 +90,8 @@ type Header struct {
 	// or none that can be read.
 	Date    time.Time `json:"date,omitzero"`
 	Subject string    `json:"subject,omitempty" untrusted:"name"`
-	// To and Cc are who the writer says it was sent to. A line that can't be read has
-	// nobody in it, and is counted as a [SignBrokenLine].
+	// To and Cc are who the writer says it was sent to, as many as there is room for. A
+	// line that can't be read has nobody in it, and is counted as a [SignBrokenLine].
 	To []Recipient `json:"to,omitempty"`
 	Cc []Recipient `json:"cc,omitempty"`
 	// The lines that programs write when no person sent the message, as they stand.
@@ -115,10 +118,11 @@ type File struct {
 	// Size is how many bytes it has.
 	Size int  `json:"size"`
 	Kind Kind `json:"kind"`
-	// Holds is the name of the file inside an archive that gave the archive its kind.
+	// Holds is the name of the file inside it that it has its kind from, where it is an
+	// archive or an office file.
 	Holds string `json:"holds,omitempty" untrusted:"name"`
-	// Closed is whether it is an archive that could not be looked through: one that is
-	// no zip, one past a limit, or one that is damaged.
+	// Closed is whether it could not be looked through: an archive that is no zip, is past
+	// a limit or is damaged, or a message that can't be read.
 	Closed bool `json:"closed,omitempty"`
 	// In is the nested message that it is a file of, as its place in [Message.Files]
 	// counted from 1. It is 0 for a file of the message itself.
@@ -239,7 +243,7 @@ const (
 	// BrokenHeader is a message, or a part of it, whose header lines can't be read.
 	BrokenHeader Reason = "header"
 	// BrokenAmbiguous is a message that says two things about where its parts end or what
-	// they are: a line end that is none, a type given twice, one boundary for two parts.
+	// they are: half a line end, two types for one part, a part behind the last one.
 	BrokenAmbiguous Reason = "ambiguous"
 	// BrokenTooDeep is one with more than [MaxLevels].
 	BrokenTooDeep Reason = "too_deep"
@@ -247,7 +251,8 @@ const (
 	BrokenTooManyParts Reason = "too_many_parts"
 	// BrokenTooManyFiles is one with more than [MaxFiles].
 	BrokenTooManyFiles Reason = "too_many_files"
-	// BrokenTooLong is one longer than [MaxMessage], as it is or decoded.
+	// BrokenTooLong is one longer than [MaxMessage], or in which messages that were sent
+	// encoded come to more than twice that.
 	BrokenTooLong Reason = "too_long"
 )
 
@@ -322,13 +327,17 @@ func (h Header) validate() error {
 	if len(h.To)+len(h.Cc) > MaxRecipients {
 		return fmt.Errorf("%w: more than %d recipients", errMessage, MaxRecipients)
 	}
+	weight := 0
 	for _, r := range slices.Concat(h.To, h.Cc) {
-		if !short(r.Name, maxName) || r.Address.IsZero() {
+		if weight += r.weight(); !short(r.Name, maxName) || r.Address.IsZero() || weight > maxPeople {
 			return fmt.Errorf("%w: a recipient", errMessage)
 		}
 	}
 	return nil
 }
+
+// weight is what a recipient comes to in JSON.
+func (r Recipient) weight() int { return kept.Len(r.Name) + kept.Len(r.Address.String()) }
 
 // short is whether text is one that [reader.name] gives.
 func short(text string, letters int) bool {
