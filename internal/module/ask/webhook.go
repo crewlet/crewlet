@@ -2,6 +2,10 @@ package ask
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
 	"slices"
 	"time"
 
@@ -43,6 +47,10 @@ type WebhookQuestion struct {
 	// Test says that this only looks ([CompanyQuestion.Test]): what is not as it
 	// should be is found, and left.
 	Test bool `json:"test"`
+
+	// Fingerprint changes with the secret that the engine made for the vendor's proof
+	// ([Asker.fingerprint]).
+	Fingerprint string `json:"fingerprint,omitempty"`
 }
 
 // WebhookAnswer is how the webhook stands. An empty one says that it is as wanted.
@@ -89,6 +97,11 @@ func (a *Asker) webhook(ctx context.Context, want Want, address string, may allo
 		return nil, err
 	}
 	question := WebhookQuestion{Question: asked, Want: want, Address: address, Test: !may.writes}
+	if want == WantKept {
+		if question.Fingerprint, err = a.fingerprint(ctx); err != nil {
+			return nil, err
+		}
+	}
 	answer := &WebhookAnswer{}
 	if err := a.ask(ctx, DoWebhook, may, question, answer); err != nil {
 		return nil, err
@@ -105,6 +118,31 @@ func (a *Asker) made() string {
 		return ""
 	}
 	return place
+}
+
+// fingerprint tells the secret of [Asker.made] from an earlier one, and is empty where
+// there is none.
+//
+// A VENDOR MAY SHOW THAT A WEBHOOK HAS A SECRET AND NEVER WHICH (GitHub and GitLab do), so
+// a program that keeps this beside the webhook sees that the vendor still signs with an
+// older one. ONLY OF A SECRET THE ENGINE MADE, which is random: one that a person chose
+// could be guessed from it.
+func (a *Asker) fingerprint(ctx context.Context) (string, error) {
+	place := a.made()
+	if place == "" {
+		return "", nil
+	}
+	v, _, err := a.Stored(ctx, "", place)
+	if err != nil {
+		return "", fmt.Errorf("%s: %s: %w", a.Connection, place, err)
+	}
+	secret, _ := v.(string)
+	if secret == "" {
+		return "", nil
+	}
+	sum := hmac.New(sha256.New, []byte(secret))
+	sum.Write([]byte("crewlet webhook fingerprint"))
+	return hex.EncodeToString(sum.Sum(nil)[:6]), nil
 }
 
 func (w *WebhookAnswer) judge(d *module.Definition) error {

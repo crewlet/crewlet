@@ -75,6 +75,46 @@ func TestAProgramComparesASecretItNeverHas(t *testing.T) {
 	}
 }
 
+// TestAFingerprintTellsOneSecretFromAnother holds how a program sees that the vendor signs
+// with an older secret, where the vendor shows none: a look is told it too. It is of a
+// secret the engine made and of no other, which could be guessed from it.
+func TestAFingerprintTellsOneSecretFromAnother(t *testing.T) {
+	b := newBench(t)
+	var told string
+	hears := func(_ context.Context, q asktest.Question) (any, error) {
+		asked := WebhookQuestion{}
+		err := q.Into(&asked)
+		told = asked.Fingerprint
+		return WebhookAnswer{}, err
+	}
+	of := func(secret string, keep Keeper) string {
+		t.Helper()
+		b.stored["company.hook_secret"] = secret
+		if _, err := b.hook(t, keep, hears); err != nil {
+			t.Fatal(err)
+		}
+		return told
+	}
+	today := of("the-secret-of-today", new(vault).keep)
+	if len(today) != 12 || today != of("the-secret-of-today", nil) {
+		t.Errorf("a sync is told %q, and a look %q", today, told)
+	}
+	if older := of("an-older-one", nil); len(older) != 12 || older == today {
+		t.Errorf("another secret has %q, and today's %q", older, today)
+	}
+	if none := of("", nil); none != "" {
+		t.Errorf("before there is a secret it is %q", none)
+	}
+	b.stored["company.hook_secret"] = "the-secret-of-today"
+	if _, err := b.RemoveWebhook(t.Context(), address); err != nil || told != "" {
+		t.Errorf("a webhook that goes is told %q, %v", told, err)
+	}
+	b = newBench(t, "hook_secret: {secret: true, make: token}", "hook_secret: {secret: true, by: program}")
+	if brought := of("the-vendors-own", nil); brought != "" {
+		t.Errorf("a secret that the vendor made is told as %q", brought)
+	}
+}
+
 // TestASecretIsWrittenAsItsPlaceNeedsIt holds that a secret of any characters reaches
 // the vendor as it is, whatever it is written into.
 func TestASecretIsWrittenAsItsPlaceNeedsIt(t *testing.T) {
