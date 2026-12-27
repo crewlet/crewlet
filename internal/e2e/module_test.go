@@ -60,7 +60,7 @@ func TestAModulesFileWakesAnAgent(t *testing.T) {
 	edge, err := webhooks.New(webhooks.Options{
 		Secrets:   func() webhooks.Secrets { return webhooks.Secrets{} },
 		Publisher: n.engine.Backends().Queue, Claims: fleet,
-		Configured: func() bool { return true }, AppFlow: noApps{}, CloudIDs: noApps{},
+		Configured: func() bool { return true }, SettingsAt: n.engine.SettingsAt, AppFlow: noApps{}, CloudIDs: noApps{},
 		Modules: webhooks.Modules{
 			Definition: func(name string) (*module.Definition, bool) { return definition, name == connection },
 			Place: func(_ context.Context, _, _, place string) (string, bool, error) {

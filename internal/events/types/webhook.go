@@ -2,6 +2,7 @@ package types
 
 import (
 	"encoding/json"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/events"
 )
@@ -74,6 +75,13 @@ type RawWebhook struct {
 	// source a NEWER build added, whose wake a peer on that build reads, from
 	// a vendor's webhook nothing here parses (internal/notify's Service).
 	FirstParty bool `json:"first_party,omitempty"`
+
+	// SettingsAt is when the settings the API edge took the delivery under
+	// were activated. A node on older ones tells by it an app connected since,
+	// whose events a peer routes, from one the company no longer has. Zero
+	// where the engine's own producer made the delivery, or no activation named
+	// the edge's settings.
+	SettingsAt time.Time `json:"settings_at,omitzero"`
 
 	// Replayed marks a delivery a REPLAY relayed — a change feed's of its
 	// dead letters, which a node's start publishes one after another — rather
