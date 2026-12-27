@@ -974,6 +974,10 @@ func New(opts Options) (*App, error) {
 		sources.Delegated = d.DelegatedReads()
 		sources.DelegatedCode = d.DelegatedCode()
 	}
+	// And how links to its modules' apps are drawn.
+	if l, ok := opts.Runtime.(linkRuntime); ok {
+		sources.ModuleLinks = l.ModuleLinks
+	}
 	// And what agents changed on the growth accounts (ADR-0171).
 	if g, ok := opts.Runtime.(growthRuntime); ok {
 		sources.Growth = g.GrowthReads()

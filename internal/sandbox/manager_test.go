@@ -104,6 +104,31 @@ func TestWhereANodeMakesBoxesAndTheRoomOneWants(t *testing.T) {
 	}
 }
 
+// ONLY THE CONTAINER CELL OF THE CATALOGUE IN FORCE MAKES CLOSED BOXES: not the engine's
+// own machine, not a stand-in, and not a cell that the company has dropped.
+//
+// Mutation: answer with the retired cell's backend, as [Manager.Provider] does.
+func TestOnlyTheContainerCellInForceMakesClosedBoxes(t *testing.T) {
+	t.Parallel()
+	direct, container := &Local{opts: LocalOptions{Placement: Direct}}, &Local{opts: LocalOptions{Placement: Container}}
+	both := specManager(t, ManagerOptions{DefaultPlacement: Direct,
+		Providers: map[Placement]Provider{Direct: direct, Container: container}})
+	if got, ok := both.ClosedBoxes(); !ok || got != container {
+		t.Errorf("closed boxes come from %p, %t; want the container cell's %p", got, ok, container)
+	}
+	dropped := specManager(t, ManagerOptions{DefaultPlacement: Direct, Providers: map[Placement]Provider{Direct: direct}})
+	dropped.retired = map[Placement]Provider{Container: container}
+	for name, m := range map[string]*Manager{
+		"the cell was dropped": dropped,
+		"a stand-in":           specManager(t, ManagerOptions{Providers: map[Placement]Provider{Container: NewFakeProvider()}}),
+		"no catalogue":         nil,
+	} {
+		if got, ok := m.ClosedBoxes(); ok {
+			t.Errorf("%s: closed boxes come from %p", name, got)
+		}
+	}
+}
+
 // THE HOST GRACE IS THE MANAGER'S, NOT A RUN CAP: set, it is what the manager
 // answers and leaves the round cap as it was; unset, it is [DefaultHostGrace].
 //

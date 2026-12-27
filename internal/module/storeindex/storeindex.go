@@ -136,6 +136,13 @@ func Open(file []byte, keys []ed25519.PublicKey) (*Index, error) {
 	if err := json.Unmarshal(list, &index); err != nil {
 		return nil, fmt.Errorf("%w: %w", errShape, err)
 	}
+	for _, e := range index.Modules {
+		for i := range e.Versions {
+			// WHAT THE BUILD THAT MADE THE LIST DIDN'T KNOW A MODULE MAY ASK FOR, no module
+			// it could read asks for: an empty list, as a page draws one, and never null.
+			e.Versions[i].Asks = e.Versions[i].Asks.Beyond(asks.Asks{})
+		}
+	}
 	return &index, nil
 }
 

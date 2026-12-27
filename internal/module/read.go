@@ -103,11 +103,14 @@ type reader struct {
 	leaves     at
 	revoke     at
 
-	// program is where the file has one, asked each place that asks it
-	// something, and brought each value it brings.
-	program at
-	asked   []asked
-	brought []brought
+	// password is what an agent's git signs in with.
+	password at
+
+	// program is where the file has one, looksAs where it says whose accounts that sees
+	// with, asked each place that asks it something, and brought each value it brings.
+	program, looksAs at
+	asked            []asked
+	brought          []brought
 }
 
 // at is one value of the file: its node, and the path a problem names it by.

@@ -63,7 +63,7 @@ The dedicated tools are shortcuts with their own cards and previews, each offere
 
 **An agent's access to an integration** is one administrator read away (`GET /setup/integrations/{kind}/access/seats/{handle}/{lane}`, through `read_api`): the agent's grant in Crewlet, what its credential holds at the vendor now, for GitHub what the agent's app is registered with and which of that the grant leaves unused, its scope, its status, what the next sync will take, and two clocks. Ask Crewlet reads it when an agent says it lacks a permission or somebody asks whether an integration is set up right for an agent, and proposes the change with `set_seat_access`. Crewlet narrows every agent's credential to its grant in Crewlet, so a permission the GitHub App holds and the grant leaves out is changed in Crewlet, never at GitHub; "In sync" compares only the grant's own permissions, so such a gap is not drift.
 
-On an integration that grants single permissions beside a level (AWS, Google Cloud, Scaleway), the same read also gives:
+On an integration that grants single permissions beside a level (AWS, Google Cloud), the same read also gives:
 
 - each such grant the agent holds (where it applies, until when, who granted it and for which request, whether its credential holds it yet);
 - each open request for one, with the two options of its question that grant it;
@@ -154,6 +154,27 @@ Every round is one launch of the vendor's harness, so the model and the harness'
 
 Before switching, run the evaluation suites against the candidate (`crewlet assistant eval`, below).
 
+## Its box
+
+Where the model's entry has agents' runs made in containers, each of Ask Crewlet's answers is made in one too, with the harness's own shell and files ([what people see](../concepts/assistant.md#its-box), [ADR-3944](https://github.com/crewlet/crewlet/blob/main/adr/3944-ask-crewlet-works-in-a-box-of-its-own-closed-to-everything-but-its-model.md)). No setting turns it on. It takes:
+
+- **An entry whose runs are in containers**, by its own `run_in: container` or the company's `default_run_in`. On `direct` a question, which anybody may ask, would have a shell on the engine's own machine, so there is no box. To keep your agents on `direct`, give Ask Crewlet an entry of its own with `run_in: container`; every node then needs Docker or Podman. An entry whose runs go to pods has no box either.
+- **An image that holds the harness itself**, the agents' own (`providers.sandbox.local.image`): what a setup step installs isn't in this box. The nodes that answer questions fetch the image as the company's settings take effect, and no question waits for that.
+- **512 MiB of a node's memory**, which it keeps for one such box ([Memory lines](../reference/memory.md)), so that a question doesn't wait behind the agents' runs. A second at the same time takes what the agents' boxes leave.
+
+Where one of these is missing, Ask Crewlet answers without a shell and is told why. A node's log says it as well:
+
+| Event | What happened |
+|---|---|
+| `assistant_box_not_made` | A box could not be made, and why. Answers on that entry do without one for a minute |
+| `assistant_box_image_not_fetched` | The image could not be fetched. The next question tries again, once a minute has passed |
+| `node_assistant_memory_unreserved` | The node keeps no memory for a box, because it is too small, or because it started before Ask Crewlet had one and has yet to restart. A box then takes what the agents' boxes leave |
+| `assistant_answer_not_in_box` | A long answer did not reach the box as a file, so the model read its beginning alone, or none of one over 64 KB |
+
+**The box is closed.** It has no network, a read-only image, no capabilities and nothing of the machine's mounted, and it runs as a user without rights there. The engine carries what the harness says to its model's address and to the engine's tools, and nothing else. Of `run_args` it takes only how the machine runs a container (`--runtime`, `--platform`, `--user`, `--cgroup-parent`, `--cpus`, `--cpuset-cpus`), never a mount, a network or a variable.
+
+**What that leaves open.** The model's own vendor stays reachable, or there would be no answer: a model that was misled could send what it read to that vendor under another account. The box also holds what signs the harness in. The engine takes that out of everything the box says, as it is written, though not where the model encoded it.
+
 ## Instructions
 
 Ask Crewlet answers as briefly as each question allows: the answer first, a requested TL;DR or short answer kept to a few lines, each fact said once, and lists, tables and headings only where they carry structure. Instructions change how it writes, in two layers, both on **Settings › Ask Crewlet**:
@@ -235,7 +256,7 @@ The pages a turn read are cited under its answer, under **Sources**: one link a 
 
 ## Work it hands over
 
-Ask Crewlet hands a request over when somebody else knows enough to do it well and it doesn't ([Handing work over](../concepts/assistant.md#handing-work-over)). It chooses from the org chart by each seat's name, team and `goal`, so give every seat a goal that says what it is for. An agent then works in its own box with its own tools, budget and review. A turn of Ask Crewlet's has no shell, files or browser of its own, and runs at most twenty minutes.
+Ask Crewlet hands a request over when somebody else knows enough to do it well and it doesn't ([Handing work over](../concepts/assistant.md#handing-work-over)). It chooses from the org chart by each seat's name, team and `goal`, so give every seat a goal that says what it is for. An agent then works in its own box with its own tools, budget and review. Ask Crewlet has at most [a closed box](#its-box) for the length of an answer, with no network and no browser, and a turn of its runs at most twenty minutes.
 
 ## Images
 

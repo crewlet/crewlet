@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"slices"
 
 	"github.com/nats-io/nats.go/jetstream"
 
@@ -149,6 +150,20 @@ func (f *FleetStore) AtlasCodeScans(ctx context.Context, host string) (map[strin
 		return nil, err
 	}
 	return out, nil
+}
+
+// AtlasCodeHosts lists the hosts that have a standing of their own, sorted.
+func (f *FleetStore) AtlasCodeHosts(ctx context.Context) ([]string, error) {
+	var out []string
+	err := f.eachUnder(ctx, f.atlasCode, coord.AtlasCodeHostFilter(), "the hosts with a code scan standing",
+		func(kve jetstream.KeyValueEntry) error {
+			if host, ok := coord.AtlasCodeHostOf(kve.Key()); ok {
+				out = append(out, host)
+			}
+			return nil
+		})
+	slices.Sort(out)
+	return out, err
 }
 
 // AtlasCodeScan reads one standing by its key.

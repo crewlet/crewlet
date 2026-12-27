@@ -297,7 +297,8 @@ company's code is; the question before its install says so. A merge, a deploy an
 `required_checks` then work there as on GitHub, by the same rules: the module says
 how a change and its checks stand, as the agent it is asked for, and Crewlet
 decides. Whose repositories are the company's is the module's to say, from what its
-form asks.
+form asks. In the dashboard, a link to one of its pages carries the module's logo and
+reads as its people write it, such as `acme/web!41`.
 
 ## What is not supported yet
 

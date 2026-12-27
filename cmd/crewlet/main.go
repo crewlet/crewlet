@@ -271,7 +271,7 @@ func runIn(inv invocation, args []string, stdout, stderr io.Writer) (err error) 
 	case "mcp-relay":
 		// The literal is mcprelay.Command; a case is read as the command list
 		// ([TestTheRelayIsDispatchedUnderItsOwnName] holds the two together).
-		return mcprelay.Run(rest, os.Stdin, stdout, stderr)
+		return mcprelay.Run(context.Background(), rest, os.Stdin, stdout, stderr)
 	case "job-supervisor":
 		// The literal is jobsupervisor.Command, held together as mcp-relay's.
 		return jobsupervisor.Run(rest, stderr)

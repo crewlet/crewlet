@@ -29,7 +29,7 @@ func SeatAccessOn(enabled *bool) bool { return enabled != nil && *enabled }
 // SeatAccessLanes is every per-seat block, by its key under
 // `roles[].integrations`.
 func SeatAccessLanes() []string {
-	return append([]string{"slack", "jira", "confluence", "github", "gitlab", "digitalocean", "scaleway", "aws", "google_cloud", "ssh"}, growthSeatKeys()...)
+	return append([]string{"slack", "jira", "confluence", "github", "gitlab", "aws", "google_cloud", "ssh"}, growthSeatKeys()...)
 }
 
 // SeatScope is the key and the entries of r's scope at lane: the containers
@@ -53,10 +53,6 @@ func (r *Role) SeatScope(lane string) (string, []string) {
 	case "github":
 		if in.GitHub != nil {
 			return "repos", in.GitHub.Repos
-		}
-	case "scaleway":
-		if in.Scaleway != nil {
-			return "projects", in.Scaleway.Projects
 		}
 	case "google_cloud":
 		if in.GoogleCloud != nil {
@@ -85,11 +81,10 @@ func SeatScopeRequired(lane string) bool {
 }
 
 // scopeRequiredLanes is every lane whose agents must name a scope entry:
-// Scaleway's, whose policy names its projects and grants nothing without one,
 // Google Cloud's, whose roles are granted per project and so on none without
 // one, and SSH's, whose certificates name one principal per host. Every growth
 // product's is required too: its engine refuses a call outside the seat's scope.
-var scopeRequiredLanes = []string{"scaleway", "google_cloud", "ssh"}
+var scopeRequiredLanes = []string{"google_cloud", "ssh"}
 
 // checkScopeChosen refuses an agent turned on at lane with no scope entry
 // where required says the lane needs one.
@@ -163,14 +158,6 @@ func (r *Role) seatEnabledField(lane string) **bool {
 	case "slack":
 		if in.Slack != nil {
 			return &in.Slack.Enabled
-		}
-	case "digitalocean":
-		if in.DigitalOcean != nil {
-			return &in.DigitalOcean.Enabled
-		}
-	case "scaleway":
-		if in.Scaleway != nil {
-			return &in.Scaleway.Enabled
 		}
 	case "aws":
 		if in.AWS != nil {

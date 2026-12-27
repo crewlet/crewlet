@@ -8,6 +8,7 @@ import { Fragment, useEffect, useRef, useState, type FormEvent } from "react";
 import { Button, FilePickButton, FormField, Input } from "@crewlethq/ui";
 import { UploadGlyph } from "@crewlethq/icons/glyphs";
 import type { ModuleOffer, ModuleRow } from "~/contract/modules.ts";
+import { ModuleLogo } from "~/components/AppMark.tsx";
 import { Modal } from "~/components/Modal.tsx";
 import { SettingWriteStatus } from "~/components/SettingWriteStatus.tsx";
 import type { SettingWrite } from "~/lib/useSettingWrite.ts";
@@ -15,7 +16,6 @@ import { refusalText } from "~/lib/refusal.ts";
 import { isAbort } from "~/protocol/rest.ts";
 import { href } from "~/app/router.tsx";
 import { installChange, look, newer, removeChange, type Asked } from "./modules.ts";
-import { ModuleLogo } from "../EntryMark.tsx";
 import { Answers, Asks, asksNothing, Managed, Reworded, Unlisted } from "./parts.tsx";
 
 /** An offer, and the store's word on who made it where the store lists it. */

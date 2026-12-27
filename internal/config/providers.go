@@ -235,9 +235,10 @@ type LLMProvider struct {
 	//
 	// READ WHENEVER AN EXECUTOR LAUNCHES ON THIS ENTRY: a launch takes the
 	// chain's first member that can run and is not sitting out, so a fallback
-	// is placed by its own run_in. REFUSED ON A HARNESS THAT CANNOT LAUNCH ONE
+	// is placed by its own run_in; and whenever Ask Crewlet answers on it
+	// ([Company.AssistantBoxes]). REFUSED ON A HARNESS THAT CANNOT LAUNCH ONE
 	// ([ExecutorHarnesses]): nothing would read the field.
-	RunIn Placement `yaml:"run_in,omitempty" json:"run_in,omitempty" js:"enum=direct|container|kubernetes" desc:"Where a seat's executor run on this entry happens. Empty = providers.sandbox.default_run_in."`
+	RunIn Placement `yaml:"run_in,omitempty" json:"run_in,omitempty" js:"enum=direct|container|kubernetes" desc:"Where a seat's executor run on this entry happens. Where it is container, Ask Crewlet answers on the entry from a container of its own, with a shell and files; anywhere else it has neither. Empty = providers.sandbox.default_run_in."`
 
 	// StateDir is where this provider keeps its credential directory and
 	// per-seat homes, under a subdirectory named for its harness

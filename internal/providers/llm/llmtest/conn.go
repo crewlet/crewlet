@@ -66,6 +66,10 @@ type ConnOptions struct {
 	// ToolTimeout is the harness's own per-call timeout, told to the host.
 	ToolTimeout time.Duration
 
+	// RecordsAnswers makes the harness one whose record shows what its own tools
+	// answered ([Call.Answer]), and says so to the host.
+	RecordsAnswers bool
+
 	// KillLatency is how long the harness takes to be stopped once the host has
 	// ended its run. Zero stops it at once.
 	KillLatency time.Duration
@@ -92,7 +96,7 @@ func Connect(ctx context.Context, req llm.Request, opts ConnOptions) (*Conn, err
 	}
 	served, err := c.host.Serve(ctx, llm.ServeOptions{
 		ToolTimeout: opts.ToolTimeout, ObservesRequests: !opts.Unobserved,
-		CallIDMeta: CallIDKey,
+		CallIDMeta: CallIDKey, RecordsAnswers: opts.RecordsAnswers,
 	})
 	if err != nil {
 		return nil, err
@@ -253,34 +257,62 @@ func (c *Conn) Respond(ctx context.Context, r Response) []Result {
 		}
 		calls[j] = call
 		args, argsErr := argsOf(call.Args)
-		seen[j] = llm.TurnCall{ID: call.ID, Name: call.Name, Arguments: args, ArgumentsError: argsErr, Host: true}
+		seen[j] = llm.TurnCall{ID: call.ID, Name: call.Name, Arguments: args, ArgumentsError: argsErr,
+			Host: !call.Native}
 	}
-	if !c.opts.Unobserved {
+	tell := func(calls []llm.TurnCall) {
 		uu := u
 		c.host.Observe(llm.Turn{
-			ID: fmt.Sprintf("conn%d-req-%d", c.seq, i), Text: r.Text, Calls: seen,
+			ID: fmt.Sprintf("conn%d-req-%d", c.seq, i), Text: r.Text, Calls: calls,
 			Model: c.modelOf(r), Usage: &uu,
 		})
+	}
+	if !c.opts.Unobserved {
+		tell(seen)
 		c.host.Spent(u)
 	}
 	if len(calls) == 0 {
 		return nil
 	}
+	var telling sync.Mutex
+	one := func(j int) Result {
+		if !calls[j].Native {
+			return c.call(ctx, calls[j])
+		}
+		if c.opts.Before != nil {
+			c.opts.Before(calls[j].Name)
+		}
+		answer := calls[j].Answer
+		if answer == nil {
+			return Result{Name: calls[j].Name}
+		}
+		telling.Lock()
+		defer telling.Unlock()
+		if !c.opts.Unobserved {
+			// IN ITS RECORD THOUGH IT WAS STOPPED MEANWHILE: a harness that is told to go
+			// ends what it runs, and writes that down before it exits. A list of its own,
+			// since the host holds the one it was told before.
+			seen = slices.Clone(seen)
+			seen[j].Answer = answer
+			tell(seen)
+		}
+		return Result{Name: calls[j].Name, Output: answer.Text, Failed: answer.Failed}
+	}
 	out := make([]Result, len(calls))
 	if !r.Parallel {
-		for j, call := range calls {
+		for j := range calls {
 			if c.Stopped() {
 				// A STOPPED HARNESS MAKES NO FURTHER CALL of the response it
 				// was in the middle of.
 				out = out[:j]
 				break
 			}
-			out[j] = c.call(ctx, call)
+			out[j] = one(j)
 		}
 	} else {
 		var wg sync.WaitGroup
-		for j, call := range calls {
-			wg.Go(func() { out[j] = c.call(ctx, call) })
+		for j := range calls {
+			wg.Go(func() { out[j] = one(j) })
 		}
 		wg.Wait()
 	}
