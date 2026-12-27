@@ -14,14 +14,16 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'say ./internal/chatlet TestAReanchorWhoseRecordIsBack|TestWhatARevived|TestAReanchorOffTheLog|TestWhatOnlyTheLonger|TestATrimmedReanchorHides|TestWhatAnUndecided|TestAReanchorThatWasCutOff|TestAReanchorEndsWhere|TestWhatIsBackUnder 1'
-          - 'suite ./internal/statelog ./internal/wordsgate ./internal/wiregate ./internal/commentgate ./internal/docsgate'
+          - 'say ./internal/chatlet TestAReanchorWhoseRecordIsBack|TestWhatARevived|TestAReanchorOffTheLog|TestWhatOnlyTheLonger|TestATrimmedReanchorHides|TestWhatAnUndecided|TestAReanchorThatWasCutOff|TestAReanchorEndsWhere|TestWhatIsBackUnder|TestALogThatIsBack|TestNothingVoid|TestWhatANewer 1'
+          - 'suite ./internal/statelog'
           - 'suite ./internal/chatlet'
-          - 'lint ./internal/statelog/... ./internal/chatlet/...'
-          - 'seeds 11000000-11000250'
-          - 'seeds 12000000-12000250'
-          - 'seeds 13000000-13000250'
-          - 'brkset v59-parted-unheeded v60-stood-says-nothing v61-undecided-says-too v62-place-on-the-log-uncounted v63-restored-unasked'
+          - 'lint ./internal/statelog/... ./internal/chatlet/... ./internal/engine'
+          - 'seeds 11000000-11000200'
+          - 'seeds 12000000-12000200'
+          - 'seeds 13000000-13000200'
+          - 'brkset v66-decided-asked-again v67-held-past-walks-on v64-judged-twice v58-looks-down-to-nothing'
+          - 'brkset v65-judged-with-no-time'
+          - 'seeds 10000000-10000150'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -30,7 +32,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: b1e0835d926c109422bfe96250593218dccd03be
+          ref: f943f208bf9b6f5cbf306640ec77a1e35d46bb45
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
