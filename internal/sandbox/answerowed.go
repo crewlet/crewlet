@@ -942,6 +942,7 @@ func (c *Coordinator) record(ctx context.Context, run PendingRun, words AnswerWo
 	if err != nil {
 		return PendingRun{}, false, err
 	}
+	answer.Leave = leaveOf(run, words)
 	// OUT OF THE QUESTION SET, once, as the record's answer is taken: nobody is
 	// waited on, and the screening offers this seat's mail to no question that
 	// already has its answer. Recorded before the write, so a recount meanwhile

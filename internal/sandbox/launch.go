@@ -720,6 +720,11 @@ type OpenedJob struct {
 	// nothing of it. The runner's, as CallIDMeta is.
 	NamesTool func(name, server, tool string) bool
 
+	// Prompts reads and answers what the job's harness asks a person itself
+	// ([Prompter]), nil for a harness that hands no prompt over. The runner's, as
+	// CallIDMeta is.
+	Prompts Prompts
+
 	// ParkedCalls is how many calls the job is parked on already, as its row
 	// holds them ([PendingRun.ParkedCalls]): zero for a job just opened, and
 	// the row's count for one a node serves again after taking its seat over.
@@ -753,11 +758,12 @@ type JobTerms struct {
 	CallIDMeta  string
 	CallCeiling time.Duration
 	// AsksHold is [HoldAsker]'s, ShellLimit [ShellLimiter]'s, SavedMemoryDir
-	// [MemorySaver]'s, and NamesTool [ToolNamer]'s.
+	// [MemorySaver]'s, NamesTool [ToolNamer]'s, and Prompts [Prompter]'s.
 	AsksHold       bool
 	ShellLimit     string
 	SavedMemoryDir string
 	NamesTool      func(name, server, tool string) bool
+	Prompts        Prompts
 }
 
 // NamedJob is the job r's row names, as what serves its box is told it
@@ -771,7 +777,8 @@ type JobTerms struct {
 func (r PendingRun) NamedJob(lastSeq int, terms JobTerms) OpenedJob {
 	job := OpenedJob{LaunchID: r.LaunchID, Round: r.Round, LastSeq: lastSeq, CallIDMeta: terms.CallIDMeta,
 		CallCeiling: terms.CallCeiling, ParkedCalls: len(r.ParkedCalls), AsksHold: terms.AsksHold,
-		ShellLimit: terms.ShellLimit, SavedMemoryDir: terms.SavedMemoryDir, NamesTool: terms.NamesTool}
+		ShellLimit: terms.ShellLimit, SavedMemoryDir: terms.SavedMemoryDir, NamesTool: terms.NamesTool,
+		Prompts: terms.Prompts}
 	if RelaysScreen(r.Launch.Browser) {
 		job.Browser = JobBrowserReady
 	}
@@ -812,6 +819,11 @@ type Opening struct {
 	// skills it is handed as its own ([RunRequest.SkillLoads]); the zero
 	// value names nowhere, which a job handed none needs.
 	SkillLoads SkillWiring
+
+	// Prompts is where the job's harness hands the prompts it would put to the person
+	// at its terminal ([RunRequest.Prompts]); the zero value names nowhere, for a
+	// harness that hands none over ([OpenedJob.Prompts]).
+	Prompts PromptWiring
 
 	// Browser is where the job's browser relay posts its screen
 	// ([RunRequest.Browser]), handed to the run only once BrowserReady is
@@ -1265,6 +1277,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	var steer SteerWiring
 	var hold, memorySaves string
 	var skillLoads SkillWiring
+	var prompts PromptWiring
 	// servers and freshServers are what naming the job adds to the box's own
 	// tool servers, joined once those are read.
 	var servers, freshServers map[string]MCPServer
@@ -1305,7 +1318,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		servers, bridgedTools = named.Servers, named.Tools
 		tokens = append(tokens, named.Token)
 		steer, hold, memorySaves = named.Steer, named.Hold, named.Memory
-		skillLoads = named.SkillLoads
+		skillLoads, prompts = named.SkillLoads, named.Prompts
 		browserWiring, browserReady = named.Browser, named.BrowserReady
 	}
 
@@ -1734,6 +1747,9 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		// [Opening.SkillLoads].
 		Skills:     req.Skills,
 		SkillLoads: skillLoads,
+		// AND WHERE ITS HARNESS HANDS THE PROMPTS IT WOULD PUT TO THE PERSON AT ITS
+		// TERMINAL — see [Opening.Prompts].
+		Prompts: prompts,
 		// THE CREDIT ON THE JOB'S OWN COMMITS, naming the turn — the run's
 		// page is addressed by it, and every job of the turn is that one
 		// run's — the seat, and the item the turn is charged to
