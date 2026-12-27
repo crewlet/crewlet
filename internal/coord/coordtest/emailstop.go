@@ -44,15 +44,15 @@ var emailStopCases = []fleetCase{{
 			h.t.Fatalf("EmailStop = (%+v, %v, %v), want jane's stop whole, in UTC", held, found, err)
 		}
 		for _, version := range []uint64{0, first.Version + 1} {
-			if lifted, err := h.f.DeleteEmailStop(h.ctx, version); err != nil || lifted {
-				h.t.Fatalf("lifting at version %d = (%v, %v), want the stop left standing", version, lifted, err)
+			if lifted, liftErr := h.f.DeleteEmailStop(h.ctx, version); liftErr != nil || lifted {
+				h.t.Fatalf("lifting at version %d = (%v, %v), want the stop left standing", version, lifted, liftErr)
 			}
 		}
-		if lifted, err := h.f.DeleteEmailStop(h.ctx, first.Version); err != nil || !lifted {
-			h.t.Fatalf("lifting the stop that was read = (%v, %v)", lifted, err)
+		if lifted, liftErr := h.f.DeleteEmailStop(h.ctx, first.Version); liftErr != nil || !lifted {
+			h.t.Fatalf("lifting the stop that was read = (%v, %v)", lifted, liftErr)
 		}
-		if _, found, err := h.f.EmailStop(h.ctx); err != nil || found {
-			h.t.Fatalf("a lifted stop reads found=%t (%v)", found, err)
+		if _, still, readErr := h.f.EmailStop(h.ctx); readErr != nil || still {
+			h.t.Fatalf("a lifted stop reads found=%t (%v)", still, readErr)
 		}
 		second, stopped, err := h.f.CreateEmailStop(h.ctx, h.emailStop("omar-ali", "the bill"))
 		if err != nil || !stopped || second.Version == first.Version {
