@@ -73,7 +73,7 @@ func (a at) condition() Condition {
 	}
 	out := make(Condition, 0, len(pairs))
 	for _, p := range pairs {
-		path, err := parsePath(p.key)
+		path, err := ParsePath(p.key)
 		if err != nil {
 			p.name.fail("is no path into the message: it %s", err)
 			continue

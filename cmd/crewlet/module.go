@@ -178,7 +178,7 @@ func offered(ctx context.Context, client *nodeClient, from, as string) (modulesa
 		if err != nil {
 			return offer, err
 		}
-		if _, err := readPackage(archive); err != nil {
+		if _, _, err := pack.Open(archive); err != nil {
 			return offer, fmt.Errorf("%s: %w", from, err)
 		}
 		return offer, client.send(ctx, http.MethodPost, "/modules?"+url.Values{"as": {as}}.Encode(), nil, archive, &offer)
@@ -389,19 +389,6 @@ func moduleRemove(environ config.Source, args []string, stdin io.Reader, stdout,
 
 // ---- the author's half ---------------------------------------------------- //
 
-// readPackage reads a package as the engine will: its files, then its definition.
-func readPackage(archive []byte) (*module.Definition, error) {
-	files, err := pack.Read(archive)
-	if err != nil {
-		return nil, err
-	}
-	d, err := module.Parse(files.Definition)
-	if err != nil {
-		return nil, fmt.Errorf("%s:\n%w", pack.Definition, err)
-	}
-	return d, nil
-}
-
 // packed is a module's package, from its folder or a file packed before.
 func packed(from string) ([]byte, *module.Definition, error) {
 	info, err := os.Stat(from)
@@ -420,7 +407,7 @@ func packed(from string) ([]byte, *module.Definition, error) {
 	if err != nil {
 		return nil, nil, fmt.Errorf("%s: %w", from, err)
 	}
-	d, err := readPackage(archive)
+	d, _, err := pack.Open(archive)
 	if err != nil {
 		return nil, nil, fmt.Errorf("%s: %w", from, err)
 	}

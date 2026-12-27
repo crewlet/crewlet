@@ -28,6 +28,7 @@ require (
 	github.com/nats-io/nkeys v0.5.1
 	github.com/nats-io/nuid v1.0.1
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
+	github.com/tetratelabs/wazero v1.12.0
 	github.com/tursodatabase/turso-go-platform-libs v0.8.4
 	github.com/yuin/goldmark v1.8.8
 	go.opentelemetry.io/otel v1.48.0

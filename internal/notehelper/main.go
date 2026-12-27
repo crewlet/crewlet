@@ -292,14 +292,14 @@
 // codex-renew where it renewed none, codex-sign-in, codex-bridge and
 // codex-resume where the run may not start or it cannot tell, codex-settle,
 // codex-end-work and codex-memories where they cannot tell what still runs,
-// copies-retake where it could not look,
-// codex-hold 3 where the harness's server is gone with the work the run held
-// or cannot be dialled or joined, hold-stdio 1 where it cannot tell the plugin
-// the run ends, codex-materialize where a compressed rollout is left, agy-save
-// where it wrote no store, repo-config where it printed no trust. A route that
-// refuses the helper (401 or 404: its token no longer resolves, or no such
-// route) ends only what that route is for, logged: the notes route its polls,
-// the skill route its reports, the rest going on. -interrupt-once exits 0 once
+// copies-retake where it could not look, codex-hold and hermes-hold 3 where the
+// harness's server is gone with the work the run held or cannot be dialled or
+// joined, hold-stdio 1 where it cannot tell the plugin the run ends,
+// codex-materialize where a compressed rollout is left, agy-save where it wrote
+// no store, repo-config where it printed no trust. A route that refuses the
+// helper (401 or 404: its token no longer resolves, or no such route) ends only
+// what that route is for, logged: the notes route its polls, the skill route
+// its reports. -interrupt-once exits 0 once
 // it interrupted the turn in flight, 3 where none was, 1 where it cannot tell;
 // codex-alive 0 where a dial is taken, 3 where it is refused or the socket is
 // gone, 1 where it cannot tell. Errors go to stderr, the run's error stream.
@@ -340,9 +340,9 @@ const (
 	// cut short, so the next turn would start with no helper bounding it; and
 	// claude-init finding a stream past where its init event stands.
 	exitNothing = 3
-	// exitLost is codex-hold or codex-alive finding the harness's server gone:
-	// the work the run held went with it, so nothing the engine says can be
-	// acted on.
+	// exitLost is codex-hold, codex-alive or hermes-hold finding the harness's
+	// server gone: the work the run held went with it, so nothing the engine
+	// says can be acted on.
 	exitLost = 3
 )
 
@@ -413,14 +413,17 @@ type flags struct {
 	once        bool
 	after       int
 	undelivered string
-	// codex-hold's and hold-stdio's: the variable holding the hold route, the
-	// record of its tries, where what the engine says is kept, the last of it
-	// the run's agent was given, the run's cap and the turns it has taken,
-	// whether its agent has a turn, whether its harness tells the agent of each
-	// sub-agent's end, and whether it can give a resting agent no note.
+	// codex-hold's, hermes-hold's and hold-stdio's: the variable holding the
+	// hold route, the record of its tries, where what the engine says is kept,
+	// the last of it the run's agent was given, the run's cap and the turns it
+	// has taken, whether its agent has a turn, whether its harness tells the
+	// agent of each sub-agent's end, and whether it can give a resting agent no
+	// note.
 	holdEnv, tries, say  string
 	said, limit, turns   int
 	working, tells, deaf bool
+	// hermes-hold's: the file the runner's plugin says the run's state in.
+	state string
 	// A Stop hook's ask's and hook-beat's ([stopAsk]): the file holding the hold
 	// route; the hook's limit in its harness, in seconds; the file naming the
 	// turn's beat; the file marked as the engine ends the run, and the

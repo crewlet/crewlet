@@ -150,7 +150,9 @@ var engineOwn = []string{"handle", "name"}
 //
 // THE SECOND HALF IS A RULE FOR THE PERSON WHO INSTALLS IT. The page shows
 // what a module asks for, so a secret nothing uses, or a host nothing is sent
-// to, is refused rather than shown as something the module needs.
+// to, is refused rather than shown as something the module needs. A program may
+// use every host and every way to sign there is, and is told each answer but the
+// secrets, so of a module with one only an idle secret is seen here.
 func (r *reader) settle(d *Definition) {
 	values := map[half]map[string]*held{
 		companyHalf: r.declare(companyHalf, &d.Company),
@@ -166,6 +168,7 @@ func (r *reader) settle(d *Definition) {
 			perAgent[u.spot.auth] = true
 		}
 	}
+	r.settleProgram(d)
 	r.settleOutgoing(d, perAgent)
 	r.settleTools(d)
 	r.settleIssued(values)
@@ -175,6 +178,8 @@ func (r *reader) settle(d *Definition) {
 	for _, h := range []half{companyHalf, agentHalf} {
 		for _, v := range values[h] {
 			switch {
+			case d.Program != nil && !v.secret():
+				// The program is told it.
 			case v.setting != nil && !v.used:
 				v.at.fail("is asked for, and nothing uses it")
 			case v.keep != nil && !v.used && v.keep.Label == "":
@@ -377,12 +382,12 @@ func (r *reader) settleOutgoing(d *Definition, perAgent map[string]bool) {
 		}
 	}
 	for i, a := range d.Auths {
-		if !usedAuth[a.Name] {
+		if !usedAuth[a.Name] && d.Program == nil {
 			r.auths[i].fail("signs nothing: no request goes out as it")
 		}
 	}
 	for i, h := range d.Hosts {
-		if !usedHost[h.String()] {
+		if !usedHost[h.String()] && d.Program == nil {
 			r.hosts[i].fail("is a host no request goes to")
 		}
 		if d.comesTo(h) > maxComesTo {
@@ -582,9 +587,12 @@ func (r *reader) settleFills(d *Definition, values map[half]map[string]*held) {
 			if v.keep == nil || v.keep.Make != "" || v.keep.Issued != nil {
 				continue
 			}
+			if v.keep.By == ByProgram {
+				v.filled++
+			}
 			switch v.filled {
 			case 0:
-				v.at.fail("is kept, and nothing brings it: %s.check or a handshake does", h)
+				v.at.fail("is kept, and nothing brings it: %s.check, a handshake or the program does", h)
 			case 1:
 			default:
 				v.at.fail("is brought by %d things: %q can come from one", v.filled, name)

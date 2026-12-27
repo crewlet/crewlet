@@ -1,0 +1,207 @@
+package module
+
+import (
+	"errors"
+	"net/url"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// meter is testdata/meter.yaml, with some passages replaced.
+func meter(t *testing.T, replace ...string) []byte {
+	t.Helper()
+	return replaced(t, "testdata/meter.yaml", replace...)
+}
+
+// TestADefinitionSaysWhatItsProgramDoes holds that each `by: program` reaches the
+// engine, and that a program takes nothing else off the file.
+func TestADefinitionSaysWhatItsProgramDoes(t *testing.T) {
+	d := mustParse(t, meter(t))
+	if d.Program == nil || d.Program.Protocol != 1 || len(d.Program.Reads) != 3 {
+		t.Fatalf("the program is %+v", d.Program)
+	}
+	usage, _ := d.Tool("usage")
+	limit, _ := d.Tool("limit")
+	if usage.By != ByProgram || usage.Request.Writes || limit.By != ByProgram || !limit.Request.Writes {
+		t.Errorf("the tools are %+v and %+v", usage, limit)
+	}
+	if d.Company.Check == nil || d.Company.Check.By != ByProgram {
+		t.Errorf("the company's check is %+v", d.Company.Check)
+	}
+	if _, org := d.Find("company.org"); org == nil || org.By != ByProgram || org.Secret {
+		t.Errorf("the organization is brought by %+v", org)
+	}
+	if _, session := d.Find("company.session"); session == nil || session.By != ByProgram || !session.Secret {
+		t.Errorf("the session is brought by %+v", session)
+	}
+	if d := mustParse(t, tracker(t)); d.Program != nil {
+		t.Errorf("a file without a program has %+v", d.Program)
+	}
+}
+
+// TestAWrongProgramIsRefusedWithItsLine names, for each rule about a program, one
+// file that breaks it.
+func TestAWrongProgramIsRefusedWithItsLine(t *testing.T) {
+	const (
+		first   = "    - {post: https://api.meter.example.com/graphql, when: {json.operationName: [Usage, Members]}}\n"
+		check   = "  check: {by: program}\n"
+		usage   = "    by: program\n    writes: false\n"
+		limit   = "    by: program\n    writes: true\n"
+		request = "    post: https://api.meter.example.com/v1/limit\n    json: {most: \"{args.most}\"}\n"
+	)
+	whole := string(meter(t))
+	program := whole[strings.Index(whole, "program:\n"):strings.Index(whole, "company:\n")]
+	reads := program[strings.Index(program, "  reads:\n"):]
+	for name, c := range map[string]struct {
+		replace []string
+		want    string
+	}{
+		"no protocol":           {[]string{"  protocol: 1\n", ""}, `needs "protocol"`},
+		"a newer protocol":      {[]string{"protocol: 1", "protocol: 2"}, "program.protocol is 2, and this engine speaks 1"},
+		"a word for a protocol": {[]string{"protocol: 1", "protocol: one"}, "program.protocol must be the protocol's number, 1"},
+		"no protocol at all":    {[]string{"protocol: 1", "protocol: 0"}, "program.protocol must be the protocol's number, 1"},
+		"an unknown key":        {[]string{"protocol: 1", "protocol: 1\n  hosts: []"}, "hosts is not a key of the format here"},
+		"too many readings":     {[]string{first, strings.Repeat(first, maxReads)}, "and 32 is the most"},
+
+		"no address":                 {[]string{first, "    - {when: {json.operationName: Usage}}\n"}, "needs an address under its method"},
+		"two addresses":              {[]string{"{post: https://api.meter.example.com/graphql,", "{post: https://api.meter.example.com/graphql, put: https://api.meter.example.com/graphql,"}, "is a second address"},
+		"a get":                      {[]string{"{post: https://api.meter.example.com/graphql", "{get: https://api.meter.example.com/graphql"}, "only reads already"},
+		"a query in the address":     {[]string{"https://api.meter.example.com/graphql, when", `"https://api.meter.example.com/graphql?a=1", when`}, "has a query"},
+		"half a part of the path":    {[]string{"/v1/*/search", "/v1/a*/search"}, "has a * beside other characters"},
+		"a host nobody listed":       {[]string{"https://api.meter.example.com/graphql", "https://elsewhere.example.com/graphql"}, "goes to elsewhere.example.com, which hosts does not list"},
+		"an agent's own answer":      {[]string{"https://api.meter.example.com/v1/preview, when", `"https://api.meter.example.com/v1/{agent.handle}", when`}, "{agent.handle}"},
+		"a test of a header":         {[]string{"query.dry_run", "header.X-Dry-Run"}, "header.X-Dry-Run, which is no place in a request"},
+		"a test of the body's root":  {[]string{"json.operationName", "operationName"}, "operationName, which is no place in a request"},
+		"a test of all of the body":  {[]string{"{json.operationName: [Usage, Members]}", "{json: a}"}, "json, which is no place in a request"},
+		"a test that passes no word": {[]string{"[Usage, Members]", "{not: Delete}"}, "json.operationName to something else than its values"},
+		"a test of what is there":    {[]string{"[Usage, Members]", "{present: false}"}, "json.operationName to something else than its values"},
+
+		"a tool of no program":     {[]string{program, ""}, "tools.usage is done by the module's program, and the file has none"},
+		"a value of no program":    {[]string{program, ""}, "company.keeps.org.by is done by the module's program, and the file has none"},
+		"a check of no program":    {[]string{program, ""}, "company.check is done by the module's program, and the file has none"},
+		"a program without a task": {[]string{usage, "    get: https://api.meter.example.com/v1/usage\n", limit, request, check, ""}, "program is asked nothing"},
+		"a value nobody may keep":  {[]string{check, ""}, "company.keeps.org.by is brought by the program, and nothing it is asked keeps a value of the company's"},
+		"an agent's in a check":    {[]string{"\nagent:\n", "\nagent:\n  keeps:\n    id: {by: program}\n"}, "agent.keeps.id.by is brought by the program, and nothing it is asked keeps a value of an agent's"},
+		"a check with a request":   {[]string{"check: {by: program}", "check: {by: program, get: https://api.meter.example.com/v1/me}"}, "company.check is the program's"},
+		"a check that keeps":       {[]string{"check: {by: program}", "check: {by: program, keeps: {org: id}}"}, "company.check is the program's"},
+		"a check that ends":        {[]string{"check: {by: program}", "check: {by: program, expires: ends}"}, "company.check is the program's"},
+		"an agent's own check":     {[]string{"\nagent:\n", "\nagent:\n  check: {by: program}\n"}, "by is not a key of the format here"},
+		"a tool of nobody known":   {[]string{usage, "    by: engine\n    writes: false\n"}, `by is "engine"`},
+		"a tool that keeps quiet":  {[]string{usage, "    by: program\n"}, "tools.usage needs writes: true or false"},
+		"a tool with a request":    {[]string{usage, "    by: program\n    get: https://api.meter.example.com/v1/usage\n"}, "tools.usage has a request of its own"},
+		"a tool with an answer":    {[]string{usage, usage + "    answer: {used: used}\n"}, "tools.usage picks parts of an answer"},
+		"a value made and brought": {[]string{"session: {secret: true, by: program}", "session: {secret: true, make: token, by: program}"}, "company.keeps.session is brought by the program, so nothing makes it"},
+		"an idle secret":           {[]string{`X-Admin: "{company.admin_key}"`, "X-Admin: none"}, "admin_key"},
+		"an address of no reading": {[]string{reads, "  reads: https://api.meter.example.com/graphql\n"}, "program.reads"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := Parse(meter(t, c.replace...))
+			invalid, ok := errors.AsType[*Invalid](err)
+			if !ok {
+				t.Fatalf("was not refused: %v", err)
+			}
+			at := slices.IndexFunc(invalid.Problems, func(p Problem) bool { return strings.Contains(p.String(), c.want) })
+			if at < 0 {
+				t.Fatalf("was refused with other words than %q:\n%v", c.want, err)
+			}
+			if invalid.Problems[at].Line == 0 {
+				t.Errorf("names no line: %s", invalid.Problems[at])
+			}
+		})
+	}
+}
+
+// company answers a definition's places from what it holds.
+func company(d *Definition, answers map[string]any) Values {
+	return func(place string) (any, bool, error) {
+		return d.Value(place, func(place string) (any, bool, error) { v, ok := answers[place]; return v, ok, nil })
+	}
+}
+
+// TestARequestNobodyListedMayChangeSomething holds which of a program's requests
+// the engine sends for a question that only looks. A mistake here lets a preview
+// change a company's account.
+func TestARequestNobodyListedMayChangeSomething(t *testing.T) {
+	const api, eu = "https://api.meter.example.com", "https://eu.meter.example.com"
+	d := mustParse(t, meter(t))
+	for name, c := range map[string]struct {
+		method, url, body string
+		writes            bool
+	}{
+		"a get":                         {"GET", api + "/graphql", "", false},
+		"a head":                        {"HEAD", api + "/anything", "", false},
+		"a post":                        {"POST", api + "/v1/limits", "{}", true},
+		"a delete":                      {"DELETE", api + "/graphql", `{"operationName":"Usage"}`, true},
+		"a listed operation":            {"POST", api + "/graphql", `{"operationName":"Usage","query":"…"}`, false},
+		"the other one":                 {"POST", api + "/graphql", `{"operationName":"Members"}`, false},
+		"the usual port, written":       {"POST", "https://API.meter.example.com:443/graphql", `{"operationName":"Members"}`, false},
+		"another operation":             {"POST", api + "/graphql", `{"operationName":"Remove"}`, true},
+		"no operation":                  {"POST", api + "/graphql", `{"query":"mutation {…}"}`, true},
+		"an operation told twice":       {"POST", api + "/graphql", `{"operationName":"Remove","operationName":"Usage"}`, true},
+		"two bodies in one":             {"POST", api + "/graphql", `{"operationName":"Usage"}{"operationName":"Remove"}`, true},
+		"another port":                  {"POST", api + ":8443/graphql", `{"operationName":"Usage"}`, true},
+		"without TLS":                   {"POST", "http://api.meter.example.com/graphql", `{"operationName":"Usage"}`, true},
+		"any one part of the path":      {"POST", eu + "/v1/projects/search", "", false},
+		"two parts for the one":         {"POST", eu + "/v1/projects/7/search", "", true},
+		"no part for the one":           {"POST", eu + "/v1//search", "", true},
+		"a longer address":              {"POST", eu + "/v1/projects/search/7", "", true},
+		"the other region":              {"POST", "https://us.meter.example.com/v1/projects/search", "", true},
+		"a listed query and form":       {"PUT", api + "/v1/preview?dry_run=true", "mode=plan", false},
+		"without the query":             {"PUT", api + "/v1/preview", "mode=plan", true},
+		"with the query twice":          {"PUT", api + "/v1/preview?dry_run=true&dry_run=false", "mode=plan", true},
+		"with the form's field twice":   {"PUT", api + "/v1/preview?dry_run=true", "mode=plan&mode=apply", true},
+		"with another form":             {"PUT", api + "/v1/preview?dry_run=true", "mode=apply", true},
+		"with the form's field in JSON": {"PUT", api + "/v1/preview?dry_run=true", `{"mode":"plan"}`, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			u, err := url.Parse(c.url)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := d.Writes(Sent{Method: c.method, URL: u, Body: []byte(c.body)}, company(d, nil)); got != c.writes {
+				t.Errorf("may change something: %v, want %v", got, c.writes)
+			}
+		})
+	}
+	at, _ := url.Parse(api)
+	if d := mustParse(t, tracker(t)); !d.Writes(Sent{Method: "POST", URL: at}, company(d, nil)) {
+		t.Error("a post is no write where the file has no program")
+	}
+}
+
+// TestAProgramReachesTheDefinitionsHostsAlone holds that no request of a program's
+// goes to a host the file doesn't list, and which client a listed one takes.
+func TestAProgramReachesTheDefinitionsHostsAlone(t *testing.T) {
+	d := mustParse(t, meter(t))
+	answers := map[string]any{"company.own": "https://meter.internal:8443/api"}
+	for address, want := range map[string]struct{ reaches, given bool }{
+		"https://api.meter.example.com/any/thing?a=1": {true, false},
+		"https://eu.meter.example.com/v1":             {true, false},
+		"https://us.meter.example.com/v1":             {false, false},
+		"https://meter.example.com/":                  {false, false},
+		"https://api.meter.example.com.evil.example/": {false, false},
+		"http://api.meter.example.com/":               {false, false},
+		"https://api.meter.example.com:8443/":         {false, false},
+		"https://meter.internal:8443/elsewhere":       {true, true},
+		"https://meter.internal/elsewhere":            {false, false},
+		"http://meter.internal:8443/api":              {false, false},
+	} {
+		u, err := url.Parse(address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reaches, given, err := d.Reaches(u, company(d, answers))
+		if err != nil || reaches != want.reaches || given != want.given {
+			t.Errorf("%s: reaches %v, given %v, %v; want %+v", address, reaches, given, err, want)
+		}
+		if reaches, given, err := d.Reaches(u, company(d, nil)); want.given && (reaches || given || err != nil) {
+			t.Errorf("%s is reached before anybody gave it: %v, %v", address, reaches, err)
+		}
+	}
+	away := errors.New("the store is away")
+	u, _ := url.Parse("https://meter.internal:8443/api")
+	if _, _, err := d.Reaches(u, func(string) (any, bool, error) { return nil, false, away }); !errors.Is(err, away) {
+		t.Errorf("a store that gives no answer reads as %v", err)
+	}
+}

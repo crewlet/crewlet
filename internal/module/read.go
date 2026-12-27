@@ -75,6 +75,12 @@ type reader struct {
 
 	// access and level are the agent's levels, and where its check reads one.
 	access, level at
+
+	// program is where the file has one, asked each place that asks it
+	// something, and brought each value it brings.
+	program at
+	asked   []asked
+	brought []brought
 }
 
 // at is one value of the file: its node, and the path a problem names it by.
@@ -235,7 +241,7 @@ func (a at) paragraph(limit int) string {
 		return ""
 	}
 	s = strings.TrimSuffix(s, "\n")
-	hidden := func(r rune) bool { return r != '\n' && (unicode.IsControl(r) || unicode.Is(unicode.Cf, r)) }
+	hidden := func(r rune) bool { return r != '\n' && Unseen(r) }
 	switch n := utf8.RuneCountInString(s); {
 	case s == "" || strings.TrimSpace(s) != s:
 		a.fail("must not be empty, or begin or end with a space")
@@ -248,6 +254,10 @@ func (a at) paragraph(limit int) string {
 	}
 	return ""
 }
+
+// Unseen reports a character that ends a line, moves what is beside it, or takes no
+// room: words that hold one do not read as they are.
+func Unseen(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }
 
 // template reads text whose places s allows. Which of them exist is held once
 // the whole file is read ([reader.settle]).

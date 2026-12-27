@@ -617,7 +617,7 @@ def invalidate_managed_cache():
 `,
 		"hermes_cli/plugins.py": `import json, os
 VALID_HOOKS = {"pre_llm_call", "post_llm_call", "pre_api_request", "post_api_request", "api_request_error",
-               "post_auxiliary_call", "post_tool_call", "transform_tool_result"}
+               "post_auxiliary_call", "post_tool_call", "transform_tool_result", "on_session_end"}
 def declared():
     path = os.path.join(os.environ.get("HERMES_HOME", "/nonexistent"), "plugins.json")
     return json.load(open(path)) if os.path.isfile(path) else {}
@@ -2389,6 +2389,8 @@ def build_context_files_prompt(cwd=None, skip_soul=False, context_length=None, a
         text = _cut("## %s\n\n%s" % (label, _scan(content, label)), label, str(path), context_length)
     return "# Project Context\n\nThe following project context files have been loaded and should be followed:\n\n" + text
 `,
+	"tools/process_registry.py": "raise RuntimeError('read, never run')\nclass ProcessRegistry:\n    def list_sessions(self):\n        pass\n" +
+		"    def is_completion_consumed(self, session_id):\n        pass\nprocess_registry = ProcessRegistry()\n",
 	"tools/budget_config.py": `class BudgetConfig:
     default_result_size = 100_000
     turn_budget = 200_000

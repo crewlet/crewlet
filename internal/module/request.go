@@ -251,6 +251,11 @@ func (a at) requestKeys(r *Request, s spot) keys {
 	return known
 }
 
+// written reports whether the file says what r sends, or as whom.
+func (r *Request) written() bool {
+	return r.Method != "" || r.As != "" || r.JSON != nil || !r.Text.IsZero() || len(r.Headers)+len(r.Query)+len(r.Form) > 0
+}
+
 // request holds what [at.requestKeys] read to the rules of one request.
 func (a at) request(r *Request, half half) {
 	if a.node.Kind != yaml.MappingNode {
@@ -325,6 +330,24 @@ var ownHeaders = []string{
 	"Proxy-Authorization", "User-Agent", "Accept-Encoding",
 }
 
+// HeaderFault is why a request may have no header of that name, empty where it may.
+func HeaderFault(name string) string {
+	if fault := nameFault(name); fault != "" {
+		return fault
+	}
+	if slices.ContainsFunc(ownHeaders, func(own string) bool { return strings.EqualFold(own, name) }) {
+		return "is a header the engine writes itself"
+	}
+	return ""
+}
+
+func nameFault(name string) string {
+	if name == "" || strings.ContainsFunc(name, func(r rune) bool { return r <= ' ' || r > '~' || r == ':' }) {
+		return "is no name for a header or a field"
+	}
+	return ""
+}
+
 // fields read names with a value each. One whose whole value is a place with
 // nothing in it is left out of what is sent.
 func (a at) fields(s spot) []Field {
@@ -336,12 +359,12 @@ func (a at) fields(s spot) []Field {
 		return nil
 	}
 	for _, p := range pairs {
-		if p.key == "" || strings.ContainsFunc(p.key, func(r rune) bool { return r <= ' ' || r > '~' || r == ':' }) {
-			p.name.fail("is no name for a header or a field")
+		if fault := nameFault(p.key); fault != "" {
+			p.name.fail("%s", fault)
 			continue
 		}
-		if s.header && slices.ContainsFunc(ownHeaders, func(own string) bool { return strings.EqualFold(own, p.key) }) {
-			p.name.fail("is a header the engine writes itself")
+		if fault := HeaderFault(p.key); s.header && fault != "" {
+			p.name.fail("%s", fault)
 			continue
 		}
 		out = append(out, Field{Name: p.key, Value: p.value.template(maxText, s)})

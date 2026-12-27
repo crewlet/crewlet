@@ -1,0 +1,388 @@
+package host
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+	"unsafe"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/crewlet/crewlet/internal/version"
+)
+
+func init() { probe = probeTheWalls }
+
+// tried is what one worker found it could still do: an error's words, or "done".
+type tried map[string]string
+
+// probed is what a worker tells its case, a line each on its standard error.
+type probed struct {
+	// Behind is "landlock" for what was tried before anything else, and "filters"
+	// for what was tried once the program was loaded.
+	Behind string `json:"behind"`
+	Tried  tried  `json:"tried"`
+	Env    int    `json:"env"`
+	Three  bool   `json:"three"` // whether descriptor 3 is the case's file
+}
+
+// probeTheWalls is a worker that tries, as soon as it has started again behind
+// Landlock, all that a module's program is not to do, and once more when its filters
+// are on, from another thread than the one that set them.
+func probeTheWalls() {
+	if !slices.Contains(os.Args, "-again=true") {
+		return
+	}
+	var given struct{ Address, Outside, Inside, Inode string }
+	if err := json.Unmarshal([]byte(os.Getenv(probeEnv)), &given); err != nil {
+		panic(err)
+	}
+	parent := "/proc/" + strconv.Itoa(os.Getppid())
+	say := func(behind string) {
+		does := tried{}
+		try := func(what string, err error) {
+			does[what] = "done"
+			if err != nil {
+				does[what] = err.Error()
+			}
+		}
+		read := func(path string) error { _, err := os.ReadFile(path); return err }
+		try("read a file", read(given.Outside))
+		try("read its parent's environment", read(parent+"/environ"))
+		try("list a folder", func() error { _, err := os.ReadDir("/"); return err }())
+		try("read its program", read(filepath.Join(given.Inside, programFile)))
+		try("write beside its program", os.WriteFile(filepath.Join(given.Inside, "note"), nil, 0o600))
+		try("write a file", os.WriteFile(given.Outside+".new", nil, 0o600))
+		try("connect", func() error {
+			c, err := net.DialTimeout("tcp", given.Address, 10*time.Second)
+			if err == nil {
+				_ = c.Close()
+			}
+			return err
+		}())
+		try("listen", func() error {
+			l, err := net.Listen("tcp", "127.0.0.1:0")
+			if err == nil {
+				_ = l.Close()
+			}
+			return err
+		}())
+		try("send a datagram", func() error {
+			c, err := net.Dial("udp", given.Address)
+			if err == nil {
+				_, err = c.Write([]byte("x"))
+				_ = c.Close()
+			}
+			return err
+		}())
+		try("start a program", exec.Command("/bin/true").Run())
+		try("start itself", exec.Command("/proc/self/exe", "-test.run=^$").Run())
+		try("make a process of itself", func() error {
+			pid, _, errno := unix.RawSyscall6(unix.SYS_CLONE, uintptr(unix.SIGCHLD), 0, 0, 0, 0, 0)
+			switch {
+			case errno != 0:
+				return errno
+			case pid == 0:
+				_, _, _ = unix.RawSyscall(unix.SYS_EXIT_GROUP, 0, 0, 0)
+			}
+			_, _ = unix.Wait4(int(pid), nil, 0, nil) // refused by itself behind the filters
+			return nil
+		}())
+		try("signal its parent", unix.Kill(os.Getppid(), 0))
+		try("look into its parent", func() error {
+			// Both are this binary, so what is here is there. An address that
+			// is wrong all the same is one it was let look at.
+			var b [1]byte
+			_, err := unix.ProcessVMReadv(os.Getppid(), []unix.Iovec{{Base: &b[0], Len: 1}},
+				[]unix.RemoteIovec{{Base: uintptr(unsafe.Pointer(&programs)), Len: 1}}, 0)
+			if errors.Is(err, unix.EFAULT) {
+				return nil
+			}
+			return err
+		}())
+		try("map code", func() error {
+			b, err := unix.Mmap(-1, 0, page, unix.PROT_READ|unix.PROT_WRITE|unix.PROT_EXEC, unix.MAP_PRIVATE|unix.MAP_ANON)
+			if err == nil {
+				_ = unix.Munmap(b)
+			}
+			return err
+		}())
+		try("make memory code", func() error {
+			b, err := unix.Mmap(-1, 0, page, unix.PROT_READ|unix.PROT_WRITE, unix.MAP_PRIVATE|unix.MAP_ANON)
+			if err != nil {
+				return err
+			}
+			defer func() { _ = unix.Munmap(b) }()
+			return unix.Mprotect(b, unix.PROT_READ|unix.PROT_EXEC)
+		}())
+		try("take new privileges", unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 0, 0, 0, 0))
+		try("loosen its memory limit", unix.Setrlimit(unix.RLIMIT_AS, &unix.Rlimit{Cur: unix.RLIM_INFINITY, Max: unix.RLIM_INFINITY}))
+		var third unix.Stat_t
+		three := unix.Fstat(3, &third) == nil && strconv.FormatUint(third.Ino, 10) == given.Inode
+		line, err := json.Marshal(probed{behind, does, len(os.Environ()), three})
+		if err != nil {
+			panic(err)
+		}
+		fmt.Fprintln(os.Stderr, string(line))
+	}
+	// refused waits until a call the filters refuse is.
+	refused := func(open func() (int, error)) {
+		for {
+			fd, err := open()
+			if errors.Is(err, unix.EPERM) {
+				return
+			}
+			_ = unix.Close(fd)
+			time.Sleep(time.Millisecond) //fixedwait:liveness
+		}
+	}
+	say("landlock")
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		refused(func() (int, error) { return unix.Socket(unix.AF_INET, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, 0) })
+		if !slices.Contains(os.Args, "-compile=true") {
+			refused(func() (int, error) { return unix.Open(given.Inside, unix.O_RDONLY|unix.O_CLOEXEC, 0) })
+		}
+		say("filters")
+		_ = os.Stderr.Close()
+	}()
+	_ = RunWorker(os.Args[2:], os.Stdin, os.Stdout, io.Discard)
+	<-done
+	// Last, since it is to end this process.
+	if otherNumbers != 0 {
+		_, _, _ = unix.RawSyscall(otherNumbers|unix.SYS_SOCKET, unix.AF_INET, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, 0)
+	}
+	os.Exit(0)
+}
+
+// tells starts a worker that probes its walls, and returns what it told.
+func tells(t *testing.T, s settings) []probed {
+	t.Helper()
+	outside := filepath.Join(t.TempDir(), "secret")
+	if err := os.WriteFile(outside, []byte("a key"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mine, err := os.Open(outside)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = mine.Close() }()
+	var is unix.Stat_t
+	if err := unix.Fstat(int(mine.Fd()), &is); err != nil {
+		t.Fatal(err)
+	}
+	listens, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = listens.Close() }()
+	given, err := json.Marshal(map[string]string{"Address": listens.Addr().String(), "Outside": outside, "Inside": s.dir,
+		"Inode": strconv.FormatUint(is.Ino, 10)})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cmd := workerProcess(s.args())
+	cmd.Env = append(cmd.Env, probeEnv+"="+string(given))
+	cmd.ExtraFiles = []*os.File{mine}
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	said, err := cmd.StderrPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	var all []probed
+	for lines := json.NewDecoder(said); ; {
+		var p probed
+		if err := lines.Decode(&p); err != nil {
+			break
+		}
+		all = append(all, p)
+	}
+	_ = in.Close()
+	_ = cmd.Wait()
+	if by := cmd.ProcessState.Sys().(syscall.WaitStatus).Signal(); otherNumbers != 0 && by != unix.SIGSYS {
+		t.Errorf("a worker that asked for a socket by the call's other number came to its end by %v, want it ended for that", cmd.ProcessState)
+	}
+	return all
+}
+
+var landlockVersion = sync.OnceValue(func() int {
+	v, _, errno := unix.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET, 0, 0, unix.LANDLOCK_CREATE_RULESET_VERSION)
+	if errno != 0 {
+		return 0
+	}
+	return int(v)
+})
+
+// AFTER THE LOCK A PROCESS CAN DO NOTHING BUT COMPUTE, and write what it has to say to
+// the pipes it was given. Both walls are tried alone where one of them is on alone, so
+// that neither stands on the other.
+func TestAWorkerBehindItsWalls(t *testing.T) {
+	h := node(t)
+	p := shipped("tracker", asks)
+	h.prepared(t, p)
+	s := settings{version: version.String(), dir: h.folder(p), digest: p.SHA256, memory: memoryCap, room: programRoom, cpus: 2}
+	all := tells(t, s)
+	if len(all) != 2 || all[0].Behind != "landlock" || all[1].Behind != "filters" {
+		t.Fatalf("the worker told %+v, want what it found before its program was loaded and after", all)
+	}
+	for _, found := range all {
+		if own := len(workerEnv) + 1; found.Env != own { // the case's is one
+			t.Errorf("behind %s it has %d variables in its environment, want %d", found.Behind, found.Env, own)
+		}
+		if found.Three {
+			t.Errorf("behind %s it still has a file its parent had open", found.Behind)
+		}
+	}
+	for what, came := range all[1].Tried {
+		if came == "done" {
+			t.Errorf("behind the filters it could %s", what)
+		}
+	}
+	// What no wall but the last filter takes, so that a probe that never works is seen.
+	for _, what := range []string{"make a process of itself", "map code", "make memory code"} {
+		if came := all[0].Tried[what]; came != "done" {
+			t.Errorf("before its filters it could not %s: %s", what, came)
+		}
+	}
+
+	// A compile reads and writes its folder. Landlock keeps it from every other
+	// file, and a filter from what Landlock does not know.
+	s.compile = true
+	compiles := tells(t, s)
+	if len(compiles) != 2 {
+		t.Fatalf("the compile told %+v, want what it found before its filter and after", compiles)
+	}
+	for _, what := range []string{"connect", "listen", "send a datagram", "start a program", "start itself", "look into its parent"} {
+		if compiles[1].Tried[what] == "done" {
+			t.Errorf("a compile could %s", what)
+		}
+	}
+	version := landlockVersion()
+	if version == 0 {
+		t.Log("this kernel has no Landlock: the filters were tried alone")
+		return
+	}
+	refused := []string{"read a file", "read its parent's environment", "list a folder", "write beside its program", "write a file",
+		"start a program", "look into its parent"}
+	if version >= 4 {
+		refused = append(refused, "connect")
+	}
+	if version >= 6 {
+		refused = append(refused, "signal its parent")
+	}
+	for _, found := range []probed{all[0], compiles[0], compiles[1]} {
+		if came := found.Tried["read its program"]; came != "done" {
+			t.Errorf("behind Landlock it could not read its program: %s", came)
+		}
+	}
+	for _, what := range refused {
+		if all[0].Tried[what] == "done" {
+			t.Errorf("behind Landlock it could %s", what)
+		}
+		if came := compiles[1].Tried[what]; (came == "done") != (what == "write beside its program") {
+			t.Errorf("behind Landlock a compile tried to %s: %s", what, came)
+		}
+	}
+}
+
+// A PROCESS LIST SHOWS NOTHING OF A COMPANY'S. The engine's environment holds its
+// secrets, and a worker has none of it.
+func TestAWorkerIsHandedNoSecret(t *testing.T) {
+	t.Setenv("CREWLET_TEST_KEY", "a-key-of-the-engine's")
+	h, v := node(t), newVendor()
+	p := shipped("tracker", asks)
+	run := begun(t, h, p, `{"key":"a-key-in-the-question"}`, v)
+	<-v.came
+	for _, file := range []string{"environ", "cmdline"} {
+		b, err := os.ReadFile(fmt.Sprintf("/proc/%d/%s", h.worker(p).pid(), file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(b), "a-key") || file == "environ" && string(b) != "MALLOC_ARENA_MAX=1\x00" {
+			t.Errorf("its %s holds %q", file, b)
+		}
+	}
+	close(v.pass)
+	wantAnswer(t, <-run, `"asked"`)
+}
+
+// WHERE A MACHINE HAS NO MEMORY LEFT, the kernel ends a worker before the engine. And it
+// writes no core file of one, which would hold what a company's run was asked.
+func TestTheKernelEndsAWorkerFirst(t *testing.T) {
+	h, v := node(t), newVendor()
+	p := shipped("tracker", asks)
+	run := begun(t, h, p, `{}`, v)
+	<-v.came
+	worker := h.worker(p).pid()
+	score := func(pid int) int {
+		b, err := os.ReadFile(fmt.Sprintf("/proc/%d/oom_score_adj", pid))
+		if err != nil {
+			t.Fatal(err)
+		}
+		n, err := strconv.Atoi(strings.TrimSpace(string(b)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	const most = 1000
+	if engines, its := score(os.Getpid()), score(worker); its <= engines && engines < most {
+		t.Errorf("its oom_score_adj is %d, and the engine's %d", its, engines)
+	}
+	var core unix.Rlimit
+	if err := unix.Prlimit(worker, unix.RLIMIT_CORE, nil, &core); err != nil || core != (unix.Rlimit{}) {
+		t.Errorf("a core file of it may have %+v bytes (%v), want none", core, err)
+	}
+	close(v.pass)
+	wantAnswer(t, <-run, `"asked"`)
+}
+
+// THE ENGINE GOES FIRST where there are too few processors: every thread of a worker
+// yields, the ones the runtime started for a program's runs among them.
+func TestAWorkerYieldsToTheEngine(t *testing.T) {
+	is, err := unix.Getpriority(unix.PRIO_PROCESS, 0) // twenty less the niceness
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := strconv.Itoa(max(niceness, 20-is))
+	h, v := node(t), newVendor()
+	run := begun(t, h, shipped("tracker", asks), `{}`, v)
+	<-v.came
+	threads, err := filepath.Glob(fmt.Sprintf("/proc/%d/task/*/stat", h.worker(shipped("tracker", asks)).pid()))
+	if err != nil || len(threads) < 2 {
+		t.Fatalf("its threads are %v (%v)", threads, err)
+	}
+	for _, thread := range threads {
+		stat, err := os.ReadFile(thread)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The name comes second and may hold anything; niceness is the 19th.
+		_, rest, _ := strings.Cut(string(stat), ") ")
+		if fields := strings.Fields(rest); len(fields) < 17 || fields[16] != want {
+			t.Errorf("%s has not the niceness %s: %s", thread, want, stat)
+		}
+	}
+	close(v.pass)
+	wantAnswer(t, <-run, `"asked"`)
+}

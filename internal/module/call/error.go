@@ -2,22 +2,27 @@ package call
 
 import (
 	"fmt"
+	"net/http"
 	"strings"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/module"
 )
 
-// Answer is a yes: what the vendor sent for a request it did.
+// Answer is what the vendor sent for a request: a yes for a definition's
+// ([Caller.Send]), and whatever it said for a program's ([Caller.Pass]).
 type Answer struct {
-	Status int
+	Status  int
+	Outcome module.Outcome
 
 	// Doc is the answer for a definition's paths to read. Its body is nil
-	// where the vendor sent no JSON.
+	// where the vendor sent no JSON, and for a program, which reads its own.
 	Doc module.Doc
 
-	// Body is the answer's own text, without any secret the request carried.
-	Body string `untrusted:"fence"`
+	// Header and Body are the answer's own, without any secret the request
+	// carried.
+	Header http.Header
+	Body   string `untrusted:"fence"`
 }
 
 // Error is a request that got no yes. It holds nothing secret.
@@ -42,7 +47,7 @@ type Error struct {
 	// and no answer or only a gateway's came back.
 	Unsure bool
 
-	// Err is why there is no answer, where there is none.
+	// Err is why there is no answer, or none that could be read whole.
 	Err error
 }
 
@@ -51,6 +56,8 @@ func (e *Error) Error() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s %s: ", e.Method, e.Address)
 	switch {
+	case e.Status != 0 && e.Err != nil:
+		fmt.Fprint(&b, e.Status) // it answered, and Err says why that is of no use
 	case e.Status != 0:
 		fmt.Fprintf(&b, "%d, %s", e.Status, meaning[e.Outcome])
 	case e.Outcome == module.Busy:

@@ -88,7 +88,8 @@ is built where a Mac contributor builds it; on Linux `make test` runs the same
 packages. It then runs `make test-capture`: internal/flock's pin cases, a
 harness's output capture cases, internal/sockcount's and internal/machine's
 suites and a session store's rebuild held to its limits, which rest on darwin
-calls no Linux job makes.
+calls no Linux job makes, and internal/module/host's suite, whose worker has
+none of its Linux walls there.
 
 **What fetching Chromium takes**: `curl`, `unzip` and the same SHA-256 tool;
 `zip` for `make chromium-test` (the recipe's own suite, in `make check`); and on

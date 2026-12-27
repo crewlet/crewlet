@@ -1662,6 +1662,8 @@ GUARDED_LEAVES = ("enabled", "disabled", "tools", "headers")
 MCP_PLACES = ("tools.mcp.transport", "tools.mcp.config", "tools.mcp_tool_config")
 MCP_NAMES = ("_load_mcp_config", "_suspicious_mcp_issues", "_malformed_cost_table")
 BUDGET_PLACES = ("tools.results", "tools.budget_config")
+# Where the registry of background commands is, by release: 1.1's place, then 0.23's.
+REGISTRY_PLACES = ("terminal_backends.process_registry", "tools.process_registry")
 
 
 def mcp_config():
@@ -2040,11 +2042,14 @@ PLUGIN_INTERNALS = (
           ("hermes_cli.plugins", "'post_llm_call'"))),
     ("the run's plugin records nothing and hands nothing over",
      (("hermes_cli.plugins_context", "PluginContext.register_hook"),)),
-    ("a message sent during the run waits for its review",
+    ("a message sent during the run waits for its review, and a turn Hermes opens itself and never says is over holds "
+     "the run open",
      (("hermes_constants", "get_hermes_home"), ("hermes_cli.gateway_client", "connect_gateway"),
       ("hermes_cli.gateway_client", "GatewayClient.rpc"), ("hermes_cli.gateway_runtime", "attachable"),
       ("hermes_cli.gateway_runtime", "discover_gateway_endpoint"), ("hermes_cli.gateway_runtime", "gateway_profile_home"),
-      ("gateway", "'session.resume'"), ("gateway", "'session.steer'"), ("hermes_cli.plugins", "'pre_llm_call'"))),
+      ("gateway", "'session.resume'"))),
+    ("a message sent during the run waits for its review",
+     (("gateway", "'session.steer'"), ("hermes_cli.plugins", "'pre_llm_call'"))),
     ("a model request Hermes loses and sends again is not counted",
      (("agent.stream_diag", None), ("agent.conversation_loop", None), ("agent.stream_diag", "log_stream_retry"),
       ("agent.turn_recovery", "log_api_error_attempt"))),
@@ -2056,6 +2061,12 @@ PLUGIN_INTERNALS = (
      (("hermes_cli.plugins", "'post_tool_call'"),)),
     ("a repository cloned during the run is not handed its instructions and skills",
      (("hermes_cli.plugins", "'transform_tool_result'"),)),
+    ("a command the run leaves running ends with it",
+     ((REGISTRY_PLACES, "process_registry"), (REGISTRY_PLACES, "ProcessRegistry.list_sessions"))),
+    ("a turn Hermes opens itself and that ends with no answer is known to be over only once the gateway is asked",
+     (("hermes_cli.plugins", "'on_session_end'"),)),
+    ("the agent may be told twice of a command's end",
+     ((REGISTRY_PLACES, "ProcessRegistry.is_completion_consumed"),)),
 )
 
 
@@ -2111,10 +2122,13 @@ def lost_to_plugin():
     for loses, entries in PLUGIN_INTERNALS:
         gone = []
         for module, name in entries if loses else ():
-            try:
-                spec = importlib.util.find_spec(module)
-            except ModuleNotFoundError:  # its package is gone
-                spec = None
+            spec = None
+            for place in (module,) if isinstance(module, str) else module:
+                try:
+                    spec = spec or importlib.util.find_spec(place)
+                except ModuleNotFoundError:  # its package is gone
+                    continue
+            module = module if isinstance(module, str) else spec.name if spec else module[0]
             if spec is None:
                 gone.append(module)
             elif name is not None and not has(spec, name):
