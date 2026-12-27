@@ -119,14 +119,15 @@ func TestAValueOutOfItsFormIsRefused(t *testing.T) {
 		"a value from two handshakes": {[]string{"  handshakes: {when: {type: ping}, echo: challenge}\n", "  handshakes:\n    - {when: {type: ping}, echo: a, unsigned: true, keep: hook}\n    - {when: {type: pong}, echo: a, unsigned: true, keep: hook}\n", "    team: {label: Team}\n", "    team: {label: Team}\n    hook: {label: Hook, secret: true}\n"}, "is brought by 2 things"},
 
 		// A box, answers and conditions.
-		"too many variables":    {[]string{boxEnv, `    env: {TRACKER_CONFIG: "{box.folder}", ` + many(maxBox, func(i int) string { return fmt.Sprintf(`V%d: "{agent.session}"`, i) })[1:]}, fmt.Sprintf("has %d entries, and %d is the most", maxBox+1, maxBox)},
-		"too many files":        {[]string{"    files:\n" + boxFile, "    files: " + many(maxBox+1, func(i int) string { return fmt.Sprintf("f%d: x", i) }) + "\n"}, fmt.Sprintf("has %d entries, and %d is the most", maxBox+1, maxBox)},
-		"an answer that is any": {[]string{"  says: error.message\n", "  says: error.message\n  down: {}\n"}, "fits every answer"},
-		"a status that is none": {[]string{"busy: [{status: 429}", "busy: [{status: 4xx}"}, `is "4xx", which is no HTTP status`},
-		"too many tests":        {[]string{"when: {type: audit}", "when: " + many(maxTests+1, func(i int) string { return fmt.Sprintf("t%d: x", i) })}, fmt.Sprintf("has %d tests, and %d is the most", maxTests+1, maxTests)},
-		"a test of no path":     {[]string{"when: {type: audit}", `when: {type: audit, "a..b": x}`}, "is no path into the message"},
-		"a test of two kinds":   {[]string{"when: {type: audit}", "when: {type: {not: a, has: b}}"}, "takes one of not, has and present, and has 2"},
-		"a test of no kind":     {[]string{"when: {type: audit}", "when: {type: {}}"}, "takes one of not, has and present, and has 0"},
+		"too many variables":           {[]string{boxEnv, `    env: {TRACKER_CONFIG: "{box.folder}", ` + many(maxBox, func(i int) string { return fmt.Sprintf(`V%d: "{agent.session}"`, i) })[1:]}, fmt.Sprintf("has %d entries, and %d is the most", maxBox+1, maxBox)},
+		"too many files":               {[]string{"    files:\n" + boxFile, "    files: " + many(maxBox+1, func(i int) string { return fmt.Sprintf("f%d: x", i) }) + "\n"}, fmt.Sprintf("has %d entries, and %d is the most", maxBox+1, maxBox)},
+		"a file that names its folder": {[]string{boxFile, "      config.json: '{box.folder}/key.pem'\n"}, "a file names its neighbour by a relative path"},
+		"an answer that is any":        {[]string{"  says: error.message\n", "  says: error.message\n  down: {}\n"}, "fits every answer"},
+		"a status that is none":        {[]string{"busy: [{status: 429}", "busy: [{status: 4xx}"}, `is "4xx", which is no HTTP status`},
+		"too many tests":               {[]string{"when: {type: audit}", "when: " + many(maxTests+1, func(i int) string { return fmt.Sprintf("t%d: x", i) })}, fmt.Sprintf("has %d tests, and %d is the most", maxTests+1, maxTests)},
+		"a test of no path":            {[]string{"when: {type: audit}", `when: {type: audit, "a..b": x}`}, "is no path into the message"},
+		"a test of two kinds":          {[]string{"when: {type: audit}", "when: {type: {not: a, has: b}}"}, "takes one of not, has and present, and has 2"},
+		"a test of no kind":            {[]string{"when: {type: audit}", "when: {type: {}}"}, "takes one of not, has and present, and has 0"},
 
 		// Events and tools.
 		"too many facts":            {[]string{facts, "      facts: " + many(maxFacts+1, func(i int) string { return fmt.Sprintf("F%d: a", i) }) + "\n"}, fmt.Sprintf("has %d entries, and %d is the most", maxFacts+1, maxFacts)},

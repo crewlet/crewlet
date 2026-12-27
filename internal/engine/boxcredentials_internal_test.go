@@ -8,6 +8,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/phase"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/github"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness"
 )
 
@@ -224,5 +225,31 @@ func TestAGitHubAppTokenNeverSignsCopilotIn(t *testing.T) {
 	}
 	if file != "ghs_fake-installation-token" {
 		t.Errorf("the box's %s holds %q, want the app's token for git and gh", github.BoxTokenFile, file)
+	}
+}
+
+// TWO ACCOUNTS AT ONE APP AND ONE VARIABLE for them in the box: said once at the
+// agent, on the account that has not got it, and to nobody who has only one.
+// Mutation: name the account that has it, or say it of every agent.
+func TestTwoAccountsForOneBoxSettingAreSaidAtTheAgent(t *testing.T) {
+	t.Parallel()
+	cfg, err := config.ParseCompanyDocument([]byte("name: Acme\n" + moduletest.Installed + `integrations:
+  desk: {settings: {url: "https://desk.example.com", key: k}}
+  desk_eu: {module: desk, settings: {url: "https://eu.desk.example.com", key: k}}
+roles:
+  - {name: QA, handle: qa, integrations: {desk: {enabled: true}, desk_eu: {enabled: true}}}
+  - {name: SRE, handle: sre, integrations: {desk_eu: {enabled: true}}}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	boxed := strings.Replace(moduletest.Desk, "\nauth:\n", "\n  box: {env: {DESK_TOKEN: \"{agent.token}\"}}\nauth:\n", 1)
+	if err := cfg.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: boxed}); err != nil {
+		t.Fatal(err)
+	}
+	warnings := BoxCredentialWarnings(cfg)
+	if len(warnings) != 1 || warnings[0].Item != "DESK_TOKEN" ||
+		warnings[0].Path != "roles[0].integrations.desk_eu" {
+		t.Errorf("warnings = %+v, want DESK_TOKEN said once, at the QA's second account", warnings)
 	}
 }

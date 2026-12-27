@@ -22,7 +22,7 @@ func (Vendor) BoxDefaults(c *config.Company, role *config.Role) seataccess.BoxSe
 	if handle == "" || c.SeatCredentialMode(string(integration.KindGitLab), false) != config.SeatCredentialEngine {
 		return seataccess.BoxSet{}
 	}
-	return seataccess.BoxSet{Credentials: map[string]string{
-		BoxTokenEnv: "${" + seataccess.SinkName(integration.KindGitLab, FieldToken, handle) + "}",
+	return seataccess.BoxSet{Credentials: map[string]seataccess.BoxValue{
+		BoxTokenEnv: seataccess.BoxRef("${" + seataccess.SinkName(integration.KindGitLab, FieldToken, handle) + "}"),
 	}}
 }
