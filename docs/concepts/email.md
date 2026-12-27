@@ -32,7 +32,7 @@ An agent's address is its handle at `domain`: `maya@agents.example.com`. People 
 
 `domain` is best a subdomain that carries no other mail: all mail to a domain goes to the mail server it names, so with `example.com` itself the mail of the company's people would come here too. That server has a name of its own, `server_name`.
 
-Some names have a meaning of their own at a mail domain, so while email is on no agent may have the handle `postmaster`, `abuse`, `mailer-daemon`, `noreply` or `engine`. What is written to `postmaster` and `abuse` is read by the agent `postmaster` names.
+Some names have a meaning of their own at a mail domain, so while email is on no agent may have the handle `postmaster`, `abuse`, `mailer-daemon`, `noreply`, `no-reply` or `engine`. Nor may one be called `admin`, `administrator`, `webmaster` or `hostmaster`: until March 2028 a certificate authority may still write there and give a certificate for the domain to whoever answers. What is written to `postmaster` and `abuse` is read by the agent `postmaster` names.
 
 `contact` is where somebody turns when their email went wrong. It is a page on the web, or an address some other mail server takes mail for, since the agents' own is what didn't work.
 

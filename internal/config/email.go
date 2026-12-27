@@ -251,8 +251,8 @@ func (c *Company) validateEmailHandles() error {
 			continue
 		}
 		p.add(at(path, "handle"), ErrConflict,
-			"%q can't be an agent's handle while the company has email: at a mail domain it is "+
-				"not read as the name of one who answers. Give the agent another handle",
+			"%q can't be an agent's handle while the company has email, since the name means "+
+				"something else at a mail domain. Give the agent another handle",
 			seat.Handle())
 	}
 	return p.err()
