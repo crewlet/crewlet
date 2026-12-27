@@ -79,6 +79,8 @@ func TestAValueOutOfItsFormIsRefused(t *testing.T) {
 		"an echo named and bare":  {[]string{"echo: challenge}", "echo: challenge, key: verification, text: true}"}, "sends its echo back in one way"},
 		"words that may be empty": {[]string{`body: "{args.body}", options`, `body: "{args.body} {args.notify}", options`}, "names {args.notify}, which may have no value, where one is needed"},
 		"a path that may be open": {[]string{"/api/search\n", "/api/search/{args.state}\n"}, "names {args.state}, which may have no value, where one is needed"},
+		"a signer rarely asked":   {[]string{`X-Audit-Key: "{company.audit_key}"`, `X-Audit-Key: "Key {company.audit_key}"`}, "names {company.audit_key}, which may have no value, where one is needed"},
+		"a toggle rarely asked":   {[]string{triage, "    loud: {kind: toggle, label: Loud, only: {plan: enterprise}}\n" + triage, "/api/team\n", "/api/team/{company.loud}\n"}, "names {company.loud}, which may have no value, where one is needed"},
 		"a signer left out":       {[]string{"{kind: secret, label: Personal token}", "{kind: secret, label: Personal token, optional: true}", "    json: {token: \"{agent.token}\"}", "    json: {token: \"T{agent.token}\"}"}, "names {agent.token}, which may have no value, where one is needed"},
 		"a list in an address":    {[]string{"issue: {about: The issue's id}, content:", "issue: {about: The issue's id, kind: list}, content:"}, "names {args.issue}, a list, where one value goes"},
 		"a list in a header":      {[]string{"    form: {q", "    headers: {X-Words: \"{args.words}\"}\n    form: {q", "words: {about: What to look for}", "words: {about: What to look for, kind: list}"}, "names {args.words}, a list, where one value goes"},

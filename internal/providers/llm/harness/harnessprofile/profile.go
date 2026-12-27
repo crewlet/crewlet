@@ -822,6 +822,10 @@ type SystemPromptFile struct {
 	// prompt. Empty writes the prompt alone.
 	Template string `yaml:"template,omitempty"`
 
+	// Escape is how the prompt is written for a harness that fills in names of
+	// its own across the whole file, the engine's text included ([Escape]).
+	Escape Escape `yaml:"escape,omitempty"`
+
 	// Discovered says the harness FINDS the file by location instead of being
 	// handed its path ([Discovery]).
 	Discovered Discovery `yaml:"discovered,omitempty"`
@@ -832,6 +836,27 @@ type SystemPromptFile struct {
 	// is no bound. Antigravity CLI cuts an AGENTS.md past 24,000 bytes
 	// (measured on 1.5.30).
 	MaxBytes int `yaml:"max_bytes,omitempty"`
+}
+
+// Escape is how text is written into a file whose names the harness fills in,
+// for the model to read it as it was. Empty writes it as it is.
+type Escape string
+
+// EscapeKimi is for an agent file of Kimi Code's, which fills in each `${name}`
+// it knows, in one pass and with no escape of its own: every `${` is broken by
+// a name an agent file leaves empty, which that pass takes out again (measured
+// on 2.7.2 and 2.11.0). The daily check of its newest release holds it.
+const EscapeKimi Escape = "kimi"
+
+// Valid reports whether e is a known escape, the empty one included.
+func (e Escape) Valid() bool { return e == "" || e == EscapeKimi }
+
+// Write is text as the file is to hold it.
+func (e Escape) Write(text string) string {
+	if e == EscapeKimi {
+		return strings.ReplaceAll(text, "${", "$${role_additional}{")
+	}
+	return text
 }
 
 // Discovery is how a harness comes to read a file it finds by location.
@@ -877,7 +902,11 @@ func (f *SystemPromptFile) CarriesPolicy() bool {
 
 // Render returns the bytes to write for one call's system prompt.
 func (f *SystemPromptFile) Render(system string) string {
-	if f == nil || f.Template == "" {
+	if f == nil {
+		return system
+	}
+	system = f.Escape.Write(system)
+	if f.Template == "" {
 		return system
 	}
 	return strings.ReplaceAll(f.Template, "{system}", system)
@@ -3069,6 +3098,10 @@ func (ch namedChannel) validate(add func(string, ...any)) {
 	if !ch.File.Discovered.Valid() {
 		add("%s.file.discovered %q (want selected or always, or unset for a file "+
 			"handed over by path)", f, ch.File.Discovered)
+	}
+	if !ch.File.Escape.Valid() {
+		add("%s.file.escape %q (want kimi, or unset for a file the harness reads as "+
+			"it is)", f, ch.File.Escape)
 	}
 	if !ch.WritesFile() {
 		// Not harmless: on a `{system}` channel the identity goes on argv

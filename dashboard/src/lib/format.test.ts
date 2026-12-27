@@ -567,6 +567,8 @@ describe("the engine's words as a sentence", () => {
       "api.external_url is unset",
       "backup_age: no verified backup",
       "@maya is not a seat",
+      "core-2 is restarting",
+      "node-b, which holds it, is stopped",
       "/var/lib/crewlet is not writable",
       "`crewlet iam` refused the login",
     ]) {
@@ -576,6 +578,7 @@ describe("the engine's words as a sentence", () => {
 
   test("prose that only looks punctuated is still opened", () => {
     expect(openSentence("isn't an address")).toBe("Isn't an address");
+    expect(openSentence("isn’t an address")).toBe("Isn’t an address");
     expect(openSentence("done, then saved")).toBe("Done, then saved");
   });
 });

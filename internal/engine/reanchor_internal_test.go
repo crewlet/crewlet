@@ -159,7 +159,12 @@ func TestAPeerIsOnThisStreamOnlyWhereItsRowSaysSo(t *testing.T) {
 // goes, by which an eviction is judged.
 func TestAReanchorOpensNoGenerationAFloorStandsAt(t *testing.T) {
 	t.Parallel()
-	e, _ := aRunningNode(t)
+	// THERE FROM THE START: the node's own background reads ask the same register.
+	fleet := &floorlessFleet{}
+	e, _ := aRunningNodeOver(t, nativeCleanupCompany, Options{}, func(b *Backends) {
+		fleet.wrappedFleet = b.Fleet
+		b.Fleet = fleet
+	})
 	quietRetention(t, e)
 	running := e.core.Load().log.Domain(worklet.Domain{}.Name())
 	mustEvict(t, e, "a write", "op-1", "node-x")
@@ -189,8 +194,7 @@ func TestAReanchorOpensNoGenerationAFloorStandsAt(t *testing.T) {
 				tc.gen, on)
 		}
 	}
-	s := e.core.Load().log
-	s.fleet = &oneFloorUnread{fleetRegister: s.fleet, domain: running.domain.Name()}
+	fleet.failing.Store(true)
 	if in, err := e.reanchorInputs(t.Context(), running); err != nil || !in.FloorUnread {
 		t.Errorf("a floor that can't be read is said to be one that isn't there (%v)", err)
 	}

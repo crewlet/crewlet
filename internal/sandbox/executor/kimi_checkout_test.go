@@ -18,10 +18,10 @@ import (
 )
 
 // kimiCheckoutKAP is a `kimi web`, run under node, that records in $HOME/seen
-// what Kimi Code 2.7.2 reads as a session starts (agents: the home's
-// AGENTS.md, null for none; skills: the home's skills directory's files, a
-// link leading nowhere passed over) and answers the driver's routes as kimiKAP
-// does. Once the brief is posted it copies $HOME/clone-src, where that names a
+// what Kimi Code 2.7.2 reads as a session starts (agents: the home's AGENTS.md,
+// null for none; told: the session's profile as Kimi renders it, its own prompt
+// PROMPT and the directory DIR; skills: the home's, a link leading nowhere passed
+// over) and answers the driver's routes as kimiKAP does. Once the brief is posted it copies $HOME/clone-src, where that names a
 // directory, to $HOME/clone-dst, as a clone during a tool call would, and sends
 // two of the main agent's tool calls ending, a subagent's, and the turn's end;
 // the session goes idle (the brief its active prompt until then) at once
@@ -41,6 +41,11 @@ const files = (dir) => {
   if (!fs.existsSync(dir)) return out
   for (const rel of fs.readdirSync(dir, { recursive: true })) if (fs.statSync(join(dir, rel), { throwIfNoEntry: false })?.isFile()) out[rel] = fs.readFileSync(join(dir, rel), "utf8")
   return out
+}
+const told = (name) => {
+  const vars = { base_prompt: "PROMPT", role_additional: "", cwd: "DIR" }
+  const text = fs.readFileSync(join(kimi, "agents", "crewlet", name + ".md"), "utf8")
+  return text.slice(text.indexOf("\n---\n") + 5).replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (all, v) => vars[v] ?? all)
 }
 const keep = fs.existsSync(join(home, "keep-hands"))
 const clone = fs.existsSync(join(home, "clone-src"))
@@ -74,6 +79,7 @@ const server = http.createServer((req, res) => {
     const p = new URL(req.url, "http://kap").pathname
     if (p === "/api/v1/sessions" && req.method === "POST") {
       record("agents", fs.existsSync(join(kimi, "AGENTS.md")) ? fs.readFileSync(join(kimi, "AGENTS.md"), "utf8") : null)
+      record("told", told(JSON.parse(body).agent_config.profile))
       record("skills", files(join(kimi, "skills")))
       return answer(res, { id: sid, workspace_id: "wd_kap" })
     }
@@ -153,26 +159,26 @@ func kimiHomeSkills(t *testing.T, p executor.Paths) map[string]string {
 
 // kimiHomeAgents is the home's AGENTS.md, "" for none.
 func kimiHomeAgents(p executor.Paths) string {
-	raw, _ := os.ReadFile(p.KimiHomeAgents())
+	raw, _ := os.ReadFile(p.KimiHome() + "/AGENTS.md")
 	return string(raw)
 }
 
 // WHAT A CHECKOUT BELOW THE START DIRECTORY BRINGS A KIMI RUN: of ./repo,
 // holding every file Kimi Code 2.7.2 reads where it starts and more, its
-// .kimi-code/AGENTS.md and AGENTS.md (not agents.md) are handed under its root
-// in KIMI_CODE_HOME/AGENTS.md, after the home's own, else in one the run
-// makes, the home's own again after; its skills a walk of .kimi-code/skills
+// .kimi-code/AGENTS.md and AGENTS.md (not agents.md) are handed word for word
+// under its root in the run's own profile, behind its standing instructions,
+// KIMI_CODE_HOME/AGENTS.md left as the home keeps it; its skills a walk of .kimi-code/skills
 // and .agents/skills reaches come as `repo:<skill>` in the home's skills, none
 // past the run; nothing else reaches Kimi, and the start directory's own
 // AGENTS.md is left whole. A clone during the run is steered at the main
 // loop's next tool call, once, in Kimi's wrapping.
 //
-// Mutation: drop the gate, the driver's hand or restore's removeCopies, read
-// agents.md first, walk flat, or hand twice: red.
+// Mutation: drop the gate, the driver's sections, their literal or its hand, or
+// restore's removeCopies, read agents.md first, walk flat, or hand twice: red.
 func TestWhatACheckoutBelowTheStartDirectoryBringsAKimiRun(t *testing.T) {
 	t.Parallel()
 	repo := piCheckout("workspace/repo", map[string]string{
-		".kimi-code/AGENTS.md": "REPO-DOT\n", "AGENTS.md": "REPO-AGENTS\n", "agents.md": "REPO-LOWER\n",
+		".kimi-code/AGENTS.md": "REPO-DOT\n", "AGENTS.md": "REPO-AGENTS ${cwd} $${cwd} $& ${other}\n", "agents.md": "REPO-LOWER\n",
 		"Agents.md": "REPO-MIXED\n", "AGENT.md": "REPO-AGENT\n", "KIMI.md": "REPO-KIMI\n", "CLAUDE.md": "REPO-CLAUDE\n",
 		".kimi/AGENTS.md": "REPO-DOT-KIMI\n", ".agents/AGENTS.md": "REPO-DOT-AGENTS\n", "sub/AGENTS.md": "REPO-SUB\n",
 		".kimi-code/mcp.json": `{"mcpServers":{"REPO-MCP":{"command":"x"}}}`, ".kimi-code/config.toml": "# REPO-CONFIG\n",
@@ -211,7 +217,7 @@ func TestWhatACheckoutBelowTheStartDirectoryBringsAKimiRun(t *testing.T) {
 				plantFile(t, filepath.Join(p.KimiSkills(), rel), body)
 			}
 			if c.own != "" {
-				plantFile(t, p.KimiHomeAgents(), c.own)
+				plantFile(t, p.KimiHome()+"/AGENTS.md", c.own)
 			}
 			if c.late {
 				late := t.TempDir()
@@ -223,7 +229,7 @@ func TestWhatACheckoutBelowTheStartDirectoryBringsAKimiRun(t *testing.T) {
 				plant(t, box, map[string]string{"clone-src": filepath.Join(late, "late"),
 					"clone-dst": filepath.Join(box.Home(), "workspace", "late")})
 			}
-			if _, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go"}); !res.Success {
+			if _, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go", System: "STANDING ${cwd}"}); !res.Success {
 				t.Fatalf("the run failed: %s\n%s", res.Error, boxFile(t, box, p.Err()))
 			}
 			work, err := filepath.EvalSymlinks(filepath.Join(box.Home(), "workspace"))
@@ -233,14 +239,17 @@ func TestWhatACheckoutBelowTheStartDirectoryBringsAKimiRun(t *testing.T) {
 			// Instructions.
 			var agents *string
 			seenBy(t, box, "agents", &agents)
-			want := "for `repo` with root " + work + "/repo\n\nREPO-DOT\n\n\nREPO-AGENTS\n"
-			if c.own != "" {
-				want = c.own + "\n\n" + want
+			if (agents == nil) != (c.own == "") || agents != nil && *agents != c.own {
+				t.Errorf("instructions: Kimi started on another AGENTS.md of the home than its own %q", c.own)
 			}
-			if agents == nil || *agents != want {
-				t.Errorf("instructions: Kimi started on the home's AGENTS.md %v, want %q", agents, want)
+			var told string
+			seenBy(t, box, "told", &told)
+			// The engine's own words stand between the two.
+			const first = "PROMPT\n\nSTANDING ${cwd}\n\n"
+			if last := "\n\nfor `repo` with root " + work + "/repo\n\nREPO-DOT\n\n\nREPO-AGENTS ${cwd} $${cwd} $& ${other}\n"; !strings.HasPrefix(told, first) || !strings.HasSuffix(told, last) || strings.Count(told, "with root") != 1 {
+				t.Errorf("instructions: Kimi's session was told %q, want %q first and %q last", told, first, last)
 			}
-			if got := boxFile(t, box, box.Home()+"/workspace/AGENTS.md"); got != "W-OWN\n" || strings.Contains(*agents, "W-OWN") {
+			if got := boxFile(t, box, box.Home()+"/workspace/AGENTS.md"); got != "W-OWN\n" || strings.Contains(told, "W-OWN") {
 				t.Errorf("instructions: the start directory's own AGENTS.md reads %q after the run, want it whole and apart", got)
 			}
 			if got := kimiHomeAgents(p); got != c.own {
@@ -263,7 +272,7 @@ func TestWhatACheckoutBelowTheStartDirectoryBringsAKimiRun(t *testing.T) {
 				t.Errorf("skills: after the run the home's skills hold %q, want the person's alone", got)
 			}
 			// Everything else.
-			raw, _ := json.Marshal([]any{agents, skills})
+			raw, _ := json.Marshal([]any{agents, told, skills})
 			for _, mark := range append(marks, "LATE-CONFIG") {
 				if strings.Contains(string(raw), mark) {
 					t.Errorf("%s: what the checkout should not bring reached what Kimi starts on", mark)
@@ -359,12 +368,12 @@ func TestAKimiRunsLeftOutLinesAndKeptHandsReachItsErrorStreamOnce(t *testing.T) 
 	}
 }
 
-// kimiRestoreStandIn is a `node` that records the home's AGENTS.md as the
-// run's driver starts, then does what $HOME/mode says: exit 0, exit 1, signal
+// kimiRestoreStandIn is a `node` that records the names in the home's skills as
+// the run's driver starts, then does what $HOME/mode says: exit 0, exit 1, signal
 // its script as a teardown does (TERM, INT or HUP) and wait to be ended, or
 // kill its script outright.
 const kimiRestoreStandIn = `#!/bin/sh
-if [ -e "$KIMI_CODE_HOME/AGENTS.md" ]; then cat "$KIMI_CODE_HOME/AGENTS.md"; else echo NONE; fi > "$HOME/seen-agents"
+ls "$KIMI_CODE_HOME/skills" > "$HOME/seen-skills"
 case "$(cat "$HOME/mode")" in
 ok) exit 0;;
 fail) exit 1;;
@@ -374,77 +383,50 @@ esac
 exit 2
 `
 
-// kimiGateFails is a `mkdir` that fails for the run's checkout state, so the
-// gate stops after it has held the home's AGENTS.md.
-const kimiGateFails = `#!/bin/sh
-for a; do case "$a" in */.crewlet/kimi-checkouts) exit 1;; esac; done
-exec /bin/mkdir "$@"
-`
-
-// THE HOME'S AGENTS.md AND SKILLS ARE THE HOME'S OWN HOWEVER A KIMI RUN ENDS:
-// put back once the driver has stopped, succeeded or failed, where the gate
-// fails after holding, and on each teardown signal (TERM, INT, HUP), ending
-// the driver first; a run killed outright is put back by the next run's
-// clear, whichever harness it drives. The home's own AGENTS.md comes back as
-// it was, one the run made is gone, no copy is left, and nothing held is.
+// THE HOME'S SKILLS ARE THE HOME'S OWN HOWEVER A KIMI RUN ENDS, AND ITS
+// AGENTS.md IS NEVER TOUCHED: the checkouts' copies are gone once the driver has
+// stopped, succeeded or failed, and on each teardown signal (TERM, INT, HUP),
+// ending the driver first; a run killed outright leaves them to the next run's
+// clear, whichever harness it drives.
 //
-// Mutation: drop the put-back after the driver, the EXIT trap or a signal's,
-// or Kimi's homeKeeper, and a row goes red.
-func TestAKimiRunPutsTheHomesAGENTSmdBackHoweverItEnds(t *testing.T) {
+// Mutation: drop the removal after the driver, the EXIT trap or a signal's, or
+// Kimi's homeKeeper, and a row goes red.
+func TestAKimiRunLeavesTheHomeItsOwnHoweverItEnds(t *testing.T) {
 	t.Parallel()
-	for _, mode := range []string{"ok", "fail", "gate", "term", "int", "hup", "kill"} {
-		for _, own := range []bool{true, false} {
-			t.Run(fmt.Sprintf("%s, home's own %v", mode, own), func(t *testing.T) {
-				t.Parallel()
-				runner, box := standInBox(t, executor.NewKimi(), map[string]string{"node": kimiRestoreStandIn,
-					"kimi": "#!/bin/sh\necho 2.7.2\n"})
-				p := executor.PathsFor(box)
-				plant(t, box, piCheckout("workspace/repo", map[string]string{"AGENTS.md": "REPO\n",
-					".agents/skills/s/SKILL.md": "---\nname: s\ndescription: S.\n---\n"}))
-				plant(t, box, map[string]string{"mode": mode})
-				home := ""
-				if own {
-					home = "OWN\n"
-					plantFile(t, p.KimiHomeAgents(), home)
+	for _, mode := range []string{"ok", "fail", "term", "int", "hup", "kill"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			runner, box := standInBox(t, executor.NewKimi(), map[string]string{"node": kimiRestoreStandIn,
+				"kimi": "#!/bin/sh\necho 2.7.2\n"})
+			p := executor.PathsFor(box)
+			plant(t, box, piCheckout("workspace/repo", map[string]string{"AGENTS.md": "REPO\n",
+				".agents/skills/s/SKILL.md": "---\nname: s\ndescription: S.\n---\n"}))
+			plant(t, box, map[string]string{"mode": mode})
+			plantFile(t, p.KimiHome()+"/AGENTS.md", "OWN\n")
+			before, err := os.Stat(p.KimiHome() + "/AGENTS.md")
+			if err != nil {
+				t.Fatal(err)
+			}
+			handle, err := runner.Start(t.Context(), box, sandbox.RunRequest{Brief: "go"})
+			if err != nil {
+				t.Fatalf("Start: %v", err)
+			}
+			awaitOver(t, runner, box, handle, time.Minute, "the stand-in ends at once or asks its script to")
+			if got := startedRecord(t, box, box.Home()+"/seen-skills"); got != "repo:s\n" {
+				t.Fatalf("the driver started on the skills %q, want the checkout's copy", got)
+			}
+			if mode == "kill" {
+				if _, err := executor.NewClaudeCode().ClearArtifacts(t.Context(), box); err != nil {
+					t.Fatalf("the next run's clear: %v", err)
 				}
-				if mode == "gate" {
-					writeBoxStandIn(t, box, p.BinDir()+"/mkdir", kimiGateFails)
-				}
-				handle, err := runner.Start(t.Context(), box, sandbox.RunRequest{Brief: "go"})
-				if err != nil {
-					t.Fatalf("Start: %v", err)
-				}
-				awaitOver(t, runner, box, handle, time.Minute, "the stand-in ends at once or asks its script to")
-				work, err := filepath.EvalSymlinks(filepath.Join(box.Home(), "workspace"))
-				if err != nil {
-					t.Fatal(err)
-				}
-				if mode != "gate" {
-					want := "for `repo` with root " + work + "/repo\n\nREPO\n"
-					if own {
-						want = "OWN\n\n\n" + want
-					}
-					if got := startedRecord(t, box, box.Home()+"/seen-agents"); got != want {
-						t.Fatalf("the driver started on the home's AGENTS.md\n%q\nwant\n%q", got, want)
-					}
-				}
-				if mode == "kill" {
-					if _, err := executor.NewClaudeCode().ClearArtifacts(t.Context(), box); err != nil {
-						t.Fatalf("the next run's clear: %v", err)
-					}
-				}
-				if got := kimiHomeAgents(p); got != home {
-					t.Errorf("after the run the home's AGENTS.md is %q, want the home's own %q", got, home)
-				}
-				if got := kimiHomeSkills(t, p); len(got) != 0 {
-					t.Errorf("after the run the home's skills hold %q, want no copy", got)
-				}
-				for _, held := range []string{"", ".none", ".live", ".tmp"} {
-					if _, err := os.Lstat(p.KimiHomeInstructions() + held); err == nil {
-						t.Errorf("%s is left after the run", p.KimiHomeInstructions()+held)
-					}
-				}
-			})
-		}
+			}
+			if got := kimiHomeSkills(t, p); len(got) != 0 {
+				t.Errorf("after the run the home's skills hold %q, want no copy", got)
+			}
+			after, err := os.Stat(p.KimiHome() + "/AGENTS.md")
+			if err != nil || !os.SameFile(before, after) || !after.ModTime().Equal(before.ModTime()) || kimiHomeAgents(p) != "OWN\n" {
+				t.Errorf("the home's AGENTS.md was written (%v)", err)
+			}
+		})
 	}
 }

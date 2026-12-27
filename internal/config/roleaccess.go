@@ -1,6 +1,9 @@
 package config
 
-import "slices"
+import (
+	"maps"
+	"slices"
+)
 
 // PER-SEAT ACCESS, IN THE VENDOR'S OWN TERMS.
 //
@@ -99,8 +102,17 @@ func checkScopeChosen(p *problems, here Path, role *Role, lane string, required 
 		"An agent turned on with none can reach nothing", lane)
 }
 
+// seatLanes is every lane the seat may hold a block for: the engine's own, then
+// each connected module it has a part in, sorted.
+func (r *Role) seatLanes() []string {
+	return append(SeatAccessLanes(), slices.Sorted(maps.Keys(r.Integrations.Connections))...)
+}
+
 // seatEnabled is a seat's `enabled` for lane, and whether the block is there.
 func (r *Role) seatEnabled(lane string) (*bool, bool) {
+	if part, ok := r.Integrations.Connections[lane]; ok {
+		return part.Enabled, true
+	}
 	field := r.seatEnabledField(lane)
 	if field == nil {
 		return nil, false
@@ -108,9 +120,24 @@ func (r *Role) seatEnabled(lane string) (*bool, bool) {
 	return *field, true
 }
 
-// seatEnabledField is where a seat's `enabled` for lane is kept, nil where
-// the seat carries no block for it: the one place a lane names its block, for
-// the rule that reads it and the disconnect that turns it off.
+// turnOff turns the seat off at lane, and reports whether it was on.
+func (r *Role) turnOff(lane string) bool {
+	if !r.SeatAccessEnabled(lane) {
+		return false
+	}
+	no := false
+	if part, ok := r.Integrations.Connections[lane]; ok {
+		part.Enabled = &no
+		r.Integrations.Connections[lane] = part
+		return true
+	}
+	*r.seatEnabledField(lane) = &no
+	return true
+}
+
+// seatEnabledField is where a seat's `enabled` for one of the engine's own
+// lanes is kept, nil where the seat carries no block for it: the one place a
+// lane names its block, for the rule that reads it and for [Role.turnOff].
 func (r *Role) seatEnabledField(lane string) **bool {
 	in := &r.Integrations
 	switch lane {
@@ -187,18 +214,10 @@ func (r *Role) seatEnabledField(lane string) **bool {
 // lane not connected before is the document's own finding, not this write's to settle.
 func (c *Company) TurnOffDisconnected(prior *Company) []string {
 	var off []string
-	for _, lane := range SeatAccessLanes() {
-		if prior == nil || !prior.connected(lane) || c.connected(lane) {
-			continue
-		}
-		for role := range c.EachRole() {
-			field := role.seatEnabledField(lane)
-			if field == nil || !SeatAccessOn(*field) {
-				continue
-			}
-			no := false
-			*field = &no
-			if !slices.Contains(off, role.Handle) {
+	for role := range c.EachRole() {
+		for _, lane := range role.seatLanes() {
+			if prior != nil && prior.connected(lane) && !c.connected(lane) &&
+				role.turnOff(lane) && !slices.Contains(off, role.Handle) {
 				off = append(off, role.Handle)
 			}
 		}

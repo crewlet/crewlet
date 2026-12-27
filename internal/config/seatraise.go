@@ -130,7 +130,7 @@ func raised(before, after *Company) []OrgRaise {
 		if !had {
 			was = &Role{}
 		}
-		for _, lane := range SeatAccessLanes() {
+		for _, lane := range role.seatLanes() {
 			for _, r := range raisedAt(was, role, lane) {
 				r.Seat, r.Lane, r.New = role.IdentityKey(), lane, !had
 				out = append(out, r)
@@ -157,6 +157,9 @@ func RaisesSeatAccess(was, is *Role, lane string) bool {
 // who may only have meant to turn it on. One that is off and says nothing else
 // is a block removed.
 func raisedAt(was, is *Role, lane string) []OrgRaise {
+	if part, ok := is.Integrations.Connections[lane]; ok {
+		return raisedPart(was.Integrations.Connections[lane], part)
+	}
 	now := is.seatBlock(lane)
 	if !now.IsValid() {
 		return nil
@@ -187,6 +190,24 @@ func raisedAt(was, is *Role, lane string) []OrgRaise {
 		}
 		level = level || kind == RaiseLevel
 		out = append(out, OrgRaise{Kind: kind, Name: name})
+	}
+	return out
+}
+
+// raisedPart is [raisedAt] for a seat's part in a connected module, whose
+// settings are its author's: the engine knows no order among their answers, nor
+// what an empty one reaches, so an answer that differs is a raise.
+func raisedPart(was, is RoleConnection) []OrgRaise {
+	on := SeatAccessOn(is.Enabled)
+	if on && !SeatAccessOn(was.Enabled) {
+		return []OrgRaise{{Kind: RaiseOn, Name: "enabled"}}
+	}
+	if !on && len(is.Settings) == 0 {
+		return nil
+	}
+	var out []OrgRaise
+	for _, name := range fieldsChanged(encodeFields(was.Settings), encodeFields(is.Settings)) {
+		out = append(out, OrgRaise{Kind: RaiseSetting, Name: "settings." + name})
 	}
 	return out
 }

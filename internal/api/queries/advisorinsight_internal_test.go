@@ -106,8 +106,9 @@ func TestAFindingOfAnAlarmSaysWhich(t *testing.T) {
 
 // A PAGE FIX'S PRESS SAYS WHAT IT DOES, by the page it opens: "Take a
 // backup", "Open ENG-1", never "Open it", which names neither the act nor
-// its object. Mutation: label every page alike, and a row's one press tells
-// the reader nothing until it is pressed.
+// its object, and which setting of that page is meant. Mutations: label every page
+// alike, and a row's one press tells the reader nothing until it is pressed; leave
+// the setting behind.
 func TestAPageFixIsLabelledWithWhatItDoes(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -117,10 +118,15 @@ func TestAPageFixIsLabelledWithWhatItDoes(t *testing.T) {
 		{"item", "ENG-1", "Open ENG-1"},
 		{"item", "", "Open the item"},
 		{"seat", "dev", "Open the seat"},
+		{"node_settings", "data-1", "Open its settings"},
+		{"node_settings", "", "Open the nodes"},
 	} {
-		a := actionsOf(advisor.Fix{Kind: advisor.FixOpenPage, Page: advisor.Page(c.page), Target: c.target})
+		a := actionsOf(advisor.Fix{Kind: advisor.FixOpenPage, Page: advisor.Page(c.page), Target: c.target, Setting: "backup.offsite"})
 		if a.Primary == nil || a.Primary.Label != c.want {
-			t.Errorf("%s %q: primary = %+v, want %q", c.page, c.target, a.Primary, c.want)
+			t.Fatalf("%s %q: primary = %+v, want %q", c.page, c.target, a.Primary, c.want)
+		}
+		if a.Primary.Setting == nil || *a.Primary.Setting != "backup.offsite" {
+			t.Errorf("%s %q: the press names %v, want the setting that is meant on that page", c.page, c.target, a.Primary.Setting)
 		}
 	}
 }

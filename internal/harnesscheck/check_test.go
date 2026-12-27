@@ -96,6 +96,9 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 		if !run.held(standingWord) {
 			f.broke("no request held the seat's standing instructions")
 		}
+		if run.heldChanged() {
+			f.broke("a request held the seat's standing instructions changed: they are %q", standingRule)
+		}
 	})
 	c.fact(t, "repository", func(f *fact) {
 		if !run.held(checkoutWord) {
@@ -938,6 +941,14 @@ func tail(raw []byte, most int) []byte { return raw[max(0, len(raw)-most):] }
 // held reports whether any request of the run held words.
 func (r ran) held(words string) bool {
 	return slices.ContainsFunc(r.asked, func(a wiretest.Asked) bool { return a.Request.Holds(words) })
+}
+
+// heldChanged reports whether any request held the standing instructions in
+// other words than they are written in.
+func (r ran) heldChanged() bool {
+	return slices.ContainsFunc(r.asked, func(a wiretest.Asked) bool {
+		return a.Request.Holds(standingWord) && !a.Request.Holds(standingRule)
+	})
 }
 
 // printed is the whole result of the call that brought the model words.

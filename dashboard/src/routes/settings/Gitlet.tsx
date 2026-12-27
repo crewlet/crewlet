@@ -69,7 +69,7 @@ import type {
   RetentionDomain,
 } from "~/protocol/index.ts";
 import { rest, RestError } from "~/protocol/rest.ts";
-import { FLEET_POLL_MS } from "./Fleet.tsx";
+import { FLEET_POLL_MS } from "./useFleet.ts";
 import { LogRow } from "./Retention.tsx";
 import { useRetentionReport } from "./retentionReport.ts";
 import "~/styles/gitlet.css";

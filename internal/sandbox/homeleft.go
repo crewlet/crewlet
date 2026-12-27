@@ -25,17 +25,13 @@ const (
 	// while the run's stood in its place: the run's may remain in it.
 	HomeLeftSettings HomeLeftKind = "settings"
 
-	// HomeLeftInstructions is the home's own instruction file, held while the
-	// run's stood in its place: the run's may remain in it.
-	HomeLeftInstructions HomeLeftKind = "instructions"
-
 	// HomeLeftSkills is the copies of a checkout's skills the run put in the
 	// home's skills directory: its list of them was lost.
 	HomeLeftSkills HomeLeftKind = "skills"
 )
 
 // HomeLeftKinds is every [HomeLeftKind] this build names.
-var HomeLeftKinds = []HomeLeftKind{HomeLeftSettings, HomeLeftInstructions, HomeLeftSkills}
+var HomeLeftKinds = []HomeLeftKind{HomeLeftSettings, HomeLeftSkills}
 
 // Valid reports whether k is one this build names.
 func (k HomeLeftKind) Valid() bool { return slices.Contains(HomeLeftKinds, k) }

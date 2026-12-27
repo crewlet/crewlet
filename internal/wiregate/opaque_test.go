@@ -77,7 +77,6 @@ var opaqueFields = func() map[string]carried {
 		"internal/api/queries.Immutable.Answer":                {types: []string{"internal/api/queries.CodePage", "internal/api/queries.CheckLogPage"}},
 		"internal/api/queries.ModelCheck.check":                {types: []string{"internal/api/llmapi.CheckAnswer", "internal/api/llmapi.CheckLine"}},
 		"internal/api/queries.SettingRow.value":                {reason: "a setting's value: a string, a list of them or a bool"},
-		"internal/api.nodeSettings.refusal":                    {reason: "a refusal's envelope as httpjson.Envelope writes every one: its code, sentence and detail, each a scalar or a list of them"},
 		"internal/engine.NodeSettings.settings":                {reason: "a node's settings file as its writer wrote it, read into JSON in the file's own shape, its credentials masked"},
 		"internal/config.SettingInForce.value":                 {reason: "a setting's value read into JSON, its credentials masked: a scalar, or a list or a map in the file's own shape"},
 		"internal/config.SettingMove.before":                   {reason: "what a setting held, read into JSON, its credentials masked: a scalar, or a list or a map in the file's own shape"},

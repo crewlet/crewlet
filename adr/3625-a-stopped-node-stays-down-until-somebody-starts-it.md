@@ -27,6 +27,7 @@
   - `internal/sandbox.TestWhatAJobCameToHoldsItsNodeUntilItIsKept`
   - `internal/api.TestWhoStoppedANodeIsToldToItsOwnAdminsAlone`
   - `cmd/crewlet.TestAStoppedNodeStaysDownUntilItIsStarted`
+  - `internal/engine.TestAStoppedNodeTriesItsChangesOnceItIsStarted`
 - **Measured:** three servers of a release build on linux/amd64, with twelve agents. Each of nine stops was done 2.1 s after the order, and each start after 4.1 s. An agent that changed hands at a stop was without a server for 0.7 s at the median and 4.8 s at most. After twelve minutes what stands in for a stopped engine held 21 MiB of anonymous memory, where the engine had held 168.
 - **Tag-status:** unreleased
 
@@ -68,7 +69,8 @@ The record has a room of its own for the stopped, so a fleet that is mostly off 
 night can still restart the rest.
 
 A stop lasts as long as the parent does. Whoever starts the node's service, or its machine,
-starts the node.
+starts the node. A change of its settings doesn't: that is made at once, and its next start
+tries it ([ADR-3714](3714-a-node-keeps-changed-settings-only-once-it-is-at-work-with-them.md)).
 
 ## Why the obvious alternatives are wrong
 

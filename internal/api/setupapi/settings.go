@@ -6,7 +6,6 @@ import (
 	"strconv"
 
 	"github.com/crewlet/crewlet/internal/api/httpjson"
-	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/plainjson"
 	"github.com/crewlet/crewlet/internal/setup"
 	"github.com/crewlet/crewlet/internal/words"
@@ -35,16 +34,12 @@ func Settable(r setup.Requirement) bool {
 // [Settable] admits, so its verb (`setup.settings.write`) carries no
 // credential and a person's assistant may prepare it for their approval.
 func (s *Service) settings(w http.ResponseWriter, r *http.Request) {
-	kind := integration.Kind(r.PathValue("kind"))
 	fc, ok := s.companyFor(w, r, "no company configuration is active")
 	if !ok {
 		return
 	}
-	state, ok := s.stateFor(r.Context(), fc.company, fc.roster, kind)
+	state, ok := s.asked(w, r, fc)
 	if !ok {
-		httpjson.FailWith(w, http.StatusNotFound, httpjson.CodeUnknownKind, map[string]string{
-			"hint": "one of " + words.Or(integration.Kinds),
-		})
 		return
 	}
 	body, err := httpjson.ReadBody(w, r, MaxBody)
@@ -68,7 +63,7 @@ func (s *Service) settings(w http.ResponseWriter, r *http.Request) {
 	for field := range req.Values {
 		if !slices.Contains(settable, field) {
 			httpjson.FailWith(w, http.StatusBadRequest, httpjson.CodeInvalidInput, map[string]string{
-				"detail": strconv.Quote(field) + " is not a setting of " + string(kind) +
+				"detail": strconv.Quote(field) + " is not a setting of " + string(state.Kind) +
 					" this route writes; a credential is saved on the integration's own form",
 				"hint": "one of " + words.Or(settable),
 			})

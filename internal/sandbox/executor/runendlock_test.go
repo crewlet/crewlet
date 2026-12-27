@@ -15,7 +15,8 @@ import (
 
 // holdsNothing is each harness whose run in its [creditBoxes] box holds no file
 // of the home's beside the file itself.
-var holdsNothing = map[string]bool{executor.AntigravityCLIName: true, executor.ClaudeCodeName: true, executor.HermesName: true, executor.OpenCodeName: true}
+var holdsNothing = map[string]bool{executor.AntigravityCLIName: true, executor.ClaudeCodeName: true, executor.HermesName: true,
+	executor.OpenCodeName: true, executor.PiName: true, executor.QwenCodeName: true}
 
 // heldBeside is what of the shared holds of home's files stands in home.
 func heldBeside(t *testing.T, home string) []string {
@@ -52,8 +53,8 @@ func TestARunsOwnEndLeavesNoLockOfItsHolds(t *testing.T) {
 					t.Fatal(err)
 				}
 				runsUnder(t, box, sh, "")
-				// A FILE THE HOME HAS NO DIRECTORY FOR is held in the run's own
-				// state alone, so the two whose box has none get theirs.
+				// THE HOME'S OWN INSTRUCTIONS STAY AS THEY ARE, held by no run of
+				// either.
 				own := map[string]string{".claude/CLAUDE.md": "OWN\n", ".qwen/QWEN.md": "OWN\n"}
 				plant(t, box, own)
 				plant(t, box, map[string]string{"scenario.sh": `find "$HOME" -name '*.crewlet-shared*'` + "\n"})
@@ -86,7 +87,7 @@ func TestARunsOwnEndLeavesNoLockOfItsHolds(t *testing.T) {
 func TestARunThatEndsBeforeItsHarnessStartsPutsTheHomeBack(t *testing.T) {
 	t.Parallel()
 	own := func(home string, p executor.Paths) map[string]string {
-		return map[string]string{p.CopilotSettings(): `{"model":"own"}`, p.CopilotInstructions(): "OWN\n",
+		return map[string]string{p.CopilotSettings(): `{"model":"own"}`, p.CopilotHome() + "/copilot-instructions.md": "OWN\n",
 			p.MuseSettings(): `{"own":1}`, p.CodexLiveConfig(): "model = \"own\"\n", p.GrokConfig(): "own = 1\n",
 			p.KimiMCPConfig():           `{"mcpServers":{},"note":"own"}`,
 			home + "/.claude/CLAUDE.md": "OWN\n", home + "/.qwen/QWEN.md": "OWN\n"}

@@ -265,12 +265,11 @@ func TestNoGuardTakesWhatTheLoginProfilePrintsForItsAnswer(t *testing.T) {
 			ask: func(ctx context.Context, box sandbox.Sandbox) said {
 				return of(copilotGuard(ctx, box, sandbox.RunRequest{}, PathsFor(box), copilotPolicy{}))
 			}, want: "aside:true"},
-		"the home instructions a run holds": {
+		"whether the start directory has instructions of its own": {
 			box: func(t *testing.T) sandbox.Sandbox { _, box, _ := memoryBox(t); return box },
 			ask: func(ctx context.Context, box sandbox.Sandbox) said {
-				return of(checkoutHome{agents: []string{"/none/AGENTS.md", "/none/OTHER.md"}}.homeFile(ctx, box,
-					sandbox.RunRequest{}, PathsFor(box)))
-			}, want: "/none/AGENTS.md"},
+				return of(startRules{dir: box.Home(), asked: PathsFor(box).MuseStartAsked()}.look(ctx, box, []string{"."}, false))
+			}, want: "true"},
 		"OpenCode's documents, in a box with no opencode": {
 			box: func(t *testing.T) sandbox.Sandbox { _, box, _ := memoryBox(t); return box },
 			ask: func(ctx context.Context, box sandbox.Sandbox) said {

@@ -46,13 +46,13 @@ var listingCases = []fleetCase{{
 }, {
 	// The stamps of the rows before are copied off the row its node read back, and every node
 	// measures by them against the stamps beside: one that came back as another instant would
-	// break the run off, or lengthen it.
+	// break the run off, or lengthen it. When an engine last ran is copied the same way.
 	name: "a positions row goes on with the run of rows its node read back",
 	fn: func(h *fleetHarness) {
 		var first, last coord.NodePositions
 		for i := range 3 {
 			row := coord.NodePositions{NodeID: "n0", Domains: map[string]coord.DomainPosition{},
-				KeptSince: last.Kept(time.Hour), KeptTo: last.StoredAt}
+				KeptSince: last.Kept(time.Hour), KeptTo: last.StoredAt, LastRan: last.Ran()}
 			if err := h.f.PutPositions(h.ctx, row); err != nil {
 				h.t.Fatal(err)
 			}
@@ -65,6 +65,9 @@ var listingCases = []fleetCase{{
 			}
 			if since := got.Kept(time.Hour); !since.Equal(first.StoredAt) {
 				h.t.Errorf("by row %d its node has kept it since %v, want the first's %v", i+1, since, first.StoredAt)
+			}
+			if ran := got.Ran(); !ran.Equal(first.StoredAt) {
+				h.t.Errorf("by row %d an engine last ran at %v, want as the first was stored, %v", i+1, ran, first.StoredAt)
 			}
 			last = got
 		}

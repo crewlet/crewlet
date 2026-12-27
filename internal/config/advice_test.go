@@ -207,6 +207,8 @@ func everyRule(t *testing.T) []config.Warning {
 			"units:\n  - name: Sales\n    id: sales\n    lead: phantom\n    roles:\n      - name: Rep\n",
 	}
 	out := everyClass(t).Warnings()
+	// A module connected with an answer left out.
+	out = append(out, connected(t, "integrations: {stripe: {}}\n", true).Warnings()...)
 	for _, doc := range docs {
 		c, err := config.ParseCompany([]byte(doc))
 		if err != nil {

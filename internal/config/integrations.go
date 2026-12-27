@@ -67,6 +67,10 @@ type Integrations struct {
 	// default, not "never": a surface never read back would be reported healthy
 	// for ever. Below [MinCheckInterval] is refused, not clamped.
 	CheckIntervalSeconds int `yaml:"check_interval_seconds,omitempty" json:"check_interval_seconds,omitempty" desc:"How often a converged integration is read back, in seconds. 0 takes the default of 600; the floor is 60."`
+
+	// Connections are the installed modules connected, each under a name of
+	// its own beside the engine's integrations. See [Connection].
+	Connections map[string]Connection `yaml:",inline" json:"-"`
 }
 
 // MinCheckInterval is the floor under [Integrations.CheckIntervalSeconds].
