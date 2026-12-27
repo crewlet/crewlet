@@ -157,8 +157,8 @@ func TestTheEnginesSecretIsMadeForAnUnfinishedSetup(t *testing.T) {
 	if got, want := l.found(t), []string{"credential_missing integrations.desk"}; !slices.Equal(got, want) {
 		t.Errorf("it says %q, want %q", got, want)
 	}
-	if !slices.Equal(l.kept.wrote, []string{signer}) || l.asked != 0 {
-		t.Errorf("it kept %q and asked the vendor %d times", l.kept.wrote, l.asked)
+	if !slices.Equal(l.kept.wrote, []string{signer}) || l.kept.flushed != 1 || l.asked != 0 {
+		t.Errorf("it kept %q, had it read %d times and asked the vendor %d times", l.kept.wrote, l.kept.flushed, l.asked)
 	}
 	findings, _ := l.Converge(t.Context(), l.pass)
 	if len(findings) != 1 || findings[0].Detail != `Acme Desk does not work until it has its "Address" and "API key"` {

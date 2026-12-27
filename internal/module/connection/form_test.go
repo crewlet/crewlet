@@ -2,6 +2,7 @@ package connection_test
 
 import (
 	"encoding/json"
+	"errors"
 	"reflect"
 	"slices"
 	"strings"
@@ -257,11 +258,17 @@ func TestTheFormHasOneTest(t *testing.T) {
 			map[string]string{"key": "Nothing proves it before it is used."},
 		},
 	} {
-		form := asked(t, connected(t, tc.definition, ""), nil)
+		c := connected(t, tc.definition, "")
+		form := asked(t, c, nil)
 		got := map[string][]string{}
 		for field, r := range form {
 			if r.Checkable {
 				got[field] = r.CheckWith
+			}
+			// A field with no Test on the form is refused one.
+			_, err := c.Probe("", variables{}.read)(t.Context(), setup.Check{Field: field, Value: func(string) string { return "" }})
+			if errors.Is(err, setup.ErrNotCheckable) == r.Checkable {
+				t.Errorf("%s: asked to test %s (%v on the form), it answers %v", name, field, r.Checkable, err)
 			}
 		}
 		if !reflect.DeepEqual(got, tc.with) {
