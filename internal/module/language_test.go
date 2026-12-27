@@ -209,6 +209,26 @@ func TestAnAnswerMeansWhatTheVendorSays(t *testing.T) {
 	}
 }
 
+// TestNobodyIsNoValue holds that an agent chosen as nobody reads as none, so that what
+// would wake it wakes nobody, and as an answer all the same: nothing is left to choose.
+func TestNobodyIsNoValue(t *testing.T) {
+	const triage = "triage: {kind: agent, label: Who gets an issue nobody owns, "
+	d := mustParse(t, tracker(t, triage+"optional: true}", triage+`none: "None: leave it"}`))
+	for answer, want := range map[string]any{"ada": "ada", NoAgent: nil, "": nil} {
+		got, ok, err := d.Value("company.triage", func(string) (any, bool, error) { return answer, answer != "", nil })
+		if got != want || ok != (want != nil) || err != nil {
+			t.Errorf("answered with %q it is %v, %t, %v; want %v", answer, got, ok, err, want)
+		}
+	}
+	plain := mustParse(t, tracker(t))
+	if got, ok, _ := plain.Value("company.triage", func(string) (any, bool, error) { return NoAgent, true, nil }); got != NoAgent || !ok {
+		t.Errorf("without a word for nobody it is %v, %t", got, ok)
+	}
+	if left := d.Company.Unanswered(map[string]any{}); slices.ContainsFunc(left, func(s *Setting) bool { return s.Name == "triage" }) {
+		t.Error("who gets an issue is still to be answered")
+	}
+}
+
 // TestAVendorsSentenceIsReadWhereverItWroteIt holds a vendor whose API has two
 // generations, each with a place of its own for the sentence, and one that leaves a
 // place there and empty.

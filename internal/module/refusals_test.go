@@ -105,6 +105,9 @@ func TestAValueOutOfItsFormIsRefused(t *testing.T) {
 		// Settings.
 		"a choice of nothing":       {[]string{"      options:\n        - {value: eu, label: Europe, with: {files: files-eu, mcp: mcp-eu}}\n        - {value: us, label: United States, with: {files: files}}\n", ""}, "is a choice and needs options"},
 		"options of a text":         {[]string{nickname, "    nickname: {kind: text, label: Name, optional: true, options: [a, b]}\n"}, "has options, which only a choice has"},
+		"a word for no agent":       {[]string{nickname, "    nickname: {kind: text, label: Name, none: Nobody}\n"}, "has none, which only an agent has"},
+		"nobody, or nothing":        {[]string{triage, "    triage: {kind: agent, label: Who, none: Nobody, optional: true}\n"}, "leave out optional and default"},
+		"nobody, or somebody":       {[]string{triage, "    triage: {kind: agent, label: Who, none: Nobody, default: ada}\n"}, "leave out optional and default"},
 		"a default left out":        {[]string{"      default: team\n", "      default: team\n      optional: true\n"}, "leave out optional"},
 		"a shape of a toggle":       {[]string{nickname, "    nickname: {kind: toggle, label: Name, shape: {pattern: a, says: a}}\n"}, "has a shape, which a toggle has already"},
 		"a default its shape bars":  {[]string{"      example: acme\n", "      default: Acme Inc\n"}, `has the default "Acme Inc", which its own shape refuses`},

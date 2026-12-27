@@ -8,6 +8,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/atlassianhost"
 	"github.com/crewlet/crewlet/internal/envref"
+	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/whsec"
 	"github.com/crewlet/crewlet/internal/words"
@@ -1301,7 +1302,7 @@ func forgeProductName(product string) string {
 //
 // It lives here rather than in internal/datadog because config validation
 // needs it and this package imports nothing from the engine.
-const DatadogIgnore = "none"
+const DatadogIgnore = module.NoAgent
 
 // Atlassian is the organization one service account per agent is created in.
 //

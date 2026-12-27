@@ -46,13 +46,17 @@ func (c *Connection) Requirements(agent string, read Lookup) []setup.Requirement
 		s := &party.Settings[i]
 		r := setup.Requirement{
 			Field: s.Name, Label: s.Label, Kind: kinds[s.Kind], ConfigPath: c.path("settings", s.Name),
-			Connect: !s.Optional, Required: !s.Optional && s.Default == "" && s.Kind != module.SettingToggle,
+			Connect: !s.Optional || s.None != "", Required: !s.Optional && s.Default == "" && s.Kind != module.SettingToggle,
 			Default: s.Default, Example: s.Example, Hint: wording(s.Hint), More: wording(s.More),
 			Judge: func(value string) string { return c.judge(party, s, value) },
 		}
 		if s.Kind == module.SettingToggle {
 			// A form opens a switch with no default as on.
 			r.Default = strconv.FormatBool(s.Default == "true")
+		}
+		if s.None != "" {
+			// The company's agents follow it, as whoever serves the form knows them.
+			r.Default, r.Choices = module.NoAgent, []setup.Choice{{Value: module.NoAgent, Label: s.None}}
 		}
 		if s.Shape != nil {
 			r.Format = s.Shape.Says
