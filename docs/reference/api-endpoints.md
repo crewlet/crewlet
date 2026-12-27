@@ -9669,7 +9669,7 @@ Asked again of a node that does it already, an order changes `mode`, `now` and `
 | `409` | `nodes_away` | Another node is starting, restarting, draining, drained or stopping |
 | `409` | `node_needed` | The broker would lose its majority with the node, or messages that another member's copy lacks. For a stop also: no other node at work has a role of its that the company needs, the broker keeps something in one or two copies, one of them there, or the node's own broker [no longer writes its list of streams](../guides/deployment.md#when-it-is-the-list-of-streams), which its restart mends |
 | `409` | `node_would_not_start` | The node [wouldn't start again](cli.md#checking-a-start): `detail` says what is wrong, and which release says so where another one is installed by now |
-| `409` | `node_starting` | The node has not finished starting |
+| `409` | `node_starting` | The node has not finished starting. One whose starts fail takes an order between two of them |
 | `409` | `node_restarting` | A drain or a start of a node that is restarting, or a drain of one whose engine can't run |
 | `409` | `node_stopped` | A drain of a node that was stopped |
 | `409` | `node_running` | A start of a node whose engine runs: nothing was done |
