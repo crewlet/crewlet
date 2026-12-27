@@ -93,22 +93,23 @@ CREATE TABLE email_messages (
 
 -- What every email is found by, the newest first. Most emails have no key in most of
 -- them, so each holds only those that do.
-CREATE INDEX email_messages_thread_idx  ON email_messages (thread, at DESC, id)      WHERE thread != '';
-CREATE INDEX email_messages_answers_idx ON email_messages (answers, at DESC, id)     WHERE answers != '';
-CREATE INDEX email_messages_agent_idx   ON email_messages (agent_key, at DESC, id)   WHERE agent_key != '';
-CREATE INDEX email_messages_same_idx    ON email_messages (same_key, at DESC, id)    WHERE same_key != '';
-CREATE INDEX email_messages_word_idx    ON email_messages (word_key, at DESC, id)    WHERE word_key != '';
-CREATE INDEX email_messages_message_idx ON email_messages (message_key, at DESC, id) WHERE message_key != '';
-CREATE INDEX email_messages_return_idx  ON email_messages (return_key, at DESC, id)  WHERE return_key != '';
-CREATE INDEX email_messages_address_idx ON email_messages (address_key, at DESC, id) WHERE address_key != '';
-CREATE INDEX email_messages_writer_idx  ON email_messages (writer_key, at DESC, id)  WHERE writer_key != '';
-CREATE INDEX email_messages_domain_idx  ON email_messages (domain_key, at DESC, id)  WHERE domain_key != '';
-CREATE INDEX email_messages_ref_idx     ON email_messages (ref, at DESC, id)         WHERE ref != '';
-CREATE INDEX email_messages_at_idx      ON email_messages (at DESC, id);                           -- the list of them all, and the keeping times
-CREATE INDEX email_messages_size_idx    ON email_messages (size DESC, id)            WHERE size != 0;      -- the list of the largest
-CREATE INDEX email_messages_due_idx     ON email_messages (due_at, id)               WHERE due_at != 0;    -- what has something to do
-CREATE INDEX email_messages_held_idx    ON email_messages (agent_key)                WHERE answer_by != 0; -- the places held, all and one agent's
-CREATE INDEX email_messages_object_idx  ON email_messages (object)                   WHERE object IS NOT NULL; -- the collector, its audit and the backup
+CREATE INDEX email_messages_thread_idx  ON email_messages (thread, at, id)      WHERE thread != '';
+CREATE INDEX email_messages_answers_idx ON email_messages (answers, at, id)     WHERE answers != '';
+CREATE INDEX email_messages_agent_idx   ON email_messages (agent_key, at, id)   WHERE agent_key != '';
+CREATE INDEX email_messages_same_idx    ON email_messages (same_key, at, id)    WHERE same_key != '';
+CREATE INDEX email_messages_word_idx    ON email_messages (word_key, at, id)    WHERE word_key != '';
+CREATE INDEX email_messages_message_idx ON email_messages (message_key, at, id) WHERE message_key != '';
+CREATE INDEX email_messages_return_idx  ON email_messages (return_key, at, id)  WHERE return_key != '';
+CREATE INDEX email_messages_address_idx ON email_messages (address_key, at, id) WHERE address_key != '';
+CREATE INDEX email_messages_writer_idx  ON email_messages (writer_key, at, id)  WHERE writer_key != '';
+CREATE INDEX email_messages_domain_idx  ON email_messages (domain_key, at, id)  WHERE domain_key != '';
+CREATE INDEX email_messages_ref_idx     ON email_messages (ref, at, id)         WHERE ref != '';
+CREATE INDEX email_messages_state_idx   ON email_messages (state, at, id);                                -- a list by state, and the keeping time of a few states
+CREATE INDEX email_messages_at_idx      ON email_messages (at, id);                                       -- the list of them all, and the keeping time of the others
+CREATE INDEX email_messages_size_idx    ON email_messages (size, at, id)        WHERE size != 0;          -- the list of the largest
+CREATE INDEX email_messages_due_idx     ON email_messages (due_at, id)          WHERE due_at != 0;        -- what has something to do
+CREATE INDEX email_messages_held_idx    ON email_messages (agent_key)           WHERE answer_by != 0;     -- the places held, all and one agent's
+CREATE INDEX email_messages_object_idx  ON email_messages (object)              WHERE object IS NOT NULL; -- the collector, its audit and the backup
 
 -- email_counts: what is used up, one row per counter of the company, of an agent or of
 -- the sending domain, and calendar period. `label` names the window it counts, which a

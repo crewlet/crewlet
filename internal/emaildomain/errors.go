@@ -6,11 +6,9 @@ import (
 )
 
 // The sentinels: each is a fact a caller acts on differently. What a decision says of an
-// email itself is in its standing and in internal/email's own errors.
+// email itself is in its standing and in internal/email's own errors, and an email that is
+// not in the book is an [email.ErrLost].
 var (
-	// ErrNotFound reports an email the book does not hold, or no longer.
-	ErrNotFound = errors.New("emaildomain: no such email")
-
 	// ErrUnreadable reports a stored value the company's key for email does not open.
 	ErrUnreadable = errors.New("emaildomain: a stored value does not open under the company's key for email")
 

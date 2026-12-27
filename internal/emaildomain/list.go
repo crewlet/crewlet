@@ -1,0 +1,122 @@
+package emaildomain
+
+import (
+	"cmp"
+	"context"
+	"math"
+	"slices"
+
+	"github.com/crewlet/crewlet/internal/email"
+	"github.com/crewlet/crewlet/internal/email/book"
+	"github.com/crewlet/crewlet/internal/statelog"
+)
+
+const (
+	// ListMost is the most emails one list shows: a screen of them many times over, and
+	// under a megabyte of what they seal. The next ones are those before the last of them.
+	ListMost = 500
+
+	// deleteMost is the most emails one record deletes. Their file is a row's to name, so
+	// each is one row in one statement, and 500 leave seven eighths of a transaction's row
+	// budget to the records beside it ([statelog.ApplyTxRowBudget]).
+	deleteMost = 500
+)
+
+// List is the emails that f names, the newest first or the largest, [ListMost] at most.
+func (b *Book) List(ctx context.Context, f email.Filter) (messages []email.Message, err error) {
+	err = b.read(ctx, statelog.ReadStale, func(v *view, l book.Limits) error {
+		rows, err := v.named(f, ListMost)
+		messages = make([]email.Message, len(rows))
+		for i, r := range rows {
+			messages[i] = book.Show(l, r)
+		}
+		return err
+	})
+	return messages, err
+}
+
+// Delete deletes the emails that f names and says how many went, a record for each
+// [deleteMost] of them. One that fails leaves those before it deleted, and what is left is
+// what the next call finds.
+func (b *Book) Delete(ctx context.Context, f email.Filter) (int, error) {
+	gone := 0
+	for {
+		var named, dropped int
+		if err := b.decide(ctx, "delete", nil, func(v book.View, l book.Limits) (book.Change, error) {
+			rows, err := v.(*view).named(f, deleteMost)
+			if err != nil {
+				return book.Change{}, err
+			}
+			change, err := book.Delete(v, l, f, rows)
+			named, dropped = len(rows), len(change.Gone)
+			return change, err
+		}); err != nil {
+			return gone, err
+		}
+		gone += dropped
+		if named < deleteMost {
+			return gone, nil
+		}
+	}
+}
+
+// The statements that find what a filter names. Each begins with the one place that has the
+// fewest others ([book.Where]) and holds the rows there to the rest of the filter.
+const (
+	restOfFilter = ` AND (? = '' OR id = ?) AND (? = '' OR thread = ?) AND (? = '' OR ref = ?)
+		AND (? = '' OR address_key = ?) AND (? = '' OR agent_key = ?) AND at < ?
+		AND (? = '[]' OR state IN (SELECT value FROM json_each(?)))`
+	newestFirst  = ` ORDER BY at DESC, id DESC LIMIT ?`
+	largestFirst = ` ORDER BY size DESC, at DESC, id DESC LIMIT ?`
+
+	newestOfAll   = `INDEXED BY email_messages_at_idx WHERE at >= 0`
+	newestInState = `INDEXED BY email_messages_state_idx WHERE state = ?`
+	largestOfAll  = `INDEXED BY email_messages_size_idx WHERE size != 0`
+)
+
+// named is the emails f names, the newest first or the largest, most of them at most.
+func (v *view) named(f email.Filter, most int) ([]book.Row, error) {
+	states, err := list(f.States)
+	if err != nil {
+		return nil, err
+	}
+	before := int64(math.MaxInt64)
+	if !f.Before.IsZero() {
+		before = micros(f.Before)
+	}
+	column, key := book.Where(v, f)
+	rest := func(lead ...any) []any {
+		address := ""
+		if !f.Address.IsZero() {
+			_, address = book.Where(v, email.Filter{Address: f.Address})
+		}
+		for _, term := range []string{idText(f.ID), idText(f.Thread), f.Ref, address, f.Agent} {
+			lead = append(lead, term, term)
+		}
+		return append(lead, before, states, states, most)
+	}
+	switch {
+	case f.Largest && (column == "" || column == book.ColumnAgent):
+		return v.query(selectRows+largestOfAll+restOfFilter+largestFirst, rest()...)
+	case f.Largest:
+		return v.query(selectRows+at(column)+restOfFilter+largestFirst, rest(key)...)
+	case column != "":
+		return v.query(selectRows+at(column)+restOfFilter+newestFirst, rest(key)...)
+	case len(f.States) == 0:
+		return v.query(selectRows+newestOfAll+restOfFilter+newestFirst, rest()...)
+	}
+	// SEVERAL STATES are read one after another, each in its order, and laid together:
+	// asked for at once, all of theirs would be sorted for the few that are shown.
+	var rows []book.Row
+	for _, state := range f.States {
+		its, err := v.query(selectRows+newestInState+restOfFilter+newestFirst, rest(string(state))...)
+		if err != nil {
+			return nil, err
+		}
+		rows = append(rows, its...)
+	}
+	slices.SortFunc(rows, func(a, b book.Row) int {
+		return cmp.Or(b.At.Compare(a.At), cmp.Compare(b.ID.String(), a.ID.String()))
+	})
+	return rows[:min(most, len(rows))], nil
+}

@@ -34,12 +34,34 @@ func (b *Book) Look(ctx context.Context, a email.Arrival) (standing email.Standi
 // Take decides what becomes of an email that came in. Its original is read once, and only
 // where the email is kept.
 func (b *Book) Take(ctx context.Context, a email.Arrival) (standing email.Standing, err error) {
-	body := File{Body: email.Body{Text: a.Copy}, Original: a.Original, Size: a.Size}
+	body := File{Body: email.Body{Text: a.Copy}, Size: a.Size}
+	if a.Original != nil {
+		body.Original = &exactly{from: a.Original, left: a.Size}
+	}
 	err = b.decide(ctx, "take", &body, func(v book.View, l book.Limits) (change book.Change, err error) {
 		change, standing, err = book.Take(v, l, a)
 		return change, err
 	})
 	return standing, err
+}
+
+// exactly reads an original of a stated size, and fails where it is shorter or longer: what
+// is kept of an email has to be all of it.
+type exactly struct {
+	from io.Reader
+	left int64
+}
+
+// Read is [io.Reader].
+func (e *exactly) Read(p []byte) (int, error) {
+	n, err := e.from.Read(p)
+	switch e.left -= int64(n); {
+	case e.left < 0:
+		return 0, errors.New("emaildomain: the original is longer than its size says")
+	case errors.Is(err, io.EOF) && e.left > 0:
+		return n, fmt.Errorf("emaildomain: the original ends too early: %w", io.ErrUnexpectedEOF)
+	}
+	return n, err
 }
 
 // Returned is the email of ours that has this return address, or [email.ErrNobody].
@@ -68,7 +90,7 @@ func (b *Book) Write(ctx context.Context, d email.Draft) (standing email.Standin
 const awaitAgain = 10 * time.Second
 
 // Await waits until the check has said its word about an email that goes out, or until ctx
-// ends.
+// ends. An email that is not in the book, or no longer, is an [email.ErrLost].
 func (b *Book) Await(ctx context.Context, id uuid.UUID) (standing email.Standing, err error) {
 	again := time.NewTicker(awaitAgain)
 	defer again.Stop()
@@ -154,7 +176,7 @@ func (b *Book) Original(ctx context.Context, id uuid.UUID) (io.ReadCloser, error
 		return nil, err
 	}
 	if o.Key.IsZero() {
-		return nil, fmt.Errorf("%w: email %s has no file", ErrNotFound, id)
+		return nil, fmt.Errorf("%w: email %s has no file", email.ErrLost, id)
 	}
 	return b.files.Original(ctx, o)
 }
@@ -162,12 +184,12 @@ func (b *Book) Original(ctx context.Context, id uuid.UUID) (io.ReadCloser, error
 // fileOf is the file of an email, the zero object where it has none.
 func (b *Book) fileOf(ctx context.Context, id uuid.UUID) (o objstore.Object, err error) {
 	err = b.certain(ctx, func(v *view, _ book.Limits) error {
-		rows, err := v.stored(picked[book.ColumnID], id.String(), 0, "[]", "[]", "[]", "[]", 1)
+		rows, err := v.stored(selectRows+at(book.ColumnID), id.String())
 		switch {
 		case err != nil:
 			return err
 		case len(rows) == 0:
-			return fmt.Errorf("%w: %s", ErrNotFound, id)
+			return fmt.Errorf("%w: %s", email.ErrLost, id)
 		case rows[0].Object == "":
 			o = objstore.Object{}
 			return nil
@@ -210,20 +232,20 @@ func (b *Book) read(ctx context.Context, level statelog.ReadLevel, fn func(v *vi
 // nobody. So where they hold none, they are read again once they hold the whole log.
 func (b *Book) certain(ctx context.Context, fn func(v *view, l book.Limits) error) error {
 	err := b.read(ctx, statelog.ReadStale, fn)
-	if !errors.Is(err, ErrNotFound) && !errors.Is(err, email.ErrNobody) {
+	if !errors.Is(err, email.ErrLost) && !errors.Is(err, email.ErrNobody) {
 		return err
 	}
 	return b.read(ctx, statelog.ReadLinearizable, fn)
 }
 
-// email is one row by its id, or [ErrNotFound].
+// email is one row by its id, or [email.ErrLost].
 func (v *view) email(id uuid.UUID) (book.Row, error) {
 	rows, err := v.Rows(book.Pick{Column: book.ColumnID, Key: id.String(), Most: 1})
 	if err != nil {
 		return book.Row{}, err
 	}
 	if len(rows) == 0 {
-		return book.Row{}, fmt.Errorf("%w: %s", ErrNotFound, id)
+		return book.Row{}, fmt.Errorf("%w: %s", email.ErrLost, id)
 	}
 	return rows[0], nil
 }

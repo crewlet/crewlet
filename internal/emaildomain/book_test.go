@@ -428,7 +428,7 @@ func TestNoSuchEmailIsSaidOnlyByRowsThatHoldTheWholeLog(t *testing.T) {
 	if body, err := b.Body(t.Context(), row.ID); err != nil || body.Text != "Dear Maya" {
 		t.Errorf("the other server answered %+v, %v", body, err)
 	}
-	if _, err := b.Body(t.Context(), uuid.New()); !errors.Is(err, emaildomain.ErrNotFound) {
+	if _, err := b.Body(t.Context(), uuid.New()); !errors.Is(err, email.ErrLost) {
 		t.Errorf("an email that never was: %v", err)
 	}
 }

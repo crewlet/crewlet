@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 
 	"github.com/google/uuid"
 
@@ -43,36 +44,37 @@ func (v *view) Key(text string) string { return v.keys.Hash(text) }
 // selectRows reads whole rows, and every statement below is it with a place to look.
 var selectRows = `SELECT ` + names(new(Row).columns(), itself) + ` FROM email_messages `
 
-// picked are the statements [view.Rows] reads by, one for each column. Each names its
-// index and repeats its condition, without which the planner walks another.
-var picked = func() map[book.Column]string {
-	const narrowed = ` AND at >= ? AND (? = '[]' OR state IN (SELECT value FROM json_each(?)))
-		AND (? = '[]' OR who IN (SELECT value FROM json_each(?))) ORDER BY at DESC, id LIMIT ?`
-	out := map[book.Column]string{
-		book.ColumnID: selectRows + `WHERE id = ?` + narrowed,
+// indexes is each column that rows are found by, as the table spells it, with its index.
+var indexes = map[book.Column]struct{ name, index string }{
+	book.ColumnThread:  {"thread", "email_messages_thread_idx"},
+	book.ColumnAnswers: {"answers", "email_messages_answers_idx"},
+	book.ColumnAgent:   {"agent_key", "email_messages_agent_idx"},
+	book.ColumnSame:    {"same_key", "email_messages_same_idx"},
+	book.ColumnWord:    {"word_key", "email_messages_word_idx"},
+	book.ColumnMessage: {"message_key", "email_messages_message_idx"},
+	book.ColumnReturn:  {"return_key", "email_messages_return_idx"},
+	book.ColumnAddress: {"address_key", "email_messages_address_idx"},
+	book.ColumnWriter:  {"writer_key", "email_messages_writer_idx"},
+	book.ColumnDomain:  {"domain_key", "email_messages_domain_idx"},
+	book.ColumnRef:     {"ref", "email_messages_ref_idx"},
+}
+
+// at is where the rows with one key in column are. It names the index and repeats its
+// condition, without which the planner walks another.
+func at(column book.Column) string {
+	c, ok := indexes[column]
+	if !ok {
+		return `WHERE id = ?`
 	}
-	for column, at := range map[book.Column]struct{ name, index string }{
-		book.ColumnThread:  {"thread", "email_messages_thread_idx"},
-		book.ColumnAnswers: {"answers", "email_messages_answers_idx"},
-		book.ColumnAgent:   {"agent_key", "email_messages_agent_idx"},
-		book.ColumnSame:    {"same_key", "email_messages_same_idx"},
-		book.ColumnWord:    {"word_key", "email_messages_word_idx"},
-		book.ColumnMessage: {"message_key", "email_messages_message_idx"},
-		book.ColumnReturn:  {"return_key", "email_messages_return_idx"},
-		book.ColumnAddress: {"address_key", "email_messages_address_idx"},
-		book.ColumnWriter:  {"writer_key", "email_messages_writer_idx"},
-		book.ColumnDomain:  {"domain_key", "email_messages_domain_idx"},
-		book.ColumnRef:     {"ref", "email_messages_ref_idx"},
-	} {
-		out[column] = selectRows + `INDEXED BY ` + at.index + ` WHERE ` + at.name + ` = ? AND ` + at.name + ` != ''` + narrowed
-	}
-	return out
-}()
+	return `INDEXED BY ` + c.index + ` WHERE ` + c.name + ` = ? AND ` + c.name + ` != ''`
+}
+
+const pickedRows = ` AND at >= ? AND (? = '[]' OR state IN (SELECT value FROM json_each(?)))
+	AND (? = '[]' OR who IN (SELECT value FROM json_each(?)))` + newestFirst
 
 // Rows are the rows p asks for, the newest first.
 func (v *view) Rows(p book.Pick) ([]book.Row, error) {
-	statement, ok := picked[p.Column]
-	if !ok {
+	if !slices.Contains(book.Columns, p.Column) {
 		return nil, fmt.Errorf("emaildomain: rows are not found by %q", p.Column)
 	}
 	if p.Key == "" {
@@ -86,7 +88,7 @@ func (v *view) Rows(p book.Pick) ([]book.Row, error) {
 	if err != nil {
 		return nil, err
 	}
-	return v.query(statement, p.Key, micros(p.Since), states, states, whos, whos, atMost(p.Most))
+	return v.query(selectRows+at(p.Column)+pickedRows, p.Key, micros(p.Since), states, states, whos, whos, atMost(p.Most))
 }
 
 const dueRows = `INDEXED BY email_messages_due_idx WHERE due_at != 0 AND due_at > ? AND due_at <= ?
