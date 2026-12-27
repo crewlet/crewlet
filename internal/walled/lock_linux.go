@@ -121,29 +121,12 @@ func landlock(dir string, writes bool) (string, error) {
 	}
 	defer func() { _ = unix.Close(int(set)) }()
 
-	linked, err := executable()
+	left, err := granted(dir, writes, rules.Handled_access_fs)
 	if err != nil {
 		return "", err
 	}
-	for _, file := range linked {
-		if err := leave(int(set), file, unix.LANDLOCK_ACCESS_FS_READ_FILE|unix.LANDLOCK_ACCESS_FS_EXECUTE); err != nil {
-			return "", err
-		}
-	}
-	// What a dynamic loader reads to find those files.
-	for _, file := range []string{"/etc/ld.so.cache", "/etc/ld.so.preload", "/etc/ld-musl-" + muslArch + ".path"} {
-		if err := leave(int(set), file, unix.LANDLOCK_ACCESS_FS_READ_FILE); err != nil && !errors.Is(err, unix.ENOENT) {
-			return "", err
-		}
-	}
-	folder := uint64(unix.LANDLOCK_ACCESS_FS_READ_FILE | unix.LANDLOCK_ACCESS_FS_READ_DIR)
-	if writes {
-		folder |= unix.LANDLOCK_ACCESS_FS_WRITE_FILE | unix.LANDLOCK_ACCESS_FS_REMOVE_FILE |
-			unix.LANDLOCK_ACCESS_FS_MAKE_REG | unix.LANDLOCK_ACCESS_FS_MAKE_DIR |
-			rules.Handled_access_fs&unix.LANDLOCK_ACCESS_FS_TRUNCATE
-	}
-	if dir != "" {
-		if err := leave(int(set), dir, folder); err != nil {
+	for _, r := range left {
+		if err := leave(int(set), r); err != nil && !(r.maybe && errors.Is(err, unix.ENOENT)) {
 			return "", err
 		}
 	}
@@ -153,17 +136,50 @@ func landlock(dir string, writes bool) (string, error) {
 	return "landlock-" + strconv.Itoa(version), nil
 }
 
-// leave has a ruleset allow access to path, and to what is under it.
-func leave(set int, path string, access uint64) error {
-	fd, err := unix.Open(path, unix.O_PATH|unix.O_CLOEXEC, 0)
+// rule is what a process is left of the file at a path, or of a folder with all that is in it.
+type rule struct {
+	path   string
+	access uint64
+	maybe  bool // whether it is not on every machine
+}
+
+// granted are all the rules there are: for this binary with what it is linked to, for what a
+// dynamic loader reads to find that, and for dir. The kernel knows the rights in known.
+func granted(dir string, writes bool, known uint64) ([]rule, error) {
+	linked, err := executable()
 	if err != nil {
-		return fmt.Errorf("opening %s for a Landlock rule: %w", path, err)
+		return nil, err
+	}
+	var rules []rule
+	for _, file := range linked {
+		rules = append(rules, rule{path: file, access: unix.LANDLOCK_ACCESS_FS_READ_FILE | unix.LANDLOCK_ACCESS_FS_EXECUTE})
+	}
+	for _, file := range []string{"/etc/ld.so.cache", "/etc/ld.so.preload", "/etc/ld-musl-" + muslArch + ".path"} {
+		rules = append(rules, rule{path: file, access: unix.LANDLOCK_ACCESS_FS_READ_FILE, maybe: true})
+	}
+	folder := uint64(unix.LANDLOCK_ACCESS_FS_READ_FILE | unix.LANDLOCK_ACCESS_FS_READ_DIR)
+	if writes {
+		folder |= unix.LANDLOCK_ACCESS_FS_WRITE_FILE | unix.LANDLOCK_ACCESS_FS_REMOVE_FILE |
+			unix.LANDLOCK_ACCESS_FS_MAKE_REG | unix.LANDLOCK_ACCESS_FS_MAKE_DIR |
+			known&unix.LANDLOCK_ACCESS_FS_TRUNCATE
+	}
+	if dir != "" {
+		rules = append(rules, rule{path: dir, access: folder})
+	}
+	return rules, nil
+}
+
+// leave adds r to a ruleset.
+func leave(set int, r rule) error {
+	fd, err := unix.Open(r.path, unix.O_PATH|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return fmt.Errorf("opening %s for a Landlock rule: %w", r.path, err)
 	}
 	defer func() { _ = unix.Close(fd) }()
-	rule := unix.LandlockPathBeneathAttr{Allowed_access: access, Parent_fd: int32(fd)} //nolint:gosec // a descriptor
+	attr := unix.LandlockPathBeneathAttr{Allowed_access: r.access, Parent_fd: int32(fd)} //nolint:gosec // a descriptor
 	if _, _, errno := unix.Syscall6(unix.SYS_LANDLOCK_ADD_RULE, uintptr(set), unix.LANDLOCK_RULE_PATH_BENEATH,
-		uintptr(unsafe.Pointer(&rule)), 0, 0, 0); errno != 0 {
-		return fmt.Errorf("a Landlock rule for %s: %w", path, errno)
+		uintptr(unsafe.Pointer(&attr)), 0, 0, 0); errno != 0 {
+		return fmt.Errorf("a Landlock rule for %s: %w", r.path, errno)
 	}
 	return nil
 }

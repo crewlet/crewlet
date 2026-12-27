@@ -593,24 +593,39 @@ func TestAProcessThatTakesNothingIn(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
 	defer cancel()
-	opened := 0
 	for {
 		ch, err := p.Open(ctx, nil)
 		if err != nil {
 			if !errors.Is(err, context.DeadlineExceeded) {
-				t.Errorf("it came to %v after %d channels, want %v", err, opened, context.DeadlineExceeded)
+				t.Errorf("it came to %v, want %v", err, context.DeadlineExceeded)
 			}
 			break
 		}
 		_ = ch.Close()
-		opened++
 	}
 	if err := unix.Kill(p.cmd.Process.Pid, unix.SIGCONT); err != nil {
 		t.Fatal(err)
 	}
+	// Nor did it take a place for good: there is one for each channel there may be.
+	for _, ch := range opened(t, p, channels) {
+		_ = ch.Close()
+	}
 	if err := answers(t, p); err != nil {
 		t.Errorf("a channel after them came to %v", err)
 	}
+}
+
+// opened is so many new channels of a process.
+func opened(t *testing.T, p *Process, n int) []*Channel {
+	t.Helper()
+	all := make([]*Channel, n)
+	for i := range all {
+		var err error
+		if all[i], err = p.Open(t.Context(), nil); err != nil {
+			t.Fatalf("channel %d of %d came to %v", i+1, n, err)
+		}
+	}
+	return all
 }
 
 // A STOP OF THE SERVICE REACHES EVERY PROCESS OF IT, and this one waits for its engine's
@@ -892,35 +907,60 @@ func (c *counted) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// A PROCESS HAS ONLY SO MANY CHANNELS, and one more once one of them closes.
+// A PROCESS HAS ONLY SO MANY CHANNELS, and as many again once they close. One that was refused
+// takes no place.
 func TestAProcessHasOnlySoManyChannels(t *testing.T) {
 	p := begun(t, "echo", Command{})
-	var all []*Channel
-	for range channels {
-		ch, err := p.Open(t.Context(), nil)
+	for range 2 {
+		all := opened(t, p, channels)
+		if _, err := p.Open(t.Context(), nil); err == nil || !strings.Contains(err.Error(), "has 256 channels open") {
+			t.Errorf("one more came to %v", err)
+		}
+		for _, ch := range all {
+			var n note
+			if err := ch.Send(t.Context(), note{Said: "all at once"}); err != nil {
+				t.Fatal(err)
+			}
+			if err := ch.Receive(t.Context(), &n); err != nil || n.Said != "all at once" {
+				t.Fatalf("one of them came to %+v (%v)", n, err)
+			}
+			_ = ch.Close()
+		}
+	}
+}
+
+// NOTHING OF A PROCESS STAYS WITH ITS ENGINE, neither of one that has ended nor of one that never
+// was ready: with a new process for each email it would run out of descriptors.
+func TestAnEngineKeepsNothingOfAProcess(t *testing.T) {
+	files := func() int {
+		there, err := os.ReadDir("/proc/self/fd")
 		if err != nil {
 			t.Fatal(err)
 		}
-		all = append(all, ch)
+		return len(there)
 	}
-	if _, err := p.Open(t.Context(), nil); err == nil || !strings.Contains(err.Error(), "has 256 channels open") {
-		t.Errorf("one more came to %v", err)
-	}
-	for _, ch := range all {
-		var n note
-		if err := ch.Send(t.Context(), note{Said: "all at once"}); err != nil {
+	starts := func() {
+		if p, err := here.start(t.Context(), Command{Name: "many", Memory: 256 << 20}); err != nil {
 			t.Fatal(err)
+		} else if err := p.Close(); err != nil {
+			t.Error(err)
 		}
-		if err := ch.Receive(t.Context(), &n); err != nil || n.Said != "all at once" {
-			t.Fatalf("one of them came to %+v (%v)", n, err)
+		if _, err := here.start(t.Context(), Command{Name: "leaves", Memory: 256 << 20}); err == nil {
+			t.Error("one that leaves was ready")
 		}
-		_ = ch.Close()
 	}
-	if ch, err := p.Open(t.Context(), nil); err != nil {
-		t.Errorf("one after they closed came to %v", err)
-	} else {
-		_ = ch.Close()
+	starts() // what an engine opens once is there after it
+	// Go closes what is left behind too, whenever it collects its garbage.
+	defer debug.SetGCPercent(debug.SetGCPercent(-1))
+	was := files()
+	starts()
+	for range 1000 { // the last is closed a moment after its process is told to have ended
+		if files() <= was {
+			return
+		}
+		time.Sleep(10 * time.Millisecond) //fixedwait:liveness
 	}
+	t.Errorf("its engine has %d descriptors, and had %d", files(), was)
 }
 
 // engine is an engine that starts a process, says which it is, and stays.

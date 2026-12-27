@@ -8,12 +8,32 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
 
 	"golang.org/x/sys/unix"
 )
+
+// THESE WAYS OUT ARE TRIED AT EACH START. An engine and its processes go by one list, so neither
+// would miss a try that is gone from it, and this case is a second one.
+func TestWhatIsTried(t *testing.T) {
+	want := []string{"read a file past Landlock", "read a file", "read its engine's environment", "list a folder", "write a file",
+		"cut a file short", "rename a file", "change a file's rights", "ask whether a file is there", "start a program",
+		"start its own binary", "open a TCP connection", "send a datagram", "open a Unix socket", "signal its engine",
+		"make calls through io_uring"}
+	if runtime.GOARCH == "amd64" {
+		want = append(want, "open a socket by the call's other number")
+	}
+	is := []string{landlockTry.name}
+	for _, t := range tries {
+		is = append(is, t.name)
+	}
+	if !slices.Equal(is, want) {
+		t.Errorf("a process tries to %q, want %q", is, want)
+	}
+}
 
 // unwalled makes every try of a process behind its walls with none around it, and says
 // what became of them.
