@@ -21,36 +21,28 @@ import (
 // and removed. Each step is held to the rules of [history.watch], and each end to those of
 // [history.rest]. Of a history that breaks one it prints the shortest it finds that does.
 //
-// The same n are the same histories each time. It returns how often an email took each step
-// in them, by the [book.Arrow] without its Why.
-func Histories(t *testing.T, open func(t *testing.T, l func() book.Limits) Book, n int) map[book.Arrow]int {
+// The same n are the same histories each time.
+func Histories(t *testing.T, open func(t *testing.T, l func() book.Limits) Book, n int) {
 	t.Helper()
-	all := map[book.Arrow]int{}
 	for i := range n {
 		random := rand.New(rand.NewPCG(uint64(i), 27))
 		steps := make([]byte, 3*(20+random.IntN(120)))
 		for j := range steps {
 			steps[j] = byte(random.Uint32())
 		}
-		walked, held := Play(t, open, steps)
-		if !held {
-			break
-		}
-		for a, times := range walked {
-			all[a] += times
+		if !Play(t, open, steps) {
+			return
 		}
 	}
-	return all
 }
 
-// Play plays one history, three bytes a step, and is whether every rule held, with how
-// often an email took each step. Whatever the bytes are, they are a history.
-func Play(t *testing.T, open func(t *testing.T, l func() book.Limits) Book, steps []byte) (walked map[book.Arrow]int, held bool) {
+// Play plays one history, three bytes a step, and is whether every rule held. Whatever the
+// bytes are, they are a history.
+func Play(t *testing.T, open func(t *testing.T, l func() book.Limits) Book, steps []byte) bool {
 	t.Helper()
 	steps = steps[:len(steps)/3*3]
-	h, rule := play(t, open, steps)
-	if rule == "" {
-		return h.walked, true
+	if _, rule := play(t, open, steps); rule == "" {
+		return true
 	}
 	breaks := func(steps []byte) bool {
 		_, rule := play(t, open, steps)
@@ -60,9 +52,9 @@ func Play(t *testing.T, open func(t *testing.T, l func() book.Limits) Book, step
 		length = len(steps)
 		steps = shorter(steps, breaks)
 	}
-	h, rule = play(t, open, steps)
+	h, rule := play(t, open, steps)
 	t.Errorf("%s\nThe shortest history that breaks this has %d steps (%q):\n%s", rule, len(steps)/3, steps, strings.Join(h.told, "\n"))
-	return nil, false
+	return false
 }
 
 // shorter leaves out of a history what it can and still breaks a rule: half of it first and
@@ -121,8 +113,7 @@ func play(t *testing.T, open func(t *testing.T, l func() book.Limits) Book, step
 // history is a company and the world around it.
 type history struct {
 	*world
-	told   []string           // what has happened
-	walked map[book.Arrow]int // how often an email took each step
+	told []string // what has happened
 
 	on      bool
 	ahead   time.Duration        // how far the clock runs ahead
@@ -212,7 +203,7 @@ type run struct {
 }
 
 func newHistory(w *world) *history {
-	h := &history{world: w, walked: map[book.Arrow]int{}, on: true, paused: map[string]bool{}, removed: map[string]time.Time{},
+	h := &history{world: w, on: true, paused: map[string]bool{}, removed: map[string]time.Time{},
 		worked: map[string]bool{}, runs: map[string]*run{}, texts: map[string]text{}, taken: map[uuid.UUID]*taken{},
 		ours: map[uuid.UUID]*sent{}, before: map[uuid.UUID]email.Message{}}
 	w.set(func(l *book.Limits) { l.Received, l.Sent = day(9), day(7) })
@@ -255,13 +246,16 @@ func (h *history) step(what byte, a, b int) {
 	case 0, 1:
 		if l := h.letter(a, b); h.bring(l, l.arrival.To, b%2) && what%16 == 1 {
 			h.finish(b%2, len(h.hands[b%2])-1, a/2)
+			if h.look(b%2, 0, a) { // a server looks again whenever something is new
+				h.finish(b%2, len(h.hands[b%2])-1, 0)
+			}
 		}
 	case 2:
 		if waiting := slices.DeleteFunc(slices.Clone(h.letters), func(l *letter) bool { return len(l.waits()) == 0 }); len(waiting) > 0 {
 			l := waiting[a/2%len(waiting)]
 			to := l.waits()
 			if b%3 == 1 { // their server has a talk of its own for each
-				to = to[:1]
+				to = to[b/3%len(to):][:1]
 			}
 			h.bring(l, to, server)
 		}
@@ -573,7 +567,11 @@ func (h *history) check(server int, m email.Message) *job {
 			}
 			return &job{id: m.ID, run: func(int) *job {
 				h.call(book.VerbEnd, m.ID)
-				h.tell("the check says %q to a %s: %v", o.Word, kindOf(m), h.mine(h.book.End(h.Context(), m.ID, by, o), "end"))
+				ended := h.mine(h.book.End(h.Context(), m.ID, by, o), "end")
+				h.tell("the check says %q to a %s: %v", o.Word, kindOf(m), ended)
+				if after, there := h.find(m.ID); ended && there && after.State == m.State {
+					h.walk(m.State, m.State, m) // which nobody sees
+				}
 				return nil
 			}}
 		}}
@@ -678,17 +676,17 @@ func (h *history) arrives(m email.Message, words text) {
 
 // ---- the agents ---- //
 
-// agent has an agent do the next thing: begin a run, or go on with the one it has.
+// agent has an agent do the next thing, in the run it has or in a new one.
 func (h *history) agent(name string, a, b int) {
-	r := h.runs[name]
 	if _, gone := h.removed[name]; gone {
 		return
 	}
+	if h.runs[name] == nil && !h.paused[name] {
+		h.begin(name)
+	}
+	r := h.runs[name]
 	if r == nil {
-		if h.paused[name] {
-			return
-		}
-		if h.begin(name); h.runs[name] == nil && a%4 == 0 {
+		if a%16 == 0 && !h.paused[name] {
 			h.unasked(name, b)
 		}
 		return
@@ -766,7 +764,7 @@ func (h *history) text(b int) string {
 	words := fmt.Sprintf("Words %d.", h.next())
 	t := text{word: []email.Word{email.WordSend, email.WordSend, email.WordSend, email.WordSend, email.WordStop, email.WordRewriteSecret,
 		email.WordRewriteSecret, ""}[b%8]}
-	if b/32 == 7 {
+	if b >= 192 {
 		t.endsCheck, t.endsTry, t.busy = b%3 == 0, b%3 == 1, b%3 == 2
 	}
 	h.texts[words] = t
@@ -813,7 +811,17 @@ func (h *history) write(d email.Draft) email.Standing {
 
 func (h *history) settings(a, b int) {
 	name := []string{"maya", "ben"}[b%2]
-	since, gone := h.removed[name]
+	_, gone := h.removed[name]
+	if a >= 128 { // more often than not it is put right again, or little would happen
+		switch {
+		case !h.on:
+			a = 0
+		case h.paused[name]:
+			a = 2
+		case gone:
+			a = 3
+		}
+	}
 	switch a % 8 {
 	case 0, 1:
 		h.on = !h.on
@@ -832,7 +840,7 @@ func (h *history) settings(a, b int) {
 		h.inbox = slices.DeleteFunc(h.inbox, func(k wake) bool { return k.agent == name })
 		h.tell("%s is removed", name)
 	case 4:
-		if gone && h.time().Unix() >= since.Unix()+24*3600 {
+		if gone { // the engine waits for a day before that, and the book must not need it to
 			h.forget(name)
 		}
 	case 5:
@@ -879,11 +887,17 @@ func (h *history) erase(from email.Party) {
 	}
 }
 
-// forget deletes the email of an agent that has been gone for a day.
+// forget deletes the email of an agent that has gone.
 func (h *history) forget(name string) {
 	h.call(book.VerbDelete, uuid.Nil)
+	had := h.list(email.Filter{Agent: name})
 	n, err := h.book.Delete(h.Context(), email.Filter{Agent: name})
 	h.mine(err, "delete")
+	for _, m := range had {
+		if h.there(m.ID) {
+			h.walk(m.State, m.State, m) // it goes on without its agent
+		}
+	}
 	h.tell("%d emails of %s are deleted", n, name)
 	if left := h.list(email.Filter{Agent: name}); len(left) != 0 {
 		h.breaks("the next %s finds %d emails", name, len(left))

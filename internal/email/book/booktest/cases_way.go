@@ -19,6 +19,7 @@ var wayCases = []suiteCase{
 	{"TwoWritersNeverShareAThread", twoWritersNeverShareAThread},
 	{"AFormerColleagueGoesOnInNoOldThread", aFormerColleagueGoesOnInNoOldThread},
 	{"OnlyTheFirstAgentOfAnEmailAnswers", onlyTheFirstAgentAnswers},
+	{"WhoeverGetsAnEmailFirstAnswersIt", whoeverGetsItFirstAnswers},
 	{"EveryRowNotAtRestIsDue", everyRowNotAtRestIsDue},
 	{"TheSameWakeIsSentAgainUntilTheSentence", theSameWakeIsSentAgain},
 	{"WhatMustWaitHidesNothingBehindIt", whatMustWaitHidesNothing},
@@ -150,6 +151,21 @@ func onlyTheFirstAgentAnswers(w *world) {
 	d.Agent = "ben"
 	if s := w.write(d); s.State != "" || s.Reason != book.ReasonNotYours {
 		w.Errorf("ben answers maya's email: %s", words(s))
+	}
+}
+
+// An email could not be taken for one agent, and was then taken for another, which their
+// server brought it for in a talk of its own. Brought again for the first, it is a copy.
+func whoeverGetsItFirstAnswers(w *world) {
+	a := w.mail(tom, "maya")
+	left := fine(a)
+	left.Gone = true
+	before := w.take(left)
+	bens := again(a)
+	bens.To = []email.Target{{Agent: "ben"}}
+	w.accepted(w.take(bens))
+	if s := w.take(again(a)); s.State != email.StateClosed || s.Reason != book.ReasonCopy || s.ID != before.ID {
+		w.Errorf("ben has it to answer, and brought for maya it is %s", words(s))
 	}
 }
 
@@ -599,6 +615,24 @@ func anEmailIsTriedForFiveDays(w *world) {
 	w.end(id, "", email.Outcome{State: email.StateUndelivered})
 	if w.isDue(id) {
 		w.Error("its agent is told twice")
+	}
+
+	// A server that dies at each try ends none of them, and whoever comes next finds that
+	// there were enough. If a copy may have arrived, nobody says that none did.
+	for state, leaves := range map[email.State]bool{email.StateUndelivered: false, email.StateUnsure: true} {
+		id := w.written(w.draft(w.taken(tom, "maya")))
+		w.check(id, email.WordSend)
+		for try := range 44 {
+			_, by := w.claim(id)
+			if leaves && try == 7 {
+				w.must(w.book.Ahead(w.Context(), id, by), "the last bytes")
+			}
+			w.pass(3 * time.Hour)
+		}
+		w.lost(errOf(w.book.Claim(w.Context(), id, "one more")), "a 45th try")
+		if m := w.message(id); m.State != state || !w.isDue(id) {
+			w.Errorf("after 44 tries that nobody ended it is %q, want %q, and its agent is told: %v", m.State, state, w.isDue(id))
+		}
 	}
 
 	// Email was turned off in the middle: the next try is at once when it is on again.

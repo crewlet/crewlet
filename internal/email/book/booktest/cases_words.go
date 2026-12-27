@@ -20,6 +20,7 @@ var wordCases = []suiteCase{
 	{"TheCheckNeverRefusesPostmaster", theCheckNeverRefusesPostmaster},
 	{"AStoppedSystemIsHeld", aStoppedSystemIsHeld},
 	{"WhatARuleRefusesIsOneLine", whatARuleRefusesIsOneLine},
+	{"AnEmailToSeveralHearsOneWord", anEmailToSeveralHearsOneWord},
 }
 
 // A server brings an email again after each "later", and also where it never heard our yes.
@@ -366,5 +367,46 @@ func whatARuleRefusesIsOneLine(w *world) {
 	w.take(silent(checked))
 	if s := w.take(ruled(again(checked), "no_proof")); s.State != email.StateRefused || s.Reason != "no_proof" {
 		w.Errorf("checked before, a rule can't refuse it: %s", words(s))
+	}
+}
+
+// A server that brings one email for several agents hears one answer for all of them. A no
+// is always the same one, with the same signs in it. And where one of them has the email
+// it is a yes, or its writer would be told that nobody answers while somebody does.
+func anEmailToSeveralHearsOneWord(w *world) {
+	to := func(a email.Arrival, agents ...string) email.Arrival {
+		a = again(a)
+		a.To = nil
+		for _, agent := range agents {
+			a.To = append(a.To, email.Target{Agent: agent})
+		}
+		return a
+	}
+	bad := says(w.mail(eve, "maya"), email.WordSpam)
+	first := w.take(bad)
+	for _, a := range []email.Arrival{to(bad, "maya", "ben", "carl"), to(bad, "maya", "ben", "carl")} {
+		if s := w.take(a); s.State != email.StateRefused || s.ID != first.ID {
+			w.Errorf("brought for all three it is another refusal: %s", words(s))
+		}
+	}
+	for _, agent := range []string{"maya", "ben", "carl"} { // whoever looks for it there finds it
+		if n := len(w.list(email.Filter{Agent: agent, States: []email.State{email.StateRefused}})); n != 1 {
+			w.Errorf("%s has %d lines of one refused email", agent, n)
+		}
+	}
+	if s := w.look(to(bad, "ben", "maya")); s.State != email.StateRefused || s.ID == first.ID {
+		w.Errorf("brought for ben first, it is %s", words(s))
+	}
+
+	good := w.mail(tom, "maya")
+	w.take(ruled(good, "no_proof"))
+	taken := w.accepted(w.take(fine(to(good, "maya", "ben"))))
+	if taken.Agent != "ben" {
+		w.Fatalf("it is %s's to answer", taken.Agent)
+	}
+	for name, s := range map[string]email.Standing{"look": w.look(to(good, "maya", "ben")), "take": w.take(ruled(to(good, "maya", "ben", "carl"), "no_proof"))} {
+		if s.State != email.StateAccepted || s.ID != taken.ID {
+			w.Errorf("%s: refused for one and taken for another, it is %s", name, words(s))
+		}
 	}
 }

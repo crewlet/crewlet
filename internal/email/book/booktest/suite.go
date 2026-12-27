@@ -57,6 +57,7 @@ type world struct {
 
 	mu     sync.Mutex
 	now    time.Time
+	cut    time.Time // when the windows of limits were cut
 	limits book.Limits
 	seats  map[string]caps // of an agent, its own ceilings
 
@@ -85,12 +86,13 @@ func day(n int) coord.Caps { return coord.Caps{period.Day: n} }
 func (w *world) current() book.Limits {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	l := w.limits
-	l.Now = w.now
-	for i, p := range period.Periods {
-		l.Windows[i] = period.At(p, w.now, time.UTC)
+	if w.limits.Now = w.now; w.cut != w.now {
+		for i, p := range period.Periods {
+			w.limits.Windows[i] = period.At(p, w.now, time.UTC)
+		}
+		w.cut = w.now
 	}
-	return l
+	return w.limits
 }
 
 // set changes the company's settings.

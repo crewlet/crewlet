@@ -21,7 +21,7 @@ var working = map[email.State]time.Duration{email.StateAccepted: 0, email.StateH
 
 // watch holds the book to what is true after every step, and notes what the step did.
 func (h *history) watch() {
-	all := h.list(email.Filter{})
+	all, changed := h.list(email.Filter{}), false
 	now := make(map[uuid.UUID]email.Message, len(all))
 	threads := map[uuid.UUID]email.Party{}
 	var sentence email.Message // that this step wrote
@@ -30,6 +30,7 @@ func (h *history) watch() {
 		now[m.ID] = m
 		if old, was := h.before[m.ID]; !was || moving(old) != moving(m) {
 			h.walk(old.State, m.State, m)
+			changed = true
 			if !was && m.Kind == email.KindSentence {
 				sentence = m
 			}
@@ -60,6 +61,7 @@ func (h *history) watch() {
 		m, there := now[old.ID]
 		if !there {
 			h.walk(old.State, "", old)
+			changed = true
 		}
 		if !old.AnswerBy.IsZero() && m.AnswerBy.IsZero() {
 			h.promiseEnds(old, m, sentence)
@@ -71,6 +73,9 @@ func (h *history) watch() {
 		}
 	}
 	h.before = now
+	if !changed || h.wrong && h.ahead == 0 {
+		return // set back into a day that was over, a clock brings back what that had used up
+	}
 	used, err := h.book.Used(h.Context())
 	h.mine(err, "used")
 	for _, u := range used {
@@ -135,11 +140,9 @@ var arrows = sync.OnceValue(func() map[book.Arrow]bool {
 
 // walk holds one step of an email to the table.
 func (h *history) walk(from, to email.State, m email.Message) {
-	a := book.Arrow{From: from, To: to, By: h.verb}
-	if !arrows()[a] {
+	if !arrows()[book.Arrow{From: from, To: to, By: h.verb}] {
 		h.breaks("a %s went from %q to %q by %q, and no arrow leads there", kindOf(m), from, to, h.verb)
 	}
-	h.walked[a]++
 }
 
 // rest is the end of every history: both servers are dead and one starts again, email is
