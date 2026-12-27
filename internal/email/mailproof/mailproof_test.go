@@ -564,10 +564,11 @@ func TestAnAddressThatMayPassForTheWritersIsReported(t *testing.T) {
 		"From: \"CEO" + strings.Repeat("-", 62) + "boss@example.org\" <ada@example.com>": "boss@example.org",
 		"From: \"boss@example.org" + strings.Repeat("-", 60) + "CEO\" <ada@example.com>": "boss@example.org",
 		"From: \"boss@example.org" + strings.Repeat(".C", 130) + "\" <ada@example.com>":  "boss@example.org" + strings.Repeat(".c", 119),
-		"From: \"ada@example.com's office\" <ada@example.com>":                           "",
-		"From: \"(*ada@example.com*)\" <ada@example.com>":                                "",
-		"From: \"ada@example.com.\" <ada@example.com>":                                   "",
-		"From: \"ada@example @example.org boss@\" <ada@example.com>":                     "",
+		// The writer's own is no other, whatever stands around it.
+		"From: \"ada@example.com's office\" <ada@example.com>":       "",
+		"From: \"(*ada@example.com*)\" <ada@example.com>":            "",
+		"From: \"ada@example.com.\" <ada@example.com>":               "",
+		"From: \"ada@example @example.org boss@\" <ada@example.com>": "",
 	} {
 		r := check(t, dns(nil), from("ada@example.com"), line+"\r\nSubject: x\r\n\r\n")
 		if r.Shown.String() != want || r.Writer.String() != "ada@example.com" {
