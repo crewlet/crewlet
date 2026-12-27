@@ -97,6 +97,9 @@ func TestAModuleIsConnectedAgainUnderAnotherName(t *testing.T) {
 	if r := form["key"]; r.Present || r.SecretName != "CONNECTION_DESK_EU__DESK__KEY" || r.ConfigPath != "integrations.desk_eu.settings.key" {
 		t.Errorf("the key is asked as %+v", r)
 	}
+	if got.Installed != "desk" || got.Package != c.Modules["desk"] || got.Package.Digest == "" {
+		t.Errorf("it is of %s, at %+v", got.Installed, got.Package)
+	}
 	if got.Made || got.Inbound("") != "/webhooks/desk_eu" {
 		t.Errorf("it is made=%v, with its events at %q", got.Made, got.Inbound(""))
 	}

@@ -129,6 +129,11 @@ func TestAnUpdateAsksOnlyForWhatIsNew(t *testing.T) {
 			t.Errorf("an update with %s new asks for %q and rewords %q, want %q and %q", name, more, words, tc.more, tc.words)
 		}
 	}
+	// ANOTHER PROGRAM reaches the hosts the last one did, and asks for nothing.
+	programmed := []string{"\nhosts:", "\nprogram: {protocol: 1}\nhosts:", trackersCheck, "  check: {by: program}\n", "    team: {label: Team}\n", ""}
+	if more := tracker(t, append(programmed, "version: 1.4.0", "version: 1.5.0")...).Beyond(tracker(t, programmed...)); !more.None() {
+		t.Errorf("a program in the place of another asks for %+v", more)
+	}
 	// AND BACK: a tool that stops writing asks for nothing.
 	if more := before.Beyond(tracker(t, "    writes: false\n", "")); !more.None() {
 		t.Errorf("a tool that only reads now asks for %+v", more)
