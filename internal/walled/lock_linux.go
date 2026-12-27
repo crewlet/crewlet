@@ -40,8 +40,10 @@ func StartAgain(keep Keep, argv func(wall string) []string) error {
 	}
 	// This start of the binary stands for the next, give or take a piece of heap:
 	// behind Landlock that one cannot read what it has mapped.
-	if err := Hold(os.Getpid(), keep.Room, keep.Good); err != nil {
-		return err
+	if keep.Room > 0 {
+		if err := Hold(os.Getpid(), keep.Room, keep.Good); err != nil {
+			return err
+		}
 	}
 	if err := unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0); err != nil {
 		return fmt.Errorf("giving up new privileges: %w", err)

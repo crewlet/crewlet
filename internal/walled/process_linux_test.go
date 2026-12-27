@@ -317,6 +317,7 @@ func TestAProcessBehindItsWalls(t *testing.T) {
 			return left > memory/2 && (left < memory*3/2 || raceBuild)
 		},
 		"Max cpu time":       func(n uint64) bool { return n == 3601 },
+		"Max stack size":     func(n uint64) bool { return n == threadStack },
 		"Max open files":     func(n uint64) bool { return n <= descriptors && n > 2*channels },
 		"Max core file size": func(n uint64) bool { return n == 0 },
 	} {
