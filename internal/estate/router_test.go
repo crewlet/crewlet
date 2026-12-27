@@ -136,6 +136,9 @@ type fakeNode struct {
 	// people is the same directory as the people pages read it.
 	people PeopleReader
 
+	// peopleLack is whether those rows lack a record this node can't read.
+	peopleLack bool
+
 	// ends is the node's identity writer, nil for a node that publishes
 	// nothing.
 	ends IdentityEnder
@@ -505,6 +508,7 @@ func (f *fakeNode) backend() Backend {
 	f.mu.Unlock()
 	if applier != nil {
 		b.Identity, b.Reached, b.Beyond = applier, applier.reached, applier.beyond
+		b.People.Reader = appliedSeats{rows: applier}
 	}
 	if rooms != nil {
 		b.Chat, b.ChatWriter, b.ChatSearch = rooms, rooms, rooms
@@ -524,7 +528,7 @@ func (f *fakeNode) halves() Backend {
 	return Backend{
 		Tracker: f, PageWriter: f, Knowledge: f, Backlinks: f, Usage: fakeUsage{f}, Code: half,
 		Identity: f.directory, Ends: f.ends, Opens: f.opens, Changes: f.peopleChanges,
-		People: PeopleHalf{Reader: f.people},
+		People: PeopleHalf{Reader: f.people, Lacks: f.peopleLack},
 		Writer: func(a Actor) TrackerWriter {
 			f.mu.Lock()
 			f.actors = append(f.actors, a)

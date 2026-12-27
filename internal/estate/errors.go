@@ -199,7 +199,7 @@ var sentinels = []sentinel{
 	{"statelog.ErrWrongStream", statelog.ErrWrongStream},
 
 	// The identity directory's, read through a data node ([opIdentityBinding],
-	// [opSeatHolders], [opRequester], [opServiceAccount]), and the identity
+	// [opHeldSeats], [opRequester], [opServiceAccount]), and the identity
 	// vocabulary's and the session's, in which a person verb's questions are
 	// answered ([iam.Holders], [session.ResolveSeat]).
 	{"iamdomain.ErrAssistRefused", iamdomain.ErrAssistRefused},

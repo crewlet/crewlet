@@ -655,20 +655,6 @@ var opIdentityBinding = define("identity.binding", opRead, identityDomain, false
 		return bound{Binding: bindingOf(seen), Vouch: vouch}, nil
 	}).oneAnswer().checksACaller().decidesWhoMayAct()
 
-// WHO HOLDS EACH HUMAN SEAT, read whole in one snapshot — the party registry is
-// rebuilt whole from it, never patched — and refused past the answer's bytes
-// rather than cut ([iamdomain.Reader.SeatHoldersHeld]). An error is UNKNOWN
-// and crosses as one: an empty answer is a real reading ("nobody is bound to
-// anything"), and an asker that read an outage as one would hand every
-// suspended person's seat back to the chart.
-var opSeatHolders = define("identity.seat_holders", opRead, identityDomain, false,
-	func(ctx context.Context, b Backend, _ *Actor, _ struct{}) ([]iamdomain.SeatHolder, error) {
-		if b.Identity == nil {
-			return nil, errNoHalf
-		}
-		return b.Identity.SeatHoldersHeld(ctx)
-	}).rowsTo(statelog.AnswerBytes).decidesWhoMayAct()
-
 // seatArgs names the one seat a requester question is about, on rows that hold
 // everything NotBefore names ([callerDirectory]).
 type seatArgs struct {
@@ -699,7 +685,7 @@ type heldRequester struct {
 	Held      bool
 }
 
-// WHO HOLDS ONE HUMAN SEAT, AND WITH WHAT GRANTS: [opSeatHolders]' answer for
+// WHO HOLDS ONE HUMAN SEAT, AND WITH WHAT GRANTS: [opHeldSeats]' answer for
 // one seat, plus grants, in two seeks and one decode
 // ([iamdomain.Reader.Requester]). A turn composes the person it acts for from
 // it, up to once per call of a tool that decides for somebody, so its cost must

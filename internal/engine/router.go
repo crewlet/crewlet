@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/gitlet"
+	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -294,6 +295,7 @@ func (l *localEstate) For(ctx context.Context, domain string) (estate.Backend, b
 	}
 	b := l.e.estateBackend(c, l.e.native.Load())
 	b.Answers = func(context.Context) bool { return v.answers(domain) }
+	b.People.Lacks = v.domains[iamdomain.Domain{}.Name()].deferred
 	return b, true
 }
 
@@ -421,6 +423,17 @@ func (l *localEstate) outOfService(ctx context.Context, domains ...string) []str
 		}
 	}
 	return out
+}
+
+// lacksARecord reports, without waiting, whether this node's copy of domain was
+// found to hold a record this build can't decode. A copy never judged isn't.
+func (l *localEstate) lacksARecord(ctx context.Context, domain string) bool {
+	c := l.e.core.Load()
+	if c == nil || c.log == nil {
+		return false
+	}
+	v, _, _ := l.peek(ctx, c)
+	return v.domains[domain].deferred
 }
 
 // refresh reads the copy's verdict once and stores it, stamped when the read
