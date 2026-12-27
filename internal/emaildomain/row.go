@@ -127,7 +127,7 @@ type private struct {
 	Subject   string           `json:"subject,omitempty" untrusted:"name"`
 	MessageID string           `json:"message_id,omitempty" untrusted:"name"`
 	Refers    []string         `json:"refers,omitempty" untrusted:"name"`
-	Reason    string           `json:"-"`
+	Reason    string           `json:"-" untrusted:"name"`
 }
 
 // equal is whether p and o are the same, but for the reason.

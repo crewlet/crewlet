@@ -141,11 +141,39 @@ func TestOneServerWinsAClaim(t *testing.T) {
 	}
 }
 
+// A COMMIT ENDS EVERY WAIT AT ONCE, and one that comes between two looks at the rows is not
+// missed: a wait takes its word before it looks.
+//
+// Mutation: tell nobody in Applier.Committed, or hand out one word for ever.
+func TestACommitEndsEveryWait(t *testing.T) {
+	t.Parallel()
+	moves := &emaildomain.Moves{}
+	applier := emaildomain.NewApplier(moves)
+	told := func(word <-chan struct{}) bool {
+		select {
+		case <-word:
+			return true
+		default:
+			return false
+		}
+	}
+	for range 2 {
+		one, other := moves.Next(), moves.Next()
+		if told(one) || told(other) {
+			t.Fatal("a wait is told of a commit that has not been")
+		}
+		applier.Committed(t.Context())
+		if !told(one) || !told(other) {
+			t.Error("a commit left somebody waiting")
+		}
+	}
+}
+
 // WHOEVER WAITS FOR THE CHECK HEARS IT FROM ANY SERVER. The agent that wrote an email waits
 // on one server and the check runs on another; and a wait ends with whoever waits, and for
 // an email that is gone.
 //
-// Mutation: tell nobody of a commit in Applier.Committed.
+// Mutation: look once in Book.Await, or take a claim for a word.
 func TestAWaitHearsTheWordOfAnotherServer(t *testing.T) {
 	t.Parallel()
 	a, b := pair(t)

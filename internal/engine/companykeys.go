@@ -17,8 +17,7 @@ import (
 // COMPANY KEYS: secrets the engine mints once per company and every node reads,
 // the identity estate's blind-index key, the key push messages are signed under
 // and the two that agents' emails are sealed and found by. A node holding
-// ANOTHER fails silently: its blinds match nobody else's, no browser's push
-// service takes a message it signed, and no other node opens an email it sealed.
+// ANOTHER fails silently: nobody else matches, takes or opens what it made.
 //
 // Every mint is behind a guard ([Engine.companyKey] requires one): a missing
 // key may be a DELETED one, and only the caller's estate can tell.

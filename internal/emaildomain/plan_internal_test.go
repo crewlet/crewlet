@@ -95,19 +95,14 @@ func TestEveryStatementOverTheEmailsSeeksItsIndex(t *testing.T) {
 	}
 }
 
-// planFinds asks for one email in each way there is, and says how long each took.
+// planFinds asks for one email in each way there is.
 func planFinds(t *testing.T, tx *sql.Tx, keys *Keys) error {
 	v := newView(t.Context(), tx, keys)
-	var slowest time.Duration
-	timed := func(what string, read func() (int, error), want int) {
+	finds := func(what string, read func() (int, error), want int) {
 		t.Helper()
-		began := time.Now()
-		n, err := read()
-		took := time.Since(began)
-		if slowest = max(slowest, took); err != nil || n != want {
+		if n, err := read(); err != nil || n != want {
 			t.Errorf("%s: %d emails, %v; want %d", what, n, err, want)
 		}
-		t.Logf("%-28s %5d emails in %s", what, n, took.Round(10*time.Microsecond))
 	}
 	picked := func(p book.Pick) func() (int, error) {
 		return func() (int, error) { rows, err := v.Rows(p); return len(rows), err }
@@ -127,20 +122,19 @@ func planFinds(t *testing.T, tx *sql.Tx, keys *Keys) error {
 		case book.ColumnAgent:
 			want = 50 // of a tenth of all, and everything else is one email's
 		}
-		timed("by "+string(c), picked(book.Pick{Column: c, Key: key, Most: 50}), want)
+		finds("by "+string(c), picked(book.Pick{Column: c, Key: key, Most: 50}), want)
 	}
-	timed("of an agent, some states", picked(book.Pick{Column: book.ColumnAgent, Key: "agent-7", Since: planTime(many / 2),
+	finds("of an agent, some states", picked(book.Pick{Column: book.ColumnAgent, Key: "agent-7", Since: planTime(many / 2),
 		States: []email.State{email.StateHanded}, Whos: []email.Who{email.WhoOutsider}}), 0)
-	timed("the largest of all", named(email.Filter{Largest: true}, 500), 500)
-	timed("the newest of all", named(email.Filter{}, 500), 500)
-	timed("the newest of two states", named(email.Filter{States: []email.State{email.StateAnswered, email.StateHanded}}, 500), 500)
-	timed("an agent's largest", named(email.Filter{Agent: "agent-7", Largest: true}, 500), 500)
-	timed("what is due", func() (int, error) {
+	finds("the largest of all", named(email.Filter{Largest: true}, 500), 500)
+	finds("the newest of all", named(email.Filter{}, 500), 500)
+	finds("the newest of two states", named(email.Filter{States: []email.State{email.StateAnswered, email.StateHanded}}, 500), 500)
+	finds("an agent's largest", named(email.Filter{Agent: "agent-7", Largest: true}, 500), 500)
+	finds("what is due", func() (int, error) {
 		rows, err := v.Due(book.Span{States: []email.State{email.StateAnswered}, Until: planTime(many), Most: 64})
 		return len(rows), err
 	}, 64)
-	timed("the places held", func() (int, error) { company, _, err := v.Held("agent-7"); return company, err }, many/100)
-	t.Logf("the slowest took %s", slowest)
+	finds("the places held", func() (int, error) { company, _, err := v.Held("agent-7"); return company, err }, many/100)
 	return nil
 }
 
@@ -245,7 +239,6 @@ func seedEmails(t *testing.T, db store.ReplicatedHandle) {
 		}
 		values[i] = cmp.Or(value[c.name], fallback)
 	}
-	began := time.Now()
 	if err := db.Tx(t.Context(), func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(t.Context(), `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i + 1 < ?)
 			INSERT INTO email_messages (`+names(columns, itself)+`) SELECT `+strings.Join(values, ", ")+` FROM n`, many)
@@ -253,5 +246,4 @@ func seedEmails(t *testing.T, db store.ReplicatedHandle) {
 	}); err != nil {
 		t.Fatalf("write %d emails: %v", many, err)
 	}
-	t.Logf("%d emails written in %s", many, time.Since(began).Round(time.Millisecond))
 }
