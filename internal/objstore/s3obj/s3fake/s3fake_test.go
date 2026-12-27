@@ -5,8 +5,10 @@ import (
 	"context"
 	"encoding/xml"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -164,6 +166,57 @@ func TestAHeldPartIsAnsweredToNobodyUntilItsClientGivesUp(t *testing.T) {
 	case <-givenUp:
 	case <-time.After(10 * time.Second):
 		t.Fatal("the fake never noticed the held part's client give up")
+	}
+}
+
+// PARTS WAIT FOR EACH OTHER, not for time: two of three asked together are
+// answered only once the third is in hand, and a later one waits for nobody. An
+// upload of another name waits for none of them.
+func TestPartsAreAnsweredOnceEnoughAreInHand(t *testing.T) {
+	t.Parallel()
+	srv := s3fake.Start(t, "files")
+	srv.PartsTogether, srv.PartsTogetherOf = 3, "k"
+	uploads := map[string]string{"k": srv.Begin("k"), "alone": srv.Begin("alone")}
+	answered := make(chan error, 4)
+	put := func(key string, number int) {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPut,
+			fmt.Sprintf("%s/files/%s?partNumber=%d&uploadId=%s", srv.URL, key, number, uploads[key]),
+			strings.NewReader("a part"))
+		if err != nil {
+			answered <- err
+			return
+		}
+		resp, err := srv.Client().Do(req)
+		if err == nil {
+			_ = resp.Body.Close()
+		}
+		answered <- err
+	}
+	if put("alone", 1); <-answered != nil {
+		t.Fatal("an upload that runs alone was not answered")
+	}
+	go put("k", 1)
+	go put("k", 2)
+	for srv.MostPartsAtOnce() < 2 {
+		select {
+		case err := <-answered:
+			t.Fatalf("a part was answered (%v) before three were in hand", err)
+		default:
+			runtime.Gosched()
+		}
+	}
+	if n := srv.RequestsOf("UploadPart"); n != 1 {
+		t.Fatalf("%d parts were answered with two of three in hand, and the one alone", n)
+	}
+	go put("k", 3)
+	for range 3 {
+		if err := <-answered; err != nil {
+			t.Fatal(err)
+		}
+	}
+	put("k", 4)
+	if err := <-answered; err != nil {
+		t.Fatal(err)
 	}
 }
 

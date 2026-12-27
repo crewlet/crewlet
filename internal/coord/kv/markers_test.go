@@ -409,7 +409,8 @@ func TestEveryClientWatchOfASettledBucketIsRefused(t *testing.T) {
 // handle's Get passes every case and answers a quorum-held record as absent on
 // a lagging replica. So the source is read: no bucket Get (two arguments; the
 // one-argument Gets are a header's and the logger's) or GetRevision, and no
-// stream GetMsg or GetLastMsgForSubject, the same direct get by other names.
+// stream GetMsg or GetLastMsgForSubject, the same direct get by other names. The one
+// there is asks for a revision the leader just named ([namedByLeader]).
 func TestNothingReadsAKeyThroughADirectGet(t *testing.T) {
 	t.Parallel()
 	found := callsInPackage(t, func(method string, call *ast.CallExpr) bool {
@@ -421,6 +422,14 @@ func TestNothingReadsAKeyThroughADirectGet(t *testing.T) {
 		}
 		return false
 	})
+	named := func(at string) bool {
+		return strings.HasPrefix(at, "refused.go:") && strings.HasSuffix(at, ".GetRevision(")
+	}
+	if i := slices.IndexFunc(found, named); i < 0 {
+		t.Error("refused.go reads no revision that the leader named: this gate's one exception is for nothing")
+	} else {
+		found = slices.Delete(found, i, i+1)
+	}
 	if len(found) > 0 {
 		t.Errorf("these calls read a key from whichever replica answers:\n  %s\n"+
 			"a single-key read goes through FleetStore.get, getLatest or a "+

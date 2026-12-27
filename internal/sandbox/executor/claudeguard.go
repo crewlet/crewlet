@@ -42,9 +42,9 @@ func crewletServers(servers map[string]sandbox.MCPServer) []string {
 
 // claudeInit is the part of a run's script that defines `claudeinit`: once the harness has
 // started, it waits for the stream's init event and leaves it as gl, failing where the run
-// was stopped, or, with why as gr, where the harness ended or answered without one or the
-// box has no note helper to read it (internal/notehelper's claudeInitEvent). gw is why a
-// look at it ends the run, none yet.
+// was stopped, or, with why as gr, where the harness ended or answered without one or, gb
+// set, the box's note helper could not read it (internal/notehelper's claudeInitEvent). gw
+// is why a look at it ends the run, none yet.
 //
 // THE EVENT IS LOOKED FOR, NOT TAKEN FROM THE FIRST LINE: what a SessionStart hook does is
 // written before it, whoever set the hook (measured on 2.1.358). The helper looks again only
@@ -53,13 +53,13 @@ func claudeInit(paths Paths) string {
 	stream, helper := shellword.Quote(paths.Stream()), shellword.Quote(paths.ClaudeNoteHelper())
 	return `gw=
 claudeinit() {
-gn= ga=1 gr="this box has no build of Crewlet's helper to read what it started with"
+gn= ga=1 gb=1 gr="this box has no build of Crewlet's helper to read what it started with"
 [ -f ` + helper + ` ] && chmod 700 ` + helper + ` || return 1
-gr='no init event was read in its stream'
+gb= gr='no init event was read in its stream'
 while [ -z "$endhalted" ] && [ -n "$ga" ]; do kill -0 "$harness" 2> /dev/null || ga=
 gm=$(wc -l < ` + stream + ` 2> /dev/null)
 if [ "$gm" != "$gn" ]; then gn=$gm; gl=$(` + helper + ` -adapter claude-init -stream ` + stream + ` < /dev/null)
-[ $? != 3 ] || return 1
+case $? in 0) ;; 3) return 1 ;; *) gb=1 gr="Crewlet's helper could not read what it started with (above)"; return 1 ;; esac
 [ -z "$gl" ] || return 0; fi
 [ -z "$ga" ] || sleep 0.1; done
 return 1
@@ -89,7 +89,7 @@ func claudeGuard(paths Paths, servers []string, mcp map[string]sandbox.MCPServer
 		".claude/settings.json and .claude/settings.local.json in the start directory), so the error " +
 		"stream says what blocked it"
 	var b strings.Builder
-	b.WriteString(claudeInit(paths) + `claudedenies() { gn=; for gf in ` + lists + `; do [ -f "$gf" ] || continue; for ge; do ` +
+	b.WriteString(`claudedenies() { gn=; for gf in ` + lists + `; do [ -f "$gf" ] || continue; for ge; do ` +
 		`grep -q -F -e "\"$ge\"" "$gf" 2> /dev/null && gn="$gn${gn:+, }$gf ($ge)"; done; done; }
 claudeagent() { for gf in ` + lists + `; do [ -f "$gf" ] || continue; ` +
 		`ga=$(sed -n 's/.*"agent"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$gf" 2> /dev/null | head -n 1); ` +

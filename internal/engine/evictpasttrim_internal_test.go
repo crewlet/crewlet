@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -54,9 +56,18 @@ func evictsThePeerThatTrimmed(t *testing.T, takesBack bool) {
 		if err != nil || !res.Complete() {
 			t.Fatalf("B's readmission of A = %+v, %v, want every log to hold it", res, err)
 		}
+		// WHAT THE OPERATOR IS TOLD, on the log it is about: what other logs say ([ReanchorView.Splitting]) isn't
+		// sure to be there, since B's rows may hold nothing of one that A re-anchored too.
+		adopt := fmt.Sprintf("%q has re-anchored it past this node. Adopt its snapshot instead", d.a.Node.ID)
 		view, err := e.ReanchorStatus(t.Context(), running.spec.Name)
-		if err != nil || !strings.Contains(view.Splitting, d.a.Node.ID) {
-			t.Fatalf("with A back a reanchor on B is refused with %q (%v), want it to name A", view.Splitting, err)
+		if err != nil || view.Case != "" || !strings.Contains(view.Refusal, adopt) {
+			t.Fatalf("with A back the status on B says case %q, refused with %q (%v), want none, and %q",
+				view.Case, view.Refusal, err, adopt)
+		}
+		plan, err := e.Reanchor(t.Context(), ReanchorRequest{Stream: running.spec.Name, By: reanchorOperator,
+			Confirm: statelog.ConfirmationOf(view.CreatedAt), Force: true, Discard: true})
+		if !errors.Is(err, statelog.ErrReanchorRefused) || !strings.Contains(toldOrError(err), adopt) {
+			t.Fatalf("with A back a reanchor on B = %+v, %v, want it refused with %q", plan, err, adopt)
 		}
 		stopNode(e, back)
 		adoptsTheOffer(t, &d.b, d.cfg, offered, 1)

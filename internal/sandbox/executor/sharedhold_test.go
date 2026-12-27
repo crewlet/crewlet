@@ -327,6 +327,18 @@ func TestAHarnessStartsOnItsOwnLaunchsSettings(t *testing.T) {
 				plantFile(t, home(i, ".go"), "")
 				awaitOver(t, runners[i], boxes[i], h, time.Minute, "the released run is stuck")
 			}
+			if c.blocked {
+				// THE DIRECTORY STANDS WHERE THE HOME'S LINK LEADS, and the person's own
+				// is held until it is out of the way.
+				if err = os.Remove(target); err != nil {
+					t.Fatalf("the directory did not stand once both runs ended: %v", err)
+				}
+				for i := range boxes {
+					if _, err = runners[i].ClearArtifacts(t.Context(), boxes[i]); err != nil {
+						t.Fatalf("box %d's next clear: %v", i+1, err)
+					}
+				}
+			}
 			if got := hostFile(t, target); got != r.own {
 				t.Errorf("once both runs ended the file holds %q, want the person's own %q", got, r.own)
 			}

@@ -67,6 +67,7 @@ var fieldsRead = map[string][]string{
 		"Subject.Kind brand: subject.k=brand",
 		"Subject.Kind comment: subject.k=comment",
 		"Subject.Kind folder: subject.k=folder",
+		"Subject.Kind module: subject.k=module",
 		"VersionPayload.Brand: mutation.version.brand",
 	},
 	"assistant": {

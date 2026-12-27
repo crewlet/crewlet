@@ -294,6 +294,38 @@ func (v *vault) ClearBrand(_ context.Context, c artifactsdomain.Call) (artifacts
 	return v.wrote("clear_brand", c), nil
 }
 
+func (v *vault) Module(_ context.Context, hash objstore.Hash, fresh statelog.Freshness) (
+	artifactsdomain.ModulePackage, error) {
+	if hash == "gone" {
+		return artifactsdomain.ModulePackage{}, fmt.Errorf("%w: %s", artifactsdomain.ErrModuleNotKept, hash)
+	}
+	return artifactsdomain.ModulePackage{Object: objstore.Object{Hash: hash, Size: int64(len(fresh.Level))}}, nil
+}
+
+func (v *vault) Modules(_ context.Context, _ objstore.Hash, fresh statelog.Freshness) ([]artifactsdomain.ModulePackage, error) {
+	return []artifactsdomain.ModulePackage{{Object: objstore.Object{Hash: objstore.Hash(fresh.Level)}}}, nil
+}
+
+func (v *vault) KeepModule(_ context.Context, c artifactsdomain.Call, uploaded objstore.Object) (
+	artifactsdomain.Written, error) {
+	return v.wrote("keep_module:"+string(uploaded.Hash), c), nil
+}
+
+func (v *vault) HoldModule(_ context.Context, c artifactsdomain.Call, hash objstore.Hash) (
+	artifactsdomain.Written, error) {
+	return v.wrote("hold_module:"+string(hash), c), nil
+}
+
+func (v *vault) ReleaseModule(_ context.Context, c artifactsdomain.Call, hash objstore.Hash) (
+	artifactsdomain.Written, error) {
+	return v.wrote("release_module:"+string(hash), c), nil
+}
+
+func (v *vault) RemoveModule(_ context.Context, c artifactsdomain.Call, hash objstore.Hash, by time.Time) (
+	artifactsdomain.Written, error) {
+	return v.wrote("remove_module:"+string(hash)+":"+by.Format(time.DateOnly), c), nil
+}
+
 // theThread is the thread every comment read answers, and a write naming it the
 // refusal a comment write has.
 var theThread = uuid.NewSHA1(uuid.NameSpaceOID, []byte("the thread"))
@@ -638,6 +670,15 @@ func TestEveryArtifactsOperationCrossesWhole(t *testing.T) {
 	if f, err := a.BrandFile(ctx, digest); err != nil || f.Object.Hash != digest || f.Slot != "css" {
 		t.Errorf("brand file = (%+v, %v)", f, err)
 	}
+	if m, err := a.Module(ctx, digest, stale); err != nil || m.Object.Hash != digest || m.Object.Size != 7 {
+		t.Errorf("module = (%+v, %v)", m, err)
+	}
+	if _, err := a.Module(ctx, "gone", stale); !errors.Is(err, artifactsdomain.ErrModuleNotKept) {
+		t.Errorf("a package nobody keeps crossed as %v", err)
+	}
+	if m, err := a.Modules(ctx, "", stale); err != nil || len(m) != 1 || m[0].Object.Hash != "session" {
+		t.Errorf("modules = (%+v, %v)", m, err)
+	}
 	if got, err := a.CreateFolders(ctx, jane, artifactsdomain.FolderCreateInput{
 		Names: []string{"Reports", "Weekly"}, Parents: true}); err != nil || got.Created != 2 {
 		t.Errorf("create folders = (%+v, %v)", got, err)
@@ -742,6 +783,16 @@ func TestEveryArtifactsOperationCrossesWhole(t *testing.T) {
 			return err
 		},
 		"clear_brand": func() error { _, err := a.ClearBrand(ctx, jane); return err },
+		"keep_module": func() error {
+			_, err := a.KeepModule(ctx, jane, objstore.Object{Hash: "aa", Size: 1})
+			return err
+		},
+		"hold_module":    func() error { _, err := a.HoldModule(ctx, jane, "bb"); return err },
+		"release_module": func() error { _, err := a.ReleaseModule(ctx, jane, "cc"); return err },
+		"remove_module": func() error {
+			_, err := a.RemoveModule(ctx, jane, "dd", time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC))
+			return err
+		},
 		"reply": func() error {
 			_, err := a.Reply(ctx, jane, artifactsdomain.ReplyInput{Artifact: id, Thread: theThread,
 				Body: "Agreed", ReplyTo: theThread})
@@ -784,6 +835,8 @@ func TestEveryArtifactsOperationCrossesWhole(t *testing.T) {
 		"create_folders:Reports/Weekly:jane", "rename_folder:f-1:Q3:jane", "move_folder:f-1:f-2:jane",
 		"remove_folder:f-1:jane", "move:f-2:jane",
 		"adopt_brand:7:jane", "clear_brand:jane",
+		"keep_module:aa:jane", "hold_module:bb:jane", "release_module:cc:jane",
+		"remove_module:dd:2026-01-02:jane",
 		"open_thread:2:summary:Is this the right total?:image/png:4:pm:jane",
 		"reply:Agreed:" + theThread.String() + ":jane", "edit_remark:Agreed, mostly:jane",
 		"remove_remark:true:jane", "resolve:3:jane", "reopen:" + theThread.String() + ":jane",
