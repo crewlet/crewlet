@@ -456,6 +456,80 @@ func TestACallerThatHasGoneWaitsForNoDNSServer(t *testing.T) {
 	}
 }
 
+// serving is a DNS server with these records, by kind and name as a [zone] has them. For a
+// name that is there without one it fails.
+func serving(all map[string][]string) server {
+	return func(q dnsmessage.Question) (dnsmessage.RCode, records, bool) {
+		has, is := all[strings.TrimPrefix(q.Type.String(), "Type")+" "+q.Name.String()]
+		switch {
+		case !is:
+			return dnsmessage.RCodeNameError, nil, true
+		case len(has) == 0:
+			return dnsmessage.RCodeServerFailure, nil, true
+		}
+		var bodies []dnsmessage.ResourceBody
+		for _, r := range has {
+			switch q.Type {
+			case dnsmessage.TypeTXT:
+				bodies = append(bodies, &dnsmessage.TXTResource{TXT: []string{r}})
+			case dnsmessage.TypeMX:
+				bodies = append(bodies, &dnsmessage.MXResource{MX: dnsmessage.MustNewName(r)})
+			case dnsmessage.TypePTR:
+				bodies = append(bodies, &dnsmessage.PTRResource{PTR: dnsmessage.MustNewName(r)})
+			case dnsmessage.TypeA:
+				bodies = append(bodies, &dnsmessage.AResource{A: netip.MustParseAddr(r).As4()})
+			case dnsmessage.TypeAAAA:
+				bodies = append(bodies, &dnsmessage.AAAAResource{AAAA: netip.MustParseAddr(r).As16()})
+			}
+		}
+		return 0, records{q.Type: bodies}, true
+	}
+}
+
+// NONE AND SILENCE STAY APART ALL THE WAY FROM THE DNS TO A PROOF: Go's own resolver has words of
+// its own for either, and a proof knows two. Each case is a domain that lists the client, or
+// does not, behind an answer that is odd.
+func TestAProofThroughGosOwnResolver(t *testing.T) {
+	const (
+		six     = "2606:4700::1"
+		mail    = "mail.example.com."
+		noName  = "mail.example.com:25."
+		servers = "MX example.com."
+		reverse = "PTR 14.215.184.93.in-addr.arpa."
+	)
+	yes, no, unknown := mailproof.Yes, mailproof.No, mailproof.Unknown
+	for name, c := range map[string]struct {
+		client  string
+		record  string // SPF, with -all behind it
+		records map[string][]string
+		want    mailproof.Answer
+	}{
+		"no name":                  {client, "a:" + mail, map[string][]string{}, no},
+		"a server that fails":      {client, "a:" + mail, map[string][]string{"A " + mail: {}}, unknown},
+		"an address":               {client, "a:" + mail, map[string][]string{"A " + mail: {client}, "AAAA " + mail: {}}, yes},
+		"an IPv6 address":          {six, "a:" + mail, map[string][]string{"AAAA " + mail: {six}, "A " + mail: {client}}, yes},
+		"half of what IPv6 takes":  {six, "a:" + mail, map[string][]string{"A " + mail: {client}, "AAAA " + mail: {}}, unknown},
+		"half of what refuses it":  {six, "-a:" + mail + " +all", map[string][]string{"A " + mail: {client}, "AAAA " + mail: {}}, unknown},
+		"the other half":           {six, "exists:" + mail, map[string][]string{"A " + mail: {}, "AAAA " + mail: {six}}, unknown},
+		"what exists for IPv6":     {six, "exists:" + mail, map[string][]string{"A " + mail: {"127.0.0.2"}}, yes},
+		"a mail server":            {client, "mx", map[string][]string{servers: {mail}, "A " + mail: {client}}, yes},
+		"one of two that is none":  {client, "mx", map[string][]string{servers: {noName, mail}, "A " + mail: {client}}, yes},
+		"mail servers that are no": {client, "mx ip4:" + client, map[string][]string{servers: {noName}}, yes},
+		"a reverse name":           {client, "ptr", map[string][]string{reverse: {mail}, "A " + mail: {client}}, yes},
+		"one that is an address":   {client, "ptr ip4:" + client, map[string][]string{reverse: {client + "."}}, yes},
+		"one with a space in it":   {client, "ptr ip4:" + client, map[string][]string{reverse: {"my " + mail}}, yes},
+		"a forger's, that is none": {client, "ptr", map[string][]string{reverse: {"my " + mail}}, no},
+		"a forger's silent one":    {client, "ptr", map[string][]string{reverse: {}}, unknown},
+	} {
+		c.records["TXT example.com."] = []string{"v=spf1 " + c.record + " -all"}
+		e := mailproof.Envelope{Client: netip.MustParseAddr(c.client), Helo: "mail.example.com", From: address(t, "ada@example.com")}
+		r, err := mailproof.Check(t.Context(), serving(c.records).asked(), e, []byte("From: ada@example.com\r\n\r\nHello\r\n"))
+		if err != nil || r.Proven != c.want {
+			t.Errorf("%s: proven %q with %+v, %v; want %q", name, r.Proven, r.SPF, err, c.want)
+		}
+	}
+}
+
 // The hosts file may have a name with addresses of the other family alone, which Go says in
 // words of its own.
 func TestANameWithTheOtherFamilyOfAddressesAloneHasNone(t *testing.T) {
