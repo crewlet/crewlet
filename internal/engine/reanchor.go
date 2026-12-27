@@ -1016,6 +1016,10 @@ type ReanchorView struct {
 	// [ReanchorRequest.Force] goes on without them.
 	Lacking string
 
+	// OwnSnapshot is this node's newest snapshot, where that reads this log further than the rows and the
+	// log do, nil otherwise: it can go back to that first ([Engine.AdoptOwnSnapshot]), or Refused says why not.
+	OwnSnapshot *OwnSnapshot
+
 	// OwnCopy is whether each data node follows this log from its own rows
 	// ([statelog.Domain.ClaimsIdentity] is false).
 	OwnCopy bool
@@ -1075,6 +1079,14 @@ func (e *Engine) ReanchorStatusWithin(ctx context.Context, stream string, within
 			view.Discards = in.Behind.Newest()
 		}
 	}
+	if in.ClaimsIdentity {
+		own, readErr := e.core.Load().log.offersSnapshot(ctx, running)
+		if readErr != nil {
+			return ReanchorView{}, readErr
+		}
+		view.OwnSnapshot = own
+	}
+
 	if left == countedPart {
 		view.Uncounted = fmt.Sprintf("the time was up before every record of %s was looked at, so what a reanchor "+
 			"would lose isn't known in full. `crewlet retention reanchor -stream %s` counts to the end before it "+

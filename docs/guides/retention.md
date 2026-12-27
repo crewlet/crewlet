@@ -103,7 +103,7 @@ point **down**: each is a floor, never a horizon.
 | Term | Permits deleting up to |
 |---|---|
 | `applied` | the lowest committed position over the **counted set** of nodes |
-| `min_hold` | the lowest live pin — a backup copying the log, or a joining node fetching a snapshot and replaying its tail |
+| `min_hold` | the lowest live pin — a backup copying the log, a joining node fetching a snapshot and replaying its tail, or a node [going back to its own](#putting-a-nodes-own-snapshot-back) |
 | `backup_floor` | what has left the host |
 | `snapshot_floor` | the *k*-th highest verified snapshot position over the counted set |
 | `feed_ack_floor` | how far **that log's own** wake feed has acknowledged |
@@ -1374,11 +1374,26 @@ If all that's left is a manifest that can't be read, and both databases are empt
 The ways on, the one that keeps most first:
 
 1. **You still have the replaced database.** Stop the node, put it back with its `-wal`, and start the node again. That loses nothing.
-2. **You have a [backup](backup.md) of this node that reads further.** Stop the node, move its replicated database and the `-wal` beside it aside, put the backup's copy of that database in its place, and start the node. Then its rows reach past the log's end, and you re-anchor the log.
-3. **Another data node has read further**, with its rows past the log's end. Re-anchor the log there. This node then takes that node's next snapshot.
-4. **None of these.** `crewlet retention reanchor -stream <log>` names what goes for good, and takes `-discard`. The node then goes on from what the log holds.
+2. **The node has a snapshot of its own that reads further.** `crewlet retention reanchor -stream <log>` says so, and which command [puts it back](#putting-a-nodes-own-snapshot-back).
+3. **You have a [backup](backup.md) of this node that reads further.** Stop the node, move its replicated database and the `-wal` beside it aside, put the backup's copy of that database in its place, and start the node. Then its rows reach past the log's end, and you re-anchor the log.
+4. **Another data node has read further**, with its rows past the log's end. Re-anchor the log there. This node then takes that node's next snapshot.
+5. **None of these.** `crewlet retention reanchor -stream <log>` names what goes for good, and takes `-discard`. The node then goes on from what the log holds.
 
 **Where nothing that is left knows more, nobody is told**: a node with no peer that lost both its databases and has no snapshot, whose broker came back from an older copy too, or one that was put back as a whole to one point in time. `crewlet restore` does the latter on purpose, so it asks nothing.
+
+#### Putting a node's own snapshot back
+
+```
+crewlet retention adopt-snapshot -stream CREWLET_TRACKER_LOG
+crewlet retention adopt-snapshot -stream CREWLET_TRACKER_LOG -confirm 2031-04-02T03:00:00.418226517Z
+```
+
+Run it on the node that asks. The first call says what the snapshot holds and what each log does then, and prints the second. **The snapshot is put back whole**, over the rows of every log:
+
+- A log that still holds everything since is read again from there, and loses nothing.
+- Where one doesn't, because a trim removed some of it, or because its rows hold a record that neither the snapshot nor the log does, the command refuses, names that log and the way on, and changes nothing. While it runs, it holds the trim of every log, and looks at each once more under that hold.
+
+**This re-anchors nothing.** The node goes on refusing each log that the snapshot reads further than, also after a restart, and where others wrote to that log in the meantime. The answer lists the `reanchor` commands for those. Each says what it would give up, now over rows that hold more, before you pass `-discard`. The snapshot stays where it is.
 
 ### A log that was restored twice
 

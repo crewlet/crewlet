@@ -89,6 +89,22 @@ func confirms(typed string, instant time.Time) bool {
 	return at.Truncate(identityResolution).Equal(instant.Truncate(identityResolution))
 }
 
+// ConfirmsStream refuses a confirmation that doesn't name the instant stream was created at, live.
+func ConfirmsStream(typed, stream string, live time.Time) error {
+	switch {
+	case live.IsZero():
+		// NO INSTANT IS NO CONFIRMATION: the check below would compare
+		// against the year one, keying the checkpoint to an unnamed stream.
+		return refuseReanchor("%s's creation instant is unknown, so there's "+
+			"nothing a confirmation could name. Read the stream again", stream)
+	case !confirms(typed, live):
+		return refuseReanchor("the confirmation names %q and the "+
+			"live stream %s was created at %s. Running this on the wrong estate "+
+			"can't be undone", typed, stream, ConfirmationOf(live))
+	}
+	return nil
+}
+
 // ReanchorInputs is everything the guards read, and the one stream they were
 // read from.
 type ReanchorInputs struct {
@@ -1517,21 +1533,13 @@ func PermitReanchor(in ReanchorInputs, guard ReanchorGuard) (ReanchorPlan, error
 }
 
 func (in ReanchorInputs) permit(guard ReanchorGuard) (ReanchorPlan, error) {
-	live := ConfirmationOf(in.StreamCreatedAt)
-	switch {
-	case in.StreamCreatedAt.IsZero():
-		// NO INSTANT IS NO CONFIRMATION: the check below would compare
-		// against the year one, keying the checkpoint to an unnamed stream.
-		return ReanchorPlan{}, refuseReanchor("%s's creation instant is unknown, so there's "+
-			"nothing a confirmation could name. Read the stream again", in.Stream)
-	case guard.Confirm == "":
+	if guard.Confirm == "" && !in.StreamCreatedAt.IsZero() {
 		return ReanchorPlan{}, refuseReanchor("confirm the live stream's creation instant "+
 			"(%s). This declares every position this node holds on %s "+
-			"stale, and there's no undo", live, in.Stream)
-	case !confirms(guard.Confirm, in.StreamCreatedAt):
-		return ReanchorPlan{}, refuseReanchor("the confirmation names %q and the "+
-			"live stream %s was created at %s. Running this on the wrong estate "+
-			"can't be undone", guard.Confirm, in.Stream, live)
+			"stale, and there's no undo", ConfirmationOf(in.StreamCreatedAt), in.Stream)
+	}
+	if err := ConfirmsStream(guard.Confirm, in.Stream, in.StreamCreatedAt); err != nil {
+		return ReanchorPlan{}, err
 	}
 	// WHICH CASE, BEFORE THE FLEET: a stream holding every record the rows
 	// are missing leaves no guard below anything to weigh.

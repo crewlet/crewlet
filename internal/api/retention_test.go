@@ -100,6 +100,10 @@ type fakeStateLog struct {
 	// gestureErr, where set, is what every capacity gesture, the reanchor and
 	// the maintenance status answer instead of their defaults.
 	gestureErr error
+
+	// own is the snapshot an adoption goes back to, and adopted the last one asked for.
+	own     engine.OwnSnapshot
+	adopted engine.OwnSnapshotRequest
 }
 
 func (f *fakeStateLog) ReanchorStatusWithin(_ context.Context, stream string, within time.Duration) (
@@ -119,6 +123,22 @@ func (f *fakeStateLog) ReanchorStatusWithin(_ context.Context, stream string, wi
 	view := f.view
 	view.CreatedAt, view.Generation = time.Unix(1700000000, 0).UTC(), generation
 	return view, nil
+}
+
+func (f *fakeStateLog) OwnSnapshotStatus(_ context.Context, stream string) (engine.OwnSnapshot, time.Time, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, err := f.generationOf(stream); err != nil {
+		return engine.OwnSnapshot{}, time.Time{}, err
+	}
+	return f.own, time.Unix(1700000000, 0).UTC(), f.gestureErr
+}
+
+func (f *fakeStateLog) AdoptOwnSnapshot(_ context.Context, req engine.OwnSnapshotRequest) (engine.OwnSnapshot, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.adopted = req
+	return f.own, f.gestureErr
 }
 
 func (f *fakeStateLog) StreamGeneration(stream string) (uint32, error) {
@@ -1097,6 +1117,8 @@ func TestTheDeploymentControlsRefuseInTheEnvelope(t *testing.T) {
 		{http.MethodPost, "/worklet/retention/evict/node-2", http.StatusBadRequest, httpjson.CodeConfirmRequired},
 		{http.MethodGet, "/worklet/retention/reanchor", http.StatusBadRequest, httpjson.CodeStreamRequired},
 		{http.MethodPost, "/worklet/retention/reanchor?stream=CREWLET_TRACKER_LOG", http.StatusBadRequest, httpjson.CodeConfirmRequired},
+		{http.MethodGet, "/worklet/retention/adopt-snapshot", http.StatusBadRequest, httpjson.CodeStreamRequired},
+		{http.MethodPost, "/worklet/retention/adopt-snapshot?stream=CREWLET_TRACKER_LOG", http.StatusBadRequest, httpjson.CodeConfirmRequired},
 		{http.MethodPost, "/worklet/retention/capacity?stream=CREWLET_TRACKER_LOG", http.StatusBadRequest, httpjson.CodeTargetRequired},
 		{http.MethodPost, "/worklet/retention/capacity?stream=CREWLET_TRACKER_LOG&bytes=1024&confirm=1024", http.StatusConflict, httpjson.CodeCapacityRefused},
 		{http.MethodGet, "/worklet/retention/maintenance?stream=CREWLET_TRACKER_LOG", http.StatusServiceUnavailable, httpjson.CodeMaintenanceUnreadable},
@@ -1591,6 +1613,45 @@ func TestARestoredReanchorThatWouldDiscardSaysSoAndDiscardsOnlyOnTheWord(t *test
 	}
 	if body["opener_gone"] != float64(2) {
 		t.Errorf("a reanchor that gave up a generation whose opening record is trimmed answers %v, want its number", body)
+	}
+}
+
+// A NODE'S OWN SNAPSHOT IS LOOKED AT BEFORE IT IS PUT BACK: the read says what it holds, what each other log does then
+// and the instant that confirms it, and changes nothing; the write carries that instant and who asked.
+func TestANodesOwnSnapshotIsReadBeforeItIsPutBack(t *testing.T) {
+	t.Parallel()
+	node := &fakeStateLog{generations: map[string]uint32{"CREWLET_TRACKER_LOG": 0},
+		own: engine.OwnSnapshot{Read: statelog.HeldRecord{Seq: 41}, Decide: []string{"CREWLET_TRACKER_LOG"},
+			Again: []engine.ReadAgain{{Stream: "CREWLET_PAGES_LOG", After: 7, To: 9}}}}
+	a := ackApp(t, &fakeBackupRegister{}, node)
+	call := func(method, query string) (int, map[string]any) {
+		t.Helper()
+		req := httptest.NewRequest(method, "/worklet/retention/adopt-snapshot?stream=CREWLET_TRACKER_LOG"+query, nil)
+		req.Header.Set("Authorization", "Bearer secret")
+		rec := httptest.NewRecorder()
+		a.ServeHTTP(rec, req)
+		var body map[string]any
+		_ = json.NewDecoder(rec.Result().Body).Decode(&body)
+		return rec.Code, body
+	}
+	holds := func(body map[string]any) bool {
+		own, _ := body["own_snapshot"].(map[string]any)
+		read, _ := own["read"].(map[string]any)
+		again, _ := own["again"].([]any)
+		return read["seq"] == float64(41) && len(again) == 1 && fmt.Sprint(own["decide"]) == "[CREWLET_TRACKER_LOG]"
+	}
+	code, body := call(http.MethodGet, "")
+	if code != http.StatusOK || body["created_at"] != "2023-11-14T22:13:20Z" || !holds(body) || node.adopted.Stream != "" {
+		t.Fatalf("the read answers %d: %v, having asked for %+v", code, body, node.adopted)
+	}
+	code, body = call(http.MethodPost, "&confirm=2023-11-14T22:13:20Z")
+	if code != http.StatusOK || !holds(body) || node.adopted.Confirm != "2023-11-14T22:13:20Z" || node.adopted.By.Name == "" {
+		t.Fatalf("the write answers %d: %v, having asked for %+v", code, body, node.adopted)
+	}
+	node.gestureErr = errors.New("a disk that is full")
+	if code, body = call(http.MethodPost, "&confirm=2023-11-14T22:13:20Z"); code < http.StatusInternalServerError ||
+		!strings.Contains(fmt.Sprint(body), "adoption of this node's snapshot") {
+		t.Fatalf("a failure is answered %d: %v, want what failed", code, body)
 	}
 }
 

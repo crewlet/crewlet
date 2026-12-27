@@ -32,7 +32,7 @@ import (
 // coordination bucket on a broker embedded in the engine, which binds NO SOCKET
 // on the default topology, so the answer comes from a process that holds it.
 
-// THE NINE VERBS, and seven of them are node-client commands for `backup`'s
+// THE TEN VERBS, and eight of them are node-client commands for `backup`'s
 // reason. TWO ARE NOT, and each is an exception with its own cause:
 //
 //   - `set-capacity` and `maintenance` need every node OUT of normal service,
@@ -60,6 +60,8 @@ func runRetention(environ config.Source, args []string, stdout, stderr io.Writer
 		return retentionGate(environ, rest, stdout, stderr, false)
 	case "reanchor":
 		return retentionReanchor(environ, rest, stdout, stderr)
+	case "adopt-snapshot":
+		return retentionAdoptSnapshot(environ, rest, stdout, stderr)
 	case "verify":
 		return retentionVerify(rest, stdout, stderr)
 	case "set-capacity":
@@ -68,7 +70,7 @@ func runRetention(environ config.Source, args []string, stdout, stderr io.Writer
 		return retentionMaintenance(environ, rest, stdout, stderr)
 	case "", "help":
 		fmt.Fprintln(stderr, "usage: crewlet retention "+
-			"status|snapshots|ack|evict|readmit|reanchor|verify|"+
+			"status|snapshots|ack|evict|readmit|reanchor|adopt-snapshot|verify|"+
 			"set-capacity|maintenance [<config.yaml>] [-api URL]")
 		return flag.ErrHelp
 	default:

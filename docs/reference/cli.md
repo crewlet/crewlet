@@ -25,6 +25,7 @@ subcommand below is served by it.
 | `crewlet retention maintenance status\|abandon\|exclude -stream NAME` | Where that window stands, who has not acknowledged, and the two gestures that act on it |
 | `crewlet retention maintenance retire -node ID -confirm ID` | Record that no process will run under a node id again, so no capacity window counts it, nor a session take keeping media apart, while it runs nothing and stores no row; refused while it runs or comes back (live, away, or with a broker the metadata group hears) |
 | `crewlet retention reanchor -stream NAME -confirm <created_at> [-force] [-discard]` | Adopt a recreated stream or a broker restored from an older copy: move that log to its next generation (every position below it comparable and safely stale), resuming its applier with no restart. A recreated log is followed from its first surviving record, a restored one from its end; one continuing in a generation only an evicted peer held, from this node's own checkpoint, that generation's records void. Where this node's database was replaced since a generation nobody left holds, it opens none and goes on in that one. A restored log with post-restore records this node's rows lack, or one whose skipped generations hold records of a node that isn't evicted, is refused unless `-discard` accepts they are applied on no node. The usage log is refused where it no longer holds records this node's rows lack, and a log under a replaced database where records are lost for good, unless `-force` goes on without them |
+| `crewlet retention adopt-snapshot -stream NAME [-confirm <created_at>]` | Put this node's own newest snapshot back, where it reads a log further than the node's rows and the log do. Gives nothing up and re-anchors nothing: the answer lists the logs to re-anchor afterwards |
 | `crewlet retention verify --restore -dir DIR` | Restore the newest artefact and open the copy. **Exits non-zero past its cadence** (a cron hook for a lapsed restore test). Talks to no node |
 | `crewlet worklet purge <item> -reason TEXT -confirm <item-key> [-op-id ID]` | Destroy a task and every row it produced, on every data node. No inverse; `admin` credential only, never a seat. Its children move onto its own parent |
 | `crewlet objects migrate -to s3 -target <path> [-final]` | Move the company's files from the fleet's NATS bucket to an S3-compatible bucket through a running data node: a copy pass on a live fleet, then `-final` with every node in maintenance mode, sealing the NATS bucket and moving the fleet's record. See [Moving the files to a bucket](../concepts/object-store.md#moving-the-files-to-a-bucket). Token takes `admin` |
@@ -2829,6 +2830,26 @@ two it is. `-confirm` repeats the operation id from `status`, and the node check
 it against the open operation first: one naming
 another operation is refused and nothing changes.
 
+### `crewlet retention adopt-snapshot`
+
+```
+crewlet retention adopt-snapshot -stream CREWLET_TRACKER_LOG
+crewlet retention adopt-snapshot -stream CREWLET_TRACKER_LOG -confirm 2031-04-02T03:00:00.418226517Z
+```
+
+For a node that
+[had read more of a log](../guides/retention.md#a-log-that-ends-before-what-this-node-had-read)
+than its rows and the log hold now, and whose own newest snapshot holds some of
+that. Without `-confirm` it prints how far the snapshot reads, which logs are
+read again from there and which wait for a reanchor afterwards, then the command
+to run, and changes nothing. With it, the snapshot is put back whole, over the
+rows of every log.
+
+It refuses where the node isn't asking about that log, where the snapshot holds
+nothing more, and where another log would lose records by it, naming that log.
+It re-anchors nothing: until you run the `reanchor` commands it prints, the node
+goes on refusing those logs.
+
 ### `crewlet retention reanchor`
 
 ```
@@ -2901,7 +2922,8 @@ The seven cases are where the log is followed **from**:
   [had read more](../guides/retention.md#a-log-that-ends-before-what-this-node-had-read)
   than both hold, or nobody can say whether it had. It is followed from this
   node's own checkpoint, in the next generation. The verb names the newest record
-  that is gone and refuses unless you pass `-discard`;
+  that is gone and refuses unless you pass `-discard`, and names the node's own
+  snapshot first where that holds more;
 - **repeated**: it is the same stream, restored from a copy older than this
   node's own last reanchor of it, before its rows had read that one's record.
   It is followed from this node's own checkpoint again, as that reanchor had it.

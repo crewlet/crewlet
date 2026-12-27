@@ -2296,40 +2296,17 @@ func (e *Engine) join(ctx context.Context, s *stateLog,
 		return joinKeptOut, need, nil
 	}
 
-	adopter, err := statelog.NewAdopter(statelog.AdoptDeps{
-		Domains:  s.registered(),
-		LivePath: e.backends.Store.ReplicatedFile(),
-		NodeID:   s.nodeID,
-		Conn:     conn.Conn(),
-		// Every node that can donate ([Engine.joinExpectation]): the join
-		// stops once each has answered, not at the offer window.
-		Donors: e.joinExpectation(s),
-		Need: func(context.Context) (statelog.OfferRequest, error) {
-			return want, nil
-		},
-		Weigh: func(ctx context.Context, m statelog.Manifest) (map[string]statelog.Placement, error) {
-			return s.weighOffer(ctx, logs, m)
-		},
-		StillUsable: func(ctx context.Context, m statelog.Manifest) (map[string]statelog.Placement, error) {
-			return s.stillUsable(ctx, logs, m)
-		},
-		Hold: s.holdTail,
-		// The usage days the copy lacks. The appliers are stopped here, at a boot and
-		// on a running node alike, so no row moves between this and the install.
-		Keep: func(ctx context.Context, copied statelog.ReadEstate) error {
-			return s.usageSaver().Unheld(ctx, copied)
-		},
-		Close: func(context.Context) error { return e.backends.Store.CloseReplicated() },
-		Reopen: func(ctx context.Context) error {
-			return openEstate(ctx, e.backends.Store)
-		},
-		Record: func(ctx context.Context, began time.Time, donor string,
-			m statelog.Manifest, phase statelog.AdoptionPhase) error {
-
-			return statelog.RecordAdoption(ctx, e.backends.Store, began,
-				donor, m, phase)
-		},
-	})
+	deps := e.adoptDeps(s, conn.Conn(), want)
+	// Every node that can donate ([Engine.joinExpectation]): the join
+	// stops once each has answered, not at the offer window.
+	deps.Donors = e.joinExpectation(s)
+	deps.Weigh = func(ctx context.Context, m statelog.Manifest) (map[string]statelog.Placement, error) {
+		return s.weighOffer(ctx, logs, m)
+	}
+	deps.StillUsable = func(ctx context.Context, m statelog.Manifest) (map[string]statelog.Placement, error) {
+		return s.stillUsable(ctx, logs, m)
+	}
+	adopter, err := statelog.NewAdopter(deps)
 	if err != nil {
 		return "", joinNeed{}, err
 	}
@@ -2386,6 +2363,33 @@ func (e *Engine) join(ctx context.Context, s *stateLog,
 	// No line of its own: the adopter writes `statelog_adopted`, and a second
 	// here made one adoption read as two.
 	return joinAdopted, need, nil
+}
+
+// adoptDeps is what installing a snapshot over this node's rows takes, a peer's and its own alike.
+func (e *Engine) adoptDeps(s *stateLog, conn *nats.Conn, want statelog.OfferRequest) statelog.AdoptDeps {
+	return statelog.AdoptDeps{
+		Domains:  s.registered(),
+		LivePath: e.backends.Store.ReplicatedFile(),
+		NodeID:   s.nodeID,
+		Conn:     conn,
+		Need:     func(context.Context) (statelog.OfferRequest, error) { return want, nil },
+		Hold:     s.holdTail,
+		// The usage days the copy lacks. The appliers are stopped here, at a boot and
+		// on a running node alike, so no row moves between this and the install.
+		Keep: func(ctx context.Context, copied statelog.ReadEstate) error {
+			return s.usageSaver().Unheld(ctx, copied)
+		},
+		Close: func(context.Context) error { return e.backends.Store.CloseReplicated() },
+		Reopen: func(ctx context.Context) error {
+			return openEstate(ctx, e.backends.Store)
+		},
+		Record: func(ctx context.Context, began time.Time, donor string,
+			m statelog.Manifest, phase statelog.AdoptionPhase) error {
+
+			return statelog.RecordAdoption(ctx, e.backends.Store, began,
+				donor, m, phase)
+		},
+	}
 }
 
 // joinOutcome is what a join concluded. "Adopted nothing" is several facts to a
@@ -3354,6 +3358,11 @@ func weighOnLog(ctx context.Context, domain statelog.Domain, l *jetstream.Domain
 // counted ([stateLog.holdUntilCounted]). Renewed by [statelog.HoldTail]: put
 // once, the trim ignored it a minute into a transfer.
 func (s *stateLog) holdTail(ctx context.Context, at map[string]statelog.DomainPosition) (func(), error) {
+	return s.pinTail(ctx, at, "this node is below the log's floor and is fetching a peer's snapshot")
+}
+
+// pinTail is [stateLog.holdTail] for reason, which an operator reads beside a trim that waits.
+func (s *stateLog) pinTail(ctx context.Context, at map[string]statelog.DomainPosition, reason string) (func(), error) {
 	// The adopter's first step on an offer it can use: a donor is there.
 	for _, running := range s.running() {
 		running.runner.SnapshotFound()
@@ -3381,7 +3390,7 @@ func (s *stateLog) holdTail(ctx context.Context, at map[string]statelog.DomainPo
 		Register: s.fleet,
 		Owner:    coord.HoldOwner(s.nodeID, joinHoldPurpose),
 		Streams:  streams,
-		Reason:   "this node is below the log's floor and is fetching a peer's snapshot",
+		Reason:   reason,
 		Every:    s.tailHoldEvery,
 		Logger:   log,
 	})

@@ -1,0 +1,151 @@
+package statelog
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"os"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/store"
+)
+
+// A NODE GOES BACK TO ITS OWN SNAPSHOT where that holds what its rows and a log have lost ([LostRead]), on the
+// operator's word alone. The rows then stand past the log's end, which is the restored case of a reanchor
+// ([ReanchorRestored]), as if the database had never been lost since the snapshot was taken.
+
+// OwnLog is one log of this node as [OwnSnapshotFits] weighs its snapshot against it.
+type OwnLog struct {
+	Log         LogReader
+	Created     time.Time
+	First, Last uint64
+
+	// Asks is whether this node had read more of it than its rows and the log hold: rows past its end, or beside
+	// another history there, are then what the operator goes back for.
+	Asks bool
+
+	// EachOwn is a log that each data node follows from its own rows ([Domain.ClaimsIdentity]).
+	EachOwn bool
+}
+
+// OwnSnapshotFits refuses to go back to the snapshot of m where that would lose something on another log. IT IS TAKEN
+// WHOLE: every log goes back to where the snapshot has it, and reads on from there, so each has to hold all that lies
+// between that and db's rows. The refusal names every log that doesn't.
+func OwnSnapshotFits(ctx context.Context, db ReadEstate, m Manifest, logs map[string]OwnLog) error {
+	var unfit []string
+	for _, name := range slices.Sorted(maps.Keys(logs)) {
+		at, named := m.Domains[name]
+		if !named {
+			unfit = append(unfit, fmt.Sprintf("it has no rows of %s", name))
+			continue
+		}
+		why, err := ownFits(ctx, db, at, logs[name])
+		if err != nil {
+			return fmt.Errorf("statelog: weigh this node's snapshot against %s: %w", at.Stream, err)
+		}
+		if why != "" {
+			unfit = append(unfit, fmt.Sprintf("on %s %s", at.Stream, why))
+		}
+	}
+	if len(unfit) == 0 {
+		return nil
+	}
+	return refuseReanchor("this node's snapshot of %s is taken back whole, and it can't be: %s", m.TakenAt.UTC().Format(time.RFC3339), strings.Join(unfit, "; "))
+}
+
+// ownFits is why the snapshot, which stands at at on log, can't stand in for db's rows there, empty where it can.
+func ownFits(ctx context.Context, db ReadEstate, at DomainPosition, log OwnLog) (string, error) {
+	now, held, err := CheckpointOf(ctx, db, at.Stream)
+	if err != nil {
+		return "", err
+	}
+	held = held && now.At.Seq > 0
+	rebuilt := at.Seq > 0 && !SameRecord(at.StreamCreatedAt, log.Created)
+	switch {
+	case held && now.At.Generation > at.Generation:
+		return fmt.Sprintf("the rows stand in generation %d and the snapshot in %d, before the log was re-anchored",
+			now.At.Generation, at.Generation), nil
+	case rebuilt && !log.Asks:
+		return "the snapshot is of the log that this one was built in place of", nil
+	case !rebuilt && !Replayable(at.Seq, log.First):
+		return fmt.Sprintf("the log begins at %d, and the snapshot ends at %d", log.First, at.Seq), nil
+	case log.EachOwn:
+		return "", nil // what its rows lack is this node's own to derive again
+	}
+	var onLog bool
+	if !rebuilt && !log.Asks && at.Seq > 0 && at.Seq >= log.First {
+		if onLog, err = HoldsRecord(ctx, log.Log, at.Seq, at.CheckpointStoredAt); err != nil {
+			return "", err
+		}
+		if !onLog {
+			return fmt.Sprintf("the snapshot ends at record %d, which the log doesn't hold", at.Seq), nil
+		}
+	}
+	// WHAT THE ROWS HOLD PAST THE SNAPSHOT is read again from the log, so that has to hold it.
+	if !held || !rebuilt && now.At.Seq <= at.Seq && !now.StoredAt.After(at.CheckpointStoredAt) {
+		return "", nil
+	}
+	if onLog, err = HoldsRecord(ctx, log.Log, now.At.Seq, now.StoredAt); err != nil || onLog {
+		return "", err
+	}
+	return fmt.Sprintf("the rows hold record %d, which neither the snapshot nor the log does", now.At.Seq), nil
+}
+
+// AdoptOwn installs this node's own snapshot of m, whose bytes are at artefact, by the steps of [Adopter.Join] but for
+// the transfer: the file is copied, so the snapshot stays. The caller weighed it ([OwnSnapshotFits]) and halted every
+// applier. What it answers is as [Adopter.Join]'s.
+func (a *Adopter) AdoptOwn(ctx context.Context, m Manifest, artefact string) (Adoption, error) {
+	known, err := store.KnownMigrations(store.EstateReplicated)
+	if err != nil {
+		return Adoption{}, fmt.Errorf("statelog: read this binary's schema: %w", err)
+	}
+	offer := Offer{Donor: a.deps.NodeID, Manifest: m}
+	if err = offer.Usable(OfferRequest{}, a.deps.Domains, known); err != nil {
+		return Adoption{}, fmt.Errorf("statelog: this node's own snapshot can't be used: %w", err)
+	}
+	keep, err := a.adopt(ctx, offer, OfferRequest{}, nil, a.now(),
+		func(ctx context.Context, dest string) (Fetched, error) { return copyArtefact(ctx, artefact, dest) })
+	if keep == nil {
+		return Adoption{}, err
+	}
+	return Adoption{Manifest: m, Release: keep}, err
+}
+
+// copyArtefact copies the artefact at src to dest, which must not exist, hashed as it is written.
+func copyArtefact(ctx context.Context, src, dest string) (_ Fetched, err error) {
+	in, err := os.Open(src)
+	if err != nil {
+		return Fetched{}, fmt.Errorf("statelog: open this node's own snapshot: %w", err)
+	}
+	defer func() { _ = in.Close() }()
+	out, err := os.OpenFile(dest, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return Fetched{}, fmt.Errorf("statelog: create %s: %w", dest, err)
+	}
+	defer func() { err = errors.Join(err, out.Close()) }()
+	hash := sha256.New()
+	n, err := io.Copy(io.MultiWriter(out, hash), readFunc(func(p []byte) (int, error) {
+		if ended := ctx.Err(); ended != nil {
+			return 0, ended // a copy of gigabytes ends when its caller does
+		}
+		return in.Read(p)
+	}))
+	if err != nil {
+		return Fetched{}, fmt.Errorf("statelog: copy this node's own snapshot to %s: %w", dest, err)
+	}
+	if err := out.Sync(); err != nil {
+		return Fetched{}, fmt.Errorf("statelog: write %s: %w", dest, err)
+	}
+	return Fetched{Bytes: n, SHA256: hex.EncodeToString(hash.Sum(nil))}, nil
+}
+
+// readFunc is an [io.Reader] in one func.
+type readFunc func([]byte) (int, error)
+
+func (f readFunc) Read(p []byte) (int, error) { return f(p) }

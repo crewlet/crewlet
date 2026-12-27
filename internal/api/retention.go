@@ -333,6 +333,8 @@ func (a *App) gate(evict bool) http.HandlerFunc {
 // or the config surface would eventually be given a reason to.
 type capacityRunner interface {
 	Reanchor(ctx context.Context, req engine.ReanchorRequest) (statelog.ReanchorPlan, error)
+	OwnSnapshotStatus(ctx context.Context, stream string) (engine.OwnSnapshot, time.Time, error)
+	AdoptOwnSnapshot(ctx context.Context, req engine.OwnSnapshotRequest) (engine.OwnSnapshot, error)
 	ReanchorStatusWithin(ctx context.Context, stream string, within time.Duration) (engine.ReanchorView, error)
 	StreamGeneration(stream string) (uint32, error)
 	SetCapacity(ctx context.Context, req engine.CapacityRequest) (coord.MaintenanceOperation, error)
@@ -400,6 +402,9 @@ func (a *App) mountCapacity(mount func(string, authz.Effect, http.HandlerFunc)) 
 	// A REANCHOR DECLARES EVERY POSITION BELOW ITS NEW GENERATION STALE, and
 	// on a restored log discards what the restore did not hold.
 	mount("POST /worklet/retention/reanchor", authz.EffectDestroys, a.serveReanchor)
+	mount("GET /worklet/retention/adopt-snapshot", "", a.serveOwnSnapshot)
+	// REWRITES, not destroys: it gives nothing up, and the reanchor after it asks about the rest.
+	mount("POST /worklet/retention/adopt-snapshot", authz.EffectRewrites, a.serveAdoptSnapshot)
 }
 
 // reanchorCount is how long a reanchor's status counts what the reanchor would lose: half of the
@@ -487,6 +492,9 @@ func (a *App) serveReanchorStatus(w http.ResponseWriter, r *http.Request) {
 	if view.OwnCopy {
 		answer["own_copy"] = true
 	}
+	if view.OwnSnapshot != nil {
+		answer["own_snapshot"] = view.OwnSnapshot
+	}
 	writeJSON(w, http.StatusOK, answer)
 }
 
@@ -513,22 +521,7 @@ func (a *App) serveReanchor(w http.ResponseWriter, r *http.Request) {
 		Discard: r.URL.Query().Get("discard") == "true",
 	})
 	if err != nil {
-		log.WarnContext(r.Context(), "api_reanchor_refused", "stream", stream, "by", by.Name,
-			"operator", by.OperatorID, "error", err)
-		said, told := statelog.Tell(err)
-		switch {
-		case errors.Is(err, engine.ErrUnknownStream):
-			unknownStream(w, stream, err)
-		case told:
-			httpjson.FailWith(w, http.StatusConflict, httpjson.CodeReanchorRefused,
-				map[string]string{"detail": said})
-		default:
-			httpjson.FailWith(w, http.StatusInternalServerError, httpjson.CodeReanchorFailed,
-				map[string]string{"detail": fmt.Sprintf("the reanchor of %s stopped "+
-					"on an error, and this node's log says which. Read where it "+
-					"stands with `crewlet retention reanchor -stream %s` before "+
-					"running it again", stream, stream)})
-		}
+		reanchorRefused(w, r, "the reanchor", stream, by, err)
 		return
 	}
 	log.WarnContext(r.Context(), "reanchored", "by", by.Name, "operator", by.OperatorID,
@@ -591,6 +584,69 @@ func (a *App) serveReanchor(w http.ResponseWriter, r *http.Request) {
 		answer["given_up"] = plan.GivenUp
 	}
 	writeJSON(w, http.StatusOK, answer)
+}
+
+// serveOwnSnapshot answers GET /worklet/retention/adopt-snapshot: what this node would go back to, and the instant that
+// confirms it.
+func (a *App) serveOwnSnapshot(w http.ResponseWriter, r *http.Request) {
+	stream := r.URL.Query().Get("stream")
+	if stream == "" {
+		httpjson.Fail(w, http.StatusBadRequest, httpjson.CodeStreamRequired)
+		return
+	}
+	caller, ok := auth.Caller(w, r)
+	if !ok {
+		return
+	}
+	own, created, err := a.capacity.OwnSnapshotStatus(r.Context(), stream)
+	if err != nil {
+		reanchorRefused(w, r, "a look at this node's snapshot", stream, iam.ActorFor(caller), err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"stream": stream, "created_at": created, "own_snapshot": own})
+}
+
+// serveAdoptSnapshot answers POST /worklet/retention/adopt-snapshot.
+func (a *App) serveAdoptSnapshot(w http.ResponseWriter, r *http.Request) {
+	stream, confirm := r.URL.Query().Get("stream"), r.URL.Query().Get("confirm")
+	if stream == "" || confirm == "" {
+		httpjson.FailWith(w, http.StatusBadRequest, httpjson.CodeConfirmRequired, map[string]string{
+			"detail": "echo the stream's own created_at from GET /worklet/retention/adopt-snapshot. This puts the rows of " +
+				"every log back to where this node's snapshot has them, and the confirmation is what says you looked at it",
+		})
+		return
+	}
+	caller, ok := auth.Caller(w, r)
+	if !ok {
+		return
+	}
+	by := iam.ActorFor(caller)
+	own, err := a.capacity.AdoptOwnSnapshot(r.Context(), engine.OwnSnapshotRequest{Stream: stream, Confirm: confirm, By: by})
+	if err != nil {
+		reanchorRefused(w, r, "the adoption of this node's snapshot", stream, by, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"stream": stream, "own_snapshot": own})
+}
+
+// reanchorRefused answers a gesture over stream's log, a reanchor or what comes before one, that ended in err.
+func reanchorRefused(w http.ResponseWriter, r *http.Request, gesture, stream string, by iam.Actor, err error) {
+	log.WarnContext(r.Context(), "api_reanchor_refused", "gesture", gesture, "stream", stream, "by", by.Name,
+		"operator", by.OperatorID, "error", err)
+	said, told := statelog.Tell(err)
+	switch {
+	case errors.Is(err, engine.ErrUnknownStream):
+		unknownStream(w, stream, err)
+	case told:
+		httpjson.FailWith(w, http.StatusConflict, httpjson.CodeReanchorRefused,
+			map[string]string{"detail": said})
+	default:
+		httpjson.FailWith(w, http.StatusInternalServerError, httpjson.CodeReanchorFailed,
+			map[string]string{"detail": fmt.Sprintf("%s for %s stopped "+
+				"on an error, and this node's log says which. Read where it "+
+				"stands with `crewlet retention reanchor -stream %s` before "+
+				"running it again", gesture, stream, stream)})
+	}
 }
 
 // givenUpNodes is whose rows a forced reanchor went past.

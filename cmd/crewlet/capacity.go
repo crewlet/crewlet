@@ -858,6 +858,7 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 		Splitting  string                `json:"splitting"`
 		Lacking    string                `json:"lacking"`
 		OwnCopy    bool                  `json:"own_copy"`
+		Snapshot   *engine.OwnSnapshot   `json:"own_snapshot"`
 	}
 	// WHOLE, AND AS PATIENTLY AS THE TRANSITION: it counts every record the reanchor would lose, and
 	// a peer that is gone can have left more of them than ten seconds read.
@@ -887,6 +888,16 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 			// NOR ONE NO FLAG LETS THROUGH.
 			fmt.Fprintf(stdout, "%s\n", status.Splitting)
 			return errors.New("another node's rows come first")
+		}
+		if own := status.Snapshot; own != nil {
+			// BEFORE THE REANCHOR, which gives the numbers of what that snapshot holds out again.
+			way := "Put it back first, which gives nothing up, and run this again:\n  crewlet retention " +
+				"adopt-snapshot -stream " + status.Stream
+			if own.Refused != "" {
+				way = "It can't be put back: " + own.Refused + "."
+			}
+			fmt.Fprintf(stdout, "This node's own snapshot of %s reads it up to %s, which neither its rows nor the log "+
+				"hold now. %s\n\nWithout it:\n\n", own.TakenAt.UTC().Format(time.RFC3339), own.Read, way)
 		}
 		reanchorStandings(ctx, client, stdout)
 		flags := ""

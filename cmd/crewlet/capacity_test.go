@@ -16,6 +16,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/backup"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/httpx"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -77,7 +78,10 @@ type fakeCapacityNode struct {
 	// node keeps its own copy of, and reanchorOwnCopy whether this is one.
 	reanchorLacking string
 	reanchorOwnCopy bool
-	report          *statelog.Report
+
+	// reanchorSnapshot is the node's own snapshot that holds more, where the status names one.
+	reanchorSnapshot *engine.OwnSnapshot
+	report           *statelog.Report
 
 	// reanchorTakes is how long the transition takes to answer — a node
 	// rebuilding its consumer on a slow metadata group.
@@ -187,6 +191,9 @@ func newFakeCapacityNode(t *testing.T) *fakeCapacityNode {
 		}
 		if n.reanchorOwnCopy {
 			body["own_copy"] = true
+		}
+		if n.reanchorSnapshot != nil {
+			body["own_snapshot"] = n.reanchorSnapshot
 		}
 		reply(w, body)
 	})
