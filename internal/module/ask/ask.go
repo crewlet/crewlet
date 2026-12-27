@@ -161,9 +161,10 @@ type allowed struct {
 	// the name of the agent it is about, never in the company's.
 	writes, own bool
 
-	// records says that the engine writes down what the run finds of an agent's account. A
-	// no that says nothing yet ([call.Early]) is no answer then, or an account that is still
-	// being set up would be taken for one that is gone.
+	// records says that what the run finds of an agent's account lasts: the engine writes it
+	// down, or puts back what somebody brought for it. A no that says nothing yet
+	// ([call.Early]) is no answer then, or an account that is still being set up would be
+	// taken for one that is gone.
 	records bool
 
 	// keep seals what a request brings, nil where the question keeps nothing.

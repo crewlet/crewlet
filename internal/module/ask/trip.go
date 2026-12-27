@@ -184,7 +184,8 @@ func (a *Asker) TripBack(ctx context.Context, trip string, agent Member, query u
 		}
 	}
 	may := allowed{
-		agents: []string{agent.Handle}, writes: true, keep: keep, within: tripBackWithin, unsaid: redact.NewKnown(codes, math.MaxInt),
+		agents: []string{agent.Handle}, writes: true, records: true, keep: keep, within: tripBackWithin,
+		unsaid: redact.NewKnown(codes, math.MaxInt),
 	}
 	answer := &TripBackAnswer{from: trip}
 	if err := a.ask(ctx, DoTripBack, may, q, answer); err != nil {
