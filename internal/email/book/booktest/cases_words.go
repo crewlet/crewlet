@@ -180,6 +180,16 @@ func whatIsAskedAnewCountsAnew(w *world) {
 	if s := bring(base, "name 7", email.WordSpam); s.State != email.StateAccepted || s.ID != in.ID {
 		w.Errorf("taken under one name, under another it stands %s", words(s))
 	}
+	// A copy for another agent is no way around that, unless its word is there.
+	copied := again(base)
+	copied.To, copied.Writer.Name = []email.Target{{Agent: "ben"}}, "name 8"
+	if s := w.look(copied); s.Room.Limit != book.LimitWriter {
+		w.Errorf("a copy under a sixth name is asked about: %s", words(s))
+	}
+	copied.Writer.Name = "name 0"
+	if s := w.take(copied); s.State != email.StateClosed || s.Reason != book.ReasonCopy {
+		w.Errorf("a copy that has its word is %s", words(s))
+	}
 	spam := w.mail(eve, "maya")
 	for i := range 4 {
 		if s := bring(spam, fmt.Sprint("name ", i), email.WordSpam); (s.Room.Limit == book.LimitShutOut) != (i == 3) {
