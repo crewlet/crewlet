@@ -1,4 +1,4 @@
-package host
+package walled
 
 import (
 	"bufio"
@@ -17,41 +17,40 @@ import (
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
-// confine gives up every file but those a worker still reads, and starts this binary
-// again as the same worker, which is then held as a whole from its first instruction:
-// Landlock holds one thread and what that thread starts, and Go cannot run a call on
-// every thread of a binary that loads C libraries, as this one does for its database
-// ([syscall.AllThreadsSyscall] refuses). It returns only where it failed.
-func confine(s settings) error {
+// StartAgain gives up what this process has but for keep, and starts this binary again
+// with the arguments that argv makes of the wall's name. That one is held as a whole from
+// its first instruction: Landlock holds one thread and what that thread starts, and Go
+// cannot run a call on every thread of a binary that loads C libraries, as this one does
+// for its database ([syscall.AllThreadsSyscall] refuses). It returns only where it failed.
+func StartAgain(keep Keep, argv func(wall string) []string) error {
 	// The thread that is held is the one that starts the binary again.
 	runtime.LockOSThread()
 	yield()
 	if err := keepDescriptors(); err != nil {
 		return err
 	}
-	// What a worker holds is a company's, so none of it is written to a core file.
+	// What a process like this holds is a company's, so none of it is written to a
+	// core file.
 	if err := unix.Setrlimit(unix.RLIMIT_CORE, &unix.Rlimit{}); err != nil {
 		return fmt.Errorf("giving up core files: %w", err)
 	}
-	// The kernel then ends a worker before it ends the engine.
+	// The kernel then ends it before it ends the engine.
 	if _, err := sandbox.RaiseOOMScoreAsBox(); err != nil {
 		return err
 	}
-	// For good where it only compiles, and else until its engine knows what the
-	// program holds. This start of the binary stands for the next, give or take a
-	// piece of heap: behind Landlock that one cannot read what it has mapped.
-	if err := hold(os.Getpid(), s.room, s.compile); err != nil {
+	// This start of the binary stands for the next, give or take a piece of heap:
+	// behind Landlock that one cannot read what it has mapped.
+	if err := Hold(os.Getpid(), keep.Room, keep.Good); err != nil {
 		return err
 	}
 	if err := unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0); err != nil {
 		return fmt.Errorf("giving up new privileges: %w", err)
 	}
-	wall, err := landlock(s.dir, s.compile)
+	wall, err := landlock(keep.Dir, keep.Writes)
 	if err != nil {
 		return err
 	}
-	s.again, s.wall = true, wall
-	err = unix.Exec(sandbox.SelfExe(), append([]string{os.Args[0], WorkerCommand}, s.args()...), os.Environ())
+	err = unix.Exec(sandbox.SelfExe(), append([]string{os.Args[0]}, argv(wall)...), os.Environ())
 	return fmt.Errorf("starting itself again: %w", err)
 }
 
@@ -78,7 +77,7 @@ func landlock(dir string, writes bool) (string, error) {
 	version, _, errno := unix.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET, 0, 0, unix.LANDLOCK_CREATE_RULESET_VERSION)
 	if errno != 0 {
 		// Older than Linux 5.13, not compiled in, not switched on, or kept
-		// from a container. The filter still stands ([giveUp]).
+		// from a container. The filter still stands ([GiveUp]).
 		return "", nil
 	}
 	// Each version of it knows more, and refuses a ruleset that names what it does
@@ -180,10 +179,10 @@ func executable() ([]string, error) {
 	return files, nil
 }
 
-// refuseStarts has this process open no socket and start no program, from before it
-// reads a module's. It is what Landlock leaves out: that knows TCP alone, which a
-// socket for multipath TCP, or for UDP, is not, and a kernel can be without it.
-func refuseStarts() error {
+// RefuseStarts has this process open no socket and start no program, from before it
+// reads what somebody else wrote. It is what Landlock leaves out: that knows TCP alone,
+// which a socket for multipath TCP, or for UDP, is not, and a kernel can be without it.
+func RefuseStarts() error {
 	return seccomp(slices.Concat(ownNumbers, each(refuse, unix.SYS_SOCKET, unix.SYS_EXECVE, unix.SYS_EXECVEAT, unix.SYS_PTRACE,
 		// What makes calls of its own, past any filter, and what opens a
 		// process or a program to this one.
@@ -191,18 +190,18 @@ func refuseStarts() error {
 		[]unix.SockFilter{bpfEnd(allow)}))
 }
 
-// giveUp leaves this process the system calls a Go program makes to run on what it
+// GiveUp leaves this process the system calls a Go program makes to run on what it
 // already has, and refuses every other: it opens nothing, connects nowhere, starts
 // nothing, and maps no memory it could write code to. It holds every thread, is never
 // undone, and returns what it is called where a person reads it.
 //
 // A LIST OF WHAT IS ALLOWED, since a list of what is not would let through each call
 // Linux has yet to grow.
-func giveUp() (string, error) {
+func GiveUp() (string, error) {
 	if err := seccomp(computing(uint32(os.Getpid()))); err != nil { //nolint:gosec // a process id
 		return "", err
 	}
-	// Asked, not assumed: a program runs only behind a filter seen to refuse.
+	// Asked, not assumed: nothing is read but behind a filter seen to refuse.
 	if fd, err := unix.Open("/", unix.O_RDONLY|unix.O_CLOEXEC, 0); !errors.Is(err, unix.EPERM) {
 		return "", fmt.Errorf("the system call filter let it open a file (descriptor %d, %w)", fd, err)
 	}
@@ -227,7 +226,7 @@ func seccomp(prog []unix.SockFilter) error {
 	return nil
 }
 
-// allowed are the calls a worker makes whatever their arguments. The most frequent
+// allowed are the calls such a process makes whatever their arguments. The most frequent
 // come first, since the kernel goes down the list for each call.
 var allowed = []uintptr{
 	unix.SYS_FUTEX, unix.SYS_READ, unix.SYS_WRITE, unix.SYS_EPOLL_PWAIT, unix.SYS_NANOSLEEP, unix.SYS_SCHED_YIELD,
@@ -287,7 +286,7 @@ func each(how uint32, calls ...uintptr) (prog []unix.SockFilter) {
 	return prog
 }
 
-// computing is the filter [giveUp] sets for process pid.
+// computing is the filter [GiveUp] sets for process pid.
 func computing(pid uint32) []unix.SockFilter {
 	prog := slices.Concat(ownNumbers, each(allow, allowed...))
 	for _, nr := range []uint32{unix.SYS_MMAP, unix.SYS_MPROTECT} {

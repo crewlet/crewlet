@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -21,9 +22,14 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/crewlet/crewlet/internal/version"
+	"github.com/crewlet/crewlet/internal/walled"
 )
 
 func init() { probe = probeTheWalls }
+
+// otherNumbers is the bit in the second number that a call has on amd64, x32's
+// (__X32_SYSCALL_BIT), and 0 where a call has one.
+var otherNumbers = map[string]uintptr{"amd64": 1 << 30}[runtime.GOARCH]
 
 // tried is what one worker found it could still do: an error's words, or "done".
 type tried map[string]string
@@ -364,7 +370,7 @@ func TestAWorkerYieldsToTheEngine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := strconv.Itoa(max(niceness, 20-is))
+	want := strconv.Itoa(max(walled.Niceness, 20-is))
 	h, v := node(t), newVendor()
 	run := begun(t, h, shipped("tracker", asks), `{}`, v)
 	<-v.came

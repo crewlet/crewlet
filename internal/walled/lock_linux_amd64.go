@@ -1,4 +1,4 @@
-package host
+package walled
 
 import "golang.org/x/sys/unix"
 
