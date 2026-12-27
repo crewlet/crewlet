@@ -169,7 +169,7 @@ function Policy({ answer, onApplied }: { answer: SignInPolicyAnswer; onApplied: 
             {fmtSetting(answer.limits.max_step_up_seconds)}
           </SettingsTable.Row>
           <SettingsTable.Row
-            label="Longest unconfirmed single sign-on"
+            label={settingLabel("api.auth.limits.max_issuer_grace")}
             settingKey="api.auth.limits.max_issuer_grace"
             source={FROM_NODE_FILE}
           >
