@@ -45,7 +45,7 @@ func TestWhatIsQuotedStandsBehindWhatIsNew(t *testing.T) {
 			"quotes in a quote", "Yes.\r\n>> one\r\n> > two\r\n> three", "Yes." + heading + "> > one\n> > two\n> three",
 		},
 		{
-			"a sign that quotes nothing", "Yes.\r\n > one", "Yes.\n > one",
+			"a > that quotes nothing", "Yes.\r\n > one", "Yes.\n > one",
 		},
 		{
 			"a long paragraph before a quote", "one\r\ntwo\r\nthree\r\nfour\r\nand Sam wrote:\r\n> Lunch?",
@@ -203,11 +203,11 @@ func TestWhatIsQuotedIsCutFirst(t *testing.T) {
 	if missing := (9_000 - strings.Count(m.Text, "an old line")) * len("> an old line") / 1024; max(said-missing, missing-said) > 1 {
 		t.Errorf("%d KB are missing, and it says %d", missing, said)
 	}
-	// Also where it is not the text that fills the copy: a sign can take six bytes in JSON, and
+	// Also where it is not the text that fills the copy: a character can take six bytes in JSON, and
 	// the address of a link stands behind its words.
 	m = readText(t, "first\r\n"+strings.Repeat("> <<<<<<<<<<\r\n", 3_600)+strings.Repeat("a new line\r\n", 500)+"the last words")
 	if strings.Count(m.Text, "a new line") != 500 || !strings.Contains(m.Text, "\nthe last words\n") || !strings.Contains(m.Text, "> <<<<<<<<<<") {
-		t.Errorf("%d of 500 new lines are left beside signs that take much in JSON", strings.Count(m.Text, "a new line"))
+		t.Errorf("%d of 500 new lines are left beside characters that take much in JSON", strings.Count(m.Text, "a new line"))
 	}
 	var page strings.Builder
 	for i := range 3_500 {
@@ -233,7 +233,7 @@ func TestWhatIsQuotedIsCutFirst(t *testing.T) {
 	}
 }
 
-// TestACopyIsAsShortInJSONAsItSays holds that a text of signs which take six bytes each there
+// TestACopyIsAsShortInJSONAsItSays holds that a text of characters which take six bytes each there
 // ends sooner.
 func TestACopyIsAsShortInJSONAsItSays(t *testing.T) {
 	t.Parallel()
@@ -289,7 +289,7 @@ func TestNobodyElseCanWriteAMark(t *testing.T) {
 }
 
 // fullest is a message with as much as one can hold of all that comes back beside its text,
-// in signs that take the most in JSON.
+// in characters that take the most in JSON.
 func fullest() []byte {
 	var b strings.Builder
 	wide := strings.Repeat("<", 50)
@@ -355,7 +355,7 @@ func TestWhatPassesIsShortEnough(t *testing.T) {
 	if err != nil || len(data) > mailread.MaxJSON {
 		t.Errorf("it takes %d bytes of the %d that it may: %v", len(data), mailread.MaxJSON, err)
 	}
-	// One sign more anywhere does not pass, so there is no larger one.
+	// One character more anywhere does not pass, so there is no larger one.
 	for what, more := range map[string]func(*mailread.Message){
 		"the text": func(m *mailread.Message) { m.Text += strings.Repeat("&", 100) },
 		"the ID":   func(m *mailread.Message) { m.Header.MessageID += "&" },

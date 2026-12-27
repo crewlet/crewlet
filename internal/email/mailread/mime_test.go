@@ -68,7 +68,7 @@ func TestMailThatProgramsReadAlikeIsRead(t *testing.T) {
 			text:    "one",
 		},
 		{
-			name: "a boundary with signs that ask for quotes",
+			name: "a boundary with characters that ask for quotes",
 			message: lines("Content-Type: multipart/mixed; boundary==_(a b)/?=:,c", "", "--=_(a b)/?=:,c", "", "one",
 				"--=_(a b)/?=:,c--"),
 			text: "one",
@@ -131,7 +131,7 @@ func TestMailThatProgramsReadAlikeIsRead(t *testing.T) {
 			text:    "one\n-- a\n--ab",
 		},
 		{
-			name:    "a boundary with a sign that is quoted",
+			name:    "a boundary with a character that is quoted",
 			message: lines(`Content-Type: multipart/mixed; boundary="a\\b"`, "", `--a\b`, "", "one", `--a\b--`),
 			text:    "one",
 		},
@@ -141,7 +141,7 @@ func TestMailThatProgramsReadAlikeIsRead(t *testing.T) {
 			text:    "one", signs: []mailread.SignKind{mailread.SignBrokenPart},
 		},
 		{
-			name:    "base64 with other signs in it",
+			name:    "base64 with other characters in it",
 			message: lines("Content-Transfer-Encoding: BASE64", "", "b2!5", "l ", "IGFuZCB0d28="),
 			text:    "one and two", signs: []mailread.SignKind{mailread.SignBrokenPart},
 		},
@@ -156,7 +156,7 @@ func TestMailThatProgramsReadAlikeIsRead(t *testing.T) {
 			text:    "one two", signs: []mailread.SignKind{mailread.SignBrokenPart},
 		},
 		{
-			name:    "base64 without its last signs",
+			name:    "base64 without its padding",
 			message: lines("Content-Transfer-Encoding: base64", "", "b25lIHR3bw"),
 			text:    "one two", signs: []mailread.SignKind{mailread.SignBrokenPart},
 		},

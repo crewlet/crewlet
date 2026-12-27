@@ -121,13 +121,13 @@ func worst(t testing.TB, length int) map[string]func() []byte {
 		"lines, every other one quoted": letter("text/plain\r\nContent-Transfer-Encoding: base64", func(n int) string {
 			return encoded([]byte(fill("a\n>\n", n*18/25)))
 		}),
-		"quote signs":              letter("text/plain", func(n int) string { return strings.Repeat(">", n) }),
-		"hosts":                    letter("text/plain; charset=utf-8", func(n int) string { return fill("p\u0430y.com ", n) }),
-		"signs that are no base64": letter("text/plain\r\nContent-Transfer-Encoding: base64", func(n int) string { return fill("!A", n) }),
-		"nothing but =":            letter("text/plain\r\nContent-Transfer-Encoding: quoted-printable", func(n int) string { return fill("= ", n) }),
-		"empty parts":              parts(func(n int) string { return fill("--b\r\n\r\n", n) }),
-		"empty files":              parts(func(n int) string { return fill("--b\r\nContent-Type: a/b\r\n\r\n", n) }),
-		"header lines":             parts(func(n int) string { return fill("--b\r\n"+strings.Repeat("a:\r\n", 20_000)+"\r\n", n) }),
+		"quote signs":                   letter("text/plain", func(n int) string { return strings.Repeat(">", n) }),
+		"hosts":                         letter("text/plain; charset=utf-8", func(n int) string { return fill("p\u0430y.com ", n) }),
+		"characters that are no base64": letter("text/plain\r\nContent-Transfer-Encoding: base64", func(n int) string { return fill("!A", n) }),
+		"nothing but =":                 letter("text/plain\r\nContent-Transfer-Encoding: quoted-printable", func(n int) string { return fill("= ", n) }),
+		"empty parts":                   parts(func(n int) string { return fill("--b\r\n\r\n", n) }),
+		"empty files":                   parts(func(n int) string { return fill("--b\r\nContent-Type: a/b\r\n\r\n", n) }),
+		"header lines":                  parts(func(n int) string { return fill("--b\r\n"+strings.Repeat("a:\r\n", 20_000)+"\r\n", n) }),
 		"names of files": parts(func(n int) string {
 			return fill("--b\r\nContent-Type: a/b"+strings.Repeat(";name=\u00e4", 11_000)+"\r\n\r\n", n)
 		}),
@@ -385,7 +385,7 @@ func TestWorstMessages(t *testing.T) {
 // first, in full length.
 func TestAMillionOfOneThing(t *testing.T) {
 	t.Parallel()
-	t.Run("signs in a line", func(t *testing.T) {
+	t.Run("letters in a line", func(t *testing.T) {
 		t.Parallel()
 		m := mailread.Read(letterOf(mailread.MaxMessage, "text/plain", func(n int) string { return strings.Repeat("a", n) }))
 		if !strings.HasSuffix(m.Text, "a\n\n\u27e6cut, about 24.9 MiB more\u27e7") || m.Validate() != nil {

@@ -82,9 +82,9 @@ func TestWhatAFileIs(t *testing.T) {
 		{"a page with a script in an address of its own kind", "a.html", `<a href="VBScript:x">`, mailread.File{Kind: mailread.KindScript, Shown: "text/html"}},
 		{"a page with a page in XML in an address", "a.html", `<a href="data:application/xhtml+xml,x">`, mailread.File{Kind: mailread.KindScript, Shown: "text/html"}},
 		{"a page with a script in an attribute", "a.html", `<img src=x onError = "x()">`, mailread.File{Kind: mailread.KindScript, Shown: "text/html"}},
-		{"a page with a script that is written in other signs", "a.html", `<iframe srcdoc="&lt;script&gt;">`, mailread.File{Kind: mailread.KindScript, Shown: "text/html"}},
+		{"a page with a script that is written in another way", "a.html", `<iframe srcdoc="&lt;script&gt;">`, mailread.File{Kind: mailread.KindScript, Shown: "text/html"}},
 		{
-			"a page with a script in an address in other signs", "a.html", `<a href="java&#0115;c&#x72ipt&Tab;` + "\t\r\n" + `&colon;x()">`,
+			"a page with a script in an address written in another way", "a.html", `<a href="java&#0115;c&#x72ipt&Tab;` + "\t\r\n" + `&colon;x()">`,
 			mailread.File{Kind: mailread.KindScript, Shown: "text/html"},
 		},
 		{"a page with a page in an address", "a.html", `<iframe src="data:text&sol;html,x">`, mailread.File{Kind: mailread.KindScript, Shown: "text/html"}},
@@ -106,10 +106,10 @@ func TestWhatAFileIs(t *testing.T) {
 			mailread.File{Kind: mailread.KindDocument, Shown: "text/html"},
 		},
 		{"a page in UTF-16 that does not say so, with a script", "a.html", "<\x00s\x00c\x00r\x00i\x00p\x00t\x00>\x00", mailread.File{Kind: mailread.KindScript, Shown: "text/html"}},
-		{"a page with signs that begin nothing", "a.html", `<p>&#; &#x; &#xz; &lt;b> &amp; on = javascript`, mailread.File{Kind: mailread.KindDocument, Shown: "text/html"}},
+		{"a page with characters that begin nothing", "a.html", `<p>&#; &#x; &#xz; &lt;b> &amp; on = javascript`, mailread.File{Kind: mailread.KindDocument, Shown: "text/html"}},
 		{"a page with an event that is new", "a.html", `<p onsomethingnew='x()'>`, mailread.File{Kind: mailread.KindScript, Shown: "text/html"}},
 		{"a drawing that declares a script", "a.svg", `<!DOCTYPE svg [<!ENTITY x "&#60;script>x&#60;/script>">]><svg>&x;</svg>`, mailread.File{Kind: mailread.KindScript, Shown: "image/svg+xml"}},
-		{"a page with a script and a sign that no text has", "a.html", "<p>\x00<script>", mailread.File{Kind: mailread.KindScript, Shown: "text/html"}},
+		{"a page with a script and a character that no text has", "a.html", "<p>\x00<script>", mailread.File{Kind: mailread.KindScript, Shown: "text/html"}},
 		{"a page in UTF-16 with a script", "a.html", "\xff\xfe<\x00s\x00c\x00r\x00i\x00p\x00t\x00>\x00", mailread.File{Kind: mailread.KindScript, Shown: "text/html"}},
 		{"a page by its content", "a.txt", "\xef\xbb\xbf \r\n<Script>x", mailread.File{Kind: mailread.KindScript, Shown: "text/html"}},
 		{"a drawing by its content", "a.xml", "<?xml?><svg onload=x>", mailread.File{Kind: mailread.KindScript, Shown: "image/svg+xml"}},
@@ -210,7 +210,7 @@ func TestWhatAFileIs(t *testing.T) {
 			mailread.File{Kind: mailread.KindScript, Shown: "application/zip", Holds: "a.txt"},
 		},
 		{
-			"a page with a script and a sign that no text has in a zip", "a.zip", zipped("a.html", "\x00"+strings.Repeat(" ", 10_000)+"<script>"),
+			"a page with a script and a character that no text has in a zip", "a.zip", zipped("a.html", "\x00"+strings.Repeat(" ", 10_000)+"<script>"),
 			mailread.File{Kind: mailread.KindScript, Shown: "application/zip", Holds: "a.html"},
 		},
 		{
@@ -404,10 +404,10 @@ func TestAZipWithAPasswordSaysWhatItHides(t *testing.T) {
 	locked := func(name string) string {
 		data := zipOf(t, map[string]string{name: "x"})
 		for _, head := range []struct {
-			sign  string
+			begin string
 			flags int
 		}{{"PK\x03\x04", 6}, {"PK\x01\x02", 8}} {
-			data[bytes.Index(data, []byte(head.sign))+head.flags] |= 1
+			data[bytes.Index(data, []byte(head.begin))+head.flags] |= 1
 		}
 		return string(data)
 	}

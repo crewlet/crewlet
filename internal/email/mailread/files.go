@@ -441,7 +441,7 @@ func runs(page []byte) bool {
 		}
 		rest = bytes.TrimLeft(rest, " ")
 		end := 0
-		for end < len(rest) && (nameSign(rest[end]) || strings.IndexByte("/+.", rest[end]) >= 0) {
+		for end < len(rest) && (isNameByte(rest[end]) || strings.IndexByte("/+.", rest[end]) >= 0) {
 			end++
 		}
 		kind := rest[:end]

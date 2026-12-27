@@ -91,9 +91,10 @@
 //     does not reach it, and a box that is cut off halfway, turned away, or cut to a shape that
 //     its words are not in.
 //
-// The choices of a closed list count as seen, and so does what stands beside a <frameset>,
-// which a browser drops. The other way round the words of a <template> are called hidden, also
-// where it says that it is to be shown.
+// The choices of a closed list count as seen. So does what a browser leaves out beside a
+// <frameset>, beside a <template> that is shown in its place, and in a column that a <col>
+// hides. The frames of a <frameset> are not named, and the words of any <template> are called
+// hidden.
 //
 // # Characters, links and earlier messages
 //

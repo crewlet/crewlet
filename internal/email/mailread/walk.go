@@ -198,7 +198,7 @@ func (w *walk) element(n *html.Node, up *look) {
 		w.list(n, e, &l)
 	case "li":
 		if l.way == "" {
-			w.item = w.itemSign(e)
+			w.item = w.bullet(e)
 		}
 		w.inside(n, e, &l)
 		w.item = ""
@@ -414,8 +414,8 @@ func (w *walk) list(n *html.Node, e *start, l *look) {
 	w.lists = w.lists[:len(w.lists)-1]
 }
 
-// itemSign is what stands before the next item, which is e.
-func (w *walk) itemSign(e *start) string {
+// bullet is what stands before the next item, which is e.
+func (w *walk) bullet(e *start) string {
 	last := len(w.lists) - 1
 	if last < 0 || w.lists[last] == 0 {
 		return strings.Repeat("  ", min(max(last, 0), maxBlanks/2)) + "- "
