@@ -187,8 +187,7 @@ func hermesScript(req sandbox.RunRequest, session Session, paths Paths, times he
 	// ahead of the traps below; a run killed outright leaves them to the next run's
 	// clear ([homeKeeper]).
 	home := hermesLaunchHome(paths, req.Model)
-	line(`hput() { %s; }; trap hput EXIT`, home.ended(everyStep(home.restore(),
-		releaseRunSkills(paths.HermesSkills(), paths.HermesSkillHeld, paths))))
+	line(`hput() { %s; }; trap hput EXIT`, home.ended(hermesPutBack(paths)))
 	b.WriteString(putOnSignal("hput"))
 	b.WriteString(endPrologue(paths, times.stop))
 	b.WriteString(hermesStopGateway(paths, times.gateway))
@@ -203,8 +202,11 @@ func hermesScript(req sandbox.RunRequest, session Session, paths Paths, times he
 	b.WriteString(hermesInstall(paths))
 	line(`st= code=1`)
 	b.WriteString(hermesFinish(paths))
-	line(`quit() { trap '' USR1; trap - EXIT TERM INT HUP; %sendgw; end "$harness"; harness=; hput; finish; exit "$1"; }`, ending)
-	line(`trap 'endgw; hput' EXIT`)
+	// AFTER THE PACK where the run is ended: its waits are the session's, and what a kill
+	// cuts off here the next clear does ([Hermes.homeRestore]); a deleted box has no such file.
+	line("htidy() { %s; }", hermesTidy(paths))
+	line(`quit() { trap '' USR1; trap - EXIT TERM INT HUP; %sendgw; end "$harness"; harness=; hput; finish; htidy; exit "$1"; }`, ending)
+	line(`trap 'endgw; hput; htidy' EXIT`)
 	line(`trap 'quit 143' TERM; trap 'quit 130' INT; trap 'quit 129' HUP`)
 	// NO GATEWAY WHILE THE STORE IS RESTORED OR RENEWED, nor one an earlier run
 	// left serving the next client with its own environment and plugin
@@ -251,6 +253,7 @@ func hermesScript(req sandbox.RunRequest, session Session, paths Paths, times he
 			q(hermesCapSentence), q(hermesCapNoSummary), q(paths.Result()), hermesCappedEvent, limit)
 	}
 	line(`finish`)
+	line(`htidy`)
 	line(`trap - EXIT TERM INT HUP`)
 	line(`[ "$code" = 0 ] || [ ! -s %[1]s ] || { echo 'crewlet: hermes said:' >&2; grep -v '^Session: ' %[1]s | tail -c %[2]d >&2; }`,
 		q(paths.HermesStderr()), hermesStderrShown)
@@ -469,7 +472,7 @@ func (Hermes) Parse(stdout []byte) sandbox.Result { return decodeAll(&hermesEven
 // continues: the overlays with their tokens and the managed .env beside them,
 // the plugin's settings and record, the routes, the kept brief, the client's
 // error stream, the carry script, the one that asks for its providers and what the
-// overlay said, the note helper with its launch config and the system prompt with
+// overlay stated and said, the note helper with its launch config and the system prompt with
 // the checkouts' sections, and what a held run and its plugin tell each other
 // ([hermesHeldRun]).
 func (Hermes) artifactFiles(p Paths) []string {
@@ -478,7 +481,7 @@ func (Hermes) artifactFiles(p Paths) []string {
 		p.HermesSkillsURLFresh(), p.HermesBrief(), p.HermesStderr(), p.HermesCarry(), p.HermesCarryErrors(),
 		p.HermesRecordRead(), p.HermesRunStart(), p.HermesNoteHelper(), p.HermesCheckoutLaunch(),
 		p.HermesCheckoutSections(), p.HermesSystem(), p.HermesSearched(),
-		p.HermesSessions() + ".next", p.HermesReleaseSaid(), p.HermesProviders(), p.HermesProviderSaid(), p.HermesHeld(), p.HermesHeld() + ".next",
+		p.HermesSessions() + ".next", p.HermesReleaseSaid(), p.HermesProviders(), p.HermesStated(), p.HermesProviderSaid(), p.HermesHeld(), p.HermesHeld() + ".next",
 		p.HermesHeld() + ".lock", p.HermesOwn(), p.HermesPrompt(), p.HermesWord(), p.HermesWord() + ".next", p.HermesNote(),
 		p.HermesNotePipe(), p.HermesOwnAdded(), p.HermesEnding()}
 }

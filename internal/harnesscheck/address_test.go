@@ -21,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/providers/llm/wiretest"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/executor"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
 
@@ -29,7 +30,19 @@ const (
 	// helper of Hermes's makes.
 	refusedBrief = "check: refused"
 	helperBrief  = "check: helper"
+
+	// saveBrief is of a run that has Hermes save its settings ([saveAsks]).
+	saveBrief = "check: save"
 )
+
+// saveAsks has Hermes write the home's config.yaml whole, with the run's own settings beside
+// it, as a command of a person's or a page of its dashboard does.
+const saveAsks = `from hermes_cli.config import load_config, save_config
+config = load_config()
+config.setdefault("display", {})["compact"] = True
+save_config(config)
+print("crewlet-saved")
+`
 
 // helperAsks has Hermes's compression helper ask twice, under its own interpreter.
 const helperAsks = `import sys
@@ -203,6 +216,48 @@ func (c *check) standsBesideItsAddress(t *testing.T, f *fact, profile *harnesspr
 		here := slices.ContainsFunc(c.server.Asked()[before:], func(asked wiretest.Asked) bool { return asked.Request.Prompted(helperBrief) })
 		if at := road.taken(); !slices.Equal(at, tc.at) || here != tc.here {
 			strays(tc.what, "it called %q, and the launch's address %t: want %q and %t", at, here, tc.at, tc.here)
+		}
+	}
+}
+
+// staysReadable holds the harness to leaving a home's settings readable where it saves them
+// during a run whose launch commented a person's entry out at the end of the file: after the
+// run nothing of the run's own is in them, and the person's lines stand whole in their comment.
+func (c *check) staysReadable(t *testing.T, f *fact, profile *harnessprofile.Profile) {
+	env := map[string]string{"ANTHROPIC_API_KEY": "check-entry-key", "ANTHROPIC_BASE_URL": c.server.URL, "HERMES_INFERENCE_PROVIDER": "anthropic"}
+	by := harnessprofile.Launched{Env: env, Keys: []string{"ANTHROPIC_API_KEY"}}
+	rule, box := profile.AddressRules()[0], c.box(t)
+	settled, err := rule.Settle([]byte("model:\n  default: stand-in\nproviders:\n  other:\n    request_timeout_seconds: 60\n"+
+		"  anthropic:\n    api_key: check-own-key\n"), by, &harnessprofile.AddressNames{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings, script := filepath.Join(box.Home(), ".hermes", "config.yaml"), filepath.Join(box.Home(), "save.py")
+	writeFile(t, settings, string(settled.Content))
+	writeFile(t, script, saveAsks)
+	c.model.source = "HERMES_MANAGED_DIR=" + shellword.Quote(executor.PathsFor(box).HermesManaged()) +
+		" hermes --run-module cProfile -o /dev/null " + shellword.Quote(script) + " < /dev/null"
+	run := c.run(t, box, "save", sandbox.RunRequest{Brief: saveBrief, Env: env, Stated: rule.Stated(by)})
+	left, err := os.ReadFile(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var held struct {
+		Display   struct{ Compact bool }
+		Providers map[string]any
+	}
+	switch err := yaml.Unmarshal(left, &held); {
+	case err != nil:
+		f.broke("the harness's own save during a run leaves its settings unreadable: %v", err)
+	case !run.Success || !held.Display.Compact:
+		f.broke("the harness no longer saves its settings during a run as the releases this build read did")
+	case len(held.Providers) != 1 || held.Providers["other"] == nil:
+		f.broke("the harness's own save during a run leaves settings of the run's in its file: %v", slices.Sorted(maps.Keys(held.Providers)))
+	}
+	for line := range strings.Lines(string(settled.Content)) {
+		if comment := strings.TrimSpace(line); strings.HasPrefix(comment, "#") && !strings.Contains(string(left), comment) {
+			f.broke("the harness's own save during a run loses a line of a person's that the launch commented out")
+			break
 		}
 	}
 }

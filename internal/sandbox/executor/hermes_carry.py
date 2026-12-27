@@ -1870,7 +1870,88 @@ def stated(run, box):
     return run
 
 
-def overlay(staged_path, managed_dir, hosts, kept_path, model, said_path):
+# The settings of the run's own a save of Hermes's leaves emptied in a person's config.yaml, by their section.
+SAVED = ("mcp_servers", "providers")
+
+
+def hollow(value):
+    """Whether value is a mapping that says nothing: an entry a save took every key out of."""
+    return isinstance(value, dict) and all(hollow(v) for v in value.values())
+
+
+def owed(run, stated_path):
+    """Takes out of the home's config.yaml each entry of SAVED that run, the overlay's keys, states and the file holds
+    empty, what a run before this one or beside it left there, and keeps at stated_path which of them it holds none of
+    now: what [tidy] may take out again. So whichever run on one file ends last leaves it clean. Answers why one stays,
+    or nothing."""
+    named = {section: list(run.get(section) or {}) for section in SAVED}
+    why = untold(named)
+    home = config_as_written(os.path.join(os.environ["HERMES_HOME"], "config.yaml"))
+    put(stated_path, json.dumps({section: [name for name in names if held_at(home, section, name) is MISSING]
+                                 for section, names in named.items()}).encode())
+    return why
+
+
+def without(text, gone):
+    """text, a config.yaml, without the lines of each entry gone names by section, and of the section where that leaves
+    nothing in it, as Hermes's own YAML editor places them."""
+    from hermes_yaml import roundtrip_yaml
+    doc, lines, out = roundtrip_yaml().load(text), text.split("\n"), set()
+    for section, names in gone.items():
+        for name in names:
+            row, col = doc[section].lc.key(name)
+            out.add(row)
+            for row in range(row + 1, len(lines)):
+                held = lines[row].lstrip()
+                if not held or held.startswith("#") or len(lines[row]) - len(held) <= col:
+                    break
+                out.add(row)
+        if len(names) == len(doc[section]):
+            out.add(doc.lc.key(section)[0])
+    return "\n".join(line for row, line in enumerate(lines) if row not in out)
+
+
+def untold(named):
+    """Takes the entries named, by section, that say nothing out of the home's config.yaml, and a section with nothing
+    else in it; answers why one stays, or nothing. THE FILE BEFORE AND AFTER, READ BY HERMES'S OWN YAML READER, DIFFER
+    BY THOSE ENTRIES ALONE, or nothing is written ([plugon])."""
+    path = os.path.join(os.environ["HERMES_HOME"], "config.yaml")
+    try:
+        with open(path, encoding="utf-8", newline="") as f:  # its line ends as they are
+            text = f.read()
+    except FileNotFoundError:
+        return ""
+    from hermes_yaml import safe_load
+    from utils import atomic_write_text
+    config = safe_load(text)
+    gone = {section: [n for n in names if hollow(held_at(config, section, n))] for section, names in named.items()}
+    gone = {section: names for section, names in gone.items() if names}
+    if not gone:
+        return ""
+    left = {}
+    for key, value in config.items():
+        rest = {k: v for k, v in value.items() if k not in gone[key]} if key in gone else value
+        if key not in gone or rest:
+            left[key] = rest
+    edited = without(text, gone)
+    if repr(safe_load(edited) or {}) != repr(left):
+        return "%s keeps what a save of Hermes Agent's left empty there (remove %s)" % (
+            home_file(path), ", ".join("%s.%s" % (section, name) for section in gone for name in gone[section]))
+    atomic_write_text(Path(path), edited, preserve_mode=True, create_mode=0o600)
+    return ""
+
+
+def tidy(stated_path):
+    """Takes out of the home's config.yaml what a save of Hermes's left of the run's own settings, once it has ended: A
+    SAVE WRITES THE WHOLE CONFIGURATION LESS EACH KEY THE OVERLAY PINS (_strip_managed_keys_for_save; read in 0.23.3 to
+    1.1.1), so an entry the overlay alone states stays there emptied. One that said something at the launch stays
+    ([owed]), and so does one that does now."""
+    with open(stated_path, encoding="utf-8") as f:
+        why = untold(json.load(f))
+    return "short " + why if why else "ok"
+
+
+def overlay(staged_path, managed_dir, hosts, kept_path, stated_path, model, said_path):
     """The run's HERMES_MANAGED_DIR hides the box's own managed scope (Hermes's default, /etc/hermes: an
     administrator's config.yaml and .env), so MANAGED holds that scope, read through Hermes's loader as
     Hermes reads it, with STAGED's keys ([stated], and [sign_ins] for a run of MODEL) over its config.yaml; SAID holds
@@ -1928,7 +2009,12 @@ def overlay(staged_path, managed_dir, hosts, kept_path, model, said_path):
     put(os.path.join(managed_dir, ".env"), data)
     put(os.path.join(managed_dir, "config.yaml"), json.dumps(config).encode())
     put(said_path, calls.say.encode())
-    said = "; ".join(filter(None, (said, calls.why)))
+    try:
+        stays = owed(run, stated_path)
+    except Exception as failure:  # the run needs none of it
+        traceback.print_exc()
+        stays = "%s (%s)" % (CHECKS["tidy"], because(failure))
+    said = "; ".join(filter(None, (said, calls.why, stays)))
     return "short " + said.replace("\n", " ") if said else "ok"
 
 
@@ -3022,10 +3108,11 @@ def guard(plugin, servers, skills):
 # THE CHECKS A RUN GOES ON WITHOUT, each with what is said where it fails whole: the answer is then `short` and that
 # sentence, its reason beside it, and the script says it (hermescarry.go's hermesUnchecked).
 CHECKS = {"servers": "whether Hermes Agent runs the run's MCP servers as the run wrote them was not checked",
+          "tidy": "what a save of Hermes Agent's left empty of the run's own settings may stay in its config.yaml",
           "guard": "whether the box's own configuration switches off the run's plugin, tools or skills was not checked"}
 
 COMMANDS = {"dump": (dump, 4), "trim": (trim, 2), "renew": (renew, 3), "restore": (restore, 4), "reseat": (reseat, 5),
-            "search": (search, 5), "overlay": (overlay, 6),
+            "search": (search, 5), "overlay": (overlay, 7), "tidy": (tidy, 1),
             "top": (top, 1), "requests": (requests, 3), "spent": (spent, 2), "route": (route, 4), "live": (live, 3), "servers": (servers, 2),
             "guard": (guard, 3), "plugon": (plugon, 2),
             "connects": (connects, 0), "gate": (gate, 5)}
@@ -3034,7 +3121,7 @@ if __name__ == "__main__":
     command = COMMANDS.get(sys.argv[1] if len(sys.argv) > 1 else "")
     if command is None or len(sys.argv) != command[1] + 2:
         sys.stderr.write("usage: hermes_carry.py dump DB TITLE POLICY OUT | trim SRC DST | renew DB TITLE SYSTEM | "
-                         "restore MEMBER DB POLICY TITLE | reseat MEMBER DB POLICY TITLE HELD | search DB TITLE ARCHIVES HELD OUT | overlay STAGED MANAGED HOSTS KEPT MODEL SAID | top DB | requests DB TITLE AFTER | spent DB TITLE | "
+                         "restore MEMBER DB POLICY TITLE | reseat MEMBER DB POLICY TITLE HELD | search DB TITLE ARCHIVES HELD OUT | overlay STAGED MANAGED HOSTS KEPT STATED MODEL SAID | tidy STATED | top DB | requests DB TITLE AFTER | spent DB TITLE | "
                          "route DB TITLE MODEL STAGED | live DB TITLE LIMIT | "
                          "servers STAGED GUARDED | guard PLUGIN SERVERS SKILLS | plugon PLUGIN KEPT | "
                          "connects | gate PEEK OUT MODEL BOUND ERRORS\n")

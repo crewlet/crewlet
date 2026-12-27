@@ -309,14 +309,29 @@ func hermesFreshRoutes(req sandbox.RunRequest, paths Paths) string {
 func hermesInstallOverlay(paths Paths, overlay, model string, hosts, guarded []string) string {
 	q := shellword.Quote
 	names, _ := json.Marshal(guarded) // names always marshal
-	return fmt.Sprintf("ho=$(hcarry overlay %[1]s %[2]s %[3]s %[7]s %[8]s %[9]s); case \"$ho\" in 'crewlet-carry ok') ;; 'crewlet-carry unasked') %[5]s;;\n"+
+	return fmt.Sprintf("ho=$(hcarry overlay %[1]s %[2]s %[3]s %[7]s %[8]s %[9]s %[10]s); case \"$ho\" in 'crewlet-carry ok') ;; 'crewlet-carry unasked') %[5]s;;\n"+
 		"'crewlet-carry short '?*) unchecked \"${ho#crewlet-carry short }\";;\n"+
 		"'crewlet-carry refused '?*) printf 'crewlet: %%s, so the run does not start\\n' \"${ho#crewlet-carry refused }\" >&2; exit 1;;\n"+
 		"*) echo 'crewlet: the Hermes overlay of the run could not be installed, so the run does not start' >&2; exit 1;; esac\n"+
 		"hs=$(hcarry servers %[1]s %[4]s); case \"$hs\" in 'crewlet-carry refused '?*) printf 'crewlet: %%s, so the run does not start\\n' \"${hs#crewlet-carry refused }\" >&2; exit 1;; %[6]s esac\n"+
-		"rm -f %[1]s; pv=$(cat %[9]s)\n", q(overlay), q(paths.HermesManaged()), q(strings.Join(hosts, ",")), q(string(names)), hermesPlatformsUnasked,
+		"rm -f %[1]s; pv=$(cat %[10]s)\n", q(overlay), q(paths.HermesManaged()), q(strings.Join(hosts, ",")), q(string(names)), hermesPlatformsUnasked,
 		hermesUnchecked("hs", "whether Hermes Agent runs the run's MCP servers as the run wrote them was not checked"),
-		q(paths.HermesLastWord()), q(model), q(paths.HermesProviderSaid()))
+		q(paths.HermesLastWord()), q(paths.HermesStated()), q(model), q(paths.HermesProviderSaid()))
+}
+
+// hermesTidy is the shell taking out of the home's config.yaml what a save of
+// Hermes's left emptied of the run's own settings (the carry script's tidy), once
+// the run has ended: from the run's script, and from the clear after a run that was
+// killed, so it asks as an exec of its own does ([hermesCarryAsk]). HERMES STARTS FOR
+// IT ONLY WHERE THAT FILE WAS WRITTEN SINCE THE LAUNCH, which few runs do. What stays
+// is said, and fails nothing.
+func hermesTidy(paths Paths) string {
+	stated := shellword.Quote(paths.HermesStated())
+	return fmt.Sprintf(`if [ -f %[1]s ] && [ %[2]s -nt %[1]s ]; then
+ct=$(%[3]s 2> /dev/null | sed -n 's/^crewlet-carry //p' | tail -n 1)
+case "$ct" in ok) ;; 'short '?*) printf 'crewlet: %%s\n' "${ct#short }" >&2 ;;
+*) echo 'crewlet: Hermes Agent did not say whether a save of its left anything empty of the run'"'"'s own settings in its config.yaml' >&2 ;; esac
+fi; rm -f %[1]s`, stated, shellword.Quote(paths.HermesRunHome()+"/config.yaml"), hermesCarryAsk(paths, "tidy "+stated))
 }
 
 // hermesUnchecked is the rest of a `case` on the carry script's answer in the

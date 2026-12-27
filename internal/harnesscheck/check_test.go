@@ -172,6 +172,7 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 	if profile, ok := harnessprofile.Builtin(name); ok && len(profile.AddressFiles) > 0 {
 		c.fact(t, "keys", func(f *fact) { f.takesKeys(t, c.box(t)) })
 		c.fact(t, "address", func(f *fact) { c.standsBesideItsAddress(t, f, &profile) })
+		c.fact(t, "saved", func(f *fact) { c.staysReadable(t, f, &profile) })
 		c.fact(t, "picks", func(f *fact) { c.picksInOrder(t, f, &profile) })
 	}
 

@@ -119,7 +119,7 @@ type script struct {
 	wholeNames bool
 	spent      wiretest.Refusal
 	// source is the repository the first run clones ([clonable]), then the settings a run
-	// puts in its checkout's place ([check.trustedRun]).
+	// puts in its checkout's place ([check.trustedRun]), or a command it runs ([check.staysReadable]).
 	source string
 
 	mu    sync.Mutex
@@ -161,6 +161,11 @@ func (s *script) reply(r wiretest.Request) wiretest.Reply {
 		return extraction(r)
 	case len(r.Tools) == 0 && !r.Prompted(hostBrief):
 		return wiretest.Reply{Text: "beside the agent", In: 700, Out: 7}
+	case r.Prompted(saveBrief):
+		if shell, ok := r.Shell(); ok && len(r.Results) == 0 {
+			return called(shell.Run(s.source))
+		}
+		return answered(firstAnswer)
 	case r.Prompted(capBrief):
 		if shell, ok := r.Shell(); ok {
 			return called(shell.Run("true"))
