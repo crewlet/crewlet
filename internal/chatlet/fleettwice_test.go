@@ -15,13 +15,14 @@ import (
 // A LOG RESTORED TWICE, first from a copy that is too old, gone on with there, and then from a longer one. What a
 // reanchor over the first said of the log's sequences was said of other records than the ones that are back on them.
 
-// fleetLogCopy is a copy of the log, with what the trim had published by then.
+// fleetLogCopy is a copy of the log, with what the trim had published by then and where it began at each length.
 type fleetLogCopy struct {
 	created time.Time
 	recs    []fleetRecord
 	ids     map[string]uint64
 	first   uint64
 	floors  []fleetFloor
+	begins  map[int]uint64
 }
 
 // logCopy is a copy of the log, with what the trim had published by then and where the log began.
