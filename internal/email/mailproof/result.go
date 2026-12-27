@@ -65,9 +65,10 @@ const (
 	// VerdictFail is an SPF record that refuses this server, or a signature that does
 	// not hold: the message was changed, or another key signed it.
 	VerdictFail Verdict = "fail"
-	// VerdictPolicy is a signature that does not count, whether it holds or not: it
-	// leaves open a part of the body, or a From or Subject line, it uses SHA-1, or it
-	// names more lines than an honest one. In a body with half a line end none counts.
+	// VerdictPolicy is a signature that does not count, whether it holds or not: it is not
+	// over all of the body, or not over every line that it has to be, it uses another
+	// algorithm than rsa-sha256 and ed25519-sha256, or it names more lines than an honest
+	// one. In a body with half a line end none counts.
 	VerdictPolicy Verdict = "policy"
 	// VerdictTempError is a DNS server that did not answer.
 	VerdictTempError Verdict = "temperror"
@@ -151,6 +152,33 @@ var Policies = []Policy{PolicyNone, PolicyQuarantine, PolicyReject}
 // Valid reports whether p is one of [Policies].
 func (p Policy) Valid() bool { return slices.Contains(Policies, p) }
 
+// Line is the name of a header line, in lower case.
+type Line string
+
+// The lines that a message has once at most (RFC 5322 section 3.6, RFC 2045 section 3, RFC
+// 2183) and a reader goes by, but for From and Subject, which are always proven.
+const (
+	LineCc                      Line = "cc"
+	LineContentDisposition      Line = "content-disposition"
+	LineContentTransferEncoding Line = "content-transfer-encoding"
+	LineContentType             Line = "content-type"
+	LineDate                    Line = "date"
+	LineInReplyTo               Line = "in-reply-to"
+	LineMessageID               Line = "message-id"
+	LineMIMEVersion             Line = "mime-version"
+	LineReferences              Line = "references"
+	LineReplyTo                 Line = "reply-to"
+	LineSender                  Line = "sender"
+	LineTo                      Line = "to"
+)
+
+// Lines is the closed set.
+var Lines = []Line{LineCc, LineContentDisposition, LineContentTransferEncoding, LineContentType, LineDate, LineInReplyTo,
+	LineMessageID, LineMIMEVersion, LineReferences, LineReplyTo, LineSender, LineTo}
+
+// Valid reports whether l is one of [Lines].
+func (l Line) Valid() bool { return slices.Contains(Lines, l) }
+
 // DMARC is the record that speaks for the writer's domain.
 type DMARC struct {
 	// Domain is where the record stands: at the writer's domain, or above it.
@@ -207,6 +235,11 @@ type Result struct {
 	Domain string `json:"domain,omitempty"`
 	// Both is whether SPF and a signature each prove the writer without the other.
 	Both Answer `json:"both"`
+	// Unproven is which of the [Lines] in the message may be somebody else's, though the
+	// writer is proven: signatures alone prove him, and none of those is over them.
+	// Whoever has such a message can send it on with a new date and ID, or with a
+	// Content-Type that has a reader find other words in the body that was signed.
+	Unproven []Line `json:"unproven,omitempty"`
 
 	// SPF and Signatures are the proofs, none where nobody looked at them. The
 	// signatures are the first [MaxSignatures] from the top.
@@ -251,6 +284,25 @@ func (r Result) sum(spent bool) Result {
 	return r
 }
 
+// unproven is what [Result.Unproven] says of a message with these header lines, whose
+// signatures are over the ones called over. Where SPF proves the writer nothing is: all of
+// the message then came from a server that his domain lists.
+func (r Result) unproven(header mailtext.Header, over [][]string) (open []Line) {
+	if r.Proven != Yes || r.SPF.proves() == Yes {
+		return nil
+	}
+	for _, line := range Lines {
+		_, found := header.First(string(line))
+		for i, s := range r.Signatures {
+			found = found && (s.proves() != Yes || !slices.Contains(over[i], string(line)))
+		}
+		if found {
+			open = append(open, line)
+		}
+	}
+	return open
+}
+
 // Valid reports whether r is one that [Check] can give: each part is one there is, and the
 // sum is what the parts come to. It is for whoever gets r from the process that read the
 // message, since a stranger wrote what that process reads.
@@ -259,10 +311,12 @@ func (r Result) Valid() bool {
 		return reflect.DeepEqual(r, unread(r.Reason))
 	}
 	writer := r.Writer.Domain()
+	unproven := slices.DeleteFunc(slices.Clone(Lines), func(l Line) bool { return !slices.Contains(r.Unproven, l) })
 	return !r.Writer.IsZero() && len(r.Name) <= maxName && r.Name == visible(r.Name) &&
 		r.SPF.valid(writer) && len(r.Signatures) <= MaxSignatures &&
 		!slices.ContainsFunc(r.Signatures, func(s Proof) bool { return !s.valid(writer) }) &&
 		(r.DMARC == DMARC{} || r.DMARC.Policy.Valid() && within(writer, r.DMARC.Domain)) &&
+		slices.Equal(r.Unproven, unproven) && (len(unproven) == 0 || r.Proven == Yes && r.SPF.proves() != Yes) &&
 		reflect.DeepEqual(r, r.sum(r.Reason == ReasonTooManyQuestions))
 }
 

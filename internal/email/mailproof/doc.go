@@ -20,20 +20,24 @@
 // can have both for a domain of his own and write another one into From, so a proof
 // counts only where its domain is aligned with the writer's.
 //
-// A signature counts only where it is over the whole body, and over each From and each
-// Subject line there is. One with `l=` leaves the end of the body open. And a signature is
-// over the lowest lines of a name, so one that is put on top later changes what is read
-// and not the signature. SHA-1, an RSA key under 1,024 bits (RFC 8301) and a time that has
-// passed rule a signature out too.
+// A signature counts only where it is over the whole body (one with `l=` leaves the end of
+// it open) and over each From and each Subject line there is. It is over the lowest lines
+// of a name, so one that is put on top later changes what is read and not the signature.
+// So where it is over one of the other lines that a message has once ([Lines]), it has to
+// be over all that there are, too: with a new Date and Message-ID on top, an old message
+// would pass for another one as often as somebody likes. SHA-1, an RSA key under 1,024
+// bits (RFC 8301) and a time that has passed rule a signature out as well.
 //
 // Two things count although the standards say they should not: a key that is marked as a
 // test (`t=y`, RFC 6376 section 3.6.1), and a server that an SPF record lists ahead of a
 // mistake in it (RFC 7208 section 4.6). Only the domain's owner can bring about either.
 //
-// A signature need not be over any other line. So what one of those says may be somebody
-// else's: where an answer goes (Reply-To), or how the body is to be read (Content-Type).
-// It also holds on a copy that somebody sends on, to anybody and as often as he likes
-// (section 8.6): a proof says who wrote a message, and not to whom.
+// A signature need not be over any of those other lines, and many honest ones leave some
+// out. What such a line says may be somebody else's, so [Result.Unproven] names it: where
+// an answer goes (Reply-To), or how the body is read (Content-Type), and with that which of
+// the words in it. A signature also holds on a copy that somebody sends on, to anybody and
+// as often as he likes (RFC 6376 section 8.6): a proof says who wrote a message, and not
+// to whom.
 //
 // # Which domains are aligned
 //

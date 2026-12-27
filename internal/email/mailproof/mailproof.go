@@ -40,7 +40,8 @@ func Check(ctx context.Context, dns Resolver, envelope Envelope, message []byte)
 	lines, _, _ := mailtext.SplitHeader(message) // as they were just read
 
 	q := newQuestions(dns)
-	r.Signatures = q.signatures(ctx, header, lines, message[body:])
+	proofs, over := q.signatures(ctx, header, lines, message[body:])
+	r.Signatures = proofs
 	a := q.author(ctx, r.Writer.Domain())
 	r.DMARC = a.report()
 	for i, s := range r.Signatures {
@@ -53,5 +54,6 @@ func Check(ctx context.Context, dns Resolver, envelope Envelope, message []byte)
 	if err := ctx.Err(); err != nil && r.Proven == Unknown {
 		return Result{}, err
 	}
+	r.Unproven = r.unproven(header, over)
 	return r, nil
 }
