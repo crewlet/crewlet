@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { Callout, CodeBlock, Disclosure, InlineCode, Section } from "@crewlethq/ui";
 import {
   AtSignGlyph,
+  BadgeCheckGlyph,
   CodeGlyph,
   ExternalLinkGlyph,
   GlobeGlyph,
@@ -13,7 +14,6 @@ import {
   MessageSquareGlyph,
   PlugGlyph,
   ServerGlyph,
-  StampGlyph,
   UsersGlyph,
   WrenchGlyph,
 } from "@crewlethq/icons/glyphs";
@@ -101,7 +101,7 @@ export function Asks({ asks, also = false }: { asks: ModuleAsks; also?: boolean 
       )}
       {asks.trips.length > 0 && (
         <Row
-          glyph={<StampGlyph size="sm" aria-hidden />}
+          glyph={<BadgeCheckGlyph size="sm" aria-hidden />}
           title={title("Sends you there to approve")}
         >
           {asks.trips.map((t) => (

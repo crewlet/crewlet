@@ -416,7 +416,7 @@ interface AccessFailure {
 }
 
 /** A way to the vendor and back, whose address is made for whoever presses its button. */
-export interface AccessTrip {
+interface AccessTrip {
   name: string;
   /** The button's words. */
   label: string;

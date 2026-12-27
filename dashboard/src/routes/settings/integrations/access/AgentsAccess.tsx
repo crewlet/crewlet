@@ -18,7 +18,7 @@
  * agent's Seat object, so the tab says so in one line and draws nothing that
  * writes a revision (no switch, picker, scope, Keep or save). Actions at the
  * vendor write none and still run: rotate, remove, restore, retry, check
- * again and install.
+ * again, install, and a trip there and back.
  *
  * THE DRAFT IS ASK CREWLET'S TO READ AND PROPOSE TO (`assistantDraft.ts`):
  * every control is a field, set through the same update path the control
@@ -351,8 +351,13 @@ export const AgentsAccess = memo(function AgentsAccess({
   // WHAT EACH SEAT'S LANE HAS IN FLIGHT, so its own buttons say so and the
   // rest of the table stays usable.
   const [pending, setPending] = useState<Record<string, Pending>>({});
-  // INSTALL LINKS THE BROWSER WOULD NOT OPEN in a new tab, drawn as links.
-  const [links, setLinks] = useState<Record<string, string>>({});
+  // LINKS THE BROWSER WOULD NOT OPEN in a new tab, drawn as links.
+  const [links, setLinks] = useState<Record<string, KeptLink>>({});
+  const dropLink = (key: string) =>
+    setLinks((l) => {
+      const { [key]: _, ...rest } = l;
+      return rest;
+    });
   const keyOf = (seat: AccessSeat, lane: Lane) => `${seat.handle}:${lane.key}`;
   const begin = (seat: AccessSeat, lane: Lane, what: Pending) =>
     setPending((p) => ({ ...p, [keyOf(seat, lane)]: what }));
@@ -429,17 +434,22 @@ export const AgentsAccess = memo(function AgentsAccess({
   // THE TAB OPENS IN THE CLICK, so a popup blocker lets it through, and goes
   // to the link once the engine has minted it: single-use, so never stored.
   // A BLOCKED TAB is said, and the link drawn where the button was.
-  const install = async (seat: AccessSeat, lane: Lane) => {
+  const leave = async (seat: AccessSeat, lane: Lane, trip: string | undefined) => {
     const tab = window.open("", "_blank");
-    begin(seat, lane, "install");
+    begin(seat, lane, "leave");
     try {
-      const { url } = await accessApi.install(kind, seat.handle, lane.key);
-      if (new URL(url).protocol !== "https:") throw new Error("The install link was not secure.");
+      const { url } =
+        trip === undefined
+          ? await accessApi.install(kind, seat.handle, lane.key)
+          : await accessApi.trip(kind, seat.handle, lane.key, trip);
+      // A TRIP LEAVES FROM A PAGE OF THE ENGINE'S, at the address that its operator gave it.
+      const safe = trip === undefined ? ["https:"] : ["https:", "http:"];
+      if (!safe.includes(new URL(url).protocol)) throw new Error("The link was not secure.");
       if (tab) {
         tab.opener = null;
         tab.location.href = url;
       } else {
-        setLinks((l) => ({ ...l, [keyOf(seat, lane)]: url }));
+        setLinks((l) => ({ ...l, [keyOf(seat, lane)]: { url, trip } }));
       }
       setSaid("");
     } catch (err) {
@@ -463,10 +473,7 @@ export const AgentsAccess = memo(function AgentsAccess({
         action === "keep" ? data.revision : undefined,
       );
       setSaid("");
-      setLinks((l) => {
-        const { [keyOf(seat, lane)]: _, ...rest } = l;
-        return rest;
-      });
+      dropLink(keyOf(seat, lane));
       adopt(answer);
     } catch (err) {
       setSaid(refusalWords(err));
@@ -1061,9 +1068,10 @@ export const AgentsAccess = memo(function AgentsAccess({
                 step: stepFor?.(row.seat.handle),
                 setup: setupFor?.(row.seat.handle)?.open ?? null,
                 pending: pending[row.key],
-                link: links[row.key],
+                kept: links[row.key],
                 onAct: (a) => void act(row.seat, row.lane, a),
-                onInstall: () => void install(row.seat, row.lane),
+                onLeave: (trip) => void leave(row.seat, row.lane, trip),
+                onFollow: () => dropLink(row.key),
                 onHandoff: (handoff) => setHanding({ seat: row.seat, lane: row.lane, handoff }),
                 onRemove: () => setRemoving({ seat: row.seat, lane: row.lane }),
               });
@@ -1254,7 +1262,13 @@ export const AgentsAccess = memo(function AgentsAccess({
 });
 
 /** The action a seat's lane has in flight, if any, for its buttons' pending state. */
-type Pending = AccessSeatAction | "install" | undefined;
+type Pending = AccessSeatAction | "leave" | undefined;
+
+/** A link to the vendor that the browser would not open in a new tab, and the trip it is of. */
+interface KeptLink {
+  url: string;
+  trip: string | undefined;
+}
 
 /**
  * What a lane is waiting on, under its row: a seat that left, a refusal, an
@@ -1272,9 +1286,10 @@ function laneMessage({
   step,
   setup,
   pending,
-  link,
+  kept,
   onAct,
-  onInstall,
+  onLeave,
+  onFollow,
   onRemove,
   onHandoff,
 }: {
@@ -1289,10 +1304,12 @@ function laneMessage({
   /** Opens the agent's own form ([AgentSetup.open]). */
   setup: ReactNode;
   pending: Pending;
-  /** An install link the browser would not open in a new tab, drawn as a link instead. */
-  link: string | undefined;
+  kept: KeptLink | undefined;
   onAct: (action: "retry" | "keep" | "restore" | "done") => void;
-  onInstall: () => void;
+  /** Goes to the vendor: on the trip named, or for its install. */
+  onLeave: (trip: string | undefined) => void;
+  /** `kept` was followed, and is good only once: the button is what makes another. */
+  onFollow: () => void;
   onRemove: () => void;
   /** Opens the Set up sheet, where only a person can make the seat's token at the vendor. */
   onHandoff: (handoff: Handoff) => void;
@@ -1484,11 +1501,16 @@ function laneMessage({
       : saved.plan.find((s) => s.by === "you");
     const todo = error?.said || waiting?.text;
     if (!todo) return null;
-    const install = laneWords(lane).install;
+    const trip = error?.trip;
+    const leaves = trip?.label ?? laneWords(lane).install;
+    // ONE OF ANOTHER TRIP is of one that somebody has been on since.
+    const link = kept?.trip === trip?.name ? kept : undefined;
+    const page = trip ? "page" : "install page";
     // A HANDOFF IS ONE BUTTON THAT OPENS ITS SHEET, which holds the vendor's
     // page, the token to make and the paste; nothing to check again here.
     const handoff = busy ? undefined : handoffOf(lane, saved);
-    const control = handoff ? (
+    // A WAIT FOR A TRIP has the one button that begins it.
+    const control = trip ? null : handoff ? (
       <HandoffButton handoff={handoff} onOpen={() => onHandoff(handoff)} />
     ) : (
       (setup ?? step)
@@ -1503,18 +1525,24 @@ function laneMessage({
             {control ??
               where ??
               (link ? (
-                <ButtonLink size="small" variant="secondary" href={link} external>
-                  Open the install page
+                <ButtonLink
+                  size="small"
+                  variant="secondary"
+                  href={link.url}
+                  external
+                  onClick={onFollow}
+                >
+                  Open the {page}
                 </ButtonLink>
-              ) : !busy && install ? (
+              ) : !busy && leaves ? (
                 <Button
                   size="small"
                   variant="secondary"
-                  loading={pending === "install"}
-                  disabled={pending !== undefined && pending !== "install"}
-                  onClick={onInstall}
+                  loading={pending === "leave"}
+                  disabled={pending !== undefined && pending !== "leave"}
+                  onClick={() => onLeave(trip?.name)}
                 >
-                  {install}
+                  {leaves}
                 </Button>
               ) : null)}
             {!busy && !control && press("done", "Done, check again", true)}
@@ -1522,7 +1550,7 @@ function laneMessage({
         }
       >
         <p>{asSentence(todo)}</p>
-        {link && <p>Your browser kept the install page from opening in a new tab.</p>}
+        {link && <p>{`Your browser kept the ${page} from opening in a new tab.`}</p>}
       </Callout>
     );
   }
