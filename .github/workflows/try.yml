@@ -14,16 +14,16 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'say ./internal/engine TestANodeAsksWhereIt|TestARefusedSnapshot|TestANodeWithNothingRead 2'
-          - 'say ./internal/engine TestANodeAsksNothing|TestABackupsDatabasePutBack|TestALogWrittenOnPast 2'
-          - 'say ./internal/engine TestANodeGoesBack|TestANodesSnapshotCosts|TestATrimBeforeTheSnapshots 2'
-          - 'say ./internal/engine TestAHoldPutWhile|TestARestoreOfABusy|TestAFloorThatCould|TestATrimStopped|TestARestoreOver 1'
-          - 'lint ./internal/engine ./internal/statelog ./internal/api ./cmd/crewlet ./internal/chatlet'
-          - 'gates'
-          - 'digest internal/engine/statelog.go (*Engine).join (*Engine).startStateLog (*stateLog).start'
-          - 'suite ./internal/statelog ./internal/api ./cmd/crewlet'
-          - 'brkset q01-by-number q02-a-trim-loses q03-unread-over-rows q04-unread-beside-own-word q05-asked-forgotten-with-the-file q06-asked-though-read-since q07-went-on-past-it q08-reanchored-asked-again q09-first-word-counts q10-decision-takes-records q11-unread-word-stays q20-older-generation-fits q21-rebuilt-fits q22-trimmed-fits q23-each-own-weighed q24-last-record-unread q25-rows-past-it-unread q26-no-rows-fits '
-          - 'brkset q60-command-unsaid q61-refusal-unsaid q62-puts-back-at-once '
+          - 'vets 303650e5a46a9e932605893987273a9cefefe4ac b2f402a568e1866e9c4754306c1d3bd1bf0ac975 9dbe295a5ce56c0d4aa586443168d73cacfcc28b '
+          - 'lint ./internal/engine ./internal/statelog'
+          - 'brkset q03-unread-over-rows q05-asked-forgotten-with-the-file q06-asked-though-read-since q26-no-rows-fits q30-start-unjudged q31-asking-unwritten q32-decision-unwritten q33-own-word-unwritten '
+          - 'brkset q34-register-unasked q35-snapshots-unasked q36-reads-answered q37-discard-unasked '
+          - 'brkset q38-no-case q39-halt-unsaid q40-ahead-behind-it '
+          - 'brkset q41-adopts-unweighed q42-decide-by-number q43-adopts-unconfirmed q44-nothing-more-to-hold '
+          - 'brkset q45-again-unsaid q46-refusal-unsaid-in-status q47-taken-back-too-soon q50-restore-keeps-snapshots '
+          - 'brkset q51-restore-overlooks-them q52-restore-removes-all q70-unlooked-under-the-hold '
+          - 'brkset q71-floor-unread q72-holds-read-once q73-crashed-holder-pins q74-purges-further '
+          - 'brkset q75-peer-unnamed q76-any-peer-named q77-unread-beside-kept-databases q78-another-witness-later q79-kept-rows-dont-count '
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -32,7 +32,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 03b8b92e03e9ada4e3eda037c3a7cee8ef479955
+          ref: f54c952d24d4e20af59f82624b4d642a3fb40498
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
