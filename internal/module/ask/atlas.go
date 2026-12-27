@@ -53,7 +53,9 @@ type AtlasEntry struct {
 	At string `json:"at,omitempty" untrusted:"name"`
 
 	Kind atlas.Kind `json:"kind"`
-	Key  string     `json:"key" untrusted:"name"`
+
+	// Key is empty for one entry only: the account that the connection is to.
+	Key string `json:"key" untrusted:"name"`
 
 	// Named says that the vendor does not hold the entry itself and only tells
 	// something of it: no claim that it exists.
@@ -69,7 +71,7 @@ type AtlasRelation struct {
 	To AtlasTarget    `json:"to"`
 }
 
-// AtlasTarget is the entry a line goes to.
+// AtlasTarget is the entry a line goes to, whose key is as [AtlasEntry.Key] is.
 type AtlasTarget struct {
 	Kind atlas.Kind `json:"kind"`
 	Key  string     `json:"key" untrusted:"name"`

@@ -22,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/module/call"
 	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/module/host"
+	"github.com/crewlet/crewlet/internal/module/host/protocol"
 	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/seataccess/seataccesstest"
@@ -50,6 +51,7 @@ type works struct {
 	robots  []*robot
 	made    int
 	changes []string // each step the program was asked for
+	deleted []string // each token that was, and the one it was asked with
 	cut     bool     // the line breaks once a request is on it
 
 	options ask.OptionsAnswer
@@ -157,12 +159,22 @@ func (w *works) change(ctx context.Context, q asktest.Question) (any, error) {
 			return &out, token(mine.ID)
 		}
 	case seataccess.OpRotate:
-		if err := token(mine.ID); err != nil {
+		if asked.Step == 0 {
+			if err := token(mine.ID); err != nil {
+				return nil, err
+			}
+		}
+		if asked.Step < asked.Steps-1 {
+			return &out, nil
+		}
+		old := base + "/" + mine.ID + "/tokens/" + me.Credential.ID
+		got, err := q.Send(ctx, protocol.Request{Method: http.MethodDelete, URL: old, As: "agent"})
+		if err != nil {
 			return nil, err
 		}
-		set(func(r *robot) {
-			r.Tokens = slices.DeleteFunc(r.Tokens, func(id string) bool { return id == me.Credential.ID })
-		})
+		if got.Status != http.StatusOK {
+			return nil, fmt.Errorf("the old token stays: %s", got.Body)
+		}
 		out.Dead = []string{"token"} // the old one, whose place the new one has by now
 	case seataccess.OpLevel, seataccess.OpScope, seataccess.OpGrants:
 		set(func(r *robot) { r.Access = me.Access })
@@ -178,10 +190,21 @@ func (w *works) change(ctx context.Context, q asktest.Question) (any, error) {
 	return &out, nil
 }
 
-// ServeHTTP makes a robot, and a token for one.
+// ServeHTTP makes a robot, and a token for one. A robot deletes its tokens itself.
 func (w *works) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if r.Method == http.MethodDelete {
+		id, token, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/v1/robots/"), "/tokens/")
+		by := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer secret-of-")
+		if !slices.Contains(w.find(id).Tokens, by) {
+			http.Error(rw, "who are you?", http.StatusUnauthorized)
+			return
+		}
+		w.find(id).Tokens = slices.DeleteFunc(w.find(id).Tokens, func(one string) bool { return one == token })
+		w.deleted = append(w.deleted, token+" with "+by)
+		return
+	}
 	if r.Header.Get("X-Admin") != "the-key" {
 		http.Error(rw, "who are you?", http.StatusUnauthorized)
 		return
@@ -362,23 +385,40 @@ func TestAProgramHoldsAnAccountToTheDocument(t *testing.T) {
 	}
 }
 
-// A NEW CREDENTIAL TAKES THE OLD ONE'S PLACE, which the program deletes by its id.
+// A NEW CREDENTIAL TAKES THE OLD ONE'S PLACE, which the program deletes by its id and
+// signed with the new one: in the step that made that, or in one after it.
 func TestAProgramRotatesACredential(t *testing.T) {
 	t.Parallel()
-	w := newWorks(t)
-	w.sync(robotAda)
-	in := w.input(w.company(robotAda))
-	in.Asks = map[string]seataccess.Ask{"ada": {Rotate: true}}
-	w.run(in)
-	w.did("ada", "ok", "ada rotate 1/1")
-	rec, _ := w.ledger.Record("desk", "ada")
-	if got, _ := w.sealed.Held(robotToken); got != "secret-of-tok-3" || rec.Credential.ID != "tok-3" || !slices.Equal(w.robots[0].Tokens, []string{"tok-3"}) {
-		t.Errorf("sealed is %q, the ledger has %q and the vendor %q", got, rec.Credential.ID, w.robots[0].Tokens)
+	const remove = `      remove: ["Delete the robot {account}"]`
+	for name, c := range map[string]struct {
+		says  string // the definition, of the change
+		steps []string
+	}{
+		"in one step":  {"", []string{"ada rotate 1/1"}},
+		"in two steps": {`      rotate: ["Create a new token for {account}", "Delete its old one"]`, []string{"ada rotate 1/2", "ada rotate 2/2"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorks(t)
+			w.definition = strings.Replace(w.definition, remove, remove+"\n"+c.says, 1)
+			w.sync(robotAda)
+			in := w.input(w.company(robotAda))
+			in.Asks = map[string]seataccess.Ask{"ada": {Rotate: true}}
+			w.run(in)
+			w.did("ada", "ok", c.steps...)
+			rec, _ := w.ledger.Record("desk", "ada")
+			if got, _ := w.sealed.Held(robotToken); got != "secret-of-tok-3" || rec.Credential.ID != "tok-3" || !slices.Equal(w.robots[0].Tokens, []string{"tok-3"}) {
+				t.Errorf("sealed is %q, the ledger has %q and the vendor %q", got, rec.Credential.ID, w.robots[0].Tokens)
+			}
+			if want := []string{"tok-2 with tok-3"}; !slices.Equal(w.deleted, want) {
+				t.Errorf("the vendor deleted %q, want %q", w.deleted, want)
+			}
+			// ONE THE VENDOR NO LONGER HAS is made anew.
+			w.robots[0].Tokens = nil
+			w.sync(robotAda)
+			w.did("ada", "ok", "ada mint 1/1")
+		})
 	}
-	// ONE THE VENDOR NO LONGER HAS is made anew.
-	w.robots[0].Tokens = nil
-	w.sync(robotAda)
-	w.did("ada", "ok", "ada mint 1/1")
 }
 
 // WHAT AN AGENT LOSES IS TAKEN AWAY AT THE VENDOR, whether it was turned off or left the

@@ -217,6 +217,10 @@ type ApplyInput struct {
 	// retire after it ([Minted.CredentialID]). Empty for an op's first step.
 	Prior []StepResult
 
+	// Credential is the seat's as this op began, nil for none. Record has the new
+	// one from the step that made it, and only this still says which one it replaces.
+	Credential *Credential
+
 	// HandIn is the credential a person pasted for this seat ([Ask.HandIn]),
 	// empty where none was. Never logged.
 	HandIn string `json:"-"`
