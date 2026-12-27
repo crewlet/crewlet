@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"slices"
+
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/estate"
@@ -44,6 +46,7 @@ func CodeToolDeps(e *Engine) builtin.CodeDeps {
 	deps := builtin.CodeDeps{Code: seam, Writer: seam, Holder: seam, CloneURL: e.cloneURL,
 		Requesters: turnRequesters{engine: e}, Chart: ChartAuthorityOf(e), Clock: e.FleetTime(), Searcher: e,
 		Placement: codePlacement{router: e.router, limits: e.codeLimits},
+		Connected: e.hasConnection,
 		// Mentions read the chart current at the write ([LiveMentions]), for
 		// the ceiling's reason.
 		Mentions: LiveMentions(e)}
@@ -61,6 +64,13 @@ func CodeToolDeps(e *Engine) builtin.CodeDeps {
 		deps.Closer = func(actor builtin.Actor) builtin.WorkWriter { return halves.as(actor) }
 	}
 	return deps
+}
+
+// hasConnection reports a connection to an installed module that the running company
+// has. Asked at each call: one is made without a seat's tools rebuilt.
+func (e *Engine) hasConnection(name string) bool {
+	c := e.Company()
+	return c != nil && slices.Contains(c.Config.Connections(), name)
 }
 
 // CodeReaderDeps are `code_repo_readers`' dependencies on this node — who read

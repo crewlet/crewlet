@@ -10,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/module/asks"
 	"github.com/crewlet/crewlet/internal/module/moduletest"
+	"github.com/crewlet/crewlet/internal/vendortext"
 )
 
 // tracker is the made-up module that uses every part of the format, with each
@@ -48,9 +49,10 @@ func TestEverythingAModuleAsksForIsNamed(t *testing.T) {
 		}
 	}
 	if want := []string{"Somebody commented: Answer the comment if it asks you something.|You were named|The issue is labelled with you",
-		"An issue was opened or changed: You were assigned|Nobody owns it",
+		"An issue was opened or changed: You were assigned|Nobody owns it|It is in your unit's project",
 		"A build you started failed: Find out why it failed and fix it.",
-		"The workspace's settings changed: "}; !slices.Equal(events, want) {
+		"The workspace's settings changed: ",
+		"A page changed: It is in your unit's space"}; !slices.Equal(events, want) {
 		t.Errorf("events\n %q\nwant\n %q", events, want)
 	}
 	got.Events = nil
@@ -62,6 +64,8 @@ func TestEverythingAModuleAsksForIsNamed(t *testing.T) {
 		Links: []string{},
 		Secrets: []asks.Secret{{Name: "api_key", Label: "API key"},
 			{Name: "audit_key", Label: "Audit key"}, {Name: "token", Label: "Personal token", Agents: true}},
+		People: &asks.People{Label: "Tracker user ID", Mention: "@[{id}]",
+			Hint: vendortext.Of(vendortext.W("Open "), vendortext.UI("Profile"), vendortext.W(" in the tracker and copy the ID."))},
 		Box: []string{"TRACKER_TOKEN", "TRACKER_CONFIG", "config.json"},
 		Tools: []asks.Tool{{Name: "comment", About: "Comment on an issue.", Writes: true},
 			{Name: "find_issues", About: "Search issues by their words."},
@@ -168,12 +172,16 @@ func TestAnUpdateAsksOnlyForWhatIsNew(t *testing.T) {
 		"a tool that writes": {[]string{"    writes: false\n", ""}, []string{"find_issues"}, nil},
 		"a wider event":      {[]string{"action: [opened, edited]", "action: [opened, edited, moved]"}, []string{"An issue was opened or changed"}, nil},
 		"somebody it wakes":  {[]string{"      for: build.started_by.id\n", "      for: [build.started_by.id, build.owner.id]\n"}, []string{"A build you started failed"}, nil},
+		"another project":    {[]string{"{project: project.key, because", "{project: issue.team.key, because"}, []string{"An issue was opened or changed"}, nil},
+		"another space":      {[]string{"{space: page.space.key", "{space: page.home.key"}, []string{"A page changed"}, nil},
 		"nobody more":        {[]string{"        - {followers: true}\n", ""}, nil, nil},
 		"a tool's words":     {[]string{"Comment on an issue.", "Say something on an issue."}, nil, []string{"comment"}},
 		"a check":            {[]string{"  issue_state:", "  issue_status:"}, []string{"issue_status"}, nil},
 		"a check's words":    {[]string{"The state of an issue.", "What an issue has come to."}, nil, []string{"issue_state"}},
 		"a check's sentence": {[]string{"is {state}.", "stands at {state}."}, nil, []string{"issue_state"}},
 		"an event's words":   {[]string{"You were named", "You were asked"}, nil, []string{"Somebody commented"}},
+		"a mention":          {[]string{`mention: "@[{id}]"`, `mention: "@{id}"`}, nil, []string{"Tracker user ID"}},
+		"a person's words":   {[]string{"label: Tracker user ID", "label: Tracker ID", "Open **Profile**", "Go to **Profile**"}, nil, nil},
 		"a program": {[]string{"\nhosts:", "\nprogram: {protocol: 1}\nhosts:", trackersCheck, "  check: {by: program}\n",
 			"    team: {label: Team}\n", ""}, []string{"a program"}, nil},
 	} {
@@ -211,6 +219,20 @@ func TestAnUpdateAsksOnlyForWhatIsNew(t *testing.T) {
 	programmed := []string{"\nhosts:", "\nprogram: {protocol: 1}\nhosts:", trackersCheck, "  check: {by: program}\n", "    team: {label: Team}\n", ""}
 	if more := tracker(t, append(programmed, "version: 1.4.0", "version: 1.5.0")...).Beyond(tracker(t, programmed...)); !more.None() {
 		t.Errorf("a program in the place of another asks for %+v", more)
+	}
+	// AN ACCOUNT OF EACH PERSON'S is asked for by the first version that has a use for it.
+	file, err := os.ReadFile("../testdata/tracker.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rest, _ := strings.Cut(string(file), "\npeople:\n")
+	block, _, _ := strings.Cut(rest, "\nauth:\n")
+	nobody := tracker(t, "people:\n"+block+"\n", "")
+	if more := before.Beyond(nobody); more.People == nil || more.None() || len(before.Reworded(nobody)) != 0 {
+		t.Errorf("the first version to ask each person for their account asks for %+v", more)
+	}
+	if more := nobody.Beyond(before); !more.None() {
+		t.Errorf("one that asks nobody any more asks for %+v", more)
 	}
 	// AND BACK: a tool that stops writing asks for nothing.
 	if more := before.Beyond(tracker(t, "    writes: false\n", "")); !more.None() {

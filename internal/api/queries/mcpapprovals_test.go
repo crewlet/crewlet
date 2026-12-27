@@ -61,7 +61,7 @@ func TestAHeldCallIsListedForAnAdministratorAndNoMember(t *testing.T) {
 	}
 	a := approvals[0]
 	if a.Seat != "backend-dev" || a.Raw != "merge_pull_request" || a.Status != queries.MCPApprovalWaiting ||
-		a.Args["pull"] != float64(7) || a.Item == nil || *a.Item != "ENG-4" || a.AnsweredAt != nil {
+		a.Args["pull"] != float64(7) || a.WorkItem == nil || a.WorkItem.Ref() != "native:id-4" || a.AnsweredAt != nil {
 		t.Fatalf("the approval reads %+v", a)
 	}
 	member, err := r.Answer(iam.WithPrincipal(t.Context(), person(iam.StageActive, everyAppButAdmin()...)),

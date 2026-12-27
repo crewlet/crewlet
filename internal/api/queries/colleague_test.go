@@ -142,7 +142,7 @@ func TestTheColleagueQuestionMasksContactsExceptToAdmin(t *testing.T) {
 	}
 	got := resolveAs(t, colleagueSources(t), "U07XK2PQ", iam.GrantAdmin)
 	match, _ := got["match"].(map[string]any)
-	if match["handle"] != "ana" || match["why"] != "chat id matches exactly" {
+	if match["handle"] != "ana" || match["why"] != "account id matches exactly" {
 		t.Errorf("an admin got %v, want ana by her chat id", got)
 	}
 }

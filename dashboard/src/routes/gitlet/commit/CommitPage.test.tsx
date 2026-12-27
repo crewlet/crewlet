@@ -950,9 +950,7 @@ test("Open change proposes the branch into the base, prefilled with its work ite
   expect((within(dialog).getByLabelText("Title") as HTMLInputElement).value).toBe(
     "Retry the flaky upload",
   );
-  expect((within(dialog).getByLabelText(/^Work item/) as HTMLInputElement).value).toBe(
-    "native:ENG-42",
-  );
+  expect((within(dialog).getByLabelText(/^Work item/) as HTMLInputElement).value).toBe("ENG-42");
   // LABELLED, NOT PLACEHOLDERS: each field is named by a label the reader sees.
   for (const label of ["Title", "Description", "Work item", "Reviewers"]) {
     expect(within(dialog).getByText(label, { selector: "label, label *" }), label).toBeTruthy();
@@ -970,10 +968,28 @@ test("Open change proposes the branch into the base, prefilled with its work ite
       target: "main",
       title: "Retry the flaky upload",
       draft: true,
-      work_item: "native:ENG-42",
+      work_item: "ENG-42",
     },
   });
   await waitFor(() => expect(location.hash).toBe("#/gitlet/repos/web/changes/9"));
+});
+
+// ANOTHER TRACKER'S ITEM IS NOT PROPOSED: a push says its key, and a change is
+// filed under its id. Mutation: propose `<backend>:<key>`, and this fails.
+test("Open change proposes no item of another tracker, whose id a push does not say", async () => {
+  const tip = commit({ revisions: [] });
+  Object.assign(tip.pushed_by.principal.run, { work_backend: "desk", work_key: "desk/ENG-42" });
+  stubEngine({ commitAnswer: tip });
+  mount(<ComparePage repo="web" />, "#/gitlet/repos/web/compare?head=retry");
+
+  const open = await screen.findByRole("button", { name: "Open change" });
+  await waitFor(() => expect(open.getAttribute("title")).toBeNull());
+  fireEvent.click(open);
+  const dialog = await screen.findByRole("dialog");
+  expect((within(dialog).getByLabelText("Title") as HTMLInputElement).value).toBe(
+    "Retry the flaky upload",
+  );
+  expect((within(dialog).getByLabelText(/^Work item/) as HTMLInputElement).value).toBe("");
 });
 
 // HELD WITH THE REASON where no change can be opened: a live change already

@@ -74,7 +74,8 @@ const trackerDigest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 func offeredTracker() modulesapi.Offer {
 	a := moduleasks.Asks{Hosts: []string{"api.example.com"}, Secrets: []moduleasks.Secret{{Name: "key", Label: "API key"}, {Name: "token", Label: "Token", Agents: true}},
 		Box: []string{"TRACKER_TOKEN"}, Events: []moduleasks.Event{{Did: "Somebody commented", Told: []string{"Answer the comment."}, Wakes: []string{"a"}}}, Servers: []string{"tracker"},
-		Program: true, Accounts: true, Ends: true, Trips: []moduleasks.Trip{{Name: "install", Label: "Install at Acme"}},
+		Program: true, Accounts: true, Ends: true, People: &moduleasks.People{Label: "Tracker user ID", Mention: "@[{id}]"},
+		Trips: []moduleasks.Trip{{Name: "install", Label: "Install at Acme"}},
 		Tools: []moduleasks.Tool{{Name: "comment", About: "Comment on an issue.", Writes: true}, {Name: "find", About: "Search."},
 			{Name: "drop", About: "Delete a space.", Writes: true, Asks: moduleasks.AsksEach, From: "Admin"}},
 		Checks: []moduleasks.Check{{Name: "issue_state", About: "The state of an issue."}},
@@ -97,8 +98,9 @@ func TestAModuleIsInstalledOnlyOnAYes(t *testing.T) {
 			"drop: Delete a space. An administrator allows each call. Only from the access Admin up.\n",
 			"issue_state: The state of an issue.", "Sites, as acme",
 			"the company's own", "domain", "Answer the comment.",
-			"Runs a program of its own on your nodes", "Makes an account for each agent", "Ends what an agent signs in with",
-			"Sends you there to approve", "Install at Acme", trackerDigest, "Install Acme Tracker as tracker?"} {
+			"Runs a program of its own on your nodes", "Makes an account for each agent", "Ends what an agent signs in with", trackerDigest,
+			"Sends you there to approve", "Install at Acme",
+			"Asks each of your people for\n  Tracker user ID\n  Agents name them there as @[{id}]\n", "Install Acme Tracker as tracker?"} {
 			if !strings.Contains(out, want) {
 				t.Errorf("it never shows %q:\n%s", want, out)
 			}

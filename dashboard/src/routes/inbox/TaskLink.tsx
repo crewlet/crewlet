@@ -1,6 +1,6 @@
 /**
  * The task a row or a byline is about, as a link that opens it beside the
- * Inbox.
+ * Inbox. Another tracker's item is its key alone: it has no page here.
  *
  * A REAL LINK EITHER WAY: its `href` is the task's own page, so a middle click
  * or a modified one opens a tab, and a plain click opens the task in the side
@@ -32,8 +32,8 @@ export function TaskLink({
   title,
   glyph = false,
 }: {
-  /** What it opens ([itemAddress]). */
-  item: ItemRef;
+  /** What it opens ([itemAddress]); null for another tracker's item. */
+  item: ItemRef | null;
   /** The key it is named by, or "": a turn's task is addressed by id alone. */
   label: string;
   title?: string | undefined;
@@ -41,6 +41,7 @@ export function TaskLink({
   glyph?: boolean;
 }) {
   const peek = usePeekControls();
+  if (!item) return <span className="mono">{label}</span>;
   const ref: ObjectRef = { kind: "item", id: itemAddress(item) };
   return (
     <Link

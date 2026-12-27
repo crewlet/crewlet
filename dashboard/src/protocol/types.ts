@@ -1735,8 +1735,7 @@ export interface ConfigRole {
   llm?: PhaseLLM;
   llm_review?: ProviderKeys;
   llm_intake?: ProviderKeys;
-  /** A human seat's identities: one per surface, keyed by [HumanContactKey]. */
-  contact?: Record<string, string>;
+  contact?: HumanContact;
   availability?: string;
   /**
    * How an agent seat is drawn: a Crewlet character and a colour, each
@@ -1771,12 +1770,18 @@ export interface ConfigRole {
 }
 
 /**
- * The identities a human seat's `contact` holds, as `org.HumanContact` names
- * them: a Slack member ID, an Atlassian account ID, a GitHub login and a
- * GitLab username. The engine refuses a human seat with none.
+ * The accounts a human seat's `contact` has a field for, as `org.HumanContact`
+ * names them: a Slack member ID, an Atlassian account ID, a GitHub login and a
+ * GitLab username.
  */
 export type HumanContactKey =
   "slack_user_id" | "atlassian_account_id" | "github_login" | "gitlab_username";
+
+/** A human seat's accounts elsewhere. A person with none is reached through the dashboard alone. */
+export type HumanContact = { [K in HumanContactKey]?: string } & {
+  /** The account at each connection to an installed module, by the connection. */
+  accounts?: Record<string, string>;
+};
 
 /**
  * A seat's own integration blocks, as `config.RoleIntegrations` writes them:
