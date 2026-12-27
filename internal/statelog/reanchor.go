@@ -169,8 +169,12 @@ type ReanchorInputs struct {
 	// Regained is what these rows went on without after a trim and the log holds again ([Regained]). It takes
 	// that flag too. Relost is what of that lies below the log's first record on a restored log, nil for none: the
 	// restore can have brought it back, and a trim have taken it again.
-	Regained SkippedRecords
+	Regained RegainedRecords
 	Relost   *GoneRecords
+
+	// Behind is what a PASSED reanchor leaves out behind an earlier one's record that a trim took ([Behind]). It takes
+	// that flag unless the log shows that those writes were refused.
+	Behind VoidBehind
 
 	// Opened is the sequence of THIS node's own record opening the
 	// generation this reanchor would open, left by an earlier attempt that
@@ -1018,6 +1022,10 @@ type ReanchorPlan struct {
 	// NewestVoid is the newest of those, also where they weren't counted to the end.
 	NewestVoid *TailRecord
 
+	// Refused is the refused writes that a PASSED one leaves out behind an earlier reanchor's record that a trim took,
+	// nil for none ([VoidBehind.Refused]). Nobody was asked, so the answer is what says it.
+	Refused *RefusedWrites
+
 	// ReadBefore is what the operator accepted losing with a database replaced before
 	// ([ReanchorInputs.ReadBefore]), nil for nothing.
 	ReadBefore *HeldRecord
@@ -1261,7 +1269,9 @@ func (in ReanchorInputs) beginning() *GoneRecords {
 // repeated one over what other nodes wrote in the generations it skips
 // ([ReanchorInputs.Unheld]). A method of the facts, like
 // [ReanchorInputs.Case], so the status and the transition agree.
-func (in ReanchorInputs) Discarding() error { return in.losing(in.regaining(in.discarding())) }
+func (in ReanchorInputs) Discarding() error {
+	return in.losing(in.behindSaid(in.regaining(in.discarding())))
+}
 
 // discarding is [ReanchorInputs.Discarding] of the log's records alone.
 func (in ReanchorInputs) discarding() error {
@@ -1522,9 +1532,10 @@ func (in ReanchorInputs) permit(guard ReanchorGuard) (ReanchorPlan, error) {
 	}
 	// THEN WHAT IT WOULD DISCARD, which only the operator may accept: before
 	// the fleet guards, as a fact about the log whichever node runs the verb.
-	discards := in.regaining(in.discarding())
+	discards := in.behindSaid(in.regaining(in.discarding()))
 	asks := discards != nil && !guard.Discard
-	if asks && in.Skipped.Newest == nil && in.Regained.Newest == nil && !in.unsure() {
+	if asks && in.Skipped.Newest == nil && in.BroughtBack().Newest == nil && in.Behind.Newest() == nil &&
+		!in.unsure() {
 		return ReanchorPlan{}, in.losing(discards)
 	}
 	if refusal := in.Splitting(); refusal != nil && (!guard.Force || !in.goesOn()) {
@@ -1584,7 +1595,8 @@ func (in ReanchorInputs) permit(guard ReanchorGuard) (ReanchorPlan, error) {
 	if in.Skipped.Newest != nil {
 		plan.Discarded, plan.OpenerGone = in.Skipped.Newest, in.Skipped.OpenerGone
 	}
-	plan.Discarded = newerOf(plan.Discarded, in.Regained.Newest)
+	plan.Discarded = newerOf(newerOf(plan.Discarded, in.BroughtBack().Newest), in.Behind.Newest())
+	plan.Refused = in.Behind.refused()
 	if !in.Skipped.AtLeast {
 		plan.VoidOfEvicted = in.Skipped.Evicted
 	}
@@ -1678,7 +1690,7 @@ func (in ReanchorInputs) permitFollowing(guard ReanchorGuard) (ReanchorPlan, err
 		return ReanchorPlan{}, discards
 	}
 	plan := ReanchorPlan{Generation: in.Followed.Generation, Case: ReanchorReplaced, Cursor: in.Followed.Cursor,
-		From: in.Followed.From, Discarded: newerOf(in.Skipped.Newest, in.Regained.Newest),
+		From: in.Followed.From, Discarded: newerOf(in.Skipped.Newest, in.BroughtBack().Newest),
 		OpenerGone: in.Skipped.OpenerGone, ReadBefore: in.ReadBefore}
 	if in.Followed.Trimmed {
 		plan.OpenerGone = max(plan.OpenerGone, in.Followed.Generation)
@@ -2050,13 +2062,20 @@ func Reanchor(ctx context.Context, d ReanchorDeps, in ReanchorInputs,
 
 	// OVER WHICH ROWS, read before the record that says it.
 	stood, before, _, err := reanchoredCheckpoint(ctx, d.DB, spec.Name)
+	if err == nil && in.ClaimsIdentity && plan.keeps() > 0 {
+		before, err = before.standOn(ctx, d.Domain, spec, d.DB, d.Stream, LogEnds{First: in.FirstSeq, Last: in.LastSeq})
+	}
 	if err != nil {
 		return ReanchorPlan{}, err
 	}
 	missed := missing(before, in, plan)
 	if plan.Opens {
-		before = in.Followed.stands()
+		if before, err = in.Followed.stands().standOn(ctx, d.Domain, spec, d.DB, d.Stream,
+			LogEnds{First: in.FirstSeq, Last: in.LastSeq}); err != nil {
+			return ReanchorPlan{}, err
+		}
 	}
+	before = before.endedBy(gen)
 	var lacked uint64
 	if plan.Case == ReanchorRestored && in.ClaimsIdentity {
 		if lacked, err = lackedFrom(ctx, d.Domain, spec, d.DB, d.Stream, in.Generation, in.FirstSeq,
@@ -2237,7 +2256,10 @@ func Reanchor(ctx context.Context, d ReanchorDeps, in ReanchorInputs,
 		}
 		row := reanchorRow{from: plan.From, staleAfter: plan.StaleAfter, takenOver: takenOver, held: sayRows[0].Held,
 			lacked: lacked, missed: missed}
-		return t.reanchorCursor(post, tx, placed, row, plan.keeps(), d.Now())
+		if err := t.reanchorCursor(post, tx, placed, row, plan.keeps(), d.Now()); err != nil {
+			return err
+		}
+		return t.endReanchors(post, tx, before)
 	}); err != nil {
 		return ReanchorPlan{}, fmt.Errorf("statelog: move %s's checkpoint into "+
 			"generation %d: %w", d.Domain.Name(), gen, err)

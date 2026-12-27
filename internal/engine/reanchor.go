@@ -828,6 +828,11 @@ func (e *Engine) restoredTail(ctx context.Context, running *runningLog, in *stat
 		return reanchorUnread(err, "what %s holds again that this node's rows went on without couldn't be read, "+
 			"so what a reanchor would lose is unknown", stream)
 	}
+	if in.Behind, err = statelog.Behind(ctx, running.domain, running.spec, enc, c.log.estate().Reader(), running.standing(),
+		*in); err != nil {
+		return reanchorUnread(err, "what %s holds behind an earlier reanchor's record that a trim took couldn't be read, "+
+			"so what a reanchor would lose is unknown", stream)
+	}
 	if which != statelog.ReanchorRestored && which != statelog.ReanchorRepeated {
 		if in.Skipped, err = statelog.SkippedBy(ctx, running.domain, running.spec, enc, running.standing(), *in,
 			running.gonePeer(c.log)); err != nil {
@@ -1044,7 +1049,10 @@ func (e *Engine) ReanchorStatusWithin(ctx context.Context, stream string, within
 			view.Discards = in.Skipped.Newest
 		}
 		if view.Discards == nil {
-			view.Discards = in.Regained.Newest
+			view.Discards = in.BroughtBack().Newest
+		}
+		if view.Discards == nil {
+			view.Discards = in.Behind.Newest()
 		}
 	}
 	if left == countedPart {
@@ -1069,7 +1077,8 @@ func trimOf(floor coord.TrimFloor, log jetstream.LogStats, self string) statelog
 	}
 	return statelog.TrimmedAt{Known: true, Generation: floor.Generation, Own: floor.By == self, Floor: floor.Floor,
 		// AS [nextRemoved] TELLS IT.
-		Before: max(floor.Floor, floor.Removed) > log.LastSeq+1}
+		Before: max(floor.Floor, floor.Removed) > log.LastSeq+1, Left: floor.Removed, LeftAt: floor.LeftAt,
+		Opened: statelog.Opener{Seq: floor.OpenedSeq, StoredAt: floor.OpenedAt}}
 }
 
 // pastRows is what of a log's generations is past one node's rows of it: the numbers above

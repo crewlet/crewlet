@@ -956,12 +956,12 @@ func (r *retention) domain(ctx context.Context, running *runningLog, shared flee
 	}
 
 	ends := statelog.LogEnds{First: stats.FirstSeq, Last: stats.LastSeq}
-	decision, newest := decideTrim(in, ends, func(to uint64) (time.Time, error) {
-		return lastRemoved(ctx, running.log, running.domain, to)
+	decision, edge := decideTrim(in, ends, func(to uint64) (trimEdge, error) {
+		return r.edgeOf(ctx, running, to)
 	})
 	r.gauges(name, statelog.ReservationOf(running.domain), stats, decision, shared)
 	first, err := r.apply(ctx, running.log, running.domain, generation, decision, ends,
-		stats.CreatedAt, newest, shared)
+		stats.CreatedAt, edge, shared)
 	if err != nil {
 		return statelog.Position{}, err
 	}
@@ -1125,10 +1125,10 @@ func (r *retention) sweepDeps(running *runningLog) (statelog.SweepDeps, bool) {
 // `behind` meanwhile ([statelog.FloorReplaying]). It answers the log's first
 // surviving sequence, the floor [retention.sweepAnchors] removes below.
 func (r *retention) apply(ctx context.Context, stream *jetstream.DomainLog, domain statelog.Domain,
-	generation uint32, decision statelog.TrimDecision, ends statelog.LogEnds, created, newest time.Time,
+	generation uint32, decision statelog.TrimDecision, ends statelog.LogEnds, created time.Time, edge trimEdge,
 	shared fleetInputs) (uint64, error) {
 
-	if err := r.publish(ctx, domain, generation, decision, ends, created, newest, shared); err != nil {
+	if err := r.publish(ctx, domain, generation, decision, ends, created, edge, shared); err != nil {
 		return 0, err
 	}
 	if !removes(decision, ends) {
@@ -1179,44 +1179,69 @@ func removes(decision statelog.TrimDecision, ends statelog.LogEnds) bool {
 	return !decision.Blocked() && decision.To > ends.First
 }
 
-// lastRemoved is what a trim up to to says of the records it removes
-// ([coord.TrimFloor.RemovedAt]), zero for nothing: the instant of the newest of them on a log
-// that claims no identity, and on every other that of the ONE right below to, none where the
-// broker lost it. The record before it would be another than the one rows ending there read.
-func lastRemoved(ctx context.Context, log *jetstream.DomainLog, domain statelog.Domain, to uint64) (time.Time, error) {
-	if !domain.ClaimsIdentity() {
-		at, _, err := log.Before(ctx, to)
-		return at, err
-	}
-	_, _, at, held, err := log.At(ctx, to-1)
-	if err != nil || !held {
-		return time.Time{}, err
-	}
-	return at, nil
+// trimEdge is what a trim says of the records on both sides of where it leaves the log
+// ([coord.TrimFloor.RemovedAt], [coord.TrimFloor.LeftAt]), zero for nothing.
+type trimEdge struct {
+	// removed is the instant of the newest record it removes on a log that claims no
+	// identity, and on every other that of the ONE right below the edge, none where the broker
+	// lost it. The record before it would be another than the one rows ending there read.
+	removed time.Time
+	// left is, on every other log, that of the record at the edge.
+	left time.Time
+	// opened is there what opened this node's generation ([statelog.OpenedOn]).
+	opened statelog.Opener
 }
 
-// decideTrim is what a tick may remove by in's terms, and what find ([lastRemoved]) answers
+// edgeOf is that of this node's trim of running's log up to to. ITS OPENER IS READ LAST, once the
+// record it leaves was, so that a restore in between can't have the row say both of one log.
+func (r *retention) edgeOf(ctx context.Context, running *runningLog, to uint64) (trimEdge, error) {
+	edge, err := edgeAt(ctx, running.log, running.domain, to)
+	if err == nil && running.domain.ClaimsIdentity() {
+		edge.opened, err = statelog.OpenedOn(ctx, r.estate(), running.log, running.spec.Name)
+	}
+	return edge, err
+}
+
+// edgeAt is what the log says of a trim up to to.
+func edgeAt(ctx context.Context, log *jetstream.DomainLog, domain statelog.Domain, to uint64) (edge trimEdge, err error) {
+	if !domain.ClaimsIdentity() {
+		edge.removed, _, err = log.Before(ctx, to)
+		return edge, err
+	}
+	for seq, at := range map[uint64]*time.Time{to - 1: &edge.removed, to: &edge.left} {
+		_, _, storedAt, held, err := log.At(ctx, seq)
+		if err != nil {
+			return trimEdge{}, err
+		}
+		if held {
+			*at = storedAt
+		}
+	}
+	return edge, nil
+}
+
+// decideTrim is what a tick may remove by in's terms, and what find ([edgeAt]) answers
 // of it for the point they permit. ONE IT CANNOT READ BLOCKS as the age term, published like
 // any block: a purge whose row did not say it would hide a restored log from the rows it was
 // trimmed past.
 func decideTrim(in statelog.TrimInputs, ends statelog.LogEnds,
-	find func(to uint64) (time.Time, error)) (statelog.TrimDecision, time.Time) {
+	find func(to uint64) (trimEdge, error)) (statelog.TrimDecision, trimEdge) {
 
 	decision := statelog.Trim(in.Terms())
 	if !removes(decision, ends) {
-		return decision, time.Time{}
+		return decision, trimEdge{}
 	}
-	newest, err := find(decision.To)
+	edge, err := find(decision.To)
 	if err != nil {
-		in.AgeUnread = fmt.Sprintf("the last record below %d could not be read: %v", decision.To, err)
-		return statelog.Trim(in.Terms()), time.Time{}
+		in.AgeUnread = fmt.Sprintf("what a trim up to %d leaves and removes could not be read: %v", decision.To, err)
+		return statelog.Trim(in.Terms()), trimEdge{}
 	}
-	return decision, newest
+	return decision, edge
 }
 
 // nextRemoved is what a tick publishes of the stream created at created
-// ([coord.TrimFloor.Removed]), newest being what [lastRemoved] answered of what it purges:
-// that, or what an earlier tick did of the same stream. The stream is named also where
+// ([coord.TrimFloor.Removed]) with its instants, edge being what [edgeAt] answered of what it
+// purges: that, or what an earlier tick did of the same stream. The stream is named also where
 // nothing was removed.
 //
 // EXACT is a log whose instant is of the record right below what is named. It goes unsaid
@@ -1227,15 +1252,14 @@ func decideTrim(in statelog.TrimInputs, ends statelog.LogEnds,
 // names no stream, or of a log that came back shorter since ([nextFloor]). With no row, or
 // one of a stream deleted since, no tick has removed any.
 func nextRemoved(previous coord.TrimFloor, had, exact bool, decision statelog.TrimDecision, ends statelog.LogEnds,
-	created, newest time.Time) (uint64, time.Time, time.Time) {
+	created time.Time, edge trimEdge) (removed uint64, at trimEdge, from time.Time) {
 
-	var removed uint64
-	var at time.Time
 	switch {
 	case !had, ofAnotherStream(previous, created):
 	case !previous.RemovedFrom.IsZero() && previous.Removed <= ends.Last+1:
 		if removed = previous.Removed; !exact || ends.First >= removed {
-			at = previous.RemovedAt
+			at = trimEdge{previous.RemovedAt, previous.LeftAt,
+				statelog.Opener{Seq: previous.OpenedSeq, StoredAt: previous.OpenedAt}}
 		}
 	case ends.First > 1:
 		removed = ends.First
@@ -1244,9 +1268,9 @@ func nextRemoved(previous coord.TrimFloor, had, exact bool, decision statelog.Tr
 		removed = max(removed, decision.To)
 		switch {
 		case exact && removed > decision.To:
-			at = time.Time{}
-		case exact || newest.After(at):
-			at = newest
+			at = trimEdge{}
+		case exact || edge.removed.After(at.removed):
+			at = edge
 		}
 	}
 	return removed, at, created.UTC()
@@ -1277,28 +1301,29 @@ func unpurgedSince(previous coord.TrimFloor, had bool, row coord.TrimFloor, ends
 // even once a week, which is the bug the field exists to close. The floor is
 // the other, and it is carried for the reason [nextFloor] gives.
 func (r *retention) publish(ctx context.Context, domain statelog.Domain, generation uint32,
-	decision statelog.TrimDecision, ends statelog.LogEnds, created, newest time.Time, shared fleetInputs) error {
+	decision statelog.TrimDecision, ends statelog.LogEnds, created time.Time, edge trimEdge, shared fleetInputs) error {
 
 	name := domain.Name()
 	previous, had := shared.previous[name]
-	removed, removedAt, removedFrom := nextRemoved(previous, had, domain.ClaimsIdentity(), decision, ends, created, newest)
+	removed, at, removedFrom := nextRemoved(previous, had, domain.ClaimsIdentity(), decision, ends, created, edge)
 	if ofAnotherStream(previous, created) {
 		// NOTHING OF IT IS THIS LOG'S: neither its floor nor how long its trim was blocked.
 		previous, had = coord.TrimFloor{}, false
 	}
-	floor, at, err := nextFloor(previous, had, !domain.ClaimsIdentity(), generation, decision.To, ends)
+	floor, floorGen, err := nextFloor(previous, had, !domain.ClaimsIdentity(), generation, decision.To, ends)
 	if err != nil {
 		return err
 	}
 	row := coord.TrimFloor{
 		Domain:     name,
-		Generation: at,
+		Generation: floorGen,
 		TrimTo:     decision.To,
 		Floor:      floor,
 		BlockedBy:  string(decision.BlockedBy),
 		At:         shared.at,
 		By:         r.nodeID,
-		Removed:    removed, RemovedAt: removedAt, RemovedFrom: removedFrom,
+		Removed:    removed, RemovedAt: at.removed, LeftAt: at.left, RemovedFrom: removedFrom,
+		OpenedSeq: at.opened.Seq, OpenedAt: at.opened.StoredAt,
 	}
 	for _, t := range decision.Terms {
 		row.Terms = append(row.Terms, coord.TrimTerm{

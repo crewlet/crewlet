@@ -1517,7 +1517,7 @@ func (p publishedFloors) removed(domain string, created time.Time, last uint64) 
 	case row.RemovedFrom.IsZero(), row.Removed > last+1:
 		return statelog.Removed{Unstated: true}, nil
 	}
-	return statelog.Removed{Below: row.Removed, NewestAt: row.RemovedAt}, nil
+	return statelog.Removed{Below: row.Removed, NewestAt: row.RemovedAt, LeftAt: row.LeftAt}, nil
 }
 
 // trimWord is what the trim says of domain's log, for whoever compares rows with it.
@@ -1526,7 +1526,7 @@ func (s *stateLog) trimWord(domain statelog.Domain) statelog.TrimWord {
 }
 
 // removedOf reads it. On a log that claims an identity the row's instant is the last removed
-// record's, not the newest one's ([lastRemoved]).
+// record's, not the newest one's ([edgeAt]).
 //
 // A ROW THAT DOES NOT DECODE IS ONE THAT HAS NOT SAID, and no error: its remedy is
 // somebody's ([coord.ErrFloorUnreadable]), and until then an applier would apply nothing.

@@ -119,6 +119,25 @@ func (m missedRecords) less(other missedRecords) missedRecords {
 	return out
 }
 
+// first is where m begins, 0 for none.
+func (m missedRecords) first() uint64 {
+	if len(m) == 0 {
+		return 0
+	}
+	return m[0].From
+}
+
+// past is m but for what lies at last or below.
+func (m missedRecords) past(last uint64) missedRecords {
+	var out missedRecords
+	for _, g := range m {
+		if g.From = max(g.From, last+1); g.From <= g.To {
+			out = append(out, g)
+		}
+	}
+	return out
+}
+
 // all is the one range from the first of them to the last, nil for none.
 func (m missedRecords) all() *GoneRecords {
 	if len(m) == 0 {
@@ -136,10 +155,14 @@ func (m missedRecords) String() string {
 	return strings.Join(said, ", ")
 }
 
-// missed is what rows that stand after these went on without. THE NEWEST SAYS ALL OF IT, those before it included.
+// missed is what rows that stand after these went on without. THE NEWEST SAYS ALL OF IT, those before it included, as
+// long as the log is of its history: a shorter copy cut the list ([reanchorRows.standOn]).
 func (rows reanchorRows) missed() missedRecords {
-	if len(rows) == 0 {
+	switch {
+	case len(rows) == 0:
 		return nil
+	case rows[0].lacking != nil:
+		return rows[0].lacking
 	}
 	return rows[0].missed
 }
@@ -158,8 +181,11 @@ func (rows reanchorRows) without(r ReanchoredRows) missedRecords {
 			continue
 		}
 		// PAST WHERE THESE HAD READ, r's stood further along that tail or on what landed since: nothing says which.
-		out = out.with(math.MaxUint64, MissedRecords{From: own.lacked, To: own.openerSeq - 1,
-			May: r.Held.Seq > own.held.Seq})
+		to := own.openerSeq - 1
+		if own.ended.From > 0 {
+			to = min(to, own.ended.From-1)
+		}
+		out = out.with(math.MaxUint64, MissedRecords{From: own.lacked, To: to, May: r.Held.Seq > own.held.Seq})
 	}
 	var alone missedRecords
 	for _, g := range out {
@@ -214,27 +240,45 @@ func (f *Followed) heldMissed(own reanchorRows, mine HeldRecord, in ReanchorInpu
 		})
 }
 
+// RegainedRecords is what a log holds again ([Regained]): Back what was there before these rows went on without it, and Since
+// what was written later by the log's clock, by a node that hadn't read of their generation.
+type RegainedRecords struct{ Back, Since SkippedRecords }
+
+// BroughtBack is what is asked about as brought back. A CLOCK ONLY CHOOSES THE WORDS: what was stored since is left to the
+// question that names it as such, and is asked about here where none does.
+func (in ReanchorInputs) BroughtBack() SkippedRecords {
+	named, since := newerOf(in.Skipped.Newest, in.Unheld), in.Regained.Since
+	if since.Newest == nil || named != nil && named.Seq >= since.Newest.Seq {
+		return in.Regained.Back
+	}
+	return in.Regained.Back.with(since)
+}
+
 // Regained is what the log holds again of the records that db's rows went on without, and that a reanchor from
 // them makes void with nobody asked, and [ReanchorInputs.Relost]. NONE WHERE A GENERATION RECORD THAT SAYS SO still
 // stands on the log: it was decided then, for every node.
 func Regained(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncoder, db ReadEstate, log VerifiedReader,
-	in ReanchorInputs) (SkippedRecords, *GoneRecords, error) {
+	in ReanchorInputs) (RegainedRecords, *GoneRecords, error) {
 
 	if in.Followed != nil {
 		return in.Followed.Regained, nil, nil // by the records of the generation these rows go on over
 	}
 	if !in.ClaimsIdentity || IdentityOf(in.KeyedTo, in.StreamCreatedAt, !in.KeyedTo.IsZero()) != StreamSame {
-		return SkippedRecords{}, nil, nil
+		return RegainedRecords{}, nil, nil
 	}
-	_, own, _, err := reanchoredCheckpoint(ctx, db, spec.Name)
+	_, stood, _, err := reanchoredCheckpoint(ctx, db, spec.Name)
 	if err != nil {
-		return SkippedRecords{}, nil, err
+		return RegainedRecords{}, nil, err
+	}
+	own, err := stood.standOn(ctx, d, spec, db, log, LogEnds{First: in.FirstSeq, Last: in.LastSeq})
+	if err != nil {
+		return RegainedRecords{}, nil, err
 	}
 	var said missedRecords
-	for _, r := range own {
+	for _, r := range stood {
 		onIt, holdsErr := HoldsRecord(ctx, log, r.openerSeq, r.openerAt)
 		if holdsErr != nil {
-			return SkippedRecords{}, nil, holdsErr
+			return RegainedRecords{}, nil, holdsErr
 		}
 		if onIt {
 			said = r.missed
@@ -256,25 +300,25 @@ func (in ReanchorInputs) relost(missed missedRecords) *GoneRecords {
 
 // regained counts the records of the log that rows which stand after own went on without, but for those that said
 // makes void already. What own's reanchors dropped for another reason isn't regained either, nor is a generation record,
-// which wrote no row that anybody could lose. WHAT WAS STORED AFTER own's NEWEST REANCHOR IS ANOTHER RECORD: a restored log
-// gives the sequences past its end out again.
+// which wrote no row that anybody could lose. WHAT WAS WRITTEN SINCE own's NEWEST REANCHOR IS ANOTHER RECORD, apart from
+// the others: a restored log gives the sequences past its end out again.
 func regained(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncoder, log VerifiedReader, in ReanchorInputs,
-	own reanchorRows, said missedRecords) (SkippedRecords, error) {
+	own reanchorRows, said missedRecords) (RegainedRecords, error) {
 
-	out, dropped := SkippedRecords{}, slices.Clone(own)
+	out, dropped := RegainedRecords{}, slices.Clone(own)
 	for i := range dropped {
-		dropped[i].missed = nil
+		dropped[i].missed, dropped[i].lacking = nil, nil
 	}
-	since := func(stored time.Time) bool { return !own[0].openerAt.IsZero() && stored.After(own[0].openerAt) }
 	for _, g := range own.missed() {
 		last, after := min(g.To, in.LastSeq), max(g.From, in.FirstSeq, 1)-1
 		if last <= after {
 			continue
 		}
+		since := SkippedRecords{}
 		found, err := countSkipped(ctx, log, last, after,
 			func(_ context.Context, seq uint64, read loggedRecord) (*TailRecord, bool, error) {
 				env, err := read.envelope(d, spec, seq, "whether it writes rows")
-				if err != nil || since(read.storedAt) || !g.lacks(env.Gen, seq) || said.lacks(env.Gen, seq) || frameworkRecord(env.Subject.Kind) || d.NodeGate(env) {
+				if err != nil || !g.lacks(env.Gen, seq) || said.lacks(env.Gen, seq) || frameworkRecord(env.Subject.Kind) || d.NodeGate(env) {
 					return nil, false, err
 				}
 				if _, void := dropped.voids(env.Gen, seq, false); void {
@@ -283,9 +327,14 @@ func regained(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEnco
 				if opener, _ := enc.GenerationSubject(env.Gen); read.subject == wireSubject(spec.SubjectPrefix, opener) {
 					return nil, false, nil
 				}
-				return tailRecordOf(env, seq, read), false, nil
+				rec := tailRecordOf(env, seq, read)
+				if read.storedAt.After(own[0].openerAt) {
+					since = since.with(SkippedRecords{Newest: rec, Records: 1, Writers: []string{rec.Writer}})
+					return nil, false, nil
+				}
+				return rec, false, nil
 			})
-		out = out.with(found)
+		out.Back, out.Since = out.Back.with(found), out.Since.with(since)
 		if err != nil {
 			return out, err
 		}
@@ -296,7 +345,7 @@ func regained(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEnco
 // regaining is refusal, which may be nil, and what the log holds again that these rows went on without, or has lost
 // again: ONE FLAG ACCEPTS ALL OF IT, so one refusal says it.
 func (in ReanchorInputs) regaining(refusal error) error {
-	if lost := in.Regained; lost.Newest != nil {
+	if lost := in.BroughtBack(); lost.Newest != nil {
 		refusal = in.regainedSaid(refusal, lost)
 	}
 	if refusal == nil || in.Relost == nil {
