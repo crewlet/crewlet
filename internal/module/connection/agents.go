@@ -140,7 +140,7 @@ func (v vendor) StepsFor(in seataccess.StepsInput) []seataccess.Step {
 		if have.CredentialGone || op == seataccess.OpLevel && !v.hasLevels() {
 			return nil
 		}
-		step.Verb, step.Text = v.usual(in)
+		step = v.worded(in, seataccess.ByYou)[0]
 	case seataccess.OpDisable:
 		step.Verb, step.By = seataccess.VerbRevoke, seataccess.ByCrewlet
 		step.Text = "Forget what it signs in to " + v.Module.Title + " with"
@@ -288,6 +288,9 @@ func (v vendor) levelNamed(value string) string {
 	return value
 }
 
+	if agent := s.Module.Agent; agent != nil && agent.Access != nil {
+		out.Refused = agent.Access.Never
+	}
 // Findings is each agent's credential that ends soon ([seataccess.Reporter]).
 func (s *session) Findings() []integration.Finding { return s.ending }
 
@@ -624,7 +627,10 @@ func (s *session) Apply(ctx context.Context, in seataccess.ApplyInput) (seatacce
 		}
 		return waits(finish)
 	case seataccess.OpLevel:
-		has := "no level that Crewlet knows"
+		has, how := "no level that Crewlet knows", "Change it there"
+		if len(s.saysHow(in.Step.Op)) > 0 {
+			how = strings.TrimRight(in.Step.Text, ".")
+		}
 		if in.Have.Level != "" {
 			has = "the level " + s.levelIn(s.levels(), in.Have.Level)
 		}

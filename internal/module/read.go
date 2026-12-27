@@ -68,6 +68,9 @@ type reader struct {
 	root    at
 	account at
 
+	// levelPlaces are what an agent's words may name of its level.
+	levelPlaces []string
+
 	// accountKeys is what the file says of an agent's account, by key, and the whole of it.
 	accountKeys map[string]at
 

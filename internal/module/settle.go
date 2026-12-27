@@ -162,6 +162,7 @@ func (r *reader) settle(d *Definition) {
 	if d.Agent != nil {
 		values[agentHalf] = r.declare(agentHalf, &d.Agent.Party)
 	}
+	r.levelPlaces = d.levelPlaces()
 	perAgent, byFile := map[string]bool{}, map[string]bool{}
 	for _, o := range r.outgoing {
 		byFile[o.as] = true
@@ -271,6 +272,9 @@ func (r *reader) settleUse(u use, values map[half]map[string]*held) {
 		}
 	}
 	if v == nil || isFurther && !v.hasFurther(further, u.spot.optional) {
+	if v == nil && u.spot.shown && u.spot.half == agentHalf && scope == agentHalf.String() && slices.Contains(r.levelPlaces, name) {
+		return
+	}
 		u.at.fail("names {%s}, which nothing here fills%s", u.place, known(u, values))
 		return
 	}
