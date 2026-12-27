@@ -29,6 +29,7 @@ var readRoutes = []catalog.Route{
 	{Pattern: "GET /config/roles/{id}"},
 	{Pattern: "GET /diagnostics/errors"},
 	{Pattern: "GET /events"},
+	{Pattern: "GET /fleet/log/{node}"},
 	{Pattern: "GET /integrations"},
 	{Pattern: "GET /llm/entries"},
 	{Pattern: "GET /mcp-servers"},
@@ -162,7 +163,10 @@ func realAnswers(t *testing.T) map[string]any {
 			"kind": "datadog", "lane": "datadog", "integration": "Datadog", "handle": "sre", "name": "SRE",
 			"status": "refused", "status_label": "Refused", "grant": "Datadog Admin Role",
 			"refusal": "Forbidden: missing user_access_manage"},
-		// WHAT WHOEVER ANSWERED A SERVER SAID, in what it keeps of each failure.
+		// WHAT WHOEVER ANSWERED A SERVER SAID, in its log and in what it keeps of each failure.
+		"GET /fleet/log/{node}": map[string]any{"node": "core-1", "total": 1, "lines": []any{map[string]any{
+			"at": "2026-10-24T09:00:00Z", "level": "error", "component": "mcp", "name": "mcp_server_down",
+			"error": "402: buy more seats", "said": "server=crm"}}},
 		"GET /diagnostics/errors": map[string]any{"silent": []any{}, "errors": []any{map[string]any{
 			"name": "mcp_server_down", "component": "mcp", "lines": 3, "nodes": []any{map[string]any{
 				"node": "core-1", "lines": 3, "said": `server=crm error="402: buy more seats"`}}}}},
@@ -318,7 +322,7 @@ func TestAGenericReadIsCardedAsTheThingItReads(t *testing.T) {
 // no body carries nobody's words, and is the read's own trust whatever its
 // route. Mutation: drop the generic read's TrustOf, read the event log by the
 // hosted rule, or drop `/agents/{id}/sessions`, a finding's steps, an integrations route
-// or a server's errors from outsideRoutes, and that route reads as a colleague's; label the read itself
+// or a server's log from outsideRoutes, and that route reads as a colleague's; label the read itself
 // external and the empty answer does.
 func TestAGenericReadIsFencedAtTheTrustItsRouteEarns(t *testing.T) {
 	t.Parallel()
@@ -351,6 +355,7 @@ func TestAGenericReadIsFencedAtTheTrustItsRouteEarns(t *testing.T) {
 		{"GET /setup/integrations/{kind}/access", true, provenance.TrustExternal},
 		{"GET /setup/integrations/{kind}/access/seats/{handle}/{lane}", true, provenance.TrustExternal},
 		// AND WHAT A SERVER, A MODEL OR A TOOL SERVER SAYS OF A FAILURE is said by whoever answered.
+		{"GET /fleet/log/{node}", true, provenance.TrustExternal},
 		{"GET /diagnostics/errors", true, provenance.TrustExternal},
 		{"GET /mcp-servers", true, provenance.TrustExternal},
 		{"GET /llm/entries", true, provenance.TrustExternal},

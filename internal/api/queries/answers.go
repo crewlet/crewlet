@@ -329,6 +329,9 @@ type Sources struct {
 	// leaves `away` out of the answer.
 	FleetNodes AwayLister
 
+	// NodeLogs is what each node logged. Nil leaves `node_log` unregistered.
+	NodeLogs NodeLogs
+
 	// Meets is the fleet's meet record ([MeetRecords]). Nil leaves `meets`
 	// and `meet` unregistered.
 	Meets MeetRecords
@@ -1330,6 +1333,10 @@ func Register(r *Registry, s Sources) {
 		// WHAT EACH NODE'S MACHINE DID, the reader's of the fleet it is of.
 		r.Register("machine_histories", Requires(iam.GrantAdmin), s.machineHistories)
 		r.Register("machine_history", Requires(iam.GrantAdmin), s.machineHistory)
+	}
+	if s.NodeLogs != nil {
+		// WHAT ONE NODE LOGGED: admin's, as the errors of all of them are.
+		r.Register("node_log", Requires(iam.GrantAdmin), s.nodeLog)
 	}
 	if s.Config != nil {
 		// ADMIN'S, all four. Reading the config document exposes the
