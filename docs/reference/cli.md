@@ -75,7 +75,7 @@ subcommand below is served by it.
 | `crewlet module add <name\|address[:version]\|file> [-name NAME] [-yes]` | Show what a module asks for and, on a yes, install it or change it to that version |
 | `crewlet module remove <name> [-yes]` | Remove an installed module |
 | `crewlet module pack <dir> [-o FILE]` | Write a module's folder as one package file |
-| `crewlet module push <dir\|file> <address>` | Publish a module to a container registry, under its own version |
+| `crewlet module push <dir\|file> <address> [-check]` | Publish a module to a container registry, under its own version |
 | `crewlet module store <dir> [address]` | Check a store's folder, or sign the list of its modules and publish it |
 | `crewlet secrets keygen [-key-id ID]` | Generate a fresh encryption-keyring key and the `crewlet.yaml` snippet to install it |
 | `crewlet secrets set <NAME>...` | Store one encrypted secret, or several as one write, in the [secret store](../concepts/secret-store.md); the engine resolves `${NAME}` from it ahead of the environment and a running node re-activates the revision that reads it. `admin` through a node |
@@ -1071,10 +1071,14 @@ Checks the module in `DIR` as the engine will and writes it as one file, `NAME-V
 ### `crewlet module push`
 
 ```
-CREWLET_REGISTRY_USER=acme CREWLET_REGISTRY_TOKEN=... crewlet module push DIR ghcr.io/acme/crewlet-stripe
+CREWLET_REGISTRY_USER=acme CREWLET_REGISTRY_TOKEN=... crewlet module push DIR ghcr.io/acme/crewlet-stripe [-check]
 ```
 
-Publishes a folder or a packed file to a container registry, as the version `module.yaml` says. Publishing the same package again changes nothing, and a version that is already there with other bytes is refused: give the module a new version. Make the repository public at the registry, since a company's nodes read it without a sign-in.
+Publishes a folder or a packed file to a container registry, as the version `module.yaml` says. Publishing the same package again changes nothing, and a version that is already there with other bytes is refused: give the module a new version.
+
+A company's nodes read the package without a sign-in, so the command then reads it back that way. A registry may keep a new repository to its owner: the command then fails and says so. Make the repository public there, and run it again.
+
+`-check` publishes nothing. It fails where this version is already there with other bytes, so a module's own pipeline can find a change without a new version before it is merged.
 
 ### `crewlet module store`
 
@@ -1094,7 +1098,7 @@ versions:
     digest: "sha256:9f2c…"     # as crewlet module push prints it
 ```
 
-The command fetches every version named, checks it as the engine will, and reads its title, logo, README, licence and what it asks for out of the package. Without an address it stops there, so a pull request can be checked without the key. With one it signs the list and publishes it, in place of the one before. The key is an Ed25519 private key as `openssl genpkey -algorithm ed25519` writes it. An engine takes a list only from a key it ships.
+The command fetches every version named, checks it as the engine will, and reads its title, logo, README, licence and what it asks for out of the package. Without an address it stops there, so a pull request can be checked without the key. With one it signs the list and publishes it, in place of the one before, and reads it back as [`push`](#crewlet-module-push) does. The key is an Ed25519 private key as `openssl genpkey -algorithm ed25519` writes it. An engine takes a list only from a key it ships.
 
 ---
 

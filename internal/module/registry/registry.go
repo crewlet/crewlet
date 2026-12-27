@@ -21,11 +21,14 @@
 //
 // Sign-in is the token a registry gives anybody. A company's own private
 // module, and a registry on a private address, are added as a file instead, so
-// no company document holds a registry's credential.
+// no company document holds a registry's credential. Only an author signs in as
+// somebody, to publish ([Client.Push]) and to look at what they published
+// ([Client.Published]).
 package registry
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -136,7 +139,12 @@ func (r Reference) api(path string) string {
 }
 
 // Client asks registries.
-type Client struct{ http *http.Client }
+type Client struct {
+	http *http.Client
+
+	// login is who it reads as, empty for anybody.
+	login Login
+}
 
 // New is a client over the public-address guard.
 func New() *Client { return over(httpx.Guarded(0)) }
@@ -283,19 +291,19 @@ func (c *Client) fetch(ctx context.Context, r Reference, digest string) ([]byte,
 	return archive, nil
 }
 
-// read answers one path of r's repository whole, signing in as anybody where
-// the registry asks for that.
+// read answers one path of r's repository whole, signing in where the registry
+// asks for that.
 func (c *Client) read(ctx context.Context, r Reference, path string, most int64, accept ...string) ([]byte, error) {
 	data, err := c.get(ctx, r.api(path), "", most, accept)
 	var asked *signIn
 	if !errors.As(err, &asked) {
 		return data, err
 	}
-	token, err := c.token(ctx, asked.challenge, r, "pull", "")
+	auth, err := c.authorize(ctx, asked.challenge, r, "pull")
 	if err != nil {
 		return nil, err
 	}
-	return c.get(ctx, r.api(path), "Bearer "+token, most, accept)
+	return c.get(ctx, r.api(path), auth, most, accept)
 }
 
 // signIn is a registry asking who is there. One that asks again after a token
@@ -354,6 +362,23 @@ func (c *Client) get(ctx context.Context, address, auth string, most int64, acce
 		return nil, tooLarge(int64(len(data)), most)
 	}
 	return data, nil
+}
+
+// authorize trades a registry's challenge for what the next request carries, for
+// actions on r's repository.
+func (c *Client) authorize(ctx context.Context, challenge string, r Reference, actions string) (string, error) {
+	var basic string
+	if c.login.Token != "" {
+		basic = "Basic " + base64.StdEncoding.EncodeToString([]byte(c.login.User+":"+c.login.Token))
+		if scheme, _, _ := strings.Cut(challenge, " "); strings.EqualFold(scheme, "Basic") {
+			return basic, nil
+		}
+	}
+	token, err := c.token(ctx, challenge, r, actions, basic)
+	if err != nil {
+		return "", err
+	}
+	return "Bearer " + token, nil
 }
 
 // token signs in where the registry's challenge says, for actions on r's
