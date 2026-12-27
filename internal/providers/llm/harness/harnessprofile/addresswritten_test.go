@@ -823,13 +823,18 @@ func TestAnEndpointWithItsOwnKeyIsNoneOfTheProviders(t *testing.T) {
 		if err != nil || (string(got.Content) == tc.file) != tc.stays {
 			t.Errorf("%s: want it to stay: %v (%v), in\n%s", name, tc.stays, err, got.Content)
 		}
+		for line := range strings.Lines(string(got.Content)) {
+			if !tc.stays && !strings.Contains(line, "#") && strings.Contains(line, "https://own.example.com") {
+				t.Errorf("%s: its address stays, in\n%s", name, got.Content)
+			}
+		}
 	}
 }
 
 // WHAT A KILLED RUN'S SAVE LEFT EMPTY OF THE LAUNCH'S PROVIDER GOES BEFORE A PERSON'S SETTINGS ARE JUDGED, with
 // no mark of it left, and nothing else does; alone it is said to be all, since a file that can't be changed may keep it.
 //
-// Mutations, each red: judge the file with it; take an entry that is no mapping, or one of another provider;
+// Mutations, each red: judge the file with it; take an entry that is no mapping, a name alone too, or one of another provider;
 // leave a part with nothing in it; take a comment along; say that it is all where more changed.
 func TestWhatASaveLeftEmptyGoesWithNoMark(t *testing.T) {
 	t.Parallel()
@@ -846,6 +851,8 @@ func TestWhatASaveLeftEmptyGoesWithNoMark(t *testing.T) {
 		"in lines":          {"providers:\n  claude:\n    # mine\n    extra_headers: {}\n" + mine, "providers:\n    # mine\n" + mine, true},
 		"within one line":   {"providers: {anthropic: {}, other: {request_timeout_seconds: 60}}\nx: 1\n", "providers:\n  other: {request_timeout_seconds: 60}\nx: 1\n", true},
 		"another's":         {"providers:\n  openrouter: {}\nx: 1\n", "providers:\n  openrouter: {}\nx: 1\n", false},
+		"a name alone": {"providers:\n  anthropic:\n" + mine + "x: 1\n",
+			"providers:\n  " + markOf(whyEntry(nil, "providers")) + "anthropic:\n" + mine + "x: 1\n", false},
 		"beside one that goes": {"providers:\n  anthropic: {}\n" + mine + "  claude:\n    api_key: own-key-0123\n",
 			"providers:\n" + mine + "  " + markOf(whyEntry([]string{"providers[1].api_key"}, "providers")) + "claude:\n  #  api_key: own-key-0123\n", false},
 	} {
