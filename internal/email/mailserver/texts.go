@@ -75,9 +75,6 @@ type text struct {
 
 // begin makes the file of a new one, where there is room for any of it.
 func (all *texts) begin(from email.Network) (*text, error) {
-	if all.folder == "" {
-		return nil, errors.New("Options.Folder is missing, in which emails lie on their way in")
-	}
 	if err := all.room(from); err != nil {
 		return nil, err
 	}
@@ -119,6 +116,9 @@ func (t *text) take(ctx context.Context, message io.Reader) error {
 
 // room is nil where there is some for one more from a network.
 func (all *texts) room(from email.Network) error {
+	if all.folder == "" {
+		return errors.New("Options.Folder is missing, in which emails lie on their way in")
+	}
 	return all.grow(&text{from: from}, 1)
 }
 

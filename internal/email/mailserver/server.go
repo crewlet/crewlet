@@ -29,7 +29,7 @@ type Options struct {
 	// (`email.server_name`), as the company's settings have it now. [Server.Serve] needs it.
 	Name func() string
 	// Folder is where the texts of emails lie on their way in, which has to be on a disk: the
-	// one of the engine's store. [Server.Keep] needs it.
+	// one of the engine's store. [Server.Keep] and [Server.Serve] need it.
 	Folder string
 	// Metrics counts the processes and the questions. Nil counts nothing.
 	Metrics *metrics.Recorder

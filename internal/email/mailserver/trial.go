@@ -17,6 +17,7 @@ import (
 
 	"github.com/emersion/go-msgauth/dkim"
 
+	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/mailproof"
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/email/smtptalk"
@@ -123,7 +124,8 @@ func (s *Server) try(ctx context.Context, t trial) error {
 func (s *Server) carry(ctx context.Context, t trial, letter string) (*trialDoor, error) {
 	from, wrong := mailtext.ParseAddress(t.from)
 	to, bad := mailtext.ParseAddress(t.to)
-	if err := errors.Join(wrong, bad); err != nil {
+	// Without a place for it the other half would hear so, and not why.
+	if err := errors.Join(wrong, bad, s.texts.room(email.NetworkOf(t.client))); err != nil {
 		return nil, err
 	}
 	out, in, err := loopback(ctx)
