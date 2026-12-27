@@ -14,7 +14,12 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'histc 11000256 11000273 11000337 11000398'
+          - 'suite ./internal/statelog ./internal/docsgate ./internal/commentgate'
+          - 'cases'
+          - 'look ./internal/engine 'RightBelowATrim|TestALogThatThisNodeNeverRead|TestADonorRight|Reanchor|Rebuilt|TestAFloor|Checkpoint|Unverified' 60'
+          - 'brkset u1-damaged-is-waited-for u2-damaged-names-every-log u6-any-evicted-node-named u9-truncation-says-now u10-trim-term-says-holds'
+          - 'brkset u3-right-below-promised-all u4-replay-promised-always u5-evicted-writer-unnamed'
+          - 'brkset u7-status-reads-others-late u8-warn-without-a-way'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -23,7 +28,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 70a715a507697053e2e077cb2158fe2696a7f750
+          ref: 80392d98dc0b6c41655b563fcce37221e324d975
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
