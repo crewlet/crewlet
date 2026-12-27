@@ -301,6 +301,8 @@ func (e *Engine) backupOptions() (backup.Options, error) {
 		// one fleet store the trim's backup term and the backup alarm read.
 		Holds:   e.backends.Fleet,
 		Backups: e.backends.Fleet,
+		// Every node's row, read before the first copy.
+		Register: e.backends.Fleet,
 		// The resolved id, never the raw node.id field: it keys this node's
 		// trim hold and its announced backup point.
 		NodeID: e.Node().ID(),

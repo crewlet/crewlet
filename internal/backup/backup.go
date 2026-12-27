@@ -349,6 +349,13 @@ type Manifest struct {
 	// describing it, and the live cursor names where the node was when the copy
 	// STARTED. A restore replays the log from it.
 	Domains map[string]statelog.Position `json:"domains,omitempty"`
+
+	// Positions is every node's row of the positions register as it stood BEFORE THE FIRST
+	// COPY, by its key there. The register's bucket is copied after the logs, so on a fleet
+	// that writes it names records the copied logs don't hold; what these name, they do, and
+	// a restore puts them back. Nil without Streams: the register comes back with the
+	// cluster's own restore then.
+	Positions map[string]coord.NodePositions `json:"positions,omitzero"`
 }
 
 // StoreArtifact describes one database copy inside a backup.
@@ -441,6 +448,10 @@ type Options struct {
 	// assertion (see the package doc) is what makes a hold that failed
 	// loud, as a refused backup rather than an unrestorable one.
 	Holds coord.HoldRegister
+
+	// Register is where every node's row is read before the first copy
+	// ([Manifest.Positions]). Required with a Conn.
+	Register PositionReader
 
 	// Backups is where a finished copy is announced to the fleet. Required,
 	// exactly as Holds is.
@@ -549,6 +560,11 @@ func HoldingFor(replicated bool) EstateHolding {
 	return HoldsNodeOnly
 }
 
+// PositionReader lists every node's row of the positions register.
+type PositionReader interface {
+	Positions(ctx context.Context) ([]coord.NodePositions, error)
+}
+
 // Service takes backups.
 type Service struct {
 	store   *store.DB
@@ -558,6 +574,7 @@ type Service struct {
 	timing  jsprovision.Timing
 	holds   coord.HoldRegister
 	backups coord.BackupRegister
+	rows    PositionReader
 	nodeID  string
 	objects *Objects
 	// tables is the declared tables a copy is read against —
@@ -644,6 +661,9 @@ func New(opts Options) (*Service, error) {
 		return nil, errors.New("backup: Options.API is required with a Conn: the " +
 			"stream snapshots are raw requests, and only the API names where " +
 			"they are answered")
+	case opts.Conn != nil && opts.Register == nil:
+		return nil, errors.New("backup: Options.Register is required with a Conn: what each " +
+			"node's row said before the first copy is what a restore puts back")
 	}
 	if opts.Conn != nil {
 		if err := opts.Timing.Unset(); err != nil {
@@ -678,7 +698,7 @@ func New(opts Options) (*Service, error) {
 		now = func() time.Time { return time.Now().UTC() }
 	}
 	return &Service{store: opts.Store, holding: opts.Estate, conn: opts.Conn, api: opts.API, timing: opts.Timing, holds: opts.Holds,
-		backups: opts.Backups, nodeID: opts.NodeID, objects: opts.Objects,
+		backups: opts.Backups, rows: opts.Register, nodeID: opts.NodeID, objects: opts.Objects,
 		tables: references.All, ring: opts.Keyring, logs: slices.Clone(opts.Logs), goneBelow: opts.GoneBelow, closing: opts.Closing,
 		metrics: opts.Metrics, now: now, clock: opts.Clock, streamDir: opts.StreamDir, boxes: opts.Boxes,
 		volumeFree: machine.FreeBytes, sameVolume: machine.SameVolume}, nil
@@ -729,6 +749,22 @@ func (s *Service) placed(rows map[string]statelog.Position, where string) (
 				"build registers no domain for, so a restore by it would never replay "+
 				"that log; take the backup with the build that wrote the file", where, stream)
 		}
+	}
+	return out, nil
+}
+
+// positions is every node's row of the register now, by its key. ONE THAT CAN'T BE READ FAILS THE
+// BACKUP: left out, a restore would take its node for one that had never read anything.
+func (s *Service) positions(ctx context.Context) (map[string]coord.NodePositions, error) {
+	rows, err := s.rows.Positions(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("backup: read where every node stands, before the first copy: %w", err)
+	}
+	out := make(map[string]coord.NodePositions, len(rows))
+	for _, row := range rows {
+		// The store's instant isn't in the row, and by it an engine last ran there.
+		row.LastRan = row.Ran()
+		out[coord.PositionKey(row.NodeID)] = row
 	}
 	return out, nil
 }
@@ -833,6 +869,12 @@ func (s *Service) take(ctx context.Context, dir string, scheduled bool) (_ Manif
 		return Manifest{}, err
 	}
 	defer release()
+
+	if s.conn != nil {
+		if manifest.Positions, err = s.positions(ctx); err != nil {
+			return Manifest{}, err
+		}
+	}
 
 	// THE STORE FIRST, and the order is a decision rather than a
 	// convenience — see the package doc. A store copy older than the

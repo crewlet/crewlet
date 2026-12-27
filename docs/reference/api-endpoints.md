@@ -10923,11 +10923,12 @@ curl -X POST -H "Authorization: Bearer $CREWLET_API_TOKEN" \
   "streams": [
     {"name": "CREWLET_AGENT", "file": "streams/CREWLET_AGENT.snapshot",
      "bytes": 1087, "messages": 5, "config": {…}, "state": {…}}
-  ]
+  ],
+  "positions": {"node.node-0": {…}}
 }
 ```
 
-The answer is the directory (`dir`) and the **manifest**, also written there as `manifest.json`; its presence marks the backup complete. A failure anywhere leaves the directory without one, because a backup missing an estate is unrestorable rather than partial.
+The answer is the directory (`dir`) and the **manifest**, also written there as `manifest.json`; its presence marks the backup complete. `positions` is every node's row of the positions register from before the first copy, for [a restore](../guides/backup.md#what-crewlet-backup-produces) to put back. A failure anywhere leaves the directory without one, because a backup missing an estate is unrestorable rather than partial.
 
 The route exists because the state is reachable only from inside the engine: the store is locked to the engine's process (the driver refuses a second process on a database file) and the embedded broker binds no socket. `crewlet backup` is a client of this route.
 

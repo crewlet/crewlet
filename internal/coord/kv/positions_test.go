@@ -93,6 +93,63 @@ func TestALaterBuildsRecordOfWhatItReadsIsReadPastThisBuildsBounds(t *testing.T)
 	}
 }
 
+// A RESTORED REGISTER SAYS WHAT THE BACKUP READ BEFORE ITS FIRST COPY: a row written since is put back as its
+// node stamped it then, with no acknowledgement to measure a clock by, one that can't be read is replaced, and a node
+// that wrote its first since has none. A ROW NOBODY WROTE SINCE KEEPS THE STORE'S INSTANT: a new one would say that a
+// retired node had come back.
+//
+// Mutations: write every row; keep the acknowledgement; drop the stamp; leave the newcomer's row.
+func TestARestoredRegisterSaysWhatWasReadBeforeTheCopies(t *testing.T) {
+	t.Parallel()
+	ctx, store := t.Context(), openFleet(t, embeddedNATS(t))
+	at := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	put := func(node string, at time.Time, seq uint64) coord.NodePositions {
+		t.Helper()
+		row := coord.NodePositions{NodeID: node, At: at, AckWithin: time.Millisecond,
+			Domains: map[string]coord.DomainPosition{"iam": {Seq: seq, AppliedThrough: seq}}}
+		if err := store.PutPositions(ctx, row); err != nil {
+			t.Fatal(err)
+		}
+		return row
+	}
+	rows := map[string]coord.NodePositions{}
+	for _, node := range []string{"retired", "busy", "damaged"} {
+		rows[coord.PositionKey(node)] = put(node, at, 3)
+	}
+	retired, _, err := store.PositionsOf(ctx, "retired")
+	if err != nil {
+		t.Fatal(err)
+	}
+	put("busy", at.Add(time.Minute), 9)
+	put("newcomer", at.Add(time.Minute), 9)
+	if _, err := store.positions.Put(ctx, coord.PositionKey("damaged"), []byte("{")); err != nil {
+		t.Fatal(err)
+	}
+
+	if changed, err := store.RestorePositions(ctx, rows); err != nil || changed != 3 {
+		t.Fatalf("the restore changed %d rows (%v), want busy's, damaged's and newcomer's", changed, err)
+	}
+	got, err := store.Positions(ctx)
+	if err != nil || len(got) != len(rows) {
+		t.Fatalf("the register holds %+v (%v), want a row for each of %d nodes", got, err, len(rows))
+	}
+	for _, row := range got {
+		if row.Domains["iam"].Seq != 3 {
+			t.Errorf("%s's row stands at %d, want 3", row.NodeID, row.Domains["iam"].Seq)
+		}
+		if !row.At.Equal(at) {
+			t.Errorf("%s's row says that its node stamped it at %v, want %v", row.NodeID, row.At, at)
+		}
+		if row.NodeID == "retired" {
+			if row.StoredAt != retired.StoredAt {
+				t.Errorf("the retired node's row is from %v, want it as it was at %v", row.StoredAt, retired.StoredAt)
+			}
+		} else if row.AckWithin != 0 {
+			t.Errorf("%s's row measures a clock: acknowledged within %v", row.NodeID, row.AckWithin)
+		}
+	}
+}
+
 // THE POSITIONS REGISTER HAS NO TTL, and this is the case that says why.
 //
 // Every other bucket expires its keys (that is what a lease, claim or window

@@ -76,6 +76,62 @@ func (f *FleetStore) PositionsOf(ctx context.Context, nodeID string) (coord.Node
 	return row, err == nil, err
 }
 
+// RestorePositions makes the nodes' rows of a restored register say what rows, by key, says: what a backup read
+// before it copied any log. The bucket's own copy is from after the logs', so a row there names records that no
+// restored log holds. It answers how many it changed. NOT IN [coord.PositionRegister]: no node writes another's row.
+//
+// A ROW NOBODY WROTE SINCE STAYS AS IT IS, with the instant the store took it, which a retirement is judged by. The
+// others keep their writer's stamp, since that is when the node said so, without its acknowledgement: beside the new
+// instant the stamp measures no clock. A node with no row in rows wrote its first while the backup ran: it has none
+// again until it starts.
+func (f *FleetStore) RestorePositions(ctx context.Context, rows map[string]coord.NodePositions) (int, error) {
+	held := map[string]time.Time{} // by node
+	err := f.eachPositionKey(ctx, coord.PositionClass, "the restored log positions",
+		func(key string, value []byte, stored coord.Stored[coord.InPositions]) error {
+			row, err := positionRow(key, value, stored)
+			if err != nil {
+				row.At = time.Time{} // no write that rows holds
+			}
+			segments, _ := coord.DocumentSegments(key) // two of them, or the walk had skipped it
+			held[segments[1]] = row.At
+			return nil
+		})
+	if err != nil {
+		return 0, err
+	}
+	changed := 0
+	for key, row := range rows {
+		if key != coord.PositionKey(row.NodeID) {
+			return changed, fmt.Errorf("coord: the positions row under %s names the node %s", key, row.NodeID)
+		}
+		if err := row.Validate(); err != nil {
+			return changed, err
+		}
+		if at, found := held[row.NodeID]; found && !at.IsZero() && at.Equal(row.At) {
+			continue
+		}
+		row.AckWithin = 0
+		body, err := json.Marshal(row)
+		if err != nil {
+			return changed, fmt.Errorf("coord: encode the positions of node %s: %w", row.NodeID, err)
+		}
+		if _, err := f.positions.Put(ctx, coord.PositionKey(row.NodeID), body); err != nil {
+			return changed, unavailable("write a node's restored log positions", err)
+		}
+		changed++
+	}
+	for node := range held {
+		if _, had := rows[coord.PositionKey(node)]; had {
+			continue
+		}
+		if err := f.positions.Purge(ctx, coord.PositionKey(node)); err != nil {
+			return changed, unavailable("remove the row of a node that the backup found none of", err)
+		}
+		changed++
+	}
+	return changed, nil
+}
+
 // positionRow decodes a node's row, stored at stored.
 func positionRow(key string, value []byte, stored coord.Stored[coord.InPositions]) (coord.NodePositions, error) {
 	var row coord.NodePositions

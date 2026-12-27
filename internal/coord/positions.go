@@ -55,7 +55,7 @@ type DomainPosition struct {
 	// placed this node's checkpoint, while its rows have not consumed it: every copy of
 	// the log holds the record at that checkpoint, and only this node's history holds
 	// this one. Zero for none. [DomainPosition.Judged] is how a peer reads them.
-	OpenerSeq      uint64    `json:"opener_seq,omitempty"`
+	OpenerSeq      uint64    `json:"opener_seq,omitempty"` //wiregate:absent-is-zero rows that no reanchor opened
 	OpenerStoredAt time.Time `json:"opener_stored_at,omitzero"`
 
 	// Stood is the newest generation of this log that the node's rows ever stood in, which the row
@@ -67,14 +67,14 @@ type DomainPosition struct {
 	// generation travels with it: a snapshot from before a reanchor is not
 	// a donor for a node that needs one after it, and a bare sequence
 	// could not say so.
-	SnapshotSeq        uint64    `json:"snapshot_seq,omitempty"`
-	SnapshotGeneration uint32    `json:"snapshot_generation,omitempty"`
+	SnapshotSeq        uint64    `json:"snapshot_seq,omitempty"`        //wiregate:absent-is-zero a node that offers no snapshot
+	SnapshotGeneration uint32    `json:"snapshot_generation,omitempty"` //wiregate:absent-is-zero read beside snapshot_seq alone
 	SnapshotAt         time.Time `json:"snapshot_at,omitzero"`
 
 	// Deferred is how many records this node has retained rather than
 	// applied. Zero on a healthy node, and the number an operator reads
 	// beside AppliedThrough to tell a lagging node from a stalled one.
-	Deferred int `json:"deferred,omitempty"`
+	Deferred int `json:"deferred,omitempty"` //wiregate:absent-is-zero nothing deferred
 
 	// LogDiverged reports that the log holds, at this node's checkpoint,
 	// another record than the one it consumed: a broker restored from an
@@ -83,7 +83,7 @@ type DomainPosition struct {
 	// position is where a lagging node's is), and every other node on that
 	// log refuses its own writes while this says so, as for a peer past the
 	// log's end, until the operator picks the history the fleet keeps.
-	LogDiverged bool `json:"log_diverged,omitempty"`
+	LogDiverged bool `json:"log_diverged,omitempty"` //wiregate:absent-is-false a node on the log it reads
 }
 
 // Judged is the position by the record that says whether the log holds this node's
@@ -161,8 +161,9 @@ type NodePositions struct {
 	// measure's error bound reads (internal/engine, fleetclock.go). The
 	// previous write's, since a write learns its own only once stored, and
 	// the two cross the same link to the same leader a beat apart. Zero is a
-	// row with no earlier write timed, or one an older build wrote.
-	AckWithin time.Duration `json:"ack_within,omitempty"`
+	// row with no earlier write timed, one an older build wrote, or one that a
+	// restore put back, whose offset measures no clock.
+	AckWithin time.Duration `json:"ack_within,omitempty"` //wiregate:absent-is-zero no write of its was timed
 
 	// KeptSince and KeptTo are the run of rows this one goes on with: the
 	// store's stamps of the first and of the last of them, copied off the row
@@ -185,7 +186,7 @@ type NodePositions struct {
 	// positions came from, the node's one artefact of the replicated estate.
 	// On the row, not each domain: a snapshot is ONE file covering every
 	// domain, and N copies of its size could disagree.
-	SnapshotBytes int64 `json:"snapshot_bytes,omitempty"`
+	SnapshotBytes int64 `json:"snapshot_bytes,omitempty"` //wiregate:absent-is-zero a node that offers no snapshot
 
 	// SnapshotSkip is why this node holds no current snapshot, in its own
 	// loop's words, empty when it holds one: the operator's answer to "why can
@@ -230,6 +231,7 @@ func lastRan(said, stored Stored[InPositions]) Stored[InPositions] {
 // ([statelog.PermitReadmission]), so a removal verb would invite wiring it into
 // the eviction. The register is bounded by the node ids a deployment has ever
 // configured: each node replaces its own row, so only a retired id leaves one.
+// A restore alone writes others' rows, before any node runs on what it restored.
 type PositionRegister interface {
 	// PutPositions writes this node's row, replacing it wholesale. Last writer
 	// wins, correctly: only the node writes its row, so a compare-and-set

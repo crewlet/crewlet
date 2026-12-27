@@ -113,6 +113,8 @@ The store carries a **position**: the replicated rows are derived from an ordere
 
 The manifest records the position **read from the copy itself**, not the live database: the checkpoint commits with the rows, so the position inside a file is the only one describing that file, and the applier ran throughout the copy. The hold and the assertion cover every registered domain, a domain at position zero included.
 
+It also keeps **where every node stood before the first copy** (`positions`), the nodes' rows in the positions register. The register is copied after the logs, so on a fleet that writes, its rows name records that the copied logs don't hold. Restored as they are, they would say that each node had read more than there is: a node would refuse its writes as if its log had lost records, and a [re-anchor](retention.md#re-anchoring-a-recreated-or-restored-log) would ask about a database that nobody replaced. So a restore puts the manifest's rows back, and a question that was open when the backup began is still open after it. A backup that can't read them fails.
+
 **Every backup somebody asks for is audited.** Once the copy begins, the node writes a `backup_requested` event to its own event store: who asked (the token's name and the person it is bound to), which node, which directory, and whether it finished, a failed run included since it can leave files behind. A directory refused before the copy began (relative, longer than 1,024 bytes, which the fleet's backup register names and holds to a small record, not empty, or one the host cannot create or write because of the path itself) wrote nothing, answers `400`, and is not recorded. Everything else is recorded as a failed backup: one a disk had no room for (`507`), before it began or part-way, a disk that fails while the directory is prepared (`500`), and a refusal once part of the copy is in the directory. Filter the event log on `source=operator` to see it beside every other change a person made through the engine; see [the runtime audit](../reference/api-endpoints.md#the-runtime-audit-sourceoperator).
 
 ### From the dashboard
@@ -547,6 +549,24 @@ bucket](#restoring-into-a-new-bucket) leaves out. Then:
   the usage log the copies are on a new generation and nothing is detected:
   the answers hold at the old largest totals, meter by meter, until the usage
   since passes them.
+- **Put back where every node stood**, before any node starts, with the
+  manifest's `positions` ([why](#what-crewlet-backup-produces)). A row
+  that nobody wrote since the backup began stays as it is: the time of its
+  write says whether a retired node came back.
+
+  ```sh
+  bucket=crewlet_statelog_positions
+  jq -c '.positions | to_entries[]' manifest.json | while read -r row; do
+    key=$(printf %s "$row" | jq -r .key)
+    now=$(nats kv get --raw "$bucket" "$key" </dev/null | jq -r .at)
+    [ "$now" = "$(printf %s "$row" | jq -r .value.at)" ] && continue
+    printf %s "$row" | jq -c '.value | del(.ack_within)' | nats kv put "$bucket" "$key"
+  done
+  ```
+
+  Then remove the row of each node that `positions` doesn't name, which wrote
+  its first while the backup ran: `nats kv ls` lists the bucket's keys, the
+  rows are its `node.` keys, and `nats kv purge` removes one.
 - **Keep node identity.** An embedded member's replicas are placed by server
   name, the node's resolved id (`node.id`, else `CREWLET_NODE_ID`). A node
   restored under a fresh name is a new peer, its old replicas are orphaned, and
