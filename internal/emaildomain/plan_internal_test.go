@@ -175,6 +175,12 @@ func emailStatements(t *testing.T) []planStatement {
 		{name: "whether there is any", sql: anything, whole: true},
 		{name: "a step", sql: moveRow, args: make([]any, len(new(Step).moving())+1), index: key + "email_messages_1", seeks: true},
 		{name: "a deletion", sql: dropRow, args: make([]any, 1), index: key + "email_messages_1", seeks: true},
+		{name: "what is over", sql: overOfAll, args: make([]any, 2), index: "email_messages_at_idx", seeks: true},
+		{name: "what is over in a state", sql: overInState, args: make([]any, 3), index: "email_messages_state_idx", seeks: true},
+		// ONCE FOR AN AGENT THAT HAS GONE, a day after it has.
+		{name: "the agents that have emails", sql: agentsOfRows, index: "email_messages_agent_idx"},
+		{name: "the numbers of agents", sql: countedOf, whole: true},
+		{name: "the room taken", sql: spaceTaken, args: make([]any, 3), index: key + "email_counts_1", seeks: true},
 		{name: "a node's eviction", sql: evictionRow, args: make([]any, 1), index: key + "email_evictions_1", seeks: true},
 		{name: "the evictions", sql: evictionRows, whole: true},
 	}
