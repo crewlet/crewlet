@@ -38,7 +38,7 @@ Some names have a meaning of their own at a mail domain, so while email is on no
 
 ## The checks
 
-Fixed rules come first, those against spam among them. Then `checks.model` reads every email, in and out, before it goes any further. One that comes in is refused only where `checks.second_model` agrees. Each is an entry or a [fleet](llm-fleets.md) on a harness that runs with [no tool of its own](../getting-started/configuration.md#ask-crewlet), and the two share no entry. A second model is worth something only where it isn't tricked as the first is, so a warning says where both can run one and the same model, or where every model of both comes from one provider: what tricks one model often tricks others from the same maker.
+Fixed rules come first, those against spam among them. Then `checks.model` reads every email, in and out, before it goes any further. One that comes in is refused only where `checks.second_model` agrees. Each is an entry or a [fleet](llm-fleets.md) on a harness that runs with [no tool of its own](../getting-started/configuration.md#ask-crewlet), and the two share no entry. What tricks one model often tricks others from the same maker, so a warning says where both can run one and the same model, or where every model of both comes from one provider.
 
 The checks make it rare that words in an email trick an agent. They can't rule it out, and an agent with email has every tool it always has.
 
