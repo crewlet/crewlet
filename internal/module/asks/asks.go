@@ -29,7 +29,7 @@ type Asks struct {
 	Hosts []string `json:"hosts"`
 
 	// Links are the hosts of the vendor's pages people are sent to, written as
-	// Hosts are. Nothing is sent there.
+	// Hosts are. The engine sends nothing there.
 	Links []string `json:"links"`
 
 	Secrets []Secret `json:"secrets"`
@@ -80,6 +80,10 @@ type Asks struct {
 	// turned off or gets another: it then works nowhere, also where a person uses it too.
 	Ends bool `json:"ends"`
 
+	// Trips are what a person is sent to the vendor for, to one of Hosts or Links, so
+	// that they approve there what an agent then works with.
+	Trips []Trip `json:"trips"`
+
 	// Jobs are the parts of the engine it answers for.
 	Jobs []Job `json:"jobs"`
 
@@ -112,6 +116,12 @@ type Secret struct {
 	Label string `json:"label"`
 	// Agents is one for each agent, and false for one of the company's.
 	Agents bool `json:"agents"`
+}
+
+// Trip is one way a person is sent to the vendor and back, by what its button says.
+type Trip struct {
+	Name  string `json:"name"`
+	Label string `json:"label"`
 }
 
 // People is the account a person has at the vendor, which their seat then says and
@@ -249,6 +259,9 @@ func Of(d *module.Definition) Asks {
 	for _, p := range d.Permissions() {
 		a.Permissions = append(a.Permissions, Permission{Name: p.Key, Label: p.Label})
 	}
+	for _, t := range d.Trips() {
+		a.Trips = append(a.Trips, Trip{Name: t.Name, Label: t.Label})
+	}
 	if p := d.People; p != nil {
 		a.People = &People{Label: p.Label, Hint: append(vendortext.Text{}, p.Hint...), Mention: p.Mention.String()}
 	}
@@ -343,6 +356,7 @@ func (a Asks) Beyond(before Asks) Asks {
 		Ends:     a.Ends && !before.Ends,
 
 		Permissions: without(a.Permissions, before.Permissions, func(p Permission) string { return p.Name }),
+		Trips:       without(a.Trips, before.Trips, func(t Trip) string { return t.Name }),
 		Jobs:        without(a.Jobs, before.Jobs, func(j Job) string { return string(j) }),
 	}
 }
@@ -350,7 +364,7 @@ func (a Asks) Beyond(before Asks) Asks {
 // None reports that nothing is asked for.
 func (a Asks) None() bool {
 	return !a.Program && !a.Accounts && !a.Ends && a.People == nil && len(a.Hosts)+len(a.Links)+len(a.Secrets)+len(a.Box)+len(a.Git)+len(a.Events)+len(a.Tools)+len(a.Checks)+len(a.Atlas)+len(a.Owns)+
-		len(a.Servers)+len(a.Jobs)+len(a.Permissions) == 0
+		len(a.Servers)+len(a.Jobs)+len(a.Permissions)+len(a.Trips) == 0
 }
 
 func itself(s string) string { return s }

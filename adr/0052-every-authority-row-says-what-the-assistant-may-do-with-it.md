@@ -70,8 +70,10 @@ verb and no other:
 - **What Crewlet's own AI decides about itself:** every `assistant.*` verb, so the
   assistant can never approve, decline or read its own conversations (the request
   guard refuses a grant `/assistant/` besides), what the Advisor may do with
-  nobody asked (`advisor.alone`, ADR-3361), and what a node trusts and who gets in
-  to it (`fleet.trust`).
+  nobody asked (`advisor.alone`, ADR-3361), what a node trusts and who gets in
+  to it (`fleet.trust`), and the stop of agents' email (`email.stop`), which holds
+  back what the company's agents send and what reaches them. The switch beside
+  that stop is a setting like any other, so Ask Crewlet may prepare a change of it.
 - **An effect a grant would falsify or hide:** an open frame's render report
   (`artifacts.ready`, which a grant that renders nothing would falsify), a
   CI's report of a check (`code_report_check`, a measurement the row records

@@ -34,7 +34,7 @@ import type { AccessAnswer, AccessSeatLane } from "~/contract/access.ts";
 import type { AgentAvatar } from "~/lib/avatar.ts";
 import { pick } from "~/testing.tsx";
 import { afterMicrotasks } from "~/test/settle.ts";
-import { AgentsAccess } from "./AgentsAccess.tsx";
+import { AgentsAccess, type AgentSetup } from "./AgentsAccess.tsx";
 import {
   AccessDraftParts,
   AccessDraftPartsContext,
@@ -79,6 +79,10 @@ const calls = vi.hoisted(() => ({
   save: [] as unknown[],
   act: [] as unknown[],
   install: [] as unknown[],
+  trip: [] as unknown[],
+  /** Where an install and a trip lead. */
+  installsAt: "",
+  leavesFrom: "",
   identity: [] as unknown[],
   useCompany: [] as unknown[],
   stepUp: false,
@@ -145,7 +149,11 @@ vi.mock("~/lib/seatAccess/api.ts", async (actual) => {
       }),
       install: vi.fn(async (kind: string, handle: string, lane: string) => {
         calls.install.push({ kind, handle, lane });
-        return { url: "https://slack.com/oauth/v2/authorize?state=one-use" };
+        return { url: calls.installsAt };
+      }),
+      trip: vi.fn(async (kind: string, handle: string, lane: string, trip: string) => {
+        calls.trip.push({ kind, handle, lane, trip });
+        return { url: calls.leavesFrom };
       }),
       identity: vi.fn(async (kind: string, handle: string, lane: string, body: unknown) => {
         calls.identity.push({ kind, handle, lane, body });
@@ -183,6 +191,9 @@ beforeEach(() => {
   calls.save = [];
   calls.act = [];
   calls.install = [];
+  calls.trip = [];
+  calls.installsAt = "https://slack.com/oauth/v2/authorize?state=one-use";
+  calls.leavesFrom = "http://crewlet.example.com/trips/pager/go?state=one-use";
   calls.identity = [];
   calls.useCompany = [];
   calls.stepUp = false;
@@ -217,6 +228,7 @@ function draw(
     avatarOf?: (handle: string) => AgentAvatar | null;
     scopeNote?: string;
     arrive?: AgentArrival | null;
+    setupFor?: (handle: string) => AgentSetup | null;
   } = {},
 ) {
   const reload = vi.fn();
@@ -241,6 +253,7 @@ function draw(
           avatarOf={over.avatarOf ?? (() => null)}
           scopeNote={over.scopeNote}
           arrive={over.arrive ?? undefined}
+          setupFor={over.setupFor}
         />
       </LayerHost>
     </Router>
@@ -1048,29 +1061,105 @@ test("rotating a credential says what it does at the vendor before it runs", asy
   );
 });
 
+/** PM, whose app waits for somebody to install it in Slack. */
+const waitsForSlack = (): AccessAnswer => ({
+  kind: "slack",
+  name: "Slack",
+  revision: "rev-7",
+  syncing: false,
+  options: [{ lane: "slack", live: false }],
+  seats: [
+    seat("pm", "PM", {
+      slack: {
+        ...unsynced(onLane({ variable: "SLACK_BOT_TOKEN_PM" })),
+        plan: [{ op: "create", verb: "approve", by: "you", text: "Approve the install in Slack" }],
+      },
+    }),
+  ],
+});
+
 test("an install the browser would not open in a new tab is drawn as a link", async () => {
   const open = vi.spyOn(window, "open").mockReturnValue(null);
-  draw({
-    kind: "slack",
-    name: "Slack",
-    revision: "rev-7",
-    syncing: false,
-    options: [{ lane: "slack", live: false }],
-    seats: [
-      seat("pm", "PM", {
-        slack: {
-          ...unsynced(onLane({ variable: "SLACK_BOT_TOKEN_PM" })),
-          plan: [
-            { op: "create", verb: "approve", by: "you", text: "Approve the install in Slack" },
-          ],
-        },
-      }),
-    ],
-  });
+  draw(waitsForSlack());
   fireEvent.click(screen.getByRole("button", { name: "Install in Slack" }));
   const link = await screen.findByRole("link", { name: /Open the install page/ });
-  expect(link.getAttribute("href")).toBe("https://slack.com/oauth/v2/authorize?state=one-use");
+  expect(link.getAttribute("href")).toBe(calls.installsAt);
   expect(screen.getByText(/kept the install page from opening/)).toBeTruthy();
+  open.mockRestore();
+});
+
+/** SRE's last sync, waiting for somebody to go on the trip of that name. */
+const waitsFor = (name: string, label: string) =>
+  pagerAnswer({
+    sync: {
+      at: new Date().toISOString(),
+      outcome: "waiting",
+      steps: [{ op: "create", verb: "create", by: "crewlet", text: "Make the app", done: false }],
+      error: {
+        step: "create",
+        said: "SRE has no app yet",
+        remedy: "",
+        actor: "you",
+        trip: { name, label },
+      },
+    },
+  });
+
+// THE ONE BUTTON IS THE WAY THERE, in the module's words: the agent's own form
+// asks nothing of a person whom the engine sends to the app. The page it opens
+// is the engine's own, which may be served without TLS.
+test("a wait for a trip has the button that begins it, and it opens the page the engine made", async () => {
+  const tab = { opener: {} as unknown, location: { href: "" }, close: vi.fn() };
+  const open = vi.spyOn(window, "open").mockReturnValue(tab as unknown as Window);
+  draw(waitsFor("create", "Create app at Pager"), {
+    setupFor: () => ({ open: <a href="#form">Edit setup</a>, about: null }),
+  });
+  expect(screen.getByText("SRE has no app yet.")).toBeTruthy();
+  expect(screen.queryByRole("link", { name: "Edit setup" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Done, check again" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Create app at Pager" }));
+  await waitFor(() => expect(tab.location.href).toBe(calls.leavesFrom));
+  expect(tab.opener).toBeNull();
+  expect(calls.trip).toEqual([{ kind: "pager", handle: "sre", lane: PAGER, trip: "create" }]);
+  expect(calls.install).toEqual([]);
+  open.mockRestore();
+});
+
+// A VENDOR'S PAGE IS NEVER WITHOUT TLS, and the engine's own is at least a page.
+test.each([
+  ["a trip", () => waitsFor("create", "Create app at Pager"), "Create app at Pager"],
+  ["an install", waitsForSlack, "Install in Slack"],
+])("%s to an address that no page should open is not opened", async (_, answer, button) => {
+  calls.leavesFrom = "javascript:alert(1)";
+  calls.installsAt = "http://slack.com/oauth/v2/authorize?state=one-use";
+  const tab = { opener: {} as unknown, location: { href: "" }, close: vi.fn() };
+  const open = vi.spyOn(window, "open").mockReturnValue(tab as unknown as Window);
+  draw(answer());
+  fireEvent.click(screen.getByRole("button", { name: button }));
+  expect(await screen.findByText("The link was not secure.")).toBeTruthy();
+  expect(tab.location.href).toBe("");
+  expect(tab.close).toHaveBeenCalled();
+  open.mockRestore();
+});
+
+// THE PAGE BEHIND THE LINK IS GOOD FOR ONE TRIP: followed or not, it is no way
+// to begin the next one, which the button is.
+test("a page the browser would not open is a link until it is followed, and of its own trip alone", async () => {
+  const open = vi.spyOn(window, "open").mockReturnValue(null);
+  const { redraw } = draw(waitsFor("create", "Create app at Pager"));
+  fireEvent.click(screen.getByRole("button", { name: "Create app at Pager" }));
+  const link = await screen.findByRole("link", { name: /Open the page/ });
+  expect(link.getAttribute("href")).toBe(calls.leavesFrom);
+  expect(screen.getByText("Your browser kept the page from opening in a new tab.")).toBeTruthy();
+
+  redraw(waitsFor("install", "Install at Pager"));
+  expect(screen.queryByRole("link", { name: /Open the page/ })).toBeNull();
+  expect(screen.getByRole("button", { name: "Install at Pager" })).toBeTruthy();
+
+  redraw(waitsFor("create", "Create app at Pager"));
+  fireEvent.click(screen.getByRole("link", { name: /Open the page/ }));
+  expect(screen.queryByRole("link", { name: /Open the page/ })).toBeNull();
+  expect(screen.getByRole("button", { name: "Create app at Pager" })).toBeTruthy();
   open.mockRestore();
 });
 

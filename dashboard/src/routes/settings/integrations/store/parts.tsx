@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { Callout, CodeBlock, Disclosure, InlineCode, Section } from "@crewlethq/ui";
 import {
   AtSignGlyph,
+  BadgeCheckGlyph,
   CodeGlyph,
   ExternalLinkGlyph,
   GitBranchGlyph,
@@ -103,6 +104,16 @@ export function Asks({ asks, also = false }: { asks: ModuleAsks; also?: boolean 
             When you turn the agent off or paste another, it stops working everywhere. Give each
             agent one of its own.
           </p>
+        </Row>
+      )}
+      {asks.trips.length > 0 && (
+        <Row
+          glyph={<BadgeCheckGlyph size="sm" aria-hidden />}
+          title={title("Sends you there to approve")}
+        >
+          {asks.trips.map((t) => (
+            <p key={t.name}>{t.label}</p>
+          ))}
         </Row>
       )}
       {asks.jobs.includes("code_host") && (
