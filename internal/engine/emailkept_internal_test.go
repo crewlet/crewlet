@@ -62,8 +62,8 @@ func takenEmail(t *testing.T, b *emaildomain.Book, a email.Arrival, state email.
 // that reached nobody after thirty days. Whoever turned email off has not said that strangers'
 // letters may stay for ever.
 //
-// Mutation: ask for the switch in Engine.emailTrash, or keep one of the two for the other's
-// time.
+// Mutation: ask for the switch in Engine.emailTrash, keep one of the two for the other's time,
+// or delete by the id alone in emailTrash.PurgeTrashed.
 func TestKeepingTimesRunWhileEmailIsOff(t *testing.T) {
 	t.Parallel()
 	e := newSandboxNodeWith(t, parseCompany(t, emailSettingsDoc(9)), func(*Options) {})
@@ -80,6 +80,15 @@ func TestKeepingTimesRunWhileEmailIsOff(t *testing.T) {
 		got := reapSource(t, e, fleet, now.Add(time.Duration(days)*24*time.Hour), source)
 		if want.Source = source; got.Purged != want.Purged || got.Skipped != 0 || got.Failed != 0 {
 			t.Errorf("after %d days the pass over %q says %+v, want %d gone", days, source, got, want.Purged)
+		}
+	}
+	for _, trash := range e.emailTrash() {
+		if trash.Name() != "email-stopped" {
+			continue
+		}
+		// Its server brought it again after it was listed, and this time it was taken.
+		if err := trash.PurgeTrashed(t.Context(), kept.String(), now.Add(32*24*time.Hour), ""); !errors.Is(err, trashreap.ErrNotEligible) {
+			t.Errorf("one that an agent has by now: %v, want that it is not to go", err)
 		}
 	}
 	reap(29, "email-stopped", trashreap.SourceReport{})
