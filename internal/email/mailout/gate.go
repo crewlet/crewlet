@@ -8,9 +8,10 @@ import (
 )
 
 // gate is a signed email as a [Carrier] reads it. THE END OF IT STAYS HERE until ahead said
-// yes: the last sign that anybody can see, and what is behind it. The process that speaks
-// with the other server may be somebody else's by then. It can end the text without that
-// sign, but the body is no longer the one that was signed.
+// yes: the last sign that anybody can see, and what is behind it. So a talk that breaks off
+// before, or is told no, leaves a text without an end, which reaches nobody. It is no lock. A
+// process that somebody else has taken over can try one sign after the other until the body is
+// the one whose digest stands in the signature, and has the email that it was handed to send.
 type gate struct {
 	mu    sync.Mutex // a Carrier may still read while it comes back
 	rest  []byte     // what was not read yet

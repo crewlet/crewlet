@@ -32,9 +32,9 @@
 // details, where it has written any, behind the line that mail programs know a signature
 // by (RFC 3676 section 4.3).
 //
-// NOTHING IS QUOTED OF THE EMAIL THAT IT ANSWERS. The check reads the finished text, and a
-// stranger's words in it could talk to the check. Only their subject goes back to whoever
-// wrote it, and the check is not shown that.
+// NOTHING IS QUOTED OF THE EMAIL THAT IT ANSWERS. The check reads all that the agent wrote, and
+// is not shown that email, so whoever wrote it does not talk to the check through this package.
+// Only their subject goes back to them, and the check is not shown that either.
 //
 // # Bytes
 //
@@ -85,11 +85,15 @@
 //
 // The engine opens the connection, and somebody else speaks on it ([Carrier]), in a process
 // that holds no secret. It is handed the signed email and no key. It is not handed the end
-// of the email either before the caller has said that it may go. A text without its end
-// reaches nobody, and one with another end has a signature that does not hold.
+// of the email before the caller has said that it may go, and a text without its end reaches
+// nobody. That is for a talk that breaks off and for two servers that have the same email,
+// and not for a process that somebody else has taken over: it can guess the sign that is
+// missing. It has no more by that than the one email, which was checked, and the one server.
 //
-// A domain that takes no email, or has no server that can be reached, is a no at once and
-// for good. One whose DNS is silent is not: then nobody knows, and the email goes later.
+// A domain that says it takes no email, or names no server with a public IPv4 address, is a
+// no at once and for good. One whose DNS or whose servers are silent is not, and neither is
+// one with more servers than a try asks: then nobody knows, and the email goes later.
+//
 // Encryption is taken wherever it is offered, and where it fails the email goes in the
 // clear, as smtptalk says why.
 package mailout
