@@ -46,8 +46,8 @@
 //
 // ONE PERSON'S TROUBLE IS NOT THE ISSUER'S. It may be silent about a single account, whose
 // ten asks would let everybody else's tokens die, so the third ask is about somebody
-// answered lately ([Duty.witness]): one token more at risk, which tells the two apart
-// ([Duty.settle]). And others' good answers say nothing about it, so each sign-in has a
+// answered lately ([Duty.witness]), and a later one about one more where that brings no
+// answer: two tokens more at risk at most, which tell the two apart ([Duty.settle]). And others' good answers say nothing about it, so each sign-in has a
 // count of its own ([Duty.bad]).
 //
 // After [handsOnAfter] with no good answer, or with a token it can't open, it gives its

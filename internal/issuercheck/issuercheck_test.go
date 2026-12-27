@@ -964,6 +964,139 @@ func TestARefusalSoonAfterAnotherEndsNobody(t *testing.T) {
 	})
 }
 
+// A REFUSAL FROM BEFORE THE ISSUER'S FIRST GOOD ANSWER STARTS NO TEN MINUTES: after a long
+// stop it may still refuse some for a while. p0 is refused at the first, the 11th and the
+// 21st minute, the others answered in between. Mutation: count from the first refusal, and
+// p0 is signed out at the third.
+func TestARefusalFromBeforeAGoodAnswerEndsNobody(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		r := newRig(t)
+		r.signInAll(6)
+		time.Sleep(12 * time.Hour)
+		start, refused := time.Now(), 0
+		until := map[string]time.Duration{"p0": 25 * time.Minute, "p1": 5 * time.Minute}
+		r.issuer.answer = func(_ int, subject string) error {
+			if time.Since(start) >= until[subject] { //fixedwait:stated the bubble's clock, by which the refusals end
+				return nil
+			}
+			if subject == "p0" {
+				refused++
+			}
+			return about("temporarily_unavailable")
+		}
+		r.stepFor(r.duty, 2*time.Hour)
+		if refused != 3 || len(r.ended) != 0 {
+			t.Errorf("refused %d times, ended %v; want three refusals and nobody signed out", refused, r.ended)
+		}
+	})
+}
+
+// A GOOD ANSWER THAT COMES WITH A REFUSAL IS NO CHANCE YET, since whom it refused wasn't
+// asked about after it. Mutation: count the answers of the same batch.
+func TestARefusalBesideAGoodAnswerIsNoChanceYet(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		r := newRig(t)
+		p0 := r.signIn("p0", "rt")
+		r.signIn("p1", "rt")
+		time.Sleep(2 * time.Hour)
+		r.issuer.answer = func(_ int, subject string) error {
+			if subject == "p0" {
+				return about("temporarily_unavailable")
+			}
+			return nil
+		}
+		d := r.duty
+		if held, err := d.renew(t.Context(), true); !held || err != nil {
+			t.Fatalf("the lease: %v, %v", held, err)
+		}
+		since := d.o.Fleet.Proved()
+		d.alone, d.tried[p0] = false, try{bad: wordRefused, times: 2, first: since, after: since}
+		time.Sleep(2 * handsOnAfter)
+		all, err := d.load(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for at, want := range []bool{false, true} {
+			if _, err := d.ask(t.Context(), all); err != nil {
+				t.Fatal(err)
+			}
+			if got := d.tried[p0]; got.times != 3+at || got.given != want {
+				t.Errorf("ask %d after p1's answer: refused %d times, had its chance %v, want %v", at, got.times, got.given, want)
+			}
+			time.Sleep(refusedRest)
+		}
+	})
+}
+
+// TWO REFUSALS WITH A GOOD ANSWER BETWEEN THEM END NOBODY WHILE THEY ARE CLOSE, as where
+// the lease moves on and the next holder asks at once. Mutation: count them, whenever they
+// came.
+func TestRefusalsInARowNeedTheirTenMinutes(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		r := newRig(t)
+		s := &signIn{id: uuid.New()}
+		last := r.duty.o.Fleet.Proved()
+		refusedAgain := func(after time.Duration) bool {
+			time.Sleep(after)
+			r.duty.tried[s.id] = r.duty.bad(s, wordRefused, last)
+			time.Sleep(Tick)
+			last = r.duty.o.Fleet.Proved() // somebody else's
+			return r.duty.tried[s.id].given
+		}
+		for range 3 {
+			if refusedAgain(Tick) {
+				t.Error("a refusal in the first five minutes had its chance")
+			}
+		}
+		if !refusedAgain(handsOnAfter) {
+			t.Error("a refusal ten minutes later had none")
+		}
+	})
+}
+
+// THE LAST ONE LEFT ENDS AFTER THE GRACE TOO: a silence about them alone is the issuer's
+// again once nobody who shows otherwise is signed in. Mutation: let it stay their own, and
+// they are in until the record lapses.
+func TestTheLastOneLeftEndsAfterTheGrace(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		r := newRig(t)
+		r.signInAll(6)
+		r.stepFor(r.duty, askAfter+5*Tick)
+		r.issuer.all()
+		var first time.Time
+		r.issuer.answer = func(_ int, subject string) error {
+			if subject != "p0" {
+				return nil
+			}
+			if first.IsZero() {
+				first = time.Now()
+			}
+			return down()
+		}
+		for first.IsZero() {
+			r.stepFor(r.duty, Tick)
+		}
+		r.stepFor(r.duty, 5*Tick)
+		for who := range r.sessions {
+			if who != "p0" {
+				delete(r.sessions, who)
+			}
+		}
+		r.stepFor(r.duty, 4*time.Hour)
+		if len(r.ended) != 0 {
+			t.Fatalf("ended inside the grace: %v", r.ended)
+		}
+		r.stepFor(r.duty, time.Hour)
+		if len(r.ended) != 1 {
+			t.Errorf("an hour past it: ended %v, want p0", r.ended)
+		}
+	})
+}
+
 // A SILENCE ABOUT SOME IS NOT THE ISSUER'S ABOUT ALL: the others are asked about in time
 // for tokens that live ten minutes, and those it is silent about end alone. Mutation: ask
 // about one of them for ten ticks, and the others' tokens die meanwhile.
@@ -1037,6 +1170,36 @@ func TestASilenceIsCheckedOnWhomTheIssuerHasAnsweredAbout(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		if asked := askedInDoubt(t, "sam", "ann", "ann", "omar"); !slices.Equal(asked, []string{"ann", "sam"}) {
 			t.Errorf("asked about %v, want ann again and then sam, who has an answer", asked)
+		}
+	})
+}
+
+// ONE MORE IS ASKED ABOUT WHERE THE FIRST BRINGS NO ANSWER, since the issuer may be silent
+// about both. Mutation: take the first one's silence for the issuer's, and only ann and
+// omar are asked about while sam's token dies.
+func TestASilenceIsCheckedOnOneMoreWhereTheFirstBringsNoAnswer(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		r := newRig(t)
+		for _, who := range []string{"ann", "sam", "omar"} {
+			r.signIn(who, "rt")
+			r.stepFor(r.duty, Tick)
+		}
+		r.stepFor(r.duty, askAfter+5*Tick)
+		r.issuer.all()
+		r.issuer.answer = func(_ int, subject string) error {
+			if subject != "sam" {
+				return down()
+			}
+			return nil
+		}
+		var asked []string
+		for range askAfter / Tick {
+			r.stepFor(r.duty, Tick)
+			asked = append(asked, r.issuer.all()...)
+		}
+		if want := []string{"ann", "ann", "omar", "ann", "sam"}; len(asked) < 5 || !slices.Equal(asked[:5], want) {
+			t.Errorf("asked about %v, want %v first", asked, want)
 		}
 	})
 }
@@ -1366,9 +1529,10 @@ func TestTheNodeWithAWayOutHasItsTurn(t *testing.T) {
 	}
 }
 
-// A SILENT ISSUER IS ASKED ABOUT ONE SIGN-IN A TICK, the same one for [asksOfOne] ticks,
-// and about the rest once it answers. Mutation: another one each tick, and lost answers
-// spend as many people's tokens as there are ticks.
+// A SILENT ISSUER IS ASKED ABOUT ONE SIGN-IN A TICK, the same one for [asksOfOne] ticks
+// but for two others, who show whose the silence is: the first of them may be somebody it
+// is silent about too. Once it answers it is asked about the rest. Mutation: another one
+// each tick, and lost answers spend as many people's tokens as there are ticks.
 func TestASilentIssuerIsAskedAboutOneAtATime(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -1377,9 +1541,10 @@ func TestASilentIssuerIsAskedAboutOneAtATime(t *testing.T) {
 		r.issuer.answer = silent
 		r.stepFor(r.duty, askAfter+(asksOfOne-1)*Tick)
 		asked := r.issuer.all()
-		if len(asked) != asksOfOne || len(slices.Compact(slices.Sorted(slices.Values(asked)))) != 2 ||
-			!slices.Equal(asked[:2], asked[3:5]) || asked[2] == asked[0] {
-			t.Fatalf("%d ticks asked about %v, want one person each time but the third", asksOfOne, asked)
+		want := slices.Repeat(asked[:1], asksOfOne)
+		want[2], want[4] = asked[2], asked[4]
+		if !slices.Equal(asked, want) || len(slices.Compact(slices.Sorted(slices.Values(asked)))) != 3 {
+			t.Fatalf("%d ticks asked about %v, want one person each time but the third and the fifth", asksOfOne, asked)
 		}
 		r.stepFor(r.duty, stayOff+Tick) // it hands on meanwhile
 		if next := r.issuer.all(); len(next) != 1 || next[0] == asked[0] {
@@ -1394,8 +1559,8 @@ func TestASilentIssuerIsAskedAboutOneAtATime(t *testing.T) {
 }
 
 // WHERE EVERY ANSWER IS LOST FEW PEOPLE LOSE THEIR SIGN-IN, since each spends a token: of
-// four hundred one in ten minutes, and one in two where the issuer's word that a sign-in
-// is over still comes. Mutations: ask about another one at each tick; go on with a batch
+// four hundred the one asked about in ten minutes and the two who show whose the silence
+// is, and one in two where the issuer's word that a sign-in is over still comes. Mutations: ask about another one at each tick; go on with a batch
 // after that word.
 func TestLostAnswersSpendFewTokens(t *testing.T) {
 	t.Parallel()
@@ -1403,7 +1568,7 @@ func TestLostAnswersSpendFewTokens(t *testing.T) {
 		long time.Duration
 		mute bool
 		most int
-	}{{10 * time.Minute, true, 2}, {time.Hour, true, 7}, {10 * time.Minute, false, 5}, {time.Hour, false, 30}} {
+	}{{10 * time.Minute, true, 3}, {time.Hour, true, 7}, {10 * time.Minute, false, 5}, {time.Hour, false, 30}} {
 		t.Run(fmt.Sprintf("%v mute=%v", c.long, c.mute), func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
