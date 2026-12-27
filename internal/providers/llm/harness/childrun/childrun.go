@@ -149,8 +149,9 @@ type Result struct {
 
 	// Cut is a run the engine ended over its output: a one-answer stream past
 	// [MaxOutput], a stream that ran MaxOutput ahead of the engine's reading,
-	// or a volume that would not keep the room ahead. Nil for none. Every
-	// reader of a child's output refuses it, first ([Result.Unfinished]).
+	// a volume that would not keep the room ahead, or a file that could not be
+	// followed. Nil for none. Every reader of a child's output refuses it,
+	// first ([Result.Unfinished]).
 	Cut *Cut
 
 	// CutLine is a line stream whose stdout ended inside an event: cut there,
