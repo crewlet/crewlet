@@ -81,6 +81,7 @@ func init() {
 		"a name there is not":    says(framed(kindMessage, `{"`+theirs+`":1}`)),
 		"no JSON":                says(framed(kindMessage, theirs)),
 		"a stream for a message": says(framed(kindPiece, theirs)),
+		"half a stream":          says(framed(kindPiece, "half"), framed(kindEnd, "")),
 		"a word on the line": func(ctx context.Context, _ *Channel, _ *net.TCPConn) {
 			_, _ = os.Stdin.Write([]byte(theirs))
 			<-ctx.Done()
@@ -375,6 +376,7 @@ func TestAProcessThatLiesIsEnded(t *testing.T) {
 		"no JSON":                "it sent a message that is no *walled.note",
 		"a stream for a message": "it sent a piece of a stream where a message was to come",
 		"a stream too long":      "it sent a stream of more than 5 bytes",
+		"half a stream":          "it said its last word in the middle of a stream",
 		"a word on the line":     "it spoke where nothing was asked of it",
 		"goodbye to its engine":  "it closed its line and went on",
 	} {
@@ -393,7 +395,7 @@ func TestAProcessThatLiesIsEnded(t *testing.T) {
 			go func() { besides <- message(t.Context(), beside) }()
 
 			ask := message
-			if what == "a stream too long" {
+			if what == "a stream too long" || what == "half a stream" {
 				ask = func(ctx context.Context, ch *Channel) error {
 					_, err := ch.ReceiveStream(ctx, io.Discard, 5)
 					return err
@@ -402,7 +404,7 @@ func TestAProcessThatLiesIsEnded(t *testing.T) {
 			err = ask(t.Context(), doing(t, p, what, nil))
 			var end *EndError
 			if !errors.As(err, &end) || end.Reason != BrokeRules || end.Why != rule || !end.Reason.Valid() {
-				t.Errorf("it came to %v, want %q", err, rule)
+				t.Fatalf("it came to %v, want %q", err, rule)
 			}
 			if err := <-besides; !errors.As(err, &end) || end.Why != rule {
 				t.Errorf("the channel beside it came to %v, want %q", err, rule)

@@ -6,7 +6,9 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"net"
 	"os"
 	"runtime"
 	"strings"
@@ -85,6 +87,7 @@ func TestAChannelTakesNothingElse(t *testing.T) {
 		"a stream too long at once":  {framed(kindPiece, "eleven char"), stream},
 		"one too long by degrees": {append(framed(kindPiece, "ten chars."), framed(kindPiece, "x")...),
 			stream},
+		"a last word in a stream": {append(framed(kindPiece, "some"), framed(kindEnd, "")...), stream},
 	} {
 		t.Run(name, func(t *testing.T) {
 			ch, other := facing(t)
@@ -146,6 +149,43 @@ func TestAChannelThatClosesWithoutAWord(t *testing.T) {
 			t.Errorf("the end came to %v, want %v", err, io.EOF)
 		}
 	}
+	// But no stream has: whoever reads on would take io.EOF for the end of one.
+	if n, err := ch.ReceiveStream(t.Context(), io.Discard, 10); n != 0 || !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Errorf("a stream after the last word came to %d bytes and %v, want %v", n, err, io.ErrUnexpectedEOF)
+	}
+}
+
+// AN ENGINE THAT CLOSES A CHANNEL, OR DIES, SAYS NO WORD OF IT, and its job hears that apart: a
+// wait for a message has come to the end of the channel, and a stream was cut, wherever it was.
+func TestWhatAJobHearsOfAnEngineThatIsDone(t *testing.T) {
+	hears := func(said []byte, waits func(context.Context, *Channel) error) error {
+		mine, its, err := pair()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := mine.Write(said); err != nil {
+			t.Fatal(err)
+		}
+		_ = mine.Close()
+		var heard error
+		do(t.Context(), func(ctx context.Context, ch *Channel, _ *net.TCPConn) { heard = waits(ctx, ch) }, []*os.File{its})
+		return heard
+	}
+	message := func(ctx context.Context, ch *Channel) error { return ch.Receive(ctx, &note{}) }
+	if err := hears(nil, message); !errors.Is(err, io.EOF) {
+		t.Errorf("a wait for a message came to %v, want %v", err, io.EOF)
+	}
+	stream := append(framed(kindPiece, "all"), framed(kindWhole, "")...)
+	for cut := range len(stream) {
+		var came bytes.Buffer
+		err := hears(stream[:cut], func(ctx context.Context, ch *Channel) error {
+			_, err := ch.ReceiveStream(ctx, &came, 10)
+			return err
+		})
+		if !errors.Is(err, io.ErrUnexpectedEOF) {
+			t.Errorf("a stream cut after %d bytes of %d came to %q and %v, want %v", cut, len(stream), &came, err, io.ErrUnexpectedEOF)
+		}
+	}
 }
 
 // torn is a reader that fails after what it has.
@@ -162,10 +202,11 @@ func (r *torn) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// A STREAM THAT ITS SENDER CANNOT READ TO ITS END is told as that, and the two talk on.
+// A STREAM THAT ITS SENDER CANNOT READ TO ITS END is told as that, and the two talk on. An error
+// that has an io.EOF inside is one: something ended there, and not the stream.
 func TestAStreamThatBreaksOff(t *testing.T) {
 	here, there := between(t)
-	gone := errors.New("the connection is gone")
+	gone := fmt.Errorf("asking whether it may go: %w", io.EOF)
 	var both errgroup.Group
 	both.Go(func() error {
 		n, err := there.SendStream(t.Context(), &torn{strings.NewReader("half of it"), gone})
@@ -437,7 +478,10 @@ func FuzzAChannel(f *testing.F) {
 			} else {
 				var came bytes.Buffer
 				n, failed := ch.ReceiveStream(t.Context(), &came, most)
-				if err = failed; errors.Is(err, ErrBrokenOff) {
+				switch err = failed; {
+				case errors.Is(err, io.EOF):
+					t.Fatalf("a stream that did not end came to %v", err)
+				case errors.Is(err, ErrBrokenOff):
 					err = nil
 				}
 				if int64(came.Len()) > most || n != int64(came.Len()) {
@@ -448,7 +492,7 @@ func FuzzAChannel(f *testing.F) {
 				}
 			}
 			var rule unruly
-			if err != nil && !errors.As(err, &rule) && !errors.Is(err, errSilent) && !errors.Is(err, io.EOF) {
+			if err != nil && !errors.As(err, &rule) && !errors.Is(err, errSilent) && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
 				t.Fatalf("it came to %v", err)
 			}
 		}

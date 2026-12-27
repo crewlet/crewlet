@@ -119,7 +119,8 @@ func (c *Channel) Send(ctx context.Context, v any) error {
 // Receive receives the next message into v, a pointer. The message has to hold nothing that
 // the type of v does not declare, and what v held before is gone. That type also decides
 // how much memory a message of [MaxMessage] can take. The error is [io.EOF] where the
-// other side is done with the channel.
+// other side is done with the channel: a job has returned, or an engine has closed it or is
+// gone.
 func (c *Channel) Receive(ctx context.Context, v any) error {
 	return c.tell(ctx, c.in.use(ctx, func() error {
 		what, size, err := c.next()
@@ -155,8 +156,9 @@ var strict = jsonv2.JoinOptions(jsonwhole.Rule, jsonv2.MatchCaseInsensitiveNames
 
 // SendStream sends what r holds, and returns how much that was. Where r fails the other
 // side is told that the stream broke off, r's error is returned, and the channel is as it
-// was. Any other error is one of [Channel.Send]'s. The context is for the channel: r has to
-// end by itself.
+// was. Only [io.EOF] itself is r's end: inside another error it is that something else
+// ended. Any other error is one of [Channel.Send]'s. The context is for the channel: r has
+// to end by itself.
 func (c *Channel) SendStream(ctx context.Context, r io.Reader) (int64, error) {
 	var sent int64
 	var failed error
@@ -171,7 +173,7 @@ func (c *Channel) SendStream(ctx context.Context, r io.Reader) (int64, error) {
 				sent += int64(n)
 			}
 			switch {
-			case errors.Is(end, io.EOF):
+			case end == io.EOF: //nolint:errorlint // a reader's end is io.EOF itself
 				return c.write(kindWhole, frame[:headBytes])
 			case end != nil:
 				failed = end
@@ -187,8 +189,11 @@ func (c *Channel) SendStream(ctx context.Context, r io.Reader) (int64, error) {
 
 // ReceiveStream writes the next stream to w, and returns how much w took. More than most
 // bytes is a stream the other side was not to send. The error is [ErrBrokenOff] where the
-// stream was cut at its sender's, and the channel is then as it was: WHAT w HAS BY THEN IS
-// NOT THE WHOLE.
+// stream was cut at its sender's, and the channel is then as it was.
+//
+// WITH ANY ERROR w HAS LESS THAN THE WHOLE, and none is [io.EOF], which whoever reads on
+// from w would take for the end of it: a side that was done before its stream was is
+// [io.ErrUnexpectedEOF].
 func (c *Channel) ReceiveStream(ctx context.Context, w io.Writer, most int64) (int64, error) {
 	var came int64
 	broke := false
@@ -196,6 +201,9 @@ func (c *Channel) ReceiveStream(ctx context.Context, w io.Writer, most int64) (i
 		var piece []byte
 		for {
 			what, size, err := c.next()
+			if errors.Is(err, io.EOF) && piece != nil {
+				return unruly("it said its last word in the middle of a stream")
+			}
 			if err != nil {
 				return err
 			}
@@ -226,7 +234,10 @@ func (c *Channel) ReceiveStream(ctx context.Context, w io.Writer, most int64) (i
 		}
 	})
 	if err != nil {
-		return came, c.tell(ctx, err)
+		if err = c.tell(ctx, err); errors.Is(err, io.EOF) {
+			err = io.ErrUnexpectedEOF
+		}
+		return came, err
 	}
 	if broke {
 		return came, ErrBrokenOff
