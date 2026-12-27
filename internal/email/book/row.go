@@ -23,8 +23,8 @@ type Row struct {
 	Asked time.Time
 	// Silent is how often in a row a model that works was asked and gave no word.
 	Silent int
-	// Counted is when the check of an email that came in was last counted as received, and
-	// Sent when one that goes out was counted as sent. Zero is not yet.
+	// Counted is when an email that came in was last counted as received, and Sent when one
+	// that goes out was counted as sent. Zero is not yet.
 	Counted, Sent time.Time
 	// Size is how many bytes of its file are its own: all of them, or its part where the
 	// rows of one email to several agents have one file between them.

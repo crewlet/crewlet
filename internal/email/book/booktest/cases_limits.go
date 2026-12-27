@@ -794,21 +794,19 @@ func oneFirstEmailUntilTheyAnswer(w *world) {
 // A place is good for one answer, and each more needs room of its own.
 func aThreadTakesFiveAnswers(w *world) {
 	in := w.taken(tom, "maya")
-	var ids []uuid.UUID
+	var saved []email.Standing
 	for range 5 {
-		ids = append(ids, w.written(func() email.Draft { d := w.draft(in); d.Another = true; return d }()))
+		saved = append(saved, w.another(in))
 	}
-	d := w.draft(in)
-	d.Another = true
-	if s := w.write(d); s.State != "" || s.Room.May != email.MayLater || s.Room.Limit != book.LimitThread {
+	if s := w.another(in); s.State != "" || s.Room.May != email.MayLater || s.Room.Limit != book.LimitThread {
 		w.Errorf("a sixth answer in one thread: %s", words(s))
 	}
-	if _, found := w.find(d.ID); found {
-		w.Error("it was saved all the same")
+	if n := len(w.list(email.Filter{Thread: in.Thread})); n != 6 {
+		w.Errorf("an email and five answers are %d rows", n)
 	}
-	for _, id := range ids {
-		w.check(id, email.WordSend)
-		w.deliver(id)
+	for _, s := range saved {
+		w.check(s.ID, email.WordSend)
+		w.deliver(s.ID)
 	}
 	// Those that somebody waits for are held against the day too, also over midnight.
 	first := w.taken(eve, "ben")
