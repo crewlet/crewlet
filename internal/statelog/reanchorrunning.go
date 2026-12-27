@@ -134,10 +134,10 @@ func (in ReanchorInputs) apart() error {
 	}
 	where := "on this node"
 	switch cannot := slices.ContainsFunc(others, func(node string) bool { return !in.evicts(node) }); {
-	case in.FloorUnread && (!cannot || themselves):
+	case in.FloorUnread != nil && (!cannot || themselves):
 		return refuseReanchor("%s. %s. One of them has to be evicted for that, and the floor that the trim published "+
-			"couldn't be read, so nothing says which node can still write an eviction there. Ask again in a minute.%s %s",
-			none, keeps, instead, stale)
+			"couldn't be read, so nothing says which node can still write an eviction there. %s.%s %s",
+			none, keeps, askAgain(damagedFloor(in.Stream, in.FloorUnread)), instead, stale)
 	case cannot && themselves:
 		where = "on " + words.And(others) + " itself"
 		if len(others) > 1 {

@@ -674,11 +674,21 @@ def read_user_config_raw(config_path=None):
 def load_config():
     return _deep_merge(_deep_merge(copy.deepcopy(DEFAULT_CONFIG), read_raw_config()), managed_scope.load_managed_config())
 `,
+		"hermes_cli/auth.py": `def is_runtime_provider_routable(name):
+    return name in ("anthropic", "openrouter")
+`,
 		"hermes_cli/runtime_provider.py": `from hermes_cli.config import load_config
 ENDPOINTS = {"anthropic": "http://stub:9000"}
+# An endpoint of the box's own, by its name with "custom:" before it or without: "custom" for each.
+def _get_named_custom_provider(requested, *, config=None, resolve_credentials=True):
+    name = requested.removeprefix("custom:")
+    return next((entry for entry in config.get("custom_providers") or [] if entry["name"] == name), None)
 def resolve_runtime_provider(*, requested=None, explicit_api_key=None, explicit_base_url=None, target_model=None):
     model = load_config().get("model") or {}
     provider = requested or model.get("provider")
+    own = _get_named_custom_provider(provider or "", config=load_config())
+    if own:
+        return {"provider": "custom", "requested_provider": provider, "base_url": own["base_url"], "api_mode": "chat_completions"}
     base = explicit_base_url or (model.get("base_url") if provider == model.get("provider") else ENDPOINTS.get(provider))
     return {"provider": provider, "base_url": base, "api_mode": "chat_completions"}
 `,
@@ -1425,6 +1435,38 @@ func TestACarriedHermesSessionContinuesOnlyUnderItsLaunch(t *testing.T) {
 			t.Fatalf("gate = %q, want the session continued: 0.23.3 resolves -m anthropic:m to anthropic as it froze it", got)
 		}
 	})
+	// A NAMED ENDPOINT OF THE BOX'S OWN goes on at its next turn, by whichever of its names a release froze it.
+	//
+	// Mutations, each red: compare the provider Hermes resolves alone; take any two endpoints for one; take a name
+	// Hermes has a provider of its own for; take one Hermes finds no endpoint by.
+	for name, tc := range map[string]struct{ frozen, configured, goesOn string }{
+		"a named endpoint": {"custom:gw", "custom:gw", "yes"},
+		"a named endpoint, frozen without the prefix":  {"gw", "custom:gw", "yes"},
+		"a named endpoint, asked for by its bare name": {"custom:gw", "gw", "yes"},
+		"another endpoint at the address":              {"custom:gw", "custom:other", "no"},
+		"an endpoint at another address":               {"custom:far", "custom:far", "no"},
+		"an endpoint named as a provider of Hermes's":  {"custom:openrouter", "custom:openrouter", "no"},
+		"an endpoint that is gone":                     {"custom:gone", "custom:gw", "no"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			home := t.TempDir()
+			const at = "http://stub:9000/api/v1"
+			fixture := hermesFixture(t, "0.23.3", "session-steered.jsonl")
+			frozen := bytes.ReplaceAll(fixture, []byte(`\"gateway_runtime\": {\"provider\": \"openrouter\", \"base_url\": \"`+at),
+				[]byte(`\"gateway_runtime\": {\"provider\": \"`+tc.frozen+`\", \"base_url\": \"`+at))
+			if bytes.Equal(frozen, fixture) {
+				t.Fatal("the fixture's frozen route was not found to edit")
+			}
+			policy, _ := json.Marshal(map[string]string{"crewlet_policy": hermesPolicy(req) + home})
+			box := `{"model": {"provider": "` + tc.configured + `", "default": "stub-model"}, "custom_providers": [` +
+				`{"name": "gw", "base_url": "` + at + `"}, {"name": "other", "base_url": "` + at + `"}, ` +
+				`{"name": "openrouter", "base_url": "` + at + `"}, {"name": "far", "base_url": "http://stub:9001/api/v1"}]}`
+			got := hermesGate(t, home, hermesFloor(), box, req, append(frozen, append(policy, '\n')...))
+			if got[1] != tc.goesOn || tc.goesOn == "no" && !strings.Contains(got[2], "provider") {
+				t.Fatalf("gate = %q for a session frozen on %s under %s, want it to go on: %s", got, tc.frozen, tc.configured, tc.goesOn)
+			}
+		})
+	}
 	t.Run("no model named or configured", func(t *testing.T) {
 		home := t.TempDir()
 		none := sandbox.RunRequest{}
