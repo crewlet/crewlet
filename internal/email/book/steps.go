@@ -326,8 +326,8 @@ func (d *decision) owed(in Row, given ...uuid.UUID) ([]Row, error) {
 	}
 	rows = slices.DeleteFunc(rows, func(o Row) bool {
 		has := o.State == email.StateHanded || slices.Contains(given, o.ID)
-		// What a clock that ran ahead wrote came before anything that comes now.
-		isEarlier := !o.At.After(in.At) || d.l.ahead(o.At)
+		// What a clock that ran ahead wrote came before anything that a right one has written.
+		isEarlier := !o.At.After(in.At) || d.l.ahead(o.At) && !d.l.ahead(in.At)
 		return o.ID != in.ID && (!has || !isEarlier)
 	})
 	return front(rows, in.ID), nil
@@ -441,14 +441,14 @@ func (d *decision) dayOver(in Row) error {
 			if err != nil {
 				return err
 			}
-			promises = append(promises, slices.DeleteFunc(its, func(o Row) bool { return holds(promises, o) })...)
+			promises = append(promises, slices.DeleteFunc(its, func(o Row) bool { return isAmong(promises, o) })...)
 		}
 	}
 	return d.saySentence(promises)
 }
 
-// holds is whether r is one of rows.
-func holds(rows []Row, r Row) bool {
+// isAmong is whether r is one of rows.
+func isAmong(rows []Row, r Row) bool {
 	return slices.ContainsFunc(rows, func(o Row) bool { return o.ID == r.ID })
 }
 
@@ -461,7 +461,7 @@ func (d *decision) saySentence(promises []Row) error {
 		if err != nil {
 			return err
 		}
-		drafts = append(drafts, slices.DeleteFunc(its, func(r Row) bool { return holds(drafts, r) })...)
+		drafts = append(drafts, slices.DeleteFunc(its, func(r Row) bool { return isAmong(drafts, r) })...)
 	}
 	if err := d.sentence(promises[0]); err != nil {
 		return err
