@@ -30,13 +30,13 @@ func chainClaims(t *testing.T) []atlas.Claim {
 	web := atlas.MustRef(atlas.KindHost, "ssh/web-1")
 	svc := atlas.MustRef(atlas.KindService, "checkout-api")
 	db := atlas.MustRef(atlas.KindDatastore, "on/ssh/web-1/postgres/5432")
-	cf := atlas.MustRef(atlas.KindAccount, "scaleway/11111111-1111-4111-8111-111111111111")
+	cf := atlas.MustRef(atlas.KindAccount, "aws/111111111111")
 	old := atlas.MustRef(atlas.KindService, "legacy-api")
 	retired := m(atlas.Exists(old, ada, now.Add(-time.Hour)))
 	return []atlas.Claim{
 		m(atlas.Exists(zone, settings, now)), m(atlas.Exists(host, settings, now)), m(atlas.Exists(web, settings, now)),
 		m(atlas.Exists(svc, ada, now)), m(atlas.Exists(db, ada, now)), m(atlas.Exists(cf, settings, now)),
-		m(atlas.Says(cf, atlas.FactVendor, "scaleway", settings, now)),
+		m(atlas.Says(cf, atlas.FactVendor, "aws", settings, now)),
 		m(atlas.Relates(host, atlas.RelationInZone, zone, settings, now)),
 		m(atlas.Relates(host, atlas.RelationResolvesTo, web, ada, now)),
 		m(atlas.Relates(svc, atlas.RelationRunsOn, web, ada, now)),
@@ -84,7 +84,7 @@ func TestATraceWalksWhatDependsOnAnEntry(t *testing.T) {
 		t.Errorf("belongs_to is drawn on selection, and a structural trace walked it: %v", keys(down))
 	}
 	down, _, _ = v.Trace(zone, atlas.DirectionDown, 1, true, atlas.TraceMax)
-	if got := keys(down); fmt.Sprint(got) != "[[scaleway/11111111-1111-4111-8111-111111111111]]" {
+	if got := keys(down); fmt.Sprint(got) != "[[aws/111111111111]]" {
 		t.Errorf("every relation down from the zone: %v", got)
 	}
 	if _, _, err := v.Trace(web, atlas.DirectionUp, atlas.TraceDepthMax+1, false, atlas.TraceMax); !errors.Is(err, atlas.ErrQuery) {
@@ -178,8 +178,8 @@ func TestAFacetCountsOverEveryOtherFilter(t *testing.T) {
 	if f.Lanes[atlas.LaneRuntime] != 1 || f.Lanes[atlas.LaneServices] != 0 {
 		t.Errorf("lanes under a kind filter: %v", f.Lanes)
 	}
-	if got := v.Facets(atlas.Query{}).Vendors[atlas.VendorScaleway]; got != 2 {
-		t.Errorf("Scaleway holds %d entries, want its account and the zone that belongs to it", got)
+	if got := v.Facets(atlas.Query{}).Vendors[atlas.VendorAWS]; got != 2 {
+		t.Errorf("AWS holds %d entries, want its account and the zone that belongs to it", got)
 	}
 	if err := (atlas.Query{Kind: "server"}).Validate(); !errors.Is(err, atlas.ErrQuery) {
 		t.Errorf("a kind outside the set: %v", err)
@@ -265,7 +265,7 @@ func TestAMapClosesGroupsPastItsBound(t *testing.T) {
 func TestAReaderSeesOnlyTheSignalsTheyMayRead(t *testing.T) {
 	t.Parallel()
 	m := must(t)
-	cf := atlas.MustRef(atlas.KindAccount, "scaleway/11111111-1111-4111-8111-111111111111")
+	cf := atlas.MustRef(atlas.KindAccount, "aws/111111111111")
 	v := atlas.Join(atlas.Fold([]atlas.Claim{m(atlas.Exists(cf, settings, now))}, coord.LogAt(now)), atlas.Joined{
 		Signals: map[atlas.Ref][]atlas.Signal{cf: {{Kind: atlas.SignalIntegrationFailing, Severity: atlas.SeverityDanger,
 			Audience: atlas.AudienceAdmins, Since: now}}},

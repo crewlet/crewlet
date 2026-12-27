@@ -314,9 +314,6 @@ type session struct {
 // asked for, and what its program says beside that.
 func (s *session) Options(ctx context.Context, lane seataccess.Lane) (seataccess.Options, error) {
 	out := seataccess.Options{Lane: lane, Levels: s.FixedLevels(lane)}
-	if agent := s.Module.Agent; agent != nil && agent.Access != nil {
-		out.Refused = agent.Access.Never
-	}
 	if !s.Module.Offers() {
 		return out, nil
 	}

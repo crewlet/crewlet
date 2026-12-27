@@ -4082,6 +4082,10 @@ hermes:
   # and prints Python's own `this`; an install every home shares, as the vendor's
   # image has, answers `--version` at once and is never started for it.
   prepare_args: ["--run-module", "this"]
+  # Hermes runs a module of Python's alone: the standard library's cProfile, whose
+  # output goes nowhere, runs the script it is given.
+  provider_names_args: ["--run-module", "cProfile", "-o", "/dev/null"]
+  provider_args: ["--provider", "{provider}"]
   # THE DENIAL IS ON ARGV, and `--toolsets` is the whole of it. A top-level
   # flag whose help says it "Applies to -z/--oneshot": `web` resolves to
   # exactly `web_search` and `web_extract` (toolsets.py), and measured, those
@@ -4512,7 +4516,13 @@ hermes:
     - {id: custom, address: [CUSTOM_BASE_URL], may_sign: [OPENAI_API_KEY, OPENROUTER_API_KEY, OLLAMA_API_KEY],
        by_host: true}
     - {id: anthropic, address: [ANTHROPIC_BASE_URL],
-       signs: [ANTHROPIC_TOKEN, CLAUDE_CODE_OAUTH_TOKEN, ANTHROPIC_API_KEY]}
+       signs: [ANTHROPIC_TOKEN, CLAUDE_CODE_OAUTH_TOKEN, ANTHROPIC_API_KEY], stated_by: ANTHROPIC_API_KEY,
+       # What Hermes picks before it with nobody naming one: OpenRouter, then the rows of its
+       # registry in their order (hermes_cli.auth's resolve_provider and _env_key_auto_detected).
+       # Each pick was compared on 1.1.1; 0.23.3 picks Gemini first as well. A copy, held to the
+       # newest release every day (internal/harnesscheck).
+       named_by_launch: true, named_after: [openrouter, openai-api, zai, kimi-coding,
+         kimi-coding-cn, stepfun, arcee, gmi, actual, minimax]}
     - {id: gemini, address: [GEMINI_BASE_URL], signs: [GOOGLE_API_KEY, GEMINI_API_KEY]}
     - {id: zai, address: [GLM_BASE_URL], signs: [GLM_API_KEY, ZAI_API_KEY, Z_AI_API_KEY]}
     - {id: kimi-coding, address: [KIMI_BASE_URL], signs: [KIMI_API_KEY, KIMI_CODING_API_KEY]}
@@ -4609,18 +4619,57 @@ hermes:
         # key_signs: measured on 0.23.3, 1.0.8, 1.1.0 and 1.1.1; at anthropic from 1.0.8 on.
         # A login token of one's own there: measured on 1.0.8 and 1.1.1, two runs in one home,
         # answered with 200, 401 and 402. For any other answer it rests on Hermes renewing such
-        # a token within the agent's own pool of keys (read on both).
-        - {part: fallback_providers, address: [base_url], key: [api_key, key_env, api_key_env], key_signs: true, key_signs_since: {anthropic: 1.0.8}, write_address: [openrouter]}
-        - {part: fallback_model, address: [base_url], key: [api_key, key_env, api_key_env], key_signs: true, key_signs_since: {anthropic: 1.0.8}, write_address: [openrouter]}
+        # a token within the agent's own pool of keys (read on both). THE RELEASE IS READ
+        # since that holds from 1.0.8 on, and a run starts on 0.23.3 too.
+        - {part: fallback_providers, address: [base_url], key: [api_key, key_env, api_key_env], key_signs: true, key_signs_since: {anthropic: 1.0.8}, write_address: [openrouter],
+           # key_needs_address: measured on 0.23.3 and 1.1.1, taken after a refusal and before the
+           # turn, of a list and of the one. With it written an entry is called by the same API.
+           key_needs_address: &hermes_fallback_needs [
+             openai-api, anthropic, zai, stepfun, arcee, gmi, actual, alibaba, alibaba-cn,
+             alibaba-coding-plan, alibaba-coding-plan-cn, alibaba-token-plan, alibaba-token-plan-cn,
+             deepseek, xai, nvidia, ai-gateway, opencode-zen, opencode-go, kilocode, huggingface,
+             xiaomi, tencent-tokenplan, ollama-cloud, commandcode, deepinfra, meta-ai,
+             nebius-token-factory, novita, upstage, tencent-tokenhub, lmstudio, router,
+             commandcode-anthropic, gemini, kimi-coding,
+             # Each has two APIs. The address written is one of them, and a call there is in that
+             # API's form.
+             minimax, minimax-cn],
+           key_never_alone: &hermes_fallback_never [azure-foundry, custom]} # Have no usual address.
+        - {part: fallback_model, address: [base_url], key: [api_key, key_env, api_key_env], key_signs: true, key_signs_since: {anthropic: 1.0.8}, write_address: [openrouter],
+           key_needs_address: *hermes_fallback_needs, key_never_alone: *hermes_fallback_never}
         # A helper with a part of its own here is called by its own key at its own address.
         # key_signs: measured of compression and vision on 0.23.3, 1.0.8, 1.1.0 and 1.1.1. The
         # others are called through the same function (read on each).
-        # Any other, a plugin's too, may run as a subagent does, or by a way of its own.
-        - {part: auxiliary, address: [base_url], key: [api_key], write_address: [openrouter]}
-        - {part: auxiliary.vision, address: [base_url], key: [api_key, key_env, api_key_env], key_signs: true, write_address: [openrouter, zai],
-           # Read with an address beside it alone (measured on 0.23.3, 1.0.8 and 1.1.0).
-           key_needs_address: [openrouter]}
-        - &hermes_helper {part: auxiliary.compression, address: [base_url], key: [api_key, key_env, api_key_env], key_signs: true, write_address: [openrouter]}
+        # key_needs_address and key_never_alone: measured of compression on 0.23.3 and 1.1.1.
+        - &hermes_helper {part: auxiliary.compression, address: [base_url], key: [api_key, key_env, api_key_env], key_signs: true, write_address: [openrouter],
+           key_needs_address: [
+             openai-api, anthropic, zai, stepfun, arcee, gmi, actual, alibaba, alibaba-cn,
+             alibaba-coding-plan, alibaba-coding-plan-cn, alibaba-token-plan, alibaba-token-plan-cn,
+             deepseek, xai, nvidia, ai-gateway, opencode-zen, opencode-go, kilocode, huggingface,
+             xiaomi, tencent-tokenplan, ollama-cloud, commandcode, deepinfra, meta-ai,
+             nebius-token-factory, novita, upstage, tencent-tokenhub, lmstudio, router],
+           key_never_alone: &hermes_never [
+             azure-foundry, custom, # Have no usual address.
+             gemini, # Is called by another API once an address is written out.
+             minimax, minimax-cn, commandcode-anthropic, # Likewise.
+             kimi-coding], # Has one for each kind of key.
+           # The entries of its fallback_chain: measured likewise.
+           chain_needs_address: &hermes_chain_needs [
+             openai-api, anthropic, zai, stepfun, arcee, gmi, actual, alibaba, alibaba-cn,
+             alibaba-coding-plan, alibaba-coding-plan-cn, alibaba-token-plan, alibaba-token-plan-cn,
+             deepseek, xai, nvidia, ai-gateway, opencode-zen, opencode-go, kilocode, huggingface,
+             xiaomi, tencent-tokenplan, ollama-cloud, commandcode, deepinfra, meta-ai,
+             nebius-token-factory, novita, upstage, tencent-tokenhub, lmstudio, router,
+             commandcode-anthropic, gemini, kimi-coding, minimax, minimax-cn],
+           chain_never_alone: &hermes_chain_never [azure-foundry, custom]}
+        - {<<: *hermes_helper, part: auxiliary.vision, write_address: [openrouter, zai],
+           # OpenRouter's: read with an address beside it alone (measured on 0.23.3, 1.0.8 and 1.1.0).
+           key_needs_address: &hermes_needs_openrouter [openrouter,
+             openai-api, anthropic, zai, stepfun, arcee, gmi, actual, alibaba, alibaba-cn,
+             alibaba-coding-plan, alibaba-coding-plan-cn, alibaba-token-plan, alibaba-token-plan-cn,
+             deepseek, xai, nvidia, ai-gateway, opencode-zen, opencode-go, kilocode, huggingface,
+             xiaomi, tencent-tokenplan, ollama-cloud, commandcode, deepinfra, meta-ai,
+             nebius-token-factory, novita, upstage, tencent-tokenhub, lmstudio, router]}
         - {<<: *hermes_helper, part: auxiliary.approval}
         - {<<: *hermes_helper, part: auxiliary.mcp}
         - {<<: *hermes_helper, part: auxiliary.title_generation}
@@ -4635,11 +4684,22 @@ hermes:
         - {<<: *hermes_helper, part: auxiliary.monitor}
         # These two run as an agent of their own, which reads api_key alone. key_signs: measured
         # on 0.23.3 and 1.1.1; at anthropic on no release from 0.23.3 to 1.1.1.
-        - {part: auxiliary.curator, address: [base_url], key: [api_key], key_signs: true, key_signs_since: {anthropic: never}, write_address: [openrouter]}
-        - {part: auxiliary.background_review, address: [base_url], key: [api_key], key_signs: true, key_signs_since: {anthropic: never}, write_address: [openrouter]}
+        # OpenRouter's needs its address beside it here too (measured on 0.23.3 and 1.1.1).
+        - {part: auxiliary.curator, address: [base_url], key: [api_key], key_signs: true, key_signs_since: {anthropic: never}, write_address: [openrouter],
+           key_needs_address: *hermes_needs_openrouter, key_never_alone: *hermes_never}
+        - {part: auxiliary.background_review, address: [base_url], key: [api_key], key_signs: true, key_signs_since: {anthropic: never}, write_address: [openrouter],
+           key_needs_address: *hermes_needs_openrouter, key_never_alone: *hermes_never}
+        # Any other, a plugin's too, is called as those above are, or runs as background_review
+        # does: its name doesn't say which. SO WHAT HOLDS FOR BOTH holds here.
+        - {part: auxiliary, address: [base_url], key: [api_key], key_signs: true, key_signs_since: {anthropic: never}, write_address: [openrouter],
+           key_unsure: [key_env, api_key_env], key_needs_address: *hermes_needs_openrouter, key_never_alone: *hermes_never,
+           chain_needs_address: *hermes_chain_needs, chain_never_alone: *hermes_chain_never}
         - {part: delegation, address: [base_url], key: [api_key]}
         - {part: model_aliases, address: [base_url], key: [api_key, key_env], entries: alias}
-        - {part: providers, address: [base_url, baseUrl, url, api], key: [api_key, apiKey, key_env, api_key_env, keyEnv, apiKeyEnv], entries: endpoint}
+        # with_address: read in 0.23.6 and 1.1.0, what its lookup by the address takes of an entry
+        # and what hides one, but for what it says of its models and how long a call may take.
+        - {part: providers, address: [base_url, baseUrl, url, api], key: [api_key, apiKey, key_env, api_key_env, keyEnv, apiKeyEnv], entries: endpoint,
+           with_address: [extra_headers, extra_body, session_affinity_header, sessionAffinityHeader, ssl_ca_cert, ssl_verify, api_mode, apiMode, transport, enabled]}
         - {part: custom_providers, address: [base_url, baseUrl, url, api], key: [api_key, apiKey, key_env, api_key_env, keyEnv, apiKeyEnv], entries: endpoint}
         # key_signs: measured on 0.23.3, 1.0.8 and 1.1.0, as for stt.
         - {part: tts, address: [base_url], key: [api_key], key_signs: true, entries: vendor, write_address: [openai]}

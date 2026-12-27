@@ -31,7 +31,7 @@ func TestTheReviewIsWhatWaitsForAPersonAndNothingElse(t *testing.T) {
 		}
 		return c
 	}
-	ada, cf, files := PersonSource("ada"), IntegrationSource("scaleway"), CodeSource("shop")
+	ada, cf, files := PersonSource("ada"), IntegrationSource("aws"), CodeSource("shop")
 	backed, guessed := AgentSource("sre", "turn-1", EvidenceCall), AgentSource("sre", "turn-2", EvidenceNone)
 	checkout, orders := MustRef(KindService, "checkout-api"), MustRef(KindDatastore, "acme/orders-db")
 	cache, old := MustRef(KindDatastore, "acme/cache"), MustRef(KindService, "legacy")
@@ -172,11 +172,11 @@ func TestTheReviewNarrowsToWhatContradictsOnePersonsWord(t *testing.T) {
 		return c
 	}
 	ada, grace := PersonSource("ada"), PersonSource("grace")
-	cf, dd := IntegrationSource("scaleway"), IntegrationSource("datadog")
+	cf, dd := IntegrationSource("aws"), IntegrationSource("datadog")
 	checkout, api, waits := MustRef(KindService, "checkout-api"), MustRef(KindService, "api"),
 		MustRef(KindDatastore, "acme/cache")
 	claims := []Claim{
-		// Ada's name, which Scaleway later contradicts.
+		// Ada's name, which AWS later contradicts.
 		ok(Exists(checkout, ada, now.Add(-3*time.Hour))),
 		ok(Says(checkout, FactName, "Checkout", ada, now.Add(-2*time.Hour))),
 		ok(Says(checkout, FactName, "Checkout API", cf, now.Add(-time.Hour))),
@@ -226,7 +226,7 @@ func TestAReviewItemsIDIsItsOwnAndHoldsNoValue(t *testing.T) {
 		}
 		return c
 	}
-	ada, cf := PersonSource("ada"), IntegrationSource("scaleway")
+	ada, cf := PersonSource("ada"), IntegrationSource("aws")
 	host := MustRef(KindHost, "ssh/web-1")
 	view := Fold([]Claim{
 		ok(Exists(host, ada, now.Add(-3*time.Hour))),

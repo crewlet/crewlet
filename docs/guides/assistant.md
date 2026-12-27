@@ -63,7 +63,7 @@ The dedicated tools are shortcuts with their own cards and previews, each offere
 
 **An agent's access to an integration** is one administrator read away (`GET /setup/integrations/{kind}/access/seats/{handle}/{lane}`, through `read_api`): the agent's grant in Crewlet, what its credential holds at the vendor now, for GitHub what the agent's app is registered with and which of that the grant leaves unused, its scope, its status, what the next sync will take, and two clocks. Ask Crewlet reads it when an agent says it lacks a permission or somebody asks whether an integration is set up right for an agent, and proposes the change with `set_seat_access`. Crewlet narrows every agent's credential to its grant in Crewlet, so a permission the GitHub App holds and the grant leaves out is changed in Crewlet, never at GitHub; "In sync" compares only the grant's own permissions, so such a gap is not drift.
 
-On an integration that grants single permissions beside a level (AWS, Google Cloud, Scaleway), the same read also gives:
+On an integration that grants single permissions beside a level (AWS, Google Cloud), the same read also gives:
 
 - each such grant the agent holds (where it applies, until when, who granted it and for which request, whether its credential holds it yet);
 - each open request for one, with the two options of its question that grant it;
