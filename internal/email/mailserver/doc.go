@@ -114,7 +114,7 @@
 //	200 talks   129 MiB            106 MiB                   2.4 s
 //
 // The process of the talks takes 38 MiB of the machine's memory while nobody talks. A trial
-// takes half a second.
+// takes less than a second.
 //
 // Two emails are worked on at once, so the heaviest that are known take 630 MiB of a machine.
 // THAT IS NOT THE MOST THAT STRANGERS CAN TAKE. Somebody may find a heavier one, and what holds
