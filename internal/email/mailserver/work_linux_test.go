@@ -26,6 +26,7 @@ import (
 	"github.com/crewlet/crewlet/internal/email/mailproof"
 	"github.com/crewlet/crewlet/internal/email/mailread"
 	"github.com/crewlet/crewlet/internal/email/smtptalk"
+	"github.com/crewlet/crewlet/internal/walled"
 )
 
 const aLetter = "Received: from mail.example.com\r\nFrom: Ada <ada@example.com>\r\nTo: maya@agents.example.org\r\nSubject: Hello\r\n" +
@@ -231,6 +232,20 @@ func (e ending) Read(p []byte) (int, error) {
 	return n, err
 }
 
+// closing is an email that closes the channel it goes over, by its end.
+type closing struct {
+	io.Reader
+	over *walled.Channel
+}
+
+func (c closing) Read(p []byte) (int, error) {
+	n, err := c.Reader.Read(p)
+	if err != nil {
+		_ = c.over.Close()
+	}
+	return n, err
+}
+
 // UP TO ITS LAST BYTES A DELIVERY CAN BE TAKEN BACK, AND FROM THEN ON NOBODY SAYS THAT IT WAS
 // NOT MADE: whoever is told so sends the email once more.
 func TestADeliveryThatBreaksOff(t *testing.T) {
@@ -303,6 +318,34 @@ func TestADeliveryThatBreaksOff(t *testing.T) {
 		leave(errHasGone)
 		if got, err := end(); err != nil || got != unsure {
 			t.Errorf("it comes to %+v, %v, want %+v", got, err, unsure)
+		}
+	})
+	t.Run("its engine is gone in its middle", func(t *testing.T) {
+		// As the kernel does for an engine that was killed. The process may see that its
+		// channel has closed before it sees that its line has, so nothing may rest on that.
+		its, mine := connected(t)
+		there := serves(mine, nil, nil)
+		p, err := walled.Start(t.Context(), walled.Command{Name: WorkerCommand, Memory: limits[JobDeliver].memory})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = p.Close() }()
+		ch, err := p.Open(t.Context(), its)
+		if err == nil {
+			err = ch.Send(t.Context(), order{Job: JobDeliver, Visit: visit{Name: "out.example.com", To: address(t, "ann@example.org")}})
+		}
+		var said delivering
+		if err == nil {
+			err = ch.Receive(t.Context(), &said)
+		}
+		if err != nil || !said.Wants {
+			t.Fatalf("it says %+v, %v", said, err)
+		}
+		if _, err = ch.SendStream(t.Context(), closing{strings.NewReader(letter), ch}); err == nil {
+			t.Error("the email went whole")
+		}
+		if heard := there.hears(); !strings.Contains(heard, "DATA\r\n") || strings.Contains(heard, "\r\n.\r\n") {
+			t.Errorf("the server heard an end, or nothing of it: %q", heard)
 		}
 	})
 	t.Run("the other server leaves in its middle", func(t *testing.T) {

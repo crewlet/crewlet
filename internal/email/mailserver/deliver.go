@@ -74,9 +74,9 @@ func (v *visiting) hear(ctx context.Context, ch *walled.Channel) error {
 		switch {
 		case said == delivering{Wants: true} && !v.wanted && !v.to.Greet:
 			v.wanted = true
-			err := give(ctx, ch, v.email)
-			if v.gone = err == nil; !v.gone && !isGone(err) {
-				return err
+			gave := give(ctx, ch, v.email)
+			if v.gone = gave == nil; !v.gone && !isGone(gave) {
+				return gave
 			}
 			// A process that takes no more of it has a result: the other server broke off.
 		case said == delivering{Unfit: true}:
@@ -118,6 +118,9 @@ func deliver(ctx context.Context, ch *walled.Channel, conn *net.TCPConn, to visi
 					bad := ch.Send(ctx, delivering{Wants: true})
 					if bad == nil {
 						_, bad = ch.ReceiveStream(ctx, into, math.MaxInt64)
+					}
+					if bad != nil {
+						bad = errCut // and never io.EOF, which would send half an email as a whole one
 					}
 					_ = into.CloseWithError(bad)
 				}()
