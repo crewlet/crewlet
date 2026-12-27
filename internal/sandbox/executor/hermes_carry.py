@@ -1213,6 +1213,22 @@ def configured_model(model):
     return (model.get("default") if isinstance(model, dict) else model) or ""
 
 
+def same_provider(kept, now, box):
+    """Whether kept, the provider of the route a session froze, is the one now is on, a launch's route as Hermes resolves
+    it for box. AN ENDPOINT OF BOX'S OWN resolves to `custom` whatever it is called and is frozen by its name, with
+    `custom:` before it or without by the release, so it is the same where Hermes finds one entry by both names. A name
+    Hermes has a provider of its own for is compared as it stands."""
+    if now.get("provider") == kept:
+        return True
+    from hermes_cli.auth import is_runtime_provider_routable
+    from hermes_cli.runtime_provider import _get_named_custom_provider
+    if now.get("provider") != "custom" or is_runtime_provider_routable(str(kept).strip().lower().removeprefix("custom:")):
+        return False
+    entry, asked = (_get_named_custom_provider(str(name), config=box, resolve_credentials=False)
+                    for name in (kept, now.get("requested_provider") or ""))
+    return entry is not None and entry == asked
+
+
 def route(db_path, title, model):
     """Hermes keeps a session on the route it froze as it created it (its gateway_runtime's provider and base
     URL, written before the first request answers), whatever the box's configuration says at a resume
@@ -1221,11 +1237,12 @@ def route(db_path, title, model):
     resolves for this launch now, as session.create resolved the frozen one: -m's words through
     resolve_launch_route (anthropic:m names anthropic whatever the box configures), then
     hermes_cli.runtime_provider (measured equal to the frozen route for -m anthropic:m on a box configured for
-    openrouter, for a named provider and for one found from a key). The model: a run naming one has it
-    compared with its kept launch, since -m's words are not the frozen form (openrouter:m freezes m); a run
-    naming none, the configured default against the frozen configuration's, each over DEFAULT_CONFIG as
-    Hermes's loader reads them (a gateway worker reads its frozen configuration so). moved where any differs,
-    none where no route was frozen. The box's own managed scope is read; the run's overlay sets no model key."""
+    openrouter, for a named provider and for one found from a key), an endpoint of the box's own by its name
+    ([same_provider]). The model: a run naming one has it compared with its kept launch, since -m's words are not the
+    frozen form (openrouter:m freezes m); a run naming none, the configured default against the frozen
+    configuration's, each over DEFAULT_CONFIG as Hermes's loader reads them (a gateway worker reads its frozen
+    configuration so). moved where any differs, none where no route was frozen. The box's own managed scope is read;
+    the run's overlay sets no model key."""
     os.environ.pop("HERMES_MANAGED_DIR", None)
     db = sqlite3.connect("file:%s?mode=ro" % db_path, uri=True)
     ids = lineage(db, title)
@@ -1240,7 +1257,7 @@ def route(db_path, title, model):
     launch = resolve_launch_route({"model": model}, box) if model else {}
     now = resolve_runtime_provider(requested=launch.get("provider") or None, explicit_api_key=launch.get("api_key"),
                                    explicit_base_url=launch.get("base_url"), target_model=launch.get("model"))
-    same = (now.get("provider") == frozen.get("provider") and
+    same = (same_provider(frozen["provider"], now, box) and
             (now.get("base_url") or "").rstrip("/") == (frozen.get("base_url") or "").rstrip("/"))
     if same and not model:
         policy = db.execute("select value from state_meta where key = ?", (POLICY_KEY % ids[0],)).fetchone()
@@ -2011,6 +2028,7 @@ CONTRACT_INTERNALS = (
     ("hermes_cli.config", "read_user_config_raw"), ("hermes_cli.config", "get_config_path"),
     ("hermes_cli.config", "DEFAULT_CONFIG"), ("hermes_cli.config", "_deep_merge"),
     ("hermes_yaml", "roundtrip_yaml"), ("utils", "atomic_write_text"),
+    ("hermes_cli.auth", "is_runtime_provider_routable"), ("hermes_cli.runtime_provider", "_get_named_custom_provider"),
     ("hermes_cli.runtime_provider", "resolve_runtime_provider"), ("gateway.session_local_route", "resolve_launch_route"),
     ("hermes_cli.env_loader", "load_hermes_dotenv"), ("hermes_cli.gateway_chat", "env_launch_flags"),
     ("hermes_cli.gateway_chat", "_ENV_LAUNCH_FLAGS"), ("hermes_constants", "get_default_hermes_root"),
